@@ -73,6 +73,8 @@ export interface Reserves {
 }
 
 export interface AssetInfo {
+  source?: "clanker-public-index";
+  trending?: { creator?: string | null; createdAt?: string | null; pair?: string | null; changes?: Array<number | null>; volume?: number | null; liquidity?: number | null };
   address: Address;
   symbol: string;
   nameKey: string;
@@ -858,6 +860,8 @@ export function buildPlan(snap: Snapshot, form: CreateForm): CreatePlan {
   const errors = new Set<string>();
   const warnings = new Set<string>();
   const factory = snap.factory;
+  const needsLiveLaunch = form.picks.some(item => snap.assets[low(item.asset)]?.source === "clanker-public-index");
+  if (needsLiveLaunch) errors.add("err.create.liveNotConnected");
   const navWei = parseAmount(form.nav);
   const seedShares = parseAmount(form.seed);
   const poolShares = parseAmount(form.poolShares);
@@ -890,10 +894,10 @@ export function buildPlan(snap: Snapshot, form: CreateForm): CreatePlan {
   const legs = rows.map((row): Leg => {
     if (
       !isUsd(snap, row.asset) &&
-      (!row.info || row.info.issue || !row.info.pool)
+      row.info?.source !== "clanker-public-index" && (!row.info || row.info.issue || !row.info.pool)
     )
       errors.add("err.create.ineligible");
-    if (row.amount === 0n) errors.add("err.create.zeroAmount");
+    if (row.amount === 0n && row.info?.source !== "clanker-public-index") errors.add("err.create.zeroAmount");
     if (isUsd(snap, row.asset)) {
       spot += row.amount;
       return { asset: row.asset, amount: row.amount, usd: row.amount };
@@ -910,7 +914,7 @@ export function buildPlan(snap: Snapshot, form: CreateForm): CreatePlan {
     basketCost * (BPS + BigInt(pctToBps(form.slippage))),
     BPS,
   );
-  if (maxUSD === 0n) errors.add("err.create.amount");
+  if ((!needsLiveLaunch && maxUSD === 0n) || navWei === 0n || seedShares === 0n) errors.add("err.create.amount");
   if (liquidity < factory.minimumLiquidity)
     errors.add("err.create.liquidityMin");
   if (poolShares === 0n) errors.add("err.create.poolShares");

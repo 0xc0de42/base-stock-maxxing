@@ -2,6 +2,8 @@
 import * as fusionCore from "./core";
 import * as fusionConfig from "./config";
 import { useFusionSnapshot } from "./useSnapshot";
+import { ClankerTrendingTable } from "./ClankerTrendingTable";
+import { useClankerAssets } from "./useClankerAssets";
 import type { FusionRuntime } from "./ports";
 import { Alert,Button,Input,StatusBadge,TxButton,type TxButtonState } from "@/src/ui";
 import {
@@ -64,7 +66,6 @@ const {
   decimalText,
   isUsd,
   assetPrice,
-  assetPriceText,
   assetValue,
   taxActive,
   taxEnds,
@@ -1911,7 +1912,7 @@ function assetLongName(ui: Ui, asset: AssetInfo) {
   return asset.name ?? (asset.nameKey ? ui.t(asset.nameKey) : asset.symbol);
 }
 
-function indexName(ui: Ui, index: IndexState) {
+function indexName(ui: Ui, index: Pick<IndexState, "name" | "nameKey">) {
   return index.nameKey ? ui.t(index.nameKey) : index.name;
 }
 
@@ -2453,22 +2454,29 @@ function useFavorites(
 const TABLE_COLS =
   "lg:grid-cols-[28px_minmax(0,2.2fr)_112px_repeat(7,minmax(0,1fr))]";
 
+/** The Fusion mark on its accent tile: the brand logo shared by Discover and Launch. */
+function BrandTile() {
+  return (
+    <span
+      aria-hidden="true"
+      className={cx(
+        "grid h-10 w-10 shrink-0 place-items-center",
+        R_CTRL,
+        ACCENT_FILL,
+      )}
+    >
+      <FusionMark className="h-8 w-8" />
+    </span>
+  );
+}
+
 /** Static hero: renders before market data loads so the largest paint never waits on the network. */
 function Hero({ ui, onLaunch }: { ui: Ui; onLaunch: () => void }) {
   return (
     <section data-fusion-hero="" className="p-4 sm:p-6">
       <div className="flex min-w-0 flex-col items-start gap-5">
         <span className="flex items-center gap-2.5">
-          <span
-            aria-hidden="true"
-            className={cx(
-              "grid h-10 w-10 shrink-0 place-items-center",
-              R_CTRL,
-              ACCENT_FILL,
-            )}
-          >
-            <FusionMark className="h-8 w-8" />
-          </span>
+          <BrandTile />
           <span className="min-w-0">
             <span className="block text-base font-black leading-tight tracking-tight">
               {ui.t("app.name")}
@@ -2619,6 +2627,7 @@ function DiscoverView({
   const { ui, snap, now, wallet } = ctx;
   const [scope, setScope] = useState<Scope>("all");
   const [sort, setSort] = useState<SortKey>("trending");
+  const catalog = useClankerAssets("", sort === "new" ? "deployed-at" : "trending");
   const [filters, setFilters] = useState<MarketFilters>(NO_FILTERS);
   const [view, setViewState] = useState<ViewMode>(() => {
     try {
@@ -2643,7 +2652,7 @@ function DiscoverView({
   const [pendingBuy, setPendingBuy] = useState<Address | null>(null);
   const toolbarRef = useRef<HTMLDivElement | null>(null);
   const listRef = useRef<HTMLElement | null>(null);
-  const [visible, setVisible] = useState(MARKETS_PAGE);
+  const [visible, setVisible] = useState(50);
   const [favs, toggleFavRaw] = useFavorites(
     wallet.isConnected ? wallet.address : undefined,
   );
@@ -2657,15 +2666,15 @@ function DiscoverView({
     ? snap.indexes.filter((index) => (user.shares[low(index.token)] ?? 0n) > 0n)
         .length
     : 0;
-  const rows = snap.indexes.map((index) => ({
-    index,
-    b: backing(snap, index),
-    price: poolPrice(index),
-    mcap: marketCap(index),
-    volume: index.volume === undefined ? null : toNum(index.volume),
+  type TokenRow = Pick<IndexState, "token" | "symbol" | "name" | "nameKey" | "logoURI" | "launchedAt" | "change" | "holders" | "vaultGrowth" | "spark">;
+  const rows = catalog.visible.map(key => catalog.assets[key]).filter(Boolean).map(asset => ({
+    index: { token: asset.address, symbol: asset.symbol, name: asset.name ?? asset.symbol, logoURI: asset.logoURI,
+      launchedAt: asset.trending?.createdAt ? Date.parse(asset.trending.createdAt) / 1000 : 0,
+      change: asset.trending?.changes?.[3] == null ? undefined : asset.trending.changes[3] / 100,
+    } as TokenRow,
+    b: { total: null, weights: [] as number[] }, price: asset.price ?? null,
+    mcap: asset.marketCap ?? null, volume: asset.trending?.volume ?? null,
   }));
-  const trend = (row: (typeof rows)[number]) =>
-    row.volume ?? toNum(row.index.revenue ?? 0n);
   const ageLimit = { any: 0, "1d": DAY, "7d": 7 * DAY, "30d": 30 * DAY }[
     filters.age
   ];
@@ -2676,38 +2685,19 @@ function DiscoverView({
       !(index.launchedAt > 0 && now - index.launchedAt < ageLimit)
     )
       return false;
-    if (
-      filters.maxTax &&
-      Math.max(index.cfg.buyTaxBps, index.cfg.sellTaxBps) > filters.maxTax * 100
-    )
-      return false;
-    if (filters.dividends && index.cfg.dividendBps === 0) return false;
-    if (filters.growing && !((index.vaultGrowth ?? 0) > 0)) return false;
-    if (filters.minVault && row.b.total < filters.minVault) return false;
-    if (filters.minHolders && (index.holders ?? 0) < filters.minHolders)
-      return false;
-    if (
-      filters.groups.length &&
-      !index.assets.some((asset) =>
-        filters.groups.includes(snap.assets[low(asset)]?.group as Group),
-      )
-    )
-      return false;
+    // Native token metadata does not establish Fusion backing, tax or holder data.
+    if (filters.maxTax || filters.dividends || filters.growing || filters.minVault || filters.minHolders || filters.groups.length) return false;
     return true;
   };
   const scoped = rows.filter(
     (row) => scope !== "favorites" || favs.has(low(row.index.token)),
   );
   const sorted = scoped.filter(passes).sort((a, z) => {
-    if (sort === "trending") return trend(z) - trend(a);
-    if (sort === "growth")
-      return (
-        (z.index.vaultGrowth ?? 0) - (a.index.vaultGrowth ?? 0) ||
-        z.b.total - a.b.total
-      );
+    if (sort === "trending" || sort === "growth") return 0;
     if (sort === "new") return z.index.launchedAt - a.index.launchedAt;
-    if (sort === "mcap") return z.mcap - a.mcap;
-    return (z.index.change ?? 0) - (a.index.change ?? 0);
+    const av = sort === "mcap" ? a.mcap : a.index.change;
+    const zv = sort === "mcap" ? z.mcap : z.index.change;
+    return av == null ? (zv == null ? 0 : 1) : zv == null ? -1 : zv - av;
   });
   const activeFilters: Array<{
     key: string;
@@ -2798,86 +2788,14 @@ function DiscoverView({
     window.addEventListener("fusion:scope", onScope);
     return () => window.removeEventListener("fusion:scope", onScope);
   }, []);
-  // Paged feed. Production: each category is fetched from the indexer page by page, keeping PREFETCH_PAGES ahead of the
-  // visible page, and the default categories are fetched at boot so switching tabs or sorts never flashes. Demo: the data
-  // is local; categories that weren't prefetched (filter changes, big jumps) show skeleton rows for one simulated fetch.
-  const feedKey = `${scope}|${sort}|${filterKey}`;
-  const feedCache = useRef<Set<string>>(
-    new Set(
-      SORTS.flatMap((s) => [
-        `all|${s}|${JSON.stringify(NO_FILTERS)}`,
-        `favorites|${s}|${JSON.stringify(NO_FILTERS)}`,
-      ]),
-    ),
-  );
-  const [loadingKey, setLoadingKey] = useState<string | null>(null);
-  useEffect(() => {
-    if (feedCache.current.has(feedKey)) {
-      setLoadingKey(null);
-      return;
-    }
-    setLoadingKey(feedKey);
-    const timer = setTimeout(() => {
-      feedCache.current.add(feedKey);
-      setLoadingKey(null);
-    }, 450);
-    return () => clearTimeout(timer);
-  }, [feedKey]);
-  const loading = loadingKey === feedKey;
-  const quickBuy = async (index: IndexState) => {
-    if (!wallet.isConnected) {
-      setPendingBuy(index.token);
-      ctx.connect();
-      return;
-    }
-    if (wallet.isWrongNetwork) {
-      ctx.switchNetwork();
-      return;
-    }
-    const amount = parseAmount(qb.amount);
-    if (amount <= 0n || buying) return;
-    const quote = quotePool(snap, index, "buy", amount);
-    if (quote.issue) {
-      ctx.notify.error(ui.t("qb.failed"));
-      return;
-    }
-    const minOut = (quote.shares * (BPS - BigInt(pctToBps(qb.slippage)))) / BPS;
-    setBuying(index.token);
-    try {
-      // Approval is unlimited and one-time (handled by the backend on the first buy), so later buys are a single tap.
-      await ctx.backend.poolTrade(
-        index,
-        "buy",
-        amount,
-        minOut,
-        () => undefined,
-      );
-      ctx.notify.success(
-        ui.t("qb.bought", {
-          shares: ui.f.shares(toNum(quote.shares)),
-          ticker: index.symbol,
-          usd: ui.f.usd(toNum(amount)),
-        }),
-      );
-      await ctx.refresh();
-    } catch (error) {
-      ctx.notify.error(errorText(ui, error));
-    } finally {
-      setBuying(null);
-    }
-  };
-  useEffect(() => {
-    if (!pendingBuy || !wallet.isConnected) return;
-    const index = snap.indexes.find((item) => same(item.token, pendingBuy));
-    setPendingBuy(null);
-    if (index) void quickBuy(index);
-  }, [wallet.isConnected, pendingBuy]);
-  const buyBtn = (index: IndexState, size: "row" | "card") => (
+  const loading = catalog.loading && rows.length === 0;
+  const openToken = (token: Address) => window.open(`https://www.clanker.world/clanker/${token}`, "_blank", "noopener,noreferrer");
+  const buyBtn = (index: TokenRow, size: "row" | "card") => (
     <button
       type="button"
       data-fusion-qb=""
-      disabled={buying === index.token}
-      onClick={() => void quickBuy(index)}
+      disabled title="Live trading for this token is not connected yet"
+
       aria-label={ui.t("qb.buyAria", {
         amount: qb.amount,
         ticker: index.symbol,
@@ -2906,8 +2824,11 @@ function DiscoverView({
       )}
     </button>
   );
-  useEffect(() => setVisible(MARKETS_PAGE), [scope, sort, filterKey]);
-  const more = scope !== "holdings" && sorted.length > visible;
+  useEffect(() => setVisible(50), [scope, sort, filterKey]);
+  const more = scope !== "holdings" && (sorted.length > visible || (scope === "all" && !activeFilters.length && catalog.hasMore));
+  useEffect(() => {
+    if (scope !== "holdings" && !catalog.loading && !catalog.error && catalog.hasMore && catalog.visible.length - visible <= 100) catalog.loadMore();
+  }, [scope, catalog.loading, catalog.error, catalog.hasMore, catalog.loadMore, catalog.visible.length, visible]);
   useEffect(() => {
     if (!more) return;
     const near = () => {
@@ -2915,7 +2836,7 @@ function DiscoverView({
       return !!el && el.getBoundingClientRect().top < window.innerHeight + 600;
     };
     const grow = () => {
-      if (near()) setVisible((v) => v + MARKETS_PAGE);
+      if (near()) setVisible((v) => Math.min(v + 50, Math.max(50, sorted.length)));
     };
     // document root = this frame's own viewport, so it also works when embedded in a cross-origin iframe.
     let io: IntersectionObserver | null = null;
@@ -2924,7 +2845,7 @@ function DiscoverView({
         io = new IntersectionObserver(
           (entries) => {
             if (entries.some((entry) => entry.isIntersecting))
-              setVisible((v) => v + MARKETS_PAGE);
+              setVisible((v) => Math.min(v + 50, Math.max(50, sorted.length)));
           },
           { root: document, rootMargin: "600px 0px" },
         );
@@ -2941,7 +2862,7 @@ function DiscoverView({
       window.removeEventListener("scroll", grow);
       window.removeEventListener("resize", grow);
     };
-  }, [visible, more]);
+  }, [visible, more, sorted.length]);
   // Close the sort / filter popovers on outside click or Escape.
   useEffect(() => {
     if (!menu) return;
@@ -2971,7 +2892,7 @@ function DiscoverView({
   );
   const head = "text-right";
   const SortIcon = SORT_ICONS[sort];
-  const star = (index: IndexState, place: string) => (
+  const star = (index: TokenRow, place: string) => (
     <button
       type="button"
       data-fusion-star=""
@@ -3451,7 +3372,7 @@ function DiscoverView({
             {loading ? (
               <ul
                 aria-busy="true"
-                aria-label={ui.t("discover.loadingMore")}
+                aria-label={catalog.error ? "Retry loading tokens" : ui.t("discover.loadingMore")}
                 className={
                   view === "grid"
                     ? "grid grid-cols-2 gap-3 p-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5"
@@ -3542,6 +3463,7 @@ function DiscoverView({
                 </div>
               )
             ) : null}
+            {catalog.error && <div role="alert" className="px-4 py-3 text-sm text-red-300">{catalog.error} <button type="button" onClick={catalog.retry} className="underline">Retry</button></div>}
             <ul
               hidden={loading}
               className={
@@ -3553,7 +3475,7 @@ function DiscoverView({
               {sorted
                 .slice(0, visible)
                 .map(({ index, b, price, mcap, volume }, i) => {
-                  const change = index.change ?? 0;
+                  const change = index.change;
                   const fresh =
                     index.launchedAt > 0 && now - index.launchedAt < 3 * DAY;
                   const tags = (
@@ -3571,7 +3493,7 @@ function DiscoverView({
                       <li key={index.token} className="group relative">
                         <button
                           type="button"
-                          onClick={() => ctx.open(index.token)}
+                          onClick={() => openToken(index.token)}
                           className={cx(
                             "flex h-full w-full flex-col overflow-hidden border border-white/10 text-left transition-colors hover:bg-white/[0.03]",
                             R_CTRL,
@@ -3599,16 +3521,16 @@ function DiscoverView({
                                   {ui.t("discover.col.mcap")}{" "}
                                 </span>
                                 <span className="font-bold">
-                                  {ui.f.big(mcap)}
+                                  {mcap === null ? "—" : ui.f.big(mcap)}
                                 </span>
                               </span>
                               <span
                                 className={cx(
                                   "font-mono text-xs font-bold",
-                                  toneText(ui, change),
+                                  toneText(ui, change ?? 0),
                                 )}
                               >
-                                {ui.f.pct(change)}
+                                {change === undefined ? "—" : ui.f.pct(change)}
                               </span>
                             </span>
                             <span className="flex items-baseline justify-between gap-2 font-mono text-[11px]">
@@ -3617,7 +3539,7 @@ function DiscoverView({
                                   {ui.t("discover.col.vault")}{" "}
                                 </span>
                                 <span className={ACCENT_TEXT}>
-                                  {ui.f.big(b.total)}
+                                  {"—"}
                                 </span>
                               </span>
                               <span className="text-[#7C827C]">
@@ -3647,7 +3569,7 @@ function DiscoverView({
                     >
                       <button
                         type="button"
-                        onClick={() => ctx.open(index.token)}
+                        onClick={() => openToken(index.token)}
                         aria-label={ui.t("discover.open", {
                           market: index.symbol,
                         })}
@@ -3685,7 +3607,7 @@ function DiscoverView({
                           </span>
                           <span className="mt-0.5 block truncate font-mono text-[11px] text-[#7C827C] lg:hidden">
                             {ui.t("discover.metaShort", {
-                              vault: ui.f.big(b.total),
+                              vault: "—",
                             })}
                           </span>
                         </span>
@@ -3696,24 +3618,24 @@ function DiscoverView({
                       <span className="flex shrink-0 flex-col items-end gap-1.5 lg:hidden">
                         <span className="flex flex-col items-end font-mono leading-tight">
                           <span className="text-sm font-semibold">
-                            {ui.f.price(price)}
+                            {price === null ? "—" : ui.f.price(price)}
                           </span>
-                          <span className={cx("text-xs", toneText(ui, change))}>
-                            {ui.f.pct(change)}
+                          <span className={cx("text-xs", toneText(ui, change ?? 0))}>
+                            {change === undefined ? "—" : ui.f.pct(change)}
                           </span>
                         </span>
                         {buyBtn(index, "row")}
                       </span>
                       <span className="hidden text-right font-mono text-sm font-semibold lg:block">
-                        {ui.f.price(price)}
+                        {price === null ? "—" : ui.f.price(price)}
                       </span>
                       <span
                         className={cx(
                           "hidden text-right font-mono text-sm lg:block",
-                          toneText(ui, change),
+                          toneText(ui, change ?? 0),
                         )}
                       >
-                        {ui.f.pct(change)}
+                        {change === undefined ? "—" : ui.f.pct(change)}
                         {index.spark ? (
                           <span className="mt-1 flex justify-end">
                             <Sparkline
@@ -3724,7 +3646,7 @@ function DiscoverView({
                         ) : null}
                       </span>
                       <span className="hidden text-right font-mono text-sm lg:block">
-                        {ui.f.big(mcap)}
+                        {mcap === null ? "—" : ui.f.big(mcap)}
                       </span>
                       <span className="hidden text-right lg:block">
                         <span
@@ -3733,7 +3655,7 @@ function DiscoverView({
                             ACCENT_TEXT,
                           )}
                         >
-                          {ui.f.big(b.total)}
+                          {"—"}
                         </span>
                         <span className="mt-1 block">
                           <BasketBar weights={b.weights} />
@@ -3761,14 +3683,14 @@ function DiscoverView({
                     </li>
                   );
                 })}
-              {sorted.length > visible ? (
+              {more ? (
                 <li
                   ref={sentinel}
                   className="col-span-full flex items-center justify-center gap-2 px-4 py-4 font-mono text-xs text-[#7C827C]"
                 >
                   <button
                     type="button"
-                    onClick={() => setVisible((v) => v + MARKETS_PAGE)}
+                    onClick={() => { if (catalog.error) catalog.retry(); else setVisible((v) => Math.min(v + 50, Math.max(50, sorted.length))); }}
                     className="flex items-center gap-2 hover:text-white"
                   >
                     <span
@@ -5180,10 +5102,6 @@ const TAX_CHIPS = ["0", "1", "2", "3", "5", "10"];
 
 const TAX_DAY_CHIPS = ["7", "30", "90", "365"];
 
-const INDEX_SIZES = [3, 5, 10];
-
-const INDEX_CAPS_BPS = [0, 2_500, 3_500, 5_000];
-
 const PICKER_PAGE = 40;
 
 const FEE_KEYS = ["dividends", "lp", "acc", "ret"] as const;
@@ -5307,6 +5225,7 @@ const SECTION_OF_ERROR: Record<string, LaunchSection> = {
   "err.create.links": "identity",
   "err.create.assetCount": "assets",
   "err.create.ineligible": "assets",
+  "err.create.liveNotConnected": "assets",
   "err.create.weights": "weights",
   "err.create.zeroAmount": "weights",
   "err.create.liquidity": "weights",
@@ -5380,51 +5299,11 @@ function spreadBps(
   return next;
 }
 
-/** Whole-number bps summing to 10,000 by largest remainder. */
-function toBps(parts: number[]): number[] {
-  const sum = parts.reduce((s, x) => s + x, 0);
-  if (!(sum > 0)) return parts.map(() => 0);
-  const raw = parts.map((x) => (x / sum) * 10_000);
-  const floors = raw.map(Math.floor);
-  let rest = 10_000 - floors.reduce((s, x) => s + x, 0);
-  const order = raw
-    .map((r, i) => ({ i, f: r - Math.floor(r) }))
-    .sort((a, b) => b.f - a.f || a.i - b.i);
-  for (let k = 0; rest > 0; k = (k + 1) % order.length, rest--)
-    floors[order[k].i]++;
-  return floors;
-}
-
-/** Market-cap weights with an optional per-asset cap (excess re-spread to the uncapped until stable). */
-function capWeights(caps: number[], capBps: number): number[] {
-  const n = caps.length;
-  if (!n) return [];
-  const limit = capBps > 0 && n * capBps >= 10_000 ? capBps : 10_000;
-  const w = new Array<number>(n).fill(0);
-  const fixed = new Array<boolean>(n).fill(false);
-  for (let round = 0; round <= n; round++) {
-    const free = caps.map((_, i) => i).filter((i) => !fixed[i]);
-    const left = 10_000 - w.reduce((s, x, i) => s + (fixed[i] ? x : 0), 0);
-    const sum = free.reduce((s, i) => s + caps[i], 0);
-    for (const i of free) w[i] = (left * caps[i]) / sum;
-    let changed = false;
-    for (const i of free)
-      if (w[i] > limit) {
-        w[i] = limit;
-        fixed[i] = true;
-        changed = true;
-      }
-    if (!changed) break;
-  }
-  return toBps(w);
-}
-
 interface LaunchDraft {
   form: CreateForm;
   total: string;
   poolPct: number;
   symbolEdited: boolean;
-  mode: "pick" | "index" | "copy";
 }
 
 function readLaunchDraft(): LaunchDraft | null {
@@ -5829,7 +5708,14 @@ function Issues({
 }
 
 function CreateView({ ctx, onBack }: { ctx: Ctx; onBack: () => void }) {
-  const { ui, snap, wallet } = ctx;
+  const { ui, wallet } = ctx;
+  const [query, setQuery] = useState("");
+  const [pickScope, setPickScope] = useState<"all" | "selected" | "clanckr" | "trending">("all");
+  const feed = pickScope === "trending" ? "trending" : "deployed-at";
+  const clanker = useClankerAssets(query, feed);
+  const snap = useMemo(() => ({ ...ctx.snap, assets: clanker.assets,
+    factory: { ...ctx.snap.factory, candidates: Object.values(clanker.assets).map(asset => asset.address) },
+  }), [ctx.snap, clanker.assets]);
   const [saved] = useState(() => readLaunchDraft());
   const [form, setForm] = useState<CreateForm>(() =>
     saved?.form ? { ...defaultForm(snap), ...saved.form } : defaultForm(snap),
@@ -5839,13 +5725,10 @@ function CreateView({ ctx, onBack }: { ctx: Ctx; onBack: () => void }) {
   const [symbolEdited, setSymbolEdited] = useState(
     saved?.symbolEdited ?? false,
   );
-  const [mode, setMode] = useState<LaunchDraft["mode"]>(saved?.mode ?? "pick");
   const [locked, setLocked] = useState<ReadonlySet<string>>(() => new Set());
   const [stage, setStage] = useState(0);
   const [dir, setDir] = useState<1 | -1>(1);
   const formRef = useRef<HTMLDivElement | null>(null);
-  const [query, setQuery] = useState("");
-  const [pickScope, setPickScope] = useState<"all" | "selected">("all");
   const [pickFilters, setPickFilters] = useState(NO_PICK_FILTERS);
   const [pickView, setPickView] = useState<ViewMode>("list");
   const [pickMenu, setPickMenu] = useState<"sort" | "filter" | null>(null);
@@ -5858,12 +5741,6 @@ function CreateView({ ctx, onBack }: { ctx: Ctx; onBack: () => void }) {
   }>(() => ({ status: saved?.form?.image ? "done" : "idle" }));
   const [sort, setSort] = useState<"cap" | "change" | "name">("cap");
   const [shown, setShown] = useState(PICKER_PAGE);
-  const [rule, setRule] = useState<{
-    size: number;
-    group: Group | "all";
-    weighting: "cap" | "equal";
-    capBps: number;
-  }>({ size: 5, group: "all", weighting: "cap", capBps: 0 });
   const [mining, setMining] = useState<{
     state: "idle" | "mining" | "found" | "unavailable";
     tried: number;
@@ -5880,7 +5757,7 @@ function CreateView({ ctx, onBack }: { ctx: Ctx; onBack: () => void }) {
   const [draftState, setDraftState] = useState<"saved" | "session">("saved");
   const [confirmReset, setConfirmReset] = useState(false);
   const saveDraft = () => {
-    const draft = { form, total, poolPct, symbolEdited, mode } as LaunchDraft;
+    const draft: LaunchDraft = { form, total, poolPct, symbolEdited };
     try {
       window.localStorage.setItem(LAUNCH_DRAFT, JSON.stringify(draft));
       return "saved" as const;
@@ -5900,7 +5777,7 @@ function CreateView({ ctx, onBack }: { ctx: Ctx; onBack: () => void }) {
   // Drafts autosave silently on every change.
   useEffect(() => {
     setDraftState(saveDraft());
-  }, [form, total, poolPct, symbolEdited, mode]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [form, total, poolPct, symbolEdited]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!confirmReset) return;
     const timer = setTimeout(() => setConfirmReset(false), 5000);
@@ -6003,14 +5880,6 @@ function CreateView({ ctx, onBack }: { ctx: Ctx; onBack: () => void }) {
         weight: bpsText(values[i]),
       })),
     });
-  const applyPicks = (rows: Array<{ asset: Address; bps: number }>) => {
-    set({
-      picks: rows
-        .slice(0, MAX_ASSETS)
-        .map((row) => ({ asset: row.asset, weight: bpsText(row.bps) })),
-    });
-    setLocked(new Set());
-  };
   const togglePick = (asset: Address) => {
     const has = form.picks.some((item) => same(item.asset, asset));
     if (!has && form.picks.length >= MAX_ASSETS) return;
@@ -6061,6 +5930,7 @@ function CreateView({ ctx, onBack }: { ctx: Ctx; onBack: () => void }) {
       .toLowerCase(),
   }));
   const matches = assetSearchIndex
+    .filter(({ asset }) => pickScope === "selected" || clanker.visible.includes(low(asset.address)))
     .filter(
       ({ asset }) =>
         (!pickFilters.groups.length ||
@@ -6070,66 +5940,12 @@ function CreateView({ ctx, onBack }: { ctx: Ctx; onBack: () => void }) {
         (!pickFilters.gainers || asset.change > 0),
     )
     .filter(
-      ({ searchText }) =>
-        !q ||
+      ({ asset, searchText }) =>
+        asset.source === "clanker-public-index" || !q ||
         searchText.includes(q),
-    )
-    .sort(
-      (a, b) =>
-        Number(eligible(b.asset)) - Number(eligible(a.asset)) ||
-        (sort === "cap"
-          ? (b.asset.marketCap ?? 0) - (a.asset.marketCap ?? 0)
-          : sort === "change"
-            ? b.asset.change - a.asset.change
-            : a.asset.symbol.localeCompare(b.asset.symbol)),
     )
     .map(({ asset }) => asset);
   const full = form.picks.length >= MAX_ASSETS;
-
-  const ranked = assets
-    .filter(
-      (asset) =>
-        eligible(asset) &&
-        (rule.group === "all" || asset.group === rule.group) &&
-        (asset.marketCap ?? 0) > 0,
-    )
-    .sort((a, b) => (b.marketCap ?? 0) - (a.marketCap ?? 0))
-    .slice(0, rule.size);
-  const ruleBps =
-    rule.weighting === "equal"
-      ? toBps(ranked.map(() => 1))
-      : capWeights(
-          ranked.map((asset) => asset.marketCap ?? 0),
-          rule.capBps,
-        );
-  const ruleApplied =
-    ranked.length > 0 &&
-    ranked.length === form.picks.length &&
-    ranked.every(
-      (asset, i) =>
-        same(form.picks[i].asset, asset.address) &&
-        pctToBps(form.picks[i].weight) === ruleBps[i],
-    );
-
-  const copyable = snap.indexes.filter(
-    (index) => !index.closed && index.assets.length > 0,
-  );
-  const copyRows = (index: IndexState) => {
-    const parts = index.assets.map((asset, i) => ({
-      asset,
-      value: toNum(index.collateral[i] ?? 0n) * assetPrice(snap, asset),
-    }));
-    const keep = parts.filter((part) => {
-      const info = snap.assets[low(part.asset)];
-      return info && eligible(info);
-    });
-    const bps = toBps(keep.map((part) => part.value));
-    return {
-      rows: keep.map((part, i) => ({ asset: part.asset, bps: bps[i] })),
-      skipped: parts.length - keep.length,
-      bps: toBps(parts.map((part) => part.value)),
-    };
-  };
 
   const errorsBySection = plan.errors.map((code) => ({
     code,
@@ -6181,13 +5997,12 @@ function CreateView({ ctx, onBack }: { ctx: Ctx; onBack: () => void }) {
     setTotal(LAUNCH_SIZE_DEFAULT);
     setPoolPct(LAUNCH_POOL_DEFAULT);
     setSymbolEdited(false);
-    setMode("pick");
     setLocked(new Set());
   };
 
   const pickScoped = matches.filter(
     (asset) =>
-      pickScope === "all" ||
+      pickScope !== "selected" ||
       form.picks.some((item) => same(item.asset, asset.address)),
   );
   useEffect(() => {
@@ -6254,7 +6069,6 @@ function CreateView({ ctx, onBack }: { ctx: Ctx; onBack: () => void }) {
   const secTitle = (n: number, key: LaunchSection, right?: ReactNode) => (
     <div className="flex flex-wrap items-start justify-between gap-2">
       <div className="flex items-start gap-2">
-        <FusionMark className="mt-0.5 h-5 w-5 shrink-0 text-[var(--fusion-accent,#D0FF00)]" />
         <h3 className="text-base font-bold leading-snug">
           <SecNo n={n} />
           {ui.t(`launch.sec.${key}`)}
@@ -6313,8 +6127,8 @@ function CreateView({ ctx, onBack }: { ctx: Ctx; onBack: () => void }) {
         }
       </style>
       <Section first>
-        <div className="flex items-center gap-2">
-          <FusionMark className="h-6 w-6 shrink-0 text-[var(--fusion-accent,#D0FF00)]" />
+        <div className="flex items-center gap-2.5">
+          <BrandTile />
           <h2 className="text-2xl font-black leading-tight">
             {ui.t("create.title")}
           </h2>
@@ -6447,12 +6261,12 @@ function CreateView({ ctx, onBack }: { ctx: Ctx; onBack: () => void }) {
                     </p>
                   ) : null}
                   {form.image ? (
-                    <p className="break-all font-mono text-[11px] text-[#7C827C]">
+                    <p className="text-[11px] text-[#7C827C]">
                       <Check
                         aria-hidden="true"
                         className={cx("mr-1 inline h-3 w-3", ACCENT_TEXT)}
                       />
-                      {form.image}
+                      {ui.t("launch.image.done")}
                     </p>
                   ) : null}
                   <div className="flex gap-2 pt-1">
@@ -6598,9 +6412,11 @@ function CreateView({ ctx, onBack }: { ctx: Ctx; onBack: () => void }) {
           <>
             <Section>
               <div id="launch-assets">
+                <p className="mb-3 text-xs text-[#9BA19A]">Clanker assets on Base · Select tokens for your portfolio. Trading routes are verified before launch.</p>
+                {clanker.loading && <p role="status" className="mb-3 text-sm">Loading Clanker assets…</p>}
+                {clanker.error && <div role="alert" className="mb-3 text-sm text-[#FF9AA6]">{clanker.error} <button type="button" onClick={clanker.retry} className="underline">Retry</button></div>}
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
                   <div className="flex items-start gap-2">
-                    <FusionMark className="mt-0.5 h-5 w-5 shrink-0 text-[var(--fusion-accent,#D0FF00)]" />
                     <h3
                       className="text-base font-bold leading-snug"
                       title={ui.t("create.pickHint", { max: MAX_ASSETS })}
@@ -6626,218 +6442,14 @@ function CreateView({ ctx, onBack }: { ctx: Ctx; onBack: () => void }) {
                       max: MAX_ASSETS,
                     })}
                   </span>
-                  <span className="ml-auto flex flex-wrap items-center gap-1.5">
-                    <button
-                      type="button"
-                      aria-pressed={mode === "index"}
-                      onClick={() =>
-                        setMode(mode === "index" ? "pick" : "index")
-                      }
-                      className={toolBtn}
-                    >
-                      <Landmark aria-hidden="true" className="h-3.5 w-3.5" />
-                      {ui.t("launch.mode.index")}
-                    </button>
-                    <button
-                      type="button"
-                      aria-pressed={mode === "copy"}
-                      onClick={() => setMode(mode === "copy" ? "pick" : "copy")}
-                      className={toolBtn}
-                    >
-                      <Layers aria-hidden="true" className="h-3.5 w-3.5" />
-                      {ui.t("launch.mode.copy")}
-                    </button>
-                  </span>
                 </div>
-                {mode === "index" ? (
-                  <div className="mt-3 space-y-3">
-                    <div className="grid gap-3 sm:grid-cols-2">
-                      <div>
-                        <p className="mb-1.5 text-xs text-[#9BA19A]">
-                          {ui.t("launch.index.size")}
-                        </p>
-                        <ChipRow
-                          label={ui.t("launch.index.size")}
-                          value={rule.size}
-                          options={INDEX_SIZES}
-                          onChange={(size) => setRule({ ...rule, size })}
-                          format={(n) => ui.t("launch.index.top", { n })}
-                        />
-                      </div>
-                      <div>
-                        <p className="mb-1.5 text-xs text-[#9BA19A]">
-                          {ui.t("launch.index.universe")}
-                        </p>
-                        <ChipRow
-                          label={ui.t("launch.index.universe")}
-                          value={rule.group}
-                          options={["all", ...GROUPS] as Array<Group | "all">}
-                          onChange={(group) => setRule({ ...rule, group })}
-                          format={(g) =>
-                            g === "all"
-                              ? ui.t("launch.all")
-                              : ui.t(`group.${g}`)
-                          }
-                        />
-                      </div>
-                      <div>
-                        <p className="mb-1.5 text-xs text-[#9BA19A]">
-                          {ui.t("launch.index.weighting")}
-                        </p>
-                        <ChipRow
-                          label={ui.t("launch.index.weighting")}
-                          value={rule.weighting}
-                          options={["cap", "equal"] as Array<"cap" | "equal">}
-                          onChange={(weighting) =>
-                            setRule({ ...rule, weighting })
-                          }
-                          format={(w) =>
-                            ui.t(
-                              w === "cap"
-                                ? "launch.index.byCap"
-                                : "launch.index.equal",
-                            )
-                          }
-                        />
-                      </div>
-                      {rule.weighting === "cap" ? (
-                        <div>
-                          <p className="mb-1.5 text-xs text-[#9BA19A]">
-                            {ui.t("launch.index.cap")}
-                          </p>
-                          <ChipRow
-                            label={ui.t("launch.index.cap")}
-                            value={rule.capBps}
-                            options={INDEX_CAPS_BPS.filter(
-                              (c) => c === 0 || c * rule.size >= 10_000,
-                            )}
-                            onChange={(capBps) => setRule({ ...rule, capBps })}
-                            format={(c) =>
-                              c === 0
-                                ? ui.t("launch.index.noCap")
-                                : `${c / 100}%`
-                            }
-                          />
-                        </div>
-                      ) : null}
-                    </div>
-                    {ranked.length === 0 ? (
-                      <p className="text-sm text-[#9BA19A]">
-                        {ui.t("launch.index.empty")}
-                      </p>
-                    ) : (
-                      <ol className="divide-y divide-white/[0.06] border border-white/10">
-                        {ranked.map((asset, i) => (
-                          <li
-                            key={asset.address}
-                            className="grid grid-cols-[24px_minmax(0,1fr)_auto_64px] items-center gap-3 px-3 py-2 text-sm"
-                          >
-                            <span className="font-mono text-xs text-[#7C827C]">
-                              {i + 1}
-                            </span>
-                            <span className="min-w-0 truncate font-semibold">
-                              {asset.symbol}{" "}
-                              <span className="font-normal text-[#7C827C]">
-                                {assetLongName(ui, asset)}
-                              </span>
-                            </span>
-                            <span className="font-mono text-xs text-[#9BA19A]">
-                              {assetPriceText(asset.price)}
-                            </span>
-                            <span className="text-right font-mono font-bold">
-                              {bpsText(ruleBps[i])}%
-                            </span>
-                          </li>
-                        ))}
-                      </ol>
-                    )}
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <p className="text-xs leading-5 text-[#7C827C]">
-                        {ui.t("launch.index.note")}
-                      </p>
-                      <Button
-                        data-fusion-btn="primary"
-                        size="sm"
-                        disabled={ranked.length === 0 || ruleApplied}
-                        onClick={() =>
-                          applyPicks(
-                            ranked.map((asset, i) => ({
-                              asset: asset.address,
-                              bps: ruleBps[i],
-                            })),
-                          )
-                        }
-                      >
-                        {ruleApplied
-                          ? ui.t("launch.index.applied")
-                          : ui.t("launch.index.use", { n: ranked.length })}
-                      </Button>
-                    </div>
-                  </div>
-                ) : null}
-                {mode === "copy" ? (
-                  <div className="mt-3 space-y-2">
-                    <p className="text-xs leading-5 text-[#9BA19A]">
-                      {ui.t("launch.copy.hint")}
-                    </p>
-                    <ul className="divide-y divide-white/[0.06] border border-white/10">
-                      {copyable.map((index) => {
-                        const copy = copyRows(index);
-                        return (
-                          <li
-                            key={index.token}
-                            className="flex flex-wrap items-center gap-3 px-3 py-2.5"
-                          >
-                            <span className="min-w-[7rem] flex-1">
-                              <span className="block text-sm font-semibold">
-                                {index.symbol}{" "}
-                                <span className="font-normal text-[#7C827C]">
-                                  {indexName(ui, index)}
-                                </span>
-                              </span>
-                              <span className="mt-1.5 block w-full max-w-[220px]">
-                                <BasketBar
-                                  weights={copy.bps.map((b) => b / 10_000)}
-                                />
-                              </span>
-                              {copy.skipped ? (
-                                <span className="mt-1 block text-xs text-[#F0B90B]">
-                                  {ui.t("launch.copy.skipped", {
-                                    n: copy.skipped,
-                                  })}
-                                </span>
-                              ) : null}
-                            </span>
-                            <span className="text-xs text-[#7C827C]">
-                              {ui.t("create.reviewBasketValue", {
-                                n: index.assets.length,
-                              })}
-                            </span>
-                            <Button
-                              data-fusion-btn="secondary"
-                              size="sm"
-                              variant="outline"
-                              disabled={!copy.rows.length}
-                              onClick={() => {
-                                applyPicks(copy.rows);
-                                setMode("pick");
-                              }}
-                            >
-                              {ui.t("launch.copy.use")}
-                            </Button>
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  </div>
-                ) : null}
                 <div className="mt-3 flex items-center gap-2">
                   <div
                     role="group"
                     aria-label={ui.t("launch.sec.assets")}
-                    className="flex shrink-0 gap-1"
+                    className="flex shrink-0 flex-wrap gap-1"
                   >
-                    {(["all", "selected"] as const).map((id) => (
+                    {(["all", "selected", "clanckr", "trending"] as const).map((id) => (
                       <button
                         key={id}
                         type="button"
@@ -6850,48 +6462,13 @@ function CreateView({ ctx, onBack }: { ctx: Ctx; onBack: () => void }) {
                         ) : (
                           <Check aria-hidden="true" className="h-3.5 w-3.5" />
                         )}
-                        {ui.t(`launch.pickScope.${id}`)}
+                        {id === "clanckr" ? "Clanckr" : id === "trending" ? "Trending" : ui.t(`launch.pickScope.${id}`)}
                         {id === "selected" ? (
                           <span className="font-bold">{form.picks.length}</span>
                         ) : null}
                       </button>
                     ))}
                   </div>
-                  {form.picks.length ? (
-                    <div
-                      aria-label={ui.t("launch.selected")}
-                      className="flex min-w-0 flex-1 gap-1.5 overflow-x-auto"
-                    >
-                      {form.picks.map((item, i) => {
-                        const info = snap.assets[low(item.asset)];
-                        return (
-                          <button
-                            key={item.asset}
-                            type="button"
-                            onClick={() => togglePick(item.asset)}
-                            title={`${ui.t("create.remove")}: ${info?.symbol ?? ""}`}
-                            className="flex h-9 shrink-0 items-center gap-1.5 border border-white/15 bg-black/30 pl-1 pr-1.5 font-mono text-xs font-bold hover:border-white/30"
-                          >
-                            <span
-                              aria-hidden="true"
-                              className={cx(
-                                "h-full w-1",
-                                SHADES[i % SHADES.length],
-                              )}
-                            />
-                            {info?.symbol ?? "?"}
-                            <X
-                              aria-hidden="true"
-                              className="h-3 w-3 text-[#9BA19A]"
-                            />
-                            <span className="sr-only">
-                              {ui.t("create.remove")}
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  ) : null}
                 </div>
                 <div
                   ref={pickToolbarRef}
@@ -6899,6 +6476,7 @@ function CreateView({ ctx, onBack }: { ctx: Ctx; onBack: () => void }) {
                 >
                   <Input
                     aria-label={ui.t("launch.searchLabel")}
+                    maxLength={64}
                     placeholder={ui.t("launch.search", { n: assets.length })}
                     autoComplete="off"
                     value={query}
@@ -6908,23 +6486,7 @@ function CreateView({ ctx, onBack }: { ctx: Ctx; onBack: () => void }) {
                     }}
                     className="h-9 min-w-[180px] flex-1"
                   />
-                  <button
-                    type="button"
-                    aria-haspopup="menu"
-                    aria-expanded={pickMenu === "sort"}
-                    onClick={() =>
-                      setPickMenu(pickMenu === "sort" ? null : "sort")
-                    }
-                    className={toolBtn}
-                  >
-                    <ArrowDownUp aria-hidden="true" className="h-3.5 w-3.5" />
-                    <PickSortIcon
-                      aria-hidden="true"
-                      className={cx("h-3.5 w-3.5", ACCENT_TEXT)}
-                    />
-                    {ui.t(`launch.sort.${sort}`)}
-                    <ChevronDown aria-hidden="true" className="h-3.5 w-3.5" />
-                  </button>
+                  <span className="px-3 text-xs font-bold text-lime-300">{feed === "trending" ? "Trending" : "Newest first"}</span>
                   <button
                     type="button"
                     aria-haspopup="dialog"
@@ -6945,78 +6507,6 @@ function CreateView({ ctx, onBack }: { ctx: Ctx; onBack: () => void }) {
                       </span>
                     ) : null}
                   </button>
-                  <div
-                    role="group"
-                    aria-label={ui.t("discover.view")}
-                    className="flex h-11 items-center border border-white/15 bg-black/30 lg:h-9"
-                  >
-                    <button
-                      type="button"
-                      aria-pressed={pickView === "list"}
-                      aria-label={ui.t("discover.viewList")}
-                      onClick={() => setPickView("list")}
-                      className={cx(
-                        "-my-px grid h-11 w-11 place-items-center lg:h-9 lg:w-9",
-                        pickView === "list"
-                          ? ACCENT_TEXT
-                          : "text-[#9BA19A] hover:text-white",
-                      )}
-                    >
-                      <LayoutList aria-hidden="true" className="h-4 w-4" />
-                    </button>
-                    <span aria-hidden="true" className="h-4 w-px bg-white/15" />
-                    <button
-                      type="button"
-                      aria-pressed={pickView === "grid"}
-                      aria-label={ui.t("discover.viewGrid")}
-                      onClick={() => setPickView("grid")}
-                      className={cx(
-                        "-my-px grid h-11 w-11 place-items-center lg:h-9 lg:w-9",
-                        pickView === "grid"
-                          ? ACCENT_TEXT
-                          : "text-[#9BA19A] hover:text-white",
-                      )}
-                    >
-                      <LayoutGrid aria-hidden="true" className="h-4 w-4" />
-                    </button>
-                  </div>
-                  {pickMenu === "sort" ? (
-                    <div
-                      role="menu"
-                      className="absolute right-0 top-full z-30 mt-2 w-[220px] border-2 border-white/80 bg-[#0A0C0B] p-1 shadow-[4px_4px_0_var(--fusion-accent,#D0FF00)]"
-                    >
-                      {(["cap", "change", "name"] as const).map((key) => {
-                        const Icon = PICK_SORT_ICONS[key];
-                        return (
-                          <button
-                            key={key}
-                            type="button"
-                            role="menuitemradio"
-                            aria-checked={sort === key}
-                            onClick={() => {
-                              setSort(key);
-                              setPickMenu(null);
-                            }}
-                            className={cx(
-                              "flex w-full items-center gap-3 px-3 py-2.5 text-left text-sm font-semibold hover:bg-white/[0.06]",
-                              sort === key && ACCENT_TEXT,
-                            )}
-                          >
-                            <Icon
-                              aria-hidden="true"
-                              className="h-4 w-4 shrink-0"
-                            />
-                            <span className="flex-1">
-                              {ui.t(`launch.sort.${key}`)}
-                            </span>
-                            {sort === key ? (
-                              <Check aria-hidden="true" className="h-4 w-4" />
-                            ) : null}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  ) : null}
                   {pickMenu === "filter" ? (
                     <div
                       role="dialog"
@@ -7150,156 +6640,11 @@ function CreateView({ ctx, onBack }: { ctx: Ctx; onBack: () => void }) {
                   ) : null}
                 </div>
 
-                <div
-                  role="list"
-                  ref={pickViewportRef}
-                  className={cx(
-                    "mt-3 max-h-[460px] overflow-y-auto border border-white/10",
-                    pickView === "grid" &&
-                      "grid grid-cols-2 gap-2 p-2 sm:grid-cols-3 lg:grid-cols-4",
-                  )}
-                >
-                  {pickScoped.length === 0 ? (
-                    <p className="col-span-full p-4 text-sm text-[#9BA19A]">
-                      {ui.t(
-                        pickScope === "selected"
-                          ? "launch.weights.empty"
-                          : "launch.noMatch",
-                      )}
-                    </p>
-                  ) : null}
-                  {pickScoped.slice(0, shown).map((asset) => {
-                    const picked = form.picks.some((item) =>
-                      same(item.asset, asset.address),
-                    );
-                    const blocked = !eligible(asset);
-                    const off = blocked || (!picked && full);
-                    const box = (
-                      <span
-                        aria-hidden="true"
-                        className={cx(
-                          "grid h-4 w-4 shrink-0 place-items-center border",
-                          picked
-                            ? cx(
-                                ACCENT_BORDER,
-                                "bg-[var(--fusion-accent,#D0FF00)] text-[#070808]",
-                              )
-                            : "border-white/30",
-                        )}
-                      >
-                        {picked ? <Check className="h-3 w-3" /> : null}
-                      </span>
-                    );
-                    if (pickView === "grid") {
-                      return (
-                        <button
-                          key={asset.address}
-                          type="button"
-                          role="checkbox"
-                          aria-checked={picked}
-                          disabled={off}
-                          onClick={() => togglePick(asset.address)}
-                          className={cx(
-                            "flex flex-col gap-2 border p-2.5 text-left",
-                            R_CTRL,
-                            picked
-                              ? cx(ACCENT_BORDER, "bg-white/[0.06]")
-                              : "border-white/10 hover:border-white/25",
-                            off && "cursor-not-allowed opacity-50",
-                          )}
-                        >
-                          <span className="flex items-center justify-between gap-2">
-                            <TokenAvatar
-                              seed={asset.address}
-                              symbol={asset.symbol}
-                              size="sm"
-                              src={asset.logoURI}
-                            />
-                            {box}
-                          </span>
-                          <span className="min-w-0">
-                            <span className="block truncate text-sm font-bold">
-                              {asset.symbol}
-                            </span>
-                            <span className="block truncate text-[11px] text-[#7C827C]">
-                              {blocked
-                                ? ui.t(
-                                    `eligibility.${asset.issue ?? "loading"}`,
-                                  )
-                                : assetLongName(ui, asset)}
-                            </span>
-                          </span>
-                          <span className="flex items-center justify-between font-mono text-[11px]">
-                            <span className="text-[#9BA19A]">
-                              {assetPriceText(asset.price)}
-                            </span>
-                            <span
-                              className={
-                                asset.change >= 0 ? ui.upText : ui.downText
-                              }
-                            >
-                              {ui.f.pct(asset.change)}
-                            </span>
-                          </span>
-                        </button>
-                      );
-                    }
-                    return (
-                      <button
-                        key={asset.address}
-                        type="button"
-                        role="checkbox"
-                        aria-checked={picked}
-                        disabled={off}
-                        onClick={() => togglePick(asset.address)}
-                        className={cx(
-                          "grid w-full grid-cols-[20px_28px_minmax(0,1fr)_auto] items-center gap-3 border-b border-white/[0.06] px-3 py-2 text-left last:border-b-0 sm:grid-cols-[20px_28px_minmax(0,1fr)_96px_72px]",
-                          picked ? "bg-white/[0.06]" : "hover:bg-white/[0.03]",
-                          off && "cursor-not-allowed opacity-50",
-                        )}
-                      >
-                        {box}
-                        <TokenAvatar
-                          seed={asset.address}
-                          symbol={asset.symbol}
-                          size="xs"
-                          src={asset.logoURI}
-                        />
-                        <span className="min-w-0">
-                          <span className="block truncate text-sm font-semibold">
-                            {asset.symbol}
-                          </span>
-                          <span className="block truncate text-xs text-[#7C827C]">
-                            {blocked
-                              ? ui.t(`eligibility.${asset.issue ?? "loading"}`)
-                              : `${assetLongName(ui, asset)} · ${ui.t(`group.${asset.group}`)}`}
-                          </span>
-                        </span>
-                        <span className="text-right font-mono text-xs text-[#9BA19A]">
-                          {assetPriceText(asset.price)}
-                        </span>
-                        <span
-                          className={cx(
-                            "hidden text-right font-mono text-xs sm:block",
-                            asset.change >= 0 ? ui.upText : ui.downText,
-                          )}
-                        >
-                          {ui.f.pct(asset.change)}
-                        </span>
-                      </button>
-                    );
-                  })}
-                  {pickScoped.length > shown ? (
-                    <div
-                      ref={pickEndRef}
-                      aria-hidden="true"
-                      className="col-span-full h-2"
-                    />
-                  ) : null}
-                </div>
+                <ClankerTrendingTable key={pickScope + query} feedLabel={pickScope === "selected" ? "selected" : feed === "trending" ? "trending" : "recent"} assets={pickScoped} selected={form.picks.map(item => item.asset)} toggle={togglePick} full={full} loading={clanker.loading} error={clanker.error} hasMore={pickScope !== "selected" && clanker.hasMore} loadMore={clanker.loadMore} />
                 <p className="mt-2 text-xs leading-5 text-[#7C827C]">
-                  {ui.t("create.eligibilityRule")}
+                  Selection saves a portfolio draft. Live pricing and launch execution are not connected to this form yet.
                 </p>
+                {pickScope !== "selected" && clanker.hasMore && <button type="button" disabled={clanker.loading} onClick={clanker.loadMore} className="mt-3 border border-white/20 px-4 py-2 text-sm">Load more Clanker assets</button>}
               </div>
             </Section>
             {form.picks.length ? (
@@ -7311,7 +6656,6 @@ function CreateView({ ctx, onBack }: { ctx: Ctx; onBack: () => void }) {
                 <Section>
                   <div id="launch-weights">
                     <div className="flex items-start gap-2">
-                      <FusionMark className="mt-0.5 h-5 w-5 shrink-0 text-[var(--fusion-accent,#D0FF00)]" />
                       <h3 className="text-base font-bold leading-snug">
                         {ui.t("launch.sec.weights")}
                         {sectionBad("weights") ? (
@@ -7712,7 +7056,6 @@ function CreateView({ ctx, onBack }: { ctx: Ctx; onBack: () => void }) {
           <Section className="space-y-4">
             <div id="launch-summary" className="space-y-4">
               <div className="flex items-center gap-3">
-                <FusionMark className="h-5 w-5 shrink-0 text-[var(--fusion-accent,#D0FF00)]" />
                 {form.imagePreview ? (
                   <img
                     src={form.imagePreview}
