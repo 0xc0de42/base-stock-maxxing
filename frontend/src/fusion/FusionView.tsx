@@ -1,17 +1,25 @@
 "use client";
+import { h0Rows, marketMark, tokenAmount, totalBacking, type H0Token } from "./live/h0";
+import { originalV5FixedFields } from "./live/originalLaunch";
+import { OriginalLaunchReview } from "./live/OriginalLaunchReview";
+import { H0MarketDetail, NestedFusionDisclosure } from "./live/H0MarketDetail";
+import { activityKey, readActivity } from "./live/activity";
 import * as fusionCore from "./core";
 import * as fusionConfig from "./config";
 import { useFusionSnapshot } from "./useSnapshot";
 import { ClankerTrendingTable } from "./ClankerTrendingTable";
-import { useClankerAssets } from "./useClankerAssets";
+import { registryAssets } from "./registryAssets";
+import { CLANKER_PAGE_SIZE, CLANKER_BUFFER_SIZE, useClankerAssets } from "./useClankerAssets";
 import type { FusionRuntime } from "./ports";
 import { Alert,Button,Input,StatusBadge,TxButton,type TxButtonState } from "@/src/ui";
 import {
   Activity,
+  ArrowDown,
   ArrowDownUp,
   ArrowLeft,
   ArrowRightLeft,
   ArrowUp,
+  ArrowUpDown,
   Check,
   ChevronDown,
   ChevronRight,
@@ -2062,53 +2070,58 @@ function TraderMark({ address }: { address: string }) {
   );
 }
 
-function TickerTape({ ctx }: { ctx: Ctx }) {
-  const { ui, snap, now } = ctx;
-  const trades = snap.indexes
-    .flatMap((index) =>
-      (index.tape ?? []).map((trade) => ({ ...trade, index })),
-    )
-    .sort((a, z) => z.at - a.at)
-    .slice(0, 24);
-  if (trades.length < 4) return null;
+const NEWS_COUNT = 10;
+
+/** News bar: the top trending Clanker tokens and their stats, sliding right to left. */
+function TrendingNewsBar({ ctx }: { ctx: Ctx }) {
+  const { ui } = ctx;
+  const catalog = useClankerAssets("", "trending");
+  const top = catalog.visible
+    .slice(0, NEWS_COUNT)
+    .map((key) => catalog.assets[key])
+    .filter(Boolean);
+  if (!top.length) return null;
   const run = (copy: boolean) =>
-    trades.map((trade, i) => (
-      <button
-        key={i}
-        type="button"
-        tabIndex={copy ? -1 : undefined}
-        onClick={() => ctx.open(trade.index.token)}
-        className="flex shrink-0 items-center gap-2 border-r border-white/[0.07] px-4 font-mono text-[11px] leading-5 hover:bg-white/[0.03]"
-      >
-        <span
-          className={cx(
-            "font-bold uppercase",
-            trade.side === "buy" ? ui.upText : ui.downText,
-          )}
+    top.map((asset, i) => {
+      const change = asset.trending?.changes?.[3];
+      const volume = asset.trending?.volume;
+      return (
+        <a
+          key={asset.address}
+          href={`https://www.clanker.world/clanker/${asset.address}`}
+          target="_blank"
+          rel="noopener noreferrer"
+          tabIndex={copy ? -1 : undefined}
+          className="flex shrink-0 items-center gap-2 border-r border-white/[0.07] px-4 font-mono text-[11px] leading-5 hover:bg-white/[0.03]"
         >
-          {ui.t(`trade.${trade.side}`)}
-        </span>
-        <span className="font-bold text-white">{trade.index.symbol}</span>
-        <span className="text-[#D4D4D4]">{ui.f.usd(toNum(trade.usd))}</span>
-        <span className="text-[#7C827C]">
-          {shortAddress(trade.trader)} ·{" "}
-          {ui.t("time.ago", { time: ui.f.duration(now - trade.at) })}
-        </span>
-      </button>
-    ));
+          <span className={cx("font-bold", ACCENT_TEXT)}>#{i + 1}</span>
+          <span className="font-bold text-white">{asset.symbol}</span>
+          <span className="text-[#D4D4D4]">
+            {asset.price == null ? "—" : ui.f.price(asset.price)}
+          </span>
+          <span className={change == null ? "text-[#9BA19A]" : toneText(ui, change)}>
+            {change == null ? "—" : ui.f.pct(change / 100)}
+          </span>
+          <span className="text-[#7C827C]">
+            {ui.t("news.vol")} {volume == null ? "—" : ui.f.big(volume)} ·{" "}
+            {ui.t("news.mcap")} {asset.marketCap == null ? "—" : ui.f.big(asset.marketCap)}
+          </span>
+        </a>
+      );
+    });
   return (
     <div
       role="region"
-      aria-label={ui.t("tape.label")}
+      aria-label={ui.t("news.label")}
       data-fusion-tape=""
       className="overflow-hidden border-b border-white/[0.07] bg-black/40 py-1.5"
-      style={{ "--fusion-tape-dur": `${trades.length * 4}s` } as CSSProperties}
+      style={{ "--fusion-tape-dur": `${top.length * 6}s` } as CSSProperties}
     >
       <style>
         {
           // Keep the animation in CSS, not an inline style: an inline `animation` shorthand resets
           // animation-play-state and beats the hover rule, which is what broke pause-on-hover before.
-          "@keyframes ifi-tape{from{transform:translateX(0)}to{transform:translateX(-50%)}}[data-fusion-tape-run]{animation:ifi-tape var(--fusion-tape-dur,96s) linear infinite}[data-fusion-tape]:hover [data-fusion-tape-run],[data-fusion-tape]:focus-within [data-fusion-tape-run]{animation-play-state:paused}@media (prefers-reduced-motion:reduce){[data-fusion-tape-run]{animation:none!important}}"
+          "@keyframes ifi-tape{from{transform:translateX(0)}to{transform:translateX(-50%)}}[data-fusion-tape-run]{animation:ifi-tape var(--fusion-tape-dur,60s) linear infinite}[data-fusion-tape]:hover [data-fusion-tape-run],[data-fusion-tape]:focus-within [data-fusion-tape-run]{animation-play-state:paused}@media (prefers-reduced-motion:reduce){[data-fusion-tape-run]{animation:none!important}[data-fusion-tape]{overflow-x:auto}}"
         }
       </style>
       <div data-fusion-tape-run="" className="flex w-max">
@@ -2245,6 +2258,7 @@ interface Ctx {
   ui: Ui;
   snap: Snapshot;
   backend: Backend;
+  liveBackend?: FusionRuntime["liveBackend"];
   wallet: WalletView;
   notify: Notify;
   now: number;
@@ -2279,17 +2293,8 @@ function useTx(ctx: Ctx) {
 
 // ───────────────────────────── discover ─────────────────────────────
 
-type SortKey = "trending" | "growth" | "new" | "mcap" | "change";
 
-const SORTS: SortKey[] = ["trending", "growth", "new", "mcap", "change"];
-
-const SORT_ICONS: Record<SortKey, typeof Flame> = {
-  trending: Flame,
-  growth: TrendingUp,
-  new: Sparkles,
-  mcap: Landmark,
-  change: Activity,
-};
+type ColumnSort = "market" | "price" | "change" | "mcap" | "vault" | "growth" | "volume" | "holders";
 
 type Scope = "all" | "favorites" | "holdings";
 
@@ -2546,7 +2551,7 @@ function DiscoverStats({ ctx }: { ctx: Ctx }) {
               ACCENT_TEXT,
             )}
           >
-            {ui.f.usd(vaultTotal)}
+            {snap.live ? tokenAmount(totalBacking(snap.live), snap.live.quote) : ui.f.usd(vaultTotal)}
           </p>
         </div>
         <dl className="flex gap-6">
@@ -2555,7 +2560,7 @@ function DiscoverStats({ ctx }: { ctx: Ctx }) {
               {ui.t("discover.markets")}
             </dt>
             <dd className="mt-1 font-mono text-lg font-bold">
-              {ui.f.int(rows.length)}
+              {ui.f.int(snap.live?.markets.length ?? rows.length)}
             </dd>
           </div>
           {hasVolume ? (
@@ -2626,8 +2631,9 @@ function DiscoverView({
 }) {
   const { ui, snap, now, wallet } = ctx;
   const [scope, setScope] = useState<Scope>("all");
-  const [sort, setSort] = useState<SortKey>("trending");
-  const catalog = useClankerAssets("", sort === "new" ? "deployed-at" : "trending");
+  // null keeps the trending feed's own order.
+  const [sort, setSort] = useState<{ key: ColumnSort; dir: "asc" | "desc" } | null>(null);
+  const catalog = useClankerAssets("", "trending");
   const [filters, setFilters] = useState<MarketFilters>(NO_FILTERS);
   const [view, setViewState] = useState<ViewMode>(() => {
     try {
@@ -2646,7 +2652,7 @@ function DiscoverView({
       /* session only */
     }
   };
-  const [menu, setMenu] = useState<"sort" | "filter" | "qb" | null>(null);
+  const [menu, setMenu] = useState<"filter" | "qb" | null>(null);
   const [qb, setQb] = useQuickBuySettings();
   const [buying, setBuying] = useState<string | null>(null);
   const [pendingBuy, setPendingBuy] = useState<Address | null>(null);
@@ -2662,19 +2668,11 @@ function DiscoverView({
   const sentinel = useRef<HTMLLIElement | null>(null);
 
   const user = wallet.isConnected ? snap.user : undefined;
-  const myMarkets = user
+  const myMarkets = snap.live ? snap.live.markets.filter(market => (market.userShares ?? 0n) > 0n).length : user
     ? snap.indexes.filter((index) => (user.shares[low(index.token)] ?? 0n) > 0n)
         .length
     : 0;
-  type TokenRow = Pick<IndexState, "token" | "symbol" | "name" | "nameKey" | "logoURI" | "launchedAt" | "change" | "holders" | "vaultGrowth" | "spark">;
-  const rows = catalog.visible.map(key => catalog.assets[key]).filter(Boolean).map(asset => ({
-    index: { token: asset.address, symbol: asset.symbol, name: asset.name ?? asset.symbol, logoURI: asset.logoURI,
-      launchedAt: asset.trending?.createdAt ? Date.parse(asset.trending.createdAt) / 1000 : 0,
-      change: asset.trending?.changes?.[3] == null ? undefined : asset.trending.changes[3] / 100,
-    } as TokenRow,
-    b: { total: null, weights: [] as number[] }, price: asset.price ?? null,
-    mcap: asset.marketCap ?? null, volume: asset.trending?.volume ?? null,
-  }));
+  const rows = h0Rows(snap.live, catalog.visible.map(key => catalog.assets[key]).filter(Boolean));
   const ageLimit = { any: 0, "1d": DAY, "7d": 7 * DAY, "30d": 30 * DAY }[
     filters.age
   ];
@@ -2692,13 +2690,41 @@ function DiscoverView({
   const scoped = rows.filter(
     (row) => scope !== "favorites" || favs.has(low(row.index.token)),
   );
-  const sorted = scoped.filter(passes).sort((a, z) => {
-    if (sort === "trending" || sort === "growth") return 0;
-    if (sort === "new") return z.index.launchedAt - a.index.launchedAt;
-    const av = sort === "mcap" ? a.mcap : a.index.change;
-    const zv = sort === "mcap" ? z.mcap : z.index.change;
-    return av == null ? (zv == null ? 0 : 1) : zv == null ? -1 : zv - av;
-  });
+  const sortValue = (row: (typeof rows)[number], key: ColumnSort): string | number | null => {
+    switch (key) {
+      case "market": return row.index.symbol.toLowerCase();
+      case "price": return row.price;
+      case "change": return row.index.change ?? null;
+      case "mcap": return row.mcap;
+      case "vault": {
+        const backing = row.market && snap.live ? marketMark(snap.live, row.market)?.backingQuote : undefined;
+        return backing === undefined ? null : Number(backing);
+      }
+      case "growth": return row.index.vaultGrowth ?? null;
+      case "volume": return row.volume;
+      case "holders": return row.index.holders || null;
+    }
+  };
+  const filtered = scoped.filter(passes);
+  const sorted = !sort ? filtered : filtered
+    .map((row, at) => ({ row, at, value: sortValue(row, sort.key) }))
+    .sort((a, z) => {
+      // Empty values stay last in both directions; ties keep the feed order.
+      if (a.value == null || z.value == null)
+        return a.value == null && z.value == null ? a.at - z.at : a.value == null ? 1 : -1;
+      const diff = typeof a.value === "number" && typeof z.value === "number"
+        ? a.value - z.value
+        : String(a.value).localeCompare(String(z.value));
+      return diff ? (sort.dir === "asc" ? diff : -diff) : a.at - z.at;
+    })
+    .map(({ row }) => row);
+  // Numbers start high→low, names A→Z; a third click restores the trending order.
+  const cycleSort = (key: ColumnSort) =>
+    setSort((prev) => {
+      const first = key === "market" ? "asc" : "desc";
+      if (prev?.key !== key) return { key, dir: first };
+      return prev.dir === first ? { key, dir: first === "asc" ? "desc" : "asc" } : null;
+    });
   const activeFilters: Array<{
     key: string;
     label: string;
@@ -2790,7 +2816,7 @@ function DiscoverView({
   }, []);
   const loading = catalog.loading && rows.length === 0;
   const openToken = (token: Address) => window.open(`https://www.clanker.world/clanker/${token}`, "_blank", "noopener,noreferrer");
-  const buyBtn = (index: TokenRow, size: "row" | "card") => (
+  const buyBtn = (index: H0Token, size: "row" | "card") => (
     <button
       type="button"
       data-fusion-qb=""
@@ -2890,9 +2916,27 @@ function DiscoverView({
       .slice(0, 2)
       .map((row) => row.index.token),
   );
-  const head = "text-right";
-  const SortIcon = SORT_ICONS[sort];
-  const star = (index: TokenRow, place: string) => (
+  const colHead = (key: ColumnSort, label: string, right = true) => {
+    const active = sort?.key === key;
+    const Icon = !active ? ArrowUpDown : sort.dir === "asc" ? ArrowUp : ArrowDown;
+    return (
+      <button
+        type="button"
+        onClick={() => cycleSort(key)}
+        aria-label={`${label}${active ? ` · ${sort.dir === "asc" ? "↑" : "↓"}` : ""}`}
+        aria-pressed={active}
+        className={cx(
+          "flex items-center gap-1 uppercase tracking-wide hover:text-white",
+          right && "justify-end",
+          active && "text-white",
+        )}
+      >
+        {label}
+        <Icon aria-hidden="true" className={cx("h-3 w-3 shrink-0", !active && "opacity-40")} />
+      </button>
+    );
+  };
+  const star = (index: H0Token, place: string) => (
     <button
       type="button"
       data-fusion-star=""
@@ -3000,24 +3044,6 @@ function DiscoverView({
             >
               <button
                 type="button"
-                aria-haspopup="menu"
-                aria-expanded={menu === "sort"}
-                onClick={() => setMenu(menu === "sort" ? null : "sort")}
-                className={toolBtn}
-              >
-                <ArrowDownUp aria-hidden="true" className="h-3.5 w-3.5" />
-                <span className="text-[#9BA19A]">
-                  {ui.t("discover.sortBy")}
-                </span>
-                <SortIcon
-                  aria-hidden="true"
-                  className={cx("h-3.5 w-3.5", ACCENT_TEXT)}
-                />
-                {ui.t(`discover.sort.${sort}`)}
-                <ChevronDown aria-hidden="true" className="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
                 aria-haspopup="dialog"
                 aria-expanded={menu === "filter"}
                 onClick={() => setMenu(menu === "filter" ? null : "filter")}
@@ -3083,9 +3109,6 @@ function DiscoverView({
                 <span className={ACCENT_TEXT}>{qb.amount} USD</span>
                 <ChevronDown aria-hidden="true" className="h-3.5 w-3.5" />
               </button>
-              <span className="ml-auto font-mono text-xs text-[#7C827C]">
-                {ui.t("discover.count", { n: ui.f.int(sorted.length) })}
-              </span>
               {menu === "qb" ? (
                 <div
                   role="dialog"
@@ -3133,41 +3156,6 @@ function DiscoverView({
                 </div>
               ) : null}
 
-              {menu === "sort" ? (
-                <div
-                  role="menu"
-                  data-fusion-pop=""
-                  className="absolute left-4 top-full z-30 mt-2 w-[240px] border-2 border-white/80 bg-[#0A0C0B] p-1 shadow-[4px_4px_0_var(--fusion-accent,#D0FF00)]"
-                >
-                  {SORTS.map((key) => {
-                    const Icon = SORT_ICONS[key];
-                    return (
-                      <button
-                        key={key}
-                        type="button"
-                        role="menuitemradio"
-                        aria-checked={sort === key}
-                        onClick={() => {
-                          setSort(key);
-                          setMenu(null);
-                        }}
-                        className={cx(
-                          "flex w-full items-center gap-3 px-3 py-2.5 text-left text-sm font-semibold hover:bg-white/[0.06]",
-                          sort === key && ACCENT_TEXT,
-                        )}
-                      >
-                        <Icon aria-hidden="true" className="h-4 w-4 shrink-0" />
-                        <span className="flex-1">
-                          {ui.t(`discover.sort.${key}`)}
-                        </span>
-                        {sort === key ? (
-                          <Check aria-hidden="true" className="h-4 w-4" />
-                        ) : null}
-                      </button>
-                    );
-                  })}
-                </div>
-              ) : null}
 
               {menu === "filter" ? (
                 <div
@@ -3358,15 +3346,15 @@ function DiscoverView({
                 )}
               >
                 <span>#</span>
-                <span>{ui.t("discover.col.market")}</span>
+                {colHead("market", ui.t("discover.col.market"), false)}
                 <span>{ui.t("qb.label")}</span>
-                <span className={head}>{ui.t("discover.col.price")}</span>
-                <span className={head}>{ui.t("discover.col.change")}</span>
-                <span className={head}>{ui.t("discover.col.mcap")}</span>
-                <span className={head}>{ui.t("discover.col.vault")}</span>
-                <span className={head}>{ui.t("discover.col.growth")}</span>
-                <span className={head}>{ui.t("discover.col.volume")}</span>
-                <span className={head}>{ui.t("discover.col.holders")}</span>
+                {colHead("price", ui.t("discover.col.price"))}
+                {colHead("change", ui.t("discover.col.change"))}
+                {colHead("mcap", ui.t("discover.col.mcap"))}
+                {colHead("vault", ui.t("discover.col.vault"))}
+                {colHead("growth", ui.t("discover.col.growth"))}
+                {colHead("volume", ui.t("discover.col.volume"))}
+                {colHead("holders", ui.t("discover.col.holders"))}
               </div>
             ) : null}
             {loading ? (
@@ -3474,12 +3462,15 @@ function DiscoverView({
             >
               {sorted
                 .slice(0, visible)
-                .map(({ index, b, price, mcap, volume }, i) => {
+                .map(({ index, market, price, mcap, volume, spot, backing }, i) => {
+                  const open = () => market ? ctx.open(index.token) : openToken(index.token);
+                  const rowKey = `${market ? snap.live?.chainId : 8453}:${index.token}`;
                   const change = index.change;
                   const fresh =
                     index.launchedAt > 0 && now - index.launchedAt < 3 * DAY;
                   const tags = (
                     <>
+                      {index.version && <span className="shrink-0 font-mono text-[10px] text-[#9BA19A]" title={`Clanker ${index.version.toUpperCase()}`}>{index.version.toUpperCase()}</span>}
                       {fresh ? (
                         <Sticker tone="new">{ui.t("discover.new")}</Sticker>
                       ) : null}
@@ -3490,10 +3481,10 @@ function DiscoverView({
                   );
                   if (view === "grid") {
                     return (
-                      <li key={index.token} className="group relative">
+                      <li key={rowKey} className="group relative">
                         <button
                           type="button"
-                          onClick={() => openToken(index.token)}
+                          onClick={open}
                           className={cx(
                             "flex h-full w-full flex-col overflow-hidden border border-white/10 text-left transition-colors hover:bg-white/[0.03]",
                             R_CTRL,
@@ -3539,7 +3530,7 @@ function DiscoverView({
                                   {ui.t("discover.col.vault")}{" "}
                                 </span>
                                 <span className={ACCENT_TEXT}>
-                                  {"—"}
+                                  {backing ?? "—"}
                                 </span>
                               </span>
                               <span className="text-[#7C827C]">
@@ -3561,7 +3552,7 @@ function DiscoverView({
                   }
                   return (
                     <li
-                      key={index.token}
+                      key={rowKey}
                       className={cx(
                         "group relative grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 py-3 pl-11 pr-4 transition-colors hover:bg-white/[0.03]",
                         TABLE_COLS,
@@ -3569,7 +3560,7 @@ function DiscoverView({
                     >
                       <button
                         type="button"
-                        onClick={() => openToken(index.token)}
+                        onClick={open}
                         aria-label={ui.t("discover.open", {
                           market: index.symbol,
                         })}
@@ -3607,7 +3598,7 @@ function DiscoverView({
                           </span>
                           <span className="mt-0.5 block truncate font-mono text-[11px] text-[#7C827C] lg:hidden">
                             {ui.t("discover.metaShort", {
-                              vault: "—",
+                              vault: backing ?? "—",
                             })}
                           </span>
                         </span>
@@ -3618,7 +3609,7 @@ function DiscoverView({
                       <span className="flex shrink-0 flex-col items-end gap-1.5 lg:hidden">
                         <span className="flex flex-col items-end font-mono leading-tight">
                           <span className="text-sm font-semibold">
-                            {price === null ? "—" : ui.f.price(price)}
+                            {spot ?? (price === null ? "—" : ui.f.price(price))}
                           </span>
                           <span className={cx("text-xs", toneText(ui, change ?? 0))}>
                             {change === undefined ? "—" : ui.f.pct(change)}
@@ -3627,7 +3618,7 @@ function DiscoverView({
                         {buyBtn(index, "row")}
                       </span>
                       <span className="hidden text-right font-mono text-sm font-semibold lg:block">
-                        {price === null ? "—" : ui.f.price(price)}
+                        {spot ?? (price === null ? "—" : ui.f.price(price))}
                       </span>
                       <span
                         className={cx(
@@ -3655,10 +3646,7 @@ function DiscoverView({
                             ACCENT_TEXT,
                           )}
                         >
-                          {"—"}
-                        </span>
-                        <span className="mt-1 block">
-                          <BasketBar weights={b.weights} />
+                          {backing ?? "—"}
                         </span>
                       </span>
                       <span
@@ -4830,6 +4818,25 @@ function PortfolioView({ ctx, embedded }: { ctx: Ctx; embedded?: boolean }) {
   const { ui, snap, wallet } = ctx;
   const [hidden, setHidden] = useState(false);
   const mask = (text: string) => (hidden ? "••••" : text);
+  if (snap.live && wallet.isWrongNetwork) return <Panel><Button onClick={ctx.switchNetwork}>{ui.t("wallet.switch")}</Button></Panel>;
+  if (snap.live?.account) {
+    const live = snap.live;
+    const held = live.markets.filter(market => (market.userShares ?? 0n) > 0n);
+    const activity = readActivity(activityKey(live.chainId, live.factory, live.account));
+    return <section className="space-y-4 border-t border-white/[0.08] p-4">
+      <h2 className="text-lg font-black">{ui.t("portfolio.title")} · {shortAddress(snap.live.account)}</h2>
+      <div className="grid grid-cols-2 gap-2">
+        <StatBox label={live.quote.symbol} value={tokenAmount(live.quoteBalance, live.quote)} />
+        <StatBox label="Gas" value={tokenAmount(live.nativeBalance, {decimals: 18, symbol: "ETH"})} />
+      </div>
+      <h3 className="font-bold">{ui.t("portfolio.positions")}</h3>
+      {held.length ? held.map(m =>
+        <button type="button" className="block text-left hover:underline" key={m.vault} onClick={() => ctx.open(m.token.address)}>{tokenAmount(m.userShares, m.token)}</button>) : live.warnings.length ? null : <p>{ui.t("portfolio.empty")}</p>}
+      {live.warnings.length > 0 && <p role="status">{ui.t("live.partialMarkets")}</p>}
+      <h3 className="font-bold">{ui.t("portfolio.activity")}</h3>
+      {activity.length ? activity.map(tx => <p key={tx.hash} className="break-all">{tx.kind} · {tx.hash} · {tx.status}</p>) : <p>{ui.t("live.noActivity")}</p>}
+    </section>;
+  }
   if (!wallet.isConnected || !snap.user) {
     return (
       <div
@@ -5102,7 +5109,7 @@ const TAX_CHIPS = ["0", "1", "2", "3", "5", "10"];
 
 const TAX_DAY_CHIPS = ["7", "30", "90", "365"];
 
-const PICKER_PAGE = 40;
+const PICKER_PAGE = CLANKER_PAGE_SIZE + CLANKER_BUFFER_SIZE;
 
 const FEE_KEYS = ["dividends", "lp", "acc", "ret"] as const;
 
@@ -5300,15 +5307,16 @@ function spreadBps(
 }
 
 interface LaunchDraft {
+  selectedAssets?: Record<string, AssetInfo>;
   form: CreateForm;
   total: string;
   poolPct: number;
   symbolEdited: boolean;
 }
 
-function readLaunchDraft(): LaunchDraft | null {
+function readLaunchDraft(key: string): LaunchDraft | null {
   try {
-    const raw = readFusionStorage(LAUNCH_DRAFT);
+    const raw = readFusionStorage(key);
     return raw ? (JSON.parse(raw) as LaunchDraft) : null;
   } catch {
     return null;
@@ -5708,17 +5716,31 @@ function Issues({
 }
 
 function CreateView({ ctx, onBack }: { ctx: Ctx; onBack: () => void }) {
+  const liveMode = ctx.backend.mode === "live";
+  const live = ctx.snap.live;
   const { ui, wallet } = ctx;
   const [query, setQuery] = useState("");
-  const [pickScope, setPickScope] = useState<"all" | "selected" | "clanckr" | "trending">("all");
+  const [pickScope, setPickScope] = useState<"all" | "selected" | "clanckr" | "trending" | "fusion">("all");
   const feed = pickScope === "trending" ? "trending" : "deployed-at";
-  const clanker = useClankerAssets(query, feed);
-  const snap = useMemo(() => ({ ...ctx.snap, assets: clanker.assets,
-    factory: { ...ctx.snap.factory, candidates: Object.values(clanker.assets).map(asset => asset.address) },
-  }), [ctx.snap, clanker.assets]);
-  const [saved] = useState(() => readLaunchDraft());
+  const showRegistry = pickScope === "fusion" || pickScope === "all";
+  const showClanker = pickScope !== "fusion";
+  const clanker = useClankerAssets(showClanker ? query : "", feed);
+  const registry = useMemo(() => registryAssets(ctx.snap.live), [ctx.snap.live]);
+  const registryError = !ctx.snap.live ? "Fusion registry is unavailable."
+    : ctx.snap.live.warnings.some(issue => issue.code === "MARKET_READ_FAILED")
+      ? "Some Fusion portfolios could not be verified." : "";
+  const draftKey = ctx.snap.scope ? `${LAUNCH_DRAFT}:${ctx.snap.scope}` : LAUNCH_DRAFT;
+  const [saved] = useState(() => readLaunchDraft(draftKey));
+  const [selectedMetadata, setSelectedMetadata] = useState(saved?.selectedAssets ?? {});
+  const snap = useMemo(() => {
+    const assets = { ...selectedMetadata, ...clanker.assets };
+    for (const [key, asset] of Object.entries(registry)) {
+      assets[key] = { ...assets[key], ...asset, change: assets[key]?.change ?? asset.change, trending: { ...assets[key]?.trending, ...asset.trending } };
+    }
+    return { ...ctx.snap, assets, factory: { ...ctx.snap.factory, candidates: Object.values(assets).map(asset => asset.address) } };
+  }, [ctx.snap, clanker.assets, registry, selectedMetadata]);
   const [form, setForm] = useState<CreateForm>(() =>
-    saved?.form ? { ...defaultForm(snap), ...saved.form } : defaultForm(snap),
+    ({ ...defaultForm(snap), ...saved?.form, ...(liveMode && originalV5FixedFields) }),
   );
   const [total, setTotal] = useState(saved?.total ?? LAUNCH_SIZE_DEFAULT);
   const [poolPct, setPoolPct] = useState(saved?.poolPct ?? LAUNCH_POOL_DEFAULT);
@@ -5733,8 +5755,6 @@ function CreateView({ ctx, onBack }: { ctx: Ctx; onBack: () => void }) {
   const [pickView, setPickView] = useState<ViewMode>("list");
   const [pickMenu, setPickMenu] = useState<"sort" | "filter" | null>(null);
   const pickToolbarRef = useRef<HTMLDivElement | null>(null);
-  const pickViewportRef = useRef<HTMLDivElement | null>(null);
-  const pickEndRef = useRef<HTMLDivElement | null>(null);
   const [image, setImage] = useState<{
     status: "idle" | "uploading" | "done" | "error";
     error?: string;
@@ -5750,22 +5770,24 @@ function CreateView({ ctx, onBack }: { ctx: Ctx; onBack: () => void }) {
   const [created, setCreated] = useState<Address | null>(null);
   const cancelled = useRef(false);
   const tx = useTx(ctx);
-  const plan = useMemo(() => buildPlan(snap, form), [snap, form]);
+  const plan = useMemo(() => liveMode ? null : buildPlan(snap, form), [liveMode, snap, form]);
   const set = (patch: Partial<CreateForm>) =>
     setForm((prev) => ({ ...prev, ...patch }));
 
   const [draftState, setDraftState] = useState<"saved" | "session">("saved");
   const [confirmReset, setConfirmReset] = useState(false);
   const saveDraft = () => {
-    const draft: LaunchDraft = { form, total, poolPct, symbolEdited };
+    const selectedAssets = Object.fromEntries(form.picks.map(({ asset }) => low(asset))
+      .filter(key => snap.assets[key]).map(key => [key, snap.assets[key]]));
+    const draft: LaunchDraft = { form, total, poolPct, symbolEdited, selectedAssets };
     try {
-      window.localStorage.setItem(LAUNCH_DRAFT, JSON.stringify(draft));
+      window.localStorage.setItem(draftKey, JSON.stringify(draft));
       return "saved" as const;
     } catch {
       // A large image preview can exceed the storage quota: keep everything else.
       try {
         window.localStorage.setItem(
-          LAUNCH_DRAFT,
+          draftKey,
           JSON.stringify({ ...draft, form: { ...form, imagePreview: "" } }),
         );
         return "saved" as const;
@@ -5776,8 +5798,8 @@ function CreateView({ ctx, onBack }: { ctx: Ctx; onBack: () => void }) {
   };
   // Drafts autosave silently on every change.
   useEffect(() => {
-    setDraftState(saveDraft());
-  }, [form, total, poolPct, symbolEdited]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (!created) setDraftState(saveDraft());
+  }, [created, form, total, poolPct, symbolEdited, snap.assets]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!confirmReset) return;
     const timer = setTimeout(() => setConfirmReset(false), 5000);
@@ -5804,7 +5826,7 @@ function CreateView({ ctx, onBack }: { ctx: Ctx; onBack: () => void }) {
   }, [pickMenu]);
   // Token image: preview locally, then pass it to the configured storage adapter.
   const pickImage = async (file: File) => {
-    if (!ctx.backend.uploadImage) {
+    if (!ctx.backend.uploadImage && !liveMode) {
       setImage({status: "error", error: "err.modeNotConfigured"});
       return;
     }
@@ -5823,6 +5845,10 @@ function CreateView({ ctx, onBack }: { ctx: Ctx; onBack: () => void }) {
       reader.readAsDataURL(file);
     });
     set({ imagePreview: preview, image: "" });
+    if (!ctx.backend.uploadImage) {
+      setImage({ status: "done" });
+      return;
+    }
     setImage({ status: "uploading" });
     try {
       const uri = await ctx.backend.uploadImage(file);
@@ -5835,7 +5861,7 @@ function CreateView({ ctx, onBack }: { ctx: Ctx; onBack: () => void }) {
 
   // Prepare a synthetic identifier when the launch page opens.
   const startMining = async () => {
-    if (!snap.factory.identityReady) {
+    if (liveMode || !snap.factory.identityReady) {
       setMining({ state: "unavailable", tried: 0 });
       return;
     }
@@ -5862,7 +5888,7 @@ function CreateView({ ctx, onBack }: { ctx: Ctx; onBack: () => void }) {
     });
   };
   useEffect(() => {
-    void startMining();
+    if (!liveMode) void startMining();
     return () => {
       cancelled.current = true;
     };
@@ -5883,6 +5909,12 @@ function CreateView({ ctx, onBack }: { ctx: Ctx; onBack: () => void }) {
   const togglePick = (asset: Address) => {
     const has = form.picks.some((item) => same(item.asset, asset));
     if (!has && form.picks.length >= MAX_ASSETS) return;
+    setSelectedMetadata(previous => {
+      const next = { ...previous };
+      if (has) delete next[low(asset)];
+      else next[low(asset)] = snap.assets[low(asset)];
+      return next;
+    });
     set({
       picks: has
         ? form.picks.filter((item) => !same(item.asset, asset))
@@ -5916,7 +5948,11 @@ function CreateView({ ctx, onBack }: { ctx: Ctx; onBack: () => void }) {
   const assets = Object.values(snap.assets).filter((asset) => !isUsd(snap, asset.address));
   const eligible = (asset: AssetInfo) => !asset.issue && !!asset.pool;
   const q = query.trim().toLowerCase();
-  const assetSearchIndex = assets.map((asset) => ({
+  const clankerKeys = new Set(showClanker ? clanker.visible : []);
+  const registryKeys = new Set(showRegistry ? Object.keys(registry) : []);
+  const orderedKeys = pickScope === "selected" ? form.picks.map(item => low(item.asset))
+    : [...new Set([...registryKeys, ...clankerKeys])];
+  const assetSearchIndex = orderedKeys.map(key => snap.assets[key]).filter(asset => asset && !isUsd(snap, asset.address)).map((asset) => ({
     asset,
     searchText: [
       asset.symbol,
@@ -5930,7 +5966,6 @@ function CreateView({ ctx, onBack }: { ctx: Ctx; onBack: () => void }) {
       .toLowerCase(),
   }));
   const matches = assetSearchIndex
-    .filter(({ asset }) => pickScope === "selected" || clanker.visible.includes(low(asset.address)))
     .filter(
       ({ asset }) =>
         (!pickFilters.groups.length ||
@@ -5941,13 +5976,13 @@ function CreateView({ ctx, onBack }: { ctx: Ctx; onBack: () => void }) {
     )
     .filter(
       ({ asset, searchText }) =>
-        asset.source === "clanker-public-index" || !q ||
+        pickScope === "selected" || clankerKeys.has(low(asset.address)) || !q ||
         searchText.includes(q),
     )
     .map(({ asset }) => asset);
   const full = form.picks.length >= MAX_ASSETS;
 
-  const errorsBySection = plan.errors.map((code) => ({
+  const errorsBySection = (plan?.errors ?? []).map((code) => ({
     code,
     section: SECTION_OF_ERROR[code] ?? "fees",
   }));
@@ -5975,12 +6010,12 @@ function CreateView({ ctx, onBack }: { ctx: Ctx; onBack: () => void }) {
     if (!wallet.isConnected) return ctx.connect();
     if (wallet.isWrongNetwork) return ctx.switchNetwork();
     const salt = mining.salt;
-    if (!salt) return;
+    if (!salt || !plan) return;
     void tx.run(
       async (onStep) => {
         setCreated(await ctx.backend.create(plan, form, salt, onStep));
         try {
-          window.localStorage.removeItem(LAUNCH_DRAFT);
+          window.localStorage.removeItem(draftKey);
         } catch {
           /* nothing to clear */
         }
@@ -5990,7 +6025,7 @@ function CreateView({ ctx, onBack }: { ctx: Ctx; onBack: () => void }) {
     );
   };
   const startOver = () => {
-    setForm(defaultForm(snap));
+    setForm({ ...defaultForm(snap), ...(liveMode && originalV5FixedFields) });
     setImage({ status: "idle" });
     setPickFilters(NO_PICK_FILTERS);
     setPickScope("all");
@@ -6000,31 +6035,18 @@ function CreateView({ ctx, onBack }: { ctx: Ctx; onBack: () => void }) {
     setLocked(new Set());
   };
 
-  const pickScoped = matches.filter(
-    (asset) =>
-      pickScope !== "selected" ||
-      form.picks.some((item) => same(item.asset, asset.address)),
-  );
+  const pickScoped = matches.slice(0, shown);
+  const localMore = matches.length > shown;
+  const remoteMore = showClanker && pickScope !== "selected" && clanker.hasMore;
+  const hasMore = localMore || (remoteMore && !clanker.error);
+  const pickerError = (showClanker && clanker.error) || (showRegistry && registryError) || "";
+  const loadMore = () => {
+    if (matches.length >= shown) setShown(shown + CLANKER_PAGE_SIZE);
+    if (remoteMore && matches.length < shown + CLANKER_PAGE_SIZE) clanker.loadMore();
+  };
   useEffect(() => {
     setShown(PICKER_PAGE);
   }, [query, pickFilters, pickScope, sort]);
-  useEffect(() => {
-    const root = pickViewportRef.current;
-    const end = pickEndRef.current;
-    if (!root || !end || pickScoped.length <= shown) return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) {
-          setShown((current) =>
-            Math.min(current + PICKER_PAGE, pickScoped.length),
-          );
-        }
-      },
-      { root, rootMargin: "160px 0px" },
-    );
-    observer.observe(end);
-    return () => observer.disconnect();
-  }, [pickScoped.length, shown]);
 
   if (created) {
     return (
@@ -6034,7 +6056,7 @@ function CreateView({ ctx, onBack }: { ctx: Ctx; onBack: () => void }) {
           {ui.t("create.doneTitle", { ticker })}
         </h2>
         <p className="text-sm leading-6 text-[#9BA19A]">
-          {ui.t("create.doneBody")}
+          {liveMode ? `Confirmed portfolio token ${created}` : ui.t("create.doneBody")}
         </p>
         <div className="flex flex-wrap gap-2">
           {created !== ZERO_ADDRESS ? (
@@ -6049,7 +6071,7 @@ function CreateView({ ctx, onBack }: { ctx: Ctx; onBack: () => void }) {
               setCreated(null);
               startOver();
               setMining({ state: "idle", tried: 0 });
-              void startMining();
+              if (!liveMode) void startMining();
             }}
           >
             {ui.t("create.another")}
@@ -6065,7 +6087,7 @@ function CreateView({ ctx, onBack }: { ctx: Ctx; onBack: () => void }) {
       ? ui.t("wallet.switch")
       : ui.t("create.launch");
   const launchDisabled =
-    ready && (!plan.ok || mining.state !== "found" || txBusy(tx.state));
+    ready && (!plan?.ok || mining.state !== "found" || txBusy(tx.state));
   const secTitle = (n: number, key: LaunchSection, right?: ReactNode) => (
     <div className="flex flex-wrap items-start justify-between gap-2">
       <div className="flex items-start gap-2">
@@ -6253,7 +6275,7 @@ function CreateView({ ctx, onBack }: { ctx: Ctx; onBack: () => void }) {
                     <span className={ACCENT_TEXT}>*</span>
                   </p>
                   <p className="text-xs leading-5 text-[#9BA19A]">
-                    {ui.t("launch.image.hint")}
+                    {ui.t(liveMode ? "launch.image.draftHint" : "launch.image.hint")}
                   </p>
                   {image.status === "error" ? (
                     <p className="text-xs text-[#FF9AA6]">
@@ -6412,9 +6434,10 @@ function CreateView({ ctx, onBack }: { ctx: Ctx; onBack: () => void }) {
           <>
             <Section>
               <div id="launch-assets">
-                <p className="mb-3 text-xs text-[#9BA19A]">Clanker assets on Base · Select tokens for your portfolio. Trading routes are verified before launch.</p>
-                {clanker.loading && <p role="status" className="mb-3 text-sm">Loading Clanker assets…</p>}
-                {clanker.error && <div role="alert" className="mb-3 text-sm text-[#FF9AA6]">{clanker.error} <button type="button" onClick={clanker.retry} className="underline">Retry</button></div>}
+                <p className="mb-3 text-xs text-[#9BA19A]">Clanker and Fusion assets on Base · Select tokens for your portfolio. Trading routes are verified before launch.</p>
+                {showClanker && clanker.loading && <p role="status" className="mb-3 text-sm">Loading Clanker assets…</p>}
+                {showClanker && clanker.error && <div role="alert" className="mb-3 text-sm text-[#FF9AA6]">{clanker.error} <button type="button" onClick={clanker.retry} className="underline">Retry</button></div>}
+                {showRegistry && registryError && <div role="alert" className="mb-3 text-sm text-[#FF9AA6]">{registryError} <button type="button" onClick={ctx.refresh} className="underline">Retry</button></div>}
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
                   <div className="flex items-start gap-2">
                     <h3
@@ -6447,9 +6470,9 @@ function CreateView({ ctx, onBack }: { ctx: Ctx; onBack: () => void }) {
                   <div
                     role="group"
                     aria-label={ui.t("launch.sec.assets")}
-                    className="flex shrink-0 flex-wrap gap-1"
+                    className="flex min-w-0 flex-wrap gap-1"
                   >
-                    {(["all", "selected", "clanckr", "trending"] as const).map((id) => (
+                    {(["all", "selected", "clanckr", "trending", "fusion"] as const).map((id) => (
                       <button
                         key={id}
                         type="button"
@@ -6462,7 +6485,7 @@ function CreateView({ ctx, onBack }: { ctx: Ctx; onBack: () => void }) {
                         ) : (
                           <Check aria-hidden="true" className="h-3.5 w-3.5" />
                         )}
-                        {id === "clanckr" ? "Clanckr" : id === "trending" ? "Trending" : ui.t(`launch.pickScope.${id}`)}
+                        {id === "fusion" ? "Fusion" : id === "clanckr" ? "Clanckr" : id === "trending" ? "Trending" : ui.t(`launch.pickScope.${id}`)}
                         {id === "selected" ? (
                           <span className="font-bold">{form.picks.length}</span>
                         ) : null}
@@ -6486,7 +6509,7 @@ function CreateView({ ctx, onBack }: { ctx: Ctx; onBack: () => void }) {
                     }}
                     className="h-9 min-w-[180px] flex-1"
                   />
-                  <span className="px-3 text-xs font-bold text-lime-300">{feed === "trending" ? "Trending" : "Newest first"}</span>
+                  <span className="px-3 text-xs font-bold text-lime-300">{pickScope === "all" && registryKeys.size ? "Fusion and recent" : feed === "trending" ? "Trending" : "Newest first"}</span>
                   <button
                     type="button"
                     aria-haspopup="dialog"
@@ -6640,11 +6663,24 @@ function CreateView({ ctx, onBack }: { ctx: Ctx; onBack: () => void }) {
                   ) : null}
                 </div>
 
-                <ClankerTrendingTable key={pickScope + query} feedLabel={pickScope === "selected" ? "selected" : feed === "trending" ? "trending" : "recent"} assets={pickScoped} selected={form.picks.map(item => item.asset)} toggle={togglePick} full={full} loading={clanker.loading} error={clanker.error} hasMore={pickScope !== "selected" && clanker.hasMore} loadMore={clanker.loadMore} />
+                {form.picks.some(item => registry[low(item.asset)]) && <NestedFusionDisclosure />}
+                <ClankerTrendingTable
+                  key={pickScope + query}
+                  feedLabel={pickScope === "clanckr" ? "recent" : pickScope}
+                  emptyLabel={pickScope === "fusion" && !registryKeys.size ? "No Fusion portfolios registered." : undefined}
+                  assets={pickScoped}
+                  selected={form.picks.map(item => item.asset)}
+                  toggle={togglePick}
+                  full={full}
+                  loading={showClanker && clanker.loading}
+                  error={pickerError}
+                  hasMore={hasMore}
+                  loadMore={loadMore}
+                />
                 <p className="mt-2 text-xs leading-5 text-[#7C827C]">
-                  Selection saves a portfolio draft. Live pricing and launch execution are not connected to this form yet.
+                  Your selections and weights are saved in this draft. Choose “Prepare launch review” in the Review step to check on-chain prices and funding requirements.
                 </p>
-                {pickScope !== "selected" && clanker.hasMore && <button type="button" disabled={clanker.loading} onClick={clanker.loadMore} className="mt-3 border border-white/20 px-4 py-2 text-sm">Load more Clanker assets</button>}
+                {hasMore && <button type="button" disabled={showClanker && clanker.loading} onClick={loadMore} className="mt-3 border border-white/20 px-4 py-2 text-sm">Load more assets</button>}
               </div>
             </Section>
             {form.picks.length ? (
@@ -6699,7 +6735,36 @@ function CreateView({ ctx, onBack }: { ctx: Ctx; onBack: () => void }) {
           </>
         ) : null}
 
-        {stage === 2 ? (
+        {stage === 2 && liveMode && live ? (
+          <Section>
+            <div id="launch-size" className="space-y-3">
+              {secTitle(3, "size")}
+              <Field id="fusion-create-nav" label={`Initial backing per outstanding share (${live.quote.symbol})`}
+                value={form.nav} onChange={nav => set({ nav })} />
+              <Field id="fusion-create-seed" label="Initial outstanding shares"
+                value={form.seed} onChange={seed => set({ seed })} />
+              <Field id="fusion-create-slippage" label="Basket purchase slippage" suffix="%"
+                value={form.slippage} onChange={slippage => set({ slippage })} />
+            </div>
+            <div id="launch-fees" className="mt-5 space-y-3">
+              {secTitle(4, "fees")}
+              <p className="text-sm">V5 taxes are permanent. V5 sets opening liquidity and pays holder rewards in {live.quote.symbol}.</p>
+              <div className="grid gap-3 sm:grid-cols-2">
+                {(["buyTax", "sellTax", "dividends", "acc", "ret"] as const).map(key =>
+                  <Field key={key} id={`fusion-create-${key}`}
+                    label={ui.t(key === "buyTax" || key === "sellTax" ? `create.${key}` : `split.${key}`)}
+                    suffix="%" value={form[key]} onChange={value => set({ [key]: value })} />)}
+                {pctToBps(form.dividends) > 0 && <Field id="fusion-create-min-hold" label={ui.t("create.minHold")}
+                  suffix="%" value={form.minHold} onChange={minHold => set({ minHold })} />}
+                {pctToBps(form.acc) + pctToBps(form.ret) > 0 && <Field id="fusion-create-min-strategy"
+                  label="Minimum strategy balance" suffix={live.quote.symbol} value={form.minStrategy}
+                  onChange={minStrategy => set({ minStrategy })} />}
+              </div>
+            </div>
+          </Section>
+        ) : null}
+
+        {stage === 2 && plan ? (
           <Section>
             <div id="launch-size">
               {secTitle(3, "size")}
@@ -6879,7 +6944,7 @@ function CreateView({ ctx, onBack }: { ctx: Ctx; onBack: () => void }) {
           </Section>
         ) : null}
 
-        {stage === 2 ? (
+        {stage === 2 && plan ? (
           <Section>
             <div id="launch-fees">
               {secTitle(
@@ -7114,6 +7179,17 @@ function CreateView({ ctx, onBack }: { ctx: Ctx; onBack: () => void }) {
                     : ui.t("launch.weights.empty")}
                 </span>
               </button>
+              {liveMode ? (live && ctx.liveBackend ? (
+                <OriginalLaunchReview backend={ctx.liveBackend} snapshot={live} form={form}
+                  account={wallet.address} wrongNetwork={wallet.isWrongNetwork}
+                  onConfirmed={async result => {
+                    if (!result.createdToken) return;
+                    setCreated(result.createdToken);
+                    try { window.localStorage.removeItem(draftKey); } catch { /* Storage is optional. */ }
+                    await ctx.refresh();
+                    ctx.open(result.createdToken);
+                  }} />
+              ) : <Alert tone="warning">Live launch review is unavailable.</Alert>) : plan && <>
               <dl className="border-t border-white/[0.06] pt-2 text-sm">
                 <Row
                   label={ui.t("launch.sum.youPay")}
@@ -7249,6 +7325,7 @@ function CreateView({ ctx, onBack }: { ctx: Ctx; onBack: () => void }) {
                   {txLabel(ui, tx.state, launchLabel)}
                 </TxButton>
               ) : null}
+              </>}
             </div>
           </Section>
         ) : null}
@@ -7461,6 +7538,7 @@ export function FusionView({runtime}: {runtime: FusionRuntime}) {
         ui,
         snap,
         backend,
+        liveBackend: runtime.liveBackend,
         wallet: walletView,
         notify,
         now: tick ?? snap.now,
@@ -7497,6 +7575,13 @@ export function FusionView({runtime}: {runtime: FusionRuntime}) {
       ? (ctx.snap.indexes.find((item) => same(item.token, detail)) ?? null)
       : null;
 
+  const liveMarket = ctx?.snap.live?.markets.find(market => detail && same(market.token.address, detail));
+  const detailSymbol = liveMarket?.token.symbol ?? detailIndex?.symbol;
+  const hasDetail = !!(detailIndex || liveMarket);
+  const detailView = ctx && liveMarket && ctx.snap.live
+    ? <H0MarketDetail t={ctx.ui.t} market={liveMarket} snapshot={ctx.snap.live} onBack={() => setDetail(null)} />
+    : ctx && detailIndex ? <DetailView ctx={ctx} index={detailIndex} onBack={() => setDetail(null)} /> : null;
+
   const [moreOpen, setMoreOpen] = useState(false);
   // Discover stays a section of the home page: the nav link returns there and scrolls to it.
   // Scrolling uses CSS scroll-behavior (smooth, or instant under reduced motion) from BASE_CSS.
@@ -7505,13 +7590,13 @@ export function FusionView({runtime}: {runtime: FusionRuntime}) {
     goTab("discover");
     setTimeout(() => marketsRef.current?.scrollIntoView({ block: "start" }), 0);
   };
-  const sheetOpen = !!detailIndex && design.navStyle === "sheet";
+  const sheetOpen = hasDetail && design.navStyle === "sheet";
   const onRootKeyDown = (event: { key: string }) => {
     if (event.key !== "Escape") return;
     if (moreOpen) setMoreOpen(false);
     else if (sheetOpen) setDetail(null);
   };
-  const onHome = tab === "discover" && !detailIndex;
+  const onHome = tab === "discover" && !hasDetail;
   const navItems: NavItem[] = [
     ...(design.navStyle === "home"
       ? [
@@ -7536,7 +7621,7 @@ export function FusionView({runtime}: {runtime: FusionRuntime}) {
       short: t("nav.launch"),
       icon: Rocket,
       onClick: () => goTab("launch"),
-      current: tab === "launch" && !detailIndex,
+      current: tab === "launch" && !hasDetail,
     },
     {
       key: "favs",
@@ -7574,6 +7659,7 @@ export function FusionView({runtime}: {runtime: FusionRuntime}) {
   return (
     <div
       data-fusion-root=""
+      data-live-block={snap?.live?.block.number}
       onKeyDown={onRootKeyDown}
       data-skin={skinOn ? "fusion" : undefined}
       data-fusion-tex={design.texture === "none" ? undefined : design.texture}
@@ -7594,8 +7680,11 @@ export function FusionView({runtime}: {runtime: FusionRuntime}) {
       <style>{BASE_CSS + "\n" + BUTTON_CSS + "\n" + FUSION_MOTION_CSS}</style>
       {skinOn ? <style>{FUSION_CSS + "\n" + SWATCH_CSS}</style> : null}
       {skinOn ? <div data-hz-band="" aria-hidden="true" /> : null}
-      {ctx && design.ticker ? <TickerTape ctx={ctx} /> : null}
+      {ctx && design.ticker ? <TrendingNewsBar ctx={ctx} /> : null}
       <div className="mx-auto w-full max-w-[1200px] space-y-4 px-3 pb-28 pt-4 sm:px-5 lg:pb-6 lg:pr-20 min-[1360px]:pr-5">
+        {snap?.live?.warnings.length ? <div className="text-xs text-neutral-400">
+          {snap.live.warnings.map(warning => <p role="alert" key={warning.message}>{warning.message}</p>)}
+        </div> : null}
         {loadError && ctx ? (
           <StateNotice
             tone="warning"
@@ -7614,7 +7703,7 @@ export function FusionView({runtime}: {runtime: FusionRuntime}) {
           />
         ) : ctx &&
           tab === "discover" &&
-          !(ctx && detailIndex && design.navStyle !== "sheet") ? (
+          !(ctx && hasDetail && design.navStyle !== "sheet") ? (
           // One stable tree for loading and loaded states: the hero (the largest paint) never remounts.
           <div className="space-y-4 lg:space-y-6">
             <div
@@ -7684,12 +7773,8 @@ export function FusionView({runtime}: {runtime: FusionRuntime}) {
               </span>
             </div>
           </div>
-        ) : detailIndex && design.navStyle !== "sheet" ? (
-          <DetailView
-            ctx={ctx}
-            index={detailIndex}
-            onBack={() => setDetail(null)}
-          />
+        ) : hasDetail && design.navStyle !== "sheet" ? (
+          detailView
         ) : (
           <CreateView ctx={ctx} onBack={() => goTab("discover")} />
         )}
@@ -7860,7 +7945,7 @@ export function FusionView({runtime}: {runtime: FusionRuntime}) {
           <ArrowUp aria-hidden="true" className="h-5 w-5" />
         </button>
       ) : null}
-      {ctx && detailIndex && design.navStyle === "sheet" ? (
+      {ctx && hasDetail && design.navStyle === "sheet" ? (
         <div
           className="fixed inset-0 z-[55] flex justify-end bg-black/60"
           onClick={() => setDetail(null)}
@@ -7868,7 +7953,7 @@ export function FusionView({runtime}: {runtime: FusionRuntime}) {
           <div
             role="dialog"
             aria-modal="true"
-            aria-label={detailIndex.symbol}
+            aria-label={detailSymbol}
             onClick={(event: { stopPropagation: () => void }) =>
               event.stopPropagation()
             }
@@ -7884,7 +7969,7 @@ export function FusionView({runtime}: {runtime: FusionRuntime}) {
             </style>
             <div className="sticky top-0 z-10 -mx-3 mb-3 flex items-center justify-between border-b border-white/10 bg-[#050606] px-3 py-2 sm:-mx-5 sm:px-5">
               <span className="font-mono text-xs font-bold uppercase tracking-wider text-[#9BA19A]">
-                {detailIndex.symbol}
+                {detailSymbol}
               </span>
               <button
                 type="button"
@@ -7896,11 +7981,7 @@ export function FusionView({runtime}: {runtime: FusionRuntime}) {
                 <X aria-hidden="true" className="h-5 w-5" />
               </button>
             </div>
-            <DetailView
-              ctx={ctx}
-              index={detailIndex}
-              onBack={() => setDetail(null)}
-            />
+            {detailView}
           </div>
         </div>
       ) : null}

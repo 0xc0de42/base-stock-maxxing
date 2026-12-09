@@ -11,52 +11,78 @@ export interface WalletPort {
   account?: Address; chainId?: number; available: boolean; connected: boolean; wrongNetwork: boolean;
   connect(): Promise<void>; disconnect(): void; switchChain(): Promise<void>; signer(): Promise<Signer>;
 }
-export function useWallet(chainId = 8453): WalletPort {
+export function useWallet(chainId = 8453, localWalletRpc?: string): WalletPort {
   const [account, setAccount] = useState<Address>();
   const [connectedChain, setConnectedChain] = useState<number>();
   const [available, setAvailable] = useState(false);
   const injected = useRef<InjectedProvider | undefined>(undefined);
   const accountRef = useRef<Address | undefined>(undefined);
-  accountRef.current = account;
+  const versions = useRef({ accounts: 0, chain: 0 });
   const disconnected = useRef(false);
+  const publishAccount = useCallback((value: unknown) => {
+    const address = Array.isArray(value) && value[0] ? getAddress(value[0]) as Address : undefined;
+    accountRef.current = address;
+    setAccount(address);
+  }, []);
   useEffect(() => {
     const ethereum = (window as unknown as { ethereum?: InjectedProvider }).ethereum;
     injected.current = ethereum;
     setAvailable(!!ethereum);
     if (!ethereum) return;
     let active = true;
-    const accounts = (...args: unknown[]) => {
-      if (!active || disconnected.current) return;
-      const list = args[0] as string[];
-      setAccount(list?.[0] ? getAddress(list[0]) as Address : undefined);
+    const accounts = (value: unknown) => {
+      versions.current.accounts++;
+      if (active && !disconnected.current) publishAccount(value);
     };
-    const chain = (...args: unknown[]) => { if (active) setConnectedChain(Number(args[0])); };
-    const disconnect = () => { if (active) { setAccount(undefined); setConnectedChain(undefined); } };
-    void Promise.all([ethereum.request({ method: "eth_accounts" }), ethereum.request({ method: "eth_chainId" })])
-      .then(([a, c]) => { accounts(a); chain(c); }).catch(disconnect);
+    const chain = (value: unknown) => {
+      versions.current.chain++;
+      if (active) setConnectedChain(Number(value));
+    };
+    const disconnect = () => {
+      versions.current.accounts++; versions.current.chain++;
+      if (active) { publishAccount([]); setConnectedChain(undefined); }
+    };
     ethereum.on?.("accountsChanged", accounts); ethereum.on?.("chainChanged", chain); ethereum.on?.("disconnect", disconnect);
+    const initial = { ...versions.current };
+    void ethereum.request({ method: "eth_accounts" }).then(value => {
+      if (active && initial.accounts === versions.current.accounts) accounts(value);
+    }).catch(() => {});
+    void ethereum.request({ method: "eth_chainId" }).then(value => {
+      if (active && initial.chain === versions.current.chain) chain(value);
+    }).catch(() => {});
     return () => { active = false; ethereum.removeListener?.("accountsChanged", accounts); ethereum.removeListener?.("chainChanged", chain); ethereum.removeListener?.("disconnect", disconnect); };
-  }, []);
+  }, [publishAccount]);
   const connect = useCallback(async () => {
     const ethereum = injected.current;
     if (!ethereum) throw new Error("Open this app in a wallet browser, or install an Ethereum wallet extension.");
     disconnected.current = false;
-    const accounts = await ethereum.request({ method: "eth_requestAccounts" }) as string[];
+    const request = ++versions.current.accounts;
+    const accounts = await ethereum.request({ method: "eth_requestAccounts" });
+    if (request === versions.current.accounts && !disconnected.current) publishAccount(accounts);
+    const chainVersion = versions.current.chain;
     const chain = await ethereum.request({ method: "eth_chainId" });
-    setConnectedChain(Number(chain)); setAccount(accounts[0] ? getAddress(accounts[0]) as Address : undefined);
-  }, []);
-  const disconnect = useCallback(() => { disconnected.current = true; accountRef.current = undefined; setAccount(undefined); }, []);
+    if (chainVersion === versions.current.chain) setConnectedChain(Number(chain));
+  }, [publishAccount]);
+  const disconnect = useCallback(() => {
+    disconnected.current = true; versions.current.accounts++; publishAccount([]);
+  }, [publishAccount]);
   const switchChain = useCallback(async () => {
     const ethereum = injected.current;
     if (!ethereum) throw new Error("Connect an Ethereum wallet first.");
     try { await ethereum.request({ method: "wallet_switchEthereumChain", params: [{ chainId: `0x${chainId.toString(16)}` }] }); }
     catch (error) {
-      if (chainId !== 8453 || (error as { code?: number }).code !== 4902) throw error;
-      await ethereum.request({ method: "wallet_addEthereumChain", params: [{ chainId: "0x2105", chainName: "Base", nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 }, rpcUrls: ["https://mainnet.base.org"], blockExplorerUrls: ["https://basescan.org"] }] });
-      await ethereum.request({ method: "wallet_switchEthereumChain", params: [{ chainId: "0x2105" }] });
+      if ((error as { code?: number }).code !== 4902) throw error;
+      const id = `0x${chainId.toString(16)}`;
+      const network = chainId === 8453 ? { chainName: "Base", rpcUrls: ["https://mainnet.base.org"], blockExplorerUrls: ["https://basescan.org"] }
+        : chainId === 31337 && localWalletRpc ? { chainName: "Local Base fork", rpcUrls: [localWalletRpc] } : undefined;
+      if (!network) throw new Error(`Add chain ${chainId} to your wallet with your local node's RPC URL, then switch network.`);
+      await ethereum.request({ method: "wallet_addEthereumChain", params: [{ chainId: id, ...network, nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 } }] });
+      await ethereum.request({ method: "wallet_switchEthereumChain", params: [{ chainId: id }] });
     }
-    setConnectedChain(Number(await ethereum.request({ method: "eth_chainId" })));
-  }, [chainId]);
+    const chainVersion = versions.current.chain;
+    const chain = await ethereum.request({ method: "eth_chainId" });
+    if (chainVersion === versions.current.chain) setConnectedChain(Number(chain));
+  }, [chainId, localWalletRpc]);
   const signer = useCallback(async () => {
     const ethereum = injected.current, expected = accountRef.current;
     if (!ethereum || !expected || disconnected.current) throw new Error("Connect your wallet before continuing.");

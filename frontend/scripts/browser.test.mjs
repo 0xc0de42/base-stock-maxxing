@@ -10,20 +10,19 @@ try{
   page.on('console',message=>{
     if (['error','warning'].includes(message.type()) && /hydrat|server rendered HTML|didn.t match/i.test(message.text())) errors.push(message.text());
   });
-  await page.goto(origin,{waitUntil:'networkidle'});
+  await page.route('**/api/assets?*', route => route.fulfill({json:{assets:[],nextCursor:null}}));
+  await page.goto(origin);
   await page.getByRole('heading',{name:/Community markets/}).waitFor();
-  await page.getByText('Demo preview · simulated prices, balances and transactions',{exact:true}).waitFor();
-  const connect=page.getByRole('button',{name:'Connect demo wallet',exact:true});
-  for(const button of await connect.all())if(await button.isVisible()){await button.click();break;}
-  await page.getByRole('button',{name:'Disconnect demo wallet',exact:true}).waitFor();
+  await page.locator('[data-live-block]').waitFor();
+  await page.getByRole('button',{name:'Connect wallet',exact:true}).first().waitFor();
   const launch=page.getByRole('button',{name:'Launch a market',exact:true});
   for(const button of await launch.all())if(await button.isVisible()){await button.click();break;}
   await page.getByRole('heading',{name:/Launch a market/}).waitFor();
   await page.locator('select[aria-label="Language"]').selectOption('zh');
-  await page.getByText('演示预览 · 价格、余额与交易均为模拟',{exact:true}).waitFor();
+  await page.getByRole('button',{name:'连接钱包',exact:true}).first().waitFor();
   assert.deepEqual(errors,[]);
   assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Page should fit the viewport');
   await page.close();
  }
- console.log('PASS: desktop/mobile markets, demo wallet, launch navigation, localization and viewport layout');
+ console.log('PASS: desktop/mobile live markets, wallet prompt, launch navigation, localization and viewport layout');
 }finally{await browser.close();}

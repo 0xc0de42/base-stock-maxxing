@@ -56,6 +56,7 @@ export interface VenueAdapter {
 }
 export interface RevenueAmounts { creator: bigint; accumulation: bigint; retirement: bigint }
 export interface LiveMarket {
+  valuation?: import("./valuation").SpotValuation;
   venue: Venue; vault: Address; token: TokenMeta; creator: Address; launchBlock: number;
   assets: TokenMeta[]; collateral: bigint[]; routes: Record<string, PoolKey[]>;
   pool: PoolKey; maxSupply: bigint; outstanding: bigint; inventory: bigint;

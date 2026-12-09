@@ -5,8 +5,11 @@ export const dynamic = "force-dynamic";
 export async function GET() {
   try {
     const manifest = await loadDeployment();
-    configuredRpc();
-    return jsonResponse({ configured: true, venue: selectedVenue, manifest, metadataUpload: !!process.env.PINATA_JWT });
+    const rpc = new URL(configuredRpc());
+    // Only a bare loopback origin is suitable for adding a local wallet network.
+    const localWalletRpc = manifest.chainId === 31337 && ["localhost", "127.0.0.1", "[::1]"].includes(rpc.hostname)
+      && !rpc.username && !rpc.password && !rpc.search && !rpc.hash && rpc.pathname === "/" ? rpc.origin : undefined;
+    return jsonResponse({ configured: true, venue: selectedVenue, manifest, localWalletRpc, metadataUpload: !!process.env.PINATA_JWT });
   } catch (error) {
     return jsonResponse({ configured: false, venue: selectedVenue, message: error instanceof Error ? error.message : "Configuration unavailable." });
   }

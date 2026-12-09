@@ -7,15 +7,16 @@ export function useFusionSnapshot(backend: Backend, account?: Address) {
   // Each wallet/backend context owns its in-flight load. Superseded loads
   // cannot block the new context or publish its results/errors.
   const refreshScope = useMemo(
-    () => ({ backend, account, inFlight: false, active: true }),
+    () => ({ backend, account, inFlight: false, active: true, version: 0 }),
     [backend, account],
   );
   const refreshScopeRef = useRef(refreshScope);
   refreshScopeRef.current = refreshScope;
   const refresh = useCallback(async () => {
-    const isCurrent = () =>
-      refreshScope.active && refreshScopeRef.current === refreshScope;
-    if (!isCurrent() || refreshScope.inFlight) return;
+    if (!refreshScope.active || refreshScopeRef.current !== refreshScope) return;
+    // A receipt-triggered refresh supersedes any poll started before confirmation.
+    const version = ++refreshScope.version;
+    const isCurrent = () => refreshScope.active && refreshScopeRef.current === refreshScope && refreshScope.version === version;
     refreshScope.inFlight = true;
     try {
       const next = await backend.load(account);
@@ -27,13 +28,13 @@ export function useFusionSnapshot(backend: Backend, account?: Address) {
       console.error("Fusion backend load failed", error);
       setLoadError(true);
     } finally {
-      refreshScope.inFlight = false;
+      if (isCurrent()) refreshScope.inFlight = false;
     }
   }, [backend, account, refreshScope]);
   useEffect(() => {
     refreshScope.active = true;
     void refresh();
-    const timer = setInterval(() => void refresh(), 15_000);
+    const timer = setInterval(() => { if (!refreshScope.inFlight) void refresh(); }, 15_000);
     return () => {
       refreshScope.active = false;
       clearInterval(timer);

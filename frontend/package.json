@@ -12,6 +12,7 @@
     "test:integration": "node --test scripts/live*.test.mjs",
     "validate": "npm run typecheck && npm test && npm run build",
     "test:chain": "node scripts/live-engine.integration.cjs",
+    "test:browser:wallet": "node scripts/original-wallet.browser.mjs",
     "test:browser:live": "node scripts/live-browser.integration.cjs",
     "test:native-chain": "node scripts/live-clanker.integration.cjs",
     "test:browser": "node scripts/browser.test.mjs"

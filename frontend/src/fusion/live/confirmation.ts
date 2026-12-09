@@ -9,8 +9,8 @@ export async function confirmedTransaction(
 ): Promise<TransactionReceipt> {
   try {
     const receipt = await tx.wait(1);
-    if (!receipt) throw new Error("Transaction receipt is unavailable; check its status before retrying");
-    if (receipt.status !== 1) {
+    if (!receipt || (receipt.status !== 0 && receipt.status !== 1)) throw new Error("Transaction receipt is unavailable; check its status before retrying");
+    if (receipt.status === 0) {
       onProgress?.({ stage: "failed", hash: receipt.hash, transactionStatus: "reverted", message: "Transaction reverted onchain." });
       throw new Error("Transaction failed onchain");
     }
@@ -23,6 +23,10 @@ export async function confirmedTransaction(
       const receipt = replacement.receipt;
       const sameCall = !replacement.cancelled && replacement.reason === "repriced";
       if (sameCall) {
+        if (receipt.status !== 0 && receipt.status !== 1) {
+          onProgress?.({ stage: "confirming", hash: receipt.hash, replacedHash: tx.hash });
+          throw new Error("Replacement receipt status is unavailable; check its status before retrying");
+        }
         onProgress?.({ stage: "replaced", hash: receipt.hash, replacedHash: tx.hash,
           transactionStatus: receipt.status === 1 ? "confirmed" : "reverted",
           message: receipt.status === 1 ? "Wallet fee replacement confirmed the reviewed transaction." : "Wallet fee replacement reverted onchain." });

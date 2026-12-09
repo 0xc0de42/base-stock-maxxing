@@ -10,6 +10,7 @@ export interface Wallet {
 }
 export interface FusionRuntime {
   backend: Backend;
+  liveBackend?: import("./live/backend").LiveBackend;
   wallet: Wallet;
   i18n: { locale?: string; t(key: string, fallback?: string, params?: Params): string };
   notify: {

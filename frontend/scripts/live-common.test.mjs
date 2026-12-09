@@ -9,7 +9,7 @@ import { getAddress, Interface, id, toBeHex, ZeroHash } from 'ethers';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const require = createRequire(path.join(root, 'package.json'));
 const Module = require('node:module');
-const compiled = await build({ entryPoints: ['discovery', 'units', 'confirmation'].map(n => path.join(root, 'src/fusion/live', `${n}.ts`)),
+const compiled = await build({ entryPoints: ['discovery', 'units', 'confirmation', 'activity', 'originalHost'].map(n => path.join(root, 'src/fusion/live', `${n}.ts`)),
   bundle: true, platform: 'node', format: 'cjs', external: ['ethers'], write: false, outdir: '/unused-common-tests' });
 function bundled(name) {
   const m = new Module(path.join(root, `${name}.test.cjs`));
@@ -93,4 +93,61 @@ test('a mined revert is terminal while an uncertain receipt remains pending', as
   progress.length = 0;
   await assert.rejects(() => confirmedTransaction({ hash, wait: async () => { throw new Error('RPC unavailable'); } }, value => progress.push(value)), /RPC unavailable/);
   assert.equal(progress.length, 0, 'an unknown outcome must not be labelled cancelled or reverted');
+});
+
+test('unavailable receipt status remains pending, including after repricing', async () => {
+  const hash = id('submitted'), progress = [];
+  await assert.rejects(confirmedTransaction({ hash, wait: async () => ({ hash, status: null }) }, p => progress.push(p)), /unavailable/);
+  assert.deepEqual(progress, []);
+  const repriced = { code: 'TRANSACTION_REPLACED', reason: 'repriced', receipt: { hash: id('repriced'), status: null } };
+  await assert.rejects(confirmedTransaction({ hash, wait: async () => { throw repriced; } }, p => progress.push(p)), /unavailable/);
+  assert.deepEqual(progress, [{ stage: 'confirming', hash: repriced.receipt.hash, replacedHash: hash }]);
+});
+
+test('original entry reload reconciles only scoped pending hashes, preserving uncertain and superseded outcomes', async t => {
+  const { activityKey, recordLaunchProgress, readActivity } = bundled('activity');
+  const { originalHost } = bundled('originalHost');
+  const data = new Map();
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
+    getItem: key => data.get(key) ?? null, setItem: (key, value) => data.set(key, value),
+  } });
+  t.after(() => previous ? Object.defineProperty(globalThis, 'localStorage', previous) : delete globalThis.localStorage);
+  const factory = address(1), account = address(2), other = address(3), chain = 31337;
+  const scope = activityKey(chain, factory, account);
+  data.set(scope, JSON.stringify({ favorites: [address(4)] }));
+  const names = ['mined', 'approved', 'reverted', 'missing', 'rpc error', 'wrong sender', 'wrong hash', 'cancelled while reading'];
+  const hash = Object.fromEntries(names.map(name => [name, id(name)]));
+  const record = (name, event, who = account) => recordLaunchProgress(chain, factory, who, name === 'approved' ? 'approval' : 'create', event);
+  record('rejected', { stage: 'failed', message: 'User rejected' });
+  assert.deepEqual(readActivity(scope), []);
+  for (const name of names) record(name, { stage: 'confirming', hash: hash[name] });
+  record('other wallet', { stage: 'confirming', hash: id('other wallet') }, other);
+  const lookups = [];
+  const host = originalHost({
+    manifest: { chainId: chain, contracts: { factory }, maxSupply: '100' },
+    load: async () => ({ account, chainId: chain, factory, quote: { address: address(5) }, block: { timestamp: 1 } }),
+    provider: { getNetwork: async () => ({ chainId: BigInt(chain) }), getTransactionReceipt: async tx => {
+      lookups.push(tx);
+      if (tx === hash.missing) return null;
+      if (tx === hash['rpc error']) throw Error('RPC unavailable');
+      if (tx === hash['cancelled while reading']) record('replacement', {
+        stage: 'cancelled', hash: id('cancellation'), replacedHash: tx, transactionStatus: 'cancelled',
+      });
+      return { hash: tx === hash['wrong hash'] ? id('unrelated') : tx,
+        to: factory, from: tx === hash['wrong sender'] ? other : account, status: tx === hash.reverted ? 0 : 1, blockNumber: 42 };
+    } },
+  }, scope);
+  await host.load(account);
+  assert.deepEqual(lookups.sort(), Object.values(hash).sort());
+  const rows = readActivity(scope), byHash = Object.fromEntries(rows.map(row => [row.hash, row]));
+  assert.equal(byHash[hash.mined].status, 'mined');
+  assert.equal(byHash[hash.approved].status, 'confirmed');
+  assert.equal(byHash[hash.approved].block, 42);
+  assert.equal(byHash[hash.reverted].status, 'reverted');
+  for (const name of ['missing', 'rpc error', 'wrong sender', 'wrong hash']) assert.equal(byHash[hash[name]].status, 'pending');
+  assert.equal(byHash[hash['cancelled while reading']], undefined);
+  assert.equal(byHash[id('cancellation')].status, 'cancelled');
+  assert.deepEqual(JSON.parse(data.get(scope)).favorites, [address(4)]);
+  assert.equal(readActivity(activityKey(chain, factory, other))[0].status, 'pending');
 });
