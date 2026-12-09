@@ -64,7 +64,11 @@ export function errorMessage(error: unknown): string {
   const decoded = decodeKnownError(error);
   if (decoded) return decoded;
   const e = error as { shortMessage?: string; reason?: string; message?: string };
-  return String(e?.reason || e?.shortMessage || e?.message || "Contract read or simulation failed").replace(/https?:\/\/\S+/g, "[RPC endpoint]").slice(0, 600);
+  const rpc = error as { error?: { message?: string }; info?: { error?: { message?: string } } };
+  const detail = e?.shortMessage === "could not coalesce error"
+    ? rpc.error?.message || rpc.info?.error?.message || "The RPC provider could not complete the request."
+    : e?.shortMessage;
+  return String(e?.reason || detail || e?.message || "Contract read or simulation failed").replace(/https?:\/\/\S+/g, "[RPC endpoint]").slice(0, 600);
 }
 export function minOutput(quoted: bigint, slippageBps: number): bigint {
   if (!Number.isInteger(slippageBps) || slippageBps < 0 || slippageBps > 2000) throw new Error("Slippage must be between 0 and 2000 basis points");

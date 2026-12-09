@@ -64,6 +64,8 @@ test('known revert data yields actionable messages without inventing an oracle c
   assert.match(errorMessage({ data: id('DispatchRequired()').slice(0, 10) }), /Collect.*native venue revenue/);
   assert.match(errorMessage({ info: { error: { data: id('PriceUnavailable()').slice(0, 10) } } }), /30 minutes.*recent observation.*liquidity/);
   assert.match(errorMessage({ data: id('PriceDeviation()').slice(0, 10) }), /allowed 2%/);
+  assert.equal(errorMessage({ shortMessage: 'could not coalesce error', error: { message: 'Rate limit at https://secret.example/key' } }), 'Rate limit at [RPC endpoint]');
+  assert.equal(errorMessage({ shortMessage: 'could not coalesce error' }), 'The RPC provider could not complete the request.');
   assert.equal(errorMessage(new Error('Fetch https://secret.example/key failed')), 'Fetch [RPC endpoint] failed');
 });
 

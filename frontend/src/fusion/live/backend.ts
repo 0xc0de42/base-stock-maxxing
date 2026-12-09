@@ -31,7 +31,7 @@ const isLimitRequest = (r: ActionRequest): r is Extract<ActionRequest, {kind: "p
 
 /** All unsigned plans are created locally, bound to a registry/deployment/account,
  * and retained by this instance. A JSON object from elsewhere is never executable.
- * Provider methods only read; signer access exists solely in approve/execute. */
+ * All wallet writes resolve a signer bound to the expected account and chain. */
 export class LiveBackend {
   readonly manifest: DeploymentManifest;
   readonly provider: AbstractProvider;
@@ -439,10 +439,14 @@ export class LiveBackend {
     return clone(trusted);
   }
   private async signerFor(plan:PreparedAction):Promise<Signer>{
+    return this.signerForAccount(plan.binding.account, plan.binding.chainId);
+  }
+  async signerForAccount(account: Address, chainId: number): Promise<Signer> {
+    if (chainId !== this.manifest.chainId) throw new Error("Wallet deployment changed");
     const signer=await this.signerResolver();
     if(!signer.provider)throw new Error("Wallet signer has no provider");
     const [address,network]=await Promise.all([signer.getAddress(),signer.provider.getNetwork()]);
-    if(!sameAddress(address,plan.binding.account)||network.chainId!==BigInt(plan.binding.chainId))throw new Error("Wallet account or chain changed; prepare a fresh plan");
+    if(!sameAddress(address,account)||network.chainId!==BigInt(chainId))throw new Error("Wallet account or chain changed; prepare a fresh plan");
     return signer;
   }
   private async fresh(plan:PreparedAction):Promise<BlockRef>{

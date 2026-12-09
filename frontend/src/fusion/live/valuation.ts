@@ -103,10 +103,26 @@ async function v3RatioTo(provider: AbstractProvider, poolAddress: Address, outpu
     : { input: token1 as Address, ratio: { numerator: Q192, denominator: square } };
 }
 
+export const MARKET_BRIDGE_FEES = [500, 3000, 100, 10000] as const;
+
+export async function bridgeSpot(provider: AbstractProvider, quote: Address, output: Address, block: BlockRef,
+  fees: readonly number[]) {
+  if (!same(quote, baseRoute.usdc)) return undefined;
+  const factory = new Contract(baseRoute.v3Factory, V3_FACTORY_ABI, provider);
+  for (const fee of fees) {
+    const bridge = await factory.getPool(quote, output, fee, { blockTag: block.number });
+    if (same(bridge, ZeroAddress)) continue;
+    const leg = await v3RatioTo(provider, bridge, output, block);
+    if (same(leg.input, quote)) return leg.ratio;
+  }
+  return undefined;
+}
+
 /** Raw asset units per raw settlement unit. Registered launch pools and the canonical
  * Base USDC/WETH 0.05% bridge supply marks only. Neither creates an executor route. */
 export async function registeredLaunchSpot(provider: AbstractProvider, quote: Address, token: Address, block: BlockRef,
-  legacyPool: Address | undefined, pricingPool: PoolKey | undefined, states: Map<string, V4SpotState | undefined>) {
+  legacyPool: Address | undefined, pricingPool: PoolKey | undefined, states: Map<string, V4SpotState | undefined>,
+  displayBridge?: (output: Address) => Promise<SpotRatio | undefined>) {
   let input: Address, ratio: SpotRatio | undefined;
   if (legacyPool) {
     ({ input, ratio } = await v3RatioTo(provider, legacyPool, token, block));
@@ -117,12 +133,9 @@ export async function registeredLaunchSpot(provider: AbstractProvider, quote: Ad
     if (same(input, ZeroAddress)) input = BASE_WETH;
   } else return undefined;
   if (!ratio || same(input, quote)) return ratio;
-  if (!same(input, BASE_WETH) || !same(quote, baseRoute.usdc)) return undefined;
-  const bridge = await new Contract(baseRoute.v3Factory, V3_FACTORY_ABI, provider).getPool(quote, input, 500, { blockTag: block.number });
-  if (same(bridge, ZeroAddress)) return undefined;
-  const leg = await v3RatioTo(provider, bridge, input, block);
-  if (!same(leg.input, quote)) return undefined;
-  return multiply(leg.ratio, ratio.numerator, ratio.denominator);
+  const leg = displayBridge ? await displayBridge(input)
+    : same(input, BASE_WETH) ? await bridgeSpot(provider, quote, input, block, [500]) : undefined;
+  return leg && multiply(leg, ratio.numerator, ratio.denominator);
 }
 
 /** Raw output units per raw input unit along a validated route. Never an executable quote. */
