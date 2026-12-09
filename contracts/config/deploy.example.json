@@ -1,0 +1,8 @@
+{
+  "venue": "clanker",
+  "deployer": "REPLACE_WITH_DEPLOYER_ADDRESS",
+  "settlementToken": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+  "maxSupply": "1000000000000000000000000000",
+  "referenceFee": 3000,
+  "additionalAllowedHooks": []
+}

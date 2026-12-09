@@ -1,16 +1,20 @@
 {
   "name": "fusion-frontend",
-  "version": "0.1.0",
+  "version": "3.0.0",
   "private": true,
-  "packageManager": "yarn@1.22.22",
   "scripts": {
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
-    "test": "node --test scripts/core.test.mjs",
-    "test:browser": "node scripts/browser.test.mjs",
-    "test:hydration": "node scripts/loader-hydration.test.mjs"
+    "test": "node --test scripts/core.test.mjs scripts/live*.test.mjs",
+    "test:hydration": "node scripts/loader-hydration.test.mjs",
+    "test:integration": "node --test scripts/live*.test.mjs",
+    "validate": "npm run typecheck && npm test && npm run build",
+    "test:chain": "node scripts/live-engine.integration.cjs",
+    "test:browser:live": "node scripts/live-browser.integration.cjs",
+    "test:native-chain": "node scripts/live-clanker.integration.cjs",
+    "test:browser": "node scripts/browser.test.mjs"
   },
   "dependencies": {
     "next": "15.5.28",
@@ -18,7 +22,8 @@
     "react-dom": "19.2.8",
     "lucide-react": "0.546.0",
     "clsx": "2.1.1",
-    "tailwind-merge": "2.6.0"
+    "tailwind-merge": "2.6.0",
+    "ethers": "6.17.0"
   },
   "devDependencies": {
     "typescript": "5.9.3",
@@ -32,6 +37,6 @@
     "@playwright/test": "1.60.0"
   },
   "engines": {
-    "node": ">=22"
+    "node": ">=22 <25"
   }
 }

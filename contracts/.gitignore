@@ -1,0 +1,8 @@
+node_modules/
+artifacts/
+cache/
+coverage/
+.env
+*.local.json
+deployment-plan.json
+launch-plan.json

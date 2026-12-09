@@ -1,0 +1,96 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
+import { build } from 'esbuild';
+import { getAddress, Interface, id, toBeHex, ZeroHash } from 'ethers';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const require = createRequire(path.join(root, 'package.json'));
+const Module = require('node:module');
+const compiled = await build({ entryPoints: ['discovery', 'units', 'confirmation'].map(n => path.join(root, 'src/fusion/live', `${n}.ts`)),
+  bundle: true, platform: 'node', format: 'cjs', external: ['ethers'], write: false, outdir: '/unused-common-tests' });
+function bundled(name) {
+  const m = new Module(path.join(root, `${name}.test.cjs`));
+  m.filename = path.join(root, `${name}.test.cjs`); m.paths = Module._nodeModulePaths(root);
+  m._compile(compiled.outputFiles.find(f => f.path.endsWith(`/${name}.js`)).text, m.filename);
+  return m.exports;
+}
+const { RegistryDiscovery } = bundled('discovery'), { errorMessage } = bundled('units');
+const { confirmedTransaction } = bundled('confirmation');
+const iface = new Interface(require('./src/fusion/live/abis/FusionFactory.json'));
+const address = n => getAddress(toBeHex(n, 20));
+const manifest = { venue: 'bankr', deploymentBlock: 1, contracts: { factory: address(1) } };
+const block = (n, branch = 'a') => ({ number: n, hash: id(`${branch}-${n}`), timestamp: 1000 + n });
+function launch(n, token) {
+  const event = iface.encodeEventLog(iface.getEvent('PortfolioLaunched'), [address(2), address(token + 1), address(token), ZeroHash, 100n, 10n, ZeroHash]);
+  return { ...event, address: manifest.contracts.factory, blockNumber: n, removed: false };
+}
+
+test('registry queues overlapping snapshots, bounds ranges and filters future events', async () => {
+  let active = 0, maximum = 0;
+  const logs = [launch(1, 10), launch(3, 20)];
+  const provider = {
+    getBlock: async n => block(n),
+    getLogs: async filter => {
+      active++; maximum = Math.max(maximum, active);
+      assert(filter.toBlock - filter.fromBlock < 2000);
+      await new Promise(resolve => setImmediate(resolve));
+      active--;
+      return logs.filter(log => log.blockNumber >= filter.fromBlock && log.blockNumber <= filter.toBlock);
+    },
+  };
+  const discovery = new RegistryDiscovery(provider, manifest);
+  const snapshots = await Promise.all([discovery.load(block(1)), discovery.load(block(3)), discovery.load(block(2))]);
+  assert.deepEqual(snapshots.map(rows => rows.length), [1, 2, 1]);
+  assert.equal(maximum, 1, 'registry checkpoint scans must not overlap');
+});
+
+test('registry rescans a replaced chain and rejects a stale snapshot hash', async () => {
+  let branch = 'a';
+  const provider = {
+    getBlock: async n => block(n, branch),
+    getLogs: async filter => [launch(1, branch === 'a' ? 10 : 20)].filter(log => log.blockNumber >= filter.fromBlock && log.blockNumber <= filter.toBlock),
+  };
+  const discovery = new RegistryDiscovery(provider, manifest);
+  assert.equal((await discovery.load(block(2)))[0].token, address(10));
+  branch = 'b';
+  assert.equal((await discovery.load(block(2, branch)))[0].token, address(20));
+  await assert.rejects(() => discovery.load(block(2, 'a')), /reorganized/);
+});
+
+test('known revert data yields actionable messages without inventing an oracle cause', () => {
+  assert.match(errorMessage({ data: id('DispatchRequired()').slice(0, 10) }), /Collect.*native venue revenue/);
+  assert.match(errorMessage({ info: { error: { data: id('PriceUnavailable()').slice(0, 10) } } }), /30 minutes.*recent observation.*liquidity/);
+  assert.match(errorMessage({ data: id('PriceDeviation()').slice(0, 10) }), /allowed 2%/);
+  assert.equal(errorMessage(new Error('Fetch https://secret.example/key failed')), 'Fetch [RPC endpoint] failed');
+});
+
+test('same-call fee replacement confirms while cancelling or changing the call never succeeds', async () => {
+  const original = id('original submitted transaction'), replacementHash = id('mined replacement');
+  for (const scenario of [
+    { reason: 'repriced', cancelled: false, receiptStatus: 1, status: 'confirmed', succeeds: true },
+    { reason: 'repriced', cancelled: false, receiptStatus: 0, status: 'reverted', error: /reverted/ },
+    { reason: 'cancelled', cancelled: true, receiptStatus: 1, status: 'cancelled', error: /cancelled/ },
+    { reason: 'replaced', cancelled: true, receiptStatus: 1, status: 'replaced', error: /different call/ },
+  ]) {
+    const receipt = { hash: replacementHash, status: scenario.receiptStatus }, progress = [];
+    const tx = { hash: original, wait: async () => { throw { code: 'TRANSACTION_REPLACED', reason: scenario.reason, cancelled: scenario.cancelled, receipt }; } };
+    if (scenario.succeeds) assert.equal(await confirmedTransaction(tx, value => progress.push(value)), receipt);
+    else await assert.rejects(() => confirmedTransaction(tx, value => progress.push(value)), scenario.error);
+    assert.equal(progress.length, 1);
+    assert.equal(progress[0].replacedHash, original);
+    assert.equal(progress[0].hash, replacementHash);
+    assert.equal(progress[0].transactionStatus, scenario.status);
+  }
+});
+
+test('a mined revert is terminal while an uncertain receipt remains pending', async () => {
+  const hash = id('submitted'), progress = [];
+  await assert.rejects(() => confirmedTransaction({ hash, wait: async () => { throw { code: 'CALL_EXCEPTION', receipt: { hash, status: 0 } }; } }, value => progress.push(value)));
+  assert.equal(progress[0].transactionStatus, 'reverted');
+  progress.length = 0;
+  await assert.rejects(() => confirmedTransaction({ hash, wait: async () => { throw new Error('RPC unavailable'); } }, value => progress.push(value)), /RPC unavailable/);
+  assert.equal(progress.length, 0, 'an unknown outcome must not be labelled cancelled or reverted');
+});

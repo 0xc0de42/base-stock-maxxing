@@ -1,0 +1,30 @@
+{
+  "name": "fusion-contracts",
+  "version": "2.0.0",
+  "private": true,
+  "description": "Independent Fusion smart contract system on Clanker native infrastructure on Base",
+  "scripts": {
+    "compile": "hardhat compile",
+    "test": "hardhat test",
+    "check:size": "node scripts/check-size.cjs",
+    "validate": "npm run compile && npm test && npm run check:size",
+    "plan": "node scripts/plan-clanker.cjs",
+    "deploy:plan": "node scripts/deploy.cjs"
+  },
+  "devDependencies": {
+    "@nomicfoundation/hardhat-chai-matchers": "2.1.2",
+    "@nomicfoundation/hardhat-ethers": "3.1.4",
+    "chai": "4.5.0",
+    "ethers": "6.17.0",
+    "hardhat": "2.30.0",
+    "solc": "0.8.39"
+  },
+  "dependencies": {
+    "@openzeppelin/contracts": "5.6.1",
+    "@uniswap/v4-core": "1.0.2"
+  },
+  "engines": {
+    "node": ">=22 <25"
+  },
+  "fusionVenue": "clanker"
+}

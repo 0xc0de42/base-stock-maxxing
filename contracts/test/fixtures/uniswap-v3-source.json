@@ -1,0 +1,11 @@
+{
+  "source": "https://registry.npmjs.org/@uniswap/v3-core/-/v3-core-1.0.1.tgz",
+  "package": "@uniswap/v3-core",
+  "version": "1.0.1",
+  "tarballSha256": "141b001e2a376fff867cb24e0713b2834095cb1250c13aae263d9a646446d329",
+  "artifacts": [
+    "UniswapV3Factory.json",
+    "UniswapV3Pool.json"
+  ],
+  "purpose": "Official Uniswap v3 bytecode and ABIs for local protocol tests; no production deployment."
+}

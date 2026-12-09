@@ -8,3 +8,9 @@ out/
 playwright-report/
 test-results/
 .DS_Store
+artifacts/
+cache/
+coverage/
+frontend/config/deployment.json
+local-test-deployment.json
+*.zip

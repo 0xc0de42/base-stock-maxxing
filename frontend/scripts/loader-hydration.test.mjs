@@ -28,8 +28,8 @@ const server=http.createServer((req,res)=>{
 });
 await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
 try{
- for(const engine of (process.env.HYDRATION_BROWSER==='firefox'?[firefox]:[chromium,firefox])){
-  const browser=await engine.launch({headless:true});
+ for(const engine of (process.env.HYDRATION_BROWSER==='firefox'?[firefox]:process.env.HYDRATION_BROWSER==='chromium'?[chromium]:[chromium,firefox])){
+  const browser=await engine.launch({headless:true,...(engine===chromium&&process.env.CHROMIUM_EXECUTABLE?{executablePath:process.env.CHROMIUM_EXECUTABLE}:{})});
   try{
    const page=await browser.newPage();const errors=[];
    page.on('pageerror',error=>errors.push(error.message));

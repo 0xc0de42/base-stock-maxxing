@@ -1,0 +1,20 @@
+{
+  "name": "base-stock-maxxing",
+  "version": "3.0.0",
+  "private": true,
+  "description": "Tokenized portfolios on Base with Clanker integration",
+  "fusionVenue": "clanker",
+  "engines": {
+    "node": ">=22 <25"
+  },
+  "scripts": {
+    "setup": "node scripts/run.cjs setup",
+    "compile": "node scripts/run.cjs compile",
+    "dev": "node scripts/run.cjs dev",
+    "build": "node scripts/run.cjs build",
+    "start": "node scripts/run.cjs start",
+    "test": "node scripts/run.cjs test",
+    "validate": "node scripts/run.cjs validate",
+    "import:deployment": "node scripts/import-deployment.cjs"
+  }
+}

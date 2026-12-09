@@ -1,0 +1,324 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
+import { build } from "esbuild";
+import { AbiCoder, concat, getCreate2Address, id, Interface, keccak256, MaxUint256, toBeHex, ZeroAddress, ZeroHash } from "ethers";
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const require = createRequire(path.join(root, "package.json"));
+const Module = require("node:module");
+const built = await build({ entryPoints: ["venues/clanker-protocol.ts", "venues/clanker.ts", "venues/clanker-index.ts", "server/clanker-limits.ts"].map(p => path.join(root, "src/fusion/live", p)),
+  bundle: true, platform: "node", format: "cjs", external: ["ethers"], write: false, outdir: "/unused-clanker-tests" });
+function bundled(name) {
+  const output = built.outputFiles.find(file => file.path.endsWith(`/${name}.js`));
+  assert(output, `Missing bundled test module ${name}`);
+  const m = new Module(path.join(root, `${name}.test.cjs`));
+  m.filename = path.join(root, `${name}.test.cjs`); m.paths = Module._nodeModulePaths(root); m._compile(output.text, m.filename);
+  return m.exports;
+}
+const protocol = bundled("clanker-protocol"), limits = bundled("clanker-limits"), venue = bundled("clanker");
+const index = bundled("clanker-index");
+const planner = require("./src/fusion/live/server/clanker-planner.cjs");
+const A = Object.fromEntries(["factory", "implementation", "adapter", "executor", "guard", "inventory", "quote", "account", "vault", "token", "native", "hook", "escrow", "manager", "tracker", "other"].map((key, i) => [key, toBeHex(i + 1, 20)]));
+const W = 10n ** 18n, Q = 10n ** 6n;
+const manifest = { schemaVersion: 1, venue: "clanker", chainId: 31337, maxSupply: (1000n * W).toString(), settlementToken: A.quote,
+  contracts: Object.fromEntries(["factory", "implementation", "adapter", "executor", "guard", "inventory"].map(k => [k, A[k]])), native: {} };
+const draft = () => ({ name: "Fusion test", symbol: "FUSE", metadataURI: "ipfs://metadata-final", seedShares: 200n * W,
+  minCreatorShares: 100n * W, quoteBudget: 1000n * Q,
+  basket: { assets: [A.quote], amounts: [1000n * Q], routes: [[]] },
+  revenue: { denominator: 10000, accumulation: 0, retirement: 0, minStrategyQuote: 0n }, mode: "inKind",
+  venueOptions: { buyTaxRate: 2_000_000n, sellTaxRate: 3_000_000n, dividendAllocationShare: 40_000_000n, minimumDividendHolding: W,
+    antiSnipeEnabled: false, metadataEditable: false } });
+function body(d = draft()) { return JSON.parse(protocol.clankerJson({ creator: A.account, expectedFactory: A.factory, chainId: 31337, draft: d })); }
+function options(d = draft()) { return { version: 1, ...d.venueOptions, expectedConfigVersion: 7n, expectedQuoteRevision: 9n, expectedStartTick: -123456 }; }
+function rawPlan(d = draft()) {
+  return { snapshot: { number: 42, hash: id("block"), timestamp: 1_800_000_000 },
+    launchConfig: { name: d.name, symbol: d.symbol, metadataURI: d.metadataURI, salt: d.salt ?? id("mined"), maxSupply: BigInt(manifest.maxSupply),
+      seedShares: d.seedShares, minCreatorShares: d.minCreatorShares, quoteBudget: d.quoteBudget, deadline: d.deadline ?? 1_800_001_800n,
+      protocolData: planner.encodeOptions(options(d)) },
+    prediction: { vault: A.vault, token: A.token }, economics: { requiredNativeLaunchFeeWei: 123n, quoteBudgetIsSufficient: "unverified" },
+    blockers: [{ code: "NOT_BASE", message: "Local" }, { code: "TOKEN_ALLOWANCE", message: "Approval needed" }, { code: "LAUNCH_NOT_SIMULATED", message: "Not simulated" }],
+    warnings: [], strategyBlockers: [{ code: "ORACLE_AND_ROUTE_READINESS", message: "External mature V3 reference required" }],
+    optionsV5: options(d), native: {}, requiredApprovals: [], unsignedTransaction: { to: A.factory, from: A.account, data: "0x", value: 123n } };
+}
+
+test("Clanker request preserves raw amounts, exact metadata and fixed deployment", () => {
+  const parsed = protocol.parseClankerPrepareRequest(body(), manifest);
+  assert.equal(parsed.config.quoteBudget, "1000000000");
+  assert.equal(parsed.config.seedShares, "200000000000000000000");
+  assert.equal(parsed.config.metadataURI, "ipfs://metadata-final");
+  assert.equal(parsed.config.options.dividendAllocationShare, "40000000");
+  assert.equal(parsed.config.simulate, false);
+  const changed = body(); changed.creator = A.other;
+  assert.notEqual(protocol.parseClankerPrepareRequest(changed, manifest).requestHash, parsed.requestHash);
+  changed.creator = A.account; changed.draft.metadataURI += "-changed";
+  assert.notEqual(protocol.parseClankerPrepareRequest(changed, manifest).requestHash, parsed.requestHash);
+  for (const change of [v => { v.rpc = "http://attacker"; }, v => { v.path = "/tmp/anything"; }, v => { v.expectedFactory = A.other; },
+    v => { v.chainId = 8453; }, v => { v.draft.quoteBudget = 1000000000; }, v => { v.draft.seedShares = "1e22"; },
+    v => { v.draft.basket.assets.push(A.quote); v.draft.basket.amounts.push("1"); v.draft.basket.routes.push([]); },
+    v => { v.draft.venueOptions.taxDuration = 100; }, v => { v.draft.venueOptions.lpBps = 1000; },
+    v => { v.draft.venueOptions.dividendToken = A.other; }, v => { v.draft.venueOptions.miningMaxIterations = 262145; }]) {
+    const invalid = body(); change(invalid); assert.throws(() => protocol.parseClankerPrepareRequest(invalid, manifest), protocol.ClankerInputError);
+  }
+});
+
+test("Clanker allocation constraints reject impossible reserve or unsupported dividend plans", () => {
+  for (const change of [v => { v.draft.venueOptions.dividendAllocationShare = "100000000"; },
+    v => { v.draft.venueOptions.dividendAllocationShare = "0"; },
+    v => { v.draft.venueOptions.minimumDividendHolding = (1001n * W).toString(); },
+    v => { v.draft.seedShares = (1001n * W).toString(); }, v => { v.draft.minCreatorShares = v.draft.seedShares; },
+    v => { v.draft.revenue.accumulation = 1; }, v => { v.draft.venueOptions.antiSnipeEnabled = "false"; }]) {
+    const invalid = body(); change(invalid); assert.throws(() => protocol.parseClankerPrepareRequest(invalid, manifest), protocol.ClankerInputError);
+  }
+  const valid = body(); valid.draft.venueOptions.dividendAllocationShare = "0"; valid.draft.venueOptions.minimumDividendHolding = "0";
+  assert.equal(protocol.parseClankerPrepareRequest(valid, manifest).config.options.dividendAllocationShare, "0");
+  const economics = planner.deriveEconomics(1000n, 200n, 100n);
+  assert.equal(economics.minimumPurchasedShares, 900n);
+  assert.equal(economics.unissuedInventory, 800n);
+  assert.equal(economics.collateralDenominator, 200n);
+  assert.equal(economics.inventoryPurchaseCostIsAdditionalToCollateral, true);
+});
+
+test("Native fee policy is inclusive and divides only the post-protocol remainder", () => {
+  const p = { protocolFeeConfiguration: { protocolTaxShare: 10_000_000n, minimumProtocolFeeRate: 500_000n, maximumProtocolFeeRate: 1_000_000n } };
+  assert.deepEqual(planner.feeBreakdown(2_000_000n, p, 40_000_000n).basisPoints,
+    { total: "200.0", protocol: "50.0", vault: "90.0", holderDividends: "60.0" });
+  assert.throws(() => planner.feeBreakdown(400_000n, p, 0n), /protocol floor/);
+});
+
+test("HTTP plan hydration binds economic inputs, creator, metadata and native revisions", () => {
+  const d = draft(), parsed = protocol.parseClankerPrepareRequest(body(d), manifest);
+  const converted = protocol.nativePlanFromClankerPlanner(rawPlan(d), manifest, parsed);
+  assert.equal(converted.blockers.length, 0);
+  assert(converted.warnings.some(i => i.code === "LOCAL_MOCK_ONLY"));
+  assert(converted.warnings.some(i => i.code === "ORACLE_AND_ROUTE_READINESS"));
+  assert.equal(converted.details.economics.quoteBudgetIsSufficient, "unverified");
+  assert.equal(converted.details.fullCreationSimulationRequired, true);
+  const serial = () => JSON.parse(protocol.clankerJson(converted));
+  const hydrated = protocol.hydrateClankerPlan(serial(), manifest, A.account, d);
+  assert.equal(hydrated.launchConfig.quoteBudget, 1000n * Q); assert.equal(hydrated.nativeValue, 123n);
+  for (const change of [p => { p.creator = A.other; }, p => { p.factory = A.other; }, p => { p.launchConfig.metadataURI += "changed"; },
+    p => { p.launchConfig.quoteBudget = "1"; }, p => { p.launchConfig.seedShares = "1"; }, p => { p.launchConfig.maxSupply = "1"; },
+    p => { p.launchConfig.protocolData = "0x"; }, p => { p.launchConfig.protocolData = planner.encodeOptions({ ...options(), buyTaxRate: 1n }); },
+    p => { p.launchConfig.deadline = "1800005000"; }]) {
+    const invalid = serial(); change(invalid); assert.throws(() => protocol.hydrateClankerPlan(invalid, manifest, A.account, d));
+  }
+  const pinned = { ...d, salt: id("other salt") };
+  assert.throws(() => protocol.hydrateClankerPlan(serial(), manifest, A.account, pinned), /chosen salt/);
+  assert.throws(() => protocol.hydrateClankerPlan(serial(), manifest, A.account, { ...d, venueOptions: { ...d.venueOptions, expectedQuoteRevision: "8" } }), /QuoteRevision/);
+  const blocked = rawPlan(); blocked.blockers.push({ code: "STALE_REQUEST", message: "Policy changed" });
+  assert.deepEqual(protocol.nativePlanFromClankerPlanner(blocked, manifest, parsed).blockers.map(i => i.code), ["STALE_REQUEST"]);
+});
+
+test("Native salt scopes bind creator-specific clones and exactly match CREATE2", () => {
+  const cloneHash = keccak256(concat(["0x3d602d80600a3d3981f3363d3d373d3d3d363d73", A.implementation, "0x5af43d82803e903d91602b57fd5bf3"]));
+  const abi = AbiCoder.defaultAbiCoder();
+  for (const creator of [A.account, A.other, A.quote]) for (const n of [0n, 1n, 2n, 255n, 65535n, (1n << 128n) + 3n, MaxUint256]) {
+    const salt = toBeHex(n, 32), cloneSalt = keccak256(abi.encode(["address", "bytes32"], [creator, salt]));
+    const vault = planner.predictVaultLocal(A.factory, A.implementation, creator, salt);
+    assert.equal(vault.toLowerCase(), getCreate2Address(A.factory, cloneSalt, cloneHash).toLowerCase());
+    const nativeSalt = keccak256(abi.encode(["address", "bytes32"], [vault, salt]));
+    assert.equal(planner.nativeCreatorSalt(vault, salt), nativeSalt);
+    assert.equal(planner.scopedSalt(A.adapter, vault, salt), keccak256(abi.encode(["address", "bytes32"], [A.adapter, nativeSalt])));
+  }
+  const one = planner.predictVaultLocal(A.factory, A.implementation, A.account, ZeroHash);
+  const two = planner.predictVaultLocal(A.factory, A.implementation, A.other, ZeroHash);
+  assert.notEqual(planner.scopedSalt(A.adapter, one, ZeroHash), planner.scopedSalt(A.adapter, two, ZeroHash));
+});
+
+test("Vendored read-only planner and fixed ABI match the reviewed contract package", () => {
+  const provenance = require("./src/fusion/live/server/clanker-planner-provenance.json");
+  const source = fs.readFileSync(path.join(root, "src/fusion/live/server/clanker-planner.cjs"), "utf8");
+  const sha = text => createHash("sha256").update(text).digest("hex");
+  assert.equal(sha(source), provenance.vendoredSha256);
+  const buildPlanBody = text => text.slice(text.indexOf("async function buildPlan("), text.indexOf("\n}\n", text.indexOf("async function buildPlan(")) + 3);
+  assert.equal(sha(buildPlanBody(source)), provenance.buildPlanSha256);
+  const candidates = [path.resolve(root, "../contracts/scripts/plan-clanker.cjs")];
+  const paired = candidates.find(p => fs.existsSync(p));
+  if (paired) {
+    const original = fs.readFileSync(paired, "utf8");
+    assert.equal(sha(original), provenance.sourceSha256);
+    assert.equal(buildPlanBody(source), buildPlanBody(original));
+  }
+  const abis = require("./src/fusion/live/server/clanker-planner-abis.json");
+  const routeAbis = require("./src/fusion/live/venues/clanker-route-abis.json");
+  for (const [group, base] of [["factory", "IClankerV5Factory"], ["hook", "IClankerV5Hook"]])
+    for (const fragment of routeAbis[group]) assert.deepEqual(fragment, abis[base].find(f => f.name === fragment.name));
+  const native = new Interface(abis.IClankerV5Factory);
+  assert.equal(native.getFunction("createLaunchAndBuy").selector, "0x527abb34");
+  assert.equal(new Interface(abis.IClankerFeeEscrow).getFunction("claimFor").selector, "0xb4ba9e11");
+  assert.doesNotMatch(source, /new ethers\.Wallet|\.sendTransaction\(|\.getSigner\(|eth_sendRawTransaction|require\(['"]node:fs/);
+});
+
+test("Preparation admission has concurrency, rate, body size, origin and stalled-stream bounds", async () => {
+  const gate = limits.createClankerLimiter(); const release = gate.acquire("client", 100_000);
+  assert.throws(() => gate.acquire("another", 100_000), /running/); release(); release();
+  for (let i = 0; i < 7; i++) gate.acquire("client", 100_000)();
+  assert.throws(() => gate.acquire("client", 100_000), /Too many/);
+  gate.acquire("client", 160_001)();
+  const request = (body, headers = {}) => new Request("https://fusion.test/api/clanker/prepare", { method: "POST", headers: { "content-type": "application/json", ...headers }, body });
+  assert.deepEqual(await limits.readClankerJson(request('{"ok":true}')), { ok: true });
+  await assert.rejects(() => limits.readClankerJson(request("{}", { origin: "https://other.test" })), /Cross-origin/);
+  await assert.rejects(() => limits.readClankerJson(request("{}", { "content-type": "text/plain" })), /application\/json/);
+  await assert.rejects(() => limits.readClankerJson(request("12345"), 4), /too large/);
+  await assert.rejects(() => limits.readClankerJson(request("{")), /Invalid JSON/);
+  const stream = new ReadableStream({ start() {} });
+  const stalled = new Request("https://fusion.test/api/clanker/prepare", { method: "POST", headers: { "content-type": "application/json" }, body: stream, duplex: "half" });
+  await assert.rejects(() => limits.readClankerJson(stalled, 100, 15), /timed out/);
+});
+
+function rewardFixture(changes = {}) {
+  const state = { registered: true, vault: A.vault, bindingVault: A.vault, enabled: true, tracker: A.tracker, owner: A.native,
+    token: A.token, quote: A.quote, reward: A.quote, manager: A.manager, mandatory: true, inventoryExcluded: true,
+    userExcluded: false, minimum: W, held: 2n * W, claimable: 1234567n, receiver: A.account, owed: 7654321n, ...changes };
+  const contracts = new Map(), calls = [], block = { number: 42, hash: id("block"), timestamp: 1_800_000_000 };
+  const add = (target, abi, values) => contracts.set(target.toLowerCase(), { interface: new Interface(abi), values });
+  add(A.factory, ["function vaultOf(address) view returns(address)", "function isVault(address) view returns(bool)"], { vaultOf: () => state.vault, isVault: () => true });
+  add(A.adapter, ["function bindings(address) view returns(address vault,address quote,bytes32 poolId)", "function nativeFactory() view returns(address)",
+    "function nativeHook() view returns(address)", "function nativeFeeEscrow() view returns(address)", "function poolManager() view returns(address)"],
+    { bindings: () => [state.bindingVault, A.quote, ZeroHash], nativeFactory: () => A.native, nativeHook: () => A.hook, nativeFeeEscrow: () => A.escrow, poolManager: () => A.manager });
+  add(A.native, ["function isLaunchToken(address) view returns(bool)"], { isLaunchToken: () => state.registered });
+  add(A.token, ["function factory() view returns(address)", "function dividendsEnabled() view returns(bool)", "function dividend() view returns(address)", "function balanceOf(address) view returns(uint256)"],
+    { factory: () => A.native, dividendsEnabled: () => state.enabled, dividend: () => state.tracker, balanceOf: () => state.held });
+  const trackerAbi = ["function owner() view returns(address)", "function taxToken() view returns(address)", "function quoteToken() view returns(address)",
+    "function rewardToken() view returns(address)", "function hook() view returns(address)", "function feeEscrow() view returns(address)", "function poolManager() view returns(address)",
+    "function mandatoryExclusion(address) view returns(bool)", "function excludedFromDividends(address) view returns(bool)", "function minimumDividendHolding() view returns(uint256)",
+    "function withdrawableDividendOf(address) view returns(uint256)", "function receiverOf(address) view returns(address)", "function withdrawDividendsFor(address,bool) returns(bool)"];
+  add(A.tracker, trackerAbi, { owner: () => state.owner, taxToken: () => state.token, quoteToken: () => state.quote, rewardToken: () => state.reward,
+    hook: () => A.hook, feeEscrow: () => A.escrow, poolManager: () => state.manager, mandatoryExclusion: () => state.mandatory,
+    excludedFromDividends: args => args[0].toLowerCase() === A.manager.toLowerCase() ? state.inventoryExcluded : state.userExcluded,
+    minimumDividendHolding: () => state.minimum, withdrawableDividendOf: () => state.claimable, receiverOf: () => state.receiver });
+  add(A.quote, ["function decimals() view returns(uint8)", "function symbol() view returns(string)", "function name() view returns(string)"],
+    { decimals: () => 6n, symbol: () => "USDC", name: () => "USD Coin" });
+  add(A.escrow, ["function owed(address,address) view returns(uint256)"], { owed: args => { assert.equal(args[0].toLowerCase(), A.vault); assert.equal(args[1].toLowerCase(), A.quote); return state.owed; } });
+  const provider = { getBlock: async tag => { assert(tag === "latest" || tag === 42); return block; }, getCode: async (target, tag) => { assert.equal(tag, 42); return "0x01"; },
+    call: async tx => { calls.push(tx); assert.equal(tx.blockTag, 42); const c = contracts.get(tx.to.toLowerCase()); assert(c, `Unexpected target ${tx.to}`);
+      const parsed = c.interface.parseTransaction(tx); assert(parsed); const value = c.values[parsed.name](parsed.args);
+      return c.interface.encodeFunctionResult(parsed.fragment, parsed.fragment.outputs.length > 1 ? value : [value]); } };
+  return { context: { provider, manifest, account: A.account, block }, state, calls, trackerInterface: new Interface(trackerAbi) };
+}
+
+test("Native rewards read six-decimal assets and encode only the wallet's real claim", async () => {
+  const f = rewardFixture();
+  const rewards = await venue.clankerVenue.readRewards(f.context, A.token);
+  assert.equal(rewards.rewards[0].token.decimals, 6); assert.equal(rewards.rewards[0].amount, 1234567n); assert.equal(rewards.eligible, true);
+  const call = await venue.clankerVenue.rewardClaim(f.context, A.token);
+  assert.equal(call.to.toLowerCase(), A.tracker); assert.equal(call.value, 0n);
+  const decoded = f.trackerInterface.parseTransaction(call);
+  assert.equal(decoded.name, "withdrawDividendsFor"); assert.equal(decoded.args[0].toLowerCase(), A.account); assert.equal(decoded.args[1], false);
+  assert.equal(await venue.readClankerEscrowRevenue(f.context, A.token), 7654321n);
+  f.state.held = 0n;
+  assert.equal((await venue.clankerVenue.readRewards(f.context, A.token)).eligible, false);
+  assert.equal((await venue.clankerVenue.rewardClaim(f.context, A.token)).to.toLowerCase(), A.tracker, "Past earnings remain claimable below the eligibility threshold");
+});
+
+test("Rewards fail closed for redirected payout, excluded wallet, forged tracker or unregistered token", async () => {
+  for (const changes of [{ receiver: A.other }, { userExcluded: true }, { owner: A.other }, { token: A.other },
+    { reward: A.other }, { manager: A.other }, { mandatory: false }, { inventoryExcluded: false },
+    { registered: false }, { bindingVault: A.other }, { claimable: 0n }]) {
+    const f = rewardFixture(changes);
+    await assert.rejects(() => venue.clankerVenue.rewardClaim(f.context, A.token));
+  }
+  const redirect = rewardFixture({ receiver: A.other });
+  assert((await venue.clankerVenue.readRewards(redirect.context, A.token)).warnings.some(w => w.code === "DIVIDEND_REDIRECTED"));
+  const disabled = rewardFixture({ enabled: false, tracker: ZeroAddress });
+  assert.equal((await venue.clankerVenue.readRewards(disabled.context, A.token)).rewards.length, 0);
+  await assert.rejects(() => venue.clankerVenue.rewardClaim(disabled.context, A.token));
+});
+
+test("Clanker public index uses documented Base rows and keeps missing or stale market values unknown", () => {
+  const row = index.decodeClankerIndexedAsset({ contract_address: A.token, chain_id: 8453, name: "Token", symbol: "TOK", image: "javascript:bad" });
+  assert.equal(row.token.toLowerCase(), A.token); assert.equal(row.priceUsd, null); assert.equal(row.volume24hUsd, null); assert.equal(row.imageURL, null);
+  assert.equal(index.decodeClankerIndexedAsset({ contract_address: A.token, chain_id: 1 }), null);
+  assert.equal(index.decodeClankerIndexedAsset({ contract_address: ZeroAddress, chain_id: 8453 }), null);
+  const now = Date.now(), market = { priceUsd: 0.01, marketCap: 1000, volume24h: 42, marketDataUpdatedAt: new Date(now).toISOString() };
+  assert.equal(index.decodeClankerMarket({ market }, now).volume24hUsd, 42);
+  assert.equal(index.decodeClankerMarket({ market: { ...market, volume24h: undefined } }, now).volume24hUsd, null);
+  assert.equal(index.decodeClankerMarket({ market: { ...market, marketDataUpdatedAt: new Date(now - 21 * 60_000).toISOString() } }, now).priceUsd, null);
+  assert.equal(index.decodeClankerMarket({ market: null }, now).volume24hUsd, null);
+});
+
+test("Public native lookup is GET-only, fixed-host, Base-only and exact-address bound", async () => {
+  const original = globalThis.fetch, urls = [];
+  globalThis.fetch = async (url, init) => {
+    const parsed = new URL(url); urls.push(parsed);
+    assert.equal(parsed.origin, "https://www.clanker.world"); assert.equal(parsed.searchParams.get("chainId"), "8453");
+    assert.equal(init.method, undefined); assert.equal(init.credentials, "omit"); assert.equal(init.redirect, "error");
+    const response = parsed.pathname.endsWith("/market") ? { market: { priceUsd: 0.02, marketCap: 2000, volume24h: 10,
+      marketDataUpdatedAt: new Date().toISOString() } } : { data: [{ contract_address: A.token, chain_id: 8453, name: "Token", symbol: "TOK" }], cursor: null };
+    return new Response(JSON.stringify(response), { headers: { "content-type": "application/json" } });
+  };
+  try {
+    const result = await index.readClankerLaunchEnrichment(A.token);
+    assert.equal(result.token.toLowerCase(), A.token); assert.equal(result.priceUsd, 0.02); assert.equal(result.volume24hUsd, 10);
+    assert.equal(urls.length, 2); assert.equal(urls[0].searchParams.get("q").toLowerCase(), A.token);
+    assert.equal(await index.readClankerLaunchEnrichment(A.other), null, "A wallet query cannot substitute a different token");
+    await assert.rejects(() => index.searchClankerAssets("x"), /two letters/);
+    await assert.rejects(() => index.searchClankerAssets("ok", { limit: 21 }), /bounds/);
+    await assert.rejects(() => index.searchClankerAssets("0xmalformed"), /valid token/);
+  } finally { globalThis.fetch = original; }
+});
+
+test("An initial suffix-search retry uses a fresh random range; explicit salt and nonce remain fixed", async () => {
+  const original = globalThis.fetch, requests = [];
+  globalThis.fetch = async (url, init) => { requests.push(JSON.parse(init.body)); return new Response('{"error":{"message":"captured"}}', { status: 400 }); };
+  try {
+    const d = draft(), context = { manifest, account: A.account };
+    await assert.rejects(() => venue.clankerVenue.prepareLaunch(context, d), /captured/);
+    await assert.rejects(() => venue.clankerVenue.prepareLaunch(context, d), /captured/);
+    assert.match(requests[0].draft.venueOptions.miningStartNonce, /^\d+$/);
+    assert.notEqual(requests[0].draft.venueOptions.miningStartNonce, requests[1].draft.venueOptions.miningStartNonce);
+    assert.equal(d.venueOptions.miningStartNonce, undefined, "User input must not be mutated");
+    await assert.rejects(() => venue.clankerVenue.prepareLaunch(context, { ...d, salt: id("chosen") }), /captured/);
+    assert.equal(requests[2].draft.salt, id("chosen")); assert.equal(requests[2].draft.venueOptions.miningStartNonce, undefined);
+    await assert.rejects(() => venue.clankerVenue.prepareLaunch(context, { ...d, venueOptions: { ...d.venueOptions, miningStartNonce: "123" } }), /captured/);
+    assert.equal(requests[3].draft.venueOptions.miningStartNonce, "123");
+  } finally { globalThis.fetch = original; }
+});
+
+function routeFixture(changes = {}) {
+  const abi = AbiCoder.defaultAbiCoder(), key = { currency0: A.quote, currency1: A.token, fee: 0, tickSpacing: 60, hooks: A.hook };
+  const poolId = keccak256(abi.encode(["address", "address", "uint24", "int24", "address"], Object.values(key)));
+  const state = { registered: true, tokenFactory: A.native, quote: A.quote, token: A.token, initialized: true, poolId,
+    spacing: 60n, manager: A.manager, allowed: true, sqrtPriceX96: 1n << 96n, liquidity: 1000n, ...changes };
+  const abis = require("./src/fusion/live/venues/clanker-route-abis.json"), contracts = new Map();
+  const add = (address, fragments, values) => contracts.set(address.toLowerCase(), { interface: new Interface(fragments), values });
+  add(A.factory, ["function launchAdapter() view returns(address)", "function executor() view returns(address)", "function settlementToken() view returns(address)"],
+    { launchAdapter: () => A.adapter, executor: () => A.executor, settlementToken: () => A.quote });
+  add(A.adapter, ["function nativeFactory() view returns(address)", "function nativeHook() view returns(address)", "function poolManager() view returns(address)"],
+    { nativeFactory: () => A.native, nativeHook: () => A.hook, poolManager: () => state.manager });
+  add(A.executor, ["function manager() view returns(address)", "function validateRoute((address currency0,address currency1,uint24 fee,int24 tickSpacing,address hooks)[],address,address) view"],
+    { manager: () => A.manager, validateRoute: args => { assert.equal(args[1].toLowerCase(), A.quote); assert.equal(args[2].toLowerCase(), A.token); if (!state.allowed) throw new Error("unreviewed hook"); return undefined; } });
+  add(A.native, abis.factory, { isLaunchToken: () => state.registered, hook: () => A.hook, poolManager: () => A.manager, tickSpacing: () => state.spacing,
+    creatorRights: () => ({ originalCreator: A.account, currentCreator: A.account, pendingCreator: ZeroAddress, creatorFeeRecipient: A.account, poolId: state.poolId, metadataEditable: false }) });
+  add(A.token, ["function factory() view returns(address)"], { factory: () => state.tokenFactory });
+  add(A.hook, abis.hook, { factory: () => A.native, poolManager: () => A.manager,
+    poolConfig: () => [state.initialized, false, state.token, state.quote, A.account, A.account,
+      [10_000_000n, 500_000n, 1_000_000n, A.other], [99_000_000n, 20n], 1n, false, ZeroAddress, ZeroAddress,
+      [2_000_000n, 3_000_000n, 100_000_000n, 0n, 0n, 0n, 0n]] });
+  add(A.manager, ["function extsload(bytes32[] slots) view returns(bytes32[] values)"], { extsload: args => {
+    const slot = keccak256(abi.encode(["bytes32", "uint256"], [poolId, 6n]));
+    assert.equal(args[0][0], slot); assert.equal(args[0][1], toBeHex(BigInt(slot) + 3n, 32));
+    return [toBeHex(state.sqrtPriceX96, 32), toBeHex(state.liquidity, 32)];
+  } });
+  const provider = { getNetwork: async () => ({ chainId: 31337n }), getBlock: async () => ({ number: 42, hash: id("block"), timestamp: 1_800_000_000 }),
+    getCode: async () => "0x01", call: async tx => { assert.equal(tx.blockTag, 42); const c = contracts.get(tx.to.toLowerCase()); assert(c);
+      const decoded = c.interface.parseTransaction(tx), result = c.values[decoded.name](decoded.args);
+      return c.interface.encodeFunctionResult(decoded.fragment, decoded.fragment.outputs.length === 0 ? [] : decoded.fragment.outputs.length > 1 ? result : [result]); } };
+  return { provider, key, state };
+}
+
+test("Catalog route comes from native registration and the actual active PoolManager pool", async () => {
+  const f = routeFixture(), route = await venue.resolveClankerAssetRoute(f.provider, manifest, A.token);
+  assert.deepEqual(route?.map(p => ({ ...p, currency0: p.currency0.toLowerCase(), currency1: p.currency1.toLowerCase(), hooks: p.hooks.toLowerCase() })), [f.key]);
+  assert.deepEqual(await venue.resolveClankerAssetRoute(f.provider, manifest, A.quote), []);
+  for (const change of [{ registered: false }, { tokenFactory: A.other }, { quote: A.other }, { token: A.other }, { initialized: false },
+    { poolId: ZeroHash }, { spacing: 120n }, { manager: A.other }, { allowed: false }, { sqrtPriceX96: 0n }, { liquidity: 0n }]) {
+    const bad = routeFixture(change);
+    assert.equal(await venue.resolveClankerAssetRoute(bad.provider, manifest, A.token), null, JSON.stringify(change, (_, v) => typeof v === "bigint" ? v.toString() : v));
+  }
+});

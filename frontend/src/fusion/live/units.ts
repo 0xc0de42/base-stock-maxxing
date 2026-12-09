@@ -1,0 +1,74 @@
+import { getAddress, Interface, keccak256, toUtf8Bytes } from "ethers";
+import { EXECUTOR_ABI, FACTORY_ABI, GUARD_ABI, VAULT_ABI } from "./abi";
+import type { Address } from "./types";
+
+export function asAddress(value: string): Address { return getAddress(value) as Address; }
+export function sameAddress(a: string, b: string): boolean { return a.toLowerCase() === b.toLowerCase(); }
+export function requireRaw(value: bigint, label = "amount", allowZero = false): bigint {
+  if (typeof value !== "bigint" || value < 0n || (!allowZero && value === 0n) || value >= 1n << 256n)
+    throw new Error(`${label} must be ${allowZero ? "a nonnegative" : "a positive"} raw-unit bigint`);
+  return value;
+}
+export function parseTokenAmount(text: string, decimals: number): bigint {
+  if (!Number.isInteger(decimals) || decimals < 0 || decimals > 18) throw new Error("Unsupported token decimals");
+  if (!/^(?:\d+)(?:\.\d+)?$/.test(text.trim())) throw new Error("Enter a nonnegative decimal amount");
+  const [whole, fraction = ""] = text.trim().split(".");
+  if (fraction.length > decimals) throw new Error(`This token supports at most ${decimals} decimal places`);
+  return requireRaw(BigInt(whole) * 10n ** BigInt(decimals) + BigInt(fraction.padEnd(decimals, "0") || "0"), "amount", true);
+}
+export function formatTokenAmount(raw: bigint, decimals: number): string {
+  if (!Number.isInteger(decimals) || decimals < 0 || decimals > 36) throw new Error("Unsupported token decimals");
+  const negative = raw < 0n; const digits = (negative ? -raw : raw).toString().padStart(decimals + 1, "0");
+  if (decimals === 0) return `${negative ? "-" : ""}${digits}`;
+  const fraction = digits.slice(-decimals).replace(/0+$/, "");
+  return `${negative ? "-" : ""}${digits.slice(0, -decimals)}${fraction ? "." + fraction : ""}`;
+}
+export function stableStringify(value: unknown): string {
+  const canonical = (v: unknown): unknown => {
+    if (typeof v === "bigint") return { $bigint: v.toString() };
+    if (Array.isArray(v)) return v.map(canonical);
+    if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).filter(([, x]) => x !== undefined).sort(([a], [b]) => a.localeCompare(b)).map(([k, x]) => [k, canonical(x)]));
+    if (typeof v === "function" || typeof v === "symbol") throw new Error("Plan contains unsupported data");
+    return v;
+  };
+  return JSON.stringify(canonical(value));
+}
+export function hashValue(value: unknown): string { return keccak256(toUtf8Bytes(stableStringify(value))); }
+const knownErrors = new Interface([...FACTORY_ABI, ...VAULT_ABI, ...EXECUTOR_ABI, ...GUARD_ABI].filter(fragment => fragment.type === "error"));
+const friendlyErrors: Record<string, string> = {
+  DispatchRequired: "Collect the pending native venue revenue from Treasury, then prepare issuance again.",
+  PriceUnavailable: "No usable V3 reference price is available. Treasury execution requires a canonical reference pool with at least 30 minutes of observations, a recent observation and sufficient active liquidity. In-kind issuance and redemption remain available.",
+  PriceDeviation: "The reference pool's spot price differs from its 30-minute average by more than the allowed 2%. Treasury execution is blocked; prepare again when the reference passes.",
+  Slippage: "Execution exceeds the reviewed input/output or treasury price/liquidity limits. Prepare a fresh preview and review the limits.",
+  InvalidRoute: "The configured swap route is not accepted by this deployment's executor. Use in-kind operations or a portfolio with reviewed routes.",
+  Inactive: "This portfolio is not active for the requested operation.",
+  Unauthorized: "The connected account is not authorized for this operation.",
+  BackingMismatch: "The contract's backing or exact-transfer invariant failed. Execution was blocked.",
+  BalanceMismatch: "A token transfer did not match the executor's exact expected balance change. Execution was blocked.",
+};
+function decodeKnownError(value: unknown, depth = 0): string | undefined {
+  if (depth > 5) return undefined;
+  if (typeof value === "string" && /^0x[0-9a-f]{8,}$/i.test(value)) {
+    try { const parsed = knownErrors.parseError(value); return parsed ? friendlyErrors[parsed.name] : undefined; } catch { return undefined; }
+  }
+  if (value && typeof value === "object") {
+    const candidate = value as Record<string, unknown>;
+    for (const key of ["data", "error", "info", "cause"]) {
+      const decoded = decodeKnownError(candidate[key], depth + 1);
+      if (decoded) return decoded;
+    }
+  }
+  return undefined;
+}
+export function errorMessage(error: unknown): string {
+  const decoded = decodeKnownError(error);
+  if (decoded) return decoded;
+  const e = error as { shortMessage?: string; reason?: string; message?: string };
+  return String(e?.reason || e?.shortMessage || e?.message || "Contract read or simulation failed").replace(/https?:\/\/\S+/g, "[RPC endpoint]").slice(0, 600);
+}
+export function minOutput(quoted: bigint, slippageBps: number): bigint {
+  if (!Number.isInteger(slippageBps) || slippageBps < 0 || slippageBps > 2000) throw new Error("Slippage must be between 0 and 2000 basis points");
+  const minimum = requireRaw(quoted, "quoted output") * BigInt(10000 - slippageBps) / 10000n;
+  if (minimum === 0n) throw new Error("Trade output is below one raw unit after slippage");
+  return minimum;
+}

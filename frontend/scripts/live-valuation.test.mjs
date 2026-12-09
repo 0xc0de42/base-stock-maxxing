@@ -1,0 +1,132 @@
+import test, { after } from 'node:test';
+import assert from 'node:assert/strict';
+import { build } from 'esbuild';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { pathToFileURL } from 'node:url';
+import { join } from 'node:path';
+import { AbiCoder, Interface, getAddress, keccak256, toBeHex, ZeroAddress } from 'ethers';
+
+const dir = await mkdtemp(join(process.cwd(), '.valuation-test-'));
+after(() => rm(dir, { recursive: true, force: true }));
+await build({ entryPoints: ['src/fusion/live/valuation.ts'], bundle: true, platform: 'node', format: 'esm',
+  packages: 'external', outfile: join(dir, 'valuation.mjs') });
+const api = await import(pathToFileURL(join(dir, 'valuation.mjs')).href);
+const A = (n) => getAddress(`0x${n.toString(16).padStart(40, '0')}`);
+const coder = AbiCoder.defaultAbiCoder(), Q96 = 1n << 96n;
+const block = { number: 77, hash: `0x${'cd'.repeat(32)}`, timestamp: 1_800_000_000 };
+const manager = A(1), q = A(100), middle = A(150), a = A(200), shares = A(300);
+const key = (x, y) => ({ currency0: BigInt(x) < BigInt(y) ? x : y, currency1: BigInt(x) < BigInt(y) ? y : x,
+  fee: 3000, tickSpacing: 60, hooks: ZeroAddress });
+const poolId = (k) => keccak256(coder.encode(['address', 'address', 'uint24', 'int24', 'address'],
+  [k.currency0, k.currency1, k.fee, k.tickSpacing, k.hooks]));
+function providerFixture(rows, options = {}) {
+  const words = new Map(), calls = [], iface = new Interface(api.V4_EXTSLOAD_ABI);
+  for (const [k, sqrt, liquidity = 1000n] of rows) {
+    const slot = keccak256(coder.encode(['bytes32', 'uint256'], [poolId(k), 6n]));
+    // Nonzero tick/protocol/lp-fee bits must not leak into the low-160-bit price.
+    words.set(slot.toLowerCase(), toBeHex(sqrt | (12345n << 160n) | (3000n << 208n), 32));
+    words.set(toBeHex(BigInt(slot) + 3n, 32).toLowerCase(), toBeHex(liquidity, 32));
+  }
+  const provider = {
+    getNetwork: async () => ({ chainId: options.chainId ?? 31337n }),
+    getBlock: async (height) => { assert.equal(height, 77); return options.reorg ? { ...block, hash: `0x${'ef'.repeat(32)}` } : block; },
+    call: async (tx) => {
+      assert.equal(tx.to, manager);
+      assert.equal(tx.blockTag, 77);
+      const decoded = iface.parseTransaction({ data: tx.data });
+      calls.push(decoded.args[0]);
+      if (options.rpcFailure) throw new Error('RPC unavailable');
+      return iface.encodeFunctionResult('extsload', [decoded.args[0].map((slot) => words.get(slot.toLowerCase()) ?? toBeHex(0, 32))]);
+    },
+  };
+  return { provider, calls };
+}
+const meta = (address, decimals, symbol) => ({ address, decimals, symbol, name: symbol });
+const quote = meta(q, 6, 'USDC');
+const manifest = { venue: 'bankr', chainId: 31337, settlementToken: q, native: { poolManager: manager } };
+function marketFixture() {
+  return { token: meta(shares, 18, 'BASK'), assets: [meta(a, 18, 'ASSET'), quote], collateral: [5n * 10n ** 18n, 100_000_000n],
+    routes: { [a.toLowerCase()]: [key(q, a)], [q.toLowerCase()]: [] }, pool: key(q, shares),
+    outstanding: 100n * 10n ** 18n, maxSupply: 1000n * 10n ** 18n, inventory: 900n * 10n ** 18n,
+    accumulationCash: 2_000_000n, retirementCash: 3_000_000n, pending: { accumulation: 500_000n, retirement: 500_000n, creator: 50_000_000_000n },
+    creatorCredit: 10_000_000_000n, unclaimedRevenue: 9_999_000_000n };
+}
+
+test('V4 sparse storage uses canonical pool ID, slot 6 and liquidity offset 3 at one block', async () => {
+  const k = key(q, a), sqrt = Q96 * 1_000_000n;
+  const f = providerFixture([[k, sqrt, 123456789n]]);
+  const states = await api.readV4SpotStates(f.provider, manager, [k, k], block);
+  assert.equal(api.poolIdOf(k), poolId(k));
+  assert.equal(f.calls.length, 1);
+  assert.equal(f.calls[0].length, 2, 'Duplicate pools should not produce extra storage reads');
+  assert.deepEqual(states.get(poolId(k)), { sqrtPriceX96: sqrt, liquidity: 123456789n });
+  const [slot0, slot3] = api.v4PoolStateSlots(k);
+  assert.equal(BigInt(slot3) - BigInt(slot0), 3n);
+});
+
+test('Spot valuation respects 6/18 decimals, outstanding supply, and only treasury cash belonging to holders', async () => {
+  const m = marketFixture();
+  const f = providerFixture([[key(q, a), Q96 * 1_000_000n], [m.pool, Q96 * 2_000_000n]]);
+  const v = await api.readSpotValuation(f.provider, manifest, quote, m, block);
+  assert.deepEqual(v.assetValuesQuote, [5_000_000n, 100_000_000n]);
+  assert.equal(v.strategyCashQuote, 6_000_000n);
+  assert.equal(v.backingQuote, 111_000_000n);
+  assert.equal(v.navQuote, 1_110_000n, '1.11 quote units per whole share, not per fixed cap');
+  assert.equal(v.poolPriceQuote, 250_000n, '0.25 quote units per whole share');
+  assert(v.warnings.some((x) => x.code === 'UNCLAIMED_FEES_EXCLUDED'));
+  assert.equal(v.basis, 'v4-spot');
+});
+
+test('Both currency orientations and 6/18 decimal directions use raw-unit ratios without dollar assumptions', async () => {
+  for (const [quoteDecimals, assetDecimals, reverse, sqrt, amount, expected] of [
+    [6, 18, false, Q96 * 1_000_000n, 5n * 10n ** 18n, 5_000_000n],
+    [6, 18, true, Q96 / 1_000_000n, 5n * 10n ** 18n, 4_999_999n],
+    [18, 6, false, Q96 / 1_000_000n, 5_000_000n, 5n * 10n ** 18n],
+    [18, 6, true, Q96 * 1_000_000n, 5_000_000n, 5n * 10n ** 18n],
+  ]) {
+    const quoteAddress = reverse ? a : q, assetAddress = reverse ? q : a, k = key(q, a);
+    const states = new Map([[poolId(k), { sqrtPriceX96: sqrt, liquidity: 1n }]]);
+    const ratio = api.spotRatioForRoute(quoteAddress, assetAddress, [k], states);
+    assert(ratio, `${quoteDecimals}/${assetDecimals}, reverse=${reverse}`);
+    assert.equal(amount * ratio.denominator / ratio.numerator, expected);
+  }
+});
+
+test('Multihop spot ratios preserve precision until the final valuation and reject disconnected routes', () => {
+  const first = key(q, middle), second = key(middle, a);
+  const states = new Map([[poolId(first), { sqrtPriceX96: Q96 / 2n, liquidity: 1n }],
+    [poolId(second), { sqrtPriceX96: Q96 * 2n, liquidity: 1n }]]);
+  const ratio = api.spotRatioForRoute(q, a, [first, second], states);
+  assert.equal(3n * ratio.denominator / ratio.numerator, 3n, '1/4 ×4 must not round the intermediate raw amount to zero');
+  assert.equal(api.spotRatioForRoute(q, a, [second, first], states), undefined);
+  assert.equal(api.spotRatioForRoute(q, a, [], states), undefined);
+  assert.equal(api.spotRatioForRoute(q, q, [first, first], states), undefined);
+});
+
+test('Missing pool, zero active liquidity or failed reads leave NAV unknown instead of pricing an asset at zero', async () => {
+  for (const rows of [[], [[key(q, a), Q96 * 1_000_000n, 0n]], [[key(q, a), 0n, 1000n]]]) {
+    const f = providerFixture(rows), m = marketFixture();
+    const v = await api.readSpotValuation(f.provider, manifest, quote, m, block);
+    assert.equal(v.assetValuesQuote[0], undefined);
+    assert.equal(v.assetValuesQuote[1], 100_000_000n, 'Known quote collateral remains exact');
+    assert.equal(v.backingQuote, undefined);
+    assert.equal(v.navQuote, undefined);
+  }
+  const failed = providerFixture([], { rpcFailure: true });
+  const v = await api.readSpotValuation(failed.provider, manifest, quote, marketFixture(), block);
+  assert.equal(v.navQuote, undefined);
+  assert(v.warnings.some((x) => x.code === 'POOL_STATE_UNAVAILABLE'));
+});
+
+test('Zero outstanding supply has no per-share NAV; reorgs and wrong-chain reads invalidate marks', async () => {
+  const m = marketFixture(), rows = [[key(q, a), Q96 * 1_000_000n], [m.pool, Q96 * 2_000_000n]];
+  const closed = await api.readSpotValuation(providerFixture(rows).provider, manifest, quote, { ...m, outstanding: 0n }, block);
+  assert.equal(closed.navQuote, undefined);
+  const reorg = await api.readSpotValuation(providerFixture(rows, { reorg: true }).provider, manifest, quote, m, block);
+  assert.equal(reorg.backingQuote, undefined);
+  assert.equal(reorg.poolPriceQuote, undefined);
+  assert(reorg.warnings.some((x) => x.code === 'VALUATION_BLOCK_UNAVAILABLE'));
+  const chain = await api.readSpotValuation(providerFixture(rows, { chainId: 1n }).provider, manifest, quote, m, block);
+  assert.equal(chain.navQuote, undefined);
+  assert(chain.warnings.some((x) => x.code === 'VALUATION_CHAIN_MISMATCH'));
+});

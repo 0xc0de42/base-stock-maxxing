@@ -1,0 +1,467 @@
+import {
+  Contract, Interface, ZeroAddress, encodeBytes32String, id as ethersId,
+  type AbstractProvider, type Signer
+} from "ethers";
+import { ADAPTER_ABI, ERC20_ABI, EXECUTOR_ABI, FACTORY_ABI, GUARD_ABI, INVENTORY_ABI, VAULT_ABI } from "./abi";
+import { RegistryDiscovery, type RegistryMarket } from "./discovery";
+import { confirmedTransaction } from "./confirmation";
+import { asAddress, errorMessage, hashValue, minOutput, requireRaw, sameAddress } from "./units";
+import type {
+  ActionRequest, Address, ApprovalRequirement, Basket, BlockRef, DeploymentManifest, ExecutionResult,
+  Hex, LaunchDraft, LiveMarket, LiveSnapshot, NativeLaunchPlan, PoolKey, PreparedAction, Progress,
+  ReadinessIssue, SignerResolver, TokenMeta, UnsignedCall, VenueAdapter
+} from "./types";
+
+const factoryInterface = new Interface(FACTORY_ABI);
+const vaultInterface = new Interface(VAULT_ABI);
+const executorInterface = new Interface(EXECUTOR_ABI);
+const clone = <T>(value: T): T => structuredClone(value);
+const issue = (code: string, message: string): ReadinessIssue => ({ code, message });
+const tuplePool = (p: {currency0: string; currency1: string; fee: bigint; tickSpacing: bigint; hooks: string}): PoolKey => ({
+  currency0: asAddress(p.currency0), currency1: asAddress(p.currency1), fee: Number(p.fee), tickSpacing: Number(p.tickSpacing), hooks: asAddress(p.hooks)
+});
+const positive = (value: bigint, label: string) => requireRaw(value, label);
+const zeroOK = (value: bigint, label: string) => requireRaw(value, label, true);
+const isLimitRequest = (r: ActionRequest): r is Extract<ActionRequest, {kind: "poolBuy" | "poolSell" | "redeemQuote"}> =>
+  r.kind === "poolBuy" || r.kind === "poolSell" || r.kind === "redeemQuote";
+
+/** All unsigned plans are created locally, bound to a registry/deployment/account,
+ * and retained by this instance. A JSON object from elsewhere is never executable.
+ * Provider methods only read; signer access exists solely in approve/execute. */
+export class LiveBackend {
+  readonly manifest: DeploymentManifest;
+  readonly provider: AbstractProvider;
+  readonly venue?: VenueAdapter;
+  private readonly signerResolver: SignerResolver;
+  private readonly discovery: RegistryDiscovery;
+  private tokens = new Map<string, Promise<TokenMeta>>();
+  private plans = new Map<string, PreparedAction>();
+  private executed = new Set<string>();
+  private writing = false;
+
+  constructor(manifest: DeploymentManifest, provider: AbstractProvider, resolveSigner: SignerResolver, venue?: VenueAdapter) {
+    if (![8453, 31337].includes(manifest.chainId)) throw new Error("Only Base or explicit local development deployments are supported");
+    if (!['clanker', 'bankr'].includes(manifest.venue) || (venue && venue.venue !== manifest.venue)) throw new Error("Venue module does not match deployment");
+    for (const a of Object.values(manifest.contracts)) asAddress(a);
+    asAddress(manifest.settlementToken);
+    if (!/^\d+$/.test(manifest.maxSupply)) throw new Error("Manifest maxSupply must be a raw decimal string");
+    this.manifest = clone(manifest); this.provider = provider; this.signerResolver = resolveSigner; this.venue = venue;
+    this.discovery = new RegistryDiscovery(provider, this.manifest);
+  }
+
+  private async block(): Promise<BlockRef> {
+    const network = await this.provider.getNetwork();
+    if (network.chainId !== BigInt(this.manifest.chainId)) throw new Error("RPC chain does not match deployment manifest");
+    const b = await this.provider.getBlock("latest");
+    if (!b?.hash) throw new Error("Latest chain block is unavailable");
+    return { number: b.number, hash: b.hash, timestamp: b.timestamp };
+  }
+  private async unchanged(block: BlockRef): Promise<void> {
+    const b = await this.provider.getBlock(block.number);
+    if (!b || b.hash !== block.hash) throw new Error("Chain reorganized during this read; prepare a fresh plan");
+  }
+  private factory(): Contract { return new Contract(this.manifest.contracts.factory, FACTORY_ABI, this.provider); }
+  private async validateDeployment(block: BlockRef): Promise<void> {
+    const c = this.manifest.contracts, at = { blockTag: block.number }, f = this.factory();
+    const [impl, adapter, execution, quote, cap] = await Promise.all([
+      f.implementation(at), f.launchAdapter(at), f.executor(at), f.settlementToken(at), f.maxSupply(at)
+    ]);
+    if (!sameAddress(impl, c.implementation) || !sameAddress(adapter, c.adapter) || !sameAddress(execution, c.executor)
+      || !sameAddress(quote, this.manifest.settlementToken) || cap !== BigInt(this.manifest.maxSupply)) throw new Error("Factory wiring differs from reviewed manifest");
+    const implementation = new Contract(c.implementation, VAULT_ABI, this.provider);
+    const adapterContract = new Contract(c.adapter, ADAPTER_ABI, this.provider);
+    const executor = new Contract(c.executor, EXECUTOR_ABI, this.provider);
+    const custody = new Contract(c.inventory, INVENTORY_ABI, this.provider);
+    const [guard, inventory, manager1, manager2, manager3, venue] = await Promise.all([
+      implementation.priceGuard(at), implementation.inventoryCustody(at), executor.manager(at), custody.manager(at), adapterContract.poolManager(at), adapterContract.venue(at)
+    ]);
+    const expectedVenue = this.manifest.venue === "clanker" ? encodeBytes32String("CLANKER_V5") : ethersId("BANKR_NATIVE");
+    if (!sameAddress(guard, c.guard) || !sameAddress(inventory, c.inventory) || !sameAddress(manager1, manager2)
+      || !sameAddress(manager1, manager3) || venue !== expectedVenue) throw new Error("Deployment guard, inventory, manager or native venue mismatch");
+    if (this.manifest.chainId === 8453 && !sameAddress(manager1, "0x498581fF718922c3f8e6A244956aF099B2652b2b")) throw new Error("Unexpected Base PoolManager");
+  }
+  async readToken(address: Address, block?: BlockRef): Promise<TokenMeta> {
+    const b = block ?? await this.block(), token = asAddress(address), key = `${b.number}:${b.hash}:${token}`;
+    let found = this.tokens.get(key);
+    if (!found) {
+      found = (async () => {
+        if (await this.provider.getCode(token, b.number) === "0x") throw new Error(`No ERC20 contract at ${token}`);
+        const erc = new Contract(token, ERC20_ABI, this.provider), at = { blockTag: b.number };
+        const decimals = Number(await erc.decimals(at));
+        if (!Number.isInteger(decimals) || decimals < 0 || decimals > 18) throw new Error(`Unsupported decimals for ${token}`);
+        const fallback = `${token.slice(0, 6)}…${token.slice(-4)}`;
+        const [symbol, name] = await Promise.all([erc.symbol(at).catch(() => fallback), erc.name(at).catch(() => fallback)]);
+        return { address: token, decimals, symbol: String(symbol).slice(0, 80), name: String(name).slice(0, 200) };
+      })();
+      if (this.tokens.size > 2000) this.tokens.clear();
+      this.tokens.set(key, found);
+      found.catch(() => this.tokens.delete(key));
+    }
+    return clone(await found);
+  }
+  private async market(vaultAddress: Address, block: BlockRef, account?: Address, registry?: RegistryMarket): Promise<LiveMarket> {
+    const vault = asAddress(vaultAddress), v = new Contract(vault, VAULT_ABI, this.provider), f = this.factory();
+    const at = { blockTag: block.number };
+    if (!await f.isVault(vault, at)) throw new Error("Market is not registered with this Fusion factory");
+    const [tokenAddress, factory, funded, creator, assetsRaw, collateralRoute, outstanding, inventory, cap, creatorCredit,
+      accumulationCash, retirementCash, pending, revenue, lastAcc, lastRet, buyFeeBps, closed, execution, adapter, guard, custody] = await Promise.all([
+      v.token(at), v.factory(at), v.funded(at), v.creator(at), v.constituents(at), v.pool(at), v.outstandingSupply(at), v.inventory(at),
+      v.maxSupply(at), v.creatorCredit(at), v.accumulationCash(at), v.retirementCash(at), v.pendingRevenue(at), v.revenueConfig(at),
+      v.lastAccumulation(at), v.lastRetirement(at), v.buyFeeBps(at), v.closed(at), v.executor(at), v.launchAdapter(at), v.priceGuard(at), v.inventoryCustody(at)
+    ]);
+    const registered = await f.vaultOf(tokenAddress, at);
+    if (!funded || !sameAddress(factory, this.manifest.contracts.factory) || !sameAddress(registered, vault)
+      || !sameAddress(execution, this.manifest.contracts.executor) || !sameAddress(adapter, this.manifest.contracts.adapter)
+      || !sameAddress(guard, this.manifest.contracts.guard) || !sameAddress(custody, this.manifest.contracts.inventory)
+      || cap !== BigInt(this.manifest.maxSupply) || inventory + outstanding !== cap) throw new Error("Registry market wiring or supply invariant is invalid");
+    if (registry && (!sameAddress(registry.token, tokenAddress) || !sameAddress(registry.creator, creator))) throw new Error("Market event does not match registry state");
+    const assets: Address[] = Array.from(assetsRaw, a => asAddress(String(a)));
+    const token = await this.readToken(asAddress(tokenAddress), block);
+    const [assetMetadata, collateral, assetRoutes, ownRoute] = await Promise.all([
+      Promise.all(assets.map(a => this.readToken(a, block))), Promise.all(assets.map(a => v.collateralBalance(a, at))),
+      Promise.all(assets.map(a => v.route(a, at))), v.route(tokenAddress, at)
+    ]);
+    const routes: Record<string, PoolKey[]> = {};
+    assets.forEach((a, i) => { routes[a.toLowerCase()] = Array.from(assetRoutes[i], x => tuplePool(x as Parameters<typeof tuplePool>[0])); });
+    routes[token.address.toLowerCase()] = Array.from(ownRoute, x => tuplePool(x as Parameters<typeof tuplePool>[0]));
+    const warnings: ReadinessIssue[] = [];
+    let unclaimedRevenue: bigint | null;
+    try { unclaimedRevenue = await v.unclaimedRevenue(at); }
+    catch { unclaimedRevenue = null; warnings.push(issue("REVENUE_UNAVAILABLE", "Native unclaimed revenue could not be read; issuance must be revalidated before signing.")); }
+    const userShares = account ? await new Contract(token.address, ERC20_ABI, this.provider).balanceOf(account, at) : undefined;
+    return {
+      venue: this.manifest.venue, vault, token, creator: asAddress(creator), launchBlock: registry?.launchBlock ?? 0,
+      assets: assetMetadata, collateral: Array.from(collateral, x => BigInt(String(x))), routes, pool: tuplePool(collateralRoute),
+      maxSupply: cap, outstanding, inventory, creatorCredit, accumulationCash, retirementCash,
+      pending: { creator: pending[0], accumulation: pending[1], retirement: pending[2] }, unclaimedRevenue,
+      revenue: { denominator: Number(revenue.denominator), accumulation: Number(revenue.accumulation), retirement: Number(revenue.retirement), minStrategyQuote: revenue.minStrategyQuote },
+      lastAccumulation: Number(lastAcc), lastRetirement: Number(lastRet), buyFeeBps: Number(buyFeeBps), closed, userShares, warnings
+    };
+  }
+  async loadMarket(vault: Address, account?: Address): Promise<LiveMarket> {
+    const block = await this.block(); await this.validateDeployment(block);
+    const market = await this.market(vault, block, account ? asAddress(account) : undefined); await this.unchanged(block); return market;
+  }
+  async load(account?: Address): Promise<LiveSnapshot> {
+    const block = await this.block(); await this.validateDeployment(block);
+    const who = account ? asAddress(account) : undefined;
+    const [quote, candidates] = await Promise.all([this.readToken(this.manifest.settlementToken, block), this.discovery.load(block)]);
+    const markets: LiveMarket[] = [], warnings: ReadinessIssue[] = [];
+    // Bound concurrency so registry growth cannot start unbounded RPC calls.
+    for (let i = 0; i < candidates.length; i += 4) {
+      const results = await Promise.allSettled(candidates.slice(i, i + 4).map(r => this.market(r.vault, block, who, r)));
+      results.forEach((r, j) => { if (r.status === "fulfilled") markets.push(r.value); else warnings.push(issue("MARKET_READ_FAILED", `${candidates[i+j].vault}: ${errorMessage(r.reason)}`)); });
+    }
+    let quoteBalance: bigint | undefined, nativeBalance: bigint | undefined;
+    if (who) [quoteBalance, nativeBalance] = await Promise.all([new Contract(quote.address, ERC20_ABI, this.provider).balanceOf(who, {blockTag:block.number}), this.provider.getBalance(who, block.number)]);
+    await this.unchanged(block);
+    return { venue: this.manifest.venue, chainId: this.manifest.chainId, factory: this.manifest.contracts.factory, block, quote, markets, account: who, quoteBalance, nativeBalance, warnings };
+  }
+
+  private async requirements(items: Array<{token:Address;spender:Address;amount:bigint}>, account: Address, block: BlockRef): Promise<ApprovalRequirement[]> {
+    const aggregate = new Map<string, {token:Address;spender:Address;amount:bigint}>();
+    for (const item of items) {
+      zeroOK(item.amount, "approval amount"); if (item.amount === 0n) continue;
+      const key = `${item.token.toLowerCase()}:${item.spender.toLowerCase()}`, prior = aggregate.get(key);
+      aggregate.set(key, { ...item, amount: (prior?.amount ?? 0n) + item.amount });
+    }
+    return Promise.all([...aggregate.values()].map(async item => {
+      const token = await this.readToken(item.token, block), erc = new Contract(token.address, ERC20_ABI, this.provider);
+      const [balance, allowance] = await Promise.all([erc.balanceOf(account,{blockTag:block.number}),erc.allowance(account,item.spender,{blockTag:block.number})]);
+      return { token, spender: asAddress(item.spender), amount: item.amount, balance, allowance };
+    }));
+  }
+  private retain(plan: PreparedAction): PreparedAction {
+    const { id: _, ...body } = plan; plan.id = hashValue(body);
+    if (this.plans.size > 200) this.plans.clear();
+    this.plans.set(plan.id, clone(plan)); return clone(plan);
+  }
+  private async simulate(plan: PreparedAction, block: BlockRef): Promise<void> {
+    const out = await this.provider.call({ ...plan.transaction, from: plan.binding.account, blockTag: block.number });
+    if (plan.kind === "create") {
+      const fn = plan.draft?.mode === "withQuote" ? "createVaultWithQuote" : "createVaultInKind";
+      const [vault] = factoryInterface.decodeFunctionResult(fn, out);
+      if (!plan.nativePlan || !sameAddress(vault, plan.nativePlan.predictedVault)) throw new Error("Creation simulation returned an unexpected vault");
+    } else if (plan.kind === "poolBuy" || plan.kind === "poolSell") {
+      const [amount] = executorInterface.decodeFunctionResult("exactInput", out);
+      if (plan.kind === "poolBuy") plan.preview.expectedShares = amount; else plan.preview.expectedQuote = amount;
+    } else if (plan.kind === "depositQuote" || plan.kind === "redeemQuote") {
+      const [amount] = vaultInterface.decodeFunctionResult(plan.kind, out); plan.preview.expectedQuote = amount;
+    } else if (plan.kind === "retire") {
+      const [amount] = vaultInterface.decodeFunctionResult("executeRetirement", out); plan.preview.expectedShares = amount;
+    } else if (plan.kind === "accumulate") {
+      const [amount] = vaultInterface.decodeFunctionResult("executeAccumulation", out); plan.preview.expectedQuote = amount;
+    }
+  }
+  private async readiness(plan: PreparedAction, block: BlockRef): Promise<void> {
+    for (const a of plan.approvals) if (a.balance < a.amount) plan.blockers.push(issue("BALANCE", `Insufficient ${a.token.symbol} balance for the reviewed maximum input`));
+    if (await this.provider.getBalance(plan.binding.account, block.number) < plan.transaction.value) plan.blockers.push(issue("NATIVE_BALANCE", "Insufficient ETH for native transaction value; gas is additional"));
+    if (plan.blockers.length) { plan.simulation = "blocked"; return; }
+    if (plan.approvals.some(a => a.allowance < a.amount)) {
+      plan.simulation = "needs-approval";
+      plan.warnings.push(issue("APPROVAL_REQUIRED", "Only approval can proceed. Prepare a fresh quote after approval before reviewing the funded action."));
+      return;
+    }
+    try { await this.simulate(plan, block); plan.simulation = "passed"; }
+    catch (error) { plan.simulation = "blocked"; plan.blockers.push(issue("SIMULATION_FAILED", errorMessage(error))); }
+  }
+  async prepareAction(account: Address, request: ActionRequest, options: {ttlSeconds?:number} = {}): Promise<PreparedAction> {
+    return this.prepare(account, request, options, false);
+  }
+  private async prepare(account: Address, request: ActionRequest, options: {ttlSeconds?:number}, quoteOnly: boolean): Promise<PreparedAction> {
+    const who = asAddress(account); if (who === ZeroAddress) throw new Error("Connect a wallet before preparing an action");
+    const r = clone(request), block = await this.block(); await this.validateDeployment(block);
+    const m = await this.market(r.vault, block, who), v = new Contract(m.vault, VAULT_ABI, this.provider), at = {blockTag:block.number};
+    const ttl = options.ttlSeconds ?? 300;
+    if (!Number.isSafeInteger(ttl) || ttl < 30 || ttl > 1800) throw new Error("Plan lifetime must be 30 to 1800 seconds");
+    const expiry = block.timestamp + ttl, deadline = BigInt(expiry), quote = this.manifest.settlementToken;
+    const requirements: Array<{token:Address;spender:Address;amount:bigint}> = [];
+    const plan: PreparedAction = { id:"",kind:r.kind,binding:{account:who,chainId:this.manifest.chainId,factory:this.manifest.contracts.factory,block,expiresAt:expiry,requestHash:hashValue(r)},request:r,
+      transaction:{to:m.vault,data:"0x",value:0n},approvals:[],preview:{},simulation:"blocked",blockers:[],warnings:[],quoteOnly };
+    const setCall = (name:string,args:unknown[]) => { plan.transaction.data = vaultInterface.encodeFunctionData(name,args) as Hex; };
+    const add = (token:Address,spender:Address,amount:bigint) => requirements.push({token,spender,amount});
+    switch (r.kind) {
+      case "depositInKind": {
+        positive(r.shares,"shares");
+        const [amounts,cash] = await Promise.all([v.previewDeposit(r.shares,at),v.previewStrategyCash(r.shares,true,at)]);
+        const collateral = Array.from(amounts, a => BigInt(String(a))), strategy = BigInt(cash[0])+BigInt(cash[1]);
+        r.caps = r.caps ?? collateral; r.maxStrategyQuote = r.maxStrategyQuote ?? strategy;
+        if (r.caps.length !== collateral.length || r.caps.some((x,i)=>zeroOK(x,"collateral cap")<collateral[i]) || zeroOK(r.maxStrategyQuote,"strategy cap")<strategy) throw new Error("Contribution caps are below the current onchain preview");
+        r.caps.forEach((x,i)=>add(m.assets[i].address,m.vault,x));add(quote,m.vault,r.maxStrategyQuote);
+        setCall("depositInKind",[r.shares,r.caps,r.maxStrategyQuote,deadline]); plan.preview={collateral,strategyQuote:strategy,expectedShares:r.shares};break;
+      }
+      case "redeemInKind": {
+        positive(r.shares,"shares");
+        const [amounts,cash] = await Promise.all([v.previewRedeem(r.shares,at),v.previewStrategyCash(r.shares,false,at)]);
+        const collateral=Array.from(amounts,a=>BigInt(String(a))),strategy=BigInt(cash[0])+BigInt(cash[1]);
+        r.minima=r.minima??collateral; r.minQuote=r.minQuote??strategy+collateral.reduce((sum,x,i)=>sum+(sameAddress(m.assets[i].address,quote)?x:0n),0n);
+        if(r.minima.length!==collateral.length)throw new Error("Collateral minimum length mismatch");r.minima.forEach(x=>zeroOK(x,"minimum"));zeroOK(r.minQuote,"minimum quote");
+        add(m.token.address,m.vault,r.shares);setCall("redeemInKind",[r.shares,r.minima,r.minQuote,deadline]);plan.preview={collateral,strategyQuote:strategy};break;
+      }
+      case "depositQuote": {
+        positive(r.shares,"shares");positive(r.maxQuote,"maximum quote");await v.previewDeposit(r.shares,at);
+        await this.validateRoutes(m,block);add(quote,m.vault,r.maxQuote);setCall("depositQuote",[r.shares,r.maxQuote,deadline]);plan.preview.expectedShares=r.shares;break;
+      }
+      case "redeemQuote": {
+        positive(r.shares,"shares");positive(r.minQuote,"minimum quote");await this.validateRoutes(m,block);
+        add(m.token.address,m.vault,r.shares);setCall("redeemQuote",[r.shares,r.minQuote,deadline]);break;
+      }
+      case "poolBuy": case "poolSell": {
+        positive(r.amountIn,"input amount"); if(quoteOnly)zeroOK(r.minOut,"minimum output");else positive(r.minOut,"minimum output");
+        const input=r.kind==="poolBuy"?quote:m.token.address,output=r.kind==="poolBuy"?m.token.address:quote;
+        const path=[m.pool];await new Contract(this.manifest.contracts.executor,EXECUTOR_ABI,this.provider).validateRoute(path,input,output,at);
+        add(input,this.manifest.contracts.executor,r.amountIn);
+        plan.transaction={to:this.manifest.contracts.executor,data:executorInterface.encodeFunctionData("exactInput",[path,input,output,r.amountIn,r.minOut,who,deadline]) as Hex,value:0n};break;
+      }
+      case "claimRevenue": setCall("claimRevenue",[]);break;
+      case "forwardRevenue": setCall("forwardTaxRevenue",[]);break;
+      case "forwardNativeRevenue": setCall("forwardNativeTaxRevenue",[]);break;
+      case "accumulate": {
+        positive(r.scaleWad,"accumulation scale");
+        if(m.revenue.accumulation===0)throw new Error("Accumulation is not enabled for this portfolio");
+        if(block.timestamp<m.lastAccumulation+1800)throw new Error(`Accumulation cooldown has ${m.lastAccumulation+1800-block.timestamp} seconds remaining; prepare again after it ends`);
+        await this.validateRoutes(m,block);
+        const guard=new Contract(this.manifest.contracts.guard,GUARD_ABI,this.provider);
+        for(const asset of m.assets)if(!sameAddress(asset.address,quote))await guard.bounds(asset.address,quote,at);
+        setCall("executeAccumulation",[r.scaleWad]);break;
+      }
+      case "retire": {
+        positive(r.budget,"retirement budget");
+        if(m.revenue.retirement===0)throw new Error("Retirement is not enabled for this portfolio");
+        if(block.timestamp<m.lastRetirement+1800)throw new Error(`Retirement cooldown has ${m.lastRetirement+1800-block.timestamp} seconds remaining; prepare again after it ends`);
+        if(r.budget<m.revenue.minStrategyQuote)throw new Error("Retirement budget is below the portfolio's minimum strategy amount");
+        const [high,maxIn]=await new Contract(this.manifest.contracts.guard,GUARD_ABI,this.provider).bounds(m.token.address,quote,at);
+        plan.preview.highPriceE36=high;plan.preview.maxQuoteInput=maxIn;setCall("executeRetirement",[r.budget]);break;
+      }
+      case "claimRewards": {
+        if(!this.venue?.rewardClaim)throw new Error("Holder reward claims are not configured for this venue");
+        plan.transaction=await this.venue.rewardClaim({provider:this.provider,manifest:this.manifest,account:who,block},m.token.address);break;
+      }
+    }
+    plan.binding.requestHash=hashValue(r);plan.approvals=await this.requirements(requirements,who,block);
+    await this.readiness(plan,block);await this.unchanged(block);return this.retain(plan);
+  }
+  private async validateRoutes(m:LiveMarket,block:BlockRef):Promise<void>{
+    const executor=new Contract(this.manifest.contracts.executor,EXECUTOR_ABI,this.provider);
+    for(const asset of m.assets){if(sameAddress(asset.address,this.manifest.settlementToken))continue;
+      const route=m.routes[asset.address.toLowerCase()];if(!route?.length)throw new Error(`${asset.symbol} is in-kind only: no committed swap route`);
+      await executor.validateRoute(route,this.manifest.settlementToken,asset.address,{blockTag:block.number});}
+  }
+  /** Probe output through the actual executable contract. Approvals are never
+   * bypassed with fabricated balances or state overrides. minOut=0 is pool read-only. */
+  async quoteAction(account:Address,request:ActionRequest,slippageBps=100):Promise<PreparedAction>{
+    if(!isLimitRequest(request))return this.prepareAction(account,request);
+    const probe=clone(request);
+    if(probe.kind==="redeemQuote")probe.minQuote=1n;else probe.minOut=0n;
+    const provisional=await this.prepare(account,probe,{},true);
+    if(provisional.simulation!=="passed")return provisional;
+    const output=request.kind==="poolBuy"?provisional.preview.expectedShares:provisional.preview.expectedQuote;
+    if(output===undefined)throw new Error("Executable simulation did not return a quote");
+    const final=clone(request),minimum=minOutput(output,slippageBps);
+    if(final.kind==="redeemQuote")final.minQuote=minimum;else if(final.kind==="poolBuy"||final.kind==="poolSell")final.minOut=minimum;
+    return this.prepareAction(account,final);
+  }
+  async prepareLaunch(account:Address,draft:LaunchDraft):Promise<PreparedAction>{
+    if(!this.venue)throw new Error("Native launch preparation is not configured");
+    const who=asAddress(account),requested=clone(draft),current=await this.block();await this.validateDeployment(current);
+    if(who===ZeroAddress)throw new Error("Connect a wallet before preparing a launch");
+    const native=await this.venue.prepareLaunch({provider:this.provider,manifest:this.manifest,account:who,block:current},requested);
+    const block=native.block,configuration=native.launchConfig;
+    if(native.venue!==this.manifest.venue||native.chainId!==this.manifest.chainId||!sameAddress(native.factory,this.manifest.contracts.factory)
+      ||!sameAddress(native.creator,who))throw new Error("Native preparation belongs to a different creator, chain or deployment");
+    const nativeBlock=await this.provider.getBlock(block.number);
+    if(!nativeBlock||nativeBlock.hash!==block.hash||nativeBlock.timestamp!==block.timestamp)throw new Error("Native preparation references an invalid or reorganized block");
+    await this.validateDeployment(block);
+    if(configuration.name!==draft.name||configuration.symbol!==draft.symbol||configuration.metadataURI!==draft.metadataURI
+      ||configuration.seedShares!==draft.seedShares||configuration.minCreatorShares!==draft.minCreatorShares
+      ||configuration.quoteBudget!==draft.quoteBudget||configuration.maxSupply!==BigInt(this.manifest.maxSupply)
+      ||(draft.salt&&configuration.salt!==draft.salt)||(draft.deadline!==undefined&&configuration.deadline!==draft.deadline))
+      throw new Error("Native launch preparation changed the requested economic or identity fields");
+    positive(configuration.seedShares,"seed shares");positive(configuration.minCreatorShares,"minimum creator shares");zeroOK(configuration.quoteBudget,"launch quote budget");
+    if(configuration.seedShares>configuration.maxSupply||configuration.minCreatorShares>=configuration.seedShares)throw new Error("Invalid initial share allocation");
+    if(configuration.deadline>BigInt(Number.MAX_SAFE_INTEGER))throw new Error("Unsupported deadline");
+    const expiresAt=Math.min(Number(configuration.deadline),block.timestamp+1800);
+    if(expiresAt<=(await this.block()).timestamp)throw new Error("Native launch plan expired during preparation");
+    const predicted=await this.factory().predictVault(who,configuration.salt,{blockTag:block.number});
+    if(!sameAddress(predicted,native.predictedVault))throw new Error("Native plan has an incorrect Fusion vault prediction");
+    if(await this.provider.getCode(predicted,block.number)!=="0x"||await this.provider.getCode(native.predictedToken,block.number)!=="0x")throw new Error("Predicted launch addresses already contain code");
+    const basket=this.validateBasket(requested.basket);
+    if(!Number.isInteger(draft.revenue.denominator)||draft.revenue.denominator<=0||draft.revenue.denominator>10000
+      ||!Number.isInteger(draft.revenue.accumulation)||!Number.isInteger(draft.revenue.retirement)
+      ||draft.revenue.accumulation<0||draft.revenue.retirement<0||draft.revenue.accumulation+draft.revenue.retirement>draft.revenue.denominator)
+      throw new Error("Invalid net vault revenue weights");
+    zeroOK(draft.revenue.minStrategyQuote,"minimum strategy quote");
+    if((draft.revenue.accumulation+draft.revenue.retirement===0)!==(draft.revenue.minStrategyQuote===0n))throw new Error("Strategy threshold must be positive exactly when a strategy is enabled");
+    const items:Array<{token:Address;spender:Address;amount:bigint}>=[],executor=new Contract(this.manifest.contracts.executor,EXECUTOR_ABI,this.provider);
+    for(let i=0;i<basket.assets.length;i++){
+      const asset=basket.assets[i];await this.readToken(asset,block);
+      if(sameAddress(asset,native.predictedToken))throw new Error("A portfolio cannot contain its own share token");
+      if(sameAddress(asset,this.manifest.settlementToken)){if(basket.routes[i].length)throw new Error("Settlement collateral must use an empty route");}
+      else if(basket.routes[i].length)await executor.validateRoute(basket.routes[i],this.manifest.settlementToken,asset,{blockTag:block.number});
+      else if(draft.mode==="withQuote")throw new Error("Quote-funded creation requires every nonquote constituent route");
+      if(draft.mode==="inKind")items.push({token:asset,spender:this.manifest.contracts.factory,amount:basket.amounts[i]});
+    }
+    let method:string,args:unknown[];
+    if(draft.mode==="inKind"){
+      items.push({token:this.manifest.settlementToken,spender:this.manifest.contracts.factory,amount:configuration.quoteBudget});
+      method="createVaultInKind";args=[basket,configuration,draft.revenue];
+    }else if(draft.mode==="withQuote"){
+      if(draft.maxQuote===undefined||positive(draft.maxQuote,"maximum quote")<configuration.quoteBudget)throw new Error("Maximum quote must cover launch inventory funding plus basket acquisition");
+      items.push({token:this.manifest.settlementToken,spender:this.manifest.contracts.factory,amount:draft.maxQuote});
+      method="createVaultWithQuote";args=[basket,configuration,draft.revenue,draft.maxQuote];
+    }else throw new Error("Unsupported creation mode");
+    zeroOK(native.nativeValue,"native launch fee");
+    const plan:PreparedAction={id:"",kind:"create",binding:{account:who,chainId:this.manifest.chainId,factory:this.manifest.contracts.factory,block,expiresAt,requestHash:hashValue(requested)},
+      transaction:{to:this.manifest.contracts.factory,data:factoryInterface.encodeFunctionData(method,args) as Hex,value:native.nativeValue},
+      approvals:await this.requirements(items,who,block),preview:{expectedShares:configuration.minCreatorShares},simulation:"blocked",blockers:clone(native.blockers),warnings:clone(native.warnings),nativePlan:clone(native),draft:requested};
+    await this.readiness(plan,block);await this.unchanged(block);return this.retain(plan);
+  }
+  private validateBasket(input:Basket):Basket{
+    const b=clone(input);
+    if(!Array.isArray(b.assets)||b.assets.length===0||b.assets.length>10||b.assets.length!==b.amounts.length||b.routes.length!==b.assets.length)throw new Error("Basket must contain 1–10 assets and matching amounts/routes");
+    b.assets=b.assets.map(asAddress);
+    b.assets.forEach((a,i)=>{if(i>0&&BigInt(a)<=BigInt(b.assets[i-1]))throw new Error("Basket assets must be strictly sorted and unique");positive(b.amounts[i],"basket amount");if(!Array.isArray(b.routes[i]))throw new Error("Invalid basket route");});
+    return b;
+  }
+  private stored(plan:PreparedAction):PreparedAction{
+    const trusted=this.plans.get(plan.id);const {id:_,...body}=plan;
+    if(!trusted||hashValue(body)!==plan.id||this.executed.has(plan.id))throw new Error("Plan is unknown, changed or already executed; prepare it again");
+    return clone(trusted);
+  }
+  private async signerFor(plan:PreparedAction):Promise<Signer>{
+    const signer=await this.signerResolver();
+    if(!signer.provider)throw new Error("Wallet signer has no provider");
+    const [address,network]=await Promise.all([signer.getAddress(),signer.provider.getNetwork()]);
+    if(!sameAddress(address,plan.binding.account)||network.chainId!==BigInt(plan.binding.chainId))throw new Error("Wallet account or chain changed; prepare a fresh plan");
+    return signer;
+  }
+  private async fresh(plan:PreparedAction):Promise<BlockRef>{
+    if(plan.binding.chainId!==this.manifest.chainId||!sameAddress(plan.binding.factory,this.manifest.contracts.factory))throw new Error("Plan deployment mismatch");
+    const block=await this.block();
+    if(block.timestamp>=plan.binding.expiresAt)throw new Error("Plan expired; prepare a fresh quote");
+    await this.unchanged(plan.binding.block);await this.validateDeployment(block);
+    if(plan.request){
+      const m=await this.market(plan.request.vault,block,plan.binding.account);
+      if(plan.kind==="claimRewards"){
+        if(!this.venue?.rewardClaim)throw new Error("Reward claims are unavailable");
+        const fresh=await this.venue.rewardClaim({provider:this.provider,manifest:this.manifest,account:plan.binding.account,block},m.token.address);
+        if(hashValue(fresh)!==hashValue(plan.transaction))throw new Error("Reward tracker, recipient or claim changed; prepare again");
+      }
+    }
+    return block;
+  }
+  /** Approval-only transaction phase. No portfolio action is submitted here.
+   * The caller must reprepare and review a new quote after allowances change. */
+  async approve(input:PreparedAction,onProgress?:(progress:Progress)=>void):Promise<void>{
+    if(this.writing)throw new Error("Another wallet operation is in progress");
+    const plan=this.stored(input);this.writing=true;
+    try{
+      onProgress?.({stage:"validating"});const block=await this.fresh(plan);await this.signerFor(plan);
+      if(plan.blockers.length)throw new Error(plan.blockers.map(x=>x.message).join("; "));
+      for(const requirement of plan.approvals){
+        let signer=await this.signerFor(plan);const token=new Contract(requirement.token.address,ERC20_ABI,signer);
+        const balance=await token.balanceOf(plan.binding.account);if(balance<requirement.amount)throw new Error(`Insufficient ${requirement.token.symbol} balance`);
+        let allowance:bigint=await token.allowance(plan.binding.account,requirement.spender);
+        if(allowance>=requirement.amount)continue;
+        // Zero first supports tokens that disallow nonzero-to-nonzero approvals.
+        const values=allowance===0n?[requirement.amount]:[0n,requirement.amount];
+        for(const value of values){
+          await this.fresh(plan);signer=await this.signerFor(plan);
+          const contract=new Contract(requirement.token.address,ERC20_ABI,signer);
+          await contract.approve.staticCall(requirement.spender,value);
+          onProgress?.({stage:"approving",token:requirement.token.address,message:`Approve ${requirement.token.symbol} for the reviewed amount`});
+          const tx=await contract.approve(requirement.spender,value,{chainId:plan.binding.chainId});
+          onProgress?.({stage:"approval_confirming",hash:tx.hash,token:requirement.token.address});
+          const receipt=await confirmedTransaction(tx,p=>onProgress?.({...p,token:requirement.token.address}));
+          onProgress?.({stage:"success",hash:receipt.hash,token:requirement.token.address,transactionStatus:"confirmed",
+            ...(receipt.hash!==tx.hash?{replacedHash:tx.hash}:{}),message:"Token approval confirmed."});
+        }
+        allowance=await token.allowance(plan.binding.account,requirement.spender);
+        if(allowance<requirement.amount)throw new Error("Approval did not establish the requested allowance");
+      }
+      void block;
+      // Any subsequent funded operation must be prepared from post-approval state.
+      this.plans.delete(plan.id);
+      onProgress?.({stage:"success",message:"Approval confirmed. Prepare and review a fresh quote before executing."});
+    }finally{this.writing=false;}
+  }
+  async execute(input:PreparedAction,onProgress?:(progress:Progress)=>void):Promise<ExecutionResult>{
+    if(this.writing)throw new Error("Another wallet operation is in progress");
+    const plan=this.stored(input);
+    if(plan.quoteOnly||plan.simulation!=="passed"||plan.blockers.length)throw new Error("Action is not executable. Complete approvals and prepare a successful reviewed simulation first.");
+    if(plan.request&&isLimitRequest(plan.request)){
+      const minimum=plan.request.kind==="redeemQuote"?plan.request.minQuote:plan.request.minOut;positive(minimum,"minimum output");
+    }
+    this.writing=true;
+    try{
+      onProgress?.({stage:"validating"});let block=await this.fresh(plan);await this.signerFor(plan);
+      const approvals=await this.requirements(plan.approvals.map(x=>({token:x.token.address,spender:x.spender,amount:x.amount})),plan.binding.account,block);
+      if(approvals.some(x=>x.balance<x.amount||x.allowance<x.amount))throw new Error("Balance or allowance changed. Approve and prepare a fresh plan.");
+      onProgress?.({stage:"simulating"});await this.simulate(plan,block);
+      let signer=await this.signerFor(plan);
+      const estimate=await signer.estimateGas({...plan.transaction,from:plan.binding.account});
+      const padded=estimate*120n/100n;const gasLimit=plan.transaction.gasLimit&&plan.transaction.gasLimit>padded?plan.transaction.gasLimit:padded;
+      block=await this.fresh(plan);signer=await this.signerFor(plan);
+      // Re-simulate the exact call immediately before requesting a wallet signature.
+      await this.simulate(plan,block);
+      onProgress?.({stage:"writing"});
+      const tx=await signer.sendTransaction({...plan.transaction,chainId:plan.binding.chainId,gasLimit});
+      this.executed.add(plan.id);this.plans.delete(plan.id);
+      onProgress?.({stage:"confirming",hash:tx.hash});const receipt=await confirmedTransaction(tx,onProgress);
+      const result:ExecutionResult={hash:receipt.hash,blockNumber:receipt.blockNumber,gasUsed:receipt.gasUsed,
+        ...(receipt.hash!==tx.hash?{replacedHash:tx.hash}:{})};
+      if(plan.kind==="create"){
+        const events=receipt.logs.filter(log=>sameAddress(log.address,this.manifest.contracts.factory)).flatMap(log=>{
+          try{const parsed=factoryInterface.parseLog(log);return parsed?.name==="PortfolioLaunched"?[parsed]:[];}catch{return [];}
+        });
+        const launched=events.find(e=>sameAddress(e.args.creator,plan.binding.account)&&sameAddress(e.args.vault,plan.nativePlan!.predictedVault));
+        if(!launched||!sameAddress(launched.args.token,plan.nativePlan!.predictedToken))throw new Error("Creation mined but expected registry event was not found; inspect the transaction before retrying");
+        result.createdVault=asAddress(launched.args.vault);result.createdToken=asAddress(launched.args.token);
+      }
+      onProgress?.({stage:"success",hash:receipt.hash,transactionStatus:"confirmed",...(result.replacedHash?{replacedHash:result.replacedHash}:{})});return result;
+    }finally{this.writing=false;}
+  }
+  async executeLaunch(plan:PreparedAction,onProgress?:(progress:Progress)=>void):Promise<ExecutionResult>{
+    if(plan.kind!=="create")throw new Error("Expected a prepared launch");return this.execute(plan,onProgress);
+  }
+}
