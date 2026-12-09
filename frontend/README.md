@@ -30,7 +30,7 @@ Set `BASE_RPC_URL` in `frontend/.env.local` and restart. The server reads `front
 | Common Fusion operations | `src/fusion/live/backend.ts`, `types.ts`, `units.ts`, `confirmation.ts` |
 | Registry and raw reads | `src/fusion/live/discovery.ts`, `useLiveSnapshot.ts` |
 | Native launch/reward/route adapter | `src/fusion/live/venues/` |
-| Active V4 spot valuation | `src/fusion/live/valuation.ts` |
+| Active pool spot valuation (V3 and V4) | `src/fusion/live/valuation.ts` |
 | Fixed deployment and read-only RPC | `app/api/config/`, `app/api/rpc/` |
 | Read-only native launch preparation | The selected venue's `app/api/*/prepare/` route and `src/fusion/live/server/` planner |
 | Native asset search | `app/api/assets/` and the selected `*-index.ts` helper |

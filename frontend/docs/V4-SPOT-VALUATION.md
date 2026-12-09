@@ -29,6 +29,23 @@ Native fees not yet delivered to the vault are also excluded: their actual
 treasury split has not yet been recorded. They remain separately visible as
 unclaimed revenue. A zero outstanding supply has no per-share NAV.
 
+## Registered Clanker pools
+
+For an in-kind Clanker constituent with an empty swap route, the original
+launch form and live portfolio view can use the token’s registered launch pool
+for pricing. A legacy V3 pool must match the canonical Base Uniswap V3 factory’s
+`getPool(token0, token1, fee)` and have positive active liquidity. A V4 launch
+pool must match its Clanker registration and have positive active liquidity
+in the canonical Base PoolManager. Each read uses the pricing block.
+
+When the registered pool is paired with WETH, the USDC settlement mark uses the
+canonical 0.05% USDC/WETH V3 pool for the second price. Native ETH pools use the
+same bridge at one wei per wrapped wei. Amounts retain their integer raw-unit
+ratios until the final basket allocation or collateral valuation. If a leg is
+unavailable, launch sizing fails and current NAV is unavailable for portfolios
+holding a positive amount of that asset. Quote-funded actions require a separately
+validated executor route.
+
 ## Exact storage source
 
 The storage layout is pinned to `@uniswap/v4-core@1.0.2`, the same dependency used

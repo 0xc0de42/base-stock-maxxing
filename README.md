@@ -4,37 +4,103 @@ Tokenized portfolios on Base. The existing Fusion frontend is extended with Clan
 
 ## Start here
 
-The original Fusion interface is the main application at `/`. Its simulation
-adapter is currently retained while the live Clanker backend is integrated into
-this interface. The separate live implementation remains available in source.
+The original Fusion interface at `/` uses the configured Clanker V5 deployment
+and connected wallet. The L2 picker shows Base Clanker assets from all launch versions alongside
+registered Fusion portfolios. Each new portfolio launches as a V5 tax token
+and can hold eligible assets from any of these sources. Launches, deposits, and withdrawals use reviewed plans and
+refresh contract state after confirmation.
 
 ### Local Base fork
 
-Start a local fork in a separate terminal (requires Anvil):
-
-```bash
-anvil --host 127.0.0.1 --port 8545 --chain-id 31337 --fork-url https://mainnet.base.org
-```
-
-Then run `node contracts/scripts/deploy-local.cjs` from this directory. This deploys
-the packaged contract artifacts to the local fork and writes the frontend deployment
-configuration. It refuses to overwrite an existing configuration. After resetting the
-fork, preserve or remove the old local configuration before deploying again.
-Set `BASE_RPC_URL=http://127.0.0.1:8545` in `frontend/.env.local`, then run `npm run dev`.
-
-Connect a dedicated development wallet to RPC `http://127.0.0.1:8545`, chain ID
-`31337`, currency ETH. Anvil accounts have local test ETH; launches also require
-local settlement tokens and basket backing. The initial Fusion registry is empty.
-All transactions stay on the local fork. The fork needs upstream RPC access to
-read Base state and disappears when stopped unless separately saved.
-
-Use Node 22–24 and npm. From this directory:
+Use Node 22–24, npm and Foundry's Anvil. Install the project dependencies from
+the repository root.
 
 ```bash
 npm run setup
+```
+
+Start Anvil in its own terminal. The project pins Base mainnet (chain ID `8453`)
+at block `68001374`, with hash
+`0xe59d9b04b4044d250b012a37c1dced71be412a66dd88cffae37cea3e5636d9a4`.
+The local fork uses chain ID `31337`. The upstream RPC must serve state at the
+pinned block. Set `BASE_FORK_UPSTREAM_RPC_URL` to an archive-capable Base RPC
+if the public endpoint rate-limits the fork.
+
+```bash
+anvil --silent --mnemonic-random --host 127.0.0.1 --port 8545 --chain-id 31337 \
+  --fork-url "${BASE_FORK_UPSTREAM_RPC_URL:-https://mainnet.base.org}" \
+  --fork-block-number 68001374
+```
+
+Deploy the six packaged infrastructure contracts and USDT router from a second terminal. The script checks the
+local chain, the pinned Base hash, native Clanker V5 wiring, and the deployed
+Fusion contracts before writing `frontend/config/deployment.json`. The new
+manifest records receipt hashes and block hashes.
+
+```bash
+node contracts/scripts/deploy-local.cjs
+node contracts/scripts/deploy-local.cjs --verify
+```
+
+For a reset, stop and restart Anvil with the same command. Preserve the old
+manifest at a new path of your choice before redeploying. The deploy command
+refuses to overwrite it. Run `--verify` to check whether a manifest matches the
+current fork, including receipts for manifests created by the current script.
+Verification checks code and wiring on legacy manifests. The registry starts
+empty after a fresh deployment. To test a second instance without touching the
+active manifest, set `LOCAL_BASE_RPC_URL` to its loopback Anvil URL and pass
+`--manifest /absolute/path/to/deployment.json` to both deployment commands.
+
+Set `BASE_RPC_URL=http://127.0.0.1:8545` in `frontend/.env.local`, then start
+the frontend.
+
+```bash
 npm run dev
 ```
 
+#### Development wallet and token funding
+
+The deploy script reports Anvil account #1, which starts with local ETH and is
+separate from the deployer. A fresh Anvil mnemonic provides new local accounts
+on each start. To test browser signing with your own dedicated
+development account, connect the wallet to RPC `http://127.0.0.1:8545`, chain ID
+`31337`, currency ETH, and fund its public address.
+
+```bash
+node contracts/scripts/fund-local.cjs eth "$DEV_WALLET_ADDRESS" 10
+```
+
+Fund the same account with settlement and backing tokens by transferring
+existing fork balances from a holder. The recipient defaults to Anvil account
+#1 if omitted. The script checks the local fork and token balance, impersonates
+the holder only for the local transfer, and verifies the recipient's exact
+balance increase.
+
+```bash
+# USDC settlement at the pinned snapshot
+node contracts/scripts/fund-local.cjs \
+  0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913 \
+  0x4e65fE4DbA92790696d040ac24Aa414708F5c0AB 10000 "$DEV_WALLET_ADDRESS"
+
+# TE, a V5 backing-token funding example at the pinned snapshot
+node contracts/scripts/fund-local.cjs \
+  0xa4CCdeaeB02e574aaF89EB39bCa73169327dcCcc \
+  0x37A08BC35A699DcAE713a58F043796a22C17314b 10000 "$DEV_WALLET_ADDRESS"
+```
+
+Use a holder with enough balance at the pinned block. Pulling tokens from a
+pool changes local liquidity or custody, so use a holder outside the pools
+under test. Funding proves a wallet received the specified tokens. Launch
+eligibility, executable routes, and launch funding are checked independently.
+The pinned Clanker factory uses USDC settlement. The separate USDT router
+converts through the verified USDT/USDC pool in the same transaction as a share
+deposit or withdrawal. Existing local deployments can add this router with
+`node contracts/scripts/deploy-local.cjs --add-usdt-router` after preserving a
+copy of their manifest. For a local USDT wallet balance, use the same funding
+helper with token `0xfde4C96c8593536E31F229EA8f37b2ADa2699bb2` and fork holder
+`0xd92E0767473D1E3FF11Ac036f2b1DB90aD0aE55F`.
+
+### Validation
 
 ```bash
 npm run validate
