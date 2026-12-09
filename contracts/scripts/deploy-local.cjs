@@ -1,40 +1,73 @@
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
-const { JsonRpcProvider, Contract, ContractFactory } = require('ethers');
+const { parseArgs } = require('node:util');
+const { ContractFactory } = require('ethers');
+const { fork, connectFork, verifyNative, verifyFusion, showDevAccount, fail } = require('./base-fork.cjs');
+
 async function main() {
-  const provider = new JsonRpcProvider('http://127.0.0.1:8545');
-  if ((await provider.getNetwork()).chainId !== 31337n) throw new Error('Requires local chain 31337');
-  await provider.send('anvil_nodeInfo', []);
-  const destination = path.resolve(__dirname, '../../frontend/config/deployment.json');
-  if (fs.existsSync(destination)) throw new Error('Deployment configuration already exists; preserve it before redeploying.');
+  const { values } = parseArgs({ options: { verify: { type: 'boolean' }, 'add-usdt-router': { type: 'boolean' }, manifest: { type: 'string' } } });
+  const destination = values.manifest
+    ? path.resolve(values.manifest) : path.resolve(__dirname, '../../frontend/config/deployment.json');
+  const extend = values['add-usdt-router'];
+  if (values.verify && extend) throw new Error('Choose verification or router deployment.');
+  const existing = extend ? JSON.parse(fs.readFileSync(destination, 'utf8')) : undefined;
+  if (extend && existing.usdtRouter) throw new Error('This manifest already has a USDT router.');
+  if (!values.verify && !extend && fs.existsSync(destination)) {
+    throw new Error(`Deployment configuration already exists at ${destination}. Preserve it before redeploying.`);
+  }
+  const provider = await connectFork();
+  const maxSupply = await verifyNative(provider);
+  await showDevAccount(provider);
+  if (values.verify) {
+    await verifyFusion(provider, JSON.parse(fs.readFileSync(destination, 'utf8')), maxSupply);
+    return;
+  }
+
   const signer = await provider.getSigner(0);
-  const native = {
-    factory: '0x572e88D3cD7f23E4241EB6ceDD96667271bF09A0',
-    hook: '0x5E320eA6278107968C119942E57d876c5F922AcC',
-    buyAdapter: '0xb1C24BF5dD08f8EEB948f6911ab253B482Ede544',
-    feeEscrow: '0x5dd237d1f716C65426CCd2FAe82B95109825FA61',
-    poolManager: '0x498581fF718922c3f8e6A244956aF099B2652b2b'
-  };
-  const settlementToken = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913';
-  const maxSupply = await new Contract(native.factory, ['function launchSupply() view returns(uint256)'], provider).launchSupply();
-  let deploymentBlock;
+  const { native, settlementToken, referenceFactory, referenceFee } = fork;
+  const receipts = [];
   async function deploy(name, args) {
     const artifact = require('../dist/' + name + '.json');
     const contract = await new ContractFactory(artifact.abi, artifact.bytecode, signer).deploy(...args);
     const receipt = await contract.deploymentTransaction().wait();
-    deploymentBlock ??= receipt.blockNumber;
-    console.log(name, contract.target);
+    receipts.push({
+      contract: name, address: receipt.contractAddress, hash: receipt.hash,
+      blockNumber: receipt.blockNumber, blockHash: receipt.blockHash
+    });
+    console.log(`${name} ${contract.target} (${receipt.hash})`);
     return contract.target;
   }
+
+  if (extend) {
+    await verifyFusion(provider, existing, maxSupply);
+    existing.usdtRouter = await deploy('FusionUsdtRouter', [existing.contracts.factory]);
+    existing.usdtRouterReceipt = receipts[0];
+    await verifyFusion(provider, existing, maxSupply);
+    const temporary = destination + '.' + process.pid + '.tmp';
+    fs.writeFileSync(temporary, JSON.stringify(existing, null, 2) + '\n', { flag: 'wx' });
+    fs.renameSync(temporary, destination);
+    console.log(`Updated ${destination}`);
+    return;
+  }
+
   const inventory = await deploy('FusionInventory', [native.poolManager]);
   const executor = await deploy('V4Executor', [native.poolManager, [native.hook]]);
-  const guard = await deploy('V3TwapGuard', ['0x33128a8fC17869897dcE68Ed026d694621f6FDfD', 3000]);
+  const guard = await deploy('V3TwapGuard', [referenceFactory, referenceFee]);
   const adapter = await deploy('FusionClankerAdapter', [native.factory, native.buyAdapter]);
   const implementation = await deploy('FusionVault', [settlementToken, maxSupply, adapter, executor, guard, inventory]);
   const factory = await deploy('FusionClankerFactory', [implementation]);
-  fs.writeFileSync(destination, JSON.stringify({schemaVersion: 1, venue: 'clanker', chainId: 31337, deploymentBlock,
-    settlementToken, maxSupply: maxSupply.toString(), contracts: {inventory, executor, guard, adapter, implementation, factory},
-    native, allowedHooks: [native.hook], referenceFee: 3000}, null, 2) + '\n');
+  const usdtRouter = await deploy('FusionUsdtRouter', [factory]);
+  const usdtRouterReceipt = receipts.pop();
+  const manifest = {
+    schemaVersion: 1, status: 'deployed', venue: 'clanker', chainId: fork.chainId, deploymentBlock: receipts[0].blockNumber,
+    settlementToken, maxSupply: maxSupply.toString(), contracts: { inventory, executor, guard, adapter, implementation, factory },
+    usdtRouter, usdtRouterReceipt, native, allowedHooks: [native.hook], referenceFee, receipts,
+    fork: { chainId: fork.upstreamChainId, blockNumber: fork.blockNumber, blockHash: fork.blockHash }
+  };
+  await verifyFusion(provider, manifest, maxSupply);
+  fs.writeFileSync(destination, JSON.stringify(manifest, null, 2) + '\n', { flag: 'wx' });
+  console.log(`Wrote ${destination}`);
 }
-main().catch(error => { console.error(error.shortMessage || error.message); process.exitCode = 1; });
+
+main().catch(fail);

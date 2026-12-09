@@ -11,6 +11,7 @@ async function main() {
   for (const venue of (pkg.fusionVenue ? [pkg.fusionVenue] : ['clanker', 'bankr'])) {
     const prefix = venue === 'clanker' ? 'FusionClanker' : 'FusionBankr';
     names.push(prefix + 'Adapter', prefix + 'Factory');
+    if (venue === 'clanker') names.push('FusionUsdtRouter');
   }
   const rows = [];
   for (const name of names) {

@@ -1,0 +1,79 @@
+{
+  "compiler": "0.8.39+commit.ce47f2c8.Emscripten.clang",
+  "evmVersion": "cancun",
+  "optimizerRuns": 200,
+  "viaIR": true,
+  "note": "Creation size excludes constructor arguments; deployment planner checks the complete init code.",
+  "contracts": [
+    {
+      "contract": "FusionInventory",
+      "source": "contracts/common/FusionInventory.sol",
+      "runtimeBytes": 4046,
+      "initCodeBytes": 4241,
+      "runtimeLimit": 24576,
+      "initCodeLimit": 49152,
+      "runtimeHeadroom": 20530,
+      "sourceSha256": "ae1aba9974d89225055f8b7a89cc9f84bcc9b3d75b9b1ad0475f12c439b00d44"
+    },
+    {
+      "contract": "V4Executor",
+      "source": "contracts/execution/V4Executor.sol",
+      "runtimeBytes": 7085,
+      "initCodeBytes": 7645,
+      "runtimeLimit": 24576,
+      "initCodeLimit": 49152,
+      "runtimeHeadroom": 17491,
+      "sourceSha256": "b4232002b23ee3c176af9f7ff636bb6e2aba5cae47bff37583bba3dd91e0f0a8"
+    },
+    {
+      "contract": "V3TwapGuard",
+      "source": "contracts/execution/V3TwapGuard.sol",
+      "runtimeBytes": 5100,
+      "initCodeBytes": 5512,
+      "runtimeLimit": 24576,
+      "initCodeLimit": 49152,
+      "runtimeHeadroom": 19476,
+      "sourceSha256": "eade4572325e14ff9db8d06022b206215f49332d7b34315b071c4c6dc18207d3"
+    },
+    {
+      "contract": "FusionVault",
+      "source": "contracts/common/FusionVault.sol",
+      "runtimeBytes": 20851,
+      "initCodeBytes": 22332,
+      "runtimeLimit": 24576,
+      "initCodeLimit": 49152,
+      "runtimeHeadroom": 3725,
+      "sourceSha256": "0e449f7ff7a68559eabac0bc0babaccf0b4365387251edc239a3115efbcaa7e4"
+    },
+    {
+      "contract": "FusionClankerAdapter",
+      "source": "contracts/clanker/FusionClankerAdapter.sol",
+      "runtimeBytes": 18873,
+      "initCodeBytes": 21807,
+      "runtimeLimit": 24576,
+      "initCodeLimit": 49152,
+      "runtimeHeadroom": 5703,
+      "sourceSha256": "9eb7af85e253972b6bbbc609ca975c6c9655e0043ce6993a4e9c6a73244a97c8"
+    },
+    {
+      "contract": "FusionClankerFactory",
+      "source": "contracts/clanker/FusionClankerFactory.sol",
+      "runtimeBytes": 7783,
+      "initCodeBytes": 8700,
+      "runtimeLimit": 24576,
+      "initCodeLimit": 49152,
+      "runtimeHeadroom": 16793,
+      "sourceSha256": "9b27853bdaec14080488e5e6d786b461b9930e4f0fd5116eeadcc46ba18a1d10"
+    },
+    {
+      "contract": "FusionUsdtRouter",
+      "source": "contracts/execution/FusionUsdtRouter.sol",
+      "runtimeBytes": 7652,
+      "initCodeBytes": 8345,
+      "runtimeLimit": 24576,
+      "initCodeLimit": 49152,
+      "runtimeHeadroom": 16924,
+      "sourceSha256": "f6c4943e3a8e36f7cc0cf27876526953b120d79496ec430994387bc38b0d5b88"
+    }
+  ]
+}
