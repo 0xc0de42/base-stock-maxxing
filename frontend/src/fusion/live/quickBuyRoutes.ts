@@ -1,13 +1,16 @@
 import { Contract, Interface, isError, keccak256, ZeroAddress, type AbstractProvider } from "ethers";
+import { FACTORY_ABI } from "./abi";
 import baseRoute from "../../../config/base-usdt-route.json";
-import { VAULT_ABI } from "./abi";
 import type { Address, BlockRef, DeploymentManifest, Hex, PoolKey, UnsignedCall } from "./types";
 import { asAddress, sameAddress } from "./units";
 import { MARKET_BRIDGE_FEES } from "./valuation";
-import { assessClankerConstituent } from "./venues/clanker-eligibility";
+import { assessConstituent } from "./venues/constituent";
 
 const WETH = "0x4200000000000000000000000000000000000006";
-const ROUTER_HASH = "0x39f6d7d02541ad9ae857b4c99395f61d18c8f98dfa04038f9e749a1859007d8c";
+const REVIEWED_ROUTER_HASHES = new Set([
+  "0x39f6d7d02541ad9ae857b4c99395f61d18c8f98dfa04038f9e749a1859007d8c",
+  "0x061474473143fe59f67118d4699a5752725a95e41b97f1e0a16579e094d7a631",
+]);
 const KEY_TYPE = "(address currency0,address currency1,uint24 fee,int24 tickSpacing,address hooks)";
 const ROUTE_TYPE = `(address token,address paired,uint24 bridgeFee,uint24 legacyFee,bool legacy,${KEY_TYPE} key)`;
 const routerAbi = new Interface([
@@ -26,10 +29,14 @@ function pairedCurrency(token: Address, currency0: string, currency1: string) {
   throw new Error("The registered swap pool does not contain the selected token.");
 }
 
-async function registeredRoute(provider: AbstractProvider, manifest: DeploymentManifest, token: Address, block: BlockRef) {
-  const eligibility = await assessClankerConstituent(provider, manifest, token, block, []);
+async function registeredRoute(provider: AbstractProvider, manifest: DeploymentManifest, token: Address, block: BlockRef, deployments?: DeploymentManifest[]) {
+  const eligibility = await assessConstituent(provider, manifest, token, block, [], deployments);
   const at = { blockTag: block.number };
-  let key = eligibility.pricingPool;
+  if (eligibility.vault) {
+    const registered = await new Contract(manifest.contracts.factory, FACTORY_ABI, provider).vaultOf(token, at);
+    if (!sameAddress(registered, eligibility.vault)) throw new Error("Select this portfolio from its owning deployment before buying.");
+  }
+  const key = eligibility.pricingPool;
   let legacyFee = 0;
   let paired: Address;
   if (eligibility.legacyPool) {
@@ -38,10 +45,6 @@ async function registeredRoute(provider: AbstractProvider, manifest: DeploymentM
     paired = pairedCurrency(token, a, b);
     legacyFee = Number(fee);
   } else {
-    if (eligibility.vault) {
-      const p = await new Contract(eligibility.vault, VAULT_ABI, provider).pool(at);
-      key = { currency0: p.currency0, currency1: p.currency1, hooks: p.hooks, fee: Number(p.fee), tickSpacing: Number(p.tickSpacing) };
-    }
     if (!key) throw new Error("The launch registry has no verified swap pool for this token.");
     paired = pairedCurrency(token, key.currency0, key.currency1);
   }
@@ -51,14 +54,14 @@ async function registeredRoute(provider: AbstractProvider, manifest: DeploymentM
 
 /** Replays the exact typed swap, including hooks and transfers, before allowance is required. */
 export async function resolveQuickBuyRoute(provider: AbstractProvider, manifest: DeploymentManifest, token: Address, account: Address,
-  amountIn: bigint, block: BlockRef) {
+  amountIn: bigint, block: BlockRef, deployments?: DeploymentManifest[]) {
   if (!sameAddress(manifest.settlementToken, baseRoute.usdc)) throw new Error("Quick Buy requires Base USDC settlement.");
   if (!manifest.quickBuyRouter) throw new Error("This deployment has no Quick Buy router configured.");
   if (amountIn <= 0n || amountIn >= (1n << 127n)) throw new Error("Enter a positive USDC spend within the swap limit.");
   const spender = asAddress(manifest.quickBuyRouter);
   const code = await provider.getCode(spender, block.number);
-  if (keccak256(code) !== ROUTER_HASH) throw new Error("Quick Buy router bytecode differs from the reviewed deployment.");
-  const { route, decimals, source } = await registeredRoute(provider, manifest, asAddress(token), block);
+  if (!REVIEWED_ROUTER_HASHES.has(keccak256(code))) throw new Error("Quick Buy router bytecode differs from the reviewed deployment.");
+  const { route, decimals, source } = await registeredRoute(provider, manifest, asAddress(token), block, deployments);
   const direct = sameAddress(route.paired, baseRoute.usdc);
   const router = new Contract(spender, routerAbi, provider);
   const at = { from: asAddress(account), blockTag: block.number };
@@ -81,7 +84,10 @@ export async function resolveQuickBuyRoute(provider: AbstractProvider, manifest:
   if ((await provider.getBlock(block.number))?.hash !== block.hash) throw new Error("Quick Buy quote block was reorganized.");
   const bridge = sameAddress(route.paired, ZeroAddress) ? "WETH → ETH" :
     sameAddress(route.paired, WETH) ? "WETH" : route.paired;
-  const venue = source === "fusion" ? "Fusion" : `Clanker ${source.slice(8)}`;
+  const venue = source === "fusion" ? "Fusion"
+    : source === "bankr-v4" ? "Bankr"
+    : source === "stock" ? "Stock"
+    : source === "settlement" ? "USDC" : `Clanker ${source.slice("clanker-".length)}`;
   return {
     spender, expectedOut, decimals,
     label: `USDC → ${direct ? "" : bridge + " → "}${venue} · Uniswap ${route.legacy ? "V3" : "V4"}`,

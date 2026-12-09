@@ -4,12 +4,13 @@ import { Contract, type JsonRpcProvider } from "ethers";
 import { useEffect, useRef, useState } from "react";
 import type { QuickBuyIntent, QuickBuyPort } from "../ports";
 import { ERC20_ABI } from "./abi";
-import { upsertActivity } from "./activity";
+import { activityKey, readActivity, upsertActivity } from "./activity";
 import { LiveBackend } from "./backend";
 import { runQuickBuy, type QuickBuyProgress } from "./quickBuy";
-import { selectedVenueAdapter } from "./selectedVenue";
+import { requireExecution } from "./deployment";
+import { venueAdapter } from "./selectedVenue";
 import type { Address, DeploymentManifest, TransactionStatus } from "./types";
-import { errorMessage, formatTokenAmount, parseTokenAmount, requireRaw } from "./units";
+import { errorMessage, formatTokenAmount, parseTokenAmount, requireRaw, sameAddress } from "./units";
 import { QuickBuyWalletChanged, type WalletPort } from "./wallet";
 
 interface SubmittedTransaction {
@@ -28,7 +29,9 @@ const statusText: Record<SubmittedTransaction["status"], string> = {
   unverified: "Mined · Token delivery unverified",
 };
 
-export function useListQuickBuy(manifest: DeploymentManifest, provider: JsonRpcProvider | undefined, wallet: WalletPort, localWalletRpc?: string) {
+export function useListQuickBuy(manifest: DeploymentManifest, provider: JsonRpcProvider | undefined, wallet: WalletPort, localWalletRpc?: string, deployments: DeploymentManifest[] = [manifest]) {
+  const currentManifest = useRef(manifest);
+  currentManifest.current = manifest;
   const locked = useRef(false);
   const active = useRef(true);
   useEffect(() => { active.current = true; return () => { active.current = false; }; }, []);
@@ -43,7 +46,7 @@ export function useListQuickBuy(manifest: DeploymentManifest, provider: JsonRpcP
     setAlerts(rows => rows.filter(row => row.id !== id));
   };
 
-  const buy = async ({ token, symbol, amount, slippage }: QuickBuyIntent) => {
+  const buy = async ({ token, factory, symbol, amount, slippage }: QuickBuyIntent) => {
     if (locked.current || !provider) return;
     locked.current = true;
     setBusy(true);
@@ -52,6 +55,9 @@ export function useListQuickBuy(manifest: DeploymentManifest, provider: JsonRpcP
     let pending: SubmittedTransaction | undefined;
     const show = (message: string, error = false) => setFeedback({ token, account, message, error });
     try {
+      const owner = factory ? deployments.find(d => d.chainId === manifest.chainId && sameAddress(d.contracts.factory, factory)) : manifest;
+      if (!owner) throw new Error("The portfolio’s owning deployment is unavailable.");
+      requireExecution(owner);
       const amountIn = requireRaw(parseTokenAmount(amount, 6), "USDC amount");
       const slippageBps = Number(parseTokenAmount(slippage, 2));
       if (slippageBps > 2000) throw new Error("Slippage must be 20% or less.");
@@ -59,11 +65,18 @@ export function useListQuickBuy(manifest: DeploymentManifest, provider: JsonRpcP
       const binding = await wallet.prepareQuickBuy();
       account = binding.account;
       currentWallet = binding.isCurrent;
-      const isCurrent = () => active.current && binding.isCurrent();
-      const backend = new LiveBackend(manifest, provider, async () => {
+      const isCurrent = () => active.current && binding.isCurrent() && currentManifest.current === manifest;
+      const previous = readActivity(activityKey(owner.chainId, owner.contracts.factory, account))
+        .filter(row => row.status === "pending" && typeof row.marketToken === "string" && sameAddress(row.marketToken, token));
+      for (const row of previous) {
+        const receipt = await provider.getTransactionReceipt(row.hash);
+        if (receipt?.status !== 0 && receipt?.status !== 1)
+          throw new Error("Previous Quick Buy transaction is awaiting confirmation: " + row.hash);
+      }
+      const backend = new LiveBackend(owner, provider, async () => {
         if (!isCurrent()) throw new Error("Wallet account or network changed. Select Buy again.");
         return wallet.signer();
-      }, selectedVenueAdapter);
+      }, venueAdapter(owner.venue), deployments);
       const report = (p: QuickBuyProgress) => {
         const approval = p.kind === "approval";
         if (p.hash) {
@@ -73,8 +86,8 @@ export function useListQuickBuy(manifest: DeploymentManifest, provider: JsonRpcP
             spend: amount + " USDC", account: binding.account, hash: p.hash, replacedHash: p.replacedHash ?? previous?.replacedHash,
             status: p.transactionStatus ?? (p.stage === "failed" ? "unverified" : previous?.status ?? "submitted") };
           pending = alert;
-          upsertActivity(manifest.chainId, manifest.contracts.factory, binding.account, {
-            hash: p.hash, kind: approval ? "approval" : "quickBuy", status: p.transactionStatus ?? "pending", at: Date.now(),
+          upsertActivity(owner.chainId, owner.contracts.factory, binding.account, {
+            marketToken: token, hash: p.hash, kind: approval ? "approval" : "quickBuy", status: p.transactionStatus ?? "pending", at: Date.now(),
           }, p.replacedHash);
           if (!dismissed.current.has(alert.id)) setAlerts(rows => [alert, ...rows.filter(row => row.id !== alert.id)]);
         }
@@ -95,7 +108,7 @@ export function useListQuickBuy(manifest: DeploymentManifest, provider: JsonRpcP
       if (!isCurrent()) return;
       const receipt = `Bought ${formatTokenAmount(result.received, result.decimals)} ${symbol} · Confirmed in block ${result.blockNumber}`;
       show(receipt);
-      const balances = await Promise.allSettled([manifest.settlementToken, token].map(address =>
+      const balances = await Promise.allSettled([owner.settlementToken, token].map(address =>
         new Contract(address, ERC20_ABI, provider).balanceOf(binding.account, { blockTag: result.blockNumber }) as Promise<bigint>));
       const amounts = balances.map((balance, i) => balance.status === "fulfilled"
         ? formatTokenAmount(balance.value, i ? result.decimals : 6) + " " + (i ? symbol : "USDC") : undefined);

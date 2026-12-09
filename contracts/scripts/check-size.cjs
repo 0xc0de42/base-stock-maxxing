@@ -4,17 +4,11 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const hre = require('hardhat');
-const pkg = require('../package.json');
+const { NAMES } = require('./export-artifacts.cjs');
 
 async function main() {
-  const names = ['FusionInventory', 'V4Executor', 'FusionExecutor', 'V3TwapGuard', 'FusionVault', 'IndexVault', 'IndexFactory'];
-  for (const venue of (pkg.fusionVenue ? [pkg.fusionVenue] : ['clanker', 'bankr'])) {
-    const prefix = venue === 'clanker' ? 'FusionClanker' : 'FusionBankr';
-    names.push(prefix + 'Adapter', prefix + 'Factory');
-    if (venue === 'clanker') names.push('FusionUsdtRouter', 'FusionQuickBuyRouter');
-  }
   const rows = [];
-  for (const name of names) {
+  for (const name of NAMES) {
     const a = await hre.artifacts.readArtifact(name);
     const runtimeBytes = (a.deployedBytecode.length - 2) / 2;
     const initCodeBytes = (a.bytecode.length - 2) / 2;

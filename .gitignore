@@ -12,6 +12,7 @@ artifacts/
 cache/
 coverage/
 frontend/config/deployment.json
+frontend/config/deployments.json
 local-test-deployment.json
 *.zip
 

@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Alert, Button } from "@/src/ui";
+import { executionEnabled } from "./deployment";
 import { upsertActivity } from "./activity";
 import type { LiveBackend } from "./backend";
 import { PlanReview, ProgressNotice } from "./components";
@@ -35,7 +36,7 @@ export function ReviewedMarketAction({ backend, snapshot, account, wrongNetwork,
   currentBackend.current = backend;
   useEffect(() => { active.current = true; return () => { active.current = false; }; }, []);
   const scoped = account && snapshot.account && sameAddress(account, snapshot.account) && !wrongNetwork
-    && snapshot.chainId === 31337 && backend.manifest.chainId === snapshot.chainId
+    && executionEnabled(backend.manifest) && backend.manifest.chainId === snapshot.chainId
     && sameAddress(snapshot.factory, backend.manifest.contracts.factory);
   const visible = scoped && owner.current === backend ? plan : undefined;
   const clear = () => { setPlan(undefined); setReceipt(undefined); setError(""); };
@@ -74,7 +75,7 @@ export function ReviewedMarketAction({ backend, snapshot, account, wrongNetwork,
       {children}
       <Button onClick={() => void run("prepare")}>Prepare review</Button>
     </fieldset>
-    {!scoped && <Alert tone="warning">Connect your wallet on the configured local fork to prepare a review.</Alert>}
+    {!scoped && <Alert tone="warning">Connect the matching wallet and network. Transaction preparation requires execution to be enabled for this deployment.</Alert>}
     <ProgressNotice progress={progress} />
     {error && <Alert tone="danger">{error}</Alert>}
     {visible && <PlanReview plan={visible} snapshot={snapshot} busy={busy}

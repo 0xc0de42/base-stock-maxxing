@@ -1,6 +1,7 @@
 import { AbiCoder, Contract, Interface, TransactionResponse, isError, type TransactionReceipt } from "ethers";
 import { ERC20_ABI } from "./abi";
 import type { LiveBackend } from "./backend";
+import { requireExecution } from "./deployment";
 import { confirmedTransaction } from "./confirmation";
 import { resolveQuickBuyRoute } from "./quickBuyRoutes";
 import type { Address, BlockRef, Hex, Progress, UnsignedCall } from "./types";
@@ -47,6 +48,7 @@ export async function runQuickBuy(
   const amountIn = requireRaw(input.amountIn), { slippageBps } = input;
   if (!Number.isInteger(slippageBps) || slippageBps < 0 || slippageBps > 2000) throw new Error("Invalid Quick Buy slippage");
   const { provider, manifest } = backend;
+  requireExecution(manifest);
   const chain = manifest.chainId, deployment = hashValue(manifest);
   const key = chain + ":" + account.toLowerCase();
   if (active.has(key)) throw new Error("Another Quick Buy is already in progress");
@@ -78,7 +80,7 @@ export async function runQuickBuy(
       onProgress({ kind: "swap", stage: "validating", message: "Finding an executable quote…" });
       const at = await block(minimumBlock);
       const expiresWall = Date.now() + quoteLifetime * 1000;
-      const route = await resolveQuickBuyRoute(provider, manifest, token, account, amountIn, at);
+      const route = await resolveQuickBuyRoute(provider, manifest, token, account, amountIn, at, backend.deployments);
       if ((await provider.getBlock(at.number))?.hash !== at.hash) throw new Error("Quote block reorganized. Request a fresh Quick Buy.");
       current();
       return { at, route, expiresWall };

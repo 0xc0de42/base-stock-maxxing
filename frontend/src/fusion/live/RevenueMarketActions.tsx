@@ -4,7 +4,7 @@ import { Alert } from "@/src/ui";
 import { ReviewedMarketAction, type MarketActionHost } from "./ReviewedMarketAction";
 import { Field, Panel } from "./components";
 import { tokenAmount } from "./h0";
-import type { ActionRequest, Address, HolderRewards, LiveMarket, LiveSnapshot } from "./types";
+import type { ActionRequest, Address, HolderRewards, LiveMarket, LiveSnapshot, Venue } from "./types";
 import { errorMessage, parseTokenAmount, requireRaw, sameAddress } from "./units";
 
 type Props = MarketActionHost & { market: LiveMarket };
@@ -65,6 +65,18 @@ function readAt<T>(block: LiveSnapshot["block"], promise: Promise<T>): Promise<R
   return promise.then(value => ({ block: block.hash, value }), cause => ({ block: block.hash, error: errorMessage(cause) }));
 }
 
+/** Earning eligibility and an already accrued payout are different states.
+ * Bankr readRewards excludes unpayable open streams but retains closed epochs;
+ * the venue's fresh rewardClaim validation remains the execution authority. */
+export function holderRewardClaimBlocker(venue: Venue, rewards: HolderRewards): string | undefined {
+  if (venue === "clanker") {
+    const restriction = rewards.warnings?.find(w => ["DIVIDENDS_DISABLED", "DIVIDEND_EXCLUDED", "DIVIDEND_REDIRECTED"].includes(w.code));
+    if (restriction) return restriction.message;
+    if (rewards.excluded) return "The tracker excludes this wallet.";
+  }
+  return rewards.rewards.some(row => row.amount > 0n) ? undefined : "This wallet has no claimable holder rewards.";
+}
+
 export function RevenueMarketActions(host: Props) {
   const { backend, snapshot, market, account, wrongNetwork } = host;
   const [native, setNative] = useState<ReadResult<bigint>>();
@@ -75,7 +87,7 @@ export function RevenueMarketActions(host: Props) {
     let current = true;
     void readAt(block, backend.provider.getBalance(market.vault, block.number)).then(result => { if (current) setNative(result); });
     if (scopedAccount && backend.venue?.readRewards) {
-      void readAt(block, backend.venue.readRewards({ provider: backend.provider, manifest: backend.manifest, account: scopedAccount, block }, market.token.address, block))
+      void readAt(block, backend.venue.readRewards({ provider: backend.provider, manifest: backend.manifest, account: scopedAccount, block, deployments: backend.deployments }, market.token.address, block))
         .then(result => { if (current) setHolder(result); });
     }
     return () => { current = false; };
@@ -84,12 +96,10 @@ export function RevenueMarketActions(host: Props) {
   const nativeRead = native?.block === block.hash ? native : undefined;
   const holderRead = scopedAccount && holder?.block === block.hash ? holder : undefined;
   const rewards = holderRead?.value;
-  const rewardBlocker = !scopedAccount ? "Connect the earning wallet on the configured fork."
+  const rewardBlocker = !scopedAccount ? "Connect the earning wallet on the configured network."
     : !backend.venue?.readRewards || !backend.venue.rewardClaim ? "Holder rewards are unavailable for this venue."
     : holderRead?.error || (!rewards ? "Reading holder rewards…"
-    : rewards.warnings?.find(w => ["DIVIDENDS_DISABLED", "DIVIDEND_EXCLUDED", "DIVIDEND_REDIRECTED"].includes(w.code))?.message
-      || (rewards.excluded ? "The tracker excludes this wallet." : undefined)
-      || (!rewards.rewards.some(row => row.amount > 0n) ? "This wallet has no claimable holder rewards." : undefined));
+    : holderRewardClaimBlocker(backend.manifest.venue, rewards));
   const quote = (value: bigint | null) => tokenAmount(value, snapshot.quote);
   const credit = market.creatorCredit + market.pending.creator;
   const pending = market.pending.creator + market.pending.accumulation + market.pending.retirement;

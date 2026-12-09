@@ -1,0 +1,55 @@
+#!/usr/bin/env node
+'use strict';
+// Export only freshly compiled production artifacts. The source snapshot and
+// creation/runtime hashes make release artifacts independently comparable.
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const { keccak256 } = require('ethers');
+const { loadHardhat } = require('./hardhat-runtime.cjs');
+
+const NAMES = Object.freeze(['FusionInventory', 'V4Executor', 'FusionExecutor', 'IndexVault', 'IndexFactory', 'V3TwapGuard', 'FusionVault',
+  'FusionClankerAdapter', 'FusionClankerFactory', 'FusionBankrAdapter', 'FusionBankrFactory',
+  'FusionUsdtRouter', 'FusionQuickBuyRouter']);
+
+async function exportArtifacts() {
+  const hre = loadHardhat();
+  const root = path.resolve(__dirname, '..');
+  const directory = path.join(root, 'dist');
+  fs.mkdirSync(directory, { recursive: true });
+  const contracts = {};
+  for (const name of NAMES) {
+    const artifact = await hre.artifacts.readArtifact(name);
+    const build = await hre.artifacts.getBuildInfo(`${artifact.sourceName}:${name}`);
+    if (!build || build.solcVersion !== '0.8.39' || build.input.settings.evmVersion !== 'cancun') {
+      throw new Error(`Missing pinned compiler build information for ${name}. Run npm run compile.`);
+    }
+    const sources = {};
+    // Incremental Hardhat jobs can include unrelated contracts from an earlier
+    // build. solc metadata identifies the inputs that produced this artifact.
+    const output = build.output.contracts[artifact.sourceName][name];
+    for (const source of Object.keys(JSON.parse(output.metadata).sources)) {
+      const row = build.input.sources[source];
+      const filename = source.startsWith('@') ? path.join(root, 'node_modules', source) : path.join(root, source);
+      const content = fs.readFileSync(filename, 'utf8');
+      if (row.content !== content) throw new Error(`Stale compiler input ${source}; compile before export.`);
+      sources[source] = crypto.createHash('sha256').update(content).digest('hex');
+    }
+    const target = path.join(directory, `${name}.json`);
+    const temporary = `${target}.${process.pid}.tmp`;
+    fs.writeFileSync(temporary, JSON.stringify(artifact, null, 2) + '\n');
+    fs.renameSync(temporary, target);
+    contracts[name] = { source: artifact.sourceName, creationCodeHash: keccak256(artifact.bytecode),
+      runtimeCodeHash: keccak256(artifact.deployedBytecode), compilerInputs: sources };
+  }
+  const metadata = { schemaVersion: 1, compiler: require('solc').version(), evmVersion: 'cancun',
+    note: 'Runtime hashes describe compiler bytecode templates; contracts with immutables have deployment-specific patched runtime code.',
+    optimizerRuns: 200, viaIR: true, contracts };
+  const temporary = path.join(directory, `manifest.${process.pid}.tmp`);
+  fs.writeFileSync(temporary, JSON.stringify(metadata, null, 2) + '\n');
+  fs.renameSync(temporary, path.join(directory, 'manifest.json'));
+  console.log(`Exported ${NAMES.length} production artifacts from the current pinned compiler inputs.`);
+  return metadata;
+}
+if (require.main === module) exportArtifacts().catch(error => { console.error(error.message); process.exitCode = 1; });
+module.exports = { exportArtifacts, NAMES };

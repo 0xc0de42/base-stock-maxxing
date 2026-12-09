@@ -1,0 +1,17 @@
+{
+  "sdk": "@bankr/launch-sdk@1.0.0",
+  "sdkCommit": "edd0f73d6075f82defa4964984e59d64d0da399f",
+  "nativeContractsCommit": "5bffed4ea0936473fb09c6fd027312762f5bf692",
+  "hashes": {
+    "bankr-planner.cjs": "44b795e2319c726ec36b6cfb91158453c463692de6301c1fb928b51a34c05303",
+    "bankr-native.json": "33b46575e1cd251559eccfba64b1001c7095615204c1ab0dda9eb4bf9f70ade0",
+    "fusion-bankr-abis.json": "ca512fece8f69d6c7b19f66c84fa7f9d5720e435a45f0f9e4a1be06a3c5c09a1",
+    "BANKR-SDK-LICENSE.txt": "e092b7b8172ab2cabd671ea1bc1aa92d4fbdfa0554edbf2fd724c3da2a8bf8c0"
+  },
+  "browserAbiSha256": "f7f45ce14e50f143000dc9acc903759e1361886bcd51a7e46a56bc771890a2cc",
+  "sources": [
+    "https://docs.bankr.bot/token-launching/launch-sdk/",
+    "https://github.com/BankrBot/launch-sdk/tree/edd0f73d6075f82defa4964984e59d64d0da399f",
+    "https://sourcify.dev/server/v2/contract/8453/0x8cdE4Edb9A51909eef93F102f5Ce1b950769792E?fields=all"
+  ]
+}

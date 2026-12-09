@@ -7,6 +7,7 @@ export interface BlockRef { number: number; hash: string; timestamp: number }
 export interface DeploymentManifest {
   schemaVersion?: number;
   executionVersion?: 2;
+  executionEnabled?: boolean;
   venue: Venue;
   chainId: number;
   settlementToken: Address;
@@ -21,7 +22,12 @@ export interface DeploymentManifest {
   allowedHooks?: Address[];
   referenceFee?: number;
   launchpadId?: string;
-  assets?: Array<{ address: Address; routes?: PoolKey[]; label?: string; exactTransferReviewed?: boolean }>;
+  assets?: Array<{ address: Address; routes?: PoolKey[]; label?: string; exactTransferReviewed?: boolean; assetClass?: "stock" | "crypto"; issuer?: string }>;
+}
+export interface DeploymentConfiguration {
+  schemaVersion: 2;
+  defaultVenue: Venue;
+  deployments: Partial<Record<Venue, DeploymentManifest>>;
 }
 export interface TokenMeta { address: Address; decimals: number; symbol: string; name: string }
 export interface PoolKey { currency0: Address; currency1: Address; fee: number; tickSpacing: number; hooks: Address }
@@ -45,7 +51,7 @@ export interface NativeLaunchPlan {
   nativeValue: bigint; blockers: ReadinessIssue[]; warnings: ReadinessIssue[];
   details?: Record<string, unknown>;
 }
-export interface VenueContext { provider: AbstractProvider; manifest: DeploymentManifest; account: Address; block?: BlockRef }
+export interface VenueContext { provider: AbstractProvider; manifest: DeploymentManifest; account: Address; block?: BlockRef; deployments?: DeploymentManifest[] }
 export interface HolderReward { token: TokenMeta; amount: bigint }
 export interface HolderRewards {
   tracker: Address; rewards: HolderReward[]; eligible?: boolean; excluded?: boolean;
@@ -62,6 +68,7 @@ export interface RevenueAmounts { creator: bigint; accumulation: bigint; retirem
 export interface LiveMarket {
   issuanceModel?: "deposit";
   valuation?: import("./valuation").SpotValuation;
+  factory?: Address; launchTimestamp?: number;
   venue: Venue; vault: Address; token: TokenMeta; creator: Address; launchBlock: number; launchedAt?: number;
   assets: TokenMeta[]; collateral: bigint[]; routes: Record<string, PoolKey[]>;
   executionRoutes?: Record<string, ExecutionRoute>;
@@ -71,6 +78,8 @@ export interface LiveMarket {
   buyFeeBps: number; closed: boolean; userShares?: bigint; warnings: ReadinessIssue[];
 }
 export interface LiveSnapshot {
+  deployments?: Partial<Record<Venue, LiveSnapshot>>;
+  registeredTokens?: Address[];
   issuanceModel?: "deposit";
   venue: Venue; chainId: number; factory: Address; block: BlockRef; quote: TokenMeta;
   markets: LiveMarket[]; account?: Address; quoteBalance?: bigint; nativeBalance?: bigint; warnings: ReadinessIssue[];

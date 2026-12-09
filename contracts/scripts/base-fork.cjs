@@ -1,7 +1,8 @@
 'use strict';
-const { Contract, JsonRpcProvider, formatEther } = require('ethers');
+const { Contract, JsonRpcProvider, formatEther, keccak256 } = require('ethers');
 const fork = require('../config/base-fork.json');
 const stable = require('../../frontend/config/base-usdt-route.json');
+const { BASE, reviewedHooks } = require('./deployment-policy.cjs');
 
 function expect(label, actual, expected) {
   if (String(actual).toLowerCase() !== String(expected).toLowerCase()) {
@@ -15,7 +16,7 @@ async function connectFork() {
       || url.pathname !== '/' || url.search || url.hash) {
     throw new Error('LOCAL_BASE_RPC_URL must point directly to an HTTP Anvil RPC on 127.0.0.1.');
   }
-  const provider = new JsonRpcProvider(url.href, undefined, { batchMaxCount: 1 });
+  const provider = new JsonRpcProvider(url.href, undefined, { batchMaxCount: 1, cacheTimeout: -1, pollingInterval: 100 });
   const node = await provider.send('anvil_nodeInfo', []);
   expect('Local chain ID', (await provider.getNetwork()).chainId, fork.chainId);
   expect('Anvil fork block', node.forkConfig?.forkBlockNumber, fork.blockNumber);
@@ -80,15 +81,19 @@ async function verifyNative(provider) {
 
 async function verifyFusion(provider, manifest, supply) {
   const { factory, implementation, adapter, executor, guard, inventory } = manifest.contracts;
-  expect('Manifest venue', manifest.venue, 'clanker');
+  if (!['clanker', 'bankr'].includes(manifest.venue)) throw new Error('Unsupported manifest venue.');
+  const native = manifest.venue === 'clanker' ? fork.native : { ...BASE.bankr, poolManager: BASE.poolManager };
   expect('Manifest chain ID', manifest.chainId, fork.chainId);
   expect('Manifest settlement', manifest.settlementToken, fork.settlementToken);
   expect('Manifest launch supply', manifest.maxSupply, supply);
-  for (const [name, address] of Object.entries(fork.native)) {
+  for (const [name, address] of Object.entries(native)) {
     expect(`Manifest native ${name}`, manifest.native?.[name], address);
   }
   expect('Manifest reference fee', manifest.referenceFee, fork.referenceFee);
-  expect('Manifest allowed hooks', manifest.allowedHooks, [fork.native.hook]);
+  if (!Array.isArray(manifest.allowedHooks) || !manifest.allowedHooks.some(h => h.toLowerCase() === native.hook.toLowerCase())
+    || manifest.allowedHooks.some(h => !reviewedHooks().some(reviewed => reviewed.toLowerCase() === h.toLowerCase()))) {
+    throw new Error('Local manifest must include its native hook and only the reviewed Clanker/Bankr hooks.');
+  }
   if (manifest.fork) {
     expect('Manifest upstream chain ID', manifest.fork.chainId, fork.upstreamChainId);
     expect('Manifest fork block number', manifest.fork.blockNumber, fork.blockNumber);
@@ -108,16 +113,13 @@ async function verifyFusion(provider, manifest, supply) {
   await checkGetters(provider, 'Fusion vault implementation', implementation, [
     ...common, ['priceGuard', 'address', guard], ['inventoryCustody', 'address', inventory]
   ]);
-  await checkGetters(provider, 'Fusion Clanker adapter', adapter, [
-    ['nativeFactory', 'address', fork.native.factory],
-    ['nativeHook', 'address', fork.native.hook],
-    ['nativeFeeEscrow', 'address', fork.native.feeEscrow],
-    ['nativeBuyAdapter', 'address', fork.native.buyAdapter],
-    ['poolManager', 'address', fork.native.poolManager]
-  ]);
+  const nativeBindings = [['nativeFactory', 'address', native.factory], ['nativeHook', 'address', native.hook], ['poolManager', 'address', native.poolManager]];
+  if (manifest.venue === 'clanker') nativeBindings.push(['nativeFeeEscrow', 'address', native.feeEscrow], ['nativeBuyAdapter', 'address', native.buyAdapter]);
+  else nativeBindings.push(['fusionFactory', 'address', factory], ['feeLedger', 'address', native.ledger], ['launchpadId', 'uint64', manifest.launchpadId]);
+  await checkGetters(provider, 'Fusion native adapter', adapter, nativeBindings);
   await checkGetters(provider, 'Fusion executor', executor, [
-    ['manager', 'address', fork.native.poolManager],
-    ['allowedHooks', 'bool', true, [fork.native.hook]]
+    ['manager', 'address', native.poolManager],
+    ...manifest.allowedHooks.map(hook => ['allowedHooks', 'bool', true, [hook]])
   ]);
   if (manifest.executionVersion !== undefined && manifest.executionVersion !== 2) throw new Error('Unsupported execution version.');
   if (manifest.executionVersion === 2) {
@@ -131,7 +133,7 @@ async function verifyFusion(provider, manifest, supply) {
     ['factory', 'address', fork.referenceFactory],
     ['fee', 'uint24', fork.referenceFee]
   ]);
-  await checkGetters(provider, 'Fusion inventory', inventory, [['manager', 'address', fork.native.poolManager]]);
+  await checkGetters(provider, 'Fusion inventory', inventory, [['manager', 'address', native.poolManager]]);
   if (manifest.usdtRouter) {
     const { usdt, usdc, pool, fee, swapRouter, v3Factory } = stable;
     await requireCode(provider, { usdtRouter: manifest.usdtRouter, usdt, usdc, pool, swapRouter, v3Factory });
@@ -150,12 +152,13 @@ async function verifyFusion(provider, manifest, supply) {
     }
   }
   if (manifest.quickBuyRouter) {
-    const artifact = manifest.executionVersion === 2
-      ? await require('hardhat').artifacts.readArtifact('FusionQuickBuyRouter') : require('../dist/FusionQuickBuyRouter.json');
-    expect('Quick Buy router bytecode', await provider.getCode(manifest.quickBuyRouter), artifact.deployedBytecode);
+    const artifact = require('../dist/FusionQuickBuyRouter.json');
+    const runtimeHash = keccak256(await provider.getCode(manifest.quickBuyRouter));
+    const legacyHash = '0x39f6d7d02541ad9ae857b4c99395f61d18c8f98dfa04038f9e749a1859007d8c';
+    if (![keccak256(artifact.deployedBytecode), legacyHash].includes(runtimeHash)) throw new Error('Unrecognized Quick Buy router bytecode.');
     await checkGetters(provider, 'Quick Buy router', manifest.quickBuyRouter, [
       ['USDC', 'address', stable.usdc], ['WETH', 'address', '0x4200000000000000000000000000000000000006'],
-      ['SWAP_ROUTER', 'address', stable.swapRouter], ['MANAGER', 'address', fork.native.poolManager]
+      ['SWAP_ROUTER', 'address', stable.swapRouter], ['MANAGER', 'address', native.poolManager]
     ]);
     if (manifest.quickBuyRouterReceipt) await verifyReceipt('FusionQuickBuyRouter', manifest.quickBuyRouter, manifest.quickBuyRouterReceipt);
   }
@@ -174,9 +177,9 @@ async function verifyFusion(provider, manifest, supply) {
       FusionInventory: inventory,
       [manifest.executionVersion === 2 ? 'FusionExecutor' : 'V4Executor']: executor,
       V3TwapGuard: guard,
-      FusionClankerAdapter: adapter,
+      [manifest.venue === 'clanker' ? 'FusionClankerAdapter' : 'FusionBankrAdapter']: adapter,
       FusionVault: implementation,
-      FusionClankerFactory: factory
+      [manifest.venue === 'clanker' ? 'FusionClankerFactory' : 'FusionBankrFactory']: factory
     });
     expect('Deployment receipt count', manifest.receipts.length, entries.length);
     for (const [name, address] of entries) {

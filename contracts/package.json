@@ -2,14 +2,16 @@
   "name": "fusion-contracts",
   "version": "2.0.0",
   "private": true,
-  "description": "Independent Fusion smart contract system on Clanker native infrastructure on Base",
+  "description": "Fusion portfolio contracts for Clanker and Bankr on Base",
   "scripts": {
     "compile": "hardhat compile",
     "test": "hardhat test",
     "check:size": "node scripts/check-size.cjs",
-    "validate": "npm run compile && npm test && npm run check:size",
+    "validate": "npm run export && npm test && npm run check:size",
     "plan": "node scripts/plan-clanker.cjs",
-    "deploy:plan": "node scripts/deploy.cjs"
+    "deploy:plan": "node scripts/deploy.cjs",
+    "plan:bankr": "node scripts/plan-bankr.cjs",
+    "export": "hardhat compile && node scripts/export-artifacts.cjs"
   },
   "devDependencies": {
     "@nomicfoundation/hardhat-chai-matchers": "2.1.2",
@@ -25,6 +27,5 @@
   },
   "engines": {
     "node": ">=22 <25"
-  },
-  "fusionVenue": "clanker"
+  }
 }

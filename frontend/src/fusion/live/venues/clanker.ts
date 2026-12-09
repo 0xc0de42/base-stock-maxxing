@@ -1,4 +1,4 @@
-import { AbiCoder, Contract, getAddress, Interface, randomBytes, ZeroAddress } from "ethers";
+import { AbiCoder, Contract, getAddress, hexlify, Interface, randomBytes, ZeroAddress } from "ethers";
 import type { Address, BlockRef, HolderRewards, NativeLaunchPlan, TokenMeta, VenueAdapter, VenueContext } from "../types";
 import { clankerJson, CLANKER_OPTIONS_TYPE, hydrateClankerPlan } from "./clanker-protocol";
 export { resolveClankerAssetRoute } from "./clanker-routes";
@@ -92,41 +92,48 @@ export class ClankerPreparationError extends Error {
   constructor(message: string, readonly code: string | undefined) { super(message); }
 }
 
+async function requestLaunchPlan(context: VenueContext, draft: Parameters<VenueAdapter["prepareLaunch"]>[1], endpoint: string) {
+  const freshRange = !draft.salt && draft.venueOptions.miningStartNonce === undefined;
+  for (let attempt = 1; ; attempt++) {
+    const requestDraft = freshRange ? { ...draft, venueOptions: { ...draft.venueOptions,
+      miningStartNonce: BigInt(hexlify(randomBytes(16))).toString() } } : draft;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 55_000);
+    try {
+      const response = await fetch(endpoint, { method: "POST", credentials: "same-origin",
+        headers: { "content-type": "application/json" }, cache: "no-store", signal: controller.signal,
+        body: clankerJson({ creator: context.account, expectedFactory: context.manifest.contracts.factory,
+          chainId: context.manifest.chainId, draft: requestDraft }) });
+      const value = await response.json();
+      if (response.ok) return value.plan;
+      if (freshRange && attempt < 3 && value.error?.code === "SALT_SEARCH_EXHAUSTED") continue;
+      throw new ClankerPreparationError(value.error?.message || "Clanker launch preparation failed.", value.error?.code);
+    } finally { clearTimeout(timer); }
+  }
+}
+
 export const clankerVenue = {
   venue: "clanker",
   async prepareLaunch(context, draft, endpoint = "/api/clanker/prepare"): Promise<NativeLaunchPlan> {
     requireBinding(context.manifest.venue === "clanker", "Wrong deployment for Clanker preparation.");
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 55_000);
-    try {
-      const finalized = !draft.salt && draft.venueOptions.miningStartNonce === undefined
-        ? { ...draft, venueOptions: { ...draft.venueOptions,
-          miningStartNonce: BigInt(`0x${Array.from(randomBytes(16), byte => byte.toString(16).padStart(2, "0")).join("")}`).toString() } }
-        : draft;
-      const response = await fetch(endpoint, { method: "POST", credentials: "same-origin",
-        headers: { "content-type": "application/json" }, cache: "no-store", signal: controller.signal,
-        body: clankerJson({ creator: context.account, expectedFactory: context.manifest.contracts.factory,
-          chainId: context.manifest.chainId, draft: finalized }) });
-      const value = await response.json();
-      if (!response.ok) throw new ClankerPreparationError(value.error?.message || "Clanker launch preparation failed.", value.error?.code);
-      const plan = hydrateClankerPlan(value.plan, context.manifest, context.account, draft);
-      const snapshot = await context.provider.getBlock(plan.block.number);
-      requireBinding(snapshot?.hash === plan.block.hash, "Launch snapshot changed; prepare again.");
-      const at = { blockTag: plan.block.number };
-      const factory = new Contract(context.manifest.contracts.factory, FACTORY, context.provider);
-      const adapter = new Contract(context.manifest.contracts.adapter, ADAPTER, context.provider);
-      const [vault, token, nativeFactory] = await Promise.all([
-        factory.predictVault(context.account, plan.launchConfig.salt, at),
-        adapter.predictToken(plan.predictedVault, context.manifest.settlementToken, plan.launchConfig, at),
-        adapter.nativeFactory(at),
-      ]);
-      requireBinding(same(vault, plan.predictedVault) && same(token, plan.predictedToken), "Prepared launch identity differs from the deployed contracts.");
-      const native = new Contract(nativeFactory, ["function nativeLaunchFee() view returns(uint256)"], context.provider);
-      requireBinding(BigInt(await native.nativeLaunchFee(at)) === plan.nativeValue, "Prepared native launch fee is incorrect.");
-      const [options] = AbiCoder.defaultAbiCoder().decode([CLANKER_OPTIONS_TYPE], plan.launchConfig.protocolData);
-      requireBinding(options.dividendAllocationShare < 100_000_000n, "A positive Fusion vault revenue allocation is required.");
-      return plan;
-    } finally { clearTimeout(timer); }
+    const rawPlan = await requestLaunchPlan(context, draft, endpoint);
+    const plan = hydrateClankerPlan(rawPlan, context.manifest, context.account, draft);
+    const snapshot = await context.provider.getBlock(plan.block.number);
+    requireBinding(snapshot?.hash === plan.block.hash, "Launch snapshot changed; prepare again.");
+    const at = { blockTag: plan.block.number };
+    const factory = new Contract(context.manifest.contracts.factory, FACTORY, context.provider);
+    const adapter = new Contract(context.manifest.contracts.adapter, ADAPTER, context.provider);
+    const [vault, token, nativeFactory] = await Promise.all([
+      factory.predictVault(context.account, plan.launchConfig.salt, at),
+      adapter.predictToken(plan.predictedVault, context.manifest.settlementToken, plan.launchConfig, at),
+      adapter.nativeFactory(at),
+    ]);
+    requireBinding(same(vault, plan.predictedVault) && same(token, plan.predictedToken), "Prepared launch identity differs from the deployed contracts.");
+    const native = new Contract(nativeFactory, ["function nativeLaunchFee() view returns(uint256)"], context.provider);
+    requireBinding(BigInt(await native.nativeLaunchFee(at)) === plan.nativeValue, "Prepared native launch fee is incorrect.");
+    const [options] = AbiCoder.defaultAbiCoder().decode([CLANKER_OPTIONS_TYPE], plan.launchConfig.protocolData);
+    requireBinding(options.dividendAllocationShare < 100_000_000n, "A positive Fusion vault revenue allocation is required.");
+    return plan;
   },
   async readRewards(context, token, block): Promise<HolderRewards> {
     const state = await dividendState(context, token, block);

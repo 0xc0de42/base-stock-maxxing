@@ -1,5 +1,5 @@
 import { FetchRequest, JsonRpcProvider } from "ethers";
-import { loadDeployment, configuredRpc, selectedVenue } from "../../../../src/fusion/live/server/config";
+import { loadDeployment, configuredRpc } from "../../../../src/fusion/live/server/config";
 import { jsonResponse } from "../../../../src/fusion/live/server/http";
 import { buildPlan } from "../../../../src/fusion/live/server/clanker-planner.cjs";
 import abis from "../../../../src/fusion/live/server/clanker-planner-abis.json";
@@ -12,7 +12,6 @@ export const maxDuration = 60;
 
 /** No user-provided endpoints, paths, deployment addresses, signer or write RPC. */
 export async function POST(request: Request): Promise<Response> {
-  if (selectedVenue !== "clanker") return jsonResponse({ error: { code: "VENUE_DISABLED", message: "This package does not serve Clanker preparation." } }, 404);
   let release: (() => void) | undefined;
   let provider: JsonRpcProvider | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -21,7 +20,7 @@ export async function POST(request: Request): Promise<Response> {
   try {
     release = clankerLimiter.acquire(request.headers.get("x-forwarded-for")?.split(",")[0].trim() || "direct");
     const body = await readClankerJson(request);
-    const manifest = await loadDeployment();
+    const manifest = await loadDeployment("clanker");
     const parsed = parseClankerPrepareRequest(body, manifest);
     const rpc = new FetchRequest(configuredRpc());
     rpc.timeout = 8_000;

@@ -5,10 +5,11 @@ import { Contract } from "ethers";
 import type { CreateForm } from "../core";
 import { EXECUTOR_ABI } from "./abi";
 import type { LiveBackend } from "./backend";
-import { assessClankerConstituent } from "./venues/clanker-eligibility";
+import { assessConstituent } from "./venues/constituent";
+import { requireExecution } from "./deployment";
 import { asAddress, parseTokenAmount, requireRaw, sameAddress } from "./units";
 import { readV4SpotStates, registeredLaunchSpot, spotRatioForRoute, type SpotRatio } from "./valuation";
-import type { Address, BlockRef, ExecutionResult, ExecutionRoute, LaunchDraft, PoolKey, PreparedAction, Progress, TokenMeta } from "./types";
+import type { Address, BlockRef, ExecutionResult, ExecutionRoute, LaunchDraft, PoolKey, PreparedAction, Progress, TokenMeta, Venue } from "./types";
 
 export const originalV5FixedFields = {
   taxDays: "0", antiFarmerMinutes: "0", lp: "0", poolUsd: "0", poolShares: "0", dividendToken: "usd",
@@ -49,20 +50,20 @@ export function creatorTargets(form: CreateForm, cap: bigint) {
 }
 
 export function buildOriginalLaunch(form: CreateForm, funding: LaunchFunding, quote: TokenMeta,
-  cap: bigint, priced: PricedAsset[]) {
+  cap: bigint, priced: PricedAsset[], venue: Venue = "clanker") {
   if (!form.name.trim() || !form.symbol.trim() || Array.from(form.symbol.trim()).length > 10)
     throw new Error("Enter a name and a symbol of up to ten characters.");
   if (!/^(ipfs|https):\/\/[^\s]+$/i.test(funding.metadataURI.trim()) || funding.metadataURI.length > 2048)
     throw new Error("Supply the finalized metadata JSON URI (IPFS or HTTPS).");
   if (Object.entries(originalV5FixedFields).some(([key, value]) => form[key as keyof CreateForm] !== value))
-    throw new Error("V5 uses permanent taxes, a native opening schedule, settlement-token rewards and native LP allocation. Reset the unsupported fields.");
+    throw new Error("Native launches use permanent fees and native liquidity allocation. Reset the unsupported fields.");
   if (funding.mode !== "inKind" && funding.mode !== "withQuote") throw new Error("Choose how to fund the basket.");
   const seedShares = requireRaw(parseTokenAmount(form.seed, 18), "Initial outstanding shares");
   const minCreatorShares = requireRaw(parseTokenAmount(funding.minimumCreatorShares, 18), "Minimum creator shares");
   if (seedShares > cap || minCreatorShares >= seedShares) throw new Error("Check the initial supply and minimum creator allocation.");
   // Allow a per-share NAV smaller than one raw settlement unit.
   const backingBudget = requireRaw(parseTokenAmount(form.nav, 18) * seedShares * 10n ** BigInt(quote.decimals) / (WAD * WAD), "Basket backing budget");
-  const quoteBudget = requireRaw(parseTokenAmount(funding.reserveBudget, quote.decimals), "Reserve purchase budget");
+  const quoteBudget = requireRaw(parseTokenAmount(funding.reserveBudget.trim() || (venue === "bankr" ? "0" : ""), quote.decimals), "Native purchase budget", venue === "bankr");
   if (form.picks.length < 1 || form.picks.length > 10) throw new Error("Choose one to ten basket assets.");
   const weights = form.picks.map(p => requireRaw(percent(p.weight), "Target weight"));
   if (weights.reduce((a, b) => a + b, 0n) !== BPS) throw new Error("Initial basket weights must total 100%.");
@@ -71,7 +72,7 @@ export function buildOriginalLaunch(form: CreateForm, funding: LaunchFunding, qu
   const rows = addresses.map((address, i) => {
     const entry = priced.find(a => sameAddress(a.token.address, address));
     if (!entry || entry.ratio.numerator <= 0n || entry.ratio.denominator <= 0n) throw new Error(`Missing verified spot price for ${address}.`);
-    if (funding.mode === "withQuote" && !entry.executionRoute?.length && !entry.typedRoute) throw new Error(`Settlement funding has no validated route for ${address}.`);
+    if (funding.mode === "withQuote" && !sameAddress(address, quote.address) && !entry.executionRoute?.length && !entry.typedRoute) throw new Error(`Settlement funding has no validated route for ${address}.`);
     const amount = requireRaw(backingBudget * weights[i] * entry.ratio.numerator / (BPS * entry.ratio.denominator), `Backing for ${address}`);
     return { ...entry, address, amount, weightBps: weights[i] };
   }).sort((a, b) => a.address.toLowerCase().localeCompare(b.address.toLowerCase()));
@@ -80,8 +81,11 @@ export function buildOriginalLaunch(form: CreateForm, funding: LaunchFunding, qu
   if (vaultShare <= 0n || accumulation + retirement > vaultShare) throw new Error("Fee allocations must leave room for the selected vault strategies.");
   const minStrategyQuote = accumulation + retirement > 0n
     ? requireRaw(parseTokenAmount(form.minStrategy, quote.decimals), "Minimum strategy balance") : 0n;
-  const minimumHolding = holders > 0n ? cap * parseTokenAmount(form.minHold, 4) / 1000000n : 0n;
+  const minimumHolding = venue === "clanker" && holders > 0n ? cap * parseTokenAmount(form.minHold, 4) / 1000000n : 0n;
   if (minimumHolding > cap) throw new Error("Minimum dividend holding exceeds the fixed supply.");
+  const allocatedShares = venue === "bankr" && form.creatorShares ? parseTokenAmount(form.creatorShares, 18) : minCreatorShares;
+  if (venue === "bankr" && (allocatedShares < minCreatorShares || allocatedShares >= seedShares))
+    throw new Error("Bankr creator shares must meet the minimum and leave a positive native pool allocation.");
   const slippage = funding.mode === "withQuote" ? percent(form.slippage) : 0n;
   if (slippage > BPS) throw new Error("Slippage cannot exceed 100%.");
   const basketCap = (backingBudget * (BPS + slippage) + BPS - 1n) / BPS;
@@ -92,7 +96,10 @@ export function buildOriginalLaunch(form: CreateForm, funding: LaunchFunding, qu
     basket: { assets: rows.map(r => r.address), amounts: rows.map(r => r.amount), routes: rows.map(r => r.executionRoute ?? []),
       ...(funding.mode === "withQuote" && rows.every(r => r.typedRoute) && { executionRoutes: rows.map(r => r.typedRoute!) }) },
     revenue: { denominator: Number(vaultShare), accumulation: Number(accumulation), retirement: Number(retirement), minStrategyQuote },
-    venueOptions: { buyTaxRate: parseTokenAmount(form.buyTax, 6), sellTaxRate: parseTokenAmount(form.sellTax, 6),
+    venueOptions: venue === "bankr" ? {
+      buyFeePips: Number(parseTokenAmount(form.buyTax, 4)), sellFeePips: Number(parseTokenAmount(form.sellTax, 4)),
+      holdersBps: Number(holders), autoLpBps: 0, poolShares: (seedShares - allocatedShares).toString(), devBuyMinOut: "0",
+    } : { buyTaxRate: parseTokenAmount(form.buyTax, 6), sellTaxRate: parseTokenAmount(form.sellTax, 6),
       dividendAllocationShare: holders * 10000n, minimumDividendHolding: minimumHolding,
       antiSnipeEnabled: funding.antiSnipeEnabled, metadataEditable: false },
   };
@@ -102,11 +109,12 @@ export function buildOriginalLaunch(form: CreateForm, funding: LaunchFunding, qu
 export async function prepareOriginalLaunch(backend: LiveBackend, account: Address, form: CreateForm, funding: LaunchFunding,
   salt?: `0x${string}`) {
   const { provider, manifest } = backend;
-  if (manifest.venue !== "clanker" || manifest.chainId !== 31337 || (await provider.getNetwork()).chainId !== 31337n)
-    throw new Error("Select the local Clanker V5 fork.");
+  requireExecution(manifest);
+  if (!["clanker", "bankr"].includes(manifest.venue) || (await provider.getNetwork()).chainId !== BigInt(manifest.chainId))
+    throw new Error("Select the configured launchpad network.");
   if (!form.picks.length || form.picks.length > 10) throw new Error("Choose one to ten basket assets.");
   const head = await provider.getBlock("latest");
-  if (!head?.hash) throw new Error("Fork pricing block is unavailable.");
+  if (!head?.hash) throw new Error("Pricing block is unavailable.");
   const block: BlockRef = { number: head.number, hash: head.hash, timestamp: head.timestamp };
   const at = { blockTag: block.number };
   const executor = new Contract(manifest.contracts.executor, EXECUTOR_ABI, provider);
@@ -115,7 +123,7 @@ export async function prepareOriginalLaunch(backend: LiveBackend, account: Addre
     const address = asAddress(pick.asset);
     const configured = manifest.assets?.find(asset => sameAddress(asset.address, address))?.routes;
     const [token, eligibility] = await Promise.all([backend.readToken(address, block),
-      assessClankerConstituent(provider, manifest, address, block, configured?.length ? configured : undefined)]);
+      assessConstituent(provider, manifest, address, block, configured?.length ? configured : undefined, backend.deployments)]);
     // A reviewed path may still provide an active spot mark for in-kind funding
     // when the executor disallows swaps. Never encode that path in the launch.
     const route = eligibility.route ?? configured ?? [];
@@ -127,13 +135,13 @@ export async function prepareOriginalLaunch(backend: LiveBackend, account: Addre
   const keys = candidates.flatMap(({ route, eligibility }) => [...route, ...(eligibility.pricingPool ? [eligibility.pricingPool] : [])]);
   const states = await readV4SpotStates(provider, manager, keys, block);
   const priced = await Promise.all(candidates.map(async ({ token, route, eligibility, v3 }) => {
-    const ratio = v3?.candidates[0]?.spotRatio ?? spotRatioForRoute(quote.address, token.address, route, states)
+    const ratio = sameAddress(quote.address, token.address) ? { numerator: 1n, denominator: 1n } : v3?.candidates[0]?.spotRatio ?? spotRatioForRoute(quote.address, token.address, route, states)
       ?? await registeredLaunchSpot(provider, quote.address, token.address, block, eligibility.legacyPool, eligibility.pricingPool, states);
     if (!ratio) throw new Error(`No active settlement price for ${token.address} at block ${block.number}.`);
     const typedRoute: ExecutionRoute | undefined = manifest.executionVersion === 2 ? (eligibility.route ? { kind: "v4", pools: eligibility.route } : v3?.candidates[0]?.route) : undefined;
     return { token, ratio, executionRoute: eligibility.route, typedRoute };
   }));
-  const built = buildOriginalLaunch(form, funding, quote, BigInt(manifest.maxSupply), priced);
+  const built = buildOriginalLaunch(form, funding, quote, BigInt(manifest.maxSupply), priced, manifest.venue);
   if (manifest.executionVersion === 2 && funding.mode === "withQuote") {
     let quotedTotal = 0n;
     for (const row of built.rows) {
@@ -169,6 +177,8 @@ export async function reprepareApprovedLaunch(backend: LiveBackend, review: Orig
   await backend.approve(plan, onProgress);
   const { salt, deadline } = plan.nativePlan.launchConfig;
   const refreshed = await backend.prepareLaunch(plan.binding.account, { ...draft, salt, deadline });
+  if (!sameAddress(plan.transaction.to, refreshed.transaction.to) || plan.transaction.data !== refreshed.transaction.data
+    || plan.transaction.value !== refreshed.transaction.value) throw new Error("Launch terms changed after approval. Review the new terms before submitting.");
   return { ...review, plan: refreshed };
 }
 

@@ -3,7 +3,7 @@ import { ERC20_ABI } from "./abi";
 import type { LiveBackend } from "./backend";
 import type { Address, BlockRef, LiveSnapshot, PoolKey } from "./types";
 import { bridgeSpot, MARKET_BRIDGE_FEES, type SpotRatio, poolIdOf, readV4SpotStates, registeredLaunchSpot } from "./valuation";
-import { assessClankerConstituent } from "./venues/clanker-eligibility";
+import { assessConstituent } from "./venues/constituent";
 
 export interface MarketStats {
   price?: number;
@@ -102,7 +102,7 @@ export async function readMarketStats(backend: LiveBackend, snapshot: LiveSnapsh
   const market = snapshot.markets.find(m => m.token.address.toLowerCase() === token.toLowerCase());
   if (!market && await provider.getCode(token, head.number) === "0x") return { missingContract: true };
   const pool = market ? { pricingPool: market.pool, legacyPool: undefined, decimals: market.token.decimals }
-    : await assessClankerConstituent(provider, manifest, token, head, []);
+    : await assessConstituent(provider, manifest, token, head, [], backend.deployments);
   const { pricingPool, legacyPool, decimals } = pool;
   if (!pricingPool && !legacyPool) return {};
   const priceAt = async (at: BlockRef) => {

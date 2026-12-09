@@ -5,6 +5,7 @@ import type { Progress, TransactionStatus } from "./types";
 export interface SavedTransaction {
   hash: string;
   replacedHash?: string;
+  marketToken?: string;
   kind: string;
   status: "pending" | "mined" | TransactionStatus;
   at: number;

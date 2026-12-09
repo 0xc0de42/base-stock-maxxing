@@ -2,7 +2,7 @@
   "name": "base-stock-maxxing",
   "version": "3.0.0",
   "private": true,
-  "description": "Tokenized portfolios on Base with Clanker integration",
+  "description": "Tokenized portfolios on Base with Clanker and Bankr integration",
   "fusionVenue": "clanker",
   "engines": {
     "node": ">=22 <25"

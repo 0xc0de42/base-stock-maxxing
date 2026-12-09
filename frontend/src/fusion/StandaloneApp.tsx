@@ -1,24 +1,23 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { JsonRpcProvider } from "ethers";
-import { preloadClankerAssets } from "./useClankerAssets";
 import { FusionLoader, FUSION_MOTION_CSS } from "./Brand";
 import { FusionView, type MarketScope } from "./FusionView";
 import { LiveBackend } from "./live/backend";
-import { selectedVenueAdapter } from "./live/selectedVenue";
+import { venueAdapter } from "./live/selectedVenue";
 import { originalHost } from "./live/originalHost";
 import { QuickBuyAlerts, useListQuickBuy } from "./live/QuickBuyAlerts";
 import { useWallet } from "./live/wallet";
 import { errorMessage } from "./live/units";
-import type { DeploymentManifest } from "./live/types";
-import type { FusionRuntime } from "./ports";
-import messages from "./i18n.json";
+import type { DeploymentConfiguration, Venue } from "./live/types";
 import { IndexClient } from "./index/client";
 import { parseIndexDeployment, type IndexDeployment } from "./index/types";
 import { indexOriginalHost } from "./index/originalHost";
+import type { FusionRuntime } from "./ports";
+import messages from "./i18n.json";
 
 export default function StandaloneApp() {
-  const [configuration, setConfiguration] = useState<{ manifest: DeploymentManifest | IndexDeployment; localWalletRpc?: string }>();
+  const [configuration, setConfiguration] = useState<(DeploymentConfiguration | { index: IndexDeployment }) & { localWalletRpc?: string }>();
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
@@ -29,23 +28,23 @@ export default function StandaloneApp() {
       if (!response.ok) throw new Error("Unable to load deployment configuration.");
       const config = await response.json();
       if (!config.configured || !config.manifest) throw new Error(config.message || "Deployment configuration is missing.");
-      return { manifest: config.manifest.issuanceModel === "deposit" ? parseIndexDeployment(config.manifest) : config.manifest as DeploymentManifest,
-        localWalletRpc: config.localWalletRpc as string | undefined };
+      if (config.manifest.issuanceModel === "deposit") return { index: parseIndexDeployment(config.manifest), localWalletRpc: config.localWalletRpc as string | undefined };
+      return { schemaVersion: 2 as const, defaultVenue: (config.defaultVenue ?? config.manifest.venue) as Venue,
+        deployments: config.deployments ?? { [config.manifest.venue]: config.manifest }, localWalletRpc: config.localWalletRpc as string | undefined };
     };
-    void Promise.all([loadConfiguration(), preloadClankerAssets()]).then(([deployment]) => {
+    void loadConfiguration().then(deployment => {
       if (!controller.signal.aborted) setConfiguration(deployment);
     }).catch(cause => { if (!controller.signal.aborted) setError(errorMessage(cause)); });
     return () => controller.abort();
   }, [attempt]);
-  if (configuration) return "issuanceModel" in configuration.manifest
-    ? <ConfiguredIndexApp manifest={configuration.manifest} localWalletRpc={configuration.localWalletRpc} />
-    : <ConfiguredApp manifest={configuration.manifest} localWalletRpc={configuration.localWalletRpc} />;
+  if (configuration && "index" in configuration) return <ConfiguredIndexApp manifest={configuration.index} localWalletRpc={configuration.localWalletRpc} />;
+  if (configuration) return <ConfiguredApp {...configuration} />;
   return <main className="grid min-h-screen place-items-center bg-[#070808] p-6 text-white">
     <style>{FUSION_MOTION_CSS}</style>
     <div className="flex max-w-md flex-col items-center gap-5 text-center">
       <FusionLoader className="h-36 w-36" />
       {error ? <><p role="alert">{error}</p><button type="button" onClick={() => setAttempt(value => value + 1)} className="border border-white/30 px-5 py-2">Retry loading</button></>
-        : <p role="status">Loading deployment and token lists…</p>}
+        : <p role="status">Loading Fusion configuration…</p>}
     </div>
   </main>;
 }
@@ -85,7 +84,10 @@ function ConfiguredIndexApp({ manifest, localWalletRpc }: { manifest: IndexDeplo
   </>;
 }
 
-function ConfiguredApp({ manifest, localWalletRpc }: { manifest: DeploymentManifest; localWalletRpc?: string }) {
+function ConfiguredApp({ deployments, defaultVenue, localWalletRpc }: DeploymentConfiguration & { localWalletRpc?: string }) {
+  const [selected, setSelected] = useState<Venue>(defaultVenue);
+  const manifests = useMemo(() => Object.values(deployments), [deployments]);
+  const manifest = deployments[selected]!;
   const wallet = useWallet(manifest.chainId, localWalletRpc);
   const [locale] = useState<"en" | "zh">("en");
   const marketScope = useRef<MarketScope>("all");
@@ -96,35 +98,50 @@ function ConfiguredApp({ manifest, localWalletRpc }: { manifest: DeploymentManif
     setProvider(rpc);
     return () => rpc.destroy();
   }, []);
-  const scope = [manifest.chainId, manifest.contracts.factory.toLowerCase(), wallet.account?.toLowerCase() || "public", wallet.chainId ?? "unknown"].join(":");
+  const scope = [manifest.chainId, manifests.map(m => m.contracts.factory.toLowerCase()).sort().join(","), wallet.account?.toLowerCase() || "public", wallet.chainId ?? "unknown"].join(":");
   const { signer } = wallet;
-  const session = useMemo(() => ({ scope }), [scope]);
+  const session = useMemo(() => ({ scope, selected }), [scope, selected]);
   const currentSession = useRef<typeof session | null>(session);
   currentSession.current = session;
   useEffect(() => {
     currentSession.current = session;
     return () => { if (currentSession.current === session) currentSession.current = null; };
   }, [session]);
-  const liveBackend = useMemo(() => {
-    if (!provider) return undefined;
+  const backends = useMemo(() => {
+    if (!provider) return [];
     const checkSession = () => {
       if (currentSession.current !== session) throw new Error("Wallet context changed. Prepare the action again.");
     };
-    return new LiveBackend(manifest, provider, async () => {
+    return manifests.map(deployment => new LiveBackend(deployment, provider, async () => {
       checkSession();
       const result = await signer();
       checkSession();
       return result;
-    }, selectedVenueAdapter);
-  }, [manifest, provider, session, signer]);
-  const backend = useMemo(() => liveBackend && originalHost(liveBackend, scope), [liveBackend, scope]);
-  const { quickBuy, alerts, dismiss } = useListQuickBuy(manifest, provider, wallet, localWalletRpc);
+    }, venueAdapter(deployment.venue), manifests));
+  }, [manifests, provider, session, signer]);
+  const liveBackend = backends.find(b => b.manifest.venue === selected);
+  const backend = useMemo(() => liveBackend && originalHost(liveBackend, scope, backends), [liveBackend, scope, backends]);
+  const { quickBuy, alerts, dismiss } = useListQuickBuy(manifest, provider, wallet, localWalletRpc, manifests);
   if (!backend) return null;
   const act = async (action: () => Promise<void>) => {
     try { await action(); } catch (cause) { setNotice(errorMessage(cause)); }
   };
   const runtime: FusionRuntime = {
-    backend, liveBackend, quickBuy, wallet: {available: wallet.available, address: wallet.account, isConnected: wallet.connected, isWrongNetwork: wallet.wrongNetwork,
+    backend, liveBackend, quickBuy,
+    launchpads: { selected, options: (["clanker", "bankr"] as const).map(venue => ({
+      venue, label: venue === "clanker" ? "Clanker" : "Bankr", available: !!deployments[venue],
+      reason: deployments[venue] ? undefined : "Import a confirmed Fusion deployment to enable this launchpad.",
+    })), select: venue => { if (deployments[venue]) setSelected(venue); } },
+    resolveMarket: (market, snapshot) => {
+      const owner = backends.find(b => b.manifest.venue === market.venue);
+      const owned = snapshot.deployments?.[market.venue] ?? (snapshot.venue === market.venue ? snapshot : undefined);
+      if (!owner || !owned || owned.chainId !== owner.manifest.chainId
+        || !owned.markets.some(row => row.token.address.toLowerCase() === market.token.address.toLowerCase() && row.vault.toLowerCase() === market.vault.toLowerCase())
+        || owned.factory.toLowerCase() !== owner.manifest.contracts.factory.toLowerCase()
+        || (market.factory && market.factory.toLowerCase() !== owned.factory.toLowerCase())) return undefined;
+      return { backend: owner, snapshot: owned };
+    },
+    wallet: {available: wallet.available, address: wallet.account, isConnected: wallet.connected, isWrongNetwork: wallet.wrongNetwork,
       accounts: wallet.accounts, selectAccount: address => act(() => wallet.selectAccount(address)),
       requestAccounts: () => act(wallet.requestAccounts),
       addLocalNetwork: manifest.chainId === 31337 && localWalletRpc && wallet.available ? () => act(async () => {
@@ -139,7 +156,7 @@ function ConfiguredApp({ manifest, localWalletRpc }: { manifest: DeploymentManif
     notify: {success:setNotice, error:setNotice, warning:setNotice, info:setNotice},
   };
   return <>
-    <FusionView key={manifest.chainId + ":" + manifest.contracts.factory} walletScope={scope} runtime={runtime} marketScope={marketScope}/>
+    <FusionView key={manifest.chainId + ":" + manifests.map(m => m.contracts.factory).sort().join(":")} walletScope={scope} runtime={runtime} marketScope={marketScope}/>
     <QuickBuyAlerts alerts={alerts} dismiss={dismiss}/>
     {notice && <div role="status" className="fixed bottom-24 right-4 z-[100] max-w-sm rounded-lg border border-white/20 bg-neutral-900 p-4 text-sm text-white">{notice}<button aria-label="Dismiss notification" onClick={() => setNotice("")} className="ml-4">×</button></div>}
   </>;

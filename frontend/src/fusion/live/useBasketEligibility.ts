@@ -6,7 +6,7 @@ import type { Address, BlockRef } from "./types";
 import { EXECUTOR_ABI } from "./abi";
 import { encodeExecutionRoute } from "./executionRoutes";
 import { discoverV3BasketRoutes } from "./basketRoutes";
-import { assessClankerConstituent } from "./venues/clanker-eligibility";
+import { assessConstituent } from "./venues/constituent";
 import { errorMessage } from "./units";
 
 export type BasketEligibility =
@@ -30,7 +30,7 @@ export function checkBasketEligibility(backend: LiveBackend, block: BlockRef, to
     else state.active++;
     try {
       const { provider, manifest } = backend;
-      const assessment = await assessClankerConstituent(provider, manifest, token, block);
+      const assessment = await assessConstituent(provider, manifest, token, block, undefined, backend.deployments);
       if (assessment.route?.length) return { status: "available", description: `USDC · ${assessment.route.length} swap${assessment.route.length === 1 ? "" : "s"} · V4` };
       if (manifest.executionVersion !== 2) return { status: "unavailable", reason: "This deployment requires a supported V4 USDC route. V3 routing requires the upgraded executor." };
       const discovery = await discoverV3BasketRoutes(provider, token, block);

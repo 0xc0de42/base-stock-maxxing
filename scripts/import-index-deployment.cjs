@@ -24,7 +24,17 @@ for (const key of ['factory', 'executor']) {
 }
 const output = { ...input, contracts, settlementToken: address(input.settlementToken) };
 const destination = path.join(root, 'frontend/config/deployment.json');
-if (fs.existsSync(destination) && !process.argv.includes('--replace')) throw new Error('Deployment already configured. Pass --replace to select this model.');
 fs.mkdirSync(path.dirname(destination), { recursive: true });
-fs.writeFileSync(destination, JSON.stringify(output, null, 2) + '\n');
+const lock = destination + '.lock';
+const handle = fs.openSync(lock, 'wx');
+const temporary = `${destination}.${process.pid}.tmp`;
+try {
+  if ((fs.existsSync(destination) || fs.existsSync(path.join(root, 'frontend/config/deployments.json'))) && !process.argv.includes('--replace')) {
+    throw new Error('Deployment already configured. Pass --replace to select this model.');
+  }
+  fs.writeFileSync(temporary, JSON.stringify(output, null, 2) + '\n', { flag: 'wx' });
+  fs.renameSync(temporary, destination);
+} finally {
+  fs.rmSync(temporary, { force: true }); fs.closeSync(handle); fs.unlinkSync(lock);
+}
 console.log('Configured deposit-driven index portfolios. The application verifies on-chain factory and executor wiring.');

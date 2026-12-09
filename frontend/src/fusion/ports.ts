@@ -15,6 +15,7 @@ export interface Wallet {
   switchChain(): Promise<unknown>;
 }
 export interface QuickBuyIntent {
+  factory?: Address;
   token: Address;
   symbol: string;
   amount: string;
@@ -28,6 +29,13 @@ export interface QuickBuyPort {
   lastFill?: { token: Address; block: number };
 }
 export interface FusionRuntime {
+  launchpads?: {
+    selected: import("./live/types").Venue;
+    options: Array<{ venue: import("./live/types").Venue; label: string; available: boolean; reason?: string }>;
+    select(venue: import("./live/types").Venue): void;
+  };
+  resolveMarket?(market: import("./live/types").LiveMarket, snapshot: import("./live/types").LiveSnapshot):
+    { backend: import("./live/backend").LiveBackend; snapshot: import("./live/types").LiveSnapshot } | undefined;
   quickBuy?: QuickBuyPort;
   backend: Backend;
   liveBackend?: import("./live/backend").LiveBackend;

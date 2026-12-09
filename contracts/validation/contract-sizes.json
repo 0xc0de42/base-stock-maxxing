@@ -36,26 +36,6 @@
       "sourceSha256": "c26d1ce0fb53442cd4e6f724130c43c18cb60343c4572bf87116c01c0b2cb037"
     },
     {
-      "contract": "V3TwapGuard",
-      "source": "contracts/execution/V3TwapGuard.sol",
-      "runtimeBytes": 5100,
-      "initCodeBytes": 5512,
-      "runtimeLimit": 24576,
-      "initCodeLimit": 49152,
-      "runtimeHeadroom": 19476,
-      "sourceSha256": "eade4572325e14ff9db8d06022b206215f49332d7b34315b071c4c6dc18207d3"
-    },
-    {
-      "contract": "FusionVault",
-      "source": "contracts/common/FusionVault.sol",
-      "runtimeBytes": 24146,
-      "initCodeBytes": 25641,
-      "runtimeLimit": 24576,
-      "initCodeLimit": 49152,
-      "runtimeHeadroom": 430,
-      "sourceSha256": "c86ec702c0072f71f884f13521db3043948f253df9e318842c4eb984b64221ee"
-    },
-    {
       "contract": "IndexVault",
       "source": "contracts/index/IndexVault.sol",
       "runtimeBytes": 13293,
@@ -76,6 +56,26 @@
       "sourceSha256": "d2d6a7c9cacd41f655e6e306ab3f7b52871240af9817c1cd9683e54769ec95c3"
     },
     {
+      "contract": "V3TwapGuard",
+      "source": "contracts/execution/V3TwapGuard.sol",
+      "runtimeBytes": 5100,
+      "initCodeBytes": 5512,
+      "runtimeLimit": 24576,
+      "initCodeLimit": 49152,
+      "runtimeHeadroom": 19476,
+      "sourceSha256": "eade4572325e14ff9db8d06022b206215f49332d7b34315b071c4c6dc18207d3"
+    },
+    {
+      "contract": "FusionVault",
+      "source": "contracts/common/FusionVault.sol",
+      "runtimeBytes": 24146,
+      "initCodeBytes": 25641,
+      "runtimeLimit": 24576,
+      "initCodeLimit": 49152,
+      "runtimeHeadroom": 430,
+      "sourceSha256": "c86ec702c0072f71f884f13521db3043948f253df9e318842c4eb984b64221ee"
+    },
+    {
       "contract": "FusionClankerAdapter",
       "source": "contracts/clanker/FusionClankerAdapter.sol",
       "runtimeBytes": 18873,
@@ -94,6 +94,26 @@
       "initCodeLimit": 49152,
       "runtimeHeadroom": 13255,
       "sourceSha256": "9b27853bdaec14080488e5e6d786b461b9930e4f0fd5116eeadcc46ba18a1d10"
+    },
+    {
+      "contract": "FusionBankrAdapter",
+      "source": "contracts/bankr/FusionBankrAdapter.sol",
+      "runtimeBytes": 10990,
+      "initCodeBytes": 11970,
+      "runtimeLimit": 24576,
+      "initCodeLimit": 49152,
+      "runtimeHeadroom": 13586,
+      "sourceSha256": "e1151b9eca4501797e5cefc6da2d842e13849c4ed99a796935d1e46b6556d117"
+    },
+    {
+      "contract": "FusionBankrFactory",
+      "source": "contracts/bankr/FusionBankrFactory.sol",
+      "runtimeBytes": 11321,
+      "initCodeBytes": 12522,
+      "runtimeLimit": 24576,
+      "initCodeLimit": 49152,
+      "runtimeHeadroom": 13255,
+      "sourceSha256": "972f687233425904e83f60d6077d5fd33b35978462434c53a6f3294a91a973bb"
     },
     {
       "contract": "FusionUsdtRouter",

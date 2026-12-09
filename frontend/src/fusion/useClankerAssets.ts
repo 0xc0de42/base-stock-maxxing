@@ -1,124 +1,57 @@
 "use client";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { rememberClankerLaunchHints } from "./live/venues/clanker-launch-hints";
+import { useEffect, useMemo, useSyncExternalStore } from "react";
 import type { LiveBackend } from "./live/backend";
 import type { LiveSnapshot } from "./live/types";
 import type { MarketStats } from "./live/marketStats";
 import { useMarketStats } from "./live/useMarketStats";
 import type { AssetInfo } from "./core";
-import type { ClankerAssetPage, ClankerIndexedAsset } from "./live/venues/clanker-index";
+import { catalogStore } from "./catalog/client";
+import { CATALOG_SOURCES, fullDayChange, type CatalogFeed, type CatalogSource } from "./catalog/types";
 
-export type ClankerFeed = "trending" | "deployed-at";
 export const CLANKER_PAGE_SIZE = 50;
-export const CLANKER_BUFFER_SIZE = 100;
-type Catalog = { feed: ClankerFeed; rows: ClankerIndexedAsset[]; cursor: string | null; started: boolean; pending?: Promise<void>; seen: Set<string> };
-const INITIAL_TARGET = CLANKER_PAGE_SIZE + CLANKER_BUFFER_SIZE;
-const catalogs = new Map<string, { until: number; value: Catalog }>();
-function catalogFor(query: string, feed: ClankerFeed) {
-  const key = JSON.stringify([feed, query]);
-  const cached = catalogs.get(key);
-  if (cached && cached.until > Date.now()) return cached.value;
-  const value: Catalog = { feed, rows: [], cursor: null, started: false, seen: new Set() };
-  if (catalogs.size >= 20) catalogs.delete(catalogs.keys().next().value!);
-  catalogs.set(key, { until: Date.now() + 60_000, value });
-  return value;
-}
-async function fill(catalog: Catalog, query: string, target: number, active: () => boolean = () => true) {
-  while (active() && catalog.rows.length < target && (!catalog.started || catalog.cursor)) {
-    if (catalog.pending) { await catalog.pending; continue; }
-    catalog.pending = (async () => {
-      const params = new URLSearchParams({ q: query, sortBy: catalog.feed, limit: String(Math.min(20, target - catalog.rows.length)) });
-      if (catalog.cursor) params.set("cursor", catalog.cursor);
-      const response = await fetch(`/api/assets?${params}`, { signal: AbortSignal.timeout(15_000) });
-      if (!response.ok) throw new Error("Clanker assets could not be loaded. Please retry.");
-      const result: ClankerAssetPage = await response.json();
-      rememberClankerLaunchHints(result.assets);
-      // Commit rows and cursor together so a failed page can be retried in full.
-      if (result.nextCursor && (result.nextCursor === catalog.cursor || catalog.seen.has(result.nextCursor))) {
-        throw new Error("Clanker repeated a pagination cursor. Please retry shortly.");
-      }
-      const rows = new Map(catalog.rows.map(row => [row.token.toLowerCase(), row]));
-      result.assets.forEach(row => rows.set(row.token.toLowerCase(), row));
-      if (catalog.cursor) catalog.seen.add(catalog.cursor);
-      catalog.rows = [...rows.values()];
-      // Ranking changes may produce duplicate-only pages. Follow fresh cursors
-      // instead of treating duplicates as the end of the feed.
-      catalog.cursor = result.nextCursor;
-      catalog.started = true;
-    })();
-    try { await catalog.pending; } finally { catalog.pending = undefined; }
-  }
-}
-export async function preloadClankerAssets() {
-  // All and Clanckr share one recent catalog; Trending has its own catalog.
-  const results = await Promise.allSettled(["deployed-at", "trending"].map(feed => fill(catalogFor("", feed as ClankerFeed), "", INITIAL_TARGET)));
-  const failed = results.find(result => result.status === "rejected");
-  if (failed?.status === "rejected") throw failed.reason;
-}
+export const CLANKER_BUFFER_SIZE = 50;
+export type ClankerFeed = "trending" | "deployed-at";
+/** Kept for older hosts; catalog loading must never gate the application. */
+export async function preloadClankerAssets() { /* Each mounted catalog loads independently. */ }
 
-export function withMarketStats(asset: AssetInfo, mark?: MarketStats): AssetInfo {
-  return { ...asset, price: mark?.price, marketCap: mark?.supplyValue, change: mark?.change ?? 0,
+export function withMarketStats(asset: AssetInfo, mark?: MarketStats, unit?: string): AssetInfo {
+  return { ...asset, price: mark?.price, marketCap: mark?.supplyValue, change: mark?.changes?.[3] ?? asset.catalogMetrics?.changes?.[3] ?? 0,
+    statsUnit: unit, statsBlock: mark?.blockNumber,
     trending: { ...asset.trending, volume: mark?.volume, changes: mark?.changes, liquidity: undefined } };
 }
 
-export function useClankerAssets(query: string, feed: ClankerFeed = "deployed-at",
+export function useAssets(query: string, feed: CatalogFeed = "recent", sources: CatalogSource[] = [...CATALOG_SOURCES],
   backend?: LiveBackend, snapshot?: LiveSnapshot, count = CLANKER_PAGE_SIZE, lastFill?: { token: string; block: number }, extraTokens: string[] = []) {
-  const search = query.trim();
-  const q = JSON.stringify([feed, search]);
-  const [session, setSession] = useState(() => ({ q, catalog: catalogFor(search, feed), count: CLANKER_PAGE_SIZE }));
-  // Switch query sessions during render so stale results never appear under a new search.
-  if (session.q !== q) setSession({ q, catalog: catalogFor(search, feed), count: CLANKER_PAGE_SIZE });
-  const [assets, setAssets] = useState<Record<string, AssetInfo>>({});
-  const [result, setResult] = useState({ q: "", keys: [] as string[], more: false, ready: false });
-  const [failure, setFailure] = useState({ q: "", message: "" });
-  const [revision, setRevision] = useState(0);
-  const [fetching, setFetching] = useState(true);
-  const advancing = useRef(false);
+  const search = query.trim(), sourceKey = [...new Set(sources)].join(",");
+  const store = useMemo(() => catalogStore(search, feed, sourceKey ? sourceKey.split(",") as CatalogSource[] : []), [search, feed, sourceKey]);
+  const state = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getServerSnapshot);
   useEffect(() => {
-    let active = true;
-    setFetching(true);
-    setFailure({ q, message: "" });
-    const timer = setTimeout(async () => {
-      try {
-        if (search && !search.startsWith("0x") && !search.startsWith("@") && (search.match(/[\p{L}\p{N}]/gu)?.length ?? 0) < 2) throw new Error("Enter at least two letters or digits to search Clanker tokens.");
-        await fill(session.catalog, search, session.count + CLANKER_BUFFER_SIZE, () => active);
-      } catch (error) {
-        if (active) setFailure({ q, message: error instanceof Error ? error.message : "Unable to load assets." });
-      } finally {
-        if (active) {
-          const entries = session.catalog.rows.map(asset => [asset.token.toLowerCase(), {
-            address: asset.token, symbol: asset.symbol ?? asset.token.slice(0, 10), name: asset.name ?? asset.symbol ?? asset.token,
-            version: asset.version, nameKey: "", group: "graduate", pool: null, change: 0, source: "clanker-public-index",
-            logoURI: asset.imageURL ?? undefined,
-            trending: { creator: asset.creator, createdAt: asset.createdAt, pair: asset.pair },
-          } satisfies AssetInfo] as const);
-          setAssets(previous => ({ ...previous, ...Object.fromEntries(entries) }));
-          setResult({ q, keys: entries.map(([key]) => key), more: !!session.catalog.cursor, ready: session.catalog.started });
-          setFetching(false);
-          advancing.current = false;
-        }
-      }
-    }, search ? 300 : 0);
-    return () => { active = false; clearTimeout(timer); };
-  }, [session, q, revision]);
-  const current = result.q === q, error = failure.q === q ? failure.message : "";
-  const visible = current ? result.keys : [];
-  const registered = snapshot?.markets.map(m => m.token.address) ?? [];
-  const tokens = [...(lastFill ? [lastFill.token] : []), ...extraTokens, ...registered, ...visible];
+    const timer = setTimeout(() => { void store.start(); void store.refreshExpired(); }, search ? 250 : 0);
+    const refresh = () => { if (document.visibilityState === "visible") void store.refreshExpired(); };
+    const interval = setInterval(refresh, 15_000);
+    document.addEventListener("visibilitychange", refresh);
+    return () => { clearTimeout(timer); clearInterval(interval); document.removeEventListener("visibilitychange", refresh); };
+  }, [store, search]);
+  const registered = snapshot?.markets.map(market => market.token.address) ?? [];
+  const tokens = [...(lastFill ? [lastFill.token] : []), ...extraTokens, ...registered, ...state.assets.map(asset => asset.address)];
   const stats = useMarketStats(backend, snapshot, tokens, count + registered.length + extraTokens.length + (lastFill ? 1 : 0),
     lastFill && snapshot && snapshot.block.number >= lastFill.block ? lastFill.block : undefined);
-  const priced = useMemo(() => {
-    if (!backend) return assets;
-    return Object.fromEntries(Object.entries(assets).map(([key, asset]) => [key, withMarketStats(asset, stats[key])]));
-  }, [backend, assets, stats]);
-  return { assets: priced, stats, visible, error,
-    loading: !error && (fetching || !current || !result.ready),
-    hasMore: current && result.more,
-    loadMore: () => {
-      if (advancing.current || fetching || error || !current || !result.more) return;
-      advancing.current = true;
-      setFetching(true);
-      setSession(previous => ({ ...previous, count: Math.max(previous.count, result.keys.length - CLANKER_BUFFER_SIZE) + CLANKER_PAGE_SIZE }));
-    },
-    retry: () => setRevision(value => value + 1) };
+  const assets = useMemo(() => Object.fromEntries(state.assets.map(original => {
+    // Base candidates can be inspected on an explicitly configured local Base
+    // fork. This projects identity only; capability remains unverified there.
+    const asset = snapshot?.chainId === 31337 ? { ...original, chainId: 31337, catalogChainId: 8453 } : original;
+    return [asset.address.toLowerCase(), backend ? withMarketStats(asset, stats[asset.address.toLowerCase()], snapshot?.quote.symbol) : asset];
+  })), [state.assets, backend, stats, snapshot?.quote.symbol, snapshot?.chainId]);
+  return { assets, stats, visible: state.assets.map(asset => asset.address.toLowerCase()),
+    statuses: state.statuses, loading: state.loading || state.statuses.some(source => !source.observedAt && !source.error),
+    error: state.statuses.filter(source => source.error).map(source => `${source.source}: ${source.error}`).join(" "),
+    incomplete: state.statuses.some(source => source.incomplete || source.stale || source.error),
+    hasMore: state.hasMore, loadMore: () => { void store.more(); }, retry: (source?: CatalogSource) => { void store.refresh(source); } };
 }
+
+/** Compatibility wrapper for consumers intentionally requesting only Clanker. */
+export function useClankerAssets(query: string, feed: ClankerFeed = "deployed-at", backend?: LiveBackend,
+  snapshot?: LiveSnapshot, count = CLANKER_PAGE_SIZE, lastFill?: { token: string; block: number }, extraTokens: string[] = []) {
+  return useAssets(query, feed === "trending" ? "trending" : "recent", ["clanker"], backend, snapshot, count, lastFill, extraTokens);
+}
+export { fullDayChange };

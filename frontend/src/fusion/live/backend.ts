@@ -4,7 +4,8 @@ import {
   type AbstractProvider, type Signer
 } from "ethers";
 import { ADAPTER_ABI, ERC20_ABI, EXECUTOR_ABI, FACTORY_ABI, GUARD_ABI, INVENTORY_ABI, VAULT_ABI } from "./abi";
-import { assessClankerConstituent } from "./venues/clanker-eligibility";
+import { assessConstituent } from "./venues/constituent";
+import { requireExecution } from "./deployment";
 import { usdtInterface, verifyUsdtRoute } from "./usdt";
 import { resolveRegisteredBacking } from "./registeredBacking";
 import { BASE_POOL_MANAGER, readSpotValuation, readV4SpotStates, registeredLaunchSpot, type SpotRatio } from "./valuation";
@@ -37,6 +38,7 @@ export class LiveBackend {
   readonly manifest: DeploymentManifest;
   readonly provider: AbstractProvider;
   readonly venue?: VenueAdapter;
+  readonly deployments: DeploymentManifest[];
   private readonly signerResolver: SignerResolver;
   private readonly discovery: RegistryDiscovery;
   private tokens = new Map<string, Promise<TokenMeta>>();
@@ -44,13 +46,14 @@ export class LiveBackend {
   private executed = new Set<string>();
   private writing = false;
 
-  constructor(manifest: DeploymentManifest, provider: AbstractProvider, resolveSigner: SignerResolver, venue?: VenueAdapter) {
+  constructor(manifest: DeploymentManifest, provider: AbstractProvider, resolveSigner: SignerResolver, venue?: VenueAdapter, deployments: DeploymentManifest[] = [manifest]) {
     if (![8453, 31337].includes(manifest.chainId)) throw new Error("Only Base or explicit local development deployments are supported");
     if (!['clanker', 'bankr'].includes(manifest.venue) || (venue && venue.venue !== manifest.venue)) throw new Error("Venue module does not match deployment");
     for (const a of Object.values(manifest.contracts)) asAddress(a);
     asAddress(manifest.settlementToken);
     if (!/^\d+$/.test(manifest.maxSupply)) throw new Error("Manifest maxSupply must be a raw decimal string");
     this.manifest = clone(manifest); this.provider = provider; this.signerResolver = resolveSigner; this.venue = venue;
+    this.deployments = clone(deployments);
     this.discovery = new RegistryDiscovery(provider, this.manifest);
   }
 
@@ -137,8 +140,8 @@ export class LiveBackend {
     catch { unclaimedRevenue = null; warnings.push(issue("REVENUE_UNAVAILABLE", "Native unclaimed revenue could not be read; issuance must be revalidated before signing.")); }
     const userShares = account ? await new Contract(token.address, ERC20_ABI, this.provider).balanceOf(account, at) : undefined;
     return {
-      venue: this.manifest.venue, vault, token, creator: asAddress(creator), launchBlock: registry?.launchBlock ?? 0,
-      launchedAt: registry?.launchedAt,
+      venue: this.manifest.venue, factory: this.manifest.contracts.factory, vault, token, creator: asAddress(creator), launchBlock: registry?.launchBlock ?? 0,
+      launchedAt: registry?.launchedAt, launchTimestamp: registry?.launchedAt,
       assets: assetMetadata, collateral: Array.from(collateral, x => BigInt(String(x))), routes, executionRoutes, pool: tuplePool(collateralRoute),
       maxSupply: cap, outstanding, inventory, creatorCredit, accumulationCash, retirementCash,
       pending: { creator: pending[0], accumulation: pending[1], retirement: pending[2] }, unclaimedRevenue,
@@ -150,9 +153,10 @@ export class LiveBackend {
     const block = await this.block(); await this.validateDeployment(block);
     const market = await this.market(vault, block, account ? asAddress(account) : undefined); await this.unchanged(block); return market;
   }
-  async load(account?: Address, signal?: AbortSignal): Promise<LiveSnapshot> {
+  async load(account?: Address, signal?: AbortSignal, supplied?: BlockRef): Promise<LiveSnapshot> {
     signal?.throwIfAborted();
-    const block = await this.block();
+    const block = supplied ?? await this.block();
+    if (supplied && (await this.provider.getNetwork()).chainId !== BigInt(this.manifest.chainId)) throw new Error("RPC chain does not match deployment");
     signal?.throwIfAborted();
     await this.validateDeployment(block);
     signal?.throwIfAborted();
@@ -165,7 +169,7 @@ export class LiveBackend {
       let mark = registeredPrices.get(token);
       if (!mark) {
         mark = (async () => {
-          const { legacyPool, pricingPool } = await assessClankerConstituent(this.provider, this.manifest, token, block, []);
+          const { legacyPool, pricingPool } = await assessConstituent(this.provider, this.manifest, token, block, [], this.deployments);
           const states = await readV4SpotStates(this.provider, BASE_POOL_MANAGER, pricingPool ? [pricingPool] : [], block);
           return registeredLaunchSpot(this.provider, quote.address, token, block, legacyPool, pricingPool, states);
         })();
@@ -174,7 +178,7 @@ export class LiveBackend {
       return mark;
     };
     const manager = this.manifest.native.poolManager ?? this.manifest.native.manager;
-    const priceFallback = this.manifest.venue === "clanker" && manager && sameAddress(manager, BASE_POOL_MANAGER)
+    const priceFallback = manager && sameAddress(manager, BASE_POOL_MANAGER)
       ? registeredSpot : undefined;
     // Bound concurrency so registry growth cannot start unbounded RPC calls.
     for (let i = 0; i < candidates.length; i += 4) {
@@ -192,7 +196,7 @@ export class LiveBackend {
     let quoteBalance: bigint | undefined, nativeBalance: bigint | undefined;
     if (who) [quoteBalance, nativeBalance] = await Promise.all([new Contract(quote.address, ERC20_ABI, this.provider).balanceOf(who, {blockTag:block.number}), this.provider.getBalance(who, block.number)]);
     await this.unchanged(block);
-    return { venue: this.manifest.venue, chainId: this.manifest.chainId, factory: this.manifest.contracts.factory, block, quote, markets, account: who, quoteBalance, nativeBalance, warnings };
+    return { venue: this.manifest.venue, chainId: this.manifest.chainId, factory: this.manifest.contracts.factory, block, quote, markets, registeredTokens: candidates.map(c => c.token), account: who, quoteBalance, nativeBalance, warnings };
   }
 
   private async requirements(items: Array<{token:Address;spender:Address;amount:bigint}>, account: Address, block: BlockRef): Promise<ApprovalRequirement[]> {
@@ -336,7 +340,7 @@ export class LiveBackend {
       }
       case "claimRewards": {
         if(!this.venue?.rewardClaim)throw new Error("Holder reward claims are not configured for this venue");
-        plan.transaction=await this.venue.rewardClaim({provider:this.provider,manifest:this.manifest,account:who,block},m.token.address);break;
+        plan.transaction=await this.venue.rewardClaim({provider:this.provider,manifest:this.manifest,account:who,block,deployments:this.deployments},m.token.address);break;
       }
     }
     plan.binding.requestHash=hashValue(r);plan.approvals=await this.requirements(requirements,who,block);
@@ -377,7 +381,7 @@ export class LiveBackend {
     if(!this.venue)throw new Error("Native launch preparation is not configured");
     const who=asAddress(account),requested=clone(draft),current=await this.block();await this.validateDeployment(current);
     if(who===ZeroAddress)throw new Error("Connect a wallet before preparing a launch");
-    const native=await this.venue.prepareLaunch({provider:this.provider,manifest:this.manifest,account:who,block:current},requested);
+    const native=await this.venue.prepareLaunch({provider:this.provider,manifest:this.manifest,account:who,block:current,deployments:this.deployments},requested);
     const block=native.block,configuration=native.launchConfig;
     if(native.venue!==this.manifest.venue||native.chainId!==this.manifest.chainId||!sameAddress(native.factory,this.manifest.contracts.factory)
       ||!sameAddress(native.creator,who))throw new Error("Native preparation belongs to a different creator, chain or deployment");
@@ -409,19 +413,12 @@ export class LiveBackend {
     for(let i=0;i<basket.assets.length;i++){
       const asset=basket.assets[i];
       if(sameAddress(asset,native.predictedToken))throw new Error("A portfolio cannot contain its own share token");
-      if(this.manifest.venue==="clanker"){
-        try {
-          const eligibility=await assessClankerConstituent(this.provider,this.manifest,asset,block,basket.routes[i]);
+      try {
+          const eligibility=await assessConstituent(this.provider,this.manifest,asset,block,basket.routes[i],this.deployments);
           if(!basket.executionRoutes && !eligibility.route && (draft.mode==="withQuote" || basket.routes[i].length)){
             throw new Error(`${eligibility.routeReason}. Use in-kind funding with an empty route or supply an active settlement route.`);
           }
-        } catch(error){throw new Error(`Constituent ${asset}: ${errorMessage(error)}`);}
-      } else {
-        await this.readToken(asset,block);
-        if(sameAddress(asset,this.manifest.settlementToken)){if(basket.routes[i].length)throw new Error("Settlement collateral must use an empty route");}
-        else if(basket.routes[i].length)await executor.validateRoute(basket.routes[i],this.manifest.settlementToken,asset,{blockTag:block.number});
-        else if(draft.mode==="withQuote")throw new Error("Quote-funded creation requires every nonquote constituent route");
-      }
+      } catch(error){throw new Error(`Constituent ${asset}: ${errorMessage(error)}`);}
       if(basket.executionRoutes) await executor.validateTypedRoute(encodeExecutionRoute(basket.executionRoutes[i]),this.manifest.settlementToken,asset,{blockTag:block.number});
       if(draft.mode==="inKind")items.push({token:asset,spender:this.manifest.contracts.factory,amount:basket.amounts[i]});
     }
@@ -458,6 +455,7 @@ export class LiveBackend {
     return this.signerForAccount(plan.binding.account, plan.binding.chainId);
   }
   async signerForAccount(account: Address, chainId: number): Promise<Signer> {
+    requireExecution(this.manifest);
     if (chainId !== this.manifest.chainId) throw new Error("Wallet deployment changed");
     const signer=await this.signerResolver();
     if(!signer.provider)throw new Error("Wallet signer has no provider");
@@ -478,7 +476,7 @@ export class LiveBackend {
       }
       if(plan.kind==="claimRewards"){
         if(!this.venue?.rewardClaim)throw new Error("Reward claims are unavailable");
-        const fresh=await this.venue.rewardClaim({provider:this.provider,manifest:this.manifest,account:plan.binding.account,block},m.token.address);
+        const fresh=await this.venue.rewardClaim({provider:this.provider,manifest:this.manifest,account:plan.binding.account,block,deployments:this.deployments},m.token.address);
         if(hashValue(fresh)!==hashValue(plan.transaction))throw new Error("Reward tracker, recipient or claim changed; prepare again");
       }
     }

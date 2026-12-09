@@ -9,6 +9,7 @@ import { discoverV3BasketRoutes, quoteV3BasketCandidates, BASKET_V3_QUOTER } fro
 import { BASE_POOL_MANAGER, readV4SpotStates, spotRatioForRoute, storedV3Spot, type SpotRatio } from "../live/valuation";
 import { BASE_V4_QUOTER, quoteV4BasketExactOutput } from "../live/v4BasketQuote";
 import { EXECUTOR_ABI } from "../live/abi";
+import { readBaseBankrPool } from "../live/venues/bankr-routes";
 import nativeAbi from "../live/venues/clanker-route-abis.json";
 
 const WAD = 10n ** 18n, BPS = 10000n;
@@ -81,6 +82,17 @@ export class IndexClient {
         if (c.initialized && sameAddress(c.token, address) && sameAddress(c.quoteToken, this.manifest.settlementToken)) {
           const [currency0, currency1] = BigInt(address) < BigInt(c.quoteToken) ? [address, asAddress(c.quoteToken)] : [asAddress(c.quoteToken), address];
           route = { kind: "v4", pools: [{ currency0, currency1, hooks: asAddress(NATIVE_HOOK), fee: 0, tickSpacing: Number(await f.tickSpacing(at)) }] };
+        }
+      }
+    }
+    if (!route) {
+      const registration = await readBaseBankrPool(this.provider, address, block);
+      if (registration) {
+        if (registration.tradingStart > BigInt(block.timestamp) || registration.balanceLimitEnd > BigInt(block.timestamp)) {
+          throw new Error("Bankr trading or transfer restrictions are active for this asset.");
+        }
+        if (sameAddress(registration.quote, this.manifest.settlementToken)) {
+          route = { kind: "v4", pools: [registration.pool] };
         }
       }
     }
