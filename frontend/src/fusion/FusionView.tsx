@@ -14,7 +14,7 @@ import * as fusionConfig from "./config";
 import { useFusionSnapshot } from "./useSnapshot";
 import { ClankerTrendingTable } from "./ClankerTrendingTable";
 import { registryAssets } from "./registryAssets";
-import { CLANKER_PAGE_SIZE, CLANKER_BUFFER_SIZE, useClankerAssets } from "./useClankerAssets";
+import { CLANKER_PAGE_SIZE, CLANKER_BUFFER_SIZE, useClankerAssets, withMarketStats } from "./useClankerAssets";
 import type { FusionRuntime } from "./ports";
 import { Alert,Button,Input,StatusBadge,TxButton,type TxButtonState } from "@/src/ui";
 import {
@@ -981,8 +981,6 @@ const FUSION_CSS = [
   '[data-skin="fusion"] button[data-fusion-qb][data-fusion-qb][data-fusion-qb][data-fusion-qb]{background:transparent!important;color:var(--fusion-accent)!important;border:2px solid var(--fusion-box)!important;box-shadow:none!important}',
   '[data-skin="fusion"] .group:hover button[data-fusion-qb][data-fusion-qb][data-fusion-qb][data-fusion-qb],[data-skin="fusion"] button[data-fusion-qb][data-fusion-qb][data-fusion-qb][data-fusion-qb]:focus-visible,[data-skin="fusion"] button[data-fusion-qb][data-fusion-qb][data-fusion-qb][data-fusion-qb][data-busy]{background:var(--fusion-accent)!important;color:var(--fusion-ink)!important;border-color:var(--fusion-ink)!important;box-shadow:var(--fusion-s3x) var(--fusion-s3y) 0 var(--fusion-fg)!important}',
   '@media (hover:none){[data-skin="fusion"] button[data-fusion-qb][data-fusion-qb][data-fusion-qb][data-fusion-qb]{background:var(--fusion-accent)!important;color:var(--fusion-ink)!important;border-color:var(--fusion-ink)!important}}',
-  '[data-skin="fusion"] .group:hover button[data-fusion-qb][data-fusion-qb][data-fusion-qb][data-fusion-qb] [data-qb-word],[data-skin="fusion"] button[data-fusion-qb][data-fusion-qb][data-fusion-qb][data-fusion-qb]:focus-visible [data-qb-word]{max-width:4rem;opacity:1}',
-  '@media (hover:none){[data-skin="fusion"] button[data-fusion-qb][data-fusion-qb][data-fusion-qb][data-fusion-qb] [data-qb-word]{max-width:4rem;opacity:1}}',
   '[data-skin="fusion"] button[data-fusion-star][data-fusion-star][data-fusion-star][data-fusion-star][data-fusion-star]{background:transparent!important;border:0!important;box-shadow:none!important;transform:translateY(-50%)!important}',
   '[data-skin="fusion"] button[data-fusion-star][data-fusion-star][data-fusion-star][data-fusion-star][aria-pressed="true"]{color:var(--fusion-accent)!important}',
   '[data-skin="fusion"] button[data-fusion-top]{border:var(--fusion-bw) solid var(--fusion-ink)!important;background:var(--fusion-accent)!important;color:var(--fusion-ink)!important;box-shadow:var(--fusion-s3x) var(--fusion-s3y) 0 var(--fusion-fg)!important}',
@@ -1052,6 +1050,7 @@ const BASE_CSS = [
   "[data-fusion-root] input:focus-visible{outline:2px solid var(--fusion-accent,#D0FF00);outline-offset:1px}",
   "[data-fusion-root] [data-fusion-tab]:focus-visible{outline-offset:-4px!important;box-shadow:none}",
   '[data-fusion-root] :is(button,[role="tab"]):disabled{cursor:not-allowed}',
+  '[data-fusion-root] button[data-fusion-qb]:disabled{cursor:progress}',
   '@media (max-width:1023.98px){[data-fusion-root] button[data-ui="button"]:not([class*="min-h-"]){min-height:44px}[data-fusion-root] [data-fusion-panel]{bottom:88px!important}}',
   "html:has([data-fusion-root]){scroll-behavior:smooth}",
   "@media (prefers-reduced-motion:reduce){html:has([data-fusion-root]),[data-fusion-root],[data-fusion-root] *{scroll-behavior:auto!important}}",
@@ -1529,6 +1528,10 @@ interface Ui {
 }
 
 interface WalletView {
+  accounts?: Address[];
+  selectAccount?(address: Address): Promise<void>;
+  requestAccounts?(): Promise<void>;
+  addLocalNetwork?(): Promise<void>;
   address?: Address;
   isConnected: boolean;
   isWrongNetwork: boolean;
@@ -1551,6 +1554,7 @@ function createFormat(
       minimumFractionDigits: min,
     });
   const price = (value: number) => {
+    if (value > 0 && value < 0.000001) return value.toPrecision(4);
     if (value >= 1000) return nf(2, 2).format(value);
     if (value >= 1) return nf(4, 2).format(value);
     if (value >= 0.01) return nf(5, 4).format(value);
@@ -2080,7 +2084,7 @@ const NEWS_COUNT = 10;
 /** News bar: the top trending Clanker tokens and their stats, sliding right to left. */
 function TrendingNewsBar({ ctx }: { ctx: Ctx }) {
   const { ui } = ctx;
-  const catalog = useClankerAssets("", "trending");
+  const catalog = useClankerAssets("", "trending", ctx.liveBackend, ctx.snap.live, NEWS_COUNT, ctx.quickBuy?.lastFill);
   const top = catalog.visible
     .slice(0, NEWS_COUNT)
     .map((key) => catalog.assets[key])
@@ -2271,6 +2275,7 @@ interface Ctx {
   connect: () => void;
   switchNetwork: () => void;
   open: (token: Address) => void;
+  quickBuy?: FusionRuntime["quickBuy"];
   navStyle: DesignConfig["navStyle"];
 }
 
@@ -2301,7 +2306,8 @@ function useTx(ctx: Ctx) {
 
 type ColumnSort = "market" | "price" | "change" | "mcap" | "vault" | "growth" | "volume" | "holders";
 
-type Scope = "all" | "favorites" | "holdings";
+export type MarketScope = "all" | "favorites" | "holdings";
+type Scope = MarketScope;
 
 const SCOPES: Scope[] = ["all", "favorites", "holdings"];
 
@@ -2462,7 +2468,7 @@ function useFavorites(
 }
 
 const TABLE_COLS =
-  "lg:grid-cols-[28px_minmax(0,2.2fr)_112px_repeat(7,minmax(0,1fr))]";
+  "lg:grid-cols-[28px_minmax(0,2.2fr)_144px_repeat(7,minmax(0,1fr))]";
 
 /** The Fusion mark on its accent tile: the brand logo shared by Discover and Launch. */
 function BrandTile() {
@@ -2629,16 +2635,21 @@ function DiscoverView({
   ctx,
   onLaunch,
   sectionRef,
+  marketScope,
 }: {
   ctx: Ctx;
   onLaunch: () => void;
   sectionRef?: { current: HTMLElement | null };
+  marketScope?: { current: Scope };
 }) {
-  const { ui, snap, now, wallet } = ctx;
-  const [scope, setScope] = useState<Scope>("all");
+  const { ui, snap, wallet } = ctx;
+  const now = snap.live?.block.timestamp ?? ctx.now;
+  const [scope, setScope] = useState<Scope>(marketScope?.current ?? "all");
+  const [switchingAccount, setSwitchingAccount] = useState(false);
+  useEffect(() => { if (marketScope) marketScope.current = scope; }, [marketScope, scope]);
   // null keeps the trending feed's own order.
   const [sort, setSort] = useState<{ key: ColumnSort; dir: "asc" | "desc" } | null>(null);
-  const catalog = useClankerAssets("", "trending");
+  const [visible, setVisible] = useState(50);
   const [filters, setFilters] = useState<MarketFilters>(NO_FILTERS);
   const [view, setViewState] = useState<ViewMode>(() => {
     try {
@@ -2659,14 +2670,14 @@ function DiscoverView({
   };
   const [menu, setMenu] = useState<"filter" | "qb" | null>(null);
   const [qb, setQb] = useQuickBuySettings();
-  const [buying, setBuying] = useState<string | null>(null);
-  const [pendingBuy, setPendingBuy] = useState<Address | null>(null);
+  const quoteSymbol = "USDC";
   const toolbarRef = useRef<HTMLDivElement | null>(null);
   const listRef = useRef<HTMLElement | null>(null);
-  const [visible, setVisible] = useState(50);
   const [favs, toggleFavRaw] = useFavorites(
     wallet.isConnected ? wallet.address : undefined,
   );
+  const catalog = useClankerAssets("", "trending", ctx.liveBackend, snap.live, sort ? Infinity : visible,
+    ctx.quickBuy?.lastFill, scope === "favorites" ? [...favs] : []);
   // Starring needs a wallet; the first tap connects instead.
   const toggleFav = (token: Address) =>
     wallet.isConnected ? toggleFavRaw(token) : ctx.connect();
@@ -2677,7 +2688,7 @@ function DiscoverView({
     ? snap.indexes.filter((index) => (user.shares[low(index.token)] ?? 0n) > 0n)
         .length
     : 0;
-  const rows = h0Rows(snap.live, catalog.visible.map(key => catalog.assets[key]).filter(Boolean));
+  const rows = h0Rows(snap.live, catalog.visible.map(key => catalog.assets[key]).filter(Boolean), catalog.stats);
   const ageLimit = { any: 0, "1d": DAY, "7d": 7 * DAY, "30d": 30 * DAY }[
     filters.age
   ];
@@ -2821,40 +2832,27 @@ function DiscoverView({
   }, []);
   const loading = catalog.loading && rows.length === 0;
   const openToken = (token: Address) => window.open(`https://www.clanker.world/clanker/${token}`, "_blank", "noopener,noreferrer");
-  const buyBtn = (index: H0Token, size: "row" | "card") => (
-    <button
-      type="button"
-      data-fusion-qb=""
-      disabled title="Live trading for this token is not connected yet"
-
-      aria-label={ui.t("qb.buyAria", {
-        amount: qb.amount,
-        ticker: index.symbol,
-      })}
-      data-busy={buying === index.token ? "" : undefined}
+  const buyBtn = (index: H0Token, size: "row" | "card") => {
+    const label = ui.t("qb.buyAria", { amount: qb.amount, ticker: index.symbol });
+    const title = catalog.stats[low(index.token)]?.missingContract ? ui.t("discover.noTokenCode") : label;
+    return <button type="button" data-fusion-qb="" title={title} aria-label={label}
+      disabled={ctx.quickBuy?.busy || catalog.stats[low(index.token)]?.missingContract}
+      onClick={event => {
+        event.stopPropagation();
+        if (!ctx.quickBuy) {
+          ctx.notify.warning(ui.t("err.poolUnavailable"));
+          return;
+        }
+        ctx.quickBuy.buy({ token: index.token, symbol: index.symbol, amount: qb.amount, slippage: qb.slippage });
+      }}
       className={cx(
-        "relative z-[3] flex items-center gap-1.5 overflow-hidden whitespace-nowrap border-2 font-mono font-black uppercase transition-[background-color,border-color,color,box-shadow,transform] duration-200",
-        size === "row"
-          ? "h-9 px-2.5 text-xs"
-          : "h-10 w-full justify-center px-3 text-sm group-hover:scale-[1.03]",
-      )}
-    >
+        "relative z-[3] flex cursor-pointer items-center gap-1 whitespace-nowrap border-2 font-mono font-black uppercase",
+        size === "row" ? "h-9 px-2 text-xs" : "h-10 w-full justify-center px-2 text-sm",
+      )}>
       <Zap aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
-      {buying === index.token ? (
-        <span>{ui.t("qb.buying")}</span>
-      ) : (
-        <>
-          <span
-            data-qb-word=""
-            className="inline-block max-w-0 overflow-hidden opacity-0 transition-[max-width,opacity] duration-200"
-          >
-            {ui.t("qb.buyWord")}
-          </span>
-          <span>{qb.amount}</span>
-        </>
-      )}
-    </button>
-  );
+      {ui.t("qb.buy", { amount: qb.amount })}
+    </button>;
+  };
   useEffect(() => setVisible(50), [scope, sort, filterKey]);
   const more = scope !== "holdings" && (sorted.length > visible || (scope === "all" && !activeFilters.length && catalog.hasMore));
   useEffect(() => {
@@ -3025,6 +3023,21 @@ function DiscoverView({
           </div>
         </div>
 
+        {scope !== "all" && wallet.isConnected && wallet.address && wallet.requestAccounts && (
+          <div className="flex flex-wrap items-center gap-3 px-4 pt-3">
+            {(wallet.accounts?.length ?? 0) > 1 && wallet.selectAccount ? (
+              <select aria-label={ui.t("wallet.activeAccount")} value={wallet.address} disabled={switchingAccount}
+                className="max-w-full bg-neutral-900 p-2 font-mono text-sm text-white"
+                onChange={event => void wallet.selectAccount?.(event.target.value as Address)}>
+                {wallet.accounts?.map(address => <option key={address} value={address}>{shortAddress(address)}</option>)}
+              </select>
+            ) : <span title={wallet.address} className="font-mono text-sm">{shortAddress(wallet.address)}</span>}
+            <button type="button" className={toolBtn} disabled={switchingAccount} onClick={async () => {
+              setSwitchingAccount(true);
+              try { await wallet.requestAccounts?.(); } finally { setSwitchingAccount(false); }
+            }}>{ui.t("wallet.switchAccount")}</button>
+          </div>
+        )}
         {scope === "favorites" && !wallet.isConnected ? (
           <div className="mt-3 flex flex-col items-start gap-3 border-t border-white/[0.06] p-4">
             <Star aria-hidden="true" className={cx("h-6 w-6", ACCENT_TEXT)} />
@@ -3111,7 +3124,7 @@ function DiscoverView({
                   className={cx("h-3.5 w-3.5", ACCENT_TEXT)}
                 />
                 {ui.t("qb.label")}
-                <span className={ACCENT_TEXT}>{qb.amount} USD</span>
+                <span className={ACCENT_TEXT}>{qb.amount} {quoteSymbol}</span>
                 <ChevronDown aria-hidden="true" className="h-3.5 w-3.5" />
               </button>
               {menu === "qb" ? (
@@ -3143,7 +3156,7 @@ function DiscoverView({
                         }
                         className="h-9 w-28"
                       />
-                      <span className="text-xs font-semibold">USD</span>
+                      <span className="text-xs font-semibold">{quoteSymbol}</span>
                     </label>
                   </FilterRow>
                   <FilterRow icon={Percent} label={ui.t("trade.slippage")}>
@@ -3155,6 +3168,12 @@ function DiscoverView({
                       format={(s) => `${s}%`}
                     />
                   </FilterRow>
+                  {wallet.addLocalNetwork && <button type="button" className={toolBtn}
+                    disabled={ctx.quickBuy?.busy || switchingAccount}
+                    onClick={async () => {
+                      setSwitchingAccount(true);
+                      try { await wallet.addLocalNetwork?.(); } finally { setSwitchingAccount(false); }
+                    }}>{ui.t("wallet.addLocalNetwork")}</button>}
                   <p className="text-xs leading-5 text-[#7C827C]">
                     {ui.t("qb.note")}
                   </p>
@@ -3362,6 +3381,9 @@ function DiscoverView({
                 {colHead("holders", ui.t("discover.col.holders"))}
               </div>
             ) : null}
+            {snap.live && <p className="px-4 py-2 font-mono text-xs text-neutral-400">
+              {ui.t("discover.chainStats", { chain: snap.live.chainId, block: snap.live.block.number })}
+            </p>}
             {loading ? (
               <ul
                 aria-busy="true"
@@ -3469,7 +3491,15 @@ function DiscoverView({
                 .slice(0, visible)
                 .map(({ index, market, price, mcap, volume, spot, backing }, i) => {
                   const open = () => market ? ctx.open(index.token) : openToken(index.token);
-                  const rowKey = `${market ? snap.live?.chainId : 8453}:${index.token}`;
+                  const status = ctx.quickBuy?.feedback;
+                  const feedback = status && same(status.token, index.token) &&
+                    (!status.account || (wallet.address && same(status.account, wallet.address))) &&
+                    <p role={status.error ? "alert" : "status"} className={cx("relative z-[2] col-span-full break-words px-2 py-1 text-xs", status.error ? "text-red-300" : "text-neutral-300")}>{status.message}</p>;
+                  const mark = catalog.stats[low(index.token)];
+                  const statsBlock = mark?.blockNumber;
+                  const valuationTitle = mark?.missingContract ? ui.t("discover.noTokenCode")
+                    : mark?.error ?? (statsBlock === undefined ? undefined : ui.t("discover.statsBlock", { block: statsBlock }));
+                  const rowKey = `${snap.live?.chainId ?? 8453}:${index.token}`;
                   const change = index.change;
                   const fresh =
                     index.launchedAt > 0 && now - index.launchedAt < 3 * DAY;
@@ -3486,12 +3516,12 @@ function DiscoverView({
                   );
                   if (view === "grid") {
                     return (
-                      <li key={rowKey} className="group relative">
+                      <li key={rowKey} title={valuationTitle} data-market-block={statsBlock} className="group relative">
                         <button
                           type="button"
                           onClick={open}
                           className={cx(
-                            "flex h-full w-full flex-col overflow-hidden border border-white/10 text-left transition-colors hover:bg-white/[0.03]",
+                            "flex w-full flex-col overflow-hidden border border-white/10 text-left transition-colors hover:bg-white/[0.03]",
                             R_CTRL,
                           )}
                         >
@@ -3548,16 +3578,17 @@ function DiscoverView({
                         </button>
                         {star(index, "right-2 top-6")}
                         <div className="pointer-events-none absolute inset-x-0 top-0 flex aspect-square items-end p-3">
-                          <div className="pointer-events-auto w-full translate-y-2 opacity-0 transition-[opacity,transform] duration-200 focus-within:translate-y-0 focus-within:opacity-100 group-hover:translate-y-0 group-hover:opacity-100 [@media(hover:none)]:translate-y-0 [@media(hover:none)]:opacity-100">
+                          <div className="pointer-events-auto w-full">
                             {buyBtn(index, "card")}
                           </div>
                         </div>
+                        {feedback}
                       </li>
                     );
                   }
                   return (
                     <li
-                      key={rowKey}
+                      key={rowKey} title={valuationTitle} data-market-block={statsBlock}
                       className={cx(
                         "group relative grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 py-3 pl-11 pr-4 transition-colors hover:bg-white/[0.03]",
                         TABLE_COLS,
@@ -3673,6 +3704,7 @@ function DiscoverView({
                         {index.holders ? ui.f.int(index.holders) : "—"}
                       </span>
                       {star(index, "left-2 top-1/2")}
+                      {feedback}
                     </li>
                   );
                 })}
@@ -5729,7 +5761,7 @@ function CreateView({ ctx, onBack }: { ctx: Ctx; onBack: () => void }) {
   const feed = pickScope === "trending" ? "trending" : "deployed-at";
   const showRegistry = pickScope === "fusion" || pickScope === "all";
   const showClanker = pickScope !== "fusion";
-  const clanker = useClankerAssets(showClanker ? query : "", feed);
+  const [shown, setShown] = useState(PICKER_PAGE);
   const registry = useMemo(() => registryAssets(ctx.snap.live), [ctx.snap.live]);
   const registryError = !ctx.snap.live ? "Fusion registry is unavailable."
     : ctx.snap.live.warnings.some(issue => issue.code === "MARKET_READ_FAILED")
@@ -5737,13 +5769,19 @@ function CreateView({ ctx, onBack }: { ctx: Ctx; onBack: () => void }) {
   const draftKey = ctx.snap.scope ? `${LAUNCH_DRAFT}:${ctx.snap.scope}` : LAUNCH_DRAFT;
   const [saved] = useState(() => readLaunchDraft(draftKey));
   const [selectedMetadata, setSelectedMetadata] = useState(saved?.selectedAssets ?? {});
+  const clanker = useClankerAssets(showClanker ? query : "", feed, ctx.liveBackend, live,
+    showClanker ? shown : 0, ctx.quickBuy?.lastFill, Object.keys(selectedMetadata));
   const snap = useMemo(() => {
-    const assets = { ...selectedMetadata, ...clanker.assets };
+    // Reprice saved selections as well as the current search and registry results.
+    const assets: Record<string, AssetInfo> = { ...clanker.assets };
+    for (const [key, asset] of Object.entries(selectedMetadata)) {
+      assets[key] ??= withMarketStats(asset, clanker.stats[key]);
+    }
     for (const [key, asset] of Object.entries(registry)) {
-      assets[key] = { ...assets[key], ...asset, change: assets[key]?.change ?? asset.change, trending: { ...assets[key]?.trending, ...asset.trending } };
+      assets[key] = withMarketStats({ ...assets[key], ...asset }, clanker.stats[key]);
     }
     return { ...ctx.snap, assets, factory: { ...ctx.snap.factory, candidates: Object.values(assets).map(asset => asset.address) } };
-  }, [ctx.snap, clanker.assets, registry, selectedMetadata]);
+  }, [ctx.snap, clanker.assets, clanker.stats, registry, selectedMetadata]);
   const [form, setForm] = useState<CreateForm>(() =>
     ({ ...defaultForm(snap), ...saved?.form, ...(liveMode && originalV5FixedFields) }),
   );
@@ -5765,7 +5803,7 @@ function CreateView({ ctx, onBack }: { ctx: Ctx; onBack: () => void }) {
     error?: string;
   }>(() => ({ status: saved?.form?.image ? "done" : "idle" }));
   const [sort, setSort] = useState<"cap" | "change" | "name">("cap");
-  const [shown, setShown] = useState(PICKER_PAGE);
+
   const [mining, setMining] = useState<{
     state: "idle" | "mining" | "found" | "unavailable";
     tried: number;
@@ -7482,15 +7520,33 @@ function H0MarketActions({ market, ...host }: MarketActionHost & { market: LiveM
   </div>;
 }
 
-export function FusionView({runtime}: {runtime: FusionRuntime}) {
+export function FusionView({runtime, marketScope, walletScope}: {runtime: FusionRuntime; walletScope?: string; marketScope?: { current: Scope }}) {
   const {wallet,i18n,notify,backend} = runtime;
   const zh = (i18n.locale || "").toLowerCase().startsWith("zh");
   const t = (key: string, params?: Params) => i18n.t(key, undefined, params);
   const [tab, setTab] = useState<Tab>("discover");
   const [detail, setDetail] = useState<Address | null>(null);
+  const [previousScope, setPreviousScope] = useState(walletScope);
+  if (previousScope !== walletScope) {
+    setPreviousScope(walletScope);
+    setDetail(null);
+    setTab("discover");
+  }
   const tick = useNow();
   const account = wallet.isConnected && !wallet.isWrongNetwork ? wallet.address : undefined;
-  const {snap,loadError,refresh} = useFusionSnapshot(backend,account);
+  const {snap: loaded,loadError,refresh} = useFusionSnapshot(backend,account);
+  // During connection Discover can continue displaying the public market data.
+  // Wallet-specific snapshots and drafts must always belong to the active scope.
+  const snap = !walletScope || loaded?.scope === walletScope ? loaded
+    : loaded?.live && !loaded.live.account && !loaded.user ? { ...loaded, scope: walletScope } : null;
+  const confirmations = runtime.quickBuy?.confirmations;
+  const lastConfirmation = useRef(confirmations);
+  useEffect(() => {
+    if (confirmations !== lastConfirmation.current) {
+      lastConfirmation.current = confirmations;
+      void refresh();
+    }
+  }, [confirmations, refresh]);
   const [retrying,setRetrying] = useState(false);
   const retry = async () => {
     setRetrying(true);
@@ -7531,17 +7587,36 @@ export function FusionView({runtime}: {runtime: FusionRuntime}) {
     sellFill: redUp ? FILL_GREEN : FILL_RED,
   };
   const walletView: WalletView = {
+    accounts: wallet.accounts, selectAccount: wallet.selectAccount, requestAccounts: wallet.requestAccounts, addLocalNetwork: wallet.addLocalNetwork,
     address: wallet.address,
     isConnected: wallet.isConnected,
     isWrongNetwork: wallet.isWrongNetwork,
   };
-  const connect = () => {
+  const connectionPending = useRef(false);
+  const [connecting, setConnecting] = useState(false);
+  const connect = async () => {
+    if (connectionPending.current) return;
+    connectionPending.current = true;
+    setConnecting(true);
     try {
-      wallet.connect();
+      await wallet.connect();
     } catch {
       notify.warning(t("wallet.connectUnavailable"));
+    } finally {
+      connectionPending.current = false;
+      setConnecting(false);
     }
   };
+  const needsWallet = loadError && !snap && !wallet.isConnected;
+  const promptedForFailure = useRef(false);
+  useEffect(() => {
+    if (!needsWallet) {
+      promptedForFailure.current = false;
+    } else if (wallet.available !== false && !promptedForFailure.current) {
+      promptedForFailure.current = true;
+      void connect();
+    }
+  }, [needsWallet, wallet.available, connect]);
   const switchNetwork = async () => {
     try {
       await wallet.switchChain();
@@ -7566,7 +7641,8 @@ export function FusionView({runtime}: {runtime: FusionRuntime}) {
         refresh,
         connect,
         switchNetwork: () => void switchNetwork(),
-        open: (token) => setDetail(token),
+        open: setDetail,
+        quickBuy: runtime.quickBuy,
         navStyle: design.navStyle,
       }
     : null;
@@ -7716,7 +7792,13 @@ export function FusionView({runtime}: {runtime: FusionRuntime}) {
             action={retryButton}
           />
         ) : null}
-        {loadError && !ctx ? (
+        {needsWallet ? (
+          <div className="flex justify-center py-12">
+            <Button data-fusion-btn="primary" disabled={connecting} aria-busy={connecting} onClick={connect}>
+              {t("wallet.connect")}
+            </Button>
+          </div>
+        ) : loadError && !ctx ? (
           <StateNotice
             tone="danger"
             live="assertive"
@@ -7751,6 +7833,7 @@ export function FusionView({runtime}: {runtime: FusionRuntime}) {
                 ctx={ctx}
                 onLaunch={() => goTab("launch")}
                 sectionRef={marketsRef}
+                marketScope={marketScope}
               />
             ) : (
               <div

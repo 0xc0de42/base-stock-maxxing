@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, ArrowUpDown } from "lucide-react";
 import type { Address, AssetInfo } from "./core";
 
-const usd = (value?: number | null) => value == null ? "—" : new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", notation: "compact", maximumFractionDigits: 1 }).format(value);
+const usdc = (value?: number | null) => value == null ? "—" : new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 2 }).format(value) + " USDC";
 const short = (value: string) => value.startsWith("0x") ? `${value.slice(0, 6)}…${value.slice(-4)}` : value;
 const created = (value?: string | null) => !value || !Number.isFinite(Date.parse(value)) ? "—" : new Date(value).toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric", timeZone: "UTC" });
 
@@ -19,7 +19,7 @@ const columns: Array<{ label: string; key?: SortKey; numeric?: boolean }> = [
   { label: "#" },
   { label: "Token", key: "token" }, { label: "Creator", key: "creator" }, { label: "Created", key: "created", numeric: true },
   { label: "1h", key: "1h", numeric: true }, { label: "4h", key: "4h", numeric: true }, { label: "12h", key: "12h", numeric: true }, { label: "24h", key: "24h", numeric: true },
-  { label: "Volume (24h)", key: "volume", numeric: true }, { label: "Liquidity", key: "liquidity", numeric: true }, { label: "MCap", key: "mcap", numeric: true },
+  { label: "Pool volume (≤24h)", key: "volume", numeric: true }, { label: "Liquidity", key: "liquidity", numeric: true }, { label: "Supply value", key: "mcap", numeric: true },
 ];
 const changeIndex: Partial<Record<SortKey, number>> = { "1h": 0, "4h": 1, "12h": 2, "24h": 3 };
 
@@ -105,7 +105,7 @@ export function ClankerTrendingTable({ assets, selected, toggle, full, loading, 
           <td className="px-3 py-3" title={data?.creator ?? undefined}>{data?.creator ? short(data.creator) : "—"}</td>
           <td className="whitespace-nowrap px-3 py-3">{created(data?.createdAt)}</td>
           {[0, 1, 2, 3].map(i => { const value = data?.changes?.[i]; return <td key={i} className={`px-3 py-3 text-right font-mono ${value == null || value === 0 ? "text-[#9BA19A]" : value > 0 ? "text-[#2EBD85]" : "text-[#F6465D]"}`}>{value == null ? "—" : `${value > 0 ? "+" : ""}${value.toFixed(1)}%`}</td>; })}
-          <td className="px-3 py-3 text-right font-mono">{usd(data?.volume)}</td><td className="px-3 py-3 text-right font-mono">{usd(data?.liquidity)}</td><td className="px-3 py-3 text-right font-mono">{usd(asset.marketCap)}</td>
+          <td className="px-3 py-3 text-right font-mono">{usdc(data?.volume)}</td><td className="px-3 py-3 text-right font-mono">{usdc(data?.liquidity)}</td><td className="px-3 py-3 text-right font-mono">{usdc(asset.marketCap)}</td>
         </tr>;
       })}</tbody>
     </table>

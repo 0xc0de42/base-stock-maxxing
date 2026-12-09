@@ -1,0 +1,112 @@
+import assert from "node:assert/strict";
+import { fileURLToPath } from "node:url";
+import { chromium, expect } from "@playwright/test";
+import { build } from "esbuild";
+
+// Drive wallet events between signatures and receipt callbacks without relying on mining timing.
+const frontend = fileURLToPath(new URL("../", import.meta.url));
+const address = n => "0x" + n.toString(16).padStart(40, "0");
+const hash = n => "0x" + n.toString(16).padStart(64, "0");
+const first = address(1), second = address(2), token = address(3);
+const bundle = await build({
+  absWorkingDir: frontend, platform: "browser", bundle: true, format: "iife", write: false, jsx: "automatic",
+  define: { "process.env.NODE_ENV": '"production"' },
+  plugins: [{
+    name: "controlled-quick-buy",
+    setup(build) {
+      build.onResolve({ filter: /^\.\/quickBuy$/ }, () => ({ path: "quickBuy", namespace: "fixture" }));
+      build.onLoad({ filter: /.*/, namespace: "fixture" }, () => ({
+        contents: "export const runQuickBuy = (...args) => window.runQuickBuy(...args);",
+      }));
+    },
+  }],
+  stdin: { resolveDir: frontend, loader: "tsx", contents: `
+    import {createRoot} from "react-dom/client";
+    import {useWallet} from "./src/fusion/live/wallet";
+    import {QuickBuyAlerts, useListQuickBuy} from "./src/fusion/live/QuickBuyAlerts";
+    const manifest = {chainId: 31337, venue: "clanker", contracts: {factory: "${token}"}, maxSupply: "100", settlementToken: "${first}"};
+    function App() {
+      const wallet = useWallet(31337);
+      const {quickBuy, alerts, dismiss} = useListQuickBuy(manifest, {}, wallet);
+      window.buy = () => quickBuy.buy({token: "${token}", symbol: "TEST", amount: "10", slippage: "1"});
+      return <><div key={wallet.account}><button onClick={window.buy} disabled={quickBuy.busy}>Buy</button><p>{quickBuy.feedback?.message}</p></div>
+        <QuickBuyAlerts alerts={alerts} dismiss={dismiss}/></>;
+    }
+    createRoot(document.querySelector("main")).render(<App/>);
+  ` },
+});
+const browser = await chromium.launch();
+try {
+  const page = await browser.newPage();
+  await page.route("http://localhost/quick-buy-test", route =>
+    route.fulfill({ contentType: "text/html", body: "<!doctype html><main></main>" }));
+  await page.goto("http://localhost/quick-buy-test");
+  await page.evaluate(({ first, approval, swap, replacement }) => {
+    let accounts = [], chain = "0x1";
+    const events = new Map();
+    const requests = [];
+    window.requests = requests;
+    window.changeAccount = account => {
+      accounts = [account];
+      events.get("accountsChanged")(accounts);
+    };
+    window.ethereum = {
+      on: (name, listener) => events.set(name, listener),
+      removeListener: name => events.delete(name),
+      request: async ({ method, params }) => {
+        requests.push(method);
+        if (method === "eth_accounts") return accounts;
+        if (method === "eth_chainId") return chain;
+        if (method === "eth_requestAccounts") { window.changeAccount(first); return accounts; }
+        if (method === "wallet_switchEthereumChain") {
+          chain = params[0].chainId;
+          events.get("chainChanged")(chain);
+          return null;
+        }
+        throw new Error(method);
+      },
+    };
+    window.calls = 0;
+    window.runQuickBuy = async (_backend, _input, report, isCurrent) => {
+      window.calls++;
+      report({ kind: "approval", stage: "approval_confirming", hash: approval });
+      await new Promise(resolve => { window.confirmApproval = resolve; });
+      report({ kind: "approval", stage: "success", hash: approval, transactionStatus: "confirmed" });
+      if (!isCurrent()) throw new Error("Wallet changed");
+      report({ kind: "swap", stage: "confirming", hash: swap });
+      await new Promise(resolve => { window.replace = resolve; });
+      report({ kind: "swap", stage: "replaced", hash: replacement, replacedHash: swap, transactionStatus: "confirmed" });
+      report({ kind: "swap", stage: "success", hash: replacement, transactionStatus: "confirmed" });
+      return { received: 120n, decimals: 2, blockNumber: 3, hash: replacement };
+    };
+  }, { first, approval: hash(1), swap: hash(2), replacement: hash(3) });
+  await page.addScriptTag({ content: bundle.outputFiles[0].text });
+  const buy = page.getByRole("button", { name: "Buy", exact: true });
+  await buy.waitFor();
+  await page.waitForFunction(() => window.requests.includes("eth_accounts"));
+  await page.evaluate(() => { window.buy(); window.buy(); });
+  const approval = page.getByRole("article", { name: "USDC approval for TEST" });
+  await expect(approval).toContainText(hash(1));
+  assert.equal(await page.evaluate(() => window.calls), 1);
+  assert.deepEqual(await page.evaluate(() => window.requests.filter(x => x.startsWith("wallet_"))), ["wallet_switchEthereumChain"]);
+  await page.evaluate(account => window.changeAccount(account), second);
+  await page.evaluate(() => window.confirmApproval());
+  await expect(approval).toContainText("Confirmed");
+  await expect(page.getByText(/Quick Buy stopped after your wallet account/)).toBeVisible();
+  const swap = page.getByRole("article", { name: "Quick Buy TEST" });
+  await expect(swap).toHaveCount(0);
+
+  await buy.click();
+  await expect(approval).toContainText("Awaiting receipt");
+  await approval.getByRole("button", { name: "Dismiss transaction alert" }).click();
+  await page.evaluate(() => window.confirmApproval());
+  await expect(swap).toContainText(hash(2));
+  await expect(approval).toHaveCount(0);
+  await page.evaluate(() => window.replace());
+  await expect(swap).toContainText("Confirmed");
+  await expect(swap.getByLabel("Transaction hash", { exact: true })).toHaveText(hash(3));
+  await expect(swap).toContainText("Original hash " + hash(2));
+  await expect(page.getByText(/Bought 1.2 TEST/)).toBeVisible();
+  await expect(page.getByRole("article")).toHaveCount(1);
+  console.log("Passed wallet continuation, duplicate clicks, account cancellation, independent dismissal and fee replacement.");
+} finally { await browser.close(); }

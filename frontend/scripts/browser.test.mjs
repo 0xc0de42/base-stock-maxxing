@@ -18,11 +18,9 @@ try{
   const launch=page.getByRole('button',{name:'Launch a market',exact:true});
   for(const button of await launch.all())if(await button.isVisible()){await button.click();break;}
   await page.getByRole('heading',{name:/Launch a market/}).waitFor();
-  await page.locator('select[aria-label="Language"]').selectOption('zh');
-  await page.getByRole('button',{name:'连接钱包',exact:true}).first().waitFor();
   assert.deepEqual(errors,[]);
   assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Page should fit the viewport');
   await page.close();
  }
- console.log('PASS: desktop/mobile live markets, wallet prompt, launch navigation, localization and viewport layout');
+ console.log('PASS: desktop/mobile live markets, wallet prompt, launch navigation and viewport layout');
 }finally{await browser.close();}

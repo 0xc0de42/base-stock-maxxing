@@ -24,9 +24,11 @@ at block `68001374`, with hash
 `0xe59d9b04b4044d250b012a37c1dced71be412a66dd88cffae37cea3e5636d9a4`.
 The local fork uses chain ID `31337`. The upstream RPC must serve state at the
 pinned block. Set `BASE_FORK_UPSTREAM_RPC_URL` to an archive-capable Base RPC
-if the public endpoint rate-limits the fork.
+if the public endpoint rate-limits the fork. You can keep this variable in the
+repository root’s Git-ignored `.env` file. From the repository root, run
 
 ```bash
+if [ -f .env ]; then . ./.env; fi
 anvil --silent --mnemonic-random --host 127.0.0.1 --port 8545 --chain-id 31337 \
   --fork-url "${BASE_FORK_UPSTREAM_RPC_URL:-https://mainnet.base.org}" \
   --fork-block-number 68001374
@@ -99,6 +101,23 @@ deposit or withdrawal. Existing local deployments can add this router with
 copy of their manifest. For a local USDT wallet balance, use the same funding
 helper with token `0xfde4C96c8593536E31F229EA8f37b2ADa2699bb2` and fork holder
 `0xd92E0767473D1E3FF11Ac036f2b1DB90aD0aE55F`.
+
+### Quick Buy
+
+The discovery list buys the selected token with a preset USDC amount. Quick Buy
+quotes the registered Uniswap pool before requesting any necessary USDC approval,
+then simulates the swap before asking the wallet to submit it. Each submitted approval or swap gets its own
+dismissible alert with a copyable transaction hash.
+
+New Clanker deployments include `FusionQuickBuyRouter`. To add it to an existing
+local fork, configure the fork RPC and run
+
+```bash
+node contracts/scripts/deploy-local.cjs --add-quick-buy-router --manifest /path/to/deployment.json
+```
+
+Point the frontend at the updated manifest. The frontend checks the deployed router
+bytecode before requesting a signature.
 
 ### Validation
 

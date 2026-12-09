@@ -34,7 +34,7 @@ try {
   const home = page.locator('#markets');
   await expect(home.getByText('TREND0', { exact: true })).toBeVisible();
   assert.equal(await home.locator('table').count(), 0, 'Original H0 list layout is retained');
-  await expect(home.locator('[data-fusion-qb]').first()).toBeDisabled();
+  await expect(home.getByRole('button', { name: 'Buy TREND0 · 10', exact: true }).first()).toBeEnabled();
   assert.deepEqual(requests.filter(r => r.trending).map(r => r.offset), [0, 20, 40, 60, 80, 100, 120, 140, 140], 'Startup resumes the failed trending page');
   await page.getByRole('button', { name: 'Launch a market', exact: true }).first().click();
   await page.getByRole('button', { name: '02 Vault', exact: true }).click();
