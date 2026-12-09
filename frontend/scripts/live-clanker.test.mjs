@@ -11,7 +11,7 @@ import { AbiCoder, concat, getCreate2Address, id, Interface, keccak256, MaxUint2
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const require = createRequire(path.join(root, "package.json"));
 const Module = require("node:module");
-const built = await build({ entryPoints: ["venues/clanker-protocol.ts", "venues/clanker.ts", "venues/clanker-index.ts", "server/clanker-limits.ts"].map(p => path.join(root, "src/fusion/live", p)),
+const built = await build({ entryPoints: ["venues/clanker-eligibility.ts", "venues/clanker-protocol.ts", "venues/clanker.ts", "venues/clanker-index.ts", "server/clanker-limits.ts"].map(p => path.join(root, "src/fusion/live", p)),
   bundle: true, platform: "node", format: "cjs", external: ["ethers"], write: false, outdir: "/unused-clanker-tests" });
 function bundled(name) {
   const output = built.outputFiles.find(file => file.path.endsWith(`/${name}.js`));
@@ -230,11 +230,60 @@ test("Rewards fail closed for redirected payout, excluded wallet, forged tracker
   await assert.rejects(() => venue.clankerVenue.rewardClaim(disabled.context, A.token));
 });
 
-test("Clanker public index uses documented Base rows and keeps missing or stale market values unknown", () => {
-  const row = index.decodeClankerIndexedAsset({ contract_address: A.token, chain_id: 8453, name: "Token", symbol: "TOK", image: "javascript:bad" });
+const baseV5Row = { contract_address: A.token, chain_id: 8453, type: "clanker_tax",
+  factory_address: "0x572e88d3cd7f23e4241eb6cedd96667271bf09a0", name: "Token", symbol: "TOK" };
+
+const baseV4Row = { ...baseV5Row, contract_address: A.quote, type: "clanker_v4",
+  factory_address: "0xe85a59c628f7d27878aceb4bf3b35733630083a9" };
+
+// Representative addresses returned by the Base index, including TANK's V3 presale
+// which the index attributes to the emitting V3 factory.
+const historicalRows = [
+  ["v0", "proxy", "0x250c9FB2b411B48273f69879007803790A6AeA47", "0x155EBEe725DFE3d5544b57d2Ee2c580F8c7502D4"],
+  ["v1", "clanker", "0x9B84fcE5Dcd9a38d2D01d5D72373F6b6b067c3e1", "0x30B2A083ca5663B5aA3Dad4beCAfaDbED737b253"],
+  ["v2", "clanker_v2", "0x732560fa1d1A76350b1A500155BA978031B53833", "0x3627291630Aa85E40d4FCd4C5018cd9685f96C1b"],
+  ["v3", "clanker_v3", "0x375C15db32D28cEcdcAB5C03Ab889bf15cbD2c5E", "0x3dfc9Bd69149CF682Bb2558f88D735Baab6CeCFA"],
+  ["v3.1", "clanker_v3_1", "0x2A787b2362021cC3eEa3C24C4748a6cD5B687382", "0x9de254F002e997dFC19548BC34B4EE60aa83be0a"],
+].map(([version, type, factory_address, contract_address]) =>
+  ({ version, row: { chain_id: 8453, type, factory_address, contract_address } }));
+
+test("Legacy factory/type pairs survive recent, trending, text search and exact address lookup", async context => {
+  const byToken = new Map(historicalRows.map(({ row }) => [row.contract_address, row]));
+  const all = historicalRows.map(({ row }) => row);
+  context.mock.method(globalThis, "fetch", async url => {
+    const { pathname, searchParams } = new URL(url);
+    if (pathname.endsWith("/market")) return Response.json({ market: null });
+    assert.equal(searchParams.get("chainId"), "8453");
+    assert.equal(searchParams.get("type"), "all");
+    const row = byToken.get(searchParams.get("q"));
+    return Response.json({ data: row ? [row] : all, cursor: null });
+  });
+  for (const options of [{ recent: true }, { trending: true }, {}]) {
+    const page = await index.searchClankerAssets("historical", options);
+    assert.deepEqual(page.assets.map(a => a.version), historicalRows.map(r => r.version));
+  }
+  for (const { version, row } of historicalRows) {
+    assert.equal((await index.readClankerLaunchEnrichment(row.contract_address)).version, version);
+    assert.equal(index.decodeClankerIndexedAsset({ ...row, factory_address: baseV4Row.factory_address }), null);
+    assert.equal(index.decodeClankerIndexedAsset({ ...row, chain_id: 1 }), null);
+    const hash = id("deployment");
+    assert.equal(index.decodeClankerIndexedAsset({ ...row, tx_hash: hash }).txHash, hash);
+    assert.equal(index.decodeClankerIndexedAsset({ ...row, tx_hash: "0xbad" }).txHash, null);
+  }
+  assert.equal(index.decodeClankerIndexedAsset({ ...baseV5Row, type: "clanker_v3_presale",
+    factory_address: "0x71cDc0bDF30F5601fb0ac80Cf1d20B771342C035" }).version, "v3 presale");
+});
+
+test("Clanker public index validates Base V4 and V5 rows and keeps missing or stale market values unknown", () => {
+  const row = index.decodeClankerIndexedAsset({ ...baseV5Row, image: "javascript:bad" });
+  assert.equal(row.version, "v5");
+  assert.equal(index.decodeClankerIndexedAsset(baseV4Row).version, "v4");
+  assert.equal(index.decodeClankerIndexedAsset({ ...baseV4Row, type: "clanker_tax" }), null);
   assert.equal(row.token.toLowerCase(), A.token); assert.equal(row.priceUsd, null); assert.equal(row.volume24hUsd, null); assert.equal(row.imageURL, null);
-  assert.equal(index.decodeClankerIndexedAsset({ contract_address: A.token, chain_id: 1 }), null);
-  assert.equal(index.decodeClankerIndexedAsset({ contract_address: ZeroAddress, chain_id: 8453 }), null);
+  for (const overrides of [{ chain_id: 1 }, { contract_address: ZeroAddress }, { type: "clanker_v3" },
+    { type: "clanker_v4" }, { type: undefined }, { factory_address: A.factory }, { factory_address: undefined, version: "v5" }]) {
+    assert.equal(index.decodeClankerIndexedAsset({ ...baseV5Row, ...overrides }), null);
+  }
   const now = Date.now(), market = { priceUsd: 0.01, marketCap: 1000, volume24h: 42, marketDataUpdatedAt: new Date(now).toISOString() };
   assert.equal(index.decodeClankerMarket({ market }, now).volume24hUsd, 42);
   assert.equal(index.decodeClankerMarket({ market: { ...market, volume24h: undefined } }, now).volume24hUsd, null);
@@ -249,18 +298,60 @@ test("Public native lookup is GET-only, fixed-host, Base-only and exact-address 
     assert.equal(parsed.origin, "https://www.clanker.world"); assert.equal(parsed.searchParams.get("chainId"), "8453");
     assert.equal(init.method, undefined); assert.equal(init.credentials, "omit"); assert.equal(init.redirect, "error");
     const response = parsed.pathname.endsWith("/market") ? { market: { priceUsd: 0.02, marketCap: 2000, volume24h: 10,
-      marketDataUpdatedAt: new Date().toISOString() } } : { data: [{ contract_address: A.token, chain_id: 8453, name: "Token", symbol: "TOK" }], cursor: null };
+      marketDataUpdatedAt: new Date().toISOString() } } : { data: [parsed.searchParams.get("q").toLowerCase() === A.quote ? baseV4Row : baseV5Row], cursor: null };
     return new Response(JSON.stringify(response), { headers: { "content-type": "application/json" } });
   };
   try {
     const result = await index.readClankerLaunchEnrichment(A.token);
     assert.equal(result.token.toLowerCase(), A.token); assert.equal(result.priceUsd, 0.02); assert.equal(result.volume24hUsd, 10);
     assert.equal(urls.length, 2); assert.equal(urls[0].searchParams.get("q").toLowerCase(), A.token);
+    assert.equal(urls[0].searchParams.get("type"), "all");
+    assert.equal((await index.readClankerLaunchEnrichment(A.quote)).version, "v4");
     assert.equal(await index.readClankerLaunchEnrichment(A.other), null, "A wallet query cannot substitute a different token");
     await assert.rejects(() => index.searchClankerAssets("x"), /two letters/);
     await assert.rejects(() => index.searchClankerAssets("ok", { limit: 21 }), /bounds/);
     await assert.rejects(() => index.searchClankerAssets("0xmalformed"), /valid token/);
   } finally { globalThis.fetch = original; }
+});
+
+test("Clanker search and feeds retain upstream V4/V5 order across filtered and duplicate pages", async context => {
+  const fetch = context.mock.method(globalThis, "fetch", async url => {
+    const { searchParams } = new URL(url);
+    assert.equal(searchParams.get("type"), "all");
+    const pages = {
+      first: { data: [{ ...baseV5Row, type: "clanker_v3" }], cursor: "second" },
+      second: { data: [baseV4Row, baseV4Row], cursor: "third+/=" },
+      "third+/=": { data: [baseV5Row], cursor: "last" },
+      last: { data: [], partial: true },
+    };
+    return Response.json(pages[searchParams.get("cursor") ?? "first"]);
+  });
+  for (const options of [{ trending: true }, { recent: true }, {}]) {
+    const first = await index.searchClankerAssets("token", { ...options, limit: 2 });
+    assert.deepEqual(first.assets.map(asset => asset.version), ["v4", "v5"]);
+    assert.equal(first.nextCursor, "last");
+    assert.equal(first.incomplete, false);
+    const end = await index.searchClankerAssets("token", { ...options, limit: 2, cursor: first.nextCursor });
+    assert.deepEqual(end, { assets: [], nextCursor: null, incomplete: true });
+  }
+  const params = fetch.mock.calls.map(({ arguments: [url] }) => new URL(url).searchParams);
+  assert.equal(params[0].get("sortBy"), "trending");
+  assert.equal(params[0].get("includeMarket"), "true");
+  assert.equal(params[2].get("cursor"), "third+/=");
+  assert.equal(params[2].get("limit"), "1");
+  assert.equal(params[4].get("sortBy"), "deployed-at");
+  assert.equal(params[8].get("q"), "token");
+});
+
+test("Sparse catalog scans return continuation and reject cursor loops", async context => {
+  const fetch = context.mock.method(globalThis, "fetch", async url => {
+    const cursor = new URL(url).searchParams.get("cursor");
+    return Response.json({ data: [], cursor: String(Number(cursor) + 1) });
+  });
+  assert.deepEqual(await index.searchClankerAssets("sparse"), { assets: [], nextCursor: "4", incomplete: true });
+  assert.equal(fetch.mock.calls.length, 4);
+  fetch.mock.mockImplementation(async () => Response.json({ data: [], cursor: "4" }));
+  await assert.rejects(index.searchClankerAssets("sparse", { cursor: "4" }), /pagination cursor/);
 });
 
 test("An initial suffix-search retry uses a fresh random range; explicit salt and nonce remain fixed", async () => {
@@ -284,18 +375,20 @@ function routeFixture(changes = {}) {
   const abi = AbiCoder.defaultAbiCoder(), key = { currency0: A.quote, currency1: A.token, fee: 0, tickSpacing: 60, hooks: A.hook };
   const poolId = keccak256(abi.encode(["address", "address", "uint24", "int24", "address"], Object.values(key)));
   const state = { registered: true, tokenFactory: A.native, quote: A.quote, token: A.token, initialized: true, poolId,
-    spacing: 60n, manager: A.manager, allowed: true, sqrtPriceX96: 1n << 96n, liquidity: 1000n, ...changes };
+    decimals: 18, vault: ZeroAddress, vaultToken: A.token, vaultFactory: A.factory, funded: true, isVault: true, spacing: 60n, manager: A.manager, allowed: true, sqrtPriceX96: 1n << 96n, liquidity: 1000n, ...changes };
   const abis = require("./src/fusion/live/venues/clanker-route-abis.json"), contracts = new Map();
   const add = (address, fragments, values) => contracts.set(address.toLowerCase(), { interface: new Interface(fragments), values });
-  add(A.factory, ["function launchAdapter() view returns(address)", "function executor() view returns(address)", "function settlementToken() view returns(address)"],
-    { launchAdapter: () => A.adapter, executor: () => A.executor, settlementToken: () => A.quote });
+  add(A.factory, ["function isVault(address) view returns(bool)", "function vaultOf(address) view returns(address)", "function launchAdapter() view returns(address)", "function executor() view returns(address)", "function settlementToken() view returns(address)"],
+    { isVault: () => state.isVault, vaultOf: () => state.vault, launchAdapter: () => A.adapter, executor: () => A.executor, settlementToken: () => A.quote });
+  add(A.vault, ["function token() view returns(address)", "function factory() view returns(address)", "function funded() view returns(bool)"],
+    { token: () => state.vaultToken, factory: () => state.vaultFactory, funded: () => state.funded });
   add(A.adapter, ["function nativeFactory() view returns(address)", "function nativeHook() view returns(address)", "function poolManager() view returns(address)"],
     { nativeFactory: () => A.native, nativeHook: () => A.hook, poolManager: () => state.manager });
   add(A.executor, ["function manager() view returns(address)", "function validateRoute((address currency0,address currency1,uint24 fee,int24 tickSpacing,address hooks)[],address,address) view"],
     { manager: () => A.manager, validateRoute: args => { assert.equal(args[1].toLowerCase(), A.quote); assert.equal(args[2].toLowerCase(), A.token); if (!state.allowed) throw new Error("unreviewed hook"); return undefined; } });
   add(A.native, abis.factory, { isLaunchToken: () => state.registered, hook: () => A.hook, poolManager: () => A.manager, tickSpacing: () => state.spacing,
     creatorRights: () => ({ originalCreator: A.account, currentCreator: A.account, pendingCreator: ZeroAddress, creatorFeeRecipient: A.account, poolId: state.poolId, metadataEditable: false }) });
-  add(A.token, ["function factory() view returns(address)"], { factory: () => state.tokenFactory });
+  add(A.token, ["function decimals() view returns(uint8)", "function factory() view returns(address)"], { decimals: () => state.decimals, factory: () => state.tokenFactory });
   add(A.hook, abis.hook, { factory: () => A.native, poolManager: () => A.manager,
     poolConfig: () => [state.initialized, false, state.token, state.quote, A.account, A.account,
       [10_000_000n, 500_000n, 1_000_000n, A.other], [99_000_000n, 20n], 1n, false, ZeroAddress, ZeroAddress,
@@ -320,5 +413,27 @@ test("Catalog route comes from native registration and the actual active PoolMan
     { poolId: ZeroHash }, { spacing: 120n }, { manager: A.other }, { allowed: false }, { sqrtPriceX96: 0n }, { liquidity: 0n }]) {
     const bad = routeFixture(change);
     assert.equal(await venue.resolveClankerAssetRoute(bad.provider, manifest, A.token), null, JSON.stringify(change, (_, v) => typeof v === "bigint" ? v.toString() : v));
+  }
+});
+
+test("Constituent provenance survives route failure and rejects inconsistent registry claims", async () => {
+  const { assessClankerConstituent } = bundled("clanker-eligibility");
+  const assess = async (changes, route) => {
+    const { provider } = routeFixture(changes);
+    return assessClankerConstituent(provider, manifest, A.token, await provider.getBlock(), route);
+  };
+  const inKind = await assess({ decimals: 6, liquidity: 0n });
+  assert.equal(inKind.decimals, 6);
+  assert.equal(inKind.source, "clanker-v5");
+  assert.equal(inKind.route, null);
+  assert.match(inKind.routeReason, /active liquidity/);
+  assert.match((await assess({}, [])).routeReason, /No settlement swap route/);
+  await assert.rejects(() => assess({ registered: false }, []), /Neither a registered Fusion token nor a Clanker V5 launch/);
+  await assert.rejects(() => assess({ decimals: 19 }, []), /Unsupported token decimals/);
+  const fusion = await assess({ registered: false, vault: A.vault }, []);
+  assert.equal(fusion.source, "fusion");
+  assert.equal(fusion.vault.toLowerCase(), A.vault);
+  for (const invalid of [{ vaultToken: A.other }, { vaultFactory: A.other }, { isVault: false }, { funded: false }]) {
+    await assert.rejects(() => assess({ vault: A.vault, ...invalid }, []), /Invalid Fusion token-to-vault registration/);
   }
 });

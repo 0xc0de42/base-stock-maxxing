@@ -1,4 +1,5 @@
 import { AbiCoder, Contract, getAddress, keccak256, toBeHex, ZeroAddress, type AbstractProvider } from "ethers";
+import baseRoute from "../../../config/base-usdt-route.json";
 import type { Address, BlockRef, DeploymentManifest, LiveMarket, PoolKey, ReadinessIssue, TokenMeta } from "./types";
 
 // Pinned to @uniswap/v4-core@1.0.2 StateLibrary / PoolIdLibrary / Slot0.
@@ -17,7 +18,7 @@ const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 export interface V4SpotState { sqrtPriceX96: bigint; liquidity: bigint }
 export interface SpotRatio { numerator: bigint; denominator: bigint }
 export interface SpotValuation {
-  basis: "v4-spot";
+  basis: "v4-spot" | "registered-pool-spot" | "recursive-backing" | "unavailable";
   block: BlockRef;
   /** All amounts are raw settlement-token units, not USD. */
   assetValuesQuote: Array<bigint | undefined>;
@@ -32,7 +33,7 @@ export interface SpotValuation {
 
 function validKey(key: PoolKey): PoolKey {
   const currency0 = getAddress(key.currency0) as Address, currency1 = getAddress(key.currency1) as Address;
-  if (BigInt(currency0) >= BigInt(currency1) || same(currency0, ZeroAddress)
+  if (BigInt(currency0) >= BigInt(currency1)
     || !Number.isInteger(key.fee) || key.fee < 0 || key.fee > 0xffffff
     || !Number.isInteger(key.tickSpacing) || key.tickSpacing <= 0 || key.tickSpacing > 32767) throw new Error("Invalid V4 pool key");
   return { currency0, currency1, fee: key.fee, tickSpacing: key.tickSpacing, hooks: getAddress(key.hooks) as Address };
@@ -77,6 +78,53 @@ function multiply(a: SpotRatio, numerator: bigint, denominator: bigint): SpotRat
   return { numerator: (a.numerator / x) * (numerator / y), denominator: (a.denominator / y) * (denominator / x) };
 }
 
+const BASE_WETH = "0x4200000000000000000000000000000000000006";
+const V3_FACTORY_ABI = ["function getPool(address,address,uint24) view returns(address)"];
+const V3_POOL_ABI = [
+  "function token0() view returns(address)", "function token1() view returns(address)",
+  "function fee() view returns(uint24)", "function factory() view returns(address)",
+  "function liquidity() view returns(uint128)",
+  "function slot0() view returns(uint160 sqrtPriceX96,int24,uint16,uint16,uint16,uint8,bool)",
+];
+
+async function v3RatioTo(provider: AbstractProvider, poolAddress: Address, output: Address, block: BlockRef) {
+  const at = { blockTag: block.number };
+  const pool = new Contract(poolAddress, V3_POOL_ABI, provider);
+  const [token0, token1, fee, factory, liquidity, slot] = await Promise.all([
+    pool.token0(at), pool.token1(at), pool.fee(at), pool.factory(at), pool.liquidity(at), pool.slot0(at),
+  ]);
+  if (!same(factory, baseRoute.v3Factory) || (!same(output, token0) && !same(output, token1)) ||
+    liquidity === 0n || slot.sqrtPriceX96 === 0n) throw new Error(`No active canonical V3 price in pool ${poolAddress}.`);
+  const canonical = await new Contract(baseRoute.v3Factory, V3_FACTORY_ABI, provider).getPool(token0, token1, fee, at);
+  if (!same(canonical, poolAddress)) throw new Error(`Unregistered V3 pricing pool ${poolAddress}.`);
+  const square = BigInt(slot.sqrtPriceX96) ** 2n;
+  return same(output, token1)
+    ? { input: token0 as Address, ratio: { numerator: square, denominator: Q192 } }
+    : { input: token1 as Address, ratio: { numerator: Q192, denominator: square } };
+}
+
+/** Raw asset units per raw settlement unit. Registered launch pools and the canonical
+ * Base USDC/WETH 0.05% bridge supply marks only. Neither creates an executor route. */
+export async function registeredLaunchSpot(provider: AbstractProvider, quote: Address, token: Address, block: BlockRef,
+  legacyPool: Address | undefined, pricingPool: PoolKey | undefined, states: Map<string, V4SpotState | undefined>) {
+  let input: Address, ratio: SpotRatio | undefined;
+  if (legacyPool) {
+    ({ input, ratio } = await v3RatioTo(provider, legacyPool, token, block));
+  } else if (pricingPool) {
+    input = same(token, pricingPool.currency1) ? pricingPool.currency0 : pricingPool.currency1;
+    ratio = spotRatioForRoute(input, token, [pricingPool], states);
+    // WETH deposits and withdrawals preserve wei one for one.
+    if (same(input, ZeroAddress)) input = BASE_WETH;
+  } else return undefined;
+  if (!ratio || same(input, quote)) return ratio;
+  if (!same(input, BASE_WETH) || !same(quote, baseRoute.usdc)) return undefined;
+  const bridge = await new Contract(baseRoute.v3Factory, V3_FACTORY_ABI, provider).getPool(quote, input, 500, { blockTag: block.number });
+  if (same(bridge, ZeroAddress)) return undefined;
+  const leg = await v3RatioTo(provider, bridge, input, block);
+  if (!same(leg.input, quote)) return undefined;
+  return multiply(leg.ratio, ratio.numerator, ratio.denominator);
+}
+
 /** Raw output units per raw input unit along a validated route. Never an executable quote. */
 export function spotRatioForRoute(input: Address, output: Address, route: PoolKey[], states: Map<string, V4SpotState | undefined>): SpotRatio | undefined {
   if (same(input, output)) return route.length === 0 ? { numerator: 1n, denominator: 1n } : undefined;
@@ -107,12 +155,13 @@ export function spotRatioForRoute(input: Address, output: Address, route: PoolKe
  * pending split. It is not a redemption estimate, oracle, USD feed or price limit.
  */
 export async function readSpotValuation(provider: AbstractProvider, manifest: DeploymentManifest, quote: TokenMeta,
-  market: LiveMarket, block: BlockRef): Promise<SpotValuation> {
-  const warnings: ReadinessIssue[] = [{ code: "SPOT_MARK_ONLY", message: "V4 spot marks exclude trading fees, price impact and execution limits; they are not trade or redemption quotes." }];
+  market: LiveMarket, block: BlockRef, registryTokens: ReadonlySet<string> = new Set(),
+  registeredSpot?: (token: Address) => Promise<SpotRatio | undefined>): Promise<SpotValuation> {
+  const warnings: ReadinessIssue[] = [{ code: "SPOT_MARK_ONLY", message: "Pool spot marks exclude trading fees, price impact and execution limits; they are not trade or redemption quotes." }];
   const strategyCashQuote = market.accumulationCash + market.retirementCash + market.pending.accumulation + market.pending.retirement;
   const result: SpotValuation = { basis: "v4-spot", block: { ...block }, strategyCashQuote,
     assetValuesQuote: market.assets.map(() => undefined), warnings };
-  const fail = (code: string, message: string) => { warnings.push({ code, message }); return result; };
+  const fail = (code: string, message: string) => { result.basis = "unavailable"; warnings.push({ code, message }); return result; };
   if (!same(quote.address, manifest.settlementToken) || market.assets.length !== market.collateral.length
     || market.assets.length > 10 || market.outstanding < 0n || strategyCashQuote < 0n
     || market.collateral.some((x) => x < 0n) || !Number.isInteger(market.token.decimals)
@@ -121,6 +170,7 @@ export async function readSpotValuation(provider: AbstractProvider, manifest: De
   }
   const keys: PoolKey[] = [];
   for (const asset of market.assets) {
+    if (registryTokens.has(asset.address.toLowerCase())) continue;
     const route = market.routes[asset.address.toLowerCase()] ?? [];
     if (route.length <= 3) for (const key of route) {
       try { keys.push(validKey(key)); } catch { /* This asset remains unpriced below. */ }
@@ -140,17 +190,22 @@ export async function readSpotValuation(provider: AbstractProvider, manifest: De
   } catch {
     warnings.push({ code: "POOL_STATE_UNAVAILABLE", message: "Pool spot state could not be read from the configured V4 PoolManager at this block." });
   }
-  market.assets.forEach((asset, i) => {
+  await Promise.all(market.assets.map(async (asset, i) => {
     const amount = market.collateral[i];
     if (amount === 0n || same(asset.address, quote.address)) {
       result.assetValuesQuote[i] = amount;
       return;
     }
+    if (registryTokens.has(asset.address.toLowerCase())) return;
     const path = market.routes[asset.address.toLowerCase()] ?? [];
-    const ratio = spotRatioForRoute(quote.address, asset.address, path, states);
+    let ratio = spotRatioForRoute(quote.address, asset.address, path, states);
+    if (!path.length && registeredSpot) {
+      ratio = await registeredSpot(asset.address).catch(() => undefined);
+      if (ratio) result.basis = "registered-pool-spot";
+    }
     if (ratio) result.assetValuesQuote[i] = amount * ratio.denominator / ratio.numerator;
-    else warnings.push({ code: "ASSET_PRICE_UNAVAILABLE", message: `${asset.symbol}: no complete route with readable active V4 liquidity at this block.` });
-  });
+    else warnings.push({ code: "ASSET_PRICE_UNAVAILABLE", message: `${asset.symbol}: no complete price path with readable active liquidity at this block.` });
+  }));
   if (result.assetValuesQuote.every((x) => x !== undefined)) {
     result.backingQuote = result.assetValuesQuote.reduce<bigint>((sum, x) => sum + x!, strategyCashQuote);
     if (market.outstanding > 0n) result.navQuote = result.backingQuote * 10n ** BigInt(market.token.decimals) / market.outstanding;
@@ -163,6 +218,7 @@ export async function readSpotValuation(provider: AbstractProvider, manifest: De
     const settledBlock = await provider.getBlock(block.number);
     if (!settledBlock?.hash || !same(settledBlock.hash, block.hash)) throw new Error("Block changed");
   } catch {
+    result.basis = "unavailable";
     result.assetValuesQuote = market.assets.map(() => undefined);
     delete result.backingQuote; delete result.navQuote; delete result.poolPriceQuote;
     warnings.push({ code: "VALUATION_BLOCK_UNAVAILABLE", message: "The snapshot block could not be confirmed; refresh before displaying spot marks." });

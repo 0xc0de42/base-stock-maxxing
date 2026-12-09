@@ -1,7 +1,7 @@
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { join } from 'node:path';
 import { AbiCoder, Interface, getAddress, keccak256, toBeHex, ZeroAddress } from 'ethers';
@@ -129,4 +129,55 @@ test('Zero outstanding supply has no per-share NAV; reorgs and wrong-chain reads
   const chain = await api.readSpotValuation(providerFixture(rows, { chainId: 1n }).provider, manifest, quote, m, block);
   assert.equal(chain.navQuote, undefined);
   assert(chain.warnings.some((x) => x.code === 'VALUATION_CHAIN_MISMATCH'));
+});
+
+test('Base fork V3 and V4 launch marks price WETH-paired assets in USDC', async () => {
+  const f = JSON.parse(await readFile(new URL('../test/fixtures/clanker-v3-pricing-fork.json', import.meta.url)));
+  const provider = { call: async tx => {
+    assert.equal(tx.blockTag, f.block.number);
+    const result = f.calls[tx.to.toLowerCase() + ' ' + tx.data.toLowerCase()];
+    assert.ok(result, 'unexpected pricing read');
+    return result;
+  } };
+  const amounts = [];
+  for (const { token, pool } of f.pools) {
+    const ratio = await api.registeredLaunchSpot(provider, f.quote, token, f.block, pool, undefined, new Map());
+    amounts.push(1_000_000n * ratio.numerator / ratio.denominator);
+  }
+  assert.deepEqual(amounts, [5733459533275901883797n, 122882505922393251n]);
+  const states = await api.readV4SpotStates(provider, api.BASE_POOL_MANAGER, [f.v4.key], f.block);
+  const v4 = await api.registeredLaunchSpot(provider, f.quote, f.v4.token, f.block, undefined, f.v4.key, states);
+  assert.equal(1_000_000n * v4.numerator / v4.denominator, 340479348052585109947268n);
+  const ethPool = key(ZeroAddress, f.v4.token);
+  const wethPool = key(f.v4.key.currency1, f.v4.token);
+  // Pick inverse sqrt prices because the token changes ordering against ETH vs WETH.
+  const wrapped = new Map([[poolId(wethPool), { sqrtPriceX96: Q96 * 2n, liquidity: 1n }]]);
+  const native = new Map([[poolId(ethPool), { sqrtPriceX96: Q96 / 2n, liquidity: 1n }]]);
+  const ethMark = await api.registeredLaunchSpot(provider, f.quote, f.v4.token, f.block, undefined, ethPool, native);
+  const wethMark = await api.registeredLaunchSpot(provider, f.quote, f.v4.token, f.block, undefined, wethPool, wrapped);
+  assert.equal(ethMark.numerator * wethMark.denominator, wethMark.numerator * ethMark.denominator);
+  const { token, pool } = f.pools[0];
+  const lookup = Object.keys(f.calls).find(key => key.includes(token.slice(2).toLowerCase()) && key.includes('0x1698ee82'));
+  f.calls[lookup] = coder.encode(['address'], [ZeroAddress]);
+  await assert.rejects(api.registeredLaunchSpot(provider, f.quote, token, f.block, pool, undefined, new Map()), /Unregistered V3/);
+});
+
+test('registered spot prices value in-kind backing and isolate missing constituent marks', async () => {
+  const m = marketFixture();
+  m.routes[a.toLowerCase()] = [];
+  const f = providerFixture([[m.pool, Q96]]);
+  const mark = () => Promise.resolve({ numerator: 10n ** 12n, denominator: 1n });
+  const v = await api.readSpotValuation(f.provider, manifest, quote, m, block, new Set(), mark);
+  assert.equal(v.basis, 'registered-pool-spot');
+  assert.deepEqual(v.assetValuesQuote, [5000000n,100000000n]);
+  assert.equal(v.backingQuote, 111000000n);
+
+  m.assets.push(meta(middle, 18, 'UNPRICED'));
+  m.collateral.push(100n);
+  const incomplete = await api.readSpotValuation(f.provider, manifest, quote, m, block, new Set(), async token => {
+    if (token === middle) throw new Error('unavailable');
+    return mark();
+  });
+  assert.deepEqual(incomplete.assetValuesQuote, [5000000n,100000000n,undefined]);
+  assert.equal(incomplete.navQuote, undefined);
 });

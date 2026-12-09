@@ -1,3 +1,5 @@
+import type { ClankerVersion } from "./live/venues/clanker-deployments";
+
 /** Exact decimal formatting for simulation amounts, independent of any chain SDK. */
 export function formatUnits(value: bigint, decimals = 18): string {
   const sign = value < 0n ? "-" : "";
@@ -73,7 +75,8 @@ export interface Reserves {
 }
 
 export interface AssetInfo {
-  source?: "clanker-public-index";
+  version?: ClankerVersion;
+  source?: "clanker-public-index" | "fusion-registry";
   trending?: { creator?: string | null; createdAt?: string | null; pair?: string | null; changes?: Array<number | null>; volume?: number | null; liquidity?: number | null };
   address: Address;
   symbol: string;
@@ -186,6 +189,8 @@ export interface FactoryState {
 }
 
 export interface Snapshot {
+  live?: import("./live/types").LiveSnapshot;
+  scope?: string;
   mode: Mode;
   now: number;
   factory: FactoryState;
@@ -860,8 +865,8 @@ export function buildPlan(snap: Snapshot, form: CreateForm): CreatePlan {
   const errors = new Set<string>();
   const warnings = new Set<string>();
   const factory = snap.factory;
-  const needsLiveLaunch = form.picks.some(item => snap.assets[low(item.asset)]?.source === "clanker-public-index");
-  if (needsLiveLaunch) errors.add("err.create.liveNotConnected");
+  const needsLiveLaunch = form.picks.some(item => !!snap.assets[low(item.asset)]?.source);
+  if (snap.mode === "live" || needsLiveLaunch) errors.add("err.create.liveNotConnected");
   const navWei = parseAmount(form.nav);
   const seedShares = parseAmount(form.seed);
   const poolShares = parseAmount(form.poolShares);

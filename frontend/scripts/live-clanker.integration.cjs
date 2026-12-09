@@ -70,15 +70,28 @@ async function main() {
   };
   try {
     const backend = new LiveBackend(manifest, ethers.provider, async () => owner, clankerVenue);
+    // Bootstrap a real registered share through the fixture factory, then exercise the
+    // supported launch path with that share as collateral and USDC as funding.
+    const bootstrap = { ...draft, name: 'Bootstrap', symbol: 'BOOT' };
+    await clankerVenue.prepareLaunch({ provider: ethers.provider, manifest, account: owner.address }, bootstrap);
+    await quote.approve(factory.target, 2000n * Q);
+    await (await owner.sendTransaction({ to: factory.target, data: raw.unsignedTransaction.data, value: raw.unsignedTransaction.value })).wait();
+    const collateral = raw.prediction.token;
+    draft.basket = { assets: [collateral], amounts: [1000n * W], routes: [[]] };
     let plan = await backend.prepareLaunch(owner.address, draft);
-    assert.equal(plan.simulation, 'needs-approval'); assert.equal(plan.approvals.length, 1);
-    assert.equal(plan.approvals[0].token.decimals, 6); assert.equal(plan.approvals[0].amount, 2000n * Q);
+    assert.equal(plan.simulation, 'needs-approval'); assert.equal(plan.approvals.length, 2);
+    const funding = plan.approvals.find(a => a.token.address === quote.target);
+    assert.equal(funding.token.decimals, 6); assert.equal(funding.amount, 1000n * Q);
     assert.equal(plan.transaction.data, raw.unsignedTransaction.data, 'Common engine must reconstruct exactly the complete reviewed native plan');
     assert.equal(plan.transaction.value, 1_000_000_000_000n);
     assert.match(plan.nativePlan.predictedToken.toLowerCase(), /cccc$/);
     await backend.approve(plan);
     assert.equal(await factory.isVault(plan.nativePlan.predictedVault), false, 'Approvals cannot create a portfolio');
     const fixed = { ...draft, salt: plan.nativePlan.launchConfig.salt };
+    await assert.rejects(() => backend.prepareLaunch(owner.address, { ...fixed, basket: bootstrap.basket }),
+      /Neither a registered Fusion token nor a Clanker V5 launch/);
+    await assert.rejects(() => backend.prepareLaunch(owner.address, { ...fixed, mode: 'withQuote', maxQuote: 2000n * Q }),
+      /No settlement swap route|missing route|requires.*route/i);
     plan = await backend.prepareLaunch(owner.address, fixed); assert.equal(plan.simulation, 'passed');
     assert.equal(raw.prediction.saltAttempts, 0, 'Approval refresh validates the same identity without re-mining');
     assert.equal(plan.transaction.data, raw.unsignedTransaction.data);
@@ -98,7 +111,7 @@ async function main() {
     const vault = await ethers.getContractAt('FusionVault', result.createdVault), token = await ethers.getContractAt('ClankerTokenMock', result.createdToken);
     assert.equal(await vault.inventory(), cap - draft.seedShares);
     assert.equal(await vault.outstandingSupply(), draft.seedShares);
-    assert.equal(await vault.collateralBalance(quote.target), 1000n * Q);
+    assert.equal(await vault.collateralBalance(collateral), 1000n * W);
     assert.equal(await token.balanceOf(owner.address), 100_000n * W);
     assert.equal(await manager.balanceOf(inventory.target, BigInt(token.target)), cap - draft.seedShares);
     assert.equal(await resolveClankerAssetRoute(ethers.provider, manifest, token.target), null,
@@ -108,7 +121,7 @@ async function main() {
     const collect = await backend.prepareAction(owner.address, { kind: 'claimRevenue', vault: vault.target });
     assert.equal(collect.simulation, 'passed'); await backend.execute(collect);
     assert.equal(await vault.creatorCredit(), 100n * Q);
-    console.log('PASS Clanker frontend/native integration: exact finalized JSON plan, same creator-bound salt after approval, six-decimal budget + collateral, real production calldata reconstruction, pinned-policy stale rejection, underbought inventory failure, successful launch, real PoolManager custody and native escrow collection. Native trade pricing/output is mocked.');
+    console.log('PASS Clanker frontend/native integration: exact finalized JSON plan, same creator-bound salt after approval, six-decimal reserve budget and registered Fusion share collateral, real production calldata reconstruction, pinned-policy stale rejection, underbought inventory failure, successful launch, real PoolManager custody and native escrow collection. Native trade pricing/output is mocked.');
   } finally { global.fetch = originalFetch; }
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

@@ -1,8 +1,11 @@
 import { getAddress, isHexString, ZeroAddress } from "ethers";
 import type { Address, Hex } from "../types";
+import { BASE_CLANKER_DEPLOYMENTS, type ClankerVersion } from "./clanker-deployments";
 
 /** Optional public metadata. FusionFactory remains the portfolio registry. */
 export interface ClankerIndexedAsset {
+  version: ClankerVersion;
+  factory: Address; txHash: Hex | null;
   creator?: string | null; createdAt?: string | null; pair?: string | null;
   changes?: Array<number | null>; liquidityUsd?: number | null;
   token: Address; poolId: Hex | null; launcher: Address | null; quote: Address | null;
@@ -51,11 +54,15 @@ async function read(endpoint: string): Promise<unknown> {
   catch (error) { if (cache.get(endpoint)?.result === result) cache.delete(endpoint); throw error; }
 }
 
-/** Uses documented token-row fields only; no guessed image, pool or creator schema. */
+/** Require the matching Base deployment and index type for each generation. */
 export function decodeClankerIndexedAsset(value: unknown): ClankerIndexedAsset | null {
   const row = record(value), token = tokenAddress(row?.contract_address);
   if (!row || row.chain_id !== 8453 || !token) return null;
-  return { token, poolId: null, launcher: null, quote: null, name: label(row.name, 200), symbol: label(row.symbol, 80),
+  const factory = tokenAddress(row.factory_address);
+  const deployment = BASE_CLANKER_DEPLOYMENTS.find(d => d.factory === factory && d.type === row.type);
+  if (!deployment) return null;
+  const txHash = isHexString(row.tx_hash, 32) ? row.tx_hash as Hex : null;
+  return { token, version: deployment.version, factory: deployment.factory, txHash, poolId: null, launcher: null, quote: null, name: label(row.name, 200), symbol: label(row.symbol, 80),
     imageURL: null, launchpadId: null, hidden: false, priceUsd: null, marketCapUsd: null, volume24hUsd: null,
     source: "clanker-public-index", observedAt: Date.now(), marketUpdatedAt: null };
 }
@@ -72,6 +79,25 @@ export function decodeClankerMarket(value: unknown, now = Date.now()): Pick<Clan
   return { priceUsd, marketCapUsd, volume24hUsd: numeric(market.volume24h), marketUpdatedAt: updated };
 }
 
+function catalogAsset(value: unknown, includeDetails: boolean): ClankerIndexedAsset | null {
+  const asset = decodeClankerIndexedAsset(value);
+  if (!asset || !includeDetails) return asset;
+  const row = record(value)!, related = record(row.related), market = record(related?.market);
+  const user = record(related?.user), creator = tokenAddress(row.admin) ?? tokenAddress(row.msg_sender);
+  const verified = record(record(user?.verified_addresses)?.primary);
+  const username = creator && tokenAddress(verified?.eth_address) === creator ? label(user?.username, 100) : null;
+  const updated = typeof market?.marketDataUpdatedAt === "string" ? Date.parse(market.marketDataUpdatedAt) : NaN;
+  const fresh = Number.isFinite(updated) && updated <= Date.now() + 60_000 && Date.now() - updated < 20 * 60_000;
+  const change = (key: string) => fresh && typeof market?.[key] === "number" && Number.isFinite(market[key]) ? market[key] as number : null;
+  const image = label(row.img_url, 2048);
+  return { ...asset, creator: username ? `@${username}` : creator,
+    createdAt: label(row.deployed_at, 50), pair: label(row.pair, 40),
+    imageURL: image?.startsWith("https://") ? image : null,
+    ...decodeClankerMarket({ market }),
+    liquidityUsd: fresh ? numeric(market?.liquidityUsd) : null,
+    changes: ["1h", "4h", "12h", "24h"].map(period => change(`priceChangePercent${period}`)) };
+}
+
 /** Native Base candidates; choosing one grants no executor route or Fusion status. */
 export async function searchClankerAssets(query = "", options: { cursor?: string; limit?: number; launcher?: Address; trending?: boolean; recent?: boolean } = {}): Promise<ClankerAssetPage> {
   const q = query.trim(), limit = options.limit ?? 20;
@@ -80,35 +106,40 @@ export async function searchClankerAssets(query = "", options: { cursor?: string
   if (q.startsWith("0x") && !tokenAddress(q) && !isHexString(q, 32)) throw new Error("Enter a valid token address or pool id.");
   if (q && !q.startsWith("0x") && !q.startsWith("@") && (q.match(/[\p{L}\p{N}]/gu)?.length ?? 0) < 2)
     throw new Error("Clanker text search needs at least two letters or digits.");
-  const params = new URLSearchParams({ chainId: "8453", limit: String(limit), includeMarket: "false" });
+  const params = new URLSearchParams({ chainId: "8453", type: "all", includeMarket: "false" });
   if (options.trending) { params.set("sortBy", "trending"); params.set("includeMarket", "true"); params.set("includeUser", "true"); }
   if (options.recent) { params.set("sortBy", "deployed-at"); params.set("sort", "desc"); params.set("includeMarket", "true"); params.set("includeUser", "true"); }
   if (q) params.set("q", q);
   if (options.cursor) params.set("cursor", options.cursor);
   if (options.launcher) { const launcher = tokenAddress(options.launcher); if (!launcher) throw new Error("Invalid launch wallet."); params.set("msgSender", launcher); }
-  const page = record(await read(`/api/tokens?${params}`));
-  if (!page || !Array.isArray(page.data) || page.data.length > 100) throw new Error("Clanker index returned an invalid token page.");
-  const assets = page.data.map(value => {
-    const asset = decodeClankerIndexedAsset(value);
-    if (!asset || (!options.trending && !options.recent)) return asset;
-    const row = record(value)!, related = record(row.related), market = record(related?.market);
-    const user = record(related?.user), creator = tokenAddress(row.admin) ?? tokenAddress(row.msg_sender);
-    const verified = record(record(user?.verified_addresses)?.primary);
-    const username = creator && tokenAddress(verified?.eth_address) === creator ? label(user?.username, 100) : null;
-    const updated = typeof market?.marketDataUpdatedAt === "string" ? Date.parse(market.marketDataUpdatedAt) : NaN;
-    const fresh = Number.isFinite(updated) && updated <= Date.now() + 60_000 && Date.now() - updated < 20 * 60_000;
-    const change = (key: string) => fresh && typeof market?.[key] === "number" && Number.isFinite(market[key]) ? market[key] as number : null;
-    const image = label(row.img_url, 2048);
-    return { ...asset, creator: username ? `@${username}` : creator,
-      createdAt: label(row.deployed_at, 50), pair: label(row.pair, 40),
-      imageURL: image?.startsWith("https://") ? image : null,
-      ...decodeClankerMarket({ market }),
-      liquidityUsd: fresh ? numeric(market?.liquidityUsd) : null,
-      changes: ["1h", "4h", "12h", "24h"].map(period => change(`priceChangePercent${period}`)) };
-  }).filter((a): a is ClankerIndexedAsset => a !== null);
-  const seen = new Set<string>();
-  return { assets: assets.filter(a => { if (seen.has(a.token)) return false; seen.add(a.token); return true; }),
-    nextCursor: label(page.cursor, 4096), incomplete: page.partial === true || assets.length !== page.data.length };
+  const assets: ClankerIndexedAsset[] = [];
+  const tokens = new Set<Address>(), cursors = new Set<string>();
+  if (options.cursor) cursors.add(options.cursor);
+  let nextCursor: string | null = null, incomplete = false;
+  // Older versions share this ranked stream. Scan a bounded number of pages
+  // and return the upstream continuation when more rows remain.
+  for (let scanned = 0; scanned < 4; scanned++) {
+    const remaining = limit - assets.length;
+    params.set("limit", String(remaining));
+    const page = record(await read(`/api/tokens?${params}`));
+    if (!page || !Array.isArray(page.data) || page.data.length > remaining)
+      throw new Error("Clanker index returned an invalid token page.");
+    for (const value of page.data) {
+      const asset = catalogAsset(value, !!options.trending || !!options.recent);
+      if (asset && !tokens.has(asset.token)) {
+        tokens.add(asset.token);
+        assets.push(asset);
+      }
+    }
+    incomplete ||= page.partial === true;
+    nextCursor = label(page.cursor, 4096);
+    if (page.cursor != null && (!nextCursor || cursors.has(nextCursor)))
+      throw new Error("Clanker index returned an invalid pagination cursor.");
+    if (!nextCursor || assets.length === limit) break;
+    cursors.add(nextCursor);
+    params.set("cursor", nextCursor);
+  }
+  return { assets, nextCursor, incomplete: incomplete || (!!nextCursor && assets.length < limit) };
 }
 
 export async function readClankerLaunchEnrichment(token: Address): Promise<ClankerIndexedAsset | null> {

@@ -7,6 +7,11 @@ const usd = (value?: number | null) => value == null ? "—" : new Intl.NumberFo
 const short = (value: string) => value.startsWith("0x") ? `${value.slice(0, 6)}…${value.slice(-4)}` : value;
 const created = (value?: string | null) => !value || !Number.isFinite(Date.parse(value)) ? "—" : new Date(value).toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric", timeZone: "UTC" });
 
+const feedNames = {
+  trending: "trending Clanker assets", recent: "recent Clanker assets",
+  all: "All assets", fusion: "Fusion portfolios", selected: "Selected assets",
+} as const;
+
 type SortKey = "token" | "creator" | "created" | "1h" | "4h" | "12h" | "24h" | "volume" | "liquidity" | "mcap";
 type Sort = { key: SortKey; dir: "asc" | "desc" } | null;
 
@@ -31,15 +36,16 @@ function sortValue(asset: AssetInfo, key: SortKey): string | number | null {
   }
 }
 
-export function ClankerTrendingTable({ assets, selected, toggle, full, loading, hasMore, error, loadMore, feedLabel = "trending", browsing = false }: {
+export function ClankerTrendingTable({ assets, selected, toggle, full, loading, hasMore, error, loadMore, emptyLabel, feedLabel = "trending", browsing = false }: {
   browsing?: boolean;
-  feedLabel?: "trending" | "recent" | "selected";
+  emptyLabel?: string;
+  feedLabel?: keyof typeof feedNames;
   assets: AssetInfo[]; selected: Address[]; toggle(address: Address): void; full: boolean;
   loading: boolean; hasMore: boolean; error: string; loadMore(): void;
 }) {
   const root = useRef<HTMLDivElement>(null), end = useRef<HTMLTableRowElement>(null);
   useEffect(() => {
-    if (!end.current || !hasMore || loading || error) return;
+    if (!end.current || !hasMore || loading) return;
     const observer = new IntersectionObserver(entries => { if (entries.some(entry => entry.isIntersecting)) loadMore(); }, { root: root.current, rootMargin: "120px" });
     observer.observe(end.current);
     const container = root.current;
@@ -66,7 +72,13 @@ export function ClankerTrendingTable({ assets, selected, toggle, full, loading, 
       return diff ? diff * factor : a.index - b.index;
     }).map(row => row.asset);
   }, [assets, sort]);
-  return <div ref={root} className="mt-3 max-h-[520px] overflow-auto border border-white/10" aria-label={`${feedLabel} Clanker assets`}>
+  let exhausted = `All ${assets.length} matching tokens loaded.`;
+  if (feedLabel === "selected") exhausted = `${assets.length} selected tokens`;
+  if (feedLabel === "trending" || feedLabel === "recent") {
+    exhausted = `All ${assets.length} matching ${feedLabel} tokens loaded. Clanker has no next page.`;
+  }
+  const empty = emptyLabel ?? (feedLabel === "fusion" ? "No matching Fusion portfolios." : "No matching assets.");
+  return <div ref={root} className="mt-3 max-h-[520px] overflow-auto border border-white/10" aria-label={feedNames[feedLabel]}>
     <table className="w-full min-w-[1100px] text-left text-xs">
       <thead className="sticky top-0 z-10 bg-[#0A0C0B] text-[#9BA19A]"><tr>{columns.map(({ label, key, numeric }) => {
         if (!key) return <th key={label} scope="col" className="whitespace-nowrap px-3 py-3 font-medium">{label}</th>;
@@ -89,7 +101,7 @@ export function ClankerTrendingTable({ assets, selected, toggle, full, loading, 
           onClick={activate} onKeyDown={event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); activate(); } }}
           className={`border-t border-white/10 outline-none focus-visible:bg-white/[0.08] ${disabled ? "cursor-not-allowed opacity-50" : `${browsing ? "" : "cursor-pointer"} hover:bg-white/[0.04]`} ${picked ? "bg-lime-300/[0.08] shadow-[inset_3px_0_0_#bef264]" : ""}`}>
           <td className={`px-3 py-3 font-mono ${picked ? "font-bold text-lime-300" : "text-[#9BA19A]"}`}>{index + 1}</td>
-          <td className="px-3 py-3"><div className="flex items-center gap-2">{asset.logoURI && <img src={asset.logoURI} alt="" loading="lazy" referrerPolicy="no-referrer" className="h-8 w-8 rounded-full object-cover" />}<div><div className="font-bold text-white">{browsing ? <a href={`https://www.clanker.world/clanker/${asset.address}`} target="_blank" rel="noopener noreferrer" className="hover:underline">{asset.symbol}</a> : asset.symbol}</div><div className="max-w-40 truncate text-[#9BA19A]" title={asset.name}>{asset.name}</div><div className="text-[10px] text-[#7C827C]" title={asset.address}>{data?.pair ?? "—"} · {short(asset.address)}</div></div></div></td>
+          <td className="px-3 py-3"><div className="flex items-center gap-2">{asset.logoURI && <img src={asset.logoURI} alt="" loading="lazy" referrerPolicy="no-referrer" className="h-8 w-8 rounded-full object-cover" />}<div><div className="font-bold text-white">{browsing ? <a href={`https://www.clanker.world/clanker/${asset.address}`} target="_blank" rel="noopener noreferrer" className="hover:underline">{asset.symbol}</a> : asset.symbol}</div><div className="max-w-40 truncate text-[#9BA19A]" title={asset.name}>{asset.name}</div><div className="text-[10px] text-[#7C827C]" title={asset.address}>{asset.version && <span title={`Clanker ${asset.version.toUpperCase()}`}>{asset.version.toUpperCase()} · </span>}{data?.pair ?? "—"} · {short(asset.address)}</div></div></div></td>
           <td className="px-3 py-3" title={data?.creator ?? undefined}>{data?.creator ? short(data.creator) : "—"}</td>
           <td className="whitespace-nowrap px-3 py-3">{created(data?.createdAt)}</td>
           {[0, 1, 2, 3].map(i => { const value = data?.changes?.[i]; return <td key={i} className={`px-3 py-3 text-right font-mono ${value == null || value === 0 ? "text-[#9BA19A]" : value > 0 ? "text-[#2EBD85]" : "text-[#F6465D]"}`}>{value == null ? "—" : `${value > 0 ? "+" : ""}${value.toFixed(1)}%`}</td>; })}
@@ -97,8 +109,8 @@ export function ClankerTrendingTable({ assets, selected, toggle, full, loading, 
         </tr>;
       })}</tbody>
     </table>
-    {!assets.length && !loading && <p className="p-4 text-sm text-[#9BA19A]">No matching Clanker assets.</p>}
+    {!assets.length && !loading && !error && <p className="p-4 text-sm text-[#9BA19A]">{empty}</p>}
     {loading && <p role="status" className="p-3 text-sm">Loading tokens…</p>}
-    {!hasMore && !loading && assets.length > 0 && <p className="p-3 text-xs text-[#9BA19A]">{feedLabel === "selected" ? `${assets.length} selected tokens` : `All ${assets.length} matching ${feedLabel} tokens loaded. Clanker has no next page.`}</p>}
+    {!hasMore && !loading && !error && assets.length > 0 && <p className="p-3 text-xs text-[#9BA19A]">{exhausted}</p>}
   </div>;
 }

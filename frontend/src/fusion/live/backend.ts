@@ -3,6 +3,7 @@ import {
   type AbstractProvider, type Signer
 } from "ethers";
 import { ADAPTER_ABI, ERC20_ABI, EXECUTOR_ABI, FACTORY_ABI, GUARD_ABI, INVENTORY_ABI, VAULT_ABI } from "./abi";
+import { assessClankerConstituent } from "./venues/clanker-eligibility";
 import { RegistryDiscovery, type RegistryMarket } from "./discovery";
 import { confirmedTransaction } from "./confirmation";
 import { asAddress, errorMessage, hashValue, minOutput, requireRaw, sameAddress } from "./units";
@@ -334,11 +335,21 @@ export class LiveBackend {
     if((draft.revenue.accumulation+draft.revenue.retirement===0)!==(draft.revenue.minStrategyQuote===0n))throw new Error("Strategy threshold must be positive exactly when a strategy is enabled");
     const items:Array<{token:Address;spender:Address;amount:bigint}>=[],executor=new Contract(this.manifest.contracts.executor,EXECUTOR_ABI,this.provider);
     for(let i=0;i<basket.assets.length;i++){
-      const asset=basket.assets[i];await this.readToken(asset,block);
+      const asset=basket.assets[i];
       if(sameAddress(asset,native.predictedToken))throw new Error("A portfolio cannot contain its own share token");
-      if(sameAddress(asset,this.manifest.settlementToken)){if(basket.routes[i].length)throw new Error("Settlement collateral must use an empty route");}
-      else if(basket.routes[i].length)await executor.validateRoute(basket.routes[i],this.manifest.settlementToken,asset,{blockTag:block.number});
-      else if(draft.mode==="withQuote")throw new Error("Quote-funded creation requires every nonquote constituent route");
+      if(this.manifest.venue==="clanker"){
+        try {
+          const eligibility=await assessClankerConstituent(this.provider,this.manifest,asset,block,basket.routes[i]);
+          if(!eligibility.route && (draft.mode==="withQuote" || basket.routes[i].length)){
+            throw new Error(`${eligibility.routeReason}. Use in-kind funding with an empty route or supply an active settlement route.`);
+          }
+        } catch(error){throw new Error(`Constituent ${asset}: ${errorMessage(error)}`);}
+      } else {
+        await this.readToken(asset,block);
+        if(sameAddress(asset,this.manifest.settlementToken)){if(basket.routes[i].length)throw new Error("Settlement collateral must use an empty route");}
+        else if(basket.routes[i].length)await executor.validateRoute(basket.routes[i],this.manifest.settlementToken,asset,{blockTag:block.number});
+        else if(draft.mode==="withQuote")throw new Error("Quote-funded creation requires every nonquote constituent route");
+      }
       if(draft.mode==="inKind")items.push({token:asset,spender:this.manifest.contracts.factory,amount:basket.amounts[i]});
     }
     let method:string,args:unknown[];
