@@ -9,6 +9,7 @@
   },
   "scripts": {
     "setup": "node scripts/run.cjs setup",
+    "mint:ranked": "node frontend/scripts/mint-ranked-portfolios.mjs",
     "compile": "node scripts/run.cjs compile",
     "dev": "node scripts/run.cjs dev",
     "build": "node scripts/run.cjs build",
