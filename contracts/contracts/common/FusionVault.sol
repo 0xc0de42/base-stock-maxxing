@@ -10,6 +10,7 @@ import {PoolKey} from "@uniswap/v4-core/src/types/PoolKey.sol";
 import {Currency} from "@uniswap/v4-core/src/types/Currency.sol";
 import {IFusionLaunchAdapter} from "./IFusionLaunchAdapter.sol";
 import {IFusionExecution, IFusionPriceGuard} from "./IFusionExecution.sol";
+import {IFusionExecutionV2} from "./IFusionExecutionV2.sol";
 import {FusionInventory} from "./FusionInventory.sol";
 import {ExactERC20} from "./ExactERC20.sol";
 
@@ -66,6 +67,7 @@ contract FusionVault is Initializable, ReentrancyGuardTransient {
     mapping(address => uint256) private _collateral;
     mapping(address => PoolKey[]) private routes;
     bool private initialBackingRecorded;
+    mapping(address => bytes) private v3Routes;
 
     event Initialized(address indexed creator);
     event Funded(address indexed token, uint256 outstanding, uint256 creatorShares);
@@ -100,6 +102,24 @@ contract FusionVault is Initializable, ReentrancyGuardTransient {
 
     function initialize(address creator_, address[] calldata assets, RevenueConfig calldata revenue,
         PoolKey[][] calldata paths) external initializer {
+        _initialize(creator_, assets, revenue, paths);
+    }
+    function initializeWithRoutes(address creator_, address[] calldata assets, RevenueConfig calldata revenue,
+        IFusionExecutionV2.Route[] calldata paths) external initializer {
+        if (paths.length != assets.length) revert InvalidConfiguration();
+        PoolKey[][] memory legacy = new PoolKey[][](paths.length);
+        for (uint256 i; i < paths.length; ++i) {
+            IFusionExecutionV2(address(executor)).validateTypedRoute(paths[i], settlementToken, assets[i]);
+            if (paths[i].protocol == IFusionExecutionV2.Protocol.V3) {
+                v3Routes[assets[i]] = abi.encode(paths[i]);
+            } else {
+                legacy[i] = paths[i].v4;
+            }
+        }
+        _initialize(creator_, assets, revenue, legacy);
+    }
+    function _initialize(address creator_, address[] calldata assets, RevenueConfig calldata revenue,
+        PoolKey[][] memory paths) private {
         uint256 strategy = uint256(revenue.accumulation) + revenue.retirement;
         if (creator_ == address(0) || assets.length == 0 || assets.length > 10 || paths.length != assets.length
             || revenue.denominator == 0 || revenue.denominator > 10000 || strategy > revenue.denominator
@@ -171,6 +191,10 @@ contract FusionVault is Initializable, ReentrancyGuardTransient {
     }
     function constituents() external view returns (address[] memory) { return basket; }
     function route(address asset) external view returns (PoolKey[] memory) { return routes[asset]; }
+    function executionRoute(address asset) external view returns (IFusionExecutionV2.Route memory result) {
+        if (v3Routes[asset].length != 0) return abi.decode(v3Routes[asset], (IFusionExecutionV2.Route));
+        result.v4 = routes[asset];
+    }
     function outstandingSupply() external view nonReentrantView returns (uint256) { return _outstandingSupply; }
     function inventory() external view nonReentrantView returns (uint256) { return maxSupply - _outstandingSupply; }
     function collateralBalance(address asset) external view nonReentrantView returns (uint256) { return _collateral[asset]; }
@@ -339,21 +363,28 @@ contract FusionVault is Initializable, ReentrancyGuardTransient {
     }
     function _finishRedemption() private { _assertBacking(); if (_outstandingSupply == 0) emit VaultClosed(); }
     function _buy(address asset,uint256 amount,uint256 cap,uint256 deadline) private returns (uint256 spent) {
-        if (cap == 0 || amount == 0 || routes[asset].length == 0) revert Slippage();
+        bool v3 = v3Routes[asset].length != 0;
+        if (cap == 0 || amount == 0 || (!v3 && routes[asset].length == 0)) revert Slippage();
         uint256 cashBefore = IERC20(settlementToken).balanceOf(address(this));
         uint256 assetBefore = IERC20(asset).balanceOf(address(this));
         IERC20(settlementToken).forceApprove(address(executor),cap);
-        spent = executor.exactOutput(routes[asset],settlementToken,asset,amount,cap,address(this),deadline);
+        spent = v3
+            ? IFusionExecutionV2(address(executor)).exactOutputTyped(abi.decode(v3Routes[asset], (IFusionExecutionV2.Route)),settlementToken,asset,amount,cap,address(this),deadline)
+            : executor.exactOutput(routes[asset],settlementToken,asset,amount,cap,address(this),deadline);
         IERC20(settlementToken).forceApprove(address(executor),0);
         if (spent == 0 || spent > cap || IERC20(settlementToken).balanceOf(address(this)) < cashBefore-spent
             || IERC20(asset).balanceOf(address(this)) != assetBefore+amount) revert BackingMismatch();
     }
     function _sell(address asset,uint256 amount,uint256 deadline) private returns (uint256 received) {
-        PoolKey[] memory path = _reverse(asset);
         uint256 cashBefore = IERC20(settlementToken).balanceOf(address(this));
         uint256 assetBefore = IERC20(asset).balanceOf(address(this));
         IERC20(asset).forceApprove(address(executor),amount);
-        received = executor.exactInput(path,asset,settlementToken,amount,0,address(this),deadline);
+        if (v3Routes[asset].length != 0) {
+            received = IFusionExecutionV2(address(executor)).exactInputReverseV3(
+                abi.decode(v3Routes[asset], (IFusionExecutionV2.Route)),asset,settlementToken,amount,0,address(this),deadline);
+        } else {
+            received = executor.exactInput(_reverse(asset),asset,settlementToken,amount,0,address(this),deadline);
+        }
         IERC20(asset).forceApprove(address(executor),0);
         if (IERC20(asset).balanceOf(address(this))+amount != assetBefore
             || IERC20(settlementToken).balanceOf(address(this)) < cashBefore+received) revert BackingMismatch();

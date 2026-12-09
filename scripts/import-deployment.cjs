@@ -11,6 +11,7 @@ const input = JSON.parse(fs.readFileSync(path.resolve(file), "utf8"));
 if (input.venue !== venue) throw new Error("Deployment venue does not match this independent package.");
 if (input.status !== "deployed") throw new Error("Import requires status=deployed. An unsigned deployment plan contains predicted addresses only.");
 if (![8453, 31337].includes(input.chainId)) throw new Error("Unsupported chain.");
+if (input.executionVersion !== undefined && input.executionVersion !== 2) throw new Error("Unsupported execution version.");
 if (!/^\d+$/.test(input.maxSupply) || BigInt(input.maxSupply) === 0n) throw new Error("Invalid fixed share supply.");
 const address = value => {
   if (typeof value !== "string" || !/^0x[0-9a-f]{40}$/i.test(value) || /^0x0{40}$/i.test(value)) throw new Error("Deployment contains an invalid or placeholder address.");
@@ -40,6 +41,7 @@ for (const key of ["factory", "hook", "ledger", "settings", "registry", "poolMan
 }
 const deploymentBlock = Math.min(...input.receipts.map(row => row.blockNumber));
 const output = { schemaVersion: 1, venue, chainId: input.chainId, settlementToken: address(input.settlementToken),
+  ...(input.executionVersion === 2 ? { executionVersion: 2 } : {}),
   maxSupply: input.maxSupply, deploymentBlock, contracts, usdtRouter, quickBuyRouter, native, allowedHooks: (input.allowedHooks || []).map(address),
   referenceFee: input.referenceFee, launchpadId: input.launchpadId, assets: input.assets || [] };
 const destination = path.join(root, "frontend", "config", "deployment.json");

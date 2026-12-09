@@ -6,11 +6,12 @@ const { ContractFactory } = require('ethers');
 const { fork, connectFork, verifyNative, verifyFusion, showDevAccount, fail } = require('./base-fork.cjs');
 
 async function main() {
-  const { values } = parseArgs({ options: { verify: { type: 'boolean' }, 'add-usdt-router': { type: 'boolean' }, 'add-quick-buy-router': { type: 'boolean' }, manifest: { type: 'string' } } });
+  const { values } = parseArgs({ options: { verify: { type: 'boolean' }, 'typed-routes': { type: 'boolean' }, 'add-usdt-router': { type: 'boolean' }, 'add-quick-buy-router': { type: 'boolean' }, manifest: { type: 'string' } } });
   const destination = values.manifest
     ? path.resolve(values.manifest) : path.resolve(__dirname, '../../frontend/config/deployment.json');
   const addQuickBuy = values['add-quick-buy-router'];
   const extend = values['add-usdt-router'] || addQuickBuy;
+  if (values['typed-routes'] && (values.verify || extend)) throw new Error('--typed-routes applies to a fresh deployment.');
   if (values['add-usdt-router'] && addQuickBuy) throw new Error('Choose one router to add.');
   if (values.verify && extend) throw new Error('Choose verification or router deployment.');
   const existing = extend ? JSON.parse(fs.readFileSync(destination, 'utf8')) : undefined;
@@ -26,12 +27,15 @@ async function main() {
     await verifyFusion(provider, JSON.parse(fs.readFileSync(destination, 'utf8')), maxSupply);
     return;
   }
+  const typedArtifacts = values['typed-routes'] || existing?.executionVersion === 2;
+  if (typedArtifacts) await require('hardhat').run('compile');
 
   const signer = await provider.getSigner(0);
   const { native, settlementToken, referenceFactory, referenceFee } = fork;
   const receipts = [];
   async function deploy(name, args) {
-    const artifact = require('../dist/' + name + '.json');
+    const artifact = typedArtifacts
+      ? await require('hardhat').artifacts.readArtifact(name) : require(`../dist/${name}.json`);
     const contract = await new ContractFactory(artifact.abi, artifact.bytecode, signer).deploy(...args);
     const receipt = await contract.deploymentTransaction().wait();
     receipts.push({
@@ -55,7 +59,10 @@ async function main() {
   }
 
   const inventory = await deploy('FusionInventory', [native.poolManager]);
-  const executor = await deploy('V4Executor', [native.poolManager, [native.hook]]);
+  const stable = require('../../frontend/config/base-usdt-route.json');
+  const executor = values['typed-routes']
+    ? await deploy('FusionExecutor', [native.poolManager, [native.hook], stable.v3Factory, stable.swapRouter, '0x4200000000000000000000000000000000000006'])
+    : await deploy('V4Executor', [native.poolManager, [native.hook]]);
   const guard = await deploy('V3TwapGuard', [referenceFactory, referenceFee]);
   const adapter = await deploy('FusionClankerAdapter', [native.factory, native.buyAdapter]);
   const implementation = await deploy('FusionVault', [settlementToken, maxSupply, adapter, executor, guard, inventory]);
@@ -66,6 +73,7 @@ async function main() {
   const quickBuyRouterReceipt = receipts.pop();
   const manifest = {
     schemaVersion: 1, status: 'deployed', venue: 'clanker', chainId: fork.chainId, deploymentBlock: receipts[0].blockNumber,
+    ...(values['typed-routes'] && { executionVersion: 2 }),
     settlementToken, maxSupply: maxSupply.toString(), contracts: { inventory, executor, guard, adapter, implementation, factory },
     usdtRouter, usdtRouterReceipt, quickBuyRouter, quickBuyRouterReceipt, native, allowedHooks: [native.hook], referenceFee, receipts,
     fork: { chainId: fork.upstreamChainId, blockNumber: fork.blockNumber, blockHash: fork.blockHash }

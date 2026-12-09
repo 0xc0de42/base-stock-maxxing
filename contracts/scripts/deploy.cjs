@@ -11,6 +11,8 @@ const pkg = require('../package.json');
 const BASE = {
   poolManager: '0x498581fF718922c3f8e6A244956aF099B2652b2b',
   v3Factory: '0x33128a8fC17869897dcE68Ed026d694621f6FDfD',
+  v3Router: '0x2626664c2603336E57B271c5C0b26F421741e481',
+  weth: '0x4200000000000000000000000000000000000006',
   clanker: {factory: '0x572e88D3cD7f23E4241EB6ceDD96667271bF09A0',
     hook: '0x5E320eA6278107968C119942E57d876c5F922AcC',
     buyAdapter: '0xb1C24BF5dD08f8EEB948f6911ab253B482Ede544',
@@ -45,6 +47,8 @@ async function main() {
   const output = arg('--out') || 'deployment-plan.json';
   if (fs.existsSync(output)) throw new Error('Output already exists. Preserve any previous or partial deployment record and choose a new --out path.');
   const c = JSON.parse(fs.readFileSync(file, 'utf8'));
+  if (c.executionVersion !== undefined && c.executionVersion !== 2) throw new Error('Unsupported executionVersion; omit for legacy V4 or use 2 for typed V3/V4 routes.');
+  const typedRoutes = c.executionVersion === 2;
   if (!['clanker', 'bankr'].includes(c.venue) || (pkg.fusionVenue && c.venue !== pkg.fusionVenue)) throw new Error('Wrong venue for this package.');
   if (!process.env.BASE_RPC_URL) throw new Error('BASE_RPC_URL is required.');
   // Rebuild changed sources with the pinned local compiler before encoding any
@@ -62,7 +66,7 @@ async function main() {
   if (new Set(hooks.map(x=>x.toLowerCase())).size !== hooks.length) throw new Error('Duplicate allowed hook.');
   const block = await provider.getBlock('latest');
   const at = {blockTag: block.number};
-  const addresses = [...new Set([settlementToken, BASE.poolManager, BASE.v3Factory, ...Object.values(native), ...hooks])];
+  const addresses = [...new Set([settlementToken, BASE.poolManager, BASE.v3Factory, ...(typedRoutes ? [BASE.v3Router, BASE.weth] : []), ...Object.values(native), ...hooks])];
   const code = await Promise.all(addresses.map(async a => [a, await provider.getCode(a, block.number)]));
   for (const [a, value] of code) if (value === '0x') throw new Error(`Missing deployed code at ${a}`);
   const quote = new ethers.Contract(settlementToken, ['function decimals() view returns(uint8)'], provider);
@@ -82,7 +86,7 @@ async function main() {
   const prefix = c.venue === 'clanker' ? 'FusionClanker' : 'FusionBankr';
   const definitions = [
     ['FusionInventory', [BASE.poolManager]],
-    ['V4Executor', [BASE.poolManager, hooks]],
+    typedRoutes ? ['FusionExecutor', [BASE.poolManager, hooks, BASE.v3Factory, BASE.v3Router, BASE.weth]] : ['V4Executor', [BASE.poolManager, hooks]],
     ['V3TwapGuard', [BASE.v3Factory, c.referenceFee]],
     [prefix + 'Adapter', c.venue === 'clanker' ? [native.factory, native.buyAdapter] : [contracts.factory, native.factory, c.launchpadId]],
     ['FusionVault', [settlementToken, cap, contracts.adapter, contracts.executor, contracts.guard, contracts.inventory]],
@@ -101,6 +105,7 @@ async function main() {
       transaction:{from:deployer, chainId:8453, nonce:nonce+i, value:'0', data:tx.data}});
   }
   const manifest = {schemaVersion:1, venue:c.venue, chainId:8453, deployer, startingNonce:nonce,
+    ...(typedRoutes ? {executionVersion:2} : {}),
     settlementToken, quoteDecimals, maxSupply:cap, referenceFee:c.referenceFee,
     launchpadId:c.venue === 'bankr' ? c.launchpadId : undefined,
     contracts, quickBuyRouter:transactions.find(item => item.label === 'quickBuyRouter')?.predictedAddress, native, allowedHooks:hooks,

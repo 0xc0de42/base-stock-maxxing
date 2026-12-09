@@ -54,7 +54,7 @@ contract V4Executor is IFusionExecution, IUnlockCallback, ReentrancyGuardTransie
         }
     }
 
-    function validateRoute(PoolKey[] calldata route, address input, address output) external view {
+    function validateRoute(PoolKey[] calldata route, address input, address output) public view {
         // A settlement-token basket leg needs no swap.
         if (route.length == 0 && input == output && input.code.length != 0) return;
         _currencies(route, input, output);
@@ -68,7 +68,7 @@ contract V4Executor is IFusionExecution, IUnlockCallback, ReentrancyGuardTransie
         uint256 minOut,
         address recipient,
         uint256 deadline
-    ) external nonReentrant returns (uint256 amountOut) {
+    ) public nonReentrant returns (uint256 amountOut) {
         (, amountOut) = _execute(route, input, output, amountIn, minOut, recipient, deadline, false);
     }
 
@@ -80,7 +80,7 @@ contract V4Executor is IFusionExecution, IUnlockCallback, ReentrancyGuardTransie
         uint256 maxIn,
         address recipient,
         uint256 deadline
-    ) external nonReentrant returns (uint256 amountIn) {
+    ) public nonReentrant returns (uint256 amountIn) {
         (amountIn,) = _execute(route, input, output, amountOut, maxIn, recipient, deadline, true);
     }
 

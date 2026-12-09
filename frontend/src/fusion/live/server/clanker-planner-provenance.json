@@ -1,8 +1,8 @@
 {
   "reviewedSource": "contracts/scripts/plan-clanker.cjs",
-  "sourceSha256": "e84003b8854c21a6bb760d833ed9c9f689cbfdd4ff02e2a987bd2e370e6ade3c",
-  "vendoredSha256": "f20e3d912ab0dbe5c1b7d230e701200d7fbcb69ed21fffea73b2a019e660f6be",
-  "buildPlanSha256": "cbd5a2d4525c286e4a61b2f5ce2d1a0d37ba0eb84b78f50b243750b2b9726d02",
+  "sourceSha256": "6323d0e19485c504caec013a7ae8a57e3db8d094145ddc3b3bdd2ed24c7d3948",
+  "vendoredSha256": "2692427b6c69a53aa5631ba546ab93235974d3f84d51dd183db602375eb25f77",
+  "buildPlanSha256": "b796f487e3c9442834c5a09a61ed90d086a10e380b4cb3c0e607a037a7dbb9e2",
   "abiSource": "Solidity 0.8.39 compiled Fusion contracts and verified ClankerV5Spec subset",
   "cliRemoved": true,
   "methods": [

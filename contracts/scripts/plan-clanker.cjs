@@ -413,7 +413,12 @@ async function buildPlan({ provider, config: c, manifest = {}, artifactLoader, o
       amounts: b.amounts.map((a, i) => uint(a, `basket.amounts[${i}]`)), routes: b.routes };
     const mode = c.mode ?? 'inKind';
     invariant(mode === 'inKind' || mode === 'withQuote', 'mode must be inKind or withQuote');
-    const execution = new ethers.Contract(executorAddress, await load('IFusionExecution'), provider);
+    const typedRoutes = b.executionRoutes;
+    if (typedRoutes) {
+      invariant(mode === 'withQuote' && Array.isArray(typedRoutes) && typedRoutes.length === basket.assets.length, 'Typed routes require quote funding and matching assets');
+      invariant(await factory.executionVersion(at) === 2n, 'Factory does not support typed execution routes');
+    }
+    const execution = new ethers.Contract(executorAddress, await load(typedRoutes ? 'IFusionExecutionV2' : 'IFusionExecution'), provider);
     for (let i = 0; i < basket.assets.length; i++) {
       const asset = basket.assets[i];
       invariant(basket.amounts[i] > 0n, 'Every basket amount must be positive');
@@ -422,7 +427,10 @@ async function buildPlan({ provider, config: c, manifest = {}, artifactLoader, o
       invariant(Array.isArray(basket.routes[i]), 'Each basket route must be an array of PoolKey structs');
       const erc20 = new ethers.Contract(asset, ERC20_ABI, provider);
       if (await erc20.decimals(at) > 18n) blocker('BASKET_DECIMALS', `Basket token ${asset} exceeds 18 decimals.`);
-      if (same(asset, quote)) invariant(basket.routes[i].length === 0, 'Settlement token must have an empty basket route');
+      if (typedRoutes) {
+        try { await execution.validateTypedRoute(typedRoutes[i], quote, asset, at); }
+        catch { blocker('BASKET_ROUTE', `The immutable executor rejects the typed route for ${asset}.`); }
+      } else if (same(asset, quote)) invariant(basket.routes[i].length === 0, 'Settlement token must have an empty basket route');
       else if (basket.routes[i].length) {
         try { await execution.validateRoute(basket.routes[i], quote, asset, at); }
         catch { blocker('BASKET_ROUTE', `The immutable executor rejects the route for ${asset}.`); }
@@ -449,7 +457,8 @@ async function buildPlan({ provider, config: c, manifest = {}, artifactLoader, o
       const directQuote = basket.assets.reduce((sum, asset, i) => sum + (same(asset, quote) ? basket.amounts[i] : 0n), 0n);
       if (maxQuote < budget + directQuote) blocker('BASKET_BUDGET', 'maxQuote is below quoteBudget plus direct quote collateral.');
       required.set(quote.toLowerCase(), { token: quote, amount: maxQuote });
-      fn = 'createVaultWithQuote'; args = [basket, launch, revenue, maxQuote];
+      fn = typedRoutes ? 'createVaultWithRoutes' : 'createVaultWithQuote';
+      args = [typedRoutes ? { assets: basket.assets, amounts: basket.amounts, routes: typedRoutes } : basket, launch, revenue, maxQuote];
     } else { fn = 'createVaultInKind'; args = [basket, launch, revenue]; }
     transaction = { from: creator, to: factoryAddress, value: fee,
       data: factory.interface.encodeFunctionData(fn, args) };

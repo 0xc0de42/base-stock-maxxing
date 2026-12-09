@@ -1,7 +1,7 @@
 /** Exact ABIs exported from the delivered Solidity 0.8.39 artifacts. */
 import Factory from "./abis/FusionFactory.json";
 import Vault from "./abis/FusionVault.json";
-import Executor from "./abis/V4Executor.json";
+import Executor from "./abis/FusionExecutor.json";
 import Guard from "./abis/V3TwapGuard.json";
 export const FACTORY_ABI = Factory;
 export const VAULT_ABI = Vault;

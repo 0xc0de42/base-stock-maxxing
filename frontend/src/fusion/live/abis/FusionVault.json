@@ -566,6 +566,74 @@
     "type": "function"
   },
   {
+    "inputs": [
+      {
+        "internalType": "address",
+        "name": "asset",
+        "type": "address"
+      }
+    ],
+    "name": "executionRoute",
+    "outputs": [
+      {
+        "components": [
+          {
+            "internalType": "enum IFusionExecutionV2.Protocol",
+            "name": "protocol",
+            "type": "uint8"
+          },
+          {
+            "components": [
+              {
+                "internalType": "Currency",
+                "name": "currency0",
+                "type": "address"
+              },
+              {
+                "internalType": "Currency",
+                "name": "currency1",
+                "type": "address"
+              },
+              {
+                "internalType": "uint24",
+                "name": "fee",
+                "type": "uint24"
+              },
+              {
+                "internalType": "int24",
+                "name": "tickSpacing",
+                "type": "int24"
+              },
+              {
+                "internalType": "contract IHooks",
+                "name": "hooks",
+                "type": "address"
+              }
+            ],
+            "internalType": "struct PoolKey[]",
+            "name": "v4",
+            "type": "tuple[]"
+          },
+          {
+            "internalType": "address[]",
+            "name": "tokens",
+            "type": "address[]"
+          },
+          {
+            "internalType": "uint24[]",
+            "name": "fees",
+            "type": "uint24[]"
+          }
+        ],
+        "internalType": "struct IFusionExecutionV2.Route",
+        "name": "result",
+        "type": "tuple"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
     "inputs": [],
     "name": "executor",
     "outputs": [
@@ -791,6 +859,105 @@
       }
     ],
     "name": "initialize",
+    "outputs": [],
+    "stateMutability": "nonpayable",
+    "type": "function"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "address",
+        "name": "creator_",
+        "type": "address"
+      },
+      {
+        "internalType": "address[]",
+        "name": "assets",
+        "type": "address[]"
+      },
+      {
+        "components": [
+          {
+            "internalType": "uint16",
+            "name": "denominator",
+            "type": "uint16"
+          },
+          {
+            "internalType": "uint16",
+            "name": "accumulation",
+            "type": "uint16"
+          },
+          {
+            "internalType": "uint16",
+            "name": "retirement",
+            "type": "uint16"
+          },
+          {
+            "internalType": "uint256",
+            "name": "minStrategyQuote",
+            "type": "uint256"
+          }
+        ],
+        "internalType": "struct FusionVault.RevenueConfig",
+        "name": "revenue",
+        "type": "tuple"
+      },
+      {
+        "components": [
+          {
+            "internalType": "enum IFusionExecutionV2.Protocol",
+            "name": "protocol",
+            "type": "uint8"
+          },
+          {
+            "components": [
+              {
+                "internalType": "Currency",
+                "name": "currency0",
+                "type": "address"
+              },
+              {
+                "internalType": "Currency",
+                "name": "currency1",
+                "type": "address"
+              },
+              {
+                "internalType": "uint24",
+                "name": "fee",
+                "type": "uint24"
+              },
+              {
+                "internalType": "int24",
+                "name": "tickSpacing",
+                "type": "int24"
+              },
+              {
+                "internalType": "contract IHooks",
+                "name": "hooks",
+                "type": "address"
+              }
+            ],
+            "internalType": "struct PoolKey[]",
+            "name": "v4",
+            "type": "tuple[]"
+          },
+          {
+            "internalType": "address[]",
+            "name": "tokens",
+            "type": "address[]"
+          },
+          {
+            "internalType": "uint24[]",
+            "name": "fees",
+            "type": "uint24[]"
+          }
+        ],
+        "internalType": "struct IFusionExecutionV2.Route[]",
+        "name": "paths",
+        "type": "tuple[]"
+      }
+    ],
+    "name": "initializeWithRoutes",
     "outputs": [],
     "stateMutability": "nonpayable",
     "type": "function"

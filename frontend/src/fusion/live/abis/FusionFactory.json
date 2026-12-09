@@ -411,6 +411,193 @@
     "type": "function"
   },
   {
+    "inputs": [
+      {
+        "components": [
+          {
+            "internalType": "address[]",
+            "name": "assets",
+            "type": "address[]"
+          },
+          {
+            "internalType": "uint256[]",
+            "name": "amounts",
+            "type": "uint256[]"
+          },
+          {
+            "components": [
+              {
+                "internalType": "enum IFusionExecutionV2.Protocol",
+                "name": "protocol",
+                "type": "uint8"
+              },
+              {
+                "components": [
+                  {
+                    "internalType": "Currency",
+                    "name": "currency0",
+                    "type": "address"
+                  },
+                  {
+                    "internalType": "Currency",
+                    "name": "currency1",
+                    "type": "address"
+                  },
+                  {
+                    "internalType": "uint24",
+                    "name": "fee",
+                    "type": "uint24"
+                  },
+                  {
+                    "internalType": "int24",
+                    "name": "tickSpacing",
+                    "type": "int24"
+                  },
+                  {
+                    "internalType": "contract IHooks",
+                    "name": "hooks",
+                    "type": "address"
+                  }
+                ],
+                "internalType": "struct PoolKey[]",
+                "name": "v4",
+                "type": "tuple[]"
+              },
+              {
+                "internalType": "address[]",
+                "name": "tokens",
+                "type": "address[]"
+              },
+              {
+                "internalType": "uint24[]",
+                "name": "fees",
+                "type": "uint24[]"
+              }
+            ],
+            "internalType": "struct IFusionExecutionV2.Route[]",
+            "name": "routes",
+            "type": "tuple[]"
+          }
+        ],
+        "internalType": "struct FusionFactory.BasketV2",
+        "name": "b",
+        "type": "tuple"
+      },
+      {
+        "components": [
+          {
+            "internalType": "string",
+            "name": "name",
+            "type": "string"
+          },
+          {
+            "internalType": "string",
+            "name": "symbol",
+            "type": "string"
+          },
+          {
+            "internalType": "string",
+            "name": "metadataURI",
+            "type": "string"
+          },
+          {
+            "internalType": "bytes32",
+            "name": "salt",
+            "type": "bytes32"
+          },
+          {
+            "internalType": "uint256",
+            "name": "maxSupply",
+            "type": "uint256"
+          },
+          {
+            "internalType": "uint256",
+            "name": "seedShares",
+            "type": "uint256"
+          },
+          {
+            "internalType": "uint256",
+            "name": "minCreatorShares",
+            "type": "uint256"
+          },
+          {
+            "internalType": "uint256",
+            "name": "quoteBudget",
+            "type": "uint256"
+          },
+          {
+            "internalType": "uint256",
+            "name": "deadline",
+            "type": "uint256"
+          },
+          {
+            "internalType": "bytes",
+            "name": "protocolData",
+            "type": "bytes"
+          }
+        ],
+        "internalType": "struct IFusionLaunchAdapter.LaunchConfig",
+        "name": "c",
+        "type": "tuple"
+      },
+      {
+        "components": [
+          {
+            "internalType": "uint16",
+            "name": "denominator",
+            "type": "uint16"
+          },
+          {
+            "internalType": "uint16",
+            "name": "accumulation",
+            "type": "uint16"
+          },
+          {
+            "internalType": "uint16",
+            "name": "retirement",
+            "type": "uint16"
+          },
+          {
+            "internalType": "uint256",
+            "name": "minStrategyQuote",
+            "type": "uint256"
+          }
+        ],
+        "internalType": "struct FusionVault.RevenueConfig",
+        "name": "r",
+        "type": "tuple"
+      },
+      {
+        "internalType": "uint256",
+        "name": "maxQuote",
+        "type": "uint256"
+      }
+    ],
+    "name": "createVaultWithRoutes",
+    "outputs": [
+      {
+        "internalType": "address",
+        "name": "vault",
+        "type": "address"
+      }
+    ],
+    "stateMutability": "payable",
+    "type": "function"
+  },
+  {
+    "inputs": [],
+    "name": "executionVersion",
+    "outputs": [
+      {
+        "internalType": "uint256",
+        "name": "",
+        "type": "uint256"
+      }
+    ],
+    "stateMutability": "pure",
+    "type": "function"
+  },
+  {
     "inputs": [],
     "name": "executor",
     "outputs": [

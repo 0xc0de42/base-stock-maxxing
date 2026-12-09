@@ -7,6 +7,7 @@ import {PoolKey} from "@uniswap/v4-core/src/types/PoolKey.sol";
 import {PoolId,PoolIdLibrary} from "@uniswap/v4-core/src/types/PoolId.sol";
 import {IFusionLaunchAdapter} from "./IFusionLaunchAdapter.sol";
 import {IFusionExecution} from "./IFusionExecution.sol";
+import {IFusionExecutionV2} from "./IFusionExecutionV2.sol";
 import {FusionVault} from "./FusionVault.sol";
 import {ExactERC20} from "./ExactERC20.sol";
 
@@ -25,6 +26,8 @@ contract FusionFactory is ReentrancyGuardTransient {
     mapping(address=>address) public vaultOf;
     mapping(address=>bool) public isVault;
     struct Basket { address[] assets; uint256[] amounts; PoolKey[][] routes; }
+    struct BasketV2 { address[] assets; uint256[] amounts; IFusionExecutionV2.Route[] routes; }
+    function executionVersion() external pure returns (uint256) { return 2; }
     event PortfolioLaunched(address indexed creator,address indexed vault,address indexed token,
         bytes32 poolId,uint256 outstandingSupply,uint256 creatorShares,bytes32 venue);
     constructor(FusionVault implementation_) {
@@ -89,6 +92,46 @@ contract FusionFactory is ReentrancyGuardTransient {
                 if(spent==0 || spent>remaining || IERC20(asset).balanceOf(address(v))!=beforeAsset+amount
                     || IERC20(settlementToken).balanceOf(address(this))<beforeCash-spent) revert Slippage();
                 remaining-=spent;
+            }
+        }
+        v.recordInitialBacking(b.amounts);
+        _launch(v,c);
+        _refund(priorQuote,priorNative);
+        return address(v);
+    }
+    function createVaultWithRoutes(BasketV2 calldata b,IFusionLaunchAdapter.LaunchConfig calldata c,
+        FusionVault.RevenueConfig calldata r,uint256 maxQuote) external payable nonReentrant returns(address vault) {
+        if (block.timestamp > c.deadline || c.maxSupply != maxSupply || c.seedShares == 0 || c.seedShares > maxSupply
+            || c.minCreatorShares == 0 || c.minCreatorShares >= c.seedShares || bytes(c.name).length == 0
+            || bytes(c.symbol).length == 0 || b.assets.length == 0 || b.assets.length > 10
+            || b.assets.length != b.amounts.length || b.routes.length != b.assets.length || maxQuote < c.quoteBudget)
+            revert InvalidCreation();
+        uint256 priorNative = address(this).balance - msg.value;
+        uint256 priorQuote = IERC20(settlementToken).balanceOf(address(this));
+        FusionVault v = FusionVault(payable(Clones.cloneDeterministic(implementation,keccak256(abi.encode(msg.sender,c.salt)))));
+        v.initializeWithRoutes(msg.sender,b.assets,r,b.routes);
+        isVault[address(v)] = true;
+        ExactERC20.transfer(IERC20(settlementToken),msg.sender,address(this),maxQuote);
+        uint256 remaining = maxQuote - c.quoteBudget;
+        for (uint256 i; i < b.assets.length; ++i) {
+            address asset = b.assets[i];
+            uint256 amount = b.amounts[i];
+            if (amount == 0) revert InvalidCreation();
+            if (asset == settlementToken) {
+                if (amount > remaining) revert Slippage();
+                remaining -= amount;
+                ExactERC20.transfer(IERC20(asset),address(this),address(v),amount);
+            } else {
+                if (remaining == 0) revert Slippage();
+                uint256 beforeAsset = IERC20(asset).balanceOf(address(v));
+                uint256 beforeCash = IERC20(settlementToken).balanceOf(address(this));
+                IERC20(settlementToken).forceApprove(address(executor),remaining);
+                uint256 spent = IFusionExecutionV2(address(executor)).exactOutputTyped(
+                    b.routes[i],settlementToken,asset,amount,remaining,address(v),c.deadline);
+                IERC20(settlementToken).forceApprove(address(executor),0);
+                if (spent == 0 || spent > remaining || IERC20(asset).balanceOf(address(v)) != beforeAsset + amount
+                    || IERC20(settlementToken).balanceOf(address(this)) != beforeCash - spent) revert Slippage();
+                remaining -= spent;
             }
         }
         v.recordInitialBacking(b.amounts);

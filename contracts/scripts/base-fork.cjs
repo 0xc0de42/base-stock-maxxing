@@ -119,6 +119,14 @@ async function verifyFusion(provider, manifest, supply) {
     ['manager', 'address', fork.native.poolManager],
     ['allowedHooks', 'bool', true, [fork.native.hook]]
   ]);
+  if (manifest.executionVersion !== undefined && manifest.executionVersion !== 2) throw new Error('Unsupported execution version.');
+  if (manifest.executionVersion === 2) {
+    await checkGetters(provider, 'Typed route factory', factory, [['executionVersion', 'uint256', 2]]);
+    await checkGetters(provider, 'Typed route executor', executor, [
+      ['v3Factory', 'address', stable.v3Factory], ['v3Router', 'address', stable.swapRouter],
+      ['weth', 'address', '0x4200000000000000000000000000000000000006']
+    ]);
+  }
   await checkGetters(provider, 'Fusion treasury guard', guard, [
     ['factory', 'address', fork.referenceFactory],
     ['fee', 'uint24', fork.referenceFee]
@@ -142,7 +150,8 @@ async function verifyFusion(provider, manifest, supply) {
     }
   }
   if (manifest.quickBuyRouter) {
-    const artifact = require('../dist/FusionQuickBuyRouter.json');
+    const artifact = manifest.executionVersion === 2
+      ? await require('hardhat').artifacts.readArtifact('FusionQuickBuyRouter') : require('../dist/FusionQuickBuyRouter.json');
     expect('Quick Buy router bytecode', await provider.getCode(manifest.quickBuyRouter), artifact.deployedBytecode);
     await checkGetters(provider, 'Quick Buy router', manifest.quickBuyRouter, [
       ['USDC', 'address', stable.usdc], ['WETH', 'address', '0x4200000000000000000000000000000000000006'],
@@ -163,7 +172,7 @@ async function verifyFusion(provider, manifest, supply) {
   if (manifest.receipts) {
     const entries = Object.entries({
       FusionInventory: inventory,
-      V4Executor: executor,
+      [manifest.executionVersion === 2 ? 'FusionExecutor' : 'V4Executor']: executor,
       V3TwapGuard: guard,
       FusionClankerAdapter: adapter,
       FusionVault: implementation,
