@@ -1,6 +1,6 @@
 import { AbiCoder, Contract, getAddress, keccak256, toBeHex, ZeroAddress, type AbstractProvider } from "ethers";
 import baseRoute from "../../../config/base-usdt-route.json";
-import type { Address, BlockRef, DeploymentManifest, LiveMarket, PoolKey, ReadinessIssue, TokenMeta } from "./types";
+import type { Address, BlockRef, DeploymentManifest, ExecutionRoute, LiveMarket, PoolKey, ReadinessIssue, TokenMeta } from "./types";
 
 // Pinned to @uniswap/v4-core@1.0.2 StateLibrary / PoolIdLibrary / Slot0.
 // Source hashes and exact layout references: docs/V4-SPOT-VALUATION.md.
@@ -101,6 +101,21 @@ async function v3RatioTo(provider: AbstractProvider, poolAddress: Address, outpu
   return same(output, token1)
     ? { input: token0 as Address, ratio: { numerator: square, denominator: Q192 } }
     : { input: token1 as Address, ratio: { numerator: Q192, denominator: square } };
+}
+
+/** Mark precisely the stored V3 path; this is a valuation, never a swap quote. */
+export async function storedV3Spot(provider: AbstractProvider, route: Extract<ExecutionRoute, {kind: "v3"}>, block: BlockRef): Promise<SpotRatio | undefined> {
+  if(route.tokens.length !== route.fees.length + 1 || route.fees.length < 1 || route.fees.length > 2) return undefined;
+  let ratio: SpotRatio = {numerator: 1n, denominator: 1n};
+  const factory = new Contract(baseRoute.v3Factory, V3_FACTORY_ABI, provider);
+  for(let i=0;i<route.fees.length;i++) {
+    const pool = await factory.getPool(route.tokens[i],route.tokens[i+1],route.fees[i],{blockTag:block.number});
+    if(same(pool,ZeroAddress)) return undefined;
+    const leg = await v3RatioTo(provider,pool,route.tokens[i+1],block);
+    if(!same(leg.input,route.tokens[i])) return undefined;
+    ratio = multiply(ratio,leg.ratio.numerator,leg.ratio.denominator);
+  }
+  return ratio;
 }
 
 export const MARKET_BRIDGE_FEES = [500, 3000, 100, 10000] as const;
@@ -212,7 +227,12 @@ export async function readSpotValuation(provider: AbstractProvider, manifest: De
     if (registryTokens.has(asset.address.toLowerCase())) return;
     const path = market.routes[asset.address.toLowerCase()] ?? [];
     let ratio = spotRatioForRoute(quote.address, asset.address, path, states);
-    if (!path.length && registeredSpot) {
+    const typed = market.executionRoutes?.[asset.address.toLowerCase()];
+    if (typed?.kind === "v3" && same(typed.tokens[0],quote.address) && same(typed.tokens[typed.tokens.length-1],asset.address)) {
+      ratio = await storedV3Spot(provider,typed,block).catch(() => undefined);
+      if(ratio) result.basis = "registered-pool-spot";
+    }
+    if ((!typed || (typed.kind === "v4" && typed.pools.length === 0)) && !path.length && registeredSpot) {
       ratio = await registeredSpot(asset.address).catch(() => undefined);
       if (ratio) result.basis = "registered-pool-spot";
     }

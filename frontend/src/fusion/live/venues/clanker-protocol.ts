@@ -1,3 +1,4 @@
+import { encodeExecutionRoute, parseExecutionRoute } from "../executionRoutes";
 import { AbiCoder, getAddress, isHexString, keccak256, toUtf8Bytes, ZeroAddress } from "ethers";
 import type { Address, DeploymentManifest, Hex, LaunchDraft, NativeLaunchPlan, ReadinessIssue } from "../types";
 
@@ -111,7 +112,7 @@ export function parseClankerPrepareRequest(input: unknown, manifest: DeploymentM
     nativeOptions.expectedStartTick = small(options.expectedStartTick, "expectedStartTick", -8_388_608, 8_388_607);
 
   const b = object(d.basket, "basket");
-  keys(b, ["assets", "amounts", "routes"], "basket");
+  keys(b, ["assets", "amounts", "routes", "executionRoutes"], "basket");
   check(Array.isArray(b.assets) && b.assets.length > 0 && b.assets.length <= 10, "Basket needs one to ten assets.");
   check(Array.isArray(b.amounts) && Array.isArray(b.routes) && b.amounts.length === b.assets.length && b.routes.length === b.assets.length,
     "Basket assets, amounts and routes must have matching lengths.");
@@ -132,6 +133,12 @@ export function parseClankerPrepareRequest(input: unknown, manifest: DeploymentM
         tickSpacing: small(p.tickSpacing, "tickSpacing", 1, 8_388_607), hooks };
     });
   });
+  let executionRoutes: ReturnType<typeof encodeExecutionRoute>[] | undefined;
+  if (b.executionRoutes !== undefined) {
+    check(manifest.executionVersion === 2 && d.mode === "withQuote", "Typed routes require a version 2 quote-funded deployment.");
+    check(Array.isArray(b.executionRoutes) && b.executionRoutes.length === assets.length, "Typed route count differs from basket.");
+    try { executionRoutes = b.executionRoutes.map(parseExecutionRoute).map(encodeExecutionRoute); } catch (error) { throw new ClankerInputError(error instanceof Error ? error.message : "Invalid typed route"); }
+  }
   const r = object(d.revenue, "revenue");
   keys(r, ["denominator", "accumulation", "retirement", "minStrategyQuote"], "revenue");
   const revenue = { denominator: small(r.denominator, "revenue.denominator", 1, 10000),
@@ -148,7 +155,7 @@ export function parseClankerPrepareRequest(input: unknown, manifest: DeploymentM
     seedShares: amount(d.seedShares, "seedShares", MAX256, true),
     minCreatorShares: amount(d.minCreatorShares, "minCreatorShares", MAX256, true),
     quoteBudget: amount(d.quoteBudget, "quoteBudget", MAX128, true),
-    basket: { assets, amounts, routes }, revenue, mode: d.mode, options: nativeOptions,
+    basket: { assets, amounts, routes, ...(executionRoutes && {executionRoutes}) }, revenue, mode: d.mode, options: nativeOptions,
     maxSaltIterations: options.miningMaxIterations === undefined ? MAX_MINING_ATTEMPTS : small(options.miningMaxIterations, "miningMaxIterations", 1, MAX_MINING_ATTEMPTS),
     saltStartNonce: amount(options.miningStartNonce ?? "0", "miningStartNonce"), simulate: false,
   };

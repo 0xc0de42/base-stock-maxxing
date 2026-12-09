@@ -6,6 +6,7 @@ export type Venue = "clanker" | "bankr";
 export interface BlockRef { number: number; hash: string; timestamp: number }
 export interface DeploymentManifest {
   schemaVersion?: number;
+  executionVersion?: 2;
   venue: Venue;
   chainId: number;
   settlementToken: Address;
@@ -24,8 +25,9 @@ export interface DeploymentManifest {
 }
 export interface TokenMeta { address: Address; decimals: number; symbol: string; name: string }
 export interface PoolKey { currency0: Address; currency1: Address; fee: number; tickSpacing: number; hooks: Address }
+export type ExecutionRoute = { kind: "v4"; pools: PoolKey[] } | { kind: "v3"; tokens: Address[]; fees: number[] };
 export interface RevenueConfig { denominator: number; accumulation: number; retirement: number; minStrategyQuote: bigint }
-export interface Basket { assets: Address[]; amounts: bigint[]; routes: PoolKey[][] }
+export interface Basket { assets: Address[]; amounts: bigint[]; routes: PoolKey[][]; executionRoutes?: ExecutionRoute[] }
 export interface LaunchConfig {
   name: string; symbol: string; metadataURI: string; salt: Hex; maxSupply: bigint;
   seedShares: bigint; minCreatorShares: bigint; quoteBudget: bigint; deadline: bigint; protocolData: Hex;
@@ -58,15 +60,18 @@ export interface VenueAdapter {
 }
 export interface RevenueAmounts { creator: bigint; accumulation: bigint; retirement: bigint }
 export interface LiveMarket {
+  issuanceModel?: "deposit";
   valuation?: import("./valuation").SpotValuation;
-  venue: Venue; vault: Address; token: TokenMeta; creator: Address; launchBlock: number;
+  venue: Venue; vault: Address; token: TokenMeta; creator: Address; launchBlock: number; launchedAt?: number;
   assets: TokenMeta[]; collateral: bigint[]; routes: Record<string, PoolKey[]>;
+  executionRoutes?: Record<string, ExecutionRoute>;
   pool: PoolKey; maxSupply: bigint; outstanding: bigint; inventory: bigint;
   creatorCredit: bigint; accumulationCash: bigint; retirementCash: bigint; pending: RevenueAmounts;
   unclaimedRevenue: bigint | null; revenue: RevenueConfig; lastAccumulation: number; lastRetirement: number;
   buyFeeBps: number; closed: boolean; userShares?: bigint; warnings: ReadinessIssue[];
 }
 export interface LiveSnapshot {
+  issuanceModel?: "deposit";
   venue: Venue; chainId: number; factory: Address; block: BlockRef; quote: TokenMeta;
   markets: LiveMarket[]; account?: Address; quoteBalance?: bigint; nativeBalance?: bigint; warnings: ReadinessIssue[];
 }

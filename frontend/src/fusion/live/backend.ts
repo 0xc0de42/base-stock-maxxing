@@ -1,3 +1,4 @@
+import { decodeExecutionRoute, encodeExecutionRoute, parseExecutionRoute } from "./executionRoutes";
 import {
   Contract, Interface, ZeroAddress, encodeBytes32String, id as ethersId,
   type AbstractProvider, type Signer
@@ -72,6 +73,7 @@ export class LiveBackend {
     ]);
     if (!sameAddress(impl, c.implementation) || !sameAddress(adapter, c.adapter) || !sameAddress(execution, c.executor)
       || !sameAddress(quote, this.manifest.settlementToken) || cap !== BigInt(this.manifest.maxSupply)) throw new Error("Factory wiring differs from reviewed manifest");
+    if(this.manifest.executionVersion === 2 && await f.executionVersion(at) !== 2n) throw new Error("Deployment does not support typed execution routes");
     const implementation = new Contract(c.implementation, VAULT_ABI, this.provider);
     const adapterContract = new Contract(c.adapter, ADAPTER_ABI, this.provider);
     const executor = new Contract(c.executor, EXECUTOR_ABI, this.provider);
@@ -128,6 +130,7 @@ export class LiveBackend {
     const routes: Record<string, PoolKey[]> = {};
     assets.forEach((a, i) => { routes[a.toLowerCase()] = Array.from(assetRoutes[i], x => tuplePool(x as Parameters<typeof tuplePool>[0])); });
     routes[token.address.toLowerCase()] = Array.from(ownRoute, x => tuplePool(x as Parameters<typeof tuplePool>[0]));
+    const executionRoutes = this.manifest.executionVersion === 2 ? Object.fromEntries(await Promise.all(assets.map(async a => [a.toLowerCase(), decodeExecutionRoute(await v.executionRoute(a, at))]))) : undefined;
     const warnings: ReadinessIssue[] = [];
     let unclaimedRevenue: bigint | null;
     try { unclaimedRevenue = await v.unclaimedRevenue(at); }
@@ -135,7 +138,8 @@ export class LiveBackend {
     const userShares = account ? await new Contract(token.address, ERC20_ABI, this.provider).balanceOf(account, at) : undefined;
     return {
       venue: this.manifest.venue, vault, token, creator: asAddress(creator), launchBlock: registry?.launchBlock ?? 0,
-      assets: assetMetadata, collateral: Array.from(collateral, x => BigInt(String(x))), routes, pool: tuplePool(collateralRoute),
+      launchedAt: registry?.launchedAt,
+      assets: assetMetadata, collateral: Array.from(collateral, x => BigInt(String(x))), routes, executionRoutes, pool: tuplePool(collateralRoute),
       maxSupply: cap, outstanding, inventory, creatorCredit, accumulationCash, retirementCash,
       pending: { creator: pending[0], accumulation: pending[1], retirement: pending[2] }, unclaimedRevenue,
       revenue: { denominator: Number(revenue.denominator), accumulation: Number(revenue.accumulation), retirement: Number(revenue.retirement), minStrategyQuote: revenue.minStrategyQuote },
@@ -146,8 +150,12 @@ export class LiveBackend {
     const block = await this.block(); await this.validateDeployment(block);
     const market = await this.market(vault, block, account ? asAddress(account) : undefined); await this.unchanged(block); return market;
   }
-  async load(account?: Address): Promise<LiveSnapshot> {
-    const block = await this.block(); await this.validateDeployment(block);
+  async load(account?: Address, signal?: AbortSignal): Promise<LiveSnapshot> {
+    signal?.throwIfAborted();
+    const block = await this.block();
+    signal?.throwIfAborted();
+    await this.validateDeployment(block);
+    signal?.throwIfAborted();
     const who = account ? asAddress(account) : undefined;
     const [quote, candidates] = await Promise.all([this.readToken(this.manifest.settlementToken, block), this.discovery.load(block)]);
     const markets: LiveMarket[] = [], warnings: ReadinessIssue[] = [];
@@ -170,6 +178,7 @@ export class LiveBackend {
       ? registeredSpot : undefined;
     // Bound concurrency so registry growth cannot start unbounded RPC calls.
     for (let i = 0; i < candidates.length; i += 4) {
+      signal?.throwIfAborted();
       const results = await Promise.allSettled(candidates.slice(i, i + 4).map(async record => {
         const market = await this.market(record.vault, block, who, record);
         try { market.valuation = await readSpotValuation(this.provider, this.manifest, quote, market, block, registryTokens, priceFallback); }
@@ -178,6 +187,7 @@ export class LiveBackend {
       }));
       results.forEach((r, j) => { if (r.status === "fulfilled") markets.push(r.value); else warnings.push(issue("MARKET_READ_FAILED", `${candidates[i+j].vault}: ${errorMessage(r.reason)}`)); });
     }
+    signal?.throwIfAborted();
     resolveRegisteredBacking(markets, block, quote.address, registryTokens);
     let quoteBalance: bigint | undefined, nativeBalance: bigint | undefined;
     if (who) [quoteBalance, nativeBalance] = await Promise.all([new Contract(quote.address, ERC20_ABI, this.provider).balanceOf(who, {blockTag:block.number}), this.provider.getBalance(who, block.number)]);
@@ -206,7 +216,7 @@ export class LiveBackend {
   private async simulate(plan: PreparedAction, block: BlockRef): Promise<void> {
     const out = await this.provider.call({ ...plan.transaction, from: plan.binding.account, blockTag: block.number });
     if (plan.kind === "create") {
-      const fn = plan.draft?.mode === "withQuote" ? "createVaultWithQuote" : "createVaultInKind";
+      const fn = plan.draft?.basket.executionRoutes ? "createVaultWithRoutes" : plan.draft?.mode === "withQuote" ? "createVaultWithQuote" : "createVaultInKind";
       const [vault] = factoryInterface.decodeFunctionResult(fn, out);
       if (!plan.nativePlan || !sameAddress(vault, plan.nativePlan.predictedVault)) throw new Error("Creation simulation returned an unexpected vault");
     } else if (plan.kind === "poolBuy" || plan.kind === "poolSell") {
@@ -335,6 +345,8 @@ export class LiveBackend {
   private async validateRoutes(m:LiveMarket,block:BlockRef):Promise<void>{
     const executor=new Contract(this.manifest.contracts.executor,EXECUTOR_ABI,this.provider);
     for(const asset of m.assets){if(sameAddress(asset.address,this.manifest.settlementToken))continue;
+      const typed=m.executionRoutes?.[asset.address.toLowerCase()];
+      if(typed){await executor.validateTypedRoute(encodeExecutionRoute(typed),this.manifest.settlementToken,asset.address,{blockTag:block.number});continue;}
       const route=m.routes[asset.address.toLowerCase()];if(!route?.length)throw new Error(`${asset.symbol} is in-kind only: no committed swap route`);
       await executor.validateRoute(route,this.manifest.settlementToken,asset.address,{blockTag:block.number});}
   }
@@ -393,13 +405,14 @@ export class LiveBackend {
     zeroOK(draft.revenue.minStrategyQuote,"minimum strategy quote");
     if((draft.revenue.accumulation+draft.revenue.retirement===0)!==(draft.revenue.minStrategyQuote===0n))throw new Error("Strategy threshold must be positive exactly when a strategy is enabled");
     const items:Array<{token:Address;spender:Address;amount:bigint}>=[],executor=new Contract(this.manifest.contracts.executor,EXECUTOR_ABI,this.provider);
+    if(basket.executionRoutes && (this.manifest.executionVersion !== 2 || draft.mode !== "withQuote")) throw new Error("Typed routes require a version 2 quote-funded deployment");
     for(let i=0;i<basket.assets.length;i++){
       const asset=basket.assets[i];
       if(sameAddress(asset,native.predictedToken))throw new Error("A portfolio cannot contain its own share token");
       if(this.manifest.venue==="clanker"){
         try {
           const eligibility=await assessClankerConstituent(this.provider,this.manifest,asset,block,basket.routes[i]);
-          if(!eligibility.route && (draft.mode==="withQuote" || basket.routes[i].length)){
+          if(!basket.executionRoutes && !eligibility.route && (draft.mode==="withQuote" || basket.routes[i].length)){
             throw new Error(`${eligibility.routeReason}. Use in-kind funding with an empty route or supply an active settlement route.`);
           }
         } catch(error){throw new Error(`Constituent ${asset}: ${errorMessage(error)}`);}
@@ -409,6 +422,7 @@ export class LiveBackend {
         else if(basket.routes[i].length)await executor.validateRoute(basket.routes[i],this.manifest.settlementToken,asset,{blockTag:block.number});
         else if(draft.mode==="withQuote")throw new Error("Quote-funded creation requires every nonquote constituent route");
       }
+      if(basket.executionRoutes) await executor.validateTypedRoute(encodeExecutionRoute(basket.executionRoutes[i]),this.manifest.settlementToken,asset,{blockTag:block.number});
       if(draft.mode==="inKind")items.push({token:asset,spender:this.manifest.contracts.factory,amount:basket.amounts[i]});
     }
     let method:string,args:unknown[];
@@ -418,7 +432,8 @@ export class LiveBackend {
     }else if(draft.mode==="withQuote"){
       if(draft.maxQuote===undefined||positive(draft.maxQuote,"maximum quote")<configuration.quoteBudget)throw new Error("Maximum quote must cover launch inventory funding plus basket acquisition");
       items.push({token:this.manifest.settlementToken,spender:this.manifest.contracts.factory,amount:draft.maxQuote});
-      method="createVaultWithQuote";args=[basket,configuration,draft.revenue,draft.maxQuote];
+      method=basket.executionRoutes ? "createVaultWithRoutes" : "createVaultWithQuote";
+      args=[basket.executionRoutes ? {assets:basket.assets,amounts:basket.amounts,routes:basket.executionRoutes.map(encodeExecutionRoute)} : basket,configuration,draft.revenue,draft.maxQuote];
     }else throw new Error("Unsupported creation mode");
     zeroOK(native.nativeValue,"native launch fee");
     const plan:PreparedAction={id:"",kind:"create",binding:{account:who,chainId:this.manifest.chainId,factory:this.manifest.contracts.factory,block,expiresAt,requestHash:hashValue(requested)},
@@ -429,6 +444,7 @@ export class LiveBackend {
   private validateBasket(input:Basket):Basket{
     const b=clone(input);
     if(!Array.isArray(b.assets)||b.assets.length===0||b.assets.length>10||b.assets.length!==b.amounts.length||b.routes.length!==b.assets.length)throw new Error("Basket must contain 1–10 assets and matching amounts/routes");
+    if(b.executionRoutes){if(b.executionRoutes.length!==b.assets.length)throw new Error("Typed route count differs from basket");b.executionRoutes=b.executionRoutes.map(parseExecutionRoute);}
     b.assets=b.assets.map(asAddress);
     b.assets.forEach((a,i)=>{if(i>0&&BigInt(a)<=BigInt(b.assets[i-1]))throw new Error("Basket assets must be strictly sorted and unique");positive(b.amounts[i],"basket amount");if(!Array.isArray(b.routes[i]))throw new Error("Invalid basket route");});
     return b;

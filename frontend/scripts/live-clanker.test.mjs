@@ -6,7 +6,7 @@ import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
-import { AbiCoder, concat, getCreate2Address, id, Interface, keccak256, MaxUint256, toBeHex, ZeroAddress, ZeroHash } from "ethers";
+import { AbiCoder, concat, getAddress, getCreate2Address, id, Interface, keccak256, MaxUint256, toBeHex, ZeroAddress, ZeroHash } from "ethers";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const require = createRequire(path.join(root, "package.json"));
@@ -435,5 +435,21 @@ test("Constituent provenance survives route failure and rejects inconsistent reg
   assert.equal(fusion.vault.toLowerCase(), A.vault);
   for (const invalid of [{ vaultToken: A.other }, { vaultFactory: A.other }, { isVault: false }, { funded: false }]) {
     await assert.rejects(() => assess({ vault: A.vault, ...invalid }, []), /Invalid Fusion token-to-vault registration/);
+  }
+});
+
+
+test("Typed basket requests bind protocol paths and reject legacy deployments or malformed routes", () => {
+  const d = draft(); d.mode = "withQuote"; d.maxQuote = d.quoteBudget + 100n;
+  d.basket = {assets:[A.token], amounts:[10n], routes:[[]], executionRoutes:[{kind:"v3",tokens:[A.quote,A.other,A.token],fees:[500,10000]}]};
+  const m = {...manifest,executionVersion:2};
+  const request = body(d), parsed = protocol.parseClankerPrepareRequest(request,m);
+  assert.deepEqual(parsed.config.basket.executionRoutes[0], {protocol:1,v4:[],tokens:[A.quote,A.other,A.token].map(getAddress),fees:[500,10000]});
+  assert.throws(() => protocol.parseClankerPrepareRequest(request,manifest), /version 2/);
+  const changed=structuredClone(request);changed.draft.basket.executionRoutes[0].fees[0]=3000;
+  assert.notEqual(protocol.parseClankerPrepareRequest(changed,m).requestHash,parsed.requestHash);
+  for(const mutate of [r=>r.tokens.pop(),r=>r.tokens.push(A.factory),r=>r.tokens[1]=r.tokens[0],r=>r.fees[0]=1.5,r=>r.kind="universal",r=>r.router=A.other]) {
+    const invalid=structuredClone(request);mutate(invalid.draft.basket.executionRoutes[0]);
+    assert.throws(()=>protocol.parseClankerPrepareRequest(invalid,m),protocol.ClankerInputError);
   }
 });

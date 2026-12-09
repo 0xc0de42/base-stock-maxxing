@@ -259,6 +259,10 @@ export interface CreateForm {
   dividendToken: "usd" | "self";
   minHold: string;
   minStrategy: string;
+  /** Live launch: desired creator shares bought in the native launch buy. */
+  creatorShares?: string;
+  /** Live launch: native opening anti-snipe schedule. */
+  antiSnipe?: boolean;
 }
 
 export interface CreatePlan {
@@ -290,7 +294,7 @@ export interface Backend extends MarketData, PortfolioOperations {
 }
 
 export interface MarketData {
-  load(account?: Address): Promise<Snapshot>;
+  load(account?: Address, signal?: AbortSignal): Promise<Snapshot>;
 }
 
 export interface PortfolioOperations {

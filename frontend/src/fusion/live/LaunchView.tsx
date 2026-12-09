@@ -4,10 +4,10 @@ import { getAddress, keccak256, randomBytes, toUtf8Bytes, hexlify } from "ethers
 import { Plus, Trash2 } from "lucide-react";
 import { Alert, Button } from "@/src/ui";
 import type { LiveUiContext } from "./LiveApp";
-import { amount, Field, Panel, PlanReview, ProgressNotice, Select, stringify } from "./components";
+import { amount, Field, Panel, ProgressNotice, Select } from "./components";
 import { errorMessage, formatTokenAmount, parseTokenAmount } from "./units";
 import { resolveAssetRoute } from "./selectedVenue";
-import type { Address, LaunchDraft, PoolKey, PreparedAction, Progress, TokenMeta } from "./types";
+import type { Address, LaunchDraft, PoolKey, Progress, TokenMeta } from "./types";
 
 interface BasketRow { token: TokenMeta; amount: string; verifiedRoute?: PoolKey[] | null }
 interface SearchAsset { token: Address; name: string | null; symbol: string | null; hidden: boolean }
@@ -35,7 +35,6 @@ export function LaunchView({ ctx }: { ctx: LiveUiContext }) {
   const [searchResults, setSearchResults] = useState<SearchAsset[]>([]);
   const [searchMessage, setSearchMessage] = useState("");
   const searchVersion = useRef(0);
-  const [plan, setPlan] = useState<PreparedAction>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<Progress>();
@@ -62,7 +61,7 @@ export function LaunchView({ ctx }: { ctx: LiveUiContext }) {
       try {
         const saved = JSON.parse(localStorage.getItem(key) || "null");
         if (saved?.form && Array.isArray(saved.rows) && saved.rows.length <= 10) {
-          setForm({ ...initial(), ...saved.form, authorizations: "" });
+          setForm({ ...initial(), ...saved.form, mode: "withQuote", authorizations: "" });
           setAutoMetadata(saved.autoMetadata === true);
           // Re-read metadata and routes; saved browser data cannot supply decimals or pool keys.
           const restored = await Promise.all(saved.rows.map((row: { token: TokenMeta; amount: string }) => readRow(getAddress(row.token.address) as Address, String(row.amount))));
@@ -77,7 +76,7 @@ export function LaunchView({ ctx }: { ctx: LiveUiContext }) {
     if (!loaded) return;
     try { localStorage.setItem(key, JSON.stringify({ form: { ...form, authorizations: "" }, rows, autoMetadata })); } catch { /* Optional local draft. */ }
   }, [form, rows, key, loaded, autoMetadata]);
-  const invalidate = () => { revision.current++; setPlan(undefined); setError(""); };
+  const invalidate = () => { revision.current++; setError(""); };
   const change = (patch: Partial<Form>) => {
     invalidate();
     setForm(previous => ({ ...previous, ...(autoMetadata && !("metadataURI" in patch) ? { metadataURI: "" } : {}), ...patch }));
@@ -87,7 +86,7 @@ export function LaunchView({ ctx }: { ctx: LiveUiContext }) {
   const addAsset = async (input = addressInput) => {
     if (busy || adding || !loaded) return;
     const version = ++revision.current;
-    setAdding(true); setError(""); setPlan(undefined);
+    setAdding(true); setError("");
     try {
       const address = getAddress(input) as Address;
       if (rows.length >= 10) throw new Error("A portfolio supports at most ten basket assets.");
@@ -143,7 +142,7 @@ export function LaunchView({ ctx }: { ctx: LiveUiContext }) {
       const authorizations = JSON.parse(form.authorizations);
       for (const name of ["authorization", "priceAttestation"]) if (authorizations[name]) venueOptions[name] = authorizations[name];
     }
-    return { name: form.name.trim(), symbol: form.symbol.trim().toUpperCase(), metadataURI: form.metadataURI.trim(), mode: form.mode,
+    return { name: form.name.trim(), symbol: form.symbol.trim().toUpperCase(), metadataURI: form.metadataURI.trim(), mode: "withQuote",
       seedShares: parseTokenAmount(form.seed, 18), minCreatorShares: parseTokenAmount(form.minCreator, 18), quoteBudget,
       maxQuote: form.mode === "withQuote" ? parseTokenAmount(form.maxQuote, quote.decimals) : undefined,
       basket: { assets: sorted.map(r => r.token.address), amounts, routes: sorted.map(r => route(r.token.address)) },
@@ -159,24 +158,6 @@ export function LaunchView({ ctx }: { ctx: LiveUiContext }) {
     try { await fn(version); } catch (e) { if (revision.current === version) setError(errorMessage(e)); }
     finally { if (revision.current === version) { setBusy(false); setProgress(undefined); } }
   };
-  const build = () => run(async version => { const salt = plan?.nativePlan?.launchConfig.salt; setPlan(undefined); setProgress({ stage: "validating", message: manifest.venue === "clanker" ? "Checking native policy and mining the final token address…" : "Resolving native launch settings and predicting the portfolio…" }); const next = await prepare(salt); if (revision.current === version) setPlan(next); });
-  const approve = () => run(async version => {
-    if (!plan) return;
-    setPlan(undefined);
-    await ctx.backend.approve(plan, p => { setProgress(p); ctx.progress(p, "approval"); });
-    // Preserve the native identity when only allowances changed; policy/expiry validation remains in the engine.
-    const refreshed = await ctx.backend.prepareLaunch(ctx.snapshot.account!, { ...draft(), salt: plan.nativePlan?.launchConfig.salt });
-    if (revision.current === version) setPlan(refreshed);
-    await ctx.refresh();
-  });
-  const execute = () => run(async version => {
-    if (!plan) return;
-    setPlan(undefined);
-    const result = await ctx.backend.executeLaunch(plan, p => { setProgress(p); ctx.progress(p, "create"); });
-    if (version === revision.current) setPlan(undefined);
-    localStorage.removeItem(key);
-    await ctx.completed(result, "create");
-  });
   const publishMetadata = () => run(async version => {
     if (!ctx.snapshot.account) throw new Error("Connect your wallet before publishing metadata.");
     if (!form.name.trim() || !form.symbol.trim()) throw new Error("Complete the name and symbol first.");
@@ -192,32 +173,63 @@ export function LaunchView({ ctx }: { ctx: LiveUiContext }) {
     const signature = await (await ctx.wallet.signer()).signMessage(message);
     const response = await fetch("/api/metadata", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ account, timestamp, nonce, signature, metadata }) });
     const result = await response.json(); if (!response.ok) throw new Error(result.error || "Metadata publishing failed.");
-    if (version === revision.current) { setForm(previous => ({ ...previous, metadataURI: result.uri })); setAutoMetadata(true); setPlan(undefined); }
+    if (version === revision.current) { setForm(previous => ({ ...previous, metadataURI: result.uri })); setAutoMetadata(true); }
   });
   const canPrepare = !!ctx.snapshot.account && !ctx.wallet.wrongNetwork;
   const selected = new Set(rows.map(r => r.token.address.toLowerCase()));
   const candidates = [...new Map([{ address: quote.address, label: quote.symbol }, ...(manifest.assets ?? []).map(a => ({ address: a.address, label: a.label || a.address })), ...ctx.snapshot.markets.map(m => ({ address: m.token.address, label: m.token.symbol }))].map(a => [a.address.toLowerCase(), a])).values()].filter(a => !selected.has(a.address.toLowerCase()));
   const field = (name: keyof Form, label: string, hint?: string) => <Field label={label} value={String(form[name])} hint={hint} disabled={busy} onChange={value => change({ [name]: value })} />;
-  return <fieldset disabled={adding || !loaded} className="min-w-0 space-y-4"><div><p className="text-xs font-bold uppercase tracking-widest text-lime-300">Create on {manifest.venue}</p><h1 className="mt-2 text-3xl font-black">Build a community market.</h1><p className="mt-2 text-sm text-neutral-500">Choose the basket, fund its initial outstanding shares, and review the native launch.</p></div>
-    <Panel title="1. Basket backing" className="space-y-4"><Select label="How to fund the basket" value={form.mode} disabled={busy} onChange={v => change({ mode: v as Form["mode"] })}><option value="withQuote">Acquire basket with {quote.symbol}</option><option value="inKind">Supply basket assets from my wallet</option></Select><p className="text-xs leading-5 text-neutral-500">Enter the total initial collateral quantities. All initial outstanding shares—including pool-held shares—are backed by this basket.</p>
+  const launch = () => run(async version => {
+    let next = await prepare();
+    if (next.blockers.length) throw new Error(next.blockers.map(blocker => blocker.message).join(", "));
+    if (next.simulation === "needs-approval") {
+      await ctx.backend.approve(next, progress => { setProgress(progress); ctx.progress(progress, "approval"); });
+      next = await prepare(next.nativePlan?.launchConfig.salt);
+    }
+    if (next.simulation !== "passed" || next.quoteOnly) throw new Error("The launch could not be simulated from the selected configuration.");
+    const result = await ctx.backend.executeLaunch(next, progress => { setProgress(progress); ctx.progress(progress, "create"); });
+    localStorage.removeItem(key);
+    if (version === revision.current) await ctx.completed(result, "create");
+  });
+  const selectedConfiguration = <Panel title="Selected configuration" className="space-y-3 border-lime-400/20">
+    <p className="text-sm text-neutral-400">The basket is acquired with {quote.symbol}. Launch preparation and simulation run automatically when you launch.</p>
+    <div className="grid gap-3 text-sm sm:grid-cols-2">
+      <div><p className="text-xs uppercase text-neutral-500">Basket funding</p><p className="font-semibold">{quote.symbol}</p></div>
+      <div><p className="text-xs uppercase text-neutral-500">Initial shares</p><p className="font-semibold">{form.seed} {form.symbol || "shares"}</p></div>
+      <div><p className="text-xs uppercase text-neutral-500">Creator minimum</p><p className="font-semibold">{form.minCreator} {form.symbol || "shares"}</p></div>
+      <div><p className="text-xs uppercase text-neutral-500">USDC purchase budget</p><p className="font-semibold">{form.quoteBudget} {quote.symbol}</p></div>
+      <div><p className="text-xs uppercase text-neutral-500">Maximum total spend</p><p className="font-semibold">{form.maxQuote} {quote.symbol}</p></div>
+      <div><p className="text-xs uppercase text-neutral-500">Fees</p><p className="font-semibold">Buy {form.buyFee}% · Sell {form.sellFee}%</p></div>
+      <div><p className="text-xs uppercase text-neutral-500">Holder allocation</p><p className="font-semibold">{form.holders}%</p></div>
+      <div><p className="text-xs uppercase text-neutral-500">Vault revenue</p><p className="font-semibold">{form.accumulation}% accumulation · {form.retirement}% retirement</p></div>
+      <div><p className="text-xs uppercase text-neutral-500">Strategy threshold</p><p className="font-semibold">{form.minStrategy} {quote.symbol}</p></div>
+      {manifest.venue === "clanker" && <div><p className="text-xs uppercase text-neutral-500">Opening anti-snipe</p><p className="font-semibold">{form.antiSnipe ? "Enabled" : "Disabled"}</p></div>}
+      {manifest.venue === "clanker" && <div><p className="text-xs uppercase text-neutral-500">Dividend threshold</p><p className="font-semibold">{form.minimumHolding} {form.symbol || "shares"}</p></div>}
+      {manifest.venue === "bankr" && <div><p className="text-xs uppercase text-neutral-500">Native pool shares</p><p className="font-semibold">{form.poolShares} {form.symbol || "shares"}</p></div>}
+      {manifest.venue === "bankr" && <div><p className="text-xs uppercase text-neutral-500">Curve / starting tick</p><p className="font-semibold">{form.curveId} · {form.startTick || "native default"}</p></div>}
+    </div>
+    <div className="border-t border-white/10 pt-3"><p className="mb-2 text-xs uppercase text-neutral-500">Basket assets</p><ul className="space-y-1 text-sm">{rows.map(row => <li key={row.token.address} className="flex justify-between gap-3"><span>{row.token.symbol}</span><span className="font-mono">{row.amount} · USDC route</span></li>)}</ul></div>
+  </Panel>;
+  return <fieldset disabled={adding || !loaded} className="min-w-0 space-y-4"><div><p className="text-xs font-bold uppercase tracking-widest text-lime-300">Create on {manifest.venue}</p><h1 className="mt-2 text-3xl font-black">Build a community market.</h1><p className="mt-2 text-sm text-neutral-500">Choose the basket and launch configuration. The app validates the selected values before signing.</p></div>
+    <Panel title="1. Basket backing" className="space-y-4"><p className="text-sm font-semibold text-lime-300">Fund basket with {quote.symbol}</p><p className="text-xs leading-5 text-neutral-500">Enter the total initial collateral quantities. All initial outstanding shares, including pool-held shares, are backed by this basket.</p>
       {candidates.length > 0 && <Select label="Add a configured asset or Fusion portfolio" value="" disabled={busy || adding || rows.length >= 10} onChange={v => { if (v) void addAsset(v); }}><option value="">Choose an asset</option>{candidates.map(a => <option key={a.address} value={a.address}>{a.label}</option>)}</Select>}
       <div className="flex items-end gap-2"><div className="min-w-0 flex-1"><Field label={`Search ${manifest.venue} assets`} value={search} disabled={busy || searching} onChange={value => setSearch(value.slice(0, 64))} placeholder="Name, symbol or token address" /></div><Button variant="outline" disabled={busy || searching} loading={searching} onClick={() => void searchAssets()}>Search</Button></div>
       {searchMessage && <p className="text-xs leading-5 text-neutral-400">{searchMessage}</p>}
       {searchResults.length > 0 && <div className="max-h-64 overflow-auto rounded-lg border border-white/10">{searchResults.map(asset => <div key={asset.token} className="flex items-center justify-between gap-2 border-b border-white/5 p-3 text-sm"><div className="min-w-0"><p className="truncate font-semibold">{asset.symbol || "ERC20"} · {asset.name || "Native launch"}</p><p className="truncate font-mono text-xs text-neutral-500">{asset.token}</p>{asset.hidden && <p className="text-xs text-amber-300">Hidden in the native catalog</p>}</div><Button variant="outline" size="sm" disabled={busy || selected.has(asset.token.toLowerCase()) || rows.length >= 10} onClick={() => void addAsset(asset.token)}>{selected.has(asset.token.toLowerCase()) ? "Added" : "Add"}</Button></div>)}</div>}
       <div className="flex items-end gap-2"><div className="flex-1"><Field label="Add ERC20 by Base address" value={addressInput} onChange={setAddressInput} disabled={busy || adding} placeholder="0x…" /></div><Button variant="outline" disabled={busy || adding || rows.length >= 10 || !addressInput} onClick={() => void addAsset()} aria-label="Add basket asset"><Plus className="h-4 w-4" /></Button></div>
-      <div className="space-y-3">{rows.map((row, i) => <div key={row.token.address} className="rounded-lg border border-white/10 p-3"><div className="flex items-end gap-3"><div className="flex-1"><Field label={`${row.token.symbol} · ${row.token.name}`} value={row.amount} disabled={busy} onChange={value => changeRows(rows.map((r, n) => n === i ? { ...r, amount: value } : r))} hint={`${row.token.decimals} decimals · ${row.token.address}`} /></div><Button variant="ghost" size="icon" disabled={busy} aria-label={`Remove ${row.token.symbol}`} onClick={() => changeRows(rows.filter((_, n) => n !== i))}><Trash2 className="h-4 w-4" /></Button></div>{row.token.address.toLowerCase() !== quote.address.toLowerCase() && !route(row.token.address).length && <p className="mt-2 text-xs text-amber-300">No configured execution route. Available for in-kind funding; settlement-token funding needs a reviewed route.</p>}</div>)}</div>
+      <div className="space-y-3">{rows.map((row, i) => <div key={row.token.address} className="rounded-lg border border-white/10 p-3"><div className="flex items-end gap-3"><div className="flex-1"><Field label={`${row.token.symbol} · ${row.token.name}`} value={row.amount} disabled={busy} onChange={value => changeRows(rows.map((r, n) => n === i ? { ...r, amount: value } : r))} hint={`${row.token.decimals} decimals · ${row.token.address}`} /></div><Button variant="ghost" size="icon" disabled={busy} aria-label={`Remove ${row.token.symbol}`} onClick={() => changeRows(rows.filter((_, n) => n !== i))}><Trash2 className="h-4 w-4" /></Button></div>{row.token.address.toLowerCase() !== quote.address.toLowerCase() && !route(row.token.address).length && <p className="mt-2 text-xs text-amber-300">No reviewed USDC route is available for this asset.</p>}</div>)}</div>
     </Panel>
-    <Panel title="2. Identity and metadata" className="space-y-4"><div className="grid gap-4 sm:grid-cols-2">{field("name", "Market name")}{field("symbol", "Symbol")}</div>{field("description", "Description")}{field("image", "Image URI", "Use an existing HTTPS or IPFS image.")}{field("website", "Website")}{field("metadataURI", "Metadata JSON URI", "Finalize the immutable disclosure before preparing the launch.")}{ctx.metadataUpload && <Button variant="outline" disabled={busy || !canPrepare} onClick={() => void publishMetadata()}>Publish metadata to IPFS</Button>}<details className="text-xs text-neutral-500"><summary className="cursor-pointer">Metadata format</summary><pre className="mt-2 overflow-auto">{stringify({ name: form.name, symbol: form.symbol, description: form.description, image: form.image, external_url: form.website })}</pre></details></Panel>
+    <Panel title="2. Identity and metadata" className="space-y-4"><div className="grid gap-4 sm:grid-cols-2">{field("name", "Market name")}{field("symbol", "Symbol")}</div>{field("description", "Description")}{field("image", "Image URI", "Use an existing HTTPS or IPFS image.")}{field("website", "Website")}{field("metadataURI", "Metadata JSON URI", "Finalize the immutable disclosure before launching.")}{ctx.metadataUpload && <Button variant="outline" disabled={busy || !canPrepare} onClick={() => void publishMetadata()}>Publish metadata to IPFS</Button>}</Panel>
     <Panel title="3. Supply and launch funding" className="space-y-4"><p className="text-sm text-neutral-400">Fixed total supply: {amount(BigInt(manifest.maxSupply), { decimals: 18, symbol: form.symbol || "shares" })}.</p><div className="grid gap-4 sm:grid-cols-2">{field("seed", "Initial outstanding shares")}{field("minCreator", "Minimum creator shares")}</div>
       {manifest.venue === "clanker" ? <Alert tone="warning">Clanker starts with the supply in native liquidity. Your launch budget must buy the unissued reserve plus the minimum creator allocation, separately from funding the basket. Large reserves can require a substantial purchase.</Alert> : <>{field("poolShares", "Initial native pool allocation (shares)")}<p className="text-xs leading-5 text-neutral-500">The remaining supply is allocated to the vault, which separates unissued inventory from creator shares. Native launchpad allocation limits apply.</p></>}
       {field("quoteBudget", manifest.venue === "clanker" ? `Inventory purchase budget (${quote.symbol})` : `Optional initial buy (${quote.symbol})`)}
       {manifest.venue === "bankr" && field("devBuyMinOut", "Minimum shares from optional initial buy")}
       {form.mode === "withQuote" && field("maxQuote", `Maximum total spend (${quote.symbol})`, "Covers the basket acquisition and native purchase budget. Unspent settlement tokens are refunded.")}
-      {manifest.venue === "bankr" && <>{field("startFdvUsd", "Initial market cap in USD (optional)", "Leave empty to use the native launchpad/curve default, resolved by the planner.")}<details className="space-y-3 text-sm text-neutral-400"><summary className="cursor-pointer">Advanced launchpad inputs</summary>{field("curveId", "Native curve ID")}{field("startTick", "Explicit starting tick (optional)", "Overrides the market-cap input; full native resolution must accept it.")}<label className="block space-y-2"><span>Launch authorization / price attestation, when required</span><textarea value={form.authorizations} disabled={busy} onChange={e => change({ authorizations: e.target.value })} placeholder={'{"authorization": {...}, "priceAttestation": {...}}'} className="h-28 w-full rounded-md border border-neutral-700 bg-black p-3 font-mono text-xs" /></label></details></>}
+      {manifest.venue === "bankr" && <>{field("startFdvUsd", "Initial market cap in USD (optional)", "Leave empty to use the native launchpad/curve default, resolved by the planner.")}{field("curveId", "Native curve ID")}{field("startTick", "Explicit starting tick (optional)", "Overrides the market-cap input; full native resolution must accept it.")}<label className="block space-y-2"><span>Launch authorization / price attestation, when required</span><textarea value={form.authorizations} disabled={busy} onChange={e => change({ authorizations: e.target.value })} placeholder={'{"authorization": {...}, "priceAttestation": {...}}'} className="h-28 w-full rounded-md border border-neutral-700 bg-black p-3 font-mono text-xs" /></label></>}
     </Panel>
     <Panel title="4. Fees and community revenue" className="space-y-4"><div className="grid gap-4 sm:grid-cols-2">{field("buyFee", "Native buy fee (%)")}{field("sellFee", "Native sell fee (%)")}{field("holders", "Holder allocation (%)", "Share of the applicable native creator-side remainder.")}{manifest.venue === "bankr" ? field("autoLp", "Native automatic LP allocation (%)") : field("minimumHolding", "Minimum shares to earn dividends")}</div><p className="text-xs leading-5 text-neutral-500">Native fees are permanent. Native protocol allocations apply before the revenue that reaches Fusion.</p>{manifest.venue === "clanker" && <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={form.antiSnipe} disabled={busy} onChange={e => change({ antiSnipe: e.target.checked })} />Enable the native opening anti-snipe schedule</label>}<div className="grid gap-4 sm:grid-cols-3">{field("accumulation", "Net vault revenue to accumulation (%)")}{field("retirement", "Net vault revenue to retirement (%)")}{field("minStrategy", `Minimum strategy cash (${quote.symbol})`)}</div><p className="text-xs text-neutral-500">The remaining net vault revenue belongs to the creator. Retirement returns shares to inventory; it does not burn the fixed supply.</p></Panel>
+    {selectedConfiguration}
     {error && <Alert tone="danger">{error}</Alert>}<ProgressNotice progress={progress} />
-    <div className="flex flex-wrap gap-3">{canPrepare ? <Button loading={busy} disabled={busy || adding || !rows.length} onClick={() => void build()}>Prepare and simulate launch</Button> : <Button onClick={() => void (ctx.wallet.wrongNetwork ? ctx.wallet.switchChain() : ctx.wallet.connect()).catch(e => ctx.notify(errorMessage(e)))}>{ctx.wallet.wrongNetwork ? "Switch network" : "Connect wallet"}</Button>}<Button variant="ghost" disabled={busy} onClick={() => { invalidate(); setForm(initial()); setRows([]); setAutoMetadata(false); localStorage.removeItem(key); }}>Reset draft</Button></div>
-    {plan && <PlanReview plan={plan} snapshot={ctx.snapshot} busy={busy} onApprove={() => void approve()} onExecute={() => void execute()} onRefresh={() => void build()} />}
+    <div className="flex flex-wrap gap-3">{canPrepare ? <Button loading={busy} disabled={busy || adding || !rows.length} onClick={() => void launch()}>Launch portfolio</Button> : <Button onClick={() => void (ctx.wallet.wrongNetwork ? ctx.wallet.switchChain() : ctx.wallet.connect()).catch(e => ctx.notify(errorMessage(e)))}>{ctx.wallet.wrongNetwork ? "Switch network" : "Connect wallet"}</Button>}<Button variant="ghost" disabled={busy} onClick={() => { invalidate(); setForm(initial()); setRows([]); setAutoMetadata(false); localStorage.removeItem(key); }}>Reset draft</Button></div>
   </fieldset>;
 }

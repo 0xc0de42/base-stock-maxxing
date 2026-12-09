@@ -87,7 +87,7 @@ test("preparation rejects public chain manifests before reading or submitting", 
   await assert.rejects(prepareOriginalLaunch({ manifest: { chainId: 8453, venue: "clanker" } }, address(1), form, funding), /local Clanker V5 fork/);
 });
 
-test("both factory launch methods recover after reload only with matching receipt-block evidence", async t => {
+test("legacy and typed factory launches recover after reload only with matching receipt-block evidence", async t => {
   const load = async name => new Interface(JSON.parse(await readFile(`src/fusion/live/abis/${name}.json`, "utf8")));
   const factory = await load("FusionFactory"), vault = await load("FusionVault");
   const erc = new Interface(["function balanceOf(address) view returns(uint256)"]);
@@ -104,6 +104,7 @@ test("both factory launch methods recover after reload only with matching receip
   const config = [draft.name, draft.symbol, draft.metadataURI, blockHash, cap, draft.seedShares, draft.minCreatorShares, draft.quoteBudget, 1000n, "0x1234"];
   const tx = { hash, from: creator, to: registry, chainId: 31337n, blockHash, blockNumber: 77, data: "0x" };
   let shortfall = 0n;
+  let storedFee = 3000;
   let canonicalHash = blockHash;
   const provider = {
     getTransactionReceipt: async () => receipt,
@@ -121,6 +122,7 @@ test("both factory launch methods recover after reload only with matching receip
       const call = iface.parseTransaction({ data: tx.data });
       const output = { predictVault: [createdVault], vaultOf: [createdVault], isVault: [true], token: [share], constituents: [draft.basket.assets],
         inventory: [100n], outstandingSupply: [draft.seedShares], balanceOf: [one], pool };
+      if(call.name === "executionRoute") return iface.encodeFunctionResult(call.name,[{protocol:1,v4:[],tokens:[quote.address,call.args[0]],fees:[storedFee]}]);
       const values = call.name === "collateralBalance"
         ? [draft.basket.amounts[draft.basket.assets.indexOf(call.args[0].toLowerCase())] - shortfall] : output[call.name];
       return iface.encodeFunctionResult(call.name, values);
@@ -148,10 +150,10 @@ test("both factory launch methods recover after reload only with matching receip
     await reconcileActivity(backend, ...scope);
     return readActivity(activityKey(...scope))[0].status;
   }
-  for (const method of ["createVaultInKind", "createVaultWithQuote"]) {
+  for (const method of ["createVaultInKind", "createVaultWithQuote", "createVaultWithRoutes"]) {
     recordLaunchProgress(...scope, "create", { hash });
-    const data = factory.encodeFunctionData(method, [draft.basket, config, draft.revenue,
-      ...(method === "createVaultWithQuote" ? [draft.maxQuote] : [])]);
+    const data = factory.encodeFunctionData(method, [method === "createVaultWithRoutes" ? {...draft.basket,routes:draft.basket.assets.map(asset=>({protocol:1,v4:[],tokens:[quote.address,asset],fees:[3000]}))} : draft.basket, config, draft.revenue,
+      ...(method !== "createVaultInKind" ? [draft.maxQuote] : [])]);
     tx.data = "0x";
     assert.equal(await refresh(), "mined", "missing calldata");
     tx.data = data;
@@ -164,6 +166,9 @@ test("both factory launch methods recover after reload only with matching receip
     canonicalHash = "0x" + "cd".repeat(32);
     assert.equal(await refresh(), "mined", "receipt block replaced");
     canonicalHash = blockHash;
+    if(method === "createVaultWithRoutes") {
+      storedFee=500; assert.equal(await refresh(),"mined","stored execution route differs"); storedFee=3000;
+    }
     assert.equal(await refresh(), "confirmed");
     assert.deepEqual(Object.keys(readActivity(activityKey(...scope))[0]).sort(), ["at", "block", "hash", "kind", "status"]);
   }

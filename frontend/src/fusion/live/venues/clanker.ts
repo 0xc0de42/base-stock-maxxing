@@ -88,9 +88,13 @@ async function dividendState(context: VenueContext, token: Address, supplied?: B
     receiver: String(receiver) as Address, claimable: BigInt(claimable), disabled: false };
 }
 
-export const clankerVenue: VenueAdapter = {
+export class ClankerPreparationError extends Error {
+  constructor(message: string, readonly code: string | undefined) { super(message); }
+}
+
+export const clankerVenue = {
   venue: "clanker",
-  async prepareLaunch(context, draft): Promise<NativeLaunchPlan> {
+  async prepareLaunch(context, draft, endpoint = "/api/clanker/prepare"): Promise<NativeLaunchPlan> {
     requireBinding(context.manifest.venue === "clanker", "Wrong deployment for Clanker preparation.");
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 55_000);
@@ -99,12 +103,12 @@ export const clankerVenue: VenueAdapter = {
         ? { ...draft, venueOptions: { ...draft.venueOptions,
           miningStartNonce: BigInt(`0x${Array.from(randomBytes(16), byte => byte.toString(16).padStart(2, "0")).join("")}`).toString() } }
         : draft;
-      const response = await fetch("/api/clanker/prepare", { method: "POST", credentials: "same-origin",
+      const response = await fetch(endpoint, { method: "POST", credentials: "same-origin",
         headers: { "content-type": "application/json" }, cache: "no-store", signal: controller.signal,
         body: clankerJson({ creator: context.account, expectedFactory: context.manifest.contracts.factory,
           chainId: context.manifest.chainId, draft: finalized }) });
       const value = await response.json();
-      if (!response.ok) throw new Error(value.error?.message || "Clanker launch preparation failed.");
+      if (!response.ok) throw new ClankerPreparationError(value.error?.message || "Clanker launch preparation failed.", value.error?.code);
       const plan = hydrateClankerPlan(value.plan, context.manifest, context.account, draft);
       const snapshot = await context.provider.getBlock(plan.block.number);
       requireBinding(snapshot?.hash === plan.block.hash, "Launch snapshot changed; prepare again.");
@@ -139,4 +143,4 @@ export const clankerVenue: VenueAdapter = {
     return { to: state.tracker, value: 0n,
       data: new Interface(DIVIDEND).encodeFunctionData("withdrawDividendsFor", [context.account, false]) as `0x${string}` };
   },
-};
+} satisfies VenueAdapter;

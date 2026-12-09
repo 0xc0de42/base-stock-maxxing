@@ -1,182 +1,180 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Alert, Button } from "@/src/ui";
 import { recordLaunchProgress, upsertActivity } from "./activity";
 import type { CreateForm } from "../core";
 import type { LiveBackend } from "./backend";
-import { Field, Panel, ProgressNotice, Select } from "./components";
-import { prepareOriginalLaunch, reprepareApprovedLaunch, verifyOriginalLaunch, type LaunchFunding, type OriginalLaunchReview as Review } from "./originalLaunch";
+import { ProgressNotice } from "./components";
+import { identityMetadata, metadataUri } from "./launchMetadata";
+import { estimateLaunchGas, quoteLaunchBudget } from "./launchQuote";
+import { creatorTargets, prepareOriginalLaunch, reprepareApprovedLaunch, verifyOriginalLaunch,
+  type LaunchFunding, type OriginalLaunchReview as Review } from "./originalLaunch";
 import type { Address, ExecutionResult, LiveSnapshot, Progress } from "./types";
-import { errorMessage, formatTokenAmount, parseTokenAmount, sameAddress } from "./units";
+import { errorMessage, formatTokenAmount, sameAddress } from "./units";
 
 interface Props {
   backend: LiveBackend;
   snapshot: LiveSnapshot;
   form: CreateForm;
+  assetSymbols?: Record<string, string>;
   account?: Address;
   wrongNetwork: boolean;
   onConfirmed(result: ExecutionResult): Promise<void> | void;
   onProgress?(progress: Progress, kind: "create" | "approval"): void;
+  // When set, the host renders the launch button itself (e.g. in its wizard footer).
+  onAction?(action: LaunchAction | undefined): void;
 }
-type Reviewed = Review & { gas?: bigint; gasCost?: bigint };
-async function estimate(backend: LiveBackend, review: Review): Promise<Reviewed> {
-  const { plan } = review;
-  if (plan.simulation !== "passed") return review;
-  const [gas, fees] = await Promise.all([backend.provider.estimateGas({ ...plan.transaction, from: plan.binding.account }),
-    backend.provider.getFeeData()]);
-  const unitFee = fees.maxFeePerGas ?? fees.gasPrice;
-  return { ...review, gas, gasCost: unitFee === null ? undefined : gas * unitFee };
-}
-
-const emptyFunding: LaunchFunding = { mode: "inKind", reserveBudget: "", minimumCreatorShares: "", metadataURI: "", antiSnipeEnabled: false };
-
-function draftAmount(value: unknown, decimals: number, below?: string): string {
-  if (typeof value !== "string" || value.length > 128) return "";
-  try {
-    const raw = parseTokenAmount(value, decimals);
-    return raw > 0n && (below === undefined || raw < parseTokenAmount(below, decimals)) ? value.trim() : "";
-  } catch { return ""; }
-}
-
-function validatedFunding(value: unknown, decimals: number, seed: string): LaunchFunding {
-  if (!value || typeof value !== "object") return emptyFunding;
-  const draft = value as Partial<Record<keyof LaunchFunding, unknown>>;
-  const uri = draft.metadataURI;
-  return {
-    mode: draft.mode === "withQuote" ? "withQuote" : "inKind",
-    reserveBudget: draftAmount(draft.reserveBudget, decimals),
-    minimumCreatorShares: draftAmount(draft.minimumCreatorShares, 18, seed),
-    metadataURI: typeof uri === "string" && uri.length <= 2048 && /^(ipfs|https):\/\/[^\s]+$/i.test(uri.trim()) ? uri.trim() : "",
-    antiSnipeEnabled: draft.antiSnipeEnabled === true,
-  };
-}
+export interface LaunchAction { run(): void; disabled: boolean; busy: boolean }
+type Quoted = Review & { funding: LaunchFunding; budget: bigint; creatorShares: bigint; minCreatorShares: bigint;
+  gas?: bigint; gasCost?: bigint };
+// Generic planner caveats; the summary shows the quoted cost instead.
+const QUIET_WARNINGS = new Set(["ADDITIONAL_PURCHASE_COST", "FRESH_SIMULATION_REQUIRED", "LARGE_RESERVE_PURCHASE", "NATIVE_LIMITS", "LOCAL_MOCK_ONLY"]);
 
 // Mount at the original form's review step. Scope wallet-bound results to the same
 // backend, original form revision and wallet identity, including network switches.
 export function OriginalLaunchReview(props: Props) {
   const { backend, snapshot, account, wrongNetwork, form } = props;
+  const metadata = useMemo(() => metadataUri(identityMetadata(form)), [form]);
   if (!account || wrongNetwork || backend.manifest.chainId !== 31337 || snapshot.chainId !== 31337
     || !snapshot.account || !sameAddress(account, snapshot.account) || !sameAddress(snapshot.factory, backend.manifest.contracts.factory))
     return <Alert tone="warning">Connect the review wallet on the configured local fork.</Alert>;
-  const storageKey = `fusion:launch-funding:v1:${snapshot.chainId}:${snapshot.factory.toLowerCase()}:${account.toLowerCase()}`;
-  return <FundingReview key={JSON.stringify([storageKey, snapshot.quote.decimals, { ...form, imagePreview: undefined }])}
-    {...props} account={account} storageKey={storageKey} />;
+  const scope = `${snapshot.chainId}:${snapshot.factory.toLowerCase()}:${account.toLowerCase()}`;
+  return <LaunchSummary key={JSON.stringify([scope, snapshot.quote.decimals, { ...form, imagePreview: metadata }])}
+    {...props} account={account} metadataURI={metadata} />;
 }
 
-function FundingReview({ backend, snapshot, account, form, onConfirmed, onProgress, storageKey }: Props & { account: Address; storageKey: string }) {
-  const [funding, setFunding] = useState<LaunchFunding>(() => {
-    try {
-      return validatedFunding(JSON.parse(window.localStorage.getItem(storageKey) ?? "null"), snapshot.quote.decimals, form.seed);
-    } catch { return emptyFunding; }
-  });
-  const [review, setReview] = useState<Reviewed>();
+function LaunchSummary({ backend, snapshot, account, form, assetSymbols, onConfirmed, onProgress, onAction, metadataURI }:
+  Props & { account: Address; metadataURI: string }) {
+  const [review, setReview] = useState<Quoted>();
   const [progress, setProgress] = useState<Progress>();
   const [error, setError] = useState("");
   const [mined, setMined] = useState<ExecutionResult>();
   const [busy, setBusy] = useState(false);
   const locked = useRef(false);
   const active = useRef(false);
-  useEffect(() => { active.current = true; return () => { active.current = false; }; }, []);
   const currentBackend = useRef(backend);
   currentBackend.current = backend;
-  const owner = useRef<LiveBackend>(undefined);
-  const visible = owner.current === backend ? review : undefined;
-  const change = (patch: Partial<LaunchFunding>) => {
-    const next = { ...funding, ...patch };
-    setFunding(next); setReview(undefined); setError("");
-    try {
-      window.localStorage.setItem(storageKey, JSON.stringify(validatedFunding(next, snapshot.quote.decimals, form.seed)));
-    } catch { /* Keep the draft editable when browser storage is unavailable. */ }
-  };
-  const run = async (action: "prepare" | "approve" | "execute") => {
-    if (locked.current || mined) return;
-    const current = () => active.current && currentBackend.current === backend;
+  const current = () => active.current && currentBackend.current === backend;
+  const symbol = snapshot.quote.symbol, decimals = snapshot.quote.decimals;
+  const units = (raw: bigint) => `${formatTokenAmount(raw, decimals)} ${symbol}`;
+
+  // Quote the reserve-and-creator purchase from a first preparation, then prepare
+  // again with that budget and the same mined salt.
+  // Dev-mode effects run twice per mount; start the quote only once per mounted summary.
+  const quoting = useRef(false);
+  useEffect(() => {
+    active.current = true;
+    if (quoting.current) return () => { active.current = false; };
+    quoting.current = true;
+    void (async () => {
+      locked.current = true; setBusy(true);
+      try {
+        const targets = creatorTargets(form, BigInt(backend.manifest.maxSupply));
+        const base = { mode: "withQuote" as const, metadataURI, antiSnipeEnabled: form.antiSnipe === true,
+          minimumCreatorShares: formatTokenAmount(targets.minCreatorShares, 18) };
+        setProgress({ stage: "validating", message: "Preparing the launch…" });
+        const first = await prepareOriginalLaunch(backend, account, form, { ...base, reserveBudget: formatTokenAmount(1n, decimals) });
+        if (!current()) return;
+        const salt = first.plan.nativePlan?.launchConfig.salt;
+        if (!salt) throw new Error("Native launch preparation returned no salt.");
+        setProgress({ stage: "simulating", message: "Quoting the reserve and creator share purchase…" });
+        const budget = await quoteLaunchBudget(backend, first.plan, targets.purchaseTarget);
+        if (!current()) return;
+        const funding = { ...base, reserveBudget: formatTokenAmount(budget, decimals) };
+        const next = await prepareOriginalLaunch(backend, account, form, funding, salt);
+        if (!current()) return;
+        setProgress({ stage: "simulating", message: "Estimating gas…" });
+        const gas = await estimateLaunchGas(backend, next.plan).catch(() => undefined);
+        if (!current()) return;
+        setReview({ ...next, funding, budget, creatorShares: targets.creatorShares, minCreatorShares: targets.minCreatorShares,
+          gas: gas?.gas, gasCost: gas?.cost });
+      } catch (e) { if (current()) setError(errorMessage(e)); }
+      finally { locked.current = false; if (active.current) { setBusy(false); setProgress(undefined); } }
+    })();
+    return () => { active.current = false; };
+  }, []); // Remounted by the parent key whenever the form, wallet or deployment changes.
+
+  const run = async () => {
+    if (locked.current || mined || !review) return;
+    let action: "create" | "approval" = "create";
     const report = (p: Progress) => {
       // LiveBackend confirms the event before this component checks receipt-block state.
-      recordLaunchProgress(snapshot.chainId, snapshot.factory, account, action === "approve" ? "approval" : "create", p);
-      if (current() && (action !== "execute" || p.stage !== "success")) {
-        setProgress(p); onProgress?.(p, action === "approve" ? "approval" : "create");
+      recordLaunchProgress(snapshot.chainId, snapshot.factory, account, action, p);
+      if (current() && (action !== "create" || p.stage !== "success")) {
+        setProgress(p); onProgress?.(p, action);
       }
     };
-    locked.current = true; setBusy(true); setError(""); setReview(undefined);
+    locked.current = true; setBusy(true); setError("");
     try {
-      let next: Review;
-      if (action === "prepare") {
-        report({ stage: "validating", message: "Reading constituent prices and preparing the native launch…" });
-        next = await prepareOriginalLaunch(backend, account, form, funding);
-      } else {
-        if (!visible || (await backend.provider.getBlock(visible.block.number))?.hash !== visible.block.hash)
-          throw new Error("Pricing block changed. Prepare a fresh review.");
-        if (!current()) return;
-        if (action === "execute") {
-          const result = await backend.executeLaunch(visible.plan, report);
-          if (current()) setMined(result);
-          await verifyOriginalLaunch(backend, visible.plan, result);
-          upsertActivity(snapshot.chainId, snapshot.factory, account, { hash: result.hash, kind: "create", status: "confirmed",
-            at: Date.now(), block: result.blockNumber }, result.replacedHash);
-          if (current()) {
-            onProgress?.({ stage: "success", hash: result.hash, transactionStatus: "confirmed" }, "create");
-            await onConfirmed(result);
-          }
-          return;
-        }
-        next = await reprepareApprovedLaunch(backend, visible, report);
+      report({ stage: "validating", message: "Checking launch configuration…" });
+      let next = await prepareOriginalLaunch(backend, account, form, review.funding, review.plan.nativePlan?.launchConfig.salt);
+      if (!current()) return;
+      if (next.plan.simulation === "needs-approval") {
+        action = "approval";
+        next = await reprepareApprovedLaunch(backend, next, report);
       }
-      const refreshed = await estimate(backend, next);
-      if (current()) { owner.current = backend; setReview(refreshed); }
+      if (!current()) return;
+      if (next.plan.blockers.length || next.plan.simulation !== "passed")
+        throw new Error(next.plan.blockers.map(blocker => blocker.message).join(", ") || "Launch simulation failed.");
+      action = "create";
+      const result = await backend.executeLaunch(next.plan, report);
+      if (current()) setMined(result);
+      await verifyOriginalLaunch(backend, next.plan, result);
+      upsertActivity(snapshot.chainId, snapshot.factory, account, { hash: result.hash, kind: "create", status: "confirmed",
+        at: Date.now(), block: result.blockNumber }, result.replacedHash);
+      if (current()) {
+        onProgress?.({ stage: "success", hash: result.hash, transactionStatus: "confirmed" }, "create");
+        await onConfirmed(result);
+      }
     } catch (e) { if (current()) setError(errorMessage(e)); }
     finally { locked.current = false; if (active.current) { setBusy(false); setProgress(undefined); } }
   };
-  const symbol = snapshot.quote.symbol;
-  const units = (raw: bigint) => formatTokenAmount(raw, snapshot.quote.decimals) + " " + symbol;
-  return <Panel title="Review V5 launch" className="space-y-4">
-    <fieldset disabled={busy || !!mined} className="space-y-3">
-      <Select label="Basket funding" value={funding.mode} onChange={mode => change({ mode: mode as LaunchFunding["mode"] })}>
-        <option value="inKind">Supply basket assets from wallet</option><option value="withQuote">Acquire basket with {symbol}</option>
-      </Select>
-      <button type="button" className="text-sm underline" onClick={() => {
-        const metadata = {
-          name: form.name.trim(), symbol: form.symbol.trim().toUpperCase(),
-          description: form.description, image: form.image || form.imagePreview,
-          external_url: form.website,
-          links: Object.fromEntries((["website", "twitter", "telegram", "github", "youtube", "debox"] as const)
-            .filter(key => form[key]).map(key => [key, form[key]])),
-        };
-        const url = URL.createObjectURL(new Blob([JSON.stringify(metadata, null, 2)], { type: "application/json" }));
-        const link = document.createElement("a");
-        link.href = url;
-        link.download = "portfolio-metadata.json";
-        link.click();
-        setTimeout(() => URL.revokeObjectURL(url), 1000);
-      }}>Download identity metadata</button>
-      <Field label="Finalized metadata JSON URI" value={funding.metadataURI} onChange={metadataURI => change({ metadataURI })} placeholder="ipfs://… or https://…" />
-      <Field label={`Reserve and creator share purchase budget (${symbol})`} value={funding.reserveBudget} onChange={reserveBudget => change({ reserveBudget })} />
-      <Field label="Minimum creator shares" value={funding.minimumCreatorShares} onChange={minimumCreatorShares => change({ minimumCreatorShares })} />
-      <label><input type="checkbox" checked={funding.antiSnipeEnabled} onChange={e => change({ antiSnipeEnabled: e.target.checked })} /> Enable native opening anti-snipe schedule</label>
-      <p>Native taxes are permanent. V5 sets initial pool liquidity. {Number(form.dividends) > 0 && `Holder rewards pay in ${symbol} (${snapshot.quote.address}).`}</p>
-      <Button disabled={busy || !!mined} onClick={() => void run("prepare")}>Prepare launch review</Button>
-    </fieldset>
+
+  const runRef = useRef(run);
+  runRef.current = run;
+  const disabled = busy || !!mined || !review || review.plan.blockers.length > 0;
+  useEffect(() => {
+    onAction?.({ run: () => void runRef.current(), disabled, busy });
+  }, [onAction, disabled, busy]);
+  useEffect(() => () => onAction?.(undefined), [onAction]);
+
+  const plan = review?.plan;
+  const needsApproval = plan?.approvals.some(a => a.allowance < a.amount);
+  const shares = (raw: bigint) => `${formatTokenAmount(raw, 18)} ${form.symbol.trim().toUpperCase() || "shares"}`;
+  const configuration: Array<[string, string]> = [
+    ["Name", form.name], ["Symbol", form.symbol.trim().toUpperCase()], ["Metadata", metadataURI],
+    ["Initial outstanding shares", form.seed], ["Initial backing per share", `${form.nav} ${symbol}`],
+    ["Creator allocation", review ? `${shares(review.creatorShares)} (at least ${shares(review.minCreatorShares)})` : form.creatorShares || "—"],
+    ["Buy fee", `${form.buyTax}%`], ["Sell fee", `${form.sellTax}%`],
+    ["Holder allocation", `${form.dividends}%`], ["Dividend threshold", `${form.minHold}%`],
+    ["Accumulation", `${form.acc}%`], ["Retirement", `${form.ret}%`],
+    ["Strategy threshold", `${form.minStrategy} ${symbol}`],
+    ["Opening anti-snipe", form.antiSnipe ? "Enabled" : "Disabled"], ["Slippage", `${form.slippage}%`],
+  ];
+  const row = (label: string, value: string, strong?: boolean) => <div key={label} className="flex justify-between gap-4 py-2">
+    <dt className={strong ? "font-semibold" : undefined}>{label}</dt>
+    <dd className={strong ? "break-all text-right font-black" : "break-all text-right"}>{value}</dd></div>;
+  return <div className="space-y-4">
+    <dl className="divide-y divide-white/10 text-sm">
+      {configuration.map(([label, value]) => row(label, value))}
+      {form.picks.map(pick => row(assetSymbols?.[pick.asset.toLowerCase()] || pick.asset, `${pick.weight}%`))}
+    </dl>
+    {review && plan && <dl className="divide-y divide-white/10 border-t border-white/10 pt-2 text-sm">
+      {row("Basket backing", `${units(review.backingBudget)} (up to ${units(review.basketCap)})`)}
+      {row("Reserve and creator share purchase", units(review.budget))}
+      {review.draft.maxQuote !== undefined && row(`Total ${symbol} cost (maximum)`, units(review.draft.maxQuote), true)}
+      {plan.transaction.value > 0n && row("Native launch fee", `${formatTokenAmount(plan.transaction.value, 18)} ETH`)}
+      {row("Estimated gas", review.gas === undefined ? "Unavailable at this block"
+        : `${review.gas.toLocaleString()} units${review.gasCost === undefined ? "" : ` · ~${Number(formatTokenAmount(review.gasCost, 18)).toPrecision(3)} ETH`}`)}
+    </dl>}
+    {review && needsApproval && <p className="text-xs text-[#9BA19A]">Launching first asks you to approve {symbol}; that approval's gas is separate.</p>}
+    {plan?.warnings.filter(w => !QUIET_WARNINGS.has(w.code)).map((w, i) => <Alert key={i} tone="warning">{w.message}</Alert>)}
+    {plan?.blockers.map((b, i) => <Alert key={i} tone="danger">{b.message}</Alert>)}
     <ProgressNotice progress={progress} />
-    {mined && <p>Launch receipt {mined.hash} · block {mined.blockNumber}</p>}
+    {mined && <p className="break-all text-sm">Launch receipt {mined.hash} · block {mined.blockNumber}</p>}
     {error && <Alert tone="danger">{error}</Alert>}
-    {visible && <div className="space-y-3 break-words text-sm">
-      <p>Initial basket targets at block {visible.block.number}. Weights apply at launch. Spot marks exclude execution fees and price impact.</p>
-      <ul>{visible.rows.map(r => <li key={r.address}>{formatTokenAmount(r.weightBps, 2)}% · {formatTokenAmount(r.amount, r.token.decimals)} {r.token.symbol} · {r.address} · {r.executionRoute ? "Settlement route validated" : "In-kind only"}</li>)}</ul>
-      <p>Backing target {units(visible.backingBudget)}. Reserve purchase budget {units(visible.draft.quoteBudget)} for {formatTokenAmount(visible.reserveShares, 18)} reserve shares plus at least {funding.minimumCreatorShares} creator shares.</p>
-      {visible.draft.maxQuote !== undefined && <p>Basket cap {units(visible.basketCap)} including {form.slippage}% slippage. Total settlement cap {units(visible.draft.maxQuote)}.</p>}
-      <p>Native launch fee {formatTokenAmount(visible.plan.transaction.value, 18)} ETH. {visible.gas === undefined ? "Gas estimate available after funded simulation." : `Estimated launch gas ${visible.gas} units${visible.gasCost === undefined ? "" : " (" + formatTokenAmount(visible.gasCost, 18) + " ETH at the sampled fee rate)"}. Approval gas is separate.`}</p>
-      <p>{visible.draft.name} ({visible.draft.symbol}) · metadata {visible.draft.metadataURI}</p>
-      <p>Permanent buy fee {form.buyTax}% · sell fee {form.sellTax}%. Holder allocation {form.dividends}% of creator-side fees.
-        The vault sends {visible.draft.revenue.accumulation}/{visible.draft.revenue.denominator} of its receipts to accumulation and {visible.draft.revenue.retirement}/{visible.draft.revenue.denominator} to retirement.
-        {visible.draft.revenue.minStrategyQuote > 0n && ` Strategy threshold ${units(visible.draft.revenue.minStrategyQuote)}.`}</p>
-      <p>Predicted vault {visible.plan.nativePlan?.predictedVault}<br />Predicted token {visible.plan.nativePlan?.predictedToken}</p>
-      {visible.minimumHolding > 0n && <p>Dividend eligibility requires {formatTokenAmount(visible.minimumHolding, 18)} shares. {visible.minimumHolding > visible.draft.seedShares ? "This exceeds the entire initial outstanding supply." : visible.minimumHolding > visible.draft.minCreatorShares ? "The minimum creator allocation is below the eligibility threshold." : ""} {visible.minimumHolding <= visible.draft.seedShares && visible.minimumHolding * 20n > visible.draft.seedShares && "The threshold exceeds 5% of initial outstanding shares."}</p>}
-      <ul>{visible.plan.approvals.map(a => <li key={a.token.address}>Wallet funding {formatTokenAmount(a.amount, a.token.decimals)} {a.token.symbol} · spender {a.spender} · {a.allowance < a.amount ? "approval needed" : "approved"}</li>)}</ul>
-      {visible.plan.warnings.map((w, i) => <Alert key={i} tone="warning">{w.message}</Alert>)}
-      {visible.plan.blockers.map((b, i) => <Alert key={i} tone="danger">{b.message}</Alert>)}
-      <p>Simulation {visible.plan.simulation} · block {visible.plan.binding.block.number}</p>
-      {visible.plan.simulation === "needs-approval" && <Button disabled={busy || !!visible.plan.blockers.length} onClick={() => void run("approve")}>Approve bounded amounts and reprepare</Button>}
-      {visible.plan.simulation === "passed" && <Button disabled={busy || !!visible.plan.blockers.length} onClick={() => void run("execute")}>Confirm reviewed launch</Button>}
+    {!onAction && <div className="flex justify-end pt-4">
+      <Button disabled={disabled} onClick={() => void run()}>Launch portfolio</Button>
     </div>}
-  </Panel>;
+  </div>;
 }

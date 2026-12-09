@@ -1,3 +1,5 @@
+import { quoteV4BasketExactOutput } from "./v4BasketQuote";
+import { discoverV3BasketRoutes, quoteV3BasketCandidates } from "./basketRoutes";
 import { checkLaunchReceipt } from "./launchReceipt";
 import { Contract } from "ethers";
 import type { CreateForm } from "../core";
@@ -6,7 +8,7 @@ import type { LiveBackend } from "./backend";
 import { assessClankerConstituent } from "./venues/clanker-eligibility";
 import { asAddress, parseTokenAmount, requireRaw, sameAddress } from "./units";
 import { readV4SpotStates, registeredLaunchSpot, spotRatioForRoute, type SpotRatio } from "./valuation";
-import type { Address, BlockRef, ExecutionResult, LaunchDraft, PoolKey, PreparedAction, Progress, TokenMeta } from "./types";
+import type { Address, BlockRef, ExecutionResult, ExecutionRoute, LaunchDraft, PoolKey, PreparedAction, Progress, TokenMeta } from "./types";
 
 export const originalV5FixedFields = {
   taxDays: "0", antiFarmerMinutes: "0", lp: "0", poolUsd: "0", poolShares: "0", dividendToken: "usd",
@@ -24,10 +26,27 @@ interface PricedAsset {
   // Spot ratios express raw output units per raw settlement unit.
   ratio: SpotRatio;
   executionRoute: PoolKey[] | null;
+  typedRoute?: ExecutionRoute;
 }
 const BPS = 10000n;
 const WAD = 10n ** 18n;
 const percent = (text: string) => parseTokenAmount(text, 2);
+
+/** Desired creator allocation and the slippage-derived minimum the native launch buy must deliver. */
+export function creatorTargets(form: CreateForm, cap: bigint) {
+  const seedShares = requireRaw(parseTokenAmount(form.seed, 18), "Initial outstanding shares");
+  if (seedShares > cap) throw new Error("Initial outstanding shares exceed the fixed supply.");
+  let creatorShares: bigint;
+  try { creatorShares = parseTokenAmount(form.creatorShares ?? "", 18); } catch { creatorShares = 0n; }
+  if (creatorShares <= 0n || creatorShares >= seedShares)
+    throw new Error("Set a creator allocation above zero and below the initial outstanding shares.");
+  const slippage = percent(form.slippage);
+  if (slippage >= BPS) throw new Error("Slippage must be below 100%.");
+  const minCreatorShares = creatorShares * (BPS - slippage) / BPS;
+  if (minCreatorShares <= 0n) throw new Error("The creator allocation is too small for the selected slippage.");
+  const reserveShares = cap - seedShares;
+  return { seedShares, creatorShares, minCreatorShares, reserveShares, purchaseTarget: reserveShares + creatorShares };
+}
 
 export function buildOriginalLaunch(form: CreateForm, funding: LaunchFunding, quote: TokenMeta,
   cap: bigint, priced: PricedAsset[]) {
@@ -52,7 +71,7 @@ export function buildOriginalLaunch(form: CreateForm, funding: LaunchFunding, qu
   const rows = addresses.map((address, i) => {
     const entry = priced.find(a => sameAddress(a.token.address, address));
     if (!entry || entry.ratio.numerator <= 0n || entry.ratio.denominator <= 0n) throw new Error(`Missing verified spot price for ${address}.`);
-    if (funding.mode === "withQuote" && !entry.executionRoute?.length) throw new Error(`Settlement funding has no validated route for ${address}.`);
+    if (funding.mode === "withQuote" && !entry.executionRoute?.length && !entry.typedRoute) throw new Error(`Settlement funding has no validated route for ${address}.`);
     const amount = requireRaw(backingBudget * weights[i] * entry.ratio.numerator / (BPS * entry.ratio.denominator), `Backing for ${address}`);
     return { ...entry, address, amount, weightBps: weights[i] };
   }).sort((a, b) => a.address.toLowerCase().localeCompare(b.address.toLowerCase()));
@@ -70,7 +89,8 @@ export function buildOriginalLaunch(form: CreateForm, funding: LaunchFunding, qu
     name: form.name.trim(), symbol: form.symbol.trim().toUpperCase(), metadataURI: funding.metadataURI.trim(),
     seedShares, minCreatorShares, quoteBudget, mode: funding.mode,
     ...(funding.mode === "withQuote" && { maxQuote: requireRaw(quoteBudget + basketCap, "Maximum settlement spend") }),
-    basket: { assets: rows.map(r => r.address), amounts: rows.map(r => r.amount), routes: rows.map(r => r.executionRoute ?? []) },
+    basket: { assets: rows.map(r => r.address), amounts: rows.map(r => r.amount), routes: rows.map(r => r.executionRoute ?? []),
+      ...(funding.mode === "withQuote" && rows.every(r => r.typedRoute) && { executionRoutes: rows.map(r => r.typedRoute!) }) },
     revenue: { denominator: Number(vaultShare), accumulation: Number(accumulation), retirement: Number(retirement), minStrategyQuote },
     venueOptions: { buyTaxRate: parseTokenAmount(form.buyTax, 6), sellTaxRate: parseTokenAmount(form.sellTax, 6),
       dividendAllocationShare: holders * 10000n, minimumDividendHolding: minimumHolding,
@@ -79,7 +99,8 @@ export function buildOriginalLaunch(form: CreateForm, funding: LaunchFunding, qu
   return { draft, rows, backingBudget, basketCap, reserveShares: cap - seedShares, minimumHolding };
 }
 
-export async function prepareOriginalLaunch(backend: LiveBackend, account: Address, form: CreateForm, funding: LaunchFunding) {
+export async function prepareOriginalLaunch(backend: LiveBackend, account: Address, form: CreateForm, funding: LaunchFunding,
+  salt?: `0x${string}`) {
   const { provider, manifest } = backend;
   if (manifest.venue !== "clanker" || manifest.chainId !== 31337 || (await provider.getNetwork()).chainId !== 31337n)
     throw new Error("Select the local Clanker V5 fork.");
@@ -98,21 +119,44 @@ export async function prepareOriginalLaunch(backend: LiveBackend, account: Addre
     // A reviewed path may still provide an active spot mark for in-kind funding
     // when the executor disallows swaps. Never encode that path in the launch.
     const route = eligibility.route ?? configured ?? [];
-    if (funding.mode === "withQuote" && !eligibility.route)
+    if (funding.mode === "withQuote" && !eligibility.route && manifest.executionVersion !== 2)
       throw new Error(`${address}: ${eligibility.routeReason || "No verified settlement route"}. Settlement funding requires an executable route.`);
-    return { token, route, eligibility };
+    const v3 = manifest.executionVersion === 2 && !eligibility.route ? await discoverV3BasketRoutes(provider, address, block) : undefined;
+    return { token, route, eligibility, v3 };
   }));
   const keys = candidates.flatMap(({ route, eligibility }) => [...route, ...(eligibility.pricingPool ? [eligibility.pricingPool] : [])]);
   const states = await readV4SpotStates(provider, manager, keys, block);
-  const priced = await Promise.all(candidates.map(async ({ token, route, eligibility }) => {
-    const ratio = spotRatioForRoute(quote.address, token.address, route, states)
+  const priced = await Promise.all(candidates.map(async ({ token, route, eligibility, v3 }) => {
+    const ratio = v3?.candidates[0]?.spotRatio ?? spotRatioForRoute(quote.address, token.address, route, states)
       ?? await registeredLaunchSpot(provider, quote.address, token.address, block, eligibility.legacyPool, eligibility.pricingPool, states);
     if (!ratio) throw new Error(`No active settlement price for ${token.address} at block ${block.number}.`);
-    return { token, ratio, executionRoute: eligibility.route };
+    const typedRoute: ExecutionRoute | undefined = manifest.executionVersion === 2 ? (eligibility.route ? { kind: "v4", pools: eligibility.route } : v3?.candidates[0]?.route) : undefined;
+    return { token, ratio, executionRoute: eligibility.route, typedRoute };
   }));
   const built = buildOriginalLaunch(form, funding, quote, BigInt(manifest.maxSupply), priced);
+  if (manifest.executionVersion === 2 && funding.mode === "withQuote") {
+    let quotedTotal = 0n;
+    for (const row of built.rows) {
+      const candidate = candidates.find(c => sameAddress(c.token.address, row.address))!;
+      if (candidate.v3) {
+        const quoteResult = await quoteV3BasketCandidates(provider, candidate.v3, row.amount, block);
+        if (quoteResult.status !== "available") throw new Error(`No executable USDC quote for ${row.token.symbol} at this basket amount.`);
+        row.typedRoute = quoteResult.route;
+        quotedTotal += quoteResult.amountIn;
+      } else {
+        if (row.typedRoute?.kind !== "v4") throw new Error(`Missing V4 route for ${row.token.symbol}.`);
+        quotedTotal += await quoteV4BasketExactOutput(provider,quote.address,row.address,row.typedRoute.pools,row.amount,block);
+      }
+    }
+    built.basketCap = (quotedTotal * (BPS + percent(form.slippage)) + BPS - 1n) / BPS;
+    built.draft.maxQuote = built.draft.quoteBudget + built.basketCap;
+    built.draft.basket.executionRoutes = built.rows.map(r => {
+      if (!r.typedRoute) throw new Error(`No executable route for ${r.token.symbol}.`);
+      return r.typedRoute;
+    });
+  }
   if ((await provider.getBlock(block.number))?.hash !== block.hash) throw new Error("Pricing block changed. Prepare again.");
-  const plan = await backend.prepareLaunch(account, built.draft);
+  const plan = await backend.prepareLaunch(account, { ...built.draft, ...(salt && { salt }) });
   return { ...built, block, quote, plan };
 }
 export type OriginalLaunchReview = Awaited<ReturnType<typeof prepareOriginalLaunch>>;
@@ -137,6 +181,6 @@ export async function verifyOriginalLaunch(backend: LiveBackend, plan: PreparedA
   if (!receipt || receipt.hash !== result.hash || receipt.blockNumber !== result.blockNumber)
     throw new Error("Launch receipt is unavailable.");
   await checkLaunchReceipt(backend, receipt, plan.binding.account, { vault: result.createdVault, token: result.createdToken,
-    assets: draft.basket.assets, amounts: draft.basket.amounts, seedShares: draft.seedShares,
+    assets: draft.basket.assets, amounts: draft.basket.amounts, executionRoutes: draft.basket.executionRoutes, seedShares: draft.seedShares,
     minCreatorShares: draft.minCreatorShares, maxSupply: nativePlan.launchConfig.maxSupply });
 }

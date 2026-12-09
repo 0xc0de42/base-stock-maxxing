@@ -172,6 +172,11 @@ test('registered spot prices value in-kind backing and isolate missing constitue
   assert.deepEqual(v.assetValuesQuote, [5000000n,100000000n]);
   assert.equal(v.backingQuote, 111000000n);
 
+  m.executionRoutes = {[a.toLowerCase()]:{kind:"v4",pools:[]}};
+  const typedInKind = await api.readSpotValuation(f.provider,{...manifest,executionVersion:2},quote,m,block,new Set(),mark);
+  assert.deepEqual(typedInKind.assetValuesQuote,v.assetValuesQuote,"V2 in-kind-only collateral retains its registered spot mark");
+  assert.equal(typedInKind.navQuote,v.navQuote);
+
   m.assets.push(meta(middle, 18, 'UNPRICED'));
   m.collateral.push(100n);
   const incomplete = await api.readSpotValuation(f.provider, manifest, quote, m, block, new Set(), async token => {
