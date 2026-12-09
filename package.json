@@ -17,6 +17,7 @@
     "test": "node scripts/run.cjs test",
     "validate": "node scripts/run.cjs validate",
     "import:deployment": "node scripts/import-deployment.cjs",
-    "import:index-deployment": "node scripts/import-index-deployment.cjs"
+    "import:index-deployment": "node scripts/import-index-deployment.cjs",
+    "demo:populate": "npm --prefix frontend run demo:populate --"
   }
 }

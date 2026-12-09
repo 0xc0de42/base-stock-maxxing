@@ -15,7 +15,8 @@
     "test:browser:wallet": "node scripts/original-wallet.browser.mjs",
     "test:browser:live": "node scripts/live-browser.integration.cjs",
     "test:native-chain": "node scripts/live-clanker.integration.cjs",
-    "test:browser": "node scripts/browser.test.mjs"
+    "test:browser": "node scripts/browser.test.mjs",
+    "demo:populate": "esbuild scripts/populate-demo.ts --bundle --platform=node --packages=external --outfile=node_modules/.cache/fusion-demo/bot.cjs && node node_modules/.cache/fusion-demo/bot.cjs"
   },
   "dependencies": {
     "next": "15.5.28",
