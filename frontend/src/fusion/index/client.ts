@@ -1,3 +1,4 @@
+import { isForkMetadataUri } from "./identity";
 import { Contract, Interface, JsonRpcProvider, ZeroAddress, hexlify, randomBytes, solidityPacked, type Signer, type TransactionReceipt } from "ethers";
 import { INDEX_ERC20_ABI, INDEX_FACTORY_ABI, INDEX_VAULT_ABI } from "./abi";
 import type { IndexCreateInput, IndexDeployment, IndexMarket, IndexQuote } from "./types";
@@ -111,7 +112,7 @@ export class IndexClient {
   async prepareCreate(account: Address, input: IndexCreateInput): Promise<IndexQuote> {
     if (!input.name.trim() || input.name.length > 50 || !input.symbol.trim() || input.symbol.length > 25) throw new Error("Enter a name up to 50 characters and symbol up to 25 characters.");
     const metadataURI = input.metadataURI ?? "data:application/json," + encodeURIComponent(JSON.stringify({ name: input.name.trim(), symbol: input.symbol.trim(), description: input.description.trim() }));
-    if (!/^(data:application\/json,|https:\/\/|ipfs:\/\/)/.test(metadataURI)) throw new Error("Unsupported metadata URI.");
+    if (!/^(data:application\/json,|https:\/\/|ipfs:\/\/)/.test(metadataURI) && !isForkMetadataUri(metadataURI, this.manifest.chainId)) throw new Error("Unsupported metadata URI.");
     if (new TextEncoder().encode(metadataURI).length > 2048) throw new Error("Identity metadata is too long to store inline. Use a published image URL and shorten the description.");
     const picks = normalizePicks(input.picks), budget = parseTokenAmount(input.budgetUsdc, 6), slip = parseSlippage(input.slippagePercent);
     if (budget <= 0n) throw new Error("Enter a positive USDC backing budget.");

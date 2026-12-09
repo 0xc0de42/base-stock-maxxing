@@ -6340,7 +6340,7 @@ function CreateView({ ctx, onBack }: { ctx: Ctx; onBack: () => void }) {
                     <span className={ACCENT_TEXT}>*</span>
                   </p>
                   <p className="text-xs leading-5 text-[#9BA19A]">
-                    {indexMode ? "Preview an image here, then enter its published URL below to include it in the portfolio identity." : ui.t(liveMode ? "launch.image.draftHint" : "launch.image.hint")}
+                    {indexMode ? "Choose an image for your portfolio. On the local fork, this app stores the image with your identity metadata." : ui.t(liveMode ? "launch.image.draftHint" : "launch.image.hint")}
                   </p>
                   {image.status === "error" ? (
                     <p className="text-xs text-[#FF9AA6]">
@@ -6391,7 +6391,7 @@ function CreateView({ ctx, onBack }: { ctx: Ctx; onBack: () => void }) {
                 </div>
               </div>
               {indexMode && <Field id="fusion-create-image-url" label="Published image URL" inputMode="text"
-                hint="Optional HTTPS or IPFS URL. A local file preview is not uploaded automatically."
+                hint="Optional HTTPS or IPFS URL. On the local fork, uploaded images are saved with your portfolio metadata by this app."
                 value={form.image} onChange={image => { set({ image, ...(image && { imagePreview: image.startsWith("https://") ? image : "" }) }); setImage({ status: image ? "done" : "idle" }); }} />}
               <div className="grid gap-3 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
                 <Field

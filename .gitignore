@@ -14,3 +14,5 @@ coverage/
 frontend/config/deployment.json
 local-test-deployment.json
 *.zip
+
+.fusion-metadata/

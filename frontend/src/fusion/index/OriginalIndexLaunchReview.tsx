@@ -10,6 +10,7 @@ import { WalletForkError, type IndexClient } from "./client";
 import type { IndexQuote } from "./types";
 import { indexInputFromOriginalForm } from "./originalIndexLaunch";
 
+import { resolveIndexIdentity } from "./identity";
 
 interface Props {
   client: IndexClient; form: CreateForm; total: string; account?: Address; wrongNetwork: boolean;
@@ -38,7 +39,10 @@ function Review({ client, form, total, account, wrongNetwork, signer, session, o
       setError("Use an HTTPS or IPFS image URL in Identity."); return () => { alive.current = false; };
     }
     setBusy(true); setError(""); setForkError(undefined); setQuote(undefined); setProgress("Quoting basket purchases…");
-    void client.prepareCreate(account, input).then(q => { if (active) setQuote(q); }).catch(e => { if (active) setError(errorMessage(e)); })
+    void resolveIndexIdentity(input, client.manifest.chainId, controller.signal).then(resolved => {
+      if (!active) throw new Error("Launch review changed.");
+      return client.prepareCreate(account, resolved);
+    }).then(q => { if (active) setQuote(q); }).catch(e => { if (active) setError(errorMessage(e)); })
       .finally(() => { if (active) { setBusy(false); setProgress(""); } });
     return () => { active = false; alive.current = false; controller.abort(); };
   }, [client, account, wrongNetwork, input, retry, form.image]);
