@@ -57,6 +57,7 @@ function observationStart(backend: LiveBackend, head: BlockRef, seconds: number)
         return { number: b.number, hash: b.hash, timestamp: b.timestamp };
       });
       blocks.set(height, pending);
+      pending.catch(() => blocks.delete(height));
     }
     return pending;
   };
@@ -72,6 +73,7 @@ function observationStart(backend: LiveBackend, head: BlockRef, seconds: number)
     return low;
   })();
   window.starts.set(seconds, start);
+  start.catch(() => window.starts.delete(seconds));
   return start;
 }
 

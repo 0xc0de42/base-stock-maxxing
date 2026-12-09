@@ -4,6 +4,7 @@ import type { Progress, TransactionStatus } from "./types";
 
 export interface SavedTransaction {
   hash: string;
+  replacedHash?: string;
   kind: string;
   status: "pending" | "mined" | TransactionStatus;
   at: number;
@@ -13,6 +14,7 @@ export interface SavedTransaction {
 export function validTransactions(value: unknown): SavedTransaction[] {
   return Array.isArray(value) ? value.filter((v: SavedTransaction) => v && typeof v.hash === "string"
     && /^0x[\da-f]{64}$/i.test(v.hash) && typeof v.kind === "string" && Number.isFinite(v.at)
+    && (v.replacedHash === undefined || (typeof v.replacedHash === "string" && /^0x[\da-f]{64}$/i.test(v.replacedHash)))
     && ["pending", "mined", "confirmed", "reverted", "replaced", "cancelled"].includes(v.status)).slice(0, 50) : [];
 }
 
@@ -40,7 +42,11 @@ export function upsertActivity(chainId: number, factory: string, account: string
     const saved = savedState(key);
     const previous = validTransactions(saved.transactions);
     const superseded = new Set([transaction.hash.toLowerCase(), replacedHash?.toLowerCase()]);
-    const transactions = [transaction, ...previous.filter(row => !superseded.has(row.hash.toLowerCase()))].slice(0, 50);
+    // The final fill callback can report just the mined hash after the fee replacement.
+    const existing = previous.find(row => superseded.has(row.hash.toLowerCase()));
+    const original = existing?.replacedHash ?? replacedHash;
+    const entry = original ? { ...transaction, replacedHash: original } : transaction;
+    const transactions = [entry, ...previous.filter(row => !superseded.has(row.hash.toLowerCase()))].slice(0, 50);
     localStorage.setItem(key, JSON.stringify({ ...saved, transactions }));
   } catch { /* Browser storage is optional. */ }
 }

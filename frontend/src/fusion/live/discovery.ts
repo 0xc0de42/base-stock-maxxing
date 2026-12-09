@@ -3,7 +3,7 @@ import { FACTORY_ABI } from "./abi";
 import { asAddress, sameAddress } from "./units";
 import type { Address, BlockRef, DeploymentManifest } from "./types";
 
-export interface RegistryMarket { token: Address; vault: Address; creator: Address; launchBlock: number }
+export interface RegistryMarket { token: Address; vault: Address; creator: Address; launchBlock: number; launchedAt?: number }
 export function deploymentStart(manifest: DeploymentManifest): number {
   const receipt = manifest.receipts?.find(r => r.contract === (manifest.venue === "bankr" ? "FusionBankrFactory" : "FusionClankerFactory"));
   const start = manifest.deploymentBlock ?? receipt?.blockNumber ?? manifest.block?.number;
@@ -41,6 +41,7 @@ export class RegistryDiscovery {
     }
     let from = this.last ? this.last.number + 1 : start;
     const next = [...this.records];
+    const launchTimes = new Map<string, number | undefined>();
     const topic = this.iface.getEvent("PortfolioLaunched")!.topicHash;
     while (from <= block.number) {
       let to = Math.min(from + 1999, block.number);
@@ -55,7 +56,14 @@ export class RegistryDiscovery {
         if (!parsed) continue;
         const token = asAddress(parsed.args.token), vault = asAddress(parsed.args.vault);
         if (next.some(r => sameAddress(r.token, token))) continue;
-        next.push({ token, vault, creator: asAddress(parsed.args.creator), launchBlock: log.blockNumber });
+        if (!launchTimes.has(log.blockHash)) {
+          const header = log.blockNumber === block.number ? block
+            : await this.provider.getBlock(log.blockNumber).catch(() => null);
+          // A pruned or replaced header leaves the age unknown. The vault is verified separately.
+          const verified = header && header.hash === log.blockHash && header.number === log.blockNumber;
+          launchTimes.set(log.blockHash, verified ? header.timestamp : undefined);
+        }
+        next.push({ token, vault, creator: asAddress(parsed.args.creator), launchBlock: log.blockNumber, launchedAt: launchTimes.get(log.blockHash) });
       }
       from = to + 1;
     }

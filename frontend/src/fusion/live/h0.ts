@@ -44,7 +44,7 @@ export function h0Rows(snapshot: LiveSnapshot | undefined, catalog: AssetInfo[],
       const data = stats?.[market.token.address.toLowerCase()];
       registryAddresses.add(market.token.address.toLowerCase());
       rows.push({
-        index: { token: market.token.address, symbol: market.token.symbol, name: market.token.name, launchedAt: 0, change: data?.change == null ? undefined : data.change / 100 },
+        index: { token: market.token.address, symbol: market.token.symbol, name: market.token.name, launchedAt: market.launchedAt ?? 0, change: data?.change == null ? undefined : data.change / 100 },
         market, price: data?.price ?? null, mcap: data?.supplyValue ?? null, volume: data?.volume ?? null,
         spot: data?.price == null ? tokenAmount(mark?.poolPriceQuote, snapshot.quote) : undefined,
         backing: tokenAmount(mark?.backingQuote, snapshot.quote),

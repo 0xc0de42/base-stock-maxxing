@@ -9,7 +9,7 @@ import { getAddress, Interface, id, toBeHex, ZeroHash } from 'ethers';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const require = createRequire(path.join(root, 'package.json'));
 const Module = require('node:module');
-const compiled = await build({ entryPoints: ['discovery', 'units', 'confirmation', 'activity', 'originalHost'].map(n => path.join(root, 'src/fusion/live', `${n}.ts`)),
+const compiled = await build({ entryPoints: ['discovery', 'units', 'confirmation', 'activity', 'originalHost', 'backend'].map(n => path.join(root, 'src/fusion/live', `${n}.ts`)),
   bundle: true, platform: 'node', format: 'cjs', external: ['ethers'], write: false, outdir: '/unused-common-tests' });
 function bundled(name) {
   const m = new Module(path.join(root, `${name}.test.cjs`));
@@ -22,10 +22,10 @@ const { confirmedTransaction } = bundled('confirmation');
 const iface = new Interface(require('./src/fusion/live/abis/FusionFactory.json'));
 const address = n => getAddress(toBeHex(n, 20));
 const manifest = { venue: 'bankr', deploymentBlock: 1, contracts: { factory: address(1) } };
-const block = (n, branch = 'a') => ({ number: n, hash: id(`${branch}-${n}`), timestamp: 1000 + n });
-function launch(n, token) {
+const block = (n, branch = 'a') => ({ number: n, hash: id(`${branch}-${n}`), timestamp: (branch === 'a' ? 1000 : 2000) + n });
+function launch(n, token, branch = 'a') {
   const event = iface.encodeEventLog(iface.getEvent('PortfolioLaunched'), [address(2), address(token + 1), address(token), ZeroHash, 100n, 10n, ZeroHash]);
-  return { ...event, address: manifest.contracts.factory, blockNumber: n, removed: false };
+  return { ...event, address: manifest.contracts.factory, blockNumber: n, blockHash: block(n, branch).hash, removed: false };
 }
 
 test('registry queues overlapping snapshots, bounds ranges and filters future events', async () => {
@@ -51,13 +51,36 @@ test('registry rescans a replaced chain and rejects a stale snapshot hash', asyn
   let branch = 'a';
   const provider = {
     getBlock: async n => block(n, branch),
-    getLogs: async filter => [launch(1, branch === 'a' ? 10 : 20)].filter(log => log.blockNumber >= filter.fromBlock && log.blockNumber <= filter.toBlock),
+    getLogs: async filter => [launch(1, branch === 'a' ? 10 : 20, branch)].filter(log => log.blockNumber >= filter.fromBlock && log.blockNumber <= filter.toBlock),
   };
   const discovery = new RegistryDiscovery(provider, manifest);
-  assert.equal((await discovery.load(block(2)))[0].token, address(10));
+  const [original] = await discovery.load(block(2));
+  assert.equal(original.token, address(10));
+  assert.equal(original.launchedAt, block(1).timestamp);
   branch = 'b';
-  assert.equal((await discovery.load(block(2, branch)))[0].token, address(20));
+  const [replacement] = await discovery.load(block(2, branch));
+  assert.equal(replacement.token, address(20));
+  assert.equal(replacement.launchedAt, block(1, branch).timestamp);
   await assert.rejects(() => discovery.load(block(2, 'a')), /reorganized/);
+});
+
+test('registry retains each verified launch time and keeps markets with unavailable history', async () => {
+  const logs = [launch(1, 10), launch(1, 20), launch(2, 30), launch(3, 40, 'b')];
+  const reads = [];
+  const provider = {
+    getLogs: async ({ fromBlock, toBlock }) => logs.filter(log => log.blockNumber >= fromBlock && log.blockNumber <= toBlock),
+    getBlock: async n => {
+      reads.push(n);
+      if (n === 2) throw Error('Historical block unavailable');
+      return block(n);
+    },
+  };
+  const discovery = new RegistryDiscovery(provider, manifest);
+  for (const head of [4, 4, 5]) {
+    const markets = await discovery.load(block(head));
+    assert.deepEqual(markets.map(m => m.launchedAt), [1001, 1001, undefined, undefined]);
+  }
+  assert.deepEqual(reads.filter(n => n < 4), [1, 2, 3]);
 });
 
 test('known revert data yields actionable messages without inventing an oracle cause', () => {
@@ -104,6 +127,27 @@ test('unavailable receipt status remains pending, including after repricing', as
   const repriced = { code: 'TRANSACTION_REPLACED', reason: 'repriced', receipt: { hash: id('repriced'), status: null } };
   await assert.rejects(confirmedTransaction({ hash, wait: async () => { throw repriced; } }, p => progress.push(p)), /unavailable/);
   assert.deepEqual(progress, [{ stage: 'confirming', hash: repriced.receipt.hash, replacedHash: hash }]);
+});
+
+test('a superseded original-entry snapshot stops before reading factory and market contracts', async () => {
+  const controller = new AbortController();
+  const reads = [];
+  const provider = {
+    getNetwork: async () => ({ chainId: 31337n }),
+    getBlock: async tag => {
+      reads.push(tag);
+      controller.abort();
+      return block(1);
+    },
+    call: async () => { reads.push('eth_call'); throw new Error('Unexpected contract read'); },
+  };
+  const { LiveBackend } = bundled('backend');
+  const { originalHost } = bundled('originalHost');
+  const backend = new LiveBackend({ ...manifest, chainId: 31337, settlementToken: address(9), maxSupply: '100' }, provider,
+    async () => { throw new Error('Unexpected wallet signer request'); });
+  const host = originalHost(backend, 'public');
+  await assert.rejects(host.load(undefined, controller.signal), { name: 'AbortError' });
+  assert.deepEqual(reads, ['latest']);
 });
 
 test('original entry reload reconciles only scoped pending hashes, preserving uncertain and superseded outcomes', async t => {

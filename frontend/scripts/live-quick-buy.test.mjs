@@ -163,7 +163,7 @@ test("cancelled, different-call replaced, and reverted swaps never report a fill
 
 test("a wallet on a different fork with the same chain ID never receives a signing request", async () => {
   const f = fixture({ wrongWalletFork: true });
-  await assert.rejects(f.run(), /quoted deployment block/);
+  await assert.rejects(f.run(), /Wallet fork mismatch at block 10/);
   assert.equal(f.writes.length, 0);
 });
 

@@ -8,8 +8,9 @@ export function originalHost(backend: LiveBackend, scope: string): Backend {
   const unavailable = (): never => { throw new Error("Live transaction preparation is unavailable for this control."); };
   return {
     mode: "live",
-    async load(account) {
-      const live = await backend.load(account);
+    async load(account, signal) {
+      const live = await backend.load(account, signal);
+      signal?.throwIfAborted();
       if (live.account) await reconcileActivity(backend, live.chainId, live.factory, live.account);
       return {
         mode: "live", live, scope, now: live.block.timestamp,

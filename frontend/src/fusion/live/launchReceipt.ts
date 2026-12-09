@@ -1,3 +1,6 @@
+import type { ExecutionRoute } from "./types";
+import { decodeExecutionRoute, parseExecutionRoute } from "./executionRoutes";
+import { hashValue } from "./units";
 import { Contract, Interface, type TransactionReceipt } from "ethers";
 import { ERC20_ABI, FACTORY_ABI, VAULT_ABI } from "./abi";
 import type { LiveBackend } from "./backend";
@@ -12,6 +15,7 @@ interface Expectations {
   token: string;
   assets: readonly string[];
   amounts: readonly bigint[];
+  executionRoutes?: readonly ExecutionRoute[];
   seedShares: bigint;
   maxSupply: bigint;
   minCreatorShares: bigint;
@@ -48,6 +52,11 @@ export async function checkLaunchReceipt(backend: LiveBackend, receipt: Transact
       !sameAddress(asset, assets[i]) || expected.amounts[i] !== collateral[i]))
     throw new Error(`Launch mined (${receipt.hash}). Receipt-block verification failed. Inspect the vault before retrying.`);
 
+  if (expected.executionRoutes) {
+    const stored = await Promise.all(expected.assets.map(async asset => decodeExecutionRoute(await vault.executionRoute(asset, at))));
+    if (hashValue(stored) !== hashValue(expected.executionRoutes.map(parseExecutionRoute))) throw new Error("Stored execution routes differ from the launch commitment.");
+  }
+
   // Historical calls use a block number. Discard their results if the block was replaced.
   if ((await provider.getBlock(receipt.blockNumber))?.hash !== receipt.blockHash)
     throw new Error("Launch receipt block changed.");
@@ -61,7 +70,7 @@ export async function recoverLaunchReceipt(backend: LiveBackend, receipt: Transa
     || !tx.to || !sameAddress(tx.to, manifest.contracts.factory) || !sameAddress(tx.from, account))
     throw new Error("Mined launch transaction is unavailable for this deployment.");
   const call = factoryAbi.parseTransaction({ data: tx.data });
-  if (!call || !["createVaultInKind", "createVaultWithQuote"].includes(call.name))
+  if (!call || !["createVaultInKind", "createVaultWithQuote", "createVaultWithRoutes"].includes(call.name))
     throw new Error("Transaction is not a factory launch.");
   const [basket, config] = call.args;
   const at = { blockTag: receipt.blockNumber };
@@ -71,5 +80,6 @@ export async function recoverLaunchReceipt(backend: LiveBackend, receipt: Transa
   // Forward the mined configuration only to the adapter's read-only token predictor.
   const token = await adapter.predictToken(vault, manifest.settlementToken, config.toArray(), at);
   await checkLaunchReceipt(backend, receipt, account, { vault, token, assets: basket.assets, amounts: basket.amounts,
+    ...(call.name === "createVaultWithRoutes" && { executionRoutes: Array.from(basket.routes, route => decodeExecutionRoute(route as Parameters<typeof decodeExecutionRoute>[0])) }),
     seedShares: config.seedShares, maxSupply: config.maxSupply, minCreatorShares: config.minCreatorShares });
 }

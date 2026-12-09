@@ -16,7 +16,10 @@ const state = new Interface(["function extsload(bytes32[]) view returns(bytes32[
 function fixture(chainId, options = {}) {
   const block = number => ({ number, timestamp: 1000 + number, hash: id(String(number)) });
   const provider = {
-    getBlock: async number => options.reorg && number === 20 ? { ...block(20), hash: id("other") } : block(number),
+    getBlock: async number => {
+      if (options.missingStart && number === 10) throw Error("Historical block unavailable");
+      return options.reorg && number === 20 ? { ...block(20), hash: id("other") } : block(number);
+    },
     getLogs: async filter => {
       assert.equal(filter.address, manager);
       assert.equal(filter.fromBlock, 11);
@@ -55,4 +58,16 @@ test("missing volume history preserves the price, and a changed block invalidate
   assert.equal(stats.volume, undefined);
   assert.equal(stats.price, 4);
   await assert.rejects(fixture(31337, { reorg: true })(), /snapshot changed/);
+});
+
+test("the same snapshot can recover volume when its window's first block becomes available", async () => {
+  const options = { missingStart: true };
+  const read = fixture(31337, options);
+  const partial = await read();
+  assert.equal(partial.price, 4);
+  assert.equal(partial.volume, undefined);
+  options.missingStart = false;
+  const recovered = await read();
+  assert.equal(recovered.blockHash, partial.blockHash);
+  assert.equal(recovered.volume, 12);
 });

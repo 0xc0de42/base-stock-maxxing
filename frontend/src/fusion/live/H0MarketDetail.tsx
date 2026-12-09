@@ -65,6 +65,9 @@ export function H0MarketDetail({ snapshot, market, onBack, t, renderActions }: H
             <div>{asset.name}<p className="font-mono">{tokenAmount(market.collateral[i], asset)}</p></div>
             <span className="font-mono">{quote(mark?.assetValuesQuote[i])}</span>
           </li>)}</ul>
+        {mark?.basis === "recursive-backing" && <p className="mt-3 text-xs leading-5 text-[#9BA19A]">
+          {t("live.recursiveBacking")}
+        </p>}
         {market.assets.some(asset => childTokens.has(asset.address.toLowerCase())) && <NestedFusionDisclosure />}
         <p className="mt-3 text-xs text-[#9BA19A]">{t("live.snapshotBlock")} {snapshot.block.number}</p>
       </section>

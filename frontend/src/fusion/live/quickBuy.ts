@@ -1,4 +1,4 @@
-import { AbiCoder, Contract, Interface, TransactionResponse, type TransactionReceipt } from "ethers";
+import { AbiCoder, Contract, Interface, TransactionResponse, isError, type TransactionReceipt } from "ethers";
 import { ERC20_ABI } from "./abi";
 import type { LiveBackend } from "./backend";
 import { confirmedTransaction } from "./confirmation";
@@ -89,8 +89,11 @@ export async function runQuickBuy(
     const signer = await readRpc("Wallet RPC", async () => {
       onProgress({ kind: progress.kind, stage: "validating", message: "Checking the quoted block with your wallet…" });
       const signer = await backend.signerForAccount(account, chain);
-      if ((await signer.provider?.getBlock(at.number))?.hash !== at.hash)
+      const walletBlock = await signer.provider?.getBlock(at.number);
+      if (!walletBlock?.hash)
         throw new Error("Wallet RPC does not recognize the quoted deployment block. Refresh before buying.");
+      if (walletBlock.hash !== at.hash)
+        throw new Error(`Wallet fork mismatch at block ${at.number}. Select the app’s RPC in your wallet, then select Buy again.`);
       return signer;
     });
     const gas = await provider.estimateGas(tx);
@@ -104,10 +107,27 @@ export async function runQuickBuy(
   }
   async function confirm(tx: TransactionResponse, kind: QuickBuyProgress["kind"], startBlock: number) {
     unresolved.set(key, tx.hash);
-    onProgress({ kind, stage: kind === "approval" ? "approval_confirming" : "confirming", hash: tx.hash });
+    const stage = kind === "approval" ? "approval_confirming" : "confirming";
+    onProgress({ kind, stage, hash: tx.hash });
     // Watch the deployment RPC even if the user switches wallet networks while this hash is pending.
     const monitored = tx.provider === provider ? tx : new TransactionResponse(tx, provider).replaceableTransaction(startBlock);
-    const receipt = await confirmedTransaction(monitored, p => {
+    async function wait() {
+      for (;;) {
+        try {
+          // A block subscription can miss the receipt during an outage, even if the head then stops advancing.
+          return await monitored.wait(1, 15000);
+        } catch (error) {
+          if (provider.destroyed) throw error;
+          if (isError(error, "TIMEOUT") && error.shortMessage === "wait for transaction timeout") continue;
+          const disconnected = error instanceof TypeError && /fetch|network/i.test(error.message);
+          if (!disconnected && !isError(error, "NETWORK_ERROR") && !isError(error, "SERVER_ERROR")
+            && !isError(error, "TIMEOUT") && !isError(error, "UNKNOWN_ERROR")) throw error;
+          onProgress({ kind, stage, message: "Receipt unavailable. Checking the submitted transaction…" });
+          await new Promise(resolve => setTimeout(resolve, 4000));
+        }
+      }
+    }
+    const receipt = await confirmedTransaction({ hash: monitored.hash, wait }, p => {
       if (p.replacedHash && p.hash) unresolved.set(key, p.hash);
       if (p.transactionStatus) unresolved.delete(key);
       onProgress({ ...p, kind });

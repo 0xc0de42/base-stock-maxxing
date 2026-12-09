@@ -7,7 +7,7 @@ export function useFusionSnapshot(backend: Backend, account?: Address) {
   // Each wallet/backend context owns its in-flight load. Superseded loads
   // cannot block the new context or publish its results/errors.
   const refreshScope = useMemo(
-    () => ({ backend, account, inFlight: false, active: true, version: 0 }),
+    () => ({ active: true, controller: undefined as AbortController | undefined }),
     [backend, account],
   );
   const refreshScopeRef = useRef(refreshScope);
@@ -15,11 +15,12 @@ export function useFusionSnapshot(backend: Backend, account?: Address) {
   const refresh = useCallback(async () => {
     if (!refreshScope.active || refreshScopeRef.current !== refreshScope) return;
     // A receipt-triggered refresh supersedes any poll started before confirmation.
-    const version = ++refreshScope.version;
-    const isCurrent = () => refreshScope.active && refreshScopeRef.current === refreshScope && refreshScope.version === version;
-    refreshScope.inFlight = true;
+    refreshScope.controller?.abort();
+    const controller = new AbortController();
+    refreshScope.controller = controller;
+    const isCurrent = () => !controller.signal.aborted && refreshScopeRef.current === refreshScope;
     try {
-      const next = await backend.load(account);
+      const next = await backend.load(account, controller.signal);
       if (!isCurrent()) return;
       setSnap(next);
       setLoadError(false);
@@ -28,15 +29,16 @@ export function useFusionSnapshot(backend: Backend, account?: Address) {
       console.error("Fusion backend load failed", error);
       setLoadError(true);
     } finally {
-      if (isCurrent()) refreshScope.inFlight = false;
+      if (refreshScope.controller === controller) refreshScope.controller = undefined;
     }
   }, [backend, account, refreshScope]);
   useEffect(() => {
     refreshScope.active = true;
     void refresh();
-    const timer = setInterval(() => { if (!refreshScope.inFlight) void refresh(); }, 15_000);
+    const timer = setInterval(() => { if (!refreshScope.controller) void refresh(); }, 15_000);
     return () => {
       refreshScope.active = false;
+      refreshScope.controller?.abort();
       clearInterval(timer);
     };
   }, [refresh, refreshScope]);

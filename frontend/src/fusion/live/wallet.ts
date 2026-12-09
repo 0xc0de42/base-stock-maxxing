@@ -165,7 +165,7 @@ export function useWallet(chainId = 8453, localWalletRpc?: string): WalletPort {
     if (Number(await ethereum.request({ method: "eth_chainId" })) !== chainId) throw new Error("Wallet is on the wrong network.");
     const accounts = await ethereum.request({ method: "eth_accounts" }) as string[];
     if (expected !== accountRef.current || !accounts.some(address => getAddress(address) === expected)) throw new Error("Wallet account changed. Refresh and prepare again.");
-    return new BrowserProvider(ethereum, "any").getSigner(expected);
+    return new BrowserProvider(ethereum, "any", { cacheTimeout: -1 }).getSigner(expected);
   }, [chainId]);
   return { account, accounts, prepareQuickBuy, selectAccount, requestAccounts, chainId: connectedChain, available, connected: !!account, wrongNetwork: !!account && connectedChain !== chainId, connect, disconnect, switchChain, signer };
 }
