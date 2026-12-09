@@ -1,7 +1,11 @@
 "use client";
 import { h0Rows, marketMark, tokenAmount, totalBacking, type H0Token } from "./live/h0";
 import { originalV5FixedFields } from "./live/originalLaunch";
-import { OriginalLaunchReview } from "./live/OriginalLaunchReview";
+import { OriginalLaunchReview, type LaunchAction } from "./live/OriginalLaunchReview";
+import { OriginalIndexLaunchReview } from "./index/OriginalIndexLaunchReview";
+import { useIndexBasketEligibility } from "./index/useIndexBasketEligibility";
+import { OriginalIndexDetail } from "./index/OriginalIndexDetail";
+import { useBasketEligibility } from "./live/useBasketEligibility";
 import { UsdtMarketActions } from "./live/UsdtMarketActions";
 import { BasketAndPoolActions } from "./live/BasketAndPoolActions";
 import { RevenueMarketActions } from "./live/RevenueMarketActions";
@@ -1531,6 +1535,7 @@ interface WalletView {
   accounts?: Address[];
   selectAccount?(address: Address): Promise<void>;
   requestAccounts?(): Promise<void>;
+  localWalletRpc?: string;
   addLocalNetwork?(): Promise<void>;
   address?: Address;
   isConnected: boolean;
@@ -2268,6 +2273,9 @@ interface Ctx {
   snap: Snapshot;
   backend: Backend;
   liveBackend?: FusionRuntime["liveBackend"];
+  indexClient?: FusionRuntime["indexClient"];
+  indexSigner?: FusionRuntime["indexSigner"];
+  indexSession?: FusionRuntime["indexSession"];
   wallet: WalletView;
   notify: Notify;
   now: number;
@@ -2833,12 +2841,15 @@ function DiscoverView({
   const loading = catalog.loading && rows.length === 0;
   const openToken = (token: Address) => window.open(`https://www.clanker.world/clanker/${token}`, "_blank", "noopener,noreferrer");
   const buyBtn = (index: H0Token, size: "row" | "card") => {
-    const label = ui.t("qb.buyAria", { amount: qb.amount, ticker: index.symbol });
-    const title = catalog.stats[low(index.token)]?.missingContract ? ui.t("discover.noTokenCode") : label;
+    const deposit = !!ctx.indexClient && !!snap.live?.markets.some(m => same(m.token.address, index.token));
+    const label = deposit ? `Deposit into ${index.symbol}` : ui.t("qb.buyAria", { amount: qb.amount, ticker: index.symbol });
+    const title = !deposit && !ctx.quickBuy ? "Trading is not configured for this deployment."
+      : catalog.stats[low(index.token)]?.missingContract ? ui.t("discover.noTokenCode") : label;
     return <button type="button" data-fusion-qb="" title={title} aria-label={label}
-      disabled={ctx.quickBuy?.busy || catalog.stats[low(index.token)]?.missingContract}
+      disabled={(!deposit && !ctx.quickBuy) || ctx.quickBuy?.busy || catalog.stats[low(index.token)]?.missingContract}
       onClick={event => {
         event.stopPropagation();
+        if (deposit) { ctx.open(index.token); return; }
         if (!ctx.quickBuy) {
           ctx.notify.warning(ui.t("err.poolUnavailable"));
           return;
@@ -2850,7 +2861,7 @@ function DiscoverView({
         size === "row" ? "h-9 px-2 text-xs" : "h-10 w-full justify-center px-2 text-sm",
       )}>
       <Zap aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
-      {ui.t("qb.buy", { amount: qb.amount })}
+      {deposit ? "Deposit" : ui.t("qb.buy", { amount: qb.amount })}
     </button>;
   };
   useEffect(() => setVisible(50), [scope, sort, filterKey]);
@@ -4871,7 +4882,10 @@ function PortfolioView({ ctx, embedded }: { ctx: Ctx; embedded?: boolean }) {
         <button type="button" className="block text-left hover:underline" key={m.vault} onClick={() => ctx.open(m.token.address)}>{tokenAmount(m.userShares, m.token)}</button>) : live.warnings.length ? null : <p>{ui.t("portfolio.empty")}</p>}
       {live.warnings.length > 0 && <p role="status">{ui.t("live.partialMarkets")}</p>}
       <h3 className="font-bold">{ui.t("portfolio.activity")}</h3>
-      {activity.length ? activity.map(tx => <p key={tx.hash} className="break-all">{tx.kind} · {tx.hash} · {tx.status}</p>) : <p>{ui.t("live.noActivity")}</p>}
+      {activity.length ? activity.map(tx => <p key={tx.hash} className="break-all">
+        {tx.kind} · {tx.hash} · {tx.status}
+        {tx.replacedHash && <span className="block text-xs">{ui.t("live.originalHash")} {tx.replacedHash}</span>}
+      </p>) : <p>{ui.t("live.noActivity")}</p>}
     </section>;
   }
   if (!wallet.isConnected || !snap.user) {
@@ -5754,6 +5768,7 @@ function Issues({
 
 function CreateView({ ctx, onBack }: { ctx: Ctx; onBack: () => void }) {
   const liveMode = ctx.backend.mode === "live";
+  const indexMode = !!ctx.indexClient;
   const live = ctx.snap.live;
   const { ui, wallet } = ctx;
   const [query, setQuery] = useState("");
@@ -5785,7 +5800,11 @@ function CreateView({ ctx, onBack }: { ctx: Ctx; onBack: () => void }) {
   const [form, setForm] = useState<CreateForm>(() =>
     ({ ...defaultForm(snap), ...saved?.form, ...(liveMode && originalV5FixedFields) }),
   );
-  const [total, setTotal] = useState(saved?.total ?? LAUNCH_SIZE_DEFAULT);
+  const [total, setTotal] = useState(saved?.total ?? (indexMode ? "850" : LAUNCH_SIZE_DEFAULT));
+  const nativeEligibility = useBasketEligibility(liveMode ? ctx.liveBackend : undefined, live?.block, form.picks.map(item => item.asset));
+  const indexEligibility = useIndexBasketEligibility(ctx.indexClient, live?.block, form.picks.map(item => item.asset));
+  const basketEligibility = indexMode ? indexEligibility : nativeEligibility;
+  const basketRoutesReady = !liveMode || (form.picks.length > 0 && form.picks.every(item => basketEligibility[low(item.asset)]?.status === "available"));
   const [poolPct, setPoolPct] = useState(saved?.poolPct ?? LAUNCH_POOL_DEFAULT);
   const [symbolEdited, setSymbolEdited] = useState(
     saved?.symbolEdited ?? false,
@@ -5989,7 +6008,7 @@ function CreateView({ ctx, onBack }: { ctx: Ctx; onBack: () => void }) {
   );
 
   const assets = Object.values(snap.assets).filter((asset) => !isUsd(snap, asset.address));
-  const eligible = (asset: AssetInfo) => !asset.issue && !!asset.pool;
+  const eligible = (asset: AssetInfo) => liveMode ? basketEligibility[low(asset.address)]?.status === "available" : !asset.issue && !!asset.pool;
   const q = query.trim().toLowerCase();
   const clankerKeys = new Set(showClanker ? clanker.visible : []);
   const registryKeys = new Set(showRegistry ? Object.keys(registry) : []);
@@ -6031,6 +6050,7 @@ function CreateView({ ctx, onBack }: { ctx: Ctx; onBack: () => void }) {
   }));
   const goStage = (n: number) => {
     if (n === stage) return;
+    if (n > 1 && !basketRoutesReady) return;
     setDir(n > stage ? 1 : -1);
     setStage(n);
     const el = formRef.current;
@@ -6049,6 +6069,7 @@ function CreateView({ ctx, onBack }: { ctx: Ctx; onBack: () => void }) {
   const sectionBad = (section: LaunchSection) =>
     errorsBySection.some((item) => item.section === section);
   const ready = wallet.isConnected && !wallet.isWrongNetwork;
+  const [liveLaunch, setLiveLaunch] = useState<LaunchAction>();
   const launch = () => {
     if (!wallet.isConnected) return ctx.connect();
     if (wallet.isWrongNetwork) return ctx.switchNetwork();
@@ -6072,7 +6093,7 @@ function CreateView({ ctx, onBack }: { ctx: Ctx; onBack: () => void }) {
     setImage({ status: "idle" });
     setPickFilters(NO_PICK_FILTERS);
     setPickScope("all");
-    setTotal(LAUNCH_SIZE_DEFAULT);
+    setTotal(indexMode ? "850" : LAUNCH_SIZE_DEFAULT);
     setPoolPct(LAUNCH_POOL_DEFAULT);
     setSymbolEdited(false);
     setLocked(new Set());
@@ -6215,6 +6236,7 @@ function CreateView({ ctx, onBack }: { ctx: Ctx; onBack: () => void }) {
                   key={key}
                   type="button"
                   onClick={() => goStage(n)}
+                  disabled={n > 1 && !basketRoutesReady}
                   aria-current={n === stage ? "step" : undefined}
                   aria-label={`${String(n + 1).padStart(2, "0")} ${stepNames[n]}`}
                   className="group flex min-h-[44px] min-w-0 flex-col gap-1.5 text-left lg:min-h-0"
@@ -6318,7 +6340,7 @@ function CreateView({ ctx, onBack }: { ctx: Ctx; onBack: () => void }) {
                     <span className={ACCENT_TEXT}>*</span>
                   </p>
                   <p className="text-xs leading-5 text-[#9BA19A]">
-                    {ui.t(liveMode ? "launch.image.draftHint" : "launch.image.hint")}
+                    {indexMode ? "Preview an image here, then enter its published URL below to include it in the portfolio identity." : ui.t(liveMode ? "launch.image.draftHint" : "launch.image.hint")}
                   </p>
                   {image.status === "error" ? (
                     <p className="text-xs text-[#FF9AA6]">
@@ -6368,6 +6390,9 @@ function CreateView({ ctx, onBack }: { ctx: Ctx; onBack: () => void }) {
                   </div>
                 </div>
               </div>
+              {indexMode && <Field id="fusion-create-image-url" label="Published image URL" inputMode="text"
+                hint="Optional HTTPS or IPFS URL. A local file preview is not uploaded automatically."
+                value={form.image} onChange={image => { set({ image, ...(image && { imagePreview: image.startsWith("https://") ? image : "" }) }); setImage({ status: image ? "done" : "idle" }); }} />}
               <div className="grid gap-3 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
                 <Field
                   id="fusion-create-name"
@@ -6658,7 +6683,7 @@ function CreateView({ ctx, onBack }: { ctx: Ctx; onBack: () => void }) {
                             )}
                           >
                             <Check aria-hidden="true" className="h-4 w-4" />
-                            {ui.t("launch.filter.eligible")}
+                            {liveMode ? "Route checked" : ui.t("launch.filter.eligible")}
                           </button>
                           <button
                             type="button"
@@ -6721,8 +6746,17 @@ function CreateView({ ctx, onBack }: { ctx: Ctx; onBack: () => void }) {
                   loadMore={loadMore}
                 />
                 <p className="mt-2 text-xs leading-5 text-[#7C827C]">
-                  Your selections and weights are saved in this draft. Choose “Prepare launch review” in the Review step to check on-chain prices and funding requirements.
+                  Your selections and weights are saved in this draft. Selected assets are checked for a supported USDC funding route. Review quotes the actual purchase amount automatically.
                 </p>
+                {liveMode && form.picks.length > 0 && <ul className="mt-3 space-y-2 text-sm" aria-live="polite" aria-label="Selected asset funding routes">
+                  {form.picks.map(({ asset }) => {
+                    const result = basketEligibility[low(asset)];
+                    return <li key={asset} className={result?.status === "unavailable" ? "text-amber-300" : "text-[#9BA19A]"}>
+                      <strong>{snap.assets[low(asset)]?.symbol ?? asset}</strong>{": "}
+                      {result?.status === "available" ? `${result.description}. Purchase quote pending Review.` : result?.status === "unavailable" ? result.reason : "Checking USDC funding route…"}
+                    </li>;
+                  })}
+                </ul>}
                 {hasMore && <button type="button" disabled={showClanker && clanker.loading} onClick={loadMore} className="mt-3 border border-white/20 px-4 py-2 text-sm">Load more assets</button>}
               </div>
             </Section>
@@ -6778,7 +6812,21 @@ function CreateView({ ctx, onBack }: { ctx: Ctx; onBack: () => void }) {
           </>
         ) : null}
 
-        {stage === 2 && liveMode && live ? (
+        {stage === 2 && indexMode ? (
+          <Section>
+            <div id="launch-size" className="space-y-3">
+              {secTitle(3, "size")}
+              <Field id="fusion-create-budget" label="Initial backing budget" suffix="USDC"
+                hint="The maximum USDC you authorize for the basket purchase, including slippage. Unspent USDC returns to your wallet."
+                value={total} onChange={setTotal} />
+              <Field id="fusion-create-slippage" label="Slippage" suffix="%"
+                value={form.slippage} onChange={slippage => set({ slippage })} />
+              <p className="text-xs leading-5 text-[#9BA19A]">You receive all initial portfolio shares. Their amount is calculated from the completed purchase. New deposits mint proportional shares and redemptions burn them.</p>
+            </div>
+          </Section>
+        ) : null}
+
+        {stage === 2 && liveMode && live && !indexMode ? (
           <Section>
             <div id="launch-size" className="space-y-3">
               {secTitle(3, "size")}
@@ -6786,19 +6834,36 @@ function CreateView({ ctx, onBack }: { ctx: Ctx; onBack: () => void }) {
                 value={form.nav} onChange={nav => set({ nav })} />
               <Field id="fusion-create-seed" label="Initial outstanding shares"
                 value={form.seed} onChange={seed => set({ seed })} />
-              <Field id="fusion-create-slippage" label="Basket purchase slippage" suffix="%"
+              <Field id="fusion-create-creator" label="Creator allocation (shares)"
+                hint="Bought for you at launch. The minimum accepted is this amount less the slippage below."
+                value={form.creatorShares ?? ""} onChange={creatorShares => set({ creatorShares })} />
+              <Field id="fusion-create-slippage" label="Slippage" suffix="%"
+                hint="Applies to the basket purchase and to the minimum creator allocation."
                 value={form.slippage} onChange={slippage => set({ slippage })} />
             </div>
             <div id="launch-fees" className="mt-5 space-y-3">
               {secTitle(4, "fees")}
-              <p className="text-sm">V5 taxes are permanent. V5 sets opening liquidity and pays holder rewards in {live.quote.symbol}.</p>
               <div className="grid gap-3 sm:grid-cols-2">
-                {(["buyTax", "sellTax", "dividends", "acc", "ret"] as const).map(key =>
-                  <Field key={key} id={`fusion-create-${key}`}
-                    label={ui.t(key === "buyTax" || key === "sellTax" ? `create.${key}` : `split.${key}`)}
+                {(["buyTax", "sellTax"] as const).map(key =>
+                  <Field key={key} id={`fusion-create-${key}`} label={ui.t(`create.${key}`)}
                     suffix="%" value={form[key]} onChange={value => set({ [key]: value })} />)}
+              </div>
+              <p className="text-xs leading-5 text-[#7C827C]">Native buy and sell fees are permanent once launched.</p>
+              <label className="flex items-center gap-2 text-sm">
+                <input type="checkbox" checked={form.antiSnipe === true} onChange={e => set({ antiSnipe: e.target.checked })} />
+                Enable the native opening anti-snipe schedule
+              </label>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Field id="fusion-create-dividends" label={ui.t("split.dividends")}
+                  suffix="%" value={form.dividends} onChange={dividends => set({ dividends })} />
                 {pctToBps(form.dividends) > 0 && <Field id="fusion-create-min-hold" label={ui.t("create.minHold")}
                   suffix="%" value={form.minHold} onChange={minHold => set({ minHold })} />}
+              </div>
+              {pctToBps(form.dividends) > 0 && <p className="text-xs leading-5 text-[#7C827C]">Holder rewards pay in {live.quote.symbol}.</p>}
+              <div className="grid gap-3 sm:grid-cols-2">
+                {(["acc", "ret"] as const).map(key =>
+                  <Field key={key} id={`fusion-create-${key}`} label={ui.t(`split.${key}`)}
+                    suffix="%" value={form[key]} onChange={value => set({ [key]: value })} />)}
                 {pctToBps(form.acc) + pctToBps(form.ret) > 0 && <Field id="fusion-create-min-strategy"
                   label="Minimum strategy balance" suffix={live.quote.symbol} value={form.minStrategy}
                   onChange={minStrategy => set({ minStrategy })} />}
@@ -7222,9 +7287,20 @@ function CreateView({ ctx, onBack }: { ctx: Ctx; onBack: () => void }) {
                     : ui.t("launch.weights.empty")}
                 </span>
               </button>
-              {liveMode ? (live && ctx.liveBackend ? (
-                <OriginalLaunchReview backend={ctx.liveBackend} snapshot={live} form={form}
+              {indexMode && ctx.indexClient && ctx.indexSigner && ctx.indexSession ? (
+                <OriginalIndexLaunchReview client={ctx.indexClient} form={form} total={total}
                   account={wallet.address} wrongNetwork={wallet.isWrongNetwork}
+                  signer={ctx.indexSigner} session={ctx.indexSession} onAction={setLiveLaunch} addLocalNetwork={wallet.addLocalNetwork} localWalletRpc={wallet.localWalletRpc}
+                  onConfirmed={async vault => {
+                    setCreated(vault);
+                    try { window.localStorage.removeItem(draftKey); } catch { /* Storage is optional. */ }
+                    await ctx.refresh(); ctx.open(vault);
+                  }} />
+              ) : liveMode ? (live && ctx.liveBackend ? (
+                <OriginalLaunchReview backend={ctx.liveBackend} snapshot={live} form={form}
+                  assetSymbols={Object.fromEntries(Object.entries(snap.assets).map(([address, asset]) => [address.toLowerCase(), asset.symbol]))}
+                  account={wallet.address} wrongNetwork={wallet.isWrongNetwork}
+                  onAction={setLiveLaunch}
                   onConfirmed={async result => {
                     if (!result.createdToken) return;
                     setCreated(result.createdToken);
@@ -7456,6 +7532,7 @@ function CreateView({ ctx, onBack }: { ctx: Ctx; onBack: () => void }) {
             data-fusion-mega=""
             aria-label={ui.t("launch.nextStep", { name: stepNames[stage + 1] })}
             onClick={() => goStage(stage + 1)}
+            disabled={stage >= 1 && !basketRoutesReady}
             className="flex min-h-[52px] items-center gap-3 border-[3px] border-[#070808] bg-[var(--fusion-accent,#D0FF00)] px-5 text-base font-black uppercase tracking-tight text-[#070808] sm:text-lg"
           >
             <span className="sm:hidden">{ui.t("common.next")}</span>
@@ -7475,6 +7552,19 @@ function CreateView({ ctx, onBack }: { ctx: Ctx; onBack: () => void }) {
           >
             <Wallet aria-hidden="true" className="h-5 w-5" />
             {launchLabel}
+          </button>
+        ) : null}
+        {liveMode && ready && liveLaunch && stage === LAUNCH_STEPS.length - 1 ? (
+          <button
+            type="button"
+            data-fusion-mega=""
+            onClick={liveLaunch.run}
+            disabled={liveLaunch.disabled || !basketRoutesReady}
+            aria-busy={liveLaunch.busy || undefined}
+            className="flex min-h-[52px] items-center gap-3 border-[3px] border-[#070808] bg-[var(--fusion-accent,#D0FF00)] px-5 text-base font-black uppercase tracking-tight text-[#070808] disabled:cursor-not-allowed disabled:opacity-50 sm:text-lg"
+          >
+            <Rocket aria-hidden="true" className="h-5 w-5" />
+            {liveLaunch.busy ? "Launching…" : "Launch portfolio"}
           </button>
         ) : null}
       </div>
@@ -7587,7 +7677,7 @@ export function FusionView({runtime, marketScope, walletScope}: {runtime: Fusion
     sellFill: redUp ? FILL_GREEN : FILL_RED,
   };
   const walletView: WalletView = {
-    accounts: wallet.accounts, selectAccount: wallet.selectAccount, requestAccounts: wallet.requestAccounts, addLocalNetwork: wallet.addLocalNetwork,
+    accounts: wallet.accounts, selectAccount: wallet.selectAccount, requestAccounts: wallet.requestAccounts, addLocalNetwork: wallet.addLocalNetwork, localWalletRpc: wallet.localWalletRpc,
     address: wallet.address,
     isConnected: wallet.isConnected,
     isWrongNetwork: wallet.isWrongNetwork,
@@ -7635,6 +7725,9 @@ export function FusionView({runtime, marketScope, walletScope}: {runtime: Fusion
         snap,
         backend,
         liveBackend: runtime.liveBackend,
+        indexClient: runtime.indexClient,
+        indexSigner: runtime.indexSigner,
+        indexSession: runtime.indexSession,
         wallet: walletView,
         notify,
         now: tick ?? snap.now,
@@ -7675,7 +7768,10 @@ export function FusionView({runtime, marketScope, walletScope}: {runtime: Fusion
   const liveMarket = ctx?.snap.live?.markets.find(market => detail && same(market.token.address, detail));
   const detailSymbol = liveMarket?.token.symbol ?? detailIndex?.symbol;
   const hasDetail = !!(detailIndex || liveMarket);
-  const detailView = ctx && liveMarket && ctx.snap.live
+  const detailView = ctx && liveMarket && runtime.indexClient && runtime.indexSigner && runtime.indexSession
+    ? <OriginalIndexDetail client={runtime.indexClient} vault={liveMarket.vault} account={account} wrongNetwork={wallet.isWrongNetwork}
+        signer={runtime.indexSigner} session={runtime.indexSession} onBack={() => setDetail(null)} onConfirmed={refresh} />
+    : ctx && liveMarket && ctx.snap.live
     ? <H0MarketDetail t={ctx.ui.t} market={liveMarket} snapshot={ctx.snap.live} onBack={() => setDetail(null)}
         renderActions={runtime.liveBackend && (({ snapshot, market }) => <H0MarketActions backend={runtime.liveBackend!}
           snapshot={snapshot} market={market} account={account} wrongNetwork={wallet.isWrongNetwork} onConfirmed={refresh} />)} />

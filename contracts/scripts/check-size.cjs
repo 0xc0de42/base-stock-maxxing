@@ -7,7 +7,7 @@ const hre = require('hardhat');
 const pkg = require('../package.json');
 
 async function main() {
-  const names = ['FusionInventory', 'V4Executor', 'V3TwapGuard', 'FusionVault'];
+  const names = ['FusionInventory', 'V4Executor', 'FusionExecutor', 'V3TwapGuard', 'FusionVault', 'IndexVault', 'IndexFactory'];
   for (const venue of (pkg.fusionVenue ? [pkg.fusionVenue] : ['clanker', 'bankr'])) {
     const prefix = venue === 'clanker' ? 'FusionClanker' : 'FusionBankr';
     names.push(prefix + 'Adapter', prefix + 'Factory');

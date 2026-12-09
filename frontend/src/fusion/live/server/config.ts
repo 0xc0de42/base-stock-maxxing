@@ -3,8 +3,19 @@ import path from "node:path";
 import { getAddress, ZeroAddress } from "ethers";
 import venueConfig from "../../../../config/venue.json";
 import type { Address, DeploymentManifest } from "../types";
+import { parseIndexDeployment, type IndexDeployment } from "../../index/types";
 
 export const selectedVenue = venueConfig.venue as "clanker" | "bankr";
+
+/** Dispatch only on the explicit issuance model; native launch APIs remain legacy-only. */
+export async function loadApplicationDeployment(): Promise<DeploymentManifest | IndexDeployment> {
+  const raw: unknown = JSON.parse(await readFile(path.join(process.cwd(), "config", "deployment.json"), "utf8"));
+  if (raw && typeof raw === "object" && "issuanceModel" in raw) {
+    if (raw.issuanceModel !== "deposit") throw new Error("Unsupported issuance model.");
+    return parseIndexDeployment(raw);
+  }
+  return loadDeployment();
+}
 
 /** Only the operator-owned fixed file is read. No HTTP input selects a path or RPC. */
 export async function loadDeployment(): Promise<DeploymentManifest> {
@@ -14,6 +25,7 @@ export async function loadDeployment(): Promise<DeploymentManifest> {
   } catch {
     throw new Error("Deployment is not configured. Import a confirmed deployment into frontend/config/deployment.json.");
   }
+  if ("issuanceModel" in value) throw new Error("Native launch endpoints do not support deposit-driven portfolios.");
   if (value.venue !== selectedVenue) throw new Error("Deployment venue does not match this package.");
   if (![8453, 31337].includes(value.chainId)) throw new Error("Only Base and local development deployments are supported.");
   const address = (input: unknown): Address => {
@@ -33,7 +45,9 @@ export async function loadDeployment(): Promise<DeploymentManifest> {
   for (const key of ["factory", "hook", "ledger", "settings", "registry", "poolManager", "manager", "buyAdapter", "feeEscrow", "escrow"]) {
     if (value.native?.[key]) native[key] = address(value.native[key]);
   }
+  if (value.executionVersion !== undefined && value.executionVersion !== 2) throw new Error("Unsupported execution version.");
   return {
+    ...(value.executionVersion === 2 && { executionVersion: 2 as const }),
     schemaVersion: 1, venue: selectedVenue, chainId: value.chainId, contracts,
     settlementToken: address(value.settlementToken), maxSupply: value.maxSupply, deploymentBlock,
     ...(value.usdtRouter !== undefined && { usdtRouter: address(value.usdtRouter) }),

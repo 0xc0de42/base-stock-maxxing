@@ -9,6 +9,7 @@ export interface Wallet {
   accounts?: Address[];
   selectAccount?(address: Address): Promise<void>;
   requestAccounts?(): Promise<void>;
+  localWalletRpc?: string;
   addLocalNetwork?(): Promise<void>;
   connect(): unknown;
   switchChain(): Promise<unknown>;
@@ -30,6 +31,9 @@ export interface FusionRuntime {
   quickBuy?: QuickBuyPort;
   backend: Backend;
   liveBackend?: import("./live/backend").LiveBackend;
+  indexClient?: import("./index/client").IndexClient;
+  indexSigner?: () => Promise<import("ethers").Signer>;
+  indexSession?: () => Promise<{ account: Address; isCurrent(): boolean }>;
   wallet: Wallet;
   i18n: { locale?: string; t(key: string, fallback?: string, params?: Params): string };
   notify: {

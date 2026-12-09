@@ -1,4 +1,4 @@
-import { configuredRpc, loadDeployment } from "@/src/fusion/live/server/config";
+import { configuredRpc, loadApplicationDeployment } from "@/src/fusion/live/server/config";
 import { limitedJson, jsonResponse } from "@/src/fusion/live/server/http";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -13,7 +13,7 @@ function readBudget() {
 export async function POST(request: Request) {
   let active = false;
   try {
-    await loadDeployment();
+    await loadApplicationDeployment();
     const body = await limitedJson(request, 256 * 1024);
     const calls = Array.isArray(body) ? body : [body];
     if (!calls.length || calls.length > 80) throw new Error("RPC batch must contain 1–80 calls.");

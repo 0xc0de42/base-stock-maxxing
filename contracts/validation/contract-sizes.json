@@ -23,7 +23,17 @@
       "runtimeLimit": 24576,
       "initCodeLimit": 49152,
       "runtimeHeadroom": 17491,
-      "sourceSha256": "b4232002b23ee3c176af9f7ff636bb6e2aba5cae47bff37583bba3dd91e0f0a8"
+      "sourceSha256": "943ce0dffe1b89c3de1db43961145ee85b3fe7752de77e7dd144df154ce4f9b0"
+    },
+    {
+      "contract": "FusionExecutor",
+      "source": "contracts/execution/FusionExecutor.sol",
+      "runtimeBytes": 14754,
+      "initCodeBytes": 15929,
+      "runtimeLimit": 24576,
+      "initCodeLimit": 49152,
+      "runtimeHeadroom": 9822,
+      "sourceSha256": "c26d1ce0fb53442cd4e6f724130c43c18cb60343c4572bf87116c01c0b2cb037"
     },
     {
       "contract": "V3TwapGuard",
@@ -38,12 +48,32 @@
     {
       "contract": "FusionVault",
       "source": "contracts/common/FusionVault.sol",
-      "runtimeBytes": 20851,
-      "initCodeBytes": 22332,
+      "runtimeBytes": 24146,
+      "initCodeBytes": 25641,
       "runtimeLimit": 24576,
       "initCodeLimit": 49152,
-      "runtimeHeadroom": 3725,
-      "sourceSha256": "0e449f7ff7a68559eabac0bc0babaccf0b4365387251edc239a3115efbcaa7e4"
+      "runtimeHeadroom": 430,
+      "sourceSha256": "c86ec702c0072f71f884f13521db3043948f253df9e318842c4eb984b64221ee"
+    },
+    {
+      "contract": "IndexVault",
+      "source": "contracts/index/IndexVault.sol",
+      "runtimeBytes": 13293,
+      "initCodeBytes": 14631,
+      "runtimeLimit": 24576,
+      "initCodeLimit": 49152,
+      "runtimeHeadroom": 11283,
+      "sourceSha256": "e6a103a9ff698d97823645c76ad49d7dd4c8c82f3164cc64b996c219c4f6b73c"
+    },
+    {
+      "contract": "IndexFactory",
+      "source": "contracts/index/IndexFactory.sol",
+      "runtimeBytes": 3458,
+      "initCodeBytes": 18415,
+      "runtimeLimit": 24576,
+      "initCodeLimit": 49152,
+      "runtimeHeadroom": 21118,
+      "sourceSha256": "d2d6a7c9cacd41f655e6e306ab3f7b52871240af9817c1cd9683e54769ec95c3"
     },
     {
       "contract": "FusionClankerAdapter",
@@ -58,11 +88,11 @@
     {
       "contract": "FusionClankerFactory",
       "source": "contracts/clanker/FusionClankerFactory.sol",
-      "runtimeBytes": 7783,
-      "initCodeBytes": 8700,
+      "runtimeBytes": 11321,
+      "initCodeBytes": 12356,
       "runtimeLimit": 24576,
       "initCodeLimit": 49152,
-      "runtimeHeadroom": 16793,
+      "runtimeHeadroom": 13255,
       "sourceSha256": "9b27853bdaec14080488e5e6d786b461b9930e4f0fd5116eeadcc46ba18a1d10"
     },
     {

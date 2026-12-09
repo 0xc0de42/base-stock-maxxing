@@ -16,6 +16,7 @@
     "start": "node scripts/run.cjs start",
     "test": "node scripts/run.cjs test",
     "validate": "node scripts/run.cjs validate",
-    "import:deployment": "node scripts/import-deployment.cjs"
+    "import:deployment": "node scripts/import-deployment.cjs",
+    "import:index-deployment": "node scripts/import-index-deployment.cjs"
   }
 }
