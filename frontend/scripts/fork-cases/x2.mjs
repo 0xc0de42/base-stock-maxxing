@@ -1,0 +1,165 @@
+import assert from "node:assert/strict";
+import path from "node:path";
+import { expect } from "@playwright/test";
+import { Contract, Interface, formatUnits, getAddress, parseUnits, toQuantity } from "ethers";
+import routerArtifact from "../../../contracts/dist/FusionQuickBuyRouter.json" with { type: "json" };
+import { installWallet } from "./browser-wallet.mjs";
+import { forkCase } from "./fixture.mjs";
+import { erc20 } from "./market-reference.mjs";
+
+const router = new Interface(routerArtifact.abi);
+const token = getAddress(process.env.TEST_MARKET_TOKEN ?? "0xCc499C6f0B3682d72e8F3406609b1044Da30CCCc");
+
+function describe(tx) {
+  return { hash: tx.hash, nonce: tx.nonce, from: tx.from, to: tx.to, data: tx.data, value: tx.value,
+    chainId: tx.chainId, gasLimit: tx.gasLimit, gasPrice: tx.gasPrice, maxFeePerGas: tx.maxFeePerGas, maxPriorityFeePerGas: tx.maxPriorityFeePerGas };
+}
+
+await forkCase("X2", "Replace a pending browser Quick Buy with a higher-fee call of the same nonce. Repeat with a wallet cancellation.",
+  "The equivalent swap fills once. The cancellation spends no USDC and fills zero times. Both activities retain both hashes after reload.",
+  async qa => {
+    const { origin, dir, rpc, app, manifest, result } = qa;
+    const trader = await qa.signer(2), account = trader.address;
+    const spender = getAddress(manifest.quickBuyRouter);
+    const cash = new Contract(manifest.settlementToken, [...erc20, "function approve(address,uint256) returns(bool)",
+      "function allowance(address,address) view returns(uint256)"], rpc);
+    const shares = new Contract(token, erc20, rpc);
+    const [symbol, decimals, cashDecimals] = await Promise.all([shares.symbol(), shares.decimals(), cash.decimals()]);
+    const amountIn = parseUnits("10", cashDecimals);
+    const key = `fusion.live.v1:${manifest.chainId}:${manifest.contracts.factory.toLowerCase()}:${account.toLowerCase()}`;
+    const activity = tab => tab.evaluate(key => JSON.parse(localStorage.getItem(key) || "{}").transactions ?? [], key);
+    async function balances(blockTag) {
+      const [cashRaw, sharesRaw, allowanceRaw, nonce] = await Promise.all([cash.balanceOf(account, { blockTag }),
+        shares.balanceOf(account, { blockTag }), cash.allowance(account, spender, { blockTag }), rpc.getTransactionCount(account, blockTag)]);
+      return { cashRaw, sharesRaw, allowanceRaw, nonce };
+    }
+    Object.assign(result, { account, chainId: manifest.chainId, token, symbol, tokenDecimals: Number(decimals),
+      settlement: cash.target, settlementDecimals: Number(cashDecimals), spender, variants: [] });
+    assert.equal(await rpc.send("anvil_getAutomine", []), true);
+    const setup = await cash.connect(trader).approve(spender, amountIn);
+    const approval = await setup.wait();
+    assert.equal(approval.status, 1);
+    result.transactions.push({ action: "fixture allowance", ...describe(setup), block: approval.blockNumber, status: approval.status,
+      blockHash: approval.blockHash });
+    result.before = await balances(approval.blockNumber);
+    assert.equal(result.before.allowanceRaw, amountIn);
+    assert(result.before.cashRaw >= amountIn);
+    for (const variant of ["equivalent", "cancellation"]) {
+      const equivalent = variant === "equivalent";
+      const tab = await qa.page();
+      const context = tab.context();
+      const { calls } = await installWallet(tab, qa, 2, [spender]);
+      const leg = { variant, status: "failed", walletRequests: calls };
+      result.variants.push(leg);
+      const snapshot = await rpc.send("evm_snapshot", []);
+      await context.tracing.start({ screenshots: true, snapshots: true });
+      try {
+        assert.equal((await rpc.getBlock("latest")).hash, approval.blockHash);
+        await tab.route("**/api/assets?**", route => route.fulfill({ json: { assets: [], nextCursor: null } }));
+        await tab.goto(origin.href, { waitUntil: "domcontentloaded" });
+        const table = tab.locator("#markets");
+        const buy = table.getByRole("button", { name: `Buy ${symbol} · 10`, exact: true });
+        await expect(buy).toBeEnabled({ timeout: 60000 });
+        await rpc.send("evm_setAutomine", [false]);
+        await buy.click();
+        const alert = tab.getByRole("article", { name: `Quick Buy ${symbol}`, exact: true });
+        await expect(alert).toContainText("Awaiting receipt", { timeout: 60000 });
+        const hash = await alert.getByLabel("Transaction hash", { exact: true }).innerText();
+        const original = await rpc.getTransaction(hash);
+        assert(original && original.blockNumber === null && original.from === account && original.to === spender);
+        assert.equal(original.nonce, result.before.nonce);
+        assert.equal(original.value, 0n);
+        assert.equal(original.chainId, BigInt(manifest.chainId));
+        const review = router.decodeFunctionData("buy", original.data);
+        assert.equal(review.route.token, token);
+        assert.equal(review.input, amountIn);
+        assert(review.minimum > 0n);
+        leg.original = { ...describe(original), signedMinimumRaw: review.minimum };
+        leg.pendingActivity = await activity(tab);
+        assert.deepEqual(leg.pendingActivity.map(tx => [tx.hash, tx.status]), [[hash, "pending"]]);
+
+        // The replacement is a separate action in the wallet, independent of the app.
+        const bump = price => toQuantity(price * 2n + 1n);
+        const fees = original.maxFeePerGas == null ? { gasPrice: bump(original.gasPrice) } :
+          { maxFeePerGas: bump(original.maxFeePerGas), maxPriorityFeePerGas: bump(original.maxPriorityFeePerGas) };
+        // A forked wallet may have delegated code, so its empty self-transfer needs a gas estimate.
+        const gas = equivalent ? original.gasLimit : await rpc.estimateGas({ from: account, to: account, value: 0n });
+        const replacementHash = await rpc.send("eth_sendTransaction", [{ from: account, nonce: toQuantity(original.nonce),
+          to: equivalent ? spender : account, data: equivalent ? original.data : "0x", value: toQuantity(original.value),
+          gas: toQuantity(gas), ...fees }]);
+        const replacement = await rpc.getTransaction(replacementHash);
+        leg.replacement = describe(replacement);
+        assert.notEqual(hash, replacementHash);
+        assert.equal(replacement.blockNumber, null);
+        assert.equal(replacement.from, account);
+        assert.equal(replacement.chainId, original.chainId);
+        assert.equal(replacement.nonce, original.nonce);
+        assert.equal(replacement.to, equivalent ? original.to : account);
+        assert.equal(replacement.data, equivalent ? original.data : "0x");
+        assert.equal(replacement.value, 0n);
+        if (original.maxFeePerGas == null) assert(replacement.gasPrice > original.gasPrice);
+        else assert(replacement.maxFeePerGas > original.maxFeePerGas && replacement.maxPriorityFeePerGas > original.maxPriorityFeePerGas);
+        await rpc.send("evm_setNextBlockTimestamp", [(await rpc.getBlock(approval.blockNumber)).timestamp + 1]);
+        await rpc.send("evm_mine", []);
+        const receipt = await rpc.getTransactionReceipt(replacementHash);
+        assert.equal(receipt?.status, 1);
+        assert.equal(receipt.hash, replacementHash);
+        assert.equal(receipt.from, account);
+        assert.equal(receipt.to, replacement.to);
+        assert.equal((await app.getTransactionReceipt(replacementHash))?.blockHash, receipt.blockHash);
+        assert.equal(await rpc.getTransactionReceipt(hash), null);
+        leg.original.receipt = null;
+        Object.assign(leg.replacement, { block: receipt.blockNumber, blockHash: receipt.blockHash, status: receipt.status });
+        const logs = await rpc.getLogs({ address: spender, fromBlock: approval.blockNumber + 1, toBlock: receipt.blockNumber,
+          topics: router.encodeFilterTopics("QuickBuy", [account, token]) });
+        leg.fills = logs.map(log => ({ hash: log.transactionHash, index: log.index, spentRaw: router.parseLog(log).args.amountIn,
+          receivedRaw: router.parseLog(log).args.received }));
+        assert.deepEqual(logs.map(log => log.transactionHash), equivalent ? [replacementHash] : []);
+        leg.after = await balances(receipt.blockNumber);
+        assert.equal(leg.after.nonce, result.before.nonce + 1);
+        const spent = result.before.cashRaw - leg.after.cashRaw;
+        const received = leg.after.sharesRaw - result.before.sharesRaw;
+        assert.equal(spent, equivalent ? amountIn : 0n);
+        assert.equal(leg.after.allowanceRaw, result.before.allowanceRaw - spent);
+        if (equivalent) {
+          assert.equal(leg.fills[0].spentRaw, spent);
+          assert.equal(leg.fills[0].receivedRaw, received);
+          assert(received >= review.minimum);
+        } else assert.equal(received, 0n);
+
+        const status = equivalent ? "confirmed" : "cancelled";
+        // The app watches new blocks for nonce replacements. Advance the fork like a live chain.
+        await rpc.send("evm_setIntervalMining", [2]);
+        await expect(alert).toContainText(equivalent ? "Confirmed" : "Cancelled", { timeout: 60000 });
+        await rpc.send("evm_setAutomine", [true]);
+        await expect(alert.getByLabel("Transaction hash", { exact: true })).toHaveText(replacementHash);
+        await expect(alert).toContainText("Original hash " + hash);
+        const row = buy.locator("xpath=ancestor::li");
+        const feedback = row.getByRole(equivalent ? "status" : "alert");
+        const amount = formatUnits(received, decimals).replace(/\.0$/, "");
+        await expect(feedback).toContainText(equivalent ? `Bought ${amount} ${symbol} · Confirmed in block ${receipt.blockNumber}` : /cancelled/i);
+        leg.feedback = await feedback.innerText();
+        await alert.screenshot({ path: path.join(dir, variant + "-alert.png") });
+        await tab.reload({ waitUntil: "domcontentloaded" });
+        await table.getByRole("button", { name: /My holdings/i }).click();
+        leg.activity = await activity(tab);
+        assert.deepEqual(leg.activity.map(tx => [tx.kind, tx.hash, tx.replacedHash, tx.status]),
+          [["quickBuy", replacementHash, hash, status]]);
+        const entry = table.locator("p").filter({ hasText: replacementHash });
+        await expect(entry).toHaveCount(1);
+        await expect(entry).toContainText(hash);
+        await expect(entry).toContainText(status);
+        leg.activityText = await entry.innerText();
+        assert.deepEqual(calls.filter(x => /sign|send/i.test(x.method)).map(x => x.hash), [hash]);
+        await entry.screenshot({ path: path.join(dir, variant + "-activity.png") });
+        leg.status = "passed";
+      } catch (error) {
+        await tab.screenshot({ path: path.join(dir, variant + "-failure.png"), timeout: 5000 }).catch(() => {});
+        throw error;
+      } finally {
+        await rpc.send("evm_setAutomine", [true]);
+        try { await context.tracing.stop({ path: path.join(dir, variant + "-trace.zip") }); }
+        finally { await context.close(); assert.equal(await rpc.send("evm_revert", [snapshot]), true); }
+      }
+    }
+  });

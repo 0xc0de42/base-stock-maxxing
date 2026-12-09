@@ -18,6 +18,7 @@
     "validate": "node scripts/run.cjs validate",
     "import:deployment": "node scripts/import-deployment.cjs",
     "import:index-deployment": "node scripts/import-index-deployment.cjs",
-    "demo:populate": "npm --prefix frontend run demo:populate --"
+    "demo:populate": "npm --prefix frontend run demo:populate --",
+    "qa:fork": "node frontend/scripts/run-fork-cases.mjs"
   }
 }

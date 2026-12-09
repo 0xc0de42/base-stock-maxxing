@@ -1,0 +1,121 @@
+import assert from "node:assert/strict";
+import path from "node:path";
+import { expect } from "@playwright/test";
+import { Contract, getAddress, parseUnits } from "ethers";
+import { installWallet } from "./browser-wallet.mjs";
+import { launchRewardFixture } from "./launch.mjs";
+import { erc20 } from "./market-reference.mjs";
+
+const trackerAbi = [
+  "function rewardToken() view returns(address)", "function receiverOf(address) view returns(address)",
+  "function withdrawableDividendOf(address) view returns(uint256)", "function minimumDividendHolding() view returns(uint256)",
+  "function excludedFromDividends(address) view returns(bool)", "function withdrawDividendsFor(address,bool) returns(bool)",
+];
+const transfer = "event Transfer(address indexed from,address indexed to,uint256 value)";
+
+export async function runHolderClaim(qa) {
+  const { app, dir, result } = qa;
+  const { token, vault, holder } = await launchRewardFixture(qa);
+  const head = await app.getBlock("latest");
+  const at = { blockTag: head.number };
+  const shares = new Contract(token, [...erc20, "function dividend() view returns(address)"], app);
+  const tracker = new Contract(await shares.dividend(at), trackerAbi, app);
+  const reward = new Contract(await tracker.rewardToken(at), [...erc20, transfer], app);
+  assert.equal(reward.target, getAddress(qa.manifest.settlementToken));
+  const [receiver, excluded, minimum, held, claimable, balance, decimals, symbol, shareSymbol] = await Promise.all([
+    tracker.receiverOf(holder, at), tracker.excludedFromDividends(holder, at), tracker.minimumDividendHolding(at),
+    shares.balanceOf(holder, at), tracker.withdrawableDividendOf(holder, at), reward.balanceOf(holder, at),
+    reward.decimals(at), reward.symbol(at), shares.symbol(at),
+  ]);
+  assert.equal(receiver, holder);
+  assert.equal(excluded, false);
+  assert(held > 0n && held >= minimum);
+  assert(claimable > 0n, "Reward fixture must provide a positive withdrawable balance");
+  const claim = result.claim = { holder, receiver, token, vault, tracker: tracker.target, reward: reward.target,
+    rewardSymbol: symbol, rewardDecimals: Number(decimals), minimumHoldingRaw: minimum, heldRaw: held, excluded,
+    before: { block: head.number, blockHash: head.hash, claimableRaw: claimable, beneficiaryBalanceRaw: balance } };
+
+  const tab = await qa.page();
+  const { calls, account } = await installWallet(tab, qa, 3, [tracker.target]);
+  assert.equal(account, holder);
+  const signing = () => calls.filter(c => /sendTransaction|sign|sendCalls/i.test(c.method));
+  const claimSummary = tab.getByText("Claim holder rewards", { exact: true });
+  const panel = claimSummary.locator("..");
+  const snapshot = tab.locator("[data-live-block]");
+  const claimLine = panel.getByText(/^Claimable · /);
+  const errors = [];
+  tab.on("pageerror", error => errors.push(error.message));
+  try {
+    await tab.route("**/api/assets?**", route => route.fulfill({ json: { assets: [], nextCursor: null } }));
+    await tab.goto(qa.origin.href, { waitUntil: "domcontentloaded" });
+    await tab.locator("#markets").getByRole("button", { name: "Open " + shareSymbol, exact: true }).click();
+    await tab.getByText("Basket, pool and revenue actions", { exact: true }).click();
+    await claimSummary.click();
+    await expect(panel.getByText("Currently earning rewards · Yes", { exact: true })).toBeVisible({ timeout: 60000 });
+    await expect(snapshot).toHaveAttribute("data-live-block", String(head.number), { timeout: 60000 });
+    claim.before.uiClaimable = await claimLine.innerText();
+    const [, amountText, displayedSymbol] = /^Claimable · ([\d.]+) (\S+)$/.exec(claim.before.uiClaimable);
+    assert.equal(displayedSymbol, symbol);
+    assert.equal(parseUnits(amountText, decimals), claimable);
+
+    await panel.getByRole("button", { name: "Prepare review", exact: true }).click();
+    const confirm = panel.getByRole("button", { name: "Confirm transaction", exact: true });
+    await expect(confirm).toBeEnabled({ timeout: 60000 });
+    const review = JSON.parse(await panel.locator("pre").textContent());
+    assert.equal(getAddress(review.from), holder);
+    assert.equal(getAddress(review.to), tracker.target);
+    assert.equal(Number(review.chainId), qa.manifest.chainId);
+    assert.equal(BigInt(review.value), 0n);
+    assert.deepEqual([...tracker.interface.decodeFunctionData("withdrawDividendsFor", review.data)], [holder, false]);
+    assert.equal(signing().length, 0);
+    await panel.screenshot({ path: path.join(dir, "claim-review.png") });
+    await confirm.click();
+    const status = panel.getByText(/Transaction confirmed in block/);
+    await expect(status).toBeVisible({ timeout: 60000 });
+    assert.equal(signing().length, 1);
+    const [request] = signing();
+    assert.equal(request.method, "eth_sendTransaction");
+    const [tx, receipt] = await Promise.all([app.getTransaction(request.hash), app.getTransactionReceipt(request.hash)]);
+    assert.equal(receipt?.status, 1);
+    assert.equal(tx.chainId, BigInt(qa.manifest.chainId));
+    assert.equal(tx.from, holder);
+    assert.equal(tx.to, tracker.target);
+    assert.equal(tx.nonce, request.nonce);
+    assert.equal(tx.value, 0n);
+    assert.equal(tx.data, review.data);
+    assert.equal(request.calldata, review.data);
+    await expect(status).toContainText(receipt.hash);
+    result.transactions.push({ ...request, action: "claimRewards", receiptBlock: receipt.blockNumber,
+      blockHash: receipt.blockHash, status: receipt.status, gasFeeWei: receipt.fee });
+
+    const payoutFilter = reward.filters.Transfer(tracker.target, holder);
+    const payouts = await reward.queryFilter(payoutFilter, receipt.blockNumber, receipt.blockNumber);
+    assert.equal(payouts.length, 1);
+    const [payout] = payouts;
+    assert.equal(payout.transactionHash, receipt.hash);
+    assert.equal(payout.args.value, claimable);
+    const after = { blockTag: receipt.blockNumber };
+    const [remaining, finalBalance] = await Promise.all([
+      tracker.withdrawableDividendOf(holder, after), reward.balanceOf(holder, after),
+    ]);
+    assert.equal(remaining, 0n);
+    assert.equal(finalBalance - balance, claimable);
+    await expect.poll(async () => Number(await snapshot.getAttribute("data-live-block")), { timeout: 60000 })
+      .toBeGreaterThanOrEqual(receipt.blockNumber);
+    await expect(claimLine).toHaveText("Claimable · 0 " + symbol, { timeout: 60000 });
+    const uiBlock = Number(await snapshot.getAttribute("data-live-block"));
+    assert.equal(await tracker.withdrawableDividendOf(holder, { blockTag: uiBlock }), 0n);
+    claim.payout = { hash: receipt.hash, block: receipt.blockNumber, index: payout.index, token: payout.address,
+      from: payout.args.from, to: payout.args.to, raw: payout.args.value };
+    claim.after = { block: receipt.blockNumber, blockHash: receipt.blockHash, claimableRaw: remaining,
+      beneficiaryBalanceRaw: finalBalance, uiBlock, uiClaimable: await claimLine.innerText(), uiStatus: await status.innerText() };
+    assert.deepEqual(errors, []);
+    await panel.screenshot({ path: path.join(dir, "claim-confirmed.png") });
+    return { tab, panel, calls, holder, tracker, reward, receipt, payoutFilter };
+  } catch (error) {
+    result.pageErrors = errors;
+    result.walletWrites = signing();
+    await tab.screenshot({ path: path.join(dir, "claim-failure.png"), timeout: 5000 }).catch(() => {});
+    throw error;
+  }
+}
