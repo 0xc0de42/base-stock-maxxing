@@ -1,6 +1,10 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { rememberClankerLaunchHints } from "./live/venues/clanker-launch-hints";
+import type { LiveBackend } from "./live/backend";
+import type { LiveSnapshot } from "./live/types";
+import type { MarketStats } from "./live/marketStats";
+import { useMarketStats } from "./live/useMarketStats";
 import type { AssetInfo } from "./core";
 import type { ClankerAssetPage, ClankerIndexedAsset } from "./live/venues/clanker-index";
 
@@ -52,7 +56,13 @@ export async function preloadClankerAssets() {
   if (failed?.status === "rejected") throw failed.reason;
 }
 
-export function useClankerAssets(query: string, feed: ClankerFeed = "deployed-at") {
+export function withMarketStats(asset: AssetInfo, mark?: MarketStats): AssetInfo {
+  return { ...asset, price: mark?.price, marketCap: mark?.supplyValue, change: mark?.change ?? 0,
+    trending: { ...asset.trending, volume: mark?.volume, changes: mark?.changes, liquidity: undefined } };
+}
+
+export function useClankerAssets(query: string, feed: ClankerFeed = "deployed-at",
+  backend?: LiveBackend, snapshot?: LiveSnapshot, count = CLANKER_PAGE_SIZE, lastFill?: { token: string; block: number }, extraTokens: string[] = []) {
   const search = query.trim();
   const q = JSON.stringify([feed, search]);
   const [session, setSession] = useState(() => ({ q, catalog: catalogFor(search, feed), count: CLANKER_PAGE_SIZE }));
@@ -78,10 +88,9 @@ export function useClankerAssets(query: string, feed: ClankerFeed = "deployed-at
         if (active) {
           const entries = session.catalog.rows.map(asset => [asset.token.toLowerCase(), {
             address: asset.token, symbol: asset.symbol ?? asset.token.slice(0, 10), name: asset.name ?? asset.symbol ?? asset.token,
-            version: asset.version, nameKey: "", group: "graduate", pool: null, change: asset.changes?.[3] ?? 0, source: "clanker-public-index",
-            price: asset.priceUsd ?? undefined, marketCap: asset.marketCapUsd ?? undefined, logoURI: asset.imageURL ?? undefined,
-            trending: { creator: asset.creator, createdAt: asset.createdAt, pair: asset.pair, changes: asset.changes,
-              volume: asset.volume24hUsd, liquidity: asset.liquidityUsd },
+            version: asset.version, nameKey: "", group: "graduate", pool: null, change: 0, source: "clanker-public-index",
+            logoURI: asset.imageURL ?? undefined,
+            trending: { creator: asset.creator, createdAt: asset.createdAt, pair: asset.pair },
           } satisfies AssetInfo] as const);
           setAssets(previous => ({ ...previous, ...Object.fromEntries(entries) }));
           setResult({ q, keys: entries.map(([key]) => key), more: !!session.catalog.cursor, ready: session.catalog.started });
@@ -93,7 +102,16 @@ export function useClankerAssets(query: string, feed: ClankerFeed = "deployed-at
     return () => { active = false; clearTimeout(timer); };
   }, [session, q, revision]);
   const current = result.q === q, error = failure.q === q ? failure.message : "";
-  return { assets, visible: current ? result.keys : [], error,
+  const visible = current ? result.keys : [];
+  const registered = snapshot?.markets.map(m => m.token.address) ?? [];
+  const tokens = [...(lastFill ? [lastFill.token] : []), ...extraTokens, ...registered, ...visible];
+  const stats = useMarketStats(backend, snapshot, tokens, count + registered.length + extraTokens.length + (lastFill ? 1 : 0),
+    lastFill && snapshot && snapshot.block.number >= lastFill.block ? lastFill.block : undefined);
+  const priced = useMemo(() => {
+    if (!backend) return assets;
+    return Object.fromEntries(Object.entries(assets).map(([key, asset]) => [key, withMarketStats(asset, stats[key])]));
+  }, [backend, assets, stats]);
+  return { assets: priced, stats, visible, error,
     loading: !error && (fetching || !current || !result.ready),
     hasMore: current && result.more,
     loadMore: () => {
