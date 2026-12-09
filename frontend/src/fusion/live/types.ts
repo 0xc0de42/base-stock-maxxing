@@ -9,6 +9,7 @@ export interface DeploymentManifest {
   venue: Venue;
   chainId: number;
   settlementToken: Address;
+  usdtRouter?: Address;
   maxSupply: string;
   deploymentBlock?: number;
   block?: { number: number; hash?: string; timestamp?: number };
@@ -73,6 +74,8 @@ export type ActionRequest =
   | { kind: "redeemInKind"; vault: Address; shares: bigint; minima?: bigint[]; minQuote?: bigint }
   | { kind: "depositQuote"; vault: Address; shares: bigint; maxQuote: bigint }
   | { kind: "redeemQuote"; vault: Address; shares: bigint; minQuote: bigint }
+  | { kind: "depositUsdt"; vault: Address; shares: bigint; quoteBudget: bigint; maxUsdt: bigint }
+  | { kind: "redeemUsdt"; vault: Address; shares: bigint; minUsdt: bigint }
   | { kind: "poolBuy" | "poolSell"; vault: Address; amountIn: bigint; minOut: bigint }
   | { kind: "claimRevenue" | "forwardRevenue" | "forwardNativeRevenue"; vault: Address }
   | { kind: "accumulate"; vault: Address; scaleWad: bigint }
@@ -83,6 +86,7 @@ export interface ApprovalRequirement { token: TokenMeta; spender: Address; amoun
 export interface PlanBinding { account: Address; chainId: number; factory: Address; block: BlockRef; expiresAt: number; requestHash: string }
 export interface ActionPreview {
   collateral?: bigint[]; strategyQuote?: bigint; expectedQuote?: bigint; expectedShares?: bigint;
+  expectedUsdt?: bigint;
   highPriceE36?: bigint; maxQuoteInput?: bigint;
 }
 export interface PreparedAction {

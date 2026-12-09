@@ -26,7 +26,7 @@ async function main(){
   assert(['http:','https:'].includes(endpoint.protocol),'Unsupported local RPC protocol');
  }
  await hre.run('compile');
- const bundled=await frontendRequire('esbuild').build({entryPoints:['backend','units','valuation'].map(name=>path.join(frontend,'src/fusion/live',`${name}.ts`)),bundle:true,platform:'node',format:'cjs',write:false,outdir:'unused',external:['ethers']});
+ const bundled=await frontendRequire('esbuild').build({entryPoints:['backend','units','valuation','h0','basketAndPool'].map(name=>path.join(frontend,'src/fusion/live',`${name}.ts`)),bundle:true,platform:'node',format:'cjs',write:false,outdir:'unused',external:['ethers']});
  function moduleFrom(output){const Module=require('node:module');const m=new Module(path.join(frontend,'live-test.cjs'));m.filename=path.join(frontend,'live-test.cjs');m.paths=Module._nodeModulePaths(frontend);m._compile(output.text,m.filename);return m.exports;}
  const engine=moduleFrom(bundled.outputFiles.find(x=>x.path.endsWith('backend.js'))),units=moduleFrom(bundled.outputFiles.find(x=>x.path.endsWith('units.js')));
  const valuation=moduleFrom(bundled.outputFiles.find(x=>x.path.endsWith('valuation.js')));
@@ -78,10 +78,51 @@ async function main(){
  exit=await backend.quoteAction(user.address,{kind:'redeemQuote',vault:vaultAddress,shares:5n*W,minQuote:0n},100);
  assert.equal(exit.simulation,'passed');assert.equal(exit.quoteOnly,false);assert(exit.request.minQuote>0n);await backend.execute(exit);
  assert.equal(await token.balanceOf(user.address),5n*W);
- let buy=await backend.quoteAction(user.address,{kind:'poolBuy',vault:vaultAddress,amountIn:Q,minOut:0n},100);
- assert.equal(buy.simulation,'needs-approval');await backend.approve(buy);
- buy=await backend.quoteAction(user.address,{kind:'poolBuy',vault:vaultAddress,amountIn:Q,minOut:0n},100);
- assert.equal(buy.simulation,'passed');assert(buy.preview.expectedShares>0n);assert(buy.request.minOut>0n);const old=await token.balanceOf(user.address);await backend.execute(buy);assert.equal(await token.balanceOf(user.address)-old,buy.preview.expectedShares);
+ const {prepareBasketAndPoolAction}=moduleFrom(bundled.outputFiles.find(x=>x.path.endsWith('basketAndPool.js')));
+ const prepareDetail=(kind,input,slip='1.25')=>prepareBasketAndPoolAction(backend,user.address,initial.markets[0],initial.quote,kind,input,slip);
+ assert.throws(()=>prepareDetail('poolBuy','0.0000001'),/decimal places/);
+ assert.throws(()=>prepareDetail('poolSell','1','20.01'),/slippage/i);
+ async function reviewDetail(kind,input){
+  const first=await prepareDetail(kind,input);
+  assert.equal(first.simulation,'needs-approval');
+  const sharesBefore=await token.balanceOf(user.address);
+  await backend.approve(first);
+  assert.equal(await token.balanceOf(user.address),sharesBefore);
+  await assert.rejects(()=>backend.execute(first),/unknown/);
+  const reviewed=await prepareDetail(kind,input);
+  assert.equal(reviewed.simulation,'passed');
+  return reviewed;
+ }
+ const buy=await reviewDetail('poolBuy','1');
+ assert.equal(buy.request.amountIn,Q);
+ assert.equal(buy.request.minOut,buy.preview.expectedShares*9875n/10000n);
+ const old=await token.balanceOf(user.address);
+ await backend.execute(buy);
+ assert.equal(await token.balanceOf(user.address)-old,buy.preview.expectedShares);
+ const sell=await reviewDetail('poolSell',units.formatTokenAmount(buy.preview.expectedShares,18));
+ assert.equal(sell.request.amountIn,buy.preview.expectedShares);
+ assert.equal(sell.request.minOut,sell.preview.expectedQuote*9875n/10000n);
+ const cashBefore=await quote.balanceOf(user.address);
+ await backend.execute(sell);
+ assert.equal(await token.balanceOf(user.address),old);
+ assert.equal(await quote.balanceOf(user.address)-cashBefore,sell.preview.expectedQuote);
+ const beforeBasket=await backend.loadMarket(vaultAddress,user.address);
+ const mint=await reviewDetail('depositInKind','1.25');
+ assert.deepEqual(mint.request.caps,mint.preview.collateral);
+ assert.equal(mint.request.maxStrategyQuote,mint.preview.strategyQuote);
+ await backend.execute(mint);
+ const minted=await backend.loadMarket(vaultAddress,user.address);
+ assert.equal(minted.userShares-beforeBasket.userShares,125n*W/100n);
+ assert.equal(minted.outstanding-beforeBasket.outstanding,mint.request.shares);
+ assert.deepEqual(minted.collateral.map((v,i)=>v-beforeBasket.collateral[i]),mint.request.caps);
+ const redeem=await reviewDetail('redeemInKind','1.25');
+ assert.deepEqual(redeem.request.minima,redeem.preview.collateral);
+ await backend.execute(redeem);
+ const redeemed=await backend.loadMarket(vaultAddress,user.address);
+ assert.equal(redeemed.userShares,beforeBasket.userShares);
+ assert.equal(redeemed.outstanding,beforeBasket.outstanding);
+ assert.deepEqual(minted.collateral.map((v,i)=>v-redeemed.collateral[i]),redeem.request.minima);
+ console.log('PASS original basket and pool adapter: four confirmed actions on local Hardhat fixture.');
  // Independent Solidity StateLibrary reads check the display-only sparse
  // extsload decoder against the actual official PoolManager after swaps.
  const spotBlock=await ethers.provider.getBlock('latest');
@@ -113,13 +154,33 @@ async function main(){
  }};
  const creatorEngine=new engine.LiveBackend(manifest,ethers.provider,async()=>activeSigner,nativeModule);
  const draft={name:'Prepared live launch',symbol:'PREP',metadataURI:'ipfs://test-prepared',salt:ethers.id('engine prepared creation'),
-  seedShares:1000n*W,minCreatorShares:900n*W,quoteBudget:100n*W,basket:{...basket,amounts:[Q,Q]},revenue,
+  seedShares:1000n*W,minCreatorShares:900n*W,quoteBudget:100n*W,basket:venue==="clanker" ? {assets:[token.target],amounts:[Q],routes:[[initial.markets[0].pool]]} : {...basket,amounts:[Q,Q]},revenue,
   mode:'withQuote',maxQuote:100n*W+10n*Q,venueOptions:{}};
  let launch=await creatorEngine.prepareLaunch(user.address,draft);assert.equal(launch.simulation,'needs-approval');
  await creatorEngine.approve(launch);assert.equal(await factory.isVault(launch.nativePlan.predictedVault),false,'approve only cannot create a market');
  launch=await creatorEngine.prepareLaunch(user.address,draft);assert.equal(launch.simulation,'passed');
  const created=await creatorEngine.executeLaunch(launch);assert.equal(created.createdVault,launch.nativePlan.predictedVault);assert.equal(created.createdToken,launch.nativePlan.predictedToken);
- assert.equal((await creatorEngine.load(user.address)).markets.length,2);
+ // Local registration → refresh fixture. The PoolManager and registry are real contracts;
+ // the native adapter is a fixture, so this does not establish public launch readiness.
+ const h0=moduleFrom(bundled.outputFiles.find(x=>x.path.endsWith('h0.js')));
+ assert(!h0.h0Rows(initial,[]).some(row=>row.index.token===created.createdToken));
+ const refreshed=await creatorEngine.load(user.address);
+ assert.equal(refreshed.markets.length,2);
+ const [registered]=h0.h0Rows(refreshed,[]);
+ assert.equal(registered.index.token,created.createdToken);
+ assert.equal(registered.market.vault,created.createdVault);
+ const shareToken=new ethers.Contract(created.createdToken,['function balanceOf(address) view returns (uint256)'],ethers.provider);
+ assert.equal(registered.market.userShares,await shareToken.balanceOf(user.address,{blockTag:refreshed.block.number}));
+ assert(registered.market.userShares>0n);
+ assert.equal(registered.index.change,undefined);
+ assert.equal(registered.price,null);
+ assert.equal(registered.spot,h0.tokenAmount(registered.market.valuation?.poolPriceQuote,refreshed.quote));
+ assert.equal(h0.totalBacking({...refreshed,warnings:[{code:'MARKET_READ_FAILED'}]}),undefined);
+ const stale={...refreshed,block:{...refreshed.block,hash:ethers.ZeroHash}};
+ assert.equal(h0.h0Rows(stale,[])[0].spot,'—');
+ assert.equal(h0.totalBacking(stale),undefined);
+ assert.equal(h0.tokenAmount(1234567n,refreshed.quote),'1.234567 USDC');
+ console.log('PASS H0 registration → refresh fixture (local registry and PoolManager, mocked native launch).');
  const alteredNative={...nativeModule,prepareLaunch:async(ctx,d)=>{const result=await nativeModule.prepareLaunch(ctx,d);result.launchConfig.seedShares+=1n;return result;}};
  const badPlanner=new engine.LiveBackend(manifest,ethers.provider,async()=>activeSigner,alteredNative);
  await assert.rejects(()=>badPlanner.prepareLaunch(user.address,{...draft,salt:ethers.id('bad-native-plan')}),/changed the requested/);

@@ -2,6 +2,11 @@
 import { h0Rows, marketMark, tokenAmount, totalBacking, type H0Token } from "./live/h0";
 import { originalV5FixedFields } from "./live/originalLaunch";
 import { OriginalLaunchReview } from "./live/OriginalLaunchReview";
+import { UsdtMarketActions } from "./live/UsdtMarketActions";
+import { BasketAndPoolActions } from "./live/BasketAndPoolActions";
+import { RevenueMarketActions } from "./live/RevenueMarketActions";
+import type { MarketActionHost } from "./live/ReviewedMarketAction";
+import type { LiveMarket } from "./live/types";
 import { H0MarketDetail, NestedFusionDisclosure } from "./live/H0MarketDetail";
 import { activityKey, readActivity } from "./live/activity";
 import * as fusionCore from "./core";
@@ -7461,6 +7466,22 @@ interface NavItem {
   expanded?: boolean;
 }
 
+function H0MarketActions({ market, ...host }: MarketActionHost & { market: LiveMarket }) {
+  const [opened, setOpened] = useState(false);
+  return <div className="space-y-3">
+    <UsdtMarketActions market={market} {...host} />
+    <details className="min-w-0" onToggle={event => {
+      if (event.currentTarget.open) setOpened(true);
+    }}>
+      <summary className="cursor-pointer py-2 font-semibold">Basket, pool and revenue actions</summary>
+      {opened && <div className="mt-2 space-y-3">
+        <BasketAndPoolActions market={market} {...host} />
+        <RevenueMarketActions market={market} {...host} />
+      </div>}
+    </details>
+  </div>;
+}
+
 export function FusionView({runtime}: {runtime: FusionRuntime}) {
   const {wallet,i18n,notify,backend} = runtime;
   const zh = (i18n.locale || "").toLowerCase().startsWith("zh");
@@ -7579,7 +7600,9 @@ export function FusionView({runtime}: {runtime: FusionRuntime}) {
   const detailSymbol = liveMarket?.token.symbol ?? detailIndex?.symbol;
   const hasDetail = !!(detailIndex || liveMarket);
   const detailView = ctx && liveMarket && ctx.snap.live
-    ? <H0MarketDetail t={ctx.ui.t} market={liveMarket} snapshot={ctx.snap.live} onBack={() => setDetail(null)} />
+    ? <H0MarketDetail t={ctx.ui.t} market={liveMarket} snapshot={ctx.snap.live} onBack={() => setDetail(null)}
+        renderActions={runtime.liveBackend && (({ snapshot, market }) => <H0MarketActions backend={runtime.liveBackend!}
+          snapshot={snapshot} market={market} account={account} wrongNetwork={wallet.isWrongNetwork} onConfirmed={refresh} />)} />
     : ctx && detailIndex ? <DetailView ctx={ctx} index={detailIndex} onBack={() => setDetail(null)} /> : null;
 
   const [moreOpen, setMoreOpen] = useState(false);

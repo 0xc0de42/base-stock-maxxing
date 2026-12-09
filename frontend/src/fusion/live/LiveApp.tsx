@@ -11,14 +11,12 @@ import { useLiveSnapshot } from "./useLiveSnapshot";
 import { errorMessage, parseTokenAmount } from "./units";
 import { amount, ExplorerLink, Field, Panel, PlanReview, ProgressNotice, Select, short, Stat } from "./components";
 import { LaunchView } from "./LaunchView";
-import { readSpotValuation, type SpotValuation } from "./valuation";
+import { marketMark } from "./h0";
 import type { ActionRequest, Address, DeploymentManifest, ExecutionResult, HolderRewards, LiveMarket, LiveSnapshot, PreparedAction, Progress, Venue } from "./types";
 
+import { activityKey, validTransactions, type SavedTransaction } from "./activity";
+
 interface Configuration { configured: boolean; venue: Venue; manifest?: DeploymentManifest; message?: string; metadataUpload?: boolean }
-interface SavedTransaction { hash: string; kind: string; status: "pending" | "confirmed" | "reverted" | "replaced" | "cancelled"; at: number; block?: number }
-function validTransactions(value: unknown): SavedTransaction[] {
-  return Array.isArray(value) ? value.filter((v: SavedTransaction) => v && /^0x[\da-f]{64}$/i.test(v.hash) && typeof v.kind === "string" && Number.isFinite(v.at) && ["pending", "confirmed", "reverted", "replaced", "cancelled"].includes(v.status)).slice(0, 50) : [];
-}
 export interface LiveUiContext {
   backend: LiveBackend; snapshot: LiveSnapshot; wallet: WalletPort; metadataUpload: boolean;
   refresh(minimumBlock?: number): Promise<void>;
@@ -54,7 +52,7 @@ export default function LiveApp() {
     ? new LiveBackend(configuration.manifest, provider, () => signerRef.current(), selectedVenueAdapter) : undefined, [configuration, provider]);
   const account = wallet.connected && !wallet.wrongNetwork ? wallet.account : undefined;
   const { snapshot, error, busy, refresh } = useLiveSnapshot(backend, account);
-  const storageKey = configuration?.manifest ? `fusion.live.v1:${configuration.manifest.chainId}:${configuration.manifest.contracts.factory.toLowerCase()}:${account?.toLowerCase() || "public"}` : "";
+  const storageKey = configuration?.manifest ? activityKey(configuration.manifest.chainId, configuration.manifest.contracts.factory, account) : "";
   const activeStorageKey = useRef(storageKey); activeStorageKey.current = storageKey;
   useEffect(() => {
     setDetail(undefined);
@@ -152,20 +150,11 @@ export default function LiveApp() {
 
 function MarketDetail({ ctx, market, onBack }: { ctx: LiveUiContext; market: LiveMarket; onBack(): void }) {
   const quote = ctx.snapshot.quote;
-  const [mark, setMark] = useState<{ block: string; value: SpotValuation }>();
-  const [markError, setMarkError] = useState("");
-  useEffect(() => {
-    let active = true; setMarkError("");
-    void readSpotValuation(ctx.backend.provider, ctx.backend.manifest, ctx.snapshot.quote, market, ctx.snapshot.block)
-      .then(value => { if (active) setMark({ block: ctx.snapshot.block.hash, value }); })
-      .catch(error => { if (active) setMarkError(errorMessage(error)); });
-    return () => { active = false; };
-  }, [ctx.backend, ctx.snapshot.block.hash, ctx.snapshot.quote, market]);
-  const valuation = mark?.block === ctx.snapshot.block.hash ? mark.value : undefined;
-  const spot = (raw?: bigint) => !valuation && !markError ? "Reading…" : raw === undefined ? "Unavailable" : amount(raw, quote);
+  const valuation = marketMark(ctx.snapshot, market);
+  const spot = (raw?: bigint) => raw === undefined ? "Unavailable" : amount(raw, quote);
   return <div className="space-y-4"><button onClick={onBack} className="flex items-center gap-2 text-sm text-neutral-400"><ArrowLeft className="h-4 w-4" />All markets</button><Panel><div className="flex flex-wrap items-start justify-between gap-3"><div><p className="text-xs font-bold uppercase tracking-widest text-lime-300">{market.venue} · community portfolio</p><h1 className="mt-2 text-3xl font-black">{market.token.name}</h1><p className="mt-2 text-sm text-neutral-500">{market.token.symbol} · creator <ExplorerLink chainId={ctx.snapshot.chainId} hash={market.creator} /></p></div><ExplorerLink chainId={ctx.snapshot.chainId} hash={market.token.address}>Token contract</ExplorerLink></div><div className="mt-5 grid gap-3 sm:grid-cols-3"><Stat label="Outstanding shares" value={amount(market.outstanding, market.token)} /><Stat label="Unissued inventory" value={amount(market.inventory, market.token)} /><Stat label="Your balance" value={amount(market.userShares, market.token)} /></div></Panel>
     {market.warnings.map((issue, i) => <Alert key={i} tone="warning">{issue.message}</Alert>)}
-    <Panel title="Current spot values"><div className="grid gap-3 sm:grid-cols-3"><Stat label="NAV per share" value={spot(valuation?.navQuote)} /><Stat label="Pool price per share" value={spot(valuation?.poolPriceQuote)} /><Stat label="Total backing" value={spot(valuation?.backingQuote)} /></div><p className="mt-3 text-xs leading-5 text-neutral-500">Values are in {quote.symbol}, from active V4 pools at block {ctx.snapshot.block.number.toLocaleString()}. They exclude trading fees and price impact. The transaction preview supplies executable limits. USD prices and historical returns require a separate data source.</p>{markError && <p className="mt-2 text-xs text-amber-300">Spot values are temporarily unavailable.</p>}{valuation && valuation.warnings.length > 1 && <details className="mt-3 text-xs text-neutral-400"><summary className="cursor-pointer">Valuation details</summary>{valuation.warnings.filter(w => w.code !== "SPOT_MARK_ONLY").map((warning, i) => <p key={i} className="mt-2">{warning.message}</p>)}</details>}</Panel>
+    <Panel title="Current spot values"><div className="grid gap-3 sm:grid-cols-3"><Stat label="NAV per share" value={spot(valuation?.navQuote)} /><Stat label="Pool price per share" value={spot(valuation?.poolPriceQuote)} /><Stat label="Total backing" value={spot(valuation?.backingQuote)} /></div><p className="mt-3 text-xs leading-5 text-neutral-500">Backing uses registered Fusion shares’ proportional vault backing and verified pool spot prices for other assets. Values are in {quote.symbol} at block {ctx.snapshot.block.number.toLocaleString()}. They exclude trading fees and price impact. The transaction preview supplies executable limits. USD prices and historical returns require a separate data source.</p>{valuation && valuation.warnings.length > 1 && <details className="mt-3 text-xs text-neutral-400"><summary className="cursor-pointer">Valuation details</summary>{valuation.warnings.filter(w => w.code !== "SPOT_MARK_ONLY").map((warning, i) => <p key={i} className="mt-2">{warning.message}</p>)}</details>}</Panel>
     <div className="grid items-start gap-4 lg:grid-cols-[1.2fr_1fr]"><div className="space-y-4"><Panel title="Community vault"><div className="divide-y divide-white/10">{market.assets.map((asset, i) => <div key={asset.address} className="flex flex-wrap justify-between gap-2 py-3 text-sm"><div><span className="font-semibold">{asset.symbol}</span><div className="mt-1 text-xs text-neutral-500"><ExplorerLink chainId={ctx.snapshot.chainId} hash={asset.address} /></div></div><div className="text-right"><span className="font-mono">{amount(market.collateral[i], asset)}</span><p className="mt-1 text-xs text-neutral-500">{spot(valuation?.assetValuesQuote[i])}</p></div></div>)}</div><div className="mt-4 grid gap-3 sm:grid-cols-2"><Stat label="Accumulation cash" value={amount(market.accumulationCash + market.pending.accumulation, quote)} /><Stat label="Retirement cash" value={amount(market.retirementCash + market.pending.retirement, quote)} /></div><p className="mt-3 text-xs leading-5 text-neutral-500">Backing uses recorded collateral and strategy cash. Creator credit and venue fees not yet received are excluded.</p></Panel><TreasuryView ctx={ctx} market={market} /><RewardsView ctx={ctx} market={market} /></div><TradeView ctx={ctx} market={market} /></div>
   </div>;
 }

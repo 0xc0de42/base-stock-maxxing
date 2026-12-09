@@ -36,6 +36,7 @@ export async function loadDeployment(): Promise<DeploymentManifest> {
   return {
     schemaVersion: 1, venue: selectedVenue, chainId: value.chainId, contracts,
     settlementToken: address(value.settlementToken), maxSupply: value.maxSupply, deploymentBlock,
+    ...(value.usdtRouter !== undefined && { usdtRouter: address(value.usdtRouter) }),
     native, allowedHooks: value.allowedHooks?.map(address), referenceFee: value.referenceFee,
     launchpadId: value.launchpadId, assets: value.assets ?? [],
   };

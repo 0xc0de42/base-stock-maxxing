@@ -4,6 +4,9 @@ import {
 } from "ethers";
 import { ADAPTER_ABI, ERC20_ABI, EXECUTOR_ABI, FACTORY_ABI, GUARD_ABI, INVENTORY_ABI, VAULT_ABI } from "./abi";
 import { assessClankerConstituent } from "./venues/clanker-eligibility";
+import { usdtInterface, verifyUsdtRoute } from "./usdt";
+import { resolveRegisteredBacking } from "./registeredBacking";
+import { BASE_POOL_MANAGER, readSpotValuation, readV4SpotStates, registeredLaunchSpot, type SpotRatio } from "./valuation";
 import { RegistryDiscovery, type RegistryMarket } from "./discovery";
 import { confirmedTransaction } from "./confirmation";
 import { asAddress, errorMessage, hashValue, minOutput, requireRaw, sameAddress } from "./units";
@@ -23,8 +26,8 @@ const tuplePool = (p: {currency0: string; currency1: string; fee: bigint; tickSp
 });
 const positive = (value: bigint, label: string) => requireRaw(value, label);
 const zeroOK = (value: bigint, label: string) => requireRaw(value, label, true);
-const isLimitRequest = (r: ActionRequest): r is Extract<ActionRequest, {kind: "poolBuy" | "poolSell" | "redeemQuote"}> =>
-  r.kind === "poolBuy" || r.kind === "poolSell" || r.kind === "redeemQuote";
+const isLimitRequest = (r: ActionRequest): r is Extract<ActionRequest, {kind: "poolBuy" | "poolSell" | "redeemQuote" | "redeemUsdt"}> =>
+  r.kind === "poolBuy" || r.kind === "poolSell" || r.kind === "redeemQuote" || r.kind === "redeemUsdt";
 
 /** All unsigned plans are created locally, bound to a registry/deployment/account,
  * and retained by this instance. A JSON object from elsewhere is never executable.
@@ -148,11 +151,34 @@ export class LiveBackend {
     const who = account ? asAddress(account) : undefined;
     const [quote, candidates] = await Promise.all([this.readToken(this.manifest.settlementToken, block), this.discovery.load(block)]);
     const markets: LiveMarket[] = [], warnings: ReadinessIssue[] = [];
+    const registryTokens = new Set(candidates.map(record => record.token.toLowerCase()));
+    const registeredPrices = new Map<Address, Promise<SpotRatio | undefined>>();
+    const registeredSpot = (token: Address) => {
+      let mark = registeredPrices.get(token);
+      if (!mark) {
+        mark = (async () => {
+          const { legacyPool, pricingPool } = await assessClankerConstituent(this.provider, this.manifest, token, block, []);
+          const states = await readV4SpotStates(this.provider, BASE_POOL_MANAGER, pricingPool ? [pricingPool] : [], block);
+          return registeredLaunchSpot(this.provider, quote.address, token, block, legacyPool, pricingPool, states);
+        })();
+        registeredPrices.set(token, mark);
+      }
+      return mark;
+    };
+    const manager = this.manifest.native.poolManager ?? this.manifest.native.manager;
+    const priceFallback = this.manifest.venue === "clanker" && manager && sameAddress(manager, BASE_POOL_MANAGER)
+      ? registeredSpot : undefined;
     // Bound concurrency so registry growth cannot start unbounded RPC calls.
     for (let i = 0; i < candidates.length; i += 4) {
-      const results = await Promise.allSettled(candidates.slice(i, i + 4).map(r => this.market(r.vault, block, who, r)));
+      const results = await Promise.allSettled(candidates.slice(i, i + 4).map(async record => {
+        const market = await this.market(record.vault, block, who, record);
+        try { market.valuation = await readSpotValuation(this.provider, this.manifest, quote, market, block, registryTokens, priceFallback); }
+        catch { market.warnings.push(issue("VALUATION_UNAVAILABLE", "Spot valuation is unavailable at this block.")); }
+        return market;
+      }));
       results.forEach((r, j) => { if (r.status === "fulfilled") markets.push(r.value); else warnings.push(issue("MARKET_READ_FAILED", `${candidates[i+j].vault}: ${errorMessage(r.reason)}`)); });
     }
+    resolveRegisteredBacking(markets, block, quote.address, registryTokens);
     let quoteBalance: bigint | undefined, nativeBalance: bigint | undefined;
     if (who) [quoteBalance, nativeBalance] = await Promise.all([new Contract(quote.address, ERC20_ABI, this.provider).balanceOf(who, {blockTag:block.number}), this.provider.getBalance(who, block.number)]);
     await this.unchanged(block);
@@ -188,6 +214,9 @@ export class LiveBackend {
       if (plan.kind === "poolBuy") plan.preview.expectedShares = amount; else plan.preview.expectedQuote = amount;
     } else if (plan.kind === "depositQuote" || plan.kind === "redeemQuote") {
       const [amount] = vaultInterface.decodeFunctionResult(plan.kind, out); plan.preview.expectedQuote = amount;
+    } else if (plan.kind === "depositUsdt" || plan.kind === "redeemUsdt") {
+      const [amount] = usdtInterface.decodeFunctionResult(plan.kind, out);
+      plan.preview.expectedUsdt = amount;
     } else if (plan.kind === "retire") {
       const [amount] = vaultInterface.decodeFunctionResult("executeRetirement", out); plan.preview.expectedShares = amount;
     } else if (plan.kind === "accumulate") {
@@ -247,6 +276,27 @@ export class LiveBackend {
         positive(r.shares,"shares");positive(r.minQuote,"minimum quote");await this.validateRoutes(m,block);
         add(m.token.address,m.vault,r.shares);setCall("redeemQuote",[r.shares,r.minQuote,deadline]);break;
       }
+      case "depositUsdt": case "redeemUsdt": {
+        positive(r.shares, "shares");
+        const { router, usdt } = await verifyUsdtRoute(this.provider, this.manifest, block.number);
+        await this.validateRoutes(m, block);
+        let args;
+        if (r.kind === "depositUsdt") {
+          positive(r.quoteBudget, "USDC budget");
+          positive(r.maxUsdt, "maximum USDT input");
+          await v.previewDeposit(r.shares, at);
+          add(usdt, router, r.maxUsdt);
+          args = [m.vault, r.shares, r.quoteBudget, r.maxUsdt, deadline];
+          plan.preview.expectedShares = r.shares;
+        } else {
+          positive(r.minUsdt, "minimum USDT output");
+          await v.previewRedeem(r.shares, at);
+          add(m.token.address, router, r.shares);
+          args = [m.vault, r.shares, r.minUsdt, deadline];
+        }
+        plan.transaction = { to: router, data: usdtInterface.encodeFunctionData(r.kind, args) as Hex, value: 0n };
+        break;
+      }
       case "poolBuy": case "poolSell": {
         positive(r.amountIn,"input amount"); if(quoteOnly)zeroOK(r.minOut,"minimum output");else positive(r.minOut,"minimum output");
         const input=r.kind==="poolBuy"?quote:m.token.address,output=r.kind==="poolBuy"?m.token.address:quote;
@@ -292,15 +342,24 @@ export class LiveBackend {
    * bypassed with fabricated balances or state overrides. minOut=0 is pool read-only. */
   async quoteAction(account:Address,request:ActionRequest,slippageBps=100):Promise<PreparedAction>{
     if(!isLimitRequest(request))return this.prepareAction(account,request);
-    const probe=clone(request);
-    if(probe.kind==="redeemQuote")probe.minQuote=1n;else probe.minOut=0n;
-    const provisional=await this.prepare(account,probe,{},true);
-    if(provisional.simulation!=="passed")return provisional;
-    const output=request.kind==="poolBuy"?provisional.preview.expectedShares:provisional.preview.expectedQuote;
-    if(output===undefined)throw new Error("Executable simulation did not return a quote");
-    const final=clone(request),minimum=minOutput(output,slippageBps);
-    if(final.kind==="redeemQuote")final.minQuote=minimum;else if(final.kind==="poolBuy"||final.kind==="poolSell")final.minOut=minimum;
-    return this.prepareAction(account,final);
+    const probe = clone(request);
+    if (probe.kind === "redeemUsdt") {
+      zeroOK(probe.minUsdt, "minimum USDT output");
+      probe.minUsdt = 1n;
+    } else if (probe.kind === "redeemQuote") probe.minQuote = 1n;
+    else probe.minOut = 0n;
+    const provisional = await this.prepare(account, probe, {}, true);
+    if (provisional.simulation !== "passed") return provisional;
+    const { expectedShares, expectedUsdt, expectedQuote } = provisional.preview;
+    const output = request.kind === "poolBuy" ? expectedShares
+      : request.kind === "redeemUsdt" ? expectedUsdt : expectedQuote;
+    if (output === undefined) throw new Error("Executable simulation did not return a quote");
+    const final = clone(request), minimum = minOutput(output, slippageBps);
+    if (final.kind === "redeemUsdt") {
+      if (minimum > final.minUsdt) final.minUsdt = minimum;
+    } else if (final.kind === "redeemQuote") final.minQuote = minimum;
+    else final.minOut = minimum;
+    return this.prepareAction(account, final);
   }
   async prepareLaunch(account:Address,draft:LaunchDraft):Promise<PreparedAction>{
     if(!this.venue)throw new Error("Native launch preparation is not configured");
@@ -393,6 +452,10 @@ export class LiveBackend {
     await this.unchanged(plan.binding.block);await this.validateDeployment(block);
     if(plan.request){
       const m=await this.market(plan.request.vault,block,plan.binding.account);
+      if (plan.kind === "depositUsdt" || plan.kind === "redeemUsdt") {
+        const { router } = await verifyUsdtRoute(this.provider, this.manifest, block.number);
+        if (!sameAddress(plan.transaction.to, router)) throw new Error("USDT router changed. Prepare a fresh plan.");
+      }
       if(plan.kind==="claimRewards"){
         if(!this.venue?.rewardClaim)throw new Error("Reward claims are unavailable");
         const fresh=await this.venue.rewardClaim({provider:this.provider,manifest:this.manifest,account:plan.binding.account,block},m.token.address);
@@ -441,7 +504,10 @@ export class LiveBackend {
     const plan=this.stored(input);
     if(plan.quoteOnly||plan.simulation!=="passed"||plan.blockers.length)throw new Error("Action is not executable. Complete approvals and prepare a successful reviewed simulation first.");
     if(plan.request&&isLimitRequest(plan.request)){
-      const minimum=plan.request.kind==="redeemQuote"?plan.request.minQuote:plan.request.minOut;positive(minimum,"minimum output");
+      const request = plan.request;
+      const minimum = request.kind === "redeemUsdt" ? request.minUsdt
+        : request.kind === "redeemQuote" ? request.minQuote : request.minOut;
+      positive(minimum, "minimum output");
     }
     this.writing=true;
     try{

@@ -39,10 +39,19 @@ export function PlanReview({ plan, snapshot, busy, onApprove, onExecute, onRefre
 }) {
   const market = snapshot.markets.find(m => m.vault.toLowerCase() === plan.request?.vault.toLowerCase());
   const outstandingApprovals = plan.approvals.filter(a => a.allowance < a.amount);
-  const expired = plan.binding.expiresAt <= Math.floor(Date.now() / 1000);
+  const reviewTime = snapshot.chainId === 31337 ? snapshot.block.timestamp : Math.floor(Date.now() / 1000);
+  const expired = plan.binding.expiresAt <= reviewTime;
   return <Panel title="Review transaction" className="space-y-4 border-lime-400/30">
     <div className="flex flex-wrap items-center justify-between gap-2"><StatusBadge tone={plan.simulation === "passed" && !plan.quoteOnly ? "success" : "warning"}>{plan.quoteOnly ? "Quote preparation" : plan.simulation.replaceAll("-", " ")}</StatusBadge><span className="text-xs text-neutral-500">Block {plan.binding.block.number.toLocaleString()} · valid until {new Date(plan.binding.expiresAt * 1000).toLocaleTimeString()}</span></div>
-    {plan.preview.expectedShares !== undefined && <Stat label={plan.kind === "create" ? "Minimum creator shares" : "Expected shares"} value={amount(plan.preview.expectedShares, market?.token ?? { decimals: 18, symbol: plan.nativePlan?.launchConfig.symbol || "shares" })} />}
+    {plan.request && (plan.request.kind === "depositUsdt" || plan.request.kind === "redeemUsdt") && market && <div className="space-y-1 text-sm">
+      <p>Shares to {plan.request.kind === "depositUsdt" ? "mint" : "redeem"} · {formatTokenAmount(plan.request.shares, market.token.decimals)} {market.token.symbol}</p>
+      {plan.request.kind === "depositUsdt" ? <>
+        <p>Basket purchase budget · {formatTokenAmount(plan.request.quoteBudget, 6)} USDC</p>
+        <p>Maximum gross input · {formatTokenAmount(plan.request.maxUsdt, 6)} USDT</p>
+      </> : !plan.quoteOnly && <p>Minimum received · {formatTokenAmount(plan.request.minUsdt, 6)} USDT</p>}
+      {plan.preview.expectedUsdt !== undefined && <p>Simulated {plan.request.kind === "depositUsdt" ? "net spend" : "proceeds"} · {formatTokenAmount(plan.preview.expectedUsdt, 6)} USDT</p>}
+    </div>}
+    {plan.kind !== "depositUsdt" && plan.preview.expectedShares !== undefined && <Stat label={plan.kind === "create" ? "Minimum creator shares" : "Expected shares"} value={amount(plan.preview.expectedShares, market?.token ?? { decimals: 18, symbol: plan.nativePlan?.launchConfig.symbol || "shares" })} />}
     {plan.preview.expectedQuote !== undefined && <Stat label="Expected settlement amount" value={amount(plan.preview.expectedQuote, snapshot.quote)} />}
     {plan.preview.strategyQuote !== undefined && <p className="text-sm text-neutral-400">Strategy cash: {amount(plan.preview.strategyQuote, snapshot.quote)}</p>}
     {plan.preview.collateral && market && <ul className="space-y-1 text-sm">{plan.preview.collateral.map((q, i) => <li key={i} className="flex justify-between"><span className="text-neutral-500">{market.assets[i]?.symbol}</span><span title={q.toString()}>{market.assets[i] ? amount(q, market.assets[i]) : q.toString()}</span></li>)}</ul>}
@@ -51,7 +60,7 @@ export function PlanReview({ plan, snapshot, busy, onApprove, onExecute, onRefre
     {plan.request && "maxQuote" in plan.request && <p className="text-sm text-neutral-400">Maximum spend: {amount(plan.request.maxQuote, snapshot.quote)}</p>}
     {plan.nativePlan && <div className="space-y-2 text-sm"><p>Predicted token: <span className="break-all font-mono text-lime-300">{plan.nativePlan.predictedToken}</span></p><p>Predicted vault: <span className="break-all font-mono">{plan.nativePlan.predictedVault}</span></p><p>Basket backing covers {amount(plan.nativePlan.launchConfig.seedShares, { decimals: 18, symbol: plan.nativePlan.launchConfig.symbol })} outstanding shares.</p><p>Native purchase budget: {amount(plan.nativePlan.launchConfig.quoteBudget, snapshot.quote)}</p></div>}
     {plan.transaction.value > 0n && <p className="text-sm">Native launch payment: {amount(plan.transaction.value, { decimals: 18, symbol: "ETH" })}, plus gas.</p>}
-    {plan.approvals.length > 0 && <div className="space-y-2"><h3 className="text-xs font-bold uppercase text-neutral-500">Token spending limits</h3>{plan.approvals.map(a => <div key={`${a.token.address}:${a.spender}`} className="text-xs text-neutral-400"><span className="text-white">{amount(a.amount, a.token)}</span> · spender <ExplorerLink chainId={snapshot.chainId} hash={a.spender} /> · {a.allowance >= a.amount ? "approved" : "approval needed"}</div>)}</div>}
+    {plan.approvals.length > 0 && <div className="space-y-2"><h3 className="text-xs font-bold uppercase text-neutral-500">Token spending limits</h3>{plan.approvals.map(a => <div key={`${a.token.address}:${a.spender}`} className="text-xs text-neutral-400"><span className="text-white">{amount(a.amount, a.token, a.token.decimals)}</span> · spender <ExplorerLink chainId={snapshot.chainId} hash={a.spender} /> · {a.allowance >= a.amount ? "approved" : "approval needed"}</div>)}</div>}
     {plan.warnings.map((issue, i) => <Alert key={`${issue.code}:${i}`} tone="warning">{issue.message}</Alert>)}
     {plan.blockers.map((issue, i) => <Alert key={`${issue.code}:${i}`} tone="danger">{issue.message}</Alert>)}
     {expired && <Alert tone="warning">This preview expired. Refresh it before continuing.</Alert>}
