@@ -88,6 +88,7 @@ async function main() {
     ['FusionVault', [settlementToken, cap, contracts.adapter, contracts.executor, contracts.guard, contracts.inventory]],
     [prefix + 'Factory', [contracts.implementation]]
   ];
+  if (c.venue === 'clanker') definitions.push(['FusionQuickBuyRouter', []]);
   const transactions = [];
   for (let i = 0; i < definitions.length; ++i) {
     const [name, args] = definitions[i];
@@ -95,19 +96,20 @@ async function main() {
     const cf = new ethers.ContractFactory(artifact.abi, artifact.bytecode);
     const tx = await cf.getDeployTransaction(...args);
     if (ethers.getBytes(tx.data).length > 49152) throw new Error(`Complete init code too large: ${name}`);
-    transactions.push({label:labels[i], contract:name, predictedAddress:contracts[labels[i]], constructorArguments:args,
+    const label = labels[i] ?? 'quickBuyRouter';
+    transactions.push({label, contract:name, predictedAddress:ethers.getCreateAddress({from:deployer, nonce:nonce+i}), constructorArguments:args,
       transaction:{from:deployer, chainId:8453, nonce:nonce+i, value:'0', data:tx.data}});
   }
   const manifest = {schemaVersion:1, venue:c.venue, chainId:8453, deployer, startingNonce:nonce,
     settlementToken, quoteDecimals, maxSupply:cap, referenceFee:c.referenceFee,
     launchpadId:c.venue === 'bankr' ? c.launchpadId : undefined,
-    contracts, native, allowedHooks:hooks,
+    contracts, quickBuyRouter:transactions.find(item => item.label === 'quickBuyRouter')?.predictedAddress, native, allowedHooks:hooks,
     block:{number:block.number, hash:block.hash, timestamp:block.timestamp},
     status:'unsigned; predicted addresses only; no deployment',
     warning:'Use the exact nonce order. Bankr adapter permanently binds the predicted factory. A different transaction from this deployer invalidates this plan.',
     codeHashes:Object.fromEntries(code.map(([a, v])=>[a, ethers.keccak256(v)])), transactions};
   save(output, manifest);
-  console.log(`Saved ${c.venue} deployment plan for ${deployer}: six transactions, nonces ${nonce}–${nonce+5}.`);
+  console.log(`Saved ${c.venue} deployment plan for ${deployer}: ${transactions.length} transactions, nonces ${nonce}–${nonce+transactions.length-1}.`);
   if (!process.argv.includes('--broadcast')) return;
   if (!process.env.DEPLOYER_PRIVATE_KEY) throw new Error('--broadcast requires DEPLOYER_PRIVATE_KEY. Unsigned plan was saved.');
   const wallet = new ethers.Wallet(process.env.DEPLOYER_PRIVATE_KEY, provider);
@@ -125,8 +127,10 @@ async function main() {
     console.log(`${item.contract}: submitted ${tx.hash}`);
     const receipt = await tx.wait();
     if (receipt.status !== 1 || !receipt.contractAddress || ethers.getAddress(receipt.contractAddress) !== item.predictedAddress) throw new Error('Deployment failed or address mismatch.');
-    receipts.push({contract:item.contract, address:receipt.contractAddress, hash:receipt.hash, blockNumber:receipt.blockNumber, gasUsed:receipt.gasUsed.toString()});
-    manifest.status = receipts.length === 6 ? 'deployed' : 'partially deployed';
+    const confirmed = {contract:item.contract, address:receipt.contractAddress, hash:receipt.hash, blockNumber:receipt.blockNumber, blockHash:receipt.blockHash, gasUsed:receipt.gasUsed.toString()};
+    if (item.label === 'quickBuyRouter') manifest.quickBuyRouterReceipt = confirmed;
+    else receipts.push(confirmed);
+    manifest.status = item === transactions.at(-1) ? 'deployed' : 'partially deployed';
     delete manifest.pendingTransaction;
     manifest.receipts = receipts;
     save(output, manifest);

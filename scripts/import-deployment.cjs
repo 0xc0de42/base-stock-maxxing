@@ -22,22 +22,25 @@ for (const deployed of Object.values(contracts)) {
   const receipt = input.receipts.find(row => row.address?.toLowerCase() === deployed.toLowerCase());
   if (!receipt || !Number.isSafeInteger(receipt.blockNumber) || receipt.blockNumber < 0 || !/^0x[\da-f]{64}$/i.test(receipt.hash)) throw new Error("A deployment receipt is missing or invalid.");
 }
-let usdtRouter;
-if (input.usdtRouter !== undefined) {
-  usdtRouter = address(input.usdtRouter);
-  const receipt = input.usdtRouterReceipt;
-  if (receipt?.contract !== "FusionUsdtRouter" || receipt.address?.toLowerCase() !== usdtRouter.toLowerCase()
+function confirmedRouter(key, contract) {
+  if (input[key] === undefined) return undefined;
+  const router = address(input[key]);
+  const receipt = input[key + "Receipt"];
+  if (receipt?.contract !== contract || receipt.address?.toLowerCase() !== router.toLowerCase()
     || !Number.isSafeInteger(receipt.blockNumber) || receipt.blockNumber < 0 || !/^0x[\da-f]{64}$/i.test(receipt.hash)) {
-    throw new Error("A confirmed FusionUsdtRouter receipt is required for USDT conversion.");
+    throw new Error(`A confirmed ${contract} receipt is required.`);
   }
+  return router;
 }
+const usdtRouter = confirmedRouter("usdtRouter", "FusionUsdtRouter");
+const quickBuyRouter = confirmedRouter("quickBuyRouter", "FusionQuickBuyRouter");
 const native = {};
 for (const key of ["factory", "hook", "ledger", "settings", "registry", "poolManager", "manager", "buyAdapter", "feeEscrow", "escrow"]) {
   if (input.native?.[key]) native[key] = address(input.native[key]);
 }
 const deploymentBlock = Math.min(...input.receipts.map(row => row.blockNumber));
 const output = { schemaVersion: 1, venue, chainId: input.chainId, settlementToken: address(input.settlementToken),
-  maxSupply: input.maxSupply, deploymentBlock, contracts, usdtRouter, native, allowedHooks: (input.allowedHooks || []).map(address),
+  maxSupply: input.maxSupply, deploymentBlock, contracts, usdtRouter, quickBuyRouter, native, allowedHooks: (input.allowedHooks || []).map(address),
   referenceFee: input.referenceFee, launchpadId: input.launchpadId, assets: input.assets || [] };
 const destination = path.join(root, "frontend", "config", "deployment.json");
 if (fs.existsSync(destination) && !process.argv.includes("--replace")) throw new Error("Deployment is already configured. Review it and pass --replace to change this frontend's deployment.");

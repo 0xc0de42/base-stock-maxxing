@@ -6,13 +6,16 @@ const { ContractFactory } = require('ethers');
 const { fork, connectFork, verifyNative, verifyFusion, showDevAccount, fail } = require('./base-fork.cjs');
 
 async function main() {
-  const { values } = parseArgs({ options: { verify: { type: 'boolean' }, 'add-usdt-router': { type: 'boolean' }, manifest: { type: 'string' } } });
+  const { values } = parseArgs({ options: { verify: { type: 'boolean' }, 'add-usdt-router': { type: 'boolean' }, 'add-quick-buy-router': { type: 'boolean' }, manifest: { type: 'string' } } });
   const destination = values.manifest
     ? path.resolve(values.manifest) : path.resolve(__dirname, '../../frontend/config/deployment.json');
-  const extend = values['add-usdt-router'];
+  const addQuickBuy = values['add-quick-buy-router'];
+  const extend = values['add-usdt-router'] || addQuickBuy;
+  if (values['add-usdt-router'] && addQuickBuy) throw new Error('Choose one router to add.');
   if (values.verify && extend) throw new Error('Choose verification or router deployment.');
   const existing = extend ? JSON.parse(fs.readFileSync(destination, 'utf8')) : undefined;
-  if (extend && existing.usdtRouter) throw new Error('This manifest already has a USDT router.');
+  const routerField = addQuickBuy ? 'quickBuyRouter' : 'usdtRouter';
+  if (extend && existing[routerField]) throw new Error(`This manifest already has a ${routerField}.`);
   if (!values.verify && !extend && fs.existsSync(destination)) {
     throw new Error(`Deployment configuration already exists at ${destination}. Preserve it before redeploying.`);
   }
@@ -41,8 +44,8 @@ async function main() {
 
   if (extend) {
     await verifyFusion(provider, existing, maxSupply);
-    existing.usdtRouter = await deploy('FusionUsdtRouter', [existing.contracts.factory]);
-    existing.usdtRouterReceipt = receipts[0];
+    existing[routerField] = addQuickBuy ? await deploy('FusionQuickBuyRouter', []) : await deploy('FusionUsdtRouter', [existing.contracts.factory]);
+    existing[routerField + 'Receipt'] = receipts[0];
     await verifyFusion(provider, existing, maxSupply);
     const temporary = destination + '.' + process.pid + '.tmp';
     fs.writeFileSync(temporary, JSON.stringify(existing, null, 2) + '\n', { flag: 'wx' });
@@ -59,10 +62,12 @@ async function main() {
   const factory = await deploy('FusionClankerFactory', [implementation]);
   const usdtRouter = await deploy('FusionUsdtRouter', [factory]);
   const usdtRouterReceipt = receipts.pop();
+  const quickBuyRouter = await deploy('FusionQuickBuyRouter', []);
+  const quickBuyRouterReceipt = receipts.pop();
   const manifest = {
     schemaVersion: 1, status: 'deployed', venue: 'clanker', chainId: fork.chainId, deploymentBlock: receipts[0].blockNumber,
     settlementToken, maxSupply: maxSupply.toString(), contracts: { inventory, executor, guard, adapter, implementation, factory },
-    usdtRouter, usdtRouterReceipt, native, allowedHooks: [native.hook], referenceFee, receipts,
+    usdtRouter, usdtRouterReceipt, quickBuyRouter, quickBuyRouterReceipt, native, allowedHooks: [native.hook], referenceFee, receipts,
     fork: { chainId: fork.upstreamChainId, blockNumber: fork.blockNumber, blockHash: fork.blockHash }
   };
   await verifyFusion(provider, manifest, maxSupply);

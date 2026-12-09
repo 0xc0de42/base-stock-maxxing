@@ -10,6 +10,7 @@ export interface DeploymentManifest {
   chainId: number;
   settlementToken: Address;
   usdtRouter?: Address;
+  quickBuyRouter?: Address;
   maxSupply: string;
   deploymentBlock?: number;
   block?: { number: number; hash?: string; timestamp?: number };

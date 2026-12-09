@@ -74,6 +74,16 @@
       "initCodeLimit": 49152,
       "runtimeHeadroom": 16924,
       "sourceSha256": "f6c4943e3a8e36f7cc0cf27876526953b120d79496ec430994387bc38b0d5b88"
+    },
+    {
+      "contract": "FusionQuickBuyRouter",
+      "source": "contracts/execution/FusionQuickBuyRouter.sol",
+      "runtimeBytes": 8066,
+      "initCodeBytes": 8092,
+      "runtimeLimit": 24576,
+      "initCodeLimit": 49152,
+      "runtimeHeadroom": 16510,
+      "sourceSha256": "ffd67cffaaa44aceb4d3e7a9ff5b69b7f250853c16116e4e69e9bf9e751e7a15"
     }
   ]
 }

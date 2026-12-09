@@ -27,7 +27,7 @@ npm ci
 npm run validate
 ```
 
-`validate` compiles with local Solidity 0.8.39, optimizer 200, viaIR, Cancun; runs the complete package suite; and checks every production deployment's runtime/creation size. The EVM must support transient storage. Test doubles under `contracts/test` are never part of the six-contract deployment plan.
+`validate` compiles with local Solidity 0.8.39, optimizer 200, viaIR, Cancun; runs the complete package suite; and checks every production deployment's runtime/creation size. The EVM must support transient storage. Test doubles under `contracts/test` are never part of the deployment plan.
 
 Tests use real upstream Uniswap PoolManager and v3 artifacts for execution/custody/oracle checks, plus explicitly mocked native launches. Local success does not establish live native pad access, a feasible launch quote or actual native reward/LP execution.
 
@@ -40,7 +40,7 @@ export BASE_RPC_URL='YOUR_BASE_RPC_URL'
 node scripts/deploy.cjs --config config/deploy.example.json --out deployment-plan.json
 ```
 
-By default this reads chain state and emits **six unsigned deployment transactions**. It does not send them. The output contains predicted addresses, constructor arguments, native code hashes and the exact nonce order. It refuses to overwrite an existing output file.
+By default this reads chain state and emits **seven unsigned Clanker deployment transactions** for the six core contracts and the Quick Buy router. It does not send them. The output contains predicted addresses, constructor arguments, native code hashes and the exact nonce order. It refuses to overwrite an existing output file.
 
 An operator may explicitly add `--broadcast` with a matching `DEPLOYER_PRIVATE_KEY` after reviewing the implementation and resolving the remaining integration gates. That mode sends infrastructure deployments and records transaction hashes/receipts; it never creates a portfolio or transfers basket backing. No secret is included in the plan. Preserve partial-deployment records and avoid concurrent transactions from that deployer.
 
@@ -64,7 +64,7 @@ The launch planner is read-only. It predicts the vault/token, resolves native co
 | `contracts/common/FusionInventory.sol` | Per-vault ERC6909 claim custody for inactive shares. |
 | `contracts/execution/V4Executor.sol` | Exact-input/output execution over reviewed ERC20 v4 routes. |
 | `contracts/execution/V3TwapGuard.sol` | Treasury-only mature reference price and liquidity bounds. |
-| `dist/` | ABI and compiler bytecode exports for the six deployment contracts. |
+| `dist/` | ABI and compiler bytecode exports for the core contracts and routers. |
 
 Each deployed system owns its own adapter, factory, vault implementation, executor, guard and inventory credits. There is no dependency on the other package, upgrade administrator or creator backing-withdrawal function.
 

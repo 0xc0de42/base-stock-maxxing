@@ -141,6 +141,15 @@ async function verifyFusion(provider, manifest, supply) {
       await verifyReceipt('FusionUsdtRouter', manifest.usdtRouter, manifest.usdtRouterReceipt);
     }
   }
+  if (manifest.quickBuyRouter) {
+    const artifact = require('../dist/FusionQuickBuyRouter.json');
+    expect('Quick Buy router bytecode', await provider.getCode(manifest.quickBuyRouter), artifact.deployedBytecode);
+    await checkGetters(provider, 'Quick Buy router', manifest.quickBuyRouter, [
+      ['USDC', 'address', stable.usdc], ['WETH', 'address', '0x4200000000000000000000000000000000000006'],
+      ['SWAP_ROUTER', 'address', stable.swapRouter], ['MANAGER', 'address', fork.native.poolManager]
+    ]);
+    if (manifest.quickBuyRouterReceipt) await verifyReceipt('FusionQuickBuyRouter', manifest.quickBuyRouter, manifest.quickBuyRouterReceipt);
+  }
   async function verifyReceipt(name, address, saved) {
     const receipt = saved && await provider.getTransactionReceipt(saved.hash);
     if (!receipt) throw new Error(`Deployment receipt for ${name} is missing from this fork.`);
