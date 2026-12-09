@@ -4,8 +4,20 @@ Tokenized portfolios on Base. The existing Fusion frontend is extended with Clan
 
 ## Start here
 
-The original Fusion interface at `/` uses the configured Clanker V5 deployment
-and connected wallet. The L2 picker shows Base Clanker assets from all launch versions alongside
+The application selects its issuance model from `frontend/config/deployment.json`. The new **deposit-driven index** model (`issuanceModel: "deposit"`) buys basket backing with USDC and mints all initial shares to the funding wallet. Later deposits mint proportional shares; redemptions burn them. There is no fixed supply, reserve purchase or separate creator buy. Shares are ordinary ERC-20 tokens; native Clanker tax/reward settings and automatic DEX liquidity are not part of this model.
+
+Both models use the original Fusion interface: navigation, market list, asset picker and four-stage launch wizard. Deposit-driven actions are integrated into those views; there is no separate index dashboard.
+
+For a new isolated fork deployment, from `contracts/` run:
+
+```bash
+LOCAL_BASE_RPC_URL=http://127.0.0.1:21886 node scripts/deploy-index-local.cjs --manifest /absolute/path/to/index-deployment.json
+```
+
+Then, from the repository root, select the confirmed deployment with `npm run import:index-deployment -- /absolute/path/to/index-deployment.json --replace`, set the frontend's `BASE_RPC_URL` to that fork, and restart the frontend. Preserve the previous manifest to return to the native model. See [the refactor plan](DEPOSIT_INDEX_REFACTOR.md) for accounting and integration boundaries. Full redemption permanently closes a portfolio; donations outside its deposit methods are excluded from backing accounting.
+
+The legacy Fusion interface at `/` uses the configured Clanker V5 deployment and connected wallet when no `issuanceModel` is present.
+Its L2 picker shows Base Clanker assets from all launch versions alongside
 registered Fusion portfolios. Each new portfolio launches as a V5 tax token
 and can hold eligible assets from any of these sources. Launches, deposits, and withdrawals use reviewed plans and
 refresh contract state after confirmation.
@@ -65,8 +77,23 @@ npm run dev
 The deploy script reports Anvil account #1, which starts with local ETH and is
 separate from the deployer. A fresh Anvil mnemonic provides new local accounts
 on each start. To test browser signing with your own dedicated
-development account, connect the wallet to RPC `http://127.0.0.1:8545`, chain ID
-`31337`, currency ETH, and fund its public address.
+development account, connect the wallet to the **same RPC as the frontend's
+`BASE_RPC_URL`**, chain ID `31337`, currency ETH, and fund its public address.
+The deposit-index example uses `http://127.0.0.1:21886`; the Anvil example above
+uses `http://127.0.0.1:8545`. These are different nodes, even with the same chain ID.
+Use the app's local-network setup action to add the configured endpoint. If your
+wallet already has chain `31337`, edit its RPC URL manually if the wallet keeps
+the old URL. Restart the frontend after changing `BASE_RPC_URL`, then refresh the
+launch quote. A missing wallet block means its RPC may be behind; differing
+hashes at the same height mean the providers disagree and submission is blocked.
+
+To verify deposit-index fork recovery and minting, run
+`cd frontend && node scripts/index-fork-recovery.mjs` with Anvil available and
+the frontend running (`FRONTEND_URL` defaults to `http://127.0.0.1:3228`).
+This test clones the configured local fork into a temporary node, uses funded
+fixture account #2, and verifies approval, simulation, spend limits, and received
+shares for 850-USDC Noice-only and mixed baskets at 1% slippage. It stops the
+temporary node without changing the app's fork.
 
 ```bash
 node contracts/scripts/fund-local.cjs eth "$DEV_WALLET_ADDRESS" 10
@@ -101,6 +128,10 @@ deposit or withdrawal. Existing local deployments can add this router with
 copy of their manifest. For a local USDT wallet balance, use the same funding
 helper with token `0xfde4C96c8593536E31F229EA8f37b2ADa2699bb2` and fork holder
 `0xd92E0767473D1E3FF11Ac036f2b1DB90aD0aE55F`.
+
+### Populated fork demo
+
+Run `npm run demo:populate` to preview the portfolio sequence. The [population scenario and bot instructions](INTEGRATION_PLAN.md#populated-venue-demo) cover funding, historical seeding, one-minute live launches and restart. The [fork case runner](INTEGRATION_PLAN.md#replaying-the-fork-cases) exercises the wallet, trading, vault, treasury and recovery paths on separate fixtures.
 
 ### Quick Buy
 

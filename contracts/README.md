@@ -35,6 +35,8 @@ Tests use real upstream Uniswap PoolManager and v3 artifacts for execution/custo
 
 Set the deployer, settlement asset, cap and reference fee tier in `config/deploy.example.json`. The example settlement asset is Base USDC; raw units must match the actual asset. Native dependencies are pinned to reviewed Base addresses.
 
+Set `executionVersion: 2` in the deployment JSON to deploy `FusionExecutor` with typed V3/V4 basket routes. Omitting it preserves the legacy V4 executor. V3 paths support direct USDC pools or one intermediate WETH hop; each stored path uses a single protocol. Existing vault executors are immutable, so the new routing requires a new deployment. For an isolated local fork, run `node scripts/deploy-local.cjs --typed-routes --manifest /absolute/path/to/new-deployment.json` from this directory with `LOCAL_BASE_RPC_URL` set to the fork. The command compiles current sources and refuses to overwrite an existing manifest.
+
 ```bash
 export BASE_RPC_URL='YOUR_BASE_RPC_URL'
 node scripts/deploy.cjs --config config/deploy.example.json --out deployment-plan.json
@@ -63,6 +65,7 @@ The launch planner is read-only. It predicts the vault/token, resolves native co
 | `contracts/common/FusionVault.sol` | Basket, issuance/redemption, fee ledgers and treasury strategies. |
 | `contracts/common/FusionInventory.sol` | Per-vault ERC6909 claim custody for inactive shares. |
 | `contracts/execution/V4Executor.sol` | Exact-input/output execution over reviewed ERC20 v4 routes. |
+| `contracts/execution/FusionExecutor.sol` | Version 2 executor retaining V4 calls and adding canonical V3 direct/WETH paths. |
 | `contracts/execution/V3TwapGuard.sol` | Treasury-only mature reference price and liquidity bounds. |
 | `dist/` | ABI and compiler bytecode exports for the core contracts and routers. |
 
