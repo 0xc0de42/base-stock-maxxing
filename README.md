@@ -1,6 +1,6 @@
 # Fusion portfolios on Base
 
-Create portfolios on Clanker or Bankr, fund a basket from USDC, and buy registered portfolio shares from Discover. A separate deposit-index deployment supports proportional basket ownership.
+Create deposit-index portfolios backed by Clanker and Bankr basket assets. Existing native portfolios retain their registered identity and supported operations.
 
 ## Start here
 
@@ -14,7 +14,7 @@ For a new isolated fork deployment, from `contracts/` run:
 LOCAL_BASE_RPC_URL=http://127.0.0.1:21886 node scripts/deploy-index-local.cjs --manifest /absolute/path/to/index-deployment.json
 ```
 
-Then, from the repository root, select the confirmed deployment with `npm run import:index-deployment -- /absolute/path/to/index-deployment.json --replace`, set the frontend's `BASE_RPC_URL` to that fork, and restart the frontend. Preserve the previous manifest to return to the native model. See [the refactor plan](DEPOSIT_INDEX_REFACTOR.md) for accounting and integration boundaries. Full redemption permanently closes a portfolio; donations outside its deposit methods are excluded from backing accounting.
+For an existing native application, copy the confirmed index manifest to `frontend/config/index-deployment.json` in the running frontend. Keep its native `deployment.json` unchanged. The app defaults new creation to deposit-index shares and discovers both models; manifests must use the same chain and USDC. Set `BASE_RPC_URL` to the fork where both deployments exist and restart. For an index-only application, `npm run import:index-deployment -- /absolute/path/to/index-deployment.json --replace` selects the standalone model. See [the refactor plan](DEPOSIT_INDEX_REFACTOR.md) for accounting and integration boundaries. Full redemption permanently closes a portfolio; donations outside its deposit methods are excluded from backing accounting.
 
 Native deployments use a shared chain and settlement token. The wizard selects the factory for the new share. Each basket asset is checked independently, so approved Clanker and Bankr constituents can be combined on either venue. Discover reads both registries. A market row selects its own pool and router for Quick Buy.
 
@@ -32,6 +32,10 @@ npm run import:deployment -- /tmp/qa-bankr.json
 ```
 
 Set the QA frontend’s `BASE_RPC_URL` to the same fork, start it and export its loopback origin as `FRONTEND_URL`. Fund creator account 2 and buyer account 3 with USDC using the funding instructions below. Seed one mixed portfolio on each venue with `node frontend/scripts/seed-dual-fork.mjs /tmp/qa-markets.json`. Set `CLANKER_TEST_MARKET_TOKEN` and `BANKR_TEST_MARKET_TOKEN` from its output. Use a separate local node with another chain ID for `ALTERNATE_WALLET_RPC_URL`.
+
+Registered-row Quick Buy cases verify vault issuance and refunds. Reward, liquidity and history fixtures use explicit secondary pool trades. If a legacy seed has insufficient issuance inventory, set `QA_PREPARE_ISSUANCE_INVENTORY=1`: the runner performs a normal 90% creator in-kind redemption only inside each affected case’s snapshot, records its receipts, and restores afterward. This fixture does not establish 100% initial creator ownership. `QA_CASE_TIMEOUT_MS` bounds each case (default ten minutes).
+
+Use an isolated Anvil cache or `--no-storage-caching` when switching upstreams, especially when a previous fork used another local Anvil as its upstream. Before reusing an exported state, verify known token code and decimals against the pinned archive; a successful startup alone does not establish complete historical state.
 
 ```bash
 npm run qa:fork -- --dual W1 T1 M1
