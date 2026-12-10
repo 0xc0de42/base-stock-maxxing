@@ -2,10 +2,10 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
-const { Wallet } = require('../frontend/node_modules/ethers');
+const { mnemonic: publicMnemonic } = require('./accounts.cjs');
 const fork = require('../contracts/config/base-fork.json');
 const { integer, scenario } = require('./settings.cjs');
-const root = '/demo';
+const root = process.env.DEMO_STATE_DIR || '/demo';
 const rpcPort = () => integer(process.env.DEMO_RPC_PORT ?? '8545', 'DEMO_RPC_PORT', 1024, 65535);
 const rpcUrl = () => process.env.LOCAL_BASE_RPC_URL ?? `http://127.0.0.1:${rpcPort()}`;
 
@@ -46,9 +46,10 @@ async function main() {
       const state = path.join(directory, 'state.json'), mnemonic = path.join(directory, 'mnemonic');
       if ((!fs.existsSync(state) || !fs.existsSync(mnemonic)) && fs.existsSync(path.join(root, 'deployment.json')))
         throw new Error('Chain state/accounts are missing but a deployment exists. Restore the matching volume or reset the demo.');
-      if (!fs.existsSync(mnemonic)) fs.writeFileSync(mnemonic, Wallet.createRandom().mnemonic.phrase, { flag: 'wx', mode: 0o600, flush: true });
+      if (!fs.existsSync(mnemonic)) fs.writeFileSync(mnemonic, publicMnemonic, { flag: 'wx', mode: 0o600, flush: true });
+      if (fs.readFileSync(mnemonic, 'utf8').trim() !== publicMnemonic) throw new Error('Existing random-account demo: use a new project/directory for the public-account preset.');
       console.log(`Starting local chain ${fork.chainId} from Base block ${fork.blockNumber}; RPC port ${rpcPort()}.`);
-      child('anvil', ['--silent', '--host', '0.0.0.0', '--port', String(rpcPort()), '--chain-id', String(fork.chainId),
+      child('anvil', ['--silent', '--host', process.env.DEMO_ANVIL_HOST || '0.0.0.0', '--accounts', '20', '--port', String(rpcPort()), '--chain-id', String(fork.chainId),
         '--fork-url', upstream, '--fork-block-number', String(fork.blockNumber), '--mnemonic', fs.readFileSync(mnemonic, 'utf8').trim(),
         '--state', state, '--state-interval', '30', '--preserve-historical-states', '--max-persisted-states', '20000',
         '--no-storage-caching']);
@@ -79,7 +80,7 @@ async function main() {
       console.log(`Population: ${settings.history} historical + ${settings.live} live launches${settings.continuous ? ' (continuous-mode funding ceiling)' : ''}.`);
       child(process.execPath, ['node_modules/.cache/fusion-demo/bot.cjs', '--run', '--state', path.join(root, 'population'),
         '--history', String(settings.history), '--live-count', String(settings.live),
-        ...(process.env.DEMO_IMAGES === 'none' ? [] : ['--images', '/app/frontend/config/demo-images.json'])]);
+        ...(process.env.DEMO_IMAGES === 'none' ? [] : ['--images', path.resolve(__dirname, '../frontend/config/demo-images.json')])]);
       break;
     }
     default: throw new Error('Use anvil, health-anvil, health-frontend, or populate.');

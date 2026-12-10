@@ -4,6 +4,15 @@ Create deposit-index portfolios backed by Clanker and Bankr basket assets. Exist
 
 ## Start here
 
+### Funded demo accounts
+
+Both Docker Compose and `npm run demo:local` seed 20 public test accounts with
+1,000 ETH, 1,000,000 USDC, 1,000,000 USDT and 100 WETH each before population.
+See [Demo initial setup](docs/DEMO.md) for addresses and public test private keys,
+asset contracts, initial/current balance reports, and instructions for both modes.
+These known keys are for the disposable local fork only; never send real funds.
+
+
 For a containerized demo on **macOS (Apple Silicon or Intel)**, see the
 [Docker Desktop setup](docker/README.md). `docker compose up --build` starts a
 persistent Base fork, deploys and funds the index contracts, serves the frontend,

@@ -3,6 +3,9 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const { createHash } = require('node:crypto');
 const { JsonRpcProvider, Contract } = require('../frontend/node_modules/ethers');
+const path = require('node:path');
+const root = process.env.DEMO_STATE_DIR || '/demo';
+const { balances, verifyFunding } = require('./funding.cjs');
 const { scenario } = require('./settings.cjs');
 async function main() {
   const { history, live } = scenario();
@@ -13,10 +16,12 @@ async function main() {
   const provider = new JsonRpcProvider(process.env.LOCAL_BASE_RPC_URL);
   const app = new JsonRpcProvider(new URL('/api/rpc', process.env.FRONTEND_URL).href);
   try {
+    await verifyFunding(provider, JSON.parse(fs.readFileSync(path.join(root, 'funding.json'))));
+    fs.writeFileSync(path.join(root, 'balances-current.json'), JSON.stringify({ capturedAt: new Date().toISOString(), accounts: await balances(provider) }, null, 2) + '\n');
     const head = await provider.getBlock('latest');
     assert.equal((await app.getBlock(head.number)).hash, head.hash, 'App and wallet must share the fork');
-    const records = fs.readdirSync('/demo/population').filter(name => /^D[0-9A-Z]+\.json$/.test(name))
-      .map(name => JSON.parse(fs.readFileSync('/demo/population/' + name, 'utf8')));
+    const records = fs.readdirSync(path.join(root, 'population')).filter(name => /^D[0-9A-Z]+\.json$/.test(name))
+      .map(name => JSON.parse(fs.readFileSync(path.join(root, 'population', name), 'utf8')));
     assert.equal(records.filter(record => record.complete).length, history + live, 'Population has not finished the selected scenario');
     const factory = new Contract(config.manifest.contracts.factory,
       ['event PortfolioCreated(address indexed creator,address indexed vault,address indexed token,uint256 shares,uint256 spent)'], provider);
@@ -38,7 +43,7 @@ async function main() {
         assert.equal(createHash('sha256').update(Buffer.from(await response.arrayBuffer())).digest('hex'), record.image.sha256);
       }
     }
-    const metadataFile = '/demo/metadata-check.json';
+    const metadataFile = path.join(root, 'metadata-check.json');
     if (fs.existsSync(metadataFile)) {
       const saved = JSON.parse(fs.readFileSync(metadataFile, 'utf8'));
       const metadata = await fetch(saved.uri);

@@ -16,3 +16,5 @@ frontend/config/deployments.json
 frontend/config/index-deployment.json
 local-test-deployment.json
 **/*.zip
+
+.demo-local

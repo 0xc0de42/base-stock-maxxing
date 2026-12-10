@@ -17,3 +17,5 @@ local-test-deployment.json
 *.zip
 
 .fusion-metadata/
+
+.demo-local/

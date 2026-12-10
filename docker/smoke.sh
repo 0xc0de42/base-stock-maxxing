@@ -26,22 +26,7 @@ wait_for_population() {
   return 1
 }
 fingerprint() {
-  docker compose exec -T anvil node -e '
-    (async()=>{
-      const fs=require("node:fs"), hash=require("node:crypto").createHash("sha256");
-      for(const file of ["/demo/bootstrap.json", ...fs.readdirSync("/demo/population").filter(n=>/^D.*\.json$/.test(n)).sort().map(n=>"/demo/population/"+n)]) hash.update(fs.readFileSync(file));
-      const {JsonRpcProvider,Contract}=require("ethers");
-      const rpc=new JsonRpcProvider("http://127.0.0.1:"+process.env.DEMO_RPC_PORT);
-      try {
-        const manifest=JSON.parse(fs.readFileSync("/demo/deployment.json"));
-        const token=new Contract(manifest.settlementToken,["function balanceOf(address) view returns(uint256)"],rpc);
-        for(const address of JSON.parse(fs.readFileSync("/demo/bootstrap.json")).accounts) {
-          hash.update(String(await token.balanceOf(address)));
-          hash.update(String(await rpc.getTransactionCount(address)));
-        }
-        console.log(hash.digest("hex"));
-      } finally {rpc.destroy();}
-    })().catch(e=>{console.error(e.message);process.exitCode=1});'
+  docker compose exec -T anvil env LOCAL_BASE_RPC_URL="http://127.0.0.1:$DEMO_RPC_PORT" DEMO_STATE_DIR=/demo node /app/scripts/demo-fingerprint.cjs
 }
 docker compose up -d --build
 wait_for_population
@@ -54,6 +39,7 @@ docker compose run --rm --no-deps populate node -e '
     require("node:fs").writeFileSync("/demo/metadata-check.json",JSON.stringify({uri,value}));
   })().catch(e=>{console.error(e.message);process.exitCode=1});'
 sh docker/demo.sh verify
+docker compose run --rm --no-deps populate node /app/docker/funding-transfer-test.cjs
 before=$(fingerprint)
 docker compose down
 docker compose up -d --no-build

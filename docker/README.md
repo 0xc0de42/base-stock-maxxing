@@ -7,6 +7,10 @@ forced AMD64 emulation, or bind-mounted `node_modules`.
 
 ## Start
 
+Existing random-account volumes require a new Compose project for this preset;
+stop the old project and set `COMPOSE_PROJECT_NAME=fusion-demo-funded` in `.env`.
+Old volumes are preserved; the new code refuses to silently change their accounts.
+
 1. Install and start Docker Desktop with Docker Compose v2 or newer. Allow at
    least 4 GB of Docker memory; 8 GB is useful for builds and larger demos.
 2. From the repository root, copy `docker/.env.example` to `.env` **only if you
@@ -20,8 +24,10 @@ forced AMD64 emulation, or bind-mounted `node_modules`.
    ```
 
 Open <http://127.0.0.1:3000>. The first image build compiles Solidity and Next.js.
-Bootstrap then deploys the deposit-index contracts and funds Anvil accounts #2
-(creator) and #3 (trader) with enough USDC for the selected scenario. The frontend
+Bootstrap deploys the deposit-index contracts and seeds all 20 public Hardhat
+test accounts with 1,000 ETH, 1,000,000 USDC, 1,000,000 USDT and 100 WETH each.
+See [Demo initial setup](../docs/DEMO.md) for addresses, public test keys, reports,
+and the equivalent host setup without Docker. Accounts #2 and #3 run population. The frontend
 starts before population, so portfolios appear as they are created. The default
 run creates 96 historical portfolios and exits successfully; Anvil and the UI
 stay running. The historical scenario advances the local clock by three years.
@@ -121,7 +127,7 @@ sh docker/demo.sh verify     # After population exits: receipts, blocks, app/RPC
 sh docker/demo.sh reset      # Deletes this Compose project's demo volumes
 ```
 
-Named volumes hold chain state, a randomly generated persistent local mnemonic,
+Named volumes hold chain state, the public test mnemonic,
 deployment and bootstrap records, population journals, and uploaded identity
 metadata. They do not overwrite the host checkout's deployment configuration.
 No RPC credentials or local `.env` files enter the image. `FUSION_DEPLOYMENT_FILE`
