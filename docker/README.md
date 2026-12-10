@@ -13,7 +13,7 @@ Old volumes are preserved; the new code refuses to silently change their account
 
 1. Install and start Docker Desktop with Docker Compose v2 or newer. Allow at
    least 4 GB of Docker memory; 8 GB is useful for builds and larger demos.
-2. From the repository root, copy `docker/.env.example` to `.env` **only if you
+2. From the repository root, copy `.env.example` to `.env` **only if you
    do not already have one**. Otherwise add the desired settings to the existing
    file. Set `BASE_FORK_UPSTREAM_RPC_URL` to an archive-capable Base mainnet RPC.
 3. Run:
@@ -109,8 +109,8 @@ The browser wallet endpoint is `http://127.0.0.1:8545` (or `DEMO_RPC_PORT`), cha
 be funded with the existing helper, for example:
 
 ```sh
-docker compose exec frontend node /app/contracts/scripts/fund-local.cjs eth YOUR_ADDRESS 10
-docker compose exec frontend node /app/contracts/scripts/fund-local.cjs \
+docker compose exec frontend node /app/scripts/contracts/fund-local.cjs eth YOUR_ADDRESS 10
+docker compose exec frontend node /app/scripts/contracts/fund-local.cjs \
   0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913 \
   0x4e65fE4DbA92790696d040ac24Aa414708F5c0AB 100 YOUR_ADDRESS
 ```
@@ -163,7 +163,7 @@ a complete backup or reset. Bootstrap does not automatically repeat funding.
 Unit/regression checks (for contributors with Node installed):
 
 ```sh
-node --test docker/settings.test.cjs
+node --test tests/unit/demo/settings.test.cjs
 npm --prefix frontend test
 npm --prefix frontend run typecheck
 docker compose config --quiet
@@ -187,6 +187,6 @@ DEMO_HISTORY=96 DEMO_LIVE_COUNT=0 sh docker/smoke.sh
 This uses ports 18545/13000 by default and removes only its temporary test
 project and volumes on exit. It uses the archive RPC configured in your `.env`.
 
-With Playwright's Chromium installed, `node frontend/scripts/demo-images.browser.mjs`
+With Playwright's Chromium installed, `node tests/browser/demo-images.browser.mjs`
 checks that minted artwork renders and that all 96 image files decode in a real
 browser. Set `FRONTEND_URL` when using a non-default app port.

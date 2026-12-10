@@ -1,0 +1,46 @@
+// Read-only baseline of the user's app; all snapshot mutations use a disposable child fork.
+import { mkdir, writeFile, readFile } from 'node:fs/promises';
+import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { Contract, Interface, JsonRpcProvider, formatUnits } from 'ethers';
+import { chromium } from '@playwright/test';
+const dir = process.env.EVIDENCE_DIR ?? '../test-results/portfolio-fixes/20261210-preserve-reproduce';
+await mkdir(dir,{recursive:true});
+const save = (name,value)=>writeFile(`${dir}/${name}.json`,JSON.stringify(value,(_,v)=>typeof v==='bigint'?String(v):v,2)+'\n');
+const rpc=new JsonRpcProvider('http://127.0.0.1:8545',undefined,{cacheTimeout:-1});
+const token='0x65ed6974Fd3DCf758b9e992cce0F8f2c4534CCcc';
+const hash='0x4105bbb6a21c4dd4fb6f5f670481c1d73e449a742e1bfc54fc8a558d820d5162';
+const config=await(await fetch('http://127.0.0.1:3000/api/config')).json();
+await save('api-config',config);
+const receipt=await rpc.send('eth_getTransactionReceipt',[hash]);
+await save('creation-receipt',receipt);
+await save('creation-transaction',await rpc.send('eth_getTransactionByHash',[hash]));
+const info=await rpc.send('anvil_nodeInfo',[]);
+const pin=await rpc.send('eth_getBlockByNumber',['0x'+(68001374).toString(16),false]);
+const head=await rpc.send('eth_getBlockByNumber',['latest',false]);
+await save('chain',{info,pin,head});
+const factory=new Contract(config.manifest.contracts.factory,['function vaultOf(address) view returns(address)'],rpc);
+const vaultAddress=await factory.vaultOf(token);
+const vaultAbi=JSON.parse(await readFile(new URL('../../frontend/src/fusion/live/abis/FusionVault.json',import.meta.url),'utf8'));
+const vault=new Contract(vaultAddress,vaultAbi,rpc);
+const share=new Contract(token,['function balanceOf(address) view returns(uint256)','function totalSupply() view returns(uint256)','function contractURI() view returns(string)'],rpc);
+const creator=await vault.creator();
+const outstanding=await vault.outstandingSupply();
+const creatorShares=await share.balanceOf(creator);
+const metadataURI=await share.contractURI();
+const transfer=new Interface(['event Transfer(address indexed from,address indexed to,uint256 value)']);
+const transfers=receipt.logs.filter(l=>l.address.toLowerCase()===config.manifest.settlementToken.toLowerCase()).map(l=>{try{const x=transfer.parseLog(l);return {from:x.args.from,to:x.args.to,value:x.args.value};}catch{return null;}}).filter(Boolean);
+const debit=transfers.reduce((sum,t)=>sum+(t.from.toLowerCase()===creator.toLowerCase()?t.value:0n)-(t.to.toLowerCase()===creator.toLowerCase()?t.value:0n),0n);
+const assets=await vault.constituents();
+const backing=[];for(const asset of assets)backing.push({asset,amount:await vault.collateralBalance(asset),route:await vault.executionRoute(asset)});
+await save('tst',{token,vault:vaultAddress,creator,metadataURI,outstanding,creatorShares,creatorOwnershipPercent:Number(creatorShares)*100/Number(outstanding),actualUsdcDebit:debit,actualUsdcDebitFormatted:formatUnits(debit,6),gasUsed:BigInt(receipt.gasUsed),backing,transfers,economicGates:{cap850:debit<=850000000n,creatorOwnsAll:creatorShares===outstanding}});
+const gm='0x49C3331f8a97F65dE26715e52DF1E1fdbab0Ba5E';
+await save('gmonkey',{address:gm,pin:pin.hash,pinNumber:68001374,pinTimestamp:pin.timestamp,codeAtPin:await rpc.getCode(gm,68001374),observedAt:new Date().toISOString(),catalog:await(await fetch('http://127.0.0.1:3000/api/assets?source=bankr&q=GMONKEY')).json()});
+const urls=[metadataURI.replace('ipfs://','https://ipfs.io/ipfs/'),metadataURI.replace('ipfs://','https://gateway.pinata.cloud/ipfs/')];
+const metadataAttempts=[];for(const url of urls){try{const response=await fetch(url,{signal:AbortSignal.timeout(15000)});const body=await response.text();metadataAttempts.push({url,status:response.status,body});if(response.ok){try{const metadata=JSON.parse(body);await save('metadata',metadata);if(metadata.image){const imageUrl=metadata.image.replace('ipfs://','https://ipfs.io/ipfs/');const r=await fetch(imageUrl,{signal:AbortSignal.timeout(15000)});const bytes=Buffer.from(await r.arrayBuffer());await writeFile(`${dir}/published-image`,bytes);await save('image-response',{url:imageUrl,status:r.status,contentType:r.headers.get('content-type'),bytes:bytes.length,sha256:createHash('sha256').update(bytes).digest('hex')});}}catch(e){metadataAttempts.push({error:String(e)});}break;}}catch(e){metadataAttempts.push({url,error:String(e)});}}await save('metadata-attempts',metadataAttempts);
+const browser=await chromium.launch();
+try {for(const [name,width,height] of [['desktop',1440,1000],['mobile',390,844]]){const page=await browser.newPage({viewport:{width,height}});await page.goto('http://127.0.0.1:3000',{waitUntil:'domcontentloaded'});await page.waitForTimeout(12000);await page.reload({waitUntil:'domcontentloaded'});await page.waitForTimeout(12000);await page.screenshot({path:`${dir}/${name}-before.png`,fullPage:true});await save(`${name}-dom`,await page.evaluate(()=>({text:document.body.innerText,images:[...document.images].map(i=>({src:i.src,alt:i.alt,complete:i.complete,width:i.naturalWidth,height:i.naturalHeight})),tst:[...document.querySelectorAll('tr')].filter(r=>r.textContent.includes('TST')).map(r=>r.outerHTML)})));await page.close();}}finally{await browser.close();}
+const child=spawn('/home/user/.foundry/bin/anvil',['--silent','--host','127.0.0.1','--port','18545','--chain-id','31337','--fork-url','http://127.0.0.1:8545','--fork-block-number',String(parseInt(head.number,16))],{stdio:'ignore'});
+const clone=new JsonRpcProvider('http://127.0.0.1:18545',undefined,{cacheTimeout:-1});
+try{await new Promise(r=>setTimeout(r,2000));const snapshot=await clone.send('evm_snapshot',[]);const before=await clone.getBlockNumber();await clone.send('evm_mine',[]);const mined=await clone.getBlockNumber();const reverted=await clone.send('evm_revert',[snapshot]);const after=await clone.getBlockNumber();await save('isolation',{endpoint:'http://127.0.0.1:18545',parentHead:head.hash,cloneTstCodeBytes:(await clone.getCode(token)).length,snapshot,before,mined,reverted,after,originalHeadAfter:(await rpc.getBlock('latest')).hash,stoppedAfterCheck:true});}finally{clone.destroy();child.kill();rpc.destroy();}
+console.log(dir);

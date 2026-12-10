@@ -20,7 +20,7 @@ x-scenario: &scenario
 services:
   anvil:
     <<: *demo
-    command: ["node", "/app/docker/runtime.cjs", "anvil"]
+    command: ["node", "/app/scripts/demo/runtime.cjs", "anvil"]
     environment:
       BASE_FORK_UPSTREAM_RPC_URL: ${BASE_FORK_UPSTREAM_RPC_URL:?Set an archive-capable Base RPC in .env; see docker/README.md}
       DEMO_RPC_PORT: ${DEMO_RPC_PORT:-8545}
@@ -30,7 +30,7 @@ services:
     volumes:
       - demo-state:/demo
     healthcheck:
-      test: ["CMD", "node", "/app/docker/runtime.cjs", "health-anvil"]
+      test: ["CMD", "node", "/app/scripts/demo/runtime.cjs", "health-anvil"]
       interval: 5s
       timeout: 30s
       retries: 24
@@ -61,7 +61,7 @@ services:
       bootstrap:
         condition: service_completed_successfully
     healthcheck:
-      test: ["CMD", "node", "/app/docker/runtime.cjs", "health-frontend"]
+      test: ["CMD", "node", "/app/scripts/demo/runtime.cjs", "health-frontend"]
       interval: 10s
       timeout: 30s
       retries: 12
@@ -70,7 +70,7 @@ services:
   populate:
     <<: *demo
     network_mode: service:anvil
-    command: ["node", "/app/docker/runtime.cjs", "populate"]
+    command: ["node", "/app/scripts/demo/runtime.cjs", "populate"]
     environment: *scenario
     volumes:
       - demo-state:/demo

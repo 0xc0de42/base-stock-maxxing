@@ -1,0 +1,158 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import test from "node:test";
+import { build } from "esbuild";
+import { AbiCoder, Interface, ZeroAddress, toBeHex } from "ethers";
+
+const fixture = JSON.parse(await readFile(new URL("../../../frontend/test/fixtures/clanker-v4-fork.json", import.meta.url), "utf8"));
+const { token, block, manifest } = fixture;
+const bundle = await build({ entryPoints: [new URL("../../../frontend/src/fusion/live/venues/clanker-eligibility.ts", import.meta.url).pathname],
+  bundle: true, platform: "node", format: "cjs", write: false });
+const module = { exports: {} };
+Function("module", "exports", bundle.outputFiles[0].text)(module, module.exports);
+const { assessClankerConstituent } = module.exports;
+const registry = "0xe85a59c628f7d27878aceb4bf3b35733630083a9";
+const abi = AbiCoder.defaultAbiCoder();
+
+function replay(override = () => undefined) {
+  return {
+    getNetwork: async () => ({ chainId: 31337n }),
+    getBlock: async n => { assert.equal(n, block.number); return block; },
+    getCode: async (address, n) => { assert.equal(address, token); assert.equal(n, block.number); return "0x01"; },
+    call: async tx => {
+      assert.equal(tx.blockTag, block.number);
+      const to = tx.to.toLowerCase();
+      const value = override(to, tx.data) ?? fixture.calls[`${to} ${tx.data}`];
+      assert.ok(value, `Unexpected call to ${to} with ${tx.data}`);
+      return value;
+    }
+  };
+}
+
+test("Base fork V4 registry and locker identify a WETH-paired constituent", async () => {
+  const result = await assessClankerConstituent(replay(), manifest, token, block);
+  assert.equal(result.source, "clanker-v4");
+  assert.equal(result.decimals, 18);
+  assert.equal(result.route, null);
+  assert.match(result.routeReason, /reviewed route to the settlement token/);
+  for (const [registered, hook, locker] of [[manifest.settlementToken, token, token], [token, ZeroAddress, token], [token, token, ZeroAddress]]) {
+    const provider = replay(to => to === registry ? abi.encode(["address","address","address"], [registered, hook, locker]) : undefined);
+    await assert.rejects(() => assessClankerConstituent(provider, manifest, token, block, []), /No verified.*registration/);
+  }
+});
+
+test("configured V4 paths require executor approval and active liquidity, explicit empty paths stay in-kind", async () => {
+  // Simulate a separately configured direct pool and its validation responses.
+  const key = { currency0: token, currency1: manifest.settlementToken, fee: 3000, tickSpacing: 60, hooks: ZeroAddress };
+  const configured = { ...manifest, assets: [{ address: token, routes: [key] }] };
+  const executor = new Interface(["function validateRoute((address currency0,address currency1,uint24 fee,int24 tickSpacing,address hooks)[],address,address) view"]);
+  const data = executor.encodeFunctionData("validateRoute", [[key], manifest.settlementToken, token]);
+  const manager = "0x498581ff718922c3f8e6a244956af099b2652b2b";
+  const provider = (allowed, liquidity) => replay((to, calldata) => {
+    if (to === manifest.contracts.executor.toLowerCase() && calldata === data) {
+      if (!allowed) throw new Error("executor rejected configured route");
+      return "0x";
+    }
+    if (to === manager) return abi.encode(["bytes32[]"], [[toBeHex(1n << 96n, 32), toBeHex(liquidity, 32)]]);
+  });
+  const assess = (allowed, liquidity, route) => assessClankerConstituent(provider(allowed, liquidity), configured, token, block, route);
+  assert.deepEqual((await assess(true, 10n)).route, [key]);
+  assert.match((await assess(false, 10n)).routeReason, /executor rejected/);
+  assert.match((await assess(true, 0n)).routeReason, /no active liquidity/);
+  assert.match((await assess(true, 10n, [])).routeReason, /No settlement swap route/);
+});
+
+const legacyFactories = {
+  v0: "0x250c9FB2b411B48273f69879007803790A6AeA47",
+  v1: "0x9B84fcE5Dcd9a38d2D01d5D72373F6b6b067c3e1",
+  v2: "0x732560fa1d1A76350b1A500155BA978031B53833",
+  v3: "0x375C15db32D28cEcdcAB5C03Ab889bf15cbD2c5E",
+  "v3.1": "0x2A787b2362021cC3eEa3C24C4748a6cD5B687382",
+};
+const v3Factory = "0x33128a8fc17869897dce68ed026d694621f6fdfd";
+const positionManager = "0x03a520b32c04bf3beef7beb72e919cf822ed34f1";
+function legacyReplay(registeredVersion) {
+  return replay(to => {
+    if (to === registry) return abi.encode(["address","address","address"], [ZeroAddress, ZeroAddress, ZeroAddress]);
+    const group = Object.entries(legacyFactories).find(([, address]) => address.toLowerCase() === to);
+    if (group) return abi.encode(["address", "uint256", "address"], group[0] === registeredVersion ? [token, 17, registry] : [ZeroAddress, 0, ZeroAddress]);
+    if (to === positionManager) return abi.encode(
+      ["uint96","address","address","address","uint24","int24","int24","uint128","uint256","uint256","uint128","uint128"],
+      [0,ZeroAddress,token,manifest.settlementToken,10000,0,0,1,0,0,0,0]);
+    if (to === v3Factory) return abi.encode(["address"], [manifest.contracts.adapter]);
+  });
+}
+
+test("V2, V3 and V3.1 registry positions identify pricing pools independently from execution", async () => {
+  for (const version of ["v2", "v3", "v3.1"]) {
+    const result = await assessClankerConstituent(legacyReplay(version), manifest, token, block);
+    assert.equal(result.source, `clanker-${version}`);
+    assert.equal(result.legacyPool, manifest.contracts.adapter);
+    assert.equal(result.route, null);
+  }
+});
+
+test("V0 and V1 require a matching creation event on the canonical chain at the snapshot", async context => {
+  const txHash = toBeHex(123, 32);
+  const createdAt = { number: block.number - 100, hash: toBeHex(456, 32) };
+  const topics = {
+    v0: "0xcd465acec733178787a0c3bc8cd8f6eae657c45b61c6a3e15d13c176c9c536ad",
+    v1: "0x0e9d60e5c5597233717659e7b39411e0a61e7177252521b9c6f515f75f6fef01",
+  };
+  let version = "v0";
+  globalThis.window = {};
+  context.after(() => { delete globalThis.window; });
+  context.mock.method(globalThis, "fetch", async url => {
+    assert.equal(url, `/api/assets?q=${token}&limit=1`);
+    return Response.json({ assets: [{ token, factory: legacyFactories[version], txHash }] });
+  });
+  const provider = legacyReplay();
+  provider.getBlock = async n => n === block.number ? block : createdAt;
+  for (version of ["v0", "v1"]) {
+    const log = { address: legacyFactories[version], topics: [topics[version]], data: abi.encode(["address","uint256"], [token, 17]) };
+    const valid = { status: 1, hash: txHash, blockNumber: createdAt.number, blockHash: createdAt.hash, logs: [log] };
+    provider.getTransactionReceipt = async hash => { assert.equal(hash, txHash); return valid; };
+    const result = await assessClankerConstituent(provider, manifest, token, block, []);
+    assert.equal(result.source, `clanker-${version}`);
+    assert.equal(result.legacyPool, manifest.contracts.adapter);
+    for (const change of [{ status: 0 }, { hash: block.hash }, { blockHash: block.hash }, { blockNumber: block.number + 1 },
+      { logs: [{ ...log, address: token }] }, { logs: [{ ...log, topics: [block.hash] }] },
+      { logs: [{ ...log, data: abi.encode(["address","uint256","address"], [registry, 17, token]) }] }]) {
+      provider.getTransactionReceipt = async () => ({ ...valid, ...change });
+      await assert.rejects(assessClankerConstituent(provider, manifest, token, block), /No verified Base Clanker/);
+    }
+  }
+});
+
+test("ten legacy picks share bounded browser lookups, reuse discovery hints, and retry failed lookups", async context => {
+  const compiled = await build({ entryPoints: [new URL("../../../frontend/src/fusion/live/venues/clanker-launch-hints.ts", import.meta.url).pathname],
+    bundle: true, platform: "node", format: "cjs", write: false });
+  const loaded = { exports: {} };
+  Function("module", "exports", compiled.outputFiles[0].text)(loaded, loaded.exports);
+  const { legacyLaunchHint, rememberClankerLaunchHints } = loaded.exports;
+  const addresses = Array.from({ length: 10 }, (_, i) => toBeHex(i + 100, 20));
+  const row = address => ({ token: address, factory: legacyFactories.v1, txHash: toBeHex(17, 32) });
+  rememberClankerLaunchHints([row(addresses[0])]);
+  globalThis.window = {};
+  context.after(() => { delete globalThis.window; });
+  let concurrent = 0, peak = 0, fail = true;
+  const requests = [];
+  context.mock.method(globalThis, "fetch", async url => {
+    const address = new URL(url, "http://localhost").searchParams.get("q");
+    requests.push(address);
+    concurrent++;
+    peak = Math.max(peak, concurrent);
+    await new Promise(resolve => setTimeout(resolve, 1));
+    concurrent--;
+    if (address === addresses[1] && fail) { fail = false; return new Response(null, { status: 429 }); }
+    return Response.json({ assets: [row(address)] });
+  });
+  const first = await Promise.allSettled(addresses.flatMap(address => [legacyLaunchHint(address), legacyLaunchHint(address)]));
+  assert.equal(first.filter(r => r.status === "rejected").length, 2);
+  assert.equal(requests.length, 9);
+  assert(peak <= 2);
+  assert(!requests.includes(addresses[0]));
+  const retry = await Promise.all(addresses.map(legacyLaunchHint));
+  assert(retry.every(hint => hint?.txHash === toBeHex(17, 32)));
+  assert.equal(requests.length, 10);
+});

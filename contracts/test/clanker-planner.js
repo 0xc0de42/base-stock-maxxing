@@ -3,11 +3,11 @@ const { execFileSync } = require('node:child_process');
 const path = require('node:path');
 const { ethers } = require('ethers');
 const { parseArgs, mergeInputs, encodeOptions, deriveEconomics, feeBreakdown, scopedSalt,
-  nativeCreatorSalt, OPTIONS_TYPE } = require('../scripts/plan-clanker.cjs');
+  nativeCreatorSalt, OPTIONS_TYPE } = require('../../scripts/contracts/plan-clanker.cjs');
 
 describe('Clanker read-only planner units', function () {
   it('prints help without an RPC and exposes no signing or broadcast command', function () {
-    const stdout = execFileSync(process.execPath, [path.join(__dirname, '../scripts/plan-clanker.cjs'), '--help'],
+    const stdout = execFileSync(process.execPath, [path.join(__dirname, '../../scripts/contracts/plan-clanker.cjs'), '--help'],
       { env: { ...process.env, BASE_RPC_URL: '' }, encoding: 'utf8' });
     expect(stdout).to.include('no signing or broadcasting');
     expect(stdout).to.include('--simulate');

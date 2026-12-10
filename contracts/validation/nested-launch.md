@@ -37,7 +37,7 @@ The issue cost of 1000000001000001 A units matched the ceiling of the pro-rata d
 
 ## Rewards and remaining milestone coverage
 
-The original A token and pool both returned the zero address for the dividend tracker. A second run used the [Milestone 8 dividend-enabled A](../../frontend/docs/MILESTONE-8-FORK-EVIDENCE.md) to test a parent vault with a positive entitlement.
+The original A token and pool both returned the zero address for the dividend tracker. A second run used the [Milestone 8 dividend-enabled A](../../docs/archive/milestones/MILESTONE-8-FORK-EVIDENCE.md) to test a parent vault with a positive entitlement.
 
 ### Dividend-enabled child
 
@@ -68,5 +68,5 @@ anvil --silent --host 127.0.0.1 --port 28747 --chain-id 31337 --fork-url http://
 ```
 
 ```sh
-LOCAL_BASE_RPC_URL=http://127.0.0.1:28747 node contracts/scripts/diagnose-nested-launch.cjs /tmp/m4-diag-manifest.json
+LOCAL_BASE_RPC_URL=http://127.0.0.1:28747 node tests/fork/contracts/diagnose-nested-launch.cjs /tmp/m4-diag-manifest.json
 ```

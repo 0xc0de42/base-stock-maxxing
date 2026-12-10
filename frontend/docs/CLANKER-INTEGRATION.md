@@ -148,8 +148,8 @@ From the frontend directory:
 
 ```sh
 npm run typecheck
-node --test scripts/live-clanker.test.mjs
-node scripts/live-clanker.integration.cjs
+node --test ../tests/unit/frontend/live-clanker.test.mjs
+node ../tests/integration/live-clanker.integration.cjs
 ```
 
 The last command expects the paired contracts project at `../contracts`. During development, set `FUSION_CONTRACTS_DIR` to that project's absolute path. It creates a fresh local Hardhat chain; it does not use a public RPC, deployment key, or live funds.

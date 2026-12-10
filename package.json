@@ -9,18 +9,27 @@
   },
   "scripts": {
     "setup": "node scripts/run.cjs setup",
-    "mint:ranked": "node frontend/scripts/mint-ranked-portfolios.mjs",
+    "mint:ranked": "node scripts/demo/mint-ranked-portfolios.mjs",
     "compile": "node scripts/run.cjs compile",
     "dev": "node scripts/run.cjs dev",
     "build": "node scripts/run.cjs build",
     "start": "node scripts/run.cjs start",
     "test": "node scripts/run.cjs test",
     "validate": "node scripts/run.cjs validate",
-    "import:deployment": "node scripts/import-deployment.cjs",
-    "import:index-deployment": "node scripts/import-index-deployment.cjs",
+    "import:deployment": "node scripts/deploy/import-deployment.cjs",
+    "import:index-deployment": "node scripts/deploy/import-index-deployment.cjs",
     "demo:populate": "npm --prefix frontend run demo:populate --",
-    "qa:fork": "node frontend/scripts/run-fork-cases.mjs",
-    "demo:local": "node scripts/demo-local.cjs",
-    "demo:docs": "node scripts/demo-docs.cjs"
+    "qa:fork": "node tests/fork/run-fork-cases.mjs",
+    "demo:local": "node scripts/demo/demo-local.cjs",
+    "demo:docs": "node scripts/demo/demo-docs.cjs",
+    "test:tooling": "node --test tests/unit/demo/*.test.cjs",
+    "test:frontend": "npm --prefix frontend test",
+    "demo:images": "node scripts/demo/download-demo-images.mjs",
+    "repo:check": "node scripts/maintenance/check-layout.cjs"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.60.0",
+    "esbuild": "0.25.12",
+    "ethers": "6.17.0"
   }
 }

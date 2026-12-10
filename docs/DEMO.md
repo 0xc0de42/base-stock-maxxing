@@ -26,8 +26,7 @@ Install Node 22–24 and Foundry Anvil (tested with v1.5.1), available on PATH.
 Set BASE_FORK_UPSTREAM_RPC_URL in the ignored root .env. From the repo root:
 
 ```sh
-npm --prefix contracts ci
-npm --prefix frontend ci
+npm run setup
 npm run demo:local
 # In a second terminal, after population completes:
 npm run demo:local -- verify
@@ -143,4 +142,4 @@ fresh project/state directory or explicitly reset the disposable demo. Interrupt
 bootstrap leaves a pending marker and fails closed; restore a matching backup
 or reset rather than rerunning partially completed funding.
 
-This document is generated from docker/accounts.cjs by `npm run demo:docs`.
+This document is generated from scripts/demo/accounts.cjs by `npm run demo:docs`.

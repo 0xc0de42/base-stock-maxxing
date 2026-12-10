@@ -1,8 +1,8 @@
 const { expect } = require('chai');
 const { ethers, artifacts } = require('hardhat');
 const fs = require('node:fs');
-const { plan } = require('../scripts/plan-bankr.cjs');
-const abi = require('../scripts/abi/bankr-native.json');
+const { plan } = require('../../scripts/contracts/plan-bankr.cjs');
+const abi = require('../../scripts/contracts/abi/bankr-native.json');
 const pin = require('../config/base-fork.json');
 
 const port = process.env.BANKR_TEST_FORK_PORT;

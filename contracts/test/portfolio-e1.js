@@ -2,7 +2,7 @@ const { expect } = require('chai');
 const { ethers, artifacts } = require('hardhat');
 const managerArtifact = require('@uniswap/v4-core/out/PoolManager.sol/PoolManager.json');
 const v3FactoryArtifact = require('./fixtures/UniswapV3Factory.json');
-const { buildPlan, predictVaultLocal, scopedSalt } = require('../scripts/plan-clanker.cjs');
+const { buildPlan, predictVaultLocal, scopedSalt } = require('../../scripts/contracts/plan-clanker.cjs');
 const W = 10n ** 18n;
 const Q = 10n ** 6n;
 async function deploy(name, ...args) {

@@ -2,7 +2,7 @@
 // USDT_TEST_FORK_PORT=<port> npx hardhat test test/usdt-router-fork.js
 const { expect } = require('chai');
 const { ethers, artifacts } = require('hardhat');
-const { buildPlan } = require('../scripts/plan-clanker.cjs');
+const { buildPlan } = require('../../scripts/contracts/plan-clanker.cjs');
 const fork = require('../config/base-fork.json');
 
 const port = process.env.USDT_TEST_FORK_PORT;

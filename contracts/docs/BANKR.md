@@ -135,7 +135,7 @@ Compile the project, then run:
 
 ```bash
 npm run compile
-BASE_RPC_URL="$YOUR_BASE_RPC_URL" node scripts/plan-bankr.cjs bankr-input.json --out bankr-plan.json
+BASE_RPC_URL="$YOUR_BASE_RPC_URL" node ../scripts/contracts/plan-bankr.cjs bankr-input.json --out bankr-plan.json
 ```
 
 The command never signs, broadcasts, deploys a token, or registers a native pad.
@@ -260,8 +260,8 @@ available and fails treasury execution closed.
 From the repository root, point `LOCAL_BASE_RPC_URL` at a fresh loopback Anvil on the pin in `contracts/config/base-fork.json`. Keep the fork clock close to that block so native quote feed freshness checks evaluate the intended history. Run these commands on the disposable fork. Use the launchpad ID printed by the first command and a fresh receipt path.
 
 ```bash
-node contracts/scripts/register-bankr-fork-pad.cjs
-node contracts/scripts/deploy-local.cjs --venue bankr --typed-routes \
+node scripts/contracts/register-bankr-fork-pad.cjs
+node scripts/contracts/deploy-local.cjs --venue bankr --typed-routes \
   --launchpad-id "$BANKR_PAD_ID" --max-supply 1000000000000000000000000000 \
   --manifest "$BANKR_TEST_MANIFEST"
 BANKR_TEST_MANIFEST="$BANKR_TEST_MANIFEST" BANKR_TEST_FORK_PORT="$QA_PORT" \

@@ -1,0 +1,46 @@
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import test from "node:test";
+import { build } from "esbuild";
+
+const built = await build({ entryPoints: [new URL("../../../frontend/src/fusion/live/demoPopulation.ts", import.meta.url).pathname],
+  bundle: true, platform: "node", format: "cjs", external: ["ethers"], write: false });
+const mod = { exports: {} };
+Function("require", "module", "exports", built.outputFiles[0].text)(createRequire(import.meta.url), mod, mod.exports);
+const { demoPortfolio, defaultHistorySize } = mod.exports;
+const uri = "ipfs://fixture/{symbol}";
+
+test('population selects standalone and combined index configuration, while keeping native dispatch', async () => {
+  const compiled = await build({ entryPoints: [new URL('../../../frontend/src/fusion/live/demoConfiguration.ts', import.meta.url).pathname],
+    bundle: true, platform: 'node', format: 'cjs', write: false });
+  const loaded = { exports: {} };
+  Function('module', 'exports', compiled.outputFiles[0].text)(loaded, loaded.exports);
+  const select = loaded.exports.demoIndexDeployment;
+  const index = { issuanceModel: 'deposit', chainId: 31337 };
+  assert.equal(select({ manifest: index }), index);
+  assert.equal(select({ manifest: { venue: 'clanker' }, indexDeployment: index }), index);
+  assert.equal(select({ manifest: { venue: 'clanker' } }), undefined);
+  assert.equal(select({ manifest: null }), undefined);
+});
+
+test("the historical cohort spans three years with a recent trading window and unique funded slots", () => {
+  const history = Array.from({ length: defaultHistorySize }, (_, i) => demoPortfolio(i, defaultHistorySize, uri));
+  assert.equal(new Set(history.map(slot => slot.form.symbol)).size, defaultHistorySize);
+  const span = 3 * 365 * 86400;
+  const offsets = history.map(({ phase }) => { assert.equal(phase.kind, "history"); return phase.offsetSeconds; });
+  assert.equal(offsets[0], 0);
+  assert.equal(offsets.at(-1), span);
+  assert.equal(offsets.filter(t => t >= span - 43200).length, 24);
+  assert(offsets.every((value, index) => index === 0 || value > offsets[index - 1]));
+  assert(new Set(history.map(slot => JSON.stringify(slot.form.picks))).size >= 40);
+  for (const { form, funding, buyUsdcRaw } of history) {
+    assert.equal(form.picks.reduce((sum, p) => sum + Number(p.weight), 0), 100);
+    assert.equal(new Set(form.picks.map(p => p.asset)).size, form.picks.length);
+    assert.equal(funding.metadataURI, uri.replace("{symbol}", form.symbol));
+    assert(buyUsdcRaw >= 1000000n && buyUsdcRaw <= 5000000n);
+  }
+  const next = demoPortfolio(defaultHistorySize, defaultHistorySize, uri);
+  assert.equal(next.phase.kind, "live");
+  assert.deepEqual(next, demoPortfolio(defaultHistorySize, defaultHistorySize, uri));
+  assert.throws(() => demoPortfolio(-1, defaultHistorySize, uri));
+});

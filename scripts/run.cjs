@@ -3,7 +3,7 @@
 const { spawnSync } = require("node:child_process");
 const path = require("node:path");
 const root = path.resolve(__dirname, "..");
-const venue = require(path.join(root, "package.json")).fusionVenue;
+require("./environment.cjs").loadEnvironment();
 const npm = process.platform === "win32" ? "npm.cmd" : "npm";
 function run(directory, args, env = {}) {
   const result = spawnSync(npm, args, { cwd: path.join(root, directory), stdio: "inherit", env: { ...process.env, ...env } });
@@ -14,12 +14,13 @@ function test() {
   run("contracts", ["run", "validate"]);
   run("frontend", ["run", "typecheck"]);
   run("frontend", ["test"]);
-  run("frontend", ["run", "test:integration"]);
+  run(".", ["run", "test:tooling"]);
+  run(".", ["run", "repo:check"]);
   run("frontend", ["run", "test:chain"]);
   run("frontend", ["run", "test:native-chain"]);
 }
 switch (process.argv[2]) {
-  case "setup": run("contracts", ["ci"]); run("frontend", ["ci"]); break;
+  case "setup": run(".", ["ci"]); run("contracts", ["ci"]); run("frontend", ["ci"]); break;
   case "compile": run("contracts", ["run", "compile"]); break;
   case "dev": run("frontend", ["run", "dev", "--", ...process.argv.slice(3)]); break;
   case "build": run("frontend", ["run", "build"]); break;

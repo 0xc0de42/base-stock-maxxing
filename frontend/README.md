@@ -16,10 +16,11 @@ After deploying the matching infrastructure, import its **confirmed** deployment
 
 ```bash
 npm run import:deployment -- /absolute/path/to/confirmed-deployment.json
-cp frontend/.env.example frontend/.env.local
+# If root .env does not already exist:
+cp .env.example .env
 ```
 
-Set `BASE_RPC_URL` in `frontend/.env.local` and restart. The server reads `frontend/config/deployment.json`; private keys are never needed by the frontend. See `config/deployment.example.json` for a single venue and `config/deployments.example.json` for a dual deployment. Import both confirmed records to configure the two native venues.
+Set `BASE_RPC_URL` in root `.env` and restart. The server reads `frontend/config/deployment.json`; private keys are never needed by the frontend. See `config/deployment.example.json` for a single venue and `config/deployments.example.json` for a dual deployment. Import both confirmed records to configure the two native venues.
 
 ## Application and adapter boundaries
 

@@ -29,14 +29,14 @@ simulation persists no state.
 
 ```bash
 npm run compile
-node scripts/plan-clanker.cjs --help
+node ../scripts/contracts/plan-clanker.cjs --help
 
-node scripts/plan-clanker.cjs \
+node ../scripts/contracts/plan-clanker.cjs \
   --manifest deployments/clanker-base.json \
   --config launch-clanker.json \
   --out plans/clanker.json
 
-node scripts/plan-clanker.cjs \
+node ../scripts/contracts/plan-clanker.cjs \
   --manifest deployments/clanker-base.json \
   --config launch-clanker.json \
   --simulate \
