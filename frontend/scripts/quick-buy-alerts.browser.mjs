@@ -82,7 +82,7 @@ try {
       await new Promise(resolve => { window.replace = resolve; });
       report({ kind: "swap", stage: "replaced", hash: replacement, replacedHash: swap, transactionStatus: "confirmed" });
       report({ kind: "swap", stage: "success", hash: replacement, transactionStatus: "confirmed" });
-      return { received: 120n, decimals: 2, blockNumber: 3, hash: replacement };
+      return { received: 120n, decimals: 2, blockNumber: 3, hash: replacement, spent: 10_000_000n, refund: 0n, issuance: false };
     };
   }, { first, approval: hash(1), swap: hash(2), replacement: hash(3) });
   await page.addScriptTag({ content: bundle.outputFiles[0].text });

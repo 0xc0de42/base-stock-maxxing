@@ -1,12 +1,11 @@
+import { issuance, issuanceVault, issuanceState, assertIssuance } from './native-issuance.mjs';
 import { emptyCatalogPage } from "./catalog-fixture.cjs";
 import assert from "node:assert/strict";
 import path from "node:path";
 import { expect } from "@playwright/test";
-import { Contract, Interface, getAddress, parseUnits } from "ethers";
-import routerArtifact from "../../../contracts/dist/FusionQuickBuyRouter.json" with { type: "json" };
+import { Contract, getAddress, parseUnits } from "ethers";
 import { forkCase } from "./fixture.mjs";
 
-const router = new Interface(routerArtifact.abi);
 const erc20 = [
   "function balanceOf(address) view returns(uint256)", "function decimals() view returns(uint8)",
   "function symbol() view returns(string)", "function allowance(address,address) view returns(uint256)",
@@ -15,10 +14,11 @@ const erc20 = [
 const token = getAddress(process.env.TEST_MARKET_TOKEN ?? "0xCc499C6f0B3682d72e8F3406609b1044Da30CCCc");
 
 await forkCase("T2", "Approve 25 USDC, then Quick Buy the registered market for 10 USDC.",
-  "One swap signature spends 10 USDC, leaves 15 USDC approved and delivers the displayed minimum or more.",
+  "One issuance signature enforces a 10 USDC cap, refunds unused cash, leaves 15 USDC approved and delivers the exact displayed shares.",
   async ({ origin, dir, rpc, app, manifest, result, signer, page }) => {
     const trader = await signer(2), account = trader.address;
-    const spender = getAddress(manifest.quickBuyRouter);
+    const vault = await issuanceVault(manifest, app, token);
+    const spender = vault.target;
     const shares = new Contract(token, erc20, app);
     const cash = new Contract(manifest.settlementToken, erc20, app);
     const [symbol, decimals, cashDecimals] = await Promise.all([shares.symbol(), shares.decimals(), cash.decimals()]);
@@ -41,6 +41,7 @@ await forkCase("T2", "Approve 25 USDC, then Quick Buy the registered market for 
     result.transactions.push({ action: "fixture approval", hash: setup.hash, from: setup.from, to: setup.to,
       nonce: setup.nonce, status: approval.status, block: approval.blockNumber, blockHash: approval.blockHash });
     result.before = await balances(approval.blockNumber);
+    const initialIssuance = await issuanceState(vault, approval.blockNumber);
     assert.equal(result.before.allowanceRaw, approved);
     assert(result.before.settlementRaw >= spend);
 
@@ -60,12 +61,11 @@ await forkCase("T2", "Approve 25 USDC, then Quick Buy the registered market for 
         assert.equal(getAddress(tx.from), account);
         assert.equal(getAddress(tx.to), spender);
         assert.equal(BigInt(tx.value ?? 0), 0n);
-        const { route, input, minimum } = router.decodeFunctionData("buy", tx.data);
-        assert.equal(route.token, token);
+        const [minimum, input] = issuance.decodeFunctionData("depositQuote", tx.data);
         assert.equal(input, spend);
         // Leave the wallet prompt open while reading exactly what the buyer sees.
         const feedback = row.getByRole("status");
-        await expect(feedback).toContainText("Confirm the swap in your wallet. Minimum received:");
+        await expect(feedback).toContainText("Confirm the purchase in your wallet. Minimum received:");
         const text = await feedback.innerText();
         const matched = text.match(/Minimum received: ([\d.]+) ([^ ]+)\. Route:/);
         assert.equal(matched?.[2], symbol, text);
@@ -86,7 +86,7 @@ await forkCase("T2", "Approve 25 USDC, then Quick Buy the registered market for 
       await tab.goto(origin.href, { waitUntil: "domcontentloaded" });
       await buy.click();
       const feedback = row.getByRole("status");
-      await expect(feedback).toContainText(/Bought .*Confirmed in block/, { timeout: 90000 });
+      await expect(feedback).toContainText(/Issued .*Confirmed in block/, { timeout: 90000 });
       const signing = result.walletRequests.filter(method => /sign|send/i.test(method));
       assert.deepEqual(signing, ["eth_sendTransaction"]);
       const swap = result.transactions[1];
@@ -98,19 +98,19 @@ await forkCase("T2", "Approve 25 USDC, then Quick Buy the registered market for 
       assert.equal(tx.chainId, BigInt(manifest.chainId));
       Object.assign(swap, { status: receipt.status, block: receipt.blockNumber, blockHash: receipt.blockHash,
         nonce: tx.nonce, chainId: Number(tx.chainId) });
-      const fills = receipt.logs.filter(log => log.address === spender && log.topics[0] === router.getEvent("QuickBuy").topicHash);
+      const fills = receipt.logs.filter(log => log.address === spender && log.topics[0] === issuance.getEvent("DepositedQuote").topicHash);
       assert.equal(fills.length, 1);
-      const fill = router.parseLog(fills[0]).args;
-      assert.equal(fill.buyer, account);
-      assert.equal(fill.token, token);
+      const fill = issuance.parseLog(fills[0]).args;
+      assert.equal(fill.holder, account);
       result.after = await balances(receipt.blockNumber);
       const spent = result.before.settlementRaw - result.after.settlementRaw;
       const received = result.after.sharesRaw - result.before.sharesRaw;
-      assert.equal(spent, spend);
-      assert.equal(fill.amountIn, spent);
-      assert.equal(result.after.allowanceRaw, result.before.allowanceRaw - spent);
-      assert.equal(fill.received, received);
-      assert(received >= result.review.reviewedMinimumRaw);
+      assert(spent > 0n && spent <= spend);
+      assert.equal(fill.spent, spent);
+      assert.equal(result.after.allowanceRaw, result.before.allowanceRaw - spend);
+      assert.equal(fill.shares, received);
+      assert.equal(received, result.review.reviewedMinimumRaw);
+      assertIssuance(initialIssuance, await issuanceState(vault, receipt.blockNumber), received);
       await expect(feedback).toContainText(`Confirmed in block ${receipt.blockNumber}`);
       await expect.poll(async () => Number(await row.getAttribute("data-market-block")), { timeout: 60000 })
         .toBeGreaterThanOrEqual(receipt.blockNumber);

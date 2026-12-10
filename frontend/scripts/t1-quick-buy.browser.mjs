@@ -1,10 +1,12 @@
+import { issuance, issuanceVault, issuanceState, assertIssuance } from './fork-cases/native-issuance.mjs';
+import { loadLiveLibrary, forkVenueAdapter } from './fork-cases/fixture.mjs';
 import { readFixtureConfig } from "./fork-cases/config.mjs";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { chromium, expect } from "@playwright/test";
-import { AbiCoder, Contract, getAddress, id, Interface, JsonRpcProvider, keccak256 } from "ethers";
+import { Contract, getAddress, Interface, JsonRpcProvider } from "ethers";
 
 // FRONTEND_URL and LOCAL_BASE_RPC_URL must point to the same disposable fork.
 // Account #2 needs at least 200 USDC and zero Quick Buy allowance at the start.
@@ -17,13 +19,6 @@ for (const url of [origin, walletUrl]) {
 const dir = path.resolve(process.env.EVIDENCE_DIR || `qa-evidence/T1-${Date.now()}`);
 await mkdir(dir, { recursive: true });
 const rpc = new JsonRpcProvider(walletUrl.href, undefined, { cacheTimeout: -1 });
-const poolType = "(address currency0,address currency1,uint24 fee,int24 tickSpacing,address hooks)";
-const routeType = `(address token,address paired,uint24 bridgeFee,uint24 legacyFee,bool legacy,${poolType} key)`;
-const router = new Interface([
-  `function quote(${routeType} route,uint256 input) returns(uint256)`,
-  `function buy(${routeType} route,uint256 input,uint256 minimum,uint256 deadline) returns(uint256)`,
-  "event QuickBuy(address indexed buyer,address indexed token,uint256 amountIn,uint256 received)",
-]);
 const erc20 = new Interface([
   "function decimals() view returns(uint8)", "function symbol() view returns(string)",
   "function balanceOf(address) view returns(uint256)", "function allowance(address,address) view returns(uint256)",
@@ -55,7 +50,10 @@ try {
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_getBlockByNumber", params: ["0x" + deployment.number.toString(16), false] }),
   })).json();
   assert.equal(appBlock.result?.hash, deployment.hash, "App and wallet must recognize the same local deployment");
-  const spender = getAddress(manifest.quickBuyRouter);
+  const issueVault = await issuanceVault(manifest, rpc, tokenAddress);
+  const spender = issueVault.target;
+  const lib = await loadLiveLibrary();
+  const back = new lib.LiveBackend(manifest, rpc, () => rpc.getSigner(2), forkVenueAdapter(lib, manifest.venue, origin));
   const usdc = new Contract(manifest.settlementToken, erc20, rpc);
   const token = new Contract(tokenAddress, erc20, rpc);
   const account = (await rpc.getSigner(2)).address;
@@ -86,7 +84,6 @@ try {
   page = await context.newPage();
   page.setDefaultTimeout(60_000);
   let connected = false;
-  const quotes = [];
   await page.exposeFunction("testWallet", async ({ method, params = [] }) => {
     if (method === "eth_accounts") return connected ? [account] : [];
     if (method === "eth_requestAccounts") { connected = true; return [account]; }
@@ -105,21 +102,6 @@ try {
     return rpc.send(method, params);
   });
   await page.addInitScript(() => { window.ethereum = { request: args => window.testWallet(args) }; });
-  // Observe the exact block and output returned to the application before it builds calldata.
-  await page.route("**/api/rpc", async route => {
-    const payload = route.request().postDataJSON();
-    const calls = [payload].flat().filter(({ method, params }) => method === "eth_call" &&
-      params[0].to?.toLowerCase() === spender.toLowerCase() && params[0].data?.startsWith(router.getFunction("quote").selector));
-    if (!calls.length) return route.continue();
-    const response = await route.fetch();
-    const results = [await response.json()].flat();
-    for (const call of calls) {
-      const result = results.find(r => r.id === call.id)?.result;
-      if (result) quotes.push({ data: call.params[0].data, from: getAddress(call.params[0].from), block: Number(BigInt(call.params[1])),
-        expectedRaw: router.decodeFunctionResult("quote", result)[0] });
-    }
-    await route.fulfill({ response });
-  });
   await page.goto(origin.href, { waitUntil: "domcontentloaded" });
   await page.getByRole("button", { name: /Quick buy\s*10 USDC/i }).first().click();
   const settings = page.getByRole("dialog", { name: "Quick buy", exact: true });
@@ -128,10 +110,13 @@ try {
   await page.getByRole("button", { name: /Quick buy\s*100 USDC/i }).first().click();
   const buy = page.getByRole("button", { name: `Buy ${symbol} · 100`, exact: true }).first();
   for (let n = 1; n <= 2; n++) {
-    const leg = { number: n, before: await balances(await rpc.getBlockNumber()) };
+    const beforeBlock = await rpc.getBlock('latest');
+    const first = await back.quoteNativeDeposit(tokenAddress, spend, beforeBlock);
+    const initialIssuance = await issuanceState(issueVault, beforeBlock.number);
+    const leg = { number: n, before: await balances(beforeBlock.number), initialQuote: { block: beforeBlock.number, shares: first.shares } };
     report.buys.push(leg);
     assert.equal(leg.before.allowanceRaw, 0n);
-    const start = report.submissions.length, firstQuote = quotes.length;
+    const start = report.submissions.length;
     await buy.click();
     await expect.poll(() => report.submissions.slice(start).filter(s => s.hash).length, { timeout: 90_000 }).toBe(2);
     const [approval, swap] = report.submissions.slice(start);
@@ -155,38 +140,30 @@ try {
     assert.equal(approvedRaw, spend);
     leg.atApproval = await balances(approval.block);
     assert.deepEqual(leg.atApproval, { ...leg.before, block: approval.block, allowanceRaw: spend });
-    const { route, input, minimum } = router.decodeFunctionData("buy", swap.data);
-    assert.equal(route.token, tokenAddress);
+    const [minimum, input, deadline] = issuance.decodeFunctionData('depositQuote', swap.data);
     assert.equal(input, spend);
-    assert.equal(keccak256(AbiCoder.defaultAbiCoder().encode([poolType], [route.key])), poolId);
-    const poolSwaps = swapReceipt.logs.filter(l => l.address === manifest.native.poolManager &&
-      l.topics[0] === id("Swap(bytes32,address,int128,int128,uint160,uint128,int24,uint24)") && l.topics[1] === poolId);
-    assert.equal(poolSwaps.length, 1, "Expected one swap in the registered pool");
-    const quoteData = router.encodeFunctionData("quote", [route, input]);
-    const matches = quotes.slice(firstQuote).filter(q => q.from === account && q.data === quoteData);
-    assert.equal(matches.length, 2, "Expected a quote before approval and a fresh quote before swap");
-    const [initial, fresh] = matches;
-    assert(initial.block >= leg.before.block && initial.block < approval.block);
-    assert(fresh.block >= approval.block && fresh.block < swap.block);
-    leg.quotes = matches.map(q => ({ block: q.block, expectedRaw: q.expectedRaw }));
-    const expectedMinimum = (initial.expectedRaw > fresh.expectedRaw ? initial.expectedRaw : fresh.expectedRaw) * 9900n / 10000n;
-    assert.equal(minimum, expectedMinimum, "Signed calldata must enforce the reviewed 1% slippage");
+    const approvedBlock = await rpc.getBlock(approval.block);
+    const fresh = await back.quoteNativeDeposit(tokenAddress, spend, approvedBlock);
+    leg.freshQuote = { block: approvedBlock.number, shares: fresh.shares };
+    const expectedMinimum = (first.shares > fresh.shares ? first.shares : fresh.shares) * 9900n / 10000n;
+    assert.equal(minimum, expectedMinimum, 'Signed quantity preserves initial and fresh 1% minimum');
+    assert(deadline > approvedBlock.timestamp);
     leg.signedMinimumRaw = minimum;
-    const fills = swapReceipt.logs.filter(l => l.address === spender && l.topics[0] === router.getEvent("QuickBuy").topicHash);
+    const fills = swapReceipt.logs.filter(l => l.address === spender && l.topics[0] === issuance.getEvent("DepositedQuote").topicHash);
     assert.equal(fills.length, 1);
-    const fill = router.parseLog(fills[0]).args;
-    assert.equal(fill.buyer, account);
-    assert.equal(fill.token, tokenAddress);
-    assert.equal(fill.amountIn, spend);
+    const fill = issuance.parseLog(fills[0]).args;
+    assert.equal(fill.holder, account);
+    assert(fill.spent > 0n && fill.spent <= spend);
     leg.after = await balances(swap.block);
-    leg.fill = { index: fills[0].index, buyer: fill.buyer, token: fill.token, spentRaw: fill.amountIn, receivedRaw: fill.received };
+    leg.fill = { index: fills[0].index, buyer: fill.holder, token: fill.token, spentRaw: fill.spent, receivedRaw: fill.shares };
     leg.approvalHash = approval.hash;
     leg.swapHash = swap.hash;
-    assert.equal(leg.before.usdcRaw - leg.after.usdcRaw, spend);
-    assert.equal(leg.after.tokenRaw - leg.before.tokenRaw, fill.received);
-    assert(fill.received >= minimum);
+    assert.equal(leg.before.usdcRaw - leg.after.usdcRaw, fill.spent);
+    assert.equal(leg.after.tokenRaw - leg.before.tokenRaw, fill.shares);
+    assert.equal(fill.shares, minimum);
+    assertIssuance(initialIssuance, await issuanceState(issueVault, swap.block), fill.shares);
     assert.equal(leg.after.allowanceRaw, 0n);
-    const message = page.getByText(new RegExp(`Bought .*Confirmed in block ${swap.block}\\b`)).first();
+    const message = page.getByText(new RegExp(`Issued .*Confirmed in block ${swap.block}\\b`)).first();
     await message.waitFor();
     leg.ui = await message.innerText();
     leg.rowBlock = await buy.locator("xpath=ancestor::li").getAttribute("data-market-block");

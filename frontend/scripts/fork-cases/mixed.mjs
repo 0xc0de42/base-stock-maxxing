@@ -1,3 +1,4 @@
+import { issuance, issuanceVault, issuanceState, assertIssuance } from './native-issuance.mjs';
 import assert from "node:assert/strict";
 import path from "node:path";
 import { Contract, Interface, formatUnits, getAddress, parseUnits, ZeroAddress } from "ethers";
@@ -201,7 +202,8 @@ export async function wizardLaunch(qa, id, switchVenue = false) {
 
 export async function buyRow(qa, owner, token, selectedVenue) {
   const tab = await casePage(qa);
-  const { account, calls } = await installWallet(tab, qa, 3, [owner.quickBuyRouter, owner.settlementToken], {
+  const issueVault = await issuanceVault(owner, qa.rpc, token);
+  const { account, calls } = await installWallet(tab, qa, 3, [issueVault.target, owner.settlementToken], {
     connected: false,
     afterSend: observeReceipt(qa),
   });
@@ -222,39 +224,47 @@ export async function buyRow(qa, owner, token, selectedVenue) {
   const row = buy.locator("xpath=ancestor::li");
   await expect(buy).toBeVisible({ timeout: 90000 });
   const before = { shares: await share.balanceOf(account), cash: await cash.balanceOf(account) };
+  const initialIssuance = await issuanceState(issueVault, await qa.rpc.getBlockNumber());
+  const config = await issueVault.revenueConfig();
+  const pendingRevenue = await issueVault.unclaimedRevenue();
+  const collectFirst = pendingRevenue > 0n && config.accumulation + config.retirement > 0n;
   await row.evaluate((el) => {
     window.__mxRow = el;
   });
   const started = Date.now();
   await buy.click();
-  await expect(row.getByRole("status")).toContainText(/Bought .*Confirmed in block/, { timeout: 120000 });
+  await expect(row.getByRole("status")).toContainText(/Issued .*Confirmed in block/, { timeout: 120000 });
   const visibleAt = Date.now();
   const writes = calls.filter((c) => c.hash);
   assert.deepEqual(
     writes.map((c) => c.destination),
-    [cash.target, owner.quickBuyRouter],
+    collectFirst ? [issueVault.target, cash.target, issueVault.target] : [cash.target, issueVault.target],
   );
+  if (collectFirst) {
+    assert.equal(issuance.parseTransaction({data:writes[0].calldata}).name, 'claimRevenue');
+    const collection = await qa.rpc.getTransactionReceipt(writes[0].hash);
+    assert.equal(collection.status,1);
+    assert.equal(await cash.balanceOf(account,{blockTag:collection.blockNumber}),before.cash);
+    assert.equal(await issueVault.unclaimedRevenue({blockTag:collection.blockNumber}),0n);
+    qa.result.feeCollection = {hash:collection.hash, pendingRevenue, gasUsed:collection.gasUsed, buyerUsdcSpent:0n};
+  }
   const rc = await qa.rpc.getTransactionReceipt(writes.at(-1).hash);
   assert.equal(rc.status, 1);
-  const router = new Interface([
-    "event QuickBuy(address indexed buyer,address indexed token,uint256 amountIn,uint256 received)",
-    "function buy((address token,address paired,uint24 bridgeFee,uint24 legacyFee,bool legacy,(address,address,uint24,int24,address) key) route,uint256 input,uint256 minimum,uint256 deadline) returns(uint256)",
-  ]);
-  const ordered = router.decodeFunctionData("buy", writes.at(-1).calldata);
-  assert.equal(ordered.route.token, share.target);
-  assert.equal(ordered.input, parseUnits("10", 6));
+  const ordered = issuance.decodeFunctionData('depositQuote', writes.at(-1).calldata);
+  assert.equal(ordered.maxQuote, parseUnits('10', 6));
   const fills = rc.logs.filter(
-    (l) => l.address === owner.quickBuyRouter && l.topics[0] === router.getEvent("QuickBuy").topicHash,
+    (l) => l.address === issueVault.target && l.topics[0] === issuance.getEvent("DepositedQuote").topicHash,
   );
   assert.equal(fills.length, 1);
-  const fill = router.parseLog(fills[0]).args;
+  const fill = issuance.parseLog(fills[0]).args;
   const at = { blockTag: rc.blockNumber };
-  assert.equal(fill.buyer, account);
-  assert(fill.received >= ordered.minimum && ordered.minimum > 0n);
-  assert.equal(fill.token, share.target);
-  assert.equal(fill.amountIn, parseUnits("10", 6));
-  assert.equal(before.cash - (await cash.balanceOf(account, at)), fill.amountIn);
-  assert.equal((await share.balanceOf(account, at)) - before.shares, fill.received);
+  assert.equal(fill.holder, account);
+  assert(fill.shares >= ordered.shares && ordered.shares > 0n);
+  assert(fill.spent > 0n && fill.spent <= parseUnits("10", 6));
+  assert.equal(fill.shares, ordered.shares);
+  assertIssuance(initialIssuance, await issuanceState(issueVault, rc.blockNumber), fill.shares);
+  assert.equal(before.cash - (await cash.balanceOf(account, at)), fill.spent);
+  assert.equal((await share.balanceOf(account, at)) - before.shares, fill.shares);
   await expect
     .poll(async () => Number(await row.getAttribute("data-market-block")), { timeout: 60000 })
     .toBeGreaterThanOrEqual(rc.blockNumber);
@@ -277,15 +287,15 @@ export async function buyRow(qa, owner, token, selectedVenue) {
   qa.result.buy = {
     token,
     account,
-    minimum: ordered.minimum,
+    minimum: ordered.shares,
     selectedVenue,
     owner: owner.venue,
     spender: rc.to,
     hash: rc.hash,
     block: rc.blockNumber,
     blockHash: rc.blockHash,
-    spent: fill.amountIn,
-    received: fill.received,
+    spent: fill.spent,
+    received: fill.shares,
     prompts: writes,
     clickToWalletMs:
       calls.find((c) => c.method === "eth_requestAccounts" && c.requestedAtMs >= started).requestedAtMs - started,

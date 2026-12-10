@@ -1,3 +1,4 @@
+import { poolPurchase } from './pool-purchase.mjs';
 import assert from "node:assert/strict";
 import { Contract, toQuantity } from "ethers";
 
@@ -40,7 +41,7 @@ export async function launchRewardFixture(qa) {
   const bankrRewards = qa.manifest.venue === "bankr" && ["R1", "R2", "R3", "S2"].includes(qa.result.id);
   const amountIn = bankrRewards ? 1000_000_000n : 1000000n;
   for (let i = 0; i < 2; i++) {
-    fills.push(await qa.lib.runQuickBuy(qa.backend(3), { account: holder, token: launch.createdToken,
+    fills.push(await poolPurchase(qa.backend(3), { account: holder, token: launch.createdToken,
       amountIn, slippageBps: 100 }, event => { if (event.hash) qa.result.transactions.push(event); }));
     if (bankrRewards) {
       const shares = new Contract(launch.createdToken, ["function rewardHook() view returns(address)"], qa.rpc);
@@ -71,7 +72,7 @@ export async function launchNestedFixture(qa) {
     // The one-sided native curve may start exactly at its first tick. A real
     // purchase gives its child shares an executable two-sided market.
     const holder = await qa.signer(3);
-    const fill = await qa.lib.runQuickBuy(qa.backend(3), {
+    const fill = await poolPurchase(qa.backend(3), {
       account: holder.address, token: child.launch.createdToken, amountIn: 1_000_000n, slippageBps: 100
     });
     qa.result.childLiquidityTrade = { hash: fill.hash, block: fill.blockNumber, received: fill.received };

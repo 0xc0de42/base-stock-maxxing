@@ -29,17 +29,18 @@ const artifact = async name => JSON.parse(await readFile(path.join(root, `contra
 let snapshot;
 try {
   const config = await (await fetch(new URL('/api/config', origin))).json();
-  assert(config.configured); assert.equal(config.manifest.issuanceModel, 'deposit');
+  assert(config.configured); config.manifest=config.indexDeployment ?? config.manifest; assert.equal(config.manifest.issuanceModel, 'deposit');
   assert.equal(config.manifest.chainId, 31337);
   assert.equal((await rpc.getNetwork()).chainId, 31337n);
   assert.equal(new URL(config.localWalletRpc).href, endpoint.href);
   const pin = JSON.parse(await readFile(path.join(root, 'contracts/config/base-fork.json'), 'utf8'));
-  assert.equal((await rpc.send('anvil_nodeInfo', [])).forkConfig.forkBlockNumber, pin.blockNumber);
+  assert.equal((await rpc.send('anvil_nodeInfo', [])).forkConfig.forkBlockNumber, Number(process.env.QA_FORK_BLOCK_NUMBER || pin.blockNumber));
   assert.equal((await rpc.getBlock(pin.blockNumber)).hash, pin.blockHash);
   const start = await rpc.getBlock('latest');
   assert.equal((await proxy.getBlock(start.number)).hash, start.hash);
   result.fixture = { number: start.number, hash: start.hash, upstreamHash: pin.blockHash };
   snapshot = await rpc.send('evm_snapshot', []);
+  await rpc.send('evm_mine', []);
   const compiled = await build({ entryPoints: [path.join(root, 'frontend/src/fusion/index/client.ts')], bundle: true,
     platform: 'node', format: 'cjs', packages: 'external', write: false });
   const mod = { exports: {} };
@@ -54,6 +55,7 @@ try {
   async function mined(label, transaction) {
     const tx = await transaction, receipt = await tx.wait();
     assert.equal(receipt.status, 1);
+    await writeFile(path.join(dir,label.replaceAll(' ','-')+'-receipt.json'),json(await rpc.send('eth_getTransactionReceipt',[receipt.hash])));
     result.transactions.push({ label, hash: receipt.hash, block: receipt.blockNumber, blockHash: receipt.blockHash, gasUsed: receipt.gasUsed });
     return receipt;
   }
@@ -61,6 +63,7 @@ try {
     try { await (await transaction()).wait(); assert.fail('Expected mined revert'); }
     catch (error) {
       assert.equal(error.receipt?.status, 0, error.message);
+      await writeFile(path.join(dir,label.replaceAll(' ','-')+'-receipt.json'),json(await rpc.send('eth_getTransactionReceipt',[error.receipt.hash])));
       result.transactions.push({ label, hash: error.receipt.hash, block: error.receipt.blockNumber, blockHash: error.receipt.blockHash, status: 0 });
       return error.receipt;
     }
@@ -77,12 +80,14 @@ try {
   result.clientExports = Object.keys(lib);
   await runLifecycle(context);
   assert.equal(await rpc.send('evm_revert', [snapshot]), true); snapshot = undefined;
+  if (process.env.INDEX_SKIP_DEMO !== '1') {
   const demoClient = new lib.IndexClient(manifest, rpc);
   const demoQuote = await demoClient.prepareCreate(creator.address, createInput('Deposit Index Demo', 'DINDEX'));
   const demoReceipt = await demoClient.execute(demoQuote, creator);
   await writeFile(path.join(dir, 'live-demo.json'), json({ app:origin.href, rpc:endpoint.href, vault:demoQuote.predictedVault,
     transaction:demoReceipt.hash, block:demoReceipt.blockNumber, blockHash:demoReceipt.blockHash,
     market:await demoClient.market(demoQuote.predictedVault,creator.address) }));
+  }
   result.status = 'passed';
 } catch (error) { result.error = error.stack || String(error); throw error; }
 finally {
@@ -121,6 +126,7 @@ async function runLifecycle(context) {
   assert.equal(await factory.isVault(quote.predictedVault),false);
   await clean(quote.predictedVault);
   const launch=await client.execute(quote,creator);
+  await writeFile(path.join(dir,'create-receipt.json'),json(await rpc.send('eth_getTransactionReceipt',[launch.hash])));
   result.transactions.push({label:'create',hash:launch.hash,block:launch.blockNumber,blockHash:launch.blockHash,gasUsed:launch.gasUsed});
   const vault=new Contract(quote.predictedVault,vaultAbi,rpc), assets=await vault.constituents();
   const tokens=assets.map(a=>new Contract(a,erc20,rpc));

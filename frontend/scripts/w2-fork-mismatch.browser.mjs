@@ -1,3 +1,4 @@
+import { issuance, issuanceVault, issuanceState, assertIssuance } from './fork-cases/native-issuance.mjs';
 import { emptyCatalogPage } from "./fork-cases/catalog-fixture.cjs";
 import { readFixtureConfig } from "./fork-cases/config.mjs";
 import assert from "node:assert/strict";
@@ -6,7 +7,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { chromium, expect } from "@playwright/test";
-import { Contract, Interface, JsonRpcProvider, getAddress, toQuantity } from "ethers";
+import { Contract, JsonRpcProvider, getAddress, toQuantity } from "ethers";
 
 // Use W1's dedicated FRONTEND_URL, LOCAL_BASE_RPC_URL and TEST_MARKET_TOKEN inputs.
 // The driver starts and stops the second Anvil, and restores the funded fixture.
@@ -18,7 +19,6 @@ for (const url of [origin, correctUrl]) {
 const evidence = path.resolve(process.env.QA_EVIDENCE_DIR ?? `test-results/W2-${Date.now()}`);
 await mkdir(evidence, { recursive: true });
 const pin = JSON.parse(await readFile(new URL("../../contracts/config/base-fork.json", import.meta.url)));
-const routerAbi = new Interface(JSON.parse(await readFile(new URL("../../contracts/dist/FusionQuickBuyRouter.json", import.meta.url))).abi);
 const erc20 = ["function symbol() view returns (string)", "function decimals() view returns (uint8)",
   "function balanceOf(address) view returns (uint256)", "function allowance(address,address) view returns (uint256)",
   "function approve(address,uint256) returns (bool)"];
@@ -47,7 +47,9 @@ try {
   assert.equal((await read.getNetwork()).chainId, BigInt(pin.chainId));
   const account = (await correct.getSigner(Number(process.env.TEST_ACCOUNT_INDEX ?? 2))).address;
   const usdc = new Contract(manifest.settlementToken, erc20, read), token = new Contract(tokenAddress, erc20, read);
-  const router = getAddress(manifest.quickBuyRouter), symbol = await token.symbol(), spend = 10_000_000n;
+  const issueVault = await issuanceVault(manifest, read, tokenAddress);
+  const initialIssuance = await issuanceState(issueVault, fixture.number);
+  const router = issueVault.target, symbol = await token.symbol(), spend = 10_000_000n;
   Object.assign(report, { account, chainId: pin.chainId, router, decimals: { usdc: Number(await usdc.decimals()), token: Number(await token.decimals()) } });
   assert.equal(report.decimals.usdc, 6);
   async function balances(blockTag) {
@@ -106,8 +108,8 @@ try {
         assert.equal(spender, router); assert.equal(value, spend);
       } else {
         assert.equal(to, router);
-        const [route, amount] = routerAbi.decodeFunctionData("buy", request.data);
-        assert.equal(route.token, tokenAddress); assert.equal(amount, spend);
+        const [quantity, amount] = issuance.decodeFunctionData("depositQuote", request.data);
+        assert(quantity > 0n); assert.equal(amount, spend);
       }
       request.hash = await rpc.send(method, params);
       return request.hash;
@@ -134,7 +136,7 @@ try {
   wallet = correct;
   await buy.click();
   const status = row.getByRole("status");
-  await expect(status).toContainText(/Bought .*Confirmed in block/, { timeout: 60000 });
+  await expect(status).toContainText(/Issued .*Confirmed in block/, { timeout: 60000 });
   const submissions = report.requests.filter(r => r.method === "eth_sendTransaction");
   assert.deepEqual(submissions.map(r => getAddress(r.to)), [usdc.target, router]);
   for (const submission of submissions) {
@@ -146,7 +148,15 @@ try {
   }
   const swap = report.receipts[1];
   report.after = await balances(swap.block);
-  assert.equal(before.usdcRaw - report.after.usdcRaw, spend);
+  const rc = await read.getTransactionReceipt(swap.hash);
+  const fills = rc.logs.filter(l => l.address === router && l.topics[0] === issuance.getEvent('DepositedQuote').topicHash);
+  assert.equal(fills.length, 1);
+  const fill = issuance.parseLog(fills[0]).args;
+  assert.equal(fill.holder, account);
+  assert.equal(before.usdcRaw - report.after.usdcRaw, fill.spent);
+  assert(fill.spent > 0n && fill.spent <= spend);
+  assert.equal(report.after.tokenRaw - before.tokenRaw, fill.shares);
+  assertIssuance(initialIssuance, await issuanceState(issueVault, swap.block), fill.shares);
   assert.equal(report.after.allowanceRaw, 0n);
   assert(report.after.tokenRaw > before.tokenRaw);
   assert.deepEqual(await chainState(wrong), report.beforeBlocked.wallet);

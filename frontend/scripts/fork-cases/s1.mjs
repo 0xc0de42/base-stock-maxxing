@@ -1,3 +1,4 @@
+import { poolPurchase } from './pool-purchase.mjs';
 import assert from "node:assert/strict";
 import path from "node:path";
 import { expect } from "@playwright/test";
@@ -21,7 +22,7 @@ await forkCase("S1", "Accumulate a routed portfolio asset using funded USDC and 
       buyTax: "1", sellTax: "1" } });
     if (manifest.venue === "bankr") {
       const trader = await qa.signer(3);
-      const firstFill = await qa.lib.runQuickBuy(qa.backend(3), { account: trader.address, token: child.createdToken,
+      const firstFill = await poolPurchase(qa.backend(3), { account: trader.address, token: child.createdToken,
         amountIn: 1000000n, slippageBps: 100 }, () => {});
       qa.result.transactions.push({ action: "Move Bankr one-sided curve into active liquidity", hash: firstFill.hash, block: firstFill.blockNumber });
     }
@@ -37,7 +38,7 @@ await forkCase("S1", "Accumulate a routed portfolio asset using funded USDC and 
     const key = { currency0: route.currency0, currency1: route.currency1, fee: Number(route.fee),
       tickSpacing: Number(route.tickSpacing), hooks: route.hooks };
     assert.deepEqual([...await new Contract(child.createdVault, vaultAbi, app).pool()], [...route]);
-    const sale = await qa.lib.runQuickBuy(qa.backend(3), { account: trader.address, token: parent.createdToken,
+    const sale = await poolPurchase(qa.backend(3), { account: trader.address, token: parent.createdToken,
       amountIn: 1000000n, slippageBps: 100 }, p => { if (p.hash) result.transactions.push(p); });
     const debt = await vault.unclaimedRevenue();
     assert(debt > 0n);

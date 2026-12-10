@@ -1,3 +1,4 @@
+import { poolPurchase } from './pool-purchase.mjs';
 import { emptyCatalogPage } from "./catalog-fixture.cjs";
 import assert from "node:assert/strict";
 import path from "node:path";
@@ -24,7 +25,7 @@ await forkCase("I3", "Review a USDT redemption, execute a constituent sale from 
     if (manifest.venue === "bankr") {
       // Buy enough of the constituent for the mover's later sale to cross
       // the slippage floor on the seeded Bankr curve.
-      const fill = await qa.lib.runQuickBuy(qa.backend(2), {
+      const fill = await poolPurchase(qa.backend(2), {
         account: owner.address, token: underlying, amountIn: 100_000_000n, slippageBps: 100
       });
       result.funding = { hash: fill.hash, block: fill.blockNumber, received: fill.received };

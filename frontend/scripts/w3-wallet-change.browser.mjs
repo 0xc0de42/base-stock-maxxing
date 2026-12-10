@@ -1,3 +1,4 @@
+import { issuance, issuanceVault } from './fork-cases/native-issuance.mjs';
 import { emptyCatalogPage } from "./fork-cases/catalog-fixture.cjs";
 import { readFixtureConfig } from "./fork-cases/config.mjs";
 import assert from "node:assert/strict";
@@ -5,7 +6,7 @@ import { execFileSync } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { chromium, expect } from "@playwright/test";
-import { Contract, getAddress, Interface, JsonRpcProvider } from "ethers";
+import { Contract, getAddress, JsonRpcProvider } from "ethers";
 
 // The alternate RPC is a separate loopback Anvil with a different chain ID.
 // Both variants start at the same fixture and restore it when finished.
@@ -17,7 +18,6 @@ assert.notEqual(local.href, alternate.href);
 const dir = path.resolve(process.env.QA_EVIDENCE_DIR ?? `test-results/W3-${Date.now()}`);
 await mkdir(dir, { recursive: true });
 const base = JSON.parse(await readFile(new URL("../../contracts/config/base-fork.json", import.meta.url)));
-const router = new Interface(JSON.parse(await readFile(new URL("../../contracts/dist/FusionQuickBuyRouter.json", import.meta.url))).abi);
 const abi = ["function symbol() view returns(string)", "function decimals() view returns(uint8)",
   "function balanceOf(address) view returns(uint256)", "function allowance(address,address) view returns(uint256)",
   "function approve(address,uint256) returns(bool)", "event Approval(address indexed owner,address indexed spender,uint256 amount)"];
@@ -50,7 +50,7 @@ try {
   assert.equal(upstream.hash, base.blockHash);
   for (const block of [deploy, fixture]) assert.equal((await app.getBlock(block.number)).hash, block.hash);
   const [original, second] = (await read.send("eth_accounts", [])).slice(2, 4).map(getAddress);
-  const spender = getAddress(manifest.quickBuyRouter);
+  const spender = (await issuanceVault(manifest, read, target)).target;
   const usdc = new Contract(manifest.settlementToken, abi, read), token = new Contract(target, abi, read);
   const symbol = await token.symbol();
   Object.assign(report, { upstream: blockId(upstream), deployment: blockId(deploy), fixture: blockId(fixture),
@@ -160,7 +160,7 @@ try {
       assert.deepEqual(leg.after.original, { ...leg.before.original, allowanceRaw: spend, nonce: leg.before.original.nonce + 1 });
       assert.deepEqual(leg.after.second, leg.before.second);
       leg.fills = (await read.getLogs({ address: spender, fromBlock: fixture.number + 1, toBlock: end.number,
-        topics: [router.getEvent("QuickBuy").topicHash] })).map(log => log.transactionHash);
+        topics: [issuance.getEvent("DepositedQuote").topicHash] })).map(log => log.transactionHash);
       assert.deepEqual(leg.fills, []);
       leg.alternateEnd = blockId(await other.getBlock("latest"));
       assert.deepEqual(leg.alternateEnd, leg.alternateStart, "Transaction mined on the alternate network");

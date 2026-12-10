@@ -1,3 +1,4 @@
+import { poolPurchase } from './pool-purchase.mjs';
 import assert from "node:assert/strict";
 import path from "node:path";
 import { expect } from "@playwright/test";
@@ -33,7 +34,7 @@ await forkCase("R1", "Buy a taxed portfolio, then collect its venue fees from th
       poolId, buyTaxRate: terms.buyTaxRate, weights, trades: [] });
 
     // An uneven trade amount exercises integer rounding when allocating the escrow collection.
-    fills.push(await qa.lib.runQuickBuy(qa.backend(3), { account: holder, token, amountIn: 1000193n, slippageBps: 100 },
+    fills.push(await poolPurchase(qa.backend(3), { account: holder, token, amountIn: 1000193n, slippageBps: 100 },
       progress => { if (progress.hash) result.transactions.push(progress); }));
     for (const fill of fills) {
       const at = { blockTag: fill.blockNumber }, prior = { blockTag: fill.blockNumber - 1 };

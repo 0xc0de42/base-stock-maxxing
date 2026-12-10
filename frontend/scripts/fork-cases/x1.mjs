@@ -1,23 +1,22 @@
+import { issuance, issuanceVault, issuanceState, assertIssuance } from './native-issuance.mjs';
 import { emptyCatalogPage } from "./catalog-fixture.cjs";
 import assert from "node:assert/strict";
 import path from "node:path";
 import { expect } from "@playwright/test";
-import { AbiCoder, Contract, Interface, formatUnits, getAddress, keccak256, parseUnits } from "ethers";
-import routerArtifact from "../../../contracts/dist/FusionQuickBuyRouter.json" with { type: "json" };
+import { Contract, formatUnits, getAddress, parseUnits } from "ethers";
 import { installWallet } from "./browser-wallet.mjs";
 import { forkCase } from "./fixture.mjs";
 import { erc20 } from "./market-reference.mjs";
 
-const router = new Interface(routerArtifact.abi);
-const manager = new Interface(["event Swap(bytes32 indexed id,address indexed sender,int128 amount0,int128 amount1,uint160 sqrtPriceX96,uint128 liquidity,int24 tick,uint24 fee)"]);
 const token = getAddress(process.env.TEST_MARKET_TOKEN ?? "0xCc499C6f0B3682d72e8F3406609b1044Da30CCCc");
 
 await forkCase("X1", "Pause mining, Quick Buy with an existing allowance, reload the document, then mine.",
-  "The original swap appears once in activity, moves from pending to confirmed, and updates holdings at or after its receipt block.",
+  "The original issuance appears once in activity, moves from pending to confirmed, and updates holdings at or after its receipt block.",
   async qa => {
     const { origin, dir, rpc, app, manifest, result } = qa;
     const tab = await qa.page();
-    const spender = getAddress(manifest.quickBuyRouter);
+    const vault = await issuanceVault(manifest, app, token);
+    const spender = vault.target;
     const { account, calls } = await installWallet(tab, qa, 2, [spender]);
     const trader = await qa.signer(2);
     const shares = new Contract(token, erc20, app);
@@ -39,6 +38,7 @@ await forkCase("X1", "Pause mining, Quick Buy with an existing allowance, reload
     result.transactions.push({ action: "fixture allowance", hash: setup.hash, nonce: setup.nonce, from: account,
       to: cash.target, block: approval.blockNumber, blockHash: approval.blockHash, status: approval.status });
     result.before = await balances(approval.blockNumber);
+    const initialIssuance = await issuanceState(vault, result.before.block ?? approval.blockNumber);
     assert.equal(result.before.allowanceRaw, input);
     assert(result.before.settlementRaw >= input);
     Object.assign(result, { chainId: manifest.chainId, account, token, symbol, shareDecimals: Number(decimals),
@@ -64,12 +64,11 @@ await forkCase("X1", "Pause mining, Quick Buy with an existing allowance, reload
       assert(tx && tx.blockNumber === null && tx.from === account && tx.to === spender);
       assert.equal(tx.nonce, signed[0].nonce);
       assert.equal(tx.chainId, BigInt(manifest.chainId));
-      const review = router.decodeFunctionData("buy", tx.data);
-      assert.equal(review.route.token, token);
-      assert.equal(review.input, input);
-      assert(review.minimum > 0n);
+      const review = issuance.decodeFunctionData("depositQuote", tx.data);
+      assert.equal(review.maxQuote, input);
+      assert(review.shares > 0n);
       assert.equal(await app.getTransactionReceipt(hash), null);
-      const swap = { action: "Quick Buy", hash, nonce: tx.nonce, from: tx.from, to: tx.to, signedMinimumRaw: review.minimum };
+      const swap = { action: "Quick Buy", hash, nonce: tx.nonce, from: tx.from, to: tx.to, signedMinimumRaw: review.shares };
       result.transactions.push(swap);
       await alert.screenshot({ path: path.join(dir, "submitted.png") });
 
@@ -99,21 +98,16 @@ await forkCase("X1", "Pause mining, Quick Buy with an existing allowance, reload
       assert.equal(receipt?.status, 1);
       assert.equal(receipt.hash, hash);
       Object.assign(swap, { status: receipt.status, block: receipt.blockNumber, blockHash: receipt.blockHash });
-      const poolId = keccak256(AbiCoder.defaultAbiCoder().encode(
-        ["address", "address", "uint24", "int24", "address"], [...review.route.key]));
-      const filter = { fromBlock: approval.blockNumber + 1, toBlock: receipt.blockNumber };
-      const [fills, swaps] = await Promise.all([
-        app.getLogs({ ...filter, address: spender, topics: router.encodeFilterTopics("QuickBuy", [account, token]) }),
-        app.getLogs({ ...filter, address: manifest.native.poolManager, topics: manager.encodeFilterTopics("Swap", [poolId]) }),
-      ]);
+      const fills = await app.getLogs({ fromBlock: approval.blockNumber + 1, toBlock: receipt.blockNumber,
+        address: spender, topics: issuance.encodeFilterTopics('DepositedQuote', [account]) });
       assert.deepEqual(fills.map(log => log.transactionHash), [hash]);
-      assert.deepEqual(swaps.map(log => log.transactionHash), [hash]);
-      const fill = router.parseLog(fills[0]).args;
+      const fill = issuance.parseLog(fills[0]).args;
       result.after = await balances(receipt.blockNumber);
-      assert.equal(result.before.settlementRaw - result.after.settlementRaw, input);
-      assert.equal(fill.amountIn, input);
-      assert.equal(result.after.sharesRaw - result.before.sharesRaw, fill.received);
-      assert(fill.received >= review.minimum);
+      assert.equal(result.before.settlementRaw - result.after.settlementRaw, fill.spent);
+      assert(fill.spent > 0n && fill.spent <= input);
+      assert.equal(result.after.sharesRaw - result.before.sharesRaw, fill.shares);
+      assert.equal(fill.shares, review.shares);
+      assertIssuance(initialIssuance, await issuanceState(vault, receipt.blockNumber), fill.shares);
       assert.equal(result.after.allowanceRaw, result.before.allowanceRaw - input);
       await expect(activity).toHaveText([confirmed], { timeout: 60000 });
       const block = await snapshotBlock();
@@ -124,7 +118,7 @@ await forkCase("X1", "Pause mining, Quick Buy with an existing allowance, reload
       });
       await expect(holdings).toBeVisible();
       result.actual = { states: await tab.evaluate(() => window.x1ActivityStates), block, holdings: await holdings.innerText(),
-        visibleBalance, poolId, poolSwapIndex: swaps[0].index, routerFillIndex: fills[0].index, received: fill.received };
+        visibleBalance, vaultFillIndex: fills[0].index, received: fill.shares };
       assert.deepEqual(result.actual.states, [pending, confirmed]);
       assert.deepEqual(calls.filter(call => /sign|send/i.test(call.method)).map(call => call.hash), [hash]);
       await table.screenshot({ path: path.join(dir, "recovered-holdings.png") });

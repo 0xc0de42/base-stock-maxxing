@@ -1,3 +1,4 @@
+import { poolPurchase } from './pool-purchase.mjs';
 import assert from "node:assert/strict";
 import path from "node:path";
 import { expect } from "@playwright/test";
@@ -33,7 +34,7 @@ await forkCase("S3", "Prepare accumulation with a missing reference, then retire
     const requestedBudget = 5000n;
     Object.assign(result, { account: holder, chainId: manifest.chainId, retirementVault: childAddress, accumulationVault: parentVault.target,
       referenceAsset: token, settlement: quote.target, poolKey: market.pool });
-    await qa.lib.runQuickBuy(backend, { account: holder, token: parent.createdToken, amountIn: 1000000n, slippageBps: 100 },
+    await poolPurchase(backend, { account: holder, token: parent.createdToken, amountIn: 1000000n, slippageBps: 100 },
       event => { if (event.hash) result.transactions.push(event); });
     async function recordSetup(label, tx) {
       const receipt = await (await tx).wait();

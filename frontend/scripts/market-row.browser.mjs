@@ -1,3 +1,4 @@
+import { issuance, issuanceVault, issuanceState, assertIssuance } from './fork-cases/native-issuance.mjs';
 import { emptyCatalogPage } from "./fork-cases/catalog-fixture.cjs";
 import { readFixtureConfig } from "./fork-cases/config.mjs";
 import assert from "node:assert/strict";
@@ -33,6 +34,8 @@ try {
   const fixture = await rpc.getBlock("latest");
   const checkpoint = await app.getBlock(fixture.number);
   assert.equal(checkpoint?.hash, fixture.hash, "App RPC and direct Anvil RPC must share the fixture");
+  const issueVault = await issuanceVault(manifest, rpc, token);
+  const initialIssuance = await issuanceState(issueVault, fixture.number);
   const account = (await rpc.getSigner(Number(process.env.TEST_ACCOUNT_INDEX ?? 2))).address;
   const shares = new Contract(token, erc20, rpc), quote = new Contract(manifest.settlementToken, erc20, rpc);
   const [symbol, before, cash, quoteDecimals] = await Promise.all([shares.symbol(), shares.balanceOf(account),
@@ -53,7 +56,7 @@ try {
     if (method === "eth_sendTransaction") {
       const tx = params[0], to = getAddress(tx.to);
       assert.equal(getAddress(tx.from), account);
-      assert([manifest.settlementToken, manifest.quickBuyRouter].map(getAddress).includes(to));
+      assert([manifest.settlementToken, issueVault.target].map(getAddress).includes(to));
       const submittedAt = Date.now();
       const hash = await rpc.send(method, params);
       const receipt = await rpc.getTransactionReceipt(hash);
@@ -63,7 +66,7 @@ try {
       result.requests.push({ method, from: account, chainId: 31337, to, nonce: (await rpc.getTransaction(hash)).nonce, hash,
         status: receipt.status, block: receipt.blockNumber, blockHash: receipt.blockHash, timestamp: block.timestamp, submittedAt, observedAt });
       assert(block.timestamp >= fixture.timestamp, "Imported fork clock precedes fixture head. Restore the fixture and advance Anvil's clock before running M1.");
-      if (to === getAddress(manifest.quickBuyRouter)) { swapReceipt = receipt; receiptSeen = observedAt; }
+      if (to === getAddress(issueVault.target)) { swapReceipt = receipt; receiptSeen = observedAt; }
       return hash;
     }
     assert(/^eth_(?:chainId|blockNumber|get\w+|estimateGas|call|feeHistory|gasPrice|maxPriorityFeePerGas)$/.test(method), method);
@@ -101,7 +104,15 @@ try {
   result.rowBlockHash = head.hash;
   const chain = await marketReference(rpc, manifest, head, shares, quote, account);
   result.reference = chain;
-  assert(chain.swaps.some(s => s.hash === swapReceipt.hash), "Confirmed buy must be included in the row's volume");
+  assert(!chain.swaps.some(s => s.hash === swapReceipt.hash), 'Vault issuance must not invent share-pool turnover');
+  const fills = swapReceipt.logs.filter(l => l.address === issueVault.target && l.topics[0] === issuance.getEvent('DepositedQuote').topicHash);
+  assert.equal(fills.length, 1);
+  const fill = issuance.parseLog(fills[0]).args;
+  assert.equal(fill.holder, account);
+  assert.equal(chain.balance - before, fill.shares);
+  assert.equal(cash - await quote.balanceOf(account, {blockTag: swapReceipt.blockNumber}), fill.spent);
+  assert(fill.spent <= parseUnits('10', quoteDecimals));
+  assertIssuance(initialIssuance, await issuanceState(issueVault, swapReceipt.blockNumber), fill.shares);
   assert(chain.balance > before);
   for (const [label, expected] of Object.entries(chain.expected)) assert.equal(capture.values[label], expected, label);
 

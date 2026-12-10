@@ -62,7 +62,7 @@ export async function forkCase(id, action, expected, run) {
     Object.assign(result, { venue: manifest.venue, factory: manifest.contracts.factory });
     assert(configured && manifest.chainId === pin.chainId && local(localWalletRpc).href === walletUrl.href);
     assert.equal((await rpc.getNetwork()).chainId, BigInt(pin.chainId));
-    assert.equal((await rpc.send("anvil_nodeInfo", [])).forkConfig?.forkBlockNumber, pin.blockNumber);
+    assert.equal((await rpc.send("anvil_nodeInfo", [])).forkConfig?.forkBlockNumber, Number(process.env.QA_FORK_BLOCK_NUMBER || pin.blockNumber));
     assert.equal((await rpc.getBlock(pin.blockNumber))?.hash, pin.blockHash);
     const anchor = await rpc.getBlock(manifest.deploymentBlock);
     assert(anchor?.hash && (await app.getBlock(anchor.number))?.hash === anchor.hash);

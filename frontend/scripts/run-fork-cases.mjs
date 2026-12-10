@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { JsonRpcProvider } from "ethers";
+import { Contract, JsonRpcProvider } from "ethers";
 import pin from "../../contracts/config/base-fork.json" with { type: "json" };
 import { readFixtureConfig } from "./fork-cases/config.mjs";
 
@@ -33,7 +33,7 @@ if (!requested.length || requested.includes("--HELP")) {
     const rpc = new JsonRpcProvider(url.href, undefined, { cacheTimeout: -1 });
     try {
       assert.equal((await rpc.getNetwork()).chainId, BigInt(pin.chainId));
-      assert.equal((await rpc.send("anvil_nodeInfo", [])).forkConfig?.forkBlockNumber, pin.blockNumber);
+      assert.equal((await rpc.send("anvil_nodeInfo", [])).forkConfig?.forkBlockNumber, Number(process.env.QA_FORK_BLOCK_NUMBER || pin.blockNumber));
       assert.equal((await rpc.getBlock(pin.blockNumber))?.hash, pin.blockHash);
       return { rpc, config, frontend, endpoint };
     } catch (error) { rpc.destroy(); throw error; }
@@ -69,11 +69,28 @@ if (!requested.length || requested.includes("--HELP")) {
         assert(manifest, "Missing native deployment for " + venue);
         if (dual && /^(W[123]|M1|T[123]|I[13]|X[123])$/.test(id)) assert(env.TEST_MARKET_TOKEN, "Set " + venue.toUpperCase() + "_TEST_MARKET_TOKEN");
         if (dual && id === "M3") assert(env.TEST_TRADED_MARKET && env.TEST_EMPTY_MARKET, "Provide both venue-specific M3 fixtures");
+        // Optional legacy inventory preparation belongs inside the case snapshot.
+        // Other launch, pool, strategy and revenue cases retain the creator's original holdings.
+        if (env.QA_PREPARE_ISSUANCE_INVENTORY === '1' && /^(W[123]|T[12]|M1|X[123])$/.test(id)) {
+          const factory = new Contract(manifest.contracts.factory, ['function vaultOf(address) view returns(address)'], rpc);
+          const vault = new Contract(await factory.vaultOf(env.TEST_MARKET_TOKEN), [
+            'function creator() view returns(address)', 'function constituents() view returns(address[])',
+            'function redeemInKind(uint256,uint256[],uint256,uint256)'], rpc);
+          const creator = await vault.creator(), owner = await rpc.getSigner(creator);
+          const shares = new Contract(env.TEST_MARKET_TOKEN, ['function balanceOf(address) view returns(uint256)',
+            'function approve(address,uint256) returns(bool)'], owner);
+          const quantity = await shares.balanceOf(creator) * 9n / 10n;
+          const approval = await (await shares.approve(vault.target, quantity)).wait();
+          const receipt = await (await vault.connect(owner).redeemInKind(quantity, (await vault.constituents()).map(() => 0n),
+            0n, (await rpc.getBlock('latest')).timestamp + 300)).wait();
+          await writeFile(path.join(out, 'inventory-fixture.json'), JSON.stringify({creator, quantity: String(quantity),
+            approval: approval.hash, redemption: receipt.hash, description: 'Normal 90% creator in-kind redemption on disposable case snapshot; not a 100%-creator launch fixture.'}, null, 2));
+        }
         const head = await rpc.getBlock("latest");
         await rpc.send("evm_setNextBlockTimestamp", [head.timestamp + 1]);
         await rpc.send("evm_mine", []);
         const file = named[id] ?? "fork-cases/" + id.toLowerCase() + ".mjs";
-        const task = spawnSync(process.execPath, [path.join(scripts, file)], { stdio: "inherit", env });
+        const task = spawnSync(process.execPath, [path.join(scripts, file)], { stdio: "inherit", env, timeout: Number(process.env.QA_CASE_TIMEOUT_MS || 600000) });
         if (task.error) throw task.error;
         const evidence = JSON.parse(await readFile(path.join(out, id === "M1" ? "M1.json" : "result.json"), "utf8"));
         assert.equal(evidence.id ?? evidence.scenario, id);

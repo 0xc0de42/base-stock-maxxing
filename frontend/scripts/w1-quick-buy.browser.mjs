@@ -1,3 +1,4 @@
+import { issuance, issuanceVault, issuanceState, assertIssuance } from './fork-cases/native-issuance.mjs';
 import { emptyCatalogPage } from "./fork-cases/catalog-fixture.cjs";
 import { readFixtureConfig } from "./fork-cases/config.mjs";
 import assert from "node:assert/strict";
@@ -5,7 +6,7 @@ import { execFileSync } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { chromium, expect } from "@playwright/test";
-import { Contract, Interface, JsonRpcProvider, getAddress } from "ethers";
+import { Contract, JsonRpcProvider, getAddress } from "ethers";
 
 // Run against a dedicated, funded QA Anvil and matching frontend. The snapshot is
 // restored after evidence capture. TEST_MARKET_TOKEN must name a registered market.
@@ -18,7 +19,6 @@ const target = getAddress(process.env.TEST_MARKET_TOKEN);
 const evidence = path.resolve(process.env.QA_EVIDENCE_DIR ?? `test-results/W1-${Date.now()}`);
 await mkdir(evidence, { recursive: true });
 const base = JSON.parse(await readFile(new URL("../../contracts/config/base-fork.json", import.meta.url)));
-const routerAbi = new Interface(JSON.parse(await readFile(new URL("../../contracts/dist/FusionQuickBuyRouter.json", import.meta.url))).abi);
 const abi = ["function symbol() view returns(string)", "function decimals() view returns(uint8)",
   "function balanceOf(address) view returns(uint256)", "function allowance(address,address) view returns(uint256)",
   "function approve(address,uint256) returns(bool)"];
@@ -29,7 +29,7 @@ const spend = 10_000_000n;
 const result = {
   scenario: "W1", status: "failed", revision: execFileSync("git", ["rev-parse", "HEAD"], { cwd: new URL(".", import.meta.url), encoding: "utf8" }).trim(),
   action: "A disconnected wallet clicks the registered market's 10 USDC Quick Buy once with zero allowance.",
-  expected: "One connection, approval and swap, with the same table and scroll position and no full-page loader.",
+  expected: "One connection, approval and issuance, with the same table and scroll position and no full-page loader.",
   catalog: "External discovery feed is empty. Market, quote, trade and balances come from the fork.",
   token: target, requests: [], receipts: [],
 };
@@ -53,7 +53,8 @@ try {
   const identity = block => ({ number: block.number, hash: block.hash });
   result.blocks = { upstream: identity(upstream), deployment: identity(deployment), fixture: identity(fixture) };
   const account = (await wallet.getSigner(Number(process.env.TEST_ACCOUNT_INDEX ?? 2))).address;
-  const router = manifest.quickBuyRouter, usdc = new Contract(manifest.settlementToken, abi, read);
+  const vault = await issuanceVault(manifest, read, target);
+  const router = vault.target, usdc = new Contract(manifest.settlementToken, abi, read);
   const token = new Contract(target, abi, read);
   const symbol = await token.symbol();
   result.account = account;
@@ -67,6 +68,7 @@ try {
     return { block: blockTag, usdc: settlement.toString(), token: shares.toString(), allowance: allowance.toString() };
   }
   result.before = await balances(fixture.number);
+  const initialIssuance = await issuanceState(vault, fixture.number);
   assert.equal(result.before.allowance, "0", "Start W1 from a zero-allowance fixture");
   assert(BigInt(result.before.usdc) >= spend, "Fund the W1 account with at least 10 USDC");
   snapshot = await wallet.send("evm_snapshot", []);
@@ -102,9 +104,10 @@ try {
       } else {
         assert.equal(signature, 2, "Additional signing request");
         assert.equal(getAddress(to), router);
-        const [route, amount] = routerAbi.decodeFunctionData("buy", data);
-        assert.equal(route.token, target);
-        assert.equal(amount, spend);
+        const [shares, maximum] = issuance.decodeFunctionData("depositQuote", data);
+        assert(shares > 0n);
+        assert.equal(maximum, spend);
+        result.signedShares = shares.toString();
       }
       request.hash = await wallet.send(method, params);
       return request.hash;
@@ -158,7 +161,7 @@ try {
   assert.equal(result.initialUI.loaderAppearances, 0);
   await page.screenshot({ path: path.join(evidence, "before.png") });
   await buy.click();
-  await expect(row.getByRole("status")).toContainText(/Bought .*Confirmed in block/, { timeout: 60000 });
+  await expect(row.getByRole("status")).toContainText(/Issued .*Confirmed in block/, { timeout: 60000 });
   assert.equal(page.url(), origin.href);
   assert.equal(context.pages().length, 1);
   const prompts = result.requests.filter(r => ["eth_requestAccounts", "eth_sendTransaction"].includes(r.method));
@@ -175,7 +178,18 @@ try {
   result.approved = await balances(approval.block);
   result.after = await balances(swap.block);
   assert.equal(BigInt(result.approved.allowance), spend);
-  assert.equal(BigInt(result.before.usdc) - BigInt(result.after.usdc), spend);
+  const receipt = await read.getTransactionReceipt(swap.hash);
+  const fills = receipt.logs.filter(l => l.address.toLowerCase() === router.toLowerCase() && l.topics[0] === issuance.getEvent('DepositedQuote').topicHash);
+  assert.equal(fills.length, 1);
+  const fill = issuance.parseLog(fills[0]).args;
+  assert.equal(fill.holder, account);
+  assert.equal(fill.shares, BigInt(result.signedShares));
+  assert.equal(BigInt(result.after.token) - BigInt(result.before.token), fill.shares);
+  assert.equal(BigInt(result.before.usdc) - BigInt(result.after.usdc), fill.spent);
+  assert(fill.spent <= spend);
+  assert.equal(BigInt(result.after.allowance), 0n);
+  assertIssuance(initialIssuance, await issuanceState(vault, swap.block), fill.shares);
+  result.spent = fill.spent.toString(); result.refund = (spend - fill.spent).toString();
   assert(BigInt(result.after.token) > BigInt(result.before.token));
   await expect(row.getByRole("status")).toContainText(`Confirmed in block ${swap.block}`);
   await expect.poll(async () => Number(await row.getAttribute("data-market-block")), { timeout: 60000 }).toBeGreaterThanOrEqual(swap.block);

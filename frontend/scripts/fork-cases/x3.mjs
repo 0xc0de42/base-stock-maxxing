@@ -1,14 +1,13 @@
+import { issuance, issuanceVault, issuanceState, assertIssuance } from './native-issuance.mjs';
 import { emptyCatalogPage } from "./catalog-fixture.cjs";
 import assert from "node:assert/strict";
 import path from "node:path";
 import { expect } from "@playwright/test";
-import { Contract, Interface, formatUnits, getAddress, parseUnits } from "ethers";
-import routerArtifact from "../../../contracts/dist/FusionQuickBuyRouter.json" with { type: "json" };
+import { Contract, formatUnits, getAddress, parseUnits } from "ethers";
 import { installWallet } from "./browser-wallet.mjs";
 import { forkCase } from "./fixture.mjs";
 import { erc20 } from "./market-reference.mjs";
 
-const router = new Interface(routerArtifact.abi);
 const token = getAddress(process.env.TEST_MARKET_TOKEN ?? "0xCc499C6f0B3682d72e8F3406609b1044Da30CCCc");
 
 await forkCase("X3", "Interrupt browser receipt reads after Quick Buy broadcasts, attempt a second buy, mine, and restore receipt reads.",
@@ -16,7 +15,8 @@ await forkCase("X3", "Interrupt browser receipt reads after Quick Buy broadcasts
   async qa => {
     const { origin, dir, rpc, app, manifest, result } = qa;
     const tab = await qa.page();
-    const spender = getAddress(manifest.quickBuyRouter);
+    const vault = await issuanceVault(manifest, app, token);
+    const spender = vault.target;
     const { account, calls } = await installWallet(tab, qa, 2, [spender]);
     const signed = () => calls.filter(call => /sign|send/i.test(call.method));
     const trader = await qa.signer(2);
@@ -42,6 +42,7 @@ await forkCase("X3", "Interrupt browser receipt reads after Quick Buy broadcasts
     result.transactions.push({ action: "fixture allowance", hash: approval.hash, nonce: approval.nonce, from: account, to: cash.target,
       status: setup.status, block: setup.blockNumber, blockHash: setup.blockHash });
     result.before = await balances(setup.blockNumber);
+    const initialIssuance = await issuanceState(vault, setup.blockNumber);
     assert(result.before.cashRaw >= input);
     assert.equal(result.before.allowanceRaw, input);
 
@@ -95,11 +96,10 @@ await forkCase("X3", "Interrupt browser receipt reads after Quick Buy broadcasts
       assert.equal(tx.nonce, result.before.nonce);
       assert.equal(tx.nonce, request.nonce);
       assert.equal(tx.chainId, BigInt(manifest.chainId));
-      const review = router.decodeFunctionData("buy", tx.data);
-      assert.equal(review.route.token, token);
-      assert.equal(review.input, input);
-      assert(review.minimum > 0n);
-      const swap = { action: "Quick Buy", hash, nonce: tx.nonce, from: tx.from, to: tx.to, signedMinimumRaw: review.minimum };
+      const review = issuance.decodeFunctionData("depositQuote", tx.data);
+      assert.equal(review.maxQuote, input);
+      assert(review.shares > 0n);
+      const swap = { action: "Quick Buy", hash, nonce: tx.nonce, from: tx.from, to: tx.to, signedMinimumRaw: review.shares };
       result.transactions.push(swap);
       assert.equal(await rpc.getTransactionReceipt(hash), null);
       result.retry = { buttonDisabled: await buy.isDisabled(), alert: await alert.innerText(), at: Date.now() };
@@ -142,20 +142,21 @@ await forkCase("X3", "Interrupt browser receipt reads after Quick Buy broadcasts
       const resolved = Date.now();
       assert(firstMinedRead >= restored && confirmed >= firstMinedRead && resolved - restored <= 60000);
       const logs = await rpc.getLogs({ address: spender, fromBlock: setup.blockNumber + 1, toBlock: displayedBlock,
-        topics: router.encodeFilterTopics("QuickBuy", [account, token]) });
+        topics: issuance.encodeFilterTopics("DepositedQuote", [account]) });
       assert.deepEqual(logs.map(log => log.transactionHash), [hash]);
-      const fill = router.parseLog(logs[0]).args;
+      const fill = issuance.parseLog(logs[0]).args;
       result.after = await balances(displayedBlock);
       assert.equal(result.after.nonce, result.before.nonce + 1);
-      assert.equal(result.before.cashRaw - result.after.cashRaw, input);
-      assert.equal(fill.amountIn, input);
-      assert.equal(result.after.sharesRaw - result.before.sharesRaw, fill.received);
-      assert(fill.received >= review.minimum);
+      assert.equal(result.before.cashRaw - result.after.cashRaw, fill.spent);
+      assert(fill.spent > 0n && fill.spent <= input);
+      assert.equal(result.after.sharesRaw - result.before.sharesRaw, fill.shares);
+      assert.equal(fill.shares, review.shares);
+      assertIssuance(initialIssuance, await issuanceState(vault, receipt.blockNumber), fill.shares);
       assert.equal(result.after.allowanceRaw, result.before.allowanceRaw - input);
       assert.deepEqual(signed().map(call => call.hash), [hash]);
       result.actual = { minedAt, firstMinedRead, confirmedFromMinedReadMs: confirmed - firstMinedRead, holdingsFromMinedReadMs: resolved - firstMinedRead,
         holdingsFromRestoreMs: resolved - restored, displayedBlock, displayBalanceRaw: balance, holdings: await holdings.innerText(),
-        activity: await activity.innerText(), fillLogIndex: logs[0].index, receivedRaw: fill.received, walletSubmissions: signed().length };
+        activity: await activity.innerText(), fillLogIndex: logs[0].index, receivedRaw: fill.shares, walletSubmissions: signed().length };
       await table.screenshot({ path: path.join(dir, "recovered-holdings.png") });
     } catch (error) {
       await tab.screenshot({ path: path.join(dir, "failure.png"), timeout: 4000 }).catch(() => {});

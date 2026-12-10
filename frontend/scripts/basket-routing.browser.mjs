@@ -27,7 +27,7 @@ try {
   await expect(status).toContainText("USDC → WETH → asset · V3", { timeout: 120000 });
   await expect(page.getByRole("button", { name: /^03 / })).toBeEnabled();
   await picker.getByRole("row").filter({ hasText: "UNAVAILABLE" }).click();
-  await expect(status).toContainText("Constituent token has no code", { timeout: 60000 });
+  await expect(status).toContainText("Unavailable on this fork snapshot", { timeout: 60000 });
   await expect(page.getByRole("button", { name: /^03 / })).toBeDisabled();
   await expect(page.getByRole("button", { name: /^04 / })).toBeDisabled();
   await picker.getByRole("row").filter({ hasText: "UNAVAILABLE" }).click();

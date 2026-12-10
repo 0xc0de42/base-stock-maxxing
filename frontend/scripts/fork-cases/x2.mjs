@@ -1,14 +1,13 @@
+import { issuance, issuanceVault, issuanceState, assertIssuance } from './native-issuance.mjs';
 import { emptyCatalogPage } from "./catalog-fixture.cjs";
 import assert from "node:assert/strict";
 import path from "node:path";
 import { expect } from "@playwright/test";
-import { Contract, Interface, formatUnits, getAddress, parseUnits, toQuantity } from "ethers";
-import routerArtifact from "../../../contracts/dist/FusionQuickBuyRouter.json" with { type: "json" };
+import { Contract, formatUnits, getAddress, parseUnits, toQuantity } from "ethers";
 import { installWallet } from "./browser-wallet.mjs";
 import { forkCase } from "./fixture.mjs";
 import { erc20 } from "./market-reference.mjs";
 
-const router = new Interface(routerArtifact.abi);
 const token = getAddress(process.env.TEST_MARKET_TOKEN ?? "0xCc499C6f0B3682d72e8F3406609b1044Da30CCCc");
 
 function describe(tx) {
@@ -17,11 +16,12 @@ function describe(tx) {
 }
 
 await forkCase("X2", "Replace a pending browser Quick Buy with a higher-fee call of the same nonce. Repeat with a wallet cancellation.",
-  "The equivalent swap fills once. The cancellation spends no USDC and fills zero times. Both activities retain both hashes after reload.",
+  "The equivalent issuance fills once. The cancellation spends no USDC and fills zero times. Both activities retain both hashes after reload.",
   async qa => {
     const { origin, dir, rpc, app, manifest, result } = qa;
     const trader = await qa.signer(2), account = trader.address;
-    const spender = getAddress(manifest.quickBuyRouter);
+    const vault = await issuanceVault(manifest, app, token);
+    const spender = vault.target;
     const cash = new Contract(manifest.settlementToken, [...erc20, "function approve(address,uint256) returns(bool)",
       "function allowance(address,address) view returns(uint256)"], rpc);
     const shares = new Contract(token, erc20, rpc);
@@ -43,6 +43,7 @@ await forkCase("X2", "Replace a pending browser Quick Buy with a higher-fee call
     result.transactions.push({ action: "fixture allowance", ...describe(setup), block: approval.blockNumber, status: approval.status,
       blockHash: approval.blockHash });
     result.before = await balances(approval.blockNumber);
+    const initialIssuance = await issuanceState(vault, result.before.block ?? approval.blockNumber);
     assert.equal(result.before.allowanceRaw, amountIn);
     assert(result.before.cashRaw >= amountIn);
     for (const variant of ["equivalent", "cancellation"]) {
@@ -71,11 +72,10 @@ await forkCase("X2", "Replace a pending browser Quick Buy with a higher-fee call
         assert.equal(original.nonce, result.before.nonce);
         assert.equal(original.value, 0n);
         assert.equal(original.chainId, BigInt(manifest.chainId));
-        const review = router.decodeFunctionData("buy", original.data);
-        assert.equal(review.route.token, token);
-        assert.equal(review.input, amountIn);
-        assert(review.minimum > 0n);
-        leg.original = { ...describe(original), signedMinimumRaw: review.minimum };
+        const review = issuance.decodeFunctionData("depositQuote", original.data);
+          assert.equal(review.maxQuote, amountIn);
+        assert(review.shares > 0n);
+        leg.original = { ...describe(original), signedMinimumRaw: review.shares };
         leg.pendingActivity = await activity(tab);
         assert.deepEqual(leg.pendingActivity.map(tx => [tx.hash, tx.status]), [[hash, "pending"]]);
 
@@ -112,20 +112,21 @@ await forkCase("X2", "Replace a pending browser Quick Buy with a higher-fee call
         leg.original.receipt = null;
         Object.assign(leg.replacement, { block: receipt.blockNumber, blockHash: receipt.blockHash, status: receipt.status });
         const logs = await rpc.getLogs({ address: spender, fromBlock: approval.blockNumber + 1, toBlock: receipt.blockNumber,
-          topics: router.encodeFilterTopics("QuickBuy", [account, token]) });
-        leg.fills = logs.map(log => ({ hash: log.transactionHash, index: log.index, spentRaw: router.parseLog(log).args.amountIn,
-          receivedRaw: router.parseLog(log).args.received }));
+          topics: issuance.encodeFilterTopics("DepositedQuote", [account]) });
+        leg.fills = logs.map(log => ({ hash: log.transactionHash, index: log.index, spentRaw: issuance.parseLog(log).args.spent,
+          receivedRaw: issuance.parseLog(log).args.shares }));
         assert.deepEqual(logs.map(log => log.transactionHash), equivalent ? [replacementHash] : []);
         leg.after = await balances(receipt.blockNumber);
         assert.equal(leg.after.nonce, result.before.nonce + 1);
         const spent = result.before.cashRaw - leg.after.cashRaw;
         const received = leg.after.sharesRaw - result.before.sharesRaw;
-        assert.equal(spent, equivalent ? amountIn : 0n);
-        assert.equal(leg.after.allowanceRaw, result.before.allowanceRaw - spent);
+        assert(equivalent ? spent > 0n && spent <= amountIn : spent === 0n);
+        assert.equal(leg.after.allowanceRaw, result.before.allowanceRaw - (equivalent ? amountIn : 0n));
         if (equivalent) {
           assert.equal(leg.fills[0].spentRaw, spent);
           assert.equal(leg.fills[0].receivedRaw, received);
-          assert(received >= review.minimum);
+          assert.equal(received, review.shares);
+          assertIssuance(initialIssuance, await issuanceState(vault, receipt.blockNumber), received);
         } else assert.equal(received, 0n);
 
         const status = equivalent ? "confirmed" : "cancelled";
@@ -138,7 +139,7 @@ await forkCase("X2", "Replace a pending browser Quick Buy with a higher-fee call
         const row = buy.locator("xpath=ancestor::li");
         const feedback = row.getByRole(equivalent ? "status" : "alert");
         const amount = formatUnits(received, decimals).replace(/\.0$/, "");
-        await expect(feedback).toContainText(equivalent ? `Bought ${amount} ${symbol} · Confirmed in block ${receipt.blockNumber}` : /cancelled/i);
+        await expect(feedback).toContainText(equivalent ? new RegExp(`Issued ${amount} ${symbol} .*Confirmed in block ${receipt.blockNumber}`) : /cancelled/i);
         leg.feedback = await feedback.innerText();
         await alert.screenshot({ path: path.join(dir, variant + "-alert.png") });
         await tab.reload({ waitUntil: "domcontentloaded" });

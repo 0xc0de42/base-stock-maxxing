@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import { mkdir,writeFile,readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -20,8 +21,9 @@ const assets=[{token:'0x9Cb41FD9dC6891BAe8187029461bfAADF6CC0C69',symbol:'NOICE'
   : {token:'0xc6113b61cCf7184C44C12016E6739ac40f48CcCC',symbol:'TEST',name:'TEST'}];
 try{
   assert.equal((await rpc.getNetwork()).chainId,31337n);
-  const {manifest}=await(await fetch(new URL('/api/config',origin))).json();assert.equal(manifest.issuanceModel,'deposit');
+  const config=await(await fetch(new URL('/api/config',origin))).json(); const manifest=config.indexDeployment ?? config.manifest;assert.equal(manifest.issuanceModel,'deposit');
   snapshot=await rpc.send('evm_snapshot',[]);
+  await rpc.send('evm_mine',[]);
   const [original,second]=(await rpc.send('eth_accounts',[])).slice(2,4).map(getAddress);
   let current=original,guard=false,switched=false,approvalHash;
   const erc20=new Interface(['function approve(address,uint256) returns(bool)']);
@@ -66,14 +68,20 @@ try{
     await picker.getByRole('row').filter({hasText:'NOICE'}).click();
     await picker.getByRole('row').filter({hasText:assets[1].symbol}).click();
     await page.locator('#launch-weights').getByRole('button',{name:'Spread 100%',exact:true}).click();
+    if(process.env.INDEX_MIXED_BANKR === '1') {
+      await page.getByLabel('PINKY %',{exact:true}).fill('0.01');await page.getByLabel('PINKY %',{exact:true}).press('Tab');
+      await page.getByLabel('NOICE %',{exact:true}).fill('99.99');await page.getByLabel('NOICE %',{exact:true}).press('Tab');
+    }
     await expect(page.getByRole('button',{name:/^03 /})).toBeEnabled();await page.getByRole('button',{name:/^03 /}).click();
-    await page.locator('#fusion-create-budget').fill('5');await page.locator('#fusion-create-slippage').fill('1');
+    await page.locator('#fusion-create-budget').fill(process.env.INDEX_CREATE_BUDGET || '5');await page.locator('#fusion-create-slippage').fill('1');
     for(const id of ['#fusion-create-nav','#fusion-create-seed'])await expect(page.locator(id)).toHaveCount(0);
     await page.getByRole('button',{name:/^04 /}).click();
     await expect(page.getByText('100% to your wallet',{exact:true})).toBeVisible();
     await expect(page.getByRole('button',{name:'Launch portfolio',exact:true})).toBeEnabled();
     await expect(page.getByText('Reserve and creator share purchase',{exact:true})).toHaveCount(0);
   }
+  const cash=new Contract(manifest.settlementToken,['function balanceOf(address) view returns(uint256)'],rpc);
+  const beforeCash=await cash.balanceOf(original);
   await wizard('Original UI Portfolio','ORIGUI');
   await page.screenshot({path:path.join(dir,'launch-review.png'),fullPage:true});
   await page.getByRole('button',{name:'Launch portfolio',exact:true}).click();
@@ -89,8 +97,11 @@ try{
   const identity=await(await fetch(metadataURI)).json();
   assert.equal(identity.image,'data:image/png;base64,'+(await readFile(path.join(dir,'home.png'))).toString('base64'));
   evidence.metadata={uri:metadataURI,imagePreserved:true};
-  assert.equal(await v.balanceOf(original),await v.totalSupply());assert(created.args.spent<=5000000n);
-  evidence.creation={vault:created.args.vault,hash:created.transactionHash,shares:created.args.shares.toString(),spentUsdcRaw:created.args.spent.toString(),allSharesToCreator:true,constituents};
+  assert.equal(await v.balanceOf(original),await v.totalSupply());assert(created.args.spent<=BigInt(process.env.INDEX_CREATE_BUDGET || '5')*1000000n);
+  const afterCash=await cash.balanceOf(original);assert.equal(beforeCash-afterCash,created.args.spent);
+  const receipt=await rpc.send('eth_getTransactionReceipt',[created.transactionHash]);
+  await writeFile(path.join(dir,'creation-receipt.json'),JSON.stringify(receipt,null,2)+'\n');
+  evidence.creation={walletBeforeUsdcRaw:String(beforeCash),walletAfterUsdcRaw:String(afterCash),refundUsdcRaw:String(BigInt(process.env.INDEX_CREATE_BUDGET || '5')*1000000n-created.args.spent),gasUsed:BigInt(receipt.gasUsed).toString(),vault:created.args.vault,hash:created.transactionHash,shares:created.args.shares.toString(),spentUsdcRaw:created.args.spent.toString(),allSharesToCreator:true,constituents};
   await page.screenshot({path:path.join(dir,'portfolio-detail.png'),fullPage:true});
   await expect(page.getByRole('button',{name:'Deposit',exact:true})).toBeVisible();
   await page.getByLabel('Deposit USDC amount',{exact:true}).fill('1');
@@ -98,6 +109,17 @@ try{
   await expect(page.getByRole('button',{name:'Confirm deposit',exact:true})).toBeVisible();
   evidence.depositQuote=true;
   await page.getByRole('button',{name:'Markets',exact:true}).first().click();
+  await page.reload(); await page.locator('[data-live-block]').waitFor();
+  const row=page.locator('#markets').getByRole('button',{name:/^Buy ORIGUI ·/}).locator('xpath=ancestor::li');
+  const logo=row.locator('img');await expect(logo).toBeVisible();await expect.poll(()=>logo.evaluate(img=>img.complete&&img.naturalWidth>0)).toBe(true);
+  assert.equal(await logo.getAttribute('src'),identity.image);
+  await page.screenshot({path:path.join(dir,'image-reload.png'),fullPage:true}); evidence.metadata.reloadPixels=true;
+  if(process.env.INDEX_FULL_LIFECYCLE==='1'){
+    const fixture=path.join(dir,'created-fixture.json');
+    await writeFile(fixture,JSON.stringify({vault:created.args.vault,symbol:'ORIGUI',factory:manifest.contracts.factory}));
+    await new Promise((resolve,reject)=>{const child=spawn(process.execPath,[path.join(root,'frontend/scripts/index-quick-buy.browser.mjs')],{stdio:'inherit',env:{...process.env,INDEX_DEMO_PATH:fixture,EVIDENCE_DIR:path.join(dir,'row-lifecycle')}});child.on('error',reject);child.on('exit',code=>code===0?resolve():reject(Error('Row lifecycle failed: '+code)));});
+    evidence.rowLifecycle=true;
+  }
   guard=true;await wizard('Wallet Guard Portfolio','GUARD');
   const before=evidence.requests.length;await page.getByRole('button',{name:'Launch portfolio',exact:true}).click();
   await expect.poll(()=>switched).toBe(true);await page.waitForTimeout(1000);
