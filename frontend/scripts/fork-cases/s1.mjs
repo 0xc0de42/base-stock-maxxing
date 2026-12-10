@@ -19,6 +19,12 @@ await forkCase("S1", "Accumulate a routed portfolio asset using funded USDC and 
     const { app, manifest, result } = qa;
     const { launch: child } = await launchFixture(qa, { form: { name: "QA Strategy Asset", symbol: "QAS1A",
       buyTax: "1", sellTax: "1" } });
+    if (manifest.venue === "bankr") {
+      const trader = await qa.signer(3);
+      const firstFill = await qa.lib.runQuickBuy(qa.backend(3), { account: trader.address, token: child.createdToken,
+        amountIn: 1000000n, slippageBps: 100 }, () => {});
+      qa.result.transactions.push({ action: "Move Bankr one-sided curve into active liquidity", hash: firstFill.hash, block: firstFill.blockNumber });
+    }
     const { launch: parent } = await launchFixture(qa, { form: { name: "QA Accumulating Portfolio", symbol: "QAS1P",
       picks: [{ asset: child.createdToken, weight: "100" }], acc: "30", minStrategy: "0.000001" },
       funding: { mode: "inKind" } });

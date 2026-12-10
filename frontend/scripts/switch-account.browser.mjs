@@ -1,3 +1,4 @@
+import { emptyCatalogPage } from "./fork-cases/catalog-fixture.cjs";
 import assert from "node:assert/strict";
 import { chromium, expect } from "@playwright/test";
 import { getAddress } from "ethers";
@@ -41,7 +42,7 @@ try {
     };
     localStorage.setItem("fusion.favs." + accounts[1].toLowerCase(), "0x0000000000000000000000000000000000000011");
   }, accounts);
-  await page.route("**/api/assets?*", route => route.fulfill({ json: { assets: [], nextCursor: null } }));
+  await page.route("**/api/assets?*", emptyCatalogPage);
   await page.goto(origin.href);
   const markets = page.locator("#markets");
   const holdings = markets.getByRole("button", { name: /^My holdings/i });

@@ -1,3 +1,5 @@
+import { emptyCatalogPage } from "./fork-cases/catalog-fixture.cjs";
+import { readFixtureConfig } from "./fork-cases/config.mjs";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
@@ -22,7 +24,8 @@ const result = { scenario: "M1", status: "failed", url: origin.href, requests: [
   expected: "The row reaches the receipt block within 60 seconds. Spot, supply value, volume and holdings reconcile at that block." };
 let browser, page;
 try {
-  const { configured, manifest, localWalletRpc } = await (await fetch(new URL("/api/config", origin))).json();
+  const { configured, manifest, localWalletRpc } = await readFixtureConfig(origin);
+  Object.assign(result, { venue: manifest.venue, factory: manifest.contracts.factory });
   assert(configured && manifest.quickBuyRouter);
   assert.equal(new URL(localWalletRpc).href, endpoint.href);
   assert.equal((await rpc.getNetwork()).chainId, 31337n);
@@ -42,7 +45,7 @@ try {
   page = await context.newPage();
   page.setDefaultTimeout(60000);
   // Cut the external catalog out of the fixture. Registry, row data and all transactions stay live.
-  await page.route("**/api/assets?**", route => route.fulfill({ json: { assets: [], nextCursor: null } }));
+  await page.route("**/api/assets?**", emptyCatalogPage);
   let connected = false, swapReceipt, receiptSeen;
   await page.exposeFunction("m1Wallet", async ({ method, params = [] }) => {
     if (method === "eth_accounts") return connected ? [account] : [];

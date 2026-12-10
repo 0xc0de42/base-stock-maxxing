@@ -30,9 +30,9 @@ await forkCase("S3", "Prepare accumulation with a missing reference, then retire
     const market = await backend.loadMarket(childAddress, holder);
     const route = market.routes[token.toLowerCase()];
     assert.deepEqual(route, [market.pool]);
-    const budget = 5000n;
+    const requestedBudget = 5000n;
     Object.assign(result, { account: holder, chainId: manifest.chainId, retirementVault: childAddress, accumulationVault: parentVault.target,
-      referenceAsset: token, settlement: quote.target, poolKey: market.pool, budget });
+      referenceAsset: token, settlement: quote.target, poolKey: market.pool });
     await qa.lib.runQuickBuy(backend, { account: holder, token: parent.createdToken, amountIn: 1000000n, slippageBps: 100 },
       event => { if (event.hash) result.transactions.push(event); });
     async function recordSetup(label, tx) {
@@ -44,6 +44,9 @@ await forkCase("S3", "Prepare accumulation with a missing reference, then retire
       assert(await vault.unclaimedRevenue() > 0n);
       await recordSetup("Collect treasury revenue for " + vault.target, vault.connect(trader).claimRevenue());
     }
+    const available = await childVault.retirementCash();
+    const budget = available < requestedBudget ? available : requestedBudget;
+    result.budget = budget;
     await recordSetup("Fund independent executor quote allowance", quote.connect(lp).approve(executor.target, budget));
     const factory = new Contract(await guard.factory(), ["function getPool(address,address,uint24) view returns(address)"], app);
     assert.equal(getAddress(factory.target), getAddress(await guard.BASE_V3_FACTORY()));

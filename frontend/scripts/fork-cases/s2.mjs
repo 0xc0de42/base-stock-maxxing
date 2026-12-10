@@ -1,3 +1,4 @@
+import { emptyCatalogPage } from "./catalog-fixture.cjs";
 import assert from "node:assert/strict";
 import path from "node:path";
 import { expect } from "@playwright/test";
@@ -8,6 +9,7 @@ import { installWallet } from "./browser-wallet.mjs";
 import { forkCase } from "./fixture.mjs";
 import { launchRewardFixture } from "./launch.mjs";
 import { erc20 } from "./market-reference.mjs";
+import { trackerFor } from "./native-reads.mjs";
 import { seedReference } from "./reference.mjs";
 
 await forkCase("S2", "Execute a funded retirement from the treasury and simulate the same budget at both cooldown boundaries.",
@@ -23,12 +25,11 @@ await forkCase("S2", "Execute a funded retirement from the treasury and simulate
     const quote = new Contract(manifest.settlementToken, erc20, app);
     const guard = new Contract(manifest.contracts.guard, guardArtifact.abi, app);
     const custody = new Contract(manifest.contracts.inventory, ["function balanceOf(address,address) view returns(uint256)"], app);
-    const tracker = new Contract(await shares.dividend(), ["function excludedFromDividends(address) view returns(bool)",
-      "function minimumDividendHolding() view returns(uint256)", "function withdrawableDividendOf(address) view returns(uint256)"], app);
+    const { tracker, minimum: minimumHolding, excluded: isExcluded, earned } = await trackerFor(qa, token);
     const atTrade = { blockTag: fills[1].blockNumber - 1 };
-    const [excluded, minimumHolding, holderShares, accrued, debt, shareDecimals, quoteDecimals] = await Promise.all([
-      tracker.excludedFromDividends(holder, atTrade), tracker.minimumDividendHolding(atTrade), shares.balanceOf(holder, atTrade),
-      tracker.withdrawableDividendOf(holder), vault.unclaimedRevenue(), shares.decimals(), quote.decimals(),
+    const [excluded, holderShares, accrued, debt, shareDecimals, quoteDecimals] = await Promise.all([
+      isExcluded(holder, atTrade), shares.balanceOf(holder, atTrade), earned(holder, { blockTag: "latest" }),
+      vault.unclaimedRevenue(), shares.decimals(), quote.decimals(),
     ]);
     assert(!excluded && holderShares > 0n && holderShares >= minimumHolding && accrued > 0n && debt > 0n);
     assert.equal(shareDecimals, 18n);
@@ -76,7 +77,7 @@ await forkCase("S2", "Execute a funded retirement from the treasury and simulate
     const confirm = panel.getByRole("button", { name: "Confirm transaction", exact: true });
     const displayedBlock = tab.locator("[data-live-block]");
     try {
-      await tab.route("**/api/assets?**", route => route.fulfill({ json: { assets: [], nextCursor: null } }));
+      await tab.route("**/api/assets?**", emptyCatalogPage);
       await tab.goto(qa.origin.href, { waitUntil: "domcontentloaded" });
       await tab.locator("#markets").getByRole("button", { name: "Open " + market.token.symbol, exact: true }).click();
       await tab.getByText("Basket, pool and revenue actions", { exact: true }).click();

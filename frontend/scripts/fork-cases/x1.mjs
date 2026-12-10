@@ -1,3 +1,4 @@
+import { emptyCatalogPage } from "./catalog-fixture.cjs";
 import assert from "node:assert/strict";
 import path from "node:path";
 import { expect } from "@playwright/test";
@@ -43,7 +44,7 @@ await forkCase("X1", "Pause mining, Quick Buy with an existing allowance, reload
     Object.assign(result, { chainId: manifest.chainId, account, token, symbol, shareDecimals: Number(decimals),
       settlement: cash.target, settlementDecimals: Number(quoteDecimals), spender, walletRequests: calls });
 
-    await tab.route("**/api/assets?**", route => route.fulfill({ json: { assets: [], nextCursor: null } }));
+    await tab.route("**/api/assets?**", emptyCatalogPage);
     const table = tab.locator("#markets");
     const buy = table.getByRole("button", { name: `Buy ${symbol} · 10`, exact: true });
     const trace = tab.context().tracing;

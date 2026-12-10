@@ -1,3 +1,4 @@
+import { emptyCatalogPage } from "./catalog-fixture.cjs";
 import assert from "node:assert/strict";
 import path from "node:path";
 import { expect } from "@playwright/test";
@@ -124,7 +125,7 @@ await forkCase("L1", "Launch a portfolio in kind with TEST and MIGRANT AID and a
     assert.equal((await app.getBlock(receipt.blockNumber)).hash, receipt.blockHash);
 
     const tab = await page();
-    await tab.route("**/api/assets?**", route => route.fulfill({ json: { assets: [], nextCursor: null } }));
+    await tab.route("**/api/assets?**", emptyCatalogPage);
     await tab.goto(origin.href, { waitUntil: "domcontentloaded" });
     const row = tab.locator("#markets").getByText(symbol, { exact: true }).locator("xpath=ancestor::li");
     await expect(row).toHaveAttribute("data-market-block", String(receipt.blockNumber), { timeout: 60000 });

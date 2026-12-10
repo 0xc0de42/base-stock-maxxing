@@ -16,7 +16,8 @@ const browser=await chromium.launch();let snapshot,page;
 const expect=baseExpect.configure({timeout:120000});
 const evidence={status:'failed',requests:[],pageErrors:[]};
 const assets=[{token:'0x9Cb41FD9dC6891BAe8187029461bfAADF6CC0C69',symbol:'NOICE',name:'NOICE'},
-  {token:'0xc6113b61cCf7184C44C12016E6739ac40f48CcCC',symbol:'TEST',name:'TEST'}];
+  process.env.INDEX_MIXED_BANKR === '1' ? {token:'0x7da8dE695e6fC0A8e53e764108f613896912E9B2',symbol:'PINKY',name:'PINKY'}
+  : {token:'0xc6113b61cCf7184C44C12016E6739ac40f48CcCC',symbol:'TEST',name:'TEST'}];
 try{
   assert.equal((await rpc.getNetwork()).chainId,31337n);
   const {manifest}=await(await fetch(new URL('/api/config',origin))).json();assert.equal(manifest.issuanceModel,'deposit');
@@ -26,7 +27,14 @@ try{
   const erc20=new Interface(['function approve(address,uint256) returns(bool)']);
   page=await browser.newPage({viewport:{width:1280,height:1100}});page.setDefaultTimeout(120000);
   page.on('pageerror',e=>evidence.pageErrors.push(e.message));
-  await page.route('**/api/assets?*',route=>route.fulfill({json:{assets,nextCursor:null}}));
+  await page.route('**/api/assets?*', route => {
+    const source = new URL(route.request().url()).searchParams.get('source');
+    const listed = assets.filter(a => (a.symbol === 'PINKY' ? 'bankr' : 'clanker') === source).map(a => ({
+      ...a, address:a.token, sources:[source], launchVenue:source, chainId:8453, group:'graduate', category:'unknown',
+      pool:null, nameKey:'', change:0, capability:{inKind:'unknown',quote:'unknown'}
+    }));
+    return route.fulfill({json:{source, chainId:8453, assets:listed, nextCursor:null, incomplete:false, observedAt:Date.now(), coverage:'Pinned fork identities'}});
+  });
   await page.exposeFunction('originalWallet',async({method,params=[]})=>{
     if(method==='eth_accounts'||method==='eth_requestAccounts')return[current];
     if(method==='wallet_switchEthereumChain')return null;
@@ -56,7 +64,7 @@ try{
     await page.getByRole('button',{name:'02 Vault',exact:true}).click();
     const picker=page.locator('#launch-assets');
     await picker.getByRole('row').filter({hasText:'NOICE'}).click();
-    await picker.getByRole('row').filter({hasText:'TEST'}).click();
+    await picker.getByRole('row').filter({hasText:assets[1].symbol}).click();
     await page.locator('#launch-weights').getByRole('button',{name:'Spread 100%',exact:true}).click();
     await expect(page.getByRole('button',{name:/^03 /})).toBeEnabled();await page.getByRole('button',{name:/^03 /}).click();
     await page.locator('#fusion-create-budget').fill('5');await page.locator('#fusion-create-slippage').fill('1');
@@ -73,14 +81,16 @@ try{
   const createRequest=evidence.requests.find(r=>getAddress(r.to)===manifest.contracts.factory);assert(createRequest);
   const f=new Contract(manifest.contracts.factory,['event PortfolioCreated(address indexed creator,address indexed vault,address indexed token,uint256 shares,uint256 spent)'],rpc);
   const events=await f.queryFilter(f.filters.PortfolioCreated(original),manifest.deploymentBlock);const created=events.at(-1);assert(created);
-  const v=new Contract(created.args.vault,['function metadataURI() view returns(string)','function totalSupply() view returns(uint256)','function balanceOf(address) view returns(uint256)'],rpc);
+  const v=new Contract(created.args.vault,['function constituents() view returns (address[])','function metadataURI() view returns(string)','function totalSupply() view returns(uint256)','function balanceOf(address) view returns(uint256)'],rpc);
+  const constituents=Array.from(await v.constituents(),getAddress).sort();
+  assert.deepEqual(constituents,assets.map(a=>getAddress(a.token)).sort());
   const metadataURI=await v.metadataURI();
   assert(metadataURI.startsWith(new URL('/api/identity/',origin).href));
   const identity=await(await fetch(metadataURI)).json();
   assert.equal(identity.image,'data:image/png;base64,'+(await readFile(path.join(dir,'home.png'))).toString('base64'));
   evidence.metadata={uri:metadataURI,imagePreserved:true};
   assert.equal(await v.balanceOf(original),await v.totalSupply());assert(created.args.spent<=5000000n);
-  evidence.creation={vault:created.args.vault,hash:created.transactionHash,shares:created.args.shares.toString(),spentUsdcRaw:created.args.spent.toString(),allSharesToCreator:true};
+  evidence.creation={vault:created.args.vault,hash:created.transactionHash,shares:created.args.shares.toString(),spentUsdcRaw:created.args.spent.toString(),allSharesToCreator:true,constituents};
   await page.screenshot({path:path.join(dir,'portfolio-detail.png'),fullPage:true});
   await expect(page.getByRole('button',{name:'Deposit',exact:true})).toBeVisible();
   await page.getByLabel('Deposit USDC amount',{exact:true}).fill('1');

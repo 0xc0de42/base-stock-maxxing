@@ -18,7 +18,9 @@ const rpc = new JsonRpcProvider(endpoint.href, undefined, { cacheTimeout: -1, po
 const proxy = new JsonRpcProvider(new URL('/api/rpc', origin).href, undefined, { cacheTimeout: -1 });
 const result = { status: 'failed', app: origin.href, rpc: endpoint.href, transactions: [] };
 const NOICE = '0x9Cb41FD9dC6891BAe8187029461bfAADF6CC0C69';
-const TEST = '0xc6113b61cCf7184C44C12016E6739ac40f48CcCC';
+const v4Asset = process.env.INDEX_MIXED_BANKR === '1'
+  ? '0x7da8dE695e6fC0A8e53e764108f613896912E9B2'
+  : '0xc6113b61cCf7184C44C12016E6739ac40f48CcCC';
 const WETH = '0x4200000000000000000000000000000000000006';
 const ROUTER = '0x2626664c2603336E57B271c5C0b26F421741e481';
 const erc20 = ['function balanceOf(address) view returns(uint256)', 'function allowance(address,address) view returns(uint256)',
@@ -48,7 +50,7 @@ try {
   const factory = new Contract(manifest.contracts.factory, await artifact('IndexFactory'), creator);
   const vaultAbi = await artifact('IndexVault');
   const usdc = new Contract(manifest.settlementToken, erc20, rpc);
-  const watched = [usdc, ...[NOICE, TEST, WETH].map(a => new Contract(a, erc20, rpc))];
+  const watched = [usdc, ...[NOICE, v4Asset, WETH].map(a => new Contract(a, erc20, rpc))];
   async function mined(label, transaction) {
     const tx = await transaction, receipt = await tx.wait();
     assert.equal(receipt.status, 1);
@@ -190,4 +192,9 @@ async function runLifecycle(context) {
     closedVaultUnsolicitedRemaindersRaw:tokens.map(()=>1n)};
 }
 
-function createInput(name,symbol){return{name,symbol,description:'Deposit-driven mixed V3/V4 portfolio acceptance',budgetUsdc:'850',slippagePercent:'1',picks:[{address:NOICE,weight:'50'},{address:TEST,weight:'50'}]};}
+function createInput(name, symbol) {
+  // PINKY's smaller pool supports a lower portfolio allocation at this block.
+  const mixed = process.env.INDEX_MIXED_BANKR === '1';
+  return { name, symbol, description:'Deposit-driven mixed V3/V4 portfolio acceptance', budgetUsdc:'850', slippagePercent:'1',
+    picks:[{address:NOICE, weight:mixed ? '99.99' : '50'}, {address:v4Asset, weight:mixed ? '0.01' : '50'}] };
+}

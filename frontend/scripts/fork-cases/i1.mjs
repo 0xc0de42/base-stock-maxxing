@@ -1,3 +1,4 @@
+import { emptyCatalogPage } from "./catalog-fixture.cjs";
 import assert from "node:assert/strict";
 import path from "node:path";
 import { expect } from "@playwright/test";
@@ -28,6 +29,23 @@ await forkCase("I1", "Mint a measured quantity in kind on market detail and rede
     const { account, calls } = await installWallet(tab, qa, 2, [marketToken, vault.target, ...addresses], { connected: false });
     Object.assign(result, { account, chainId: manifest.chainId, vault: vault.target, token: marketToken, symbol,
       shareDecimals: Number(shareDecimals), sharesRaw: quantity, constituents: metadata, legs: [] });
+
+    // A USDC-funded creator can hold shares without holding the basket.
+    // Redeem twice the test quantity to cover the deposit's upward rounding.
+    const needed = await vault.previewDeposit(quantity);
+    const balances = await Promise.all(assets.map(asset => asset.balanceOf(account)));
+    if (needed.some((amount, i) => amount > balances[i])) {
+      const signer = await qa.signer(2);
+      const fundingShares = quantity * 2n;
+      assert(await shares.balanceOf(account) >= fundingShares);
+      const limit = Array.from(await vault.previewRedeem(fundingShares));
+      const deadline = (await qa.rpc.getBlock("latest")).timestamp + 600;
+      const approval = await (await shares.connect(signer).approve(vault.target, fundingShares)).wait();
+      const redeemed = await (await vault.connect(signer).redeemInKind(fundingShares, limit, 0n, deadline)).wait();
+      assert.equal(approval.status, 1);
+      assert.equal(redeemed.status, 1);
+      result.funding = { approval: approval.hash, redemption: redeemed.hash, fundingShares, amounts: limit };
+    }
 
     async function state(block) {
       const at = { blockTag: block };
@@ -149,7 +167,7 @@ await forkCase("I1", "Mint a measured quantity in kind on market detail and rede
     }
 
     try {
-      await tab.route("**/api/assets?**", route => route.fulfill({ json: { assets: [], nextCursor: null } }));
+      await tab.route("**/api/assets?**", emptyCatalogPage);
       await tab.goto(origin.href, { waitUntil: "domcontentloaded" });
       await tab.getByRole("button", { name: "Connect wallet", exact: true }).first().click();
       await tab.getByRole("button", { name: "Open " + symbol, exact: true }).first().click();

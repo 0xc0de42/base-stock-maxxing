@@ -1,3 +1,5 @@
+import { emptyCatalogPage } from "./fork-cases/catalog-fixture.cjs";
+import { readFixtureConfig } from "./fork-cases/config.mjs";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -33,7 +35,8 @@ const result = {
 };
 let snapshot, browser, context, page;
 try {
-  const { configured, manifest, localWalletRpc } = await (await fetch(new URL("api/config", origin))).json();
+  const { configured, manifest, localWalletRpc } = await readFixtureConfig(origin);
+  Object.assign(result, { venue: manifest.venue, factory: manifest.contracts.factory });
   assert(configured && manifest.quickBuyRouter && manifest.usdtRouter, "Missing QA deployment or routers");
   assert.equal(new URL(localWalletRpc).href, walletUrl.href);
   const nodeInfo = await read.send("anvil_nodeInfo", []);
@@ -73,7 +76,7 @@ try {
   await context.tracing.start({ screenshots: true, snapshots: true });
   page = await context.newPage();
   page.setDefaultTimeout(60000);
-  await page.route("**/api/assets?**", route => route.fulfill({ json: { assets: [], nextCursor: null, incomplete: false } }));
+  await page.route("**/api/assets?**", emptyCatalogPage);
   let connected = false;
   await page.exposeFunction("requestLocalWallet", async ({ method, params = [] }) => {
     const request = { method, elapsedMs: Date.now() - start };

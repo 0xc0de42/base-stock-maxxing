@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { AbiCoder, Contract, Interface, ZeroAddress, getAddress, keccak256 } from "ethers";
+import { AbiCoder, Contract, Interface, ZeroAddress, getAddress, keccak256, toBeHex } from "ethers";
 
 const coder = AbiCoder.defaultAbiCoder();
 const swap = new Interface(["event Swap(bytes32 indexed id,address indexed sender,int128 amount0,int128 amount1,uint160 sqrtPriceX96,uint128 liquidity,int24 tick,uint24 fee)"]);
@@ -44,11 +44,14 @@ export async function marketReference(rpc, manifest, head, shares, quote, accoun
   const poolId = keccak256(coder.encode(keyTypes, key));
   const manager = manifest.native.poolManager ?? manifest.native.manager;
   const stateSlot = keccak256(coder.encode(["bytes32", "uint256"], [poolId, 6]));
-  const [slot0, balance, supply, decimals, quoteDecimals, first] = await Promise.all([
-    rpc.getStorage(manager, stateSlot, head.number), account ? shares.balanceOf(account, at) : undefined, shares.totalSupply(at),
+  const liquiditySlot = toBeHex((BigInt(stateSlot) + 3n) % (1n << 256n), 32);
+  const [slot0, liquidityWord, balance, supply, decimals, quoteDecimals, first] = await Promise.all([
+    rpc.getStorage(manager, stateSlot, head.number), rpc.getStorage(manager, liquiditySlot, head.number),
+    account ? shares.balanceOf(account, at) : undefined, shares.totalSupply(at),
     shares.decimals(at), quote.decimals(at), windowStart(rpc, manifest.deploymentBlock, head),
   ]);
   const sqrtPriceX96 = BigInt(slot0) & ((1n << 160n) - 1n);
+  const liquidity = BigInt(liquidityWord) & ((1n << 128n) - 1n);
   assert(sqrtPriceX96 > 0n);
   const q192 = 1n << 192n, square = sqrtPriceX96 ** 2n;
   const token0 = key[0] === token;
@@ -69,7 +72,7 @@ export async function marketReference(rpc, manifest, head, shares, quote, accoun
   }
   const value = raw => Number(raw * numerator) / Number(denominator * 10n ** quoteDecimals);
   const spot = value(10n ** decimals), supplyValue = value(supply), volume = value(turnover);
-  return { token, vault, manager, poolId, currency0: key[0], currency1: key[1], sqrtPriceX96, decimals,
+  return { token, vault, manager, poolId, currency0: key[0], currency1: key[1], sqrtPriceX96, liquidity, decimals,
     quoteDecimals, balance, supply, turnover, firstBlock: first, cutoffTimestamp: head.timestamp - 86400,
     swaps, spot, supplyValue, volume, expected: { Price: priceText(spot), "Supply value": compactValue(supplyValue),
       Volume: compactValue(volume) } };

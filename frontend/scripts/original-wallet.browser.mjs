@@ -1,3 +1,4 @@
+import { emptyCatalogPage } from "./fork-cases/catalog-fixture.cjs";
 import assert from "node:assert/strict";
 import { chromium, expect } from "@playwright/test";
 import { Interface, formatUnits } from "ethers";
@@ -22,11 +23,12 @@ try {
   const errors = [];
   page.on("pageerror", e => errors.push(e.message));
   // Catalog availability is independent of the wallet and fork in this test.
-  await page.route("**/api/assets?*", route => route.fulfill({ json: { assets: [], nextCursor: null } }));
+  await page.route("**/api/assets?*", emptyCatalogPage);
   await page.addInitScript(accounts => {
     let account = sessionStorage.getItem("testAccount"), chain = sessionStorage.getItem("testChain") || "0x1", added = false;
     const listeners = {}, emit = (name, arg) => listeners[name]?.forEach(fn => fn(arg));
     window.selectAccount = i => { account = accounts[i]; sessionStorage.setItem("testAccount", account); emit("accountsChanged", [account]); };
+    window.disconnectTestWallet = () => { account = null; sessionStorage.removeItem("testAccount"); emit("accountsChanged", []); };
     window.selectChain = id => { chain = id; sessionStorage.setItem("testChain", chain); emit("chainChanged", chain); };
     window.walletMethods = [];
     window.ethereum = {
@@ -58,6 +60,8 @@ try {
   const block = page.locator("[data-live-block]");
   await block.waitFor({timeout: 60000});
   await page.getByRole("button", { name: "Connect wallet", exact: true }).first().click();
+  await page.getByRole("button", { name: "Markets", exact: true }).first().click();
+  await page.getByRole("button", { name: /My holdings/i }).first().click();
   await page.getByRole("button", { name: "Switch network", exact: true }).first().click();
   async function checkWallet(i) {
     await page.getByRole("button", { name: /My holdings/i }).first().click();
@@ -107,9 +111,11 @@ try {
   await expect(await openDraft()).toHaveValue("Account A draft");
   await page.evaluate(() => window.selectChain("0x1"));
   await expect(await openDraft()).toHaveValue("");
+  await page.getByRole("button", { name: "Markets", exact: true }).first().click();
+  await page.getByRole("button", { name: /My holdings/i }).first().click();
   await page.getByRole("button", { name: "Switch network", exact: true }).first().click();
   await expect(await openDraft()).toHaveValue("Account A draft");
-  await page.getByRole("button", { name: "Disconnect wallet", exact: true }).click();
+  await page.evaluate(() => window.disconnectTestWallet());
   await expect(await openDraft()).toHaveValue("");
   assert.deepEqual(errors, []);
   const methods = [...beforeReload, ...await page.evaluate(() => window.walletMethods)];

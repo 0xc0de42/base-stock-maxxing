@@ -1,3 +1,4 @@
+import { emptyCatalogPage } from "./fork-cases/catalog-fixture.cjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { chromium, expect } from "@playwright/test";
@@ -26,7 +27,7 @@ try {
   let routerEnabled = true;
   await page.route("**/api/config", route => route.fulfill({ json: { configured: true,
     manifest: { ...manifest, usdtRouter: routerEnabled ? manifest.usdtRouter : undefined } } }));
-  await page.route("**/api/assets?*", route => route.fulfill({ json: { assets: [], nextCursor: null } }));
+  await page.route("**/api/assets?*", emptyCatalogPage);
   await page.route("**/api/rpc", async route => {
     const body = route.request().postDataJSON();
     for (const call of [body].flat()) assert(/^(eth_call|eth_chainId|eth_getCode|eth_blockNumber|eth_getLogs|eth_getBalance|eth_getBlockByNumber)$/.test(call.method));

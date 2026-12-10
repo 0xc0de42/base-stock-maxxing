@@ -1,3 +1,5 @@
+import { emptyCatalogPage } from "./fork-cases/catalog-fixture.cjs";
+import { readFixtureConfig } from "./fork-cases/config.mjs";
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -29,7 +31,8 @@ const report = { scenario: "W2", status: "failed", revision: execFileSync("git",
   token: tokenAddress, requests: [], receipts: [] };
 let wrongNode, wrong, snapshot, browser, context, page;
 try {
-  const { configured, manifest, localWalletRpc } = await (await fetch(new URL("api/config", origin))).json();
+  const { configured, manifest, localWalletRpc } = await readFixtureConfig(origin);
+  Object.assign(report, { venue: manifest.venue, factory: manifest.contracts.factory });
   assert(configured && manifest.quickBuyRouter && manifest.usdtRouter);
   assert.equal(new URL(localWalletRpc).href, correctUrl.href);
   assert.equal(manifest.chainId, pin.chainId);
@@ -87,7 +90,7 @@ try {
   await context.tracing.start({ screenshots: true, snapshots: true });
   page = await context.newPage();
   page.setDefaultTimeout(60000);
-  await page.route("**/api/assets?**", route => route.fulfill({ json: { assets: [], nextCursor: null, incomplete: false } }));
+  await page.route("**/api/assets?**", emptyCatalogPage);
   await page.exposeFunction("requestLocalWallet", async ({ method, params = [] }) => {
     const rpc = wallet, request = { method, wallet: rpc === wrong ? "mismatched" : "corrected" };
     report.requests.push(request);

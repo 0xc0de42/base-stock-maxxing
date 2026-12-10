@@ -7,7 +7,7 @@ import { runHolderClaim } from "./holder-claim.mjs";
 await forkCase("R3", "Attempt a second holder reward claim immediately after the first payout.",
   "Market detail explains the zero entitlement and prevents a second signature. The holder balance and payout count stay unchanged.",
   async qa => {
-    const { tab, panel, calls, holder, tracker, reward, receipt, payoutFilter } = await runHolderClaim(qa);
+    const { tab, panel, calls, holder, earned, reward, receipt, payoutFilter } = await runHolderClaim(qa);
     const prepare = panel.getByRole("button", { name: "Prepare review", exact: true });
     const confirm = panel.getByRole("button", { name: "Confirm transaction", exact: true });
     const reason = panel.getByText("This wallet has no claimable holder rewards.", { exact: true });
@@ -16,7 +16,7 @@ await forkCase("R3", "Attempt a second holder reward claim immediately after the
       const block = await qa.app.getBlock("latest");
       const at = { blockTag: block.number };
       const [claimableRaw, beneficiaryBalanceRaw, payouts] = await Promise.all([
-        tracker.withdrawableDividendOf(holder, at), reward.balanceOf(holder, at),
+        earned(holder, at), reward.balanceOf(holder, at),
         reward.queryFilter(payoutFilter, receipt.blockNumber, block.number),
       ]);
       return { block: block.number, blockHash: block.hash, claimableRaw, beneficiaryBalanceRaw, payoutCount: payouts.length };

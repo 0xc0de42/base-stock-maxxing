@@ -4,7 +4,7 @@ import { expect } from "@playwright/test";
 import { AbiCoder, Contract, Interface, formatUnits, getAddress, keccak256, parseUnits } from "ethers";
 import executorArtifact from "../../../contracts/dist/V4Executor.json" with { type: "json" };
 import vaultArtifact from "../../../contracts/dist/FusionVault.json" with { type: "json" };
-import nativeAbis from "../../src/fusion/live/server/clanker-planner-abis.json" with { type: "json" };
+import { tradingTerms } from "./native-reads.mjs";
 import { forkCase } from "./fixture.mjs";
 
 const erc = new Interface([
@@ -31,12 +31,8 @@ await forkCase("T3", "Buy shares on market detail, then sell one third of the ac
     const inventory = new Contract(manifest.contracts.inventory, ["function balanceOf(address,address) view returns(uint256)"], app);
     const [key, constituents] = await Promise.all([vault.pool(), vault.constituents()]);
     const poolId = poolIdOf(key);
-    const hook = new Contract(key.hooks, nativeAbis.IClankerV5Hook, app);
-    const config = await hook.poolConfig(poolId);
-    assert.equal(config.token, token);
-    assert.equal(config.quoteToken, getAddress(manifest.settlementToken));
-    const { buyTaxRate, sellTaxRate } = config.taxConfiguration;
-    const taxScale = 100_000_000n;
+    const terms = await tradingTerms({ manifest, app, rpc }, token, poolId);
+    const { buyTaxRate, sellTaxRate, taxScale } = terms;
     async function asset(address) {
       const contract = new Contract(address, erc, app);
       const [symbol, decimals] = await Promise.all([contract.symbol(), contract.decimals()]);
@@ -46,7 +42,7 @@ await forkCase("T3", "Buy shares on market detail, then sell one third of the ac
     const meta = ({ address, symbol, decimals }) => ({ address, symbol, decimals });
     Object.assign(result, { account, chainId: manifest.chainId, shares: meta(shares), settlement: meta(cash),
       vault: vault.target, executor: spender, poolId, poolManager, assets: assets.map(meta),
-      hook: { address: hook.target, buyTaxRate, sellTaxRate, taxScale }, legs: [] });
+      hook: terms, legs: [] });
     async function readState(block) {
       const at = { blockTag: block };
       const [cashRaw, sharesRaw, gasWei, outstanding, reserve, custody, collateral] = await Promise.all([
@@ -167,9 +163,13 @@ await forkCase("T3", "Buy shares on market detail, then sell one third of the ac
       const paidRaw = buy ? leg.before.cashRaw - leg.after.cashRaw : leg.before.sharesRaw - leg.after.sharesRaw;
       const receivedRaw = buy ? leg.after.sharesRaw - leg.before.sharesRaw : leg.after.cashRaw - leg.before.cashRaw;
       const minedBlock = await app.getBlock(receipt.blockNumber);
-      assert(!config.antiSnipeEnabled || BigInt(minedBlock.timestamp) >= config.launchTime + config.antiSnipeConfiguration.windowSeconds,
+      assert(BigInt(minedBlock.timestamp) >= terms.ordinaryAfter,
         "The fixture must have exited its launch tax window to test ordinary buy and sell fees.");
-      const expectedTaxRaw = buy ? paidRaw * buyTaxRate / taxScale : poolOutputRaw * sellTaxRate / taxScale;
+      const taxNumerator = buy ? paidRaw * buyTaxRate : poolOutputRaw * sellTaxRate;
+      // Bankr FeeMath charges exact-input swaps on the gross quote leg, rounded up.
+      const expectedTaxRaw = manifest.venue === "bankr"
+        ? (taxNumerator + taxScale - 1n) / taxScale
+        : taxNumerator / taxScale;
       leg.actual = { paidRaw, receivedRaw, poolInputRaw, poolOutputRaw, inputHookFeeRaw: paidRaw - poolInputRaw,
         outputHookFeeRaw: poolOutputRaw - receivedRaw, expectedTaxRaw, lpFeePips: swap.fee, totalGasWei };
       assert.equal(walletDelta(input), -paidRaw);

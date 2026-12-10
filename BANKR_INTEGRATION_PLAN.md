@@ -2,6 +2,23 @@
 
 **Release gate.** A creator can build a basket containing both Clanker and Bankr assets in the existing wizard, launch it on either native venue, and see the confirmed portfolio in Discover. A second wallet can Quick Buy that portfolio from its row in one interaction. Both venue regression suites, the mixed-portfolio cases below and the existing deposit-index lifecycle must pass on the candidate revision.
 
+## Acceptance results · 10 December 2026
+
+**Passed on the pinned Base fork at block 68,001,374.** The runtime at `7940a90` passed all 28 native cases per venue and all five mixed cases in both launch directions. The full matrix passed 64 of 66 on its first candidate run. Clanker M2 passed after its reference calculation handled a history window predating the deployment. Bankr M3 passed after a real swap activated its quiet pool and the fork clock aged that swap outside the volume window. Both M3 directions then passed with spot prices visible throughout the history outage. The local evidence index records a result path and SHA-256 for each of the 66 case results. [Evidence index](test-results/bankr-integration/acceptance.json)
+
+| Signed mixed-portfolio browser flow | Desktop Clanker, 1280 × 720 | Mobile Bankr, 390 × 844 |
+| --- | ---: | ---: |
+| Launch click to first wallet request | 503 ms | 513 ms |
+| Launch receipt to visible portfolio | 848 ms | 3,100 ms |
+| Quick Buy click to wallet request | 44 ms | 37 ms |
+| Buy receipt to visible confirmation | 390 ms | 216 ms |
+
+In each run the creator selected TEST and PINKY at unequal weights. A second wallet bought the new portfolio from its Discover row with one click. Its spend was exactly 10 USDC and its share balance matched the fill. These timings were measured on a local automining fork. [Desktop receipts and trace directory](test-results/bankr-integration/candidate/fork-hTjuuk/clanker/MX1/) · [Mobile receipts and trace directory](test-results/bankr-integration/candidate/fork-hTjuuk/bankr/MX1/)
+
+The mixed deposit index spent 841.370654 USDC against an 850 USDC creation cap and issued all initial shares to the creator. A second wallet deposited 99.008337 USDC and redeemed for 96.942256 USDC. Full redemption closed the vault. Bankr R2 used the native protocol owner on the disposable fork to stage an epoch rollover. An ordinary former-holder wallet then claimed its full closed-epoch payout. [Index receipts](test-results/bankr-integration/index-mixed/result.json) · [Bankr epoch and claim receipts](test-results/bankr-integration/candidate/fork-hTjuuk/bankr/R2/result.json)
+
+Root validation, both venues’ local browser integrations, the typed-routing lifecycle and the legacy deposit-index control passed. The opt-in native Bankr, USDT and Quick Buy fork checks passed separately. All signing took place on local test nodes. The project’s QA forks and frontend listeners were stopped after verification. [Validation log](test-results/bankr-integration/validate-final.log) · [Typed routing](test-results/bankr-integration/typed-routing/result.json) · [Legacy index](test-results/bankr-integration/index-baseline/result.json)
+
 ## Starting point
 
 Implement on `feat/bankr` from `feat/integration` at `f88f452`. The supplied `fusion-clanker-bankr-integrated-2026-12-09.zip` has SHA-256 `810a00d5d4c9d3e193bf34a33875fecdaf56b560e2634aa69cecb098ed1802bb`. Its release notes identify an older Clanker snapshot as its base. Use it as the source for Bankr contracts, native ABI and planner, venue modules, catalog, tests and provenance. Build against this branch’s contracts and UI. Replacing the shared trees would discard typed V3/V4 execution and the deposit-driven index.

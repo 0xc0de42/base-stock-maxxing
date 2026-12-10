@@ -9,10 +9,14 @@ try {
   const page = await browser.newPage({ viewport: { width: 1100, height: 900 } });
   const errors = [];
   page.on("pageerror", error => errors.push(error.message));
-  await page.route("**/api/assets?*", route => route.fulfill({ json: { assets: [
-    { token: "0x9Cb41FD9dC6891BAe8187029461bfAADF6CC0C69", symbol: "NOICE", name: "NOICE" },
-    { token: "0x0000000000000000000000000000000000000091", symbol: "UNAVAILABLE", name: "Unavailable fixture" },
-  ], nextCursor: null } }));
+  await page.route("**/api/assets?*", route => {
+    const source = new URL(route.request().url()).searchParams.get("source");
+    const assets = source === "clanker" ? [
+      { address: "0x9Cb41FD9dC6891BAe8187029461bfAADF6CC0C69", symbol: "NOICE", name: "NOICE" },
+      { address: "0x0000000000000000000000000000000000000091", symbol: "UNAVAILABLE", name: "Unavailable fixture" },
+    ].map(asset => ({ ...asset, chainId: 8453, group: "base", sources: [source] })) : [];
+    return route.fulfill({ json: { source, chainId: 8453, assets, nextCursor: null, incomplete: false, observedAt: Date.now() } });
+  });
   await page.goto(origin.href);
   await page.locator("[data-live-block]").waitFor({ timeout: 60000 });
   await page.getByRole("button", { name: "Launch a market", exact: true }).first().click();
@@ -23,7 +27,7 @@ try {
   await expect(status).toContainText("USDC → WETH → asset · V3", { timeout: 120000 });
   await expect(page.getByRole("button", { name: /^03 / })).toBeEnabled();
   await picker.getByRole("row").filter({ hasText: "UNAVAILABLE" }).click();
-  await expect(status).toContainText("No token code", { timeout: 60000 });
+  await expect(status).toContainText("Constituent token has no code", { timeout: 60000 });
   await expect(page.getByRole("button", { name: /^03 / })).toBeDisabled();
   await expect(page.getByRole("button", { name: /^04 / })).toBeDisabled();
   await picker.getByRole("row").filter({ hasText: "UNAVAILABLE" }).click();

@@ -10,7 +10,7 @@ const frontend=path.resolve(__dirname,'..');
 const contractRoot=path.resolve(process.env.FUSION_CONTRACTS_DIR||path.join(frontend,'..','contracts'));
 const frontendRequire=createRequire(path.join(frontend,'package.json'));
 const contractRequire=createRequire(path.join(contractRoot,'package.json'));
-const venue=contractRequire('./package.json').fusionVenue||'bankr';
+const venue=process.env.FUSION_TEST_VENUE || contractRequire('./package.json').fusionVenue || 'clanker';
 assert(['bankr','clanker'].includes(venue),'Unknown isolated contract venue');
 process.chdir(contractRoot);
 const hre=contractRequire('hardhat');
@@ -59,7 +59,7 @@ async function main(){
  const config={name:'Live test',symbol:'LIVE',metadataURI:'ipfs://test',salt:ethers.id('engine integration'),maxSupply:CAP,seedShares:1000n*W,minCreatorShares:900n*W,quoteBudget:100n*W,deadline:BigInt((await ethers.provider.getBlock('latest')).timestamp+1800),protocolData:ethers.AbiCoder.defaultAbiCoder().encode(['uint256'],[100n*W])};
  const vaultAddress=await factory.predictVault(owner.address,config.salt);await factory.createVaultInKind(basket,config,revenue);
  const vault=await ethers.getContractAt('FusionVault',vaultAddress);const token=new ethers.Contract(await vault.token(),output.contracts['LiveIntegrationHarness.sol'].LiveIntegrationToken.abi,owner);
- const manifest={schemaVersion:1,venue,chainId:31337,settlementToken:quote.target,maxSupply:CAP.toString(),deploymentBlock:receipt.blockNumber,contracts:{factory:factory.target,implementation:implementation.target,adapter:native.target,executor:executor.target,guard:guard.target,inventory:custody.target},native:{poolManager:manager.target},assets:[{address:asset.target,routes:[key],label:'Local fixture basket asset',exactTransferReviewed:true}]};
+ const manifest={schemaVersion:1,venue,...(venue==='bankr'?{launchpadId:'0'}:{}),chainId:31337,settlementToken:quote.target,maxSupply:CAP.toString(),deploymentBlock:receipt.blockNumber,contracts:{factory:factory.target,implementation:implementation.target,adapter:native.target,executor:executor.target,guard:guard.target,inventory:custody.target},native:{poolManager:manager.target},assets:[{address:asset.target,routes:[key],label:'Local fixture basket asset',exactTransferReviewed:true}]};
  const backend=new engine.LiveBackend(manifest,ethers.provider,async()=>activeSigner);
  const initial=await backend.load(user.address);assert.equal(initial.quote.decimals,6);assert.equal(initial.markets.length,1);assert.equal(initial.markets[0].vault,vaultAddress);assert.equal(initial.markets[0].userShares,0n);
  const quoteBefore=await quote.balanceOf(user.address);
@@ -154,7 +154,7 @@ async function main(){
  }};
  const creatorEngine=new engine.LiveBackend(manifest,ethers.provider,async()=>activeSigner,nativeModule);
  const draft={name:'Prepared live launch',symbol:'PREP',metadataURI:'ipfs://test-prepared',salt:ethers.id('engine prepared creation'),
-  seedShares:1000n*W,minCreatorShares:900n*W,quoteBudget:100n*W,basket:venue==="clanker" ? {assets:[token.target],amounts:[Q],routes:[[initial.markets[0].pool]]} : {...basket,amounts:[Q,Q]},revenue,
+  seedShares:1000n*W,minCreatorShares:900n*W,quoteBudget:100n*W,basket:{assets:[token.target],amounts:[Q],routes:[[initial.markets[0].pool]]},revenue,
   mode:'withQuote',maxQuote:100n*W+10n*Q,venueOptions:{}};
  let launch=await creatorEngine.prepareLaunch(user.address,draft);assert.equal(launch.simulation,'needs-approval');
  await creatorEngine.approve(launch);assert.equal(await factory.isVault(launch.nativePlan.predictedVault),false,'approve only cannot create a market');

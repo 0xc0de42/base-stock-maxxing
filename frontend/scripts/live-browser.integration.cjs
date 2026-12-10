@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 "use strict";
+const { emptyCatalogPage } = require("./fork-cases/catalog-fixture.cjs");
 // A bounded local-only browser integration. Uses unlocked local Hardhat test accounts.
 // Native launchpad pricing/rewards are fixtures; no mainnet RPC, keys or funds are used.
 const assert = require("node:assert/strict");
@@ -9,7 +10,7 @@ const path = require("node:path");
 const { spawn } = require("node:child_process");
 const { createRequire } = require("node:module");
 const { setTimeout: delay } = require("node:timers/promises");
-const { chromium } = require("@playwright/test");
+const { chromium, expect } = require("@playwright/test");
 const { Interface } = require("ethers");
 const frontend = path.resolve(__dirname, "..");
 const contracts = path.resolve(process.env.FUSION_CONTRACTS_DIR || path.join(frontend, "..", "contracts"));
@@ -58,11 +59,15 @@ async function main() {
   fs.writeFileSync(configFile, JSON.stringify(manifest, null, 2));
   const user = manifest.testAccounts.user, other = manifest.testAccounts.owner;
   const erc20 = new Interface(["function approve(address,uint256) returns(bool)", "function balanceOf(address) view returns(uint256)"]);
-  const factory = new Interface(["function vaultOf(address) view returns(address)"]);
-  void factory;
-  const vaultAbi = new Interface(["function token() view returns(address)"]);
-  const token = vaultAbi.decodeFunctionResult("token", await rpc("eth_call", [{ to: manifest.testMarkets.firstVault, data: vaultAbi.encodeFunctionData("token") }, "latest"]))[0];
-  await rpc("eth_sendTransaction", [{ from: user, to: manifest.settlementToken, data: erc20.encodeFunctionData("approve", [manifest.testMarkets.firstVault, 0n]) }]);
+  const vaultAbi = new Interface(["function token() view returns(address)", "function constituents() view returns(address[])"]);
+  async function vaultRead(method) {
+    const data = vaultAbi.encodeFunctionData(method);
+    return vaultAbi.decodeFunctionResult(method, await rpc("eth_call", [{ to: manifest.testMarkets.firstVault, data }, "latest"]))[0];
+  }
+  const token = await vaultRead("token");
+  for (const asset of new Set([manifest.settlementToken, ...await vaultRead("constituents")])) {
+    await rpc("eth_sendTransaction", [{ from: user, to: asset, data: erc20.encodeFunctionData("approve", [manifest.testMarkets.firstVault, 0n]) }]);
+  }
   const balance = async () => erc20.decodeFunctionResult("balanceOf", await rpc("eth_call", [{ to: token, data: erc20.encodeFunctionData("balanceOf", [user]) }, "latest"]))[0];
   const before = await balance();
   start(process.execPath, [require.resolve("next/dist/bin/next"), "start", "--hostname", "127.0.0.1", "--port", "3097"], frontend,
@@ -102,42 +107,51 @@ async function main() {
     window.__switchTestAccount = () => { account = other; connected = true; (listeners.accountsChanged || []).forEach(f => f([account])); };
     window.__switchTestChain = () => { chain = "0x1"; (listeners.chainChanged || []).forEach(f => f(chain)); };
   }, { user, other });
-  await page.goto(ORIGIN, { waitUntil: "networkidle" });
-  await page.getByRole("heading", { name: /Trade together/ }).waitFor();
-  await page.getByRole("button", { name: "Connect wallet", exact: true }).click();
-  await page.getByRole("button", { name: `${user.slice(0, 6)}…${user.slice(-4)}`, exact: true }).waitFor();
-  await page.getByRole("button", { name: "Open market", exact: true }).first().click();
-  await page.getByLabel(/^Action/).selectOption("depositQuote");
-  await page.getByLabel(/^Shares \(LIVE\)/).fill("1");
-  await page.getByLabel(/^Maximum total spend \(USDC\)/).fill("25");
-  await page.getByRole("button", { name: "Preview transaction", exact: true }).click();
-  const approve = page.getByRole("button", { name: "Approve bounded amounts", exact: true });
-  await approve.waitFor(); await approve.click();
-  const confirm = page.getByRole("button", { name: "Confirm transaction", exact: true });
-  await until(async () => confirm.isEnabled(), 30000);
-  assert.equal(await balance(), before, "browser approval cannot issue shares");
+  await page.route("**/api/assets?**", emptyCatalogPage);
+  await page.goto(ORIGIN);
+  const button = name => page.getByRole("button", { name, exact: true }).first();
+  const draft = page.locator("#fusion-create-name");
+  await page.locator("[data-live-block]").first().waitFor();
+  await button("Connect wallet").click();
+  await page.getByRole("button", { name: /My holdings/i }).first().click();
+  await page.getByText(/No transactions recorded for this wallet/).waitFor();
+  await button("All").click();
+  await button("Open LIVE").click();
+  await page.getByText("Your shares", { exact: true }).waitFor();
+  await page.getByText("Basket, pool and revenue actions", { exact: true }).click();
+  const panel = page.locator("section").filter({ has: page.getByRole("heading", { name: "Basket and pool", exact: true }) }).last();
+  await panel.getByLabel("Basket or pool action").selectOption("depositInKind");
+  await panel.getByLabel(/Shares to mint/).fill("1");
+  await panel.getByRole("button", { name: "Prepare review" }).click();
+  await panel.getByRole("button", { name: "Approve bounded amounts" }).click();
+  const confirm = panel.getByRole("button", { name: "Confirm transaction" });
+  await expect(confirm).toBeEnabled({ timeout: 30000 });
+  assert.equal(await balance(), before, "approval alone cannot issue shares");
   await confirm.click();
-  await page.getByText(/Transaction confirmed ·/).waitFor();
-  assert.equal(await balance(), before + 10n ** 18n, "browser flow must issue exactly one real share");
-  await page.getByRole("button", { name: "activity", exact: true }).click();
-  await page.getByRole("heading", { name: "Wallet activity", exact: true }).waitFor();
-  await page.getByRole("button", { name: "launch", exact: true }).click();
-  await page.getByRole("heading", { name: "Build a community market.", exact: true }).waitFor();
-  await page.getByLabel("Market name", { exact: true }).fill("Browser draft");
-  await page.getByLabel("Symbol", { exact: true }).fill("BDRAFT");
-  await page.reload({ waitUntil: "networkidle" });
-  // Wallet sessions deliberately start disconnected in this test provider after navigation.
-  await page.getByRole("button", { name: "Connect wallet", exact: true }).click();
-  await page.getByRole("button", { name: "launch", exact: true }).click();
-  await until(async () => (await page.getByLabel("Market name", { exact: true }).inputValue()) === "Browser draft");
+  await panel.getByText(/Transaction confirmed in block/).waitFor();
+  assert.equal(await balance(), before + 10n ** 18n, "the confirmed deposit must issue one share");
+  await page.reload();
+  await button("Connect wallet").click();
+  await page.getByRole("button", { name: /My holdings/i }).first().click();
+  await page.getByText(/depositInKind.*confirmed/i).first().waitFor();
+  await button("Launch a market").click();
+  await draft.fill("Browser draft");
+  await page.locator("#fusion-create-symbol").fill("BDRAFT");
+  await page.reload();
+  await button("Connect wallet").click();
+  await button("Launch a market").click();
+  await expect(draft).toHaveValue("Browser draft");
   await page.evaluate(() => window.__switchTestAccount());
-  await until(async () => (await page.getByLabel("Market name", { exact: true }).inputValue()) === "");
+  await button("Launch a market").click();
+  await expect(draft).toHaveValue("");
   await page.evaluate(() => window.__switchTestChain());
-  await page.getByRole("button", { name: "Switch network", exact: true }).first().waitFor();
-  assert.equal(await page.getByRole("button", { name: "Prepare and simulate launch", exact: true }).count(), 0, "wrong-chain views must not offer preparation");
+  await button("Markets").click();
+  await page.getByRole("button", { name: /My holdings/i }).first().click();
+  await button("Switch network").waitFor();
+  await expect(page.getByRole("button", { name: "Launch portfolio", exact: true })).toHaveCount(0);
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.getByRole("button", { name: "discover", exact: true }).click();
-  await until(async () => (await page.getByRole("heading", { name: /Trade together/ }).count()) > 0);
+  await page.goto(ORIGIN);
+  await expect(page.getByRole("heading", { name: /Community markets/ })).toBeVisible();
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), "mobile layout should fit");
   if (process.env.LIVE_BROWSER_SCREENSHOT) await page.screenshot({ path: process.env.LIVE_BROWSER_SCREENSHOT, fullPage: true });
   assert.deepEqual(errors, [], "browser must not throw uncaught rendering errors");

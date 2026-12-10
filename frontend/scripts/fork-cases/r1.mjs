@@ -3,7 +3,7 @@ import path from "node:path";
 import { expect } from "@playwright/test";
 import { Contract, getAddress, parseUnits } from "ethers";
 import vaultAbi from "../../src/fusion/live/abis/FusionVault.json" with { type: "json" };
-import nativeAbis from "../../src/fusion/live/server/clanker-planner-abis.json" with { type: "json" };
+import { ledgerFor, trackerFor, tradingTerms } from "./native-reads.mjs";
 import { installWallet } from "./browser-wallet.mjs";
 import { forkCase } from "./fixture.mjs";
 import { launchRewardFixture } from "./launch.mjs";
@@ -18,30 +18,20 @@ await forkCase("R1", "Buy a taxed portfolio, then collect its venue fees from th
     const share = new Contract(token, erc20, app);
     const quote = new Contract(manifest.settlementToken, [...erc20,
       "event Transfer(address indexed from,address indexed to,uint256 value)"], app);
-    const escrow = new Contract(manifest.native.feeEscrow, nativeAbis.IClankerFeeEscrow, app);
-    const adapter = new Contract(manifest.contracts.adapter,
-      ["function bindings(address) view returns(address vault,address quote,bytes32 poolId)"], app);
-    const binding = await adapter.bindings(token);
-    const hook = new Contract(manifest.native.hook, nativeAbis.IClankerV5Hook, app);
-    const [pool, config, decimals, symbol] = await Promise.all([
-      hook.poolConfig(binding.poolId), vault.revenueConfig(), quote.decimals(), share.symbol(),
+    const [ledger, holderState, config, decimals, symbol] = await Promise.all([
+      ledgerFor(qa, address, token), trackerFor(qa, token), vault.revenueConfig(), quote.decimals(), share.symbol(),
     ]);
-    assert.equal(binding.vault, address);
-    assert.equal(binding.quote, quote.target);
-    assert.equal(pool.token, token);
-    assert.equal(pool.creatorFeeRecipient, address);
-    assert(pool.taxConfiguration.buyTaxRate > 0n && pool.taxConfiguration.dividendAllocationShare > 0n);
+    const { debt, poolId } = ledger;
+    const { tracker, minimum, excluded: isExcluded, earned } = holderState;
+    const terms = await tradingTerms(qa, token, poolId);
+    assert(terms.buyTaxRate > 0n);
     assert.equal(decimals, 6n);
-    const tracker = new Contract(pool.dividend, ["function excludedFromDividends(address) view returns(bool)",
-      "function minimumDividendHolding() view returns(uint256)", "function withdrawableDividendOf(address) view returns(uint256)"], app);
-    const minimum = await tracker.minimumDividendHolding();
     const weights = { denominator: config.denominator, accumulation: config.accumulation, retirement: config.retirement };
     assert.deepEqual(weights, { denominator: 5000n, accumulation: 1500n, retirement: 1000n });
     Object.assign(result, { account: holder, chainId: manifest.chainId, token, vault: address, settlementToken: quote.target,
-      quoteDecimals: decimals, escrow: escrow.target, tracker: tracker.target, minimumHoldingRaw: minimum,
-      poolId: binding.poolId, buyTaxRate: pool.taxConfiguration.buyTaxRate, weights, trades: [] });
+      quoteDecimals: decimals, escrow: ledger.address, tracker: tracker.target, minimumHoldingRaw: minimum,
+      poolId, buyTaxRate: terms.buyTaxRate, weights, trades: [] });
 
-    const debt = block => escrow.owed(address, quote.target, { blockTag: block });
     // An uneven trade amount exercises integer rounding when allocating the escrow collection.
     fills.push(await qa.lib.runQuickBuy(qa.backend(3), { account: holder, token, amountIn: 1000193n, slippageBps: 100 },
       progress => { if (progress.hash) result.transactions.push(progress); }));
@@ -49,8 +39,8 @@ await forkCase("R1", "Buy a taxed portfolio, then collect its venue fees from th
       const at = { blockTag: fill.blockNumber }, prior = { blockTag: fill.blockNumber - 1 };
       const [receipt, beforeDebt, afterDebt, beforeShares, afterShares, excluded, claimable] = await Promise.all([
         app.getTransactionReceipt(fill.hash), debt(prior.blockTag), debt(at.blockTag),
-        share.balanceOf(holder, prior), share.balanceOf(holder, at), tracker.excludedFromDividends(holder, prior),
-        tracker.withdrawableDividendOf(holder, at),
+        share.balanceOf(holder, prior), share.balanceOf(holder, at), isExcluded(holder, prior),
+        earned(holder, at),
       ]);
       assert.equal(receipt.status, 1);
       assert.equal(receipt.from, holder);

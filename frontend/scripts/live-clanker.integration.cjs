@@ -88,10 +88,13 @@ async function main() {
     await backend.approve(plan);
     assert.equal(await factory.isVault(plan.nativePlan.predictedVault), false, 'Approvals cannot create a portfolio');
     const fixed = { ...draft, salt: plan.nativePlan.launchConfig.salt };
-    await assert.rejects(() => backend.prepareLaunch(owner.address, { ...fixed, basket: bootstrap.basket }),
+    const settlementOnly = await backend.prepareLaunch(owner.address, { ...fixed, basket: bootstrap.basket });
+    assert.deepEqual(settlementOnly.draft.basket.routes, [[]], 'Settlement collateral needs no swap route');
+    const unrelated = await deploy('ClankerQuoteMock');
+    await assert.rejects(() => backend.prepareLaunch(owner.address, { ...fixed, basket: { assets: [unrelated.target], amounts: [Q], routes: [[]] } }),
       /Neither a registered Fusion token nor a Clanker V5 launch/);
     await assert.rejects(() => backend.prepareLaunch(owner.address, { ...fixed, mode: 'withQuote', maxQuote: 2000n * Q }),
-      /No settlement swap route|missing route|requires.*route/i);
+      /No (reviewed )?settlement swap route|missing route|requires.*route/i);
     plan = await backend.prepareLaunch(owner.address, fixed); assert.equal(plan.simulation, 'passed');
     assert.equal(raw.prediction.saltAttempts, 0, 'Approval refresh validates the same identity without re-mining');
     assert.equal(plan.transaction.data, raw.unsignedTransaction.data);

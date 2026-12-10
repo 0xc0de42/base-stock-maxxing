@@ -1,3 +1,4 @@
+import { emptyCatalogPage } from "./catalog-fixture.cjs";
 import assert from "node:assert/strict";
 import path from "node:path";
 import { expect } from "@playwright/test";
@@ -48,7 +49,7 @@ await forkCase("T2", "Approve 25 USDC, then Quick Buy the registered market for 
     const row = buy.locator("xpath=ancestor::li");
     let connected = false;
     // Supply registry markets only. The browser obtains their quotes and state through the live app RPC.
-    await tab.route("**/api/assets?**", route => route.fulfill({ json: { assets: [], nextCursor: null } }));
+    await tab.route("**/api/assets?**", emptyCatalogPage);
     await tab.exposeFunction("t2Wallet", async ({ method, params = [] }) => {
       result.walletRequests.push(method);
       if (method === "eth_accounts") return connected ? [account] : [];

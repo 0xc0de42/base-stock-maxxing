@@ -1,3 +1,4 @@
+import { emptyCatalogPage } from "./catalog-fixture.cjs";
 import assert from "node:assert/strict";
 import path from "node:path";
 import { expect } from "@playwright/test";
@@ -72,7 +73,7 @@ await forkCase("X3", "Interrupt browser receipt reads after Quick Buy broadcasts
       }
       await route.fulfill({ json: batch ? responses : responses[0] });
     });
-    await tab.route("**/api/assets?**", route => route.fulfill({ json: { assets: [], nextCursor: null } }));
+    await tab.route("**/api/assets?**", emptyCatalogPage);
     const trace = tab.context().tracing;
     await trace.start({ screenshots: true, snapshots: true });
     try {

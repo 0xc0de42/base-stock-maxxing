@@ -5,54 +5,90 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { JsonRpcProvider } from "ethers";
 import pin from "../../contracts/config/base-fork.json" with { type: "json" };
+import { readFixtureConfig } from "./fork-cases/config.mjs";
 
 const scripts = fileURLToPath(new URL(".", import.meta.url));
-const ids = "W1 T1 M1 W2 W3 T2 T3 M2 M3 L1 L2 L3 I1 I2 I3 N1 N2 N3 R1 R2 R3 S1 S2 S3 X1 X2 X3".split(" ");
+const nativeIds = "W1 T1 M1 W2 W3 T2 T3 M2 M3 L1 L2 L3 L4 I1 I2 I3 N1 N2 N3 R1 R2 R3 S1 S2 S3 X1 X2 X3".split(" ");
+const mixedIds = ["MX1", "MX2", "MX3", "MX4", "MX5"];
 const named = {
   W1: "w1-quick-buy.browser.mjs", W2: "w2-fork-mismatch.browser.mjs", W3: "w3-wallet-change.browser.mjs",
   T1: "t1-quick-buy.browser.mjs", M1: "market-row.browser.mjs",
 };
-const requested = process.argv.slice(2).map(id => id.toUpperCase());
+const args = process.argv.slice(2).map(arg => arg.toUpperCase());
+const dual = args.includes("--DUAL");
+const requested = args.filter(arg => arg !== "--DUAL");
 if (!requested.length || requested.includes("--HELP")) {
-  console.log("npm run qa:fork -- W1 T1 M1 (or ALL). Set FRONTEND_URL, LOCAL_BASE_RPC_URL and TEST_MARKET_TOKEN.\n" +
-    "W3 also needs ALTERNATE_WALLET_RPC_URL. QA_EVIDENCE_DIR selects the parent for the new run directory.");
+  console.log("npm run qa:fork -- [--dual] ALL | W1 T1 M1 | MX1 ...\n" +
+    "Set FRONTEND_URL, LOCAL_BASE_RPC_URL and TEST_MARKET_TOKEN. For dual mode set CLANKER_TEST_MARKET_TOKEN and BANKR_TEST_MARKET_TOKEN. " +
+    "Venue prefixes also apply to TEST_TRADED_MARKET and TEST_EMPTY_MARKET. M3 can use M3_FRONTEND_URL and M3_LOCAL_BASE_RPC_URL. W3 needs ALTERNATE_WALLET_RPC_URL. " +
+    "QA_VENUE selects a single venue. --dual ALL runs 56 native and 10 mixed cases.");
 } else {
-  const selected = requested.join() === "ALL" ? ids : requested;
-  assert(selected.every(id => ids.includes(id)) && new Set(selected).size === selected.length, "Choose distinct scenario IDs or ALL.");
-  const url = new URL(process.env.LOCAL_BASE_RPC_URL);
-  assert.equal(url.href, 'http://127.0.0.1:' + url.port + '/', "Use an explicit, exclusive Anvil port");
-  const rpc = new JsonRpcProvider(url.href, undefined, { cacheTimeout: -1 });
+  const ids = requested.join() === "ALL" ? (dual ? [...nativeIds, ...mixedIds] : nativeIds) : requested;
+  assert(ids.every(id => nativeIds.includes(id) || mixedIds.includes(id)) && new Set(ids).size === ids.length, "Choose distinct case IDs or ALL.");
+  async function fixture(frontend, endpoint) {
+    const url = new URL(endpoint);
+    assert.equal(url.href, 'http://127.0.0.1:' + url.port + '/', "Use an explicit, exclusive Anvil port");
+    const config = await readFixtureConfig(frontend);
+    assert.equal(new URL(config.localWalletRpc).href, url.href, "App and wallet must use the same fork");
+    const rpc = new JsonRpcProvider(url.href, undefined, { cacheTimeout: -1 });
+    try {
+      assert.equal((await rpc.getNetwork()).chainId, BigInt(pin.chainId));
+      assert.equal((await rpc.send("anvil_nodeInfo", [])).forkConfig?.forkBlockNumber, pin.blockNumber);
+      assert.equal((await rpc.getBlock(pin.blockNumber))?.hash, pin.blockHash);
+      return { rpc, config, frontend, endpoint };
+    } catch (error) { rpc.destroy(); throw error; }
+  }
+  const primary = await fixture(process.env.FRONTEND_URL, process.env.LOCAL_BASE_RPC_URL);
+  const { config } = primary;
+  const venues = dual ? ["clanker", "bankr"] : [config.manifest.venue];
+  const cases = venues.flatMap(venue => ids.map(id => ({ venue, id, key: dual ? venue + "/" + id : id })));
   const parent = path.resolve(process.env.QA_EVIDENCE_DIR ?? "test-results");
   await mkdir(parent, { recursive: true });
   const dir = await mkdtemp(path.join(parent, "fork-"));
-  const summary = {};
+  const summary = Object.fromEntries(cases.map(({ key }) => [key, "pending"]));
+  const save = () => writeFile(path.join(dir, "summary.json"), JSON.stringify(summary, null, 2) + "\n");
+  await save();
+  let history;
   try {
-    assert.equal((await rpc.getNetwork()).chainId, BigInt(pin.chainId));
-    assert.equal((await rpc.send("anvil_nodeInfo", [])).forkConfig?.forkBlockNumber, pin.blockNumber);
-    assert.equal((await rpc.getBlock(pin.blockNumber))?.hash, pin.blockHash);
-    for (const id of selected) {
-      const out = path.join(dir, id);
-      await mkdir(out);
+    if (ids.includes("M3") && (process.env.M3_FRONTEND_URL || process.env.M3_LOCAL_BASE_RPC_URL)) {
+      assert(process.env.M3_FRONTEND_URL && process.env.M3_LOCAL_BASE_RPC_URL, "Supply both M3 fixture endpoints");
+      history = await fixture(process.env.M3_FRONTEND_URL, process.env.M3_LOCAL_BASE_RPC_URL);
+    }
+    for (const { venue, id, key } of cases) {
+      const { rpc, config, frontend, endpoint } = id === "M3" && history ? history : primary;
+      const out = path.join(dir, key);
+      await mkdir(out, { recursive: true });
+      const manifest = config.deployments.find(m => m.venue === venue);
+      const env = { ...process.env, FRONTEND_URL: frontend, LOCAL_BASE_RPC_URL: endpoint, QA_VENUE: venue, EVIDENCE_DIR: out, QA_EVIDENCE_DIR: out };
+      for (const name of ["TEST_MARKET_TOKEN", "TEST_TRADED_MARKET", "TEST_EMPTY_MARKET"]) {
+        if (env[venue.toUpperCase() + "_" + name]) env[name] = env[venue.toUpperCase() + "_" + name];
+        else if (dual) delete env[name];
+      }
       const snapshot = await rpc.send("evm_snapshot", []);
       try {
+        assert(manifest, "Missing native deployment for " + venue);
+        if (dual && /^(W[123]|M1|T[123]|I[13]|X[123])$/.test(id)) assert(env.TEST_MARKET_TOKEN, "Set " + venue.toUpperCase() + "_TEST_MARKET_TOKEN");
+        if (dual && id === "M3") assert(env.TEST_TRADED_MARKET && env.TEST_EMPTY_MARKET, "Provide both venue-specific M3 fixtures");
         const head = await rpc.getBlock("latest");
         await rpc.send("evm_setNextBlockTimestamp", [head.timestamp + 1]);
         await rpc.send("evm_mine", []);
-        const file = named[id] ?? 'fork-cases/' + id.toLowerCase() + '.mjs';
-        const task = spawnSync(process.execPath, [path.join(scripts, file)], {
-          stdio: "inherit", env: { ...process.env, EVIDENCE_DIR: out, QA_EVIDENCE_DIR: out },
-        });
-        let evidence;
-        try { evidence = JSON.parse(await readFile(path.join(out, id === "M1" ? "M1.json" : "result.json"), "utf8")); }
-        catch (error) { if (error.code !== "ENOENT") throw error; }
-        summary[id] = evidence?.status === "blocked" ? "blocked"
-          : task.status === 0 && evidence?.status === "passed" ? "passed" : "failed";
+        const file = named[id] ?? "fork-cases/" + id.toLowerCase() + ".mjs";
+        const task = spawnSync(process.execPath, [path.join(scripts, file)], { stdio: "inherit", env });
+        if (task.error) throw task.error;
+        const evidence = JSON.parse(await readFile(path.join(out, id === "M1" ? "M1.json" : "result.json"), "utf8"));
+        assert.equal(evidence.id ?? evidence.scenario, id);
+        assert.equal(evidence.venue, venue);
+        assert.equal(evidence.factory?.toLowerCase(), manifest.contracts.factory.toLowerCase());
+        summary[key] = evidence.status === "blocked" ? "blocked" : task.status === 0 && evidence.status === "passed" ? "passed" : "failed";
+      } catch (error) {
+        summary[key] = "failed";
+        await writeFile(path.join(out, "runner-error.txt"), error.message + "\n");
       } finally {
-        assert.equal(await rpc.send("evm_revert", [snapshot]), true, "Failed to restore the shared fixture");
-        await writeFile(path.join(dir, "summary.json"), JSON.stringify(summary, null, 2) + "\n");
+        await save();
+        assert.equal(await rpc.send("evm_revert", [snapshot]), true, "Failed to restore shared fixture");
       }
     }
     console.log("Results in", dir, summary);
     if (Object.values(summary).some(status => status !== "passed")) process.exitCode = 1;
-  } finally { rpc.destroy(); }
+  } finally { primary.rpc.destroy(); history?.rpc.destroy(); }
 }

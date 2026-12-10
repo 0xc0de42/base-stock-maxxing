@@ -25,10 +25,13 @@ const bundle = await build({
     import {useWallet} from "./src/fusion/live/wallet";
     import {QuickBuyAlerts, useListQuickBuy} from "./src/fusion/live/QuickBuyAlerts";
     const manifest = {chainId: 31337, venue: "clanker", contracts: {factory: "${token}"}, maxSupply: "100", settlementToken: "${first}"};
+    const bankr = {...manifest, venue: "bankr", contracts: {factory: "${address(9)}"}};
+    const deployments = [manifest, bankr];
+    const provider = {getTransactionReceipt: async () => null};
     function App() {
       const wallet = useWallet(31337);
-      const {quickBuy, alerts, dismiss} = useListQuickBuy(manifest, {}, wallet);
-      window.buy = () => quickBuy.buy({token: "${token}", symbol: "TEST", amount: "10", slippage: "1"});
+      const {quickBuy, alerts, dismiss} = useListQuickBuy(manifest, provider, wallet, undefined, deployments);
+      window.buy = () => quickBuy.buy({factory: bankr.contracts.factory, token: "${token}", symbol: "TEST", amount: "10", slippage: "1"});
       return <><div key={wallet.account}><button onClick={window.buy} disabled={quickBuy.busy}>Buy</button><p>{quickBuy.feedback?.message}</p></div>
         <QuickBuyAlerts alerts={alerts} dismiss={dismiss}/></>;
     }
@@ -68,6 +71,8 @@ try {
     };
     window.calls = 0;
     window.runQuickBuy = async (_backend, _input, report, isCurrent) => {
+      if (_backend.manifest.venue !== "bankr" || _backend.venue.venue !== "bankr" || _backend.deployments.length !== 2)
+        throw new Error("Quick Buy lost the Bankr row owner");
       window.calls++;
       report({ kind: "approval", stage: "approval_confirming", hash: approval });
       await new Promise(resolve => { window.confirmApproval = resolve; });
@@ -108,5 +113,15 @@ try {
   await expect(swap).toContainText("Original hash " + hash(2));
   await expect(page.getByText(/Bought 1.2 TEST/)).toBeVisible();
   await expect(page.getByRole("article")).toHaveCount(1);
-  console.log("Passed wallet continuation, duplicate clicks, account cancellation, independent dismissal and fee replacement.");
+  const scope = "fusion.live.v1:31337:" + address(9) + ":" + second;
+  const saved = await page.evaluate(key => JSON.parse(localStorage.getItem(key)), scope);
+  assert.equal(saved.transactions[0].hash, hash(3));
+  assert.equal(saved.transactions[0].marketToken, token);
+  await page.evaluate(({key, token, tx}) => localStorage.setItem(key, JSON.stringify({
+    transactions: [{kind: "quickBuy", status: "pending", hash: tx, at: Date.now(), marketToken: token}],
+  })), {key: scope, token, tx: hash(4)});
+  await buy.click();
+  await expect(page.getByText("Previous Quick Buy transaction is awaiting confirmation: " + hash(4))).toBeVisible();
+  assert.equal(await page.evaluate(() => window.calls), 2);
+  console.log("Passed foreign factory ownership, persisted pending buy, wallet continuation, duplicate clicks, account cancellation, independent dismissal and fee replacement.");
 } finally { await browser.close(); }

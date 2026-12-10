@@ -1,6 +1,6 @@
 # Fusion frontend — live Base integration
 
-This is the frontend for the independent Fusion project containing this directory. The selected venue is fixed by `config/venue.json` and `src/fusion/live/selectedVenue.ts`. The root project includes the matching contracts and deployment importer.
+The confirmed deployment record selects the portfolio model. Native deployments can configure Clanker, Bankr or both. The wizard selects the venue for each launch, and each registered market uses its owning factory for transactions. A deposit-index deployment opens the same interface with proportional deposits and redemptions.
 
 ## Run
 
@@ -19,21 +19,21 @@ npm run import:deployment -- /absolute/path/to/confirmed-deployment.json
 cp frontend/.env.example frontend/.env.local
 ```
 
-Set `BASE_RPC_URL` in `frontend/.env.local` and restart. The server reads `frontend/config/deployment.json`; private keys are never needed by the frontend. `config/deployment.example.json` documents the schema and intentionally contains nonfunctional zero-address placeholders.
+Set `BASE_RPC_URL` in `frontend/.env.local` and restart. The server reads `frontend/config/deployment.json`; private keys are never needed by the frontend. See `config/deployment.example.json` for a single venue and `config/deployments.example.json` for a dual deployment. Import both confirmed records to configure the two native venues.
 
 ## Application and adapter boundaries
 
 | Area | Implementation |
 | --- | --- |
-| Live views | `src/fusion/live/LiveApp.tsx`, `LaunchView.tsx`, `components.tsx` |
+| Live views | `src/fusion/StandaloneApp.tsx`, `FusionView.tsx`, `live/OriginalLaunchReview.tsx` |
 | Wallet session and signing | `src/fusion/live/wallet.ts` |
 | Common Fusion operations | `src/fusion/live/backend.ts`, `types.ts`, `units.ts`, `confirmation.ts` |
 | Registry and raw reads | `src/fusion/live/discovery.ts`, `useLiveSnapshot.ts` |
 | Native launch/reward/route adapter | `src/fusion/live/venues/` |
 | Active pool spot valuation (V3 and V4) | `src/fusion/live/valuation.ts` |
 | Fixed deployment and read-only RPC | `app/api/config/`, `app/api/rpc/` |
-| Read-only native launch preparation | The selected venue's `app/api/*/prepare/` route and `src/fusion/live/server/` planner |
-| Native asset search | `app/api/assets/` and the selected `*-index.ts` helper |
+| Read-only native launch preparation | `app/api/clanker/prepare/`, `app/api/bankr/prepare/` and `src/fusion/live/server/` |
+| Native asset search | `app/api/assets/` and `src/fusion/catalog/` |
 | Optional signed IPFS metadata publication | `app/api/metadata/` |
 
 The live UI never obtains transaction amounts from the demo model. Amounts remain `bigint` values in each token's actual decimals. Spot values are in the settlement asset, not automatically dollars. Native search results are candidates; adding one re-reads ERC20 metadata and verifies its route against chain state. Factory registration determines which portfolios appear in Fusion discovery.
@@ -43,8 +43,8 @@ The live UI never obtains transaction amounts from the demo model. Amounts remai
 1. Prepare the exact operation for the connected account, chain, factory and current block.
 2. Review amounts, recipients, allowance requirements, limits, warnings and the simulation result.
 3. Approve bounded amounts if required. Approval does not submit the portfolio operation.
-4. Obtain and review a fresh simulated plan after approval. Launch preparation keeps its mined salt when inputs are unchanged.
-5. Confirm the operation separately in the wallet. Verify the receipt, then reload at or after its block.
+4. The launch wizard and Quick Buy continue from the initiating click after approval. The wallet receives the final transaction after the funded simulation passes. A launch keeps its finalized salt across approval.
+5. After the final wallet confirmation, the app verifies the receipt and refreshes the market and holdings.
 
 Plans are short-lived, retained in memory and checked against the current signer and deployment before submission. Account/network changes invalidate the view. Successful same-call fee replacements reconcile activity; cancellations and different-call replacements do not report the portfolio action as successful.
 

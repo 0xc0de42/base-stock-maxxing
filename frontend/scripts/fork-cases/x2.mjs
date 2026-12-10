@@ -1,3 +1,4 @@
+import { emptyCatalogPage } from "./catalog-fixture.cjs";
 import assert from "node:assert/strict";
 import path from "node:path";
 import { expect } from "@playwright/test";
@@ -55,7 +56,7 @@ await forkCase("X2", "Replace a pending browser Quick Buy with a higher-fee call
       await context.tracing.start({ screenshots: true, snapshots: true });
       try {
         assert.equal((await rpc.getBlock("latest")).hash, approval.blockHash);
-        await tab.route("**/api/assets?**", route => route.fulfill({ json: { assets: [], nextCursor: null } }));
+        await tab.route("**/api/assets?**", emptyCatalogPage);
         await tab.goto(origin.href, { waitUntil: "domcontentloaded" });
         const table = tab.locator("#markets");
         const buy = table.getByRole("button", { name: `Buy ${symbol} · 10`, exact: true });

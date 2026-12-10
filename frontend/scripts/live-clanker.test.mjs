@@ -371,6 +371,21 @@ test("An initial suffix-search retry uses a fresh random range; explicit salt an
   } finally { globalThis.fetch = original; }
 });
 
+test("automatic salt exhaustion gets three distinct ranges and fixed drafts get one attempt", async t => {
+  const ranges = [];
+  t.mock.method(globalThis, "fetch", async (_, init) => {
+    ranges.push(JSON.parse(init.body).draft.venueOptions.miningStartNonce);
+    return Response.json({ error: { code: "SALT_SEARCH_EXHAUSTED", message: "exhausted" } }, { status: 422 });
+  });
+  const context = { manifest, account: A.account }, d = draft();
+  await assert.rejects(() => venue.clankerVenue.prepareLaunch(context, d), /exhausted/);
+  assert.equal(ranges.length, 3);
+  assert.equal(new Set(ranges).size, 3);
+  await assert.rejects(() => venue.clankerVenue.prepareLaunch(context, { ...d, salt: id("fixed") }), /exhausted/);
+  await assert.rejects(() => venue.clankerVenue.prepareLaunch(context, { ...d, venueOptions: { ...d.venueOptions, miningStartNonce: "4" } }), /exhausted/);
+  assert.deepEqual(ranges.slice(3), [undefined, "4"]);
+});
+
 function routeFixture(changes = {}) {
   const abi = AbiCoder.defaultAbiCoder(), key = { currency0: A.quote, currency1: A.token, fee: 0, tickSpacing: 60, hooks: A.hook };
   const poolId = keccak256(abi.encode(["address", "address", "uint24", "int24", "address"], Object.values(key)));

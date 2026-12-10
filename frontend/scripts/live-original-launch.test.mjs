@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { build } from "esbuild";
-import { AbiCoder, Interface, keccak256 } from "ethers";
+import { AbiCoder, Interface, encodeBytes32String, id, keccak256 } from "ethers";
 
 const dir = await mkdtemp(join(process.cwd(), ".original-launch-test-"));
 after(() => rm(dir, { recursive: true, force: true }));
@@ -69,22 +69,24 @@ test("unsupported economics, duplicate assets and unrepresentable allocations fa
 test("approvals reprepare the exact reviewed basket, native salt and deadline without launching", async () => {
   const built = make();
   const salt = "0x" + "ef".repeat(32), deadline = 123456n, account = address(8);
-  const plan = { simulation: "needs-approval", blockers: [], binding: { account }, nativePlan: { launchConfig: { salt, deadline } } };
+  const transaction = { to: address(10), data: "0x1234", value: 0n };
+  const plan = { simulation: "needs-approval", blockers: [], transaction, binding: { account }, nativePlan: { launchConfig: { salt, deadline } } };
   const review = { ...built, plan };
   const calls = [];
   const backend = { approve: async p => { assert.equal(p, plan); calls.push("approve"); },
     prepareLaunch: async (who, draft) => {
       assert.deepEqual(draft, { ...built.draft, salt, deadline }); assert.equal(who, account);
-      calls.push("simulate"); return { simulation: "passed" };
+      calls.push("simulate"); return { simulation: "passed", transaction };
     } };
   const refreshed = await reprepareApprovedLaunch(backend, review);
   assert.deepEqual(calls, ["approve", "simulate"]); assert.equal(refreshed.plan.simulation, "passed");
   await assert.rejects(reprepareApprovedLaunch({ ...backend, approve: async () => { throw Error("User rejected"); } }, review), /User rejected/);
+  await assert.rejects(reprepareApprovedLaunch({ approve: async () => {}, prepareLaunch: async () => ({ transaction: { ...transaction, data: "0x5678" } }) }, review), /terms changed after approval/);
   assert.deepEqual(calls, ["approve", "simulate"]);
 });
 
 test("preparation rejects public chain manifests before reading or submitting", async () => {
-  await assert.rejects(prepareOriginalLaunch({ manifest: { chainId: 8453, venue: "clanker" } }, address(1), form, funding), /local Clanker V5 fork/);
+  await assert.rejects(prepareOriginalLaunch({ manifest: { chainId: 8453, venue: "clanker" } }, address(1), form, funding), /Transactions are disabled/);
 });
 
 test("legacy and typed factory launches recover after reload only with matching receipt-block evidence", async t => {
@@ -96,7 +98,7 @@ test("legacy and typed factory launches recover after reload only with matching 
   const cap = draft.seedShares + 100n;
   const pool = [quote.address, share, 0, 10, address(99)];
   const poolId = keccak256(AbiCoder.defaultAbiCoder().encode(["address", "address", "uint24", "int24", "address"], pool));
-  const event = factory.encodeEventLog(factory.getEvent("PortfolioLaunched"), [creator, createdVault, share, poolId, draft.seedShares, one, "0x" + "00".repeat(32)]);
+  const event = factory.encodeEventLog(factory.getEvent("PortfolioLaunched"), [creator, createdVault, share, poolId, draft.seedShares, one, encodeBytes32String("CLANKER_V5")]);
   const hash = "0x" + "11".repeat(32), blockHash = "0x" + "ab".repeat(32);
   const receipt = { hash, blockNumber: 77, blockHash, to: registry, from: creator, status: 1, logs: [{ address: registry, ...event }] };
   const adapter = address(510);
@@ -108,7 +110,7 @@ test("legacy and typed factory launches recover after reload only with matching 
   let canonicalHash = blockHash;
   const provider = {
     getTransactionReceipt: async () => receipt,
-    getBlock: async () => ({ hash: canonicalHash }), getNetwork: async () => ({ chainId: 31337n }),
+    getBlock: async () => ({ hash: canonicalHash }), getNetwork: async () => ({ chainId: tx.chainId }),
     getTransaction: async () => tx,
     call: async tx => {
       assert.equal(tx.blockTag, 77);
@@ -132,9 +134,13 @@ test("legacy and typed factory launches recover after reload only with matching 
   const plan = { draft, binding: { account: creator },
     nativePlan: { predictedVault: createdVault, predictedToken: share, launchConfig: { maxSupply: cap } } };
   const backend = { provider, manifest: { chainId: 31337, venue: "clanker", settlementToken: quote.address, contracts: { factory: registry, adapter } } };
+  tx.data = factory.encodeFunctionData("createVaultInKind", [draft.basket, config, draft.revenue]);
   await verifyOriginalLaunch(backend, plan, result);
   shortfall = 1n;
-  await assert.rejects(verifyOriginalLaunch(backend, plan, result), /verification failed/);
+  await verifyOriginalLaunch(backend, plan, result);
+  const wrongBasket = { ...draft.basket, amounts: draft.basket.amounts.map(a => a + 1n) };
+  tx.data = factory.encodeFunctionData("createVaultInKind", [wrongBasket, config, draft.revenue]);
+  await assert.rejects(verifyOriginalLaunch(backend, plan, result), /input verification failed/);
 
   const activityFile = join(dir, "activity.mjs");
   await build({ entryPoints: ["src/fusion/live/activity.ts"], outfile: activityFile, bundle: true, format: "esm", platform: "node", packages: "external" });
@@ -158,7 +164,7 @@ test("legacy and typed factory launches recover after reload only with matching 
     assert.equal(await refresh(), "mined", "missing calldata");
     tx.data = data;
     shortfall = 1n;
-    assert.equal(await refresh(), "mined", "collateral differs");
+    await verifyOriginalLaunch(backend, plan, result);
     shortfall = 0n;
     tx.from = address(999);
     assert.equal(await refresh(), "mined", "wrong transaction sender");
@@ -171,5 +177,54 @@ test("legacy and typed factory launches recover after reload only with matching 
     }
     assert.equal(await refresh(), "confirmed");
     assert.deepEqual(Object.keys(readActivity(activityKey(...scope))[0]).sort(), ["at", "block", "hash", "kind", "status"]);
+  }
+  // Recovery on Base is read-only and remains available even when writes are disabled.
+  tx.chainId = 8453n;
+  backend.manifest.chainId = 8453;
+  backend.manifest.venue = "bankr";
+  backend.manifest.executionEnabled = false;
+  const bankrEvent = factory.encodeEventLog(factory.getEvent("PortfolioLaunched"),
+    [creator, createdVault, share, poolId, draft.seedShares, one, id("BANKR_NATIVE")]);
+  receipt.logs = [{ address: registry, ...bankrEvent }];
+  recordLaunchProgress(8453, registry, creator, "create", { hash });
+  await reconcileActivity(backend, 8453, registry, creator);
+  assert.equal(readActivity(activityKey(8453, registry, creator))[0].status, "confirmed");
+});
+
+test("Bankr original form maps fee units and allows a zero native buy budget", () => {
+  const built = buildOriginalLaunch(form, { ...funding, reserveBudget: "0" }, quote, 2000000000n * one, priced, "bankr");
+  assert.equal(built.draft.quoteBudget, 0n);
+  assert.equal(built.draft.venueOptions.buyFeePips, 20000);
+  assert.equal(built.draft.venueOptions.sellFeePips, 35000);
+  assert.equal(built.draft.venueOptions.holdersBps, 1000);
+  assert.equal(built.draft.venueOptions.poolShares, (built.draft.seedShares - built.draft.minCreatorShares).toString());
+  assert.equal(built.minimumHolding, 0n);
+  assert.throws(() => make(form, { ...funding, reserveBudget: "0" }), /budget/);
+});
+
+test("Bankr issues the selected creator allocation independently of swap slippage", () => {
+  const { draft } = buildOriginalLaunch({ ...form, creatorShares: "2" }, { ...funding, minimumCreatorShares: "1.9", reserveBudget: "0" },
+    quote, 2000000000n * one, priced, "bankr");
+  assert.equal(draft.venueOptions.poolShares, (draft.seedShares - 2n * one).toString());
+  assert.equal(draft.minCreatorShares, 19n * one / 10n);
+  assert.equal(draft.quoteBudget, 0n);
+});
+
+test("each native venue preserves sorted mixed typed routes and reviewed basket amounts", () => {
+  const assets = priced.slice(0, 2).map((asset, i) => ({
+    ...asset,
+    typedRoute: i === 0 ? { kind: "v4", pools: asset.executionRoute } :
+      { kind: "v3", tokens: [quote.address, asset.token.address], fees: [500] },
+    executionRoute: i === 0 ? asset.executionRoute : null,
+  }));
+  const mixed = { ...form, picks: [
+    { asset: assets[1].token.address, weight: "70" }, { asset: assets[0].token.address, weight: "30" },
+  ] };
+  for (const venue of ["bankr", "clanker"]) {
+    const nativeFunding = { ...funding, reserveBudget: venue === "bankr" ? "0" : funding.reserveBudget };
+    const { draft } = buildOriginalLaunch(mixed, nativeFunding, quote, 2000000000n * one, assets, venue);
+    assert.deepEqual(draft.basket.assets, assets.map(asset => asset.token.address));
+    assert.deepEqual(draft.basket.amounts, [15n, 35_000_000n]);
+    assert.deepEqual(draft.basket.executionRoutes, assets.map(asset => asset.typedRoute));
   }
 });

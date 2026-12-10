@@ -2,7 +2,7 @@
 
 ## One product model, independent native implementations
 
-The repository contains Fusion accounting and execution contracts alongside the Clanker integration. `selectedVenue.ts` fixes the frontend adapter at build time; `config/venue.json`, the imported manifest and on-chain wiring must agree.
+The confirmed deployment configuration selects native portfolios or the deposit index. In native mode the app creates a backend for each configured factory, reads both registries at a common block and selects the adapter by market ownership. The wizard’s venue choice applies to the portfolio being created. Source metadata identifies candidate constituents, and the selected executor determines how they can be purchased.
 
 The original frontend already separated demo networking and UI transformations, but its data model included simulated balances, constant-product estimates and dollar-valued numbers. Those are not a valid on-chain interface for native V4 pools. The integrated live views use a dedicated exact-amount model under `src/fusion/live`. Existing brand, components and the complete original demo remain available. This keeps the existing design reviewable without treating demo calculations as transaction quotes.
 
@@ -28,7 +28,7 @@ The native public catalog supplies display candidates only. The frontend reads a
 
 ## Persistent user state and server state
 
-Favorites, drafts and submitted transaction hashes are browser-local and keyed by chain, factory and account. Stored basket decimals/routes are re-read; authorization signatures are not persisted. Account switches unmount in-flight UI scopes and cannot apply their completion to another account. Receipt status is checked on reopening activity; full historical activity requires an indexer.
+Submitted transaction hashes are browser-local and scoped to chain, owning factory and account. Launch drafts use the configured deployment set and wallet scope so users can switch native venues without re-entering their baskets. Stored basket decimals/routes are re-read; authorization signatures are not persisted. Account switches unmount in-flight UI scopes and cannot apply their completion to another account. Receipt status is checked on reopening activity; full historical activity requires an indexer.
 
 The Node server holds no signing key. Its routes read deployment configuration, proxy bounded read RPC, prepare native launches, search the native catalog and optionally publish signed metadata JSON. Deploy it as a Node application; a static HTML export cannot serve these endpoints. Provider caching, distributed rate limits and historical indexing belong in the deployment's infrastructure layer.
 

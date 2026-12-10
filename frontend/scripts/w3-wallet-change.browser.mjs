@@ -1,3 +1,5 @@
+import { emptyCatalogPage } from "./fork-cases/catalog-fixture.cjs";
+import { readFixtureConfig } from "./fork-cases/config.mjs";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -33,7 +35,8 @@ const report = {
 };
 let browser;
 try {
-  const { configured, manifest, localWalletRpc } = await (await fetch(new URL("api/config", origin))).json();
+  const { configured, manifest, localWalletRpc } = await readFixtureConfig(origin);
+  Object.assign(report, { venue: manifest.venue, factory: manifest.contracts.factory });
   assert(configured && manifest.quickBuyRouter && manifest.usdtRouter);
   assert.equal(new URL(localWalletRpc).href, local.href);
   const [localNet, otherNet, localNode] = await Promise.all([read.getNetwork(), other.getNetwork(), read.send("anvil_nodeInfo", [])]);
@@ -76,7 +79,7 @@ try {
       assert(leg.before.original.usdcRaw >= spend);
       const otherStart = await other.getBlock("latest");
       leg.alternateStart = blockId(otherStart);
-      await page.route("**/api/assets?**", route => route.fulfill({ json: { assets: [], nextCursor: null } }));
+      await page.route("**/api/assets?**", emptyCatalogPage);
       // Keep the original (successful) receipt on the wire until the real
       // wallet event has reached the app. No mining or receipt is simulated.
       await page.route("**/api/rpc", async route => {

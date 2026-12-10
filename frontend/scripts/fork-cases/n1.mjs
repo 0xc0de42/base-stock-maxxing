@@ -34,10 +34,10 @@ await forkCase("N1", "Launch child A, then launch parent B with an in-kind depos
       }
       return plan;
     } };
-    const backend = new qa.lib.LiveBackend(manifest, qa.rpc, () => browserProvider.getSigner(wallet.account), venue);
+    const backend = new qa.lib.LiveBackend(manifest, qa.rpc, () => browserProvider.getSigner(wallet.account), venue, qa.deployments);
 
     try {
-      const { child, parent } = await launchNestedFixture({ ...qa, backend: () => backend });
+      const { child, parent } = await launchNestedFixture({ ...qa, backend: i => i === 2 ? backend : qa.backend(i) });
       assert(parent.launch.blockNumber > child.launch.blockNumber);
       const share = new Contract(child.launch.createdToken, sharesAbi, app);
       const vault = new Contract(parent.launch.createdVault, vaultAbi, app);

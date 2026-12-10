@@ -1,3 +1,4 @@
+import { emptyCatalogPage } from "./catalog-fixture.cjs";
 import assert from "node:assert/strict";
 import path from "node:path";
 import { expect } from "@playwright/test";
@@ -24,6 +25,9 @@ await forkCase("M3", "Interrupt pool swap-history reads while spot reads succeed
     let tradedMarket, emptyMarket;
     try {
       [tradedMarket, emptyMarket] = await Promise.all([market(populated), market(empty)]);
+      for (const { symbol, reference } of [tradedMarket, emptyMarket]) {
+        assert(reference.liquidity > 0n, symbol + " needs active liquidity for a visible spot price");
+      }
     } catch (error) {
       result.status = "blocked";
       throw new Error("Independent fork reference unavailable: " + error.message);
@@ -34,7 +38,7 @@ await forkCase("M3", "Interrupt pool swap-history reads while spot reads succeed
     Object.assign(result, { account: null, historyRequests: [], actual: {} });
     const tab = await page();
     await tab.setViewportSize({ width: 1440, height: 1000 });
-    await tab.route("**/api/assets?**", route => route.fulfill({ json: { assets: [], nextCursor: null } }));
+    await tab.route("**/api/assets?**", emptyCatalogPage);
     const poolIds = [tradedMarket, emptyMarket].map(market => market.reference.poolId);
     const unavailable = new Set(poolIds);
     await tab.route("**/api/rpc", async route => {

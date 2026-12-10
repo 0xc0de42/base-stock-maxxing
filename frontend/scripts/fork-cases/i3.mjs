@@ -1,3 +1,4 @@
+import { emptyCatalogPage } from "./catalog-fixture.cjs";
 import assert from "node:assert/strict";
 import path from "node:path";
 import { expect } from "@playwright/test";
@@ -20,6 +21,14 @@ await forkCase("I3", "Review a USDT redemption, execute a constituent sale from 
   async qa => {
     const { rpc, app, manifest, origin, dir, result } = qa;
     const owner = await qa.signer(2), mover = await qa.signer(3);
+    if (manifest.venue === "bankr") {
+      // Buy enough of the constituent for the mover's later sale to cross
+      // the slippage floor on the seeded Bankr curve.
+      const fill = await qa.lib.runQuickBuy(qa.backend(2), {
+        account: owner.address, token: underlying, amountIn: 100_000_000n, slippageBps: 100
+      });
+      result.funding = { hash: fill.hash, block: fill.blockNumber, received: fill.received };
+    }
     const { launch } = await launchFixture(qa, { form: { name: "QA Slippage Basket", symbol: "QASLIP", nav: "0.000000001",
       picks: [{ asset: underlying, weight: "100" }] }, funding: { mode: "inKind" } });
     const vault = new Contract(launch.createdVault, vaultAbi, app);
@@ -70,7 +79,7 @@ await forkCase("I3", "Review a USDT redemption, execute a constituent sale from 
     const panel = tab.locator("section").filter({ has: tab.getByRole("heading", { name: "USDT deposit and withdrawal" }) }).last();
     const button = name => panel.getByRole("button", { name, exact: true });
     try {
-      await tab.route("**/api/assets?**", route => route.fulfill({ json: { assets: [], nextCursor: null } }));
+      await tab.route("**/api/assets?**", emptyCatalogPage);
       await tab.goto(origin.href, { waitUntil: "domcontentloaded" });
       await tab.getByRole("button", { name: "Connect wallet", exact: true }).first().click();
       await tab.getByRole("button", { name: "Open QASLIP", exact: true }).first().click();

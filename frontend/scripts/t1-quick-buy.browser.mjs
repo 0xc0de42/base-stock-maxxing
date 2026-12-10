@@ -1,3 +1,4 @@
+import { readFixtureConfig } from "./fork-cases/config.mjs";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
@@ -41,7 +42,8 @@ const report = {
 const blockId = ({ number, hash }) => ({ number, hash });
 let browser, context, page;
 try {
-  const { configured, manifest, localWalletRpc } = await (await fetch(new URL("/api/config", origin))).json();
+  const { configured, manifest, localWalletRpc } = await readFixtureConfig(origin);
+  Object.assign(report, { venue: manifest.venue, factory: manifest.contracts.factory });
   assert(configured);
   assert.equal(new URL(localWalletRpc).href, walletUrl.href);
   assert.equal(manifest.chainId, 31337);

@@ -5,7 +5,7 @@ import { buildSync } from "esbuild";
 const require = createRequire(import.meta.url);
 const code = buildSync({ entryPoints: [new URL("../src/fusion/live/useBasketEligibility.ts", import.meta.url).pathname],
   bundle: true, platform: "node", format: "cjs", write: false,
-  external: ["ethers", "react", "./venues/clanker-eligibility", "./basketRoutes"] }).outputFiles[0].text;
+  external: ["ethers", "react", "./venues/constituent", "./basketRoutes"] }).outputFiles[0].text;
 const token = "0x9999999999999999999999999999999999999999";
 const usdc = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
 const block = { number: 12, hash: "0xabc", timestamp: 1 };
@@ -14,7 +14,7 @@ function fixture({ version = 2, provenance = true, direct = false, valid = true,
   const loaded = { exports: {} };
   const backend = { manifest: { executionVersion: version, settlementToken: usdc, contracts: { executor: token } }, provider: { getBlock: async () => block } };
   const fakeRequire = name => {
-    if (name === "./venues/clanker-eligibility") return { assessClankerConstituent: async () => {
+    if (name === "./venues/constituent") return { assessConstituent: async () => {
       reads++; active++; maximum = Math.max(maximum, active);
       await new Promise(resolve => setTimeout(resolve, 5)); active--;
       if (!provenance) throw new Error("Unregistered token");

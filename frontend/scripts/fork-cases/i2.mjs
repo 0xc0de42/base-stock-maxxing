@@ -1,3 +1,4 @@
+import { emptyCatalogPage } from "./catalog-fixture.cjs";
 import assert from "node:assert/strict";
 import path from "node:path";
 import { expect } from "@playwright/test";
@@ -28,7 +29,11 @@ await forkCase("I2", "Deposit USDT for exact shares from a noncreator wallet, th
   async qa => {
     const { app, rpc, manifest, result, origin, dir } = qa;
     const { launch, creator } = await launchFixture(qa, { form: { name: "I2 USDT round trip", symbol,
-      seed: "999000000", nav: "0.00000001" } });
+      seed: "999000000", nav: "0.00000001",
+      ...(qa.deployments.length > 1 && { picks: [
+        { asset: "0xc6113b61cCf7184C44C12016E6739ac40f48CcCC", weight: "99" },
+        { asset: "0x7da8dE695e6fC0A8e53e764108f613896912E9B2", weight: "1" }
+      ] }) } });
     const vault = new Contract(launch.createdVault, vaultAbi, app);
     const share = new Contract(launch.createdToken, erc, app);
     const usdt = new Contract(getAddress(route.usdt), erc, app);
@@ -200,7 +205,7 @@ await forkCase("I2", "Deposit USDT for exact shares from a noncreator wallet, th
     }
 
     try {
-      await tab.route("**/api/assets?**", route => route.fulfill({ json: { assets: [], nextCursor: null } }));
+      await tab.route("**/api/assets?**", emptyCatalogPage);
       await tab.goto(origin.href, { waitUntil: "domcontentloaded" });
       await tab.getByRole("button", { name: "Open " + symbol, exact: true }).first().click();
       const mint = await execute(true);

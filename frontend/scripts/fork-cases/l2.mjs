@@ -29,7 +29,7 @@ await forkCase("L2", "Launch a two-constituent basket from USDC using the review
     const wallet = await installWallet(tab, qa, 2, [cash.target, factory]);
     const creator = wallet.account;
     const browserWallet = new BrowserProvider({ request: args => tab.evaluate(args => window.ethereum.request(args), args) }, undefined, { cacheTimeout: -1 });
-    const backend = new lib.LiveBackend(manifest, rpc, () => browserWallet.getSigner(creator), qa.backend(2).venue);
+    const backend = new lib.LiveBackend(manifest, rpc, () => browserWallet.getSigner(creator), qa.backend(2).venue, qa.deployments);
     const market = tab.locator("#markets").getByRole("button", { name: "Open " + symbol, exact: true });
     const live = tab.locator("[data-live-block]");
     async function balances(block) {
@@ -42,13 +42,12 @@ await forkCase("L2", "Launch a two-constituent basket from USDC using the review
       result.before = await balances(await rpc.getBlockNumber());
       result.settlement = { address: cash.target, decimals: Number(await cash.decimals()) };
       assert.equal(result.settlement.decimals, 6);
-      let catalog = [];
-      await tab.route("**/api/assets?**", route => route.fulfill({ json: { assets: catalog, nextCursor: null, incomplete: false } }));
       await tab.goto(origin.href, { waitUntil: "domcontentloaded" });
       await expect(live).toHaveAttribute("data-live-block", String(result.before.block), { timeout: 60000 });
       await expect(market).toHaveCount(0);
       const { launch, review } = await launchFixture({ ...qa, backend: () => backend }, { form: { name, symbol } });
-      const reviewed = registry.interface.decodeFunctionData("createVaultWithQuote", review.plan.transaction.data);
+      const method = manifest.executionVersion === 2 ? "createVaultWithRoutes" : "createVaultWithQuote";
+      const reviewed = registry.interface.decodeFunctionData(method, review.plan.transaction.data);
       const { b: basket, c: config, maxQuote } = reviewed;
       const token = launch.createdToken, vault = new Contract(launch.createdVault, vaultArtifact.abi, app);
       const at = { blockTag: launch.blockNumber };
@@ -102,7 +101,7 @@ await forkCase("L2", "Launch a two-constituent basket from USDC using the review
       assert.equal(paidToManager.length, basket.assets.length);
       result.constituents = [];
       for (const [i, asset] of basket.assets.entries()) {
-        const route = basket.routes[i].map(keyOf);
+        const route = (method === "createVaultWithRoutes" ? basket.routes[i].v4 : basket.routes[i]).map(keyOf);
         assert(route.length > 0);
         assert.deepEqual(route, review.rows[i].executionRoute.map(keyOf));
         assert.deepEqual(route, (await vault.route(asset, at)).map(keyOf));
@@ -134,37 +133,32 @@ await forkCase("L2", "Launch a two-constituent basket from USDC using the review
       const refundRaw = moved(factory, creator), spentRaw = result.before.usdcRaw - result.after.usdcRaw;
       assert.equal(moved(creator, factory), maxQuote);
       assert.equal(result.before.factoryUsdcRaw, result.after.factoryUsdcRaw);
-      assert(launchFundingRaw > 0n && launchFundingRaw <= config.quoteBudget);
+      assert(launchFundingRaw <= config.quoteBudget);
+      if (manifest.venue === "clanker") assert(launchFundingRaw > 0n);
       assert(basketSpendRaw > 0n && basketSpendRaw <= review.basketCap);
       assert.equal(spentRaw, basketSpendRaw + launchFundingRaw);
       assert.equal(spentRaw, maxQuote - refundRaw);
       const [reserveSwap] = swaps.filter(s => s.id === registration.poolId);
-      assert(reserveSwap);
+      assert.equal(!!reserveSwap, launchFundingRaw > 0n);
       const reserveKey = keyOf(await vault.pool(at));
-      const reservePoolInputRaw = -(reserveKey.currency0 === cash.target ? reserveSwap.amount0 : reserveSwap.amount1);
-      assert(reservePoolInputRaw > 0n && reservePoolInputRaw <= launchFundingRaw);
+      const reservePoolInputRaw = reserveSwap ? -(reserveKey.currency0 === cash.target ? reserveSwap.amount0 : reserveSwap.amount1) : 0n;
+      assert(reservePoolInputRaw <= launchFundingRaw);
+      if (reserveSwap) assert(reservePoolInputRaw > 0n);
       const gasWei = sum(requests.map(r => r.gasFeeWei));
-      const nativeLaunchFeeWei = await new Contract(manifest.native.factory, ["function nativeLaunchFee() view returns(uint256)"], app).nativeLaunchFee(at);
+      const nativeLaunchFeeWei = manifest.venue === "bankr" ? 0n : await new Contract(manifest.native.factory, ["function nativeLaunchFee() view returns(uint256)"], app).nativeLaunchFee(at);
       assert.equal(requests[0].nativeValueWei, 0n);
       assert.equal(requests[1].nativeValueWei, review.plan.transaction.value);
       assert.equal(requests[1].nativeValueWei, nativeLaunchFeeWei);
       assert.equal(result.before.nativeWei - result.after.nativeWei, gasWei + nativeLaunchFeeWei);
       result.actual = { spentRaw, basketSpendRaw, launchFundingRaw, refundRaw, reservePoolInputRaw,
-        reserveInputFeeRaw: launchFundingRaw - reservePoolInputRaw, reserveLpFeePips: reserveSwap.fee, gasWei, nativeLaunchFeeWei };
+        reserveInputFeeRaw: launchFundingRaw - reservePoolInputRaw, reserveLpFeePips: reserveSwap?.fee ?? 0n, gasWei, nativeLaunchFeeWei };
 
-      // Include the locally launched token in both discovery sources. The other catalog
-      // row confirms the browser has merged the feed before checking the new market count.
-      const catalogEntry = { token, name, symbol, factory: manifest.native.factory, version: "v5",
-        poolId: registration.poolId, txHash: launch.hash, quote: cash.target };
-      const control = review.rows[0].token;
-      catalog = [catalogEntry, { token: control.address, name: control.name, symbol: control.symbol, version: "v5", factory: manifest.native.factory }];
       await tab.reload({ waitUntil: "domcontentloaded" });
-      await expect(tab.locator("#markets").getByRole("button", { name: "Open " + control.symbol, exact: true })).toBeVisible({ timeout: 60000 });
       await expect(market).toHaveCount(1, { timeout: 60000 });
       const row = market.locator("xpath=ancestor::li");
       await expect(row.getByText(name, { exact: true })).toBeVisible();
       await expect(live).toHaveAttribute("data-live-block", String(launch.blockNumber));
-      result.discovery = { catalogCandidate: catalogEntry, catalogControl: control.address, before: 0, count: await market.count(), snapshotBlock: Number(await live.getAttribute("data-live-block")), text: await row.innerText() };
+      result.discovery = { factory, before: 0, count: await market.count(), snapshotBlock: Number(await live.getAttribute("data-live-block")), text: await row.innerText() };
       await row.screenshot({ path: path.join(dir, "discovery.png") });
       await market.click();
       await expect(tab.getByText(token, { exact: true })).toBeVisible();

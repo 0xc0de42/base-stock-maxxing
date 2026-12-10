@@ -7,6 +7,7 @@ import { createRequire } from "node:module";
 import { build } from "esbuild";
 import { chromium } from "@playwright/test";
 import { JsonRpcProvider } from "ethers";
+import { readFixtureConfig } from "./config.mjs";
 import pin from "../../../contracts/config/base-fork.json" with { type: "json" };
 
 const frontend = fileURLToPath(new URL("../../", import.meta.url));
@@ -16,10 +17,27 @@ const json = value => JSON.stringify(value, (_, v) => typeof v === "bigint" ? v.
 export async function loadLiveLibrary() {
   const { outputFiles } = await build({ bundle: true, platform: "node", format: "cjs", packages: "external", write: false,
     stdin: { resolveDir: frontend, contents: ["backend", "originalLaunch", "launchReceipt", "units", "valuation",
-      "venues/clanker", "quickBuy", "demoPopulation"].map(name => 'export * from "./src/fusion/live/' + name + '";').join("\n") } });
+      "venues/clanker", "venues/bankr", "quickBuy", "demoPopulation"].map(name => 'export * from "./src/fusion/live/' + name + '";').join("\n") } });
   const mod = { exports: {} };
   Function("require", "module", "exports", outputFiles[0].text)(require, mod, mod.exports);
   return mod.exports;
+}
+
+export function forkVenueAdapter(lib, id, origin) {
+  const adapter = id === "bankr" ? lib.bankrVenue : lib.clankerVenue;
+  return {
+    ...adapter,
+    async prepareLaunch(context, draft) {
+      for (let attempt = 1; ; attempt++) {
+        try {
+          return await adapter.prepareLaunch(context, draft, new URL(`/api/${id}/prepare`, origin).href);
+        } catch (error) {
+          if (attempt >= 4 || error.code !== "CLANKER_LIMIT") throw error;
+          await new Promise(resolve => setTimeout(resolve, 60000));
+        }
+      }
+    }
+  };
 }
 
 function local(value) {
@@ -40,7 +58,8 @@ export async function forkCase(id, action, expected, run) {
     revision: execFileSync("git", ["rev-parse", "HEAD"], { cwd: frontend, encoding: "utf8" }).trim() };
   let snapshot, browser;
   try {
-    const { configured, manifest, localWalletRpc } = await (await fetch(new URL("/api/config", origin))).json();
+    const { configured, manifest, deployments, localWalletRpc } = await readFixtureConfig(origin);
+    Object.assign(result, { venue: manifest.venue, factory: manifest.contracts.factory });
     assert(configured && manifest.chainId === pin.chainId && local(localWalletRpc).href === walletUrl.href);
     assert.equal((await rpc.getNetwork()).chainId, BigInt(pin.chainId));
     assert.equal((await rpc.send("anvil_nodeInfo", [])).forkConfig?.forkBlockNumber, pin.blockNumber);
@@ -54,19 +73,12 @@ export async function forkCase(id, action, expected, run) {
     await rpc.send("evm_setNextBlockTimestamp", [tip.timestamp + 1]);
     await rpc.send("evm_mine", []);
     const lib = await loadLiveLibrary();
-    const venue = { ...lib.clankerVenue, async prepareLaunch(context, draft) {
-      for (let attempt = 1; ; attempt++) {
-        try {
-          return await lib.clankerVenue.prepareLaunch(context, draft, new URL("/api/clanker/prepare", origin).href);
-        } catch (error) {
-          if (attempt >= 4) throw error;
-          if (error.code === "CLANKER_LIMIT") await new Promise(resolve => setTimeout(resolve, 60000));
-          else if (error.code !== "SALT_SEARCH_EXHAUSTED" || draft.salt) throw error;
-        }
-      }
-    } };
     const signer = i => rpc.getSigner(i);
-    const backend = i => new lib.LiveBackend(manifest, rpc, () => signer(i), venue);
+    const backend = (i, id = manifest.venue) => {
+      const deployment = deployments.find(d => d.venue === id);
+      assert(deployment, "Missing QA deployment for " + id);
+      return new lib.LiveBackend(deployment, rpc, () => signer(i), forkVenueAdapter(lib, id, origin), deployments);
+    };
     async function page() {
       browser ??= await chromium.launch();
       const context = await browser.newContext();
@@ -74,7 +86,7 @@ export async function forkCase(id, action, expected, run) {
       tab.setDefaultTimeout(60000);
       return tab;
     }
-    await run({ origin, dir, manifest, rpc, app, result, lib, signer, backend, page });
+    await run({ origin, dir, manifest, deployments, rpc, app, result, lib, signer, backend, page });
     if (result.status !== "blocked") result.status = "passed";
   } catch (error) {
     result.error = error instanceof Error ? error.message : String(error);
