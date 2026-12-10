@@ -65,8 +65,8 @@ cases and 18 tooling cases. Added preparation coverage includes:
 
 Run `npm run validate` for strict checks, contract validation, inventory-checked
 unit suites, local Clanker/Bankr lifecycle integrations and the production build.
-See [the testing guide](../testing/README.md) for browser and fork fixtures, and
-`sh docker/smoke.sh` for isolated Compose startup/recreation checks.
+See the root README for browser and fork fixtures, and `sh docker/smoke.sh` for
+isolated Compose startup/recreation checks.
 
 The CI matrix covers Node 22 and 24 on Ubuntu and macOS. Adding a matrix is not
 proof of an actual Mac run. Archive-provider fork scenarios remain explicit

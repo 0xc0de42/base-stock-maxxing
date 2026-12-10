@@ -45,7 +45,7 @@ export async function populateIndexDemo(
       throw new Error(
         "Population runner is already active or its lock survived a forced stop: " +
           lock +
-          ". Stop the runner before recovering its lock; see docker/README.md.",
+          ". Stop the runner before recovering its lock; see the root README.",
       );
     throw error;
   }

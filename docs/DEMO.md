@@ -6,7 +6,7 @@ never send real funds to these addresses on any network.
 
 ## Start with Docker Compose
 
-Follow [the Docker guide](../docker/README.md) to configure the archive RPC in
+Follow the root README's Docker operations section to configure the archive RPC in
 an ignored root .env, then run:
 
 ```sh

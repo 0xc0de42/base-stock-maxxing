@@ -226,6 +226,7 @@ No public-chain deployment or funding transaction was performed. Validation uses
 ## Further reading
 
 - [Frontend setup and interface](../frontend/README.md)
+- [Backend and tooling boundaries](../backend/README.md)
 - [Integration architecture and extension points](../frontend/docs/LIVE-INTEGRATION.md)
 - [Clanker frontend/native details](../frontend/docs/CLANKER-INTEGRATION.md)
 - [Contract feature parity](../contracts/docs/PARITY.md)

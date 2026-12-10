@@ -254,7 +254,7 @@ Acceptance: successful operations change the expected balances/accounting; unaut
 
 ### 2026-12-09 — Original H0/L2 browser baseline
 
-- **Evidence:** desktop and mobile screenshots, capture script and behavior notes in [the UI baseline](../../../frontend/docs/ui-baseline/README.md), captured from commit `7db961c` with deterministic catalog rows and the original demo runtime.
+- **Evidence:** desktop and mobile screenshots, capture script and behavior notes in `frontend/docs/ui-baseline/`, captured from commit `7db961c` with deterministic catalog rows and the original demo runtime.
 - **Checks:** original discovery and favorites, picker tabs/columns, search, selection and weight persistence across tabs and reload. The 390 px picker already clips its trailing tab in the original layout.
 
 ### 2026-12-09 — All Base Clanker generations as collateral

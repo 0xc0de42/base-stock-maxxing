@@ -36,7 +36,7 @@ sh docker/demo.sh stop    # Preserve the chain and journals
 ```
 
 See [Demo setup](docs/DEMO.md) for addresses, public test keys, reports and reset
-behavior, and [Docker operations](docker/README.md) for ports and project volumes.
+behavior, and the Docker operations section below for ports and project volumes.
 Existing random-account demos require a fresh Compose project; preserve the old
 volumes and choose a new `COMPOSE_PROJECT_NAME` in `.env`.
 
@@ -77,8 +77,8 @@ npm run validate      # Contracts, frontend, local chain integration and build
 ```
 
 [Development and deployment](docs/DEVELOPMENT.md) covers manual deployments,
-legacy native models and wallet setup. [Testing](docs/testing/README.md) explains
-which checks need isolated forks, configured fixtures or a running browser app.
+legacy native models and wallet setup. The testing section below explains which
+checks need isolated forks, configured fixtures or a running browser app.
 
 ## Repository layout
 
@@ -96,5 +96,141 @@ and has its own lockfile. `npm run setup` installs all three packages. Root
 `node_modules` is now intentional; no package relies on a global installation.
 Generated results, caches, local state and secrets are ignored by Git and Docker.
 
-See the [documentation index](docs/README.md), [open work](docs/OPEN-WORK.md),
-and [TypeScript migration notes](docs/maintenance/TYPESCRIPT-MIGRATION.md).
+## Docker operations
+
+Docker Desktop is supported on Apple Silicon and Intel Macs; Linux Docker
+Engine with Compose v2 is supported as well. Node, npm and Foundry run inside
+the image. The containers share Anvil's network namespace, and the published
+ports bind to loopback only.
+
+Copy `.env.example` to `.env` only when a root `.env` does not already exist.
+Set `BASE_FORK_UPSTREAM_RPC_URL` to an archive-capable Base RPC serving block
+68001374, then run:
+
+```sh
+sh docker/demo.sh start
+sh docker/demo.sh logs
+sh docker/demo.sh verify
+```
+
+The defaults are app port `3000`, RPC port `8545`, 96 historical portfolios,
+the bundled 96-image catalog, and zero additional live portfolios. Change both
+ports with `DEMO_APP_PORT` and `DEMO_RPC_PORT`. For a parallel instance use a
+new `COMPOSE_PROJECT_NAME` and, for example, ports `13000` and `18545`.
+Existing named volumes are preserved by `stop`; `reset` deletes the selected
+Compose project's disposable volumes. A successful `bootstrap` or `populate`
+service exits with code 0 while Anvil and the frontend remain running.
+
+The demo seeds 20 public development accounts with 1,000 ETH, 1,000,000 USDC,
+1,000,000 USDT and 100 WETH each. The keys are intentionally public and must
+only be used on the local fork. The population journal is resumable and refuses
+to replay uncertain transactions, changed fork blocks, or mismatched image
+catalogs. `sh docker/smoke.sh` exercises fresh startup, metadata persistence,
+asset transfers, full recreation and a no-refill fingerprint.
+
+`DEMO_HISTORY` accepts 2–1000, `DEMO_LIVE_COUNT` adds one portfolio per minute
+or accepts `continuous`, and `DEMO_LIVE_BUDGET` caps continuous mode. Large
+runs can exhaust pinned pool liquidity. `DEMO_IMAGES=none` resumes an older
+image-free journal. Images are a fixed CoinGecko pump.fun-category snapshot,
+stored under `frontend/public/demo-images/` with source metadata and SHA-256
+checksums in `frontend/config/demo-images.json`; refresh only before a new run
+with `npm --prefix frontend run demo:images`.
+
+For host mode, install Node 22–24 and Anvil v1.5.1, then run `npm run setup`
+and `npm run demo:local`. State is stored in `.demo-local/`; use separate ports
+when running beside Compose. `npm run demo:local -- verify` checks the same
+deployment, receipts, balances, journals and app/RPC head agreement.
+
+## Testing and evidence
+
+The main checks are:
+
+```sh
+npm run test:frontend
+npm run test:tooling
+npm run repo:check
+npm run validate
+```
+
+The frontend suite covers unit and browser regressions; tooling covers demo
+funding, journals, loaders, runtime failures and test inventory. Local chain
+integration covers both native venues, while fork scenarios are explicit
+opt-in checks through `npm run qa:fork -- --help`. Install Playwright browsers
+with `npx playwright install chromium` when needed. Raw screenshots, traces,
+receipts and logs belong in ignored `test-results/` or CI artifacts.
+
+The TypeScript migration uses strict `tsconfig.tools.json`, pinned Node 22–24
+support, `.mts` ESM and `.cts` CommonJS entrypoints, and the registered loader
+in `scripts/register.mjs`. The pinned provenance planner and archived
+investigations remain JavaScript by design. See
+[TypeScript migration notes](docs/maintenance/TYPESCRIPT-MIGRATION.md).
+
+The checked-in test inventories cover frontend, demo and tooling files, cases,
+skips and todos. Compatibility fixture `tests/fixtures/tooling/funding-v1.json`
+freezes the prior funding format and must not be regenerated from the current
+producer. Historical investigations under `tests/archive` are evidence only;
+extract reusable assertions into maintained fork or browser fixtures before
+reviving them. The original H0/L2 screenshots are historical UI context, not a
+current visual baseline.
+
+The historical H0/L2 capture recorded a desktop 1440×1000 and mobile 390×844
+Discover and `02 Vault` flow: hero and Community markets, wallet connection and
+Favorites, the All/Selected/Clanckr/Trending picker tabs, sortable MCap, and a
+20% KESTREL selection surviving a FERN search, Selected view and reload. It was
+captured from commit `7db961ca04a61b0ad799d8a7c38a274cca812569` with a fixed
+clock and synthetic catalog response. Reproduce it only from a detached
+historical worktree; the capture script and PNGs remain under
+`frontend/docs/ui-baseline/`.
+
+`funding-v1.json` contains twenty intentionally public Hardhat accounts, four
+decimal-string asset allocations and 62 synthetic receipt references. It is
+replayed through the production verifier with a read-only provider. A schema
+change must retain the fixture and add an explicit migration or rejection test.
+Archived investigations may depend on historical ports, wallets, ignored
+results, absolute Anvil paths or prior chain state; they are not supported as
+fresh-clone entrypoints. One archived launch-funding flow targets removed UI and
+must remain archived rather than weakening its assertions.
+
+## Architecture and roadmap
+
+Current architecture, routing, open work, development commands, demo account
+records and deployment details live under `docs/architecture/`, `docs/OPEN-WORK.md`,
+`docs/DEVELOPMENT.md`, `docs/DEMO.md`, `docs/PARITY.md`, `docs/CLANKER.md` and
+`docs/BANKR.md`. Historical plans remain under `docs/archive/`.
+
+The active roadmap is organized around shared contracts, data aggregation, the
+HTTP API, wallet sessions and WebSockets, transaction preparation/tracking, and
+the UI refactor. Each screen must preserve partial data, expose retryable
+outages, bind reviews to account/chain/block, and retain transaction hashes
+across reloads. The proposed backend is a TypeScript service with typed
+same-origin HTTP/WebSocket contracts; frontend components consume those
+interfaces. Codex owns networking and adapters, while UI component changes
+remain with the UI owner. These plans are proposals and their four current
+transaction/catalog gaps are tracked in the plans themselves.
+
+The screen contract is: Discover starts with public configuration and a partial
+verified catalog; portfolio detail retains available holdings when a price is
+missing and names its snapshot block; the wizard preserves drafts during source
+outages and marks unknown eligibility; tax and review show approval requirements,
+policy changes, expiry, account and chain changes; success and activity retain
+the hash while a receipt is pending. A wallet is required only for account-bound
+actions and signing follows an explicit user action.
+
+The intended delivery order is to capture the UI/test baseline, ship catalog
+discovery through backend and picker, add revisioned updates and reconnectable
+wallet sessions, migrate one transaction flow through preparation/signing/
+tracking, then follow the UI refactor boundaries and run the full suites before
+each merge gate. Open design decisions include the backend hosting model, one
+verified wallet across tabs, the first-wizard tax model, whether seven-day
+change means assets-under-management or per-share performance, and stale-data
+windows per provider.
+
+## Documentation and package boundaries
+
+The four maintained README files are this root guide, [frontend/README.md](frontend/README.md),
+[backend/README.md](backend/README.md), and [contracts/README.md](contracts/README.md).
+The frontend README covers the Next.js application and live adapters. The
+backend README covers server routes, operational scripts, shared contracts and
+fork/demo tooling. The contracts README covers Solidity, Hardhat, deployment,
+native launch and accounting. Package-specific documentation stays close to
+the relevant code; shared setup and operating instructions stay here.

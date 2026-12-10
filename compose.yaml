@@ -22,7 +22,7 @@ services:
     <<: *demo
     command: ["node", "/app/scripts/demo/runtime.cts", "anvil"]
     environment:
-      BASE_FORK_UPSTREAM_RPC_URL: ${BASE_FORK_UPSTREAM_RPC_URL:?Set an archive-capable Base RPC in .env; see docker/README.md}
+      BASE_FORK_UPSTREAM_RPC_URL: ${BASE_FORK_UPSTREAM_RPC_URL:?Set an archive-capable Base RPC in .env; see README.md}
       DEMO_RPC_PORT: ${DEMO_RPC_PORT:-8545}
     ports:
       - "127.0.0.1:${DEMO_RPC_PORT:-8545}:${DEMO_RPC_PORT:-8545}"
