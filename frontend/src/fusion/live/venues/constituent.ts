@@ -10,6 +10,7 @@ export interface ConstituentEligibility extends Omit<ClankerEligibility, "source
   source: ClankerEligibility["source"] | "bankr-v4" | "stock" | "settlement";
   issuer?: string;
 }
+import { requireConstituentAtSnapshot, isRetryableConstituentError } from "../constituentAvailability";
 const ADAPTER = ["function poolManager() view returns(address)"];
 
 async function suite(provider: AbstractProvider, manifest: DeploymentManifest, block: BlockRef) {
@@ -33,9 +34,7 @@ async function suite(provider: AbstractProvider, manifest: DeploymentManifest, b
 export async function assessConstituent(provider: AbstractProvider, manifest: DeploymentManifest, rawToken: Address,
   block: BlockRef, route?: PoolKey[], approvedDeployments: DeploymentManifest[] = []): Promise<ConstituentEligibility> {
   const token = asAddress(rawToken);
-  bankrRequire([8453, 31337].includes(manifest.chainId) && (await provider.getNetwork()).chainId === BigInt(manifest.chainId), "Wrong constituent chain");
-  bankrRequire((await provider.getBlock(block.number))?.hash === block.hash, "Constituent snapshot changed");
-  bankrRequire(await provider.getCode(token, block.number) !== "0x", "Constituent token has no code");
+  await requireConstituentAtSnapshot(provider, manifest.chainId, token, block);
   const decimals = Number(await new Contract(token, ERC20_ABI, provider).decimals({ blockTag: block.number }));
   bankrRequire(Number.isInteger(decimals) && decimals >= 0 && decimals <= 18, "Unsupported constituent decimals");
   const active = await suite(provider, manifest, block);
@@ -131,6 +130,7 @@ export async function assessConstituent(provider: AbstractProvider, manifest: De
     result.route = candidate; delete result.routeReason;
     if (result.source === "stock" && candidate.length === 1) result.pricingPool = candidate[0];
   } catch (error) {
+    if (isRetryableConstituentError(error)) throw error;
     result.route = null; result.routeReason = errorMessage(error);
   }
   bankrRequire((await provider.getBlock(block.number))?.hash === block.hash, "Constituent snapshot was reorganized");

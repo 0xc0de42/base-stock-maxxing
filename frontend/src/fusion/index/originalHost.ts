@@ -1,5 +1,5 @@
 import { Contract, Interface } from "ethers";
-import type { Backend } from "../core";
+import type { Backend, Snapshot } from "../core";
 import type { Address, BlockRef, LiveMarket, LiveSnapshot, TokenMeta } from "../live/types";
 import { INDEX_ERC20_ABI, INDEX_FACTORY_ABI } from "./abi";
 import type { IndexClient } from "./client";
@@ -16,7 +16,7 @@ const eventInterface = new Interface(INDEX_FACTORY_ABI);
 export function indexLiveMarket(market: IndexMarket, launchBlock: number, launchedAt?: number): LiveMarket {
   const valued = market.backingUsdc !== undefined;
   return {
-    issuanceModel: "deposit", venue: "clanker", vault: market.address,
+    metadataURI: market.metadataURI, issuanceModel: "deposit", venue: "clanker", vault: market.address,
     token: { address: market.address, name: market.name, symbol: market.symbol, decimals: 18 }, creator: market.creator,
     launchBlock, launchedAt, assets: market.holdings.map(h => h.token), collateral: market.holdings.map(h => h.amount),
     routes: Object.fromEntries(market.holdings.map(h => [h.token.address.toLowerCase(), h.route.kind === "v4" ? h.route.pools : []])),
@@ -37,12 +37,13 @@ export function indexLiveMarket(market: IndexMarket, launchBlock: number, launch
   };
 }
 
-export function indexOriginalHost(client: IndexClient, scope: string): Backend {
+export type IndexHost = Backend & { load(account?: Address, signal?: AbortSignal, supplied?: BlockRef): Promise<Snapshot> };
+export function indexOriginalHost(client: IndexClient, scope: string): IndexHost {
   const unavailable = (): never => { throw new Error("Use the reviewed deposit or redemption action for this portfolio."); };
   return {
     mode: "live",
-    async load(account, signal) {
-      const block = await client.block(); await client.validate(block); signal?.throwIfAborted();
+    async load(account?: Address, signal?: AbortSignal, supplied?: BlockRef) {
+      const block = supplied ?? await client.block(); await client.validate(block); signal?.throwIfAborted();
       const quote: TokenMeta = await client.token(client.manifest.settlementToken, block);
       const records = new Map<Address, number>();
       for (let from = client.manifest.deploymentBlock; from <= block.number; from += 2000) {
@@ -67,7 +68,7 @@ export function indexOriginalHost(client: IndexClient, scope: string): Backend {
         const batch = await Promise.allSettled(entries.slice(i, i + 4).map(async ([address, launchBlock]) =>
           indexLiveMarket(await client.market(address, account, block), launchBlock, await timestamp(launchBlock))));
         for (const result of batch) {
-          if (result.status === "fulfilled") markets.push(result.value);
+          if (result.status === "fulfilled") markets.push({ ...result.value, factory: client.manifest.contracts.factory });
           else warnings.push({ code: "MARKET_READ_FAILED", message: "A portfolio could not be verified at this block." });
         }
       }

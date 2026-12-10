@@ -1,3 +1,5 @@
+import { quoteV3BasketCandidates } from "./basketRoutes";
+import { quoteV4BasketExactOutput } from "./v4BasketQuote";
 import { decodeExecutionRoute, encodeExecutionRoute, parseExecutionRoute } from "./executionRoutes";
 import {
   Contract, Interface, ZeroAddress, encodeBytes32String, id as ethersId,
@@ -8,7 +10,7 @@ import { assessConstituent } from "./venues/constituent";
 import { requireExecution } from "./deployment";
 import { usdtInterface, verifyUsdtRoute } from "./usdt";
 import { resolveRegisteredBacking } from "./registeredBacking";
-import { BASE_POOL_MANAGER, readSpotValuation, readV4SpotStates, registeredLaunchSpot, type SpotRatio } from "./valuation";
+import { BASE_POOL_MANAGER, readSpotValuation, readV4SpotStates, registeredLaunchSpot, spotRatioForRoute, storedV3Spot, type SpotRatio } from "./valuation";
 import { RegistryDiscovery, type RegistryMarket } from "./discovery";
 import { confirmedTransaction } from "./confirmation";
 import { asAddress, errorMessage, hashValue, minOutput, requireRaw, sameAddress } from "./units";
@@ -138,16 +140,86 @@ export class LiveBackend {
     let unclaimedRevenue: bigint | null;
     try { unclaimedRevenue = await v.unclaimedRevenue(at); }
     catch { unclaimedRevenue = null; warnings.push(issue("REVENUE_UNAVAILABLE", "Native unclaimed revenue could not be read; issuance must be revalidated before signing.")); }
+    // Metadata is optional presentation data, read only after registry verification.
+    // Re-read at every snapshot so native metadata updates invalidate image caches.
+    const getter = this.manifest.venue === "bankr" ? "metadataUri" : "contractURI";
+    const metadataURI = await new Contract(token.address, [`function ${getter}() view returns(string)`], this.provider)[getter](at).catch(() => undefined);
     const userShares = account ? await new Contract(token.address, ERC20_ABI, this.provider).balanceOf(account, at) : undefined;
     return {
       venue: this.manifest.venue, factory: this.manifest.contracts.factory, vault, token, creator: asAddress(creator), launchBlock: registry?.launchBlock ?? 0,
-      launchedAt: registry?.launchedAt, launchTimestamp: registry?.launchedAt,
+      launchedAt: registry?.launchedAt, launchTimestamp: registry?.launchedAt, metadataURI,
       assets: assetMetadata, collateral: Array.from(collateral, x => BigInt(String(x))), routes, executionRoutes, pool: tuplePool(collateralRoute),
       maxSupply: cap, outstanding, inventory, creatorCredit, accumulationCash, retirementCash,
       pending: { creator: pending[0], accumulation: pending[1], retirement: pending[2] }, unclaimedRevenue,
       revenue: { denominator: Number(revenue.denominator), accumulation: Number(revenue.accumulation), retirement: Number(revenue.retirement), minStrategyQuote: revenue.minStrategyQuote },
       lastAccumulation: Number(lastAcc), lastRetirement: Number(lastRet), buyFeeBps: Number(buyFeeBps), closed, userShares, warnings
     };
+  }
+  /** Quote registered native vault issuance at the same verified block as the row action. */
+  /** Existing strategy vaults must collect venue revenue before issuing against their backing. */
+  async nativeIssuanceSettlement(token: Address, block: BlockRef): Promise<UnsignedCall | undefined> {
+    const address = asAddress(await this.factory().vaultOf(token, { blockTag: block.number }));
+    if (sameAddress(address, ZeroAddress)) return;
+    await this.validateDeployment(block);
+    const market = await this.market(address, block);
+    if (market.closed || market.outstanding === 0n || market.inventory === 0n)
+      throw new Error("This portfolio has no shares available for issuance.");
+    await this.validateRoutes(market, block);
+    if (market.revenue.accumulation === 0 && market.revenue.retirement === 0) return;
+    if (market.unclaimedRevenue === null) throw new Error("Portfolio revenue could not be read. Refresh before buying.");
+    await this.unchanged(block);
+    if (market.unclaimedRevenue > 0n)
+      return { to: address, data: new Interface(VAULT_ABI).encodeFunctionData("claimRevenue") as Hex, value: 0n };
+  }
+
+  async quoteNativeDeposit(token: Address, budget: bigint, block: BlockRef) {
+    const at = { blockTag: block.number };
+    const address = asAddress(await this.factory().vaultOf(token, at));
+    if (sameAddress(address, ZeroAddress)) return undefined;
+    await this.validateDeployment(block);
+    const market = await this.market(address, block);
+    if (market.closed || market.outstanding === 0n || market.inventory === 0n)
+      throw new Error("This portfolio has no shares available for issuance.");
+    await this.validateRoutes(market, block);
+    const quote = this.manifest.settlementToken;
+    const routes = market.assets.map(asset => market.executionRoutes?.[asset.address.toLowerCase()]
+      ?? { kind: "v4" as const, pools: market.routes[asset.address.toLowerCase()] });
+    let value = market.accumulationCash + market.retirementCash;
+    for (let i = 0; i < market.assets.length; i++) {
+      const asset = market.assets[i].address, route = routes[i];
+      const ratio = sameAddress(asset, quote) ? { numerator: 1n, denominator: 1n }
+        : route.kind === "v3" ? await storedV3Spot(this.provider, route, block)
+        : spotRatioForRoute(quote, asset, route.pools, await readV4SpotStates(this.provider, BASE_POOL_MANAGER, route.pools, block));
+      if (!ratio || ratio.numerator <= 0n) throw new Error("Portfolio backing cannot be valued at this block.");
+      value += (market.collateral[i] * ratio.denominator + ratio.numerator - 1n) / ratio.numerator;
+    }
+    if (value <= 0n) throw new Error("Portfolio backing cannot be valued at this block.");
+    let shares = budget * market.outstanding / value;
+    if (shares > market.inventory) shares = market.inventory;
+    const vault = new Contract(address, VAULT_ABI, this.provider);
+    for (let attempt = 0; attempt < 8; attempt++) {
+      if (shares <= 0n) throw new Error("Deposit is too small.");
+      const [amounts, cash] = await Promise.all([vault.previewDeposit(shares, at), vault.previewStrategyCash(shares, true, at)]);
+      let cost: bigint = cash[0] + cash[1];
+      for (let i = 0; i < market.assets.length; i++) {
+        const asset = market.assets[i].address, amount: bigint = amounts[i], route = routes[i];
+        if (amount === 0n) continue;
+        if (sameAddress(asset, quote)) cost += amount;
+        else if (route.kind === "v4") cost += await quoteV4BasketExactOutput(this.provider, quote, asset, route.pools, amount, block);
+        else {
+          const result = await quoteV3BasketCandidates(this.provider, { candidates: [{ route, pools: [], spotRatio: { numerator: 1n, denominator: 1n } }], issues: [] }, amount, block);
+          if (result.status !== "available") throw new Error("Portfolio deposit cannot be quoted for this amount.");
+          cost += result.amountIn;
+        }
+      }
+      if (cost <= budget) {
+        await this.unchanged(block);
+        return { vault: address, shares, decimals: market.token.decimals };
+      }
+      const next = shares * budget / cost;
+      shares = next < shares ? next : shares - 1n;
+    }
+    throw new Error("Portfolio deposit cannot fit the signed USDC budget.");
   }
   async loadMarket(vault: Address, account?: Address): Promise<LiveMarket> {
     const block = await this.block(); await this.validateDeployment(block);
@@ -452,7 +524,11 @@ export class LiveBackend {
     return clone(trusted);
   }
   private async signerFor(plan:PreparedAction):Promise<Signer>{
-    return this.signerForAccount(plan.binding.account, plan.binding.chainId);
+    const signer = await this.signerForAccount(plan.binding.account, plan.binding.chainId);
+    const current = await this.block();
+    if ((await signer.provider!.getBlock(current.number))?.hash !== current.hash)
+      throw new Error("Wallet and frontend snapshot mismatch. Connect the wallet to the configured fork and review again.");
+    return signer;
   }
   async signerForAccount(account: Address, chainId: number): Promise<Signer> {
     requireExecution(this.manifest);
@@ -468,6 +544,17 @@ export class LiveBackend {
     const block=await this.block();
     if(block.timestamp>=plan.binding.expiresAt)throw new Error("Plan expired; prepare a fresh quote");
     await this.unchanged(plan.binding.block);await this.validateDeployment(block);
+    if (plan.kind === "create" && plan.draft) {
+      for (let i = 0; i < plan.draft.basket.assets.length; i++) {
+        const basket = plan.draft.basket;
+        const eligibility = await assessConstituent(this.provider, this.manifest, basket.assets[i], block, basket.routes[i], this.deployments);
+        if (!basket.executionRoutes && plan.draft.mode === "withQuote" && !eligibility.route)
+          throw new Error(eligibility.routeReason || "Constituent funding route is unavailable. Review again.");
+        if (basket.executionRoutes) await new Contract(this.manifest.contracts.executor, EXECUTOR_ABI, this.provider)
+          .validateTypedRoute(encodeExecutionRoute(basket.executionRoutes[i]), this.manifest.settlementToken, basket.assets[i], { blockTag: block.number });
+      }
+      await this.unchanged(block);
+    }
     if(plan.request){
       const m=await this.market(plan.request.vault,block,plan.binding.account);
       if (plan.kind === "depositUsdt" || plan.kind === "redeemUsdt") {

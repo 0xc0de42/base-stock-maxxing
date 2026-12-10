@@ -9,7 +9,7 @@ const code = buildSync({ entryPoints: [new URL("../src/fusion/live/useBasketElig
 const token = "0x9999999999999999999999999999999999999999";
 const usdc = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
 const block = { number: 12, hash: "0xabc", timestamp: 1 };
-function fixture({ version = 2, provenance = true, direct = false, valid = true, candidates = true } = {}) {
+function fixture({ version = 2, provenance = true, direct = false, valid = true, candidates = true, outage = false } = {}) {
   let reads = 0, discovery = 0, active = 0, maximum = 0, validations = 0;
   const loaded = { exports: {} };
   const backend = { manifest: { executionVersion: version, settlementToken: usdc, contracts: { executor: token } }, provider: { getBlock: async () => block } };
@@ -17,6 +17,7 @@ function fixture({ version = 2, provenance = true, direct = false, valid = true,
     if (name === "./venues/constituent") return { assessConstituent: async () => {
       reads++; active++; maximum = Math.max(maximum, active);
       await new Promise(resolve => setTimeout(resolve, 5)); active--;
+      if (outage && reads === 1) throw Object.assign(new Error("RPC unavailable; retry"), { code: "READ_FAILED" });
       if (!provenance) throw new Error("Unregistered token");
       return { route: direct ? [{}] : null };
     } };
@@ -64,4 +65,12 @@ test("cache separates backend and block hash, deduplicates tokens, and limits as
   assert.equal(f.stats().reads, 3);
   await Promise.all(Array.from({ length: 8 }, (_, i) => f.check(f.backend, block, `0x${String(i + 1).padStart(40, "0")}`)));
   assert.equal(f.stats().maximum, 2);
+});
+
+test("RPC errors are retriable at the same snapshot and explicit refresh invalidates cached results", async () => {
+  const f = fixture({ outage: true, direct: true });
+  assert.equal((await f.check(f.backend, block, token)).status, "error");
+  assert.equal((await f.check(f.backend, block, token)).status, "available");
+  await f.check(f.backend, block, token, true);
+  assert.equal(f.stats().reads, 3);
 });

@@ -1,5 +1,8 @@
 "use client";
 
+import type { IndexClient } from "../index/client";
+import type { IndexDeployment } from "../index/types";
+import { runIndexQuickBuy } from "../index/quickBuy";
 import { Contract, type JsonRpcProvider } from "ethers";
 import { useEffect, useRef, useState } from "react";
 import type { QuickBuyIntent, QuickBuyPort } from "../ports";
@@ -29,7 +32,9 @@ const statusText: Record<SubmittedTransaction["status"], string> = {
   unverified: "Mined · Token delivery unverified",
 };
 
-export function useListQuickBuy(manifest: DeploymentManifest, provider: JsonRpcProvider | undefined, wallet: WalletPort, localWalletRpc?: string, deployments: DeploymentManifest[] = [manifest]) {
+export function useListQuickBuy(manifest: DeploymentManifest | IndexDeployment, provider: JsonRpcProvider | undefined, wallet: WalletPort, localWalletRpc?: string, deployments: DeploymentManifest[] = ("venue" in manifest ? [manifest] : []), indexClient?: IndexClient) {
+  const currentIndex = useRef(indexClient);
+  currentIndex.current = indexClient;
   const currentManifest = useRef(manifest);
   currentManifest.current = manifest;
   const locked = useRef(false);
@@ -55,9 +60,10 @@ export function useListQuickBuy(manifest: DeploymentManifest, provider: JsonRpcP
     let pending: SubmittedTransaction | undefined;
     const show = (message: string, error = false) => setFeedback({ token, account, message, error });
     try {
-      const owner = factory ? deployments.find(d => d.chainId === manifest.chainId && sameAddress(d.contracts.factory, factory)) : manifest;
+      const index = indexClient && factory && sameAddress(factory, indexClient.manifest.contracts.factory) ? indexClient : undefined;
+      const owner = index?.manifest ?? (factory ? deployments.find(d => d.chainId === manifest.chainId && sameAddress(d.contracts.factory, factory)) : manifest);
       if (!owner) throw new Error("The portfolio’s owning deployment is unavailable.");
-      requireExecution(owner);
+      if (!index) requireExecution(owner as DeploymentManifest);
       const amountIn = requireRaw(parseTokenAmount(amount, 6), "USDC amount");
       const slippageBps = Number(parseTokenAmount(slippage, 2));
       if (slippageBps > 2000) throw new Error("Slippage must be 20% or less.");
@@ -65,7 +71,7 @@ export function useListQuickBuy(manifest: DeploymentManifest, provider: JsonRpcP
       const binding = await wallet.prepareQuickBuy();
       account = binding.account;
       currentWallet = binding.isCurrent;
-      const isCurrent = () => active.current && binding.isCurrent() && currentManifest.current === manifest;
+      const isCurrent = () => active.current && binding.isCurrent() && currentManifest.current === manifest && currentIndex.current === indexClient;
       const previous = readActivity(activityKey(owner.chainId, owner.contracts.factory, account))
         .filter(row => row.status === "pending" && typeof row.marketToken === "string" && sameAddress(row.marketToken, token));
       for (const row of previous) {
@@ -73,40 +79,44 @@ export function useListQuickBuy(manifest: DeploymentManifest, provider: JsonRpcP
         if (receipt?.status !== 0 && receipt?.status !== 1)
           throw new Error("Previous Quick Buy transaction is awaiting confirmation: " + row.hash);
       }
-      const backend = new LiveBackend(owner, provider, async () => {
+      const backend = index ? undefined : new LiveBackend(owner as DeploymentManifest, provider, async () => {
         if (!isCurrent()) throw new Error("Wallet account or network changed. Select Buy again.");
         return wallet.signer();
-      }, venueAdapter(owner.venue), deployments);
+      }, venueAdapter((owner as DeploymentManifest).venue), deployments);
       const report = (p: QuickBuyProgress) => {
-        const approval = p.kind === "approval";
+        const approval = p.kind === "approval", settlement = p.kind === "settlement";
         if (p.hash) {
           const id = p.replacedHash?.toLowerCase() ?? p.hash.toLowerCase();
           const previous = pending?.id === id || pending?.hash.toLowerCase() === p.hash.toLowerCase() ? pending : undefined;
-          const alert: SubmittedTransaction = { id: previous?.id ?? id, label: approval ? `USDC approval for ${symbol}` : `Quick Buy ${symbol}`,
-            spend: amount + " USDC", account: binding.account, hash: p.hash, replacedHash: p.replacedHash ?? previous?.replacedHash,
+          const alert: SubmittedTransaction = { id: previous?.id ?? id, label: settlement ? `Collect portfolio fees for ${symbol}` : approval ? `USDC approval for ${symbol}` : `Quick Buy ${symbol}`,
+            spend: settlement ? "Network gas only · no USDC spend" : amount + " USDC", account: binding.account, hash: p.hash, replacedHash: p.replacedHash ?? previous?.replacedHash,
             status: p.transactionStatus ?? (p.stage === "failed" ? "unverified" : previous?.status ?? "submitted") };
           pending = alert;
           upsertActivity(owner.chainId, owner.contracts.factory, binding.account, {
-            marketToken: token, hash: p.hash, kind: approval ? "approval" : "quickBuy", status: p.transactionStatus ?? "pending", at: Date.now(),
+            marketToken: token, hash: p.hash, kind: settlement ? "claimRevenue" : approval ? "approval" : "quickBuy", status: p.transactionStatus ?? "pending", at: Date.now(),
           }, p.replacedHash);
           if (!dismissed.current.has(alert.id)) setAlerts(rows => [alert, ...rows.filter(row => row.id !== alert.id)]);
         }
         if (isCurrent()) {
-          const detail = p.message ?? ({
+          const detail = p.message ?? (settlement && p.stage === "confirming" ? "Waiting for portfolio fee collection…" : undefined) ?? ({
             validating: "Verifying wallet and network…", approving: "Confirm the USDC approval in your wallet.",
-            approval_confirming: "Waiting for the USDC approval receipt…", writing: "Confirm the swap in your wallet.",
-            confirming: "Waiting for the swap receipt…", simulating: "Checking the swap…",
+            approval_confirming: "Waiting for the USDC approval receipt…", writing: "Confirm the purchase in your wallet.",
+            confirming: "Waiting for the purchase receipt…", simulating: "Checking the purchase…",
           } as Partial<Record<QuickBuyProgress["stage"], string>>)[p.stage];
           if (detail && p.minOut !== undefined && p.decimals !== undefined)
             show(`${detail} Minimum received: ${formatTokenAmount(p.minOut, p.decimals)} ${symbol}. Route: ${p.route}.`);
           else if (detail) show(detail);
         }
       };
-      const result = await runQuickBuy(backend, { account, token, amountIn, slippageBps }, report, isCurrent);
+      const result = index
+        ? await runIndexQuickBuy(index, { account, token, amount, slippage }, wallet.signer, report, isCurrent)
+        : await runQuickBuy(backend!, { account, token, amountIn, slippageBps }, report, isCurrent);
+      if (result.issuance) setAlerts(rows => rows.map(row => row.hash.toLowerCase() === result.hash.toLowerCase()
+        ? { ...row, spend: `${formatTokenAmount(result.spent, 6)} USDC spent · ${formatTokenAmount(result.refund, 6)} USDC refunded` } : row));
       setLastFill({ token, block: result.blockNumber });
       setConfirmations(n => n + 1);
       if (!isCurrent()) return;
-      const receipt = `Bought ${formatTokenAmount(result.received, result.decimals)} ${symbol} · Confirmed in block ${result.blockNumber}`;
+      const receipt = `${result.issuance ? "Issued" : "Bought"} ${formatTokenAmount(result.received, result.decimals)} ${symbol} · ${formatTokenAmount(result.spent, 6)} USDC spent${result.refund ? ` · ${formatTokenAmount(result.refund, 6)} USDC refunded` : ""} · Confirmed in block ${result.blockNumber}`;
       show(receipt);
       const balances = await Promise.allSettled([owner.settlementToken, token].map(address =>
         new Contract(address, ERC20_ABI, provider).balanceOf(binding.account, { blockTag: result.blockNumber }) as Promise<bigint>));

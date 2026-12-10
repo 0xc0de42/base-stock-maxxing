@@ -12,6 +12,7 @@ import { errorMessage } from "./live/units";
 import type { DeploymentConfiguration, Venue } from "./live/types";
 import { IndexClient } from "./index/client";
 import { parseIndexDeployment, type IndexDeployment } from "./index/types";
+import { combinedIndexHost } from "./index/combinedHost";
 import { indexOriginalHost } from "./index/originalHost";
 import type { FusionRuntime } from "./ports";
 import messages from "./i18n.json";
@@ -30,7 +31,7 @@ export default function StandaloneApp() {
       if (!config.configured || !config.manifest) throw new Error(config.message || "Deployment configuration is missing.");
       if (config.manifest.issuanceModel === "deposit") return { index: parseIndexDeployment(config.manifest), localWalletRpc: config.localWalletRpc as string | undefined };
       return { schemaVersion: 2 as const, defaultVenue: (config.defaultVenue ?? config.manifest.venue) as Venue,
-        deployments: config.deployments ?? { [config.manifest.venue]: config.manifest }, localWalletRpc: config.localWalletRpc as string | undefined };
+        deployments: config.deployments ?? { [config.manifest.venue]: config.manifest }, indexDeployment: config.indexDeployment ? parseIndexDeployment(config.indexDeployment) : undefined, localWalletRpc: config.localWalletRpc as string | undefined };
     };
     void loadConfiguration().then(deployment => {
       if (!controller.signal.aborted) setConfiguration(deployment);
@@ -63,10 +64,11 @@ function ConfiguredIndexApp({ manifest, localWalletRpc }: { manifest: IndexDeplo
   const scope = [manifest.chainId, manifest.contracts.factory.toLowerCase(), wallet.account?.toLowerCase() || "public", wallet.chainId ?? "unknown"].join(":");
   const client = useMemo(() => provider ? new IndexClient(manifest, provider) : undefined, [manifest, provider]);
   const backend = useMemo(() => client ? indexOriginalHost(client, scope) : undefined, [client, scope]);
+  const { quickBuy, alerts, dismiss } = useListQuickBuy(manifest, provider, wallet, localWalletRpc, [], client);
   if (!backend || !client) return null;
   const act = async (action: () => Promise<void>) => { try { await action(); } catch (e) { setNotice(errorMessage(e)); } };
   const runtime: FusionRuntime = {
-    backend, indexClient: client, indexSigner: wallet.signer, indexSession: wallet.prepareQuickBuy,
+    backend, quickBuy, indexClient: client, indexSigner: wallet.signer, indexSession: wallet.prepareQuickBuy,
     wallet: { localWalletRpc, available: wallet.available, address: wallet.account, isConnected: wallet.connected, isWrongNetwork: wallet.wrongNetwork,
       accounts: wallet.accounts, selectAccount: address => act(() => wallet.selectAccount(address)), requestAccounts: () => act(wallet.requestAccounts),
       addLocalNetwork: manifest.chainId === 31337 && localWalletRpc && wallet.available ? () => act(() => wallet.switchChain(true)) : undefined,
@@ -80,11 +82,12 @@ function ConfiguredIndexApp({ manifest, localWalletRpc }: { manifest: IndexDeplo
   };
   return <>
     <FusionView key={manifest.chainId + ":" + manifest.contracts.factory} walletScope={scope} runtime={runtime} marketScope={marketScope} />
+    <QuickBuyAlerts alerts={alerts} dismiss={dismiss}/>
     {notice && <div role="status" className="fixed bottom-24 right-4 z-[100] max-w-sm rounded-lg border border-white/20 bg-neutral-900 p-4 text-sm text-white">{notice}<button aria-label="Dismiss notification" onClick={() => setNotice("")} className="ml-4">×</button></div>}
   </>;
 }
 
-function ConfiguredApp({ deployments, defaultVenue, localWalletRpc }: DeploymentConfiguration & { localWalletRpc?: string }) {
+function ConfiguredApp({ deployments, defaultVenue, indexDeployment, localWalletRpc }: DeploymentConfiguration & { localWalletRpc?: string }) {
   const [selected, setSelected] = useState<Venue>(defaultVenue);
   const manifests = useMemo(() => Object.values(deployments), [deployments]);
   const manifest = deployments[selected]!;
@@ -120,14 +123,19 @@ function ConfiguredApp({ deployments, defaultVenue, localWalletRpc }: Deployment
     }, venueAdapter(deployment.venue), manifests));
   }, [manifests, provider, session, signer]);
   const liveBackend = backends.find(b => b.manifest.venue === selected);
-  const backend = useMemo(() => liveBackend && originalHost(liveBackend, scope, backends), [liveBackend, scope, backends]);
-  const { quickBuy, alerts, dismiss } = useListQuickBuy(manifest, provider, wallet, localWalletRpc, manifests);
+  const indexClient = useMemo(() => provider && indexDeployment ? new IndexClient(indexDeployment, provider) : undefined, [provider, indexDeployment]);
+  const backend = useMemo(() => {
+    if (!liveBackend) return undefined;
+    const legacy = originalHost(liveBackend, scope, backends);
+    return indexClient ? combinedIndexHost(legacy, indexOriginalHost(indexClient, scope)) : legacy;
+  }, [liveBackend, scope, backends, indexClient]);
+  const { quickBuy, alerts, dismiss } = useListQuickBuy(manifest, provider, wallet, localWalletRpc, manifests, indexClient);
   if (!backend) return null;
   const act = async (action: () => Promise<void>) => {
     try { await action(); } catch (cause) { setNotice(errorMessage(cause)); }
   };
   const runtime: FusionRuntime = {
-    backend, liveBackend, quickBuy,
+    backend, liveBackend, quickBuy, indexClient, indexSigner: wallet.signer, indexSession: wallet.prepareQuickBuy,
     launchpads: { selected, options: (["clanker", "bankr"] as const).map(venue => ({
       venue, label: venue === "clanker" ? "Clanker" : "Bankr", available: !!deployments[venue],
       reason: deployments[venue] ? undefined : "Import a confirmed Fusion deployment to enable this launchpad.",
@@ -151,7 +159,7 @@ function ConfiguredApp({ deployments, defaultVenue, localWalletRpc }: Deployment
       connect: () => act(wallet.connect), switchChain: () => act(wallet.switchChain)},
     i18n: {locale, t: (key, fallback, params) => {
       const dictionary: Record<string,string> = messages[locale];
-      return Object.entries(params ?? {}).reduce((text, [name,value]) => text.replaceAll(`{${name}}`, String(value)), dictionary[key] ?? fallback ?? key);
+      return Object.entries(params ?? {}).reduce((text, [name,value]) => text.replaceAll(`{${name}}`, String(value)), indexClient && key === "hero.body" ? "Bring assets together in a shared vault. Choose your basket and fund it with USDC. Deposits mint proportional shares; redemptions return their backing." : dictionary[key] ?? fallback ?? key);
     }},
     notify: {success:setNotice, error:setNotice, warning:setNotice, info:setNotice},
   };

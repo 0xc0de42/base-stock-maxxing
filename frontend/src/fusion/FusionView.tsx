@@ -1,4 +1,5 @@
 "use client";
+import { usePortfolioImages } from "./live/usePortfolioImages";
 import { h0Rows, marketMark, tokenAmount, totalBacking, type H0Token } from "./live/h0";
 import { originalV5FixedFields } from "./live/originalLaunch";
 import { OriginalLaunchReview, type LaunchAction } from "./live/OriginalLaunchReview";
@@ -6,6 +7,7 @@ import { OriginalIndexLaunchReview } from "./index/OriginalIndexLaunchReview";
 import { useIndexBasketEligibility } from "./index/useIndexBasketEligibility";
 import { OriginalIndexDetail } from "./index/OriginalIndexDetail";
 import { useBasketEligibility } from "./live/useBasketEligibility";
+import { QuoteRedeemAction } from "./live/QuoteRedeemAction";
 import { UsdtMarketActions } from "./live/UsdtMarketActions";
 import { BasketAndPoolActions } from "./live/BasketAndPoolActions";
 import { RevenueMarketActions } from "./live/RevenueMarketActions";
@@ -2092,12 +2094,12 @@ const NEWS_COUNT = 10;
 function TrendingNewsBar({ ctx }: { ctx: Ctx }) {
   const { ui } = ctx;
   const data = useAssets("", "recent", [], ctx.liveBackend, ctx.snap.live, NEWS_COUNT, ctx.quickBuy?.lastFill);
-  const top = h0Rows(ctx.snap.live, [], data.stats).sort((a, b) => (b.volume ?? -1) - (a.volume ?? -1)).slice(0, NEWS_COUNT);
+  const top = h0Rows(ctx.snap.live, [], data.stats, usePortfolioImages(ctx.snap.live)).sort((a, b) => (b.volume ?? -1) - (a.volume ?? -1)).slice(0, NEWS_COUNT);
   if (!top.length) return null;
   return <div role="region" aria-label="Registered Fusion markets" className="flex overflow-x-auto border-b border-white/10 bg-black/40 py-2">
     {top.map(({ index, price, volume }, i) => <button type="button" key={index.token} onClick={() => ctx.open(index.token)}
       className="flex shrink-0 items-center gap-2 border-r border-white/10 px-4 font-mono text-xs hover:bg-white/[0.03]">
-      <span className={ACCENT_TEXT}>#{i + 1} Fusion</span><span className="font-bold">{index.symbol}</span>
+      <TokenAvatar seed={index.token} symbol={index.symbol} src={index.logoURI} size="xs" /><span className={ACCENT_TEXT}>#{i + 1} Fusion</span><span className="font-bold">{index.symbol}</span>
       <span>{price == null ? "—" : `${ui.f.price(price)} ${ctx.snap.live?.quote.symbol ?? ""}`}</span>
       <span className="text-[#9BA19A]">{ui.t("news.vol")} {volume == null ? "—" : `${ui.f.big(volume)} ${ctx.snap.live?.quote.symbol ?? ""}`}</span>
     </button>)}
@@ -2653,7 +2655,7 @@ function DiscoverView({
     ? snap.indexes.filter((index) => (user.shares[low(index.token)] ?? 0n) > 0n)
         .length
     : 0;
-  const rows = h0Rows(snap.live, [], catalog.stats);
+  const rows = h0Rows(snap.live, [], catalog.stats, usePortfolioImages(snap.live));
   const favoriteCount = rows.filter(row => favs.has(low(row.index.token))).length;
   const ageLimit = { any: 0, "1d": DAY, "7d": 7 * DAY, "30d": 30 * DAY }[
     filters.age
@@ -2732,15 +2734,13 @@ function DiscoverView({
   const loading = catalog.loading && rows.length === 0;
   const openToken = (token: Address) => window.open(`https://www.clanker.world/clanker/${token}`, "_blank", "noopener,noreferrer");
   const buyBtn = (index: H0Token, size: "row" | "card") => {
-    const deposit = !!ctx.indexClient && !!snap.live?.markets.some(m => same(m.token.address, index.token));
-    const label = deposit ? `Deposit into ${index.symbol}` : ui.t("qb.buyAria", { amount: qb.amount, ticker: index.symbol });
-    const title = !deposit && !ctx.quickBuy ? "Trading is not configured for this deployment."
+    const label = ui.t("qb.buyAria", { amount: qb.amount, ticker: index.symbol });
+    const title = !ctx.quickBuy ? "Trading is not configured for this deployment."
       : catalog.stats[low(index.token)]?.missingContract ? ui.t("discover.noTokenCode") : label;
     return <button type="button" data-fusion-qb="" title={title} aria-label={label}
-      disabled={(!deposit && !ctx.quickBuy) || ctx.quickBuy?.busy || catalog.stats[low(index.token)]?.missingContract}
+      disabled={(!ctx.quickBuy) || ctx.quickBuy?.busy || catalog.stats[low(index.token)]?.missingContract}
       onClick={event => {
         event.stopPropagation();
-        if (deposit) { ctx.open(index.token); return; }
         if (!ctx.quickBuy) {
           ctx.notify.warning(ui.t("err.poolUnavailable"));
           return;
@@ -2754,7 +2754,7 @@ function DiscoverView({
         size === "row" ? "h-9 px-2 text-xs" : "h-10 w-full justify-center px-2 text-sm",
       )}>
       <Zap aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
-      {deposit ? "Deposit" : ui.t("qb.buy", { amount: qb.amount })}
+      {ui.t("qb.buy", { amount: qb.amount })}
     </button>;
   };
   useEffect(() => setVisible(50), [scope, sort, filterKey]);
@@ -5047,7 +5047,7 @@ function TokenAvatar({
   size?: "xs" | "sm" | "md" | "lg";
   src?: string;
 }) {
-  const [imageFailed, setImageFailed] = useState(false);
+  const [failedSource, setFailedSource] = useState<string>();
   let h = 0;
   for (const ch of low(seed) + symbol)
     h = (Math.imul(h, 31) + ch.charCodeAt(0)) >>> 0;
@@ -5057,12 +5057,13 @@ function TokenAvatar({
     md: "h-12 w-12 text-2xl",
     lg: "aspect-square w-full text-6xl",
   }[size];
-  if (src && !imageFailed)
+  if (src && src !== failedSource)
     return (
       <img
         src={src}
         alt=""
-        onError={() => setImageFailed(true)}
+        onError={() => setFailedSource(src)}
+        referrerPolicy="no-referrer"
         className={cx("shrink-0 object-cover", dims)}
       />
     );
@@ -5586,7 +5587,7 @@ function CreateView({ ctx, onBack }: { ctx: Ctx; onBack: () => void }) {
   const registryError = !ctx.snap.live ? "Fusion registry is unavailable."
     : ctx.snap.live.warnings.some(issue => issue.code === "MARKET_READ_FAILED" || issue.code === "DEPLOYMENT_READ_FAILED")
       ? "Some Fusion portfolios could not be verified." : "";
-  const draftKey = ctx.snap.scope ? `${LAUNCH_DRAFT}:${ctx.snap.scope}` : LAUNCH_DRAFT;
+  const draftKey = `${ctx.snap.scope ? `${LAUNCH_DRAFT}:${ctx.snap.scope}` : LAUNCH_DRAFT}${indexMode ? ":deposit" : ""}`;
   const [saved] = useState(() => readLaunchDraft(draftKey));
   const [selectedMetadata, setSelectedMetadata] = useState(saved?.selectedAssets ?? {});
   const catalog = useAssets(showCatalog ? query : "", feed, sources, ctx.liveBackend, live,
@@ -5610,8 +5611,9 @@ function CreateView({ ctx, onBack }: { ctx: Ctx; onBack: () => void }) {
     ({ ...defaultForm(snap), ...saved?.form, ...(liveMode && originalV5FixedFields) }),
   );
   const [total, setTotal] = useState(saved?.total ?? (indexMode ? "850" : LAUNCH_SIZE_DEFAULT));
-  const nativeEligibility = useBasketEligibility(liveMode ? ctx.liveBackend : undefined, live?.block, form.picks.map(item => item.asset));
-  const indexEligibility = useIndexBasketEligibility(ctx.indexClient, live?.block, form.picks.map(item => item.asset));
+  const [eligibilityRefresh, setEligibilityRefresh] = useState(0);
+  const nativeEligibility = useBasketEligibility(liveMode && !indexMode ? ctx.liveBackend : undefined, live?.block, form.picks.map(item => item.asset), eligibilityRefresh);
+  const indexEligibility = useIndexBasketEligibility(ctx.indexClient, live?.block, form.picks.map(item => item.asset), eligibilityRefresh);
   const basketEligibility = indexMode ? indexEligibility : nativeEligibility;
   const basketRoutesReady = !liveMode || (form.picks.length > 0 && form.picks.every(item => basketEligibility[low(item.asset)]?.status === "available"));
   const [poolPct, setPoolPct] = useState(saved?.poolPct ?? LAUNCH_POOL_DEFAULT);
@@ -5957,7 +5959,7 @@ function CreateView({ ctx, onBack }: { ctx: Ctx; onBack: () => void }) {
     swatch: SHADES[i % SHADES.length],
   }));
 
-  const stepNames = LAUNCH_STEPS.map((key) => ui.t(`launch.step.${key}`));
+  const stepNames = LAUNCH_STEPS.map((key, i) => indexMode && i === 2 ? "Budget" : ui.t(`launch.step.${key}`));
   const stepAnim = {
     animation: `${dir > 0 ? "h-step-next" : "h-step-prev"} .42s cubic-bezier(.2,.8,.2,1) both`,
   };
@@ -6001,7 +6003,7 @@ function CreateView({ ctx, onBack }: { ctx: Ctx; onBack: () => void }) {
             {ui.t("create.title")}
           </h2>
         </div>
-        {ctx.launchpads && <fieldset className="mt-4 space-y-2">
+        {ctx.launchpads && !indexMode && <fieldset className="mt-4 space-y-2">
           <legend className="text-sm font-bold">Launch venue</legend>
           <div className="flex flex-wrap gap-2">{ctx.launchpads.options.map(option => <button type="button" key={option.venue}
             aria-pressed={ctx.launchpads!.selected === option.venue} disabled={!option.available} title={option.reason}
@@ -6553,12 +6555,13 @@ function CreateView({ ctx, onBack }: { ctx: Ctx; onBack: () => void }) {
                 {liveMode && form.picks.length > 0 && <ul className="mt-3 space-y-2 text-sm" aria-live="polite" aria-label="Selected asset funding routes">
                   {form.picks.map(({ asset }) => {
                     const result = basketEligibility[low(asset)];
-                    return <li key={asset} className={result?.status === "unavailable" ? "text-amber-300" : "text-[#9BA19A]"}>
+                    return <li key={asset} className={(result?.status === "unavailable" || result?.status === "error") ? "text-amber-300" : "text-[#9BA19A]"}>
                       <strong>{snap.assets[low(asset)]?.symbol ?? asset}</strong>{": "}
-                      {result?.status === "available" ? `${result.description}. Purchase quote pending Review.` : result?.status === "unavailable" ? result.reason : "Checking USDC funding route…"}
+                      {result?.status === "available" ? `${result.description}. Purchase quote pending Review.` : (result?.status === "unavailable" || result?.status === "error") ? result.reason : "Checking USDC funding route…"}
                     </li>;
                   })}
                 </ul>}
+                {liveMode && form.picks.length > 0 && <button type="button" onClick={() => setEligibilityRefresh(value => value + 1)} className="mt-2 text-sm underline">Refresh eligibility</button>}
                 {hasMore && <button type="button" disabled={showCatalog && catalog.loading} onClick={loadMore} className="mt-3 border border-white/20 px-4 py-2 text-sm">Load more assets</button>}
               </div>
             </Section>
@@ -7400,6 +7403,7 @@ interface NavItem {
 function H0MarketActions({ market, ...host }: MarketActionHost & { market: LiveMarket }) {
   const [opened, setOpened] = useState(false);
   return <div className="space-y-3">
+    <QuoteRedeemAction market={market} {...host} />
     <UsdtMarketActions market={market} {...host} />
     <details className="min-w-0" onToggle={event => {
       if (event.currentTarget.open) setOpened(true);
@@ -7577,7 +7581,7 @@ export function FusionView({runtime, marketScope, walletScope}: {runtime: Fusion
     : undefined;
   const detailSymbol = liveMarket?.token.symbol ?? detailIndex?.symbol;
   const hasDetail = !!(detailIndex || liveMarket);
-  const detailView = ctx && liveMarket && runtime.indexClient && runtime.indexSigner && runtime.indexSession
+  const detailView = ctx && liveMarket?.issuanceModel === "deposit" && runtime.indexClient && runtime.indexSigner && runtime.indexSession
     ? <OriginalIndexDetail client={runtime.indexClient} vault={liveMarket.vault} account={account} wrongNetwork={wallet.isWrongNetwork}
         signer={runtime.indexSigner} session={runtime.indexSession} onBack={() => setDetail(null)} onConfirmed={refresh} />
     : ctx && liveMarket && ctx.snap.live

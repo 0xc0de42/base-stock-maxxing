@@ -513,7 +513,7 @@
     "qb.buying": "Buying…",
     "qb.bought": "Bought {shares} {ticker} for {usd}",
     "qb.failed": "This pool can't fill that buy right now.",
-    "qb.note": "Buy opens a portfolio pool trade with your amount and slippage. Review the quote before signing.",
+    "qb.note": "Buy quotes this portfolio using your USDC limit and slippage. Review the wallet request before signing.",
     "launch.step.economics": "Size & fees",
     "qb.buyWord": "Buy",
     "discover.open": "Open {market}",

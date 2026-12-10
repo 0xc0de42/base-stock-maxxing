@@ -34,5 +34,13 @@ test('application config dispatches deposit manifests and prevents native launch
     await assert.rejects(loadApplicationDeployment(), /Unsupported index deployment/);
     await save(legacy);
     assert.equal((await loadApplicationDeployment()).contracts.factory, (await loadDeployment()).contracts.factory);
+    await save({...legacy,settlementToken:fixture.settlementToken});
+    const additive={...fixture,contracts:{...fixture.contracts,factory:addr(20)}};
+    await writeFile(path.join(directory,'config/index-deployment.json'),JSON.stringify(additive));
+    const combined=await module.exports.loadApplicationConfiguration();
+    assert.equal(combined.indexDeployment.contracts.factory,additive.contracts.factory);
+    assert.equal(combined.deployments.clanker.contracts.factory,legacy.contracts.factory);
+    await writeFile(path.join(directory,'config/index-deployment.json'),JSON.stringify({...additive,chainId:8453}));
+    await assert.rejects(module.exports.loadApplicationConfiguration(),/share a chain/);
   } finally { process.chdir(previous); await rm(directory, { recursive: true, force: true }); }
 });

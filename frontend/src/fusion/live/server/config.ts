@@ -56,7 +56,7 @@ export function validateManifest(value: DeploymentManifest): DeploymentManifest 
 }
 
 export function validateConfiguration(value: DeploymentConfiguration | DeploymentManifest): DeploymentConfiguration {
-  const bundle = "deployments" in value ? value : { schemaVersion: 2 as const, defaultVenue: value.venue, deployments: { [value.venue]: value } };
+  const bundle = "deployments" in value ? value : { schemaVersion: 2 as const, defaultVenue: value.venue, deployments: { [value.venue]: value }, indexDeployment: (value as DeploymentManifest & { indexDeployment?: IndexDeployment }).indexDeployment };
   if (bundle.schemaVersion !== 2 || !bundle.deployments || Object.keys(bundle.deployments).some(key => !VENUES.includes(key as Venue)) || !VENUES.includes(bundle.defaultVenue)) throw new Error("Invalid deployment configuration.");
   const deployments: DeploymentConfiguration["deployments"] = {};
   for (const venue of VENUES) {
@@ -71,7 +71,10 @@ export function validateConfiguration(value: DeploymentConfiguration | Deploymen
     throw new Error("Combined deployments must share one chain and settlement token.");
   if (new Set(entries.map(m => m.contracts.factory.toLowerCase())).size !== entries.length)
     throw new Error("Each launchpad must have its own Fusion factory.");
-  return { schemaVersion: 2, defaultVenue: bundle.defaultVenue, deployments };
+  const indexDeployment = bundle.indexDeployment ? parseIndexDeployment(bundle.indexDeployment) : undefined;
+  if (indexDeployment && (indexDeployment.chainId !== entries[0].chainId || indexDeployment.settlementToken.toLowerCase() !== entries[0].settlementToken.toLowerCase()
+    || entries.some(m => m.contracts.factory.toLowerCase() === indexDeployment.contracts.factory.toLowerCase()))) throw new Error("Index and legacy deployments must share a chain and settlement token with distinct factories.");
+  return { schemaVersion: 2, defaultVenue: bundle.defaultVenue, deployments, ...(indexDeployment && { indexDeployment }) };
 }
 
 /** The existing active file can select an index, a single native venue, or a native bundle. */
@@ -89,6 +92,9 @@ export async function loadApplicationConfiguration(): Promise<DeploymentConfigur
     if (value.issuanceModel !== "deposit") throw new Error("Unsupported issuance model.");
     return parseIndexDeployment(value);
   }
+  // Additive configuration keeps every registered legacy factory intact.
+  try { value.indexDeployment = JSON.parse(await readFile(path.join(process.cwd(), "config", "index-deployment.json"), "utf8")); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw new Error("Index deployment configuration is unreadable."); }
   return validateConfiguration(value);
 }
 export async function loadDeploymentConfiguration(): Promise<DeploymentConfiguration> {

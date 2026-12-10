@@ -63,7 +63,7 @@ function Review({ client, form, total, account, wrongNetwork, signer, session, o
   useEffect(() => () => onAction(undefined), [onAction]);
   const money = (v: bigint) => `${formatTokenAmount(v, 6)} USDC`;
   const rows: Array<[string, string]> = [["Name", form.name], ["Symbol", form.symbol.toUpperCase()],
-    ["Maximum USDC spend", `${total} USDC`], ["Initial ownership", "100% to your wallet"], ["Slippage", `${form.slippage}%`]];
+    ["Maximum USDC spend", `${total} USDC`], ["Initial ownership", "100% to your wallet"], ["Slippage", `${form.slippage}%`], ["Network gas", "Additional ETH · shown by your wallet"]];
   if (quote) rows.push(["Estimated basket purchase", money(quote.estimatedUsdc)],
     ["Estimated shares to your wallet", `${formatTokenAmount(quote.shares, 18)} ${form.symbol.toUpperCase()}`]);
   return <div className="space-y-3">

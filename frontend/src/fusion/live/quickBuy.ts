@@ -1,5 +1,5 @@
 import { AbiCoder, Contract, Interface, TransactionResponse, isError, type TransactionReceipt } from "ethers";
-import { ERC20_ABI } from "./abi";
+import { VAULT_ABI, ERC20_ABI } from "./abi";
 import type { LiveBackend } from "./backend";
 import { requireExecution } from "./deployment";
 import { confirmedTransaction } from "./confirmation";
@@ -15,7 +15,7 @@ export interface QuickBuyInput {
 }
 
 export interface QuickBuyProgress extends Progress {
-  kind: "approval" | "swap";
+  kind: "approval" | "swap" | "settlement";
   expectedOut?: bigint;
   minOut?: bigint;
   decimals?: number;
@@ -23,6 +23,8 @@ export interface QuickBuyProgress extends Progress {
   route?: string;
 }
 
+const vaultEvents = new Interface(VAULT_ABI);
+const depositedTopic = vaultEvents.getEvent("DepositedQuote")!.topicHash;
 const erc20 = new Interface(ERC20_ABI);
 const routerEvents = new Interface(["event QuickBuy(address indexed buyer,address indexed token,uint256 amountIn,uint256 received)"]);
 const fillTopic = routerEvents.getEvent("QuickBuy")!.topicHash;
@@ -80,7 +82,7 @@ export async function runQuickBuy(
       onProgress({ kind: "swap", stage: "validating", message: "Finding an executable quote…" });
       const at = await block(minimumBlock);
       const expiresWall = Date.now() + quoteLifetime * 1000;
-      const route = await resolveQuickBuyRoute(provider, manifest, token, account, amountIn, at, backend.deployments);
+      const route = await resolveQuickBuyRoute(provider, manifest, token, account, amountIn, at, backend.deployments, backend);
       if ((await provider.getBlock(at.number))?.hash !== at.hash) throw new Error("Quote block reorganized. Request a fresh Quick Buy.");
       current();
       return { at, route, expiresWall };
@@ -145,6 +147,27 @@ export async function runQuickBuy(
       if (receipt?.status !== 1 && receipt?.status !== 0) throw new Error("Previous Quick Buy transaction is awaiting confirmation: " + pending);
       unresolved.delete(key);
     }
+    // Collection is permissionless and pays the vault, never the buyer. Settle once,
+    // then obtain the first share quote from the newly accounted backing.
+    if (backend.nativeIssuanceSettlement) {
+      const at = await block();
+      const settlement = await readRpc("Quote RPC", () => backend.nativeIssuanceSettlement(token, at));
+      if (settlement) {
+        const cash = new Contract(manifest.settlementToken, ERC20_ABI, provider);
+        if (await cash.balanceOf(account, { blockTag: at.number }) < amountIn)
+          throw new Error("Insufficient USDC balance for Quick Buy.");
+        await provider.call({ ...settlement, from: account, blockTag: at.number });
+        const tx = await send(settlement, at, at.timestamp + quoteLifetime, Date.now() + quoteLifetime * 1000, {
+          kind: "settlement", stage: "writing", message: "Confirm collecting pending portfolio fees. This uses network gas and does not spend your USDC.",
+        });
+        const receipt = await confirm(tx, "settlement", at.number);
+        if (!receipt.to || !sameAddress(receipt.to, settlement.to) || !sameAddress(receipt.from, account))
+          throw new Error("Portfolio fee collection receipt does not match the wallet request.");
+        onProgress({ kind: "settlement", stage: "success", transactionStatus: "confirmed", hash: receipt.hash,
+          message: "Portfolio fees collected. Preparing a fresh share quote…" });
+        await block(receipt.blockNumber);
+      }
+    }
     let { at, route, expiresWall } = await quote();
     const firstMin = minOutput(route.expectedOut, slippageBps);
     const usdc = new Contract(manifest.settlementToken, ERC20_ABI, provider);
@@ -179,16 +202,26 @@ export async function runQuickBuy(
     if (!sameAddress(call.to, route.spender) || call.value !== 0n) throw new Error("Swap does not match the approved router and USDC input.");
     onProgress({ ...details, kind: "swap", stage: "simulating" });
     const simulated = await provider.call({ ...call, from: account, blockTag: at.number });
-    if (AbiCoder.defaultAbiCoder().decode(["uint256"], simulated)[0] < minOut) throw new Error("Swap simulation is below the minimum output.");
+    const simulatedAmount: bigint = AbiCoder.defaultAbiCoder().decode(["uint256"], simulated)[0];
+    if (route.kind === "issuance" ? simulatedAmount > amountIn : simulatedAmount < minOut) throw new Error("Swap simulation is below the minimum output.");
     const tx = await send(call, at, deadline, expiresWall, { ...details, kind: "swap", stage: "writing" });
     const receipt = await confirm(tx, "swap", at.number);
-    const received = receivedInSwap(receipt, call.to, { account, token, amountIn, slippageBps });
+    let received = 0n, spent = amountIn;
+    if (route.kind === "issuance") {
+      const logs = receipt.logs.filter(log => sameAddress(log.address, call.to) && log.topics[0] === depositedTopic);
+      if (logs.length === 1) {
+        const fill = vaultEvents.decodeEventLog("DepositedQuote", logs[0].data, logs[0].topics);
+        if (sameAddress(fill.holder, account) && fill.spent <= amountIn && fill.shares === minOut) {
+          received = fill.shares; spent = fill.spent;
+        }
+      }
+    } else received = receivedInSwap(receipt, call.to, { account, token, amountIn, slippageBps });
     if (!receipt.to || !sameAddress(receipt.to, call.to) || !sameAddress(receipt.from, account) || received < minOut) {
       const message = "Swap mined, but the wallet receipt does not verify the minimum token delivery.";
       onProgress({ ...details, kind: "swap", stage: "failed", hash: receipt.hash, message });
       throw new Error(message);
     }
     onProgress({ ...details, kind: "swap", stage: "success", hash: receipt.hash, received, transactionStatus: "confirmed" });
-    return { hash: receipt.hash, blockNumber: receipt.blockNumber, received, decimals: route.decimals };
+    return { hash: receipt.hash, blockNumber: receipt.blockNumber, received, decimals: route.decimals, spent, refund: amountIn - spent, issuance: route.kind === "issuance" };
   } finally { active.delete(key); }
 }

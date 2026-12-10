@@ -82,3 +82,21 @@ test("registered Fusion, V5, V4 and legacy routes quote before approval and sett
     provider.destroy();
   }
 });
+
+test("registered vault issuance selects its vault without a secondary router and signs both limits", async () => {
+  const vault = '0x0000000000000000000000000000000000000001';
+  const backend = { quoteNativeDeposit: async () => ({ vault, shares: 1000n, decimals: 18 }) };
+  const route = await resolveQuickBuyRoute({}, {}, ZeroAddress, ZeroAddress, 100_000000n, { timestamp: 100 }, [], backend);
+  assert.equal(route.kind, 'issuance'); assert.equal(route.spender, vault);
+  const iface = new (await import('ethers')).Interface(['function depositQuote(uint256,uint256,uint256) returns(uint256)']);
+  const tx = route.buildTransaction(990n, 220);
+  assert.deepEqual(Array.from(iface.decodeFunctionData('depositQuote', tx.data)), [990n,100_000000n,220n]);
+  assert.equal(tx.to,vault); assert.equal(tx.value,0n);
+  assert.throws(()=>route.buildTransaction(1001n,220),/minimum/);
+  assert.throws(()=>route.buildTransaction(990n,100),/deadline/);
+});
+
+test("an unavailable registered issuance cannot silently fall back to selling pool shares", async () => {
+  const backend = { quoteNativeDeposit: async () => { throw new Error('No issuance inventory'); } };
+  await assert.rejects(resolveQuickBuyRoute({}, {}, ZeroAddress, ZeroAddress, 100n, {timestamp:100}, [], backend), /No issuance inventory/);
+});

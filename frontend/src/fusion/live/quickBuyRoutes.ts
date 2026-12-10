@@ -1,5 +1,6 @@
 import { Contract, Interface, isError, keccak256, ZeroAddress, type AbstractProvider } from "ethers";
-import { FACTORY_ABI } from "./abi";
+import type { LiveBackend } from "./backend";
+import { VAULT_ABI, FACTORY_ABI } from "./abi";
 import baseRoute from "../../../config/base-usdt-route.json";
 import type { Address, BlockRef, DeploymentManifest, Hex, PoolKey, UnsignedCall } from "./types";
 import { asAddress, sameAddress } from "./units";
@@ -54,7 +55,17 @@ async function registeredRoute(provider: AbstractProvider, manifest: DeploymentM
 
 /** Replays the exact typed swap, including hooks and transfers, before allowance is required. */
 export async function resolveQuickBuyRoute(provider: AbstractProvider, manifest: DeploymentManifest, token: Address, account: Address,
-  amountIn: bigint, block: BlockRef, deployments?: DeploymentManifest[]) {
+  amountIn: bigint, block: BlockRef, deployments?: DeploymentManifest[], backend?: LiveBackend) {
+  const issuance = backend && await backend.quoteNativeDeposit(token, amountIn, block);
+  if (issuance) return {
+    kind: "issuance" as const, spender: issuance.vault, expectedOut: issuance.shares, decimals: issuance.decimals,
+    label: "USDC → proportional vault backing → shares",
+    buildTransaction(minimum: bigint, deadline: number): UnsignedCall {
+      if (minimum <= 0n || minimum > issuance.shares || !Number.isSafeInteger(deadline) || deadline <= block.timestamp)
+        throw new Error("Invalid issuance minimum or deadline.");
+      return { to: issuance.vault, data: new Interface(VAULT_ABI).encodeFunctionData("depositQuote", [minimum, amountIn, deadline]) as Hex, value: 0n };
+    }
+  };
   if (!sameAddress(manifest.settlementToken, baseRoute.usdc)) throw new Error("Quick Buy requires Base USDC settlement.");
   if (!manifest.quickBuyRouter) throw new Error("This deployment has no Quick Buy router configured.");
   if (amountIn <= 0n || amountIn >= (1n << 127n)) throw new Error("Enter a positive USDC spend within the swap limit.");
@@ -89,7 +100,7 @@ export async function resolveQuickBuyRoute(provider: AbstractProvider, manifest:
     : source === "stock" ? "Stock"
     : source === "settlement" ? "USDC" : `Clanker ${source.slice("clanker-".length)}`;
   return {
-    spender, expectedOut, decimals,
+    kind: "swap" as const, spender, expectedOut, decimals,
     label: `USDC → ${direct ? "" : bridge + " → "}${venue} · Uniswap ${route.legacy ? "V3" : "V4"}`,
     buildTransaction(minimum: bigint, deadline: number): UnsignedCall {
       if (minimum <= 0n || minimum > expectedOut || !Number.isSafeInteger(deadline) || deadline <= block.timestamp)

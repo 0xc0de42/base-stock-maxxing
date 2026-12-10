@@ -1,0 +1,19 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { buildSync } from 'esbuild';
+import {createRequire} from 'node:module';
+const bundle=buildSync({entryPoints:['src/fusion/index/combinedHost.ts'],bundle:true,platform:'node',format:'cjs',packages:'external',write:false});
+const mod={exports:{}};Function('require','module','exports',bundle.outputFiles[0].text)(createRequire(import.meta.url),mod,mod.exports);
+const block={number:123,hash:'0x123',timestamp:456};
+const live={chainId:31337,quote:{address:'0xabc'},block,markets:[{token:'legacy'}],warnings:[]};
+const legacy={load:async()=>({live}),redeem:()=>42};
+test('combined discovery retains legacy actions and reads deposits at the identical block',async()=>{
+ const host=mod.exports.combinedIndexHost(legacy,{load:async(account,signal,supplied)=>{assert.equal(supplied,block);return {live:{...live,markets:[{token:'deposit'}]}}}});
+ assert.deepEqual((await host.load()).live.markets,[{token:'legacy'},{token:'deposit'}]);assert.equal(host.redeem(),42);
+});
+test('missing index or wrong identity leaves legacy markets readable with explicit warning',async()=>{
+ for(const index of [{load:async()=>{throw Error('missing')}},{load:async()=>({live:{...live,chainId:8453}})}]){
+ const snapshot=await mod.exports.combinedIndexHost(legacy,index).load();assert.deepEqual(snapshot.live.markets,live.markets);
+ assert.equal(snapshot.live.warnings[0].code,'DEPLOYMENT_READ_FAILED');
+ }
+});

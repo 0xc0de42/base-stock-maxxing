@@ -26,6 +26,7 @@ export interface DeploymentManifest {
 }
 export interface DeploymentConfiguration {
   schemaVersion: 2;
+  indexDeployment?: import("../index/types").IndexDeployment;
   defaultVenue: Venue;
   deployments: Partial<Record<Venue, DeploymentManifest>>;
 }
@@ -66,6 +67,7 @@ export interface VenueAdapter {
 }
 export interface RevenueAmounts { creator: bigint; accumulation: bigint; retirement: bigint }
 export interface LiveMarket {
+  metadataURI?: string;
   issuanceModel?: "deposit";
   valuation?: import("./valuation").SpotValuation;
   factory?: Address; launchTimestamp?: number;

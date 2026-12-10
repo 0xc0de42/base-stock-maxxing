@@ -109,3 +109,20 @@ test("fork errors display recovery guidance instead of an internal reason code",
     assert.match(errorMessage(error), /[Rr]etry|refresh/);
   }
 });
+
+test('small deposits escape rounded exact-output costs without exceeding the budget', async () => {
+  const abi = new Interface(['function previewDeposit(uint256) view returns(uint256[])']);
+  const provider = {call: async tx => {
+    const shares = abi.parseTransaction(tx).args[0];
+    return abi.encodeFunctionResult('previewDeposit', [[(shares + 10n**12n - 1n) / 10n**12n]]);
+  }};
+  const client = new IndexClient(manifest, provider);
+  client.market = async () => ({block, closed:false, backingUsdc:10_000_000n, supply:10n**19n,
+    holdings:[{token:{address:USDC},route:{kind:'v4',pools:[]}}]});
+  client.unchanged = async () => {};
+  client.cost = async (_address,_route,amount) => amount;
+  const q = await client.prepareDeposit(A, B, '1', '3');
+  assert(q.shares > 0n);
+  assert(q.estimatedUsdc * 10300n <= q.maxUsdc * 10000n);
+  assert.equal(q.maxUsdc, 1_000_000n);
+});

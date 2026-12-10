@@ -1,0 +1,24 @@
+import type { Backend } from "../core";
+import type { IndexHost } from "./originalHost";
+import { errorMessage } from "../live/units";
+
+/** Both models are read at the same verified block; legacy operations remain available. */
+export function combinedIndexHost(legacy: Backend, index: IndexHost): Backend {
+  return { ...legacy, async load(account, signal) {
+    const native = await legacy.load(account, signal);
+    if (!native.live) throw new Error("Legacy portfolio snapshot is unavailable.");
+    try {
+      const deposits = await index.load(account, signal, native.live.block);
+      if (!deposits.live || native.live.chainId !== deposits.live.chainId
+        || native.live.quote.address.toLowerCase() !== deposits.live.quote.address.toLowerCase()
+        || native.live.block.hash !== deposits.live.block.hash) throw new Error("Portfolio deployment identity mismatch.");
+      return { ...native, live: { ...native.live,
+        markets: [...native.live.markets, ...deposits.live.markets],
+        warnings: [...native.live.warnings, ...deposits.live.warnings] } };
+    } catch (error) {
+      signal?.throwIfAborted();
+      return { ...native, live: { ...native.live, warnings: [...native.live.warnings,
+        { code: "DEPLOYMENT_READ_FAILED", message: `Deposit portfolios: ${errorMessage(error)}` }] } };
+    }
+  } };
+}

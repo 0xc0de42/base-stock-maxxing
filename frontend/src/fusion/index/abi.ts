@@ -8,6 +8,8 @@ export const INDEX_FACTORY_ABI = [
   "event PortfolioCreated(address indexed creator,address indexed vault,address indexed token,uint256 shares,uint256 spent)",
 ];
 export const INDEX_VAULT_ABI = [
+  "event Deposited(address indexed holder,uint256 shares,uint256 spentQuote,uint256[] amounts)",
+  "event Redeemed(address indexed holder,uint256 shares,uint256 receivedQuote,uint256[] amounts)",
   "function name() view returns(string)", "function symbol() view returns(string)", "function metadataURI() view returns(string)",
   "function creator() view returns(address)", "function factory() view returns(address)", "function settlementToken() view returns(address)",
   "function executor() view returns(address)", "function funded() view returns(bool)", "function closed() view returns(bool)",

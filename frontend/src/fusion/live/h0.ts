@@ -1,3 +1,4 @@
+import { portfolioImageKey } from "./portfolioImages";
 import type { AssetInfo, IndexState } from "../core";
 import type { MarketStats } from "./marketStats";
 import type { LiveMarket, LiveSnapshot, TokenMeta } from "./types";
@@ -34,7 +35,7 @@ interface H0Row {
   backing?: string;
 }
 
-export function h0Rows(snapshot: LiveSnapshot | undefined, catalog: AssetInfo[], stats?: Record<string, MarketStats>): H0Row[] {
+export function h0Rows(snapshot: LiveSnapshot | undefined, catalog: AssetInfo[], stats?: Record<string, MarketStats>, images: Record<string, string> = {}): H0Row[] {
   const rows: H0Row[] = [];
   if (snapshot) {
     const markets = [...snapshot.markets].sort((a, b) => b.launchBlock - a.launchBlock);
@@ -45,7 +46,7 @@ export function h0Rows(snapshot: LiveSnapshot | undefined, catalog: AssetInfo[],
         (asset.chainId === undefined || asset.chainId === snapshot.chainId));
       rows.push({
         index: { token: market.token.address, symbol: market.token.symbol, name: market.token.name,
-          logoURI: enrichment?.logoURI, version: enrichment?.version, launchVenue: market.issuanceModel === "deposit" ? undefined : market.venue,
+          logoURI: images[portfolioImageKey(snapshot.chainId, market)] ?? enrichment?.logoURI, version: enrichment?.version, launchVenue: market.issuanceModel === "deposit" ? undefined : market.venue,
           launchedAt: market.launchedAt ?? market.launchTimestamp ?? 0, change: data?.change == null ? undefined : data.change / 100 },
         market, price: data?.price ?? null, mcap: data?.supplyValue ?? null, volume: data?.volume ?? null,
         spot: data?.price == null ? tokenAmount(mark?.poolPriceQuote, snapshot.quote) : undefined,

@@ -1,3 +1,6 @@
+import { confirmedTransaction } from "../live/confirmation";
+import type { QuickBuyProgress } from "../live/quickBuy";
+import { requireConstituentAtSnapshot } from "../live/constituentAvailability";
 import { isForkMetadataUri } from "./identity";
 import { Contract, Interface, JsonRpcProvider, ZeroAddress, hexlify, randomBytes, solidityPacked, type Signer, type TransactionReceipt } from "ethers";
 import { INDEX_ERC20_ABI, INDEX_FACTORY_ABI, INDEX_VAULT_ABI } from "./abi";
@@ -73,6 +76,7 @@ export class IndexClient {
   }
   async route(address: Address, block: BlockRef): Promise<{ route: ExecutionRoute; ratio: SpotRatio }> {
     if (sameAddress(address, this.manifest.settlementToken)) return { route: { kind: "v4", pools: [] }, ratio: { numerator: 1n, denominator: 1n } };
+    await requireConstituentAtSnapshot(this.provider, this.manifest.chainId, address, block);
     let route = this.manifest.assets?.find(a => sameAddress(a.address, address))?.route;
     if (!route) {
       const f = new Contract(NATIVE_FACTORY, nativeAbi.factory, this.provider), at = { blockTag: block.number };
@@ -85,6 +89,7 @@ export class IndexClient {
         }
       }
     }
+    let unsupportedBankrQuote: Address | undefined;
     if (!route) {
       const registration = await readBaseBankrPool(this.provider, address, block);
       if (registration) {
@@ -93,13 +98,18 @@ export class IndexClient {
         }
         if (sameAddress(registration.quote, this.manifest.settlementToken)) {
           route = { kind: "v4", pools: [registration.pool] };
+        } else {
+          unsupportedBankrQuote = registration.quote;
         }
       }
     }
     if (!route) {
       const discovery = await discoverV3BasketRoutes(this.provider, address, block);
       const candidate = discovery.candidates[0];
-      if (!candidate) throw new Error(`No liquid USDC route for ${address}.`);
+      if (!candidate) {
+        if (unsupportedBankrQuote) throw new Error(`This Bankr asset trades against ${sameAddress(unsupportedBankrQuote, WETH) ? "WETH" : unsupportedBankrQuote}. No supported USDC funding route is available on this snapshot. Remove this asset or choose a USDC-quoted Bankr asset; mixed V3/V4 funding routes are not supported.`);
+        throw new Error(`No liquid USDC route for ${address}.`);
+      }
       route = candidate.route;
     }
     await new Contract(this.manifest.contracts.executor, EXECUTOR_ABI, this.provider).validateTypedRoute(encodeExecutionRoute(route), this.manifest.settlementToken, address, { blockTag: block.number });
@@ -204,7 +214,8 @@ export class IndexClient {
       estimated = 0n;
       for (const r of rows) estimated += await this.cost(r.token.address, r.route, r.amount, block);
       if (estimated * (BPS + slip) <= budget * BPS) break;
-      shares = shares * budget * BPS / ((BPS + slip) * estimated);
+      // Leave one basis point for integer rounding in per-asset exact-output quotes.
+      shares = shares * budget * (BPS - 1n) / ((BPS + slip) * estimated);
       if (attempt === 4) throw new Error("Deposit cannot fit its USDC limit.");
     }
     const deadline = BigInt(block.timestamp + 300);
@@ -268,7 +279,7 @@ export class IndexClient {
     if (BigInt(latest.timestamp) > q.binding.deadline || latest.number - q.binding.block.number > 20) throw new Error("Quote expired. Prepare it again.");
     await this.validate(latest);
   }
-  async execute(q: IndexQuote, signer: Signer, progress: (message: string) => void = () => {}, isCurrent: () => boolean = () => true): Promise<TransactionReceipt> {
+  async execute(q: IndexQuote, signer: Signer, progress: (message: string) => void = () => {}, isCurrent: () => boolean = () => true, observe: (p: QuickBuyProgress) => void = () => {}): Promise<TransactionReceipt> {
     const current = () => { if (!isCurrent()) throw new Error("Wallet account or network changed. Prepare the quote again."); };
     current();
     await this.checkQuote(q, signer);
@@ -278,8 +289,11 @@ export class IndexClient {
       if (await token.allowance(q.binding.account, q.spender) < q.maxUsdc) {
         current();
         progress("Approve the USDC limit in your wallet.");
-        const approval = await token.approve(q.spender, q.maxUsdc); const receipt = await approval.wait();
-        if (!receipt || receipt.status !== 1) throw new Error("Approval was not confirmed.");
+        observe({ kind: "approval", stage: "approving" });
+        const approval = await token.approve(q.spender, q.maxUsdc);
+        observe({ kind: "approval", stage: "approval_confirming", hash: approval.hash });
+        const receipt = await confirmedTransaction(approval, p => observe({ ...p, kind: "approval" }));
+        observe({ kind: "approval", stage: "success", hash: receipt.hash, transactionStatus: "confirmed" });
       }
     }
     current();
@@ -291,10 +305,11 @@ export class IndexClient {
     await this.checkQuote(q, signer);
     current();
     progress(q.kind === "create" ? "Confirm portfolio creation in your wallet." : "Confirm the portfolio transaction in your wallet.");
+    observe({ kind: "swap", stage: "writing" });
     const sent = await signer.sendTransaction({ ...tx, gasLimit: gas * 120n / 100n });
     progress(`Confirming ${sent.hash}`);
-    const receipt = await sent.wait();
-    if (!receipt || receipt.status !== 1) throw new Error("Transaction failed.");
+    observe({ kind: "swap", stage: "confirming", hash: sent.hash });
+    const receipt = await confirmedTransaction(sent, p => observe({ ...p, kind: "swap" }));
     if (q.kind === "create") {
       const event = receipt.logs.filter(l => sameAddress(l.address, this.manifest.contracts.factory)).map(l => { try { return factoryInterface.parseLog(l); } catch { return null; } }).find(l => l?.name === "PortfolioCreated");
       if (!event || !q.predictedVault || !sameAddress(event.args.vault, q.predictedVault) || !sameAddress(event.args.creator, q.binding.account) || event.args.spent > q.maxUsdc || event.args.shares !== event.args.spent * 10n ** 12n) throw new Error("Creation receipt does not match the reviewed portfolio.");
