@@ -27,6 +27,20 @@ test('application config dispatches deposit manifests and prevents native launch
     const save = data => writeFile(path.join(directory, 'config/deployment.json'), JSON.stringify(data));
     await save(fixture);
     assert.equal((await loadApplicationDeployment()).issuanceModel, 'deposit');
+    const explicit = path.join(directory, 'runtime-deployment.json');
+    await writeFile(explicit, JSON.stringify({ ...fixture, deploymentBlock: 456 }));
+    const originalSetting = process.env.FUSION_DEPLOYMENT_FILE;
+    try {
+      process.env.FUSION_DEPLOYMENT_FILE = explicit;
+      assert.equal((await loadApplicationDeployment()).deploymentBlock, 456);
+      process.env.FUSION_DEPLOYMENT_FILE = explicit + '.missing';
+      await assert.rejects(loadApplicationDeployment(), /Configured deployment file is unavailable/);
+      process.env.FUSION_DEPLOYMENT_FILE = 'relative.json';
+      await assert.rejects(loadApplicationDeployment(), /must be absolute/);
+    } finally {
+      if (originalSetting === undefined) delete process.env.FUSION_DEPLOYMENT_FILE;
+      else process.env.FUSION_DEPLOYMENT_FILE = originalSetting;
+    }
     await assert.rejects(loadDeployment(), /Native launch endpoints/);
     await save({ ...fixture, issuanceModel: 'unknown' });
     await assert.rejects(loadApplicationDeployment(), /Unsupported issuance model/);

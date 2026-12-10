@@ -6,6 +6,7 @@ import { parseArgs } from "node:util";
 import { JsonRpcProvider, type JsonRpcSigner } from "ethers";
 import fork from "../../contracts/config/base-fork.json";
 import { populateIndexDemo } from "./populate-index-demo";
+import { demoIndexDeployment } from "../src/fusion/live/demoConfiguration";
 import { LiveBackend } from "../src/fusion/live/backend";
 import { defaultHistorySize, demoPortfolio } from "../src/fusion/live/demoPopulation";
 import { executeDemoPortfolio } from "../src/fusion/live/demoExecution";
@@ -16,7 +17,7 @@ import type { VenueAdapter } from "../src/fusion/live/types";
 
 const { values } = parseArgs({ options: {
   run: { type: "boolean" }, history: { type: "string" }, "live-count": { type: "string" },
-  "metadata-uri": { type: "string" }, state: { type: "string" }, help: { type: "boolean" },
+  "metadata-uri": { type: "string" }, images: { type: "string" }, state: { type: "string" }, help: { type: "boolean" },
 } });
 
 function integer(value: string, min: number, max: number): number {
@@ -53,6 +54,7 @@ async function main() {
     console.log("Preview: npm run demo:populate [-- --history 96]\n" +
       "Run: add --run --state ABSOLUTE_DIR (native-only deployments also require --metadata-uri HTTPS_OR_IPFS_URI)\n" +
       "--live-count N stops after N total live launches (0 for history only). Default: continuous.\n" +
+      "--images PATH adds the downloaded 96-image catalog to deposit-index metadata.\n" +
       "Set FRONTEND_URL and LOCAL_BASE_RPC_URL to your disposable demo instance.");
     return;
   }
@@ -72,8 +74,8 @@ async function main() {
   const rpcUrl = loopback(process.env.LOCAL_BASE_RPC_URL ?? "http://127.0.0.1:8545");
   const response = await fetch(new URL("/api/config", origin), { redirect: "error", signal: AbortSignal.timeout(15000) });
   const config: unknown = await response.json();
-  if (response.ok && record(config) && config.configured === true && config.indexDeployment) {
-    await populateIndexDemo(config, origin, rpcUrl, { state: values.state, history, live });
+  if (response.ok && record(config) && config.configured === true && demoIndexDeployment(config)) {
+    await populateIndexDemo(config, origin, rpcUrl, { state: values.state, history, live, images: values.images });
     return;
   }
   if (!/^(ipfs|https):\/\/[^\s]+$/.test(uri) || uri.length > 2040) throw new Error("Native demo requires a finalized --metadata-uri.");

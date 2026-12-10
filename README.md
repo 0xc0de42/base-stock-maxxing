@@ -4,6 +4,12 @@ Create deposit-index portfolios backed by Clanker and Bankr basket assets. Exist
 
 ## Start here
 
+For a containerized demo on **macOS (Apple Silicon or Intel)**, see the
+[Docker Desktop setup](docker/README.md). `docker compose up --build` starts a
+persistent Base fork, deploys and funds the index contracts, serves the frontend,
+and runs the demo population script. An archive-capable Base RPC in `.env` is
+required; Node and Foundry run inside the containers.
+
 The application selects its issuance model from `frontend/config/deployment.json`. The new **deposit-driven index** model (`issuanceModel: "deposit"`) buys basket backing with USDC and mints all initial shares to the funding wallet. Later deposits mint proportional shares; redemptions burn them. There is no fixed supply, reserve purchase or separate creator buy. Shares are ordinary ERC-20 tokens; native Clanker tax/reward settings and automatic DEX liquidity are not part of this model.
 
 Both models use the original Fusion interface: navigation, market list, asset picker and four-stage launch wizard. Deposit-driven actions are integrated into those views; there is no separate index dashboard.

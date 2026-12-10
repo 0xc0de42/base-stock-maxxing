@@ -7,16 +7,25 @@ import { IndexClient } from '../src/fusion/index/client';
 import { parseIndexDeployment } from '../src/fusion/index/types';
 import { INDEX_ERC20_ABI, INDEX_VAULT_ABI } from '../src/fusion/index/abi';
 import { demoPortfolio } from '../src/fusion/live/demoPopulation';
+import { demoIndexDeployment } from '../src/fusion/live/demoConfiguration';
 import { asAddress, hashValue } from '../src/fusion/live/units';
+import { createHash } from 'node:crypto';
+import { demoImageMetadata, loadDemoImages } from './demo-images';
 
 /** Uses the same reviewed, simulated deposit-index client as the selected UI. */
 export async function populateIndexDemo(config: Record<string, unknown>, origin: URL, rpcUrl: URL,
-  options: { state: string; history: number; live: number }) {
-  const manifest = parseIndexDeployment(config.indexDeployment);
+  options: { state: string; history: number; live: number; images?: string }) {
+  const artwork = options.images ? loadDemoImages(resolve(options.images)) : undefined;
+  const checkedImages = new Set<string>();
+  const manifest = parseIndexDeployment(demoIndexDeployment(config));
   if (manifest.chainId !== 31337 || config.localWalletRpc !== rpcUrl.origin) throw new Error('Expected the configured local index fork.');
   const dir = resolve(options.state); mkdirSync(dir, { recursive: true });
   const lock = join(dir, 'runner.lock');
-  writeFileSync(lock, String(process.pid), { flag: 'wx', flush: true });
+  try { writeFileSync(lock, String(process.pid), { flag: 'wx', flush: true }); }
+  catch (error: any) {
+    if (error.code === 'EEXIST') throw new Error('Population runner is already active or its lock survived a forced stop: ' + lock + '. Stop the runner before recovering its lock; see docker/README.md.');
+    throw error;
+  }
   const rpc = new JsonRpcProvider(rpcUrl.href, undefined, { cacheTimeout: -1, pollingInterval: 100 });
   const app = new JsonRpcProvider(new URL('/api/rpc', origin).href, undefined, { cacheTimeout: -1 });
   const client = new IndexClient(manifest, rpc);
@@ -39,7 +48,8 @@ export async function populateIndexDemo(config: Record<string, unknown>, origin:
     const head = await client.block();
     if ((await app.getBlock(head.number))?.hash !== head.hash) throw new Error('App and wallet fork disagree.');
     await client.validate(head);
-    const identity = hashValue({ scenario: 'deposit-index-v1', manifest, history: options.history, creatorAddress, traderAddress });
+    const identity = hashValue({ scenario: 'deposit-index-v1', manifest, history: options.history, creatorAddress, traderAddress,
+      ...(artwork && { imageCatalog: artwork.digest }) });
     if (!read('run.json')) {
       // Check every constituent before advancing the local clock or sending transactions.
       const assets = new Set(Array.from({ length: 6 }, (_, i) => demoPortfolio(i, options.history, '').form.picks).flat().map(p => p.asset));
@@ -74,8 +84,11 @@ export async function populateIndexDemo(config: Record<string, unknown>, origin:
       if (journal && !journal.creation) throw new Error('Interrupted unconfirmed creation; inspect ' + name + ' before continuing.');
       if (journal?.depositPending && !journal.deposit) throw new Error('Interrupted unconfirmed deposit; inspect ' + name + ' before continuing.');
       if (slot.phase.kind === 'live') {
-        await sleep(Math.max(0, nextLive - Date.now()), undefined, { signal: stop.signal }); nextLive = Date.now() + 60000;
+        try { await sleep(Math.max(0, nextLive - Date.now()), undefined, { signal: stop.signal }); }
+        catch (error) { if (stop.signal.aborted) break; throw error; }
+        nextLive = Date.now() + 60000;
       }
+      if (stop.signal.aborted) break;
       const tip = await client.block(), pending = await rpc.getBlock('pending');
       if ((await app.getBlock(tip.number))?.hash !== tip.hash) throw new Error('App and wallet fork disagree.');
       const scheduled = slot.phase.kind === 'history' ? run.epoch + slot.phase.offsetSeconds : tip.timestamp;
@@ -83,9 +96,19 @@ export async function populateIndexDemo(config: Record<string, unknown>, origin:
         await rpc.send('evm_setNextBlockTimestamp', [Math.max(scheduled, tip.timestamp + 1)]); await rpc.send('evm_mine', []);
       }
       if (!journal) {
+        const image = artwork?.images[i % artwork.images.length];
+        if (image && !checkedImages.has(image.path)) {
+          const response = await fetch(new URL(image.path, origin), { redirect: 'error', signal: AbortSignal.timeout(15000) });
+          const bytes = Buffer.from(await response.arrayBuffer());
+          if (!response.ok || createHash('sha256').update(bytes).digest('hex') !== image.sha256)
+            throw new Error(`Frontend is not serving the catalog image for ${image.id}. Rebuild the app before minting.`);
+          checkedImages.add(image.path);
+        }
         const q = await client.prepareCreate(creatorAddress, { name: slot.form.name, symbol, description: 'Local fork demo: ' + slot.form.name,
+          ...(image && { metadataURI: demoImageMetadata(slot.form.name, symbol, image) }),
           budgetUsdc: '10', slippagePercent: '3', picks: slot.form.picks.map(p => ({ address: p.asset, weight: p.weight })) });
-        journal = { symbol, phase: slot.phase, vault: q.predictedVault, creatorBefore: await usdc.balanceOf(creatorAddress), traderBefore: await usdc.balanceOf(traderAddress) };
+        journal = { symbol, phase: slot.phase, vault: q.predictedVault, creatorBefore: await usdc.balanceOf(creatorAddress), traderBefore: await usdc.balanceOf(traderAddress),
+          ...(image && { image: { id: image.id, rank: image.rank, path: image.path, sha256: image.sha256 } }) };
         save(name, journal);
         const receipt = await client.execute(q, creator, () => {}, () => true, event => { if (event.kind === 'swap' && event.hash) { journal.creationHash = event.hash; save(name, journal); } });
         journal.creation = receipt.hash; journal.creatorSpent = journal.creatorBefore - await usdc.balanceOf(creatorAddress); save(name, journal);

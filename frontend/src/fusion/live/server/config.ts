@@ -79,9 +79,13 @@ export function validateConfiguration(value: DeploymentConfiguration | Deploymen
 
 /** The existing active file can select an index, a single native venue, or a native bundle. */
 export async function loadApplicationConfiguration(): Promise<DeploymentConfiguration | IndexDeployment> {
+  const explicit = process.env.FUSION_DEPLOYMENT_FILE;
+  if (explicit && !path.isAbsolute(explicit)) throw new Error("FUSION_DEPLOYMENT_FILE must be absolute.");
+  const directory = explicit ? path.dirname(explicit) : path.join(process.cwd(), "config");
   let raw: string;
-  try { raw = await readFile(path.join(process.cwd(), "config", "deployment.json"), "utf8"); }
+  try { raw = await readFile(explicit ?? path.join(directory, "deployment.json"), "utf8"); }
   catch (error) {
+    if (explicit) throw new Error("Configured deployment file is unavailable.");
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw new Error("Deployment configuration is unreadable.");
     try { raw = await readFile(path.join(process.cwd(), "config", "deployments.json"), "utf8"); }
     catch { throw new Error("Deployment is not configured. Import a confirmed deployment."); }
@@ -93,7 +97,7 @@ export async function loadApplicationConfiguration(): Promise<DeploymentConfigur
     return parseIndexDeployment(value);
   }
   // Additive configuration keeps every registered legacy factory intact.
-  try { value.indexDeployment = JSON.parse(await readFile(path.join(process.cwd(), "config", "index-deployment.json"), "utf8")); }
+  try { value.indexDeployment = JSON.parse(await readFile(path.join(directory, "index-deployment.json"), "utf8")); }
   catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw new Error("Index deployment configuration is unreadable."); }
   return validateConfiguration(value);
 }

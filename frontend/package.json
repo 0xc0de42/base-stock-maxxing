@@ -3,6 +3,7 @@
   "version": "3.0.0",
   "private": true,
   "scripts": {
+    "demo:images": "node scripts/download-demo-images.mjs",
     "dev": "next dev",
     "build": "next build",
     "start": "next start",

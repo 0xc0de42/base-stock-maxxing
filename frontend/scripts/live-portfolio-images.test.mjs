@@ -42,3 +42,13 @@ test('deposit inline and local identity preserve images without allowing foreign
    assert.equal(await readPortfolioImage(local,async()=>{throw Error('must not fetch')},wrong),undefined);
  assert.equal(await readPortfolioImage('data:application/json,'+encodeURIComponent(JSON.stringify({image:'data:image/svg+xml;base64,aGVsbG8='}))),undefined);
 });
+
+test('bundled demo artwork resolves on the viewing origin only for local-fork metadata',async()=>{
+ const image='/demo-images/'+'a'.repeat(64)+'.png';
+ const metadata=path=>'data:application/json,'+encodeURIComponent(JSON.stringify({image:path}));
+ for(const origin of ['http://localhost:3000','http://127.0.0.1:3000','https://demo.example.org'])
+   assert.equal(await readPortfolioImage(metadata(image),fetch,{chainId:31337,origin}),origin+image);
+ assert.equal(await readPortfolioImage(metadata(image),fetch,{chainId:8453,origin:'http://localhost:3000'}),undefined);
+ for(const path of ['/demo-images/../private.png','//example.org/image.png','/api/identity/hello','/demo-images/'+'a'.repeat(64)+'.svg'])
+   assert.equal(await readPortfolioImage(metadata(path),fetch,{chainId:31337,origin:'http://localhost:3000'}),undefined);
+});

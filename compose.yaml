@@ -1,0 +1,83 @@
+name: fusion-demo
+
+x-demo: &demo
+  image: fusion-demo:local
+  build:
+    context: .
+    dockerfile: docker/Dockerfile
+  init: true
+  stop_grace_period: 2m
+
+x-scenario: &scenario
+  DEMO_HISTORY: ${DEMO_HISTORY:-96}
+  DEMO_LIVE_COUNT: ${DEMO_LIVE_COUNT:-0}
+  DEMO_LIVE_BUDGET: ${DEMO_LIVE_BUDGET:-100}
+  DEMO_IMAGES: ${DEMO_IMAGES:-pump-fun}
+  LOCAL_BASE_RPC_URL: http://127.0.0.1:${DEMO_RPC_PORT:-8545}
+  FRONTEND_URL: http://127.0.0.1:${DEMO_APP_PORT:-3000}
+  FUSION_DEPLOYMENT_FILE: /demo/deployment.json
+
+services:
+  anvil:
+    <<: *demo
+    command: ["node", "/app/docker/runtime.cjs", "anvil"]
+    environment:
+      BASE_FORK_UPSTREAM_RPC_URL: ${BASE_FORK_UPSTREAM_RPC_URL:?Set an archive-capable Base RPC in .env; see docker/README.md}
+      DEMO_RPC_PORT: ${DEMO_RPC_PORT:-8545}
+    ports:
+      - "127.0.0.1:${DEMO_RPC_PORT:-8545}:${DEMO_RPC_PORT:-8545}"
+      - "127.0.0.1:${DEMO_APP_PORT:-3000}:${DEMO_APP_PORT:-3000}"
+    volumes:
+      - demo-state:/demo
+    healthcheck:
+      test: ["CMD", "node", "/app/docker/runtime.cjs", "health-anvil"]
+      interval: 5s
+      timeout: 30s
+      retries: 24
+      start_period: 30s
+
+  bootstrap:
+    <<: *demo
+    network_mode: service:anvil
+    command: ["node", "node_modules/.cache/fusion-demo/bootstrap.cjs"]
+    environment: *scenario
+    volumes:
+      - demo-state:/demo
+    depends_on:
+      anvil:
+        condition: service_healthy
+
+  frontend:
+    <<: *demo
+    network_mode: service:anvil
+    environment:
+      <<: *scenario
+      BASE_RPC_URL: http://127.0.0.1:${DEMO_RPC_PORT:-8545}
+      PORT: ${DEMO_APP_PORT:-3000}
+    volumes:
+      - demo-state:/demo:ro
+      - demo-metadata:/app/frontend/.fusion-metadata
+    depends_on:
+      bootstrap:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "node", "/app/docker/runtime.cjs", "health-frontend"]
+      interval: 10s
+      timeout: 30s
+      retries: 12
+      start_period: 20s
+
+  populate:
+    <<: *demo
+    network_mode: service:anvil
+    command: ["node", "/app/docker/runtime.cjs", "populate"]
+    environment: *scenario
+    volumes:
+      - demo-state:/demo
+    depends_on:
+      frontend:
+        condition: service_healthy
+
+volumes:
+  demo-state:
+  demo-metadata:

@@ -20,9 +20,17 @@ export function portfolioUri(value: unknown): string | undefined {
     return url.href;
   } catch { return; }
 }
-function metadataImage(metadata: unknown, embedded: boolean): string | undefined {
+function metadataImage(metadata: unknown, embedded: boolean, context?: { chainId: number; origin?: string }): string | undefined {
   if (!metadata || typeof metadata !== "object" || Array.isArray(metadata)) return;
   const image = (metadata as { image?: unknown }).image;
+  // Bundled demo artwork is relative to the viewing app, including localhost/127.0.0.1 aliases.
+  if (embedded && context?.chainId === 31337 && context.origin && typeof image === 'string' &&
+      /^\/demo-images\/[a-f0-9]{64}\.(png|jpg|gif|webp)$/.test(image)) {
+    try {
+      const origin = new URL(context.origin);
+      if (['http:', 'https:'].includes(origin.protocol) && !origin.username && !origin.password) return new URL(image, origin.origin).href;
+    } catch { return; }
+  }
   if (embedded && typeof image === "string" && image.length <= MAX_LOCAL_METADATA_BYTES
     && /^data:image\/(png|jpeg|gif|webp);base64,[a-zA-Z0-9+/]*={0,2}$/.test(image)) return image;
   return portfolioUri(image);
@@ -30,7 +38,7 @@ function metadataImage(metadata: unknown, embedded: boolean): string | undefined
 export async function readPortfolioImage(metadataURI: string, fetcher: typeof fetch = fetch, context?: { chainId: number; origin?: string }): Promise<string | undefined> {
   if (metadataURI.startsWith("data:application/json,")) {
     if (metadataURI.length > MAX_METADATA_BYTES) return;
-    try { return metadataImage(JSON.parse(decodeURIComponent(metadataURI.slice("data:application/json,".length))), true); } catch { return; }
+    try { return metadataImage(JSON.parse(decodeURIComponent(metadataURI.slice("data:application/json,".length))), true, context); } catch { return; }
   }
   let local = false;
   try {
@@ -61,7 +69,7 @@ export async function readPortfolioImage(metadataURI: string, fetcher: typeof fe
     const bytes = new Uint8Array(length); let offset = 0;
     for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.length; }
     const metadata: unknown = JSON.parse(new TextDecoder().decode(bytes));
-    return metadataImage(metadata, local);
+    return metadataImage(metadata, local, context);
   } catch { return; }
   finally { clearTimeout(timer); }
 }

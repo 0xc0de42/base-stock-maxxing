@@ -10,6 +10,19 @@ Function("require", "module", "exports", built.outputFiles[0].text)(createRequir
 const { demoPortfolio, defaultHistorySize } = mod.exports;
 const uri = "ipfs://fixture/{symbol}";
 
+test('population selects standalone and combined index configuration, while keeping native dispatch', async () => {
+  const compiled = await build({ entryPoints: [new URL('../src/fusion/live/demoConfiguration.ts', import.meta.url).pathname],
+    bundle: true, platform: 'node', format: 'cjs', write: false });
+  const loaded = { exports: {} };
+  Function('module', 'exports', compiled.outputFiles[0].text)(loaded, loaded.exports);
+  const select = loaded.exports.demoIndexDeployment;
+  const index = { issuanceModel: 'deposit', chainId: 31337 };
+  assert.equal(select({ manifest: index }), index);
+  assert.equal(select({ manifest: { venue: 'clanker' }, indexDeployment: index }), index);
+  assert.equal(select({ manifest: { venue: 'clanker' } }), undefined);
+  assert.equal(select({ manifest: null }), undefined);
+});
+
 test("the historical cohort spans three years with a recent trading window and unique funded slots", () => {
   const history = Array.from({ length: defaultHistorySize }, (_, i) => demoPortfolio(i, defaultHistorySize, uri));
   assert.equal(new Set(history.map(slot => slot.form.symbol)).size, defaultHistorySize);
