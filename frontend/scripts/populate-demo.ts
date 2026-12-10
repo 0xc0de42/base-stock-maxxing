@@ -5,6 +5,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { JsonRpcProvider, type JsonRpcSigner } from "ethers";
 import fork from "../../contracts/config/base-fork.json";
+import { populateIndexDemo } from "./populate-index-demo";
 import { LiveBackend } from "../src/fusion/live/backend";
 import { defaultHistorySize, demoPortfolio } from "../src/fusion/live/demoPopulation";
 import { executeDemoPortfolio } from "../src/fusion/live/demoExecution";
@@ -50,7 +51,7 @@ function saveNew(file: string, value: object) {
 async function main() {
   if (values.help) {
     console.log("Preview: npm run demo:populate [-- --history 96]\n" +
-      "Run: add --run --state ABSOLUTE_DIR --metadata-uri HTTPS_OR_IPFS_URI\n" +
+      "Run: add --run --state ABSOLUTE_DIR (native-only deployments also require --metadata-uri HTTPS_OR_IPFS_URI)\n" +
       "--live-count N stops after N total live launches (0 for history only). Default: continuous.\n" +
       "Set FRONTEND_URL and LOCAL_BASE_RPC_URL to your disposable demo instance.");
     return;
@@ -65,13 +66,17 @@ async function main() {
     }
     return;
   }
-  if (!values.state || !/^(ipfs|https):\/\/[^\s]+$/.test(uri) || uri.length > 2040)
-    throw new Error("--run requires --state and a finalized --metadata-uri (may contain {symbol}).");
+  if (!values.state) throw new Error("--run requires --state.");
   const dir = resolve(values.state);
   const origin = loopback(process.env.FRONTEND_URL ?? "http://127.0.0.1:3000");
   const rpcUrl = loopback(process.env.LOCAL_BASE_RPC_URL ?? "http://127.0.0.1:8545");
   const response = await fetch(new URL("/api/config", origin), { redirect: "error", signal: AbortSignal.timeout(15000) });
   const config: unknown = await response.json();
+  if (response.ok && record(config) && config.configured === true && config.indexDeployment) {
+    await populateIndexDemo(config, origin, rpcUrl, { state: values.state, history, live });
+    return;
+  }
+  if (!/^(ipfs|https):\/\/[^\s]+$/.test(uri) || uri.length > 2040) throw new Error("Native demo requires a finalized --metadata-uri.");
   const manifest = await loadDeployment();
   if (!response.ok || !record(config) || config.configured !== true || config.localWalletRpc !== rpcUrl.origin ||
       hashValue(config.manifest) !== hashValue(manifest) || manifest.chainId !== fork.chainId ||

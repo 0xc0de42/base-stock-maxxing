@@ -124,3 +124,35 @@ The run found and verified fixes for the wallet fork mismatch message, same-bloc
 The [reloadable demo and restart instructions](test-results/populated-venue/README.md) cover 96 historical launches, two live launches 60.005 seconds apart and 98 purchases totaling 291 USDC. A cold restore reproduced all 196 launch and purchase receipts and all 98 trader balances. In a connected Discover page, the final portfolio appeared 20.71 seconds after the new checkpoint became visible. Its price, supply value, positive 24-hour volume and wallet holdings matched the fork. A 1,034-day-old portfolio showed zero 24-hour volume. [Browser evidence](test-results/populated-venue/browser-live/browser-read.json)
 
 With 102 registered markets, a visitor opening Discover saw the latest portfolio in 16.35 seconds. On a separate copy of that head, the bot minted and traded another portfolio while Discover stayed open. The 103rd market appeared 19.50 seconds after its launch receipt. Its metrics matched independent reads 26.63 seconds after the swap receipt, and account 3’s displayed holding matched its token balance. [Visitor check](test-results/populated-venue/browser-public/browser-read.json) · [Concurrent mint and purchase](test-results/populated-venue/concurrent-live/browser-read.json)
+
+### Selected deposit-index demo
+
+When `/api/config` includes `indexDeployment`, `demo:populate` uses the same
+`IndexClient` create/deposit flows as the selected application. The native path
+remains available when no index deployment is configured. No published metadata
+is needed for index demos: identities use inline JSON with their real names and
+symbols. The original five-asset, six-weight-profile scenario and three-year
+local-clock schedule are retained; these dates are simulated fork history.
+
+```bash
+FRONTEND_URL=http://127.0.0.1:3000 LOCAL_BASE_RPC_URL=http://127.0.0.1:8545 \
+  npm --prefix frontend run demo:populate -- --run --history 96 --live-count 2 \
+  --state /absolute/path/index-demo-journal
+```
+
+This finite run creates 96 historical and two live portfolios (live slots start
+at least 60 seconds apart). Creation caps are 10 USDC each; later trader deposits
+have 1–5 USDC caps. The 98-slot ceilings are 980 USDC for account 2 and 291 USDC
+for account 3, plus ETH gas. Actual spending is lower because exact-output funding
+refunds unused USDC. Fund these local wallets before running. Keep them exclusive
+to the scenario. The script verifies the pinned fork, application block hash,
+constituent routes, receipt identity, wallet spending, shares and collateral.
+
+Keep the journal with the fork state. Completed slots are checked and skipped on
+rerun. Confirmed transaction hashes from interrupted slots are recovered before
+proceeding; an interruption without a recorded hash stops for inspection rather
+than risking a duplicate. Do not delete such a reservation without checking the
+wallet transaction and factory event history. Back up the fork before population;
+never revert a populated fork while retaining its completed journal. A `runner.lock`
+prevents concurrent writers; after a forced kill, confirm its recorded PID is no
+longer running before removing the lock and resuming.
