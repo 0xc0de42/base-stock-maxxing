@@ -1,7 +1,7 @@
 const { expect } = require('chai');
 const { ethers, artifacts } = require('hardhat');
 const fs = require('node:fs');
-const { plan } = require('../../scripts/contracts/plan-bankr.cjs');
+const { plan } = require('../../scripts/contracts/plan-bankr.cts');
 const abi = require('../../scripts/contracts/abi/bankr-native.json');
 const pin = require('../config/base-fork.json');
 

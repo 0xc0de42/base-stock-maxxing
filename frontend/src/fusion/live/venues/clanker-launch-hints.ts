@@ -10,7 +10,7 @@ let queue: Promise<void> = Promise.resolve();
 
 // Only the early factories need a transaction locator. The receipt on the selected
 // chain independently proves the emitter, creation event, token and position ID.
-export function rememberClankerLaunchHints(rows: ClankerIndexedAsset[]) {
+export function rememberClankerLaunchHints(rows: Pick<ClankerIndexedAsset, "token" | "factory" | "txHash">[]) {
   for (const row of rows) {
     if (!isHexString(row.txHash, 32) || !BASE_CLANKER_DEPLOYMENTS.some(d =>
       (d.version === "v0" || d.version === "v1") && d.factory === row.factory)) continue;

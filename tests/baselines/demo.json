@@ -1,0 +1,81 @@
+{
+  "version": 1,
+  "files": [
+    "environment.test",
+    "funding.test",
+    "persistence.test",
+    "settings.test"
+  ],
+  "cases": [
+    {
+      "file": "environment.test",
+      "name": "missing environment file is optional and parsing preserves quoted values and empty shell overrides",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "environment.test",
+      "name": "root environment loads defaults and preserves explicit shell overrides",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "funding.test",
+      "name": "account preparation clears forked delegation and refuses arbitrary contract code before any write",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "funding.test",
+      "name": "funding rejects an existing random-account demo or fewer than 20 wallets",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "funding.test",
+      "name": "restart refuses missing funding record instead of silently allocating again",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "persistence.test",
+      "name": "funding verification rejects unsupported reports, changed assets, accounts and initial allocations",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "persistence.test",
+      "name": "missing, reverted or changed funding receipts and delegated wallets refuse restart",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "persistence.test",
+      "name": "version-one funding report remains readable and verifies without any write or refill",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "settings.test",
+      "name": "funding covers the actual ten-USDC creation and repeating one-to-five-USDC deposits",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "settings.test",
+      "name": "live population has an explicit funding ceiling and settings reject malformed values",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    }
+  ]
+}

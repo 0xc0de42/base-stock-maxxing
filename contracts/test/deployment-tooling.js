@@ -2,7 +2,7 @@ const { expect } = require('chai');
 const { ethers } = require('hardhat');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
-const { BASE, hooksFor, routerOptions, definitionsFor, bankrPolicy } = require('../../scripts/contracts/deployment-policy.cjs');
+const { BASE, hooksFor, routerOptions, definitionsFor, bankrPolicy } = require('../../scripts/contracts/deployment-policy.cts');
 const address = n => ethers.getAddress(ethers.toBeHex(n, 20));
 const cap = 1_000_000n * 10n ** 18n;
 
@@ -18,7 +18,7 @@ function nativePolicy() {
 describe('Combined deployment planning and manifest boundaries', function () {
   it('prints deployment and planner help from the project root without initializing Hardhat or RPC', function () {
     const root = path.resolve(__dirname, '../..');
-    for (const script of ['deploy.cjs', 'deploy-local.cjs', 'plan-clanker.cjs', 'plan-bankr.cjs']) {
+    for (const script of ['deploy.cts', 'deploy-local.cts', 'plan-clanker.cjs', 'plan-bankr.cts']) {
       const result = spawnSync(process.execPath, [path.join(root, 'scripts/contracts', script), '--help'], {
         cwd: root, encoding: 'utf8', env: { ...process.env, BASE_RPC_URL: '', HARDHAT_CONFIG: '/unused-help-config.js' }, timeout: 10000,
       });
@@ -29,7 +29,7 @@ describe('Combined deployment planning and manifest boundaries', function () {
   it('pins runtime paths from the project root and rejects a conflicting explicit Hardhat config', function () {
     const root = path.resolve(__dirname, '../..');
     const env = { ...process.env }; delete env.HARDHAT_CONFIG; delete env.HARDHAT_NETWORK;
-    const code = "const h=require('./scripts/contracts/hardhat-runtime.cjs').loadHardhat();if(process.env.HARDHAT_CONFIG!==undefined)throw Error('environment leaked');console.log(h.config.paths.root);";
+    const code = "const h=require('./scripts/contracts/hardhat-runtime.cts').loadHardhat();if(process.env.HARDHAT_CONFIG!==undefined)throw Error('environment leaked');console.log(h.config.paths.root);";
     const result = spawnSync(process.execPath, ['-e', code], { cwd: root, encoding: 'utf8', env, timeout: 10000 });
     expect(result.error).eq(undefined); expect(result.status, result.stderr).eq(0);
     expect(result.stdout.trim()).eq(path.join(root, 'contracts'));

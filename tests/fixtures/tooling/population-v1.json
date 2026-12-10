@@ -1,0 +1,60 @@
+{
+  "head": {
+    "number": 68001402,
+    "hash": "0xabababababababababababababababababababababababababababababababab",
+    "timestamp": 1900000000
+  },
+  "run": {
+    "identity": "0x7ade6f5d057321d37a76e2c688d7b961f154ebc07fe7afce1b83706555db5f79",
+    "epoch": 1900000000,
+    "block": 68001402,
+    "hash": "0xabababababababababababababababababababababababababababababababab",
+    "manifest": {
+      "schemaVersion": 1,
+      "issuanceModel": "deposit",
+      "executionVersion": 2,
+      "chainId": 31337,
+      "settlementToken": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+      "deploymentBlock": 68001400,
+      "contracts": {
+        "factory": "0x1111111111111111111111111111111111111111",
+        "implementation": "0x2222222222222222222222222222222222222222",
+        "executor": "0x3333333333333333333333333333333333333333"
+      }
+    },
+    "creatorAddress": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+    "traderAddress": "0x90F79bf6EB2c4f870365E785982E1f101E93b906"
+  },
+  "slots": {
+    "D0001.json": {
+      "complete": true,
+      "creation": "0x0101010101010101010101010101010101010101010101010101010101010101",
+      "deposit": "0x0202020202020202020202020202020202020202020202020202020202020202",
+      "creatorBefore": "1000000000000",
+      "creatorSpent": "9999999",
+      "traderBefore": "1000000000000",
+      "traderSpent": "1000000",
+      "traderShares": "999999999999999999",
+      "backingUsdc": "10999999",
+      "block": 68001402,
+      "blockHash": "0xabababababababababababababababababababababababababababababababab",
+      "timestamp": 1900000000,
+      "symbol": "D0001"
+    },
+    "D0002.json": {
+      "complete": true,
+      "creation": "0x0101010101010101010101010101010101010101010101010101010101010101",
+      "deposit": "0x0202020202020202020202020202020202020202020202020202020202020202",
+      "creatorBefore": "1000000000000",
+      "creatorSpent": "9999999",
+      "traderBefore": "1000000000000",
+      "traderSpent": "1000000",
+      "traderShares": "999999999999999999",
+      "backingUsdc": "10999999",
+      "block": 68001402,
+      "blockHash": "0xabababababababababababababababababababababababababababababababab",
+      "timestamp": 1900000000,
+      "symbol": "D0002"
+    }
+  }
+}

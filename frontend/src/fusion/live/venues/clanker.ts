@@ -135,7 +135,7 @@ export const clankerVenue = {
     requireBinding(options.dividendAllocationShare < 100_000_000n, "A positive Fusion vault revenue allocation is required.");
     return plan;
   },
-  async readRewards(context, token, block): Promise<HolderRewards> {
+  async readRewards(context, token, block?: BlockRef): Promise<HolderRewards> {
     const state = await dividendState(context, token, block);
     const warnings = [];
     if (state.disabled) warnings.push({ code: "DIVIDENDS_DISABLED", message: "This native token has no holder dividend allocation." });

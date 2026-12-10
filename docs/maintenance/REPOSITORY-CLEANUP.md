@@ -89,3 +89,7 @@ balances/nonces and journals matched. Both services are healthy; bootstrap and
 population exited successfully. Final generated-doc consistency, layout checks
 and diff whitespace checks passed. Cleanup is complete; TypeScript conversion
 remains explicitly deferred to its migration document.
+
+The follow-up TypeScript conversion is now implemented; see
+[TYPESCRIPT-MIGRATION.md](TYPESCRIPT-MIGRATION.md). The checks above describe the
+cleanup revision, not the later migration.

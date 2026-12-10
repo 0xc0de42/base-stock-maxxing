@@ -8,7 +8,7 @@ case "${1:-help}" in
   logs) docker compose logs -f --tail=80 ;;
   verify)
     docker compose run --rm --no-deps bootstrap node node_modules/.cache/fusion-demo/bootstrap.cjs --verify
-    docker compose run --rm --no-deps populate node /app/scripts/demo/check.cjs
+    docker compose run --rm --no-deps populate node /app/scripts/demo/check.cts
     ;;
   recover-lock)
     docker compose stop populate

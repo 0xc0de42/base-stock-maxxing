@@ -1,31 +1,16 @@
 #!/usr/bin/env node
-"use strict";
-const { spawnSync } = require("node:child_process");
-const path = require("node:path");
-const root = path.resolve(__dirname, "..");
-require("./environment.cjs").loadEnvironment();
-const npm = process.platform === "win32" ? "npm.cmd" : "npm";
-function run(directory, args, env = {}) {
-  const result = spawnSync(npm, args, { cwd: path.join(root, directory), stdio: "inherit", env: { ...process.env, ...env } });
+// Keep setup executable on a fresh clone before the TypeScript runner is installed.
+'use strict';
+const { spawnSync } = require('node:child_process');
+const path = require('node:path');
+const { pathToFileURL } = require('node:url');
+const root = path.resolve(__dirname, '..');
+const args = process.argv.slice(2);
+function run(command, parameters, cwd) {
+  const result = spawnSync(command, parameters, { cwd, stdio: 'inherit' });
   if (result.error) throw result.error;
   if (result.status !== 0) process.exit(result.status || 1);
 }
-function test() {
-  run("contracts", ["run", "validate"]);
-  run("frontend", ["run", "typecheck"]);
-  run("frontend", ["test"]);
-  run(".", ["run", "test:tooling"]);
-  run(".", ["run", "repo:check"]);
-  run("frontend", ["run", "test:chain"]);
-  run("frontend", ["run", "test:native-chain"]);
-}
-switch (process.argv[2]) {
-  case "setup": run(".", ["ci"]); run("contracts", ["ci"]); run("frontend", ["ci"]); break;
-  case "compile": run("contracts", ["run", "compile"]); break;
-  case "dev": run("frontend", ["run", "dev", "--", ...process.argv.slice(3)]); break;
-  case "build": run("frontend", ["run", "build"]); break;
-  case "start": run("frontend", ["run", "start", "--", ...process.argv.slice(3)]); break;
-  case "test": test(); break;
-  case "validate": test(); run("frontend", ["run", "build"]); break;
-  default: throw new Error("Use setup, compile, dev, build, start, test or validate.");
-}
+if (args[0] === 'setup') {
+  for (const directory of ['.', 'contracts', 'frontend']) run(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['ci'], path.join(root, directory));
+} else run(process.execPath, ['--import', pathToFileURL(path.join(__dirname, 'register.mjs')).href, path.join(__dirname, 'run.cts'), ...args], root);

@@ -1,0 +1,138 @@
+{
+  "version": 1,
+  "files": [
+    "bootstrap.test",
+    "inventory.test",
+    "modules.test",
+    "population.test",
+    "runtime.test"
+  ],
+  "cases": [
+    {
+      "file": "bootstrap.test",
+      "name": "bootstrap pending marker refuses retry and preserves interrupted state without funding",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "bootstrap.test",
+      "name": "bootstrap refuses orphan deployment, missing deployment and verification of an uninitialized demo",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "bootstrap.test",
+      "name": "bootstrap rejects a scenario exceeding fixed funding before initialization",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "bootstrap.test",
+      "name": "bootstrap reserves a persistent marker before initialization and refuses a second attempt after failure",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "inventory.test",
+      "name": "renaming tests to TypeScript preserves case identity but missing and skipped cases fail parity",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "inventory.test",
+      "name": "test discovery rejects empty suites and duplicate source versions",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "modules.test",
+      "name": "CLI rejects unknown actions before running a service",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "modules.test",
+      "name": "demo helpers load through CJS and ESM from a working directory containing spaces",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "modules.test",
+      "name": "esbuild demo helper bundle preserves JSON imports and public account derivation",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "modules.test",
+      "name": "Hardhat resolves one contracts context from any cwd and restores configuration",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "population.test",
+      "name": "corrupt population JSON and changed checkpoint hashes reject and release the runner lock",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "population.test",
+      "name": "population refuses mismatched run identity and an existing runner lock",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "population.test",
+      "name": "unconfirmed creation and deposit journals refuse replay rather than submitting again",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "population.test",
+      "name": "version-one completed population journals resume without transactions or changing stored decimal strings",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "runtime.test",
+      "name": "Anvil launch reports missing executable and propagates a failed child exit",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "runtime.test",
+      "name": "Anvil preflight rejects wrong-chain responses without writing chain state",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "runtime.test",
+      "name": "Anvil runtime forwards SIGTERM and waits for its child to exit",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "runtime.test",
+      "name": "native demo refuses an occupied port without touching another running service",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    }
+  ]
+}

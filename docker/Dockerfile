@@ -15,6 +15,7 @@ RUN npm --prefix contracts run compile
 COPY frontend ./frontend
 COPY docker ./docker
 COPY scripts ./scripts
+ENV NODE_OPTIONS="--import=/app/scripts/register.mjs"
 COPY tests ./tests
 RUN cd frontend \
     && node_modules/.bin/esbuild ../scripts/demo/populate-demo.ts --bundle --platform=node --packages=external --outfile=node_modules/.cache/fusion-demo/bot.cjs \

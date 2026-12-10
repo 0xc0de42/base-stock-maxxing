@@ -1,0 +1,50 @@
+"use strict";
+import { HDNodeWallet } from "ethers";
+import fork from "../../contracts/config/base-fork.json";
+import stable from "../../frontend/config/base-usdt-route.json";
+// Intentionally public development credentials; never use on a real network.
+export const mnemonic =
+  "test test test test test test test test test test test junk";
+export type AssetSymbol = "ETH" | "USDC" | "USDT" | "WETH";
+export interface DemoAsset {
+  readonly amount: string;
+  readonly decimals: number;
+  readonly address?: string;
+}
+export const assets = {
+  ETH: { amount: "1000", decimals: 18 },
+  USDC: { amount: "1000000", decimals: 6, address: fork.settlementToken },
+  USDT: { amount: "1000000", decimals: 6, address: stable.usdt },
+  WETH: {
+    amount: "100",
+    decimals: 18,
+    address: "0x4200000000000000000000000000000000000006",
+  },
+} satisfies Record<AssetSymbol, DemoAsset>;
+export interface DemoAccount {
+  index: number;
+  role: "deployer" | "creator" | "trader" | "interactive wallet";
+  path: string;
+  address: string;
+  privateKey: string;
+}
+export function accounts(): DemoAccount[] {
+  return Array.from({ length: 20 }, (_, index) => {
+    const path = `m/44'/60'/0'/0/${index}`;
+    const wallet = HDNodeWallet.fromPhrase(mnemonic, undefined, path);
+    return {
+      index,
+      role:
+        index === 0
+          ? "deployer"
+          : index === 2
+            ? "creator"
+            : index === 3
+              ? "trader"
+              : "interactive wallet",
+      path,
+      address: wallet.address,
+      privateKey: wallet.privateKey,
+    };
+  });
+}

@@ -1,87 +1,98 @@
-# JavaScript tooling to TypeScript: follow-up refactor
+# Tooling and test TypeScript migration
 
-## Status and scope
+## Implementation
 
-The repository cleanup is complete structurally; JavaScript-to-TypeScript
-conversion is intentionally deferred. Existing `.mjs` and `.cjs` files retain
-their module formats. Existing TypeScript application/demo helpers were moved
-without converting JavaScript files. No new TypeScript runner is installed.
+Maintained scripts and tests now use TypeScript. ESM entrypoints use `.mts`;
+CommonJS and Hardhat-facing entrypoints use `.cts`. Existing application and demo
+`.ts` sources keep their format. Root module semantics have not changed.
 
-The root package now owns pinned ethers, esbuild and Playwright tooling. The
-frontend and contracts retain their package manifests and lockfiles. Hardhat and
-Solidity compiler loading explicitly use the contracts package so moving a tool
-does not create a second Hardhat context. Root scripts and tests are organized by
-purpose, and historical one-off investigations live in tests/archive.
+The root package pins TypeScript 5.9.3, tsx 4.23.15 and Node 22 types. Commands
+register `scripts/register.mjs` before executing TypeScript. The loader propagates
+through `NODE_OPTIONS` to child Node and Hardhat processes, using an absolute file
+URL so paths with spaces work. `scripts/run.cjs` remains a small JavaScript
+bootstrap: a fresh checkout can run `npm run setup` before tsx is installed.
 
-## Target design
+`tsconfig.tools.json` checks all maintained scripts, unit tests, browser tests,
+integration tests and fork scenarios with strict NodeNext checking and no emit.
+The frontend configuration now owns only Next.js sources. Runtime execution with
+tsx does not replace the separate compiler check. The production demo continues
+to use esbuild bundles; Docker installs the pinned root runner as well.
 
-Use a separate root `tsconfig.tools.json` for scripts and maintained tests with
-strict checking, Node module resolution and no emitted application output. Keep
-Next.js JSX/bundler settings in frontend/tsconfig.json and Hardhat configuration
-in the contracts package. Currently frontend typecheck also includes the moved
-existing TS helpers; transfer that responsibility only once the tooling check
-covers them. A TS execution runner does not replace `tsc --noEmit`.
+Hardhat, plugins and Solidity compiler resolution remain owned by `contracts`.
+The pinned `scripts/contracts/plan-clanker.cjs` is unchanged because its bytes are
+checked against the published planner. Archived investigations, vendored sources
+and the existing Hardhat JavaScript test suite are outside the conversion scope.
 
-Choose and pin one execution strategy in the first migration change:
+## Types and boundaries
 
-- A TS-aware Node runner for development/tests, with production demo entrypoints
-  bundled by the existing esbuild pipeline; or
-- Explicit compilation before running Node, including a watch path for tools.
+Shared types cover demo settings, account allocations, funding reports,
+deployment records, fork contexts, wallet requests, transaction envelopes and
+receipt evidence. Funding report parsing checks persisted values before use.
+Browser bridges distinguish requests from transaction observations. Raw monetary
+amounts stay bigint, and persisted decimal amounts remain strings.
 
-Evaluate the strategy on the supported Node 22–24 range and macOS before choosing.
-Do not depend on unpinned global executables or implicit Node type stripping.
-Preserve ESM where used; use `.cts` or a deliberate CJS boundary for Hardhat and
-existing require-based tooling when needed. Do not change the root package's
-module type globally as part of a filename rename.
+Test fixtures use complete domain objects where needed, explicit partial doubles
+for SDK providers, and checked helpers for unknown JSON/event evidence. Backend
+scenarios use public APIs and injected signer resolvers instead of private field
+mutation. Valuation, registered-backing and dual-runtime tests import typed
+modules directly; tests that exercise bundling or dependency mocks retain their
+loaders. Dynamic contract ABI calls remain explicit ethers boundaries.
 
-## Types to introduce first
+Playwright pages share a small runtime initializer for the function-name helper
+that tsx emits inside serialized callbacks. It is installed in the current
+document and subsequent navigations, avoiding missing-helper errors in the
+browser without changing application code.
 
-- Demo settings, public account records, asset allocations and funding reports.
-- Chain/fork identity, confirmed receipts and persisted population journals.
-- Parsed deployment manifests and supported issuance-model discriminated unions.
-- Fork fixture configuration, named scenario IDs and evidence results.
-- EIP-1193 wallet requests, browser-injected wallet bridges and event logs.
+## Regression coverage
 
-Validate JSON, RPC replies and environment strings at runtime before assigning
-these types. Keep monetary values as bigint/raw decimal strings with explicit
-units; do not substitute JavaScript numbers. Preserve failure behavior for wrong
-chain/account, changed receipts, incomplete journals and interrupted funding.
+The unit runner discovers `.cts`/`.mts` tests and compares a checked-in inventory of
+file stems, test names, nesting, skips and todos. Renaming an extension cannot
+silently remove a test. Duplicate JS/TS copies, empty suites and missing cases
+fail validation. Updating an inventory requires an explicit `--update-baseline`
+and a reviewed baseline diff.
 
-## Migration loop
+Current inventories contain 171 frontend cases (one intentional skip), 10 demo
+cases and 18 tooling cases. Added preparation coverage includes:
 
-For each batch: record the old command/test count, convert a small module group,
-run strict typecheck, replay its tests, compare observable results and fix any
-regression before proceeding. Keep every batch reviewable and executable.
+- ESM/CJS loading, paths with spaces, JSON/esbuild boundaries, child processes and
+  contracts-package Hardhat resolution.
+- Funding report versions, account/asset consistency, changed receipts and
+  no-write replay of a completed funding report.
+- Interrupted bootstrap/population journals, lock recovery, budget refusal and
+  prevention of transaction replay.
+- Wrong-chain RPCs, missing or failed Anvil processes, shutdown signals and
+  occupied host ports.
 
-1. **Pilot:** pure demo settings/account helpers plus their unit tests. Prove ESM/CJS,
-   JSON imports, Node test discovery, esbuild bundles and package resolution.
-2. **Operational commands:** environment loader, importers, report generator and
-   demo lifecycle. Define shared configuration/report types and remove duplicated
-   runtime assumptions. Re-run host and Compose startup/restart tests.
-3. **Frontend unit tests:** replace repeated ad-hoc esbuild/`new Function` loaders
-   with typed imports where isolation allows. Keep intentional dependency mocks
-   and tests that specifically exercise packaged/bundled boundaries.
-4. **Browser tests:** type injected wallet contracts, fixtures and page helpers.
-   Keep browser and Node globals distinct. Re-run desktop and mobile paths.
-5. **Fork and contract tooling:** convert maintained scenario fixtures and planners
-   in groups, preserving receipt assertions, snapshot cleanup, bounds and explicit
-   fork guards. Keep Hardhat package ownership and plugin resolution unchanged.
-6. **Remove transitional machinery:** old runners, compatibility imports and
-   temporary duplicate commands only after all callers and documentation migrate.
+Run `npm run validate` for strict checks, contract validation, inventory-checked
+unit suites, local Clanker/Bankr lifecycle integrations and the production build.
+See [the testing guide](../testing/README.md) for browser and fork fixtures, and
+`sh docker/smoke.sh` for isolated Compose startup/recreation checks.
 
-Archive scripts and vendored protocol/planner sources are excluded. Bring a
-historical investigation back only after defining a portable, maintained fixture.
-Do not rewrite provenance-sensitive vendored bytes merely to make lint pass.
+The CI matrix covers Node 22 and 24 on Ubuntu and macOS. Adding a matrix is not
+proof of an actual Mac run. Archive-provider fork scenarios remain explicit
+opt-in checks; their compilation does not imply they were executed. Local chain
+fixtures use the documented native adapter/pricing mocks.
 
-## Acceptance
+## Validation recorded on 2026-12-10
 
-- Strict tooling typecheck passes without blanket `any`, `@ts-nocheck` or disabled
-  strictness. Narrow unknown inputs and document genuinely dynamic boundaries.
-- Root/package commands, Docker builds and documentation use the new entrypoints.
-- Existing frontend and contract checks retain their coverage; no tests silently
-  disappear because globs still target `.mjs` or `.cjs`.
-- Local chain and applicable browser/fork checks pass with explicit fixture scope.
-- Fresh host and Compose demos seed all 20 accounts, populate portfolios and
-  preserve all asset balances/nonces/journals across restart without refilling.
-- Recorded native/macOS checks distinguish actual hardware runs from Linux-only
-  validation. Large provider-dependent scenarios remain opt-in, not silently skipped.
+On Linux AMD64, Node 24.14.1:
+
+- `npm run validate`: passed, including strict tooling/frontend checks, 100
+  contract tests (two external-fork tests pending), 198 passing unit tests (one
+  intentional frontend skip), both venue lifecycle fixtures, native Clanker
+  integration, layout checks and production build.
+- Node 22.24.0: all unit inventories passed; the frontend suite was repeated after
+  switching the three pure modules to direct imports.
+- Browser checks: Chromium and Firefox hydration/reduced motion; controlled
+  Quick Buy wallet continuation/replacement; desktop/mobile navigation; minted
+  portfolio artwork and decoding of all 96 bundled images.
+- Host demo: fresh isolated fork, 20 funded accounts, six historical plus one live
+  portfolio, ETH/USDC/USDT/WETH transfers, restart with identical balances,
+  nonces, funding records and population journals.
+- Compose: fresh build and isolated project with the same seven-portfolio scope,
+  all four asset transfers, full container recreation, unchanged fingerprint and
+  persistent metadata. Test containers and volumes were removed afterward.
+
+The existing `fusion-demo-funded` deployment was preserved. No physical Mac or
+full provider-dependent dual-venue scenario matrix was run. The macOS CI jobs
+are configured but have not been executed as part of this local validation.

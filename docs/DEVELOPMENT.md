@@ -9,7 +9,7 @@ Both models use the original Fusion interface: navigation, market list, asset pi
 For a new isolated fork deployment, from `contracts/` run:
 
 ```bash
-LOCAL_BASE_RPC_URL=http://127.0.0.1:21886 node ../scripts/contracts/deploy-index-local.cjs --manifest /absolute/path/to/index-deployment.json
+LOCAL_BASE_RPC_URL=http://127.0.0.1:21886 node --import ../scripts/register.mjs ../scripts/contracts/deploy-index-local.cts --manifest /absolute/path/to/index-deployment.json
 ```
 
 For an existing native application, copy the confirmed index manifest to `frontend/config/index-deployment.json` in the running frontend. Keep its native `deployment.json` unchanged. The app defaults new creation to deposit-index shares and discovers both models; manifests must use the same chain and USDC. Set `BASE_RPC_URL` to the fork where both deployments exist and restart. For an index-only application, `npm run import:index-deployment -- /absolute/path/to/index-deployment.json --replace` selects the standalone model. See [the refactor plan](../docs/archive/plans/DEPOSIT_INDEX_REFACTOR.md) for accounting and integration boundaries. Full redemption permanently closes a portfolio; donations outside its deposit methods are excluded from backing accounting.
@@ -21,15 +21,15 @@ Native deployments use a shared chain and settlement token. The wizard selects t
 Use a fresh QA checkout and the pinned fork described below. Set `LOCAL_BASE_RPC_URL` to its loopback origin. Register a QA launchpad and deploy both systems on that same fork. The registration helper uses Anvil account 6 and returns the pad ID. At the repository pin the first new pad is 17.
 
 ```bash
-node scripts/contracts/register-bankr-fork-pad.cjs
-node scripts/contracts/deploy-local.cjs --venue clanker --typed-routes --manifest /tmp/qa-clanker.json
-node scripts/contracts/deploy-local.cjs --venue bankr --typed-routes --launchpad-id 17 \
+node --import ./scripts/register.mjs scripts/contracts/register-bankr-fork-pad.cts
+node --import ./scripts/register.mjs scripts/contracts/deploy-local.cts --venue clanker --typed-routes --manifest /tmp/qa-clanker.json
+node --import ./scripts/register.mjs scripts/contracts/deploy-local.cts --venue bankr --typed-routes --launchpad-id 17 \
   --max-supply 1000000000000000000000000000 --manifest /tmp/qa-bankr.json
 npm run import:deployment -- /tmp/qa-clanker.json
 npm run import:deployment -- /tmp/qa-bankr.json
 ```
 
-Set the QA frontend’s `BASE_RPC_URL` to the same fork, start it and export its loopback origin as `FRONTEND_URL`. Fund creator account 2 and buyer account 3 with USDC using the funding instructions below. Seed one mixed portfolio on each venue with `node tests/fork/seed-dual-fork.mjs /tmp/qa-markets.json`. Set `CLANKER_TEST_MARKET_TOKEN` and `BANKR_TEST_MARKET_TOKEN` from its output. Use a separate local node with another chain ID for `ALTERNATE_WALLET_RPC_URL`.
+Set the QA frontend’s `BASE_RPC_URL` to the same fork, start it and export its loopback origin as `FRONTEND_URL`. Fund creator account 2 and buyer account 3 with USDC using the funding instructions below. Seed one mixed portfolio on each venue with `node --import ./scripts/register.mjs tests/fork/seed-dual-fork.mts /tmp/qa-markets.json`. Set `CLANKER_TEST_MARKET_TOKEN` and `BANKR_TEST_MARKET_TOKEN` from its output. Use a separate local node with another chain ID for `ALTERNATE_WALLET_RPC_URL`.
 
 Registered-row Quick Buy cases verify vault issuance and refunds. Reward, liquidity and history fixtures use explicit secondary pool trades. If a legacy seed has insufficient issuance inventory, set `QA_PREPARE_ISSUANCE_INVENTORY=1`: the runner performs a normal 90% creator in-kind redemption only inside each affected case’s snapshot, records its receipts, and restores afterward. This fixture does not establish 100% initial creator ownership. `QA_CASE_TIMEOUT_MS` bounds each case (default ten minutes).
 
@@ -41,7 +41,7 @@ npm run qa:fork -- --dual MX1
 npm run qa:fork -- --dual ALL
 ```
 
-For M3, use one recently traded pool and one quiet pool per venue. On a copy of the seeded head, run `node tests/fork/seed-dual-fork.mjs /tmp/qa-history.json /tmp/qa-markets.json`. This creates the quiet pools and buys once if a new pool needs active liquidity. It then advances the local clock past 24 hours, buys each original pool and verifies that both quiet pools still have zero trades in the window. The output gives the values for each venue’s `TEST_EMPTY_MARKET` (token) and `TEST_TRADED_MARKET` (tradedToken) variables, prefixed with `CLANKER_` or `BANKR_`. Set `M3_FRONTEND_URL` and `M3_LOCAL_BASE_RPC_URL` to the copy’s app and RPC before running `--dual ALL`. The runner uses that clock for M3 and the original clock for launches. Each runner invocation writes a per-case summary and restores the fork after each case. [Scenario matrix](../docs/testing/FORK-SCENARIOS.md) · [Bankr acceptance criteria](../docs/archive/plans/BANKR_INTEGRATION_PLAN.md)
+For M3, use one recently traded pool and one quiet pool per venue. On a copy of the seeded head, run `node --import ./scripts/register.mjs tests/fork/seed-dual-fork.mts /tmp/qa-history.json /tmp/qa-markets.json`. This creates the quiet pools and buys once if a new pool needs active liquidity. It then advances the local clock past 24 hours, buys each original pool and verifies that both quiet pools still have zero trades in the window. The output gives the values for each venue’s `TEST_EMPTY_MARKET` (token) and `TEST_TRADED_MARKET` (tradedToken) variables, prefixed with `CLANKER_` or `BANKR_`. Set `M3_FRONTEND_URL` and `M3_LOCAL_BASE_RPC_URL` to the copy’s app and RPC before running `--dual ALL`. The runner uses that clock for M3 and the original clock for launches. Each runner invocation writes a per-case summary and restores the fork after each case. [Scenario matrix](../docs/testing/FORK-SCENARIOS.md) · [Bankr acceptance criteria](../docs/archive/plans/BANKR_INTEGRATION_PLAN.md)
 
 ### Local Base fork
 
@@ -73,8 +73,8 @@ Fusion contracts before writing `frontend/config/deployment.json`. The new
 manifest records receipt hashes and block hashes.
 
 ```bash
-node scripts/contracts/deploy-local.cjs
-node scripts/contracts/deploy-local.cjs --verify
+node --import ./scripts/register.mjs scripts/contracts/deploy-local.cts
+node --import ./scripts/register.mjs scripts/contracts/deploy-local.cts --verify
 ```
 
 For a reset, stop and restart Anvil with the same command. Preserve the old
@@ -109,7 +109,7 @@ launch quote. A missing wallet block means its RPC may be behind; differing
 hashes at the same height mean the providers disagree and submission is blocked.
 
 To verify deposit-index fork recovery and minting, run
-`node tests/fork/index-fork-recovery.mjs` with Anvil available and
+`node --import ./scripts/register.mjs tests/fork/index-fork-recovery.mts` with Anvil available and
 the frontend running (`FRONTEND_URL` defaults to `http://127.0.0.1:3228`).
 This test clones the configured local fork into a temporary node, uses funded
 fixture account #2, and verifies approval, simulation, spend limits, and received
@@ -117,7 +117,7 @@ shares for 850-USDC Noice-only and mixed baskets at 1% slippage. It stops the
 temporary node without changing the app's fork.
 
 ```bash
-node scripts/contracts/fund-local.cjs eth "$DEV_WALLET_ADDRESS" 10
+node --import ./scripts/register.mjs scripts/contracts/fund-local.cts eth "$DEV_WALLET_ADDRESS" 10
 ```
 
 Fund the same account with settlement and backing tokens by transferring
@@ -128,12 +128,12 @@ balance increase.
 
 ```bash
 # USDC settlement at the pinned snapshot
-node scripts/contracts/fund-local.cjs \
+node --import ./scripts/register.mjs scripts/contracts/fund-local.cts \
   0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913 \
   0x4e65fE4DbA92790696d040ac24Aa414708F5c0AB 10000 "$DEV_WALLET_ADDRESS"
 
 # TE, a V5 backing-token funding example at the pinned snapshot
-node scripts/contracts/fund-local.cjs \
+node --import ./scripts/register.mjs scripts/contracts/fund-local.cts \
   0xa4CCdeaeB02e574aaF89EB39bCa73169327dcCcc \
   0x37A08BC35A699DcAE713a58F043796a22C17314b 10000 "$DEV_WALLET_ADDRESS"
 ```
@@ -145,7 +145,7 @@ eligibility, executable routes, and launch funding are checked independently.
 The pinned Clanker factory uses USDC settlement. The separate USDT router
 converts through the verified USDT/USDC pool in the same transaction as a share
 deposit or withdrawal. Existing local deployments can add this router with
-`node scripts/contracts/deploy-local.cjs --add-usdt-router` after preserving a
+`node --import ./scripts/register.mjs scripts/contracts/deploy-local.cts --add-usdt-router` after preserving a
 copy of their manifest. For a local USDT wallet balance, use the same funding
 helper with token `0xfde4C96c8593536E31F229EA8f37b2ADa2699bb2` and fork holder
 `0xd92E0767473D1E3FF11Ac036f2b1DB90aD0aE55F`.
@@ -165,7 +165,7 @@ New Clanker deployments include `FusionQuickBuyRouter`. To add it to an existing
 local fork, configure the fork RPC and run
 
 ```bash
-node scripts/contracts/deploy-local.cjs --add-quick-buy-router --manifest /path/to/deployment.json
+node --import ./scripts/register.mjs scripts/contracts/deploy-local.cts --add-quick-buy-router --manifest /path/to/deployment.json
 ```
 
 Point the frontend at the updated manifest. The frontend checks the deployed router
@@ -196,7 +196,7 @@ The live frontend supports market discovery, wallet holdings/favorites, in-kind 
 2. From `contracts/`, set `BASE_RPC_URL` and run the read-only infrastructure planner:
 
 ```bash
-node ../scripts/contracts/deploy.cjs --config config/deploy.example.json --out deployment-plan.json
+node --import ../scripts/register.mjs ../scripts/contracts/deploy.cts --config config/deploy.example.json --out deployment-plan.json
 ```
 
 The default command emits unsigned transactions only. Actual infrastructure deployment is a separate explicit operator action documented in `contracts/README.md`. Do not import the unsigned plan as a live deployment.

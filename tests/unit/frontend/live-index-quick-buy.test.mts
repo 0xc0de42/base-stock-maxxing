@@ -1,0 +1,189 @@
+import { present } from "../../../scripts/lib/values.cts";
+import type { IndexQuote } from "../../../frontend/src/fusion/index/types.ts";
+import type { Signer, TransactionReceipt } from "ethers";
+import { testDouble } from "../../helpers/test-double.cts";
+import test from "node:test";
+import assert from "node:assert/strict";
+import { buildSync } from "esbuild";
+import { createRequire } from "node:module";
+import { Interface } from "ethers";
+import { QuickBuyProgress } from "../../helpers/live-library.cts";
+const compiled = buildSync({
+  stdin: {
+    contents:
+      'export * from "./src/fusion/index/quickBuy"; export * from "./src/fusion/index/abi";',
+    resolveDir: new URL("../../../frontend/", import.meta.url).pathname,
+  },
+  bundle: true,
+  platform: "node",
+  format: "cjs",
+  write: false,
+  external: ["ethers"],
+});
+const loaded = {
+  exports:
+    {} as typeof import("../../../frontend/src/fusion/index/quickBuy.ts") &
+      typeof import("../../../frontend/src/fusion/index/abi.ts"),
+};
+new Function("require", "module", "exports", compiled.outputFiles[0].text)(
+  createRequire(import.meta.url),
+  loaded,
+  loaded.exports,
+);
+const { runIndexQuickBuy, indexDepositFill, INDEX_VAULT_ABI } = loaded.exports,
+  abi = new Interface(INDEX_VAULT_ABI);
+const a = "0x1111111111111111111111111111111111111111",
+  v = "0x2222222222222222222222222222222222222222";
+const q: IndexQuote = {
+  fingerprint: "fixture",
+  estimatedUsdc: 99000000n,
+  kind: "deposit",
+  binding: {
+    account: a,
+    chainId: 31337,
+    factory: v,
+    deadline: 12345n,
+    block: { number: 42, hash: "0x123", timestamp: 0 },
+  },
+  to: v,
+  shares: 97n,
+  maxUsdc: 100000000n,
+  rows: [
+    {
+      amount: 123n,
+      token: { address: a, name: "Fixture", symbol: "TEST", decimals: 18 },
+      route: { kind: "v4", pools: [] },
+    },
+  ],
+  data: abi.encodeFunctionData("depositQuote", [97n, 100000000n, 12345n]),
+};
+const event = (holder = a, shares = 97n, spent = 99000000n, amount = 123n) => ({
+  address: v,
+  ...abi.encodeEventLog(present(abi.getEvent("Deposited")), [
+    holder,
+    shares,
+    spent,
+    [amount],
+  ]),
+});
+const receipt = {
+  status: 1,
+  to: v,
+  from: a,
+  hash: "0x123",
+  blockNumber: 42,
+  logs: [event()],
+};
+test("index Quick Buy verifies signed shares, cap, backing, holder and refund", () => {
+  assert.deepEqual(
+    indexDepositFill(q, testDouble<TransactionReceipt>(receipt)),
+    {
+      hash: "0x123",
+      blockNumber: 42,
+      received: 97n,
+      decimals: 18,
+      spent: 99000000n,
+      refund: 1000000n,
+      issuance: true,
+    },
+  );
+  for (const patch of [
+    { from: v },
+    { to: a },
+    { status: 0 },
+    { logs: [] },
+    { logs: [event(), event()] },
+    { logs: [event(v)] },
+    { logs: [event(a, 96n)] },
+    { logs: [event(a, 97n, 100000001n)] },
+    { logs: [event(a, 97n, 99000000n, 122n)] },
+    { logs: [{ ...event(), address: a }] },
+  ])
+    assert.throws(
+      () =>
+        indexDepositFill(
+          q,
+          testDouble<TransactionReceipt>({ ...receipt, ...patch }),
+        ),
+      /receipt/,
+    );
+  assert.equal(
+    indexDepositFill(
+      q,
+      testDouble<TransactionReceipt>({
+        ...receipt,
+        logs: [event(a, 97n, 99000000n, 124n)],
+      }),
+    ).received,
+    97n,
+  );
+});
+test("row adapter preserves the preset, exact quote and session checks", async () => {
+  let executions = 0;
+  const progress: QuickBuyProgress[] = [];
+  const client = {
+    prepareDeposit: async (...args: unknown[]) => {
+      assert.deepEqual(args, [a, v, "100", "1"]);
+      return q;
+    },
+    execute: async (quote: unknown) => {
+      assert.equal(quote, q);
+      executions++;
+      return receipt;
+    },
+  };
+  const result = await runIndexQuickBuy(
+    testDouble<
+      import("../../../frontend/src/fusion/index/client.ts").IndexClient
+    >(client),
+    { account: a, token: v, amount: "100", slippage: "1" },
+    async () => testDouble<Signer>({}),
+    (p) => progress.push(p),
+    () => true,
+  );
+  assert.equal(result.refund, 1000000n);
+  assert.equal(executions, 1);
+  assert.equal(progress.at(-1)!.transactionStatus, "confirmed");
+  let active = true;
+  client.prepareDeposit = async () => {
+    active = false;
+    return q;
+  };
+  await assert.rejects(
+    runIndexQuickBuy(
+      testDouble<
+        import("../../../frontend/src/fusion/index/client.ts").IndexClient
+      >(client),
+      { account: a, token: v, amount: "100", slippage: "1" },
+      async () => testDouble<Signer>({}),
+      () => {},
+      () => active,
+    ),
+    /Wallet/,
+  );
+  assert.equal(executions, 1);
+});
+test("unverified index deposit is never reported as successful", async () => {
+  const progress: QuickBuyProgress[] = [];
+  const client = {
+    prepareDeposit: async () => q,
+    execute: async () => ({ ...receipt, logs: [] }),
+  };
+  await assert.rejects(
+    runIndexQuickBuy(
+      testDouble<
+        import("../../../frontend/src/fusion/index/client.ts").IndexClient
+      >(client),
+      { account: a, token: v, amount: "100", slippage: "1" },
+      async () => testDouble<Signer>({}),
+      (p) => progress.push(p),
+      () => true,
+    ),
+    /receipt/,
+  );
+  assert.equal(progress.at(-1)!.stage, "failed");
+  assert.equal(
+    progress.some((p) => p.transactionStatus === "confirmed"),
+    false,
+  );
+});

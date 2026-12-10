@@ -1,0 +1,39 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2024", "DOM", "DOM.Iterable", "DOM.AsyncIterable"],
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "strict": true,
+    "noEmit": true,
+    "esModuleInterop": true,
+    "resolveJsonModule": true,
+    "allowImportingTsExtensions": true,
+    "skipLibCheck": true,
+    "types": [
+      "node"
+    ],
+    "jsx": "react-jsx",
+    "moduleDetection": "force",
+    "paths": {
+      "ethers": [
+        "./node_modules/ethers/lib.esm/index.d.ts"
+      ],
+      "@/*": [
+        "./frontend/*"
+      ]
+    }
+  },
+  "include": [
+    "scripts/**/*.cts",
+    "scripts/**/*.mts",
+    "scripts/**/*.ts",
+    "tests/**/*.cts",
+    "tests/**/*.mts",
+    "tests/**/*.ts"
+  ],
+  "exclude": [
+    "tests/archive",
+    "node_modules"
+  ]
+}

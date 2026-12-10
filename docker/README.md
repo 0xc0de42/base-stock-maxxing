@@ -109,8 +109,8 @@ The browser wallet endpoint is `http://127.0.0.1:8545` (or `DEMO_RPC_PORT`), cha
 be funded with the existing helper, for example:
 
 ```sh
-docker compose exec frontend node /app/scripts/contracts/fund-local.cjs eth YOUR_ADDRESS 10
-docker compose exec frontend node /app/scripts/contracts/fund-local.cjs \
+docker compose exec frontend node /app/scripts/contracts/fund-local.cts eth YOUR_ADDRESS 10
+docker compose exec frontend node /app/scripts/contracts/fund-local.cts \
   0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913 \
   0x4e65fE4DbA92790696d040ac24Aa414708F5c0AB 100 YOUR_ADDRESS
 ```
@@ -163,7 +163,7 @@ a complete backup or reset. Bootstrap does not automatically repeat funding.
 Unit/regression checks (for contributors with Node installed):
 
 ```sh
-node --test tests/unit/demo/settings.test.cjs
+node --test tests/unit/demo/settings.test.cts
 npm --prefix frontend test
 npm --prefix frontend run typecheck
 docker compose config --quiet
@@ -187,6 +187,6 @@ DEMO_HISTORY=96 DEMO_LIVE_COUNT=0 sh docker/smoke.sh
 This uses ports 18545/13000 by default and removes only its temporary test
 project and volumes on exit. It uses the archive RPC configured in your `.env`.
 
-With Playwright's Chromium installed, `node tests/browser/demo-images.browser.mjs`
+With Playwright's Chromium installed, `node tests/browser/demo-images.browser.mts`
 checks that minted artwork renders and that all 96 image files decode in a real
 browser. Set `FRONTEND_URL` when using a non-default app port.

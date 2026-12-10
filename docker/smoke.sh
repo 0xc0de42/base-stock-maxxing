@@ -26,7 +26,7 @@ wait_for_population() {
   return 1
 }
 fingerprint() {
-  docker compose exec -T anvil env LOCAL_BASE_RPC_URL="http://127.0.0.1:$DEMO_RPC_PORT" DEMO_STATE_DIR=/demo node /app/scripts/demo/demo-fingerprint.cjs
+  docker compose exec -T anvil env LOCAL_BASE_RPC_URL="http://127.0.0.1:$DEMO_RPC_PORT" DEMO_STATE_DIR=/demo node /app/scripts/demo/demo-fingerprint.cts
 }
 docker compose up -d --build
 wait_for_population
@@ -39,7 +39,7 @@ docker compose run --rm --no-deps populate node -e '
     require("node:fs").writeFileSync("/demo/metadata-check.json",JSON.stringify({uri,value}));
   })().catch(e=>{console.error(e.message);process.exitCode=1});'
 sh docker/demo.sh verify
-docker compose run --rm --no-deps populate node /app/tests/integration/funding-transfer-test.cjs
+docker compose run --rm --no-deps populate node /app/tests/integration/funding-transfer-test.cts
 before=$(fingerprint)
 docker compose down
 docker compose up -d --no-build

@@ -9,7 +9,7 @@
 - [Testing](testing/README.md) and [fork scenarios](testing/FORK-SCENARIOS.md).
 - [Deposit-index architecture](architecture/DEPOSIT-INDEX.md) and [routing](architecture/ROUTING.md).
 - [Open product work](OPEN-WORK.md): unresolved acceptance gates.
-- [TypeScript migration](maintenance/TYPESCRIPT-MIGRATION.md): follow-up design, not implemented.
+- [TypeScript migration](maintenance/TYPESCRIPT-MIGRATION.md): implementation and validation notes.
 - [Cleanup loop](maintenance/REPOSITORY-CLEANUP.md): scope, checks and outcomes.
 
 ## Historical records

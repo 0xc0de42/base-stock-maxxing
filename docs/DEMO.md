@@ -142,4 +142,4 @@ fresh project/state directory or explicitly reset the disposable demo. Interrupt
 bootstrap leaves a pending marker and fails closed; restore a matching backup
 or reset rather than rerunning partially completed funding.
 
-This document is generated from scripts/demo/accounts.cjs by `npm run demo:docs`.
+This document is generated from scripts/demo/accounts.cts by `npm run demo:docs`.

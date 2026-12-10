@@ -1,0 +1,165 @@
+"use strict";
+import test = require("node:test");
+import assert = require("node:assert/strict");
+import fs = require("node:fs");
+import os = require("node:os");
+import path = require("node:path");
+import http = require("node:http");
+import net = require("node:net");
+import { spawn } from "node:child_process";
+function portOf(server: net.Server): number {
+  const address = server.address();
+  assert(address && typeof address !== "string");
+  return address.port;
+}
+const root = path.resolve(__dirname, "../../..");
+const fork = require("../../../contracts/config/base-fork.json");
+function temp(t: test.TestContext) {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "fusion lifecycle "));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  return directory;
+}
+function child(
+  t: test.TestContext,
+  file: string,
+  args: string[],
+  env: NodeJS.ProcessEnv | undefined,
+) {
+  const processChild = spawn(
+    process.execPath,
+    [path.join(root, file), ...args],
+    { env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "pipe"] },
+  );
+  let output = "";
+  for (const stream of [processChild.stdout, processChild.stderr])
+    stream.on("data", (data) => {
+      output += data;
+    });
+  const timer = setTimeout(() => processChild.kill("SIGKILL"), 15000);
+  const done = new Promise<{
+    code: number | null;
+    signal: NodeJS.Signals | null;
+    output: string;
+  }>((resolve, reject) => {
+    processChild.on("error", reject);
+    processChild.on("close", (code, signal) => {
+      clearTimeout(timer);
+      resolve({ code, signal, output });
+    });
+  });
+  t.after(async () => {
+    if (processChild.exitCode === null && processChild.signalCode === null)
+      processChild.kill("SIGKILL");
+    await done;
+  });
+  return { processChild, done };
+}
+async function upstream(
+  t: test.TestContext,
+  resultFor?: (method: string) => unknown,
+) {
+  const server = http.createServer(async (request, response) => {
+    let body = "";
+    for await (const chunk of request) body += chunk;
+    const { method, id } = JSON.parse(body);
+    const result = resultFor
+      ? resultFor(method)
+      : method === "eth_chainId"
+        ? "0x2105"
+        : method === "eth_getBlockByNumber"
+          ? { hash: fork.blockHash }
+          : "0x1234";
+    response.setHeader("content-type", "application/json");
+    response.end(JSON.stringify({ jsonrpc: "2.0", id, result }));
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(
+    () =>
+      new Promise((resolve) => {
+        server.close(resolve);
+        server.closeAllConnections();
+      }),
+  );
+  return `http://127.0.0.1:${portOf(server)}`;
+}
+test("Anvil preflight rejects wrong-chain responses without writing chain state", async (t) => {
+  const state = temp(t),
+    url = await upstream(t, () => "0x1");
+  const result = await child(t, "scripts/demo/runtime.cts", ["anvil"], {
+    DEMO_STATE_DIR: state,
+    BASE_FORK_UPSTREAM_RPC_URL: url,
+  }).done;
+  assert.equal(result.code, 1);
+  assert.match(result.output, /archive preflight failed/);
+  assert.deepEqual(fs.readdirSync(state), []);
+});
+test("Anvil launch reports missing executable and propagates a failed child exit", async (t) => {
+  const directory = temp(t),
+    url = await upstream(t);
+  const env = {
+    DEMO_STATE_DIR: directory,
+    BASE_FORK_UPSTREAM_RPC_URL: url,
+    PATH: directory,
+  };
+  const absent = await child(t, "scripts/demo/runtime.cts", ["anvil"], env)
+    .done;
+  assert.equal(absent.code, 1);
+  assert.match(absent.output, /Could not start anvil/);
+  fs.writeFileSync(path.join(directory, "anvil"), "#!/bin/sh\nexit 7\n", {
+    mode: 0o755,
+  });
+  const failed = await child(t, "scripts/demo/runtime.cts", ["anvil"], env)
+    .done;
+  assert.equal(failed.code, 7);
+});
+test("Anvil runtime forwards SIGTERM and waits for its child to exit", async (t) => {
+  const directory = temp(t),
+    url = await upstream(t),
+    marker = path.join(directory, "stopped");
+  // A real subprocess receives the signal; no upstream RPC or real Anvil is used.
+  const entry = path.join(directory, "fake-anvil.cjs");
+  fs.writeFileSync(
+    entry,
+    `process.on('SIGTERM',()=>{require('node:fs').writeFileSync(${JSON.stringify(marker)},'stopped');process.exit(0)});console.log('FIXTURE_READY');setInterval(()=>{},1000);`,
+  );
+  fs.writeFileSync(
+    path.join(directory, "anvil"),
+    `#!/bin/sh\nexec "${process.execPath}" "${entry}"\n`,
+    { mode: 0o755 },
+  );
+  const running = child(t, "scripts/demo/runtime.cts", ["anvil"], {
+    DEMO_STATE_DIR: directory,
+    BASE_FORK_UPSTREAM_RPC_URL: url,
+    PATH: directory,
+  });
+  await new Promise<void>((resolve, reject) => {
+    let output = "";
+    running.processChild.stdout.on("data", (data) => {
+      output += data;
+      if (output.includes("FIXTURE_READY")) resolve();
+    });
+    running.done.then((result) =>
+      reject(new Error(`Runtime exited before signal test: ${result.output}`)),
+    );
+  });
+  running.processChild.kill("SIGTERM");
+  const result = await running.done;
+  assert.equal(result.code, 0, result.output);
+  assert.equal(fs.readFileSync(marker, "utf8"), "stopped");
+});
+test("native demo refuses an occupied port without touching another running service", async (t) => {
+  const state = temp(t),
+    server = net.createServer();
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const port = String(portOf(server));
+  const result = await child(t, "scripts/demo/demo-local.cts", ["start"], {
+    DEMO_STATE_DIR: state,
+    DEMO_RPC_PORT: port,
+    DEMO_APP_PORT: port,
+  }).done;
+  assert.equal(result.code, 1, result.output);
+  assert.match(result.output, /EADDRINUSE/);
+  assert(server.listening);
+  assert.deepEqual(fs.readdirSync(state), []);
+});

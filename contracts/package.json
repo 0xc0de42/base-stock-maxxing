@@ -5,13 +5,13 @@
   "description": "Fusion portfolio contracts for Clanker and Bankr on Base",
   "scripts": {
     "compile": "hardhat compile",
-    "test": "hardhat test",
-    "check:size": "node ../scripts/contracts/check-size.cjs",
+    "test": "node --import ../scripts/register.mjs node_modules/hardhat/internal/cli/cli.js test",
+    "check:size": "node --import ../scripts/register.mjs ../scripts/contracts/check-size.cts",
     "validate": "npm run export && npm test && npm run check:size",
-    "plan": "node ../scripts/contracts/plan-clanker.cjs",
-    "deploy:plan": "node ../scripts/contracts/deploy.cjs",
-    "plan:bankr": "node ../scripts/contracts/plan-bankr.cjs",
-    "export": "hardhat compile && node ../scripts/contracts/export-artifacts.cjs"
+    "plan": "node --import ../scripts/register.mjs ../scripts/contracts/plan-clanker.cjs",
+    "deploy:plan": "node --import ../scripts/register.mjs ../scripts/contracts/deploy.cts",
+    "plan:bankr": "node --import ../scripts/register.mjs ../scripts/contracts/plan-bankr.cts",
+    "export": "hardhat compile && node --import ../scripts/register.mjs ../scripts/contracts/export-artifacts.cts"
   },
   "devDependencies": {
     "@nomicfoundation/hardhat-chai-matchers": "2.1.2",

@@ -9,27 +9,32 @@
   },
   "scripts": {
     "setup": "node scripts/run.cjs setup",
-    "mint:ranked": "node scripts/demo/mint-ranked-portfolios.mjs",
+    "mint:ranked": "node --import ./scripts/register.mjs scripts/demo/mint-ranked-portfolios.mts",
     "compile": "node scripts/run.cjs compile",
     "dev": "node scripts/run.cjs dev",
     "build": "node scripts/run.cjs build",
     "start": "node scripts/run.cjs start",
     "test": "node scripts/run.cjs test",
     "validate": "node scripts/run.cjs validate",
-    "import:deployment": "node scripts/deploy/import-deployment.cjs",
-    "import:index-deployment": "node scripts/deploy/import-index-deployment.cjs",
+    "import:deployment": "node --import ./scripts/register.mjs scripts/deploy/import-deployment.cts",
+    "import:index-deployment": "node --import ./scripts/register.mjs scripts/deploy/import-index-deployment.cts",
     "demo:populate": "npm --prefix frontend run demo:populate --",
-    "qa:fork": "node tests/fork/run-fork-cases.mjs",
-    "demo:local": "node scripts/demo/demo-local.cjs",
-    "demo:docs": "node scripts/demo/demo-docs.cjs",
-    "test:tooling": "node --test tests/unit/demo/*.test.cjs",
+    "qa:fork": "node --import ./scripts/register.mjs tests/fork/run-fork-cases.mts",
+    "demo:local": "node --import ./scripts/register.mjs scripts/demo/demo-local.cts",
+    "demo:docs": "node --import ./scripts/register.mjs scripts/demo/demo-docs.cts",
+    "test:tooling": "node --import ./scripts/register.mjs scripts/testing/run-unit.cts demo && node --import ./scripts/register.mjs scripts/testing/run-unit.cts tooling",
     "test:frontend": "npm --prefix frontend test",
-    "demo:images": "node scripts/demo/download-demo-images.mjs",
-    "repo:check": "node scripts/maintenance/check-layout.cjs"
+    "demo:images": "node --import ./scripts/register.mjs scripts/demo/download-demo-images.mts",
+    "repo:check": "node --import ./scripts/register.mjs scripts/maintenance/check-layout.cts",
+    "test:unit": "npm run test:frontend && npm run test:tooling",
+    "typecheck:tools": "tsc -p tsconfig.tools.json"
   },
   "devDependencies": {
     "@playwright/test": "1.60.0",
+    "@types/node": "22.20.8",
     "esbuild": "0.25.12",
-    "ethers": "6.17.0"
+    "ethers": "6.17.0",
+    "tsx": "4.23.15",
+    "typescript": "5.9.3"
   }
 }

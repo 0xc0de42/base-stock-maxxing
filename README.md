@@ -97,4 +97,4 @@ and has its own lockfile. `npm run setup` installs all three packages. Root
 Generated results, caches, local state and secrets are ignored by Git and Docker.
 
 See the [documentation index](docs/README.md), [open work](docs/OPEN-WORK.md),
-and [TypeScript migration plan](docs/maintenance/TYPESCRIPT-MIGRATION.md).
+and [TypeScript migration notes](docs/maintenance/TYPESCRIPT-MIGRATION.md).
