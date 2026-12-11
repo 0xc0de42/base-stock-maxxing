@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Keep setup executable on a fresh clone before the TypeScript runner is installed.
 'use strict';
-const { spawnSync } = require('node:child_process');
+const { spawn, spawnSync } = require('node:child_process');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const root = path.resolve(__dirname, '..');
@@ -13,4 +13,9 @@ function run(command, parameters, cwd) {
 }
 if (args[0] === 'setup') {
   for (const directory of ['.', 'contracts', 'frontend']) run(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['ci'], path.join(root, directory));
-} else run(process.execPath, ['--import', pathToFileURL(path.join(__dirname, 'register.mjs')).href, path.join(__dirname, 'run.cts'), ...args], root);
+} else {
+  const child = spawn(process.execPath, ['--import', pathToFileURL(path.join(__dirname, 'register.mjs')).href, path.join(__dirname, 'run.cts'), ...args], { cwd: root, stdio: 'inherit' });
+  for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => child.kill(signal));
+  child.once('error', error => { console.error(error.message); process.exitCode = 1; });
+  child.once('exit', (code, signal) => { process.exitCode = code ?? (signal === 'SIGINT' || signal === 'SIGTERM' ? 0 : 1); });
+}

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 "use strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import path = require("node:path");
 const root = path.resolve(__dirname, "..");
 require("./environment.cts").loadEnvironment();
@@ -14,7 +14,24 @@ function run(directory: string, args: readonly string[], env = {}) {
   if (result.error) throw result.error;
   if (result.status !== 0) process.exit(result.status || 1);
 }
+function serve(action: "dev" | "start") {
+  const backend = spawn(process.execPath, action === "dev"
+    ? ["--import", path.join(root, "scripts/register.mjs"), path.join(root, "backend/src/main.ts")]
+    : [path.join(root, "backend/dist/server.cjs")], { cwd: root, stdio: "inherit", env: process.env });
+  const frontend = spawn(process.execPath, ["--import", path.join(root, "scripts/register.mjs"),
+    path.join(root, "scripts/frontend.cts"), action, ...process.argv.slice(3)], { cwd: root, stdio: "inherit", env: process.env });
+  let stopping = false;
+  const stop = () => { stopping = true; backend.kill("SIGTERM"); frontend.kill("SIGTERM"); };
+  for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, stop);
+  for (const child of [backend, frontend]) {
+    child.once("error", (error: Error) => { console.error(error.message); process.exitCode = 1; stop(); });
+    child.once("exit", code => { if (!stopping) { process.exitCode = code ?? 1; stop(); } });
+  }
+}
 function test() {
+  run(".", ["run", "typecheck:backend"]);
+  run(".", ["run", "typecheck:catalog"]);
+  run(".", ["run", "test:catalog"]);
   run(".", ["run", "typecheck:tools"]);
   run("contracts", ["run", "validate"]);
   run("frontend", ["run", "typecheck"]);
@@ -34,19 +51,21 @@ switch (process.argv[2]) {
     run("contracts", ["run", "compile"]);
     break;
   case "dev":
-    run("frontend", ["run", "dev", "--", ...process.argv.slice(3)]);
+    serve("dev");
     break;
   case "build":
+    run(".", ["run", "build:backend"]);
     run("frontend", ["run", "build"]);
     break;
   case "start":
-    run("frontend", ["run", "start", "--", ...process.argv.slice(3)]);
+    serve("start");
     break;
   case "test":
     test();
     break;
   case "validate":
     test();
+    run(".", ["run", "build:backend"]);
     run("frontend", ["run", "build"]);
     break;
   default:

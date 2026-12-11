@@ -1,3 +1,4 @@
+import { emptyCatalogSnapshot } from "../helpers/catalog-snapshot.mts";
 import { browserPage } from "../helpers/browser-runtime.cts";
 import { transactionEnvelope } from "../helpers/wallet-request.cts";
 import { present } from "../../scripts/lib/values.cts";
@@ -58,6 +59,7 @@ try {
     }),
   );
   await page.route("**/api/assets?*", emptyCatalogPage);
+  await page.route("**/api/v1/assets?*", emptyCatalogSnapshot);
   await page.route("**/api/rpc", async (route) => {
     const body = route.request().postDataJSON();
     for (const call of [body].flat())

@@ -12,8 +12,10 @@ const state = path.resolve(
   process.env.DEMO_STATE_DIR || path.join(repo, ".demo-local"),
 );
 const appPort = process.env.DEMO_APP_PORT || "3000",
-  rpcPort = process.env.DEMO_RPC_PORT || "8545";
+  rpcPort = process.env.DEMO_RPC_PORT || "8545",
+  catalogPort = process.env.CATALOG_PORT || "3001";
 Object.assign(process.env, {
+  CATALOG_BACKEND_URL: `http://127.0.0.1:${catalogPort}`,
   DEMO_REPO_ROOT: repo,
   DEMO_STATE_DIR: state,
   DEMO_ANVIL_HOST: "127.0.0.1",
@@ -104,7 +106,7 @@ async function main() {
   await bundle();
   if (action === "verify") return verify();
   // Reject occupied ports rather than accidentally attaching to another demo.
-  for (const port of [rpcPort, appPort])
+  for (const port of [rpcPort, appPort, catalogPort])
     await new Promise((resolve, reject) => {
       const server = require("node:net").createServer();
       server.once("error", reject);
@@ -118,6 +120,8 @@ async function main() {
   const anvil = launch([path.join(repo, "scripts/demo/runtime.cts"), "anvil"]);
   await healthy("anvil", anvil);
   await run(["node_modules/.cache/fusion-demo/bootstrap.cjs"]);
+  const backend = launch([path.join(repo, "backend/src/main.ts")]);
+  await healthy("backend", backend);
   const app = launch([
     "node_modules/next/dist/bin/next",
     "start",
@@ -132,7 +136,7 @@ async function main() {
   console.log(
     `Demo population complete. App: http://127.0.0.1:${appPort}. Reports: ${state}. Ctrl+C stops and preserves state.`,
   );
-  await Promise.race([anvil.done, app.done]);
+  await Promise.race([anvil.done, backend.done, app.done]);
 }
 main()
   .catch((error) => {

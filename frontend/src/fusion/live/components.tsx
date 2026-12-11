@@ -4,9 +4,9 @@ import { Alert, Button, Input, StatusBadge } from "@/src/ui";
 import { formatTokenAmount } from "./units";
 import type { LiveSnapshot, PreparedAction, Progress, TokenMeta } from "./types";
 
-export const short = (address: string) => `${address.slice(0, 6)}…${address.slice(-4)}`;
-export const stringify = (value: unknown) => JSON.stringify(value, (_, v) => typeof v === "bigint" ? v.toString() : v, 2);
-export function amount(raw: bigint | undefined, token: Pick<TokenMeta, "decimals" | "symbol">, maxFraction = 6): string {
+const short = (address: string) => `${address.slice(0, 6)}…${address.slice(-4)}`;
+const stringify = (value: unknown) => JSON.stringify(value, (_, v) => typeof v === "bigint" ? v.toString() : v, 2);
+function amount(raw: bigint | undefined, token: Pick<TokenMeta, "decimals" | "symbol">, maxFraction = 6): string {
   if (raw === undefined) return "—";
   const text = formatTokenAmount(raw, token.decimals);
   const [whole, fraction] = text.split(".");
@@ -25,10 +25,10 @@ export function Field({ label, value, onChange, hint, placeholder, disabled, typ
 export function Select({ label, value, onChange, children, disabled }: { label: string; value: string; onChange(value: string): void; children: ReactNode; disabled?: boolean }) {
   return <label className="block space-y-1.5 text-sm"><span className="font-semibold text-neutral-300">{label}</span><select value={value} onChange={event => onChange(event.target.value)} disabled={disabled} className="h-11 w-full rounded-md border border-neutral-700 bg-black px-3 text-sm">{children}</select></label>;
 }
-export function Stat({ label, value, detail }: { label: string; value: ReactNode; detail?: string }) {
+function Stat({ label, value, detail }: { label: string; value: ReactNode; detail?: string }) {
   return <div className="min-w-0 rounded-lg border border-white/10 bg-black/30 p-3"><p className="text-xs font-semibold uppercase tracking-wide text-neutral-500">{label}</p><p className="mt-2 break-words font-mono text-lg font-semibold">{value}</p>{detail && <p className="mt-1 text-xs text-neutral-500">{detail}</p>}</div>;
 }
-export function ExplorerLink({ chainId, hash, children }: { chainId: number; hash: string; children?: ReactNode }) {
+function ExplorerLink({ chainId, hash, children }: { chainId: number; hash: string; children?: ReactNode }) {
   return chainId === 8453 ? <a className="break-all text-lime-300 underline underline-offset-4" href={`https://basescan.org/${hash.length === 66 ? "tx" : "address"}/${hash}`} target="_blank" rel="noreferrer">{children || short(hash)}</a> : <span className="break-all font-mono">{children || short(hash)}</span>;
 }
 export function ProgressNotice({ progress }: { progress?: Progress }) {

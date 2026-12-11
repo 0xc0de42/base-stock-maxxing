@@ -1,9 +1,8 @@
-import { AbiCoder, Contract, getAddress, hexlify, Interface, ParamType, randomBytes, ZeroAddress, type Result } from "ethers";
+import { Contract, getAddress, Interface, ZeroAddress } from "ethers";
 import { ERC20_ABI, VAULT_ABI } from "../abi";
 import type { Address, BlockRef, HolderRewards, NativeLaunchPlan, ReadinessIssue, TokenMeta, VenueAdapter, VenueContext } from "../types";
 import { sameAddress } from "../units";
 import { poolIdOf } from "../valuation";
-import { BANKR_NATIVE_CONFIG, bankrJson, bankrPrepareRequest, decodeBankrPlanResponse } from "./bankr-protocol";
 import { bankrRequire, readBankrNativePool, verifyBankrDeployment } from "./bankr-routes";
 import published from "./bankr-published.json";
 export { resolveBankrAssetRoute } from "./bankr-routes";
@@ -16,14 +15,6 @@ async function blockAt(context: VenueContext, supplied?: BlockRef): Promise<Bloc
 }
 async function unchanged(context: VenueContext, block: BlockRef) {
   bankrRequire((await context.provider.getBlock(block.number))?.hash === block.hash, "Bankr read snapshot was reorganized");
-}
-
-// ABI-directed conversion preserves fields such as extraAllocations[i].push
-// without accidentally using an ethers Result's inherited Array methods.
-function plain(type: ParamType, value: unknown): unknown {
-  if (type.baseType === "array") return Array.from(value as unknown[], v => plain(type.arrayChildren!, v));
-  if (type.baseType === "tuple") return Object.fromEntries(type.components!.map((p, i) => [p.name || String(i), plain(p, (value as unknown[])[i])]));
-  return value;
 }
 
 async function holderState(context: VenueContext, token: Address, supplied?: BlockRef) {
@@ -100,37 +91,8 @@ async function holderState(context: VenueContext, token: Address, supplied?: Blo
 
 export const bankrVenue: VenueAdapter = {
   venue: "bankr",
-  async prepareLaunch(context, draft, endpoint = "/api/bankr/prepare"): Promise<NativeLaunchPlan> {
-    bankrRequire(context.manifest.venue === "bankr", "Bankr is not configured for this launch");
-    const salt = draft.salt ?? hexlify(randomBytes(32));
-    const controller = new AbortController(), timer = setTimeout(() => controller.abort(), 35_000);
-    try {
-      const response = await fetch(endpoint, { method: "POST", credentials: "same-origin", cache: "no-store",
-        headers: { "content-type": "application/json" }, signal: controller.signal, body: bankrJson(bankrPrepareRequest(context, draft, salt)) });
-      const value = await response.json();
-      if (!response.ok) throw new Error(value.error?.message || "Bankr native launch preparation failed");
-      const plan = decodeBankrPlanResponse(value, context, draft, salt);
-      const snapshot = await blockAt(context, plan.block);
-      bankrRequire(snapshot.timestamp === plan.block.timestamp, "Prepared Bankr block timestamp differs from the chain");
-      const b = await verifyBankrDeployment(context.provider, context.manifest, plan.block);
-      const vault = await b.fusion.predictVault(context.account, salt, b.at);
-      bankrRequire(sameAddress(vault, plan.predictedVault), "Prepared Bankr vault differs from the deployed factory prediction");
-      if (plan.predictedToken !== ZeroAddress) {
-        const adapter = new Contract(context.manifest.contracts.adapter, published.adapter, context.provider);
-        const rawParams = await adapter.buildParams(vault, context.manifest.settlementToken, plan.launchConfig, b.at);
-        const params = plain(adapter.interface.getFunction("buildParams")!.outputs[0], rawParams) as Record<string, unknown>;
-        const settings = new Contract(b.settings, published.settings, context.provider);
-        const [predicted, resolved] = await Promise.all([
-          b.native.computeTokenAddress(context.manifest.contracts.adapter, params.salt, params, b.at),
-          settings.resolve(context.manifest.contracts.adapter, 0, params, b.at),
-        ]);
-        const n = AbiCoder.defaultAbiCoder().decode([BANKR_NATIVE_CONFIG], plan.launchConfig.protocolData)[0] as Result;
-        bankrRequire(sameAddress(predicted, plan.predictedToken) && resolved[1] === n.expectedTermsHash,
-          "Prepared Bankr token or native terms differ from the deployed contracts");
-      }
-      await unchanged(context, plan.block);
-      return plan;
-    } finally { clearTimeout(timer); }
+  async prepareLaunch(): Promise<NativeLaunchPlan> {
+    throw Object.assign(new Error("Native Fusion launches support Clanker only. Existing Bankr positions remain accessible."), { code: "UNSUPPORTED_LAUNCH_VENUE" });
   },
   async readRewards(context, token, block): Promise<HolderRewards> {
     const state = await holderState(context, token, block);

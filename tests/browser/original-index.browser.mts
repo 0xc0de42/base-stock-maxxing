@@ -1,3 +1,4 @@
+import { catalogQuery, catalogToken, fulfillCatalog } from "../helpers/catalog-snapshot.mts";
 import { browserPage } from "../helpers/browser-runtime.cts";
 import type { WalletRequest } from "../helpers/browser-globals.js";
 import { transactionEnvelope } from "../helpers/wallet-request.cts";
@@ -100,6 +101,13 @@ try {
   );
   page.setDefaultTimeout(120000);
   page.on("pageerror", (e) => evidence.pageErrors.push(e.message));
+  await page.route("**/api/v1/assets?*", route => {
+    const query = catalogQuery(route.request().url());
+    return fulfillCatalog(route, assets
+      .map(asset => catalogToken(asset, asset.symbol === "PINKY" ? "bankr" : "clanker"))
+      .filter(row => row.provenance.some(source => query.sources.includes(source)))
+      .filter(row => `${row.identity.address} ${row.name} ${row.symbol}`.toLowerCase().includes(query.search.toLowerCase())));
+  });
   await page.route("**/api/assets?*", (route) => {
     const source = new URL(route.request().url()).searchParams.get("source");
     const listed = assets
@@ -207,7 +215,10 @@ try {
     await page.locator("#fusion-create-symbol").fill(symbol);
     await page.getByRole("button", { name: "02 Vault", exact: true }).click();
     const picker = page.locator("#launch-assets");
+    const search = picker.locator("input").first();
+    await search.fill("NOICE");
     await picker.getByRole("row").filter({ hasText: "NOICE" }).click();
+    await search.fill(assets[1].symbol);
     await picker.getByRole("row").filter({ hasText: assets[1].symbol }).click();
     await page
       .locator("#launch-weights")

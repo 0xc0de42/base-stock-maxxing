@@ -1,10 +1,17 @@
 # Fusion backend and tooling
 
-The repository does not have a separate deployed backend process yet. Backend
-responsibilities are the Next.js server routes under `frontend/app/api/`, the
-typed live adapters under `frontend/src/fusion/live/server/`, and the root
-operational tooling under `scripts/`. This README names those boundaries so the
-backend can become an independent service without changing its contracts.
+The dedicated catalog service lives under `src/` and runs separately from Next.js.
+It owns versioned catalog provider fetching, aggregation, caching and HTTP serving.
+The frontend proxies same-origin `/api/v1/assets` and `/api/v1/health` to this process.
+Legacy backend routes remain under `frontend/app/api/` and live transaction adapters
+remain under `frontend/src/fusion/live/server/`; this migration does not move those
+transaction responsibilities. See [catalog architecture](../docs/architecture/CATALOG-SERVER.md).
+
+Root `npm run dev`, `npm run build` and `npm run start` include the dedicated service.
+Use `npm run dev:backend` to run only the service, or `npm run build:backend` followed
+by `npm run start:backend`. The default port is 3001; set `CATALOG_PORT` and optionally
+`CATALOG_HOST` in the process environment to change its binding. The root setup installs
+its dependencies. The production bundle is `backend/dist/server.cjs`.
 
 ## Responsibilities
 
@@ -47,5 +54,5 @@ confirmed block and simulated again. Clanker tax capabilities use the
 intersection of venue policy and the FusionVault 1,000 bps ceiling, including
 the first representable rate above 10% in tests.
 
-The backend plan and scenario fixtures are under `docs/plans/`. Current runtime
+Backend architecture is documented under `docs/architecture/`. Current runtime
 tests and test inventories are documented in the root README.

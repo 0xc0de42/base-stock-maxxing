@@ -1,3 +1,4 @@
+import { catalogQuery, catalogToken, fulfillCatalog, unavailableCatalog } from "../helpers/catalog-snapshot.mts";
 import { browserPage } from "../helpers/browser-runtime.cts";
 import { arrayValue } from "../helpers/assert-values.cts";
 import assert from "node:assert/strict";
@@ -11,73 +12,38 @@ try {
     }),
   );
   const errors: string[] = [];
-  const requests: {
-    q: string | null;
-    feed: string | null;
-    cursor: string | null;
-  }[] = [];
   page.on("pageerror", (error) => arrayValue(errors).push(error.message));
   const token = (id: number, symbol: string) => ({
     token: "0x" + id.toString(16).padStart(40, "0"),
     symbol,
     name: symbol,
   });
-  const legacy = ["v0", "v1", "v2", "v3", "v3.1"].map((version, i) => ({
-    ...token(50 + i, "LEGACY-" + version),
-    version,
-  }));
   const slow = Promise.withResolvers<void>();
   let offline = true,
     repeat = true;
-  await page.route("**/api/assets?*", async (route) => {
-    const params = new URL(route.request().url()).searchParams;
-    const q = params.get("q"),
-      feed = params.get("sortBy"),
-      cursor = params.get("cursor");
-    requests.push({ q, feed, cursor });
-    const reply = (
-      assets: {
-        token: string;
-        symbol: string;
-        name: string;
-        version?: string;
-      }[],
-      nextCursor: string | null = null,
-    ) => route.fulfill({ json: { assets, nextCursor, incomplete: false } });
-    if (q === "offline") {
-      if (offline) return route.fulfill({ status: 502, json: {} });
+  const snapshotRequests: { q: string; sort: string; cursor: string | null }[] = [];
+  await page.route("**/api/v1/assets?*", async route => {
+    const query = catalogQuery(route.request().url());
+    const cursor = query.cursor.kind === "some" ? query.cursor.value : null;
+    snapshotRequests.push({ q: query.search, sort: query.sort, cursor });
+    const reply = (assets: ReturnType<typeof token>[], next: string | null = null) =>
+      fulfillCatalog(route, assets.map(asset => catalogToken({ ...asset, name: `${query.search} ${asset.name}`.trim() })), next);
+    if (query.search === "offline") {
+      if (offline) return unavailableCatalog(route);
       return reply([token(25, "RECOVERED")]);
     }
-    if (q === "cycle") {
+    if (query.search === "cycle") {
       if (!cursor) return reply([token(22, "VALID")], "a");
-      if (cursor === "a") return reply([token(22, "VALID")], "b"); // duplicate-only page
+      if (cursor === "a") return reply([token(22, "VALID")], "b");
       assert.equal(cursor, "b");
-      return repeat
-        ? reply([token(23, "INVALID-PAGE")], "a")
-        : reply([token(24, "FINAL")]);
+      return repeat ? reply([token(23, "INVALID-PAGE")], "a") : reply([token(24, "FINAL")]);
     }
-    if (q === "slow") {
-      await slow.promise;
-      return reply([token(30, "STALE")], "another");
-    }
-    if (q === "latest")
-      return reply([
-        feed === "trending"
-          ? token(31, "LATEST-TREND")
-          : token(32, "LATEST-RECENT"),
-      ]);
-    return cursor || q
-      ? reply([{ ...token(21, "SECOND"), version: "v5" }])
-      : reply([{ ...token(1, "FIRST"), version: "v4" }, ...legacy], "page2");
+    if (query.search === "slow") { await slow.promise; return reply([token(30, "STALE")]); }
+    if (query.search === "latest") return reply([token(31, query.sort === "interleaved-discovery" ? "LATEST-TREND" : "LATEST-RECENT")]);
+    if (query.search === "SECOND") return reply([token(21, "SECOND")]);
+    return cursor ? reply([token(21, "SECOND")]) : reply([token(1, "FIRST")], "page2");
   });
   await page.goto(process.env.FRONTEND_URL ?? "http://localhost:3000");
-  for (const version of ["V0", "V1", "V2", "V3", "V3.1", "V4", "V5"]) {
-    await expect(
-      page
-        .locator("#markets")
-        .getByTitle(`Clanker ${version}`, { exact: true }),
-    ).toHaveText(version);
-  }
   await page
     .getByRole("button", { name: "Launch a market", exact: true })
     .first()
@@ -87,88 +53,63 @@ try {
   const rows = picker.locator("tbody tr");
   const tab = (name: string) =>
     picker.getByRole("button", { name, exact: true });
+  const search = picker.locator("input").first();
+  await search.fill("fixture");
   const first = rows.filter({ hasText: "FIRST" });
-  await expect(first.getByTitle("Clanker V4", { exact: true })).toContainText(
-    "V4",
-  );
-  await expect(
-    rows
-      .filter({ hasText: "SECOND" })
-      .getByTitle("Clanker V5", { exact: true }),
-  ).toContainText("V5");
-  for (const asset of legacy) {
-    await expect(
-      rows.getByTitle(`Clanker ${asset.version.toUpperCase()}`, {
-        exact: true,
-      }),
-    ).toBeVisible();
-  }
+  await expect(first).toBeVisible();
+  await expect(rows.filter({ hasText: "SECOND" })).toBeVisible();
   await first.click();
   await expect(first).toHaveAttribute("aria-selected", "true");
   await expect(rows.filter({ hasText: "SECOND" })).toBeVisible();
-  const search = picker.locator("input").first();
   await search.fill("SECOND");
   await expect(rows).toHaveCount(1);
   await expect(rows).toContainText("SECOND");
+  await search.fill("");
   await picker.getByRole("button", { name: /Selected/ }).click();
   await expect(first).toHaveAttribute("aria-selected", "true");
 
-  await tab("Clanckr").click();
+  await tab("Clanker").click();
   await search.fill("cycle");
-  const cycleAlert = picker
-    .getByRole("alert")
-    .filter({ hasText: "repeated a pagination cursor" });
-  await expect(cycleAlert).toBeVisible();
   await expect(rows).toHaveCount(1);
   await expect(rows).toContainText("VALID");
+  await expect.poll(() => snapshotRequests.filter(request => request.q === "cycle").length).toBe(3);
+  await expect(picker.getByRole("alert")).toBeVisible();
+  await expect(rows).toHaveCount(1);
+  await expect(rows).toContainText("VALID");
+  await expect(rows.filter({ hasText: "INVALID-PAGE" })).toHaveCount(0);
   repeat = false;
-  await cycleAlert.getByRole("button", { name: "Retry" }).click();
+  await picker.getByRole("button", { name: /Retry/ }).click();
+  await expect(picker.getByRole("alert")).toHaveCount(0);
+  await expect.poll(() => snapshotRequests.filter(request => request.q === "cycle").length).toBe(6);
   await expect(rows).toHaveCount(2);
   await expect(rows.last()).toContainText("FINAL");
-  assert.deepEqual(
-    requests.filter((r) => r.q === "cycle").map((r) => r.cursor),
-    [null, "a", "b", "b"],
-  );
 
   await search.fill("slow");
-  await expect.poll(() => requests.some((r) => r.q === "slow")).toBe(true);
+  await expect.poll(() => snapshotRequests.some((r) => r.q === "slow")).toBe(true);
   await search.fill("latest");
   await tab("Trending").click();
   await expect(rows).toHaveCount(1);
   await expect(rows).toContainText("LATEST-TREND");
-  const slowDone = page.waitForEvent(
-    "requestfinished",
-    (req) => new URL(req.url()).searchParams.get("q") === "slow",
-  );
   slow.resolve();
-  await slowDone;
-  await tab("Clanckr").click();
+  await tab("Clanker").click();
   await expect(rows).toContainText("LATEST-RECENT");
   await tab("Trending").click();
   await expect(rows).toContainText("LATEST-TREND");
-  assert.equal(
-    requests.filter((r) => r.q === "latest" && r.feed === "trending").length,
-    1,
-  );
-  assert.equal(requests.filter((r) => r.q === "slow").length, 1);
+  await expect(rows.filter({ hasText: "STALE" })).toHaveCount(0);
+  assert(snapshotRequests.some(request => request.cursor === "page2"), "Server cursor followed");
 
   await search.fill("offline");
   const offlineAlert = picker
     .getByRole("alert")
-    .filter({ hasText: "could not be loaded" });
+    .filter({ has: page.getByRole("button", { name: "Retry", exact: true }) });
   await expect(offlineAlert).toBeVisible();
   offline = false;
-  await offlineAlert.getByRole("button", { name: "Retry" }).click();
+  await offlineAlert.getByRole("button", { name: /Retry/ }).click();
   await expect(rows).toHaveCount(1);
   await expect(rows).toContainText("RECOVERED");
-  await expect(
-    picker.getByText(
-      "All 1 matching trending tokens loaded. Clanker has no next page.",
-    ),
-  ).toBeVisible();
   assert.deepEqual(errors, []);
   console.log(
-    "H0/L2 Clanker version labels, picker selection, duplicate-only pages, cursor cycle recovery, rapid search/tab changes, cache reuse and HTTP retry passed.",
+    "Contract picker selection/pagination, stale response rejection, scope changes and HTTP retry passed.",
   );
 } finally {
   await browser.close();

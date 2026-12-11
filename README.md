@@ -65,7 +65,10 @@ The root development commands and frontend `dev`, `build`, and `start` commands 
 `.env`. Exported shell variables take precedence. Next.js still supports
 `frontend/.env.local` for frontend-only settings; values already supplied by the
 shell/root environment take precedence. Demo launchers set their own local RPC
-and runtime manifest explicitly.
+and runtime manifest explicitly. Root `dev` and `start` supervise Next.js and the
+dedicated catalog backend; root `build` builds both. The backend defaults to port
+3001 (`CATALOG_PORT`), with browser requests proxied through the frontend origin.
+See [catalog service topology](docs/architecture/CATALOG-SERVER.md).
 
 ## Development and checks
 
@@ -84,7 +87,9 @@ checks need isolated forks, configured fixtures or a running browser app.
 
 | Location | Purpose |
 | --- | --- |
-| `frontend/` | Next.js application and its package dependencies |
+| `frontend/` | Next.js application, same-origin proxy and legacy API routes |
+| `backend/` | Dedicated Node.js catalog HTTP service, aggregation and caches |
+| `packages/` | Shared catalog contracts and pure provider identity/domain logic |
 | `contracts/` | Solidity, Hardhat configuration, contract tests and exported artifacts |
 | `scripts/` | Operational commands: demo, deployment, contract tooling, maintenance |
 | `tests/` | Frontend unit, browser, integration and fork tests; historical investigations |
@@ -202,9 +207,9 @@ The active roadmap is organized around shared contracts, data aggregation, the
 HTTP API, wallet sessions and WebSockets, transaction preparation/tracking, and
 the UI refactor. Each screen must preserve partial data, expose retryable
 outages, bind reviews to account/chain/block, and retain transaction hashes
-across reloads. The proposed backend is a TypeScript service with typed
-same-origin HTTP/WebSocket contracts; frontend components consume those
-interfaces. Codex owns networking and adapters, while UI component changes
+across reloads. The catalog backend is now a dedicated TypeScript Node.js service
+with a typed same-origin HTTP proxy. WebSocket serving and transaction migration
+remain future work; frontend components consume the shared catalog interface. Codex owns networking and adapters, while UI component changes
 remain with the UI owner. These plans are proposals and their four current
 transaction/catalog gaps are tracked in the plans themselves.
 
@@ -220,8 +225,7 @@ The intended delivery order is to capture the UI/test baseline, ship catalog
 discovery through backend and picker, add revisioned updates and reconnectable
 wallet sessions, migrate one transaction flow through preparation/signing/
 tracking, then follow the UI refactor boundaries and run the full suites before
-each merge gate. Open design decisions include the backend hosting model, one
-verified wallet across tabs, the first-wizard tax model, whether seven-day
+each merge gate. Open design decisions include one verified wallet across tabs, the first-wizard tax model, whether seven-day
 change means assets-under-management or per-share performance, and stale-data
 windows per provider.
 

@@ -1,19 +1,20 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Address, Backend, Snapshot } from "./core";
-export function useFusionSnapshot(backend: Backend, account?: Address) {
+/** Disable aggregate reads when unified tables own public data; wallet/detail adapters stay independent. */
+export function useFusionSnapshot(backend: Backend, account?: Address, enabled = true) {
   const [snap, setSnap] = useState<Snapshot | null>(null);
   const [loadError, setLoadError] = useState(false);
   // Each wallet/backend context owns its in-flight load. Superseded loads
   // cannot block the new context or publish its results/errors.
   const refreshScope = useMemo(
     () => ({ active: true, controller: undefined as AbortController | undefined }),
-    [backend, account],
+    [backend, account, enabled],
   );
   const refreshScopeRef = useRef(refreshScope);
   refreshScopeRef.current = refreshScope;
   const refresh = useCallback(async () => {
-    if (!refreshScope.active || refreshScopeRef.current !== refreshScope) return;
+    if (!enabled || !refreshScope.active || refreshScopeRef.current !== refreshScope) return;
     // A receipt-triggered refresh supersedes any poll started before confirmation.
     refreshScope.controller?.abort();
     const controller = new AbortController();
@@ -31,8 +32,9 @@ export function useFusionSnapshot(backend: Backend, account?: Address) {
     } finally {
       if (refreshScope.controller === controller) refreshScope.controller = undefined;
     }
-  }, [backend, account, refreshScope]);
+  }, [backend, account, refreshScope, enabled]);
   useEffect(() => {
+    if (!enabled) { setSnap(null); setLoadError(false); return; }
     refreshScope.active = true;
     void refresh();
     const timer = setInterval(() => { if (!refreshScope.controller) void refresh(); }, 15_000);
@@ -41,6 +43,6 @@ export function useFusionSnapshot(backend: Backend, account?: Address) {
       refreshScope.controller?.abort();
       clearInterval(timer);
     };
-  }, [refresh, refreshScope]);
-  return { snap, loadError, refresh };
+  }, [refresh, refreshScope, enabled]);
+  return { snap: enabled ? snap : null, loadError: enabled && loadError, refresh };
 }

@@ -96,26 +96,6 @@
       "sourceSha256": "9b27853bdaec14080488e5e6d786b461b9930e4f0fd5116eeadcc46ba18a1d10"
     },
     {
-      "contract": "FusionBankrAdapter",
-      "source": "contracts/bankr/FusionBankrAdapter.sol",
-      "runtimeBytes": 10990,
-      "initCodeBytes": 11970,
-      "runtimeLimit": 24576,
-      "initCodeLimit": 49152,
-      "runtimeHeadroom": 13586,
-      "sourceSha256": "e1151b9eca4501797e5cefc6da2d842e13849c4ed99a796935d1e46b6556d117"
-    },
-    {
-      "contract": "FusionBankrFactory",
-      "source": "contracts/bankr/FusionBankrFactory.sol",
-      "runtimeBytes": 11321,
-      "initCodeBytes": 12522,
-      "runtimeLimit": 24576,
-      "initCodeLimit": 49152,
-      "runtimeHeadroom": 13255,
-      "sourceSha256": "972f687233425904e83f60d6077d5fd33b35978462434c53a6f3294a91a973bb"
-    },
-    {
       "contract": "FusionUsdtRouter",
       "source": "contracts/execution/FusionUsdtRouter.sol",
       "runtimeBytes": 7652,

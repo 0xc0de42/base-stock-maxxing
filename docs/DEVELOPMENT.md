@@ -14,22 +14,22 @@ LOCAL_BASE_RPC_URL=http://127.0.0.1:21886 node --import ../scripts/register.mjs 
 
 For an existing native application, copy the confirmed index manifest to `frontend/config/index-deployment.json` in the running frontend. Keep its native `deployment.json` unchanged. The app defaults new creation to deposit-index shares and discovers both models; manifests must use the same chain and USDC. Set `BASE_RPC_URL` to the fork where both deployments exist and restart. For an index-only application, `npm run import:index-deployment -- /absolute/path/to/index-deployment.json --replace` selects the standalone model. See [the refactor plan](../docs/archive/plans/DEPOSIT_INDEX_REFACTOR.md) for accounting and integration boundaries. Full redemption permanently closes a portfolio; donations outside its deposit methods are excluded from backing accounting.
 
-Native deployments use a shared chain and settlement token. The wizard selects the factory for the new share. Each basket asset is checked independently, so approved Clanker and Bankr constituents can be combined on either venue. Discover reads both registries. A market row selects its own pool and router for Quick Buy.
+Native Fusion deployment and launch support Clanker only. Bankr and Stocks remain
+basket catalog sources; reviewed routes and final simulation determine eligibility.
+Legacy Bankr manifests remain readable for existing position redemption and claims.
+See [the migration inventory](architecture/clanker-only-launches.md).
 
-### Run the dual-venue fork suite
+### Run the Clanker fork suite
 
-Use a fresh QA checkout and the pinned fork described below. Set `LOCAL_BASE_RPC_URL` to its loopback origin. Register a QA launchpad and deploy both systems on that same fork. The registration helper uses Anvil account 6 and returns the pad ID. At the repository pin the first new pad is 17.
+Use a fresh QA checkout and the pinned fork described below. Set
+`LOCAL_BASE_RPC_URL` to its loopback origin.
 
 ```bash
-node --import ./scripts/register.mjs scripts/contracts/register-bankr-fork-pad.cts
 node --import ./scripts/register.mjs scripts/contracts/deploy-local.cts --venue clanker --typed-routes --manifest /tmp/qa-clanker.json
-node --import ./scripts/register.mjs scripts/contracts/deploy-local.cts --venue bankr --typed-routes --launchpad-id 17 \
-  --max-supply 1000000000000000000000000000 --manifest /tmp/qa-bankr.json
 npm run import:deployment -- /tmp/qa-clanker.json
-npm run import:deployment -- /tmp/qa-bankr.json
 ```
 
-Set the QA frontend’s `BASE_RPC_URL` to the same fork, start it and export its loopback origin as `FRONTEND_URL`. Fund creator account 2 and buyer account 3 with USDC using the funding instructions below. Seed one mixed portfolio on each venue with `node --import ./scripts/register.mjs tests/fork/seed-dual-fork.mts /tmp/qa-markets.json`. Set `CLANKER_TEST_MARKET_TOKEN` and `BANKR_TEST_MARKET_TOKEN` from its output. Use a separate local node with another chain ID for `ALTERNATE_WALLET_RPC_URL`.
+Set the QA frontend’s `BASE_RPC_URL` to the same fork, start it and export its loopback origin as `FRONTEND_URL`. Fund creator account 2 and buyer account 3 with USDC using the funding instructions below. Seed a Clanker portfolio and set `CLANKER_TEST_MARKET_TOKEN`. Legacy Bankr market fixtures require an existing deployment; new Bankr creation is unsupported. Use a separate local node with another chain ID for `ALTERNATE_WALLET_RPC_URL`.
 
 Registered-row Quick Buy cases verify vault issuance and refunds. Reward, liquidity and history fixtures use explicit secondary pool trades. If a legacy seed has insufficient issuance inventory, set `QA_PREPARE_ISSUANCE_INVENTORY=1`: the runner performs a normal 90% creator in-kind redemption only inside each affected case’s snapshot, records its receipts, and restores afterward. This fixture does not establish 100% initial creator ownership. `QA_CASE_TIMEOUT_MS` bounds each case (default ten minutes).
 
@@ -183,7 +183,7 @@ This compiles/tests the contracts, checks deployment sizes, checks TypeScript an
 
 | Directory | Contents |
 | --- | --- |
-| `contracts/` | Independent Solidity implementation, Clanker and Bankr adapters and factories, shared vault accounting, inventory custody, V4 executor, V3 treasury guard, tests and ABI/bytecode exports. |
+| `contracts/` | Independent Solidity implementation, Clanker adapter and factory, shared vault accounting, inventory custody, V4 executor, V3 treasury guard, tests and ABI/bytecode exports. |
 | `frontend/` | Live Next.js app, wallet integration, common Fusion adapter, venue-specific launch, reward and asset integrations, server RPC and metadata routes. |
 | `scripts/` | Repository entrypoints, demo lifecycle, deployment and contract tooling. |
 | `tests/` | Unit, browser, integration and fork tests; historical investigations are archived. |
@@ -211,7 +211,7 @@ cp .env.example .env
 
 4. Set the read-only `BASE_RPC_URL` in root `.env`. Optional `PINATA_JWT` enables wallet-authorized metadata JSON publication. Restart the frontend. Use `npm run build` and `npm start` for a production Node server.
 
-Import each venue’s confirmed deployment to merge its record into the native bundle. The importer derives the discovery start block from its deployment receipts. Use the Bankr configuration example for the Bankr pad ID and native settlement policy. The app verifies on-chain wiring. No private key goes in the frontend; users sign through their injected wallet. No actual deployment addresses or secrets are shipped.
+Import the confirmed Clanker deployment into the native bundle. The importer derives the discovery start block from deployment receipts. Previously deployed Bankr manifests remain importable for existing-position access; new Bankr deployment and launch preparation are rejected. The app verifies on-chain wiring. No private key goes in the frontend; users sign through their injected wallet. No actual deployment addresses or secrets are shipped.
 
 ## Native economics and migration limits
 

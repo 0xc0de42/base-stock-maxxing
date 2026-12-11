@@ -18,8 +18,6 @@ const NAMES = Object.freeze([
   "FusionVault",
   "FusionClankerAdapter",
   "FusionClankerFactory",
-  "FusionBankrAdapter",
-  "FusionBankrFactory",
   "FusionUsdtRouter",
   "FusionQuickBuyRouter",
 ]);

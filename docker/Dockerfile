@@ -4,6 +4,7 @@ FROM node:22-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6c
 ENV NEXT_TELEMETRY_DISABLED=1
 WORKDIR /app
 COPY package*.json ./
+COPY packages/catalog-contracts ./packages/catalog-contracts
 RUN npm ci --no-audit --no-fund
 COPY contracts/package*.json ./contracts/
 COPY frontend/package*.json ./frontend/
@@ -13,10 +14,14 @@ COPY contracts ./contracts
 COPY frontend/config ./frontend/config
 RUN npm --prefix contracts run compile
 COPY frontend ./frontend
+COPY packages/catalog-domain ./packages/catalog-domain
+COPY packages/fusion-read ./packages/fusion-read
+COPY backend ./backend
 COPY docker ./docker
 COPY scripts ./scripts
 ENV NODE_OPTIONS="--import=/app/scripts/register.mjs"
 COPY tests ./tests
+RUN npm run build:backend
 RUN cd frontend \
     && node_modules/.bin/esbuild ../scripts/demo/populate-demo.ts --bundle --platform=node --packages=external --outfile=node_modules/.cache/fusion-demo/bot.cjs \
     && node_modules/.bin/esbuild ../scripts/demo/bootstrap.ts --bundle --platform=node --packages=external --outfile=node_modules/.cache/fusion-demo/bootstrap.cjs \

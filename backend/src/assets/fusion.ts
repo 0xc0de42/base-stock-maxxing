@@ -1,0 +1,133 @@
+import { Contract, Interface, JsonRpcProvider, FetchRequest, formatUnits, isAddress } from "ethers";
+import { assetRowSchema, err, none, ok, some, type AssetRow, type AssetObservationContext, type ExecutionContext, type Result } from "@fusion/catalog-contracts";
+import { INDEX_FACTORY_ABI, INDEX_VAULT_ABI } from "../../../packages/fusion-read/src/indexAbi";
+import { decodeExecutionRoute } from "../../../packages/fusion-read/src/executionRoutes";
+import { BASE_POOL_MANAGER, readV4SpotStates, spotRatioForRoute, storedV3Spot } from "../../../packages/fusion-read/src/spot";
+import type { Address, BlockRef } from "../../../packages/fusion-read/src/types";
+import type { DepositDeployment } from "./deployment";
+import { createImageReader, type ImageRead } from "./images";
+import { missing } from "./normalize";
+export interface FusionReadError { code: "RPC_UNAVAILABLE" | "RPC_INVALID_DATA" | "BLOCK_REPLACED" | "REGISTRY_LIMIT"; }
+export interface FusionCollection { rows: AssetRow[]; execution: ExecutionContext; enumeration: "complete" | "partial"; fetchedAtMs: number; }
+export type FusionRead = (signal?: AbortSignal) => Promise<Result<FusionCollection, FusionReadError>>;
+const address = (input: unknown): Address => {
+  if (typeof input !== "string" || !isAddress(input)) throw new Error("Invalid RPC address");
+  return input as Address;
+};
+const uint = (input: unknown): bigint => { if (typeof input !== "bigint" || input < 0n || input >= 2n ** 256n) throw new Error("Invalid RPC quantity"); return input; };
+const text = (input: unknown, max: number): string => { if (typeof input !== "string" || !input.length || input.length > max) throw new Error("Invalid RPC text"); return input; };
+const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+export interface Backing { amount: bigint; valued: number; total: number; }
+/** Partial nested backing never becomes a complete NAV. Zero holdings need no price. */
+export function sumBacking(values: Array<bigint | undefined>): Backing {
+  return { amount: values.reduce<bigint>((sum, value) => sum + (value ?? 0n), 0n), valued: values.filter(value => value !== undefined).length, total: values.length };
+}
+export function projectFusion(input: { address: string; name: string; symbol: string; creator: string; supply: bigint; backing: Backing; block: BlockRef; fetchedAtMs: number; execution: ExecutionContext; deploymentId: string; image?: AssetRow["metadata"]["image"] }): AssetRow {
+  const { backing, block, supply } = input;
+  const ref = { number: String(block.number), hash: block.hash };
+  const context: AssetObservationContext = { source: "fusion", fetchedAtMs: input.fetchedAtMs, measuredAtMs: some(block.timestamp * 1000), block: some(ref),
+    derivation: { kind: "derived", method: "stored-route-spot-backing", inputs: [`${input.address}:collateral:${block.hash}`, `${input.address}:totalSupply:${block.hash}`] } };
+  const complete = backing.valued === backing.total;
+  const available = <T>(value: T) => ({ status: "available" as const, value, context });
+  return assetRowSchema.parse({ identity: { chainId: 8453, address: input.address }, execution: input.execution, classification: "fusion-portfolio",
+    metadata: { name: input.name, symbol: input.symbol, image: input.image ?? none(), creator: some({ address: input.creator, role: "creator" }), createdAtMs: none() }, provenance: ["fusion"],
+    valuation: { primary: complete && supply > 0n ? available({ amount: formatUnits(backing.amount * 10n ** 18n / supply, 6), currency: "USDC", basis: "nav-per-share", valuationMethod: "stored-route-spot-backing" }) : missing("incomplete-valuation"), alternatives: [] },
+    returns: { "1h": missing("insufficient-history"), "4h": missing("insufficient-history"), "12h": missing("insufficient-history"), "24h": missing("insufficient-history") },
+    supplyValue: complete ? available({ amount: formatUnits(backing.amount, 6), currency: "USDC", basis: "share-supply", supply: { raw: String(supply), decimals: 18, currency: { chainId: 8453, address: input.address } }, block: ref }) : missing("incomplete-valuation"),
+    volume24h: missing(), holders: missing(), capabilities: { status: "unverified", deploymentId: input.deploymentId },
+    extension: { kind: "fusion", backing: available({ amount: formatUnits(backing.amount, 6), currency: "USDC", coverage: complete ? "complete" : "partial", valuedConstituents: backing.valued, totalConstituents: backing.total, block: ref, valuationMethod: "stored-route-spot-backing" }), backingChange7d: missing("insufficient-history") } });
+}
+export function rpcProvider(url: string): JsonRpcProvider {
+  const request = new FetchRequest(url); request.timeout = 10_000;
+  return new JsonRpcProvider(request, undefined, { batchMaxCount: 20, cacheTimeout: -1 });
+}
+/** Bounded account-independent registry scan, with all calls pinned to one confirmed block. */
+export function createFusionReader(manifest: DepositDeployment, provider: JsonRpcProvider, now: () => number = Date.now, images: ImageRead = createImageReader({ chainId: manifest.chainId })): FusionRead {
+  const factoryInterface = new Interface(INDEX_FACTORY_ABI);
+  return async (signal = AbortSignal.timeout(20_000)) => {
+    const checkBudget = () => { if (signal?.aborted) throw new Error("Registry read budget exhausted"); };
+    try {
+      checkBudget();
+      if ((await provider.getNetwork()).chainId !== BigInt(manifest.chainId)) return err({ code: "RPC_INVALID_DATA" });
+      const latest = await provider.getBlock("latest");
+      if (!latest?.hash || !Number.isSafeInteger(latest.number) || latest.number < manifest.deploymentBlock) return err({ code: "RPC_INVALID_DATA" });
+      const block = { number: latest.number, hash: latest.hash, timestamp: latest.timestamp }, at = { blockTag: block.number };
+      const origin = await provider.getBlock(manifest.deploymentBlock);
+      if (!origin?.hash) return err({ code: "RPC_INVALID_DATA" });
+      const deploymentId = manifest.contracts.factory.toLowerCase();
+      const execution: ExecutionContext = manifest.chainId === 8453 ? { kind: "source-chain" } : { kind: "fork", chainId: manifest.chainId, sourceChainId: 8453,
+        instanceId: `${deploymentId}:${origin.hash}`.slice(0, 128), forkBlock: { number: String(origin.number), hash: origin.hash } };
+      const factory = new Contract(manifest.contracts.factory, INDEX_FACTORY_ABI, provider);
+      const [model, version, implementation, settlement, executor] = await Promise.all([factory.issuanceModel(at), factory.executionVersion(at), factory.implementation(at), factory.settlementToken(at), factory.executor(at)]);
+      if (model !== "deposit" || version !== 2n || !same(address(implementation), manifest.contracts.implementation) || !same(address(settlement), manifest.settlementToken) || !same(address(executor), manifest.contracts.executor)) return err({ code: "RPC_INVALID_DATA" });
+      const event = factoryInterface.getEvent("PortfolioCreated");
+      if (!event) return err({ code: "RPC_INVALID_DATA" });
+      const registry = new Set<string>();
+      let enumeration: "complete" | "partial" = "complete";
+      // Latest 64 windows bound cold reads. Older deployments explicitly report partial enumeration.
+      const from = Math.max(manifest.deploymentBlock, block.number - 128_000 + 1);
+      if (from > manifest.deploymentBlock) enumeration = "partial";
+      for (let start = from; start <= block.number; start += 2000) {
+        if (signal?.aborted) { enumeration = "partial"; break; }
+        const logs = await provider.getLogs({ address: manifest.contracts.factory, fromBlock: start, toBlock: Math.min(start + 1999, block.number), topics: [event.topicHash] });
+        if (logs.length > 10_000) return err({ code: "REGISTRY_LIMIT" });
+        for (const log of logs) { const parsed = factoryInterface.parseLog(log); if (!parsed) return err({ code: "RPC_INVALID_DATA" }); registry.add(address(parsed.args.vault).toLowerCase()); }
+        if (registry.size > 500) return err({ code: "REGISTRY_LIMIT" });
+      }
+      const markets = new Map<string, { row: AssetRow; backing: Backing; supply: bigint }>();
+      const readMarket = (vaultAddress: string, ancestors: Set<string>): Promise<{ row: AssetRow; backing: Backing; supply: bigint }> => {
+        checkBudget();
+        const key = vaultAddress.toLowerCase();
+        if (ancestors.has(key) || ancestors.size >= 10) return Promise.reject(new Error("Cyclic backing"));
+        const existing = markets.get(key); if (existing) return Promise.resolve(existing);
+        const read = (async () => {
+          if (await factory.isVault(vaultAddress, at) !== true) throw new Error("Unregistered portfolio");
+          checkBudget();
+          const vault = new Contract(vaultAddress, INDEX_VAULT_ABI, provider);
+          const [name, symbol, creator, rawSupply, assets, ownFactory, ownExecutor, ownSettlement] = await Promise.all([vault.name(at), vault.symbol(at), vault.creator(at), vault.totalSupply(at), vault.constituents(at), vault.factory(at), vault.executor(at), vault.settlementToken(at)]);
+          if (!same(address(ownFactory), manifest.contracts.factory) || !same(address(ownExecutor), manifest.contracts.executor) || !same(address(ownSettlement), manifest.settlementToken) || !Array.isArray(assets) || assets.length > 10) throw new Error("Invalid portfolio wiring");
+          const supply = uint(rawSupply), values: Array<bigint | undefined> = [];
+          const nextAncestors = new Set([...ancestors, key]);
+          for (const raw of assets) {
+            checkBudget();
+            const asset = address(raw), amount = uint(await vault.collateralBalance(asset, at));
+            if (!amount || same(asset, manifest.settlementToken)) { values.push(amount); continue; }
+            try {
+              checkBudget();
+              if (await factory.isVault(asset, at) === true) {
+                const nested = await readMarket(asset, nextAncestors);
+                values.push(nested.backing.valued === nested.backing.total && nested.supply > 0n ? amount * nested.backing.amount / nested.supply : undefined);
+              } else {
+                checkBudget();
+                const route = decodeExecutionRoute(await vault.executionRoute(asset, at));
+                checkBudget();
+                // Stored routes run from settlement to the asset; never substitute a catalog USD mark.
+                const ratio = route.kind === "v3" ? (same(route.tokens[0], manifest.settlementToken) && same(route.tokens[route.tokens.length - 1], asset) ? await storedV3Spot(provider, route, block) : undefined)
+                  : spotRatioForRoute(address(manifest.settlementToken), asset, route.pools, await readV4SpotStates(provider, BASE_POOL_MANAGER, route.pools, block));
+                values.push(ratio && ratio.numerator > 0n ? amount * ratio.denominator / ratio.numerator : undefined);
+              }
+            } catch { values.push(undefined); }
+          }
+          const backing = sumBacking(values);
+          const image = await vault.metadataURI(at).then((uri: unknown) => images(uri), () => none<string>());
+          return { backing, supply, row: projectFusion({ address: vaultAddress, name: text(name, 256), symbol: text(symbol, 64), creator: address(creator), supply, backing, image, block, fetchedAtMs: now(), execution, deploymentId }) };
+        })();
+        return read.then(value => { if (markets.size < 500) markets.set(key, value); return value; });
+      };
+      const rows: AssetRow[] = [];
+      const remaining = registry.values();
+      await Promise.all(Array.from({ length: 4 }, async () => {
+        for (;;) {
+          if (signal?.aborted) { enumeration = "partial"; return; }
+          const next = remaining.next(); if (next.done) return;
+          try { rows.push((await readMarket(next.value, new Set())).row); } catch { enumeration = "partial"; }
+        }
+      }));
+      rows.sort((a, b) => a.identity.address.localeCompare(b.identity.address));
+      if ((await provider.getBlock(block.number))?.hash !== block.hash) return err({ code: "BLOCK_REPLACED" });
+      return ok({ rows, execution, enumeration, fetchedAtMs: now() });
+    } catch (error) {
+      return err({ code: error instanceof TypeError || error instanceof SyntaxError ? "RPC_INVALID_DATA" : "RPC_UNAVAILABLE" });
+    }
+  };
+}

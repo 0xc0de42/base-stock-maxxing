@@ -1,0 +1,108 @@
+import { isDeepStrictEqual } from "node:util";
+import { randomUUID } from "node:crypto";
+import { ASSET_BUFFER_PAGES, ASSET_PAGE_SIZE, decodeAssetLoadRequest, decodeAssetLoadResponse, none, some,
+  type AssetLoadError, type AssetLoadHttpResponse, type AssetLoadQuery, type AssetLoadResponse, type AssetRow, type AssetSource } from "@fusion/catalog-contracts";
+import type { CollectionRead } from "./collection";
+
+export const SNAPSHOT_TTL_MS = 300_000;
+export const SNAPSHOT_LIMIT = 32;
+const ROW_LIMIT = 20_000;
+const sorts = ["interleaved-discovery", "newest", "name"] as const;
+interface Snapshot { response: Omit<AssetLoadResponse, "pages" | "nextCursor" | "exhausted">; rows: AssetRow[]; cursors: string[]; }
+const identity = (row: AssetRow) => `${row.identity.chainId}:${row.identity.address.toLowerCase()}`;
+const compare = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
+function orderedRows(rows: AssetRow[], query: AssetLoadQuery, ranking: string[] = []): AssetRow[] {
+  const needle = query.filters.search.trim().toLowerCase();
+  const selected = rows.filter(row => (query.view !== "discover" || row.classification === "fusion-portfolio") &&
+    row.provenance.some(source => query.filters.sources.includes(source)) &&
+    (!needle || [row.identity.address, row.metadata.name, row.metadata.symbol, ...(row.classification === "stock-token" ? ["stock"] : [])].some(value => value.toLowerCase().includes(needle))));
+  if (query.sort === "provider-trending") {
+    const positions = new Map(ranking.map((address, index) => [address.toLowerCase(), index]));
+    return selected.filter(row => positions.has(row.identity.address.toLowerCase()))
+      .sort((a, b) => (positions.get(a.identity.address.toLowerCase()) ?? 0) - (positions.get(b.identity.address.toLowerCase()) ?? 0));
+  }
+  selected.sort((a, b) => {
+    if (query.sort === "name") return compare(a.metadata.name.toLowerCase(), b.metadata.name.toLowerCase()) || compare(identity(a), identity(b));
+    if (query.sort === "newest") {
+      const left = a.metadata.createdAtMs, right = b.metadata.createdAtMs;
+      const time = (right.kind === "some" ? right.value : -1) - (left.kind === "some" ? left.value : -1);
+      if (time) return time;
+    }
+    return compare(identity(a), identity(b));
+  });
+  if (query.sort !== "interleaved-discovery") return selected;
+  const sources: AssetSource[] = ["fusion", "clanker", "bankr", "stocks"];
+  const queues = sources.filter(source => query.filters.sources.includes(source)).map(source => selected.filter(row => row.provenance.includes(source)));
+  const result: AssetRow[] = [], seen = new Set<string>();
+  const offsets = queues.map(() => 0);
+  while (true) {
+    let advanced = false;
+    queues.forEach((queue, index) => {
+      let offset = offsets[index] ?? 0;
+      while (offset < queue.length) {
+        const row = queue[offset++];
+        if (row && !seen.has(identity(row))) { seen.add(identity(row)); result.push(row); advanced = true; break; }
+      }
+      offsets[index] = offset;
+    });
+    if (!advanced) return result;
+  }
+}
+function failure(body: AssetLoadError): AssetLoadHttpResponse {
+  switch (body.code) {
+    case "INVALID_QUERY": case "UNSUPPORTED_DEPLOYMENT": case "UNSUPPORTED_SORT": return { status: 400, body };
+    case "STALE_CURSOR": return { status: 409, body };
+    case "ASSETS_UNAVAILABLE": return { status: 503, body };
+  }
+}
+/** Snapshot membership and observations are immutable; cursors are server-owned random capabilities. */
+export function createAssetLoadService(read: CollectionRead, now: () => number = Date.now) {
+  const snapshots = new Map<string, Snapshot>();
+  const pageResponse = (snapshot: Snapshot, start: number, count: number): AssetLoadHttpResponse => {
+    const end = Math.min(snapshot.cursors.length, start + count);
+    const pages = snapshot.cursors.slice(start, end).map((cursor, offset) => ({ index: start + offset, cursor,
+      rows: snapshot.rows.slice((start + offset) * ASSET_PAGE_SIZE, (start + offset + 1) * ASSET_PAGE_SIZE) }));
+    const next = snapshot.cursors[end];
+    const body = { ...snapshot.response, pages, nextCursor: next ? some(next) : none<string>(), exhausted: !next };
+    return { status: 200, body: structuredClone(body) };
+  };
+  return async (input: unknown): Promise<AssetLoadHttpResponse> => {
+    const decoded = decodeAssetLoadRequest(input);
+    if (decoded.kind === "error") return failure({ code: "INVALID_QUERY" });
+    for (const [id, snapshot] of snapshots) if (snapshot.response.expiresAtMs <= now()) snapshots.delete(id);
+    const request = decoded.value;
+    if (request.kind === "continue") {
+      const snapshot = snapshots.get(request.snapshotId);
+      const index = snapshot?.cursors.indexOf(request.cursor) ?? -1;
+      return snapshot && index >= 0 ? pageResponse(snapshot, index, 1) : failure({ code: "STALE_CURSOR" });
+    }
+    const query = request.query;
+    const trendingScope = query.view === "picker" && query.filters.sources.length === 1 && query.filters.sources[0] === "clanker";
+    if (query.sort === "provider-trending" && !trendingScope) return failure({ code: "UNSUPPORTED_SORT" });
+    const collection = await read(query.scope);
+    if (collection.kind === "error") return failure(collection.error);
+    const sources = query.filters.sources.map(source => collection.value.sources.find(health => health.source === source) ??
+      { source, status: "unavailable" as const, reason: some("integration-missing" as const), fetchedAtMs: none<number>(), enumeration: "unknown" as const, refresh: "idle" as const });
+    if (query.sort === "provider-trending" && collection.value.clankerRanking === undefined) return failure({ code: "UNSUPPORTED_SORT" });
+    const rows = orderedRows(collection.value.rows, query, collection.value.clankerRanking);
+    if (!rows.length && sources.every(source => source.status === "unavailable")) return failure({ code: "ASSETS_UNAVAILABLE", sources });
+    const invalid = () => failure({ code: "ASSETS_UNAVAILABLE", sources: sources.map(source => ({ ...source, status: "unavailable", reason: some("invalid-data") })) });
+    if (rows.length > ROW_LIMIT || new Set(rows.map(identity)).size !== rows.length ||
+      rows.some(row => !isDeepStrictEqual(row.execution, collection.value.execution))) return invalid();
+    const createdAtMs = now(), snapshotId = randomUUID();
+    const snapshot: Snapshot = { rows: structuredClone(rows), cursors: Array.from({ length: Math.max(1, Math.ceil(rows.length / ASSET_PAGE_SIZE)) }, () => randomUUID()),
+      response: { version: 1, query, snapshotId, dataRevision: collection.value.dataRevision, createdAtMs, expiresAtMs: createdAtMs + SNAPSHOT_TTL_MS,
+        policy: { pageSize: ASSET_PAGE_SIZE, bufferPages: ASSET_BUFFER_PAGES },
+        total: sources.every(source => source.enumeration === "complete" && source.status !== "unavailable") ? some(rows.length) : none(),
+        capabilities: { supportedSorts: query.sort === "provider-trending" ? ["provider-trending"] : [...sorts], vaultColumns: query.view === "discover" }, sources } };
+    // Validate every stored page, including pages beyond the initial buffer.
+    for (let index = 0; index < snapshot.cursors.length; index++) {
+      const response = pageResponse(snapshot, index, 1);
+      if (response.status !== 200 || decodeAssetLoadResponse(response.body).kind === "error") return invalid();
+    }
+    if (snapshots.size >= SNAPSHOT_LIMIT) { const oldest = snapshots.keys().next(); if (!oldest.done) snapshots.delete(oldest.value); }
+    snapshots.set(snapshotId, snapshot);
+    return pageResponse(snapshot, 0, ASSET_BUFFER_PAGES);
+  };
+}
+export type AssetLoadService = ReturnType<typeof createAssetLoadService>;

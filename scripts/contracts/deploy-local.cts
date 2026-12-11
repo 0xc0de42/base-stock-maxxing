@@ -50,8 +50,6 @@ async function main() {
       "typed-routes": { type: "boolean" },
       venue: { type: "string" },
       verify: { type: "boolean" },
-      "launchpad-id": { type: "string" },
-      "max-supply": { type: "string" },
       "add-usdt-router": { type: "boolean" },
       "add-quick-buy-router": { type: "boolean" },
       manifest: { type: "string" },
@@ -59,13 +57,13 @@ async function main() {
   });
   if (values.help) {
     console.log(
-      "Pinned Anvil-only deployment: node scripts/contracts/deploy-local.cts --venue clanker|bankr [--typed-routes] [--manifest receipt.json]\nBankr requires --launchpad-id REGISTERED_ID --max-supply RAW_UNITS. Native policy must permit Fusion; this script never registers or modifies a pad.\nExisting receipt file: --verify, --add-usdt-router, or --add-quick-buy-router. Explicit venue output: contracts/deployments/<venue>.local.json. The legacy invocation uses frontend/config/deployment.json. Import that file using the root importer.",
+      "Pinned Anvil-only deployment: node scripts/contracts/deploy-local.cts --venue clanker [--typed-routes] [--manifest receipt.json]\nExisting receipt file: --verify, --add-usdt-router, or --add-quick-buy-router. Explicit venue output: contracts/deployments/<venue>.local.json. The legacy invocation uses frontend/config/deployment.json. Import that file using the root importer.",
     );
     return;
   }
   const requestedVenue = values.venue || "clanker";
-  if (requestedVenue !== "clanker" && requestedVenue !== "bankr")
-    throw new Error("Select clanker or bankr.");
+  if (requestedVenue !== "clanker")
+    throw new Error("UNSUPPORTED_LAUNCH_VENUE: Native Fusion launches support Clanker only.");
   let venue: Venue = requestedVenue;
   const destination = values.manifest
     ? path.resolve(values.manifest)
@@ -90,7 +88,7 @@ async function main() {
       : undefined;
   if (existing && !values.venue) venue = existing.venue;
   if (
-    !["clanker", "bankr"].includes(venue) ||
+    venue !== "clanker" ||
     (existing && existing.venue !== venue)
   )
     throw new Error("Manifest venue mismatch.");
@@ -113,24 +111,14 @@ async function main() {
       referenceFee = fork.referenceFee;
     const maxSupply = existing
       ? uint(existing.maxSupply, "maxSupply")
-      : venue === "bankr"
-        ? uint(values["max-supply"], "--max-supply")
-        : await new Contract(
+      : await new Contract(
             native.factory,
             ["function launchSupply() view returns(uint256)"],
             provider,
           ).launchSupply();
     if (maxSupply < 1000n * 10n ** 18n || maxSupply > 10n ** 33n)
       throw new Error("maxSupply outside supported range.");
-    const launchpadId =
-      venue === "bankr"
-        ? uint(
-            existing?.launchpadId ?? values["launchpad-id"],
-            "--launchpad-id",
-          )
-        : undefined;
-    if (launchpadId !== undefined && launchpadId >= 2n ** 64n)
-      throw new Error("launchpadId must fit uint64.");
+    const launchpadId = undefined;
     const block = await provider.getBlock("latest");
     const decimals = await new Contract(
       settlementToken,

@@ -1,0 +1,67 @@
+/** Read-only fragments extracted from the delivered native Solidity artifacts. */
+export const NATIVE_FACTORY_ABI = [
+  "event PortfolioLaunched(address indexed creator, address indexed vault, address indexed token, bytes32 poolId, uint256 outstandingSupply, uint256 creatorShares, bytes32 venue)",
+  "function executionVersion() pure returns (uint256)",
+  "function executor() view returns (address)",
+  "function implementation() view returns (address)",
+  "function isVault(address) view returns (bool)",
+  "function launchAdapter() view returns (address)",
+  "function maxSupply() view returns (uint256)",
+  "function predictVault(address creator, bytes32 salt) view returns (address)",
+  "function settlementToken() view returns (address)",
+  "function vaultOf(address) view returns (address)"
+] as const;
+export const NATIVE_VAULT_ABI = [
+  "event Accumulated(uint256 cashUsed, uint256 scaleWad)",
+  "event DepositedInKind(address indexed holder, uint256 shares, uint256[] amounts, uint256 strategyQuote)",
+  "event DepositedQuote(address indexed holder, uint256 shares, uint256 spent)",
+  "event Funded(address indexed token, uint256 outstanding, uint256 creatorShares)",
+  "event Initialized(uint64 version)",
+  "event Initialized(address indexed creator)",
+  "event RedeemedInKind(address indexed holder, uint256 shares, uint256[] amounts, uint256 strategyQuote)",
+  "event RedeemedQuote(address indexed holder, uint256 shares, uint256 received)",
+  "event Retired(uint256 cashUsed, uint256 shares)",
+  "event RevenueSynced(uint256 creatorAmount, uint256 accumulationAmount, uint256 retirementAmount)",
+  "event VaultClosed()",
+  "function accumulationCash() view returns (uint256)",
+  "function buyFeeBps() view returns (uint16)",
+  "function closed() view returns (bool)",
+  "function collateralBalance(address asset) view returns (uint256)",
+  "function constituents() view returns (address[])",
+  "function creator() view returns (address)",
+  "function creatorCredit() view returns (uint256)",
+  "function executionRoute(address asset) view returns ((uint8 protocol, (address currency0, address currency1, uint24 fee, int24 tickSpacing, address hooks)[] v4, address[] tokens, uint24[] fees) result)",
+  "function executor() view returns (address)",
+  "function factory() view returns (address)",
+  "function funded() view returns (bool)",
+  "function inventory() view returns (uint256)",
+  "function inventoryCustody() view returns (address)",
+  "function lastAccumulation() view returns (uint256)",
+  "function lastRetirement() view returns (uint256)",
+  "function launchAdapter() view returns (address)",
+  "function maxSupply() view returns (uint256)",
+  "function outstandingSupply() view returns (uint256)",
+  "function pendingRevenue() view returns (uint256 c, uint256 a, uint256 r)",
+  "function pool() view returns (address currency0, address currency1, uint24 fee, int24 tickSpacing, address hooks)",
+  "function previewDeposit(uint256 shares) view returns (uint256[])",
+  "function previewRedeem(uint256 shares) view returns (uint256[])",
+  "function previewStrategyCash(uint256 shares, bool issuance) view returns (uint256 a, uint256 r)",
+  "function priceGuard() view returns (address)",
+  "function retirementCash() view returns (uint256)",
+  "function revenueConfig() view returns (uint16 denominator, uint16 accumulation, uint16 retirement, uint256 minStrategyQuote)",
+  "function route(address asset) view returns ((address currency0, address currency1, uint24 fee, int24 tickSpacing, address hooks)[])",
+  "function settlementToken() view returns (address)",
+  "function token() view returns (address)",
+  "function unclaimedRevenue() view returns (uint256)"
+] as const;
+export const EXECUTOR_ABI = [
+  "function allowedHooks(address) view returns (bool)",
+  "function manager() view returns (address)",
+  "function v3Factory() view returns (address)",
+  "function v3Router() view returns (address)",
+  "function validateRoute((address currency0, address currency1, uint24 fee, int24 tickSpacing, address hooks)[] route, address input, address output) view",
+  "function validateTypedRoute((uint8 protocol, (address currency0, address currency1, uint24 fee, int24 tickSpacing, address hooks)[] v4, address[] tokens, uint24[] fees) route, address input, address output) view",
+  "function weth() view returns (address)"
+] as const;
+export { NATIVE_FACTORY_ABI as FACTORY_ABI, NATIVE_VAULT_ABI as VAULT_ABI };
+export const ERC20_ABI = ["function decimals() view returns(uint8)", "function name() view returns(string)", "function symbol() view returns(string)"];

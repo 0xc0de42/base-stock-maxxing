@@ -26,7 +26,8 @@
     "lucide-react": "0.546.0",
     "clsx": "2.1.1",
     "tailwind-merge": "2.6.0",
-    "ethers": "6.17.0"
+    "ethers": "6.17.0",
+    "@fusion/catalog-contracts": "file:../packages/catalog-contracts"
   },
   "devDependencies": {
     "typescript": "5.9.3",

@@ -1,3 +1,5 @@
+import { err, ok } from "@fusion/catalog-contracts";
+import { hostRead, validHostAddress, validHostIdentity, type HostReadResult, type TokenSnapshotIdentity } from "./hostReads";
 import { quoteV3BasketCandidates } from "./basketRoutes";
 import { quoteV4BasketExactOutput } from "./v4BasketQuote";
 import { decodeExecutionRoute, encodeExecutionRoute, parseExecutionRoute } from "./executionRoutes";
@@ -225,6 +227,92 @@ export class LiveBackend {
     const block = await this.block(); await this.validateDeployment(block);
     const market = await this.market(vault, block, account ? asAddress(account) : undefined); await this.unchanged(block); return market;
   }
+  /** Wallet and deployment context only: never enumerates the registry. */
+  async loadShell(account?: Address, signal?: AbortSignal, supplied?: BlockRef): Promise<HostReadResult<LiveSnapshot>> {
+    if (account !== undefined && !validHostAddress(account)) return err({ code: "INVALID_IDENTITY", message: "Invalid wallet address." });
+    return hostRead(signal, async () => {
+      const block = supplied ?? await this.block();
+      signal?.throwIfAborted();
+      if ((await this.provider.getNetwork()).chainId !== BigInt(this.manifest.chainId)) throw new Error("Wrong chain");
+      await this.validateDeployment(block);
+      const quote = await this.readToken(this.manifest.settlementToken, block);
+      const [quoteBalance, nativeBalance] = account ? await Promise.all([
+        new Contract(quote.address, ERC20_ABI, this.provider).balanceOf(account, { blockTag: block.number }) as Promise<bigint>,
+        this.provider.getBalance(account, block.number),
+      ]) : [undefined, undefined];
+      await this.unchanged(block);
+      return ok({ venue: this.manifest.venue, chainId: this.manifest.chainId, factory: this.manifest.contracts.factory,
+        block, quote, markets: [], account, quoteBalance, nativeBalance, warnings: [] });
+    });
+  }
+  /** Resolves one token through the factory; table metadata never authorizes actions. */
+  async loadTokenSnapshot(identity: TokenSnapshotIdentity, account?: Address, signal?: AbortSignal): Promise<HostReadResult<LiveSnapshot>> {
+    if (!validHostIdentity(identity, this.manifest.chainId)) return err({ code: "INVALID_IDENTITY", message: "Token identity does not match this deployment." });
+    return hostRead(signal, async () => {
+      const shell = await this.loadShell(account, signal);
+      if (shell.kind === "error") return shell;
+      signal?.throwIfAborted();
+      const { block, quote } = shell.value;
+      const vault = asAddress(await this.factory().vaultOf(identity.address, { blockTag: block.number }));
+      if (sameAddress(vault, ZeroAddress)) {
+        await this.unchanged(block);
+        return err({ code: "NOT_FOUND", message: "Token is not registered with this factory." });
+      }
+      const market = await this.market(vault, block, account);
+      if (!sameAddress(market.token.address, identity.address)) throw new Error("Token binding mismatch");
+      await this.valueTokenDetail(market, quote, block, signal);
+      await this.unchanged(block);
+      return ok({ ...shell.value, markets: [market] });
+    });
+  }
+  /** Read only the selected basket's bounded dependency graph, never registry history. */
+  private async valueTokenDetail(root: LiveMarket, quote: TokenMeta, block: BlockRef, signal?: AbortSignal): Promise<void> {
+    const owners = this.deployments.map(manifest => sameAddress(manifest.contracts.factory, this.manifest.contracts.factory)
+      ? this : new LiveBackend(manifest, this.provider, this.signerResolver, undefined, this.deployments));
+    const markets = new Map<string, { market: LiveMarket; owner: LiveBackend }>([[root.token.address.toLowerCase(), { market: root, owner: this }]]);
+    const registered = new Set<string>([root.token.address.toLowerCase()]);
+    const checked = new Set<string>();
+    const visit = async (market: LiveMarket, depth: number): Promise<void> => {
+      for (const asset of market.assets) {
+        signal?.throwIfAborted();
+        const key = asset.address.toLowerCase();
+        if (sameAddress(asset.address, quote.address) || checked.has(key)) continue;
+        checked.add(key);
+        // A bounded read never substitutes a secondary-market mark for unresolved backing.
+        if (checked.size > 64) { registered.add(key); continue; }
+        for (const owner of owners) {
+          try {
+            const vault = asAddress(await owner.factory().vaultOf(asset.address, { blockTag: block.number }));
+            if (sameAddress(vault, ZeroAddress)) continue;
+            registered.add(key);
+            if (depth >= 4 || markets.has(key)) break;
+            await owner.validateDeployment(block);
+            const child = await owner.market(vault, block);
+            if (!sameAddress(child.token.address, asset.address) || !sameAddress(owner.manifest.settlementToken, quote.address))
+              throw new Error("Backing identity mismatch");
+            markets.set(key, { market: child, owner });
+            await visit(child, depth + 1);
+          } catch {
+            registered.add(key);
+            root.warnings.push(issue("BACKING_READ_FAILED", "A constituent could not be verified; backing may be incomplete."));
+          }
+          break;
+        }
+      }
+    };
+    await visit(root, 0);
+    for (const { market, owner } of markets.values()) {
+      signal?.throwIfAborted();
+      const registeredSpot = async (token: Address) => {
+        const { legacyPool, pricingPool } = await assessConstituent(this.provider, owner.manifest, token, block, [], this.deployments);
+        const states = await readV4SpotStates(this.provider, BASE_POOL_MANAGER, pricingPool ? [pricingPool] : [], block);
+        return registeredLaunchSpot(this.provider, quote.address, token, block, legacyPool, pricingPool, states);
+      };
+      try { market.valuation = await readSpotValuation(this.provider, owner.manifest, quote, market, block, registered, registeredSpot); }
+      catch { market.warnings.push(issue("VALUATION_UNAVAILABLE", "Spot valuation is unavailable at this block.")); }
+    }
+    resolveRegisteredBacking([...markets.values()].map(value => value.market), block, quote.address, registered);
+  }
   async load(account?: Address, signal?: AbortSignal, supplied?: BlockRef): Promise<LiveSnapshot> {
     signal?.throwIfAborted();
     const block = supplied ?? await this.block();
@@ -450,6 +538,7 @@ export class LiveBackend {
     return this.prepareAction(account, final);
   }
   async prepareLaunch(account:Address,draft:LaunchDraft):Promise<PreparedAction>{
+    if(this.manifest.venue!=="clanker")throw Object.assign(new Error("Native Fusion launches support Clanker only."),{code:"UNSUPPORTED_LAUNCH_VENUE"});
     if(!this.venue)throw new Error("Native launch preparation is not configured");
     const who=asAddress(account),requested=clone(draft),current=await this.block();await this.validateDeployment(current);
     if(who===ZeroAddress)throw new Error("Connect a wallet before preparing a launch");

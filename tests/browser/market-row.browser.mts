@@ -1,3 +1,4 @@
+import { emptyCatalogSnapshot } from "../helpers/catalog-snapshot.mts";
 import { browserPage } from "../helpers/browser-runtime.cts";
 import { transactionEnvelope } from "../helpers/wallet-request.cts";
 import { present } from "../../scripts/lib/values.cts";
@@ -172,6 +173,7 @@ try {
   page.setDefaultTimeout(60000);
   // Cut the external catalog out of the fixture. Registry, row data and all transactions stay live.
   await page.route("**/api/assets?**", emptyCatalogPage);
+  await page.route("**/api/v1/assets?*", emptyCatalogSnapshot);
   let connected = false,
     swapReceipt: TransactionReceipt | undefined,
     receiptSeen;

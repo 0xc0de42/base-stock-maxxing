@@ -1,3 +1,4 @@
+import { emptyCatalogSnapshot } from "../helpers/catalog-snapshot.mts";
 import { browserPage } from "../helpers/browser-runtime.cts";
 import { transactionEnvelope } from "../helpers/wallet-request.cts";
 import type { TransactionEnvelope } from "../helpers/browser-globals.js";
@@ -297,6 +298,7 @@ try {
   page = await browserPage(context.newPage());
   page.setDefaultTimeout(60000);
   await page.route("**/api/assets?**", emptyCatalogPage);
+  await page.route("**/api/v1/assets?*", emptyCatalogSnapshot);
   await page.exposeFunction(
     "requestLocalWallet",
     async ({ method, params = [] }: WalletRequest) => {

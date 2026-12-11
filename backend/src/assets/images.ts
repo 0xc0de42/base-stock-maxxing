@@ -1,0 +1,63 @@
+import { open } from "node:fs/promises";
+import { join } from "node:path";
+import { assetImageSchema, none, some, type Option } from "@fusion/catalog-contracts";
+const INLINE_LIMIT = 256 * 1024, LOCAL_LIMIT = 5 * 1024 * 1024;
+export interface ImageContext { chainId: number; identityOrigin?: string; identityDirectory?: string; }
+export type ImageRead = (uri: unknown) => Promise<Option<string>>;
+function imageFromMetadata(input: unknown, chainId: number): Option<string> {
+  if (!input || typeof input !== "object" || !("image" in input)) return none();
+  let image = input.image;
+  if (typeof image === "string" && image.startsWith("ipfs://")) {
+    const path = image.slice(7).replace(/^ipfs\//, "");
+    if (!/^[a-zA-Z0-9]+(?:\/[^?#\s]*)?$/.test(path)) return none();
+    image = `https://ipfs.io/ipfs/${path}`;
+  }
+  const parsed = assetImageSchema.safeParse(image);
+  if (!parsed.success || (parsed.data.startsWith("/") && chainId !== 31337)) return none();
+  return some(parsed.data);
+}
+function parseMetadata(json: string, chainId: number): Option<string> {
+  try { const value: unknown = JSON.parse(json); return imageFromMetadata(value, chainId); }
+  catch { return none(); }
+}
+/** No remote metadata fetches. Local identities require explicitly configured origin and directory. */
+export function createImageReader(context: ImageContext, now: () => number = Date.now): ImageRead {
+  const cache = new Map<string, { expires: number; image: Promise<Option<string>> }>();
+  const read = async (uri: string): Promise<Option<string>> => {
+    const prefix = "data:application/json,";
+    if (uri.startsWith(prefix)) {
+      if (Buffer.byteLength(uri) > INLINE_LIMIT) return none();
+      try { return parseMetadata(decodeURIComponent(uri.slice(prefix.length)), context.chainId); }
+      catch { return none(); }
+    }
+    if (context.chainId !== 31337 || !context.identityOrigin || !context.identityDirectory) return none();
+    let hash: string;
+    try {
+      const url = new URL(uri), origin = new URL(context.identityOrigin);
+      if (!["http:", "https:"].includes(origin.protocol) || url.origin !== origin.origin || url.username || url.password || url.search || url.hash || !/^\/api\/identity\/[a-f0-9]{64}$/.test(url.pathname)) return none();
+      hash = url.pathname.slice("/api/identity/".length);
+    } catch { return none(); }
+    try {
+      const file = await open(join(context.identityDirectory, `${hash}.json`), "r");
+      try {
+        if (!(await file.stat()).isFile()) return none();
+        const bytes = Buffer.alloc(LOCAL_LIMIT + 1);
+        const { bytesRead } = await file.read(bytes, 0, bytes.length, 0);
+        return bytesRead > LOCAL_LIMIT ? none() : parseMetadata(bytes.subarray(0, bytesRead).toString("utf8"), context.chainId);
+      } finally { await file.close(); }
+    } catch { return none(); }
+  };
+  return uri => {
+    if (typeof uri !== "string" || Buffer.byteLength(uri) > INLINE_LIMIT) return Promise.resolve(none());
+    // Large inline identities are decoded without retaining their image payload.
+    if (uri.length > 8192) return read(uri);
+    const found = cache.get(uri);
+    if (found && found.expires > now()) return found.image;
+    if (cache.size >= 128) { const first = cache.keys().next(); if (!first.done) cache.delete(first.value); }
+    const image = read(uri).then(value => {
+      if (value.kind === "some" && value.value.length > 64 * 1024 && cache.get(uri)?.image === image) cache.delete(uri);
+      return value;
+    });
+    cache.set(uri, { expires: now() + 60_000, image }); return image;
+  };
+}

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { emptyCatalogSnapshot } from "../helpers/catalog-snapshot.mts";
 import { browserPage } from "../helpers/browser-runtime.cts";
 import { arrayValue } from "../helpers/assert-values.cts";
 import type {
@@ -346,6 +347,7 @@ async function main() {
     { user, other },
   );
   await page.route("**/api/assets?**", emptyCatalogPage);
+  await page.route("**/api/v1/assets?*", emptyCatalogSnapshot);
   await page.goto(ORIGIN);
   const button = (name: string) =>
     page!.getByRole("button", { name, exact: true }).first();

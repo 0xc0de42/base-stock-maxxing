@@ -47,6 +47,26 @@ services:
       anvil:
         condition: service_healthy
 
+  backend:
+    <<: *demo
+    network_mode: service:anvil
+    command: ["node", "/app/backend/dist/server.cjs"]
+    environment:
+      FUSION_DEPLOYMENT_FILE: /demo/deployment.json
+      LOCAL_BASE_RPC_URL: http://127.0.0.1:${DEMO_RPC_PORT:-8545}
+      CATALOG_PORT: ${CATALOG_PORT:-3001}
+    volumes:
+      - demo-state:/demo:ro
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:'+(process.env.CATALOG_PORT||'3001')+'/api/v1/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 5s
+    depends_on:
+      anvil:
+        condition: service_healthy
+
   frontend:
     <<: *demo
     network_mode: service:anvil
@@ -54,12 +74,15 @@ services:
       <<: *scenario
       BASE_RPC_URL: http://127.0.0.1:${DEMO_RPC_PORT:-8545}
       PORT: ${DEMO_APP_PORT:-3000}
+      CATALOG_BACKEND_URL: http://127.0.0.1:${CATALOG_PORT:-3001}
     volumes:
       - demo-state:/demo:ro
       - demo-metadata:/app/frontend/.fusion-metadata
     depends_on:
       bootstrap:
         condition: service_completed_successfully
+      backend:
+        condition: service_healthy
     healthcheck:
       test: ["CMD", "node", "/app/scripts/demo/runtime.cts", "health-frontend"]
       interval: 10s

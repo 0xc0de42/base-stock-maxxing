@@ -1,6 +1,7 @@
 {
   "version": 1,
   "files": [
+    "asset-data.test",
     "core.test",
     "live-bankr.test",
     "live-basket-eligibility.test",
@@ -16,6 +17,7 @@
     "live-http.test",
     "live-index-combined-host.test",
     "live-index-config.test",
+    "live-index-discovery.test",
     "live-index-identity.test",
     "live-index-original-host.test",
     "live-index-quick-buy.test",
@@ -33,6 +35,48 @@
     "live-valuation.test"
   ],
   "cases": [
+    {
+      "file": "asset-data.test",
+      "name": "asset buffer advances immediately, retains at most 150 rows and replays evicted original pages",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "asset-data.test",
+      "name": "asset client validates malformed responses, rejected queries, cancellation and source outage",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "asset-data.test",
+      "name": "asset store ignores superseded queries even when transport ignores abort",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "asset-data.test",
+      "name": "concurrent navigation never overlaps replenishment and refresh cancels old continuation",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "asset-data.test",
+      "name": "failed refresh retains rows; stale continuation requires explicit refresh without a retry loop",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "asset-data.test",
+      "name": "query scope preserves canonical chain while candidate selection preserves fork and retained metadata",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
     {
       "file": "core.test",
       "name": "a disconnected demo account cannot transact",
@@ -70,21 +114,14 @@
     },
     {
       "file": "live-bankr.test",
+      "name": "Bankr launch preparation rejects before RPC while legacy routes remain available",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-bankr.test",
       "name": "Bankr native route requires token/factory/pool bindings, active liquidity and executor approval",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-bankr.test",
-      "name": "Bankr request accepts exact raw amounts and refuses external configuration or unsupported economics",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-bankr.test",
-      "name": "Browser Bankr preparation rechecks native prediction and resolved terms at the plan block",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -126,28 +163,7 @@
     },
     {
       "file": "live-bankr.test",
-      "name": "HTTP decoder binds creator, metadata, all economic fields, authorization and pinned identity",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-bankr.test",
-      "name": "Native policy gates and missing authorization survive hydration as blockers",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-bankr.test",
-      "name": "Native read-only planner resolves real ABI terms, creator-scoped salt, native FDV default and exact allocation",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-bankr.test",
-      "name": "Native USD tick placement follows official 200-grid maths, curve scale and bound refusal",
+      "name": "Retired Bankr endpoint returns a stable rejection without configuration or RPC",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -169,13 +185,6 @@
     {
       "file": "live-bankr.test",
       "name": "Stock catalogue labels alone do not admit collateral; reviewed direct routes expose only verified single-pool pricing",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-bankr.test",
-      "name": "Vendored Bankr launch tuple and adapter ABI match the shipped production contract",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -532,6 +541,20 @@
     },
     {
       "file": "live-common.test",
+      "name": "native shell has wallet context with zero enumeration and detail probes only the requested token",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-common.test",
+      "name": "native shell rejects wrong networks and cancellation before reading contracts",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-common.test",
       "name": "original entry reload reconciles only scoped pending hashes, preserving uncertain and superseded outcomes",
       "nesting": 0,
       "skip": false,
@@ -678,8 +701,50 @@
       "todo": false
     },
     {
+      "file": "live-index-combined-host.test",
+      "name": "unified shell and detail never invoke aggregate loads or fallback on read failure",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
       "file": "live-index-config.test",
       "name": "application config dispatches deposit manifests and prevents native launch API use",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index-discovery.test",
+      "name": "96-market host shares concurrent and warm reads and invalidates block, reorg, account and deployment",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index-discovery.test",
+      "name": "deposit rows expose NAV/share and backing with explicit missing states, never trading statistics",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index-discovery.test",
+      "name": "shell never enumerates; detail reads only selected identity and preserves wallet/block guards",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index-discovery.test",
+      "name": "stored route marks share RPC reads, isolate routes and retry unavailable liquidity",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index-discovery.test",
+      "name": "token RPC reads coalesce across markets and retry failures with exact block hash isolation",
       "nesting": 0,
       "skip": false,
       "todo": false

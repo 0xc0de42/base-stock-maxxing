@@ -76,3 +76,25 @@ test("missing index or wrong identity leaves legacy markets readable with explic
     assert.equal(snapshot.live!.warnings[0].code, "DEPLOYMENT_READ_FAILED");
   }
 });
+
+test("unified shell and detail never invoke aggregate loads or fallback on read failure", async () => {
+  let nativeDetails = 0;
+  const native = testDouble<Backend>({
+    load: async () => { throw new Error("aggregate read forbidden"); },
+    loadTokenSnapshot: async () => { nativeDetails++; return { kind: "ok", value: { live } }; },
+  });
+  let missing = false;
+  const index = testDouble<IndexHost>({
+    load: async () => { throw new Error("aggregate read forbidden"); },
+    loadShell: async () => ({ kind: "ok", value: { live: { ...live, markets: [] } } }),
+    loadTokenSnapshot: async () => ({ kind: "error", error: { code: missing ? "NOT_FOUND" : "READ_FAILED", message: "Unavailable" } }),
+  });
+  const host = mod.exports.combinedIndexHost(native, index);
+  assert.ok(host.loadShell && host.loadTokenSnapshot);
+  assert.equal((await host.loadShell()).kind, "ok");
+  assert.equal((await host.loadTokenSnapshot({ chainId: 8453, address: "0xabc" })).kind, "error");
+  assert.equal(nativeDetails, 0);
+  missing = true;
+  assert.equal((await host.loadTokenSnapshot({ chainId: 8453, address: "0xabc" })).kind, "ok");
+  assert.equal(nativeDetails, 1);
+});

@@ -1,3 +1,4 @@
+import { IndexReadCache } from "./readCache";
 import { confirmedTransaction } from "../live/confirmation";
 import type { QuickBuyProgress } from "../live/quickBuy";
 import { requireConstituentAtSnapshot } from "../live/constituentAvailability";
@@ -49,6 +50,12 @@ export class WalletForkError extends Error {
 }
 
 export class IndexClient {
+  private readonly tokenReads = new IndexReadCache<TokenMeta>(512);
+  private readonly ratioReads = new IndexReadCache<SpotRatio | undefined>(512);
+  private readonly wiringReads = new IndexReadCache<void>(4);
+  private readKey(block: BlockRef, identity: unknown): string {
+    return hashValue([this.manifest, block.number, block.hash, identity]);
+  }
   constructor(readonly manifest: IndexDeployment, readonly provider: JsonRpcProvider) {}
   async block(): Promise<BlockRef> {
     const b = await this.provider.getBlock("latest");
@@ -57,6 +64,10 @@ export class IndexClient {
   }
   async validate(block: BlockRef): Promise<void> {
     if ((await this.provider.getNetwork()).chainId !== BigInt(this.manifest.chainId)) throw new Error("Wrong chain for this deployment.");
+    await this.wiringReads.read(this.readKey(block, "wiring"), () => this.validateWiring(block));
+    await this.unchanged(block);
+  }
+  private async validateWiring(block: BlockRef): Promise<void> {
     const f = new Contract(this.manifest.contracts.factory, INDEX_FACTORY_ABI, this.provider), at = { blockTag: block.number };
     const [model, version, implementation, quote, executor] = await Promise.all([f.issuanceModel(at), f.executionVersion(at), f.implementation(at), f.settlementToken(at), f.executor(at)]);
     if (model !== "deposit" || version !== 2n || !sameAddress(implementation, this.manifest.contracts.implementation) ||
@@ -66,8 +77,20 @@ export class IndexClient {
     if (!sameAddress(manager, BASE_POOL_MANAGER) || !sameAddress(factory, V3_FACTORY) || !sameAddress(router, V3_ROUTER) || !sameAddress(weth, WETH)) throw new Error("Unexpected route executor.");
     await this.unchanged(block);
   }
-  async unchanged(block: BlockRef) { if ((await this.provider.getBlock(block.number))?.hash !== block.hash) throw new Error("Chain snapshot changed. Refresh the quote."); }
+  async unchanged(block: BlockRef) {
+    if ((await this.provider.getBlock(block.number))?.hash !== block.hash) {
+      // Number-tagged RPC reads may have observed the replacement block. Do not
+      // reuse them if the original hash later becomes canonical again.
+      this.tokenReads.clear();
+      this.ratioReads.clear();
+      this.wiringReads.clear();
+      throw new Error("Chain snapshot changed. Refresh the quote.");
+    }
+  }
   async token(address: Address, block: BlockRef): Promise<TokenMeta> {
+    return this.tokenReads.read(this.readKey(block, address.toLowerCase()), () => this.readToken(address, block));
+  }
+  private async readToken(address: Address, block: BlockRef): Promise<TokenMeta> {
     if (await this.provider.getCode(address, block.number) === "0x") throw new Error(`No token at ${address}.`);
     const t = new Contract(address, INDEX_ERC20_ABI, this.provider), at = { blockTag: block.number };
     const [name, symbol, decimals] = await Promise.all([t.name(at), t.symbol(at), t.decimals(at)]);
@@ -118,6 +141,10 @@ export class IndexClient {
     return { route, ratio };
   }
   async ratio(address: Address, route: ExecutionRoute, block: BlockRef): Promise<SpotRatio | undefined> {
+    return this.ratioReads.read(this.readKey(block, [address.toLowerCase(), route]),
+      () => this.readRatio(address, route, block), value => value !== undefined);
+  }
+  private async readRatio(address: Address, route: ExecutionRoute, block: BlockRef): Promise<SpotRatio | undefined> {
     if (sameAddress(address, this.manifest.settlementToken)) return { numerator: 1n, denominator: 1n };
     return route.kind === "v3" ? storedV3Spot(this.provider, route, block) : spotRatioForRoute(this.manifest.settlementToken, address, route.pools,
       await readV4SpotStates(this.provider, BASE_POOL_MANAGER, route.pools, block));

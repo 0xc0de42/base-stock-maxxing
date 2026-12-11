@@ -1,6 +1,6 @@
 # Fusion contracts on Base
 
-The native factories launch backed portfolios through Clanker v5 or Bankr. Each factory binds its own adapter, vault implementation, executor and inventory. The deposit-index factory issues proportional vault shares. Its deployment and accounting are described in the [deposit-index refactor](../docs/architecture/DEPOSIT-INDEX.md).
+The native factory launches backed portfolios through Clanker v5 and binds its adapter, vault implementation, executor and inventory. Bankr launch contracts are retired; existing position read/redemption compatibility remains in application adapters. The deposit-index factory issues proportional vault shares. Its deployment and accounting are described in the [deposit-index refactor](../docs/architecture/DEPOSIT-INDEX.md).
 
 ## Native portfolio accounting
 
@@ -31,7 +31,7 @@ Tests use real upstream Uniswap PoolManager and v3 artifacts for execution/custo
 
 ## Deployment plan
 
-Set the deployer, settlement asset, cap and reference fee tier in `config/deploy.example.json` for Clanker or `config/deploy.bankr.example.json` for Bankr. Bankr requires the registered pad ID and native terms that admit the requested launch. [Bankr contract and planner details](docs/BANKR.md) The example settlement asset is Base USDC; raw units must match the actual asset. Native dependencies are pinned to reviewed Base addresses.
+Set the deployer, settlement asset, cap and reference fee tier in `config/deploy.example.json` for Clanker. Bankr deployment configurations are rejected. [Legacy Bankr position compatibility](docs/BANKR.md) The example settlement asset is Base USDC; raw units must match the actual asset. Native dependencies are pinned to reviewed Base addresses.
 
 Set `executionVersion: 2` in the deployment JSON to deploy `FusionExecutor` with typed V3/V4 basket routes. Omitting it preserves the legacy V4 executor. V3 paths support direct USDC pools or one intermediate WETH hop; each stored path uses a single protocol. Existing vault executors are immutable, so the new routing requires a new deployment. For an isolated local fork, run `node ../scripts/contracts/deploy-local.cjs --typed-routes --manifest /absolute/path/to/new-deployment.json` from this directory with `LOCAL_BASE_RPC_URL` set to the fork. The command compiles current sources and refuses to overwrite an existing manifest.
 

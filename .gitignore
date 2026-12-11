@@ -19,3 +19,5 @@ local-test-deployment.json
 .fusion-metadata/
 
 .demo-local/
+
+backend/dist/

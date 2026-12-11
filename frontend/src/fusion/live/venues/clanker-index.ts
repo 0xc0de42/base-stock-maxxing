@@ -1,6 +1,7 @@
 import { getAddress, isHexString, ZeroAddress } from "ethers";
 import type { Address, Hex } from "../types";
-import { BASE_CLANKER_DEPLOYMENTS, type ClankerVersion } from "./clanker-deployments";
+import type { ClankerVersion } from "./clanker-deployments";
+import { decodeClankerIdentity } from "../../../../../packages/catalog-domain/src/identity";
 
 /** Optional public metadata. FusionFactory remains the portfolio registry. */
 export interface ClankerIndexedAsset {
@@ -56,11 +57,9 @@ async function read(endpoint: string): Promise<unknown> {
 
 /** Require the matching Base deployment and index type for each generation. */
 export function decodeClankerIndexedAsset(value: unknown): ClankerIndexedAsset | null {
-  const row = record(value), token = tokenAddress(row?.contract_address);
-  if (!row || row.chain_id !== 8453 || !token) return null;
-  const factory = tokenAddress(row.factory_address);
-  const deployment = BASE_CLANKER_DEPLOYMENTS.find(d => d.factory === factory && d.type === row.type);
-  if (!deployment) return null;
+  const row = record(value), decoded = decodeClankerIdentity(value);
+  if (!row || decoded.kind === "none") return null;
+  const deployment = decoded.value, token = deployment.address;
   const txHash = isHexString(row.tx_hash, 32) ? row.tx_hash as Hex : null;
   return { token, version: deployment.version, factory: deployment.factory, txHash, poolId: null, launcher: null, quote: null, name: label(row.name, 200), symbol: label(row.symbol, 80),
     imageURL: null, launchpadId: null, hidden: false, priceUsd: null, marketCapUsd: null, volume24hUsd: null,

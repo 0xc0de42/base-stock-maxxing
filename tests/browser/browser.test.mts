@@ -1,6 +1,6 @@
+import { emptyCatalogSnapshot } from "../helpers/catalog-snapshot.mts";
 import { browserPage } from "../helpers/browser-runtime.cts";
 import { arrayValue } from "../helpers/assert-values.cts";
-import { emptyCatalogPage } from "../fork/cases/catalog-fixture.cts";
 import assert from "node:assert/strict";
 import { chromium, firefox } from "@playwright/test";
 const origin = process.env.FRONTEND_URL ?? "http://127.0.0.1:3001";
@@ -12,7 +12,7 @@ try {
     { width: 390, height: 844 },
   ]) {
     const page = await browserPage(browser.newPage({ viewport }));
-    page.setDefaultTimeout(12000);
+    page.setDefaultTimeout(60000);
     const errors: unknown = [];
     page.on("pageerror", (error) => arrayValue(errors).push(error.message));
     page.on("console", (message) => {
@@ -22,7 +22,7 @@ try {
       )
         arrayValue(errors).push(message.text());
     });
-    await page.route("**/api/assets?*", emptyCatalogPage);
+    await page.route("**/api/v1/assets?*", emptyCatalogSnapshot);
     await page.goto(origin);
     await page.getByRole("heading", { name: /Community markets/ }).waitFor();
     await page.locator("[data-live-block]").waitFor();

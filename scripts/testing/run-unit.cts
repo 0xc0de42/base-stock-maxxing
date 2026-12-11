@@ -8,6 +8,7 @@ const suites: Record<
   string,
   { directory: string; cwd: string; accept?: (file: string) => boolean }
 > = {
+  catalog: { directory: "tests/unit/catalog", cwd: "." },
   frontend: { directory: "tests/unit/frontend", cwd: "frontend" },
   "frontend-live": {
     directory: "tests/unit/frontend",
@@ -25,7 +26,7 @@ function main() {
     flags.length > 1
   )
     throw new Error(
-      "Usage: node scripts/testing/run-unit.cts frontend|frontend-live|demo|tooling [--update-baseline]",
+      "Usage: node scripts/testing/run-unit.cts catalog|frontend|frontend-live|demo|tooling [--update-baseline]",
     );
   const suite = suites[name],
     directory = path.join(root, suite.directory);

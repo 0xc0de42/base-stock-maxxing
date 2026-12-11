@@ -1,3 +1,4 @@
+import { emptyCatalogSnapshot } from "../helpers/catalog-snapshot.mts";
 import { browserPage } from "../helpers/browser-runtime.cts";
 import type { WalletListener } from "../helpers/browser-globals.js";
 import { arrayValue } from "../helpers/assert-values.cts";
@@ -43,6 +44,7 @@ try {
   page.on("pageerror", (e) => arrayValue(errors).push(e.message));
   // Catalog availability is independent of the wallet and fork in this test.
   await page.route("**/api/assets?*", emptyCatalogPage);
+  await page.route("**/api/v1/assets?*", emptyCatalogSnapshot);
   await page.addInitScript((accounts) => {
     let account = sessionStorage.getItem("testAccount"),
       chain = sessionStorage.getItem("testChain") || "0x1",

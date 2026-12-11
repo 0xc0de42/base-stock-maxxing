@@ -1,18 +1,7 @@
 import { present } from "../lib/values.cts";
 ("use strict");
 import { ethers } from "ethers";
-import type {
-  Pad,
-  KnobRange,
-  KnobName,
-  RegistryPad,
-  QuoteTerms,
-  BankrPolicySnapshot,
-} from "./bankr-types.cts";
 import type { Venue } from "../../frontend/src/fusion/live/types";
-const bankrABI = require("./abi/bankr-native.json");
-import { effectiveKnob, plain } from "./plan-bankr.cts";
-
 const BASE = Object.freeze({
   poolManager: "0x498581fF718922c3f8e6A244956aF099B2652b2b",
   v3Factory: "0x33128a8fC17869897dcE68Ed026d694621f6FDfD",
@@ -79,9 +68,9 @@ function definitionsFor(
 ) {
   if (executionVersion !== undefined && executionVersion !== 2)
     throw new Error("Unsupported executionVersion.");
-  if (!["clanker", "bankr"].includes(venue))
-    throw new Error("Unsupported native venue.");
-  const prefix = venue === "clanker" ? "FusionClanker" : "FusionBankr";
+  if (venue !== "clanker")
+    throw new Error("UNSUPPORTED_LAUNCH_VENUE: Native Fusion launches support Clanker only.");
+  const prefix = "FusionClanker";
   const rows: [string, string, unknown[]][] = [
     ["inventory", "FusionInventory", [BASE.poolManager]],
     executionVersion === 2
@@ -95,9 +84,7 @@ function definitionsFor(
     [
       "adapter",
       prefix + "Adapter",
-      venue === "clanker"
-        ? [native.factory, native.buyAdapter]
-        : [contracts.factory, native.factory, launchpadId],
+      [native.factory, native.buyAdapter],
     ],
     [
       "implementation",
@@ -118,133 +105,6 @@ function definitionsFor(
   if (routers.quickBuy)
     rows.push(["quickBuyRouter", "FusionQuickBuyRouter", []]);
   return rows;
-}
-
-function bankrPolicy(
-  snapshot: BankrPolicySnapshot,
-  cap: bigint,
-  id: bigint,
-  decimals: number,
-) {
-  const {
-    pad,
-    limits,
-    allowedFlags,
-    registered,
-    quoteTerms,
-    quoteAllowed,
-    padCount,
-    paused,
-    gated,
-  } = snapshot;
-  const blockers: { code: string; message: string }[] = [],
-    warnings = [];
-  const issue = (code: string, message: string) =>
-    blockers.push({ code, message });
-  const flags = pad.flags & allowedFlags;
-  const knobs = Object.fromEntries(
-    (
-      [
-        "supply",
-        "vestBps",
-        "vestedTotalBps",
-        "capSecs",
-        "decaySecs",
-      ] as KnobName[]
-    ).map((name) => [name, effectiveKnob(pad, limits, name)]),
-  );
-  if (paused) issue("FACTORY_PAUSED", "Bankr native factory is paused.");
-  if (
-    id > padCount ||
-    (id !== 0n && registered.operator === ethers.ZeroAddress)
-  )
-    issue(
-      "UNKNOWN_PAD",
-      "Register and configure the actual native launchpad before deploying this adapter.",
-    );
-  if (gated && id !== 0n)
-    issue(
-      "LAUNCH_GATED",
-      "The native gate currently permits only Bankr pad zero. No permission is bypassed.",
-    );
-  if (registered.paused)
-    issue("PAD_PAUSED", "The selected native launchpad is paused.");
-  if (!(flags & 2n))
-    issue(
-      "ALLOCATIONS_DISABLED",
-      "Fusion requires native extra allocations for its fixed-supply reserve.",
-    );
-  if (
-    knobs.vestBps.min > 0n ||
-    knobs.vestBps.max === 0n ||
-    knobs.vestedTotalBps.max === 0n
-  )
-    issue(
-      "ALLOCATION_POLICY",
-      "The native pad must permit zero creator vesting and a positive immediate extra allocation; the exact reserve allocation is checked by the launch planner.",
-    );
-  if (knobs.capSecs.min > 0n)
-    issue(
-      "CAP_REQUIRED",
-      "Fusion requires native wallet transfer caps to be disabled.",
-    );
-  if (knobs.decaySecs.min > 0n)
-    issue(
-      "DECAY_REQUIRED",
-      "This Fusion adapter uses flat native fees; the pad currently requires fee decay.",
-    );
-  if (flags & 16n)
-    issue("TAKEOVER_ENABLED", "Fusion rejects native community takeover.");
-  if (
-    cap < knobs.supply.min * 10n ** 18n ||
-    cap > knobs.supply.max * 10n ** 18n
-  )
-    issue(
-      "SUPPLY_RANGE",
-      "Fixed supply is outside the native effective whole-token range.",
-    );
-  if ((!quoteTerms.allowed && !(flags & 32n)) || !quoteAllowed)
-    issue(
-      "QUOTE_DISABLED",
-      "Native quote policy or pad does not permit this settlement token.",
-    );
-  if (quoteTerms.allowed && BigInt(quoteTerms.decimals) !== BigInt(decimals))
-    issue(
-      "QUOTE_DECIMALS",
-      "Native quote precision differs from the settlement token.",
-    );
-  const terms = pad.terms;
-  if (
-    terms.steadySharesWad.some((x: bigint) => x !== 0n) ||
-    (terms.decay.on &&
-      (terms.decay.autoLpBps !== 0n ||
-        terms.decay.sharesWad.some((x: bigint) => x !== 0n)))
-  ) {
-    issue(
-      "OPERATOR_SHARE",
-      "The current adapter requires zero additional launchpad operator/decay LP allocation.",
-    );
-  }
-  if (id === 0n || registered.signer !== ethers.ZeroAddress)
-    warnings.push({
-      code: "SIGNED_LAUNCH",
-      message:
-        "Each exact native launch needs the configured signer authorization. Infrastructure deployment does not obtain it.",
-    });
-  if (quoteTerms.allowed && quoteTerms.mode === 2n)
-    warnings.push({
-      code: "PRICE_ATTESTATION",
-      message: "Each launch requires a fresh native quote-price attestation.",
-    });
-  return {
-    blockers,
-    warnings,
-    effectiveFlags: flags,
-    effectiveKnobs: knobs,
-    signer: registered.signer,
-    quoteTerms,
-    registered,
-  };
 }
 
 // Only canonical getters are read, all at one block. This is infrastructure
@@ -361,80 +221,14 @@ async function readNativePolicy(
       startTick: config.startTick,
     };
   }
-  const n = BASE.bankr;
-  const f = new ethers.Contract(n.factory, bankrABI.factory, provider);
-  const [hook, ledger, manager, settings, registry, paused, gated] =
-    await Promise.all([
-      f.hook(at),
-      f.ledger(at),
-      f.poolManager(at),
-      f.settings(at),
-      f.launchpadRegistry(at),
-      f.paused(at),
-      f.launchGated(at),
-    ]);
-  for (const [label, actual, expected] of [
-    ["hook", hook, n.hook],
-    ["ledger", ledger, n.ledger],
-    ["PoolManager", manager, BASE.poolManager],
-    ["settings", settings, n.settings],
-    ["registry", registry, n.registry],
-  ])
-    verify(label, actual, expected);
-  const s = new ethers.Contract(settings, bankrABI.settings, provider),
-    r = new ethers.Contract(registry, bankrABI.registry, provider);
-  const [
-    padRaw,
-    limitsRaw,
-    allowedFlags,
-    registeredRaw,
-    quoteRaw,
-    quoteAllowed,
-    padCount,
-  ] = await Promise.all([
-    s.padConfig(id, at),
-    s.limits(at),
-    s.allowedFlags(at),
-    r.getLaunchpad(id, at),
-    s.quoteTerms(quote, at),
-    s.isQuoteAllowed(id, quote, at),
-    r.launchpadCount(at),
-  ]);
-  return bankrPolicy(
-    {
-      paused,
-      gated,
-      allowedFlags,
-      quoteAllowed,
-      padCount,
-      pad: plain<Pad>(
-        present(s.interface.getFunction("padConfig")).outputs[0],
-        padRaw,
-      ),
-      limits: plain<KnobRange[]>(
-        present(s.interface.getFunction("limits")).outputs[0],
-        limitsRaw,
-      ),
-      registered: plain<RegistryPad>(
-        present(r.interface.getFunction("getLaunchpad")).outputs[0],
-        registeredRaw,
-      ),
-      quoteTerms: plain<QuoteTerms>(
-        present(s.interface.getFunction("quoteTerms")).outputs[0],
-        quoteRaw,
-      ),
-    },
-    cap,
-    present(id),
-    decimals,
-  );
+  throw new Error("UNSUPPORTED_LAUNCH_VENUE: Native Fusion launches support Clanker only.");
 }
+
 export {
   BASE,
   reviewedHooks,
   hooksFor,
   routerOptions,
   definitionsFor,
-  bankrPolicy,
   readNativePolicy,
 };

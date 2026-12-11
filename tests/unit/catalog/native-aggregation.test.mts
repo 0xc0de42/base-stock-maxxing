@@ -1,0 +1,132 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { Block, Interface, JsonRpcProvider, Log, Network, encodeBytes32String, id, toBeHex, ZeroAddress, type BlockTag, type TransactionRequest } from "ethers";
+import { NATIVE_FACTORY_ABI, NATIVE_VAULT_ABI, EXECUTOR_ABI } from "../../../packages/fusion-read/src/nativeAbi.ts";
+import { decodeReadDeployment, type NativeDeployment } from "../../../backend/src/assets/deployment.ts";
+import { createNativeFusionReader, projectNative } from "../../../backend/src/assets/native.ts";
+const a = (digit: string): `0x${string}` => `0x${digit.repeat(40)}`;
+const token = a("1"), vault = a("2"), factory = a("3"), impl = a("4"), adapter = a("5"), executor = a("6"), guard = a("7"), custody = a("8"), manager = a("9");
+const hash = `0x${"ab".repeat(32)}`, quote = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
+const manifest: NativeDeployment = { venue: "clanker", chainId: 31337, settlementToken: quote, maxSupply: String(100n * 10n ** 18n), deploymentBlock: 25,
+  contracts: { factory, implementation: impl, adapter, executor, guard, inventory: custody }, native: { poolManager: manager } };
+const extra = ["function contractURI() view returns(string)", "function metadataUri() view returns(string)", "function manager() view returns(address)", "function poolManager() view returns(address)", "function venue() view returns(bytes32)", "function name() view returns(string)", "function symbol() view returns(string)", "function decimals() view returns(uint8)", "function totalSupply() view returns(uint256)"];
+class NativeProvider extends JsonRpcProvider {
+  calls: unknown[] = []; replaced = false; wrongVault = false; partial = false; cycle = false; bankr = false; stock = false;
+  iface = new Interface([...NATIVE_FACTORY_ABI, ...NATIVE_VAULT_ABI, ...EXECUTOR_ABI, ...extra, "function extsload(bytes32[]) view returns(bytes32[])"]);
+  constructor() { super("http://unused.invalid"); }
+  override async getNetwork() { return new Network("fixture", 31337); }
+  override async getBlock(tag: BlockTag) {
+    return new Block({ number: 25, hash: this.replaced && tag === 25 ? `0x${"cd".repeat(32)}` : hash, timestamp: 100, parentHash: hash, parentBeaconBlockRoot: null, nonce: "0x0000000000000000", difficulty: 0n, gasLimit: 1n, gasUsed: 0n, stateRoot: hash, receiptsRoot: hash, miner: token, prevRandao: hash, extraData: "0x", baseFeePerGas: 1n, transactions: [] }, this);
+  }
+  override async getCode() { return "0x01"; }
+  override async getLogs() {
+    const event = this.iface.getEvent("PortfolioLaunched"); assert.ok(event);
+    const encoded = this.iface.encodeEventLog(event, [token, vault, token, hash, 2n * 10n ** 18n, 0n, encodeBytes32String("CLANKER_V5")]);
+    return [new Log({ address: factory, blockHash: hash, blockNumber: 25, data: encoded.data, topics: encoded.topics, transactionHash: hash, transactionIndex: 0, index: 0, removed: false }, this)];
+  }
+  override async call(tx: TransactionRequest) {
+    this.calls.push(tx.blockTag);
+    const parsed = this.iface.parseTransaction({ data: String(tx.data) }); assert.ok(parsed);
+    const values: Record<string, unknown> = { contractURI: "data:application/json," + encodeURIComponent(JSON.stringify({ image: "https://images.example.com/native.png" })), metadataUri: "", implementation: impl, launchAdapter: adapter, executor, settlementToken: quote, maxSupply: BigInt(manifest.maxSupply),
+      priceGuard: guard, inventoryCustody: custody, manager: this.stock ? "0x498581fF718922c3f8e6A244956aF099B2652b2b" : manager, poolManager: this.stock ? "0x498581fF718922c3f8e6A244956aF099B2652b2b" : manager, venue: this.bankr ? id("BANKR_NATIVE") : encodeBytes32String("CLANKER_V5"),
+      isVault: true, vaultOf: this.wrongVault || (this.stock && parsed.name === "vaultOf" && String(parsed.args[0]).toLowerCase() !== token) ? ZeroAddress : vault, token, factory, funded: true, creator: token,
+      constituents: this.cycle ? [token] : (this.partial || this.stock) ? [quote, a("a")] : [quote], outstandingSupply: 2n * 10n ** 18n, inventory: 98n * 10n ** 18n,
+      accumulationCash: 5_000_000n, retirementCash: 2_000_000n, name: "Native", symbol: "N", decimals: 18n, totalSupply: 100n * 10n ** 18n, collateralBalance: 100_000_000n };
+    if (parsed.name === "route") return this.iface.encodeFunctionResult(parsed.name, [[]]);
+    if (parsed.name === "validateRoute") return this.iface.encodeFunctionResult(parsed.name, []);
+    if (parsed.name === "extsload" && this.stock) return this.iface.encodeFunctionResult(parsed.name, [Array.from(parsed.args[0], (_, i) => toBeHex(i % 2 === 0 ? 2n ** 96n : 1n, 32))]);
+    if (parsed.name === "pendingRevenue") return this.iface.encodeFunctionResult(parsed.name, [99n, 1_000_000n, 2_000_000n]);
+    if (parsed.name === "pool") return this.iface.encodeFunctionResult(parsed.name, [token, quote, 3000n, 60n, ZeroAddress]);
+    if (!(parsed.name in values)) throw new Error("fixture missing call " + parsed.name);
+    return this.iface.encodeFunctionResult(parsed.name, [values[parsed.name]]);
+  }
+}
+test("native manifest accepts supported and legacy read scopes, rejects invalid deposit models", () => {
+  assert.equal(decodeReadDeployment(manifest).kind, "ok");
+  assert.equal(decodeReadDeployment({ ...manifest, venue: "bankr" }).kind, "ok");
+  assert.equal(decodeReadDeployment({ schemaVersion: 2, defaultVenue: "clanker", deployments: { clanker: manifest } }).kind, "ok");
+  assert.equal(decodeReadDeployment({ ...manifest, issuanceModel: "native" }).kind, "error");
+  assert.equal(decodeReadDeployment({ ...manifest, contracts: { ...manifest.contracts, factory: ZeroAddress } }).kind, "error");
+});
+test("native public reader preserves cash split, separate NAV, block and legacy read boundary", async () => {
+  const provider = new NativeProvider();
+  try {
+    const read = createNativeFusionReader(manifest, provider, () => 100_000);
+    const result = await read(); assert.equal(result.kind, "ok");
+    if (result.kind !== "ok") return;
+    assert.equal(result.value.rows.length, 1);
+    assert.deepEqual(result.value.rows[0].metadata.image, { kind: "some", value: "https://images.example.com/native.png" });
+    const row = result.value.rows[0];
+    assert.equal(row.execution.kind, "fork"); assert.equal(row.valuation.primary.status, "unavailable");
+    const nav = row.valuation.alternatives[0]; assert.equal(nav.status, "available");
+    if (nav.status === "available") assert.equal(nav.value.amount, "55.0");
+    assert.ok(provider.calls.every(tag => tag === 25));
+    provider.bankr = true;
+    const legacy = await createNativeFusionReader({ ...manifest, venue: "bankr" }, provider)();
+    assert.equal(legacy.kind, "ok"); if (legacy.kind === "ok") assert.equal(legacy.value.rows.length, 1);
+    provider.bankr = false; provider.replaced = true;
+    assert.deepEqual(await read(), { kind: "error", error: { code: "BLOCK_REPLACED" } });
+  } finally { provider.destroy(); }
+});
+test("invalid registry rows are omitted and cyclic/unpriced backing is partial without fabricated NAV", async () => {
+  const provider = new NativeProvider();
+  try {
+    const read = createNativeFusionReader(manifest, provider);
+    provider.wrongVault = true;
+    const invalid = await read(); assert.equal(invalid.kind, "ok");
+    if (invalid.kind === "ok") { assert.equal(invalid.value.rows.length, 0); assert.equal(invalid.value.enumeration, "partial"); }
+    provider.wrongVault = false;
+    for (const mode of ["partial", "cycle"] as const) {
+      provider[mode] = true;
+      const result = await read(); assert.equal(result.kind, "ok");
+      if (result.kind === "ok") {
+        assert.equal(result.value.rows.length, 1); assert.equal(result.value.rows[0].valuation.alternatives[0].status, "unavailable");
+        const extension = result.value.rows[0].extension;
+        if (extension.kind === "fusion" && extension.backing.status === "available") assert.equal(extension.backing.value.coverage, "partial");
+      }
+      provider[mode] = false;
+    }
+  } finally { provider.destroy(); }
+});
+test("native spot supply uses total token supply and retains distinct backing NAV", () => {
+  const row = projectNative({ address: token, creator: token, name: "N", symbol: "N", supply: 2n * 10n ** 18n, totalSupply: 100n * 10n ** 18n,
+    spot: 3_000_000n, backing: { amount: 100_000_000n, valued: 1, total: 1 }, block: { number: 25, hash, timestamp: 100 }, fetchedAtMs: 100_000, execution: { kind: "source-chain" }, deploymentId: factory });
+  if (row.valuation.primary.status === "available") assert.equal(row.valuation.primary.value.amount, "3.0");
+  if (row.supplyValue.status === "available") { assert.equal(row.supplyValue.value.basis, "total-supply"); assert.equal(row.supplyValue.value.amount, "300.0"); }
+  const nav = row.valuation.alternatives[0]; if (nav.status === "available") assert.equal(nav.value.amount, "50.0");
+});
+
+test("native route-less reviewed constituent retains registered pool valuation", async () => {
+  const provider = new NativeProvider(); provider.stock = true;
+  try {
+    const deployment: NativeDeployment = { ...manifest, native: { poolManager: "0x498581fF718922c3f8e6A244956aF099B2652b2b" as const }, assets: [{ address: a("a"), assetClass: "stock" as const, issuer: "Fixture", exactTransferReviewed: true,
+      routes: [{ currency0: quote, currency1: a("a"), hooks: ZeroAddress as `0x${string}`, fee: 3000, tickSpacing: 60 }] }] };
+    const result = await createNativeFusionReader(deployment, provider)();
+    assert.equal(result.kind, "ok"); if (result.kind !== "ok") return;
+    assert.equal(result.value.rows.length, 1);
+    const nav = result.value.rows[0].valuation.alternatives[0]; assert.equal(nav.status, "available");
+    if (nav.status === "available") assert.equal(nav.value.amount, "105.0");
+  } finally { provider.destroy(); }
+});
+
+test("native registry rows reach public discover and picker load at one cached revision", async () => {
+  const provider = new NativeProvider();
+  try {
+    const { createAssetCollection } = await import("../../../backend/src/assets/collection.ts");
+    const { createAssetLoadService } = await import("../../../backend/src/assets/load.ts");
+    const { ok, none } = await import("@fusion/catalog-contracts");
+    const fusion = createNativeFusionReader(manifest, provider, () => 100_000), initial = await fusion();
+    assert.equal(initial.kind, "ok"); if (initial.kind !== "ok") return;
+    const collection = createAssetCollection([{ deploymentId: factory, chainId: 8453, execution: initial.value.execution, fusion }], async () => ok({ rows: [], next: none(), fetchedAtMs: 100_000 }), () => 100_000);
+    const load = createAssetLoadService(collection, () => 100_000);
+    const query = { scope: { chainId: 8453, deploymentId: factory }, filters: { sources: ["fusion"], search: "" }, sort: "interleaved-discovery" };
+    const discover = await load({ kind: "initial", query: { ...query, view: "discover" } });
+    const picker = await load({ kind: "initial", query: { ...query, view: "picker" } });
+    assert.equal(discover.status, 200); assert.equal(picker.status, 200);
+    if (discover.status === 200 && picker.status === 200) {
+      assert.equal(discover.body.dataRevision, picker.body.dataRevision);
+      assert.equal(discover.body.pages[0].rows.length, 1);
+      assert.deepEqual(discover.body.pages[0].rows[0].valuation, picker.body.pages[0].rows[0].valuation);
+    }
+  } finally { provider.destroy(); }
+});

@@ -1,4 +1,5 @@
-import { getAddress, isHexString, ZeroAddress } from "ethers";
+import { decodeProviderIdentity } from "../../../../../packages/catalog-domain/src/identity";
+import { getAddress, ZeroAddress } from "ethers";
 import type { Address, AssetInfo } from "../../core";
 import { readCatalogJson } from "../../catalog/http";
 import { matchesAsset, type CatalogPage } from "../../catalog/types";
@@ -18,8 +19,9 @@ function baseAsset(token: Address, symbol?: string, name?: string): AssetInfo {
 }
 
 export function decodeBankrAsset(value: unknown, now = Date.now()): AssetInfo | undefined {
-  const row = record(value), token = address(row?.tokenAddress);
-  if (!row || row.chain !== "base" || row.provider !== "bankr_v4" || !token || !isHexString(row.poolId, 32)) return;
+  const row = record(value), decoded = decodeProviderIdentity("bankr", value);
+  if (!row || decoded.kind === "none") return;
+  const token = decoded.value.address;
   const market = record(row.market), priceUsd = numeric(market?.priceUsd, true), supplyValueUsd = numeric(market?.marketCapUsd, true);
   const priced = priceUsd !== undefined && supplyValueUsd !== undefined;
   const image = label(row.imageUrl, 2048), deployed = label(row.deployedAt, 50);
@@ -49,8 +51,9 @@ export async function searchBankrAssets(query = "", options: { cursor?: string; 
 }
 
 export function decodeStockAsset(value: unknown): AssetInfo | undefined {
-  const row = record(value), token = address(row?.address);
-  if (!row || !token || row.isStock !== true) return;
+  const row = record(value), decoded = decodeProviderIdentity("stocks", value);
+  if (!row || decoded.kind === "none") return;
+  const token = decoded.value.address;
   return { ...baseAsset(token, label(row.symbol, 80), label(row.name)), source: "bankr-stock-components", sources: ["stocks"], category: "stock", group: "stock",
     // eligible, depth2PctUsd and refusal describe Bankr's index product only.
     catalogNote: "Listed as a stock component by Bankr. This does not establish issuer rights, transfer eligibility, liquidity or permission to use it in Fusion.",

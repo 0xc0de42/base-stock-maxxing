@@ -1,3 +1,4 @@
+import { emptyCatalogSnapshot } from "../helpers/catalog-snapshot.mts";
 import { browserPage } from "../helpers/browser-runtime.cts";
 import { transactionEnvelope } from "../helpers/wallet-request.cts";
 import type { TransactionEnvelope } from "../helpers/browser-globals.js";
@@ -308,6 +309,7 @@ try {
       const otherStart = await other.getBlock("latest");
       leg.alternateStart = blockId(otherStart);
       await page.route("**/api/assets?**", emptyCatalogPage);
+      await page.route("**/api/v1/assets?*", emptyCatalogSnapshot);
       // Keep the original (successful) receipt on the wire until the real
       // wallet event has reached the app. No mining or receipt is simulated.
       await page.route("**/api/rpc", async (route) => {

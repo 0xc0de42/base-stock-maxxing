@@ -1,0 +1,68 @@
+import type { CSSProperties } from "react";
+import type { Address, Backend, Params, Snapshot } from "../core";
+import type { DesignConfig } from "../design/config";
+import type { TokenSnapshotIdentity } from "../live/hostReads";
+import type { FusionRuntime } from "../ports";
+
+export interface Format {
+  price: (value: number) => string;
+  qty: (value: number) => string;
+  shares: (value: number) => string;
+  pct: (value: number, signed?: boolean) => string;
+  big: (value: number) => string;
+  usd: (value: number) => string;
+  int: (value: number) => string;
+  bps: (value: number) => string;
+  duration: (seconds: number) => string;
+}
+
+export interface Ui {
+  t: (key: string, params?: Params) => string;
+  zh: boolean;
+  f: Format;
+  upText: string;
+  downText: string;
+  buyClass: string;
+  sellClass: string;
+  buyFill: CSSProperties;
+  sellFill: CSSProperties;
+}
+
+export interface WalletView {
+  accounts?: Address[];
+  selectAccount?(address: Address): Promise<void>;
+  requestAccounts?(): Promise<void>;
+  localWalletRpc?: string;
+  addLocalNetwork?(): Promise<void>;
+  address?: Address;
+  isConnected: boolean;
+  isWrongNetwork: boolean;
+}
+
+interface Notify {
+  success(message: string): void;
+  error(message: string): void;
+  warning(message: string): void;
+  info(message: string): void;
+}
+
+export interface Ctx {
+  ui: Ui;
+  snap: Snapshot;
+  backend: Backend;
+  liveBackend?: FusionRuntime["liveBackend"];
+  indexClient?: FusionRuntime["indexClient"];
+  indexSigner?: FusionRuntime["indexSigner"];
+  indexSession?: FusionRuntime["indexSession"];
+  launchpads?: FusionRuntime["launchpads"];
+  wallet: WalletView;
+  notify: Notify;
+  now: number;
+  refresh: () => Promise<void>;
+  connect: () => void;
+  switchNetwork: () => void;
+  /** Opens a market detail. Unified rows pass their identity; other callers use the shell's chain. */
+  open: (token: Address, identity?: TokenSnapshotIdentity) => void;
+  quickBuy?: FusionRuntime["quickBuy"];
+  navStyle: DesignConfig["navStyle"];
+}

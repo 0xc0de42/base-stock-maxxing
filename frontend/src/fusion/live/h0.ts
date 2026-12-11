@@ -1,3 +1,4 @@
+import { none, some, type Option } from "@fusion/catalog-contracts";
 import { portfolioImageKey } from "./portfolioImages";
 import type { AssetInfo, IndexState } from "../core";
 import type { MarketStats } from "./marketStats";
@@ -25,7 +26,12 @@ export function totalBacking(snapshot: LiveSnapshot) {
 }
 
 export type H0Token = Pick<IndexState, "token" | "symbol" | "name" | "nameKey" | "logoURI" | "launchedAt" | "change" | "holders" | "vaultGrowth" | "spark"> & Pick<AssetInfo, "version" | "launchVenue">;
-interface H0Row {
+export type H0Metrics =
+  | { basis: "deposit-nav"; navPerShare: string; backing: string; navPerShareQuote: Option<bigint>; backingQuote: Option<bigint>; quote: TokenMeta }
+  | { basis: "native-spot" };
+
+export interface H0Row {
+  metrics: H0Metrics;
   index: H0Token;
   market?: LiveMarket;
   price: number | null;
@@ -41,10 +47,16 @@ export function h0Rows(snapshot: LiveSnapshot | undefined, catalog: AssetInfo[],
     const markets = [...snapshot.markets].sort((a, b) => b.launchBlock - a.launchBlock);
     for (const market of markets) {
       const mark = marketMark(snapshot, market);
-      const data = stats?.[market.token.address.toLowerCase()];
+      const deposit = market.issuanceModel === "deposit";
+      const data = deposit ? undefined : stats?.[market.token.address.toLowerCase()];
       const enrichment = catalog.find(asset => asset.address.toLowerCase() === market.token.address.toLowerCase() &&
         (asset.chainId === undefined || asset.chainId === snapshot.chainId));
       rows.push({
+        metrics: deposit
+          ? { basis: "deposit-nav", navPerShare: tokenAmount(mark?.navQuote, snapshot.quote), backing: tokenAmount(mark?.backingQuote, snapshot.quote),
+              navPerShareQuote: mark?.navQuote === undefined ? none() : some(mark.navQuote),
+              backingQuote: mark?.backingQuote === undefined ? none() : some(mark.backingQuote), quote: snapshot.quote }
+          : { basis: "native-spot" },
         index: { token: market.token.address, symbol: market.token.symbol, name: market.token.name,
           logoURI: images[portfolioImageKey(snapshot.chainId, market)] ?? enrichment?.logoURI, version: enrichment?.version, launchVenue: market.issuanceModel === "deposit" ? undefined : market.venue,
           launchedAt: market.launchedAt ?? market.launchTimestamp ?? 0, change: data?.change == null ? undefined : data.change / 100 },

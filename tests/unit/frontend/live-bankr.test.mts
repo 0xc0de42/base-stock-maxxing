@@ -14,11 +14,10 @@ import {
 } from "../../helpers/assert-values.cts";
 import { testDouble } from "../../helpers/test-double.cts";
 type BundledModules = {
-  "bankr-protocol": typeof import("../../../frontend/src/fusion/live/venues/bankr-protocol.ts");
+  route: typeof import("../../../frontend/app/api/bankr/prepare/route.ts");
   "bankr-routes": typeof import("../../../frontend/src/fusion/live/venues/bankr-routes.ts");
   bankr: typeof import("../../../frontend/src/fusion/live/venues/bankr.ts");
   constituent: typeof import("../../../frontend/src/fusion/live/venues/constituent.ts");
-  "bankr-plan": typeof import("../../../frontend/src/fusion/live/server/bankr-plan.ts");
   RevenueMarketActions: typeof import("../../../frontend/src/fusion/live/RevenueMarketActions.tsx");
 };
 import test from "node:test";
@@ -50,13 +49,11 @@ const require = createRequire(path.join(root, "package.json")),
   Module = require("node:module");
 const built = await build({
   entryPoints: [
-    "venues/bankr-protocol.ts",
     "venues/bankr-routes.ts",
     "venues/bankr.ts",
     "venues/constituent.ts",
-    "server/bankr-plan.ts",
     "RevenueMarketActions.tsx",
-  ].map((p) => path.join(root, "src/fusion/live", p)),
+  ].map((p) => path.join(root, "src/fusion/live", p)).concat(path.join(root, "app/api/bankr/prepare/route.ts")),
   bundle: true,
   platform: "node",
   format: "cjs",
@@ -73,16 +70,13 @@ function bundled<K extends keyof BundledModules>(name: K): BundledModules[K] {
   m._compile(output.text, m.filename);
   return m.exports;
 }
-const protocol = bundled("bankr-protocol"),
-  routes = bundled("bankr-routes"),
+const routes = bundled("bankr-routes"),
   venue = bundled("bankr").bankrVenue;
-const constituent = bundled("constituent"),
-  server = bundled("bankr-plan");
+const constituent = bundled("constituent");
 const { holderRewardClaimBlocker } = bundled("RevenueMarketActions");
-const planner = require("./src/fusion/live/server/bankr/bankr-planner.cjs");
 const native = require("./src/fusion/live/venues/bankr-published.json"),
-  planAbi = require("./src/fusion/live/server/bankr/bankr-native.json");
-const fusionAbi = require("./src/fusion/live/server/bankr/fusion-bankr-abis.json");
+  planAbi = require("../tests/helpers/bankr-legacy/bankr-native.json");
+const fusionAbi = require("../tests/helpers/bankr-legacy/fusion-bankr-abis.json");
 const A = addressBook([
   "factory",
   "adapter",
@@ -202,10 +196,6 @@ const context = (provider: object | null): VenueContext => ({
   manifest,
   account: A.account,
 });
-const request = (d = draft()) =>
-  JSON.parse(
-    protocol.bankrJson(protocol.bankrPrepareRequest(context(null), d, d.salt)),
-  );
 type AbiValue =
   | string
   | boolean
@@ -403,7 +393,7 @@ function rpc(
         if (name === "buildParams") {
           const config = args[2],
             n = coder.decode(
-              [protocol.BANKR_NATIVE_CONFIG],
+              ["tuple(uint256 poolShares,int24 expectedStartTick,uint256 curveId,uint24 buyFeePips,uint24 sellFeePips,uint16 holdersBps,uint16 autoLpBps,uint256 devBuyMinOut,bytes32 expectedTermsHash,address expectedToken,bytes32 operatorPayeesHash,tuple(bytes32 nonce,uint256 deadline,bytes signature) authorization,tuple(uint256 priceUsdE18,uint64 observedAt,uint64 expiresAt,bytes signature) priceAttestation)"],
               config.protocolData,
             )[0];
           const p = blankObject(iface.getFunction(name)!.outputs[0]);
@@ -637,247 +627,8 @@ function rpc(
     typeof provider;
 }
 
-test("Bankr request accepts exact raw amounts and refuses external configuration or unsupported economics", () => {
-  const parsed = protocol.parseBankrPrepareRequest(request(), manifest);
-  assert.equal(parsed.launch.seedShares, (200n * W).toString());
-  assert.equal(parsed.bankr.poolShares, (100n * W).toString());
-  for (const change of [
-    (b: { rpc: string }) => (b.rpc = "https://example.invalid"),
-    (b: { factory: string }) => (b.factory = A.other),
-    (b: { chainId: number }) => (b.chainId = 8453),
-    (b: { launch: { maxSupply: string } }) => (b.launch.maxSupply = "1"),
-    (b: { bankr: { poolShares: string } }) => (b.bankr.poolShares = "0"),
-    (b: { bankr: { extraAllocations: never[] } }) =>
-      (b.bankr.extraAllocations = []),
-    (b: { bankr: { antiSnipe: boolean } }) => (b.bankr.antiSnipe = true),
-    (b: { bankr: { holdersBps: number } }) => (b.bankr.holdersBps = 10000),
-    (b: { bankr: { holdersBps: number; autoLpBps: number } }) => {
-      b.bankr.holdersBps = 9000;
-      b.bankr.autoLpBps = 1000;
-    },
-    (b: { bankr: { buyFeePips: number } }) => (b.bankr.buyFeePips = 100001),
-    (b: { bankr: { buyFeePips: number } }) => (b.bankr.buyFeePips = 0),
-    (b: { bankr: { expectedStartTick: number } }) =>
-      (b.bankr.expectedStartTick = -123),
-    (b: { launch: { quoteBudget: string } }) => {
-      b.launch.quoteBudget = "1";
-    },
-    (b: { bankr: { startFdvUsd: string; expectedStartTick: number } }) => {
-      b.bankr.startFdvUsd = "10000";
-      b.bankr.expectedStartTick = -260000;
-    },
-  ]) {
-    const invalid = request();
-    change(invalid);
-    assert.throws(
-      () => protocol.parseBankrPrepareRequest(invalid, manifest),
-      protocol.BankrInputError,
-    );
-  }
-});
-
-test("Native read-only planner resolves real ABI terms, creator-scoped salt, native FDV default and exact allocation", async () => {
-  const reader = rpc({ planning: true });
-  const report = await server.prepareBankrLaunch(
-    testDouble<import("ethers").AbstractProvider>(reader),
-    manifest,
-    request(),
-  );
-  assert.equal(report.planStatus, "resolved-not-simulated");
-  assert.equal(report.readyForSubmission, false);
-  assert.equal(report.broadcast, false);
-  assert.equal(report.fullCreationSimulation, false);
-  assert.deepEqual(report.blockers, []);
-  assert.equal(
-    recordValue(recordValue(report.preflight).startPlacement).source,
-    "native-pad-default",
-  );
-  assert.equal(
-    recordValue(recordValue(report.preflight).startPlacement).targetFdvUsd,
-    20000,
-  );
-  const tick = recordValue(recordValue(report.preflight).startPlacement).tick;
-  assert(typeof tick === "number");
-  assert.equal(tick % 200, -0);
-  const allocation = recordValue(
-    arrayValue(recordValue(report.nativeParams).extraAllocations)[0],
-  );
-  assert.equal(allocation.amount, 900n * W);
-  assert.equal(stringValue(allocation.recipient).toLowerCase(), A.vault);
-  const plan = protocol.decodeBankrPlanResponse(
-    JSON.parse(protocol.bankrJson(report)),
-    context(reader),
-    draft(),
-    draft().salt,
-  );
-  assert.equal(plan.predictedToken.toLowerCase(), A.token);
-  assert.equal(plan.nativeValue, 0n);
-  assert.equal(plan.launchConfig.seedShares, 200n * W);
-  const config = coder.decode(
-    [protocol.BANKR_NATIVE_CONFIG],
-    plan.launchConfig.protocolData,
-  )[0];
-  assert.equal(config.expectedTermsHash, termsHash);
-  assert.equal(config.expectedToken.toLowerCase(), A.token);
-  const termsType = interfaces.settings.getFunction("payeesOf")!.outputs[0];
-  assert.equal(
-    config.operatorPayeesHash,
-    keccak256(
-      coder.encode(
-        [termsType],
-        [
-          {
-            payees: [],
-            steadySharesWad: [],
-            decay: { on: false, autoLpBps: 0, sharesWad: [] },
-          },
-        ],
-      ),
-    ),
-  );
-  assert(termsCalls.length >= 2);
-});
-
-test("Native policy gates and missing authorization survive hydration as blockers", async () => {
-  const report = await server.prepareBankrLaunch(
-    rpc({ planning: true, paused: true, gated: true, authRequired: true }),
-    manifest,
-    request(),
-  );
-  const plan = protocol.decodeBankrPlanResponse(
-    JSON.parse(protocol.bankrJson(report)),
-    context(null),
-    draft(),
-    draft().salt,
-  );
-  assert.deepEqual(
-    new Set(plan.blockers.map((x) => x.code)),
-    new Set(["FACTORY_PAUSED", "LAUNCH_GATED", "AUTHORIZATION_REQUIRED"]),
-  );
-  assert.equal(report.planStatus, "resolved-but-blocked");
-});
-
-test("HTTP decoder binds creator, metadata, all economic fields, authorization and pinned identity", async () => {
-  const report = await server.prepareBankrLaunch(
-    rpc({ planning: true }),
-    manifest,
-    request(),
-  );
-  const serial = () => JSON.parse(protocol.bankrJson(report));
-  for (const change of [
-    (r: { creator: string }) => (r.creator = A.other),
-    (r: { factory: string }) => (r.factory = A.other),
-    (r: { addresses: { adapter: string } }) => (r.addresses.adapter = A.other),
-    (r: { fusionConfig: { metadataURI: string } }) =>
-      (r.fusionConfig.metadataURI += "changed"),
-    (r: { fusionConfig: { seedShares: string } }) =>
-      (r.fusionConfig.seedShares = "1"),
-    (r: { resolved: { predictedToken: string } }) =>
-      (r.resolved.predictedToken = A.other),
-    (r: { readyForSubmission: boolean }) => (r.readyForSubmission = true),
-    (r: { fullCreationSimulation: boolean }) =>
-      (r.fullCreationSimulation = true),
-    (r: { fusionConfig: { protocolData: BytesLike } }) => {
-      const n = coder
-        .decode([protocol.BANKR_NATIVE_CONFIG], r.fusionConfig.protocolData)[0]
-        .toArray();
-      n[3] = 1n;
-      r.fusionConfig.protocolData = coder.encode(
-        [protocol.BANKR_NATIVE_CONFIG],
-        [n],
-      );
-    },
-    (r: { fusionConfig: { protocolData: BytesLike } }) => {
-      const n = coder
-        .decode([protocol.BANKR_NATIVE_CONFIG], r.fusionConfig.protocolData)[0]
-        .toArray();
-      n[11] = { ...emptyAuth, signature: "0x11" };
-      r.fusionConfig.protocolData = coder.encode(
-        [protocol.BANKR_NATIVE_CONFIG],
-        [n],
-      );
-    },
-  ]) {
-    const changed = serial();
-    change(changed);
-    assert.throws(() =>
-      protocol.decodeBankrPlanResponse(
-        changed,
-        context(null),
-        draft(),
-        draft().salt,
-      ),
-    );
-  }
-});
-
-test("Native USD tick placement follows official 200-grid maths, curve scale and bound refusal", async () => {
-  const common = {
-    padId: 1,
-    quote: A.quote,
-    cap: 1000n * W,
-    quoteTerms: { allowed: true, mode: 1n },
-    knobs: { startFdvUsd: { min: 1000n, max: 100000n, dflt: 20000n } },
-    settings: { startTickBounds: async () => [-300000, -250000] },
-    opts: { blockTag: 42 },
-  };
-  const normal = await planner.placeStartTick({ bankr: {} }, common);
-  const degen = await planner.placeStartTick(
-    { bankr: { curveId: "1" } },
-    common,
-  );
-  assert.equal(normal.targetFdvUsd, 20000);
-  assert.equal(degen.targetFdvUsd, 5000);
-  assert(degen.tick < normal.tick);
-  assert.equal(
-    normal.tick,
-    Math.floor((-250000 - Math.log(5) / Math.log(1.0001)) / 200) * 200,
-  );
-  await assert.rejects(
-    planner.placeStartTick({ bankr: { startFdvUsd: "100001" } }, common),
-    /outside native/,
-  );
-  await assert.rejects(
-    planner.placeStartTick(
-      { bankr: {} },
-      { ...common, quoteTerms: { allowed: false } },
-    ),
-    /no native USD price/,
-  );
-});
-
-test("Browser Bankr preparation rechecks native prediction and resolved terms at the plan block", async (t) => {
-  const report = await server.prepareBankrLaunch(
-    rpc({ planning: true }),
-    manifest,
-    request(),
-  );
-  t.mock.method(
-    globalThis,
-    "fetch",
-    async (url: unknown, init: { credentials: unknown; body: string }) => {
-      assert.equal(url, "/api/bankr/prepare");
-      assert.equal(init.credentials, "same-origin");
-      assert.equal(JSON.parse(init.body).launch.salt, draft().salt);
-      return Response.json(JSON.parse(protocol.bankrJson(report)));
-    },
-  );
-  const result = await venue.prepareLaunch(context(rpc()), draft());
-  assert.equal(result.predictedToken.toLowerCase(), A.token);
-  await assert.rejects(
-    venue.prepareLaunch(
-      context(
-        rpc({
-          override: (key: string, name: string) =>
-            key === "native" && name === "computeTokenAddress"
-              ? [A.other]
-              : undefined,
-        }),
-      ),
-      draft(),
-    ),
-    /token or native terms/,
-  );
+test("Bankr launch preparation rejects before RPC while legacy routes remain available", async () => {
+  await assert.rejects(venue.prepareLaunch(context(null), draft()), { code: "UNSUPPORTED_LAUNCH_VENUE" });
 });
 
 test("Bankr native route requires token/factory/pool bindings, active liquidity and executor approval", async () => {
@@ -1221,35 +972,12 @@ test("Generic assessor preserves the verified Clanker V4 registry and locker pat
   assert(result.pricingPool);
 });
 
-test("Vendored Bankr launch tuple and adapter ABI match the shipped production contract", () => {
-  const source = fs.readFileSync(
-    path.join(root, "../contracts/contracts/bankr/FusionBankrAdapter.sol"),
-    "utf8",
-  );
-  const nativeConfig = source.slice(
-    source.indexOf("struct NativeConfig"),
-    source.indexOf("struct Market"),
-  );
-  const fields = [
-    ...nativeConfig.matchAll(
-      /\b(?:uint256|int24|uint24|uint16|bytes32|address|BankrTypes\.LaunchAuthorization|BankrTypes\.PriceAttestation)\s+(\w+);/g,
-    ),
-  ].map((m) => m[1]);
-  assert.deepEqual(
-    fields,
-    ParamType.from(protocol.BANKR_NATIVE_CONFIG).components!.map((p) => p.name),
-  );
-  assert.equal(protocol.BANKR_NATIVE_CONFIG, planner.NATIVE_CONFIG);
-  const provenance = require("./src/fusion/live/server/bankr/provenance.json");
-  const sha = (file: fs.PathOrFileDescriptor) =>
-    createHash("sha256").update(fs.readFileSync(file)).digest("hex");
-  for (const [file, expected] of Object.entries(provenance.hashes))
-    assert.equal(
-      sha(path.join(root, "src/fusion/live/server/bankr", file)),
-      expected,
-    );
-  assert.equal(
-    sha(path.join(root, "src/fusion/live/venues/bankr-published.json")),
-    provenance.browserAbiSha256,
-  );
+
+test("Retired Bankr endpoint returns a stable rejection without configuration or RPC", async () => {
+  const response = await bundled("route").POST(new Request("http://localhost/api/bankr/prepare", { method: "POST", body: "invalid JSON" }));
+  assert.equal(response.status, 410);
+  assert.deepEqual(await response.json(), { error: {
+    code: "UNSUPPORTED_LAUNCH_VENUE",
+    message: "Native Fusion launches support Clanker only. Existing Bankr positions remain accessible.",
+  } });
 });

@@ -1,0 +1,340 @@
+"use client";
+import { useCallback, useRef, useState } from "react";
+import { ArrowUpDown, RefreshCw, Rocket, SlidersHorizontal, Star, X, Zap } from "lucide-react";
+import { Input } from "@/src/ui";
+import { ASSET_PAGE_SIZE, none, some, type AssetRow } from "@fusion/catalog-contracts";
+import { useAssetData } from "../assets/useAssetData";
+import { assetViewQuery, type AssetDeploymentScope } from "../assets/views";
+import { AssetDataStatus } from "../assetTable/AssetDataStatus";
+import { AssetPager } from "../assetTable/AssetPager";
+import { assetRowKey, capabilityText, creatorTitle, executionText, metricCell, rowAddress, rowDeploymentAddress, typeSourceText } from "../assetTable/cells";
+import { assetColumns, columnLabelKey, type AssetColumn } from "../assetTable/columns";
+import { MetricValue } from "../assetTable/MetricValue";
+import { DEFAULT_ASSET_SORT, supportedSorts, type AssetSort } from "../assetTable/sorts";
+import { SEARCH_DELAY_MS, useDebouncedValue } from "../assetTable/useDebouncedValue";
+import { type Address, DAY, low, same } from "../core";
+import type { Ctx } from "../shell/context";
+import { Button } from "../ui/Button";
+import { ChipRow } from "../ui/ChipRow";
+import { cx } from "../ui/classNames";
+import { FilterRow } from "../ui/FilterRow";
+import { Sticker } from "../ui/Sticker";
+import { TokenAvatar } from "../ui/TokenAvatar";
+import { ACCENT_TEXT, R_CTRL, TOOL_BTN } from "../ui/tokens";
+import { useDismiss } from "../ui/useDismiss";
+import type { ViewMode } from "../ui/viewMode";
+import { QuickBuyMenu, type QuickBuySettings, ViewToggle } from "./MarketToolbar";
+
+/** Discover columns: the shared data columns, then the two vault columns, then the Quick Buy control. */
+const COLUMNS = assetColumns("discover");
+type MetricColumn = Exclude<AssetColumn, "asset" | "type">;
+const METRIC_COLUMNS = COLUMNS.filter((column): column is MetricColumn => column !== "asset" && column !== "type");
+// The Quick Buy track fits the full button so it never covers the vault columns; the asset track keeps a
+// symbol and its NEW sticker on one line, as before.
+const TABLE_COLS =
+  "lg:grid-cols-[24px_minmax(150px,1.6fr)_minmax(72px,0.9fr)_minmax(88px,1fr)_repeat(4,minmax(56px,0.7fr))_repeat(2,minmax(64px,0.8fr))_minmax(52px,0.6fr)_minmax(80px,0.9fr)_minmax(64px,0.7fr)_104px]";
+/** Column minimums plus gutters; narrower desktop widths scroll horizontally instead of overlapping. */
+const TABLE_MIN = "lg:min-w-[1142px]";
+
+/** H0 market list backed by the unified load API. Server order, search and paging are authoritative:
+ * this view never re-sorts, merges or pads rows. */
+export function MarketList({ ctx, deployment, scope, favs, toggleFav, view, setView, qb, setQb, switching, setSwitching, onLaunch }: {
+  ctx: Ctx; deployment: AssetDeploymentScope; scope: "all" | "favorites";
+  favs: ReadonlySet<string>; toggleFav: (token: Address) => void;
+  view: ViewMode; setView: (next: ViewMode) => void; qb: QuickBuySettings; setQb: (next: QuickBuySettings) => void;
+  switching: boolean; setSwitching: (value: boolean) => void; onLaunch: () => void;
+}) {
+  const { ui, wallet } = ctx;
+  const [search, setSearch] = useState("");
+  const [sort, setSort] = useState<AssetSort>(DEFAULT_ASSET_SORT);
+  const settledSearch = useDebouncedValue(search.trim(), search.trim() ? SEARCH_DELAY_MS : 0);
+  const query = assetViewQuery(deployment, "discover", settledSearch, ["fusion"], sort);
+  const data = useAssetData(query.kind === "ok" ? some(query.value) : none());
+  const [menu, setMenu] = useState<"filter" | "qb" | null>(null);
+  const toolbarRef = useRef<HTMLDivElement | null>(null);
+  const closeMenu = useCallback(() => setMenu(null), []);
+  useDismiss(toolbarRef, menu !== null, closeMenu);
+
+  const page = data.page.kind === "some" ? data.page.value : undefined;
+  const buffered = data.pages.flatMap(item => item.rows);
+  // Favorites are a wallet-local set the server cannot filter: show the starred rows already delivered,
+  // labelled as partial when some starred portfolios are outside the loaded pages.
+  const rows = scope === "favorites" ? buffered.filter(row => favs.has(low(row.identity.address))) : page?.rows ?? [];
+  const firstIndex = scope === "all" && page ? page.index * ASSET_PAGE_SIZE : 0;
+  const loading = data.state.status === "loading" && data.snapshot.kind === "none";
+  const failed = data.state.status === "failed";
+  const sorts = supportedSorts(data, sort);
+  const activeFilters: Array<{ key: string; label: string; clear: () => void }> = [
+    ...(settledSearch ? [{ key: "search", label: `“${settledSearch}”`, clear: () => setSearch("") }] : []),
+    ...(sort !== DEFAULT_ASSET_SORT ? [{ key: "sort", label: ui.t(`table.sort.${sort}`), clear: () => setSort(DEFAULT_ASSET_SORT) }] : []),
+  ];
+  const clearAll = () => { setSearch(""); setSort(DEFAULT_ASSET_SORT); };
+  const fork = buffered.length ? executionText(ui, buffered[0]) : undefined;
+  const nowMs = ctx.now * 1000;
+
+  const buyBtn = (row: AssetRow, size: "row" | "card") => {
+    const address = rowAddress(row), symbol = row.metadata.symbol;
+    const label = ui.t("qb.buyAria", { amount: qb.amount, ticker: symbol });
+    const unavailable = row.capabilities.status === "unavailable";
+    const title = !ctx.quickBuy ? ui.t("table.qb.notConfigured") : unavailable ? capabilityText(ui, row) : label;
+    return <button type="button" data-fusion-qb="" title={title} aria-label={label}
+      disabled={!ctx.quickBuy || ctx.quickBuy.busy || unavailable}
+      onClick={event => {
+        event.stopPropagation();
+        if (!ctx.quickBuy) {
+          ctx.notify.warning(ui.t("err.poolUnavailable"));
+          return;
+        }
+        // The owning factory selects the transaction service; Quick Buy re-verifies wallet, network, market and route.
+        ctx.quickBuy.buy({ token: address, factory: rowDeploymentAddress(row), symbol, amount: qb.amount, slippage: qb.slippage });
+      }}
+      className={cx("relative z-[3] flex cursor-pointer items-center gap-1 whitespace-nowrap border-2 font-mono font-black uppercase",
+        size === "row" ? "h-9 px-2 text-xs" : "h-10 w-full justify-center px-2 text-sm")}>
+      <Zap aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+      {ui.t("qb.buy", { amount: qb.amount })}
+    </button>;
+  };
+  const star = (row: AssetRow, place: string) => {
+    const starred = favs.has(low(row.identity.address));
+    return <button type="button" data-fusion-star="" aria-pressed={starred}
+      aria-label={ui.t(starred ? "discover.unstar" : "discover.star", { market: row.metadata.symbol })}
+      onClick={() => toggleFav(rowAddress(row))}
+      className={cx("absolute z-[3] grid h-8 w-8 -translate-y-1/2 place-items-center", place, starred ? ACCENT_TEXT : "text-[#7C827C] hover:text-white")}>
+      <Star aria-hidden="true" className={cx("h-4 w-4", starred && "fill-current")} />
+    </button>;
+  };
+  const feedback = (row: AssetRow) => {
+    const status = ctx.quickBuy?.feedback;
+    return status && same(status.token, rowAddress(row)) && (!status.account || (wallet.address && same(status.account, wallet.address))) &&
+      <p role={status.error ? "alert" : "status"} className={cx("relative z-[2] col-span-full break-words px-2 py-1 text-xs", status.error ? "text-red-300" : "text-neutral-300")}>{status.message}</p>;
+  };
+  /** Relative age on the wall clock; a creation time ahead of it (e.g. fork chain time) shows as a date instead. */
+  const age = (row: AssetRow) => {
+    if (row.metadata.createdAtMs.kind === "none") return undefined;
+    const elapsed = nowMs - row.metadata.createdAtMs.value;
+    return elapsed >= 0 ? { text: ui.f.duration(elapsed / 1000), fresh: elapsed < 3 * DAY * 1000 }
+      : { text: new Date(row.metadata.createdAtMs.value).toLocaleDateString(ui.zh ? "zh-CN" : "en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" }), fresh: false };
+  };
+
+  return (
+    <>
+      <div ref={toolbarRef} className="relative mt-3 flex flex-wrap items-center gap-2 px-4">
+        <button type="button" aria-haspopup="dialog" aria-expanded={menu === "filter"} onClick={() => setMenu(menu === "filter" ? null : "filter")} className={TOOL_BTN}>
+          <SlidersHorizontal aria-hidden="true" className="h-3.5 w-3.5" />
+          {ui.t("discover.filters")}
+          {activeFilters.length ? (
+            <span className="grid h-5 min-w-[20px] place-items-center bg-[var(--fusion-accent,#D0FF00)] px-1 text-[11px] font-black text-[#070808]">{activeFilters.length}</span>
+          ) : null}
+        </button>
+        <ViewToggle ui={ui} view={view} onChange={setView} />
+        <QuickBuyMenu ctx={ctx} qb={qb} setQb={setQb} open={menu === "qb"} onToggle={() => setMenu(menu === "qb" ? null : "qb")} switching={switching} setSwitching={setSwitching} />
+        <Input aria-label={ui.t("table.search.label")} maxLength={64} placeholder={ui.t("table.search.markets")} autoComplete="off"
+          value={search} onChange={(event: { target: { value: string } }) => setSearch(event.target.value)}
+          className="h-11 min-w-[180px] flex-1 lg:h-9" />
+        {menu === "filter" ? (
+          <div role="dialog" aria-label={ui.t("discover.filters")} data-fusion-pop=""
+            className="fixed inset-x-0 bottom-0 z-50 max-h-[85vh] overflow-y-auto border-t-2 border-white/80 bg-[#0A0C0B] sm:absolute sm:inset-x-auto sm:bottom-auto sm:left-4 sm:top-full sm:mt-2 sm:w-[400px] sm:border-2 sm:shadow-[4px_4px_0_var(--fusion-accent,#D0FF00)]">
+            <div className="flex items-center justify-between gap-2 border-b border-white/10 px-4 py-3">
+              <span className="flex items-center gap-2 font-mono text-xs font-bold uppercase tracking-wider">
+                <SlidersHorizontal aria-hidden="true" className="h-4 w-4" />
+                {ui.t("discover.filters")}
+              </span>
+              <button type="button" aria-label={ui.t("common.close")} onClick={closeMenu} className="grid h-8 w-8 place-items-center text-[#9BA19A] hover:text-white">
+                <X aria-hidden="true" className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="space-y-4 p-4">
+              <FilterRow icon={ArrowUpDown} label={ui.t("table.sort.label")}>
+                <ChipRow label={ui.t("table.sort.label")} value={sort} options={sorts} onChange={setSort} format={option => ui.t(`table.sort.${option}`)} />
+              </FilterRow>
+              <p className="text-xs text-[#9BA19A]">{ui.t("table.discover.filterNote")}</p>
+            </div>
+            <div className="sticky bottom-0 flex items-center gap-2 border-t border-white/10 bg-[#0A0C0B] px-4 py-3">
+              <Button data-fusion-btn="secondary" variant="outline" disabled={!activeFilters.length} onClick={clearAll}>
+                <RefreshCw aria-hidden="true" className="h-4 w-4" />
+                {ui.t("filter.reset")}
+              </Button>
+              <Button data-fusion-btn="primary" className="flex-1" onClick={closeMenu}>{ui.t("table.done")}</Button>
+            </div>
+          </div>
+        ) : null}
+      </div>
+
+      {activeFilters.length ? (
+        <div className="mt-2 flex flex-wrap items-center gap-1.5 px-4">
+          {activeFilters.map(item => (
+            <button key={item.key} type="button" onClick={item.clear}
+              className="flex h-7 items-center gap-1.5 border border-white/15 bg-white/[0.06] pl-2 pr-1.5 font-mono text-[11px] uppercase hover:border-white/30">
+              {item.label}
+              <X aria-hidden="true" className="h-3 w-3" />
+              <span className="sr-only">{ui.t("filter.remove")}</span>
+            </button>
+          ))}
+          <button type="button" onClick={clearAll} className="px-1 font-mono text-[11px] uppercase text-[#9BA19A] underline hover:text-white">{ui.t("filter.clearAll")}</button>
+        </div>
+      ) : null}
+
+      <AssetDataStatus ui={ui} data={data} className="px-4 pt-3" />
+      <p className="px-4 py-2 font-mono text-xs text-neutral-400">
+        {fork ? `${fork} · ` : ""}{ui.t("table.legend")}
+      </p>
+      {scope === "favorites" && favs.size > rows.length && !loading ? (
+        <p className="px-4 pb-2 text-xs text-[#9BA19A]">{ui.t("table.favorites.partial", { found: rows.length, total: favs.size })}</p>
+      ) : null}
+
+      <div className={view === "list" ? "lg:overflow-x-auto" : undefined}>
+        <div className={view === "list" ? TABLE_MIN : undefined}>
+          {view === "list" ? (
+            <div className={cx("hidden items-end gap-2 border-y border-white/[0.06] py-2 pl-11 pr-4 text-[11px] font-semibold uppercase leading-tight tracking-wide text-[#7C827C] lg:grid", TABLE_COLS)}>
+              <span>#</span>
+              {COLUMNS.map(column => (
+                <span key={column} className={column === "asset" || column === "type" ? undefined : "text-right"}>{ui.t(columnLabelKey(column))}</span>
+              ))}
+              <span className="text-right">{ui.t("qb.label")}</span>
+            </div>
+          ) : null}
+          {loading ? (
+            <ul aria-busy="true" aria-label={ui.t("table.status.loading")}
+              className={view === "grid" ? "grid grid-cols-2 gap-3 p-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5" : "mt-2 divide-y divide-white/[0.06] pb-1 lg:mt-0"}>
+              {Array.from({ length: view === "grid" ? 10 : 8 }, (_, i) => (
+                <li key={i} className={view === "grid" ? "border border-white/10" : "flex items-center gap-3 py-3 pl-11 pr-4"}>
+                  {view === "grid" ? (
+                    <>
+                      <span className="block aspect-square w-full animate-pulse bg-white/[0.06]" />
+                      <span className="block space-y-2 p-3">
+                        <span className="block h-3 w-1/2 animate-pulse bg-white/10" />
+                        <span className="block h-3 w-3/4 animate-pulse bg-white/[0.06]" />
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <span className="h-10 w-10 shrink-0 animate-pulse bg-white/10" />
+                      <span className="flex-1 space-y-2">
+                        <span className="block h-3 w-32 animate-pulse bg-white/10" />
+                        <span className="block h-3 w-48 animate-pulse bg-white/[0.06]" />
+                      </span>
+                      <span className="h-3 w-16 animate-pulse bg-white/10" />
+                    </>
+                  )}
+                </li>
+              ))}
+            </ul>
+          ) : null}
+          {!loading && !failed && rows.length === 0 ? (
+            scope === "favorites" || activeFilters.length ? (
+              <div className="flex flex-col items-start gap-3 px-4 py-6">
+                <p className="text-sm text-[#9BA19A]">
+                  {ui.t(scope === "favorites" ? (favs.size ? "table.favorites.noneLoaded" : "discover.noFavs") : "table.discover.noMatch")}
+                </p>
+                {activeFilters.length ? (
+                  <Button data-fusion-btn="secondary" variant="outline" onClick={clearAll}>{ui.t("filter.clearAll")}</Button>
+                ) : null}
+              </div>
+            ) : data.state.status === "ready" ? (
+              <div data-fusion-empty="" className="m-4 flex flex-col items-start gap-4 border-2 border-dashed border-white/15 p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6">
+                <div className="flex items-start gap-3">
+                  <Rocket aria-hidden="true" className={cx("mt-0.5 h-6 w-6 shrink-0", ACCENT_TEXT)} />
+                  <div>
+                    <h3 className="text-lg font-black leading-tight">{ui.t("discover.emptyTitle")}</h3>
+                    <p className="mt-1 max-w-[46ch] text-sm leading-6 text-[#9BA19A]">{ui.t("discover.emptyBody")}</p>
+                  </div>
+                </div>
+                <Button data-fusion-btn="primary" size="lg" onClick={onLaunch} className="w-full shrink-0 sm:w-auto">
+                  <Rocket aria-hidden="true" className="h-4 w-4" />
+                  {ui.t("hero.launch")}
+                </Button>
+              </div>
+            ) : null
+          ) : null}
+          <ul hidden={loading} aria-busy={data.state.status === "navigating" || data.state.status === "refreshing"}
+            className={view === "grid" ? "grid grid-cols-2 gap-3 p-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5" : "mt-2 divide-y divide-white/[0.06] pb-1 lg:mt-0"}>
+            {rows.map((row, i) => {
+              const address = rowAddress(row), symbol = row.metadata.symbol, name = row.metadata.name;
+              const image = row.metadata.image.kind === "some" ? row.metadata.image.value : undefined;
+              const unit = metricCell(ui, row, "unitValue"), day = metricCell(ui, row, "return24h"), backing = metricCell(ui, row, "backing");
+              const type = typeSourceText(ui, row), created = age(row);
+              const open = () => ctx.open(address, row.identity);
+              const backingText = backing.kind === "value" ? backing.text : "—";
+              const tags = (
+                <>
+                  {created?.fresh ? <Sticker tone="new">{ui.t("discover.new")}</Sticker> : null}
+                </>
+              );
+              if (view === "grid") {
+                return (
+                  <li key={assetRowKey(row)} title={creatorTitle(ui, row)} className="group relative">
+                    <button type="button" onClick={open} className={cx("flex w-full flex-col overflow-hidden border border-white/10 text-left transition-colors hover:bg-white/[0.03]", R_CTRL)}>
+                      <TokenAvatar seed={address} symbol={symbol} src={image} size="lg" />
+                      <span className="flex flex-1 flex-col gap-1.5 p-3">
+                        <span className="flex flex-wrap items-center gap-1.5">
+                          <span className="truncate text-sm font-black">{symbol}</span>
+                          {tags}
+                        </span>
+                        <span className="block truncate text-xs text-[#9BA19A]">{name}</span>
+                        <span className="flex items-start justify-between gap-2 text-xs">
+                          <MetricValue ui={ui} cell={unit} className="min-w-0 font-bold" />
+                          <MetricValue ui={ui} cell={day} className="text-right font-bold" />
+                        </span>
+                        <span className="flex items-baseline justify-between gap-2 font-mono text-[11px]">
+                          <span title={backing.title}>
+                            <span className="text-[#7C827C]">{ui.t("table.col.backing")} </span>
+                            <span className={ACCENT_TEXT}>{backingText}</span>
+                          </span>
+                          <span className="text-[#7C827C]">{created?.text ?? ""}</span>
+                        </span>
+                      </span>
+                    </button>
+                    {star(row, "right-2 top-6")}
+                    <div className="pointer-events-none absolute inset-x-0 top-0 flex aspect-square items-end p-3">
+                      <div className="pointer-events-auto w-full">{buyBtn(row, "card")}</div>
+                    </div>
+                    {feedback(row)}
+                  </li>
+                );
+              }
+              return (
+                <li key={assetRowKey(row)} className={cx("group relative grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 py-3 pl-11 pr-4 transition-colors hover:bg-white/[0.03] lg:gap-2", TABLE_COLS)}>
+                  <button type="button" onClick={open} title={creatorTitle(ui, row)} aria-label={ui.t("discover.open", { market: symbol })} className="absolute inset-0 z-[1]" />
+                  <span className={cx("hidden font-mono text-xs font-bold lg:block", firstIndex + i < 3 ? ACCENT_TEXT : "text-[#7C827C]")}>{firstIndex + i + 1}</span>
+                  <span className="flex min-w-0 items-center gap-3">
+                    <TokenAvatar seed={address} symbol={symbol} src={image} size="sm" />
+                    <span className="min-w-0">
+                      <span className="flex items-center gap-1.5 overflow-hidden whitespace-nowrap lg:flex-wrap">
+                        <span className="text-sm font-bold">{symbol}</span>
+                        {tags}
+                        {created ? <span className="hidden font-mono text-[11px] text-[#7C827C] sm:inline">{created.text}</span> : null}
+                      </span>
+                      <span className="block truncate text-xs text-[#9BA19A]">{name}</span>
+                      <span className="mt-0.5 block truncate font-mono text-[11px] text-[#7C827C] lg:hidden">
+                        {type.type} · {ui.t("discover.metaShort", { vault: backingText })}
+                      </span>
+                    </span>
+                  </span>
+                  <span className="flex shrink-0 flex-col items-end gap-1.5 lg:hidden">
+                    <span className="flex flex-col items-end gap-0.5 text-right text-sm leading-tight">
+                      <MetricValue ui={ui} cell={unit} className="font-semibold" />
+                      <MetricValue ui={ui} cell={day} className="text-xs" />
+                    </span>
+                    {buyBtn(row, "row")}
+                  </span>
+                  <span className="hidden min-w-0 text-xs leading-tight lg:block" title={executionText(ui, row)}>
+                    <span className="block truncate text-[#D4D4D4]">{type.type}</span>
+                    <span className="block truncate text-[11px] text-[#7C827C]">{type.sources}</span>
+                  </span>
+                  {METRIC_COLUMNS.map(column => (
+                    <MetricValue key={column} ui={ui} cell={column === "unitValue" ? unit : column === "return24h" ? day : column === "backing" ? backing : metricCell(ui, row, column)}
+                      className={cx("hidden text-right text-xs lg:block", (column === "unitValue" || column === "backing") && "font-semibold", column === "backing" && backing.kind === "value" && ACCENT_TEXT)} />
+                  ))}
+                  <span className="hidden justify-end lg:flex">{buyBtn(row, "row")}</span>
+                  {star(row, "left-2 top-1/2")}
+                  {feedback(row)}
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      </div>
+      {scope === "all" ? <AssetPager ui={ui} data={data} className="border-t border-white/[0.06] px-4 py-3" /> : null}
+    </>
+  );
+}

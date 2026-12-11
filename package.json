@@ -26,8 +26,14 @@
     "test:frontend": "npm --prefix frontend test",
     "demo:images": "node --import ./scripts/register.mjs scripts/demo/download-demo-images.mts",
     "repo:check": "node --import ./scripts/register.mjs scripts/maintenance/check-layout.cts",
-    "test:unit": "npm run test:frontend && npm run test:tooling",
-    "typecheck:tools": "tsc -p tsconfig.tools.json"
+    "test:unit": "npm run test:catalog && npm run test:frontend && npm run test:tooling",
+    "typecheck:tools": "tsc -p tsconfig.tools.json",
+    "typecheck:catalog": "tsc -p packages/catalog-contracts/tsconfig.json",
+    "test:catalog": "node --import ./scripts/register.mjs scripts/testing/run-unit.cts catalog",
+    "dev:backend": "node --import ./scripts/register.mjs backend/src/main.ts",
+    "build:backend": "esbuild backend/src/main.ts --bundle --platform=node --target=node22 --outfile=backend/dist/server.cjs",
+    "start:backend": "node backend/dist/server.cjs",
+    "typecheck:backend": "tsc -p backend/tsconfig.json"
   },
   "devDependencies": {
     "@playwright/test": "1.60.0",
@@ -36,5 +42,8 @@
     "ethers": "6.17.0",
     "tsx": "4.23.15",
     "typescript": "5.9.3"
-  }
+  },
+  "workspaces": [
+    "packages/*"
+  ]
 }

@@ -142,6 +142,15 @@ async function main() {
       if (block?.hash !== fork.blockHash) throw new Error("Wrong pinned hash.");
       break;
     }
+    case "health-backend": {
+      const response = await fetch(`http://127.0.0.1:${process.env.CATALOG_PORT || "3001"}/api/v1/health`, {
+        signal: AbortSignal.timeout(5000),
+      });
+      const body: unknown = await response.json();
+      if (!response.ok || typeof body !== "object" || body === null || !("status" in body) || body.status !== "ok")
+        throw new Error("Catalog backend is not ready.");
+      break;
+    }
     case "health-frontend": {
       const origin = process.env.FRONTEND_URL;
       const response = await fetch(new URL("/api/config", origin), {
@@ -192,7 +201,7 @@ async function main() {
       break;
     }
     default:
-      throw new Error("Use anvil, health-anvil, health-frontend, or populate.");
+      throw new Error("Use anvil, health-anvil, health-backend, health-frontend, or populate.");
   }
 }
 main().catch((error) => {

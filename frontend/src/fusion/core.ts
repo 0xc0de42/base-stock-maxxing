@@ -104,7 +104,7 @@ export interface AssetInfo {
   | "priceUnavailable"
   | "priceStale"
   | "noLiquidity";
-  change: number; // 24h change, display only
+  change?: number; // Reported 24h percentage-point change; absent when unavailable.
   price?: number; // USD price from the live demo pool pair
   marketCap?: number; // USD, from an indexer (demo only for now); ranks the Top-N launch preset
   name?: string; // display name when there is no translated nameKey
@@ -306,6 +306,8 @@ export interface Backend extends MarketData, PortfolioOperations {
 }
 
 export interface MarketData {
+  loadShell?(account?: Address, signal?: AbortSignal): Promise<import("./live/hostReads").HostReadResult<Snapshot>>;
+  loadTokenSnapshot?(identity: import("./live/hostReads").TokenSnapshotIdentity, account?: Address, signal?: AbortSignal): Promise<import("./live/hostReads").HostReadResult<Snapshot>>;
   load(account?: Address, signal?: AbortSignal): Promise<Snapshot>;
 }
 

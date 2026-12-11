@@ -1,3 +1,5 @@
+import { err } from "@fusion/catalog-contracts";
+import { projectHostSnapshot } from "./hostReads";
 import { reconcileActivity } from "./activity";
 import type { Backend } from "../core";
 import type { LiveBackend } from "./backend";
@@ -10,6 +12,17 @@ export function originalHost(backend: LiveBackend, scope: string, backends: Live
   const unavailable = (): never => { throw new Error("Live transaction preparation is unavailable for this control."); };
   return {
     mode: "live",
+    async loadShell(account, signal) {
+      return projectHostSnapshot(await backend.loadShell(account, signal), scope, BigInt(backend.manifest.maxSupply));
+    },
+    async loadTokenSnapshot(identity, account, signal) {
+      for (const owner of backends) {
+        const result = await owner.loadTokenSnapshot(identity, account, signal);
+        if (result.kind === "ok") return projectHostSnapshot(result, scope, BigInt(owner.manifest.maxSupply));
+        if (result.error.code !== "NOT_FOUND") return result;
+      }
+      return err({ code: "NOT_FOUND", message: "Token is not registered with the configured factories." });
+    },
     async load(account, signal) {
       signal?.throwIfAborted();
       const live = await loadMarkets(backend, backends, account, signal);

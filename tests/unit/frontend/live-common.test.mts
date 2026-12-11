@@ -508,3 +508,52 @@ test("original entry reload reconciles only scoped pending hashes, preserving un
     "pending",
   );
 });
+
+test("native shell rejects wrong networks and cancellation before reading contracts", async () => {
+  const { LiveBackend } = bundled("backend");
+  let calls = 0, network = 1n;
+  const controller = new AbortController();
+  const backend = new LiveBackend({ ...manifest, chainId: 31337 }, testDouble<import("ethers").AbstractProvider>({
+    getNetwork: async () => ({ chainId: network }),
+    getBlock: async () => { controller.abort(); return block(1); },
+    call: async () => { calls++; throw new Error("Unexpected contract read"); },
+    getLogs: async () => { throw new Error("Enumeration forbidden"); },
+  }), async () => { throw new Error("Unexpected signing"); });
+  const wrong = await backend.loadShell();
+  assert.equal(wrong.kind, "error"); if (wrong.kind === "error") assert.equal(wrong.error.code, "READ_FAILED");
+  network = 31337n;
+  const cancelled = await backend.loadShell(undefined, controller.signal);
+  assert.equal(cancelled.kind, "error"); if (cancelled.kind === "error") assert.equal(cancelled.error.code, "CANCELLED");
+  assert.equal(calls, 0);
+});
+
+test("native shell has wallet context with zero enumeration and detail probes only the requested token", async () => {
+  const { LiveBackend } = bundled("backend");
+  const deployment = { ...manifest, chainId: 31337, maxSupply: "100" }, c = deployment.contracts;
+  const signatures: Record<string, [string, unknown]> = {
+    implementation: ["address", c.implementation], launchAdapter: ["address", c.adapter], executor: ["address", c.executor],
+    settlementToken: ["address", deployment.settlementToken], maxSupply: ["uint256", 100n], priceGuard: ["address", c.guard],
+    inventoryCustody: ["address", c.inventory], manager: ["address", address(88)], poolManager: ["address", address(88)],
+    venue: ["bytes32", id("BANKR_NATIVE")], executionVersion: ["uint256", 2n], decimals: ["uint8", 6],
+    name: ["string", "USD Coin"], symbol: ["string", "USDC"], balanceOf: ["uint256", 23n], vaultOf: ["address", address(0)],
+  };
+  const abi = new Interface(Object.entries(signatures).map(([name, [type]]) =>
+    `function ${name}(${name === "balanceOf" || name === "vaultOf" ? "address" : ""}) view returns(${type})`));
+  const calls: string[] = [];
+  const backend = new LiveBackend(deployment, testDouble<import("ethers").AbstractProvider>({
+    getNetwork: async () => ({ chainId: 31337n }), getBlock: async () => block(1), getCode: async () => "0x01", getBalance: async () => 17n,
+    getLogs: async () => { throw new Error("Enumeration forbidden"); },
+    call: async (tx: { data: string }) => {
+      const call = abi.parseTransaction(tx); assert.ok(call); calls.push(call.name);
+      if (call.name === "vaultOf") assert.equal(call.args[0].toLowerCase(), address(10).toLowerCase());
+      return abi.encodeFunctionResult(call.name, [signatures[call.name][1]]);
+    },
+  }), async () => { throw new Error("Unexpected signing"); });
+  const shell = await backend.loadShell(`0x${address(7).slice(2)}`);
+  assert.equal(shell.kind, "ok");
+  if (shell.kind === "ok") { assert.equal(shell.value.markets.length, 0); assert.equal(shell.value.quoteBalance, 23n); assert.equal(shell.value.nativeBalance, 17n); }
+  assert.ok(!calls.includes("vaultOf"));
+  const detail = await backend.loadTokenSnapshot({ chainId: 8453, address: address(10) });
+  assert.equal(detail.kind, "error"); if (detail.kind === "error") assert.equal(detail.error.code, "NOT_FOUND");
+  assert.equal(calls.filter(name => name === "vaultOf").length, 1);
+});

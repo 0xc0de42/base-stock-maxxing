@@ -578,6 +578,27 @@ async function main() {
     maxQuote: 100n * W + 10n * Q,
     venueOptions: {},
   };
+  const wrong = new engine.LiveBackend(
+    {
+      ...manifest,
+      contracts: { ...manifest.contracts, executor: native.target },
+    },
+    ethers.provider,
+    async () => user,
+  );
+  await assert.rejects(() => wrong.load(user.address), /wiring differs/);
+  if (venue === "bankr") {
+    await assert.rejects(
+      () => creatorEngine.prepareLaunch(user.address, draft),
+      (error: unknown) =>
+        typeof error === "object" && error !== null &&
+        "code" in error && error.code === "UNSUPPORTED_LAUNCH_VENUE",
+    );
+    console.log(
+      "PASS legacy Bankr local integration: existing quote issue/redeem/pool trade, revenue collection, account/expiry guards, wiring validation and in-kind availability remain supported; new native launch is explicitly rejected.",
+    );
+    return;
+  }
   let launch = await creatorEngine.prepareLaunch(user.address, draft);
   assert.equal(launch.simulation, "needs-approval");
   await creatorEngine.approve(launch);
@@ -669,15 +690,6 @@ async function main() {
       }),
     /changed the requested/,
   );
-  const wrong = new engine.LiveBackend(
-    {
-      ...manifest,
-      contracts: { ...manifest.contracts, executor: native.target },
-    },
-    ethers.provider,
-    async () => user,
-  );
-  await assert.rejects(() => wrong.load(user.address), /wiring differs/);
   if (process.env.LIVE_TEST_MANIFEST) {
     assert.equal(
       network.name,

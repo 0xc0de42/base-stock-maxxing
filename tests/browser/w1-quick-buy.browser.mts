@@ -1,3 +1,4 @@
+import { emptyCatalogSnapshot } from "../helpers/catalog-snapshot.mts";
 import { browserPage } from "../helpers/browser-runtime.cts";
 import { stringValue } from "../helpers/assert-values.cts";
 import { transactionEnvelope } from "../helpers/wallet-request.cts";
@@ -205,6 +206,7 @@ try {
   page = await browserPage(context.newPage());
   page.setDefaultTimeout(60000);
   await page.route("**/api/assets?**", emptyCatalogPage);
+  await page.route("**/api/v1/assets?*", emptyCatalogSnapshot);
   let connected = false;
   await page.exposeFunction(
     "requestLocalWallet",

@@ -1,3 +1,4 @@
+import { catalogQuery, catalogToken, fulfillCatalog } from "../helpers/catalog-snapshot.mts";
 import { browserPage } from "../helpers/browser-runtime.cts";
 import { present } from "../../scripts/lib/values.cts";
 import { arrayValue } from "../helpers/assert-values.cts";
@@ -17,6 +18,7 @@ for (const url of [rpc, origin])
 assert.equal(manifest.chainId, 31337);
 const factory = new Interface([
   "function vaultOf(address) view returns(address)",
+  "function isVault(address) view returns(bool)",
 ]);
 const browser = await chromium.launch();
 try {
@@ -58,7 +60,8 @@ try {
       if (
         state === "mismatch" &&
         call.method === "eth_call" &&
-        call.params[0].data.startsWith(factory.getFunction("vaultOf")!.selector)
+        ["vaultOf", "isVault"].some(method =>
+          call.params[0].data.startsWith(present(factory.getFunction(method)).selector))
       ) {
         reply.result = "0x" + "00".repeat(32);
       }
@@ -70,24 +73,18 @@ try {
     symbol: "CATALOG",
     name: "Catalog token",
   };
-  await page.route("**/api/assets?*", (route) => {
-    const params = new URL(route.request().url()).searchParams;
-    const rows = [
+  await page.route("**/api/v1/assets?*", route => {
+    const query = catalogQuery(route.request().url());
+    const rows = query.sources.includes("clanker") ? [
       overlap ? { ...external, token: overlap, symbol: "OVERLAP" } : external,
       ...Array.from({ length: 222 }, (_, i) => ({
         token: "0x" + (i + 1000).toString(16).padStart(40, "0"),
-        name: "Paging fixture",
-        symbol: "PAGE" + i,
+        name: "Paging fixture", symbol: "PAGE" + i,
       })),
-    ];
-    const start = Number(params.get("cursor")),
-      end = start + Number(params.get("limit"));
-    return route.fulfill({
-      json: {
-        assets: rows.slice(start, end),
-        nextCursor: end < rows.length ? String(end) : null,
-      },
-    });
+    ].filter(row => `${row.token} ${row.name} ${row.symbol}`.toLowerCase().includes(query.search.toLowerCase())) : [];
+    const start = query.cursor.kind === "some" ? Number(query.cursor.value) : 0;
+    const end = start + query.pageSize;
+    return fulfillCatalog(route, rows.slice(start, end).map(row => catalogToken(row)), end < rows.length ? String(end) : null);
   });
   async function openPicker() {
     await page.goto(origin.href);
@@ -115,9 +112,17 @@ try {
     .textContent();
   await fusionRow.click();
   await tab("All").click();
-  await expect(picker.locator("tbody tr")).toHaveCount(150);
-  await picker.locator("tbody tr").nth(50).scrollIntoViewIfNeeded();
-  await expect(picker.locator("tbody tr")).toHaveCount(200);
+  const catalogRow = picker.getByRole("row").filter({ hasText: "CATALOG" });
+  // Seeded registries may occupy the first visible page before external candidates.
+  for (let pageIndex = 0; pageIndex < 5 && await catalogRow.count() === 0; pageIndex++) {
+    const count = await picker.locator("tbody tr").count();
+    await picker.getByRole("button", { name: "Load more assets", exact: true }).click();
+    await expect.poll(() => picker.locator("tbody tr").count()).toBeGreaterThan(count);
+  }
+  await expect(catalogRow).toBeVisible();
+  const firstPageCount = await picker.locator("tbody tr").count();
+  await picker.getByRole("button", { name: "Load more assets", exact: true }).click();
+  await expect.poll(() => picker.locator("tbody tr").count()).toBeGreaterThan(firstPageCount);
   await picker.getByRole("row").filter({ hasText: "CATALOG" }).click();
   await page.getByRole("button", { name: "Spread 100%" }).click();
   const drafts = () =>
@@ -146,14 +151,15 @@ try {
   const search = picker.locator("input").first();
   await search.fill("no-such-portfolio");
   await expect(
-    picker.getByText("No matching Fusion portfolios."),
+    picker.getByText("No matching assets in the loaded pages."),
   ).toBeVisible();
   await search.fill(overlap!.toLowerCase());
   await expect(picker.locator("tbody tr")).toHaveCount(1);
   await expect(fusionRow).toHaveAttribute("aria-selected", "true");
+  await search.fill("");
   await picker.getByRole("button", { name: /Selected/ }).click();
   await expect(picker.locator("tbody tr")).toHaveCount(2);
-  await expect(picker.getByText("CATALOG", { exact: true })).toBeVisible();
+  await expect(picker.locator("tbody").getByText("CATALOG", { exact: true })).toBeVisible();
   assert.deepEqual((await drafts()).form.picks, picks);
 
   for (state of ["mismatch", "empty"]) {
@@ -182,7 +188,7 @@ try {
         "overlap",
         "search",
         "reload",
-        "150 to 200 rows",
+        "contract cursor pagination",
         "mapping mismatch",
         "empty",
       ],

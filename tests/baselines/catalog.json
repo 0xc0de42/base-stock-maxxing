@@ -1,0 +1,648 @@
+{
+  "version": 1,
+  "files": [
+    "aggregation.test",
+    "asset-contracts.test",
+    "asset-load.test",
+    "backend.test",
+    "catalog.test",
+    "client.test",
+    "exhaustive.test",
+    "fusion-images.test",
+    "native-aggregation.test",
+    "refresh.test",
+    "standalone-http.test"
+  ],
+  "cases": [
+    {
+      "file": "aggregation.test",
+      "name": "cache hits validate canonical Fusion blocks and rebuild without orphaned observations",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "aggregation.test",
+      "name": "collection coalesces views and preserves observations through cache; healthy source survives outage",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "aggregation.test",
+      "name": "collection retains Clanker provider order independently of normalized identity order",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "aggregation.test",
+      "name": "collection retains completed pages and stops scheduling after its scan budget",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "aggregation.test",
+      "name": "collection starts independent sources together and bounds a hung registry while retaining provider rows",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "aggregation.test",
+      "name": "duplicate metric selection preserves complete coverage over a newer partial observation",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "aggregation.test",
+      "name": "failed refresh retains stale provider observations and expires the bounded fallback",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "aggregation.test",
+      "name": "Fusion complete backing produces exact USDC NAV and partial backing never produces NAV",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "aggregation.test",
+      "name": "Fusion refresh fallback requires canonical validation and keeps original block context",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "aggregation.test",
+      "name": "invalid deployment manifests are typed failures",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "aggregation.test",
+      "name": "provider normalization retains zero volume and unpriced launch absence",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "aggregation.test",
+      "name": "registry adapter pins every contract read, isolates fork identity, and rejects replaced block",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "aggregation.test",
+      "name": "registry identity keeps NAV and USD alternative from duplicate provider",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "aggregation.test",
+      "name": "schema-normalized fork execution survives collection and load equality checks",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "aggregation.test",
+      "name": "zero backing is observed, zero share supply does not fabricate NAV",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "asset-contracts.test",
+      "name": "absence cannot become zero and exact amounts reject coercion",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "asset-contracts.test",
+      "name": "load transport fixes policy and preserves replay cursors and shared revision",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "asset-contracts.test",
+      "name": "partial backing cannot yield NAV and Fusion extension cannot masquerade as a token",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "asset-contracts.test",
+      "name": "returns retain qualified history and reject incompatible currencies and bases",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "asset-contracts.test",
+      "name": "unified row fixtures preserve every observation state and all classifications",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "asset-load.test",
+      "name": "asset load fixed buffers and exhaustion for 0 rows",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "asset-load.test",
+      "name": "asset load fixed buffers and exhaustion for 149 rows",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "asset-load.test",
+      "name": "asset load fixed buffers and exhaustion for 150 rows",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "asset-load.test",
+      "name": "asset load fixed buffers and exhaustion for 151 rows",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "asset-load.test",
+      "name": "asset load fixed buffers and exhaustion for 350 rows",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "asset-load.test",
+      "name": "asset load fixed buffers and exhaustion for 49 rows",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "asset-load.test",
+      "name": "asset load fixed buffers and exhaustion for 50 rows",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "asset-load.test",
+      "name": "asset load fixed buffers and exhaustion for 51 rows",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "asset-load.test",
+      "name": "asset partial enumeration exhausts materialized data without guessing totals or endless pages",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "asset-load.test",
+      "name": "asset query interleaves external sources before 50 Fusion rows, shares revisions and filters",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "asset-load.test",
+      "name": "asset snapshots freeze observations, isolate cursors, expire and evict at bounds",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "asset-load.test",
+      "name": "asset sorting is deterministic with missing dates last and execution mismatches rejected",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "asset-load.test",
+      "name": "native load POST and Next proxy preserve validation, body bounds and credentials isolation",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "asset-load.test",
+      "name": "trending endpoint validates scope and isolates continuation from normal load",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "asset-load.test",
+      "name": "trending preserves provider rank through buffering, search, refresh and replay",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "backend.test",
+      "name": "a failed provider continuation terminates an empty partial page",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "backend.test",
+      "name": "adapter preserves legitimate zero, unpriced sentinel, measurement absence and short window coverage",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "backend.test",
+      "name": "an unavailable source cannot sustain empty pagination and refresh can recover it",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "backend.test",
+      "name": "Clanker and stock fixtures retain provider provenance and missing metrics",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "backend.test",
+      "name": "filtered provider continuations are scanned before declaring a complete empty result",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "backend.test",
+      "name": "filtering cannot leak unrelated rows and newest orders available candidates",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "backend.test",
+      "name": "handler and shared decoder distinguish empty, partial empty, cached outage and uncached outage",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "backend.test",
+      "name": "live Clanker fields retain creator, launch and all provider windows without inventing complete history",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "backend.test",
+      "name": "mixed Clanker deployment pages retain admitted rows and the upstream continuation",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "backend.test",
+      "name": "pagination retains overflow, merges identities rather than symbols, and binds immutable cursors",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "backend.test",
+      "name": "provider transport honors cached original fetch time, validates payloads and surfaces retry time",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "backend.test",
+      "name": "query validation and concurrent request coalescing",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "backend.test",
+      "name": "refresh repairs an evicted outgoing cursor during cached outage fallback",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "backend.test",
+      "name": "refresh repairs an evicted outgoing cursor during fresh cache reuse",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "backend.test",
+      "name": "USD supply valuation survives provider, handler, client and legacy minimum-cap filtering",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "catalog.test",
+      "name": "all HTTP outcome fixtures validate and retain their exact JSON representation",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "catalog.test",
+      "name": "complete empty, partial empty, cached, and failure remain distinct picker outcomes",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "catalog.test",
+      "name": "contradictory source coverage, cache failures and status/error pairings are rejected",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "catalog.test",
+      "name": "explicit observation states retain stale context and inapplicable absence",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "catalog.test",
+      "name": "frontend boundary bundles for the browser without backend or UI dependencies",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "catalog.test",
+      "name": "malformed amounts, addresses, discriminators and missing metrics return typed failures",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "catalog.test",
+      "name": "query bounds and explicit pagination absence are validated",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "catalog.test",
+      "name": "reported window claims reject complete coverage, duplicate windows and foreign provenance",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "catalog.test",
+      "name": "source identity survives fork inspection and rejects conflicting fork or supply identities",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "catalog.test",
+      "name": "stream envelopes share snapshots and distinguish incompatible versions from malformed messages",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "catalog.test",
+      "name": "zero price and full uint256 supply round trip without loss",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "client.test",
+      "name": "client rejects malformed, mismatched, network, invalid query and cancelled responses",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "client.test",
+      "name": "client rejects row provenance and observation sources outside the requested source set",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "client.test",
+      "name": "handler/client fixture cached preserves typed read outcome",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "client.test",
+      "name": "handler/client fixture empty preserves typed read outcome",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "client.test",
+      "name": "handler/client fixture failed preserves typed read outcome",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "client.test",
+      "name": "handler/client fixture partial preserves typed read outcome",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "client.test",
+      "name": "handler/client fixture partialEmpty preserves typed read outcome",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "client.test",
+      "name": "handler/client fixture populated preserves typed read outcome",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "client.test",
+      "name": "handler/client fixture singleCached preserves typed read outcome",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "client.test",
+      "name": "handler/client fixture singleEmpty preserves typed read outcome",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "client.test",
+      "name": "handler/client fixture singleFailed preserves typed read outcome",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "client.test",
+      "name": "paging requests once, deduplicates identities, preserves partial and resets stale cursor",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "client.test",
+      "name": "picker projection retains missing and zero observations without authorizing transactions",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "client.test",
+      "name": "poll replays loaded pages atomically, retains failures and never overlaps pagination",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "client.test",
+      "name": "poll retains degraded coverage and rejects repeated refreshed cursors",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "client.test",
+      "name": "superseded query, wallet scope and disposed reads cannot overwrite current rows",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "exhaustive.test",
+      "name": "compiler rejects a missing observation variant at the exhaustive boundary",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "fusion-images.test",
+      "name": "all 96 configured demo artwork paths survive on-chain metadata without external fetching",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "fusion-images.test",
+      "name": "configured local identities are bounded, origin-scoped and cached for sixty seconds",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "fusion-images.test",
+      "name": "missing, malformed and unsupported images retain meaningful absence",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "native-aggregation.test",
+      "name": "invalid registry rows are omitted and cyclic/unpriced backing is partial without fabricated NAV",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "native-aggregation.test",
+      "name": "native manifest accepts supported and legacy read scopes, rejects invalid deposit models",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "native-aggregation.test",
+      "name": "native public reader preserves cash split, separate NAV, block and legacy read boundary",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "native-aggregation.test",
+      "name": "native registry rows reach public discover and picker load at one cached revision",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "native-aggregation.test",
+      "name": "native route-less reviewed constituent retains registered pool valuation",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "native-aggregation.test",
+      "name": "native spot supply uses total token supply and retains distinct backing NAV",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "refresh.test",
+      "name": "catalog polling pauses while hidden, bounds cadence and disposes scheduled work",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "standalone-http.test",
+      "name": "same-origin proxy retains validated errors and bounds failures without forwarding credentials",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "standalone-http.test",
+      "name": "standalone HTTP serves health, validates query and preserves partial/error protocol",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    }
+  ]
+}

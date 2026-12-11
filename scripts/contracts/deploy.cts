@@ -50,7 +50,7 @@ function uint(value: unknown, name: string) {
 async function main() {
   if (process.argv.includes("--help")) {
     console.log(
-      "Usage: node scripts/contracts/deploy.cts --config config/deploy.example.json|config/deploy.bankr.example.json [--out deployment-plan.json] [--broadcast]\n" +
+      "Usage: node scripts/contracts/deploy.cts --config config/deploy.example.json [--out deployment-plan.json] [--broadcast]\n" +
         "Required: BASE_RPC_URL and config.deployer. Default: read-only unsigned plan.\n" +
         "--broadcast additionally requires DEPLOYER_PRIVATE_KEY matching config.deployer.\n" +
         "Only Base (8453); the script deploys infrastructure, never launches tokens or moves portfolio backing.",
@@ -65,8 +65,8 @@ async function main() {
       "Output already exists. Preserve any previous or partial deployment record and choose a new --out path.",
     );
   const c = JSON.parse(fs.readFileSync(file, "utf8"));
-  if (c.venue !== "clanker" && c.venue !== "bankr")
-    throw new Error("Select venue clanker or bankr in the deployment file.");
+  if (c.venue !== "clanker")
+    throw new Error("UNSUPPORTED_LAUNCH_VENUE: Native Fusion launches support Clanker only.");
   const venue: Venue = c.venue;
   if (!process.env.BASE_RPC_URL) throw new Error("BASE_RPC_URL is required.");
   const hre = loadHardhat();
@@ -79,10 +79,7 @@ async function main() {
   const deployer = ethers.getAddress(c.deployer);
   const settlementToken = ethers.getAddress(c.settlementToken);
   const cap = uint(c.maxSupply, "maxSupply");
-  const launchpadId =
-    c.venue === "bankr" ? uint(c.launchpadId, "launchpadId") : undefined;
-  if (launchpadId !== undefined && launchpadId >= 2n ** 64n)
-    throw new Error("launchpadId must fit uint64.");
+  const launchpadId = undefined;
   uint(c.referenceFee, "referenceFee");
   if (cap < 1000n * 10n ** 18n || cap > 10n ** 33n)
     throw new Error("maxSupply outside supported range.");
@@ -167,7 +164,7 @@ async function main() {
       ethers.getCreateAddress({ from: deployer, nonce: nonce + i }),
     ]),
   );
-  const prefix = c.venue === "clanker" ? "FusionClanker" : "FusionBankr";
+  const prefix = "FusionClanker";
   const definitions = definitionsFor(
     c.venue,
     contracts,
@@ -236,7 +233,7 @@ async function main() {
     },
     status: "unsigned; predicted addresses only; no deployment",
     warning:
-      "Use the exact nonce order. Bankr adapter permanently binds the predicted factory. A different transaction from this deployer invalidates this plan.",
+      "Use the exact nonce order. A different transaction from this deployer invalidates this plan.",
     codeHashes: Object.fromEntries(
       code.map(([a, v]) => [a, ethers.keccak256(v)]),
     ),

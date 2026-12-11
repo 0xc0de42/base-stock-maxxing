@@ -51,58 +51,13 @@ async function clankerFixture(){
     const plan=await buildPlan({provider:ethers.provider,config,manifest,artifactLoader:n=>artifacts.readArtifact(n)});
     return {owner,user,quote,factory,cap,custody,config:plan.launchConfig,basket:config.basket,revenue:config.revenue,predicted:plan.prediction.vault};
 }
-async function bankrFixture(){
-    const [owner,user]=await ethers.getSigners();
-    const manager=await new ethers.ContractFactory(managerArtifact.abi,managerArtifact.bytecode.object,owner).deploy(owner.address);
-    await manager.waitForDeployment();
-    const v3=await new ethers.ContractFactory(v3FactoryArtifact.abi,v3FactoryArtifact.bytecode,owner).deploy();
-    await v3.waitForDeployment();
-    const quote=await deploy('FusionTestToken','USDC',6);
-    const ledger=await deploy('BankrMockLedger');
-    const native=await deploy('BankrMockNativeFactory',ledger.target);
-    await native.setPoolManager(manager.target);
-    const custody=await deploy('FusionInventory',manager.target);
-    const typed=false; let execution;
-    if (typed) {
-      const weth=await deploy('FusionTestToken','WETH',18);
-      const router=await deploy('TypedTestV3Router',v3.target,weth.target);
-      execution=await deploy('FusionExecutor',manager.target,[native.target],v3.target,router.target,weth.target);
-    } else execution=await deploy('V4Executor',manager.target,[native.target]);
-    const guard=await deploy('V3TwapGuard',v3.target,3000);
-    const nonce=await ethers.provider.getTransactionCount(owner.address);
-    const expectedFactory=ethers.getCreateAddress({from:owner.address,nonce:nonce+2});
-    const adapter=await deploy('FusionBankrAdapter',expectedFactory,native.target,7);
-    const cap=10000n*W, seed=850n*W, pool=751n*W;
-    const implementation=await deploy('FusionVault',quote.target,cap,adapter.target,execution.target,guard.target,custody.target);
-    const factory=await deploy('FusionBankrFactory',implementation.target);
-    expect(factory.target).eq(expectedFactory);
-    expect(await adapter.fusionFactory()).eq(factory.target);
-    const salt=ethers.id('bankr whole system');
-    const predicted=await factory.predictVault(owner.address,salt);
-    const tokenAddress=await native.predict(ethers.keccak256(coder.encode(['address','bytes32'],[predicted,salt])));
-    const boughtShares=typed ? 0n : W;
-    const nativeConfig={poolShares:pool,expectedStartTick:-80000,curveId:0,buyFeePips:10000,sellFeePips:10000,
-      holdersBps:2000,autoLpBps:1000,devBuyMinOut:boughtShares,expectedTermsHash:ethers.id('mock resolved terms'),
-      expectedToken:tokenAddress,operatorPayeesHash:ethers.id('mock empty payees'),
-      authorization:{nonce:ethers.ZeroHash,deadline:0,signature:'0x'},
-      priceAttestation:{priceUsdE18:0,observedAt:0,expiresAt:0,signature:'0x'}};
-    const config={name:'Fusion Bankr',symbol:'FB',metadataURI:'ipfs://fixture',salt,maxSupply:cap,
-      seedShares:seed,minCreatorShares:seed-pool+boughtShares,quoteBudget:typed ? 0n : 10n*Q,
-      deadline:(await ethers.provider.getBlock('latest')).timestamp+3600,
-      protocolData:coder.encode([NATIVE_CONFIG],[nativeConfig])};
-    const basket={assets:[quote.target],amounts:[800n*Q],routes:[[]]};
-    const revenue={denominator:10000,accumulation:0,retirement:0,minStrategyQuote:0};
-    await native.configure(W,10000,false,false);
-    return {owner,user,quote,factory,cap,custody,config,basket,revenue,predicted};
-}
-
 const rows=[];
 describe('E1 shared native creation economics (mock price evidence only)',function(){
   this.timeout(180000);
   after(function(){
     if(process.env.E1_REPORT){fs.mkdirSync(path.dirname(process.env.E1_REPORT),{recursive:true});fs.writeFileSync(process.env.E1_REPORT,JSON.stringify({assumptions:'Native purchase output is configured, not a market price or affordability proof. Cash basket isolates launch accounting. Ownership failures remain release blockers.',rows},(_,v)=>typeof v==='bigint'?v.toString():v,2)+'\n');}
   });
-  for(const [venue,fixture] of [['clanker',clankerFixture],['bankr',bankrFixture]]){
+  for(const [venue,fixture] of [['clanker',clankerFixture]]){
     it(`${venue}: cap/refund/rollback pass; full initial ownership remains FAIL`,async()=>{
       const f=await fixture();
       await f.quote.mint(f.owner.address,850n*Q);

@@ -31,38 +31,6 @@
       "referenceFee": 3000,
       "assets": [],
       "executionEnabled": false
-    },
-    "bankr": {
-      "schemaVersion": 1,
-      "venue": "bankr",
-      "chainId": 8453,
-      "settlementToken": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
-      "maxSupply": "1000000000000000000000000000",
-      "deploymentBlock": 0,
-      "contracts": {
-        "factory": "0x0000000000000000000000000000000000000000",
-        "implementation": "0x0000000000000000000000000000000000000000",
-        "adapter": "0x0000000000000000000000000000000000000000",
-        "executor": "0x0000000000000000000000000000000000000000",
-        "guard": "0x0000000000000000000000000000000000000000",
-        "inventory": "0x0000000000000000000000000000000000000000"
-      },
-      "native": {
-        "factory": "0x8cdE4Edb9A51909eef93F102f5Ce1b950769792E",
-        "ledger": "0x7C836e937831Cd5931A1ACbB9117dF9714D7d1F7",
-        "hook": "0xf8Df392d399aF9c1235B02e5df8c56fEdb7978Cc",
-        "settings": "0xdaaee43D50D7b081C6b990eD362E2d4cFc56e1aa",
-        "registry": "0x893Bfef8dD523e9cf28f91498eE305Cbeb37ac80",
-        "poolManager": "0x498581fF718922c3f8e6A244956aF099B2652b2b"
-      },
-      "allowedHooks": [
-        "0x5E320eA6278107968C119942E57d876c5F922AcC",
-        "0xf8Df392d399aF9c1235B02e5df8c56fEdb7978Cc"
-      ],
-      "referenceFee": 3000,
-      "assets": [],
-      "executionEnabled": false,
-      "launchpadId": "0"
     }
   }
 }

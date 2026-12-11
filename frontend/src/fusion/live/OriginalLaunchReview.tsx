@@ -36,6 +36,9 @@ const QUIET_WARNINGS = new Set(["ADDITIONAL_PURCHASE_COST", "FRESH_SIMULATION_RE
 export function OriginalLaunchReview(props: Props) {
   const { backend, snapshot, account, wrongNetwork, form } = props;
   const metadata = useMemo(() => metadataUri(identityMetadata(form)), [form]);
+  // Clanker is the only supported native launch venue; a Bankr deployment is never offered a launch review.
+  if (backend.manifest.venue !== "clanker")
+    return <Alert tone="warning">Native Fusion launches support Clanker only. Existing Bankr portfolios remain available from their market pages.</Alert>;
   if (!account || wrongNetwork || !executionEnabled(backend.manifest) || snapshot.chainId !== backend.manifest.chainId
     || !snapshot.account || !sameAddress(account, snapshot.account) || !sameAddress(snapshot.factory, backend.manifest.contracts.factory))
     return <Alert tone="warning">Connect the review wallet on the configured deployment.</Alert>;
@@ -72,23 +75,15 @@ function LaunchSummary({ backend, snapshot, account, form, assetSymbols, onConfi
         const base = { mode: "withQuote" as const, metadataURI, antiSnipeEnabled: form.antiSnipe === true,
           minimumCreatorShares: formatTokenAmount(targets.minCreatorShares, 18) };
         setProgress({ stage: "validating", message: "Preparing the launch…" });
-        let budget = 0n;
-        let funding = { ...base, reserveBudget: "0" };
-        let next: Review;
-        if (backend.manifest.venue === "bankr") {
-          // The immediate native allocation funds the reserve and creator shares.
-          next = await prepareOriginalLaunch(backend, account, form, funding);
-        } else {
-          const first = await prepareOriginalLaunch(backend, account, form, { ...base, reserveBudget: formatTokenAmount(1n, decimals) });
-          if (!current()) return;
-          const salt = first.plan.nativePlan?.launchConfig.salt;
-          if (!salt) throw new Error("Native launch preparation returned no salt.");
-          setProgress({ stage: "simulating", message: "Quoting the reserve and creator share purchase…" });
-          budget = await quoteLaunchBudget(backend, first.plan, targets.purchaseTarget);
-          if (!current()) return;
-          funding = { ...base, reserveBudget: formatTokenAmount(budget, decimals) };
-          next = await prepareOriginalLaunch(backend, account, form, funding, salt);
-        }
+        const first = await prepareOriginalLaunch(backend, account, form, { ...base, reserveBudget: formatTokenAmount(1n, decimals) });
+        if (!current()) return;
+        const salt = first.plan.nativePlan?.launchConfig.salt;
+        if (!salt) throw new Error("Native launch preparation returned no salt.");
+        setProgress({ stage: "simulating", message: "Quoting the reserve and creator share purchase…" });
+        const budget = await quoteLaunchBudget(backend, first.plan, targets.purchaseTarget);
+        if (!current()) return;
+        const funding = { ...base, reserveBudget: formatTokenAmount(budget, decimals) };
+        const next = await prepareOriginalLaunch(backend, account, form, funding, salt);
         if (!current()) return;
         setProgress({ stage: "simulating", message: "Estimating gas…" });
         const gas = await estimateLaunchGas(backend, next.plan).catch(() => undefined);
@@ -149,7 +144,7 @@ function LaunchSummary({ backend, snapshot, account, form, assetSymbols, onConfi
   const needsApproval = plan?.approvals.some(a => a.allowance < a.amount);
   const shares = (raw: bigint) => `${formatTokenAmount(raw, 18)} ${form.symbol.trim().toUpperCase() || "shares"}`;
   const configuration: Array<[string, string]> = [
-    ["Launch venue", backend.manifest.venue === "bankr" ? "Bankr" : "Clanker"], ["Name", form.name], ["Symbol", form.symbol.trim().toUpperCase()], ["Metadata", metadataURI],
+    ["Launch venue", "Clanker"], ["Name", form.name], ["Symbol", form.symbol.trim().toUpperCase()], ["Metadata", metadataURI],
     ["Initial outstanding shares", form.seed], ["Initial backing per share", `${form.nav} ${symbol}`],
     ["Creator allocation", review ? `${shares(review.creatorShares)} (at least ${shares(review.minCreatorShares)})` : form.creatorShares || "—"],
     ["Buy fee", `${form.buyTax}%`], ["Sell fee", `${form.sellTax}%`],
@@ -169,7 +164,7 @@ function LaunchSummary({ backend, snapshot, account, form, assetSymbols, onConfi
     </dl>
     {review && plan && <dl className="divide-y divide-white/10 border-t border-white/10 pt-2 text-sm">
       {row("Basket backing", `${units(review.backingBudget)} (up to ${units(review.basketCap)})`)}
-      {row(backend.manifest.venue === "bankr" ? "Additional native purchase" : "Reserve and creator share purchase", units(review.budget))}
+      {row("Reserve and creator share purchase", units(review.budget))}
       {review.draft.maxQuote !== undefined && row(`Total ${symbol} cost (maximum)`, units(review.draft.maxQuote), true)}
       {plan.transaction.value > 0n && row("Native launch fee", `${formatTokenAmount(plan.transaction.value, 18)} ETH`)}
       {row("Estimated gas", review.gas === undefined ? "Unavailable at this block"

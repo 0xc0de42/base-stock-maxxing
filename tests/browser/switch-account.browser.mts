@@ -1,3 +1,4 @@
+import { emptyCatalogSnapshot } from "../helpers/catalog-snapshot.mts";
 import { browserPage } from "../helpers/browser-runtime.cts";
 import type { WalletListener } from "../helpers/browser-globals.js";
 import { arrayValue } from "../helpers/assert-values.cts";
@@ -67,6 +68,7 @@ try {
     );
   }, accounts);
   await page.route("**/api/assets?*", emptyCatalogPage);
+  await page.route("**/api/v1/assets?*", emptyCatalogSnapshot);
   await page.goto(origin.href);
   const markets = page.locator("#markets");
   const holdings = markets.getByRole("button", { name: /^My holdings/i });
