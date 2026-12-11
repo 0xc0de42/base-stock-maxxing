@@ -21,7 +21,8 @@ Public Bankr reads do not enable Bankr launches.
 | Active lease | Thirty seconds after a user Fusion read; timer reads do not renew it |
 | Valuation | First registration starts one background pass; subsequent passes start at most once per sixty seconds |
 | Valuation override | `FUSION_VALUATION_INTERVAL_MS`, integer milliseconds from 15,000 through 120,000; invalid configuration is rejected |
-| Clanker, Bankr, Stocks | Independent thirty-second caches; failed slices retry after five seconds |
+| Clanker, Bankr | Independent thirty-second caches with a five-second retry on failure |
+| Stocks | Thirty-second cache of 14 Aero pool observations and Base supplies. The [issuer snapshot](CATALOG-SERVER.md#coinbase-cstocks) changes only on manual import and backend rebuild. |
 | Fusion observation freshness | Original observation time plus configured interval and twenty-second refresh allowance (eighty seconds by default); older canonical marks are explicitly stale |
 | Retained valuation/provider fallback | At most five minutes; failure and reuse never renew an observation timestamp |
 
@@ -56,7 +57,7 @@ network, origin, checkpoint and metric block hashes. Failed validation drops mar
 and a replaced-block read cannot fall back to orphaned data.
 
 External enumeration is bounded to sixteen pages, with twenty rows per paged
-provider response and up to 5,000 Stocks rows. Cooperative scanning stops after
+provider response and 14 curated Stocks rows. Cooperative scanning stops after
 twenty seconds and waiting after thirty-five seconds. Exact Clanker/Bankr address
 lookups use at most ten address searches and one page per address, bounded to twelve
 seconds. Native metrics use four workers and an eight-second scheduling budget;

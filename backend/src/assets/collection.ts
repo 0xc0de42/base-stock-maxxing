@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import { createHash } from "node:crypto";
-import { assetRowSchema, err, none, ok, some, type AssetLoadError, type AssetLoadQuery, type AssetRow, type AssetSource, type AssetSourceHealth, type CatalogSource, type ExecutionContext, type Result } from "@fusion/catalog-contracts";
+import { assetRowSchema, err, none, ok, some, type AssetLoadError, type AssetLoadQuery, type AssetRow, type AssetSource, type AssetSourceHealth, type CatalogSource, type ExecutionContext, type Result, type SourceWarning } from "@fusion/catalog-contracts";
 import { createProviderReader, type ProviderRead, type LaunchHint, type Candidate } from "../catalog/providers";
 import { normalizeCatalog, mergeAssets, qualifyFreshness, markStale, expireFusionObservations } from "./normalize";
 import type { FusionRead, FusionReadError, FusionCollection } from "./fusion";
@@ -25,6 +25,8 @@ export function withinDeadline<T>(operation: Promise<T>, signal: AbortSignal, fa
 }
 type Slice = { rows: AssetRow[]; health: AssetSourceHealth; launchHints?: LaunchHint[]; fusion?: FusionCollection };
 const all: AssetSource[] = ["fusion", "clanker", "bankr", "stocks"];
+const warningReason = ({ code }: SourceWarning): AssetSourceHealth["reason"] =>
+  some(code === "SOURCE_INVALID_DATA" ? "invalid-data" : code === "SOURCE_RATE_LIMITED" ? "rate-limited" : "upstream-failure");
 const unavailable = (source: AssetSource, invalid = false): Slice => ({ rows: [], health: {
   source, status: "unavailable", reason: some(invalid ? "invalid-data" : "upstream-failure"),
   fetchedAtMs: none(), enumeration: "unknown", refresh: "idle",
@@ -50,11 +52,13 @@ export function createAssetCollection(deployments: readonly CollectionDeployment
       const result = await withinDeadline(read(source, { sources: [source], search, sort: "interleaved-discovery", pageSize: 50, cursor: none() }, cursor), deadline,
         err({ source, code: "SOURCE_UNAVAILABLE" as const, retryAtMs: none<number>() }));
       if (result.kind === "error") {
-        failure = some(result.error.code === "SOURCE_INVALID_DATA" ? "invalid-data" : result.error.code === "SOURCE_RATE_LIMITED" ? "rate-limited" : "upstream-failure");
+        failure = warningReason(result.error);
         break;
       }
       fetchedAtMs = some(result.value.fetchedAtMs);
       candidates.push(...result.value.rows.filter(c => !search || c.row.identity.address.toLowerCase() === search));
+      // Identity rows can still be useful when just one market or supply read failed.
+      if (result.value.warning) { failure = warningReason(result.value.warning); break; }
       cursor = result.value.next;
       if (cursor.kind === "none") { enumeration = "complete"; break; }
       if (search) break;

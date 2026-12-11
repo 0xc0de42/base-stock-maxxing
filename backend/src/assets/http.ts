@@ -1,6 +1,6 @@
 import { createAssetLoadServiceV2, type AssetLoadServiceV2 } from "./loadV2";
 import { decodeAssetLoadRequest } from "@fusion/catalog-contracts";
-import { createAssetLoadService, type AssetLoadService } from "./load";
+import { createAssetLoadService, isTrendingPickerQuery, type AssetLoadService } from "./load";
 import { createConfiguredCollection } from "./configured";
 export const LOAD_BODY_LIMIT = 16_384;
 /** Bound bytes before JSON decoding, including chunked requests without Content-Length. */
@@ -31,9 +31,7 @@ export function createAssetLoadHandler(service?: AssetLoadService, mode: "load" 
     const input = await readBoundedJson(request);
     if (mode === "trending" && input.kind === "ok") {
       const decoded = decodeAssetLoadRequest(input.value);
-      if (decoded.kind === "error" || (decoded.value.kind !== "continue" &&
-          (decoded.value.query.view !== "picker" || decoded.value.query.sort !== "provider-trending" ||
-           decoded.value.query.filters.sources.length !== 1 || decoded.value.query.filters.sources[0] !== "clanker"))) {
+      if (decoded.kind === "error" || (decoded.value.kind !== "continue" && !isTrendingPickerQuery(decoded.value.query))) {
         return Response.json({ code: "INVALID_QUERY" }, { status: 400 });
       }
     }

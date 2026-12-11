@@ -30,7 +30,7 @@ import { assetDeployment } from "../assetTable/deployment";
 import { DEFAULT_ASSET_SORT, type AssetSort } from "../assetTable/sorts";
 import { SEARCH_DELAY_MS, useDebouncedValue } from "../assetTable/useDebouncedValue";
 import type { CatalogPickerAsset } from "../catalog/projection";
-import { pickerRows, sourcesForScope, type PickerScope } from "../catalog/selection";
+import { LEGACY_PICK_SCOPES, pickerRows, sourcesForScope, type PickerScope } from "../catalog/selection";
 import type { CatalogDataValue } from "../catalog/snapshot-store";
 import { mergeAsset, TRENDING_COVERAGE } from "../catalog/types";
 import { useCatalog } from "../catalog/useCatalog";
@@ -451,7 +451,10 @@ function CreateFlow({ ctx, onBack, pickScope, setPickScope, query, setQuery, pic
 
   const assets = Object.values(snap.assets).filter((asset) => !isUsd(snap, asset.address));
   const registryKeys = new Set(Object.keys(registry));
-  const catalogRows = [...new Set([...Object.keys(catalogAssets), ...((pickScope === "all" || pickScope === "stocks" || pickScope === "trending") ? Object.keys(configured) : [])])]
+  // Only the curated catalog supplies stock rows. A saved selection or operator label cannot add a stock.
+  const operatorKeys = pickScope === "all" || pickScope === "trending"
+    ? Object.keys(configured).filter(key => configured[key].category !== "stock") : [];
+  const catalogRows = [...new Set([...Object.keys(catalogAssets), ...operatorKeys])]
     .map(key => snap.assets[key]).filter(Boolean);
   const selectedRows = form.picks.map(item => snap.assets[low(item.asset)]).filter(Boolean);
   // Legacy only: the unified picker renders server pages and never merges, filters or sorts them locally.
@@ -952,7 +955,7 @@ function CreateFlow({ ctx, onBack, pickScope, setPickScope, query, setQuery, pic
           <>
             <Section>
               <div id="launch-assets">
-                <p className="mb-3 text-xs text-[#9BA19A]">Base constituent candidates from Clanker, Bankr, stock components and verified Fusion registries. Selection does not grant trading or vault eligibility.</p>
+                <p className="mb-3 text-xs text-[#9BA19A]">{ui.t("table.picker.sourcesNote")}</p>
                 {picker.kind === "unified" ? (
                   <AssetPicker ui={ui} data={picker.data} queryKey={picker.queryKey} lookupQuery={picker.lookupQuery} pickScope={pickScope} setPickScope={setPickScope} query={query} setQuery={setQuery}
                     sort={picker.sort} setSort={picker.setSort} selected={selectedRows} picks={form.picks.length} max={MAX_ASSETS}
@@ -960,7 +963,7 @@ function CreateFlow({ ctx, onBack, pickScope, setPickScope, query, setQuery, pic
                 ) : <>
                 {showCatalog && <CatalogStatus state={picker.catalog.state} sources={picker.catalogQuery.sources} pages={picker.catalog.pages} rows={picker.catalog.rows} repeatedPage={repeatedPage} onRetry={picker.catalog.refresh} />}
                 {pickScope === "trending" && <p className="mb-3 text-xs text-[#9BA19A]">{TRENDING_COVERAGE}</p>}
-                {pickScope === "stocks" && <p className="mb-3 text-xs text-[#9BA19A]">Stock classification comes from Bankr's component catalog. Fusion capability remains unknown until this deployment independently admits and simulates the asset.</p>}
+                {pickScope === "stocks" && <p className="mb-3 text-xs text-[#9BA19A]">{ui.t("table.picker.stocksNote")}</p>}
                 {showRegistry && registryError && <div role="alert" className="mb-3 text-sm text-[#FF9AA6]">{registryError} <button type="button" onClick={ctx.refresh} className="underline">Retry</button></div>}
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
                   <div className="flex items-start gap-2">
@@ -996,7 +999,7 @@ function CreateFlow({ ctx, onBack, pickScope, setPickScope, query, setQuery, pic
                     aria-label={ui.t("launch.sec.assets")}
                     className="flex min-w-0 flex-wrap gap-1"
                   >
-                    {(["all", "selected", "clanker", "bankr", "stocks", "trending", "fusion"] as const).map((id) => (
+                    {LEGACY_PICK_SCOPES.map((id) => (
                       <button
                         key={id}
                         type="button"
@@ -1009,7 +1012,7 @@ function CreateFlow({ ctx, onBack, pickScope, setPickScope, query, setQuery, pic
                         ) : (
                           <Check aria-hidden="true" className="h-3.5 w-3.5" />
                         )}
-                        {id === "fusion" ? "Fusion" : id === "clanker" ? "Clanker" : id === "bankr" ? "Bankr" : id === "stocks" ? "Stocks" : id === "trending" ? "Trending" : ui.t(`launch.pickScope.${id}`)}
+                        {ui.t(`launch.pickScope.${id}`)}
                         {id === "selected" ? (
                           <span className="font-bold">{form.picks.length}</span>
                         ) : null}

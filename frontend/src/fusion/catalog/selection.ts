@@ -2,6 +2,11 @@ import type { AssetInfo } from "../core";
 import { fullDayChange, matchesAsset, mergeCatalogRows, type CatalogSource } from "./types";
 
 export type PickerScope = "all" | "selected" | "clanker" | "bankr" | "stocks" | "trending" | "fusion";
+// Dedicated Bankr browsing is hidden. Existing positions, combined feeds and selected assets stay readable.
+type VisibleScope = Exclude<PickerScope, "bankr">;
+export const UNIFIED_PICK_SCOPES = ["all", "selected", "trending", "clanker", "stocks", "fusion"] as const satisfies readonly VisibleScope[];
+export const LEGACY_PICK_SCOPES = ["all", "selected", "clanker", "stocks", "trending", "fusion"] as const satisfies readonly VisibleScope[];
+
 export function sourcesForScope(scope: PickerScope): CatalogSource[] {
   if (scope === "selected" || scope === "fusion") return [];
   if (scope === "all" || scope === "trending") return ["clanker", "bankr", "stocks"];

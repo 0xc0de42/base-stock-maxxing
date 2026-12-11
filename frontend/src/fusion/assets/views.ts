@@ -1,4 +1,4 @@
-import { assetDestinationQuery, assetLoadQuerySchema, err, ok, type AssetLoadQuery, type AssetRow, type AssetSource, type Result } from "@fusion/catalog-contracts";
+import { assetDestinationQuery, assetDestinationSources, assetLoadQuerySchema, err, ok, type AssetLoadQuery, type AssetRow, type AssetSource, type Result } from "@fusion/catalog-contracts";
 import type { AssetInfo } from "../core";
 import type { PickerScope } from "../catalog/selection";
 
@@ -9,11 +9,11 @@ export type AssetViewQuery = AssetLoadQuery & { executionChainId?: number };
 /** Canonical Base identity is retained even on a local fork; execution context comes from the backend. */
 export function assetViewQuery(deployment: AssetDeploymentScope, view: AssetLoadQuery["view"], search = "", sources?: AssetSource[], sort: AssetLoadQuery["sort"] = "interleaved-discovery"): Result<AssetViewQuery, { code: "INVALID_QUERY" }> {
   if (!/^0x[0-9a-f]{40}$/i.test(deployment.contracts.factory) || /^0x0{40}$/i.test(deployment.contracts.factory) || ![8453, 31337].includes(deployment.chainId)) return err({ code: "INVALID_QUERY" });
-  const parsed = assetLoadQuerySchema.safeParse({ view, scope: { chainId: 8453, deploymentId: deployment.contracts.factory.toLowerCase() }, filters: { search, sources: sources ?? (view === "discover" ? ["fusion"] : ["fusion", "clanker", "bankr", "stocks"]) }, sort });
+  const parsed = assetLoadQuerySchema.safeParse({ view, scope: { chainId: 8453, deploymentId: deployment.contracts.factory.toLowerCase() }, filters: { search, sources: sources ?? assetDestinationSources(view === "discover" ? "discover" : "all") }, sort });
   return parsed.success ? ok({ ...parsed.data, executionChainId: deployment.chainId }) : err({ code: "INVALID_QUERY" });
 }
 export function assetPickerSources(scope: Exclude<PickerScope, "selected">): AssetSource[] {
-  return scope === "trending" ? ["clanker"] : scope === "all" ? ["fusion", "clanker", "bankr", "stocks"] : [scope];
+  return assetDestinationSources(scope);
 }
 /** A picker scope selects its source and default order together. */
 export function assetPickerQuery(deployment: AssetDeploymentScope, scope: Exclude<PickerScope, "selected">, search = "", sort?: AssetLoadQuery["sort"]) {

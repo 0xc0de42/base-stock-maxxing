@@ -16,7 +16,7 @@ function boundedSet<K, V>(map: Map<K, V>, key: K, value: V, limit: number) {
   map.set(key, value);
 }
 function merge(first: CatalogRow, second: CatalogRow): CatalogRow {
-  const priority: Record<CatalogSource, number> = { clanker: 0, bankr: 1, stocks: 2 };
+  const priority: Record<CatalogSource, number> = { stocks: 0, clanker: 1, bankr: 2 };
   const rank = (row: CatalogRow) => Math.min(...row.provenance.map(source => priority[source]));
   if (rank(second) < rank(first)) return merge(second, first);
   const choose = <T extends { status: string }>(a: T, b: T): T => a.status === "unavailable" || a.status === "inapplicable" ? b : a;
@@ -65,7 +65,7 @@ export function createCatalogService(read: ProviderRead = createProviderReader()
         state.started = true; state.next = result.value.next; state.fetchedAtMs = result.value.fetchedAtMs;
         const needle = query.search.toLowerCase();
         state.rows = result.value.rows.filter(({ row }) => !seen.has(identity(row)) && (!needle ||
-          [row.identity.address, row.name, row.symbol, ...(row.provenance.includes("stocks") ? ["stock"] : [])].some(value => value.toLowerCase().includes(needle))));
+          [row.identity.address, row.name, row.symbol, ...(row.provenance.includes("stocks") ? ["cstocks"] : [])].some(value => value.toLowerCase().includes(needle))));
         if (state.rows.length || state.next.kind === "none") {
           coverage.push({ source: state.source, status: "complete", fetchedAtMs: state.fetchedAtMs }); return;
         }

@@ -12,10 +12,18 @@ export const ASSET_DESTINATIONS = ["discover", "all", "trending", "clanker", "ba
 export type AssetDestination = typeof ASSET_DESTINATIONS[number];
 type Scope = AssetLoadQuery["scope"];
 
+export function assetDestinationSources(destination: AssetDestination): AssetSource[] {
+  switch (destination) {
+    case "all": return ["fusion", "clanker", "bankr", "stocks"];
+    case "discover": return ["fusion"];
+    case "trending": return ["clanker", "stocks"];
+    default: return [destination];
+  }
+}
+
 /** These defaults are shared by the initial request and the interactive query cache. */
 export function assetDestinationQuery(scope: Scope, destination: AssetDestination): AssetLoadQuery {
-  const sources: AssetSource[] = destination === "all" ? ["fusion", "clanker", "bankr", "stocks"]
-    : [destination === "discover" ? "fusion" : destination === "trending" ? "clanker" : destination];
+  const sources = assetDestinationSources(destination);
   return { scope, view: destination === "discover" ? "discover" : "picker", filters: { search: "", sources },
     sort: destination === "trending" ? "provider-trending" : "interleaved-discovery" };
 }

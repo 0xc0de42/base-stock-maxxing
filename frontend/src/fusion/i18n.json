@@ -716,8 +716,8 @@
     "table.capNote": "Capability is rechecked in transaction review; rows only name blocked actions.",
     "table.picker.lookupLoading": "Updating selected asset details…",
     "table.picker.lookupFailed": "Selected asset details could not be refreshed ({error}). Your selections are kept.",
-    "table.sort.provider-trending": "Clanker trending",
-    "table.picker.trendingOrder": "Trending uses Clanker's provider ranking.",
+    "table.sort.provider-trending": "Clanker + cStocks",
+    "table.picker.trendingOrder": "Trending alternates between tokens in Clanker’s ranking and Coinbase cStocks sorted by ticker.",
     "table.pager.total": "of {n}",
     "table.pager.end": "end of results",
     "table.pager.unknownTotal": "total unknown",
@@ -748,7 +748,8 @@
     "table.picker.selectedNote": "Selections stay in your draft across pages, sources and refreshes. Metrics show for selected assets in the loaded pages.",
     "table.picker.selectionOrder": "Selection order",
     "table.picker.orderNote": "The server orders the whole snapshot. Metric sorting is not offered until values are comparable across sources.",
-    "table.picker.stocksNote": "Stock classification comes from Bankr's component catalog. Fusion capability remains unknown until this deployment independently admits and simulates the asset."
+    "table.picker.sourcesNote": "Choose Base tokens, cStocks or Fusion portfolios. Fusion checks eligibility during transaction review.",
+    "table.picker.stocksNote": "These are selected Coinbase cStocks paired with USDC on Base."
   },
   "zh": {
     "live.partialMarkets": "部分已注册市场暂时无法读取，持仓信息可能不完整。",
@@ -1467,8 +1468,8 @@
     "table.capNote": "交易审核时会重新检查能力；行内只标注受阻的操作。",
     "table.picker.lookupLoading": "正在更新已选资产详情…",
     "table.picker.lookupFailed": "无法刷新已选资产详情（{error}）。你的选择会保留。",
-    "table.sort.provider-trending": "Clanker 趋势",
-    "table.picker.trendingOrder": "趋势使用 Clanker 的提供方排名。",
+    "table.sort.provider-trending": "Clanker + cStocks",
+    "table.picker.trendingOrder": "“趋势”交替显示按 Clanker 排名的代币和按股票代码字母顺序排列的 Coinbase cStocks。",
     "table.pager.total": "共 {n} 行",
     "table.pager.end": "已到末尾",
     "table.pager.unknownTotal": "总数未知",
@@ -1499,6 +1500,7 @@
     "table.picker.selectedNote": "已选资产会在翻页、切换来源和刷新后保留在草稿中。已加载页面中的已选资产会显示指标。",
     "table.picker.selectionOrder": "选择顺序",
     "table.picker.orderNote": "服务器对整个快照排序。在各来源数值可比之前不提供指标排序。",
-    "table.picker.stocksNote": "股票分类来自 Bankr 的成分目录。在此部署独立准入并模拟该资产之前，其 Fusion 能力仍未知。"
+    "table.picker.sourcesNote": "请选择 Base 代币、cStocks 或 Fusion 投资组合。Fusion 会在交易审核时检查资产资格。",
+    "table.picker.stocksNote": "这里列出的是 Base 上与 USDC 配对的精选 Coinbase cStocks。"
   }
 }

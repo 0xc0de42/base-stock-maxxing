@@ -42,6 +42,7 @@ if(new URLSearchParams(location.search).has('nav-sort')){
 const unavailable=()=>{throw new Error('Mock catalog browser harness never sends transactions')};
 function App(){
  const [selected,setSelected]=useState('clanker');
+ useEffect(()=>{const change=()=>setSelected('bankr');window.addEventListener('fixture-venue-change',change);return()=>window.removeEventListener('fixture-venue-change',change)},[]);
  const [scope,setScope]=useState('dual-browser-fixture');
  useEffect(()=>{const change=()=>setScope('second-wallet-scope');window.addEventListener('fixture-wallet-change',change);return()=>window.removeEventListener('fixture-wallet-change',change)},[]);
  const backends=useMemo(()=>Object.fromEntries(markets.map(m=>[m.venue,{manifest:{venue:m.venue,chainId:8453,settlementToken:quote.address,maxSupply:m.maxSupply.toString(),contracts:{factory:m.factory},assets:[{address:address(104),label:'OPERATOR_ASSET',assetClass:'stock',issuer:'Browser fixture issuer',exactTransferReviewed:true}]},provider:{}}])),[]);
@@ -66,7 +67,7 @@ const bundle = await build({
   jsx: "automatic",
   write: false,
   tsconfig: path.join(root, "tsconfig.json"),
-  define: { "process.env.NODE_ENV": '"development"' },
+  define: { "process.env.NODE_ENV": '"development"', "process.env.NEXT_PUBLIC_UNIFIED_ASSET_DATA": '"false"' },
   plugins: [
     {
       name: "mock-read-only-market-statistics",
@@ -268,7 +269,6 @@ try {
   for (const label of [
     "All",
     "Clanker",
-    "Bankr",
     "Stocks",
     "Trending",
     "Fusion",
@@ -278,7 +278,7 @@ try {
   const table = page.locator("table");
   await expect.poll(() => requests.length).toBe(1);
   assert.equal(requests[0]?.sources?.split(",").length, 3, "blended picker uses one request for all requested sources");
-  await tabs.getByRole("button", { name: "Bankr", exact: true }).click();
+  await expect(tabs.getByRole("button", { name: "Bankr", exact: true })).toHaveCount(0);
   await table.getByText("BANKR_ASSET", { exact: true }).waitFor();
   await table.getByText("BANKR_ASSET", { exact: true }).click();
   await tabs.getByRole("button", { name: "Stocks", exact: true }).click();
@@ -303,17 +303,10 @@ try {
     previousRequests,
     "Selected search must be local",
   );
-  const launchpads = page.getByRole("group", {
-    name: "Launch venue",
-    exact: true,
-  });
-  await launchpads.getByRole("button", { name: "Bankr", exact: true }).click();
-  assert.equal(
-    await launchpads
-      .getByRole("button", { name: "Bankr", exact: true })
-      .getAttribute("aria-pressed"),
-    "true",
-  );
+  // A legacy host can still change deployments. The launch wizard exposes no Bankr selector.
+  await expect(page.getByRole("group", { name: "Launch venue", exact: true })).toHaveCount(0);
+  await page.evaluate(() => window.dispatchEvent(new Event("fixture-venue-change")));
+  await expect(page.getByText(/Native Fusion launches support Clanker only/)).toBeVisible();
   await table.getByText("BANKR_ASSET", { exact: true }).waitFor();
   await table.getByText("STOCK_ASSET", { exact: true }).waitFor();
   assert.equal(
@@ -334,13 +327,13 @@ try {
   await table.getByText("CLANKER_ASSET", { exact: true }).waitFor();
   await table.getByText("BANKR_ASSET", { exact: true }).waitFor();
   await table.getByText("STOCK_ASSET", { exact: true }).waitFor();
-  await table.getByText("OPERATOR_ASSET", { exact: true }).waitFor();
+  await expect(table.getByText("OPERATOR_ASSET", { exact: true })).toHaveCount(0);
   await table.getByText("FUS_CLANKER", { exact: true }).waitFor();
   await table.getByText("FUS_BANKR", { exact: true }).waitFor();
   assert.equal(
     await table.locator("tbody tr").count(),
-    6,
-    "Trending includes stock, operator and registry-only Fusion rows from both venues",
+    5,
+    "Trending includes curated stocks and registry-only Fusion rows from both venues",
   );
   await page.getByText(/Provider ranks are not comparable/).waitFor();
   await capture("trending");
@@ -354,7 +347,7 @@ try {
   await table.getByText("STOCK_ASSET", { exact: true }).waitFor();
   const picker = page.locator("#launch-assets");
   const search = page.getByRole("textbox", { name: "Search assets", exact: true });
-  await tabs.getByRole("button", { name: "Bankr", exact: true }).click();
+  await tabs.getByRole("button", { name: "Clanker", exact: true }).click();
   await search.fill("paged");
   await expect(table.locator("tbody tr")).toHaveCount(20);
   assert.equal(requests.filter(request => request.q === "paged").length, 1, "first page makes one HTTP request");
@@ -366,19 +359,19 @@ try {
   assert.ok(pageRequests[1]?.cursor);
 
   await search.fill("metrics");
-  const shortHistory = table.locator("tbody tr").filter({ hasText: "METRICS_102" });
+  const shortHistory = table.locator("tbody tr").filter({ hasText: "METRICS_101" });
   await expect(shortHistory.locator("td").nth(8)).toHaveText("—");
   await expect(shortHistory.locator("td").nth(9)).toHaveText("0 USD");
   await expect(shortHistory.locator("td").nth(9)).toHaveAttribute("title", /partial coverage/);
   await search.fill("metrics-complete");
-  const fullHistory = table.locator("tbody tr").filter({ hasText: "METRICS-COMPLETE_102" });
+  const fullHistory = table.locator("tbody tr").filter({ hasText: "METRICS-COMPLETE_101" });
   await expect(fullHistory.locator("td").nth(8)).toHaveText("0.0%");
 
   for (const viewport of [{ width: 1440, height: 1100 }, { width: 390, height: 844 }]) {
     await page.setViewportSize(viewport);
     await search.fill("reported-matrix");
-    const reported = table.locator("tbody tr").filter({ hasText: "REPORTED-MATRIX_102" });
-    await expect(reported.locator("td").nth(2)).toContainText("Bankr observation");
+    const reported = table.locator("tbody tr").filter({ hasText: "REPORTED-MATRIX_101" });
+    await expect(reported.locator("td").nth(2)).toContainText("Clanker observation");
     await expect(reported.locator("td").nth(3)).toHaveAttribute("title", address(88));
     await expect(reported.locator("td").nth(4)).not.toHaveText("—");
     for (const [column, amount, hours] of [[5, "0.0%", 1], [6, "+4.0%", 4], [7, "+12.0%", 12], [8, "+24.0%", 24]] as const) {
@@ -391,11 +384,11 @@ try {
     }
     await page.screenshot({ path: `${artifacts}/${viewport.width}-reported-partial.png`, fullPage: true });
     await search.fill("reported-unknown");
-    const unknownHistory = table.locator("tbody tr").filter({ hasText: "REPORTED-UNKNOWN_102" }).locator("td").nth(8);
+    const unknownHistory = table.locator("tbody tr").filter({ hasText: "REPORTED-UNKNOWN_101" }).locator("td").nth(8);
     await expect(unknownHistory).toHaveText("+24.0%");
     await expect(unknownHistory).toHaveAttribute("title", /Coverage of the labelled period is unverified/);
     await search.fill("reported-stale");
-    const staleReported = table.locator("tbody tr").filter({ hasText: "REPORTED-STALE_102" }).locator("td").nth(8);
+    const staleReported = table.locator("tbody tr").filter({ hasText: "REPORTED-STALE_101" }).locator("td").nth(8);
     await expect(staleReported).toContainText("+24.0%");
     await expect(staleReported).toContainText("since launch · stale");
     await expect(staleReported).toHaveAttribute("title", /stale since/i);
@@ -405,7 +398,7 @@ try {
     for (const [index, value] of [[0, "500 USD"], [1, "0 USD"], [2, "200 USD"], [3, "100 USD"], [4, "—"], [5, "—"], [7, "800 USD"]] as const)
       await expect(matrixRow(index).locator("td").nth(10)).toHaveText(value);
     await expect(matrixRow(2).locator("td").nth(10)).toHaveAttribute("title", /stale since/i);
-    await expect(matrixRow(7).locator("td").nth(2)).toContainText("Bankr observation");
+    await expect(matrixRow(7).locator("td").nth(2)).toContainText("Clanker observation");
     for (const [index, value] of [[0, "+10.0%"], [1, "0.0%"], [2, "—"], [3, "—"], [4, "—"], [5, "-5.0%"], [6, "—"], [8, "—"]] as const)
       await expect(matrixRow(index).locator("td").nth(8)).toHaveText(value);
     await expect(matrixRow(2).locator("td").nth(8)).toHaveAttribute("title", /partial coverage/);
@@ -436,11 +429,11 @@ try {
   await expect.poll(() => requests.some(request => request.q === "slow")).toBe(true);
   await capture("loading");
   await search.fill("fresh");
-  await table.getByText("FRESH_102", { exact: true }).waitFor();
+  await table.getByText("FRESH_101", { exact: true }).waitFor();
   releaseSlow?.();
   await page.waitForTimeout(100);
-  await expect(table.getByText("FRESH_102", { exact: true })).toBeVisible();
-  assert.equal(await table.getByText("SLOW_102", { exact: true }).count(), 0, "late old query cannot replace current rows");
+  await expect(table.getByText("FRESH_101", { exact: true })).toBeVisible();
+  assert.equal(await table.getByText("SLOW_101", { exact: true }).count(), 0, "late old query cannot replace current rows");
 
   await search.fill("");
   await tabs.getByRole("button", { name: "All", exact: true }).click();
@@ -497,7 +490,9 @@ try {
   await search.fill("scope-slow");
   await expect.poll(() => requests.some(request => request.q === "scope-slow")).toBe(true);
   await page.evaluate(() => window.dispatchEvent(new Event("fixture-wallet-change")));
-  await page.getByRole("heading", { name: /Community markets/ }).waitFor();
+  // The URL stays on Launch. A new wallet starts at Identity without the previous wallet's picker.
+  await expect(page.locator("#fusion-create-name")).toBeVisible();
+  await expect(picker).toHaveCount(0);
   releaseScopeRead?.();
   await page.waitForTimeout(100);
   assert.equal(await page.getByText("SCOPE-SLOW_101", { exact: true }).count(), 0, "old wallet scope response cannot reopen or populate the picker");
@@ -517,7 +512,7 @@ try {
   assert.deepEqual(await navOrder(), ["Open FUS_BANKR", "Open FUS_CLANKER"]);
   assert.deepEqual(errors, []);
   console.log(
-    `PASS: browser ${browser.version()} — actual FusionView, seven picker tabs, Fusion-only discovery, Bankr/Stocks selection, local selected search, venue-switch retention, Trending includes Stocks/operator candidates and both Fusion registries, exact deposit NAV labels, provider-reported partial/unknown/stale windows and metadata, supply value and fixed-24h display/sorting, failed-refresh warning precedence and retained timestamps, desktop/mobile state matrix, four real-handler HTTP outcomes, one request per page, stale query rejection, blended coverage and mobile fit (deterministic read-only fixtures; no transactions)`,
+    `PASS: browser ${browser.version()} — actual FusionView, six picker tabs, Fusion-only discovery, Bankr/Stocks selection, local selected search, venue-switch retention, Trending includes curated stock candidates and both Fusion registries, exact deposit NAV labels, provider-reported partial/unknown/stale windows and metadata, supply value and fixed-24h display/sorting, failed-refresh warning precedence and retained timestamps, desktop/mobile state matrix, four real-handler HTTP outcomes, one request per page, stale query rejection, blended coverage and mobile fit (deterministic read-only fixtures; no transactions)`,
   );
 } finally {
   await browser?.close();

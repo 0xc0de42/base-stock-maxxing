@@ -88,7 +88,7 @@ export interface AssetInfo {
   statsUnit?: string;
   statsBlock?: number;
   version?: ClankerVersion;
-  source?: "clanker-public-index" | "bankr-public-index" | "bankr-stock-components" | "fusion-registry" | "operator-manifest";
+  source?: "clanker-public-index" | "bankr-public-index" | "stock-catalog" | "fusion-registry" | "operator-manifest";
   trending?: { creator?: string | null; createdAt?: string | null; pair?: string | null; changes?: Array<number | null>; volume?: number | null; liquidity?: number | null };
   address: Address;
   symbol: string;

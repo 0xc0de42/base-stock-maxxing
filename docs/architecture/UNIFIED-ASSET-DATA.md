@@ -2,9 +2,9 @@
 
 The new `POST /api/v1/load` contract is independent of the existing catalog v1
 contract. Legacy catalog callers retain their existing meanings during rollout.
-Stock-token pricing and Bankr historical returns are follow-up integrations for
-3.1. Their metrics use `integration-missing`; directory labels and launch sentinel
-zeroes do not establish a price. A valid reported zero volume remains a value.
+The [cStocks snapshot](CATALOG-SERVER.md#coinbase-cstocks) supplies stock identities.
+Stock-token pricing and Bankr historical returns remain unavailable where
+no market observation exists. A valid reported zero volume remains a value.
 
 Identity uses source chain plus address. Only configured deployments resolve
 execution context; browser requests cannot select arbitrary forks or RPC URLs.
@@ -23,15 +23,15 @@ observations; caching never rewrites their timestamps.
 | Metric | Eligible sources in priority order | Freshness threshold | Basis |
 | --- | --- | --- | --- |
 | Token market price | Clanker, Bankr | 60 seconds | Provider-reported USD market price |
-| Stock-token price | None until pricing adapter | — | Underlying equity cannot substitute |
+| Stock-token price | DEX Screener for 14 direct Aero CL10 pools | 60 seconds | USD price per cStock |
 | Fusion deposit unit value | Consistent-block registry/collateral valuation | Valuation interval + 20 seconds (80 seconds default) | Complete USDC NAV per share |
-| Returns | Compatible primary-value history; Clanker provider claims | 60 seconds | Requested windows with explicit actual coverage |
-| Supply value | Clanker, Bankr; Fusion calculation | 60 seconds market, valuation interval + 20 seconds Fusion | Provider unknown supply; Fusion total raw shares |
-| Volume 24h | Clanker, Bankr | 60 seconds | Reported USD trading volume and venue scope |
+| Returns | Compatible primary-value history, Clanker and cStock provider claims | 60 seconds | Requested windows with explicit actual coverage |
+| Supply value | Clanker, Bankr, cStock and Fusion calculations | 60 seconds market, valuation interval + 20 seconds Fusion | Provider unknown supply, verified cStock supply or Fusion total raw shares |
+| Volume 24h | Clanker, Bankr, cStock pool | 60 seconds | Reported USD trading volume and venue scope |
 | Holders | Clanker where reported; otherwise unavailable | 5 minutes | Positive-balance addresses only |
 | Backing | Fusion consistent-block collateral valuation | Valuation interval + 20 seconds | USDC, complete or explicitly partial |
 | Backing 7d | Retained complete Fusion backing history | 30 seconds latest sample | Same deployment, currency and valuation method |
-| Identity and creator metadata | Verified Fusion registry, Stocks directory, Clanker, Bankr | 5 minutes | Preserve reported creator role |
+| Identity and creator metadata | Verified Fusion registry, Stocks directory, Clanker, Bankr | Stocks use the bundled snapshot date. Other sources use 5 minutes | Preserve reported creator role |
 
 Fusion calculated supply valuation uses ERC-20 `totalSupply` as a decimal raw
 string with share decimals, at the same number/hash as collateral reads. Multiply
@@ -96,7 +96,8 @@ The scanner uses the timestamp of the already verified block header when sorting
 against provider assets. Missing dates sort last and identity breaks ties.
 Registration order survives valuation refreshes. Discovery rotates
 Fusion, Clanker, Bankr and Stocks queues, skipping already emitted identities and
-exhausted queues. Sort order describes the bounded materialized collection;
+exhausted queues. Stocks alone defaults to case-insensitive ticker order
+with address as the tie-breaker. Sort order describes the bounded materialized collection;
 partial enumeration is never represented as a complete upstream ordering. No
 metric sorts are advertised. Total is unknown if requested sources are incomplete
 or unavailable. Pagination exhausts the materialized snapshot even if upstream
@@ -110,7 +111,7 @@ A backend process configures at most eight deployment collections. Materializati
 is coalesced independently per deployment and source. Fusion caches last five
 seconds; external slices last thirty seconds. Observation timestamps are preserved.
 Registration and valuation progress separately; see [source refresh policy](SOURCE-REFRESH.md). Each external source enumerates at most 16 upstream pages in one
-refresh (20 provider rows/page; the Stocks directory has a separate 5,000-row
+refresh (20 provider rows/page; the curated Stocks source has a separate 14-row
 bound). Remaining pages produce `partial` enumeration. Three external sources
 read concurrently and independently; a failed source cannot erase another
 source's data. No unbounded retry loop runs inside a request. Revisions hash the
@@ -261,25 +262,20 @@ getters are reread on valuation passes so URI changes invalidate artwork.
 
 ## Trending asset endpoint
 
-`POST /api/v1/assets/trending` accepts the existing asset-load request union.
-Initial and refresh requests use view `picker`, sources `["clanker"]` and sort
-`provider-trending`, plus the configured scope and optional search string.
-Continuation sends the returned snapshot ID and page cursor to the same endpoint.
-The response uses the unified row contract and 50-row pages with three initial
-pages. Trending snapshots have their own cursor store and share the underlying
-collection/cache with normal loads.
+The L2 picker uses `POST /api/v1/load` v2. Its Trending destination requests
+`picker`, `provider-trending` and `["clanker", "stocks"]`. The backend applies
+the search before pagination. It preserves the first occurrence of each ranked
+Clanker address and alternates one Clanker row with one cStock in ticker order.
+Shared addresses take their Clanker slot once, with issuer identity metadata.
+Remaining rows from either source fill the tail. Stocks have no implied
+performance rank. If one source fails, the other stays usable with partial
+coverage. The default Stocks query contains only `stocks`.
 
-Ranking follows the order returned by Clanker's trending feed across collected
-provider pages. Deduplication retains the first occurrence. Search filters that
-sequence before pagination. A snapshot freezes its rank order, including during
-replay. Refresh may change ranking. Source health and enumeration coverage
-continue to describe partial enumeration or retained stale results. The data
-revision includes rank order. Bankr, Stocks and Fusion have no compatible
-provider rank in this endpoint. Requests for these source scopes are rejected.
-
-The Next proxy exposes the same path. `createAssetClient(fetch,
-"/api/v1/assets/trending")` supports it, and `useAssetData` selects it for a
-`provider-trending` query. L2 component integration must restore Trending, build
-that Clanker query, and retain the server's rank order. Switching back to another
-scope must restore a supported sort for that scope. Source controls remain
-independent of the stock-price and Bankr-history enrichment work.
+Snapshot replay preserves order and revisions signal membership or ranking
+changes. Initial v2 picker reads return one 50-row page, followed by up to
+three pages of lookahead. The separate unversioned
+`POST /api/v1/assets/trending` endpoint accepts either the mixed query or
+the original Clanker-only query. It retains its own cursor namespace and
+three-page initial buffer. Other source combinations are rejected for
+provider trending. The optional legacy picker keeps its older blended
+discovery order and reads cStock identities through the catalog backend.

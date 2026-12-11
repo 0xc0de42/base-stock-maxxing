@@ -25,7 +25,7 @@ export interface CatalogStatus {
 }
 export const SOURCE_NAMES: Record<CatalogSource, string> = { clanker: "Clanker", bankr: "Bankr", stocks: "Stocks" };
 
-export const TRENDING_COVERAGE = "Blended discovery across Clanker, Bankr, Stocks and Fusion: Clanker's ranked feed, newest Bankr launches and stock components are interleaved. Provider ranks are not comparable; operator candidates and registry-only Fusion portfolios are unranked additions. Use the volume sort to order loaded rows with reported USD data. This is not a market-wide ranking.";
+export const TRENDING_COVERAGE = "Trending interleaves Clanker's ranked feed, recent Bankr launches and Coinbase cStocks. Provider ranks are not comparable. Operator candidates and registry-only Fusion portfolios are unranked additions. Sort by volume to order loaded rows with reported USD data.";
 
 /** Lowercase addresses are local map keys only after the chain is pinned. */
 export function assetId(asset: Pick<AssetInfo, "address" | "chainId">): string {
@@ -69,7 +69,8 @@ export function mergeCatalogRows(groups: AssetInfo[][], interleave = false): Ass
 
 export function matchesAsset(asset: AssetInfo, query: string): boolean {
   const needle = query.trim().toLowerCase();
-  return !needle || [asset.address, asset.symbol, asset.name, asset.category, asset.trending?.creator]
+  return !needle || [asset.address, asset.symbol, asset.name, asset.category, asset.trending?.creator,
+    asset.sources?.includes("stocks") ? "cstocks" : undefined]
     .some(value => value?.toLowerCase().includes(needle));
 }
 

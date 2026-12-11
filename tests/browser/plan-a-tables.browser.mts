@@ -177,7 +177,8 @@ try {
   if (firstRowVisibility.rowTop !== undefined && firstRowVisibility.headerBottom !== undefined && firstRowVisibility.rowTop < firstRowVisibility.headerBottom - 1)
     findings.push('Initial first row overlaps the sticky table header');
   assert.deepEqual((await page.locator('th').allTextContents()).map(value => value.trim()), ['#', 'Asset', 'Unit value', '24h', 'Volume 24h', 'Supply value']);
-  for (const name of ['Trending', 'Clanker', 'Bankr', 'Stocks', 'Fusion', 'All']) {
+  await expect(page.getByRole('button', { name: 'Bankr', exact: true })).toHaveCount(0);
+  for (const name of ['Trending', 'Clanker', 'Stocks', 'Fusion', 'All']) {
     const before = Date.now();
     await page.getByRole('button', { name, exact: true }).click();
     await page.waitForTimeout(500);

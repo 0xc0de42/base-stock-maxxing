@@ -123,7 +123,8 @@ test("trending preserves provider rank through buffering, search, refresh and re
 });
 
 test("trending endpoint validates scope and isolates continuation from normal load", async () => {
-  const read = async () => ok({ ...collection([row(2), row(1)]), clankerRanking: [row(2).identity.address, row(1).identity.address] });
+  const read = async () => ok({ ...collection([row(2), row(1), row(3, "stocks")], [health("clanker"), health("stocks")]),
+    clankerRanking: [row(2).identity.address, row(1).identity.address] });
   const normal = createAssetLoadService(read);
   const trending = createAssetLoadHandler(createAssetLoadService(read), "trending");
   const server = createCatalogServer(undefined, createAssetLoadHandler(normal), trending);
@@ -138,7 +139,13 @@ test("trending endpoint validates scope and isolates continuation from normal lo
     const response = await fetch(url, { method: "POST", body: JSON.stringify(request) });
     assert.equal(response.status, 200);
     const body = await response.json();
-    assert.equal(body.pages[0].rows[0].identity.address, row(2).identity.address);
+    assert.deepEqual(body.pages[0].rows, [row(2), row(1)]);
+    const scoped = (sources: AssetSource[]) => ({ ...request, query: { ...request.query, filters: { search: "", sources } } });
+    const mixed = await fetch(url, { method: "POST", body: JSON.stringify(scoped(["clanker", "stocks"])) });
+    assert.equal(mixed.status, 200);
+    assert.deepEqual((await mixed.json()).pages[0].rows, [row(2), row(3, "stocks"), row(1)]);
+    assert.equal((await fetch(url, { method: "POST", body: JSON.stringify(scoped(["clanker", "bankr"])) })).status, 400);
+    assert.equal((await fetch(url, { method: "POST", body: JSON.stringify(scoped(["stocks"])) })).status, 400);
     assert.equal((await normal({ kind: "continue", snapshotId: body.snapshotId, cursor: body.pages[0].cursor })).status, 409);
     assert.equal((await fetch(url, { method: "POST", body: JSON.stringify({ kind: "initial", query }) })).status, 400);
     const ordinary = await normal({ kind: "initial", query });

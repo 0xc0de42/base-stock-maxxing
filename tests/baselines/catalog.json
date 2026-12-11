@@ -8,6 +8,7 @@
     "backend.test",
     "catalog.test",
     "client.test",
+    "cstocks.test",
     "deployment-selection.test",
     "exhaustive.test",
     "fusion-images.test",
@@ -20,6 +21,13 @@
     {
       "file": "aggregation.test",
       "name": "a final wave interrupted mid-read gets a fresh deposit valuation budget",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "aggregation.test",
+      "name": "a partial stock response keeps fresh fields, ages missing marks and expires old values in load V2",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -132,6 +140,13 @@
     {
       "file": "aggregation.test",
       "name": "schema-normalized fork execution survives collection and load equality checks",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "aggregation.test",
+      "name": "stock market metrics keep the paired market, measured supply, and returns together across merged sources",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -272,6 +287,20 @@
     {
       "file": "asset-load-v2.test",
       "name": "v2 stops hydration at its work deadline and ignores late completions",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "asset-load-v2.test",
+      "name": "v2 Trending keeps Clanker ranks and alternates unique cStocks in ticker order before paging",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "asset-load-v2.test",
+      "name": "v2 Trending preserves available results and reports incomplete coverage when either source fails",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -671,6 +700,76 @@
     {
       "file": "client.test",
       "name": "superseded query, wallet scope and disposed reads cannot overwrite current rows",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "cstocks.test",
+      "name": "foreign pools, reversed assets, duplicate pairs and missing fields never replace independent observations",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "cstocks.test",
+      "name": "issuer import declines incomplete, wrong-chain, inconsistent, malformed and rate-limited updates",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "cstocks.test",
+      "name": "issuer import follows page tokens, preserves decimals, and checks positive-supply membership independently",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "cstocks.test",
+      "name": "issuer metadata wins address collisions while Clanker provenance survives",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "cstocks.test",
+      "name": "one verified pair batch and one Base multicall fill all L2 metrics across concurrent stock views",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "cstocks.test",
+      "name": "only the reviewed 14 Aero CL10 pairs can enter the embedded catalog, including after a refresh",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "cstocks.test",
+      "name": "stock admission rejects malformed snapshots atomically and deduplicates by contract, never by ticker",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "cstocks.test",
+      "name": "the embedded issuer list keeps the exact issued Base contracts and never imports trading permissions or marks",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "cstocks.test",
+      "name": "When market feeds fail, Stocks keeps local search and continuation across both APIs with the original source date",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "cstocks.test",
+      "name": "wrong chain and stale block headers cannot supply token valuation",
       "nesting": 0,
       "skip": false,
       "todo": false

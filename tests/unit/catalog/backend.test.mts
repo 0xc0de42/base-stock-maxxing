@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { decodeCatalogResponse, err, none, ok, some, type CatalogSource, type SourceWarning } from "../../../packages/catalog-contracts/src/index.ts";
 import { populatedRow } from "../../../packages/catalog-contracts/src/fixtures.ts";
 import { createCatalogHandler, createCatalogService } from "../../../backend/src/catalog/service.ts";
+import { readCStocks } from "../../../backend/src/catalog/cstocks.ts";
 import { createProviderReader, decodeCandidate, type Candidate, type ProviderRead } from "../../../backend/src/catalog/providers.ts";
 const warning = (source: CatalogSource): SourceWarning => ({ source, code: "SOURCE_UNAVAILABLE", retryAtMs: none() });
 const candidate = (id: number, source: CatalogSource = "clanker"): Candidate => ({ row: { ...populatedRow,
@@ -132,8 +133,12 @@ test("Clanker and stock fixtures retain provider provenance and missing metrics"
     if (price.status === "stale") { assert.equal(price.value.amount, 0); assert.equal(price.context.source, "clanker"); assert.deepEqual(price.context.measuredAtMs, some(Date.parse(measured))); }
     const change = clanker.value.row.change; if (change.status === "stale") { assert.equal(change.value.amount, -2); assert.equal(change.value.interval.coverage, "unknown"); }
   }
-  const stock = decodeCandidate("stocks", { address: bankr.tokenAddress, isStock: true, symbol: "STK", depth2PctUsd: 42 }, fetched);
-  assert.equal(stock.kind, "ok"); if (stock.kind === "ok") { assert.equal(stock.value.row.volume.status, "unavailable"); assert.equal(stock.value.row.price.status, "unavailable"); }
+  const stocks = readCStocks();
+  assert.equal(stocks.kind, "ok");
+  const stock = stocks.value.rows[0].row;
+  assert.deepEqual(stock.provenance, ["stocks"]);
+  assert.equal(stock.volume.status, "unavailable");
+  assert.equal(stock.price.status, "unavailable");
 });
 test("filtered provider continuations are scanned before declaring a complete empty result", async () => {
   let calls = 0;
@@ -336,8 +341,10 @@ test("live Clanker fields retain creator, launch and all provider windows withou
   if (bankrMetadata.kind !== "ok") return assert.fail("Bankr launcher metadata must decode");
   assert.deepEqual(bankrMetadata.value.row.creator, some(bankr.tokenAddress));
   assert.deepEqual(bankrMetadata.value.row.launchedAtMs, some(Date.parse(bankr.deployedAt)));
-  const stock = decodeCandidate("stocks", { address: bankr.tokenAddress, isStock: true, symbol: "STK", priceSource: "chainlink", depth2PctUsd: 42 }, fetched);
-  if (stock.kind !== "ok") return assert.fail("Stock shape must decode");
-  assert.equal(stock.value.row.price.status, "unavailable");
-  assert.deepEqual(stock.value.row.reportedChanges, []);
+  const stocks = readCStocks();
+  assert.equal(stocks.kind, "ok");
+  const stock = stocks.value.rows[0].row;
+  assert.equal(stock.price.status, "unavailable");
+  assert.deepEqual(stock.reportedChanges, []);
+  assert.deepEqual(stock.launchedAtMs, none(), "First mint is not a provider deployment timestamp");
 });

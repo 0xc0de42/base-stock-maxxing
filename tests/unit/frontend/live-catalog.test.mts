@@ -1,8 +1,12 @@
 import { marketFixture } from "../../helpers/fixtures.cts";
+import { err, none, ok, type CatalogRow } from "@fusion/catalog-contracts";
+import { createCatalogHandler, createCatalogService } from "../../../backend/src/catalog/service.ts";
+import { pickerCatalogAsset, pickerCatalogQuery } from "../../../frontend/src/fusion/create/picker.ts";
 import { present } from "../../../scripts/lib/values.cts";
 import type { AssetInfo } from "../../../frontend/src/fusion/core.ts";
-import { arrayValue } from "../../helpers/assert-values.cts";
+import { arrayValue, recordValue, stringValue } from "../../helpers/assert-values.cts";
 type LoadedModules = {
+  "../../../frontend/app/api/assets/route.ts": typeof import("../../../frontend/app/api/assets/route.ts");
   "../../../frontend/src/fusion/catalog/types.ts": typeof import("../../../frontend/src/fusion/catalog/types.ts");
   "../../../frontend/src/fusion/catalog/selection.ts": typeof import("../../../frontend/src/fusion/catalog/selection.ts");
   "../../../frontend/src/fusion/catalog/client.ts": typeof import("../../../frontend/src/fusion/catalog/client.ts");
@@ -33,13 +37,14 @@ async function load<K extends keyof LoadedModules>(
   )(module, module.exports);
   return module.exports;
 }
-const [types, selection, client, bankr, h0, registry] = await Promise.all([
+const [types, selection, client, bankr, h0, registry, route] = await Promise.all([
   load("../../../frontend/src/fusion/catalog/types.ts"),
   load("../../../frontend/src/fusion/catalog/selection.ts"),
   load("../../../frontend/src/fusion/catalog/client.ts"),
   load("../../../frontend/src/fusion/live/venues/bankr-index.ts"),
   load("../../../frontend/src/fusion/live/h0.ts"),
   load("../../../frontend/src/fusion/registryAssets.ts"),
+  load("../../../frontend/app/api/assets/route.ts"),
 ]);
 const address = (n: BigNumberish) => getAddress(toBeHex(n, 20));
 const now = 1_800_000_000_000;
@@ -130,6 +135,8 @@ test("identity dedup merges provenance and keeps stock classification independen
 });
 
 test("selected search uses retained metadata without remote sources and full-day filters exclude unknown periods", () => {
+  assert.deepEqual(selection.UNIFIED_PICK_SCOPES, ["all", "selected", "trending", "clanker", "stocks", "fusion"]);
+  assert.deepEqual(selection.LEGACY_PICK_SCOPES, ["all", "selected", "clanker", "stocks", "trending", "fusion"]);
   const selected = [
     asset(1, "bankr", { symbol: "ALPHA" }),
     asset(2, "clanker", { symbol: "BETA" }),
@@ -463,32 +470,96 @@ test("Bankr decoding rejects other chains/providers and does not treat unpriced 
   assert.equal(bankr.decodeBankrAsset({ ...row, poolId: "0x01" }), undefined);
 });
 
-test("stock component eligibility is never Fusion eligibility or Bankr launch identity", () => {
-  const stock = bankr.decodeStockAsset({
-    address: address(5),
-    symbol: "EXAMPLE",
-    isStock: true,
-    eligible: true,
-    depth2PctUsd: 100_000,
-  });
-  assert.equal(stock!.category, "stock");
-  assert.equal(stock!.launchVenue, undefined);
-  assert.equal(stock!.capability!.inKind, "unknown");
-  assert.equal(stock!.capability!.quote, "unknown");
-  assert.equal(stock!.marketCap, undefined);
-  assert.equal(
-    bankr.decodeStockAsset({
-      address: address(5),
-      symbol: "STOCK",
-      isStock: false,
-    }),
-    undefined,
-  );
+function stockRow(index: number): CatalogRow {
+  const missing = { status: "unavailable", reason: "not-reported" } as const;
+  return {
+    identity: { chainId: 8453, address: address(index) },
+    execution: { kind: "source-chain" },
+    name: `Stock ${index}`, symbol: `EXAMPLE${index}`, provenance: ["stocks"],
+    logoUrl: none(), creator: none(), launchedAtMs: none(), reportedChanges: [],
+    price: missing, volume: missing, change: missing, supply: missing, supplyValueUsd: missing,
+  };
+}
+
+test("legacy stocks and trending request stock candidates without granting a venue or eligibility", () => {
+  for (const scope of ["stocks", "trending"] as const) {
+    const query = pickerCatalogQuery(scope, " EXAMPLE ");
+    assert.equal(query.search, "EXAMPLE");
+    assert.deepEqual(query.sources, scope === "stocks" ? ["stocks"] : ["clanker", "bankr", "stocks"]);
+    assert.equal(query.sort, scope === "stocks" ? "newest" : "interleaved-discovery");
+    const stock = pickerCatalogAsset(stockRow(5), 8453);
+    assert.deepEqual(selection.pickerRows(scope, [stock], [], [], query.search, noFilters), [stock]);
+    assert.deepEqual(selection.pickerRows(scope, [stock], [], [], "cStocks", noFilters), [stock]);
+    assert.equal(types.matchesAsset(asset(6, "operator", { category: "stock" }), "cStocks"), false);
+    assert.equal(stock.category, "stock");
+    assert.equal(stock.launchVenue, undefined);
+    assert.deepEqual(stock.capability, { inKind: "unknown", quote: "unknown" });
+    assert.equal(stock.marketCap, undefined);
+    assert.equal(stock.change, undefined);
+  }
 });
 
-test("public readers use bounded fixed official endpoints and carry partial coverage", async (context) => {
-  const calls: URL[] | { searchParams: { get: (arg0: string) => unknown } }[] =
-    [];
+test("legacy stock pages use only the backend catalog and preserve opaque continuations", async (context) => {
+  const backend = createCatalogHandler(createCatalogService(async () => ok({
+    rows: [1, 2].map(index => ({ row: stockRow(index), launchedAtMs: none() })),
+    fetchedAtMs: now, next: none(),
+  })));
+  const calls: URL[] = [];
+  context.mock.method(globalThis, "fetch", async (input: URL, init: RequestInit) => {
+    calls.push(input);
+    return backend(new Request(input, init));
+  });
+  const request = (cursor = "") => route.GET(new Request(
+    `https://frontend.test/api/assets?source=stocks&q=EXAMPLE&sortBy=trending&limit=1${cursor}`,
+  ));
+  const first = recordValue(await (await request()).json());
+  assert.equal(first.source, "stocks");
+  assert.equal(first.observedAt, now);
+  const asset = recordValue(arrayValue(first.assets)[0]);
+  assert.equal(asset.symbol, "EXAMPLE1");
+  assert.equal(asset.source, "stock-catalog");
+  assert.equal(asset.category, "stock");
+  assert.deepEqual(asset.sources, ["stocks"]);
+  assert.equal(asset.launchVenue, undefined);
+  assert.deepEqual(asset.capability, { inKind: "unknown", quote: "unknown" });
+  const cursor = stringValue(first.nextCursor);
+  const last = recordValue(await (await request(`&cursor=${encodeURIComponent(cursor)}`)).json());
+  assert.equal(recordValue(arrayValue(last.assets)[0]).symbol, "EXAMPLE2");
+  assert.equal(last.nextCursor, null);
+  assert.equal((await request("&cursor=expired")).status, 409);
+  assert.equal(calls.length, 3);
+  assert.equal(calls[1].searchParams.get("cursor"), cursor);
+  for (const url of calls) {
+    assert.equal(url.pathname, "/api/v1/assets");
+    assert.equal(url.searchParams.get("sources"), "stocks");
+    assert.equal(url.searchParams.get("q"), "EXAMPLE");
+    assert.equal(url.searchParams.get("sort"), "interleaved-discovery");
+    assert.equal(url.searchParams.get("limit"), "1");
+  }
+});
+
+test("legacy stocks mark cached reads incomplete and surface backend outages", async (context) => {
+  let clock = now;
+  const backend = createCatalogHandler(createCatalogService(async source => clock === now
+    ? ok({ rows: [{ row: stockRow(1), launchedAtMs: none() }], fetchedAtMs: now, next: none() })
+    : err({ source, code: "SOURCE_UNAVAILABLE", retryAtMs: none() }), () => clock));
+  context.mock.method(globalThis, "fetch", async (input: URL, init: RequestInit) =>
+    backend(new Request(input, init)));
+  const request = () => route.GET(new Request("https://frontend.test/api/assets?source=stocks"));
+  assert.equal(recordValue(await (await request()).json()).incomplete, false);
+  clock += 11_000;
+  const fallback = recordValue(await (await request()).json());
+  assert.equal(fallback.incomplete, true);
+  assert.equal(fallback.observedAt, now);
+  assert.equal(arrayValue(fallback.assets).length, 1);
+  clock += 300_000;
+  const unavailable = await request();
+  assert.equal(unavailable.status, 502);
+  assert.equal(recordValue(await unavailable.json()).assets, undefined);
+});
+
+test("Bankr launch discovery keeps its bounded public endpoint and partial coverage", async (context) => {
+  const calls: URL[] = [];
   context.mock.method(
     globalThis,
     "fetch",
@@ -508,35 +579,22 @@ test("public readers use bounded fixed official endpoints and carry partial cove
       assert.equal(init.redirect, "error");
       assert.equal(init.method, undefined);
       assert.equal(init.headers["X-API-Key"], undefined);
-      if (url.pathname === "/launches")
-        return Response.json({
-          launches: [],
-          nextCursor: null,
-          incomplete: { code: "INDEX_UNAVAILABLE", chains: ["base"] },
-        });
+      assert.equal(url.pathname, "/launches");
       return Response.json({
-        components: Array.from({ length: 25 }, (_, i) => ({
-          address: address(100 + i),
-          isStock: true,
-          eligible: true,
-          symbol: `ST${i}`,
-        })),
+        launches: [],
+        nextCursor: null,
+        incomplete: { code: "INDEX_UNAVAILABLE", chains: ["base"] },
       });
     },
   );
-  const launches = await bankr.searchBankrAssets("review-test", { limit: 20 });
+  const response = await route.GET(new Request("https://frontend.test/api/assets?source=bankr&q=review-test"));
+  assert.equal(response.status, 200);
+  const launches = recordValue(await response.json());
   assert.equal(launches.incomplete, true);
+  assert.equal(calls.length, 1);
   assert.equal(calls[0].searchParams.get("provider"), "bankr_v4");
   assert.equal(calls[0].searchParams.get("visibility"), "all");
-  const first = await bankr.searchStockAssets("", { limit: 20 });
-  assert.equal(first.assets.length, 20);
-  assert.equal(first.nextCursor, "stocks:20");
-  const last = await bankr.searchStockAssets("", {
-    cursor: first.nextCursor,
-    limit: 20,
-  });
-  assert.equal(last.assets.length, 5);
-  assert.equal(last.nextCursor, null);
+  assert.equal(calls[0].searchParams.get("limit"), "20");
 });
 
 test("Fusion discovery excludes every external catalog row and retains verified timestamp and venue", () => {

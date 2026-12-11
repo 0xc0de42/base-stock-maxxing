@@ -13,3 +13,12 @@ downloaded from CoinGecko's pump.fun category. Each image's source token, origin
 URL, ranking snapshot, and checksum are listed in `frontend/config/demo-images.json`.
 Artwork belongs to its respective creators; inclusion in this local demo does
 not imply affiliation with or endorsement by those projects.
+
+## cStock directory and logos
+
+The [Coinbase Tokenized Stocks API](https://docs.base.org/sdks/tokenized-stocks/api-reference/list-tokenized-stocks)
+supplies the stock directory. Each PNG in `frontend/public/cstocks/` is an
+unchanged copy of an issuer-provided icon for identification in the picker.
+The filename is its SHA-256 digest. The original URL appears in the matching
+entry of `backend/src/catalog/cstocks.json`. Company names, logos and
+trademarks belong to their respective owners.

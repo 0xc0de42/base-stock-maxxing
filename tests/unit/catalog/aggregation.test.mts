@@ -1,7 +1,7 @@
 import { BASE_CLANKER_DEPLOYMENTS } from "../../../packages/catalog-domain/src/clanker-deployments.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { none, ok, err, assetRowSchema, assetDestinationQuery, decodeAssetLoadHttpResponseV2 } from "@fusion/catalog-contracts";
+import { none, ok, err, some, assetRowSchema, assetDestinationQuery, decodeAssetLoadHttpResponseV2, type CatalogRow } from "@fusion/catalog-contracts";
 import { decodeCandidate, type ProviderRead } from "../../../backend/src/catalog/providers.ts";
 import { createAssetCollection } from "../../../backend/src/assets/collection.ts";
 import { createAssetLoadServiceV2 } from "../../../backend/src/assets/loadV2.ts";
@@ -38,6 +38,77 @@ test("provider normalization retains zero volume and unpriced launch absence", (
   const unpriced = normalizeCatalog(bankr(null).row, scope.deploymentId, execution);
   assert.equal(unpriced.valuation.primary.status, "unavailable"); assert.equal(unpriced.volume24h.status, "unavailable");
   assert.equal(decimal(1e-18), "0.000000000000000001"); assert.equal(decimal(1e21), "1000000000000000000000");
+});
+function stockRow(fetchedAtMs: number): CatalogRow {
+  const identity = { chainId: 8453, address };
+  const market = { source: "stocks", fetchedAtMs, measuredAtMs: none(), block: none() } as const;
+  const measured = { ...market, block: some({ number: "25", hash: block.hash }), measuredAtMs: some(fetchedAtMs - 1000) };
+  const interval = { startMs: fetchedAtMs - 86_400_000, endMs: fetchedAtMs, coverage: "unknown" } as const;
+  return {
+    identity, execution, symbol: "TESTc", name: "Test", creator: none(), logoUrl: none(), provenance: ["stocks"], launchedAtMs: none(),
+    price: { status: "available", context: market, value: { amount: 125, unit: "USD" } },
+    volume: { status: "available", context: market, value: { amount: 0, unit: "USD", interval } },
+    change: { status: "available", context: market, value: { amount: -0.75, unit: "percentage-points", interval } },
+    reportedChanges: [{ status: "available", context: market, value: { amount: -0.75, unit: "percentage-points", coverage: "unknown", windowHours: 24 } }],
+    supply: { status: "available", context: measured, value: { raw: "200000000", decimals: 8, currency: identity } },
+    supplyValueUsd: { status: "available", context: measured, value: { amount: 250, unit: "USD" } },
+  };
+}
+test("stock market metrics keep the paired market, measured supply, and returns together across merged sources", () => {
+  const candidate = stockRow(90_000_000);
+  const stock = normalizeCatalog(candidate, scope.deploymentId, execution);
+  assert.equal(stock.valuation.primary.status, "available");
+  assert.equal(stock.valuation.primary.value.amount, "125");
+  assert.equal(stock.valuation.primary.value.valuationMethod, "Aerodrome CL10 · DEX Screener");
+  assert.equal(stock.returns["24h"].status, "available");
+  assert.equal(stock.returns["24h"].value.amount, "-0.75");
+  assert.equal(stock.returns["24h"].value.coverage, "unknown");
+  assert.equal(stock.volume24h.status, "available");
+  assert.equal(stock.volume24h.value.amount, "0");
+  assert.deepEqual(stock.volume24h.value.venues, ["Aerodrome CL10"]);
+  assert.equal(stock.supplyValue.status, "available");
+  assert.equal(stock.supplyValue.context.derivation.kind, "derived");
+  assert.deepEqual(stock.supplyValue.value, { amount: "250", currency: "USD", basis: "total-supply",
+    supply: { currency: candidate.identity, decimals: 8, raw: "200000000" }, block: { number: "25", hash: block.hash } });
+  const other = normalizeCatalog(bankr(1).row, scope.deploymentId, execution);
+  if (other.valuation.primary.status === "available") other.valuation.primary.context.fetchedAtMs = 100_000_000;
+  const [merged] = mergeAssets([other, stock]);
+  assert.deepEqual(merged, { ...stock, provenance: ["stocks", "bankr"] });
+  assert(assetRowSchema.safeParse(merged).success);
+  const withoutSupply = normalizeCatalog({ ...candidate, supply: { status: "unavailable", reason: "provider-failed" } }, scope.deploymentId, execution);
+  assert.deepEqual(withoutSupply.supplyValue, { status: "unavailable", reason: "incomplete-valuation" });
+});
+test("a partial stock response keeps fresh fields, ages missing marks and expires old values in load V2", async () => {
+  const start = 90_000_000;
+  let time = start;
+  const read: ProviderRead = async source => {
+    const row = stockRow(time);
+    if (time > start) row.volume = { status: "unavailable", reason: "provider-failed" };
+    return ok({ rows: [{ row, launchedAtMs: none() }], next: none(), fetchedAtMs: time,
+      ...(time > start && { warning: { source, code: "SOURCE_RATE_LIMITED" as const, retryAtMs: none<number>() } }) });
+  };
+  const collection = createAssetCollection([{ ...scope, execution, fusion: async () => err({ code: "RPC_UNAVAILABLE" }) }], read, () => time);
+  const service = createAssetLoadServiceV2(collection, () => time);
+  const load = async () => {
+    const result = decodeAssetLoadHttpResponseV2(await service({ version: 2, kind: "query", query: assetDestinationQuery(scope, "stocks") }));
+    assert.equal(result.kind, "ok");
+    assert.equal(result.value.status, 200);
+    assert.equal(result.value.body.kind, "query");
+    const { pages, sources } = result.value.body.snapshot;
+    assert.equal(pages[0].rows.length, 1);
+    return { row: pages[0].rows[0], health: sources[0] };
+  };
+  assert.equal((await load()).health.status, "healthy");
+  time += 31_000;
+  const { row, health } = await load();
+  assert.equal(health.status, "stale");
+  assert.deepEqual(health.reason, some("rate-limited"));
+  assert.equal(row.valuation.primary.status, "available");
+  assert.equal(row.valuation.primary.context.fetchedAtMs, time);
+  assert.equal(row.volume24h.status, "stale");
+  assert.equal(row.volume24h.context.fetchedAtMs, start);
+  time += 300_000;
+  assert.deepEqual((await load()).row.volume24h, { status: "unavailable", reason: "upstream-failure" });
 });
 test("registry identity keeps NAV and USD alternative from duplicate provider", () => {
   const [row] = mergeAssets([normalizeCatalog(bankr(1).row, scope.deploymentId, execution), fusion([10_000_000n])]);

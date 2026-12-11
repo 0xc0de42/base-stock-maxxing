@@ -77,7 +77,8 @@ test("v2 bootstrap delivers fixed, shared destinations and rejects corrupt dicti
   if (decoded.kind === "error" || decoded.value.kind !== "bootstrap") assert.fail();
   const trending = decoded.value.destinations.trending;
   if (trending.status !== "ready") assert.fail();
-  assert.deepEqual(trending.snapshot.pages[0].rows.map(r => r.identity.address), [address(201), address(200)]);
+  assert.deepEqual(trending.snapshot.query.filters.sources, ["clanker", "stocks"]);
+  assert.deepEqual(trending.snapshot.pages[0].rows.map(r => r.identity.address), [address(201), address(400), address(200)]);
   for (const change of ["missing", "scope", "duplicate", "cycle", "gap", "other query"]) {
     const altered: Initial = structuredClone(raw.body);
     const entry = altered.destinations.discover;
@@ -92,6 +93,64 @@ test("v2 bootstrap delivers fixed, shared destinations and rejects corrupt dicti
       case "other query": snapshot.query.sort = "name"; break;
     }
     assert.equal(decodeAssetLoadResponseV2(altered).kind, "error", change);
+  }
+});
+
+test("v2 Trending keeps Clanker ranks and alternates unique cStocks in ticker order before paging", async () => {
+  const stocks = [row(81, "stocks"), row(82, "stocks"), row(83, "stocks"), row(84, "stocks")];
+  stocks[0].metadata.symbol = "TSLAc";
+  stocks[1].metadata.symbol = "NVDAc";
+  stocks[2].metadata.symbol = "nvdac";
+  stocks[3].metadata.symbol = "AAPLc";
+  stocks[3].provenance.push("clanker");
+  const tokens = Array.from({ length: 53 }, (_, i) => row(i + 1));
+  const current = data([...stocks].reverse().concat(tokens, row(90, "bankr"), row(91, "fusion")));
+  current.clankerRanking = [address(53), address(52), address(84), address(53), ...tokens.slice(0, 51).reverse().map(r => r.identity.address)];
+  const service = createAssetLoadServiceV2(async () => ok(current));
+  const trending = assetDestinationQuery(scope, "trending");
+  const snapshot = await first(service, trending);
+  assert.deepEqual(snapshot.total, some(57));
+  assert.deepEqual(snapshot.capabilities.supportedSorts, ["provider-trending"]);
+  if (snapshot.nextCursor.kind !== "some") assert.fail();
+  const continuation = await load(service, { version: 2, kind: "continue", query: trending, snapshotId: snapshot.snapshotId,
+    cursor: snapshot.nextCursor.value, count: 1 });
+  if (continuation.kind !== "continue") assert.fail();
+  const result = [...snapshot.pages[0].rows, ...continuation.snapshot.pages[0].rows];
+  assert.deepEqual(result.slice(0, 7).map(r => r.identity.address), [53, 82, 52, 83, 84, 81, 51].map(address));
+  assert.deepEqual(result.filter(r => r.provenance.includes("clanker")).map(r => r.identity.address),
+    [...new Set(current.clankerRanking)]);
+  assert.equal(new Set(result.map(r => r.identity.address)).size, 57);
+
+  const search = async (text: string) => (await first(service, { ...trending, filters: { ...trending.filters, search: text } })).pages[0].rows;
+  assert.deepEqual(await search("  nVdA  "), [stocks[1], stocks[2]]);
+  assert.deepEqual(await search("cStocks"), [stocks[3], stocks[1], stocks[2], stocks[0]]);
+  assert.deepEqual(await search(address(81)), [stocks[0]]);
+  const stocksQuery = assetDestinationQuery(scope, "stocks");
+  assert.deepEqual((await first(service, stocksQuery)).pages[0].rows, [stocks[3], stocks[1], stocks[2], stocks[0]]);
+  assert.deepEqual((await first(service, { ...stocksQuery, sort: "name" })).pages[0].rows, stocks);
+
+  current.rows.reverse();
+  assert.equal((await check(service, snapshot, [address(81)])).status, "unchanged");
+  current.rows.push(row(85, "stocks"));
+  current.dataRevision = "more-stocks";
+  assert.equal((await check(service, snapshot, [address(81)])).status, "replacement");
+});
+
+test("v2 Trending preserves available results and reports incomplete coverage when either source fails", async () => {
+  const trending = assetDestinationQuery(scope, "trending");
+  for (const survivor of ["stocks", "clanker"] as const) {
+    const available = row(1, survivor);
+    const current = data([available]);
+    const unavailable = survivor === "stocks" ? "clanker" : "stocks";
+    current.sources = [health(survivor), { ...health(unavailable), status: "unavailable", reason: some("upstream-failure"), enumeration: "unknown" }];
+    if (survivor === "stocks") delete current.clankerRanking;
+    const service = createAssetLoadServiceV2(async () => ok(current));
+    const snapshot = await first(service, trending);
+    assert.deepEqual(snapshot.pages[0].rows, [available]);
+    assert.deepEqual(snapshot.total, none());
+    assert.equal(snapshot.sources.find(s => s.source === unavailable)?.status, "unavailable");
+    current.sources[0].status = "unavailable";
+    assert.equal((await service({ version: 2, kind: "query", query: trending })).status, 503);
   }
 });
 
@@ -251,6 +310,7 @@ test("v2 ignores rolling Bankr fetch windows and delivers only the corrected row
   const rows = Array.from({ length: 50 }, (_, i) => bankrInput(i + 1));
   const read = createAssetCollection([{ ...scope, chainId: 8453, execution,
     fusion: async () => ok({ rows: [], execution, enumeration: "complete", fetchedAtMs: time }) }], async source => {
+    assert.equal(source, "bankr");
     const candidates = rows.map(input => {
       const result = decodeCandidate(source, input, time);
       if (result.kind === "error") assert.fail(JSON.stringify(result.error));

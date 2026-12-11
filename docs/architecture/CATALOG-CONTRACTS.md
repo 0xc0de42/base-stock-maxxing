@@ -134,7 +134,7 @@ refresh begins a new first-page traversal.
 full row alongside picker metadata. It only projects an available,
 complete 24-hour percentage-point change. The required `supplyValueUsd` observation
 preserves provider-reported USD supply valuation separately from raw token supply.
-Available Clanker/Bankr valuation projects into `AssetInfo.catalogMetrics.supplyValueUsd`
+Available Clanker, Bankr or cStock valuation projects into `AssetInfo.catalogMetrics.supplyValueUsd`
 with its original fetch/measurement timestamps for the existing minimum-cap filter.
 Stale and unavailable valuations remain absent from that legacy projection.
 
@@ -159,8 +159,7 @@ times when needed. Stale reports retain stale treatment. Do not feed these claim
 into `AssetInfo.change` or `trending.changes`, whose fixed-day interpretation still
 requires a complete 24-hour interval. The full claims remain available through
 `CatalogPickerAsset.catalogRow.reportedChanges`. Empty arrays mean no reported
-window, not zero return. Stocks carrying only `priceSource` and `depth2PctUsd`
-still have unavailable prices/returns; neither field is a USD price.
+window, not zero return. The cStock reader joins issuer identities to pool-specific USD marks and provider-reported 24h changes.
 
 Page validation binds row provenance to requested sources and every available/stale
 observation source to both requested sources and the row provenance. Missing metrics remain absent. It never

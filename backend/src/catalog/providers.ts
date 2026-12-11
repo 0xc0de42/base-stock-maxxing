@@ -1,3 +1,4 @@
+import { createStockReader } from "./cstockMarket";
 import { isAddress, ZeroAddress } from "ethers";
 import { BASE_CLANKER_DEPLOYMENTS } from "../../../packages/catalog-domain/src/clanker-deployments";
 import { catalogRowSchema, err, none, ok, some, type CatalogQuery, type CatalogRow, type CatalogSource,
@@ -6,7 +7,7 @@ import { decodeClankerIdentity, decodeProviderIdentity } from "../../../packages
 
 export interface LaunchHint { token: string; factory: string; txHash: string }
 export interface Candidate { launchHint?: LaunchHint; row: CatalogRow; launchedAtMs: Option<number> }
-export interface ProviderPage { rows: Candidate[]; next: Option<string>; fetchedAtMs: number }
+export interface ProviderPage { rows: Candidate[]; next: Option<string>; fetchedAtMs: number; warning?: SourceWarning }
 export type ProviderRead = (source: CatalogSource, query: CatalogQuery, cursor: Option<string>) => Promise<Result<ProviderPage, SourceWarning>>;
 const record = (value: unknown): Record<string, unknown> | undefined =>
   typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
@@ -19,7 +20,7 @@ const missing = { status: "unavailable", reason: "not-reported" } as const;
 const warning = (source: CatalogSource, code: SourceWarning["code"] = "SOURCE_INVALID_DATA", retryAtMs: Option<number> = none()): SourceWarning => ({ source, code, retryAtMs });
 
 /** Reuse the legacy deployment/chain checks, but retain zero values and actual fetch times. */
-export function decodeCandidate(source: CatalogSource, value: unknown, fetchedAtMs: number): Result<Candidate, SourceWarning> {
+export function decodeCandidate(source: "clanker" | "bankr", value: unknown, fetchedAtMs: number): Result<Candidate, SourceWarning> {
   const input = record(value);
   if (!input) return err(warning(source));
   const decoded = decodeProviderIdentity(source, value);
@@ -33,7 +34,7 @@ export function decodeCandidate(source: CatalogSource, value: unknown, fetchedAt
     const change = market?.[`priceChangePercent${hours}h`];
     if (change != null && (typeof change !== "number" || !Number.isFinite(change))) return err(warning(source));
   }
-  const creatorFields = source === "clanker" ? [input.admin, input.msg_sender] : source === "bankr" ? [input.launcher] : [];
+  const creatorFields = source === "clanker" ? [input.admin, input.msg_sender] : [input.launcher];
   for (const creator of creatorFields) {
     if (creator != null && (typeof creator !== "string" || !isAddress(creator))) return err(warning(source));
   }
@@ -168,17 +169,18 @@ export function createProviderReader(fetcher: typeof fetch = fetch, now: () => n
     void operation.finally(() => pending.delete(url));
     return operation;
   };
+  const stocks = createStockReader(url => read("stocks", url), fetcher, now);
   return async (source, query, cursor) => {
+    if (source === "stocks") return cursor.kind === "some" ? err(warning(source)) : stocks();
     const params = new URLSearchParams(source === "clanker" ? { chainId: "8453", type: "all", includeMarket: "true", includeUser: "true", limit: "20", sortBy: query.sort === "newest" ? "deployed-at" : "trending", sort: "desc" }
       : { chain: "base", provider: "bankr_v4", visibility: "all", limit: "20" });
     if (query.search) params.set("q", query.search);
-    if (cursor.kind === "some" && source !== "stocks") params.set("cursor", cursor.value);
-    const url = source === "stocks" ? "https://api.bankr.bot/indexes/components?chain=base&kind=stocks"
-      : source === "clanker" ? `https://www.clanker.world/api/tokens?${params}` : `https://api.bankr.bot/launches?${params}`;
+    if (cursor.kind === "some") params.set("cursor", cursor.value);
+    const url = source === "clanker" ? `https://www.clanker.world/api/tokens?${params}` : `https://api.bankr.bot/launches?${params}`;
     const result = await read(source, url); if (result.kind === "error") return result;
-    const body = record(result.value.body), values = source === "stocks" ? body?.components : source === "clanker" ? body?.data : body?.launches;
-    if (!body || !Array.isArray(values) || values.length > (source === "stocks" ? 5000 : 20) || body.incomplete === true || body.partial === true) return err(warning(source));
-    const next = source === "stocks" ? null : source === "clanker" ? body.cursor : body.nextCursor;
+    const body = record(result.value.body), values = source === "clanker" ? body?.data : body?.launches;
+    if (!body || !Array.isArray(values) || values.length > 20 || body.incomplete === true || body.partial === true) return err(warning(source));
+    const next = source === "clanker" ? body.cursor : body.nextCursor;
     // Bankr explicitly uses null for exhaustion. A missing field cannot prove the feed ended.
     if (source === "bankr" && next === undefined) return err(warning(source));
     if (next != null && (typeof next !== "string" || !next || next.length > 4096 || (cursor.kind === "some" && next === cursor.value))) return err(warning(source));

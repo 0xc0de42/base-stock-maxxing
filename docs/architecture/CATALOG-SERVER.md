@@ -49,14 +49,14 @@ after five seconds. Root supervision terminates the sibling process if either ex
 
 Unknown/repeated parameters, duplicate sources and unsupported sort values return
 400 `INVALID_QUERY`. Provider ranking requires one source: Clanker trending rank,
-Bankr launch order or stock component order. Blended discovery rotates the source
+Bankr launch order or the bundled cStock directory order. Blended discovery rotates the source
 order across small pages and interleaves each source's fetched rows. Newest orders
 available candidates by reported launch time, placing unknown times last. Neither
 newest nor discovery promises a market-wide ranking: coverage is limited to the
 requested public feeds and fetched windows. Stocks have no launch timestamp in the
 current adapter. A sorted feed is not a portfolio registry.
 
-The adapter fetches batches of at most 20 launch rows and at most 5,000 stock rows.
+The adapter fetches batches of at most 20 launch rows. The bundled list has a 5,000-contract limit.
 The server checks matching itself and scans up to four provider pages when a batch
 has no matching, unseen rows. A non-exhausted bounded scan reports a source failure,
 not a successful no-match result. A response may contain fewer rows than `limit`;
@@ -66,10 +66,96 @@ work. Provider `partial`/`incomplete` flags and malformed pages are failed cover
 never a fabricated complete result.
 
 Rows merge by source chain and lowercase address, never symbol. For duplicates in
-the loaded window Clanker, Bankr, then Stocks priority owns identity/presentation and each
-available metric; lower-priority sources fill unavailable metrics and add provenance.
+the issuer directory takes precedence for stock metadata. Clanker precedes Bankr.
+Other sources can fill missing metrics and add provenance.
 Each metric retains its own source and timestamps. Already-emitted identities are
 suppressed on later pages. Late provider duplicates do not rewrite earlier pages.
+
+## Coinbase cStocks
+
+The L2 picker uses exactly the following Base USDC markets, regardless of daily
+TVL rankings. Stocks, Trending, All and selection lookups share this source.
+
+| Symbol | Stock contract | Aero CL10 pool |
+| --- | --- | --- |
+| AAPLc | `0xb200000000000000000000C2e324d24d7eEcd1fb` | `0xF5FCB9CDAFcE67d50AfEf298F88E709d2B946BA6` |
+| AMDc | `0xB2000000000000000000000d8Ce462E99ee7A47B` | `0x138Cb591C4A7D854D796E1906af8228d84CB7642` |
+| AMZNc | `0xb200000000000000000000d9192b6B456483C2E8` | `0x532e0F46d1e528507FC9454d5847C231f23bDDf6` |
+| ANTc | `0xb20000000000000000000016e38FD364d271Ba28` | `0x599C4225FE90214795a0be228D20d7680f8CED15` |
+| GOOGLc | `0xb2000000000000000000002D0BA3164cc74f58B7` | `0x16c70F04C3080a127486Cdf5a4C33c066bBF47C3` |
+| METAc | `0xb2000000000000000000008bC8786B856E61707C` | `0xd072410fa13D242e1d53721Bcf7AF02e3455DC96` |
+| MSFTc | `0xB200000000000000000000Ab99cFa739E253872B` | `0x2740C0faAb738F6e346e545fDE02aEF9B1A01ee7` |
+| MSTRc | `0xb2000000000000000000004884b426556b92883d` | `0x66DCd42E6314B287110922AE36cB2a8bdEECc153` |
+| MUc | `0xb200000000000000000000Fd2f87532B90095211` | `0x41e21950362B1014bC629252ecFFF8fcA5F1646C` |
+| NVDAc | `0xb20000000000000000000078ee7ce2fE4908108C` | `0xF668e21993f0ACd7ab00BB1cFbAeD0df28A3C8EC` |
+| PLTRc | `0xb2000000000000000000007d16372840dF4dAbbe` | `0xA0473ceD0cd1bfB857e3E04B5FA4b6aF18C5e44d` |
+| SNDKc | `0xb200000000000000000000397293Cb8cda9a10c5` | `0x2836e062a3fe75943a7F4A552E2365b98E414E75` |
+| SPCXc | `0xb2000000000000000000007b9fcbd005511aCBd5` | `0x880dB7Dda4407D99508574E680d067D1164B3cFE` |
+| TSLAc | `0xb2000000000000000000001e800a7f5189430cD0` | `0x7A33000372f3F028f074182CCb9d16cBEEfBF920` |
+
+The [current Aero factory](https://raw.githubusercontent.com/dromos-labs/metadex-slipstream-public/main/deployment-addresses/cl-base.json)
+is `0x9CB220581b91b0C83223012FE69688b92aD07a76`. The reviewed pool file
+`backend/src/catalog/cstockPools.json` records the factory, Base chain 8453,
+native USDC and tick spacing 10. The fee can vary. At Base block 69033650,
+each factory `getPool(USDC, stock, 10)` matched its recorded address, each pool
+reported the expected factory, token0 USDC and token1 stock, and each had positive
+in-range liquidity. Repeat those checks before changing a binding. Trading or
+redemption still requires independent deployment and transaction checks.
+
+### Market data
+
+The backend embeds the selected issuer identities from `backend/src/catalog/cstocks.json`.
+It does not enumerate markets, read the Coinbase directory or call Bankr for stock
+data at runtime. One [DEX Screener pairs request](https://docs.dexscreener.com/api/reference)
+uses the comma-separated pool addresses at `/latest/dex/pairs/base/{pairIds}`.
+Only matching chain, venue, unique pool address, stock contract and USDC quote
+are admitted. Name and ticker come from the issuer. Neither pool order nor
+symbol controls identity.
+
+| Picker column | Observation |
+| --- | --- |
+| Asset | Local issuer name, ticker, Base address and content-addressed icon |
+| Unit value | Pool-specific `priceUsd` |
+| 24h | `priceChange.h24` in percentage points |
+| Volume 24h | The pool’s `volume.h24` in USD, counted once |
+| Supply value | Raw Base token `totalSupply()` divided by 10^8, multiplied by the pool price in USD |
+
+The provider reports h24 windows without a completeness guarantee. The table
+shows “coverage unknown” for those windows. Missing fields stay unavailable,
+and a returned zero remains valid. The USD mark describes one token. The
+issuer’s UI multiplier only affects the display of share equivalents. The supply
+value describes the cStock issuance on Base and differs from the public company's
+market capitalization, pool liquidity and provider circulating supply estimates.
+
+The supply reader uses `CSTOCKS_BASE_RPC_URL` or `https://mainnet.base.org`.
+This backend-only endpoint must support B20 reads and canonical block-hash
+selectors. Even a local demo reads stock statistics from Base mainnet. An
+`eth_getBlockByNumber` header and a Multicall3 `eth_call` at its hash give
+the chain ID and all 14 raw supplies in two requests. The supply read has an
+eight-second deadline and rejects headers more than 60 seconds from local time.
+A failed supply read leaves the other three metrics available.
+
+The stock reader coalesces requests and caches successful windows for 30 seconds.
+The unified load collection can reuse qualified stale fields for up to five
+minutes during an outage. A partial window prompts a five-second retry. A cold
+outage still leaves searchable identity rows. The Stocks tab keeps alphabetical
+order. The Bankr tab is hidden in both picker versions. Other combined feeds
+and existing positions keep Bankr compatibility.
+
+### Maintenance and tests
+
+Run `npm run refresh:cstocks` to update identity metadata manually.
+This separate maintenance command reads the [Coinbase directory](https://docs.base.org/sdks/tokenized-stocks/api-reference/list-tokenized-stocks)
+and its positive-supply subset to validate issuer data, then filters by the 14
+reviewed addresses before saving JSON or fetching icons. A missing contract,
+changed ticker, unexpected decimals, unissued token or invalid pool list fails
+the refresh. The previous JSON remains intact. A normal rebuild never expands
+the list. Review both files and the local icons, build and restart the services.
+
+Run `npm run test:catalog` and `npm run build`. Against a configured running app,
+`npm run test:cstocks` checks the real provider logic, picker, exact market
+bindings and selection flow with deterministic upstream responses. The
+compatibility API `GET /api/assets?source=stocks` uses the same list.
 
 ## Continuations and bounds
 
@@ -133,11 +219,9 @@ rows and the upstream continuation; malformed identities or market data fail the
 Provider-reported `marketCap` (Clanker) and `marketCapUsd` (Bankr) become the explicit
 `supplyValueUsd` USD observation, including legitimate zero and measurement freshness.
 This is reported supply valuation, not a claim of circulating market capitalization.
-Bankr and stock adapters reuse their existing admission-independent identity
-checks. Market mapping operates on validated unknown payloads, preserves zero
+The Bankr adapter validates launch identities. The Stocks adapter validates the issuer snapshot. Market mapping operates on validated unknown payloads, preserves zero
 price/volume, and treats Bankr's null-price/null-cap zero-volume sentinel as missing.
-A missing metric is unavailable. Stock depth is not liquidity or volume. No raw
-supply is invented. Clanker measurement timestamps remain distinct from fetch
+Missing metrics are unavailable. The cStock market reader enriches local identities from the 14 pinned pools. Clanker measurement timestamps remain distinct from fetch
 times, and observations older than two minutes are marked stale. Bankr has no
 reported measurement time. Cached provider bodies retain their original fetch
 time. Reported 24-hour statistics carry unknown historical completeness, or partial

@@ -13,17 +13,33 @@ const sorts = ["interleaved-discovery", "newest", "name"] as const;
 export interface Snapshot { response: Omit<AssetLoadResponse, "pages" | "nextCursor" | "exhausted">; rows: AssetRow[]; cursors: string[]; }
 const identity = (row: AssetRow) => `${row.identity.chainId}:${row.identity.address.toLowerCase()}`;
 const compare = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
+const bySymbol = (a: AssetRow, b: AssetRow) =>
+  compare(a.metadata.symbol.toLowerCase(), b.metadata.symbol.toLowerCase()) || compare(identity(a), identity(b));
+
+/** Keep the original Clanker-only query available for existing callers. */
+export function isTrendingPickerQuery({ view, sort, filters: { sources } }: AssetLoadQuery): boolean {
+  return view === "picker" && sort === "provider-trending" && sources.includes("clanker") &&
+    sources.every(source => source === "clanker" || source === "stocks");
+}
+
 function orderedRows({ rows, clankerRanking = [], registrationPositions }: AssetCollection, query: AssetLoadQuery): AssetRow[] {
   const needle = query.filters.search.trim().toLowerCase();
   const selected = rows.filter(row => (query.view !== "discover" || row.classification === "fusion-portfolio") &&
     row.provenance.some(source => query.filters.sources.includes(source)) &&
-    (!needle || [row.identity.address, row.metadata.name, row.metadata.symbol, ...(row.classification === "stock-token" ? ["stock"] : [])].some(value => value.toLowerCase().includes(needle))));
+    (!needle || [row.identity.address, row.metadata.name, row.metadata.symbol, ...(row.classification === "stock-token" ? ["cstocks"] : [])].some(value => value.toLowerCase().includes(needle))));
   if (query.sort === "provider-trending") {
-    const positions = new Map(clankerRanking.map((address, index) => [address.toLowerCase(), index]));
-    return selected.filter(row => positions.has(row.identity.address.toLowerCase()))
-      .sort((a, b) => (positions.get(a.identity.address.toLowerCase()) ?? 0) - (positions.get(b.identity.address.toLowerCase()) ?? 0));
+    const byAddress = new Map(selected.filter(row => row.provenance.includes("clanker"))
+      .map(row => [row.identity.address.toLowerCase(), row]));
+    const ranked = clankerRanking.flatMap(address => byAddress.get(address.toLowerCase()) ?? []);
+    // Reserve dual-listed identities for their Clanker slot so the stock queue cannot promote them.
+    const reserved = new Set(ranked.map(identity));
+    const stocks = query.filters.sources.includes("stocks")
+      ? selected.filter(row => row.provenance.includes("stocks") && !reserved.has(identity(row))).sort(bySymbol) : [];
+    return interleave([ranked, stocks]);
   }
+  const stocksOnly = query.filters.sources.length === 1 && query.filters.sources[0] === "stocks";
   selected.sort((a, b) => {
+    if (stocksOnly && query.sort === "interleaved-discovery") return bySymbol(a, b);
     if (query.sort === "name") return compare(a.metadata.name.toLowerCase(), b.metadata.name.toLowerCase()) || compare(identity(a), identity(b));
     if (query.sort === "newest") {
       const first = registrationPositions?.get(a.identity.address.toLowerCase());
@@ -40,6 +56,10 @@ function orderedRows({ rows, clankerRanking = [], registrationPositions }: Asset
   if (query.sort !== "interleaved-discovery") return selected;
   const sources: AssetSource[] = ["fusion", "clanker", "bankr", "stocks"];
   const queues = sources.filter(source => query.filters.sources.includes(source)).map(source => selected.filter(row => row.provenance.includes(source)));
+  return interleave(queues);
+}
+
+function interleave(queues: AssetRow[][]): AssetRow[] {
   const result: AssetRow[] = [], seen = new Set<string>();
   const offsets = queues.map(() => 0);
   while (true) {
@@ -76,15 +96,15 @@ export function invalidData(sources: AssetView["sources"]): AssetLoadError {
 /** Same ordering and coverage rules on both sides of the migration. */
 export async function readAssetView(read: CollectionRead, query: AssetLoadQuery): Promise<Result<AssetView, AssetLoadError>> {
   const trending = query.sort === "provider-trending";
-  if (trending && (query.view !== "picker" || query.filters.sources.length !== 1 || query.filters.sources[0] !== "clanker"))
-    return err({ code: "UNSUPPORTED_SORT" });
+  if (trending && !isTrendingPickerQuery(query)) return err({ code: "UNSUPPORTED_SORT" });
   const collection = await read(query.scope, query.filters.sources);
   if (collection.kind === "error") return collection;
   const { execution, clankerRanking, dataRevision } = collection.value;
   const sources = query.filters.sources.map(source => collection.value.sources.find(health => health.source === source) ??
     { source, status: "unavailable" as const, reason: some("integration-missing" as const), fetchedAtMs: none<number>(), enumeration: "unknown" as const, refresh: "idle" as const });
   if (sources.every(s => s.status === "unavailable")) return err({ code: "ASSETS_UNAVAILABLE", sources });
-  if (trending && clankerRanking === undefined) return err({ code: "UNSUPPORTED_SORT" });
+  if (trending && clankerRanking === undefined && sources.some(s => s.source === "clanker" && s.status !== "unavailable"))
+    return err({ code: "UNSUPPORTED_SORT" });
   const rows = orderedRows(collection.value, query);
   if (rows.length > ROW_LIMIT || new Set(rows.map(identity)).size !== rows.length ||
       rows.some(row => !isDeepStrictEqual(row.execution, execution) || row.identity.chainId !== query.scope.chainId ||

@@ -368,6 +368,13 @@
     },
     {
       "file": "live-catalog.test",
+      "name": "Bankr launch discovery keeps its bounded public endpoint and partial coverage",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-catalog.test",
       "name": "blended trending alternates source order and does not merge proprietary ranks",
       "nesting": 0,
       "skip": false,
@@ -403,6 +410,27 @@
     },
     {
       "file": "live-catalog.test",
+      "name": "legacy stock pages use only the backend catalog and preserve opaque continuations",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-catalog.test",
+      "name": "legacy stocks and trending request stock candidates without granting a venue or eligibility",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-catalog.test",
+      "name": "legacy stocks mark cached reads incomplete and surface backend outages",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-catalog.test",
       "name": "provider filters and sorting inspect loaded candidates before display slicing",
       "nesting": 0,
       "skip": false,
@@ -410,21 +438,7 @@
     },
     {
       "file": "live-catalog.test",
-      "name": "public readers use bounded fixed official endpoints and carry partial coverage",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-catalog.test",
       "name": "selected search uses retained metadata without remote sources and full-day filters exclude unknown periods",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-catalog.test",
-      "name": "stock component eligibility is never Fusion eligibility or Bankr launch identity",
       "nesting": 0,
       "skip": false,
       "todo": false

@@ -47,12 +47,16 @@ snapshot responses. The proxy forwards no browser cookies or credentials. The
 shared request matching helpers live in catalog-contracts, independently of the
 browser client.
 
+The v2 bootstrap and the interactive L2 Trending query now share the same
+Clanker and Stocks source list. Deploy matching frontend and backend builds
+together because existing clients validate exact bootstrap query bindings.
+
 ## Retained entry points
 
 | Entry point | Current consumers and compatibility |
 | --- | --- |
 | `POST /api/v1/load` | Unified asset data modules; supports unversioned rollback callers and v2 callers concurrently. |
-| `POST /api/v1/assets/trending` | Node and Next retain the existing unversioned contract. Picker, Clanker-only scope and provider-trending sort are required. Search preserves provider order. The route owns a separate v1 snapshot/cursor namespace, so ordinary load and v2 cursors cannot be reused here. Reads and ranking logic are shared with load. |
+| `POST /api/v1/assets/trending` | Node and Next retain the existing unversioned contract. Picker and provider-trending sort are required. Clanker-only requests preserve rank. Clanker plus Stocks alternates ranked tokens with alphabetical cStocks. The route owns a separate v1 snapshot/cursor namespace, so ordinary load and v2 cursors cannot be reused here. Reads and ranking logic are shared with load. |
 | `GET /api/assets` | Legacy catalog client, native launch hints and `scripts/demo/mint-ranked-portfolios.mts`; retained without response changes. |
 | `GET /api/v1/assets` | Documented standalone catalog API and proxy/contract tests; retained. |
 | `POST /api/bankr/prepare` | Existing typed Bankr native-launch rejection and regression coverage; retained. Bankr discovery/positions/exits are separate capabilities. |

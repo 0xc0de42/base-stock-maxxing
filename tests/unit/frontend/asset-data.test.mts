@@ -9,7 +9,7 @@ import type { AssetCollection } from "../../../backend/src/assets/collection.js"
 import { createAssetClient, type AssetClient } from "../../../frontend/src/fusion/assets/client.js";
 import { createAssetStore, type AssetDataValue } from "../../../frontend/src/fusion/assets/store.js";
 import { createAssetCatalog } from "../../../frontend/src/fusion/assets/catalog.js";
-import { assetPickerQuery, assetViewQuery, assetRowToCandidate, assetCandidateRegistry } from "../../../frontend/src/fusion/assets/views.js";
+import { assetPickerQuery, assetPickerSources, assetViewQuery, assetRowToCandidate, assetCandidateRegistry } from "../../../frontend/src/fusion/assets/views.js";
 import { mergeWindow } from "../../../frontend/src/fusion/assets/window.js";
 const query: AssetLoadQuery = { view: "picker", scope: { chainId: 8453, deploymentId: "base" }, filters: { search: "", sources: ["clanker"] }, sort: "interleaved-discovery" };
 const missing = { status: "unavailable", reason: "integration-missing" } as const;
@@ -174,9 +174,13 @@ test("Discover ticker survives eviction, follows price reversals and only rerank
   assert.deepEqual(ranks(), []);
 });
 test("subscriptions share one bootstrap, cache inactive tabs and only replenish the activated query", async () => {
-  const { client, requests } = fixture();
+  const { client, requests, source: initial } = fixture();
+  const stock: AssetRow = { ...row(400), classification: "stock-token", provenance: ["stocks"] };
+  initial.rows.push(stock);
+  initial.sources.push({ ...initial.sources[0], source: "stocks" });
   const catalog = createAssetCatalog(query.scope, client);
   const all = assetDestinationQuery(query.scope, "all");
+  const trending = assetDestinationQuery(query.scope, "trending");
   const stopFirst = catalog.subscribe(query, () => {});
   const stopSecond = catalog.subscribe(query, () => {});
   try {
@@ -184,6 +188,9 @@ test("subscriptions share one bootstrap, cache inactive tabs and only replenish 
     assert.deepEqual(requests.map(r => r.kind), ["bootstrap", "continue"]);
     assert.equal(catalog.getSnapshot(all).pages.length, 1);
     assert.equal(catalog.getSnapshot(query).pages.length, 4);
+    assert.deepEqual(page(catalog.getSnapshot(trending)).rows.slice(0, 3), [row(350), stock, row(349)]);
+    assert.deepEqual(page(catalog.getSnapshot(assetDestinationQuery(query.scope, "stocks"))).rows, [stock]);
+    assert.equal(assetRowToCandidate(stock).category, "stock");
     catalog.getSnapshot(query).next();
     await settle();
     stopFirst();
@@ -428,10 +435,16 @@ test("untrusted continuations cannot repeat an earlier cursor or a retained iden
 });
 test("picker destinations derive provider trending without sending source defaults from callers", () => {
   const deployment = { chainId: 8453, contracts: { factory: `0x${"f".repeat(40)}` } };
-  const result = assetPickerQuery(deployment, "trending");
+  const result = assetPickerQuery(deployment, "trending", "MSFTc", "newest");
   assert.equal(result.kind, "ok");
-  assert.deepEqual(result.value.filters.sources, ["clanker"]);
+  assert.deepEqual(result.value.filters, { search: "MSFTc", sources: ["clanker", "stocks"] });
+  assert.deepEqual(assetPickerSources("trending"), result.value.filters.sources);
   assert.equal(result.value.sort, "provider-trending");
+  const stocks = assetPickerQuery(deployment, "stocks", "", result.value.sort);
+  assert.equal(stocks.kind, "ok");
+  assert.deepEqual(stocks.value.filters.sources, ["stocks"]);
+  assert.equal(stocks.value.sort, "interleaved-discovery");
+  assert.deepEqual(assetPickerSources("all"), ["fusion", "clanker", "bankr", "stocks"]);
 });
 test("query scope preserves canonical chain while candidate selection preserves fork and retained metadata", () => {
   const factory = `0x${"A".repeat(40)}`;

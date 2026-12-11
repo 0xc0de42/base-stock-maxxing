@@ -24,10 +24,10 @@ export function decodeClankerIdentity(value: unknown): Option<ClankerIdentity> {
   return deployment ? some({ address: token.value, factory: deployment.factory, version: deployment.version,
     name: label(row.name, 200), symbol: label(row.symbol, 80) }) : none();
 }
-export function decodeProviderIdentity(source: "clanker" | "bankr" | "stocks", value: unknown): Option<ProviderIdentity> {
+export function decodeProviderIdentity(source: "clanker" | "bankr", value: unknown): Option<ProviderIdentity> {
   if (source === "clanker") return decodeClankerIdentity(value);
-  const row = record(value), token = address(source === "bankr" ? row?.tokenAddress : row?.address);
+  const row = record(value), token = address(row?.tokenAddress);
   if (!row || token.kind === "none") return none();
-  if (source === "bankr" ? row.chain !== "base" || row.provider !== "bankr_v4" || !isHexString(row.poolId, 32) : row.isStock !== true) return none();
+  if (row.chain !== "base" || row.provider !== "bankr_v4" || !isHexString(row.poolId, 32)) return none();
   return some({ address: token.value, name: label(row.name, 200), symbol: label(row.symbol, 80) });
 }

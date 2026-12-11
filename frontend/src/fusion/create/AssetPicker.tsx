@@ -9,7 +9,7 @@ import type { AssetPickerCandidate, AssetViewQuery } from "../assets/views";
 import { AssetDataStatus, assetErrorKey } from "../assetTable/AssetDataStatus";
 import { executionText } from "../assetTable/cells";
 import { supportedSorts, type AssetSort } from "../assetTable/sorts";
-import type { PickerScope } from "../catalog/selection";
+import { UNIFIED_PICK_SCOPES, type PickerScope } from "../catalog/selection";
 import { type Address, type AssetInfo, low } from "../core";
 import type { Ui } from "../shell/context";
 import { ChipRow } from "../ui/ChipRow";
@@ -19,9 +19,6 @@ import { SecNo } from "../ui/SectionTitle";
 import { ACCENT_TEXT, TOOL_BTN } from "../ui/tokens";
 import { useDismiss } from "../ui/useDismiss";
 import { AssetPickerTable, type PickerTableRow } from "./AssetPickerTable";
-
-/** Unified picker scopes. Trending is Clanker's provider ranking (see `assetPickerQuery`). */
-export const UNIFIED_PICK_SCOPES = ["all", "selected", "trending", "clanker", "bankr", "stocks", "fusion"] as const satisfies readonly PickerScope[];
 
 const matches = (asset: AssetInfo, search: string) => {
   const term = search.trim().toLowerCase();

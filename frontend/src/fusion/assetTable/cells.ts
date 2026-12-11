@@ -1,3 +1,4 @@
+import bundledIcons from "../../../config/cstock-icons.json";
 import { assertNever, type AssetObservationContext, type AssetRow, type AssetSource, type ReturnValue } from "@fusion/catalog-contracts";
 import type { Address, Params } from "../core";
 import type { Format } from "../shell/context";
@@ -276,9 +277,14 @@ export function typeSourceText(ui: CellUi, row: AssetRow): { type: string; sourc
 
 /** Display source for a schema-validated image: https, relative demo images or inline raster data.
  * Plain http is not loaded on the secure page. */
+const cStockIcons = new Set(bundledIcons);
 export function rowImage(row: AssetRow): string | undefined {
   if (row.metadata.image.kind === "none") return undefined;
   const src = row.metadata.image.value;
+  if (row.classification === "stock-token" && row.provenance.includes("stocks")) {
+    const hash = /^https:\/\/metadata\.coinbase\.com\/equity_icons\/([a-f0-9]{64})\.png$/.exec(src)?.[1];
+    if (hash && cStockIcons.has(hash)) return `/cstocks/${hash}.png`;
+  }
   return src.startsWith("https://") || src.startsWith("/demo-images/") || src.startsWith("data:image/") ? src : undefined;
 }
 

@@ -5,6 +5,20 @@ assets. Creators receive the initial portfolio shares; later deposits and
 redemptions adjust proportional ownership. Existing native portfolios retain
 their supported operations.
 
+## Coinbase cStocks in the Launch picker
+
+The Stocks tab lists 14 selected Coinbase cStocks paired with native USDC on
+Base. The [pool list](backend/src/catalog/cstockPools.json) fixes the contracts
+for Stocks, Trending and All. Trending interleaves the tickers with Clanker’s
+ranked tokens. The Bankr tab is hidden. Existing combined feeds and positions
+retain Bankr support. Discover stays Fusion-only.
+
+The backend fetches USD prices, 24h changes and 24h volume from DEX Screener
+for those exact Aero CL10 pools. Supply value uses the Base token supply at
+a recorded block. These are discovery metrics. The deployment still checks
+execution separately. See the [catalog guide](docs/architecture/CATALOG-SERVER.md#coinbase-cstocks)
+for sources, refresh behavior and tests.
+
 ## Getting started
 
 ### Demo with Docker Compose
