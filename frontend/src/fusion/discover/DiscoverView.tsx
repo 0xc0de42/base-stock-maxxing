@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { Layers, Lock, Star, Wallet } from "lucide-react";
 import { assetDeployment } from "../assetTable/deployment";
 import { type Address, low, shortAddress } from "../core";
-import type { Ctx } from "../shell/context";
+import type { DiscoverContext } from "../shell/context";
 import { readFusionStorage } from "../shell/storage";
 import { Button } from "../ui/Button";
 import { cx } from "../ui/classNames";
@@ -23,15 +23,16 @@ export function DiscoverView({
   sectionRef,
   marketScope,
 }: {
-  ctx: Ctx;
+  ctx: DiscoverContext;
   onLaunch: () => void;
   sectionRef?: { current: HTMLElement | null };
   marketScope?: { current: Scope };
 }) {
   const { ui, snap, wallet } = ctx;
-  const [scope, setScope] = useState<Scope>(marketScope?.current ?? "all");
+  const [requestedScope, setScope] = useState<Scope>(marketScope?.current ?? "all");
+  const scope = requestedScope === "holdings" && !snap ? "all" : requestedScope;
   const [switchingAccount, setSwitchingAccount] = useState(false);
-  useEffect(() => { if (marketScope) marketScope.current = scope; }, [marketScope, scope]);
+  useEffect(() => { if (marketScope) marketScope.current = requestedScope; }, [marketScope, requestedScope]);
   const [view, setViewState] = useState<ViewMode>(() => {
     try {
       return readFusionStorage("fusion.view") === "grid" ? "grid" : "list";
@@ -54,9 +55,9 @@ export function DiscoverView({
   const toggleFav = (token: Address) => wallet.isConnected ? toggleFavRaw(token) : ctx.connect();
   const deployment = assetDeployment(ctx);
 
-  const user = wallet.isConnected ? snap.user : undefined;
+  const user = wallet.isConnected ? snap?.user : undefined;
   // Unified mode reads positions per market, so no holdings count is known for the scope chip.
-  const myMarkets = deployment.kind === "some" ? undefined
+  const myMarkets = !snap || deployment.kind === "some" ? undefined
     : snap.live ? snap.live.markets.filter(market => (market.userShares ?? 0n) > 0n).length : user
     ? snap.indexes.filter((index) => (user.shares[low(index.token)] ?? 0n) > 0n).length
     : 0;
@@ -74,7 +75,7 @@ export function DiscoverView({
   }, []);
   const toolBtn = TOOL_BTN;
   const panel = cx(R_PANEL, "border border-white/[0.08] bg-[#0A0C0B]");
-  const listProps = { ctx, favs, toggleFav, view, setView, qb, setQb, switching: switchingAccount, setSwitching: setSwitchingAccount, onLaunch };
+  const listProps = { favs, toggleFav, view, setView, qb, setQb, switching: switchingAccount, setSwitching: setSwitchingAccount, onLaunch };
   return (
     <div className={panel}>
       <section
@@ -96,7 +97,7 @@ export function DiscoverView({
               const Icon = id === "all" ? Layers : id === "favorites" ? Star : Wallet;
               const needsWallet = id !== "all" && !wallet.isConnected;
               return (
-                <button key={id} type="button" aria-pressed={scope === id} onClick={() => setScope(id)}
+                <button key={id} type="button" disabled={id === "holdings" && !snap} aria-pressed={scope === id} onClick={() => setScope(id)}
                   className={cx(toolBtn, scope === id ? "" : "text-[#D4D4D4]")}>
                   <Icon aria-hidden="true" className={cx("h-3.5 w-3.5", id === "favorites" && favoriteCount ? "fill-current" : undefined)} />
                   {ui.t(`discover.scope.${id}`)}
@@ -136,12 +137,12 @@ export function DiscoverView({
           </div>
         ) : scope === "holdings" ? (
           <div className="mt-3">
-            <PortfolioView ctx={ctx} embedded positionSource={deployment.kind === "some" ? "per-market" : "snapshot"} />
+            {ctx.snap !== null && <PortfolioView ctx={ctx} embedded positionSource={deployment.kind === "some" ? "per-market" : "snapshot"} />}
           </div>
         ) : deployment.kind === "some" ? (
-          <MarketList {...listProps} deployment={deployment.value} scope={scope} />
+          <MarketList ctx={ctx} {...listProps} deployment={deployment.value} scope={scope} />
         ) : (
-          <LegacyMarketList {...listProps} scope={scope} />
+          ctx.snap !== null && <LegacyMarketList ctx={ctx} {...listProps} scope={scope} />
         )}
       </section>
     </div>

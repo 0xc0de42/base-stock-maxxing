@@ -1,16 +1,16 @@
 "use client";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Alert, Button } from "@/src/ui";
 import { executionEnabled } from "./deployment";
-import { recordLaunchProgress, upsertActivity } from "./activity";
 import type { CreateForm } from "../core";
 import type { LiveBackend } from "./backend";
 import { ProgressNotice } from "./components";
 import { identityMetadata, metadataUri } from "./launchMetadata";
 import { estimateLaunchGas, quoteLaunchBudget } from "./launchQuote";
-import { creatorTargets, prepareOriginalLaunch, reprepareApprovedLaunch, verifyOriginalLaunch,
-  type LaunchFunding, type OriginalLaunchReview as Review } from "./originalLaunch";
-import type { Address, ExecutionResult, LiveSnapshot, Progress } from "./types";
+import { creatorTargets, prepareOriginalLaunch, reprepareApprovedLaunch, type OriginalLaunchReview as Review } from "./originalLaunch";
+import type { LaunchEvidence } from "./launchReceipt";
+import { PendingLaunch, retryLaunch } from "./recovery";
+import type { Address, LiveSnapshot, Progress } from "./types";
 import { errorMessage, formatTokenAmount, sameAddress } from "./units";
 
 interface Props {
@@ -20,12 +20,12 @@ interface Props {
   assetSymbols?: Record<string, string>;
   account?: Address;
   wrongNetwork: boolean;
-  onConfirmed(result: ExecutionResult): Promise<void> | void;
+  onConfirmed(evidence: LaunchEvidence): Promise<void> | void;
   onProgress?(progress: Progress, kind: "create" | "approval"): void;
   // When set, the host renders the launch button itself (e.g. in its wizard footer).
   onAction?(action: LaunchAction | undefined): void;
 }
-export interface LaunchAction { run(): void; disabled: boolean; busy: boolean }
+export interface LaunchAction { run(): void; disabled: boolean; busy: boolean; statusOnly: boolean }
 type Quoted = Review & { budget: bigint; creatorShares: bigint; minCreatorShares: bigint;
   gas?: bigint; gasCost?: bigint };
 // Generic planner caveats; the summary shows the quoted cost instead.
@@ -42,7 +42,7 @@ export function OriginalLaunchReview(props: Props) {
   if (!account || wrongNetwork || !executionEnabled(backend.manifest) || snapshot.chainId !== backend.manifest.chainId
     || !snapshot.account || !sameAddress(account, snapshot.account) || !sameAddress(snapshot.factory, backend.manifest.contracts.factory))
     return <Alert tone="warning">Connect the review wallet on the configured deployment.</Alert>;
-  const scope = `${snapshot.chainId}:${snapshot.factory.toLowerCase()}:${account.toLowerCase()}`;
+  const scope = `${snapshot.chainId}:${snapshot.factory.toLowerCase()}:${backend.manifest.deploymentBlock}:${account.toLowerCase()}`;
   return <LaunchSummary key={JSON.stringify([scope, snapshot.quote.decimals, { ...form, imagePreview: metadata }])}
     {...props} account={account} metadataURI={metadata} />;
 }
@@ -52,21 +52,25 @@ function LaunchSummary({ backend, snapshot, account, form, assetSymbols, onConfi
   const [review, setReview] = useState<Quoted>();
   const [progress, setProgress] = useState<Progress>();
   const [error, setError] = useState("");
-  const [mined, setMined] = useState<ExecutionResult>();
+  const [confirmed, setConfirmed] = useState<LaunchEvidence>();
+  const [pending, setPending] = useState<PendingLaunch>();
   const [busy, setBusy] = useState(false);
   const locked = useRef(false);
   const active = useRef(false);
   const currentBackend = useRef(backend);
   currentBackend.current = backend;
   const current = () => active.current && currentBackend.current === backend;
+  useLayoutEffect(() => {
+    active.current = true;
+    return () => { active.current = false; };
+  }, []);
   const symbol = snapshot.quote.symbol, decimals = snapshot.quote.decimals;
   const units = (raw: bigint) => `${formatTokenAmount(raw, decimals)} ${symbol}`;
 
   // Dev-mode effects run twice per mount; start the quote only once per mounted summary.
   const quoting = useRef(false);
   useEffect(() => {
-    active.current = true;
-    if (quoting.current) return () => { active.current = false; };
+    if (quoting.current) return;
     quoting.current = true;
     void (async () => {
       locked.current = true; setBusy(true);
@@ -93,21 +97,23 @@ function LaunchSummary({ backend, snapshot, account, form, assetSymbols, onConfi
       } catch (e) { if (current()) setError(errorMessage(e)); }
       finally { locked.current = false; if (active.current) { setBusy(false); setProgress(undefined); } }
     })();
-    return () => { active.current = false; };
   }, []); // Remounted by the parent key whenever the form, wallet or deployment changes.
 
   const run = async () => {
-    if (locked.current || mined || !review) return;
+    if (locked.current || confirmed || !review || !current()) return;
     let action: "create" | "approval" = "create";
     const report = (p: Progress) => {
-      // LiveBackend confirms the event before this component checks receipt-block state.
-      recordLaunchProgress(snapshot.chainId, snapshot.factory, account, action, p);
-      if (current() && (action !== "create" || p.stage !== "success")) {
+      if (current()) {
         setProgress(p); onProgress?.(p, action);
       }
     };
     locked.current = true; setBusy(true); setError("");
     try {
+      if (pending) {
+        const evidence = await retryLaunch(backend, account, pending);
+        if (current()) { setConfirmed(evidence); await onConfirmed(evidence); }
+        return;
+      }
       report({ stage: "validating", message: "Checking launch configuration…" });
       let next: Review = review;
       if (!current()) return;
@@ -119,25 +125,27 @@ function LaunchSummary({ backend, snapshot, account, form, assetSymbols, onConfi
       if (next.plan.blockers.length || next.plan.simulation !== "passed")
         throw new Error(next.plan.blockers.map(blocker => blocker.message).join(", ") || "Launch simulation failed.");
       action = "create";
-      const result = await backend.executeLaunch(next.plan, report);
-      if (current()) setMined(result);
-      await verifyOriginalLaunch(backend, next.plan, result);
-      upsertActivity(snapshot.chainId, snapshot.factory, account, { hash: result.hash, kind: "create", status: "confirmed",
-        at: Date.now(), block: result.blockNumber }, result.replacedHash);
+      const { evidence } = await backend.executeLaunch(next.plan, report);
       if (current()) {
-        onProgress?.({ stage: "success", hash: result.hash, transactionStatus: "confirmed" }, "create");
-        await onConfirmed(result);
+        setConfirmed(evidence);
+        await onConfirmed(evidence);
       }
-    } catch (e) { if (current()) setError(errorMessage(e)); }
+    } catch (e) {
+      if (current()) {
+        if (e instanceof PendingLaunch) setPending(e);
+        setError(errorMessage(e));
+      }
+    }
     finally { locked.current = false; if (active.current) { setBusy(false); setProgress(undefined); } }
   };
 
   const runRef = useRef(run);
   runRef.current = run;
-  const disabled = busy || !!mined || !review || review.plan.blockers.length > 0;
+  const disabled = busy || !!confirmed || !review || review.plan.blockers.length > 0;
+  const statusOnly = !!pending;
   useEffect(() => {
-    onAction?.({ run: () => void runRef.current(), disabled, busy });
-  }, [onAction, disabled, busy]);
+    onAction?.({ run: () => void runRef.current(), disabled, busy, statusOnly });
+  }, [onAction, disabled, busy, statusOnly]);
   useEffect(() => () => onAction?.(undefined), [onAction]);
 
   const plan = review?.plan;
@@ -174,10 +182,10 @@ function LaunchSummary({ backend, snapshot, account, form, assetSymbols, onConfi
     {plan?.warnings.filter(w => !QUIET_WARNINGS.has(w.code)).map((w, i) => <Alert key={i} tone="warning">{w.message}</Alert>)}
     {plan?.blockers.map((b, i) => <Alert key={i} tone="danger">{b.message}</Alert>)}
     <ProgressNotice progress={progress} />
-    {mined && <p className="break-all text-sm">Launch receipt {mined.hash} · block {mined.blockNumber}</p>}
+    {confirmed && <p className="break-all text-sm">Launch receipt {confirmed.hash} · block {confirmed.block.number}</p>}
     {error && <Alert tone="danger">{error}</Alert>}
     {!onAction && <div className="flex justify-end pt-4">
-      <Button disabled={disabled} onClick={() => void run()}>Launch portfolio</Button>
+      <Button disabled={disabled} onClick={() => void run()}>{statusOnly ? "Check launch status" : "Launch portfolio"}</Button>
     </div>}
   </div>;
 }

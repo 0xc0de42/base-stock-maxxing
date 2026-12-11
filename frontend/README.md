@@ -39,13 +39,27 @@ Set `BASE_RPC_URL` in root `.env` and restart. The server reads `frontend/config
 
 The live UI never obtains transaction amounts from the demo model. Amounts remain `bigint` values in each token's actual decimals. Spot values are in the settlement asset, not automatically dollars. Native search results are candidates; adding one re-reads ERC20 metadata and verifies its route against chain state. Factory registration determines which portfolios appear in Fusion discovery.
 
+## Browsing during a read outage
+
+Discover uses the public catalog as soon as configuration is available. While
+the shell is waiting for chain data, visitors can still search and scroll.
+Holdings, detail, launch and Quick Buy require a working chain read. Retry
+reads the chain again. Only an explicit connection action requests accounts.
+
+The ticker retains the first ten portfolios from the accepted Discover
+snapshot while the list scrolls. Discover shows unit value, supply value and
+per-market backing. The asset picker also shows provider-reported 24-hour
+changes and volume. Filtering Selected stays local, including during a retry.
+
 ## Transaction flow
 
 1. Prepare the exact operation for the connected account, chain, factory and current block.
 2. Review amounts, recipients, allowance requirements, limits, warnings and the simulation result.
 3. Approve bounded amounts if required. Approval does not submit the portfolio operation.
 4. The launch wizard and Quick Buy continue from the initiating click after approval. The wallet receives the final transaction after the funded simulation passes. A launch keeps its finalized salt across approval.
-5. After the final wallet confirmation, the app verifies the receipt and refreshes the market and holdings.
+5. After the final wallet confirmation, the app verifies the receipt. A verified launch opens the share immediately. Market and holdings refresh in the background.
+
+Use `/` to browse and `/launch` to open the wizard. Copy the URL of a verified market to link directly to `/portfolio/<share>?chainId=<chain>&factory=<factory>`. A bare share path also resolves through the configured hosts. A mismatched factory is rejected.
 
 Plans are short-lived, retained in memory and checked against the current signer and deployment before submission. Account/network changes invalidate the view. Successful same-call fee replacements reconcile activity; cancellations and different-call replacements do not report the portfolio action as successful.
 
@@ -64,7 +78,7 @@ Plans are short-lived, retained in memory and checked against the current signer
 
 `BASE_RPC_URL` and optional `PINATA_JWT` are server-only. Metadata upload accepts a wallet-signed, origin-bound, expiring authorization; an existing IPFS/HTTPS metadata URI also works. Only the metadata JSON is uploaded; image upload/storage is outside this package.
 
-The RPC route allows reads and simulations only. Wallet writes go through the user's injected EIP-1193 provider. `RPC_READS_PER_MINUTE` defaults to 24,000 individual JSON-RPC calls per server process; it must match the upstream provider plan. Registry snapshots refresh once per minute while visible and after receipts. Native preparation and search have their own bounded concurrency.
+The RPC route allows reads and simulations only. Wallet writes go through the user's injected EIP-1193 provider. `RPC_READS_PER_MINUTE` defaults to 24,000 individual JSON-RPC calls per server process; it must match the upstream provider plan. Public discovery checks for revisions every ten seconds while visible. The backend refreshes active registrations every five seconds and prices at a separate interval, normally sixty seconds. Native preparation and search have their own bounded concurrency.
 
 Set `PUBLIC_APP_ORIGIN` to the exact public origin, such as `https://fusion.example.com`, if a reverse proxy rewrites the incoming Host header. Origin checks and signed metadata authorizations use the same public origin. Without that setting, the server uses the request Host and forwarded HTTP/HTTPS protocol.
 

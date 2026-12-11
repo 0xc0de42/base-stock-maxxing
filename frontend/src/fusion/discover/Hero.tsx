@@ -4,7 +4,7 @@ import type { Ui } from "../shell/context";
 import { BrandTile } from "../ui/BrandTile";
 
 /** Static hero: renders before market data loads so the largest paint never waits on the network. */
-export function Hero({ ui, onLaunch }: { ui: Ui; onLaunch: () => void }) {
+export function Hero({ ui, onLaunch }: { ui: Ui; onLaunch?: () => void }) {
   return (
     <section data-fusion-hero="" className="p-4 sm:p-6">
       <div className="flex min-w-0 flex-col items-start gap-5">
@@ -31,8 +31,9 @@ export function Hero({ ui, onLaunch }: { ui: Ui; onLaunch: () => void }) {
           type="button"
           data-hz-launch=""
           data-fusion-mega=""
+          disabled={!onLaunch}
           onClick={onLaunch}
-          className="group flex min-h-[76px] w-full items-center justify-between gap-3 border-[3px] border-[#070808] bg-[var(--fusion-accent,#D0FF00)] px-4 text-left text-[#070808] sm:w-auto sm:min-w-[380px] sm:gap-4 sm:px-6"
+          className="group flex min-h-[76px] disabled:opacity-50 w-full items-center justify-between gap-3 border-[3px] border-[#070808] bg-[var(--fusion-accent,#D0FF00)] px-4 text-left text-[#070808] sm:w-auto sm:min-w-[380px] sm:gap-4 sm:px-6"
         >
           <span className="flex items-center gap-3">
             <Rocket aria-hidden="true" className="h-7 w-7 shrink-0" />

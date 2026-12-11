@@ -2,7 +2,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Alert, Button } from "@/src/ui";
 import { executionEnabled } from "./deployment";
-import { upsertActivity } from "./activity";
 import type { LiveBackend } from "./backend";
 import { PlanReview, ProgressNotice } from "./components";
 import type { Address, ExecutionResult, LiveSnapshot, PreparedAction, Progress } from "./types";
@@ -48,10 +47,6 @@ export function ReviewedMarketAction({ backend, snapshot, account, wrongNetwork,
     const current = () => active.current && currentBackend.current === backend;
     const report = (event: Progress) => {
       if (current()) setProgress(event);
-      if (event.hash && visible) upsertActivity(snapshot.chainId, snapshot.factory, account, {
-        hash: event.hash, kind: action === "approve" ? "approval" : visible.kind,
-        status: event.transactionStatus ?? "pending", at: Date.now(),
-      }, event.replacedHash);
     };
     try {
       if (action === "execute" && visible) {

@@ -1,7 +1,7 @@
 "use client";
 import { ChevronDown, LayoutGrid, LayoutList, Percent, Zap } from "lucide-react";
 import { Input } from "@/src/ui";
-import type { Ctx, Ui } from "../shell/context";
+import type { DiscoverContext, Ui } from "../shell/context";
 import { ChipRow } from "../ui/ChipRow";
 import { cx } from "../ui/classNames";
 import { FilterRow } from "../ui/FilterRow";
@@ -33,13 +33,13 @@ export function ViewToggle({ ui, view, onChange }: { ui: Ui; view: ViewMode; onC
 
 /** Quick Buy amount/slippage button and its popover. Rendered inside a relative toolbar, which anchors the popover. */
 export function QuickBuyMenu({ ctx, qb, setQb, open, onToggle, switching, setSwitching }: {
-  ctx: Ctx; qb: QuickBuySettings; setQb: (next: QuickBuySettings) => void; open: boolean; onToggle: () => void;
+  ctx: DiscoverContext; qb: QuickBuySettings; setQb: (next: QuickBuySettings) => void; open: boolean; onToggle: () => void;
   switching: boolean; setSwitching: (value: boolean) => void;
 }) {
   const { ui, wallet } = ctx;
   return (
     <>
-      <button type="button" aria-haspopup="dialog" aria-expanded={open} onClick={onToggle} className={cx(TOOL_BTN, "border-[var(--fusion-accent,#D0FF00)]")}>
+      <button type="button" disabled={!ctx.snap} aria-haspopup="dialog" aria-expanded={open} onClick={onToggle} className={cx(TOOL_BTN, "border-[var(--fusion-accent,#D0FF00)]")}>
         <Zap aria-hidden="true" className={cx("h-3.5 w-3.5", ACCENT_TEXT)} />
         {ui.t("qb.label")}
         <span className={ACCENT_TEXT}>{qb.amount} {QUOTE_SYMBOL}</span>

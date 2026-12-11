@@ -1,6 +1,6 @@
 "use client";
 import { useCallback, useMemo, useRef, useState } from "react";
-import { ArrowUpDown, Check, Layers, X } from "lucide-react";
+import { ArrowUpDown, Check, Layers, RefreshCw, X } from "lucide-react";
 import { Input } from "@/src/ui";
 import type { AssetRow, Option } from "@fusion/catalog-contracts";
 import type { AssetDataValue } from "../assets/store";
@@ -63,7 +63,7 @@ export function AssetPicker({ ui, data, queryKey, lookupQuery, pickScope, setPic
 
   return (
     <>
-      <AssetDataStatus ui={ui} data={data} className="mb-3" />
+      {!showingSelected && <AssetDataStatus ui={ui} data={data} className="mb-3" />}
       {pickScope === "stocks" && <p className="mb-3 text-xs text-[#9BA19A]">{ui.t("table.picker.stocksNote")}</p>}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <div className="flex items-start gap-2">
@@ -149,15 +149,22 @@ function SelectedTable({ ui, query, draft, search, retained, selected, full, tog
   selected: ReadonlySet<string>; full: boolean; toggle: (address: Address) => void; blocked: (address: Address) => string | undefined;
 }) {
   const lookup = useSelectedAssets(query, draft);
-  // Rows from the current snapshot apply meanwhile; a successful lookup supersedes them.
-  const looked = lookup.status === "ready" ? lookup.selected.filter(hasRow).map(asset => asset.assetRow) : [];
+  // Even a partial lookup can update individual rows without replacing the draft.
+  const looked = lookup.selected.flatMap(asset => hasRow(asset) ? [asset.assetRow] : []);
   return (
     <>
       {lookup.status === "loading" && draft.length ? <p role="status" className="mt-2 text-xs text-[#9BA19A]">{ui.t("table.picker.lookupLoading")}</p> : null}
-      {lookup.status === "failed" ? (
-        <p role="alert" className="mt-2 text-xs text-[#F0B90B]">{ui.t("table.picker.lookupFailed", { error: ui.t(assetErrorKey(lookup.error)) })}</p>
+      {lookup.status === "failed" || lookup.status === "partial" ? (
+        <p role="alert" className="mt-2 text-xs text-[#F0B90B]">
+          {ui.t("table.picker.lookupFailed", { error: lookup.status === "failed" ? ui.t(assetErrorKey(lookup.error))
+            : lookup.degraded.map(({ source, status }) => `${ui.t(`table.source.${source}`)} · ${ui.t(`table.health.${status}`)}`).join(", ") })}{" "}
+          <button type="button" onClick={lookup.retry} className="inline-flex items-center gap-1 underline underline-offset-2 hover:text-white">
+            <RefreshCw aria-hidden="true" className="h-3 w-3" />
+            {ui.t("table.retry")}
+          </button>
+        </p>
       ) : null}
-      <AssetPickerTable ui={ui} rows={localRows(draft, search, retained, looked)} list={{ kind: "local" }} label={ui.t("table.picker.selectedLabel")}
+      <AssetPickerTable ui={ui} rows={localRows(lookup.selected, search, retained, looked)} list={{ kind: "local" }} label={ui.t("table.picker.selectedLabel")}
         selected={selected} full={full} toggle={toggle} blocked={blocked} loading={false} emptyLabel={ui.t("table.picker.noneSelected")} />
     </>
   );

@@ -1,6 +1,8 @@
 import { err, ok } from "@fusion/catalog-contracts";
 import { hostRead, hostSnapshot, validHostIdentity, validHostAddress } from "../live/hostReads";
 import { IndexReadCache } from "./readCache";
+import { loadActivityKeys } from "../live/activity";
+import type { Reader } from "../live/journal";
 import { resumeTransactions } from "../live/recovery";
 import { Contract, Interface } from "ethers";
 import type { Backend, Snapshot } from "../core";
@@ -42,7 +44,7 @@ export function indexLiveMarket(market: IndexMarket, launchBlock: number, launch
 }
 
 export type IndexHost = Backend & { load(account?: Address, signal?: AbortSignal, supplied?: BlockRef): Promise<Snapshot> };
-export function indexOriginalHost(client: IndexClient, scope: string): IndexHost {
+export function indexOriginalHost(client: IndexClient, scope: string, nativeReaders: Reader[] = []): IndexHost {
   const unavailable = (): never => { throw new Error("Use the reviewed deposit or redemption action for this portfolio."); };
   const snapshots = new IndexReadCache<Snapshot>(4);
   const read = async (account: Address | undefined, block: BlockRef): Promise<Snapshot> => {
@@ -99,7 +101,8 @@ export function indexOriginalHost(client: IndexClient, scope: string): IndexHost
           client.provider.getBalance(account, block.number),
         ]) : [undefined, undefined];
         await client.unchanged(block);
-        return ok(hostSnapshot({ issuanceModel: "deposit", venue: "clanker", chainId: client.manifest.chainId,
+        const activityKeys = await loadActivityKeys([client, ...nativeReaders], account);
+        return ok(hostSnapshot({ activityKeys, issuanceModel: "deposit", venue: "clanker", chainId: client.manifest.chainId,
           factory: client.manifest.contracts.factory, block, quote, markets: [], account, quoteBalance, nativeBalance, warnings: [] }, scope, 0n));
       });
     },
@@ -137,7 +140,9 @@ export function indexOriginalHost(client: IndexClient, scope: string): IndexHost
         snapshot.live !== undefined && snapshot.live.warnings.length === 0 &&
         snapshot.live.markets.every(market => market.valuation?.backingQuote !== undefined && market.launchedAt !== undefined));
       await client.unchanged(block); signal?.throwIfAborted();
-      return snapshot;
+      if (!snapshot.live || !account) return snapshot;
+      const activityKeys = await loadActivityKeys([client], account);
+      return { ...snapshot, live: { ...snapshot.live, activityKeys } };
     },
     mineSalt: unavailable, predictToken: unavailable, mint: unavailable, redeem: unavailable,
     poolTrade: unavailable, claim: unavailable, observe: unavailable, accumulate: unavailable,

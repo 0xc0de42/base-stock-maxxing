@@ -118,6 +118,8 @@ export async function verifyOutcome(reader: Reader, entry: Entry, receipt: Trans
   } else if (status === "confirmed") {
     if (entry.step === "create") {
       if (!entry.launch) throw new Error("Missing reviewed launch identity.");
+      // The exact calldata hash above commits the reviewed basket, routes, seed and
+      // creator minimum. Decode those same terms on first submission and after reload.
       evidence = "issuanceModel" in manifest
         ? await checkIndexLaunchReceipt({ manifest, provider }, receipt, entry.account, entry.launch.vault, tx)
         : await recoverLaunchReceipt({ manifest, provider }, receipt, entry.account, tx);

@@ -1,10 +1,10 @@
 import { BrowserProvider, JsonRpcSigner, isError, isHexString, keccak256, type Signer, type TransactionReceipt, type TransactionResponse } from "ethers";
-import { upsertActivity } from "./activity";
+import { activityKey, readActivity, upsertActivity } from "./activity";
 import { journalScope, readEntries, saveEntry, type Entry, type Reader, type ReviewedStep } from "./journal";
-import { publishLaunchEvidence } from "./launchReceipt";
-import { verifyOutcome } from "./receiptChecks";
+import { publishLaunchEvidence, type LaunchEvidence } from "./launchReceipt";
+import { verifyOutcome, type MinedOutcome } from "./receiptChecks";
 import { errorMessage, hashValue, sameAddress } from "./units";
-import type { Address, Progress, TransactionStatus } from "./types";
+import type { Address, Progress } from "./types";
 
 const running = new Set<string>();
 const recovering = new Set<string>();
@@ -17,11 +17,11 @@ function appendHash(entry: Entry, hash: string): void {
   if (lastHash(entry) !== hash) entry.hashes.push(hash);
 }
 
-function activity(reader: Reader, entry: Entry) {
+function activity(entry: Entry) {
   const hash = lastHash(entry);
   if (!hash || typeof window === "undefined") return;
   const replacedHash = entry.hashes.length > 1 ? entry.hashes[0] : undefined;
-  upsertActivity(reader.manifest.chainId, reader.manifest.contracts.factory, entry.account, {
+  upsertActivity(activityKey(entry.scope), {
     hash, status: entry.status === "unknown" ? "pending" : entry.status, kind: entry.step === "reset" ? "approval" : entry.step,
     block: entry.mined?.number, at: entry.started, marketToken: entry.launch?.share ?? entry.fill?.token, tracked: true,
   }, replacedHash);
@@ -35,7 +35,7 @@ async function settle(reader: Reader, entry: Entry, receipt: TransactionReceipt)
   entry.poolId = result.evidence?.poolId;
   delete entry.active;
   await saveEntry(reader.provider, entry);
-  activity(reader, entry);
+  activity(entry);
   if (result.evidence) publishLaunchEvidence({ state: "verified", evidence: result.evidence });
   return result;
 }
@@ -75,29 +75,61 @@ async function locateReceipt(reader: Reader, entry: Entry): Promise<TransactionR
   if (receipt && receipt.hash === tx.hash && receipt.blockHash === block?.hash) return receipt;
 }
 
-async function reconcile(reader: Reader, entry: Entry): Promise<void> {
+function confirmedLaunch({ manifest }: Reader, entry: Entry): LaunchEvidence | undefined {
+  const hash = lastHash(entry);
+  if (!hash || !entry.launch || !entry.mined || entry.status !== "confirmed") return;
+  const deposit = "issuanceModel" in manifest;
+  return {
+    ...entry.launch, factory: manifest.contracts.factory, chainId: manifest.chainId, account: entry.account, hash,
+    issuanceModel: deposit ? "deposit" : "inventory", block: entry.mined, poolId: entry.poolId,
+    ...(!deposit && manifest.venue === "clanker" && { clankerToken: entry.launch.share }),
+  };
+}
+
+async function reconcile(reader: Reader, entry: Entry): Promise<LaunchEvidence | undefined> {
   if (running.has(entry.id)) return;
-  const { provider, manifest } = reader;
+  const { provider } = reader;
   if (entry.mined) {
     const canonical = await provider.getBlock(entry.mined.number);
-    if (!canonical?.hash || canonical.hash === entry.mined.hash) return;
-    const hash = lastHash(entry);
-    if (hash && entry.launch && entry.status === "confirmed") {
-      const deposit = "issuanceModel" in manifest;
-      publishLaunchEvidence({ state: "reorged", evidence: {
-        ...entry.launch, factory: manifest.contracts.factory, chainId: manifest.chainId, account: entry.account, hash,
-        issuanceModel: deposit ? "deposit" : "inventory", block: entry.mined, poolId: entry.poolId,
-        ...(!deposit && manifest.venue === "clanker" && { clankerToken: entry.launch.share }),
-      } });
-    }
+    if (!canonical?.hash || canonical.number !== entry.mined.number) return;
+    const evidence = confirmedLaunch(reader, entry);
+    if (canonical.hash === entry.mined.hash) return evidence;
+    if (evidence) publishLaunchEvidence({ state: "reorged", evidence });
     delete entry.mined;
     entry.status = "reorged";
     entry.active = stepKey(entry.scope, entry.step, entry.target);
     await saveEntry(provider, entry);
-    activity(reader, entry);
+    activity(entry);
   }
   const receipt = await locateReceipt(reader, entry);
-  if (receipt && !running.has(entry.id)) await settle(reader, entry, receipt);
+  if (receipt && !running.has(entry.id)) return (await settle(reader, entry, receipt)).evidence;
+}
+
+/** Only the view that initiated this launch gets a read-only retry for its exact operation. */
+export class PendingLaunch extends Error {
+  constructor(message: string, readonly operation: Pick<Entry, "id" | "scope" | "account" | "launch" | "dataHash">) {
+    super(message);
+  }
+}
+
+export async function retryLaunch(reader: Reader, account: Address, { operation }: PendingLaunch): Promise<LaunchEvidence> {
+  const [scope, network] = await Promise.all([journalScope(reader, account), reader.provider.getNetwork()]);
+  if (!sameAddress(operation.account, account) || scope !== operation.scope || network.chainId !== BigInt(reader.manifest.chainId))
+    throw new Error("Return to the wallet and deployment used for this launch.");
+  if (recovering.has(scope)) throw new Error("Checking wallet activity. Check the launch status again shortly.");
+  recovering.add(scope);
+  try {
+    const entry = (await readEntries(reader.provider, scope)).find(row => row.id === operation.id);
+    if (!entry || entry.step !== "create" || entry.dataHash !== operation.dataHash || !sameAddress(entry.account, account)
+      || !entry.launch || !operation.launch || !sameAddress(entry.launch.vault, operation.launch.vault)
+      || !sameAddress(entry.launch.share, operation.launch.share))
+      throw new Error("The original launch record is unavailable. Check wallet activity.");
+    const evidence = await reconcile(reader, entry);
+    if (evidence) return evidence;
+    if (entry.status === "cancelled" || entry.status === "reverted" || entry.status === "replaced")
+      throw new Error("Launch " + entry.status + ". Return to the previous step to prepare a new review.");
+    throw new Error("Waiting for the verified launch receipt. Check again shortly.");
+  } finally { recovering.delete(scope); }
 }
 
 export async function recoverTransactions(reader: Reader, account: Address): Promise<void> {
@@ -107,6 +139,13 @@ export async function recoverTransactions(reader: Reader, account: Address): Pro
   try {
     const entries = (await readEntries(reader.provider, scope)).filter(row => sameAddress(row.account, account));
     if (!entries.length || (await reader.provider.getNetwork()).chainId !== BigInt(reader.manifest.chainId)) return;
+    // Older journal entries already carry the verified execution even when their v1 summaries do not.
+    if (typeof window !== "undefined") {
+      const existing = readActivity(activityKey(scope));
+      const known = new Set(existing.flatMap(row => [row.hash, row.replacedHash]));
+      const missing = entries.filter(entry => lastHash(entry) && !known.has(lastHash(entry))).slice(0, 50 - existing.length);
+      for (const entry of missing.reverse()) activity(entry);
+    }
     const active = entries.filter(row => !row.mined);
     const recent = entries.filter(row => row.mined).slice(0, 12);
     // One failed RPC never changes the outcome or removes the outstanding operation.
@@ -122,11 +161,15 @@ export function resumeTransactions(reader: Reader, account: Address): void {
   void recoverTransactions(reader, account).catch(error => console.warn("Transaction recovery deferred.", errorMessage(error)));
 }
 
+export async function trackedTransaction(...args: Parameters<typeof trackedOutcome>): Promise<TransactionReceipt> {
+  return (await trackedOutcome(...args)).receipt;
+}
+
 /** Sign exactly once. Browser wallets return their hash before ethers performs its first receipt lookup. */
-export async function trackedTransaction(
+export async function trackedOutcome(
   reader: Reader, intent: ReviewedStep, signer: Signer, progress: (p: Progress) => void,
-  checkCurrent: () => void = () => {}, gasLimit?: bigint,
-): Promise<TransactionReceipt> {
+  checkCurrent: (scope: string) => void = () => {}, gasLimit?: bigint,
+): Promise<{ receipt: TransactionReceipt; evidence?: LaunchEvidence }> {
   const { provider, manifest } = reader;
   const { call, ...review } = structuredClone(intent);
   const [scope, nonceHint] = await Promise.all([journalScope(reader, review.account),
@@ -159,7 +202,7 @@ export async function trackedTransaction(
         || rpcBlock?.hash !== review.block.hash || walletBlock?.hash !== review.block.hash
         || !head?.hash || head.number < review.block.number || head.timestamp >= review.expiresAt)
         throw new Error("The wallet, deployment or review block changed, or this review expired. Review again.");
-      checkCurrent();
+      checkCurrent(scope);
       signing = true;
       if (signer instanceof JsonRpcSigner) appendHash(entry, await signer.sendUncheckedTransaction(tx));
       else {
@@ -173,18 +216,19 @@ export async function trackedTransaction(
         throw error;
       }
       // Losing the transport after a prompt is ambiguous. Never retry the send.
-      throw new Error("Wallet submission outcome unknown. Check wallet activity before retrying. " + errorMessage(error));
+      const message = "Wallet submission outcome unknown. Check wallet activity before retrying. " + errorMessage(error);
+      throw review.step === "create" ? new PendingLaunch(message, entry) : new Error(message);
     }
     entry.status = "pending";
     const saved = await saveEntry(provider, entry);
     const hash = entry.hashes[0];
-    activity(reader, entry);
+    activity(entry);
     const stage = review.step === "approval" || review.step === "reset" ? "approval_confirming" : "confirming";
     progress({ stage, hash, ...(saved.kind === "error" && typeof window !== "undefined"
       && { message: "Browser storage is unavailable. Save this transaction hash for tracking. " + hash }) });
 
     let receipt: TransactionReceipt | undefined;
-    let status: TransactionStatus;
+    let outcome: MinedOutcome;
     try {
       if (sent) {
         try { receipt = (await sent.wait(1, 15_000)) ?? undefined; }
@@ -202,12 +246,13 @@ export async function trackedTransaction(
         appendHash(entry, receipt.hash);
         await saveEntry(provider, entry);
       }
-      status = (await settle(reader, entry, receipt)).status;
+      outcome = await settle(reader, entry, receipt);
     } catch (error) {
       const message = errorMessage(error) + " Tracking continues. Check " + lastHash(entry) + " before retrying.";
       progress({ stage: receipt ? "failed" : stage, hash: lastHash(entry), message });
-      throw new Error(message);
+      throw review.step === "create" ? new PendingLaunch(message, entry) : new Error(message);
     }
+    const { status, evidence } = outcome;
     const replacement = receipt.hash === hash ? {} : { replacedHash: hash };
     if (status !== "confirmed") {
       const message = status === "replaced" ? "Transaction replaced with a different call."
@@ -218,6 +263,6 @@ export async function trackedTransaction(
     }
     if (receipt.hash !== hash) progress({ stage: "replaced", hash: receipt.hash, ...replacement,
       transactionStatus: "confirmed", message: "Wallet fee replacement confirmed the reviewed transaction." });
-    return receipt;
+    return { receipt, evidence };
   } finally { running.delete(entry.id); }
 }

@@ -1,3 +1,6 @@
+import { activityKey } from "../../frontend/src/fusion/live/activity.ts";
+import { journalScope } from "../../frontend/src/fusion/live/journal.ts";
+import { asAddress } from "../../frontend/src/fusion/live/units.ts";
 import { installAssetLoadFixture } from "../helpers/asset-load-fixture.mts";
 import { emptyCatalogSnapshot } from "../helpers/catalog-snapshot.mts";
 import { browserPage } from "../helpers/browser-runtime.cts";
@@ -10,6 +13,7 @@ import {
   BigNumberish,
   FunctionFragment,
   Interface,
+  JsonRpcProvider,
   Numeric,
   formatUnits,
 } from "ethers";
@@ -104,21 +108,22 @@ try {
     };
   }, accounts);
   const firstHash = "0x" + "ab".repeat(32);
+  const provider = new JsonRpcProvider(localWalletRpc);
+  const key = activityKey(await journalScope({ manifest, provider }, asAddress(accounts[0])));
+  provider.destroy();
   await page.addInitScript(
-    ({ factory, account, hash }) => {
+    ({ key, hash }) => {
       if (sessionStorage.getItem("historySeeded")) return;
       sessionStorage.setItem("historySeeded", "true");
       localStorage.setItem(
-        `fusion.live.v1:31337:${factory.toLowerCase()}:${account}`,
+        key,
         JSON.stringify({
           transactions: [{ hash, kind: "create", status: "confirmed", at: 1 }],
         }),
       );
     },
     {
-      factory: manifest.contracts.factory,
-      account: accounts[0].toLowerCase(),
-      hash: firstHash,
+      key, hash: firstHash,
     },
   );
   await page.goto(origin.href);
@@ -141,6 +146,10 @@ try {
     .first()
     .click();
   async function checkWallet(i: number) {
+    await page
+      .getByRole("button", { name: "Markets", exact: true })
+      .first()
+      .click();
     await page
       .getByRole("button", { name: /My holdings/i })
       .first()
@@ -209,7 +218,7 @@ try {
   await page.evaluate(
     ({ factory, account, hash }) => {
       const key = `fusion.live.v1:31337:${factory.toLowerCase()}:${account.toLowerCase()}`;
-      const saved = JSON.parse(localStorage.getItem(key)!);
+      const saved = JSON.parse(localStorage.getItem(key) ?? '{"transactions":[]}');
       saved.transactions.push({
         hash,
         kind: "local deployment",
@@ -226,6 +235,8 @@ try {
   );
   const beforeReload = await page.evaluate(() => window.walletMethods);
   await page.reload();
+  await expect(page.locator("#fusion-create-name")).toHaveValue("Account A draft");
+  assert.equal(new URL(page.url()).pathname, "/launch");
   await checkWallet(0);
   await expect(
     page.getByText(`local deployment · ${submitted.hash} · confirmed`, {
@@ -234,6 +245,8 @@ try {
   ).toBeVisible();
   await expect(await openDraft()).toHaveValue("Account A draft");
   await page.evaluate(() => window.selectAccount(1));
+  await expect(page.locator("#fusion-create-name")).toHaveValue("");
+  assert.equal(new URL(page.url()).pathname, "/launch");
   await checkWallet(1);
   await expect(await openDraft()).toHaveValue("");
   await page.evaluate(() => window.selectAccount(0));

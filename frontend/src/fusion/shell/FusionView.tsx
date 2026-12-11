@@ -1,6 +1,6 @@
 "use client";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { none, type Option, some } from "@fusion/catalog-contracts";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { none, some } from "@fusion/catalog-contracts";
 import {
   ArrowUp,
   Compass,
@@ -39,7 +39,7 @@ import type { Scope } from "../discover/scope";
 import { TrendingNewsBar } from "../discover/TrendingNewsBar";
 import { OriginalIndexDetail } from "../index/OriginalIndexDetail";
 import { H0MarketDetail } from "../live/H0MarketDetail";
-import type { TokenSnapshotIdentity } from "../live/hostReads";
+import { type TokenSnapshotIdentity, validHostIdentity } from "../live/hostReads";
 import type { FusionRuntime } from "../ports";
 import { BASE_CSS } from "../ui/baseCss";
 import { Button, BUTTON_CSS } from "../ui/Button";
@@ -55,13 +55,13 @@ import {
   SOLID_RED,
 } from "../ui/tokens";
 import { useFusionSnapshot } from "../useSnapshot";
-import type { Ctx, Ui, WalletView } from "./context";
+import type { Ctx, DiscoverContext, Ui, WalletView } from "./context";
 import { createFormat } from "./format";
+import { matchesPortfolioScope, parseFusionRoute, portfolioPath } from "./navigation";
+import { useFusionNavigation } from "./useFusionNavigation";
 import { useShellSnapshot } from "./useShellSnapshot";
 import { useTokenDetail } from "./useTokenDetail";
-
-/** The opened market. Unified rows carry their identity; other openers use the shell's chain. */
-interface DetailTarget { token: Address; identity?: TokenSnapshotIdentity }
+import { useTransactionRecovery } from "./useTransactionRecovery";
 
 // Fusion's community channels for the side menu. Replace with the real handles before release.
 const FUSION_X_URL = "https://x.com/";
@@ -85,6 +85,7 @@ interface NavItem {
   icon: typeof Rocket;
   onClick?: () => void;
   href?: string;
+  disabled?: boolean;
   current?: boolean;
   dot?: boolean;
   expanded?: boolean;
@@ -94,16 +95,14 @@ export function FusionView({runtime, marketScope, walletScope}: {runtime: Fusion
   const {wallet,i18n,notify,backend} = runtime;
   const zh = (i18n.locale || "").toLowerCase().startsWith("zh");
   const t = (key: string, params?: Params) => i18n.t(key, undefined, params);
-  const [tab, setTab] = useState<Tab>("discover");
-  const [detail, setDetail] = useState<DetailTarget | null>(null);
-  const [previousScope, setPreviousScope] = useState(walletScope);
-  if (previousScope !== walletScope) {
-    setPreviousScope(walletScope);
-    setDetail(null);
-    setTab("discover");
-  }
+  const { location, navigate } = useFusionNavigation(walletScope);
+  const nativeDeployments = runtime.liveBackend ? runtime.liveBackend.deployments ?? [runtime.liveBackend.manifest] : [];
+  const route = parseFusionRoute(location, runtime.indexClient ? [runtime.indexClient.manifest, ...nativeDeployments] : nativeDeployments);
+  const tab = route.kind === "launch" ? "launch" : "discover";
+  const detail = route.kind === "portfolio" ? route : null;
   const tick = useNow();
   const account = wallet.isConnected && !wallet.isWrongNetwork ? wallet.address : undefined;
+  useTransactionRecovery(backend, account);
   // Unified mode: tables read /api/v1/load, the shell reads only factory/quote/wallet context, and a market
   // is read when opened. The aggregate market load stays only for the rollback path; the two never run together.
   const deployment = assetDeployment(runtime);
@@ -116,11 +115,8 @@ export function FusionView({runtime, marketScope, walletScope}: {runtime: Fusion
   const snap = !walletScope || loaded?.scope === walletScope ? loaded
     : loaded?.live && !loaded.live.account && !loaded.user ? { ...loaded, scope: walletScope } : null;
   const shellChainId = snap?.live?.chainId;
-  const detailIdentity = useMemo<Option<TokenSnapshotIdentity>>(() => {
-    if (!unified || !detail) return none();
-    if (detail.identity) return some(detail.identity);
-    return shellChainId === undefined ? none() : some({ chainId: shellChainId, address: detail.token });
-  }, [unified, detail, shellChainId]);
+  const detailIdentity = unified && detail && shellChainId !== undefined
+    ? some({ chainId: shellChainId, address: detail.token }) : none<TokenSnapshotIdentity>();
   const tokenDetail = useTokenDetail(backend, detailIdentity, account);
   const refreshDetail = tokenDetail.refresh;
   const refresh = useCallback(async () => {
@@ -197,16 +193,6 @@ export function FusionView({runtime, marketScope, walletScope}: {runtime: Fusion
       setConnecting(false);
     }
   };
-  const needsWallet = loadError && !snap && !wallet.isConnected;
-  const promptedForFailure = useRef(false);
-  useEffect(() => {
-    if (!needsWallet) {
-      promptedForFailure.current = false;
-    } else if (wallet.available !== false && !promptedForFailure.current) {
-      promptedForFailure.current = true;
-      void connect();
-    }
-  }, [needsWallet, wallet.available, connect]);
   const switchNetwork = async () => {
     try {
       await wallet.switchChain();
@@ -214,11 +200,15 @@ export function FusionView({runtime, marketScope, walletScope}: {runtime: Fusion
       notify.warning(t("wallet.switchUnavailable"));
     }
   };
-  const goTab = (next: Tab) => {
-    setTab(next);
-    setDetail(null);
+  const goTab = (next: Tab) => navigate(next === "launch" ? "/launch" : "/");
+  const closeDetail = () => goTab("discover");
+  const openDetail = (token: Address, identity?: TokenSnapshotIdentity) => {
+    if (identity && (shellChainId === undefined || !validHostIdentity(identity, shellChainId) || !same(identity.address, token))) {
+      navigate("/portfolio");
+      return;
+    }
+    navigate(portfolioPath(token));
   };
-  const openDetail = (token: Address, identity?: TokenSnapshotIdentity) => setDetail({ token, identity });
   const [design, setDesign] = useDesign();
   const ctx: Ctx | null = snap
     ? {
@@ -241,10 +231,15 @@ export function FusionView({runtime, marketScope, walletScope}: {runtime: Fusion
         navStyle: design.navStyle,
       }
     : null;
+  // Public rows belong to the configured deployment. A failed shell read must never request accounts.
+  const discoverCtx: DiscoverContext | null = unified && (!ctx || loadError)
+    ? { ui, wallet: walletView, connect, now: tick ?? nowSeconds(), snap: null, notify,
+        liveBackend: runtime.liveBackend, indexClient: runtime.indexClient }
+    : ctx;
+  const chainReady = !!discoverCtx?.snap;
   const [showTop, setShowTop] = useState(false);
   const showScope = (scope: "favorites" | "holdings") => {
-    setDetail(null);
-    setTab("discover");
+    goTab("discover");
     setTimeout(
       () =>
         window.dispatchEvent(new CustomEvent("fusion:scope", { detail: scope })),
@@ -272,30 +267,44 @@ export function FusionView({runtime, marketScope, walletScope}: {runtime: Fusion
   const detailLive = unified ? openedRead?.live : ctx?.snap.live;
   const liveMarket = unified ? openedRead?.market
     : ctx?.snap.live?.markets.find(market => detail && same(market.token.address, detail.token));
+  const owner = liveMarket && detailLive ? { chainId: detailLive.chainId, factory: liveMarket.factory ?? detailLive.factory } : undefined;
+  const invalidLink = route.kind === "invalid" || !!(detail && owner && !matchesPortfolioScope(detail, owner));
+  const canonicalPath = detail && owner && !invalidLink ? portfolioPath(detail.token, owner) : undefined;
+  useEffect(() => {
+    // Add scope only after factory verification. This is still the same browser history entry.
+    if (canonicalPath) navigate(canonicalPath, true);
+  }, [canonicalPath, navigate]);
   const resolvedMarket = liveMarket && detailLive
     ? runtime.resolveMarket ? runtime.resolveMarket(liveMarket, detailLive)
       : runtime.liveBackend && runtime.liveBackend.manifest.venue === liveMarket.venue && same(liveMarket.factory ?? detailLive.factory, runtime.liveBackend.manifest.contracts.factory)
         ? { backend: runtime.liveBackend, snapshot: detailLive.deployments?.[liveMarket.venue] ?? detailLive } : undefined
     : undefined;
   const detailSymbol = liveMarket?.token.symbol ?? detailIndex?.symbol ?? (unified && detail ? shortAddress(detail.token) : undefined);
-  // Unified detail is open from the moment a market is chosen, so its loading and failure states can show.
-  const hasDetail = unified ? !!detail : !!(detailIndex || liveMarket);
-  const marketView = ctx && liveMarket?.issuanceModel === "deposit" && runtime.indexClient && runtime.indexSigner && runtime.indexSession
-    ? <OriginalIndexDetail client={runtime.indexClient} vault={liveMarket.vault} account={account} wrongNetwork={wallet.isWrongNetwork}
-        signer={runtime.indexSigner} session={runtime.indexSession} onBack={() => setDetail(null)} onConfirmed={refresh} />
+  const hasDetail = !!detail || invalidLink;
+  const marketView = ctx && detailLive && liveMarket?.issuanceModel === "deposit" && runtime.indexClient && runtime.indexSigner && runtime.indexSession
+    ? <OriginalIndexDetail key={[detailLive.chainId, liveMarket.factory ?? detailLive.factory, liveMarket.vault, account].join(":")}
+        client={runtime.indexClient} snapshot={detailLive} market={liveMarket} account={account} wrongNetwork={wallet.isWrongNetwork}
+        signer={runtime.indexSigner} session={runtime.indexSession} onBack={closeDetail} onConfirmed={refresh} />
     : ctx && liveMarket && detailLive
-    ? <H0MarketDetail t={ctx.ui.t} market={liveMarket} snapshot={resolvedMarket?.snapshot ?? detailLive} onBack={() => setDetail(null)}
+    ? <H0MarketDetail t={ctx.ui.t} market={liveMarket} snapshot={resolvedMarket?.snapshot ?? detailLive} onBack={closeDetail}
         renderActions={resolvedMarket && (({ snapshot, market }) => <H0MarketActions backend={resolvedMarket.backend}
           snapshot={snapshot} market={market} account={account} wrongNetwork={wallet.isWrongNetwork} onConfirmed={refresh} />)} />
-    : ctx && detailIndex ? <DetailView ctx={ctx} index={detailIndex} onBack={() => setDetail(null)} /> : null;
+    : ctx && detailIndex ? <DetailView ctx={ctx} index={detailIndex} onBack={closeDetail} /> : null;
   const retryDetail = () => void tokenDetail.refresh();
-  const detailView = !unified || !ctx || !detail ? marketView
+  const detailView = invalidLink
+    ? <StateNotice tone="danger" live="assertive" title={t("detail.failedTitle")} body={t("detail.error.invalidIdentity")}
+        action={<Button variant="outline" onClick={closeDetail}>{t("discover.title")}</Button>} />
+    : !unified && ctx && detail && !marketView
+    ? <DetailReadState ui={ui} state={{ status: "failed", error: { code: "NOT_FOUND", message: t("detail.error.notFound") } }}
+        onBack={closeDetail} onRetry={() => void refreshSnapshot()} />
+    : !unified || !ctx || !detail ? marketView
     : tokenDetail.detail.status === "ready"
-      ? tokenDetail.detail.refreshError.kind === "some"
-        ? <div className="space-y-4"><DetailRefreshWarning ui={ui} error={tokenDetail.detail.refreshError.value} onRetry={retryDetail} />{marketView}</div>
-        : marketView
+      ? <div className="space-y-4">
+          {tokenDetail.detail.refreshError.kind === "some" && <DetailRefreshWarning ui={ui} error={tokenDetail.detail.refreshError.value} onRetry={retryDetail} />}
+          {marketView}
+        </div>
       : tokenDetail.detail.status === "closed" ? null
-      : <DetailReadState ui={ui} state={tokenDetail.detail} onBack={() => setDetail(null)} onRetry={retryDetail} />;
+      : <DetailReadState ui={ui} state={tokenDetail.detail} onBack={closeDetail} onRetry={retryDetail} />;
 
   const [moreOpen, setMoreOpen] = useState(false);
   // Discover stays a section of the home page: the nav link returns there and scrolls to it.
@@ -309,7 +318,7 @@ export function FusionView({runtime, marketScope, walletScope}: {runtime: Fusion
   const onRootKeyDown = (event: { key: string }) => {
     if (event.key !== "Escape") return;
     if (moreOpen) setMoreOpen(false);
-    else if (sheetOpen) setDetail(null);
+    else if (sheetOpen) closeDetail();
   };
   const onHome = tab === "discover" && !hasDetail;
   const navItems: NavItem[] = [
@@ -335,6 +344,7 @@ export function FusionView({runtime, marketScope, walletScope}: {runtime: Fusion
       label: t("hero.launch"),
       short: t("nav.launch"),
       icon: Rocket,
+      disabled: !chainReady,
       onClick: () => goTab("launch"),
       current: tab === "launch" && !hasDetail,
     },
@@ -357,6 +367,7 @@ export function FusionView({runtime, marketScope, walletScope}: {runtime: Fusion
       icon: Wallet,
       onClick: () =>
         walletView.isConnected ? showScope("holdings") : connect(),
+      disabled: connecting || (walletView.isConnected && !chainReady),
       dot: walletView.isConnected,
     },
   ];
@@ -395,9 +406,9 @@ export function FusionView({runtime, marketScope, walletScope}: {runtime: Fusion
       <style>{BASE_CSS + "\n" + BUTTON_CSS + "\n" + FUSION_MOTION_CSS}</style>
       {skinOn ? <style>{FUSION_CSS + "\n" + SWATCH_CSS}</style> : null}
       {skinOn ? <div data-hz-band="" aria-hidden="true" /> : null}
-      {ctx && design.ticker ? unified
-        ? <AssetTicker ui={ui} data={summary} open={row => openDetail(rowAddress(row), row.identity)} />
-        : <TrendingNewsBar ctx={ctx} /> : null}
+      {design.ticker && unified
+        ? <AssetTicker ui={ui} data={summary} open={chainReady ? row => openDetail(rowAddress(row), row.identity) : undefined} />
+        : design.ticker && ctx ? <TrendingNewsBar ctx={ctx} /> : null}
       <div className="mx-auto w-full max-w-[1200px] space-y-4 px-3 pb-28 pt-4 sm:px-5 lg:pb-6 lg:pr-20 min-[1360px]:pr-5">
         {snap?.live?.warnings.length ? <div className="text-xs text-neutral-400">
           {snap.live.warnings.map(warning => <p role="alert" key={warning.message}>{warning.message}</p>)}
@@ -410,13 +421,15 @@ export function FusionView({runtime, marketScope, walletScope}: {runtime: Fusion
             action={retryButton}
           />
         ) : null}
-        {needsWallet ? (
-          <div className="flex justify-center py-12">
-            <Button data-fusion-btn="primary" disabled={connecting} aria-busy={connecting} onClick={connect}>
-              {t("wallet.connect")}
-            </Button>
-          </div>
-        ) : loadError && !ctx ? (
+        {unified && !ctx && (loadError || summary.snapshot.kind === "some") ? (
+          <StateNotice
+            tone={loadError ? "warning" : "info"}
+            title={t(loadError ? "load.chainFailed" : "load.chainPending")}
+            body={t("load.chainBody")}
+            action={retryButton}
+          />
+        ) : null}
+        {!unified && loadError && !ctx ? (
           <StateNotice
             tone="danger"
             live="assertive"
@@ -424,61 +437,20 @@ export function FusionView({runtime, marketScope, walletScope}: {runtime: Fusion
             body={t("load.errorBody")}
             action={retryButton}
           />
-        ) : ctx &&
-          tab === "discover" &&
-          !(ctx && hasDetail && design.navStyle !== "sheet") ? (
-          // One stable tree for loading and loaded states: the hero (the largest paint) never remounts.
+        ) : discoverCtx && tab === "discover" && !(ctx && hasDetail && design.navStyle !== "sheet") ? (
           <div className="space-y-4 lg:space-y-6">
             <div
               className={cx(R_PANEL, "border border-white/[0.08] bg-[#0A0C0B]")}
             >
-              <Hero ui={ui} onLaunch={() => goTab("launch")} />
-              {ctx ? (
-                unified ? <AssetDiscoverStats ui={ui} data={summary} /> : <DiscoverStats ctx={ctx} />
-              ) : (
-                <section
-                  data-fusion-split=""
-                  aria-hidden="true"
-                  className="border-t border-white/[0.08] p-4 sm:p-5"
-                >
-                  <span className="block h-3 w-40 animate-pulse bg-white/10" />
-                  <span className="mt-3 block h-10 w-56 animate-pulse bg-white/10" />
-                </section>
-              )}
+              <Hero ui={ui} onLaunch={chainReady ? () => goTab("launch") : undefined} />
+              {unified ? <AssetDiscoverStats ui={ui} data={summary} /> : ctx && <DiscoverStats ctx={ctx} />}
             </div>
-            {ctx ? (
-              <DiscoverView
-                ctx={ctx}
-                onLaunch={() => goTab("launch")}
-                sectionRef={marketsRef}
-                marketScope={marketScope}
-              />
-            ) : (
-              <div
-                role="status"
-                aria-live="polite"
-                aria-busy="true"
-                className={cx(
-                  R_PANEL,
-                  "space-y-3 border border-white/[0.08] bg-[#0A0C0B] p-4",
-                )}
-              >
-                <span className="sr-only">{t("load.loading")}</span>
-                {[0, 1, 2].map((row) => (
-                  <span
-                    key={row}
-                    aria-hidden="true"
-                    className="flex items-center gap-3"
-                  >
-                    <span className="h-10 w-10 shrink-0 animate-pulse bg-white/10" />
-                    <span className="flex-1 space-y-2">
-                      <span className="block h-3 w-32 animate-pulse bg-white/10" />
-                      <span className="block h-3 w-48 animate-pulse bg-white/[0.06]" />
-                    </span>
-                  </span>
-                ))}
-              </div>
-            )}
+            <DiscoverView
+              ctx={discoverCtx}
+              onLaunch={() => goTab("launch")}
+              sectionRef={marketsRef}
+              marketScope={marketScope}
+            />
           </div>
         ) : !ctx ? (
           <div
@@ -500,7 +472,7 @@ export function FusionView({runtime, marketScope, walletScope}: {runtime: Fusion
         ) : hasDetail && design.navStyle !== "sheet" ? (
           detailView
         ) : (
-          <CreateView ctx={ctx} onBack={() => goTab("discover")} />
+          <CreateView key={walletScope} ctx={ctx} onBack={() => goTab("discover")} />
         )}
       </div>
       <nav
@@ -515,7 +487,7 @@ export function FusionView({runtime, marketScope, walletScope}: {runtime: Fusion
         {[...navItems, ...linkItems, ...(showTop ? [topItem] : [])].map(
           (item) => {
             const cls = cx(
-              "relative grid h-12 w-12 place-items-center border-2 border-[#070808] bg-[var(--fusion-accent,#D0FF00)] text-[#070808]",
+              "relative grid h-12 w-12 place-items-center disabled:opacity-50 border-2 border-[#070808] bg-[var(--fusion-accent,#D0FF00)] text-[#070808]",
               R_CTRL,
             );
             const inner = (
@@ -557,6 +529,7 @@ export function FusionView({runtime, marketScope, walletScope}: {runtime: Fusion
                 }
                 aria-label={item.label}
                 title={item.label}
+                disabled={item.disabled}
                 aria-current={item.current ? "page" : undefined}
                 onClick={item.onClick}
                 className={cls}
@@ -616,6 +589,7 @@ export function FusionView({runtime, marketScope, walletScope}: {runtime: Fusion
             <li key={item.key}>
               <button
                 type="button"
+                disabled={item.disabled}
                 aria-current={item.current ? "page" : undefined}
                 aria-expanded={item.key === "more" ? moreOpen : undefined}
                 aria-controls={item.key === "more" ? "h-more-menu" : undefined}
@@ -625,7 +599,7 @@ export function FusionView({runtime, marketScope, walletScope}: {runtime: Fusion
                 }}
                 data-fusion-tab=""
                 className={cx(
-                  "relative flex h-[60px] w-full flex-col items-center justify-center gap-1 px-1 text-[11px] font-semibold leading-none",
+                  "relative flex h-[60px] w-full flex-col disabled:opacity-50 items-center justify-center gap-1 px-1 text-[11px] font-semibold leading-none",
                   item.current || item.expanded
                     ? ACCENT_TEXT
                     : "text-[#9BA19A] hover:text-white",
@@ -672,7 +646,7 @@ export function FusionView({runtime, marketScope, walletScope}: {runtime: Fusion
       {ctx && hasDetail && design.navStyle === "sheet" ? (
         <div
           className="fixed inset-0 z-[55] flex justify-end bg-black/60"
-          onClick={() => setDetail(null)}
+          onClick={closeDetail}
         >
           <div
             role="dialog"
@@ -698,7 +672,7 @@ export function FusionView({runtime, marketScope, walletScope}: {runtime: Fusion
               <button
                 type="button"
                 autoFocus
-                onClick={() => setDetail(null)}
+                onClick={closeDetail}
                 aria-label={t("common.close")}
                 className="grid h-10 w-10 place-items-center border-2 border-white/80 text-white"
               >

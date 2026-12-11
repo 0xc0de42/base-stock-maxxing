@@ -62,6 +62,7 @@ export interface LiveMarket {
   buyFeeBps: number; closed: boolean; userShares?: bigint; warnings: ReadinessIssue[];
 }
 export interface LiveSnapshot {
+  activityKeys?: string[];
   deployments?: Partial<Record<Venue, LiveSnapshot>>;
   registeredTokens?: Address[];
   issuanceModel?: "deposit";

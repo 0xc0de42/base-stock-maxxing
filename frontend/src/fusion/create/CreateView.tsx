@@ -63,6 +63,7 @@ import { useIndexBasketEligibility } from "../index/useIndexBasketEligibility";
 import { NestedFusionDisclosure } from "../live/H0MarketDetail";
 import { originalV5FixedFields } from "../live/originalLaunch";
 import { OriginalLaunchReview, type LaunchAction } from "../live/OriginalLaunchReview";
+import type { LaunchEvidence } from "../live/launchReceipt";
 import { useBasketEligibility } from "../live/useBasketEligibility";
 import { registryAssets, configuredAssets } from "../registryAssets";
 import type { Ctx } from "../shell/context";
@@ -87,6 +88,7 @@ import { CatalogStatus, catalogEmptyLabel } from "./CatalogStatus";
 import { FillSplit } from "./FillSplit";
 import { Issues } from "./Issues";
 import { LAUNCH_DRAFT, type LaunchDraft, readLaunchDraft } from "./launchDraft";
+import { openVerifiedLaunch } from "./openVerifiedLaunch";
 import {
   FEE_KEYS,
   GROUPS,
@@ -139,6 +141,7 @@ export function CreateView({ ctx, onBack }: { ctx: Ctx; onBack: () => void }) {
  * alive, so returning to a source scope resumes the same snapshot page. */
 function UnifiedCreateView({ ctx, onBack, deployment }: { ctx: Ctx; onBack: () => void; deployment: AssetDeploymentScope }) {
   const [query, setQuery] = useState("");
+  const [selectedQuery, setSelectedQuery] = useState("");
   const [pickScope, setPickScope] = useState<PickerScope>("all");
   const [dataScope, setDataScope] = useState<Exclude<PickerScope, "selected">>("all");
   const [sort, setSort] = useState<AssetSort>(DEFAULT_ASSET_SORT);
@@ -151,7 +154,8 @@ function UnifiedCreateView({ ctx, onBack, deployment }: { ctx: Ctx; onBack: () =
     setPickScope(scope);
     if (scope !== "selected") setDataScope(scope);
   };
-  return <CreateFlow ctx={ctx} onBack={onBack} pickScope={pickScope} setPickScope={choose} query={query} setQuery={setQuery}
+  return <CreateFlow ctx={ctx} onBack={onBack} pickScope={pickScope} setPickScope={choose}
+    query={pickScope === "selected" ? selectedQuery : query} setQuery={pickScope === "selected" ? setSelectedQuery : setQuery}
     picker={{ kind: "unified", data, queryKey: JSON.stringify(assetQuery.kind === "ok" ? assetQuery.value : dataScope),
       lookupQuery: lookup.kind === "ok" ? some(lookup.value) : none(), sort, setSort }} />;
 }
@@ -484,6 +488,13 @@ function CreateFlow({ ctx, onBack, pickScope, setPickScope, query, setQuery, pic
     errorsBySection.some((item) => item.section === section);
   const ready = wallet.isConnected && !wallet.isWrongNetwork;
   const [liveLaunch, setLiveLaunch] = useState<LaunchAction>();
+  const currentHost = useRef(ctx);
+  currentHost.current = ctx;
+  const onConfirmed = (evidence: LaunchEvidence) => {
+    if (!openVerifiedLaunch(currentHost.current, evidence)) return;
+    setCreated(evidence.share);
+    try { window.localStorage.removeItem(draftKey); } catch { /* Storage is optional. */ }
+  };
   const launch = () => {
     if (!wallet.isConnected) return ctx.connect();
     if (wallet.isWrongNetwork) return ctx.switchNetwork();
@@ -1744,23 +1755,13 @@ function CreateFlow({ ctx, onBack, pickScope, setPickScope, query, setQuery, pic
                 <OriginalIndexLaunchReview client={ctx.indexClient} form={form} total={total}
                   account={wallet.address} wrongNetwork={wallet.isWrongNetwork}
                   signer={ctx.indexSigner} session={ctx.indexSession} onAction={setLiveLaunch} addLocalNetwork={wallet.addLocalNetwork} localWalletRpc={wallet.localWalletRpc}
-                  onConfirmed={async vault => {
-                    setCreated(vault);
-                    try { window.localStorage.removeItem(draftKey); } catch { /* Storage is optional. */ }
-                    await ctx.refresh(); ctx.open(vault);
-                  }} />
+                  onConfirmed={onConfirmed} />
               ) : liveMode ? (live && ctx.liveBackend ? (
                 <OriginalLaunchReview backend={ctx.liveBackend} snapshot={reviewSnapshot!} form={form}
                   assetSymbols={Object.fromEntries(Object.entries(snap.assets).map(([address, asset]) => [address.toLowerCase(), asset.symbol]))}
                   account={wallet.address} wrongNetwork={wallet.isWrongNetwork}
                   onAction={setLiveLaunch}
-                  onConfirmed={async result => {
-                    if (!result.createdToken) return;
-                    setCreated(result.createdToken);
-                    try { window.localStorage.removeItem(draftKey); } catch { /* Storage is optional. */ }
-                    await ctx.refresh();
-                    ctx.open(result.createdToken);
-                  }} />
+                  onConfirmed={onConfirmed} />
               ) : <Alert tone="warning">Live launch review is unavailable.</Alert>) : plan && <>
               <dl className="border-t border-white/[0.06] pt-2 text-sm">
                 <Row
@@ -2012,12 +2013,14 @@ function CreateFlow({ ctx, onBack, pickScope, setPickScope, query, setQuery, pic
             type="button"
             data-fusion-mega=""
             onClick={liveLaunch.run}
-            disabled={liveLaunch.disabled || !basketRoutesReady}
+            disabled={liveLaunch.disabled || (!liveLaunch.statusOnly && !basketRoutesReady)}
             aria-busy={liveLaunch.busy || undefined}
             className="flex min-h-[52px] items-center gap-3 border-[3px] border-[#070808] bg-[var(--fusion-accent,#D0FF00)] px-5 text-base font-black uppercase tracking-tight text-[#070808] disabled:cursor-not-allowed disabled:opacity-50 sm:text-lg"
           >
             <Rocket aria-hidden="true" className="h-5 w-5" />
-            {liveLaunch.busy ? "Launching…" : "Launch portfolio"}
+            {liveLaunch.statusOnly
+              ? ui.t(liveLaunch.busy ? "create.checkingLaunch" : "create.checkLaunch")
+              : liveLaunch.busy ? "Launching…" : "Launch portfolio"}
           </button>
         ) : null}
       </div>

@@ -28,12 +28,14 @@ export function restoredAnchor(page: AssetLoadPage, candidates: string[], old: O
 
 /** The server validates contiguous pages within a reply. Here check the join to the retained range. */
 export function fitsWindow(previous: AssetMetadata, received: AssetSnapshotV2,
-  pages: AssetLoadPage[], cursors: ReadonlyMap<number, string>, index: number): boolean {
+  pages: AssetLoadPage[], cursors: ReadonlyMap<number, string>, index: number, ticker: AssetRow[]): boolean {
   if (received.snapshotId !== previous.snapshotId || received.dataRevision !== previous.dataRevision ||
       received.orderRevision !== previous.orderRevision || received.expiresAtMs !== previous.expiresAtMs ||
       JSON.stringify(received.execution) !== JSON.stringify(previous.execution) ||
       assetQueryKey(received.query) !== assetQueryKey(previous.query) || received.pages[0]?.index !== index) return false;
   const seen = new Set(pages.flatMap(page => page.rows.map(address)));
+  if (index > 0) for (const row of ticker) seen.add(address(row));
+  else if (ticker.some((row, i) => received.pages[0].rows[i]?.identity.address.toLowerCase() !== address(row))) return false;
   for (const page of received.pages) {
     if (pages.some(current => current.index === page.index) || page.rows.some(row => seen.has(address(row)))) return false;
   }
@@ -69,9 +71,9 @@ export function mergeWindow(pages: AssetLoadPage[], snapshot: AssetSnapshotV2, c
 }
 
 /** Preserve membership, issuance identity, ordering and reviewed capabilities until explicit replacement. */
-export function overlayMetrics(page: AssetLoadPage, updates: AssetRow[]): AssetLoadPage {
+export function overlayMetrics(rows: AssetRow[], updates: AssetRow[]): AssetRow[] {
   const byAddress = new Map(updates.map(row => [address(row), row]));
-  return { ...page, rows: page.rows.map(row => {
+  return rows.map(row => {
     const next = byAddress.get(address(row));
     if (!next || row.classification !== next.classification) return row;
     const { valuation, returns, holders, supplyValue, volume24h } = next;
@@ -84,5 +86,5 @@ export function overlayMetrics(page: AssetLoadPage, updates: AssetRow[]): AssetL
     const metadata = sameCreator && row.metadata.image.kind === "none" && next.metadata.image.kind === "some"
       ? { ...row.metadata, image: next.metadata.image } : row.metadata;
     return { ...row, metadata, valuation, returns, holders, supplyValue, volume24h, extension };
-  }) };
+  });
 }

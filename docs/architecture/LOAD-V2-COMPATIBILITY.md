@@ -5,17 +5,41 @@
 and configured collection reader. Version 2 supports bootstrap, hydrate, query,
 continue, check, refresh and lookup. H0 bootstrap includes three 50-row pages;
 server-backed picker destinations include one. Selected remains local and can
-request up to ten identities through lookup.
+request up to ten identities through lookup. A failed lookup or a missing pick
+from a degraded provider allows an explicit retry of the original ordered
+addresses. Local filtering does not change that request. A successful partial
+lookup updates the rows it found while preserving the other draft entries.
 
 Responses carry a server epoch and increasing request sequence. Snapshots bind
 the normalized query, deployment and execution context. Each immutable snapshot
 has random replayable cursors, data and order revisions, and five-minute expiry.
 Continue accepts one to three pages. Revision checks update observations without
-rewriting snapshot membership. Refresh selects a page from ordered client anchors.
+rewriting snapshot membership. Each check compares the watched rows against the
+revision acknowledged by that client for that page. Fetch timestamps alone update
+source health with zero row transfers. Reported provider windows that move
+only with the fetch clock are compared without their inferred time edges.
+Actual measurement times, coverage, launch-based starts and changes to values
+remain significant. Changes to values, provenance or freshness
+return the affected rows. The server retains up to 64 recent revisions per
+snapshot and uses `STALE_CURSOR` for expired baselines. Clients keep the accepted
+order until the user chooses to refresh. Refresh selects a page from ordered client anchors.
 The process retains at most 32 snapshots and sixteen hydration jobs. Bootstrap
 waits at most two seconds for readiness; pending sources can hydrate during the
 35-second work deadline. A dictionary shares rows only within matching scope,
 execution and revision; runtime decoding validates references and page chains.
+
+When a continuation fails, the client keeps the loaded rows and a retry action.
+A successful metric check can still refresh those rows. It does not count as
+a successful continuation. Only an explicit retry or refresh resumes prefetch
+after that page failure.
+
+The Discover ticker pins at most ten identities from the start of the accepted
+snapshot, independently of the scrolling buffer. A `refresh` with `includeTicker`
+can return `tickerRefs` in the same dictionary when an anchor lands beyond page
+zero. A `check` can include a separate `ticker` watch with its last acknowledged
+revision. This covers up to 50 page addresses and ten ticker addresses in one
+request. Both fields are optional and specific to Discover. Upgrade the catalog
+before deploying a frontend that sends the optional fields.
 
 Node and the same-origin Next proxy bound requests to 16,384 bytes. Version 2
 replies are bounded to 8 MB, and the proxy rejects mismatched operation/query/

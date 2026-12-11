@@ -6,6 +6,7 @@ import { ASSET_PAGE_SIZE, assetLoadErrorSchema, assetLoadHttpResponseSchema, ass
 import { decode } from "./decode.js";
 
 export const ASSET_LOOKAHEAD_PAGES = 3;
+export const DISCOVER_TICKER_SIZE = 10;
 export const ASSET_BOOTSTRAP_PAGES = { discover: 3, picker: 1 } as const;
 export const ASSET_DESTINATIONS = ["discover", "all", "trending", "clanker", "bankr", "stocks", "fusion"] as const;
 export type AssetDestination = typeof ASSET_DESTINATIONS[number];
@@ -31,10 +32,16 @@ export const assetLoadRequestSchemaV2 = z.discriminatedUnion("kind", [
   z.strictObject({ version, kind: z.literal("hydrate"), scope, token: id }),
   z.strictObject({ version, kind: z.literal("query"), query }),
   z.strictObject({ version, kind: z.literal("continue"), query, snapshotId: id, cursor, count: z.number().int().min(1).max(ASSET_LOOKAHEAD_PAGES) }),
-  z.strictObject({ version, kind: z.literal("refresh"), query, anchors: addresses(ASSET_PAGE_SIZE) }),
+  z.strictObject({ version, kind: z.literal("refresh"), query, anchors: addresses(ASSET_PAGE_SIZE), includeTicker: z.literal(true).optional() }),
   z.strictObject({ version, kind: z.literal("lookup"), scope, addresses: addresses(10, 1) }),
-  z.strictObject({ version, kind: z.literal("check"), query, snapshotId: id, dataRevision: id, orderRevision: id, addresses: addresses(ASSET_PAGE_SIZE) }),
-]);
+  z.strictObject({ version, kind: z.literal("check"), query, snapshotId: id, dataRevision: id, orderRevision: id, addresses: addresses(ASSET_PAGE_SIZE),
+    ticker: z.strictObject({ dataRevision: id, addresses: addresses(DISCOVER_TICKER_SIZE, DISCOVER_TICKER_SIZE) }).optional() }),
+]).refine(input => {
+  if (input.kind === "refresh" && input.includeTicker) return input.query.view === "discover";
+  if (input.kind !== "check" || !input.ticker) return true;
+  const visible = new Set(input.addresses.map(a => a.toLowerCase()));
+  return input.query.view === "discover" && input.ticker.addresses.every(a => !visible.has(a.toLowerCase()));
+}, "Invalid Discover ticker request");
 export type AssetLoadRequestV2 = z.infer<typeof assetLoadRequestSchemaV2>;
 export const decodeAssetLoadRequestV2 = (input: unknown) => decode(assetLoadRequestSchemaV2, input);
 
@@ -77,11 +84,11 @@ const wire = z.discriminatedUnion("kind", [
   z.strictObject({ ...bootstrap, kind: z.literal("hydrate") }),
   z.strictObject({ ...page, kind: z.literal("query") }),
   z.strictObject({ ...page, kind: z.literal("continue") }),
-  z.strictObject({ ...page, kind: z.literal("refresh") }),
+  z.strictObject({ ...page, kind: z.literal("refresh"), tickerRefs: z.array(reference).length(DISCOVER_TICKER_SIZE).optional() }),
   z.strictObject({ ...observed, kind: z.literal("lookup"), rows: z.array(assetRowSchema).max(10),
     launchHints: z.array(z.strictObject({ token: addressSchema, factory: addressSchema, txHash: hashSchema })).max(10).optional() }),
   z.strictObject({ ...observed, kind: z.literal("check"), query, snapshotId: id, dataRevision: id, orderRevision: id,
-    status: z.enum(["unchanged", "metrics", "replacement"]), rows: z.array(assetRowSchema).max(ASSET_PAGE_SIZE) }),
+    status: z.enum(["unchanged", "metrics", "replacement"]), rows: z.array(assetRowSchema).max(ASSET_PAGE_SIZE + DISCOVER_TICKER_SIZE) }),
 ]);
 export type AssetLoadWireResponseV2 = z.infer<typeof wire>;
 type Bootstrap = Extract<AssetLoadWireResponseV2, { kind: "bootstrap" | "hydrate" }>;
@@ -111,6 +118,7 @@ export const assetLoadWireResponseSchemaV2 = wire.superRefine((body, ctx) => {
     if (new Set(body.sources.map(s => s.source)).size !== body.sources.length) issue("Duplicate source");
     if (body.kind === "check") {
       if (!sameScope(body.query.scope, scope)) issue("Query scope mismatch");
+      if (body.query.view !== "discover" && body.rows.length > ASSET_PAGE_SIZE) issue("Too many updates");
       if (body.status === "unchanged" && body.rows.length) issue("Unexpected metric updates");
       if (body.sources.length !== body.query.filters.sources.length || body.sources.some(s => !body.query.filters.sources.includes(s.source))) issue("Missing query source");
       if (body.rows.some(row => !row.provenance.some(s => body.query.filters.sources.includes(s)) ||
@@ -159,6 +167,16 @@ export const assetLoadWireResponseSchemaV2 = wire.superRefine((body, ctx) => {
       }
       used.add(ref);
     }
+    if (body.kind === "refresh" && body.tickerRefs) {
+      if (!start || content.query.view !== "discover") issue("Unexpected ticker");
+      for (const ref of body.tickerRefs) {
+        const row = body.dictionary[ref];
+        if (used.has(ref) || !row || !inScope(row, scope, execution) || row.classification !== "fusion-portfolio" ||
+            !row.provenance.some(s => content.query.filters.sources.includes(s)) ||
+            ref !== assetRowKey(scope, execution, content.dataRevision, row.identity.address)) issue("Invalid ticker reference");
+        used.add(ref);
+      }
+    }
     validateAssetPageChain(content, issue);
   };
   if ("destinations" in body) {
@@ -175,6 +193,10 @@ export const assetLoadWireResponseSchemaV2 = wire.superRefine((body, ctx) => {
 
 function resolveResponse(body: AssetLoadWireResponseV2) {
   if (!("dictionary" in body)) return body;
+  if (body.kind === "refresh") {
+    const { dictionary, snapshot, tickerRefs, ...rest } = body;
+    return { ...rest, snapshot: inflate(snapshot, dictionary), ticker: tickerRefs?.map(ref => dictionary[ref]) };
+  }
   if ("snapshot" in body) {
     const { dictionary, snapshot, ...rest } = body;
     return { ...rest, snapshot: inflate(snapshot, dictionary) };

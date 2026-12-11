@@ -104,7 +104,6 @@ export function useShellSnapshot(backend: Backend, account: Address | undefined,
     refreshScope.active = true;
     const poll = () => {
       if (document.visibilityState === "hidden" || navigator.onLine === false) return;
-      if (account) backend.resumeTransactions?.(account);
       if (!refreshScope.controller) void load();
     };
     poll();
@@ -119,7 +118,7 @@ export function useShellSnapshot(backend: Backend, account: Address | undefined,
       refreshScope.controller?.abort();
       clearInterval(timer);
     };
-  }, [load, refreshScope, enabled, account, backend]);
+  }, [load, refreshScope, enabled]);
   const current = enabled && state?.scope === refreshScope ? state : null;
   return { snap: current?.snap ?? null, loadError: current?.loadError ?? false, refresh };
 }

@@ -148,12 +148,15 @@ deployment, receipts, balances, journals and app/RPC head agreement.
 
 ## Testing and evidence
 
-The main checks are:
+Run the checks from the repository root. For a standalone source ZIP, initialize
+a local Git repository with `git init` before running the repository checks.
+Those checks inspect tracked files and ignore rules.
 
 ```sh
 npm run test:frontend
 npm run test:tooling
 npm run test:discovery
+npm run test:discover-rpc
 npm run test:recovery
 npm run test:shell
 npm run test:index-chain

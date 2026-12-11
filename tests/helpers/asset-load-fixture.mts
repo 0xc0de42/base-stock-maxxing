@@ -52,4 +52,5 @@ export async function installAssetLoadFixture(page: Page, origin: string, extern
     const response = await service(input);
     await route.fulfill({ status: response.status, json: response.body });
   });
+  return service;
 }

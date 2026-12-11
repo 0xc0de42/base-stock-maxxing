@@ -3,11 +3,27 @@ import { assetRowSchema, none, ok, some, type AssetRow, type ExecutionContext } 
 import { withinDeadline } from "./collection";
 import { missing, qualifyFreshness } from "./normalize";
 import type { FusionCollection, FusionRead } from "./fusion";
-import type { Registration } from "./registry";
+import type { Registration, RegistrationPosition } from "./registry";
 
 export const VALUATION_INTERVAL_MS = 60_000;
 export const VALUATION_RETENTION_MS = 300_000;
 type VerifiedShare = { address: string; name: string; symbol: string; creator: string };
+
+/** Only a verified share may inherit registration evidence. Keep the block position
+ * internal and publish the block time through the existing creation date field. */
+export function registeredRows<T>(rows: AssetRow[], entries: Registration<T>[], share: (entry: T) => string) {
+  const byShare = new Map(entries.map(entry => [share(entry.value).toLowerCase(), entry]));
+  const registrationPositions = new Map<string, RegistrationPosition>();
+  const registered = rows.map(row => {
+    const key = row.identity.address.toLowerCase();
+    const entry = byShare.get(key);
+    if (!entry) return row;
+    const { blockNumber, transactionIndex, logIndex, createdAtMs } = entry;
+    registrationPositions.set(key, { blockNumber, transactionIndex, logIndex });
+    return { ...row, metadata: { ...row.metadata, createdAtMs } };
+  });
+  return { rows: registered, registrationPositions };
+}
 
 /** Cache immutable identity only, keyed by the canonical registration log. An
  * unpriced portfolio has no reported backing amount, even a partial zero. */
@@ -88,7 +104,9 @@ export function publicRegistry(read: FusionRead, validate: (value: FusionCollect
     return ok({ ...registry, rows: registry.rows.map(row => {
       const price = valued.get(row.identity.address.toLowerCase());
       return price && now() - (pricedAt.get(row.identity.address.toLowerCase()) ?? -Infinity) <= VALUATION_RETENTION_MS
-        && isDeepStrictEqual(price.metadata.creator, row.metadata.creator) ? qualifyFreshness(price, now(), intervalMs + 20_000) : row;
+        && isDeepStrictEqual(price.metadata.creator, row.metadata.creator)
+        ? qualifyFreshness({ ...price, metadata: { ...price.metadata, createdAtMs: row.metadata.createdAtMs } }, now(), intervalMs + 20_000)
+        : row;
     }) });
   };
 }

@@ -127,7 +127,7 @@ function ConfiguredApp({ deployments, defaultVenue, indexDeployment, localWallet
   const backend = useMemo(() => {
     if (!liveBackend) return undefined;
     const legacy = originalHost(liveBackend, scope, backends);
-    return indexClient ? combinedIndexHost(legacy, indexOriginalHost(indexClient, scope)) : legacy;
+    return indexClient ? combinedIndexHost(legacy, indexOriginalHost(indexClient, scope, backends)) : legacy;
   }, [liveBackend, scope, backends, indexClient]);
   const { quickBuy, alerts, dismiss } = useListQuickBuy(manifest, provider, wallet, localWalletRpc, manifests, indexClient);
   if (!backend) return null;

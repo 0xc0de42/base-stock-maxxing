@@ -5,8 +5,13 @@ Fusion, Clanker, Bankr and Stocks has its own cache and in-flight read. Requesti
 Fusion alone does not wait for an external feed already running for another view.
 Only explicitly configured factories acquire providers; a bundle validates each
 issuance model, chain, settlement token and unique factory. The bundle's explicit
-default venue remains first, and an embedded index takes precedence over a sibling
-index file. Public Bankr reads do not enable Bankr launches.
+default venue remains first. Next and the catalog use the same file resolver.
+A standalone deposit index is self-contained. Native files and bundles may
+specify an embedded `indexDeployment`, a sibling `index-deployment.json`, or
+both. When both are present, the validated configurations must match after
+address normalization. Remove one copy or reconcile the settings if the
+resolver reports `DEPLOYMENT_CONFLICT`. A malformed copy also blocks loading.
+Public Bankr reads do not enable Bankr launches.
 
 ## Active refresh policy
 
@@ -56,6 +61,9 @@ twenty seconds and waiting after thirty-five seconds. Exact Clanker/Bankr addres
 lookups use at most ten address searches and one page per address, bounded to twelve
 seconds. Native metrics use four workers and an eight-second scheduling budget;
 deposit valuation uses four workers, bounded nested recursion, and stored routes.
+After a partial pass on a verified canonical block, deposit valuation resumes
+by vault address. New registrations cannot shift a saved array index and starve
+older entries. The valuation cursor has no effect on public list order.
 Already-issued reads retain their transport deadlines.
 
 ## Measured local cost

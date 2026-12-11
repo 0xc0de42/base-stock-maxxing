@@ -4,7 +4,8 @@ import { assetRowSchema, err, none, ok, some, type AssetLoadError, type AssetLoa
 import { createProviderReader, type ProviderRead, type LaunchHint, type Candidate } from "../catalog/providers";
 import { normalizeCatalog, mergeAssets, qualifyFreshness, markStale, expireFusionObservations } from "./normalize";
 import type { FusionRead, FusionReadError, FusionCollection } from "./fusion";
-export interface AssetCollection { launchHints?: LaunchHint[]; clankerRanking?: string[]; dataRevision: string; rows: AssetRow[]; sources: AssetSourceHealth[]; createdAtMs: number; execution: ExecutionContext; }
+import type { RegistrationPositions } from "./registry";
+export interface AssetCollection { launchHints?: LaunchHint[]; clankerRanking?: string[]; registrationPositions?: RegistrationPositions; dataRevision: string; rows: AssetRow[]; sources: AssetSourceHealth[]; createdAtMs: number; execution: ExecutionContext; }
 export interface CollectionDeployment { deploymentId: string; chainId: 8453; execution: ExecutionContext; fusion: FusionRead; fusionFreshnessMs?: number; validateFusion?: (collection: FusionCollection) => Promise<boolean>; }
 export type CollectionRead = (scope: AssetLoadQuery["scope"], sources?: AssetSource[], addresses?: string[]) => Promise<Result<AssetCollection, AssetLoadError>>;
 export const COLLECTION_TTL_MS = 30_000;
@@ -124,7 +125,7 @@ export function createAssetCollection(deployments: readonly CollectionDeployment
     const selected = all.filter(source => requested.includes(source));
     if (!selected.length || (addresses && (!addresses.length || addresses.length > 10 || addresses.some(a => !/^0x[0-9a-f]{40}$/i.test(a))))) return err({ code: "INVALID_QUERY" });
     const keys = addresses?.map(a => a.toLowerCase());
-    const parts = await Promise.all(selected.map(async source => {
+    const parts: Slice[] = await Promise.all(selected.map(async source => {
       if (!keys || source === "fusion" || source === "stocks") return sourceRead(deployment, source);
       // Exact lookups can reach beyond ranked discovery. Never enumerate sixteen pages per address.
       const deadline = AbortSignal.timeout(Math.min(12_000, budgets.deadlineMs));
@@ -146,15 +147,18 @@ export function createAssetCollection(deployments: readonly CollectionDeployment
     if (normalized.some(row => !assetRowSchema.safeParse(row).success || !isDeepStrictEqual(row.execution, execution))) {
       return err({ code: "ASSETS_UNAVAILABLE", sources: sources.map(s => unavailable(s.source, true).health) });
     }
+    const registrationPositions = parts.find(s => s.fusion)?.fusion?.registrationPositions;
     const clankerRanking = [...new Set(parts.find(s => s.health.source === "clanker")?.rows.map(row => row.identity.address.toLowerCase()))];
-    const dataRevision = createHash("sha256").update(JSON.stringify({ scope, execution, rows: normalized, sources, clankerRanking })).digest("hex");
-    const value: AssetCollection = { clankerRanking, dataRevision, rows: normalized, sources, createdAtMs: now(), execution };
+    // A source heartbeat advances health metadata independently of row observations.
+    const health = sources.map(({ fetchedAtMs, ...state }) => state);
+    const dataRevision = createHash("sha256").update(JSON.stringify({ scope, execution, rows: normalized, health, clankerRanking })).digest("hex");
+    const value: AssetCollection = { clankerRanking, registrationPositions, dataRevision, rows: normalized, sources, createdAtMs: now(), execution };
     if (keys) {
       value.rows.sort((a, b) => keys.indexOf(a.identity.address.toLowerCase()) - keys.indexOf(b.identity.address.toLowerCase()));
       const hints = parts.flatMap(slice => slice.launchHints ?? []).filter(h => keys.includes(h.token.toLowerCase()));
       value.launchHints = [...new Map(hints.map(h => [h.token.toLowerCase(), h])).values()];
     } else {
-      if (existing?.value.dataRevision === dataRevision) return ok(existing.value);
+      if (existing?.value.dataRevision === dataRevision && parts.every((part, index) => part === existing.parts[index])) return ok(existing.value);
       views.set(view, { parts, value });
     }
     return ok(value);

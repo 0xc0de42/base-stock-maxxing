@@ -1,6 +1,6 @@
 import { err } from "@fusion/catalog-contracts";
 import { projectHostSnapshot } from "./hostReads";
-import { reconcileActivity } from "./activity";
+import { loadActivityKeys } from "./activity";
 import { resumeTransactions } from "./recovery";
 import type { Backend } from "../core";
 import type { LiveBackend } from "./backend";
@@ -15,13 +15,11 @@ export function originalHost(backend: LiveBackend, scope: string, backends: Live
     mode: "live",
     resumeTransactions(account) { for (const owner of backends) resumeTransactions(owner, account); },
     async loadShell(account, signal) {
-      // Older clients saved untracked hashes in local activity. The unified shell
-      // never loads the aggregate market snapshot that previously reconciled them.
-      const [shell] = await Promise.all([
+      const [shell, activityKeys] = await Promise.all([
         backend.loadShell(account, signal),
-        account && !signal?.aborted ? Promise.all(backends.map(owner =>
-          reconcileActivity(owner, owner.manifest.chainId, owner.manifest.contracts.factory, account))) : undefined,
+        signal?.aborted ? [] : loadActivityKeys(backends, account),
       ]);
+      if (shell.kind === "ok") shell.value.activityKeys = activityKeys;
       return projectHostSnapshot(shell, scope, BigInt(backend.manifest.maxSupply));
     },
     async loadTokenSnapshot(identity, account, signal) {
@@ -52,7 +50,7 @@ async function loadMarkets(backend: LiveBackend, backends: LiveBackend[], accoun
   if (backends.length === 1) {
     const snapshot = await backend.load(account, signal);
     signal?.throwIfAborted();
-    if (snapshot.account) await reconcileActivity(backend, snapshot.chainId, snapshot.factory, snapshot.account);
+    snapshot.activityKeys = await loadActivityKeys([backend], snapshot.account);
     return snapshot;
   }
   const head = await backend.provider.getBlock("latest");
@@ -61,7 +59,7 @@ async function loadMarkets(backend: LiveBackend, backends: LiveBackend[], accoun
   const results = await Promise.allSettled(backends.map(async b => {
     const snapshot = await b.load(account, signal, block);
     signal?.throwIfAborted();
-    if (snapshot.account) await reconcileActivity(b, snapshot.chainId, snapshot.factory, snapshot.account);
+    snapshot.activityKeys = await loadActivityKeys([b], snapshot.account);
     return snapshot;
   }));
   signal?.throwIfAborted();
@@ -78,6 +76,6 @@ async function loadMarkets(backend: LiveBackend, backends: LiveBackend[], accoun
   // Known configured factory tokens retain recursive backing semantics across venues.
   const registered = new Set(Object.values(deployments).flatMap(s => s.registeredTokens ?? s.markets.map(m => m.token.address)).map(a => a.toLowerCase()));
   resolveRegisteredBacking(markets, block, primary.quote.address, registered);
-  return { ...primary, markets, deployments,
+  return { ...primary, markets, deployments, activityKeys: Object.values(deployments).flatMap(s => s.activityKeys ?? []),
     warnings: [...Object.values(deployments).flatMap(s => s.warnings), ...failures] };
 }

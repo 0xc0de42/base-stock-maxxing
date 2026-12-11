@@ -27,9 +27,18 @@ reads behind a verified launch receipt cannot supersede that receipt's required 
 Storage failure keeps known hashes in memory and reports a warning before signing
 and a manual-tracking hash after submission. This fallback cannot provide durable
 reload recovery or cross-tab exclusion. Unresolved entries are retained without an
-age limit; settled history retains fifty entries per scope. Visible, online shell
-polling resumes all owning backends' transaction recovery. No recovery path retries
-a wallet submission automatically.
+age limit. Settled history retains fifty entries per scope. A connected wallet on
+the correct network resumes read-only recovery every fifteen seconds while
+visible and online. It also resumes on focus, reconnect and visibility changes.
+This applies with unified discovery enabled or disabled, independently of any
+pending shell read. No recovery path retries a wallet submission automatically.
+
+Activity summaries and pending Quick Buy checks use the journal scope, including
+the deployment-block hash. A previous fork's pending summary cannot lock a buy
+on a different execution. Legacy unscoped summaries require a matching canonical
+receipt on the current network before import. Unverified history can remain
+absent after migration. An unavailable historical block can suppress that scope's
+activity without obscuring other balances.
 
 ## Review and output guarantees
 
@@ -52,12 +61,24 @@ nor the receipt adds an onchain minimum-output guarantee to this ABI.
 
 ## Navigation boundary
 
-Verified launch evidence is exposed through `subscribeLaunchEvidence`. Shell and
-detail hooks refresh matching account/deployment/identity reads and request catalog
-revision checks. Recovery does not automatically navigate after reopening the app.
-Existing user-initiated confirmation navigation remains component-owned. A future
-recovered-launch navigation action must bind the current account, deployment,
-execution instance and verified identity and must not interrupt an unrelated view.
+After receipt, transaction, registration and launch checks succeed, the same
+verified evidence goes to the initiating wizard and to `subscribeLaunchEvidence`.
+The current wizard opens the share immediately if the account, issuance model,
+chain and factory still match. It refreshes the shell in the background.
+A pending launch can be checked again without requesting a signature.
+Background recovery updates activity and invalidates matching data. It never
+redirects a user who has left the wizard. The wallet's Activity list offers
+an explicit link for tracked, confirmed launches with a known share and mined
+block. Selecting that link invokes the same configured market reader.
+
+Discover, the wizard and detail use `/`, `/launch` and `/portfolio/<share>`.
+Opening a bare portfolio address resolves ownership against configured hosts.
+A verified owner adds `chainId` and `factory` to the current history entry.
+The URL can restrict a market to a configured deployment. It cannot add one.
+Wrong scopes and malformed addresses leave the market closed. Reload and
+Back/Forward restore the route. Drafts and account-specific values remain
+isolated from other wallets. Index detail renders the verified detail snapshot,
+so a subsequent poll can replace totals without remounting the user’s form.
 
 ## Verification
 

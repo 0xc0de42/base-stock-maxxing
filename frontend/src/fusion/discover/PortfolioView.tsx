@@ -12,8 +12,9 @@ import {
   Wallet,
 } from "lucide-react";
 import { backing, type IndexState, low, poolPrice, same, shortAddress, toNum } from "../core";
-import { activityKey, readActivity } from "../live/activity";
+import { readActivity, type SavedTransaction } from "../live/activity";
 import { tokenAmount } from "../live/h0";
+import { validHostAddress } from "../live/hostReads";
 import type { Ctx } from "../shell/context";
 import { dateLabel } from "../shell/format";
 import { indexName } from "../shell/labels";
@@ -26,7 +27,13 @@ import { Panel } from "../ui/Panel";
 import { SectionTitle } from "../ui/SectionTitle";
 import { StatBox } from "../ui/StatBox";
 import { TickerMark } from "../ui/TickerMark";
-import { ACCENT_TEXT, R_PANEL } from "../ui/tokens";
+import { ACCENT_TEXT, QUIET_BTN, R_PANEL } from "../ui/tokens";
+
+function confirmedShare(tx: SavedTransaction) {
+  if (tx.kind !== "create" || !tx.tracked || tx.status !== "confirmed"
+    || !Number.isSafeInteger(tx.block) || (tx.block ?? 0) <= 0) return;
+  return tx.marketToken && validHostAddress(tx.marketToken) ? tx.marketToken : undefined;
+}
 
 function DividendRow({
   ctx,
@@ -93,12 +100,10 @@ export function PortfolioView({ ctx, embedded, positionSource = "snapshot" }: { 
   if (snap.live?.account) {
     const live = snap.live;
     const held = live.markets.filter(market => (market.userShares ?? 0n) > 0n);
-    // A shell snapshot has no per-deployment children; configured factories keep legacy Bankr activity visible.
-    const factories = live.deployments ? Object.values(live.deployments).map(deployment => deployment.factory)
-      : [live.factory, ...(ctx.liveBackend?.deployments ?? []).filter(manifest => manifest.chainId === live.chainId).map(manifest => manifest.contracts.factory)];
-    const activity = [...new Set(factories.map(factory => factory.toLowerCase()))]
-      .flatMap(factory => readActivity(activityKey(live.chainId, factory, live.account)))
-      .sort((a, b) => b.at - a.at);
+    const activity = [...new Set(live.activityKeys)]
+      .flatMap(key => readActivity(key).map(tx => ({ key, tx })))
+      .sort((a, b) => b.tx.at - a.tx.at);
+    const ownAccount = wallet.isConnected && same(wallet.address, live.account);
     return <section className="space-y-4 border-t border-white/[0.08] p-4">
       <h2 className="text-lg font-black">{ui.t("portfolio.title")} · {shortAddress(snap.live.account)}</h2>
       <div className="grid grid-cols-2 gap-2">
@@ -110,10 +115,19 @@ export function PortfolioView({ ctx, embedded, positionSource = "snapshot" }: { 
         <button type="button" className="block text-left hover:underline" key={m.vault} onClick={() => ctx.open(m.token.address)}>{tokenAmount(m.userShares, m.token)}</button>) : live.warnings.length ? null : <p>{ui.t("portfolio.empty")}</p>}
       {live.warnings.length > 0 && <p role="status">{ui.t("live.partialMarkets")}</p>}
       <h3 className="font-bold">{ui.t("portfolio.activity")}</h3>
-      {activity.length ? activity.map(tx => <p key={tx.hash} className="break-all">
-        {tx.kind} · {tx.hash} · {tx.status}
-        {tx.replacedHash && <span className="block text-xs">{ui.t("live.originalHash")} {tx.replacedHash}</span>}
-      </p>) : <p>{ui.t("live.noActivity")}</p>}
+      {activity.length ? activity.map(({ key, tx }) => {
+        const share = ownAccount && confirmedShare(tx);
+        return <p key={key + tx.hash} className="break-all">
+          {tx.kind} · {tx.hash} · {tx.status}
+          {share && <button type="button" className={cx(QUIET_BTN, ACCENT_TEXT, "hover:underline")} onClick={() => {
+            // Recovery in another tab may have invalidated this row since render.
+            const current = readActivity(key).find(row => row.hash === tx.hash);
+            if (current && current.block === tx.block && confirmedShare(current) === share)
+              ctx.open(share, { chainId: live.chainId, address: share });
+          }}>{ui.t("create.openIndex")}</button>}
+          {tx.replacedHash && <span className="block text-xs">{ui.t("live.originalHash")} {tx.replacedHash}</span>}
+        </p>;
+      }) : <p>{ui.t("live.noActivity")}</p>}
     </section>;
   }
   if (!wallet.isConnected || !snap.user) {

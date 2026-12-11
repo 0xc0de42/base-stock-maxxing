@@ -26,6 +26,7 @@ export function combinedIndexHost(legacy: Backend, index: IndexHost): Backend {
         || native.live.quote.address.toLowerCase() !== deposits.live.quote.address.toLowerCase()
         || native.live.block.hash !== deposits.live.block.hash) throw new Error("Portfolio deployment identity mismatch.");
       return { ...native, live: { ...native.live,
+        activityKeys: [...(native.live.activityKeys ?? []), ...(deposits.live.activityKeys ?? [])],
         markets: [...native.live.markets, ...deposits.live.markets],
         warnings: [...native.live.warnings, ...deposits.live.warnings] } };
     } catch (error) {

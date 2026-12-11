@@ -100,6 +100,79 @@ test("active window keeps N through N+3, evicts after 1,000 rows and replays ear
   assert.equal(requests.at(-1)?.kind, "continue");
   store.pause();
 });
+test("Discover ticker survives eviction, follows price reversals and only reranks on an accepted anchored refresh", async () => {
+  const { client, source, requests } = fixture(1_050);
+  source.sources[0].source = "fusion";
+  for (const item of source.rows) {
+    item.classification = "fusion-portfolio";
+    item.provenance = ["fusion"];
+    item.extension = { kind: "fusion", backing: missing, backingChange7d: missing };
+  }
+  const discover = assetDestinationQuery(query.scope, "discover");
+  let failRefresh = false;
+  const store = createAssetStore(discover, { async read(input, signal) {
+    return failRefresh && input.kind === "refresh" ? err({ code: "NETWORK_ERROR" }) : client.read(input, signal);
+  } });
+  const ids = (rows: AssetRow[]) => rows.map(item => item.identity.address);
+  const ranks = () => ids(store.getSnapshot().ticker);
+  const accepted = ids(source.rows.slice(0, 10));
+  store.activate(); await settle();
+  assert.deepEqual(ranks(), accepted);
+  for (let i = 1; i <= 20; i++) {
+    store.getSnapshot().onLeadingRow(source.rows[i * 50 + 6].identity.address, -9);
+    await settle();
+    assert.equal(page(store.getSnapshot()).index, i);
+    assert.deepEqual(ranks(), accepted);
+  }
+  assert.equal(store.getSnapshot().pages[0].index, 1);
+  const price: AssetRow["valuation"]["primary"] = { status: "available",
+    value: { amount: "2.75", currency: "USD", basis: "market-price", valuationMethod: "spot" },
+    context: { source: "fusion", fetchedAtMs: 11, measuredAtMs: none(), block: none(), derivation: { kind: "reported" } } };
+  source.rows[1].valuation.primary = price;
+  source.rows[1000].valuation.primary = price;
+  const before = requests.length;
+  store.check(); await settle();
+  assert.deepEqual(requests.slice(before).map(r => r.kind), ["check"]);
+  assert.deepEqual(store.getSnapshot().ticker[1].valuation.primary, price);
+  assert.deepEqual(page(store.getSnapshot()).rows[0].valuation.primary, price);
+  source.rows[1].valuation.primary = missing;
+  store.getSnapshot().previous(); await settle();
+  assert.deepEqual(store.getSnapshot().ticker[1].valuation.primary, missing);
+  source.rows[1].valuation.primary = price;
+  store.getSnapshot().next(); await settle();
+  assert.deepEqual(store.getSnapshot().ticker[1].valuation.primary, price);
+  store.getSnapshot().onLeadingRow(source.rows[1006].identity.address, -9);
+  const anchor = store.getSnapshot().anchor;
+  source.rows.shift();
+  source.dataRevision = "replacement";
+  store.check(); await settle();
+  assert.equal(store.getSnapshot().refreshAvailable, true);
+  assert.deepEqual(ranks(), accepted);
+  failRefresh = true;
+  store.getSnapshot().refresh(); await settle();
+  assert.equal(store.getSnapshot().state.status, "retained-error");
+  assert.deepEqual(ranks(), accepted);
+  failRefresh = false;
+  store.getSnapshot().refresh(); await settle();
+  assert.equal(store.getSnapshot().refreshAvailable, false);
+  assert.equal(page(store.getSnapshot()).index, 20);
+  assert.deepEqual(store.getSnapshot().anchor, anchor);
+  assert.deepEqual(ranks(), ids(source.rows.slice(0, 10)));
+  assert.deepEqual(store.getSnapshot().ticker[0].valuation.primary, price);
+  assert.equal(requests.filter(r => r.kind === "query").length, 1);
+  source.rows[0].valuation.primary = missing;
+  store.check(); await settle();
+  for (let i = 19; i >= 0; i--) {
+    store.getSnapshot().previous(); await settle();
+    assert.equal(page(store.getSnapshot()).index, i);
+    assert.deepEqual(ranks(), ids(source.rows.slice(0, 10)));
+  }
+  assert.deepEqual(page(store.getSnapshot()).rows.slice(0, 10), store.getSnapshot().ticker);
+  assert.deepEqual(store.getSnapshot().ticker[0].valuation.primary, missing);
+  store.pause();
+  store.reset();
+  assert.deepEqual(ranks(), []);
+});
 test("subscriptions share one bootstrap, cache inactive tabs and only replenish the activated query", async () => {
   const { client, requests } = fixture();
   const catalog = createAssetCatalog(query.scope, client);
@@ -152,6 +225,7 @@ test("subscriptions share one bootstrap, cache inactive tabs and only replenish 
     await new Promise(resolve => setTimeout(resolve, 15));
     assert.equal(pending.getSnapshot(query).state.status, "loading");
     assert.equal(page(pending.getSnapshot(discover)).rows[0].identity.address, fusion.identity.address);
+    assert.deepEqual(pending.getSnapshot(discover).ticker, [fusion]);
     const snapshot = metadata(pending.getSnapshot(discover));
     release?.();
     await new Promise(resolve => setTimeout(resolve, 80));
@@ -212,6 +286,54 @@ test("refresh retains current rows on error and a restarted server recovers arou
   assert.deepEqual(unstable.getSnapshot().state, { status: "retained-error", error: { code: "STALE_CURSOR" } });
   unstable.pause();
 });
+test("metric checks update retained rows without retrying a failed continuation", async () => {
+  const { client, source, restart } = fixture();
+  const calls: AssetLoadRequestV2["kind"][] = [];
+  let rejectPage = true;
+  const store = createAssetStore(query, { async read(request, signal) {
+    calls.push(request.kind);
+    if (rejectPage && request.kind === "continue") return err({ code: "NETWORK_ERROR" });
+    return client.read(request, signal);
+  } });
+  store.activate(); await settle();
+  const failure = { status: "retained-error", error: { code: "NETWORK_ERROR" } };
+  assert.deepEqual(store.getSnapshot().state, failure);
+  const address = page(store.getSnapshot()).rows[0].identity.address;
+  source.rows[0].holders = { status: "unavailable", reason: "not-reported" };
+  source.dataRevision = "new metrics";
+  store.check(); await settle();
+  assert.deepEqual(calls, ["query", "continue", "check"]);
+  assert.deepEqual(store.getSnapshot().state, failure);
+  assert.equal(page(store.getSnapshot()).rows[0].identity.address, address);
+  assert.deepEqual(page(store.getSnapshot()).rows[0].holders, source.rows[0].holders);
+  store.pause(); store.activate(); await settle();
+  restart();
+  store.check(); await settle();
+  assert.deepEqual(calls, ["query", "continue", "check", "check"]);
+  assert.deepEqual(store.getSnapshot().state, failure);
+  rejectPage = false;
+  store.getSnapshot().refresh(); await settle();
+  assert.deepEqual(calls.slice(4), ["refresh", "continue"]);
+  assert.equal(store.getSnapshot().state.status, "ready");
+  assert.equal(store.getSnapshot().pages.length, 4);
+  assert.equal(page(store.getSnapshot()).rows[0].identity.address, address);
+  store.pause();
+});
+test("a successful metric check clears a preceding check failure", async () => {
+  const { client } = fixture();
+  let rejectCheck = true;
+  const store = createAssetStore(query, { async read(request, signal) {
+    if (rejectCheck && request.kind === "check") return err({ code: "NETWORK_ERROR" });
+    return client.read(request, signal);
+  } });
+  store.activate(); await settle();
+  store.check(); await settle();
+  assert.equal(store.getSnapshot().state.status, "retained-error");
+  rejectCheck = false;
+  store.check(); await settle();
+  assert.equal(store.getSnapshot().state.status, "ready");
+  store.pause();
+});
 test("rapid scrolling coalesces lookahead and refresh cancels the old continuation", async () => {
   const { client } = fixture(500);
   let release: (() => void) | undefined;
@@ -243,7 +365,12 @@ test("rapid scrolling coalesces lookahead and refresh cancels the old continuati
 test("revision checks patch only watched metrics and offer reordered rankings without moving rows", async () => {
   const { client, requests, source } = fixture(110);
   for (const item of source.rows) item.metadata.creator = some({ address: row(11).identity.address, role: "creator" });
-  const store = createAssetStore(assetDestinationQuery(query.scope, "trending"), client);
+  const updates: { dataRevision: string; rows: AssetRow[] }[] = [];
+  const store = createAssetStore(assetDestinationQuery(query.scope, "trending"), { async read(input, signal) {
+    const result = await client.read(input, signal);
+    if (result.kind === "ok" && result.value.kind === "check") updates.push(result.value);
+    return result;
+  } });
   store.activate(); await settle();
   const original = page(store.getSnapshot()).rows.map(item => item.identity.address);
   for (const item of source.rows) item.holders = { status: "unavailable", reason: "not-reported" };
@@ -264,7 +391,9 @@ test("revision checks patch only watched metrics and offer reordered rankings wi
   assert.equal(watch.length, 3);
   assert.equal(watch[1].addresses.length, 50);
   assert.equal(watch[1].dataRevision, "revision");
-  assert.equal(watch[2].dataRevision, "metrics-change");
+  assert.equal(watch[2].dataRevision, updates[0].dataRevision);
+  assert.notEqual(watch[2].dataRevision, watch[1].dataRevision);
+  assert.deepEqual(updates.map(update => update.rows.length), [50, 50, 0]);
   store.getSnapshot().onLeadingRow(original[3], 7);
   source.clankerRanking = source.clankerRanking?.filter(token => token !== original[3]).reverse();
   source.dataRevision = "new-order";

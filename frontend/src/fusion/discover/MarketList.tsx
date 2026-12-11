@@ -14,7 +14,7 @@ import { DEFAULT_ASSET_SORT, supportedSorts, type AssetSort } from "../assetTabl
 import { SEARCH_DELAY_MS, useDebouncedValue } from "../assetTable/useDebouncedValue";
 import { useInfiniteRows, type RowViewport } from "../assetTable/useInfiniteRows";
 import { type Address, DAY, low, same } from "../core";
-import type { Ctx } from "../shell/context";
+import type { DiscoverContext } from "../shell/context";
 import { Button } from "../ui/Button";
 import { ChipRow } from "../ui/ChipRow";
 import { cx } from "../ui/classNames";
@@ -26,21 +26,21 @@ import { useDismiss } from "../ui/useDismiss";
 import type { ViewMode } from "../ui/viewMode";
 import { QuickBuyMenu, type QuickBuySettings, ViewToggle } from "./MarketToolbar";
 
-/** Discover columns: the shared data columns, then Vault backing, then the Quick Buy control. */
+/** Rank and Quick Buy flank the Discover data columns. */
 const COLUMNS = assetColumns("discover");
 const METRIC_COLUMNS = metricColumns("discover");
 // The Quick Buy track fits the full button so it never covers the vault column; the asset track keeps a
 // symbol and its NEW sticker on one line, with type/source beneath the name.
 const TABLE_COLS =
-  "lg:grid-cols-[24px_minmax(200px,2fr)_minmax(88px,1fr)_minmax(64px,0.7fr)_repeat(3,minmax(80px,0.9fr))_104px]";
+  "lg:grid-cols-[24px_minmax(200px,2fr)_minmax(88px,1fr)_repeat(2,minmax(80px,0.9fr))_104px]";
 /** Column minimums plus gutters; narrower desktop widths scroll horizontally instead of overlapping. */
-const TABLE_MIN = "lg:min-w-[840px]";
+const TABLE_MIN = "lg:min-w-[680px]";
 const WINDOW_VIEWPORT: RowViewport = { kind: "window" };
 
 /** H0 market list backed by the unified load API. Server order, search and paging are authoritative:
  * this view never re-sorts, merges or pads rows. */
 export function MarketList({ ctx, deployment, scope, favs, toggleFav, view, setView, qb, setQb, switching, setSwitching, onLaunch }: {
-  ctx: Ctx; deployment: AssetDeploymentScope; scope: "all" | "favorites";
+  ctx: DiscoverContext; deployment: AssetDeploymentScope; scope: "all" | "favorites";
   favs: ReadonlySet<string>; toggleFav: (token: Address) => void;
   view: ViewMode; setView: (next: ViewMode) => void; qb: QuickBuySettings; setQb: (next: QuickBuySettings) => void;
   switching: boolean; setSwitching: (value: boolean) => void; onLaunch: () => void;
@@ -81,7 +81,7 @@ export function MarketList({ ctx, deployment, scope, favs, toggleFav, view, setV
     const address = rowAddress(row), symbol = row.metadata.symbol;
     const label = ui.t("qb.buyAria", { amount: qb.amount, ticker: symbol });
     const unavailable = row.capabilities.status === "unavailable";
-    const title = !ctx.quickBuy ? ui.t("table.qb.notConfigured") : blockedText(ui, row) ?? label;
+    const title = !ctx.snap ? ui.t("load.chainBody") : !ctx.quickBuy ? ui.t("table.qb.notConfigured") : blockedText(ui, row) ?? label;
     return <button type="button" data-fusion-qb="" title={title} aria-label={label}
       disabled={!ctx.quickBuy || ctx.quickBuy.busy || unavailable}
       onClick={event => {
@@ -94,6 +94,7 @@ export function MarketList({ ctx, deployment, scope, favs, toggleFav, view, setV
         ctx.quickBuy.buy({ token: address, factory: rowDeploymentAddress(row), symbol, amount: qb.amount, slippage: qb.slippage });
       }}
       className={cx("relative z-[3] flex cursor-pointer items-center gap-1 whitespace-nowrap border-2 font-mono font-black uppercase",
+        !ctx.snap && "opacity-50",
         size === "row" ? "h-9 px-2 text-xs" : "h-10 w-full justify-center px-2 text-sm")}>
       <Zap aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
       {ui.t("qb.buy", { amount: qb.amount })}
@@ -132,7 +133,7 @@ export function MarketList({ ctx, deployment, scope, favs, toggleFav, view, setV
           ) : null}
         </button>
         <ViewToggle ui={ui} view={view} onChange={setView} />
-        <QuickBuyMenu ctx={ctx} qb={qb} setQb={setQb} open={menu === "qb"} onToggle={() => setMenu(menu === "qb" ? null : "qb")} switching={switching} setSwitching={setSwitching} />
+        <QuickBuyMenu ctx={ctx} qb={qb} setQb={setQb} open={!!ctx.snap && menu === "qb"} onToggle={() => setMenu(menu === "qb" ? null : "qb")} switching={switching} setSwitching={setSwitching} />
         <Input aria-label={ui.t("table.search.label")} maxLength={64} placeholder={ui.t("table.search.markets")} autoComplete="off"
           value={search} onChange={(event: { target: { value: string } }) => setSearch(event.target.value)}
           className="h-11 min-w-[180px] flex-1 lg:h-9" />
@@ -244,7 +245,7 @@ export function MarketList({ ctx, deployment, scope, favs, toggleFav, view, setV
                     <p className="mt-1 max-w-[46ch] text-sm leading-6 text-[#9BA19A]">{ui.t("discover.emptyBody")}</p>
                   </div>
                 </div>
-                <Button data-fusion-btn="primary" size="lg" onClick={onLaunch} className="w-full shrink-0 sm:w-auto">
+                <Button data-fusion-btn="primary" size="lg" disabled={!ctx.snap} onClick={onLaunch} className="w-full shrink-0 sm:w-auto">
                   <Rocket aria-hidden="true" className="h-4 w-4" />
                   {ui.t("hero.launch")}
                 </Button>
@@ -258,9 +259,9 @@ export function MarketList({ ctx, deployment, scope, favs, toggleFav, view, setV
             {rows.slice(geometry.start, geometry.end).map(row => {
               const address = rowAddress(row), symbol = row.metadata.symbol, name = row.metadata.name;
               const image = rowImage(row), position = rank.get(row.identity.address) ?? 0;
-              const unit = metricCell(ui, row, "unitValue"), day = metricCell(ui, row, "return24h"), backing = metricCell(ui, row, "backing");
+              const unit = metricCell(ui, row, "unitValue"), backing = metricCell(ui, row, "backing");
               const type = typeSourceText(ui, row), created = age(row);
-              const open = () => ctx.open(address, row.identity);
+              const open = () => ctx.open?.(address, row.identity);
               const backingText = backing.kind === "value" ? backing.text : "—";
               const tags = (
                 <>
@@ -270,18 +271,16 @@ export function MarketList({ ctx, deployment, scope, favs, toggleFav, view, setV
               if (view === "grid") {
                 return (
                   <li key={row.identity.address} data-row-key={row.identity.address} title={creatorTitle(ui, row)} className="group relative">
-                    <button type="button" onClick={open} className={cx("flex w-full flex-col overflow-hidden border border-white/10 text-left transition-colors hover:bg-white/[0.03]", R_CTRL)}>
+                    <button type="button" disabled={!ctx.snap} onClick={open} className={cx("flex w-full flex-col overflow-hidden border border-white/10 text-left transition-colors hover:bg-white/[0.03]", R_CTRL)}>
                       <TokenAvatar seed={address} symbol={symbol} src={image} size="lg" />
-                      <span className="flex flex-1 flex-col gap-1.5 p-3">
+                      <span className="flex w-full flex-1 flex-col gap-1.5 p-3">
                         <span className="flex flex-wrap items-center gap-1.5">
                           <span className="truncate text-sm font-black">{symbol}</span>
                           {tags}
                         </span>
                         <span className="block truncate text-xs text-[#9BA19A]">{name}</span>
-                        <span className="flex items-start justify-between gap-2 text-xs">
-                          <MetricValue ui={ui} cell={unit} className="min-w-0 font-bold" />
-                          <MetricValue ui={ui} cell={day} className="text-right font-bold" />
-                        </span>
+                        <span className="font-mono text-[11px] text-[#7C827C]">{type.type} · {type.sources}</span>
+                        <MetricValue ui={ui} cell={unit} className="text-xs font-bold" />
                         <span className="flex items-baseline justify-between gap-2 font-mono text-[11px]">
                           <span title={backing.title}>
                             <span className="text-[#7C827C]">{ui.t("table.col.backing")} </span>
@@ -301,7 +300,7 @@ export function MarketList({ ctx, deployment, scope, favs, toggleFav, view, setV
               }
               return (
                 <li key={row.identity.address} data-row-key={row.identity.address} className={cx("group relative grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 py-3 pl-11 pr-4 transition-colors hover:bg-white/[0.03] lg:gap-2", TABLE_COLS)}>
-                  <button type="button" onClick={open} title={creatorTitle(ui, row)} aria-label={ui.t("discover.open", { market: symbol })} className="absolute inset-0 z-[1]" />
+                  <button type="button" disabled={!ctx.snap} onClick={open} title={creatorTitle(ui, row)} aria-label={ui.t("discover.open", { market: symbol })} className="absolute inset-0 z-[1]" />
                   <span className={cx("hidden font-mono text-xs font-bold lg:block", position <= 3 ? ACCENT_TEXT : "text-[#7C827C]")}>{position}</span>
                   <span className="flex min-w-0 items-center gap-3">
                     <TokenAvatar seed={address} symbol={symbol} src={image} size="sm" />
@@ -312,21 +311,18 @@ export function MarketList({ ctx, deployment, scope, favs, toggleFav, view, setV
                         {created ? <span className="hidden font-mono text-[11px] text-[#7C827C] sm:inline">{created.text}</span> : null}
                       </span>
                       <span className="block truncate text-xs text-[#9BA19A]">{name}</span>
-                      <span className="mt-0.5 block truncate font-mono text-[11px] text-[#7C827C]">
-                        {type.type}<span className="hidden lg:inline"> · {type.sources}</span>
-                        <span className="lg:hidden"> · {ui.t("discover.metaShort", { vault: backingText })}</span>
+                      <span className="mt-0.5 block font-mono text-[11px] text-[#7C827C]">
+                        {type.type} · {type.sources}
+                        <span title={backing.title} className="block lg:hidden">{ui.t("discover.metaShort", { vault: backingText })}</span>
                       </span>
                     </span>
                   </span>
                   <span className="flex shrink-0 flex-col items-end gap-1.5 lg:hidden">
-                    <span className="flex flex-col items-end gap-0.5 text-right text-sm leading-tight">
-                      <MetricValue ui={ui} cell={unit} className="font-semibold" />
-                      <MetricValue ui={ui} cell={day} className="text-xs" />
-                    </span>
+                    <MetricValue ui={ui} cell={unit} className="text-right text-sm font-semibold leading-tight" />
                     {buyBtn(row, "row")}
                   </span>
                   {METRIC_COLUMNS.map(column => (
-                    <MetricValue key={column} ui={ui} cell={column === "unitValue" ? unit : column === "return24h" ? day : column === "backing" ? backing : metricCell(ui, row, column)}
+                    <MetricValue key={column} ui={ui} cell={column === "unitValue" ? unit : column === "backing" ? backing : metricCell(ui, row, column)}
                       className={cx("hidden text-right text-xs lg:block", (column === "unitValue" || column === "backing") && "font-semibold", column === "backing" && backing.kind === "value" && ACCENT_TEXT)} />
                   ))}
                   <span className="hidden justify-end lg:flex">{buyBtn(row, "row")}</span>

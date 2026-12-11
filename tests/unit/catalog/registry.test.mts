@@ -15,7 +15,7 @@ const execution = { kind: "source-chain" as const };
 function chain() {
   const forks = new Map<number, number>();
   const hash = (n: number) => toBeHex(n + (forks.get(n) ?? 0), 32);
-  const header = (n: number) => ({ number: n, hash: hash(n) });
+  const header = (n: number) => ({ number: n, hash: hash(n), timestamp: 100 + n });
   const ranges: [number, number][] = [];
   const bad = new Set<number>();
   let failing = false;
@@ -25,7 +25,7 @@ function chain() {
       ranges.push([start, end]);
       if (failing) throw new Error("Transient read failure");
       return [10, 12, 15].filter(n => n >= start && n <= end).flatMap(n => {
-        const log = testDouble<Log>({ address: factory, topics: [topic], blockNumber: n, index: 0, removed: false,
+        const log = testDouble<Log>({ address: factory, topics: [topic], blockNumber: n, transactionIndex: 0, index: 0, removed: false,
           transactionHash: hash(n + 100), blockHash: bad.has(n) ? hash(n + 1) : hash(n), data: hash(n) });
         return [log, log];
       });
@@ -66,6 +66,24 @@ test("registry rewinds to a surviving checkpoint and rejects stale interior logs
   assert.deepEqual(result.kind === "ok" && result.value.entries.map(e => e.value), [c.hash(15), c.hash(12), c.hash(10)]);
 });
 
+test("registry rejects malformed transaction positions without advancing the checkpoint", async () => {
+  const header = { number: 10, hash: topic, timestamp: 100 };
+  let transactionIndex = -1;
+  const read = createRegistry(testDouble<AbstractProvider>({
+    async getBlock() { return header; },
+    async getLogs() { return [testDouble<Log>({ address: factory, topics: [topic], blockNumber: 10, index: 0,
+      transactionIndex, transactionHash: topic, blockHash: topic, removed: false })]; },
+  }), factory, 10, topic, () => factory);
+  for (const invalid of [-1, 0.2, Number.MAX_SAFE_INTEGER + 1]) {
+    transactionIndex = invalid;
+    assert.deepEqual(await read(header), { kind: "error", error: { code: "RPC_INVALID_DATA" } });
+  }
+  transactionIndex = 0;
+  const valid = await read(header);
+  assert.equal(valid.kind, "ok");
+  assert.equal(valid.value.entries.length, 1);
+});
+
 test("a previously blocked provider never delays the independent five-second registry refresh", async () => {
   let time = 1000, registryReads = 0, reads = 0;
   const gate = Promise.withResolvers<void>();
@@ -93,7 +111,7 @@ test("a previously blocked provider never delays the independent five-second reg
 
 test("pending valuation preserves verified identity, skips invalid bindings and never reports zero backing", async () => {
   const read = createIdentityReader<string>(factory);
-  const entries = [factory, toBeHex(5, 20)].map((value, i) => ({ value, id: String(i), blockNumber: 10 }));
+  const entries = [factory, toBeHex(5, 20)].map((value, i) => ({ value, id: String(i), blockNumber: 10, transactionIndex: i, logIndex: i, createdAtMs: none<number>() }));
   let calls = 0;
   const verify = async (address: string) => {
     calls++;
@@ -159,7 +177,7 @@ test("incremental partial valuation retains earlier canonical rows with original
   const { publicRegistry } = await import("../../../backend/src/assets/registration.js");
   const identities = createIdentityReader<string>(factory);
   const tokens = [toBeHex(7, 20), toBeHex(8, 20)];
-  const identity = await identities(tokens.map((value, i) => ({ id: String(i), blockNumber: 10, value })), execution,
+  const identity = await identities(tokens.map((value, i) => ({ id: String(i), blockNumber: 10, transactionIndex: i, logIndex: i, createdAtMs: none<number>(), value })), execution,
     async address => ({ address, name: "Basket", symbol: "B", creator: factory }));
   let time = 1_000, pass = 0;
   const read = publicRegistry(async (_signal, phase) => {

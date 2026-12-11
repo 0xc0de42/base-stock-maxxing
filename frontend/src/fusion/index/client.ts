@@ -1,5 +1,5 @@
 import { IndexReadCache } from "./readCache";
-import { trackedTransaction } from "../live/recovery";
+import { trackedOutcome, trackedTransaction } from "../live/recovery";
 import type { QuickBuyProgress } from "../live/quickBuy";
 import { requireConstituentAtSnapshot } from "../live/constituentAvailability";
 import { isForkMetadataUri } from "./identity";
@@ -324,8 +324,17 @@ export class IndexClient {
       || (q.kind === "deposit" ? !q.spender || !sameAddress(q.spender, q.to) || args[1] !== q.maxUsdc : !!q.spender)
       || (q.kind === "redeem" && args[1] <= 0n)) throw new Error("Index call differs from the reviewed limits.");
   }
-  async execute(q: IndexQuote, signer: Signer, progress: (message: string) => void = () => {}, isCurrent: () => boolean = () => true, observe: (p: QuickBuyProgress) => void = () => {}): Promise<TransactionReceipt> {
-    const current = () => { if (!isCurrent()) throw new Error("Wallet account or network changed. Prepare the quote again."); };
+  async execute(q: IndexQuote, signer: Signer, progress: (message: string) => void = () => {}, isCurrent: (scope?: string) => boolean = () => true, observe: (p: QuickBuyProgress) => void = () => {}): Promise<TransactionReceipt> {
+    return (await this.submit(q, signer, progress, isCurrent, observe)).receipt;
+  }
+  async executeLaunch(q: IndexQuote, signer: Signer, progress: (message: string) => void, isCurrent: () => boolean) {
+    if (q.kind !== "create") throw new Error("Expected an index launch quote.");
+    const { evidence } = await this.submit(q, signer, progress, isCurrent, () => {});
+    if (!evidence) throw new Error("Missing verified launch evidence.");
+    return evidence;
+  }
+  private async submit(q: IndexQuote, signer: Signer, progress: (message: string) => void, isCurrent: (scope?: string) => boolean, observe: (p: QuickBuyProgress) => void) {
+    const current = (scope?: string) => { if (!isCurrent(scope)) throw new Error("Wallet account or network changed. Prepare the quote again."); };
     current();
     await this.checkQuote(q, signer);
     this.verifyCall(q);
@@ -344,7 +353,7 @@ export class IndexClient {
           throw new Error("USDC approval simulation failed.");
         const receipt = await trackedTransaction(this, { ...base, step: "approval", call }, signer, p => {
           observe({ ...p, kind: "approval" });
-          if (p.hash) progress(p.message ?? "Confirming USDC approval " + p.hash);
+          if (p.message || p.hash) progress(p.message ?? "Confirming USDC approval " + p.hash);
         }, current);
         current();
         minimumBlock = receipt.blockNumber;
@@ -380,13 +389,14 @@ export class IndexClient {
     current();
     progress(q.kind === "create" ? "Confirm portfolio creation in your wallet." : "Confirm the portfolio transaction in your wallet.");
     observe({ kind: "swap", stage: "writing" });
-    const receipt = await trackedTransaction(this, {
+    const outcome = await trackedOutcome(this, {
       ...base, step: q.kind, call: tx, block: funded,
       ...(q.predictedVault && { launch: { vault: q.predictedVault, share: q.predictedVault } }),
     }, signer, p => {
-      if (p.hash) progress(p.message ?? "Confirming " + p.hash);
+      if (p.message || p.hash) progress(p.message ?? "Confirming " + p.hash);
       observe({ ...p, kind: "swap" });
     }, current, gas * 120n / 100n);
-    progress(`Confirmed ${receipt.hash}`); return receipt;
+    progress(`Confirmed ${outcome.receipt.hash}`);
+    return outcome;
   }
 }

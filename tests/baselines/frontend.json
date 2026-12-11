@@ -33,9 +33,17 @@
     "live-registered-backing.test",
     "live-usdt.test",
     "live-v4-basket-quote.test",
-    "live-valuation.test"
+    "live-valuation.test",
+    "navigation.test"
   ],
   "cases": [
+    {
+      "file": "asset-data.test",
+      "name": "a successful metric check clears a preceding check failure",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
     {
       "file": "asset-data.test",
       "name": "active window keeps N through N+3, evicts after 1,000 rows and replays earlier cursors",
@@ -59,6 +67,13 @@
     },
     {
       "file": "asset-data.test",
+      "name": "Discover ticker survives eviction, follows price reversals and only reranks on an accepted anchored refresh",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "asset-data.test",
       "name": "empty, short and page-boundary queries stop at exhaustion",
       "nesting": 0,
       "skip": false,
@@ -67,6 +82,13 @@
     {
       "file": "asset-data.test",
       "name": "infinite edges replay evicted rows and expose absolute row geometry",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "asset-data.test",
+      "name": "metric checks update retained rows without retrying a failed continuation",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -660,6 +682,13 @@
       "todo": false
     },
     {
+      "file": "live-common.test",
+      "name": "wallet activity imports only provable legacy hashes and renews pending guards across local fork resets",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
       "file": "live-constituent-availability.test",
       "name": "confirmed absence includes exact address and snapshot; deployed code progresses",
       "nesting": 0,
@@ -830,6 +859,13 @@
     {
       "file": "live-index-identity.test",
       "name": "large uploaded identity round trips without losing image or description; storage is deterministic",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index-original-host.test",
+      "name": "index detail renders the verified block's totals, retaining quantities without prices and isolating wallet shares",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1270,7 +1306,21 @@
     },
     {
       "file": "live-recovery.test",
+      "name": "a delayed launch is retried read-only against the original wallet and fork, even after background recovery",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-recovery.test",
       "name": "a rejected approval releases its reservation and an ambiguous send stays locked until reconciled",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-recovery.test",
+      "name": "both launch models open the verified share before a stalled refresh and ignore stale wallet or factory results",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1292,6 +1342,13 @@
     {
       "file": "live-recovery.test",
       "name": "native in-kind receipt minimum includes both strategy cash and the settlement basket constituent",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-recovery.test",
+      "name": "native launch returns the published canonical evidence once and rejects wrong supply or creator delivery",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1418,6 +1475,27 @@
     {
       "file": "live-valuation.test",
       "name": "Zero outstanding supply has no per-share NAV; reorgs and wrong-chain reads invalidate marks",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "navigation.test",
+      "name": "a verified portfolio URL preserves its execution chain and refuses a different configured owner",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "navigation.test",
+      "name": "direct links restore Discover, Launch or one share without a wallet or a transaction",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "navigation.test",
+      "name": "malformed or ambiguous links never supply a portfolio read target",
       "nesting": 0,
       "skip": false,
       "todo": false

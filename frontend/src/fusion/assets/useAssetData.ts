@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
-import type { AssetLoadQuery, AssetRow, Option } from "@fusion/catalog-contracts";
+import type { AssetLoadQuery, AssetRow, AssetSourceHealth, Option } from "@fusion/catalog-contracts";
 import type { AssetInfo } from "../core";
 import { assetQueryKey, createAssetClient, type AssetClientError } from "./client";
 import { createAssetCatalog, type AssetCatalog } from "./catalog";
@@ -38,14 +38,16 @@ export function useAssetData(query: Option<AssetViewQuery>): AssetDataValue {
   return useSyncExternalStore(binding.subscribe, binding.getSnapshot, disabled.getSnapshot);
 }
 
-type SelectionRead =
-  | { key: string; status: "ready"; rows: AssetRow[] }
-  | { key: string; status: "failed"; error: AssetClientError };
+type SelectionRead = { key: string; attempt: number; rows: AssetRow[] } & (
+  | { status: "received"; sources: AssetSourceHealth[] }
+  | { status: "failed"; error: AssetClientError }
+);
 
 /** Selections render in draft order immediately. A missing row or lookup outage never removes an operator choice. */
 export function useSelectedAssets(query: AssetViewQuery, selected: readonly AssetInfo[]) {
   const { scope, executionChainId = scope.chainId } = query;
   const addresses = [...new Set(selected.map(item => item.address.toLowerCase()))];
+  const [attempt, setAttempt] = useState(0);
   const key = JSON.stringify([scope.chainId, scope.deploymentId, executionChainId, addresses]);
   const [read, setRead] = useState<SelectionRead>();
   useEffect(() => {
@@ -54,14 +56,30 @@ export function useSelectedAssets(query: AssetViewQuery, selected: readonly Asse
     const { client } = session(scope, executionChainId);
     void client.read({ version: 2, kind: "lookup", scope, addresses }, controller.signal).then(response => {
       if (controller.signal.aborted) return;
-      if (response.kind === "ok" && response.value.kind === "lookup") setRead({ key, status: "ready", rows: response.value.rows });
-      else setRead({ key, status: "failed", error: response.kind === "error" ? response.error : { code: "INVALID_CONTRACT" } });
+      if (response.kind === "ok" && response.value.kind === "lookup") {
+        const { rows, sources } = response.value;
+        setRead({ key, attempt, status: "received", rows, sources });
+      } else {
+        const error: AssetClientError = response.kind === "error" ? response.error : { code: "INVALID_CONTRACT" };
+        setRead(previous => ({ key, attempt, status: "failed", error, rows: previous?.key === key ? previous.rows : [] }));
+      }
     });
     return () => controller.abort();
-  }, [key]);
+  }, [key, attempt]);
   if (!addresses.length) return { status: "ready" as const, selected };
   if (!read || read.key !== key) return { status: "loading" as const, selected };
-  if (read.status === "failed") return { status: read.status, error: read.error, selected };
   const records = assetCandidateRegistry(read.rows, Object.fromEntries(selected.map(item => [item.address.toLowerCase(), item])));
-  return { status: read.status, selected: selected.map(item => records[item.address.toLowerCase()] ?? item) };
+  const hydrated = selected.map(item => records[item.address.toLowerCase()] ?? item);
+  if (read.attempt !== attempt) return { status: "loading" as const, selected: hydrated };
+  const retry = () => setAttempt(value => value + 1);
+  if (read.status === "failed") return { status: read.status, error: read.error, selected: hydrated, retry };
+
+  // Exact lookups can report partial enumeration even when healthy. Only an outage
+  // affecting a missing choice warrants another request.
+  const found = new Set(read.rows.map(row => row.identity.address.toLowerCase()));
+  const missing = selected.filter(item => !found.has(item.address.toLowerCase()));
+  const degraded = read.sources.filter(({ source, status }) => status !== "healthy" &&
+    missing.some(item => !item.sources?.length || item.sources.includes(source)));
+  if (degraded.length) return { status: "partial" as const, selected: hydrated, degraded, retry };
+  return { status: "ready" as const, selected: hydrated };
 }

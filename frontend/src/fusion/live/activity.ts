@@ -1,6 +1,7 @@
-import type { LiveBackend } from "./backend";
+import { journalScope, type Reader } from "./journal";
 import { recoverLaunchReceipt } from "./launchReceipt";
-import type { Progress, TransactionStatus } from "./types";
+import type { Address, TransactionStatus } from "./types";
+import { sameAddress } from "./units";
 
 export interface SavedTransaction {
   hash: string;
@@ -16,18 +17,24 @@ export interface SavedTransaction {
 export function validTransactions(value: unknown): SavedTransaction[] {
   return Array.isArray(value) ? value.filter((v: SavedTransaction) => v && typeof v.hash === "string"
     && /^0x[\da-f]{64}$/i.test(v.hash) && typeof v.kind === "string" && Number.isFinite(v.at)
+    && (v.marketToken === undefined || (typeof v.marketToken === "string" && /^0x[\da-f]{40}$/i.test(v.marketToken)))
+    && (v.tracked === undefined || typeof v.tracked === "boolean")
     && (v.replacedHash === undefined || (typeof v.replacedHash === "string" && /^0x[\da-f]{64}$/i.test(v.replacedHash)))
     && ["pending", "mined", "reorged", "confirmed", "reverted", "replaced", "cancelled"].includes(v.status)).slice(0, 50) : [];
 }
 
-export function activityKey(chainId: number, factory: string, account?: string) {
-  return `fusion.live.v1:${chainId}:${factory.toLowerCase()}:${account?.toLowerCase() || "public"}`;
+export function activityKey(scope: string) {
+  return `fusion.live.v2:${scope}` as const;
 }
 
-function savedState(key: string) {
+export function legacyActivityKey(chainId: number, factory: string, account: string) {
+  return `fusion.live.v1:${chainId}:${factory.toLowerCase()}:${account.toLowerCase()}`;
+}
+
+function savedState(key: string): Record<string, unknown> {
   try {
-    const saved = JSON.parse(localStorage.getItem(key) || "{}");
-    if (saved && typeof saved === "object" && !Array.isArray(saved)) return saved;
+    const saved: unknown = JSON.parse(localStorage.getItem(key) || "{}");
+    if (saved && typeof saved === "object" && !Array.isArray(saved)) return { ...saved };
   } catch { /* Invalid or unavailable browser storage. */ }
   return {};
 }
@@ -36,66 +43,104 @@ export function readActivity(key: string): SavedTransaction[] {
   return validTransactions(savedState(key).transactions);
 }
 
-/** Receipt callbacks can outlive the view that requested the signature. */
-export function upsertActivity(chainId: number, factory: string, account: string, transaction: SavedTransaction, replacedHash?: string) {
+/** Persist under the execution captured before signing, even if the RPC or wallet has since changed. */
+export function upsertActivity(key: ReturnType<typeof activityKey>, transaction: SavedTransaction, replacedHash?: string) {
   if (!validTransactions([transaction]).length) return;
-  const key = activityKey(chainId, factory, account);
   try {
     const saved = savedState(key);
     const previous = validTransactions(saved.transactions);
     const superseded = new Set([transaction.hash.toLowerCase(), replacedHash?.toLowerCase()]);
-    // The final fill callback can report just the mined hash after the fee replacement.
     const existing = previous.find(row => superseded.has(row.hash.toLowerCase()));
     // A late presentation callback cannot downgrade canonical journal evidence.
-    if (existing?.tracked && !transaction.tracked && existing.status === "confirmed" &&
-        (transaction.status === "pending" || transaction.status === "mined")) return;
-    const original = existing?.replacedHash ?? replacedHash;
-    const entry = { ...transaction, ...(original && { replacedHash: original }), ...(existing?.tracked && { tracked: true }) };
+    if (existing?.tracked && !transaction.tracked && existing.status !== "pending" && existing.status !== transaction.status) return;
+    const original = existing?.replacedHash ?? replacedHash ?? transaction.replacedHash;
+    const entry = { ...transaction, marketToken: transaction.marketToken ?? existing?.marketToken,
+      ...(!transaction.tracked && existing?.tracked && { block: existing.block }),
+      ...(original && { replacedHash: original }), ...(existing?.tracked && { tracked: true }) };
     const transactions = [entry, ...previous.filter(row => !superseded.has(row.hash.toLowerCase()))].slice(0, 50);
     localStorage.setItem(key, JSON.stringify({ ...saved, transactions }));
   } catch { /* Browser storage is optional. */ }
 }
 
-export function recordLaunchProgress(chainId: number, factory: string, account: string, kind: "create" | "approval", progress: Progress) {
-  if (!progress.hash) return;
-  // A successful receipt still needs the launch event and receipt-block backing checks.
-  const status = kind === "create" && progress.transactionStatus === "confirmed" ? "mined" : progress.transactionStatus ?? "pending";
-  upsertActivity(chainId, factory, account, { hash: progress.hash, kind, status, at: Date.now() }, progress.replacedHash);
+/** A long-lived provider can start serving a different local fork between clicks or polls. */
+export async function activityScope(reader: Reader, account: Address) {
+  const [network, scope] = await Promise.all([reader.provider.getNetwork(), journalScope(reader, account)]);
+  if (network.chainId !== BigInt(reader.manifest.chainId)) throw new Error("The RPC network changed. Refresh and try again.");
+  return scope;
 }
 
-export async function reconcileActivity(backend: LiveBackend, chainId: number, factory: string, account: string) {
-  const key = activityKey(chainId, factory, account);
-  const pending = readActivity(key).filter(row => !row.tracked && (row.status === "pending" || (row.kind === "create" && row.status === "mined")));
-  if (!pending.length || backend.manifest.chainId !== chainId || backend.manifest.contracts.factory.toLowerCase() !== factory.toLowerCase()) return;
-  try {
-    if ((await backend.provider.getNetwork()).chainId !== BigInt(chainId)) return;
-  } catch { return; }
-  const updates = new Map<string, Pick<SavedTransaction, "status" | "block" | "kind">>();
-  await Promise.all(pending.map(async row => {
+export async function quickBuyScope(reader: Reader, account: Address, token: Address) {
+  const scope = await activityScope(reader, account);
+  for (const row of readActivity(activityKey(scope))) {
+    if (row.status !== "pending" || !row.marketToken || !sameAddress(row.marketToken, token)) continue;
+    const receipt = await reader.provider.getTransactionReceipt(row.hash);
+    if (!receipt || receipt.hash.toLowerCase() !== row.hash.toLowerCase() || !sameAddress(receipt.from, account)
+      || (receipt.status !== 0 && receipt.status !== 1))
+      throw new Error("Previous Quick Buy transaction is awaiting confirmation: " + row.hash);
+  }
+  return scope;
+}
+
+/** Only canonical receipts may import v1 history. Unresolved v1 hashes never reserve a buy.
+ * Journal-backed operations are restored by their own scoped recovery path. */
+export async function reconcileActivity(reader: Reader, account: Address, scope: string) {
+  const { manifest, provider } = reader;
+  const factory = manifest.contracts.factory;
+  const legacyKey = legacyActivityKey(manifest.chainId, factory, account);
+  const key = activityKey(scope);
+  const current = readActivity(key);
+  const known = new Set(current.flatMap(row => [row.hash.toLowerCase(), row.replacedHash?.toLowerCase()]));
+  const pending = current.filter(row => !row.tracked && (row.status === "pending" || (row.kind === "create" && row.status === "mined")));
+  const legacy = readActivity(legacyKey).filter(row => !row.tracked && !known.has(row.hash.toLowerCase()));
+  const updates = await Promise.all([...pending, ...legacy].map(async row => {
     try {
-      const receipt = await backend.provider.getTransactionReceipt(row.hash);
-      if (!receipt || receipt.hash.toLowerCase() !== row.hash.toLowerCase() || receipt.from.toLowerCase() !== account.toLowerCase()
-        || (receipt.status !== 0 && receipt.status !== 1)) return;
+      const receipt = await provider.getTransactionReceipt(row.hash);
+      if (!receipt || receipt.hash.toLowerCase() !== row.hash.toLowerCase() || !sameAddress(receipt.from, account)
+        || (receipt.status !== 0 && receipt.status !== 1) || receipt.blockNumber < (manifest.deploymentBlock ?? 0)) return;
+      const block = await provider.getBlock(receipt.blockNumber);
+      if (!block?.hash || block.number !== receipt.blockNumber || block.hash !== receipt.blockHash) return;
       let status: SavedTransaction["status"] = receipt.status === 0 ? "reverted" : "confirmed";
-      if (row.kind === "create") {
-        if (receipt.to?.toLowerCase() !== factory.toLowerCase()) return;
+      if (row.status === "cancelled" || row.status === "replaced") status = row.status;
+      else if (row.kind === "create") {
+        if (!receipt.to || !sameAddress(receipt.to, factory) || !("venue" in manifest)) return;
         if (receipt.status === 1) {
-          try { await recoverLaunchReceipt(backend, receipt, account); }
+          try { await recoverLaunchReceipt({ manifest, provider }, receipt, account); }
           catch { status = "mined"; } // Retry missing calldata, unavailable history, or mismatched receipt-block state.
         }
       }
-      updates.set(row.hash.toLowerCase(), { status, block: receipt.blockNumber, kind: row.kind });
-    } catch { /* Retry on the next snapshot refresh. */ }
+      return { row, status, block: receipt.blockNumber };
+    } catch { return; } // Retry on the next refresh.
   }));
-  if (!updates.size) return;
+  if (!updates.length) return;
+  if (await activityScope(reader, account) !== scope) throw new Error("The deployment changed during history recovery.");
+  if (!updates.some(Boolean)) return;
+  // A wallet callback can replace or complete a hash while the RPC reads are outstanding.
+  const saved = savedState(key);
+  const transactions = validTransactions(saved.transactions);
+  const old = readActivity(legacyKey);
+  for (const update of updates) {
+    if (!update) continue;
+    const { row, status, block } = update;
+    const match = (item: SavedTransaction) => item.hash === row.hash && item.kind === row.kind && item.status === row.status && !item.tracked;
+    if (pending.includes(row)) {
+      const existing = transactions.find(match);
+      if (existing) Object.assign(existing, { status, block });
+    } else if (old.some(match) && !transactions.some(item => item.hash === row.hash || item.replacedHash === row.hash)) {
+      transactions.push({ ...row, status, block });
+    }
+  }
   try {
-    const saved = savedState(key);
-    // An in-flight wallet callback may have replaced or completed an entry during the RPC reads.
-    const transactions = validTransactions(saved.transactions).map(row => {
-      const update = updates.get(row.hash.toLowerCase());
-      if (!update || update.kind !== row.kind || (row.status !== "pending" && row.status !== "mined")) return row;
-      return { ...row, ...update };
-    });
-    localStorage.setItem(key, JSON.stringify({ ...saved, transactions }));
+    localStorage.setItem(key, JSON.stringify({ ...saved, transactions: transactions.sort((a, b) => b.at - a.at).slice(0, 50) }));
   } catch { /* Browser storage is optional. */ }
+}
+
+/** Resolve history on each wallet snapshot. An unavailable deployment must not hide wallet balances. */
+export async function loadActivityKeys(readers: Reader[], account?: Address) {
+  if (!account) return [];
+  const results = await Promise.allSettled(readers.map(async reader => {
+    const scope = await activityScope(reader, account);
+    await reconcileActivity(reader, account, scope);
+    return activityKey(scope);
+  }));
+  return results.flatMap(result => result.status === "fulfilled" ? [result.value] : []);
 }

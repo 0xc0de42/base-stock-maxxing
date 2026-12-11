@@ -1,6 +1,8 @@
+import { activityKey } from "../../../frontend/src/fusion/live/activity.ts";
+import { journalScope } from "../../../frontend/src/fusion/live/journal.ts";
+import { asAddress } from "../../../frontend/src/fusion/live/units.ts";
 import type { TransactionReceipt } from "ethers";
 import { present } from "../../../scripts/lib/values.cts";
-import { stringValue } from "../../helpers/assert-values.cts";
 import assert from "node:assert/strict";
 import path from "node:path";
 import { BytesLike, Contract } from "ethers";
@@ -90,7 +92,7 @@ await forkCase(
             entry.status === "confirmed",
         ),
       {
-        key: `fusion.live.v1:${qa.manifest.chainId}:${stringValue(registry.target).toLowerCase()}:${creator.address.toLowerCase()}`,
+        key: activityKey(await journalScope({ manifest: qa.manifest, provider: qa.rpc }, asAddress(creator.address))),
         hash: approval!.hash,
       },
     );

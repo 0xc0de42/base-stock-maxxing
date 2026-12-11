@@ -42,10 +42,17 @@ const bundle = await build({
     import {createRoot} from "react-dom/client";
     import {useWallet} from "./src/fusion/live/wallet";
     import {QuickBuyAlerts, useListQuickBuy} from "./src/fusion/live/QuickBuyAlerts";
-    const manifest = {chainId: 31337, venue: "clanker", contracts: {factory: "${token}"}, maxSupply: "100", settlementToken: "${first}"};
+    import {activityKey} from "./src/fusion/live/activity";
+    import {journalScope} from "./src/fusion/live/journal";
+    const manifest = {chainId: 31337, deploymentBlock: 5, venue: "clanker", contracts: {factory: "${token}"}, maxSupply: "100", settlementToken: "${first}"};
     const bankr = {...manifest, venue: "bankr", contracts: {factory: "${address(9)}"}};
     const deployments = [manifest, bankr];
-    const provider = {getTransactionReceipt: async () => null};
+    const provider = {
+      getNetwork: async () => ({chainId: 31337n}),
+      getBlock: async number => ({number, hash: sessionStorage.getItem("fork") ?? "${hash(20)}"}),
+      getTransactionReceipt: async () => null,
+    };
+    journalScope({manifest: bankr, provider}, "${second}").then(scope => sessionStorage.setItem("secondKey", activityKey(scope)));
     function App() {
       const wallet = useWallet(31337);
       const {quickBuy, alerts, dismiss} = useListQuickBuy(manifest, provider, wallet, undefined, deployments);
@@ -182,6 +189,10 @@ try {
   await expect(swap).toHaveCount(0);
 
   await buy.click();
+  await expect(approval).toHaveCount(2);
+  await expect(approval.first()).toContainText("Awaiting receipt");
+  await expect(approval.last()).toContainText("Confirmed");
+  await approval.last().getByRole("button", { name: "Dismiss transaction alert" }).click();
   await expect(approval).toContainText("Awaiting receipt");
   await approval
     .getByRole("button", { name: "Dismiss transaction alert" })
@@ -197,7 +208,8 @@ try {
   await expect(swap).toContainText("Original hash " + hash(2));
   await expect(page.getByText(/Bought 1.2 TEST/)).toBeVisible();
   await expect(page.getByRole("article")).toHaveCount(1);
-  const scope = "fusion.live.v1:31337:" + address(9) + ":" + second;
+  const scope = await page.evaluate(() => sessionStorage.getItem("secondKey"));
+  assert(scope);
   const saved = await page.evaluate(
     (key) => JSON.parse(localStorage.getItem(key)!),
     scope,
@@ -229,8 +241,29 @@ try {
     ),
   ).toBeVisible();
   assert.equal(await page.evaluate(() => window.calls), 2);
+  // Keep the app, account, manifest, provider and token mounted across a fork reset.
+  await page.evaluate(
+    ({ key, fork }) => {
+      localStorage.setItem(key, localStorage.getItem(sessionStorage.getItem("secondKey")!)!);
+      sessionStorage.setItem("fork", fork);
+    },
+    { key: "fusion.live.v1:31337:" + address(9) + ":" + second, fork: hash(21) },
+  );
+  await buy.click();
+  await expect(approval).toContainText("Awaiting receipt");
+  assert.equal(await page.evaluate(() => window.calls), 3);
+  await page.evaluate(() => window.confirmApproval());
+  await expect(swap).toHaveCount(2);
+  await expect(swap.first()).toContainText(hash(2));
+  await page.evaluate(() => window.replace());
+  await expect(buy).toBeEnabled();
+  // Returning to the original fork must still find its own pending operation.
+  await page.evaluate(() => sessionStorage.removeItem("fork"));
+  await buy.click();
+  await expect(page.getByText("Previous Quick Buy transaction is awaiting confirmation: " + hash(4))).toBeVisible();
+  assert.equal(await page.evaluate(() => window.calls), 3);
   console.log(
-    "Passed foreign factory ownership, persisted pending buy, wallet continuation, duplicate clicks, account cancellation, independent dismissal and fee replacement.",
+    "Passed foreign factory ownership, fork-scoped pending buy and legacy isolation, wallet continuation, duplicate clicks, account cancellation, independent dismissal and fee replacement.",
   );
 } finally {
   await browser.close();

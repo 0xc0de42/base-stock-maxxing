@@ -10,7 +10,9 @@ import {
 import { createAssetLoadServiceV2, type AssetLoadServiceV2 } from "../../../backend/src/assets/loadV2.js";
 import { createAssetLoadHandler } from "../../../backend/src/assets/http.js";
 import { createAssetLoadProxy } from "../../../frontend/src/fusion/catalog/load-proxy.js";
-import type { AssetCollection, CollectionRead } from "../../../backend/src/assets/collection.js";
+import { createAssetCollection, type AssetCollection, type CollectionRead } from "../../../backend/src/assets/collection.js";
+import { decodeCandidate } from "../../../backend/src/catalog/providers.js";
+import { normalizeCatalog } from "../../../backend/src/assets/normalize.js";
 import { SNAPSHOT_TTL_MS } from "../../../backend/src/assets/load.js";
 
 const scope = { chainId: 8453, deploymentId: "base" };
@@ -45,6 +47,14 @@ async function first(service: AssetLoadServiceV2, query: AssetLoadQuery) {
   const result = await load(service, { version: 2, kind: "query", query });
   if (result.kind !== "query") assert.fail();
   return result.snapshot;
+}
+
+async function check(service: AssetLoadServiceV2, snapshot: Awaited<ReturnType<typeof first>>, addresses: string[],
+  dataRevision = snapshot.dataRevision) {
+  const response = await load(service, { version: 2, kind: "check", query: snapshot.query, snapshotId: snapshot.snapshotId,
+    orderRevision: snapshot.orderRevision, dataRevision, addresses });
+  if (response.kind !== "check") assert.fail();
+  return response;
 }
 
 test("v2 bootstrap delivers fixed, shared destinations and rejects corrupt dictionaries", async () => {
@@ -144,6 +154,227 @@ test("v2 stale cursors recover by neighbor at the correct batch after expiry or 
   assert.notEqual(back.epoch, result.epoch);
 });
 
+test("v2 Discover can opt into ten scoped ticker rows on anchored refresh and a single bounded watch", async () => {
+  const rows = Array.from({ length: 100 }, (_, i) => row(i + 1, "fusion"));
+  const service = createAssetLoadServiceV2(async () => ok(data(rows)));
+  const discover = assetDestinationQuery(scope, "discover");
+  const request = { version: 2, kind: "refresh", query: discover, anchors: [address(75)] } as const;
+  const legacy = await service(request);
+  if (legacy.status !== 200 || legacy.body.kind !== "refresh") assert.fail();
+  assert.equal(legacy.body.tickerRefs, undefined);
+  assert.equal(Object.keys(legacy.body.dictionary).length, 50);
+  const result = await service({ ...request, includeTicker: true });
+  if (result.status !== 200 || result.body.kind !== "refresh" || !result.body.tickerRefs) assert.fail();
+  const { tickerRefs, snapshot, dictionary } = result.body;
+  assert.equal(Object.keys(dictionary).length, 60);
+  assert.deepEqual(tickerRefs.map(ref => dictionary[ref]), rows.slice(0, 10));
+  for (const ref of [tickerRefs[1], snapshot.pages[0].refs[0], "[missing]"]) {
+    assert.equal(decodeAssetLoadResponseV2({ ...result.body, tickerRefs: [ref, ...tickerRefs.slice(1)] }).kind, "error");
+  }
+  assert.equal(decodeAssetLoadResponseV2({ ...result.body, tickerRefs: tickerRefs.slice(1) }).kind, "error");
+  const addresses = rows.map(r => r.identity.address);
+  const ticker = { dataRevision: snapshot.dataRevision, addresses: addresses.slice(0, 10) };
+  const watch = { version: 2, kind: "check", query: discover, snapshotId: snapshot.snapshotId, dataRevision: snapshot.dataRevision,
+    orderRevision: snapshot.orderRevision, addresses: addresses.slice(50), ticker } as const;
+  for (const item of rows) item.holders = { status: "unavailable", reason: "not-reported" };
+  const changes = await load(service, watch);
+  if (changes.kind !== "check") assert.fail();
+  assert.equal(changes.rows.length, 60);
+  const beat = await load(service, { ...watch, dataRevision: changes.dataRevision, ticker: { ...ticker, dataRevision: changes.dataRevision } });
+  if (beat.kind !== "check") assert.fail();
+  assert.deepEqual(beat.rows, []);
+  assert.equal((await service({ ...watch, query })).status, 400);
+  assert.equal((await service({ ...watch, addresses: addresses.slice(49) })).status, 400);
+  assert.equal((await service({ ...watch, addresses: [address(1)] })).status, 400);
+  assert.equal((await service({ ...watch, ticker: { ...ticker, addresses: addresses.slice(0, 11) } })).status, 400);
+  assert.equal((await service({ ...watch, ticker: { ...ticker, addresses: addresses.slice(1, 11) } })).status, 409);
+});
+
+test("v2 keeps a 50-row heartbeat small, publishes fresh health and sends only freshness transitions", async () => {
+  let time = 1_000;
+  const execution = { kind: "source-chain" } as const;
+  const rows = Array.from({ length: 50 }, (_, index) => row(index, "fusion"));
+  const observed = rows[2];
+  const price = (fetchedAtMs: number): AssetRow["valuation"]["primary"] => ({
+    status: "available", value: { amount: "1", currency: "USD", basis: "market-price", valuationMethod: "spot" },
+    context: { source: "fusion", fetchedAtMs, measuredAtMs: none(), block: none(), derivation: { kind: "reported" } },
+  });
+  observed.valuation.primary = price(time);
+  const read = createAssetCollection([{ ...scope, chainId: 8453, execution, fusionFreshnessMs: 15_000,
+    fusion: async () => ok({ rows, execution, enumeration: "complete", fetchedAtMs: time }) }], undefined, () => time);
+  const service = createAssetLoadServiceV2(read, () => time);
+  const discover = assetDestinationQuery(scope, "discover");
+  const initial = await first(service, discover);
+  const addresses = rows.map(r => r.identity.address);
+  time += 10_000;
+  const beat = await check(service, initial, addresses);
+  assert.equal(beat.status, "unchanged");
+  assert.deepEqual(beat.rows, []);
+  assert.equal(beat.dataRevision, initial.dataRevision);
+  assert.deepEqual(beat.sources[0].fetchedAtMs, some(time));
+  assert.ok(Buffer.byteLength(JSON.stringify(beat)) < 2_000);
+  const second = await first(service, discover);
+  assert.equal(second.snapshotId, initial.snapshotId);
+  assert.equal(second.dataRevision, initial.dataRevision);
+  assert.deepEqual(second.sources, beat.sources);
+
+  time += 10_000;
+  const stale = await check(service, initial, addresses, beat.dataRevision);
+  assert.equal(stale.status, "metrics");
+  assert.deepEqual(stale.rows.map(r => r.identity.address), [address(2)]);
+  assert.equal(stale.rows[0].valuation.primary.status, "stale");
+  time += 10_000;
+  const repeat = await check(service, initial, addresses, stale.dataRevision);
+  assert.equal(repeat.status, "unchanged");
+  assert.deepEqual(repeat.rows, []);
+  time += 10_000;
+  observed.valuation.primary = price(time);
+  const recovered = await check(service, initial, addresses, repeat.dataRevision);
+  assert.equal(recovered.status, "metrics");
+  assert.deepEqual(recovered.rows, [observed]);
+  time += 10_000;
+  observed.valuation.primary = price(time);
+  const refetched = await check(service, initial, addresses, recovered.dataRevision);
+  assert.equal(refetched.status, "unchanged");
+  assert.deepEqual(refetched.rows, []);
+  assert.deepEqual(refetched.sources[0].fetchedAtMs, some(time));
+});
+
+function bankrInput(i: number) {
+  return { chain: "base", provider: "bankr_v4", poolId: "0x" + "aa".repeat(32), tokenAddress: address(i), name: "Demo", symbol: "DEMO",
+    market: { priceUsd: 1, marketCapUsd: 100, volume24hUsd: 50, priceChangePercent24h: 5 } };
+}
+
+test("v2 ignores rolling Bankr fetch windows and delivers only the corrected row with its current intervals", async t => {
+  let time = 1_750_000_000_000;
+  const now = () => time, execution = { kind: "source-chain" } as const;
+  const rows = Array.from({ length: 50 }, (_, i) => bankrInput(i + 1));
+  const read = createAssetCollection([{ ...scope, chainId: 8453, execution,
+    fusion: async () => ok({ rows: [], execution, enumeration: "complete", fetchedAtMs: time }) }], async source => {
+    const candidates = rows.map(input => {
+      const result = decodeCandidate(source, input, time);
+      if (result.kind === "error") assert.fail(JSON.stringify(result.error));
+      return result.value;
+    });
+    return ok({ rows: candidates, next: none(), fetchedAtMs: time });
+  }, now);
+  const service = createAssetLoadServiceV2(read, now);
+  const initial = await first(service, assetDestinationQuery(scope, "bankr"));
+  const addresses = initial.pages[0].rows.map(r => r.identity.address);
+  assert.equal(addresses.length, 50);
+  assert.deepEqual((await check(service, initial, addresses)).rows, []);
+  time += 31_000;
+  const beat = await check(service, initial, addresses);
+  const bytes = Buffer.byteLength(JSON.stringify(beat));
+  t.diagnostic(`Bankr heartbeat: ${beat.rows.length} rows, ${bytes} bytes`);
+  assert.equal(beat.status, "unchanged");
+  assert.deepEqual(beat.rows, []);
+  assert.equal(beat.dataRevision, initial.dataRevision);
+  assert.deepEqual(beat.sources[0].fetchedAtMs, some(time));
+  assert.ok(bytes < 2_000);
+
+  time += 31_000;
+  rows[2].market.volume24hUsd = 51;
+  const corrected = await check(service, initial, addresses, beat.dataRevision);
+  t.diagnostic(`Bankr correction: ${corrected.rows.length} rows, ${Buffer.byteLength(JSON.stringify(corrected))} bytes`);
+  assert.equal(corrected.status, "metrics");
+  assert.deepEqual(corrected.rows.map(r => r.identity.address), [address(3)]);
+  const { volume24h, returns } = corrected.rows[0], change = returns["24h"];
+  if (volume24h.status !== "available" || change.status !== "available") assert.fail();
+  assert.equal(volume24h.value.amount, "51");
+  const interval = { startMs: time - 86_400_000, endMs: time, coverage: "unknown" };
+  assert.deepEqual(volume24h.value.interval, interval);
+  assert.deepEqual(change.value.interval, some(interval));
+  time += 31_000;
+  assert.deepEqual((await check(service, initial, addresses, corrected.dataRevision)).rows, []);
+});
+
+test("v2 preserves partial starts, coverage and measured interval corrections in a watch", async () => {
+  const time = 1_750_000_000_000;
+  const input = { ...bankrInput(1), deployedAt: new Date(time - 60_000).toISOString() };
+  const at = (fetchedAtMs: number) => {
+    const result = decodeCandidate("bankr", input, fetchedAtMs);
+    if (result.kind === "error") assert.fail();
+    return normalizeCatalog(result.value.row, "base", { kind: "source-chain" });
+  };
+  const current = data([at(time)]);
+  const service = createAssetLoadServiceV2(async () => ok(current));
+  const initial = await first(service, assetDestinationQuery(scope, "bankr"));
+  current.rows[0] = at(time + 31_000);
+  assert.deepEqual((await check(service, initial, [address(1)])).rows, []);
+  let revision = initial.dataRevision;
+  const expectCorrection = async () => {
+    const result = await check(service, initial, [address(1)], revision);
+    assert.deepEqual(result.rows, current.rows);
+    revision = result.dataRevision;
+  };
+  const { volume24h, returns } = current.rows[0], change = returns["24h"];
+  if (volume24h.status !== "available" || change.status !== "available" || change.value.interval.kind !== "some") assert.fail();
+  assert.equal(volume24h.value.interval.coverage, "partial");
+  volume24h.value.interval.startMs++;
+  await expectCorrection();
+  volume24h.value.interval.coverage = "unknown";
+  await expectCorrection();
+  change.context.measuredAtMs = some(time);
+  await expectCorrection();
+  change.context.fetchedAtMs++;
+  change.value.interval.value.endMs++;
+  await expectCorrection();
+});
+
+test("v2 compares each tab and newly visible page against its own acknowledged rows, including reversions", async () => {
+  const current = data(Array.from({ length: 52 }, (_, index) => row(index)));
+  const service = createAssetLoadServiceV2(async () => ok(current));
+  const a = await first(service, query), b = await first(service, query);
+  assert.equal(a.snapshotId, b.snapshotId);
+  const visible = a.pages[0].rows.map(r => r.identity.address);
+  const update = (index: number, count: string) => {
+    current.dataRevision = index + "-" + count;
+    current.rows[index].holders = { status: "available", value: { count, methodology: "positive-balance-addresses" },
+      context: { source: "clanker", fetchedAtMs: 20, measuredAtMs: none(), block: none(), derivation: { kind: "reported" } } };
+  };
+  update(51, "1");
+  const offscreen = await check(service, a, visible);
+  assert.equal(offscreen.status, "unchanged");
+  assert.deepEqual(offscreen.rows, []);
+  update(2, "1");
+  const firstUpdate = await check(service, a, visible, offscreen.dataRevision);
+  assert.deepEqual(firstUpdate.rows, [current.rows[2]]);
+  update(3, "5");
+  const missed = await check(service, b, visible);
+  assert.deepEqual(missed.rows, [current.rows[2], current.rows[3]]);
+  const caughtUp = await check(service, a, visible, firstUpdate.dataRevision);
+  assert.deepEqual(caughtUp.rows, [current.rows[3]]);
+  assert.equal(caughtUp.dataRevision, missed.dataRevision);
+  const nextPage = await check(service, a, [address(50), address(51)]);
+  assert.deepEqual(nextPage.rows, [current.rows[51]]);
+  current.rows[2] = row(2);
+  current.dataRevision = "reverted";
+  const back = await check(service, a, visible, caughtUp.dataRevision);
+  assert.deepEqual(back.rows, [row(2)]);
+  assert.deepEqual((await check(service, b, visible, missed.dataRevision)).rows, [row(2)]);
+  assert.deepEqual((await check(service, a, visible, back.dataRevision)).rows, []);
+});
+
+test("v2 evicts old watch history without invalidating the newest acknowledgement or immutable base", async () => {
+  const current = data([row(1)]);
+  const service = createAssetLoadServiceV2(async () => ok(current));
+  const initial = await first(service, query);
+  let revision = initial.dataRevision, oldest = revision;
+  for (let i = 1; i <= 70; i++) {
+    current.dataRevision = String(i);
+    current.rows[0].metadata.name = "Changed " + i;
+    const changed = await check(service, initial, [address(1)], revision);
+    assert.deepEqual(changed.rows, current.rows);
+    revision = changed.dataRevision;
+    if (i === 1) oldest = revision;
+  }
+  assert.deepEqual((await check(service, initial, [address(1)], revision)).rows, []);
+  assert.deepEqual((await check(service, initial, [address(1)])).rows, current.rows);
+  assert.equal((await service({ version: 2, kind: "check", query, snapshotId: initial.snapshotId,
+    orderRevision: initial.orderRevision, dataRevision: oldest, addresses: [address(1)] })).status, 409);
+});
+
 test("v2 bounded watch updates survive missed revisions and preserve ordered snapshot observations", async () => {
   const current = data([row(1), row(2), row(3)]);
   const service = createAssetLoadServiceV2(async () => ok(current));
@@ -170,6 +401,7 @@ test("v2 bounded watch updates survive missed revisions and preserve ordered sna
   if (replacement.kind !== "check") assert.fail();
   assert.equal(replacement.status, "replacement");
   assert.notEqual(replacement.orderRevision, snapshot.orderRevision);
+  assert.deepEqual(replacement.rows, []);
   const replay = await load(service, { version: 2, kind: "continue", snapshotId: snapshot.snapshotId, query: trending, cursor: snapshot.pages[0].cursor, count: 1 });
   if (replay.kind !== "continue") assert.fail();
   assert.deepEqual(replay.snapshot.pages, snapshot.pages);

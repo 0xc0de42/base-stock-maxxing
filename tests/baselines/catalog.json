@@ -8,6 +8,7 @@
     "backend.test",
     "catalog.test",
     "client.test",
+    "deployment-selection.test",
     "exhaustive.test",
     "fusion-images.test",
     "native-aggregation.test",
@@ -16,6 +17,20 @@
     "standalone-http.test"
   ],
   "cases": [
+    {
+      "file": "aggregation.test",
+      "name": "a final wave interrupted mid-read gets a fresh deposit valuation budget",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "aggregation.test",
+      "name": "bounded deposit valuation reaches older vaults while registration continues newest first",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
     {
       "file": "aggregation.test",
       "name": "cache hits validate canonical Fusion blocks and rebuild without orphaned observations",
@@ -47,6 +62,13 @@
     {
       "file": "aggregation.test",
       "name": "collection starts independent sources together and bounds a hung registry while retaining provider rows",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "aggregation.test",
+      "name": "deposit Newest leads with BASK096, preserves accepted pages and signals the next registration",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -186,6 +208,27 @@
     },
     {
       "file": "asset-load-v2.test",
+      "name": "v2 compares each tab and newly visible page against its own acknowledged rows, including reversions",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "asset-load-v2.test",
+      "name": "v2 Discover can opt into ten scoped ticker rows on anchored refresh and a single bounded watch",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "asset-load-v2.test",
+      "name": "v2 evicts old watch history without invalidating the newest acknowledgement or immutable base",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "asset-load-v2.test",
       "name": "v2 hydrates delayed sources once, preserving healthy destinations and scope during failures",
       "nesting": 0,
       "skip": false,
@@ -193,7 +236,28 @@
     },
     {
       "file": "asset-load-v2.test",
+      "name": "v2 ignores rolling Bankr fetch windows and delivers only the corrected row with its current intervals",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "asset-load-v2.test",
+      "name": "v2 keeps a 50-row heartbeat small, publishes fresh health and sends only freshness transitions",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "asset-load-v2.test",
       "name": "v2 lookup limits requested identities through the POST handler and same-origin proxy",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "asset-load-v2.test",
+      "name": "v2 preserves partial starts, coverage and measured interval corrections in a watch",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -612,6 +676,41 @@
       "todo": false
     },
     {
+      "file": "deployment-selection.test",
+      "name": "both default paths load deployments.json and preserve the explicit default venue and native factories",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "deployment-selection.test",
+      "name": "malformed duplicates and duplicate factory scopes cannot be hidden by another valid file",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "deployment-selection.test",
+      "name": "Next and catalog accept the embedded index, an equivalent sibling and a sibling alone",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "deployment-selection.test",
+      "name": "Next and catalog reject different embedded and sibling indexes, including same-factory wiring changes",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "deployment-selection.test",
+      "name": "standalone index selection ignores unrelated siblings and missing explicit files never fall back",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
       "file": "exhaustive.test",
       "name": "compiler rejects a missing observation variant at the exhaustive boundary",
       "nesting": 0,
@@ -641,7 +740,7 @@
     },
     {
       "file": "native-aggregation.test",
-      "name": "bundle default factory ordering stays explicit and embedded index takes precedence over a sibling",
+      "name": "bundle default factory ordering stays explicit and an embedded index cannot hide a malformed sibling",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -663,6 +762,13 @@
     {
       "file": "native-aggregation.test",
       "name": "native manifest accepts supported and legacy read scopes, rejects invalid deposit models",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "native-aggregation.test",
+      "name": "native Newest uses same-block transaction and log positions, keeping provider dates in a mixed picker",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -768,6 +874,13 @@
     {
       "file": "registry.test",
       "name": "registry deduplicates, skips covered ranges, retries gaps and rebuilds on restart",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "registry.test",
+      "name": "registry rejects malformed transaction positions without advancing the checkpoint",
       "nesting": 0,
       "skip": false,
       "todo": false

@@ -7,7 +7,7 @@ import { Contract, type JsonRpcProvider } from "ethers";
 import { useEffect, useRef, useState } from "react";
 import type { QuickBuyIntent, QuickBuyPort } from "../ports";
 import { ERC20_ABI } from "./abi";
-import { activityKey, readActivity, upsertActivity } from "./activity";
+import { activityKey, quickBuyScope, upsertActivity } from "./activity";
 import { LiveBackend } from "./backend";
 import { runQuickBuy, type QuickBuyProgress } from "./quickBuy";
 import { requireExecution } from "./deployment";
@@ -71,14 +71,9 @@ export function useListQuickBuy(manifest: DeploymentManifest | IndexDeployment, 
       const binding = await wallet.prepareQuickBuy();
       account = binding.account;
       currentWallet = binding.isCurrent;
-      const isCurrent = () => active.current && binding.isCurrent() && currentManifest.current === manifest && currentIndex.current === indexClient;
-      const previous = readActivity(activityKey(owner.chainId, owner.contracts.factory, account))
-        .filter(row => row.status === "pending" && typeof row.marketToken === "string" && sameAddress(row.marketToken, token));
-      for (const row of previous) {
-        const receipt = await provider.getTransactionReceipt(row.hash);
-        if (receipt?.status !== 0 && receipt?.status !== 1)
-          throw new Error("Previous Quick Buy transaction is awaiting confirmation: " + row.hash);
-      }
+      const scope = await quickBuyScope(index ?? { manifest: owner, provider }, binding.account, token);
+      const isCurrent = (execution?: string) => active.current && binding.isCurrent() && currentManifest.current === manifest
+        && currentIndex.current === indexClient && (execution === undefined || execution === scope);
       const backend = index ? undefined : new LiveBackend(owner as DeploymentManifest, provider, async () => {
         if (!isCurrent()) throw new Error("Wallet account or network changed. Select Buy again.");
         return wallet.signer();
@@ -86,13 +81,13 @@ export function useListQuickBuy(manifest: DeploymentManifest | IndexDeployment, 
       const report = (p: QuickBuyProgress) => {
         const approval = p.kind === "approval", settlement = p.kind === "settlement";
         if (p.hash) {
-          const id = p.replacedHash?.toLowerCase() ?? p.hash.toLowerCase();
+          const id = scope + (p.replacedHash?.toLowerCase() ?? p.hash.toLowerCase());
           const previous = pending?.id === id || pending?.hash.toLowerCase() === p.hash.toLowerCase() ? pending : undefined;
           const alert: SubmittedTransaction = { id: previous?.id ?? id, label: settlement ? `Collect portfolio fees for ${symbol}` : approval ? `USDC approval for ${symbol}` : `Quick Buy ${symbol}`,
             spend: settlement ? "Network gas only · no USDC spend" : amount + " USDC", account: binding.account, hash: p.hash, replacedHash: p.replacedHash ?? previous?.replacedHash,
             status: p.transactionStatus ?? (p.stage === "failed" ? "unverified" : previous?.status ?? "submitted") };
           pending = alert;
-          upsertActivity(owner.chainId, owner.contracts.factory, binding.account, {
+          upsertActivity(activityKey(scope), {
             marketToken: token, hash: p.hash, kind: settlement ? "claimRevenue" : approval ? "approval" : "quickBuy", status: p.transactionStatus ?? "pending", at: Date.now(),
           }, p.replacedHash);
           if (!dismissed.current.has(alert.id)) setAlerts(rows => [alert, ...rows.filter(row => row.id !== alert.id)]);
@@ -111,7 +106,8 @@ export function useListQuickBuy(manifest: DeploymentManifest | IndexDeployment, 
       const result = index
         ? await runIndexQuickBuy(index, { account, token, amount, slippage }, wallet.signer, report, isCurrent)
         : await runQuickBuy(backend!, { account, token, amountIn, slippageBps }, report, isCurrent);
-      if (result.issuance) setAlerts(rows => rows.map(row => row.hash.toLowerCase() === result.hash.toLowerCase()
+      const alertId = pending?.id;
+      if (result.issuance) setAlerts(rows => rows.map(row => row.id === alertId
         ? { ...row, spend: `${formatTokenAmount(result.spent, 6)} USDC spent · ${formatTokenAmount(result.refund, 6)} USDC refunded` } : row));
       setLastFill({ token, block: result.blockNumber });
       setConfirmations(n => n + 1);

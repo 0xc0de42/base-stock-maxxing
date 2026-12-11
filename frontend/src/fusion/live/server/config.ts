@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { readDeploymentFiles } from "../../../../../packages/fusion-read/src/deploymentFiles";
 import path from "node:path";
 import { parseIndexDeployment, type IndexDeployment } from "../../index/types";
 import { getAddress, ZeroAddress } from "ethers";
@@ -79,27 +79,15 @@ export function validateConfiguration(value: DeploymentConfiguration | Deploymen
 
 /** The existing active file can select an index, a single native venue, or a native bundle. */
 export async function loadApplicationConfiguration(): Promise<DeploymentConfiguration | IndexDeployment> {
-  const explicit = process.env.FUSION_DEPLOYMENT_FILE;
-  if (explicit && !path.isAbsolute(explicit)) throw new Error("FUSION_DEPLOYMENT_FILE must be absolute.");
-  const directory = explicit ? path.dirname(explicit) : path.join(process.cwd(), "config");
-  let raw: string;
-  try { raw = await readFile(explicit ?? path.join(directory, "deployment.json"), "utf8"); }
-  catch (error) {
-    if (explicit) throw new Error("Configured deployment file is unavailable.");
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw new Error("Deployment configuration is unreadable.");
-    try { raw = await readFile(path.join(process.cwd(), "config", "deployments.json"), "utf8"); }
-    catch { throw new Error("Deployment is not configured. Import a confirmed deployment."); }
-  }
-  const value = JSON.parse(raw);
-  if (!value || typeof value !== "object") throw new Error("Invalid deployment configuration.");
+  const loaded = await readDeploymentFiles(process.env.FUSION_DEPLOYMENT_FILE, path.resolve("config"));
+  if (loaded.kind === "error") throw new Error(loaded.error.message);
+  const value = loaded.value;
   if ("issuanceModel" in value) {
     if (value.issuanceModel !== "deposit") throw new Error("Unsupported issuance model.");
     return parseIndexDeployment(value);
   }
-  // Additive configuration keeps every registered legacy factory intact.
-  try { value.indexDeployment = JSON.parse(await readFile(path.join(directory, "index-deployment.json"), "utf8")); }
-  catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw new Error("Index deployment configuration is unreadable."); }
-  return validateConfiguration(value);
+  // The legacy validator takes the decoded type but checks the input at runtime.
+  return validateConfiguration(value as DeploymentConfiguration | DeploymentManifest);
 }
 export async function loadDeploymentConfiguration(): Promise<DeploymentConfiguration> {
   const result = await loadApplicationConfiguration();

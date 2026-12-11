@@ -7,6 +7,10 @@ import { Block, Interface, JsonRpcProvider, Log, Network, encodeBytes32String, i
 import { NATIVE_FACTORY_ABI, NATIVE_VAULT_ABI, EXECUTOR_ABI } from "../../../packages/fusion-read/src/nativeAbi.ts";
 import { decodeReadDeployments, loadReadDeployments, type NativeDeployment } from "../../../backend/src/assets/deployment.ts";
 import { createNativeFusionReader, projectNative } from "../../../backend/src/assets/native.ts";
+import { createAssetCollection } from "../../../backend/src/assets/collection.ts";
+import { createAssetLoadService } from "../../../backend/src/assets/load.ts";
+import { decodeCandidate } from "../../../backend/src/catalog/providers.ts";
+import { none, ok, some } from "@fusion/catalog-contracts";
 const a = (digit: string): `0x${string}` => `0x${digit.repeat(40)}`;
 const token = a("1"), vault = a("2"), factory = a("3"), impl = a("4"), adapter = a("5"), executor = a("6"), guard = a("7"), custody = a("8"), manager = a("9");
 const hash = `0x${"ab".repeat(32)}`, quote = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
@@ -14,25 +18,32 @@ const manifest: NativeDeployment = { venue: "clanker", chainId: 31337, settlemen
   contracts: { factory, implementation: impl, adapter, executor, guard, inventory: custody }, native: { poolManager: manager } };
 const extra = ["function contractURI() view returns(string)", "function metadataUri() view returns(string)", "function manager() view returns(address)", "function poolManager() view returns(address)", "function venue() view returns(bytes32)", "function name() view returns(string)", "function symbol() view returns(string)", "function decimals() view returns(uint8)", "function totalSupply() view returns(uint256)"];
 class NativeProvider extends JsonRpcProvider {
+  launches = [{ token, vault, transactionIndex: 0, index: 0 }];
+  headers = 0;
   calls: unknown[] = []; replaced = false; wrongVault = false; partial = false; cycle = false; bankr = false; stock = false;
   iface = new Interface([...NATIVE_FACTORY_ABI, ...NATIVE_VAULT_ABI, ...EXECUTOR_ABI, ...extra, "function extsload(bytes32[]) view returns(bytes32[])"]);
   constructor() { super("http://unused.invalid"); }
   override async getNetwork() { return new Network("fixture", 31337); }
   override async getBlock(tag: BlockTag) {
+    this.headers++;
     return new Block({ number: 25, hash: this.replaced && tag === 25 ? `0x${"cd".repeat(32)}` : hash, timestamp: 100, parentHash: hash, parentBeaconBlockRoot: null, nonce: "0x0000000000000000", difficulty: 0n, gasLimit: 1n, gasUsed: 0n, stateRoot: hash, receiptsRoot: hash, miner: token, prevRandao: hash, extraData: "0x", baseFeePerGas: 1n, transactions: [] }, this);
   }
   override async getCode() { return "0x01"; }
   override async getLogs() {
     const event = this.iface.getEvent("PortfolioLaunched"); assert.ok(event);
-    const encoded = this.iface.encodeEventLog(event, [token, vault, token, hash, 2n * 10n ** 18n, 0n, encodeBytes32String("CLANKER_V5")]);
-    return [new Log({ address: factory, blockHash: hash, blockNumber: 25, data: encoded.data, topics: encoded.topics, transactionHash: hash, transactionIndex: 0, index: 0, removed: false }, this)];
+    return this.launches.map(launch => {
+      const encoded = this.iface.encodeEventLog(event, [token, launch.vault, launch.token, hash, 2n * 10n ** 18n, 0n, encodeBytes32String("CLANKER_V5")]);
+      return new Log({ address: factory, blockHash: hash, blockNumber: 25, data: encoded.data, topics: encoded.topics,
+        transactionHash: toBeHex(launch.transactionIndex + 1, 32), transactionIndex: launch.transactionIndex, index: launch.index, removed: false }, this);
+    });
   }
   override async call(tx: TransactionRequest) {
     this.calls.push(tx.blockTag);
     const parsed = this.iface.parseTransaction({ data: String(tx.data) }); assert.ok(parsed);
     const values: Record<string, unknown> = { contractURI: "data:application/json," + encodeURIComponent(JSON.stringify({ image: "https://images.example.com/native.png" })), metadataUri: "", implementation: impl, launchAdapter: adapter, executor, settlementToken: quote, maxSupply: BigInt(manifest.maxSupply),
       priceGuard: guard, inventoryCustody: custody, manager: this.stock ? "0x498581fF718922c3f8e6A244956aF099B2652b2b" : manager, poolManager: this.stock ? "0x498581fF718922c3f8e6A244956aF099B2652b2b" : manager, venue: this.bankr ? id("BANKR_NATIVE") : encodeBytes32String("CLANKER_V5"),
-      isVault: true, vaultOf: this.wrongVault || (this.stock && parsed.name === "vaultOf" && String(parsed.args[0]).toLowerCase() !== token) ? ZeroAddress : vault, token, factory, funded: true, creator: token,
+      isVault: true, vaultOf: this.wrongVault || parsed.name !== "vaultOf" ? ZeroAddress : this.launches.find(l => l.token === String(parsed.args[0]).toLowerCase())?.vault ?? ZeroAddress,
+      token: this.launches.find(l => l.vault === String(tx.to).toLowerCase())?.token, factory, funded: true, creator: token,
       constituents: this.cycle ? [token] : (this.partial || this.stock) ? [quote, a("a")] : [quote], outstandingSupply: 2n * 10n ** 18n, inventory: 98n * 10n ** 18n,
       accumulationCash: 5_000_000n, retirementCash: 2_000_000n, name: "Native", symbol: "N", decimals: 18n, totalSupply: 100n * 10n ** 18n, collateralBalance: 100_000_000n };
     if (parsed.name === "route") return this.iface.encodeFunctionResult(parsed.name, [[]]);
@@ -115,9 +126,6 @@ test("native route-less reviewed constituent retains registered pool valuation",
 test("native registry rows reach public discover and picker load at one cached revision", async () => {
   const provider = new NativeProvider();
   try {
-    const { createAssetCollection } = await import("../../../backend/src/assets/collection.ts");
-    const { createAssetLoadService } = await import("../../../backend/src/assets/load.ts");
-    const { ok, none } = await import("@fusion/catalog-contracts");
     const fusion = createNativeFusionReader(manifest, provider, () => 100_000), initial = await fusion();
     assert.equal(initial.kind, "ok"); if (initial.kind !== "ok") return;
     const collection = createAssetCollection([{ deploymentId: factory, chainId: 8453, execution: initial.value.execution, fusion }], async () => ok({ rows: [], next: none(), fetchedAtMs: 100_000 }), () => 100_000);
@@ -132,6 +140,41 @@ test("native registry rows reach public discover and picker load at one cached r
       assert.deepEqual(discover.body.pages[0].rows[0].valuation, picker.body.pages[0].rows[0].valuation);
     }
   } finally { provider.destroy(); }
+});
+
+test("native Newest uses same-block transaction and log positions, keeping provider dates in a mixed picker", async t => {
+  const provider = new NativeProvider();
+  t.after(() => provider.destroy());
+  provider.launches = [
+    { token: a("d"), vault: a("e"), transactionIndex: 4, index: 8 },
+    { token, vault, transactionIndex: 1, index: 3 },
+    { token: a("b"), vault: a("c"), transactionIndex: 4, index: 7 },
+  ];
+  const now = () => 150_000;
+  const read = createNativeFusionReader(manifest, provider, now);
+  const initial = await read(undefined, "registry");
+  assert.equal(initial.kind, "ok");
+  assert.equal(provider.headers, 5, "block evidence is checked once per range, not per launch");
+  const candidate = (tokenAddress: string, time?: number) => {
+    const result = decodeCandidate("bankr", { tokenAddress, chain: "base", provider: "bankr_v4", poolId: hash,
+      name: "Other", symbol: "O", deployedAt: time === undefined ? undefined : new Date(time).toISOString() }, now());
+    assert.equal(result.kind, "ok");
+    return result.value;
+  };
+  const external = [candidate(a("8"), 90_000), candidate(a("6")), candidate(a("7"), 110_000), candidate(token, 130_000)];
+  const scope = { chainId: 8453 as const, deploymentId: factory };
+  const collection = createAssetCollection([{ ...scope, execution: initial.value.execution, fusion: signal => read(signal, "registry") }],
+    async source => ok({ rows: source === "bankr" ? external : [], next: none(), fetchedAtMs: now() }), now);
+  const load = createAssetLoadService(collection, now);
+  const result = await load({ kind: "initial", query: { scope, view: "picker", filters: { sources: ["fusion", "bankr"], search: "" }, sort: "newest" } });
+  assert.equal(result.status, 200);
+  const rows = result.body.pages[0].rows;
+  assert.deepEqual(rows.map(row => row.identity.address.toLowerCase()), [a("7"), a("d"), a("b"), token, a("8"), a("6")]);
+  assert.deepEqual(rows[3].metadata.createdAtMs, some(100_000));
+  assert.deepEqual(rows[3].provenance, ["fusion", "bankr"]);
+  const full = await read();
+  assert.equal(full.kind, "ok");
+  assert.deepEqual(full.value.registrationPositions, initial.value.registrationPositions);
 });
 
 test("configured native, legacy and deposit factories keep distinct scopes with an embedded or sibling index", async t => {
@@ -157,7 +200,7 @@ test("configured native, legacy and deposit factories keep distinct scopes with 
   assert.equal(decodeReadDeployments(indexDeployment).kind, "ok");
 });
 
-test("bundle default factory ordering stays explicit and embedded index takes precedence over a sibling", async t => {
+test("bundle default factory ordering stays explicit and an embedded index cannot hide a malformed sibling", async t => {
   const bankr = { ...manifest, venue: "bankr", contracts: { ...manifest.contracts, factory: a("b") } };
   const bundle = { schemaVersion: 2, defaultVenue: "clanker", deployments: { bankr, clanker: manifest } };
   const result = decodeReadDeployments(bundle);
@@ -170,5 +213,5 @@ test("bundle default factory ordering stays explicit and embedded index takes pr
   const file = path.join(directory, "deployment.json");
   await writeFile(file, JSON.stringify({ ...bundle, indexDeployment }));
   await writeFile(path.join(directory, "index-deployment.json"), "unrelated malformed sibling");
-  assert.deepEqual(await loadReadDeployments({ FUSION_DEPLOYMENT_FILE: file }), decodeReadDeployments({ ...bundle, indexDeployment }));
+  assert.deepEqual(await loadReadDeployments({ FUSION_DEPLOYMENT_FILE: file }), { kind: "error", error: { code: "DEPLOYMENT_INVALID" } });
 });

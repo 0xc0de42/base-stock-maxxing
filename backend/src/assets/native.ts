@@ -1,4 +1,4 @@
-import { createIdentityReader } from "./registration";
+import { createIdentityReader, registeredRows } from "./registration";
 import { createRegistry } from "./registry";
 import { Contract, Interface, encodeBytes32String, id, formatUnits, isAddress, type AbstractProvider } from "ethers";
 import { assetRowSchema, err, ok, some, none, type AssetRow, type ExecutionContext } from "@fusion/catalog-contracts";
@@ -86,6 +86,7 @@ export function createNativeFusionReader(manifest: NativeDeployment, provider: A
         || (manifest.chainId === 8453 && !same(manager, BASE_POOL_MANAGER)) || venue !== (manifest.venue === "clanker" ? encodeBytes32String("CLANKER_V5") : id("BANKR_NATIVE"))) return err({ code: "RPC_INVALID_DATA" });
       const scanned = await scan(block, signal);
       if (scanned.kind === "error") return scanned;
+      const registered = (rows: AssetRow[]) => registeredRows(rows, scanned.value.entries, item => item.token);
       let { enumeration } = scanned.value;
       if (phase === "registry") {
         const result = await identities(scanned.value.entries, execution, async ({ token, vault, creator }) => {
@@ -101,7 +102,7 @@ export function createNativeFusionReader(manifest: NativeDeployment, provider: A
           return { address: token, creator, name, symbol };
         }, signal);
         if ((await provider.getBlock(block.number))?.hash !== block.hash) return err({ code: "BLOCK_REPLACED" });
-        return ok({ rows: result.rows, execution, enumeration: result.partial ? "partial" : enumeration, fetchedAtMs: now(), checkpoint: block });
+        return ok({ ...registered(result.rows), execution, enumeration: result.partial ? "partial" : enumeration, fetchedAtMs: now(), checkpoint: block });
       }
       const candidates = new Map(scanned.value.entries.map(entry => [entry.value.token.toLowerCase(), entry.value]));
       const markets = new Map<string, Market>();
@@ -197,7 +198,7 @@ export function createNativeFusionReader(manifest: NativeDeployment, provider: A
       }));
       rows.sort((left, right) => left.identity.address.localeCompare(right.identity.address));
       if ((await provider.getBlock(block.number))?.hash !== block.hash) return err({ code: "BLOCK_REPLACED" });
-      return ok({ rows, execution, enumeration, fetchedAtMs: now(), checkpoint: block });
+      return ok({ ...registered(rows), execution, enumeration, fetchedAtMs: now(), checkpoint: block });
     } catch { return err({ code: "RPC_UNAVAILABLE" }); }
   };
 }

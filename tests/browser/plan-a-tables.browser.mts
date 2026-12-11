@@ -2,10 +2,10 @@
  * No wallet is connected and no transaction is requested. */
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
-import { chromium, expect, type Page } from '@playwright/test';
+import { chromium, expect, type Page, type Route } from '@playwright/test';
 import { installAssetLoadFixture } from '../helpers/asset-load-fixture.mts';
 import { catalogToken } from '../helpers/catalog-snapshot.mts';
-import { decodeAssetLoadRequestV2, decodeAssetLoadHttpResponseV2, none, some } from '@fusion/catalog-contracts';
+import { decodeAssetLoadRequestV2, decodeAssetLoadHttpResponseV2, none, some, type AssetLoadRequestV2 } from '@fusion/catalog-contracts';
 
 const origin = process.env.FRONTEND_URL ?? 'http://localhost:13000';
 const count = Number(process.env.FIXTURE_ROWS ?? 0);
@@ -61,11 +61,92 @@ async function leading() {
     return row ? { key: row.dataset.rowKey, offset: row.getBoundingClientRect().top - top, scroll: element.scrollTop } : null;
   });
 }
+async function verifySelectedRetry(service: Awaited<ReturnType<typeof installAssetLoadFixture>>) {
+  // Pick in reverse source order, then hide one choice with the local search.
+  const rowKeys = () => rows.evaluateAll(elements => elements.map(row => row.getAttribute('data-row-key')?.toLowerCase()));
+  const draft = (await rowKeys()).slice(0, 2).reverse();
+  assert.equal(draft.length, 2);
+  for (const address of draft) {
+    assert(address);
+    await page.locator(`tbody [data-row-key="${address}" i]`).click();
+  }
+  const reads: AssetLoadRequestV2[] = [];
+  const interceptLookup = async (route: Route) => {
+    const input = decodeAssetLoadRequestV2(route.request().postDataJSON() as unknown);
+    if (input.kind === 'error' || input.value.kind === 'check') return route.fallback();
+    reads.push(input.value);
+    if (input.value.kind !== 'lookup') return route.fallback();
+    const outage = { source: 'clanker', status: 'unavailable', reason: some('upstream-failure'),
+      fetchedAtMs: none(), enumeration: 'unknown', refresh: 'idle' };
+    if (reads.length === 1) return route.fulfill({ status: 503, json: { code: 'ASSETS_UNAVAILABLE', sources: [outage] } });
+    const response = await service(input.value);
+    assert(response.status === 200 && response.body.kind === 'lookup');
+    const lookup = response.body;
+    if (reads.length === 2) {
+      // Only Bankr returns the visible choice. Its new symbol must be searchable while Clanker is down.
+      const found = lookup.rows.find(row => row.identity.address.toLowerCase() === draft[1]);
+      assert(found);
+      return route.fulfill({ status: 200, json: { ...lookup,
+        rows: [{ ...found, provenance: ['bankr'], metadata: { ...found.metadata, symbol: 'HYDRATED' } }],
+        sources: lookup.sources.map(health => health.source === 'clanker' ? outage : health),
+      } });
+    }
+    // Full resolution needs no retry even if another provider remains down.
+    await route.fulfill({ status: 200, json: { ...lookup,
+      sources: lookup.sources.map(health => health.source === 'bankr' ? { ...outage, source: 'bankr' } : health),
+    } });
+  };
+  await page.route('**/api/v1/load', interceptLookup);
+  await page.getByRole('button', { name: /^Selected/ }).click();
+  const alert = page.getByRole('alert').filter({ hasText: 'Selected asset details' });
+  const search = page.getByRole('textbox', { name: 'Search assets', exact: true });
+  await expect(alert).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Refresh', exact: true })).toHaveCount(0);
+  assert.deepEqual(await rowKeys(), draft);
+  await capture('l2-selected-desktop');
+  const [first] = reads;
+  assert(first?.kind === 'lookup');
+  assert.deepEqual(first.addresses, draft);
+  const filter = first.addresses[1];
+  await search.fill(filter);
+  await expect(rows).toHaveCount(1);
+  await page.waitForTimeout(500); // Beyond the source search debounce.
+  assert.deepEqual(reads, [first], 'Selected search must stay local');
+  await alert.getByRole('button', { name: 'Try again' }).click();
+  await expect.poll(() => reads.length).toBe(2);
+  await expect(alert).toContainText('Clanker · unavailable', { timeout: 30000 });
+  await expect(search).toHaveValue(filter);
+  await expect(rows).toContainText('HYDRATED');
+  await search.fill('HYDRATED');
+  await expect(rows).toHaveCount(1);
+  assert.deepEqual(await rowKeys(), [filter]);
+  await search.fill('');
+  await expect(rows).toHaveCount(2);
+  assert.deepEqual(await rowKeys(), draft);
+  await capture('l2-selected-partial');
+  await search.fill(filter);
+  await expect(rows).toHaveCount(1);
+  assert.deepEqual(reads, [first, first], 'Partial lookup keeps local search and waits for explicit retry');
+  await alert.getByRole('button', { name: 'Try again' }).click();
+  await expect.poll(() => reads.length).toBe(3);
+  await expect(page.getByText('Updating selected asset details…')).toHaveCount(0, { timeout: 30000 });
+  await expect(alert).toHaveCount(0);
+  await expect(search).toHaveValue(filter);
+  await expect(rows).toContainText('FIX');
+  assert.deepEqual(await rowKeys(), [filter]);
+  await search.fill('');
+  await expect(rows).toHaveCount(2);
+  assert.deepEqual(await rowKeys(), draft);
+  await capture('l2-selected-retried');
+  assert.deepEqual(reads, [first, first, first], 'Retries repeat only the original lookup, including the hidden choice');
+  checkpoints.push({ selectedRetry: { draft, filter, reads } });
+  await page.unroute('**/api/v1/load', interceptLookup);
+}
 try {
-  if (count) await installAssetLoadFixture(page, origin, Array.from({ length: count }, (_, index) => ({
+  const fixture = count ? await installAssetLoadFixture(page, origin, Array.from({ length: count }, (_, index) => ({
     ...catalogToken({ token: '0x' + (index + 10000).toString(16).padStart(40, '0'), symbol: `FIX${index + 1}`, name: `Controlled asset ${index + 1}` }),
     logoUrl: some('/demo-images/5371cf9ce0dcab8bb6e387cff8372c299135db9f64128731a11e69a3ec5867ba.jpg'),
-  })));
+  }))) : undefined;
   await page.goto(origin, { waitUntil: 'domcontentloaded' });
   await page.locator('[data-live-block]').first().waitFor({ timeout: 120000 });
   await page.locator('[data-row-key]').first().waitFor({ timeout: 120000 });
@@ -121,18 +202,13 @@ try {
   checkpoints.push({ restoration: { before, after } });
   if (after?.key?.toLowerCase() !== before?.key?.toLowerCase()) findings.push('Tab switch did not restore leading identity');
   if (Math.abs((after?.offset ?? 0) - (before?.offset ?? 0)) > 3) findings.push('Tab switch did not restore pixel offset');
-  const candidate = page.locator('tbody [data-row-key]:not([aria-disabled=true])').first();
-  await candidate.click();
-  if (count) await page.route('**/api/v1/load', async route => {
-    const input = decodeAssetLoadRequestV2(route.request().postDataJSON() as unknown);
-    if (input.kind === 'error' || input.value.kind !== 'lookup') { await route.fallback(); return; }
-    await route.fulfill({ status: 503, json: { code: 'ASSETS_UNAVAILABLE', sources: [{ source: 'clanker', status: 'unavailable',
-      reason: some('upstream-failure'), fetchedAtMs: none(), enumeration: 'unknown', refresh: 'idle' }] } });
-  });
-  await page.getByRole('button', { name: /^Selected/ }).click();
-  await expect(rows).toHaveCount(1);
-  if (count) await expect(page.getByRole('alert').filter({ hasText: /Selected|selection|lookup|refresh/i }).first()).toBeVisible();
-  await capture('l2-selected-desktop');
+  if (fixture) await verifySelectedRetry(fixture);
+  else {
+    await page.locator('tbody [data-row-key]:not([aria-disabled=true])').first().click();
+    await page.getByRole('button', { name: /^Selected/ }).click();
+    await expect(rows).toHaveCount(1);
+    await capture('l2-selected-desktop');
+  }
   await page.getByRole('button', { name: count ? 'Clanker' : 'All', exact: true }).click();
   await page.setViewportSize({ width: 390, height: 844 });
   await capture('l2-mobile');

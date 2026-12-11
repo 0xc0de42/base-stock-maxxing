@@ -14,7 +14,8 @@ import { usdtInterface, verifyUsdtRoute } from "./usdt";
 import { resolveRegisteredBacking } from "./registeredBacking";
 import { BASE_POOL_MANAGER, readSpotValuation, readV4SpotStates, registeredLaunchSpot, spotRatioForRoute, storedV3Spot, type SpotRatio } from "./valuation";
 import { RegistryDiscovery, type RegistryMarket } from "./discovery";
-import { trackedTransaction } from "./recovery";
+import { trackedOutcome, trackedTransaction } from "./recovery";
+import type { LaunchEvidence } from "./launchReceipt";
 import { reviewAction } from "./review";
 import { asAddress, errorMessage, hashValue, minOutput, requireRaw, sameAddress } from "./units";
 import type {
@@ -719,7 +720,7 @@ export class LiveBackend {
       onProgress?.({stage:"success",message:"Approval confirmed. Prepare and review a fresh quote before executing."});
     }finally{this.writing=false;}
   }
-  async execute(input:PreparedAction,onProgress?:(progress:Progress)=>void):Promise<ExecutionResult>{
+  async execute(input:PreparedAction,onProgress?:(progress:Progress)=>void):Promise<ExecutionResult & { evidence?: LaunchEvidence }>{
     if(this.writing)throw new Error("Another wallet operation is in progress");
     const plan=this.stored(input);
     if(reviewAction(plan).kind !== "readyToSubmit")throw new Error("Action is not executable. Complete approvals and prepare a successful reviewed simulation first.");
@@ -743,7 +744,7 @@ export class LiveBackend {
       await this.simulate(plan,block);
       onProgress?.({stage:"writing"});
       let originalHash: string | undefined;
-      const receipt = await trackedTransaction(this, {
+      const { receipt, evidence } = await trackedOutcome(this, {
         ...plan.binding, review: plan.id, step: plan.kind, call: plan.transaction,
         ...(plan.nativePlan && { launch: { share: plan.nativePlan.predictedToken, vault: plan.nativePlan.predictedVault } }),
       }, signer, p => {
@@ -755,18 +756,14 @@ export class LiveBackend {
       }, undefined, gasLimit);
       const result:ExecutionResult={hash:receipt.hash,blockNumber:receipt.blockNumber,gasUsed:receipt.gasUsed,
         ...(originalHash && receipt.hash!==originalHash?{replacedHash:originalHash}:{})};
-      if(plan.kind==="create"){
-        const events=receipt.logs.filter(log=>sameAddress(log.address,this.manifest.contracts.factory)).flatMap(log=>{
-          try{const parsed=factoryInterface.parseLog(log);return parsed?.name==="PortfolioLaunched"?[parsed]:[];}catch{return [];}
-        });
-        const launched=events.find(e=>sameAddress(e.args.creator,plan.binding.account)&&sameAddress(e.args.vault,plan.nativePlan!.predictedVault));
-        if(!launched||!sameAddress(launched.args.token,plan.nativePlan!.predictedToken))throw new Error("Creation mined but expected registry event was not found; inspect the transaction before retrying");
-        result.createdVault=asAddress(launched.args.vault);result.createdToken=asAddress(launched.args.token);
-      }
-      onProgress?.({stage:"success",hash:receipt.hash,transactionStatus:"confirmed",...(result.replacedHash?{replacedHash:result.replacedHash}:{})});return result;
+      onProgress?.({stage:"success",hash:receipt.hash,transactionStatus:"confirmed",...(result.replacedHash?{replacedHash:result.replacedHash}:{})});
+      return evidence ? { ...result, evidence, createdVault: evidence.vault, createdToken: evidence.share } : result;
     }finally{this.writing=false;}
   }
-  async executeLaunch(plan:PreparedAction,onProgress?:(progress:Progress)=>void):Promise<ExecutionResult>{
-    if(plan.kind!=="create")throw new Error("Expected a prepared launch");return this.execute(plan,onProgress);
+  async executeLaunch(plan: PreparedAction, onProgress?: (progress: Progress) => void) {
+    if (plan.kind !== "create") throw new Error("Expected a prepared launch");
+    const result = await this.execute(plan, onProgress);
+    if (!result.evidence) throw new Error("Missing verified launch evidence.");
+    return { ...result, evidence: result.evidence };
   }
 }

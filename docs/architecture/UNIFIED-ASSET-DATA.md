@@ -90,8 +90,11 @@ always creates a new snapshot, while the collection cache may preserve the share
 data revision across Discover and picker queries.
 
 Search, source filtering and Discover's verified Fusion classification filter run
-before sorting and pagination. Name sorting is case insensitive, newest sorting
-puts missing dates last, and canonical identity breaks ties. Discovery rotates
+before sorting and pagination. Name sorting is case insensitive. Newest compares
+Fusion registrations by descending canonical block, transaction and log index.
+The scanner uses the timestamp of the already verified block header when sorting
+against provider assets. Missing dates sort last and identity breaks ties.
+Registration order survives valuation refreshes. Discovery rotates
 Fusion, Clanker, Bankr and Stocks queues, skipping already emitted identities and
 exhausted queues. Sort order describes the bounded materialized collection;
 partial enumeration is never represented as a complete upstream ordering. No

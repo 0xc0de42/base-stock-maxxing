@@ -1,16 +1,17 @@
 import type { TokenMeta } from "../../../frontend/src/fusion/live/types.ts";
 import type { IndexMarket } from "../../../frontend/src/fusion/index/types.ts";
+import type { OriginalIndexDetailProps } from "../../../frontend/src/fusion/index/OriginalIndexDetail.tsx";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createRequire } from "node:module";
+import { frontend, frontendRequire } from "../../helpers/paths.cts";
+import { testDouble } from "../../helpers/test-double.cts";
 import { buildSync } from "esbuild";
 const compiled = buildSync({
-  entryPoints: [
-    new URL(
-      "../../../frontend/src/fusion/index/originalHost.ts",
-      import.meta.url,
-    ).pathname,
-  ],
+  stdin: {
+    contents: 'export * from "./src/fusion/index/originalHost"; export * from "./src/fusion/index/OriginalIndexDetail";',
+    resolveDir: frontend,
+  },
+  jsx: "automatic",
   bundle: true,
   platform: "node",
   format: "cjs",
@@ -19,14 +20,15 @@ const compiled = buildSync({
 });
 const mod = {
   exports:
-    {} as typeof import("../../../frontend/src/fusion/index/originalHost.ts"),
+    {} as typeof import("../../../frontend/src/fusion/index/originalHost.ts") &
+      typeof import("../../../frontend/src/fusion/index/OriginalIndexDetail.tsx"),
 };
 new Function("require", "module", "exports", compiled.outputFiles[0].text)(
-  createRequire(import.meta.url),
+  frontendRequire,
   mod,
   mod.exports,
 );
-const { indexLiveMarket } = mod.exports;
+const { indexLiveMarket, OriginalIndexDetail } = mod.exports;
 const token: TokenMeta = {
   address: "0x1111111111111111111111111111111111111111",
   name: "Asset",
@@ -83,4 +85,36 @@ test("unpriced and closed portfolios never synthesize a NAV or executable pool p
   assert.equal(closed.valuation!.navQuote, undefined);
   assert.equal(closed.valuation!.poolPriceQuote, undefined);
   assert.equal(closed.closed, true);
+});
+
+test("index detail renders the verified block's totals, retaining quantities without prices and isolating wallet shares", () => {
+  const { createElement } = frontendRequire("react");
+  const { renderToStaticMarkup } = frontendRequire("react-dom/server");
+  const unavailable = async (): Promise<never> => { throw new Error("Read-only render"); };
+  function render(source: IndexMarket, account = market.creator): string {
+    const live = indexLiveMarket(source, 100);
+    const props: OriginalIndexDetailProps = {
+      client: testDouble({}), account, market: live, wrongNetwork: false,
+      snapshot: {
+        chainId: 31337, factory: "0x5555555555555555555555555555555555555555", venue: "clanker",
+        block: source.block, markets: [live], account: market.creator, warnings: [],
+        quote: { address: "0x4444444444444444444444444444444444444444", decimals: 6, name: "USD Coin", symbol: "USDC" },
+      },
+      signer: unavailable, session: unavailable, onBack: unavailable, onConfirmed: unavailable,
+    };
+    return renderToStaticMarkup(createElement(OriginalIndexDetail, props));
+  }
+  const next = {
+    ...market, supply: 107n * 10n ** 18n, backingUsdc: 214000000n,
+    block: { number: 124, hash: "0x" + "cd".repeat(32), timestamp: 1002 },
+    holdings: [{ ...market.holdings[0], amount: 214n * 10n ** 18n, valueUsdc: 214000000n }],
+  };
+  const text = render(next).replace(/<[^>]+>/g, " ");
+  for (const expected of ["107 PORT", "2 PORT", "214 USDC", "214 ASSET", "2 USDC", "Snapshot block 124"]) {
+    assert.ok(text.includes(expected), expected);
+  }
+  const partial = render({ ...next, backingUsdc: undefined, holdings: [{ ...next.holdings[0], valueUsdc: undefined }] }, token.address);
+  assert.match(partial, /214 ASSET/);
+  assert.doesNotMatch(partial, /\d+ USDC|2 PORT/);
+  assert.match(partial, /disabled=""[^>]*>Review quote/);
 });

@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { readDeploymentFiles, type DeploymentFileError } from "../../../packages/fusion-read/src/deploymentFiles";
 import path from "node:path";
 import { z } from "zod";
 import { addressSchema, err, ok, type Result } from "@fusion/catalog-contracts";
@@ -8,23 +8,17 @@ export const depositDeploymentSchema = z.object({ schemaVersion: z.literal(1), i
   chainId: z.union([z.literal(8453), z.literal(31337)]), settlementToken: nonzero.refine(value => value.toLowerCase() === "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913"),
   deploymentBlock: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER), contracts: z.object({ factory: nonzero, implementation: nonzero, executor: nonzero }) });
 export type DepositDeployment = z.infer<typeof depositDeploymentSchema>;
-export type DeploymentError = { code: "DEPLOYMENT_UNAVAILABLE" | "DEPLOYMENT_INVALID" | "DEPLOYMENT_UNSUPPORTED" };
+export type DeploymentError = { code: DeploymentFileError["code"] | "DEPLOYMENT_UNSUPPORTED" };
 export function decodeDepositDeployment(input: unknown): Result<DepositDeployment, DeploymentError> {
   const decoded = depositDeploymentSchema.safeParse(input);
   return decoded.success ? ok(decoded.data) : err({ code: "DEPLOYMENT_INVALID" });
 }
 /** The same active deployment file used by the web server; no browser-runtime imports. */
 export async function loadDepositDeployment(env: NodeJS.ProcessEnv = process.env): Promise<Result<DepositDeployment, DeploymentError>> {
-  const file = env.FUSION_DEPLOYMENT_FILE ?? path.resolve("frontend/config/deployment.json");
-  if (!path.isAbsolute(file)) return err({ code: "DEPLOYMENT_INVALID" });
-  let value: unknown;
-  try { value = JSON.parse(await readFile(file, "utf8")); } catch { return err({ code: "DEPLOYMENT_UNAVAILABLE" }); }
-  if (typeof value !== "object" || value === null) return err({ code: "DEPLOYMENT_INVALID" });
-  if ("issuanceModel" in value) return decodeDepositDeployment(value);
-  if ("indexDeployment" in value) return decodeDepositDeployment(value.indexDeployment);
-  try { value = JSON.parse(await readFile(path.join(path.dirname(file), "index-deployment.json"), "utf8")); }
-  catch { return err({ code: "DEPLOYMENT_UNSUPPORTED" }); }
-  return decodeDepositDeployment(value);
+  const deployments = await loadReadDeployments(env);
+  if (deployments.kind === "error") return deployments;
+  const deposit = deployments.value.find(entry => entry.kind === "deposit");
+  return deposit ? ok(deposit.manifest) : err({ code: "DEPLOYMENT_UNSUPPORTED" });
 }
 
 /** Native reads retain legacy Bankr positions; this schema grants no launch capability. */
@@ -93,30 +87,7 @@ export function decodeReadDeployments(value: unknown): Result<ReadDeployment[], 
   return ok(entries);
 }
 
-function missing(error: unknown) {
-  return error instanceof Error && "code" in error && error.code === "ENOENT";
-}
-
 export async function loadReadDeployments(env: NodeJS.ProcessEnv = process.env): Promise<Result<ReadDeployment[], DeploymentError>> {
-  const file = env.FUSION_DEPLOYMENT_FILE ?? path.resolve("frontend/config/deployment.json");
-  if (!path.isAbsolute(file)) return err({ code: "DEPLOYMENT_INVALID" });
-  const directory = path.dirname(file);
-  try {
-    let raw: string;
-    try { raw = await readFile(file, "utf8"); }
-    catch (error) {
-      if (env.FUSION_DEPLOYMENT_FILE || !missing(error)) return err({ code: "DEPLOYMENT_UNAVAILABLE" });
-      raw = await readFile(path.join(directory, "deployments.json"), "utf8");
-    }
-    const value: unknown = JSON.parse(raw);
-    if (value && typeof value === "object" && !("issuanceModel" in value) && !("indexDeployment" in value && value.indexDeployment != null)) {
-      try {
-        const indexDeployment: unknown = JSON.parse(await readFile(path.join(directory, "index-deployment.json"), "utf8"));
-        return decodeReadDeployments({ ...value, indexDeployment });
-      } catch (error) {
-        if (!missing(error)) return err({ code: "DEPLOYMENT_INVALID" });
-      }
-    }
-    return decodeReadDeployments(value);
-  } catch (error) { return err({ code: error instanceof SyntaxError ? "DEPLOYMENT_INVALID" : "DEPLOYMENT_UNAVAILABLE" }); }
+  const loaded = await readDeploymentFiles(env.FUSION_DEPLOYMENT_FILE, path.resolve("frontend/config"));
+  return loaded.kind === "error" ? err({ code: loaded.error.code }) : decodeReadDeployments(loaded.value);
 }

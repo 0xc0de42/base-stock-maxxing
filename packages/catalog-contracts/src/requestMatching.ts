@@ -19,8 +19,11 @@ export function matchesAssetRequest(request: AssetLoadRequestV2, response: Asset
       response.snapshot.pages.length <= request.count && response.snapshot.pages[0]?.cursor === request.cursor;
   }
   if (request.kind === "query") return "snapshot" in response && response.snapshot.pages[0]?.index === 0;
+  if (request.kind === "refresh") return response.kind === "refresh" &&
+    !!response.ticker === (!!request.includeTicker && response.snapshot.pages[0].index > 0);
   if (request.kind === "check" || request.kind === "lookup") {
     const watch = new Set(request.addresses.map(address => address.toLowerCase()));
+    if (request.kind === "check") for (const address of request.ticker?.addresses ?? []) watch.add(address.toLowerCase());
     if (!("rows" in response) || response.rows.some(row => !watch.has(row.identity.address.toLowerCase()))) return false;
     if (request.kind === "check") return response.kind === "check" && response.snapshotId === request.snapshotId;
     return response.kind === "lookup" && (response.launchHints ?? []).every(hint => watch.has(hint.token.toLowerCase()));

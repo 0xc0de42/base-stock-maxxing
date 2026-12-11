@@ -1,10 +1,12 @@
 "use client";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Signer } from "ethers";
 import { Alert } from "@/src/ui";
 import type { CreateForm } from "../core";
 import type { Address } from "../live/types";
 import type { LaunchAction } from "../live/OriginalLaunchReview";
+import type { LaunchEvidence } from "../live/launchReceipt";
+import { PendingLaunch, retryLaunch } from "../live/recovery";
 import { errorMessage, formatTokenAmount, hashValue, sameAddress } from "../live/units";
 import { WalletForkError, type IndexClient } from "./client";
 import type { IndexQuote } from "./types";
@@ -17,26 +19,33 @@ interface Props {
   localWalletRpc?: string;
   addLocalNetwork?(): Promise<void>;
   signer(): Promise<Signer>; session(): Promise<{ account: Address; isCurrent(): boolean }>;
-  onAction(action: LaunchAction | undefined): void; onConfirmed(vault: Address): Promise<void> | void;
+  onAction(action: LaunchAction | undefined): void; onConfirmed(evidence: LaunchEvidence): Promise<void> | void;
 }
 export function OriginalIndexLaunchReview(props: Props) {
   const key = hashValue({ form: props.form, total: props.total, account: props.account, chain: props.client.manifest.chainId,
-    factory: props.client.manifest.contracts.factory, wrongNetwork: props.wrongNetwork });
+    factory: props.client.manifest.contracts.factory, deploymentBlock: props.client.manifest.deploymentBlock, wrongNetwork: props.wrongNetwork });
   return <Review key={key} {...props} />;
 }
 function Review({ client, form, total, account, wrongNetwork, signer, session, onAction, onConfirmed, addLocalNetwork, localWalletRpc }: Props) {
   const [quote, setQuote] = useState<IndexQuote>(), [error, setError] = useState("");
   const [forkError, setForkError] = useState<WalletForkError>();
+  const [pending, setPending] = useState<PendingLaunch>();
   const [busy, setBusy] = useState(false), [progress, setProgress] = useState(""), [retry, setRetry] = useState(0);
   const alive = useRef(false), locked = useRef(false);
+  const currentClient = useRef(client);
+  currentClient.current = client;
+  const activeReview = () => alive.current && currentClient.current === client;
+  useLayoutEffect(() => {
+    alive.current = true;
+    return () => { alive.current = false; };
+  }, []);
   const input = useMemo(() => indexInputFromOriginalForm(form, total), [form, total]);
   useEffect(() => {
-    alive.current = true;
     let active = true;
     const controller = new AbortController();
-    if (!account || wrongNetwork) { setError("Connect your wallet on the configured network to review this launch."); return () => { alive.current = false; }; }
+    if (!account || wrongNetwork) { setError("Connect your wallet on the configured network to review this launch."); return; }
     if (form.image && !/^(https:\/\/|ipfs:\/\/)/.test(form.image)) {
-      setError("Use an HTTPS or IPFS image URL in Identity."); return () => { alive.current = false; };
+      setError("Use an HTTPS or IPFS image URL in Identity."); return;
     }
     setBusy(true); setError(""); setForkError(undefined); setQuote(undefined); setProgress("Quoting basket purchases…");
     void resolveIndexIdentity(input, client.manifest.chainId, controller.signal).then(resolved => {
@@ -44,22 +53,36 @@ function Review({ client, form, total, account, wrongNetwork, signer, session, o
       return client.prepareCreate(account, resolved);
     }).then(q => { if (active) setQuote(q); }).catch(e => { if (active) setError(errorMessage(e)); })
       .finally(() => { if (active) { setBusy(false); setProgress(""); } });
-    return () => { active = false; alive.current = false; controller.abort(); };
+    return () => { active = false; controller.abort(); };
   }, [client, account, wrongNetwork, input, retry, form.image]);
   const run = async () => {
-    if (!quote || locked.current || !account) return;
+    if (locked.current || !account || wrongNetwork || !activeReview()) return;
     locked.current = true; setBusy(true); setError(""); setForkError(undefined);
     try {
+      if (pending) {
+        const evidence = await retryLaunch(client, account, pending);
+        if (activeReview()) await onConfirmed(evidence);
+        return;
+      }
+      if (!quote) return;
       const current = await session();
-      if (!sameAddress(current.account, account)) throw new Error("Wallet changed. Refresh the launch quote.");
-      await client.execute(quote, await signer(), message => { if (alive.current) setProgress(message); }, current.isCurrent);
-      if (alive.current) await onConfirmed(quote.predictedVault!);
-    } catch (e) { if (alive.current) { setError(errorMessage(e)); setForkError(e instanceof WalletForkError ? e : undefined); setQuote(undefined); } }
-    finally { locked.current = false; if (alive.current) { setBusy(false); setProgress(""); } }
+      const isCurrent = () => activeReview() && current.isCurrent() && sameAddress(current.account, account);
+      if (!isCurrent()) throw new Error("Wallet changed. Refresh the launch quote.");
+      const evidence = await client.executeLaunch(quote, await signer(), message => {
+        if (isCurrent()) setProgress(message);
+      }, isCurrent);
+      if (isCurrent()) await onConfirmed(evidence);
+    } catch (e) {
+      if (activeReview()) {
+        if (e instanceof PendingLaunch) setPending(e);
+        setError(errorMessage(e)); setForkError(e instanceof WalletForkError ? e : undefined); setQuote(undefined);
+      }
+    } finally { locked.current = false; if (activeReview()) { setBusy(false); setProgress(""); } }
   };
   const runRef = useRef(run); runRef.current = run;
-  const disabled = busy || !quote || !account || wrongNetwork;
-  useEffect(() => { onAction({ run: () => void runRef.current(), disabled, busy }); }, [onAction, disabled, busy]);
+  const statusOnly = !!pending;
+  const disabled = busy || (!quote && !statusOnly) || !account || wrongNetwork;
+  useEffect(() => { onAction({ run: () => void runRef.current(), disabled, busy, statusOnly }); }, [onAction, disabled, busy, statusOnly]);
   useEffect(() => () => onAction(undefined), [onAction]);
   const money = (v: bigint) => `${formatTokenAmount(v, 6)} USDC`;
   const rows: Array<[string, string]> = [["Name", form.name], ["Symbol", form.symbol.toUpperCase()],
@@ -83,6 +106,6 @@ function Review({ client, form, total, account, wrongNetwork, signer, session, o
       finally { if (alive.current) setBusy(false); }
     }}>Set up app’s local network</button>}
     {forkError && client.manifest.chainId === 31337 && <p className="text-xs text-[#9BA19A]">If your wallet already has chain 31337, edit its RPC URL to match the app’s local network{localWalletRpc ? ` (${localWalletRpc})` : ""}. Then refresh the launch quote.</p>}
-    {!busy && account && !wrongNetwork && <button type="button" onClick={() => setRetry(n => n + 1)} className="text-xs text-[#9BA19A] underline">Refresh launch quote</button>}
+    {!busy && !pending && account && !wrongNetwork && <button type="button" onClick={() => setRetry(n => n + 1)} className="text-xs text-[#9BA19A] underline">Refresh launch quote</button>}
   </div>;
 }

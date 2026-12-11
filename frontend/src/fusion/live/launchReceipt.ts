@@ -68,7 +68,10 @@ export async function checkLaunchReceipt(backend: NativeReader, receipt: Transac
   if (!call || !["createVaultInKind", "createVaultWithQuote", "createVaultWithRoutes"].includes(call.name)) throw new Error("Launch calldata verification failed.");
   const [basket, config] = call.args;
   if (config.seedShares !== expected.seedShares || config.maxSupply !== expected.maxSupply
+    || config.maxSupply !== BigInt(manifest.maxSupply)
+    || config.minCreatorShares <= 0n || config.minCreatorShares >= config.seedShares || config.seedShares > config.maxSupply
     || config.minCreatorShares !== expected.minCreatorShares || basket.assets.length !== expected.assets.length
+    || basket.amounts.length !== expected.assets.length
     || expected.assets.some((asset, i) => !sameAddress(asset, basket.assets[i]) || expected.amounts[i] !== basket.amounts[i]))
     throw new Error("Launch input verification failed.");
   const registry = new Contract(factory, FACTORY_ABI, provider);
@@ -118,9 +121,8 @@ export async function recoverLaunchReceipt(backend: NativeReader, receipt: Trans
     && log.topics[0] === factoryAbi.getEvent("PortfolioLaunched")!.topicHash);
   if (events.length !== 1) throw new Error("A unique launch event is required for recovery.");
   const launched = factoryAbi.parseLog(events[0])!.args;
-  // Native prediction can depend on mutable native policy after this transaction.
-  // Recover from its factory event and immutable registration; pre-submission
-  // predictions remain checked when verifying the original prepared launch.
+  // Native policy can change after this transaction. Use its event and immutable
+  // registration. The journal also checks both predictions against the review.
   const token = launched.token;
   return checkLaunchReceipt(backend, receipt, account, { vault, token, assets: basket.assets, amounts: basket.amounts,
     ...(call.name === "createVaultWithRoutes" && { executionRoutes: Array.from(basket.routes, route => decodeExecutionRoute(route as Parameters<typeof decodeExecutionRoute>[0])) }),

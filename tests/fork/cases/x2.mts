@@ -1,3 +1,6 @@
+import { activityKey } from "../../../frontend/src/fusion/live/activity.ts";
+import { journalScope } from "../../../frontend/src/fusion/live/journal.ts";
+import { asAddress } from "../../../frontend/src/fusion/live/units.ts";
 import { present } from "../../../scripts/lib/values.cts";
 import { recordValue, arrayValue } from "../../helpers/assert-values.cts";
 import {
@@ -69,7 +72,7 @@ await forkCase(
       cash.decimals(),
     ]);
     const amountIn = parseUnits("10", cashDecimals);
-    const key = `fusion.live.v1:${manifest.chainId}:${manifest.contracts.factory.toLowerCase()}:${account.toLowerCase()}`;
+    const key = activityKey(await journalScope({ manifest, provider: rpc }, asAddress(account)));
     const activity = (tab: Page) =>
       tab.evaluate(
         (key: string) =>

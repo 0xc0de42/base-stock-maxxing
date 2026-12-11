@@ -50,6 +50,8 @@ export function reviewAction(plan: PreparedAction): ActionReview {
         if (draft.mode === "withQuote") args.push(draft.maxQuote);
         valid = plan.binding.requestHash === hashValue(draft) && sameAddress(to, plan.binding.factory)
           && sameAddress(nativePlan.creator, plan.binding.account) && value === nativePlan.nativeValue
+          && nativePlan.launchConfig.seedShares === draft.seedShares
+          && nativePlan.launchConfig.minCreatorShares === draft.minCreatorShares
           && factory.encodeFunctionData(method, args) === data;
       }
     } else if (request && request.kind === plan.kind && plan.binding.requestHash === hashValue(request) && value === 0n) {

@@ -1,0 +1,39 @@
+import { getAddress, ZeroAddress } from "ethers";
+import type { Address, ExecutionRoute } from "./types";
+import { parseExecutionRoute } from "./executionRoutes";
+
+export interface IndexDeployment {
+  schemaVersion: 1;
+  issuanceModel: "deposit";
+  executionVersion: 2;
+  chainId: 31337 | 8453;
+  settlementToken: Address;
+  deploymentBlock: number;
+  contracts: { factory: Address; implementation: Address; executor: Address };
+  assets?: Array<{ address: Address; label?: string; route?: ExecutionRoute }>;
+}
+const record = (v: unknown): Record<string, unknown> => {
+  if (!v || typeof v !== "object" || Array.isArray(v)) throw new Error("Invalid index deployment.");
+  return v as Record<string, unknown>;
+};
+const address = (v: unknown): Address => {
+  if (typeof v !== "string") throw new Error("Missing deployment address.");
+  const a = getAddress(v) as Address;
+  if (a === ZeroAddress) throw new Error("Placeholder deployment address.");
+  return a;
+};
+export function parseIndexDeployment(value: unknown): IndexDeployment {
+  const v = record(value), c = record(v.contracts);
+  if (v.issuanceModel !== "deposit" || v.executionVersion !== 2 || v.schemaVersion !== 1 ||
+      (v.chainId !== 31337 && v.chainId !== 8453) || typeof v.deploymentBlock !== "number" ||
+      !Number.isSafeInteger(v.deploymentBlock) || v.deploymentBlock < 0) throw new Error("Unsupported index deployment.");
+  const assets = v.assets === undefined ? undefined : (() => {
+    if (!Array.isArray(v.assets)) throw new Error("Invalid asset list.");
+    return v.assets.map(item => { const a = record(item); return { address: address(a.address),
+      ...(typeof a.label === "string" ? { label: a.label } : {}), ...(a.route ? { route: parseExecutionRoute(a.route) } : {}) }; });
+  })();
+  if (address(v.settlementToken).toLowerCase() !== "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913") throw new Error("Index funding requires canonical Base USDC.");
+  return { schemaVersion: 1, issuanceModel: "deposit", executionVersion: 2, chainId: v.chainId,
+    settlementToken: address(v.settlementToken), deploymentBlock: v.deploymentBlock,
+    contracts: { factory: address(c.factory), implementation: address(c.implementation), executor: address(c.executor) }, assets };
+}

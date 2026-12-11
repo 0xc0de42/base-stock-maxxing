@@ -1,5 +1,5 @@
-import { createIdentityReader } from "./registration";
-import { createRegistry } from "./registry";
+import { createIdentityReader, registeredRows } from "./registration";
+import { createRegistry, type RegistrationPositions } from "./registry";
 import { Contract, Interface, JsonRpcProvider, FetchRequest, formatUnits, isAddress } from "ethers";
 import { assetRowSchema, err, none, ok, some, type AssetRow, type AssetObservationContext, type ExecutionContext, type Result } from "@fusion/catalog-contracts";
 import { INDEX_FACTORY_ABI, INDEX_VAULT_ABI } from "../../../packages/fusion-read/src/indexAbi";
@@ -10,7 +10,7 @@ import type { DepositDeployment } from "./deployment";
 import { createImageReader, type ImageRead } from "./images";
 import { missing } from "./normalize";
 export interface FusionReadError { code: "RPC_UNAVAILABLE" | "RPC_INVALID_DATA" | "BLOCK_REPLACED" | "REGISTRY_LIMIT"; }
-export interface FusionCollection { checkpoint?: BlockRef; rows: AssetRow[]; execution: ExecutionContext; enumeration: "complete" | "partial"; fetchedAtMs: number; }
+export interface FusionCollection { checkpoint?: BlockRef; registrationPositions?: RegistrationPositions; rows: AssetRow[]; execution: ExecutionContext; enumeration: "complete" | "partial"; fetchedAtMs: number; }
 export type FusionRead = (signal?: AbortSignal, phase?: "registry" | "metrics") => Promise<Result<FusionCollection, FusionReadError>>;
 const address = (input: unknown): Address => {
   if (typeof input !== "string" || !isAddress(input)) throw new Error("Invalid RPC address");
@@ -54,6 +54,7 @@ export function createFusionReader(manifest: DepositDeployment, provider: JsonRp
     return { vault: address(parsed.args.vault), creator: address(parsed.args.creator) };
   });
   const identities = createIdentityReader<{ vault: Address; creator: Address }>(manifest.contracts.factory.toLowerCase());
+  let lastValuationVault: string | undefined;
   return async (signal = AbortSignal.timeout(20_000), phase) => {
     const checkBudget = () => { if (signal?.aborted) throw new Error("Registry read budget exhausted"); };
     try {
@@ -72,6 +73,7 @@ export function createFusionReader(manifest: DepositDeployment, provider: JsonRp
       if (model !== "deposit" || version !== 2n || !same(address(implementation), manifest.contracts.implementation) || !same(address(settlement), manifest.settlementToken) || !same(address(executor), manifest.contracts.executor)) return err({ code: "RPC_INVALID_DATA" });
       const scanned = await scan(block, signal);
       if (scanned.kind === "error") return scanned;
+      const registered = (rows: AssetRow[]) => registeredRows(rows, scanned.value.entries, item => item.vault);
       let { enumeration } = scanned.value;
       if (phase === "registry") {
         const result = await identities(scanned.value.entries, execution, async ({ vault: share, creator }) => {
@@ -86,9 +88,9 @@ export function createFusionReader(manifest: DepositDeployment, provider: JsonRp
           return { address: share, creator, name: text(name, 256), symbol: text(symbol, 64) };
         }, signal);
         if ((await provider.getBlock(block.number))?.hash !== block.hash) return err({ code: "BLOCK_REPLACED" });
-        return ok({ rows: result.rows, execution, enumeration: result.partial ? "partial" : enumeration, fetchedAtMs: now(), checkpoint: block });
+        return ok({ ...registered(result.rows), execution, enumeration: result.partial ? "partial" : enumeration, fetchedAtMs: now(), checkpoint: block });
       }
-      const registry = new Set(scanned.value.entries.map(entry => entry.value.vault.toLowerCase()));
+      const registry = [...new Set(scanned.value.entries.map(entry => entry.value.vault.toLowerCase()))];
       const markets = new Map<string, { row: AssetRow; backing: Backing; supply: bigint }>();
       const readMarket = (vaultAddress: string, ancestors: Set<string>): Promise<{ row: AssetRow; backing: Backing; supply: bigint }> => {
         checkBudget();
@@ -130,17 +132,30 @@ export function createFusionReader(manifest: DepositDeployment, provider: JsonRp
         return read.then(value => { if (markets.size < 20_000) markets.set(key, value); return value; });
       };
       const rows: AssetRow[] = [];
-      const remaining = registry.values();
+      // New launches prepend to the registry. Resume by address so they cannot
+      // push older vaults out of each successive metrics budget.
+      const offset = phase === "metrics" && lastValuationVault ? registry.indexOf(lastValuationVault) + 1 : 0;
+      const queue = offset ? [...registry.slice(offset), ...registry.slice(0, offset)] : registry;
+      let started = 0, settled = 0;
       await Promise.all(Array.from({ length: 4 }, async () => {
-        for (;;) {
-          if (signal?.aborted) { enumeration = "partial"; return; }
-          const next = remaining.next(); if (next.done) return;
-          try { rows.push((await readMarket(next.value, new Set())).row); } catch { enumeration = "partial"; }
+        while (started < queue.length) {
+          if (signal.aborted) { enumeration = "partial"; return; }
+          const vault = queue[started++];
+          try { rows.push((await readMarket(vault, new Set())).row); }
+          catch {
+            enumeration = "partial";
+            if (signal.aborted) return;
+          }
+          settled++;
         }
       }));
       rows.sort((a, b) => a.identity.address.localeCompare(b.identity.address));
       if ((await provider.getBlock(block.number))?.hash !== block.hash) return err({ code: "BLOCK_REPLACED" });
-      return ok({ rows, execution, enumeration, fetchedAtMs: now(), checkpoint: block });
+      if (phase === "metrics" && started) {
+        // Allow interrupted reads another turn, but advance even if the entire first wave timed out.
+        lastValuationVault = queue[(settled || started) - 1];
+      }
+      return ok({ ...registered(rows), execution, enumeration, fetchedAtMs: now(), checkpoint: block });
     } catch (error) {
       return err({ code: error instanceof TypeError || error instanceof SyntaxError ? "RPC_INVALID_DATA" : "RPC_UNAVAILABLE" });
     }

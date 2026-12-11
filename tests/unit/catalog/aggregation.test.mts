@@ -1,9 +1,10 @@
 import { BASE_CLANKER_DEPLOYMENTS } from "../../../packages/catalog-domain/src/clanker-deployments.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { none, ok, err, assetRowSchema } from "@fusion/catalog-contracts";
+import { none, ok, err, assetRowSchema, assetDestinationQuery, decodeAssetLoadHttpResponseV2 } from "@fusion/catalog-contracts";
 import { decodeCandidate, type ProviderRead } from "../../../backend/src/catalog/providers.ts";
 import { createAssetCollection } from "../../../backend/src/assets/collection.ts";
+import { createAssetLoadServiceV2 } from "../../../backend/src/assets/loadV2.ts";
 import { normalizeCatalog, decimal, mergeAssets } from "../../../backend/src/assets/normalize.ts";
 import { projectFusion, sumBacking } from "../../../backend/src/assets/fusion.ts";
 import { decodeDepositDeployment } from "../../../backend/src/assets/deployment.ts";
@@ -58,30 +59,44 @@ test("invalid deployment manifests are typed failures", () => {
   assert.deepEqual(decodeDepositDeployment({ chainId: 31337 }), err({ code: "DEPLOYMENT_INVALID" }));
 });
 
-import { Block, Interface, JsonRpcProvider, Log, Network, type BlockTag, type TransactionRequest } from "ethers";
+import { Block, Interface, JsonRpcProvider, Log, Network, toBeHex, type BlockTag, type TransactionRequest } from "ethers";
 import { INDEX_FACTORY_ABI, INDEX_VAULT_ABI } from "../../../packages/fusion-read/src/indexAbi.ts";
 import { createFusionReader } from "../../../backend/src/assets/fusion.ts";
 const factoryAddress = "0x2222222222222222222222222222222222222222", executorAddress = "0x3333333333333333333333333333333333333333";
 const settlement = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
 class RegistryProvider extends JsonRpcProvider {
   pinned: unknown[] = [];
+  shares = [address];
   replaced = false;
   factory = new Interface(INDEX_FACTORY_ABI);
   vault = new Interface(INDEX_VAULT_ABI);
   constructor() { super("http://unused.invalid"); }
   override async getNetwork() { return new Network("fixture", 31337); }
+  hash(height: number) { return height === 25 ? block.hash : toBeHex(height, 32); }
   override async getBlock(tag: BlockTag) {
-    return new Block({ number: 25, hash: this.replaced && tag === 25 ? `0x${"cd".repeat(32)}` : block.hash, timestamp: 100, parentHash: block.hash, parentBeaconBlockRoot: null, nonce: "0x0000000000000000", difficulty: 0n, gasLimit: 1n, gasUsed: 0n, stateRoot: block.hash, receiptsRoot: block.hash, miner: address, prevRandao: block.hash, extraData: "0x", baseFeePerGas: 1n, transactions: [] }, this);
+    const height = tag === "latest" ? 24 + this.shares.length : Number(tag);
+    return new Block({ number: height, hash: this.replaced && tag === 25 ? `0x${"cd".repeat(32)}` : this.hash(height), timestamp: 75 + height, parentHash: block.hash, parentBeaconBlockRoot: null, nonce: "0x0000000000000000", difficulty: 0n, gasLimit: 1n, gasUsed: 0n, stateRoot: block.hash, receiptsRoot: block.hash, miner: address, prevRandao: block.hash, extraData: "0x", baseFeePerGas: 1n, transactions: [] }, this);
   }
-  override async getLogs() {
+  override async getLogs(filter: Parameters<JsonRpcProvider["getLogs"]>[0]) {
     const event = this.factory.getEvent("PortfolioCreated"); assert.ok(event);
-    const encoded = this.factory.encodeEventLog(event, [address, address, address, 10n ** 18n, 10_000_000n]);
-    return [new Log({ address: factoryAddress, blockHash: block.hash, blockNumber: 25, data: encoded.data, topics: encoded.topics, transactionHash: block.hash, transactionIndex: 0, index: 0, removed: false }, this)];
+    const start = "fromBlock" in filter ? Number(filter.fromBlock) : 25;
+    return this.shares.flatMap((share, index) => {
+      const height = 25 + index;
+      if (height < start) return [];
+      const encoded = this.factory.encodeEventLog(event, [address, share, share, 10n ** 18n, 10_000_000n]);
+      return [new Log({ address: factoryAddress, blockHash: this.hash(height), blockNumber: height, data: encoded.data, topics: encoded.topics,
+        transactionHash: this.hash(height), transactionIndex: 0, index: 0, removed: false }, this)];
+    }).reverse();
   }
   override async call(tx: TransactionRequest) {
     this.pinned.push(tx.blockTag);
     const iface = String(tx.to).toLowerCase() === factoryAddress ? this.factory : this.vault;
     const parsed = iface.parseTransaction({ data: String(tx.data) }); assert.ok(parsed);
+    if (parsed.name === "vaultOf") return iface.encodeFunctionResult(parsed.name, [parsed.args[0]]);
+    if (parsed.name === "symbol" && this.shares.length > 1) {
+      const number = this.shares.indexOf(String(tx.to).toLowerCase()) + 1;
+      return iface.encodeFunctionResult(parsed.name, ["BASK" + String(number).padStart(3, "0")]);
+    }
     const values: Record<string, unknown> = { issuanceModel: "deposit", executionVersion: 2n, implementation: address, settlementToken: settlement, executor: executorAddress, isVault: true,
       name: "Onchain", symbol: "ON", metadataURI: "data:application/json," + encodeURIComponent(JSON.stringify({ image: "/demo-images/" + "a".repeat(64) + ".png" })), creator: address, totalSupply: 2n * 10n ** 18n, constituents: [settlement], factory: factoryAddress, collateralBalance: 100_000_000n };
     return iface.encodeFunctionResult(parsed.name, [values[parsed.name]]);
@@ -104,6 +119,118 @@ test("registry adapter pins every contract read, isolates fork identity, and rej
     provider.replaced = true;
     assert.deepEqual(await read(), err({ code: "BLOCK_REPLACED" }));
   } finally { provider.destroy(); }
+});
+
+test("bounded deposit valuation reaches older vaults while registration continues newest first", async t => {
+  const provider = new RegistryProvider();
+  t.after(() => provider.destroy());
+  provider.shares = Array.from({ length: 12 }, (_, i) => toBeHex(i + 1, 20));
+  let gate = Promise.withResolvers<void>(), started = Promise.withResolvers<void>();
+  const read = createFusionReader(manifest, provider, () => 200_000, async () => {
+    started.resolve();
+    await gate.promise;
+    return none();
+  });
+  const valued = new Set<string>();
+  for (let pass = 0; pass < 4; pass++) {
+    const budget = new AbortController();
+    const pricing = read(budget.signal, "metrics");
+    await started.promise;
+    // New logs are prepended to the registry while four market reads are in flight.
+    if (pass === 0) provider.shares.push(...[13, 14, 15, 16].map(i => toBeHex(i, 20)));
+    const live = await read(undefined, "registry");
+    assert.equal(live.kind, "ok");
+    assert.equal(live.value.enumeration, "complete");
+    assert.deepEqual(live.value.rows.map(row => row.identity.address.toLowerCase()), [...provider.shares].reverse());
+    budget.abort();
+    gate.resolve();
+    const result = await pricing;
+    assert.equal(result.kind, "ok");
+    assert.equal(result.value.enumeration, "partial");
+    assert.equal(result.value.rows.length, 4);
+    for (const row of result.value.rows) {
+      assert.equal(row.valuation.primary.status, "available");
+      const key = row.identity.address.toLowerCase();
+      assert.deepEqual(result.value.registrationPositions?.get(key), live.value.registrationPositions?.get(key));
+      valued.add(key);
+    }
+    if (pass === 2) assert.deepEqual(valued, new Set(provider.shares.slice(0, 12)));
+    gate = Promise.withResolvers<void>();
+    started = Promise.withResolvers<void>();
+  }
+  assert.deepEqual(valued, new Set(provider.shares));
+});
+
+test("a final wave interrupted mid-read gets a fresh deposit valuation budget", async t => {
+  let budget = new AbortController(), starts = 0;
+  const provider = new class extends RegistryProvider {
+    override async call(tx: TransactionRequest) {
+      if (String(tx.to).toLowerCase() === factoryAddress &&
+          this.factory.parseTransaction({ data: String(tx.data) })?.name === "isVault" && ++starts === 5) budget.abort();
+      return super.call(tx);
+    }
+  }();
+  t.after(() => provider.destroy());
+  provider.shares = Array.from({ length: 8 }, (_, i) => toBeHex(i + 1, 20));
+  const read = createFusionReader(manifest, provider, () => 200_000);
+  const valued = new Set<string>();
+  for (let pass = 0; pass < 2; pass++) {
+    starts = 0;
+    budget = new AbortController();
+    const result = await read(budget.signal, "metrics");
+    assert.equal(result.kind, "ok");
+    assert.equal(result.value.enumeration, "partial");
+    assert.equal(result.value.rows.length, 4);
+    for (const row of result.value.rows) valued.add(row.identity.address.toLowerCase());
+  }
+  assert.deepEqual(valued, new Set(provider.shares));
+});
+
+test("deposit Newest leads with BASK096, preserves accepted pages and signals the next registration", async t => {
+  const provider = new RegistryProvider();
+  t.after(() => provider.destroy());
+  provider.shares = Array.from({ length: 96 }, (_, i) => toBeHex(i + 1, 20));
+  let time = 200_000;
+  const now = () => time;
+  const read = createFusionReader(manifest, provider, now);
+  const initial = await read(undefined, "registry");
+  assert.equal(initial.kind, "ok");
+  const scope = { chainId: 8453 as const, deploymentId: factoryAddress };
+  const collection = createAssetCollection([{ ...scope, execution: initial.value.execution, fusion: signal => read(signal, "registry") }],
+    async () => ok({ rows: [], next: none(), fetchedAtMs: now() }), now);
+  const service = createAssetLoadServiceV2(collection, now);
+  const load = async (request: unknown) => {
+    const decoded = decodeAssetLoadHttpResponseV2(await service(request));
+    assert.equal(decoded.kind, "ok");
+    assert.equal(decoded.value.status, 200);
+    return decoded.value.body;
+  };
+  const defaults = assetDestinationQuery(scope, "discover");
+  const query = { ...defaults, sort: "newest" };
+  const old = await load({ version: 2, kind: "query", query });
+  assert.equal(old.kind, "query");
+  const { pages, snapshotId, orderRevision, dataRevision } = old.snapshot;
+  assert.deepEqual(pages.map(page => page.rows.length), [50, 46]);
+  assert.equal(pages[0].rows[0].metadata.symbol, "BASK096");
+  assert.deepEqual(pages.flatMap(page => page.rows.map(row => row.identity.address.toLowerCase())), [...provider.shares].reverse());
+  const original = await load({ version: 2, kind: "query", query: defaults });
+  assert.equal(original.kind, "query");
+  assert.equal(original.snapshot.pages[0].rows[0].metadata.symbol, "BASK001");
+  const filtered = await load({ version: 2, kind: "query", query: { ...query, filters: { ...query.filters, search: "bask09" } } });
+  assert.equal(filtered.kind, "query");
+  assert.equal(filtered.snapshot.pages[0].rows.length, 7);
+  assert.equal(filtered.snapshot.pages[0].rows[0].metadata.symbol, "BASK096");
+  provider.shares.push(toBeHex(97, 20));
+  time += 5_000;
+  const check = await load({ version: 2, kind: "check", query, snapshotId, orderRevision, dataRevision, addresses: [provider.shares[95]] });
+  assert.equal(check.kind, "check");
+  assert.equal(check.status, "replacement");
+  const replay = await load({ version: 2, kind: "continue", query, snapshotId, cursor: pages[1].cursor, count: 1 });
+  assert.equal(replay.kind, "continue");
+  assert.deepEqual(replay.snapshot.pages, [pages[1]]);
+  const refreshed = await load({ version: 2, kind: "refresh", query, anchors: [] });
+  assert.equal(refreshed.kind, "refresh");
+  assert.equal(refreshed.snapshot.pages[0].rows[0].metadata.symbol, "BASK097");
 });
 
 test("collection starts independent sources together and bounds a hung registry while retaining provider rows", async () => {

@@ -2,6 +2,7 @@ import { AbiCoder, Contract, Interface, type TransactionReceipt } from "ethers";
 import { VAULT_ABI, ERC20_ABI } from "./abi";
 import type { LiveBackend } from "./backend";
 import { requireExecution } from "./deployment";
+import { journalScope } from "./journal";
 import { trackedTransaction } from "./recovery";
 import { resolveQuickBuyRoute } from "./quickBuyRoutes";
 import type { Address, BlockRef, Hex, Progress, UnsignedCall } from "./types";
@@ -43,7 +44,7 @@ function receivedInSwap(receipt: TransactionReceipt, router: Address, input: Qui
 export async function runQuickBuy(
   backend: LiveBackend, input: QuickBuyInput,
   onProgress: (p: QuickBuyProgress) => void = () => {},
-  isCurrent: () => boolean = () => true,
+  isCurrent: (scope?: string) => boolean = () => true,
 ) {
   const account = asAddress(input.account), token = asAddress(input.token);
   const amountIn = requireRaw(input.amountIn), { slippageBps } = input;
@@ -51,11 +52,11 @@ export async function runQuickBuy(
   const { provider, manifest } = backend;
   requireExecution(manifest);
   const chain = manifest.chainId, deployment = hashValue(manifest);
-  const key = chain + ":" + account.toLowerCase();
+  const key = await journalScope(backend, account);
   if (active.has(key)) throw new Error("Another Quick Buy is already in progress");
   active.add(key);
-  const current = () => {
-    if (!isCurrent() || deployment !== hashValue(backend.manifest)) throw new Error("Quick Buy stopped because the wallet or deployment changed.");
+  const current = (scope = key) => {
+    if (scope !== key || !isCurrent(scope) || deployment !== hashValue(backend.manifest)) throw new Error("Quick Buy stopped because the wallet or deployment changed.");
   };
   async function block(minimum = 0): Promise<BlockRef> {
     current();
@@ -112,8 +113,8 @@ export async function runQuickBuy(
       account, step, block: at, expiresAt: expires, call,
       review: hashValue([deployment, input, call, at]),
       ...(step === "quickBuy" && progress.minOut && { fill: { token, input: amountIn, minimum: progress.minOut } }),
-    }, signer, p => onProgress({ ...p, kind: progress.kind }), () => {
-      current();
+    }, signer, p => onProgress({ ...p, kind: progress.kind }), scope => {
+      current(scope);
       if (Date.now() >= expiresWall) throw new Error("Quick Buy quote expired. Request a fresh quote.");
     }, gas + gas / 5n);
   }

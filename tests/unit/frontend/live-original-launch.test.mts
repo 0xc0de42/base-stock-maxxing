@@ -301,7 +301,7 @@ test("legacy and typed factory launches recover after reload only with matching 
   let canonicalHash = blockHash;
   const provider = {
     getTransactionReceipt: async () => receipt,
-    getBlock: async () => ({ hash: canonicalHash }),
+    getBlock: async () => ({ number: 77, hash: canonicalHash }),
     getNetwork: async () => ({ chainId: tx.chainId }),
     getTransaction: async () => tx,
     call: async (tx: { blockTag: unknown; to: string; data: string }) => {
@@ -371,6 +371,7 @@ test("legacy and typed factory launches recover after reload only with matching 
       chainId: 31337,
       venue: "clanker" as "clanker" | "bankr",
       executionEnabled: true,
+      maxSupply: cap.toString(),
       settlementToken: quote.address,
       contracts: { factory: registry, adapter },
     },
@@ -406,7 +407,7 @@ test("legacy and typed factory launches recover after reload only with matching 
     platform: "node",
     packages: "external",
   });
-  const { activityKey, readActivity, recordLaunchProgress, reconcileActivity } =
+  const { activityKey, activityScope, readActivity, upsertActivity, reconcileActivity } =
     await import(pathToFileURL(activityFile).href);
   const saved = new Map();
   const previous = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
@@ -422,17 +423,17 @@ test("legacy and typed factory launches recover after reload only with matching 
       ? Object.defineProperty(globalThis, "localStorage", previous)
       : Reflect.deleteProperty(globalThis, "localStorage"),
   );
-  const scope = [31337, registry, creator];
+  const scope = await activityScope(backend, creator);
   async function refresh() {
-    await reconcileActivity(backend, ...scope);
-    return readActivity(activityKey(...scope))[0].status;
+    await reconcileActivity(backend, creator, scope);
+    return readActivity(activityKey(scope))[0].status;
   }
   for (const method of [
     "createVaultInKind",
     "createVaultWithQuote",
     "createVaultWithRoutes",
   ]) {
-    recordLaunchProgress(...scope, "create", { hash });
+    upsertActivity(activityKey(scope), { hash, kind: "create", status: "pending", at: Date.now() });
     const data = factory.encodeFunctionData(method, [
       method === "createVaultWithRoutes"
         ? {
@@ -468,7 +469,7 @@ test("legacy and typed factory launches recover after reload only with matching 
     }
     assert.equal(await refresh(), "confirmed");
     assert.deepEqual(
-      Object.keys(readActivity(activityKey(...scope))[0]).sort(),
+      Object.keys(readActivity(activityKey(scope))[0]).sort(),
       ["at", "block", "hash", "kind", "status"],
     );
   }
@@ -490,10 +491,11 @@ test("legacy and typed factory launches recover after reload only with matching 
     ],
   );
   receipt.logs = [{ address: registry, ...bankrEvent }];
-  recordLaunchProgress(8453, registry, creator, "create", { hash });
-  await reconcileActivity(backend, 8453, registry, creator);
+  const baseScope = await activityScope(backend, creator);
+  upsertActivity(activityKey(baseScope), { hash, kind: "create", status: "pending", at: Date.now() });
+  await reconcileActivity(backend, creator, baseScope);
   assert.equal(
-    readActivity(activityKey(8453, registry, creator))[0].status,
+    readActivity(activityKey(baseScope))[0].status,
     "confirmed",
   );
 });

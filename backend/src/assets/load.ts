@@ -3,7 +3,8 @@ import { randomUUID } from "node:crypto";
 import { ASSET_BUFFER_PAGES, ASSET_PAGE_SIZE, decodeAssetLoadRequest, decodeAssetLoadResponse, err, none, ok, some,
   type ExecutionContext, type Result,
   type AssetLoadError, type AssetLoadHttpResponse, type AssetLoadQuery, type AssetLoadResponse, type AssetRow, type AssetSource } from "@fusion/catalog-contracts";
-import type { CollectionRead } from "./collection";
+import type { AssetCollection, CollectionRead } from "./collection";
+import { newestRegistration } from "./registry";
 
 export const SNAPSHOT_TTL_MS = 300_000;
 export const SNAPSHOT_LIMIT = 32;
@@ -12,22 +13,27 @@ const sorts = ["interleaved-discovery", "newest", "name"] as const;
 export interface Snapshot { response: Omit<AssetLoadResponse, "pages" | "nextCursor" | "exhausted">; rows: AssetRow[]; cursors: string[]; }
 const identity = (row: AssetRow) => `${row.identity.chainId}:${row.identity.address.toLowerCase()}`;
 const compare = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
-function orderedRows(rows: AssetRow[], query: AssetLoadQuery, ranking: string[] = []): AssetRow[] {
+function orderedRows({ rows, clankerRanking = [], registrationPositions }: AssetCollection, query: AssetLoadQuery): AssetRow[] {
   const needle = query.filters.search.trim().toLowerCase();
   const selected = rows.filter(row => (query.view !== "discover" || row.classification === "fusion-portfolio") &&
     row.provenance.some(source => query.filters.sources.includes(source)) &&
     (!needle || [row.identity.address, row.metadata.name, row.metadata.symbol, ...(row.classification === "stock-token" ? ["stock"] : [])].some(value => value.toLowerCase().includes(needle))));
   if (query.sort === "provider-trending") {
-    const positions = new Map(ranking.map((address, index) => [address.toLowerCase(), index]));
+    const positions = new Map(clankerRanking.map((address, index) => [address.toLowerCase(), index]));
     return selected.filter(row => positions.has(row.identity.address.toLowerCase()))
       .sort((a, b) => (positions.get(a.identity.address.toLowerCase()) ?? 0) - (positions.get(b.identity.address.toLowerCase()) ?? 0));
   }
   selected.sort((a, b) => {
     if (query.sort === "name") return compare(a.metadata.name.toLowerCase(), b.metadata.name.toLowerCase()) || compare(identity(a), identity(b));
     if (query.sort === "newest") {
+      const first = registrationPositions?.get(a.identity.address.toLowerCase());
+      const second = registrationPositions?.get(b.identity.address.toLowerCase());
+      if (first && second) return newestRegistration(first, second) || compare(identity(a), identity(b));
       const left = a.metadata.createdAtMs, right = b.metadata.createdAtMs;
       const time = (right.kind === "some" ? right.value : -1) - (left.kind === "some" ? left.value : -1);
       if (time) return time;
+      // Keep a single block's ordered launches together when a provider reports the same time.
+      if (first || second) return first ? -1 : 1;
     }
     return compare(identity(a), identity(b));
   });
@@ -79,7 +85,7 @@ export async function readAssetView(read: CollectionRead, query: AssetLoadQuery)
     { source, status: "unavailable" as const, reason: some("integration-missing" as const), fetchedAtMs: none<number>(), enumeration: "unknown" as const, refresh: "idle" as const });
   if (sources.every(s => s.status === "unavailable")) return err({ code: "ASSETS_UNAVAILABLE", sources });
   if (trending && clankerRanking === undefined) return err({ code: "UNSUPPORTED_SORT" });
-  const rows = orderedRows(collection.value.rows, query, clankerRanking);
+  const rows = orderedRows(collection.value, query);
   if (rows.length > ROW_LIMIT || new Set(rows.map(identity)).size !== rows.length ||
       rows.some(row => !isDeepStrictEqual(row.execution, execution) || row.identity.chainId !== query.scope.chainId ||
         row.capabilities.deploymentId !== query.scope.deploymentId)) return err(invalidData(sources));

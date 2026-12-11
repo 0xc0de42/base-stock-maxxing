@@ -1,3 +1,6 @@
+import { activityKey } from "../../frontend/src/fusion/live/activity.ts";
+import { journalScope } from "../../frontend/src/fusion/live/journal.ts";
+import { asAddress } from "../../frontend/src/fusion/live/units.ts";
 import { emptyCatalogSnapshot } from "../helpers/catalog-snapshot.mts";
 import { browserPage } from "../helpers/browser-runtime.cts";
 import { transactionEnvelope } from "../helpers/wallet-request.cts";
@@ -459,7 +462,7 @@ try {
         notice: await notice.innerText(),
         rowBlock: await row.getAttribute("data-market-block"),
       };
-      const key = `fusion.live.v1:${localNet.chainId}:${manifest.contracts.factory.toLowerCase()}:${original.toLowerCase()}`;
+      const key = activityKey(await journalScope({ manifest, provider: read }, asAddress(original)));
       leg.activity = await page.evaluate(
         (key) => JSON.parse(localStorage.getItem(key)!).transactions,
         key,

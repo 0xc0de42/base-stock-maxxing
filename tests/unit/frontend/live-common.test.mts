@@ -399,7 +399,7 @@ test("a superseded original-entry snapshot stops before reading factory and mark
 });
 
 test("original entry reload reconciles only scoped pending hashes, preserving uncertain and superseded outcomes", async (t) => {
-  const { activityKey, recordLaunchProgress, readActivity } =
+  const { activityKey, activityScope, upsertActivity, readActivity } =
     bundled("activity");
   const { originalHost } = bundled("originalHost");
   const data = new Map<string, string>();
@@ -420,7 +420,13 @@ test("original entry reload reconciles only scoped pending hashes, preserving un
     account = address(2),
     other = address(3),
     chain = 31337;
-  const scope = activityKey(chain, factory, account);
+  const { asAddress } = bundled("units");
+  const reader = testDouble<import("../../../frontend/src/fusion/live/journal.ts").Reader>({
+    manifest: { chainId: chain, venue: "clanker", contracts: { factory }, maxSupply: "100" },
+    provider: { getNetwork: async () => ({ chainId: BigInt(chain) }) },
+  });
+  const scope = activityKey(await activityScope(reader, asAddress(account)));
+  const otherScope = activityKey(await activityScope(reader, asAddress(other)));
   data.set(scope, JSON.stringify({ favorites: [address(4)] }));
   const names = [
     "mined",
@@ -433,14 +439,12 @@ test("original entry reload reconciles only scoped pending hashes, preserving un
     "cancelled while reading",
   ];
   const hash = Object.fromEntries(names.map((name) => [name, id(name)]));
-  const record = (name: string, event: Progress, who = account) =>
-    recordLaunchProgress(
-      chain,
-      factory,
-      who,
-      name === "approved" ? "approval" : "create",
-      event,
-    );
+  const record = (name: string, event: Progress, who = account) => {
+    if (event.hash) upsertActivity(who === account ? scope : otherScope, {
+      hash: event.hash, kind: name === "approved" ? "approval" : "create",
+      status: event.transactionStatus ?? "pending", at: Date.now(),
+    }, event.replacedHash);
+  };
   record("rejected", { stage: "failed", message: "User rejected" });
   assert.deepEqual(readActivity(scope), []);
   for (const name of names)
@@ -455,7 +459,7 @@ test("original entry reload reconciles only scoped pending hashes, preserving un
     testDouble<
       import("../../../frontend/src/fusion/live/backend.ts").LiveBackend
     >({
-      manifest: { chainId: chain, contracts: { factory }, maxSupply: "100" },
+      manifest: { chainId: chain, venue: "clanker", contracts: { factory }, maxSupply: "100" },
       load: async () => ({
         account,
         chainId: chain,
@@ -465,6 +469,7 @@ test("original entry reload reconciles only scoped pending hashes, preserving un
       }),
       provider: {
         getNetwork: async () => ({ chainId: BigInt(chain) }),
+        getBlock: async (height: number) => block(height),
         getTransactionReceipt: async (tx: string) => {
           lookups.push(tx);
           if (tx === hash.missing) return null;
@@ -481,6 +486,7 @@ test("original entry reload reconciles only scoped pending hashes, preserving un
             to: factory,
             from: tx === hash["wrong sender"] ? other : account,
             status: tx === hash.reverted ? 0 : 1,
+            blockHash: block(42).hash,
             blockNumber: 42,
           };
         },
@@ -488,7 +494,7 @@ test("original entry reload reconciles only scoped pending hashes, preserving un
     }),
     scope,
   );
-  await host.load(account);
+  assert.deepEqual((await host.load(account)).live?.activityKeys, [scope]);
   assert.deepEqual(lookups.sort(), Object.values(hash).sort());
   const rows = readActivity(scope),
     byHash = Object.fromEntries(rows.map((row) => [row.hash, row]));
@@ -504,9 +510,64 @@ test("original entry reload reconciles only scoped pending hashes, preserving un
     address(4),
   ]);
   assert.equal(
-    readActivity(activityKey(chain, factory, other))[0].status,
+    readActivity(otherScope)[0].status,
     "pending",
   );
+});
+
+test("wallet activity imports only provable legacy hashes and renews pending guards across local fork resets", async t => {
+  const { activityKey, legacyActivityKey, readActivity, loadActivityKeys, quickBuyScope, upsertActivity } = bundled("activity");
+  const { asAddress } = bundled("units");
+  const wallet = asAddress(address(2)), token = asAddress(address(3)), other = asAddress(address(4));
+  const data = new Map<string, string>();
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: {
+    getItem: (key: string) => data.get(key) ?? null,
+    setItem: (key: string, value: string) => data.set(key, value),
+  } });
+  t.after(() => previous ? Object.defineProperty(globalThis, "localStorage", previous) : Reflect.deleteProperty(globalThis, "localStorage"));
+  let fork = "a", network = 31337n;
+  const proven = id("proven"), unresolved = id("unresolved"), orphan = id("orphan");
+  const legacy = legacyActivityKey(31337, manifest.contracts.factory, wallet);
+  const pending = { kind: "quickBuy", status: "pending" as const, at: 2, marketToken: token, hash: unresolved };
+  data.set(legacy, JSON.stringify({ transactions: [pending, { ...pending, hash: proven }, { ...pending, hash: orphan }] }));
+  const reader = {
+    manifest: { ...manifest, chainId: 31337 },
+    provider: testDouble<import("ethers").AbstractProvider>({
+      getNetwork: async () => ({ chainId: network }),
+      getBlock: async (height: number) => fork ? block(height, fork) : null,
+      getTransactionReceipt: async (hash: string) => hash === unresolved ? null : {
+        hash, status: 1, from: wallet, blockNumber: 2, blockHash: block(2, hash === orphan ? "orphan" : "a").hash,
+      },
+    }),
+  };
+  const wrongFactory = { ...reader, manifest: { ...reader.manifest, contracts: { ...manifest.contracts, factory: other } } };
+  const unavailable = { ...reader, provider: testDouble<import("ethers").AbstractProvider>({
+    getNetwork: async () => ({ chainId: network }), getBlock: async () => null,
+  }) };
+  const first = activityKey(await quickBuyScope(reader, wallet, token));
+  assert.deepEqual(await loadActivityKeys([unavailable, reader], wallet), [first]);
+  assert.deepEqual(readActivity(first).map(row => [row.hash, row.status]), [[proven, "confirmed"]]);
+  assert.equal(readActivity(legacy).length, 3);
+  upsertActivity(first, pending);
+  await assert.rejects(quickBuyScope(reader, wallet, token), /awaiting confirmation/);
+  await quickBuyScope(reader, wallet, other);
+  assert.notEqual(activityKey(await quickBuyScope(reader, other, token)), first);
+  assert.notEqual(activityKey(await quickBuyScope(wrongFactory, wallet, token)), first);
+  fork = "b";
+  const [second] = await loadActivityKeys([reader], wallet);
+  assert.notEqual(first, second);
+  assert.equal(activityKey(await quickBuyScope(reader, wallet, token)), second);
+  assert.deepEqual(readActivity(second), []);
+  fork = "a";
+  await assert.rejects(quickBuyScope(reader, wallet, token), /awaiting confirmation/);
+  network = 1n;
+  await assert.rejects(quickBuyScope(reader, wallet, token), /network changed/);
+  assert.deepEqual(await loadActivityKeys([reader], wallet), []);
+  network = 31337n;
+  fork = "";
+  await assert.rejects(quickBuyScope(reader, wallet, token), /deployment block/);
+  assert.deepEqual(await loadActivityKeys([reader], wallet), []);
 });
 
 test("native shell rejects wrong networks and cancellation before reading contracts", async () => {
