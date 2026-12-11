@@ -139,6 +139,7 @@ test("trending endpoint validates scope and isolates continuation from normal lo
     assert.equal(response.status, 200);
     const body = await response.json();
     assert.equal(body.pages[0].rows[0].identity.address, row(2).identity.address);
+    assert.equal((await normal({ kind: "continue", snapshotId: body.snapshotId, cursor: body.pages[0].cursor })).status, 409);
     assert.equal((await fetch(url, { method: "POST", body: JSON.stringify({ kind: "initial", query }) })).status, 400);
     const ordinary = await normal({ kind: "initial", query });
     if (ordinary.status !== 200) assert.fail();

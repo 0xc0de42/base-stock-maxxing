@@ -151,7 +151,7 @@ would not avoid these fetches; detail/on-chain enrichment can introduce that cac
 when it has an independent read path. The tests exercise fixed provider payloads
 and handler/shared decoder round trips, with no live-provider dependency.
 
-The frontend catalog hook polls every 30 seconds while the document is visible;
+The compatibility frontend catalog hook polls every 30 seconds while the document is visible;
 its optional third argument configures the interval (minimum one second). Hiding
 the tab clears the timer, and returning starts a fresh interval. Polling skips
 an active initial read, pagination, or refresh. It replays a new cursor chain to
@@ -160,3 +160,9 @@ Rows and coverage remain visible during the replay. A failure retains the entire
 previous chain and exposes a refresh failure; a genuinely exhausted new chain may
 contain fewer rows. Explicit refresh starts over at page one. Scope changes and
 unmount abort pending reads and invalidate late responses and continuation work.
+
+The unified H0/L2 asset data modules use the newer
+[load-v2 protocol](LOAD-V2-COMPATIBILITY.md) and
+[independent source refresh policy](SOURCE-REFRESH.md). Their persistent catalogs,
+revision checks and buffered pages replace this compatibility hook's page replay
+for those screens. The compatibility API and hook remain available to existing callers.

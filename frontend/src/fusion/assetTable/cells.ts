@@ -1,7 +1,7 @@
 import { assertNever, type AssetObservationContext, type AssetRow, type AssetSource, type ReturnValue } from "@fusion/catalog-contracts";
 import type { Address, Params } from "../core";
 import type { Format } from "../shell/context";
-import type { AssetColumn, ReturnColumn } from "./columns";
+import type { MetricColumn } from "./columns";
 
 /** Presentation only: rounding happens here and nowhere upstream. Exact amounts stay in each title. */
 export interface CellUi {
@@ -23,7 +23,6 @@ type AnyObservation = UnitObservation | ReturnObservation | AssetRow["supplyValu
 type MissingObservation = Extract<AnyObservation, { status: "unavailable" | "inapplicable" }>;
 type PresentObservation = Extract<AnyObservation, { status: "available" | "stale" }>;
 
-const RETURN_KEYS: Record<ReturnColumn, keyof AssetRow["returns"]> = { return1h: "1h", return4h: "4h", return12h: "12h", return24h: "24h" };
 const DAY_MS = 86_400_000;
 
 const locale = (ui: CellUi) => ui.zh ? "zh-CN" : "en-US";
@@ -219,19 +218,6 @@ export function volumeCell(ui: CellUi, observation: AssetRow["volume24h"]): Asse
   }
 }
 
-export function holdersCell(ui: CellUi, observation: AssetRow["holders"]): AssetCell {
-  switch (observation.status) {
-    case "available":
-    case "stale":
-      return value(new Intl.NumberFormat(locale(ui)).format(BigInt(observation.value.count)), observation, { title: ui.t("table.title.holders") }, ui);
-    case "unavailable":
-    case "inapplicable":
-      return missingCell(ui, observation);
-    default:
-      return assertNever(observation);
-  }
-}
-
 /** Vault backing at a chain block. Partial valuation stays visibly partial. */
 export function backingCell(ui: CellUi, observation: FusionExtension["backing"]): AssetCell {
   switch (observation.status) {
@@ -254,34 +240,28 @@ export function backingCell(ui: CellUi, observation: FusionExtension["backing"])
 }
 
 /** The cell behind a metric column. Asset and type columns are rendered separately. */
-export function metricCell(ui: CellUi, row: AssetRow, column: Exclude<AssetColumn, "asset" | "type">): AssetCell {
+export function metricCell(ui: CellUi, row: AssetRow, column: MetricColumn): AssetCell {
   switch (column) {
     case "unitValue":
       return unitValueCell(ui, row);
-    case "return1h":
-    case "return4h":
-    case "return12h":
     case "return24h":
-      return returnCell(ui, row.returns[RETURN_KEYS[column]]);
+      return returnCell(ui, row.returns["24h"]);
     case "supplyValue":
       return supplyValueCell(ui, row.supplyValue);
     case "volume24h":
       return volumeCell(ui, row.volume24h);
-    case "holders":
-      return holdersCell(ui, row.holders);
     case "backing":
-    case "backing7d":
-      return vaultCell(ui, row, column);
+      return vaultCell(ui, row);
     default:
       return assertNever(column);
   }
 }
 
 /** Vault columns read the Fusion extension; other assets have no vault, which is not missing data. */
-function vaultCell(ui: CellUi, row: AssetRow, column: "backing" | "backing7d"): AssetCell {
+function vaultCell(ui: CellUi, row: AssetRow): AssetCell {
   switch (row.extension.kind) {
     case "fusion":
-      return column === "backing" ? backingCell(ui, row.extension.backing) : returnCell(ui, row.extension.backingChange7d);
+      return backingCell(ui, row.extension.backing);
     case "none":
       return missingCell(ui, { status: "inapplicable", reason: "not-a-product-metric" });
     default:
@@ -292,6 +272,30 @@ function vaultCell(ui: CellUi, row: AssetRow, column: "backing" | "backing7d"): 
 /** Economic type and provider provenance, kept separate. */
 export function typeSourceText(ui: CellUi, row: AssetRow): { type: string; sources: string } {
   return { type: ui.t(`table.class.${row.classification}`), sources: row.provenance.map(source => sourceName(ui, source)).join(" · ") };
+}
+
+/** Display source for a schema-validated image: https, relative demo images or inline raster data.
+ * Plain http is not loaded on the secure page. */
+export function rowImage(row: AssetRow): string | undefined {
+  if (row.metadata.image.kind === "none") return undefined;
+  const src = row.metadata.image.value;
+  return src.startsWith("https://") || src.startsWith("/demo-images/") || src.startsWith("data:image/") ? src : undefined;
+}
+
+/** A reason this row cannot be acted on, or nothing when transaction review decides. Verified and
+ * unverified capability are both rechecked in review, so neither repeats per row. */
+export function blockedText(ui: CellUi, row: AssetRow): string | undefined {
+  const capability = row.capabilities;
+  switch (capability.status) {
+    case "verified":
+      return capability.funding && capability.redemption ? undefined : capabilityText(ui, row);
+    case "unverified":
+      return undefined;
+    case "unavailable":
+      return capabilityText(ui, row);
+    default:
+      return assertNever(capability);
+  }
 }
 
 /** Deployment-scoped capability. Even a verified capability is rechecked during transaction review. */

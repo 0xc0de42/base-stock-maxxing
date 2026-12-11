@@ -1,18 +1,25 @@
-import { assetLoadQuerySchema, err, ok, type AssetLoadQuery, type AssetRow, type AssetSource, type Result } from "@fusion/catalog-contracts";
+import { assetDestinationQuery, assetLoadQuerySchema, err, ok, type AssetLoadQuery, type AssetRow, type AssetSource, type Result } from "@fusion/catalog-contracts";
 import type { AssetInfo } from "../core";
 import type { PickerScope } from "../catalog/selection";
 
 /** Explicit rollback switch; no silent legacy fallback on backend outages. */
 export const UNIFIED_ASSET_DATA_ENABLED = process.env.NEXT_PUBLIC_UNIFIED_ASSET_DATA !== "false";
 export interface AssetDeploymentScope { chainId: number; contracts: { factory: string } }
+export type AssetViewQuery = AssetLoadQuery & { executionChainId?: number };
 /** Canonical Base identity is retained even on a local fork; execution context comes from the backend. */
-export function assetViewQuery(deployment: AssetDeploymentScope, view: AssetLoadQuery["view"], search = "", sources?: AssetSource[], sort: AssetLoadQuery["sort"] = "interleaved-discovery"): Result<AssetLoadQuery, { code: "INVALID_QUERY" }> {
+export function assetViewQuery(deployment: AssetDeploymentScope, view: AssetLoadQuery["view"], search = "", sources?: AssetSource[], sort: AssetLoadQuery["sort"] = "interleaved-discovery"): Result<AssetViewQuery, { code: "INVALID_QUERY" }> {
   if (!/^0x[0-9a-f]{40}$/i.test(deployment.contracts.factory) || /^0x0{40}$/i.test(deployment.contracts.factory) || ![8453, 31337].includes(deployment.chainId)) return err({ code: "INVALID_QUERY" });
   const parsed = assetLoadQuerySchema.safeParse({ view, scope: { chainId: 8453, deploymentId: deployment.contracts.factory.toLowerCase() }, filters: { search, sources: sources ?? (view === "discover" ? ["fusion"] : ["fusion", "clanker", "bankr", "stocks"]) }, sort });
-  return parsed.success ? ok(parsed.data) : err({ code: "INVALID_QUERY" });
+  return parsed.success ? ok({ ...parsed.data, executionChainId: deployment.chainId }) : err({ code: "INVALID_QUERY" });
 }
 export function assetPickerSources(scope: Exclude<PickerScope, "selected">): AssetSource[] {
-  return scope === "all" || scope === "trending" ? ["fusion", "clanker", "bankr", "stocks"] : [scope];
+  return scope === "trending" ? ["clanker"] : scope === "all" ? ["fusion", "clanker", "bankr", "stocks"] : [scope];
+}
+/** A picker scope selects its source and default order together. */
+export function assetPickerQuery(deployment: AssetDeploymentScope, scope: Exclude<PickerScope, "selected">, search = "", sort?: AssetLoadQuery["sort"]) {
+  const defaults = assetDestinationQuery({ chainId: 8453, deploymentId: deployment.contracts.factory }, scope);
+  const order = scope === "trending" || sort === "provider-trending" ? defaults.sort : sort ?? defaults.sort;
+  return assetViewQuery(deployment, "picker", search, defaults.filters.sources, order);
 }
 export type AssetPickerCandidate = AssetInfo & { assetRow: AssetRow };
 /** Compatibility identity for selection/eligibility only. Render metrics from assetRow without numeric coercion.
@@ -31,7 +38,7 @@ export function assetCandidateRegistry(rows: readonly AssetRow[], retained: Read
   const candidates = { ...retained };
   for (const row of rows) {
     const candidate = assetRowToCandidate(row), key = candidate.address.toLowerCase(), previous = retained[key];
-    candidates[key] = previous ? { ...candidate, ...previous, name: candidate.name, symbol: candidate.symbol } : candidate;
+    candidates[key] = previous ? { ...candidate, ...previous, name: candidate.name, symbol: candidate.symbol, assetRow: row } : candidate;
   }
   return candidates;
 }

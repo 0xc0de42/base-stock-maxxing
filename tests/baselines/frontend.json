@@ -29,6 +29,7 @@
     "live-portfolio-images.test",
     "live-quick-buy-routes.test",
     "live-quick-buy.test",
+    "live-recovery.test",
     "live-registered-backing.test",
     "live-usdt.test",
     "live-v4-basket-quote.test",
@@ -37,35 +38,56 @@
   "cases": [
     {
       "file": "asset-data.test",
-      "name": "asset buffer advances immediately, retains at most 150 rows and replays evicted original pages",
+      "name": "active window keeps N through N+3, evicts after 1,000 rows and replays earlier cursors",
       "nesting": 0,
       "skip": false,
       "todo": false
     },
     {
       "file": "asset-data.test",
-      "name": "asset client validates malformed responses, rejected queries, cancellation and source outage",
+      "name": "asset client rejects malformed responses, oversized lookups, cancellation and source outages",
       "nesting": 0,
       "skip": false,
       "todo": false
     },
     {
       "file": "asset-data.test",
-      "name": "asset store ignores superseded queries even when transport ignores abort",
+      "name": "catalog rejects a different execution chain before publishing rows",
       "nesting": 0,
       "skip": false,
       "todo": false
     },
     {
       "file": "asset-data.test",
-      "name": "concurrent navigation never overlaps replenishment and refresh cancels old continuation",
+      "name": "empty, short and page-boundary queries stop at exhaustion",
       "nesting": 0,
       "skip": false,
       "todo": false
     },
     {
       "file": "asset-data.test",
-      "name": "failed refresh retains rows; stale continuation requires explicit refresh without a retry loop",
+      "name": "infinite edges replay evicted rows and expose absolute row geometry",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "asset-data.test",
+      "name": "offline and hidden catalogs stop reads and resume a pending bootstrap",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "asset-data.test",
+      "name": "paused reads ignore superseded replies even when the transport ignores abort",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "asset-data.test",
+      "name": "picker destinations derive provider trending without sending source defaults from callers",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -73,6 +95,48 @@
     {
       "file": "asset-data.test",
       "name": "query scope preserves canonical chain while candidate selection preserves fork and retained metadata",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "asset-data.test",
+      "name": "rapid scrolling coalesces lookahead and refresh cancels the old continuation",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "asset-data.test",
+      "name": "refresh retains current rows on error and a restarted server recovers around the leading identity",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "asset-data.test",
+      "name": "revision checks patch only watched metrics and offer reordered rankings without moving rows",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "asset-data.test",
+      "name": "subscriptions share one bootstrap, cache inactive tabs and only replenish the activated query",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "asset-data.test",
+      "name": "untrusted continuations cannot repeat an earlier cursor or a retained identity",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "asset-data.test",
+      "name": "window bounds cursor history without losing the adjacent backward replay",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -758,6 +822,13 @@
     },
     {
       "file": "live-index-identity.test",
+      "name": "identity uploads issue the canonical origin across browser host aliases and reject invalid configuration",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index-identity.test",
       "name": "large uploaded identity round trips without losing image or description; storage is deterministic",
       "nesting": 0,
       "skip": false,
@@ -1129,6 +1200,13 @@
     },
     {
       "file": "live-quick-buy.test",
+      "name": "an approval reorg after confirmation prevents the funded Quick Buy",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-quick-buy.test",
       "name": "approves the exact spend once, requotes and keeps the original slippage floor",
       "nesting": 0,
       "skip": false,
@@ -1186,6 +1264,55 @@
     {
       "file": "live-quick-buy.test",
       "name": "vault issuance signs exact minimum shares and maximum spend, confirms refunds, and supports repeat buys",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-recovery.test",
+      "name": "a rejected approval releases its reservation and an ambiguous send stays locked until reconciled",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-recovery.test",
+      "name": "changed account and lagging RPC reject before signing",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-recovery.test",
+      "name": "deposit launch verifies the registered vault, funding and canonical block, and invalidates on reorg",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-recovery.test",
+      "name": "native in-kind receipt minimum includes both strategy cash and the settlement basket constituent",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-recovery.test",
+      "name": "only the exact reset and allowance are exposed until a fully funded review exists",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-recovery.test",
+      "name": "receipt lookup failure preserves a submitted hash and recovery is isolated by fork and account",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-recovery.test",
+      "name": "same nonce replacement preserves both hashes and confirms only an identical reviewed call",
       "nesting": 0,
       "skip": false,
       "todo": false

@@ -1,3 +1,5 @@
+import { createIdentityReader } from "./registration";
+import { createRegistry } from "./registry";
 import { Contract, Interface, encodeBytes32String, id, formatUnits, isAddress, type AbstractProvider } from "ethers";
 import { assetRowSchema, err, ok, some, none, type AssetRow, type ExecutionContext } from "@fusion/catalog-contracts";
 import { NATIVE_FACTORY_ABI, NATIVE_VAULT_ABI } from "../../../packages/fusion-read/src/nativeAbi";
@@ -49,7 +51,16 @@ export function projectNative(input: Parameters<typeof projectFusion>[0] & { spo
 }
 /** Public read only. Supports both native factory generations without enabling launch creation. */
 export function createNativeFusionReader(manifest: NativeDeployment, provider: AbstractProvider, now: () => number = Date.now, approved: NativeDeployment[] = [], images: ImageRead = createImageReader({ chainId: manifest.chainId })): FusionRead {
-  return async (signal) => {
+  const iface = new Interface(NATIVE_FACTORY_ABI), event = iface.getEvent("PortfolioLaunched");
+  if (!event) throw new Error("PortfolioLaunched is missing from the factory ABI");
+  const scan = createRegistry(provider, manifest.contracts.factory, manifest.deploymentBlock, event.topicHash, log => {
+    const parsed = iface.parseLog(log);
+    if (!parsed) throw new Error("Invalid factory event");
+    return { token: address(parsed.args.token), vault: address(parsed.args.vault), creator: address(parsed.args.creator) };
+  });
+  const identities = createIdentityReader<{ token: Address; vault: Address; creator: Address }>(manifest.contracts.factory.toLowerCase());
+  let nextStart = 0;
+  return async (signal = AbortSignal.timeout(20_000), phase) => {
     const hints = createLaunchHints(signal);
     try {
       if ((await provider.getNetwork()).chainId !== BigInt(manifest.chainId)) return err({ code: "RPC_INVALID_DATA" });
@@ -73,43 +84,57 @@ export function createNativeFusionReader(manifest: NativeDeployment, provider: A
       const expectedManager = manifest.native.poolManager ?? manifest.native.manager;
       if (!expectedManager || !same(guard, c.guard) || !same(custody, c.inventory) || !same(manager, expectedManager) || !same(executorManager, expectedManager) || !same(custodyManager, expectedManager)
         || (manifest.chainId === 8453 && !same(manager, BASE_POOL_MANAGER)) || venue !== (manifest.venue === "clanker" ? encodeBytes32String("CLANKER_V5") : id("BANKR_NATIVE"))) return err({ code: "RPC_INVALID_DATA" });
-      const iface = new Interface(NATIVE_FACTORY_ABI), event = iface.getEvent("PortfolioLaunched");
-      if (!event) return err({ code: "RPC_INVALID_DATA" });
-      const candidates = new Map<string, { token: Address; vault: Address; creator: Address }>();
-      const from = Math.max(manifest.deploymentBlock, block.number - 128_000 + 1);
-      let enumeration: "complete" | "partial" = from > manifest.deploymentBlock ? "partial" : "complete";
-      for (let start = from; start <= block.number; start += 2000) {
-        if (signal?.aborted) { enumeration = "partial"; break; }
-        const logs = await provider.getLogs({ address: c.factory, topics: [event.topicHash], fromBlock: start, toBlock: Math.min(start + 1999, block.number) });
-        if (logs.length > 10_000) return err({ code: "REGISTRY_LIMIT" });
-        for (const log of logs) {
-          if (log.removed || !same(log.address, c.factory)) continue;
-          const parsed = iface.parseLog(log); if (!parsed) return err({ code: "RPC_INVALID_DATA" });
-          const token = address(parsed.args.token);
-          candidates.set(token.toLowerCase(), { token, vault: address(parsed.args.vault), creator: address(parsed.args.creator) });
-        }
-        if (candidates.size > 500) return err({ code: "REGISTRY_LIMIT" });
-      }
-      const markets = new Map<string, Market>();
-      for (const [key, candidate] of candidates) {
-        if (signal?.aborted) { enumeration = "partial"; break; }
-        try {
-          const v = new Contract(candidate.vault, NATIVE_VAULT_ABI, provider);
-          const [registered, registeredVault, token, ownFactory, funded, creator, assets, supply, inventory, ownCap, ownExecutor, ownAdapter, ownGuard, ownCustody, accumulation, retirement, pending, ownPool] = await Promise.all([
-            factory.isVault(candidate.vault, at), factory.vaultOf(candidate.token, at), v.token(at), v.factory(at), v.funded(at), v.creator(at), v.constituents(at), v.outstandingSupply(at), v.inventory(at), v.maxSupply(at), v.executor(at), v.launchAdapter(at), v.priceGuard(at), v.inventoryCustody(at), v.accumulationCash(at), v.retirementCash(at), v.pendingRevenue(at), v.pool(at),
+      const scanned = await scan(block, signal);
+      if (scanned.kind === "error") return scanned;
+      let { enumeration } = scanned.value;
+      if (phase === "registry") {
+        const result = await identities(scanned.value.entries, execution, async ({ token, vault, creator }) => {
+          const v = new Contract(vault, NATIVE_VAULT_ABI, provider);
+          const share = new Contract(token, ERC20, provider);
+          const [registered, mapped, ownFactory, ownToken, owner, funded, name, symbol, decimals, ownExecutor, ownAdapter, ownGuard, ownCustody] = await Promise.all([
+            factory.isVault(vault, at), factory.vaultOf(token, at), v.factory(at), v.token(at), v.creator(at), v.funded(at),
+            share.name(at), share.symbol(at), share.decimals(at), v.executor(at), v.launchAdapter(at), v.priceGuard(at), v.inventoryCustody(at),
           ]);
-          if (registered !== true || funded !== true || !same(registeredVault, candidate.vault) || !same(token, candidate.token) || !same(ownFactory, c.factory) || !same(creator, candidate.creator)
-            || !same(ownExecutor, c.executor) || !same(ownAdapter, c.adapter) || !same(ownGuard, c.guard) || !same(ownCustody, c.inventory) || uint(ownCap) !== BigInt(manifest.maxSupply) || uint(inventory) + uint(supply) !== uint(ownCap)
-            || !Array.isArray(assets) || assets.length > 10 || !Array.isArray(pending) || pending.length < 3) throw new Error("Invalid registry binding");
-          const share = new Contract(candidate.token, ERC20, provider);
-          const [name, symbol, decimals, totalSupply] = await Promise.all([share.name(at), share.symbol(at), share.decimals(at), share.totalSupply(at)]);
-          if (decimals !== 18n || typeof name !== "string" || !name.length || name.length > 256 || typeof symbol !== "string" || !symbol.length || symbol.length > 64) throw new Error("Invalid token metadata");
-          const assetAddresses = assets.map(address), amounts: bigint[] = [];
-          for (const asset of assetAddresses) amounts.push(uint(await v.collateralBalance(asset, at)));
-          markets.set(key, { ...candidate, name, symbol, supply: uint(supply), totalSupply: uint(totalSupply), assets: assetAddresses, amounts,
-            cash: uint(accumulation) + uint(retirement) + uint(pending[1]) + uint(pending[2]), pool: pool(ownPool) });
-        } catch { enumeration = "partial"; }
+          if (registered !== true || !same(mapped, vault) || !same(ownFactory, c.factory) || !same(ownToken, token)
+            || !same(owner, creator) || funded !== true || decimals !== 18n || !same(ownExecutor, c.executor)
+            || !same(ownAdapter, c.adapter) || !same(ownGuard, c.guard) || !same(ownCustody, c.inventory)) throw new Error("Invalid native registration");
+          return { address: token, creator, name, symbol };
+        }, signal);
+        if ((await provider.getBlock(block.number))?.hash !== block.hash) return err({ code: "BLOCK_REPLACED" });
+        return ok({ rows: result.rows, execution, enumeration: result.partial ? "partial" : enumeration, fetchedAtMs: now(), checkpoint: block });
       }
+      const candidates = new Map(scanned.value.entries.map(entry => [entry.value.token.toLowerCase(), entry.value]));
+      const markets = new Map<string, Market>();
+      // Give valuation its own time even when there are many registered vaults.
+      // Start successive passes at the first untouched vault.
+      const all = [...candidates];
+      const offset = phase === "metrics" && all.length ? nextStart % all.length : 0;
+      const remaining = [...all.slice(offset), ...all.slice(0, offset)].values();
+      const readBudget = phase === "metrics" ? AbortSignal.any([signal, AbortSignal.timeout(8_000)]) : signal;
+      let touched = 0;
+      await Promise.all(Array.from({ length: 4 }, async () => {
+        for (const [key, candidate] of remaining) {
+          if (readBudget.aborted) { enumeration = "partial"; break; }
+          touched++;
+          try {
+            const v = new Contract(candidate.vault, NATIVE_VAULT_ABI, provider);
+            const [registered, registeredVault, token, ownFactory, funded, creator, assets, supply, inventory, ownCap, ownExecutor, ownAdapter, ownGuard, ownCustody, accumulation, retirement, pending, ownPool] = await Promise.all([
+              factory.isVault(candidate.vault, at), factory.vaultOf(candidate.token, at), v.token(at), v.factory(at), v.funded(at), v.creator(at), v.constituents(at), v.outstandingSupply(at), v.inventory(at), v.maxSupply(at), v.executor(at), v.launchAdapter(at), v.priceGuard(at), v.inventoryCustody(at), v.accumulationCash(at), v.retirementCash(at), v.pendingRevenue(at), v.pool(at),
+            ]);
+            if (registered !== true || funded !== true || !same(registeredVault, candidate.vault) || !same(token, candidate.token) || !same(ownFactory, c.factory) || !same(creator, candidate.creator)
+              || !same(ownExecutor, c.executor) || !same(ownAdapter, c.adapter) || !same(ownGuard, c.guard) || !same(ownCustody, c.inventory) || uint(ownCap) !== BigInt(manifest.maxSupply) || uint(inventory) + uint(supply) !== uint(ownCap)
+              || !Array.isArray(assets) || assets.length > 10 || !Array.isArray(pending) || pending.length < 3) throw new Error("Invalid registry binding");
+            const share = new Contract(candidate.token, ERC20, provider);
+            const [name, symbol, decimals, totalSupply] = await Promise.all([share.name(at), share.symbol(at), share.decimals(at), share.totalSupply(at)]);
+            if (decimals !== 18n || typeof name !== "string" || !name.length || name.length > 256 || typeof symbol !== "string" || !symbol.length || symbol.length > 64) throw new Error("Invalid token metadata");
+            const assetAddresses = assets.map(address);
+            const amounts = await Promise.all(assetAddresses.map(async asset => uint(await v.collateralBalance(asset, at))));
+            markets.set(key, { ...candidate, name, symbol, supply: uint(supply), totalSupply: uint(totalSupply), assets: assetAddresses, amounts,
+              cash: uint(accumulation) + uint(retirement) + uint(pending[1]) + uint(pending[2]), pool: pool(ownPool) });
+          } catch { enumeration = "partial"; }
+        }
+      }));
+      if (phase === "metrics") nextStart = offset + touched;
       const readManifest: DeploymentManifest = manifest;
       const registeredPrices = new Map<string, Promise<import("../../../packages/fusion-read/src/spot").SpotRatio | undefined>>();
       const registeredSpot = (asset: Address) => {
@@ -154,21 +179,25 @@ export function createNativeFusionReader(manifest: NativeDeployment, provider: A
         return { ...valued, amount: valued.amount + market.cash };
       };
       const rows: AssetRow[] = [];
-      for (const market of markets.values()) {
-        if (signal?.aborted) { enumeration = "partial"; break; }
-        let spot: bigint | undefined;
-        try {
-          const states = await readV4SpotStates(provider, address(expectedManager), [market.pool], block);
-          const ratio = spotRatioForRoute(market.token, address(manifest.settlementToken), [market.pool], states);
-          spot = ratio ? 10n ** 18n * ratio.numerator / ratio.denominator : undefined;
-        } catch { /* Missing market mark does not discard independently verified backing. */ }
-        const getter = manifest.venue === "bankr" ? "metadataUri" : "contractURI";
-        const image = await new Contract(market.token, [`function ${getter}() view returns(string)`], provider)[getter](at).then((uri: unknown) => images(uri), () => none<string>());
-        rows.push(projectNative({ image, address: market.token, name: market.name, symbol: market.symbol, creator: market.creator, supply: market.supply,
-          totalSupply: market.totalSupply, backing: await backing(market, new Set()), spot, block, fetchedAtMs: now(), execution, deploymentId }));
-      }
+      const toPrice = markets.values();
+      await Promise.all(Array.from({ length: 4 }, async () => {
+        for (const market of toPrice) {
+          if (signal.aborted) { enumeration = "partial"; break; }
+          let spot: bigint | undefined;
+          try {
+            const states = await readV4SpotStates(provider, address(expectedManager), [market.pool], block);
+            const ratio = spotRatioForRoute(market.token, address(manifest.settlementToken), [market.pool], states);
+            spot = ratio ? 10n ** 18n * ratio.numerator / ratio.denominator : undefined;
+          } catch { /* Missing market mark does not discard independently verified backing. */ }
+          const getter = manifest.venue === "bankr" ? "metadataUri" : "contractURI";
+          const image = await new Contract(market.token, [`function ${getter}() view returns(string)`], provider)[getter](at).then((uri: unknown) => images(uri), () => none<string>());
+          rows.push(projectNative({ image, address: market.token, name: market.name, symbol: market.symbol, creator: market.creator, supply: market.supply,
+            totalSupply: market.totalSupply, backing: await backing(market, new Set()), spot, block, fetchedAtMs: now(), execution, deploymentId }));
+        }
+      }));
+      rows.sort((left, right) => left.identity.address.localeCompare(right.identity.address));
       if ((await provider.getBlock(block.number))?.hash !== block.hash) return err({ code: "BLOCK_REPLACED" });
-      return ok({ rows, execution, enumeration, fetchedAtMs: now() });
+      return ok({ rows, execution, enumeration, fetchedAtMs: now(), checkpoint: block });
     } catch { return err({ code: "RPC_UNAVAILABLE" }); }
   };
 }

@@ -1,8 +1,11 @@
 import test from "node:test";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import assert from "node:assert/strict";
 import { Block, Interface, JsonRpcProvider, Log, Network, encodeBytes32String, id, toBeHex, ZeroAddress, type BlockTag, type TransactionRequest } from "ethers";
 import { NATIVE_FACTORY_ABI, NATIVE_VAULT_ABI, EXECUTOR_ABI } from "../../../packages/fusion-read/src/nativeAbi.ts";
-import { decodeReadDeployment, type NativeDeployment } from "../../../backend/src/assets/deployment.ts";
+import { decodeReadDeployments, loadReadDeployments, type NativeDeployment } from "../../../backend/src/assets/deployment.ts";
 import { createNativeFusionReader, projectNative } from "../../../backend/src/assets/native.ts";
 const a = (digit: string): `0x${string}` => `0x${digit.repeat(40)}`;
 const token = a("1"), vault = a("2"), factory = a("3"), impl = a("4"), adapter = a("5"), executor = a("6"), guard = a("7"), custody = a("8"), manager = a("9");
@@ -42,11 +45,11 @@ class NativeProvider extends JsonRpcProvider {
   }
 }
 test("native manifest accepts supported and legacy read scopes, rejects invalid deposit models", () => {
-  assert.equal(decodeReadDeployment(manifest).kind, "ok");
-  assert.equal(decodeReadDeployment({ ...manifest, venue: "bankr" }).kind, "ok");
-  assert.equal(decodeReadDeployment({ schemaVersion: 2, defaultVenue: "clanker", deployments: { clanker: manifest } }).kind, "ok");
-  assert.equal(decodeReadDeployment({ ...manifest, issuanceModel: "native" }).kind, "error");
-  assert.equal(decodeReadDeployment({ ...manifest, contracts: { ...manifest.contracts, factory: ZeroAddress } }).kind, "error");
+  assert.equal(decodeReadDeployments(manifest).kind, "ok");
+  assert.equal(decodeReadDeployments({ ...manifest, venue: "bankr" }).kind, "ok");
+  assert.equal(decodeReadDeployments({ schemaVersion: 2, defaultVenue: "clanker", deployments: { clanker: manifest } }).kind, "ok");
+  assert.equal(decodeReadDeployments({ ...manifest, issuanceModel: "native" }).kind, "error");
+  assert.equal(decodeReadDeployments({ ...manifest, contracts: { ...manifest.contracts, factory: ZeroAddress } }).kind, "error");
 });
 test("native public reader preserves cash split, separate NAV, block and legacy read boundary", async () => {
   const provider = new NativeProvider();
@@ -129,4 +132,43 @@ test("native registry rows reach public discover and picker load at one cached r
       assert.deepEqual(discover.body.pages[0].rows[0].valuation, picker.body.pages[0].rows[0].valuation);
     }
   } finally { provider.destroy(); }
+});
+
+test("configured native, legacy and deposit factories keep distinct scopes with an embedded or sibling index", async t => {
+  const indexDeployment = { schemaVersion: 1, issuanceModel: "deposit", executionVersion: 2, chainId: 31337,
+    settlementToken: quote, deploymentBlock: 26, contracts: { factory: a("a"), implementation: impl, executor } };
+  const bankr = { ...manifest, venue: "bankr", contracts: { ...manifest.contracts, factory: a("b") } };
+  const bundle = { schemaVersion: 2, defaultVenue: "clanker", deployments: { clanker: manifest, bankr } };
+  const result = decodeReadDeployments({ ...bundle, indexDeployment });
+  assert.equal(result.kind, "ok");
+  assert.deepEqual(result.value.map(row => [row.kind, row.manifest.contracts.factory]),
+    [["native", factory], ["native", a("b")], ["deposit", a("a")]]);
+  const directory = await mkdtemp(path.join(tmpdir(), "fusion-deployments-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const file = path.join(directory, "deployment.json");
+  const sidecar = path.join(directory, "index-deployment.json");
+  await Promise.all([writeFile(file, JSON.stringify(bundle)), writeFile(sidecar, JSON.stringify(indexDeployment))]);
+  assert.deepEqual(await loadReadDeployments({ FUSION_DEPLOYMENT_FILE: file }), result);
+  await writeFile(sidecar, "invalid JSON");
+  assert.equal((await loadReadDeployments({ FUSION_DEPLOYMENT_FILE: file })).kind, "error");
+  assert.equal(decodeReadDeployments({ ...bundle, indexDeployment: { ...indexDeployment, chainId: 8453 } }).kind, "error");
+  assert.equal(decodeReadDeployments({ ...bundle, indexDeployment: { ...indexDeployment, contracts: manifest.contracts } }).kind, "error");
+  assert.equal(decodeReadDeployments({ ...bundle, deployments: { clanker: bankr } }).kind, "error");
+  assert.equal(decodeReadDeployments(indexDeployment).kind, "ok");
+});
+
+test("bundle default factory ordering stays explicit and embedded index takes precedence over a sibling", async t => {
+  const bankr = { ...manifest, venue: "bankr", contracts: { ...manifest.contracts, factory: a("b") } };
+  const bundle = { schemaVersion: 2, defaultVenue: "clanker", deployments: { bankr, clanker: manifest } };
+  const result = decodeReadDeployments(bundle);
+  assert.equal(result.kind, "ok");
+  assert.equal(result.value[0].manifest.contracts.factory, factory);
+  const indexDeployment = { schemaVersion: 1, issuanceModel: "deposit", executionVersion: 2, chainId: 31337,
+    settlementToken: quote, deploymentBlock: 26, contracts: { factory: a("a"), implementation: impl, executor } };
+  const directory = await mkdtemp(path.join(tmpdir(), "fusion-embedded-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const file = path.join(directory, "deployment.json");
+  await writeFile(file, JSON.stringify({ ...bundle, indexDeployment }));
+  await writeFile(path.join(directory, "index-deployment.json"), "unrelated malformed sibling");
+  assert.deepEqual(await loadReadDeployments({ FUSION_DEPLOYMENT_FILE: file }), decodeReadDeployments({ ...bundle, indexDeployment }));
 });

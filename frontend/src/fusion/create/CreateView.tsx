@@ -22,10 +22,10 @@ import {
   Youtube,
 } from "lucide-react";
 import { Alert, Input } from "@/src/ui";
-import { none, some, type CatalogQuery } from "@fusion/catalog-contracts";
+import { none, some, type CatalogQuery, type Option as Maybe } from "@fusion/catalog-contracts";
 import type { AssetDataValue } from "../assets/store";
 import { useAssetData } from "../assets/useAssetData";
-import { assetCandidateRegistry, assetPickerSources, assetViewQuery, type AssetDeploymentScope } from "../assets/views";
+import { assetCandidateRegistry, assetPickerQuery, type AssetDeploymentScope, type AssetViewQuery } from "../assets/views";
 import { assetDeployment } from "../assetTable/deployment";
 import { DEFAULT_ASSET_SORT, type AssetSort } from "../assetTable/sorts";
 import { SEARCH_DELAY_MS, useDebouncedValue } from "../assetTable/useDebouncedValue";
@@ -117,7 +117,7 @@ import { suggestTicker } from "./suggestTicker";
 
 /** Where picker candidates come from: the unified load API, or the pre-3.1 catalog for rollback. */
 type PickerData =
-  | { kind: "unified"; data: AssetDataValue; sort: AssetSort; setSort: (sort: AssetSort) => void }
+  | { kind: "unified"; data: AssetDataValue; queryKey: string; lookupQuery: Maybe<AssetViewQuery>; sort: AssetSort; setSort: (sort: AssetSort) => void }
   | { kind: "legacy"; catalog: CatalogDataValue; catalogQuery: CatalogQuery };
 
 interface PickerControls {
@@ -143,14 +143,17 @@ function UnifiedCreateView({ ctx, onBack, deployment }: { ctx: Ctx; onBack: () =
   const [dataScope, setDataScope] = useState<Exclude<PickerScope, "selected">>("all");
   const [sort, setSort] = useState<AssetSort>(DEFAULT_ASSET_SORT);
   const search = useDebouncedValue(query.trim(), query.trim() ? SEARCH_DELAY_MS : 0);
-  const assetQuery = assetViewQuery(deployment, "picker", search, assetPickerSources(dataScope), sort);
+  // Sources and order come from the picker destination; Trending is Clanker's provider ranking.
+  const assetQuery = assetPickerQuery(deployment, dataScope, search, sort);
   const data = useAssetData(assetQuery.kind === "ok" ? some(assetQuery.value) : none());
+  const lookup = assetPickerQuery(deployment, "all");
   const choose = (scope: PickerScope) => {
     setPickScope(scope);
     if (scope !== "selected") setDataScope(scope);
   };
   return <CreateFlow ctx={ctx} onBack={onBack} pickScope={pickScope} setPickScope={choose} query={query} setQuery={setQuery}
-    picker={{ kind: "unified", data, sort, setSort }} />;
+    picker={{ kind: "unified", data, queryKey: JSON.stringify(assetQuery.kind === "ok" ? assetQuery.value : dataScope),
+      lookupQuery: lookup.kind === "ok" ? some(lookup.value) : none(), sort, setSort }} />;
 }
 
 /** Rollback path (`NEXT_PUBLIC_UNIFIED_ASSET_DATA=false` or no configured deployment): the pre-3.1 catalog
@@ -940,7 +943,7 @@ function CreateFlow({ ctx, onBack, pickScope, setPickScope, query, setQuery, pic
               <div id="launch-assets">
                 <p className="mb-3 text-xs text-[#9BA19A]">Base constituent candidates from Clanker, Bankr, stock components and verified Fusion registries. Selection does not grant trading or vault eligibility.</p>
                 {picker.kind === "unified" ? (
-                  <AssetPicker ui={ui} data={picker.data} pickScope={pickScope} setPickScope={setPickScope} query={query} setQuery={setQuery}
+                  <AssetPicker ui={ui} data={picker.data} queryKey={picker.queryKey} lookupQuery={picker.lookupQuery} pickScope={pickScope} setPickScope={setPickScope} query={query} setQuery={setQuery}
                     sort={picker.sort} setSort={picker.setSort} selected={selectedRows} picks={form.picks.length} max={MAX_ASSETS}
                     attention={sectionBad("assets")} full={full} toggle={togglePick} blocked={settlementBlocked} />
                 ) : <>

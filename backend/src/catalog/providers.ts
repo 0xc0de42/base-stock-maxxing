@@ -2,9 +2,10 @@ import { isAddress, ZeroAddress } from "ethers";
 import { BASE_CLANKER_DEPLOYMENTS } from "../../../packages/catalog-domain/src/clanker-deployments";
 import { catalogRowSchema, err, none, ok, some, type CatalogQuery, type CatalogRow, type CatalogSource,
   type ObservationContext, type Option, type Result, type SourceWarning } from "@fusion/catalog-contracts";
-import { decodeProviderIdentity } from "../../../packages/catalog-domain/src/identity";
+import { decodeClankerIdentity, decodeProviderIdentity } from "../../../packages/catalog-domain/src/identity";
 
-export interface Candidate { row: CatalogRow; launchedAtMs: Option<number> }
+export interface LaunchHint { token: string; factory: string; txHash: string }
+export interface Candidate { launchHint?: LaunchHint; row: CatalogRow; launchedAtMs: Option<number> }
 export interface ProviderPage { rows: Candidate[]; next: Option<string>; fetchedAtMs: number }
 export type ProviderRead = (source: CatalogSource, query: CatalogQuery, cursor: Option<string>) => Promise<Result<ProviderPage, SourceWarning>>;
 const record = (value: unknown): Record<string, unknown> | undefined =>
@@ -76,7 +77,14 @@ export function decodeCandidate(source: CatalogSource, value: unknown, fetchedAt
     supplyValueUsd: supplyValueUsd === undefined ? missing : available({ amount: supplyValueUsd, unit: "USD" }),
     volume: volume === undefined || endMs === 0 ? missing : available({ amount: volume, unit: "USD", interval }),
     change: change === undefined || endMs === 0 ? missing : available({ amount: change, unit: "percentage-points", interval }), supply: missing });
-  return row.success ? ok({ row: row.data, launchedAtMs }) : err(warning(source));
+  if (!row.success) return err(warning(source));
+  if (source === "clanker" && typeof input.tx_hash === "string" && /^0x[0-9a-fA-F]{64}$/.test(input.tx_hash)) {
+    const launch = decodeClankerIdentity(input);
+    if (launch.kind === "some" && ["v0", "v1"].includes(launch.value.version)) {
+      return ok({ row: row.data, launchedAtMs, launchHint: { token: address, factory: launch.value.factory, txHash: input.tx_hash } });
+    }
+  }
+  return ok({ row: row.data, launchedAtMs });
 }
 
 /** Unsupported deployments are filtered; malformed identities and metrics still fail the page. */

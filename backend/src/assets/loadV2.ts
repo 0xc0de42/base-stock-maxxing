@@ -1,0 +1,173 @@
+import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
+import {
+  ASSET_BOOTSTRAP_PAGES, ASSET_DESTINATIONS, assetDestinationQuery, decodeAssetLoadRequestV2,
+  decodeAssetLoadWireHttpResponseV2, err, none, some, type AssetDestination, type AssetLoadError, type AssetLoadQuery,
+  type AssetLoadRequestV2, type AssetLoadWireHttpResponseV2, type AssetLoadWireResponseV2, type AssetRow, type AssetSource, type Result,
+} from "@fusion/catalog-contracts";
+import type { CollectionRead } from "./collection";
+import { failure, readAssetView, SNAPSHOT_TTL_MS } from "./load";
+import { anchorPage, createSnapshotStore, orderRevision, pages, stale } from "./loadSnapshots";
+
+const REPLY_BYTES = 8_000_000;
+const HYDRATION_LIMIT = 16;
+const RETRY_MS = 1_000;
+type Scope = AssetLoadQuery["scope"];
+type Bootstrap = Extract<AssetLoadWireResponseV2, { kind: "bootstrap" | "hydrate" }>;
+type Destination = Bootstrap["destinations"][AssetDestination];
+interface BootstrapJob {
+  token: string;
+  issued: boolean;
+  scope: Scope;
+  expiresAtMs: number;
+  deadline: number;
+  results: Map<AssetDestination, Result<string, AssetLoadError>>;
+  ready: Promise<void>;
+}
+
+function unavailable(sources: AssetSource[], reason: "invalid-data" | "upstream-failure" = "upstream-failure"): AssetLoadError {
+  return { code: "ASSETS_UNAVAILABLE", sources: sources.map(source => ({
+    source, status: "unavailable", reason: some(reason), fetchedAtMs: none(), enumeration: "unknown", refresh: "idle",
+  })) };
+}
+function reply(body: AssetLoadWireResponseV2): AssetLoadWireHttpResponseV2 {
+  const decoded = decodeAssetLoadWireHttpResponseV2({ status: 200, body });
+  if (decoded.kind === "error" || Buffer.byteLength(JSON.stringify(body)) > REPLY_BYTES) {
+    return failure(unavailable("query" in body ? body.query.filters.sources : assetDestinationQuery(body.scope, "all").filters.sources, "invalid-data"));
+  }
+  return decoded.value;
+}
+
+function within<T>(work: Promise<T>, ms: number, fallback: T): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => resolve(fallback), ms);
+    work.then(value => { clearTimeout(timer); resolve(value); }, error => { clearTimeout(timer); reject(error); });
+  });
+}
+
+function select(rows: AssetRow[], addresses: string[]): AssetRow[] {
+  const byAddress = new Map(rows.map(row => [row.identity.address.toLowerCase(), row]));
+  return addresses.flatMap(address => byAddress.get(address.toLowerCase()) ?? []);
+}
+
+/** Public read-only operations. Each server incarnation has independent revision ordering and cursor capabilities. */
+export function createAssetLoadServiceV2(read: CollectionRead, now: () => number = Date.now,
+  budgets = { readinessMs: 2_000, deadlineMs: 35_000 }) {
+  const epoch = randomUUID();
+  let sequence = 0;
+  const snapshots = createSnapshotStore(now);
+  const jobs = new Map<string, BootstrapJob>();
+  const inFlight = new Map<string, ReturnType<CollectionRead>>();
+  const collect: CollectionRead = (scope, sources, addresses) => {
+    const key = JSON.stringify([scope, sources, addresses]);
+    const running = inFlight.get(key);
+    if (running) return running;
+    const fallback = err(unavailable(sources ?? assetDestinationQuery(scope, "all").filters.sources));
+    if (inFlight.size >= 64) return Promise.resolve(fallback);
+    const work = within(Promise.resolve().then(() => read(scope, sources, addresses)).catch(() => fallback), budgets.deadlineMs, fallback)
+      .finally(() => inFlight.delete(key));
+    inFlight.set(key, work);
+    return work;
+  };
+
+  function start(scope: Scope): BootstrapJob {
+    for (const job of jobs.values()) {
+      if (job.results.size < ASSET_DESTINATIONS.length && job.deadline > now() && isDeepStrictEqual(job.scope, scope)) return job;
+    }
+    const oldest = jobs.keys().next();
+    if (jobs.size >= HYDRATION_LIMIT && !oldest.done) jobs.delete(oldest.value);
+    const job: BootstrapJob = { token: randomUUID(), scope, issued: false, results: new Map(), ready: Promise.resolve(),
+      deadline: now() + budgets.deadlineMs, expiresAtMs: now() + SNAPSHOT_TTL_MS };
+    jobs.set(job.token, job);
+    job.ready = Promise.all(ASSET_DESTINATIONS.map(async name => {
+      const query = assetDestinationQuery(scope, name);
+      const result = await readAssetView(collect, query);
+      if (!jobs.has(job.token) || job.results.has(name)) return;
+      job.results.set(name, now() >= job.deadline ? err(unavailable(query.filters.sources))
+        : result.kind === "error" ? result : snapshots.save(result.value));
+    })).then(() => undefined);
+    return job;
+  }
+
+  async function bootstrap(request: Extract<AssetLoadRequestV2, { kind: "bootstrap" | "hydrate" }>, sequence: number) {
+    const { scope, kind } = request;
+    const job = kind === "bootstrap" ? start(scope) : jobs.get(request.token);
+    if (!job || !isDeepStrictEqual(job.scope, scope)) return failure(stale);
+    if (kind === "bootstrap") await within(job.ready, budgets.readinessMs, undefined);
+    if (now() >= job.deadline) for (const name of ASSET_DESTINATIONS) {
+      if (!job.results.has(name)) job.results.set(name, err(unavailable(assetDestinationQuery(scope, name).filters.sources)));
+    }
+    if (job.results.size === ASSET_DESTINATIONS.length &&
+        [...job.results.values()].every(r => r.kind === "error" && r.error.code === "UNSUPPORTED_DEPLOYMENT")) {
+      jobs.delete(job.token);
+      return failure({ code: "UNSUPPORTED_DEPLOYMENT" });
+    }
+    const dictionary: Record<string, AssetRow> = {};
+    const get = (name: AssetDestination): Destination => {
+      const result = job.results.get(name);
+      if (!result) return { status: "pending" };
+      if (result.kind === "error") return { status: "failed", error: result.error };
+      const query = assetDestinationQuery(scope, name);
+      const snapshot = snapshots.get(result.value, query);
+      return snapshot ? { status: "ready", snapshot: pages(snapshot, 0, ASSET_BOOTSTRAP_PAGES[query.view], dictionary) }
+        : { status: "failed", error: stale };
+    };
+    const destinations = { discover: get("discover"), all: get("all"), trending: get("trending"), clanker: get("clanker"),
+      bankr: get("bankr"), stocks: get("stocks"), fusion: get("fusion"), selected: { status: "local" as const } };
+    const pending = job.results.size < ASSET_DESTINATIONS.length;
+    // Retain completed jobs only if a hydration token has actually been issued.
+    if (pending) job.issued = true;
+    if (!job.issued) jobs.delete(job.token);
+    return reply({ version: 2, kind, scope, epoch, sequence, destinations, dictionary,
+      hydration: pending ? some({ token: job.token, expiresAtMs: job.expiresAtMs, retryAfterMs: RETRY_MS }) : none() });
+  }
+
+  return async (input: unknown): Promise<AssetLoadWireHttpResponseV2> => {
+    const decoded = decodeAssetLoadRequestV2(input);
+    if (decoded.kind === "error") return failure({ code: "INVALID_QUERY" });
+    snapshots.prune();
+    for (const [id, job] of jobs) if (job.expiresAtMs <= now()) jobs.delete(id);
+    const request = decoded.value;
+    const common = { version: 2 as const, scope: "query" in request ? request.query.scope : request.scope, epoch, sequence: ++sequence };
+    if (request.kind === "bootstrap" || request.kind === "hydrate") return bootstrap(request, common.sequence);
+    if (request.kind === "lookup") {
+      const collection = await collect(request.scope, undefined, request.addresses);
+      if (collection.kind === "error") return failure(collection.error);
+      const { rows, sources, execution, launchHints } = collection.value;
+      const requested = new Set(request.addresses.map(address => address.toLowerCase()));
+      return reply({ ...common, kind: "lookup", rows: select(rows, request.addresses), sources, execution,
+        ...(launchHints ? { launchHints: launchHints.filter(hint => requested.has(hint.token.toLowerCase())) } : {}) });
+    }
+    const { query } = request;
+    const dictionary: Record<string, AssetRow> = {};
+    if (request.kind === "continue" || request.kind === "check") {
+      const snapshot = snapshots.get(request.snapshotId, query);
+      if (!snapshot) return failure(stale);
+      if (request.kind === "continue") {
+        const index = snapshot.cursors.indexOf(request.cursor);
+        return index < 0 ? failure(stale) : reply({ ...common, kind: "continue", dictionary, snapshot: pages(snapshot, index, request.count, dictionary) });
+      }
+      if (request.orderRevision !== snapshot.orderRevision || !snapshot.revisions.has(request.dataRevision) ||
+          select(snapshot.rows, request.addresses).length !== request.addresses.length) return failure(stale);
+      const current = await readAssetView(collect, query);
+      if (current.kind === "error") return failure(current.error);
+      const { execution, dataRevision, sources, rows } = current.value;
+      if (!isDeepStrictEqual(snapshot.execution, execution) || snapshots.get(request.snapshotId, query) !== snapshot) return failure(stale);
+      const order = orderRevision(current.value);
+      const status = order !== snapshot.orderRevision ? "replacement" : dataRevision === request.dataRevision ? "unchanged" : "metrics";
+      if (snapshot.revisions.size < 64) snapshot.revisions.add(dataRevision);
+      return reply({ ...common, kind: "check", query, snapshotId: request.snapshotId, execution, dataRevision, orderRevision: order,
+        sources, status, rows: status === "unchanged" ? [] : select(rows, request.addresses) });
+    }
+    const view = await readAssetView(collect, query);
+    if (view.kind === "error") return failure(view.error);
+    const saved = snapshots.save(view.value);
+    if (saved.kind === "error") return failure(saved.error);
+    const snapshot = snapshots.get(saved.value, query);
+    if (!snapshot) return failure(stale);
+    const start = request.kind === "refresh" ? anchorPage(snapshot.rows, request.anchors) : 0;
+    const count = request.kind === "refresh" ? 1 : ASSET_BOOTSTRAP_PAGES[query.view];
+    return reply({ ...common, kind: request.kind, dictionary, snapshot: pages(snapshot, start, count, dictionary) });
+  };
+}
+export type AssetLoadServiceV2 = ReturnType<typeof createAssetLoadServiceV2>;

@@ -4,6 +4,7 @@ import { testDouble } from "../../helpers/test-double.cts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { build } from "esbuild";
+import { createRequire } from "node:module";
 import {
   BigNumberish,
   BytesLike,
@@ -43,15 +44,17 @@ const module = {
   exports: {} as typeof import("../../../frontend/src/fusion/live/quickBuy.ts"),
 };
 Function(
+  "require",
   "module",
   "exports",
   bundled.outputFiles[0].text,
-)(module, module.exports);
+)(createRequire(import.meta.url), module, module.exports);
 const { runQuickBuy } = module.exports;
 
 const address = (number: BigNumberish) => getAddress(toBeHex(number, 20));
 const [usdc, target, router, account] = [1, 2, 3, 4].map(address);
 const erc = new Interface([
+  "event Approval(address indexed owner,address indexed spender,uint256 amount)",
   "function balanceOf(address) view returns(uint256)",
   "function allowance(address,address) view returns(uint256)",
   "function approve(address,uint256) returns(bool)",
@@ -80,6 +83,7 @@ interface FixtureOptions {
   issuance?: boolean;
   settlement?: boolean;
   changeAfterApproval?: boolean;
+  reorgAfterApproval?: boolean;
   revert?: boolean;
   settlementRevert?: boolean;
   changeAfterSettlement?: boolean;
@@ -87,6 +91,7 @@ interface FixtureOptions {
 }
 function fixture(options: FixtureOptions = {}) {
   let height = 10,
+    approvalReorged = false,
     current = true,
     allowance = options.allowance ?? 0n,
     collected = !options.settlement;
@@ -100,15 +105,23 @@ function fixture(options: FixtureOptions = {}) {
   const writes: WrittenTransaction[] = [],
     progress: QuickBuyProgress[] = [],
     quotes: number[] = [];
-  const manifest = { chainId: 31337, settlementToken: usdc };
+  const manifest = { chainId: 31337, settlementToken: usdc, contracts: { factory: router }, venue: "clanker" };
   const params = { token: target, account, amountIn: 25n, slippageBps: 100 };
   const provider = {
     getNetwork: async () => ({ chainId: 31337n }),
+    getTransactionCount: async () => writes.length,
+    getTransaction: async (hash: string) => {
+      const tx = writes.at(-1);
+      const replacement = hash === id("replacement") ? options.replacement : undefined;
+      return { ...tx, hash, chainId: 31337n, blockNumber: height, blockHash: id(String(height)), nonce: writes.length - 1,
+        ...(replacement === "cancelled" && { to: account, data: "0x" }),
+        ...(replacement === "replaced" && { data: "0x1234" }) };
+    },
     getBlock: async (number: string | number) => {
       if (number === "latest") number = height;
       return {
         number,
-        hash: id(String(number)),
+        hash: id(approvalReorged && number === 11 ? "approval reorg" : String(number)),
         timestamp: 1000 + Number(number),
       };
     },
@@ -174,8 +187,10 @@ function fixture(options: FixtureOptions = {}) {
   };
   let walletReads = 0;
   const signer = {
+    getAddress: async () => account,
     provider: options.walletCooldown
       ? {
+          getNetwork: provider.getNetwork,
           getBlock: async (number: string | number) => {
             if (++walletReads === 1)
               throw new Error(
@@ -201,6 +216,7 @@ function fixture(options: FixtureOptions = {}) {
       return {
         provider,
         hash,
+        nonce: writes.length - 1,
         wait: async () => {
           if (settling) {
             if (!options.settlementRevert) collected = true;
@@ -217,7 +233,7 @@ function fixture(options: FixtureOptions = {}) {
             if (options.changeAfterApproval) current = false;
           }
           const logs =
-            approving || settling
+            approving ? [{ address: usdc, ...erc.encodeEventLog("Approval", [account, router, params.amountIn]) }] : settling
               ? []
               : [
                   {
@@ -246,6 +262,7 @@ function fixture(options: FixtureOptions = {}) {
             from: account,
             to: tx.to,
             blockNumber: ++height,
+            blockHash: id(String(height)),
             logs,
           };
           if (settling && options.settlementRevert)
@@ -258,7 +275,7 @@ function fixture(options: FixtureOptions = {}) {
               code: "TRANSACTION_REPLACED",
               cancelled: options.replacement !== "repriced",
               reason: options.replacement,
-              receipt: { ...receipt, hash: id("replacement") },
+              receipt: { ...receipt, hash: id("replacement"), ...(options.replacement === "cancelled" && { to: account }) },
             };
           }
           if (!approving && options.revert)
@@ -293,7 +310,10 @@ function fixture(options: FixtureOptions = {}) {
           import("../../../frontend/src/fusion/live/backend.ts").LiveBackend
         >(backend),
         params,
-        (p) => progress.push(p),
+        (p) => {
+          progress.push(p);
+          if (options.reorgAfterApproval && p.kind === "approval" && p.stage === "success") approvalReorged = true;
+        },
         () => current,
       ),
   };
@@ -329,6 +349,12 @@ test("a changed wallet context or excessive price move after approval stops the 
     await assert.rejects(f.run(), message);
     assert.equal(f.writes.length, 1);
   }
+});
+
+test("an approval reorg after confirmation prevents the funded Quick Buy", async () => {
+  const f = fixture({ reorgAfterApproval: true });
+  await assert.rejects(f.run(), /Approval block changed/);
+  assert.equal(f.writes.length, 1);
 });
 
 test("sufficient allowance skips approval and concurrent clicks cannot submit another buy", async () => {

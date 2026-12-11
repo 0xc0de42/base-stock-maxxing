@@ -62,6 +62,11 @@ export function AssetDataStatus({ ui, data, className }: { ui: Ui; data: AssetDa
       {state.status === "failed" && state.error.code === "ASSETS_UNAVAILABLE" ? (
         <ul className={TEXT_MUTED}>{state.error.sources.map(source => <li key={source.source}>{healthLine(ui, source)}</li>)}</ul>
       ) : null}
+      {data.refreshAvailable ? (
+        <p role="status" className="flex flex-wrap items-center gap-x-2 text-[#D4D4D4]">
+          {ui.t("table.refreshOffer")}{" "}{refresh(ui.t("table.refreshOffer.action"))}
+        </p>
+      ) : null}
       {snapshot.kind === "some" ? (
         <div className={cx("flex flex-wrap items-center gap-x-3 gap-y-1", TEXT_DIM)}>
           <span role="status" aria-live="polite">

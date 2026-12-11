@@ -8,3 +8,7 @@ export * from "./asset.js";
 export * from "./load.js";
 
 export * from "./image.js";
+
+export * from "./loadV2.js";
+export * from "./requestMatching.js";
+export * from "./identity-origin.js";

@@ -40,7 +40,11 @@ Stop the process before deleting that directory to reset the disposable demo.
 Frontend uploaded metadata remains in frontend/.fusion-metadata/.
 
 Both modes default to http://127.0.0.1:3000, RPC http://127.0.0.1:8545,
-chain ID **31337**, currency ETH. To run both at once, give the host run
+chain ID **31337**, currency ETH. Uploaded identity metadata is shared
+with the backend. Both services use FUSION_IDENTITY_ORIGIN as the canonical
+metadata origin (default http://127.0.0.1:<DEMO_APP_PORT>), including uploads
+made while browsing via localhost. Set it before starting both services to override.
+To run both at once, give the host run
 separate ports: `DEMO_APP_PORT=13001 DEMO_RPC_PORT=18546 npm run demo:local`.
 Use the same environment overrides for verification. Wallets must use the
 matching RPC port. Add token contracts below to see their balances.

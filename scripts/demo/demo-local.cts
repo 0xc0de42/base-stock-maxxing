@@ -23,6 +23,8 @@ Object.assign(process.env, {
   BASE_RPC_URL: `http://127.0.0.1:${rpcPort}`,
   FRONTEND_URL: `http://127.0.0.1:${appPort}`,
   FUSION_DEPLOYMENT_FILE: path.join(state, "deployment.json"),
+  FUSION_IDENTITY_ORIGIN: process.env.FUSION_IDENTITY_ORIGIN || `http://127.0.0.1:${appPort}`,
+  FUSION_IDENTITY_DIRECTORY: path.join(frontend, ".fusion-metadata"),
   NEXT_TELEMETRY_DISABLED: "1",
 });
 type Service = ChildProcess & { done: Promise<void> };

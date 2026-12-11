@@ -3,6 +3,7 @@
   "files": [
     "aggregation.test",
     "asset-contracts.test",
+    "asset-load-v2.test",
     "asset-load.test",
     "backend.test",
     "catalog.test",
@@ -11,6 +12,7 @@
     "fusion-images.test",
     "native-aggregation.test",
     "refresh.test",
+    "registry.test",
     "standalone-http.test"
   ],
   "cases": [
@@ -150,6 +152,62 @@
     {
       "file": "asset-contracts.test",
       "name": "unified row fixtures preserve every observation state and all classifications",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "asset-load-v2.test",
+      "name": "real Node listener and Next proxy preserve both versions, bounded continuation and endpoint isolation",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "asset-load-v2.test",
+      "name": "v2 binds empty snapshots and revision checks to their execution context",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "asset-load-v2.test",
+      "name": "v2 bootstrap delivers fixed, shared destinations and rejects corrupt dictionaries",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "asset-load-v2.test",
+      "name": "v2 bounded watch updates survive missed revisions and preserve ordered snapshot observations",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "asset-load-v2.test",
+      "name": "v2 hydrates delayed sources once, preserving healthy destinations and scope during failures",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "asset-load-v2.test",
+      "name": "v2 lookup limits requested identities through the POST handler and same-origin proxy",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "asset-load-v2.test",
+      "name": "v2 stale cursors recover by neighbor at the correct batch after expiry or restart",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "asset-load-v2.test",
+      "name": "v2 stops hydration at its work deadline and ignores late completions",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -583,6 +641,20 @@
     },
     {
       "file": "native-aggregation.test",
+      "name": "bundle default factory ordering stays explicit and embedded index takes precedence over a sibling",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "native-aggregation.test",
+      "name": "configured native, legacy and deposit factories keep distinct scopes with an embedded or sibling index",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "native-aggregation.test",
       "name": "invalid registry rows are omitted and cyclic/unpriced backing is partial without fabricated NAV",
       "nesting": 0,
       "skip": false,
@@ -626,6 +698,83 @@
     {
       "file": "refresh.test",
       "name": "catalog polling pauses while hidden, bounds cadence and disposes scheduled work",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "registry.test",
+      "name": "a long provider-only read rechecks fork origin before publishing without a second caller",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "registry.test",
+      "name": "a previously blocked provider never delays the independent five-second registry refresh",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "registry.test",
+      "name": "cached source observations become stale at their original deadline without another provider read",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "registry.test",
+      "name": "configured valuation cadence gives twenty seconds refresh allowance before canonical prices become stale",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "registry.test",
+      "name": "exact lookup uses the provider address search and retains only scoped V0/V1 receipt locators",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "registry.test",
+      "name": "incremental partial valuation retains earlier canonical rows with original observations and expires them independently",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "registry.test",
+      "name": "pending valuation preserves verified identity, skips invalid bindings and never reports zero backing",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "registry.test",
+      "name": "recent registration refresh cannot extend an old valuation through a subsequent RPC outage",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "registry.test",
+      "name": "registry advances a bounded partial history instead of dropping older windows",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "registry.test",
+      "name": "registry deduplicates, skips covered ranges, retries gaps and rebuilds on restart",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "registry.test",
+      "name": "registry rewinds to a surviving checkpoint and rejects stale interior logs",
       "nesting": 0,
       "skip": false,
       "todo": false

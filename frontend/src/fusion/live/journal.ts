@@ -1,0 +1,140 @@
+import { err, ok, type Result } from "@fusion/catalog-contracts";
+import type { AbstractProvider } from "ethers";
+import type { IndexDeployment } from "../index/types";
+import type { Address, BlockRef, DeploymentManifest, PreparedAction, TransactionStatus } from "./types";
+import { hashValue } from "./units";
+
+export interface Reader { manifest: DeploymentManifest | IndexDeployment; provider: AbstractProvider }
+export type Step = PreparedAction["kind"] | "approval" | "reset" | "deposit" | "redeem" | "quickBuy";
+export interface ReviewedStep {
+  account: Address; review: string; step: Step; block: BlockRef; expiresAt: number;
+  call: { to: Address; data: string; value: bigint };
+  launch?: { share: Address; vault: Address };
+  fill?: { token: Address; input: bigint; minimum: bigint };
+}
+export type TrackingState = "unknown" | "pending" | "reorged" | TransactionStatus;
+export interface Entry extends Omit<ReviewedStep, "call"> {
+  id: string; scope: string; started: number; target: Address; dataHash: string; value: bigint;
+  nonceHint?: number; nonce?: number; hashes: string[]; status: TrackingState;
+  active?: string; mined?: BlockRef; poolId?: string;
+}
+
+const hash = (x: unknown): x is string => typeof x === "string" && /^0x[\da-f]{64}$/i.test(x);
+const address = (x: unknown): x is Address => typeof x === "string" && /^0x[\da-f]{40}$/i.test(x);
+const record = (x: unknown): x is Record<string, unknown> => typeof x === "object" && x !== null;
+const uint = (x: unknown): x is number => Number.isSafeInteger(x) && Number(x) >= 0;
+const block = (x: unknown): x is BlockRef => record(x) && uint(x.number) && uint(x.timestamp) && hash(x.hash);
+const steps = new Set<Step>(["create", "approval", "reset", "deposit", "redeem", "quickBuy", "depositQuote", "redeemQuote",
+  "depositInKind", "redeemInKind", "depositUsdt", "redeemUsdt", "poolBuy", "poolSell", "claimRevenue", "forwardRevenue",
+  "forwardNativeRevenue", "accumulate", "retire", "claimRewards"]);
+const states = ["unknown", "pending", "confirmed", "reorged", "reverted", "replaced", "cancelled"];
+export function validEntry(x: unknown): x is Entry {
+  return record(x) && hash(x.id) && hash(x.scope) && hash(x.review) && hash(x.dataHash) && address(x.account)
+    && address(x.target) && uint(x.started) && block(x.block) && uint(x.expiresAt)
+    && typeof x.value === "bigint" && x.value >= 0n && typeof x.step === "string" && Array.from(steps).some(v => v === x.step)
+    && typeof x.status === "string" && states.includes(x.status) && (x.active === undefined || hash(x.active))
+    && Array.isArray(x.hashes) && x.hashes.every(hash) && x.hashes.length <= 32
+    && (x.nonce === undefined || uint(x.nonce)) && (x.nonceHint === undefined || uint(x.nonceHint))
+    && (x.mined === undefined || block(x.mined)) && (x.poolId === undefined || hash(x.poolId))
+    && (x.launch === undefined || (record(x.launch) && address(x.launch.share) && address(x.launch.vault)))
+    && (x.fill === undefined || (record(x.fill) && address(x.fill.token) && typeof x.fill.input === "bigint"
+      && x.fill.input > 0n && typeof x.fill.minimum === "bigint" && x.fill.minimum > 0n));
+}
+
+/** Fork resets can reuse the chain ID and every contract address. Include the canonical deployment block. */
+export async function journalScope({ manifest, provider }: Reader, account: Address): Promise<string> {
+  const { chainId, contracts, settlementToken, deploymentBlock, executionVersion } = manifest;
+  const anchor = deploymentBlock === undefined ? undefined : await provider.getBlock(deploymentBlock);
+  if (deploymentBlock !== undefined && (!anchor?.hash || anchor.number !== deploymentBlock))
+    throw new Error("The RPC cannot verify this deployment block yet.");
+  return hashValue([chainId, contracts, settlementToken, deploymentBlock, anchor?.hash, executionVersion,
+    "issuanceModel" in manifest ? manifest.issuanceModel : manifest.venue, account.toLowerCase()]);
+}
+
+const table = "operations";
+let database: Promise<IDBDatabase> | undefined;
+function open(): Promise<IDBDatabase> {
+  if (!database) {
+    database = new Promise((resolve, reject) => {
+      const request = indexedDB.open("fusion.transaction-journal", 1);
+      request.onupgradeneeded = () => {
+        const store = request.result.createObjectStore(table, { keyPath: "id" });
+        store.createIndex("byScope", "scope");
+        // Only unresolved steps carry this key, including across tabs.
+        store.createIndex("active", "active", { unique: true });
+      };
+      request.onsuccess = () => {
+        request.result.onversionchange = () => { request.result.close(); database = undefined; };
+        resolve(request.result);
+      };
+      request.onerror = () => reject(request.error);
+      request.onblocked = () => reject(new Error("Transaction journal is blocked."));
+    });
+    database.catch(() => { database = undefined; });
+  }
+  return database;
+}
+
+const fallback = new WeakMap<AbstractProvider, Map<string, Entry>>();
+function memory(provider: AbstractProvider) {
+  let entries = fallback.get(provider);
+  if (!entries) { entries = new Map(); fallback.set(provider, entries); }
+  return entries;
+}
+/** Retain the display history plus all unresolved operations, regardless of age. */
+function expired(entries: Iterable<Entry>, scope: string): Entry[] {
+  return [...entries].filter(row => row.scope === scope && row.mined && !row.active)
+    .sort((a, b) => b.started - a.started).slice(50);
+}
+export type JournalIssue = { code: "DUPLICATE" | "UNAVAILABLE" };
+export async function saveEntry(provider: AbstractProvider, entry: Entry, mode: "claim" | "update" | "reject" = "update"):
+    Promise<Result<void, JournalIssue>> {
+  const cache = memory(provider);
+  if (mode === "claim" && [...cache.values()].some(v => v.id === entry.id || v.active === entry.active))
+    return err({ code: "DUPLICATE" });
+  if (mode === "reject") cache.delete(entry.id);
+  else cache.set(entry.id, structuredClone(entry));
+  if (entry.mined) for (const row of expired(cache.values(), entry.scope)) cache.delete(row.id);
+  try {
+    const db = await open();
+    const result = await new Promise<Result<void, JournalIssue>>((resolve) => {
+      const tx = db.transaction(table, "readwrite");
+      const store = tx.objectStore(table);
+      if (mode === "claim") store.add(entry);
+      else if (mode === "reject") store.delete(entry.id);
+      else store.put(entry);
+      if (entry.mined) {
+        const rows = store.index("byScope").getAll(entry.scope);
+        rows.onsuccess = () => {
+          const values: unknown[] = rows.result;
+          for (const row of expired(values.filter(validEntry), entry.scope)) store.delete(row.id);
+        };
+      }
+      tx.oncomplete = () => resolve(ok(undefined));
+      tx.onabort = () => resolve(err({ code: tx.error?.name === "ConstraintError" ? "DUPLICATE" : "UNAVAILABLE" }));
+    });
+    // A conflicting claim never owns the operation. A failed update, however,
+    // must retain its known hash/reorg evidence in memory for this tab.
+    if (result.kind === "ok" || (mode === "claim" && result.error.code === "DUPLICATE")) cache.delete(entry.id);
+    return result;
+  } catch { return err({ code: "UNAVAILABLE" }); }
+}
+
+export async function readEntries(provider: AbstractProvider, scope: string): Promise<Entry[]> {
+  const rows = new Map<string, Entry>();
+  if (typeof indexedDB !== "undefined") {
+    try {
+      const db = await open();
+      const stored = await new Promise<unknown[]>((resolve, reject) => {
+        const request = db.transaction(table, "readonly").objectStore(table).index("byScope").getAll(scope);
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      for (const row of stored) if (validEntry(row) && row.scope === scope) rows.set(row.id, row);
+    } catch (error) {
+      console.warn("Transaction history is temporarily unavailable.", error instanceof Error ? error.name : "storage");
+    }
+  }
+  for (const row of memory(provider).values()) if (row.scope === scope) rows.set(row.id, structuredClone(row));
+  return [...rows.values()].sort((a, b) => b.started - a.started);
+}

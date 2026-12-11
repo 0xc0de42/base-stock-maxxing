@@ -1,19 +1,20 @@
 import { isDeepStrictEqual } from "node:util";
 import { createHash } from "node:crypto";
-import { assetRowSchema, err, none, ok, some, type AssetLoadError, type AssetLoadQuery, type AssetRow, type AssetSourceHealth, type CatalogSource, type ExecutionContext, type Result } from "@fusion/catalog-contracts";
-import { createProviderReader, type ProviderRead, type Candidate } from "../catalog/providers";
-import { normalizeCatalog, mergeAssets, qualifyFreshness, markStale } from "./normalize";
+import { assetRowSchema, err, none, ok, some, type AssetLoadError, type AssetLoadQuery, type AssetRow, type AssetSource, type AssetSourceHealth, type CatalogSource, type ExecutionContext, type Result } from "@fusion/catalog-contracts";
+import { createProviderReader, type ProviderRead, type LaunchHint, type Candidate } from "../catalog/providers";
+import { normalizeCatalog, mergeAssets, qualifyFreshness, markStale, expireFusionObservations } from "./normalize";
 import type { FusionRead, FusionReadError, FusionCollection } from "./fusion";
-export interface AssetCollection { clankerRanking?: string[]; dataRevision: string; rows: AssetRow[]; sources: AssetSourceHealth[]; createdAtMs: number; execution: ExecutionContext; }
-export interface CollectionDeployment { deploymentId: string; chainId: 8453; execution: ExecutionContext; fusion: FusionRead; validateFusion?: (collection: FusionCollection) => Promise<boolean>; }
-export type CollectionRead = (scope: AssetLoadQuery["scope"]) => Promise<Result<AssetCollection, AssetLoadError>>;
-export const COLLECTION_TTL_MS = 15_000;
+export interface AssetCollection { launchHints?: LaunchHint[]; clankerRanking?: string[]; dataRevision: string; rows: AssetRow[]; sources: AssetSourceHealth[]; createdAtMs: number; execution: ExecutionContext; }
+export interface CollectionDeployment { deploymentId: string; chainId: 8453; execution: ExecutionContext; fusion: FusionRead; fusionFreshnessMs?: number; validateFusion?: (collection: FusionCollection) => Promise<boolean>; }
+export type CollectionRead = (scope: AssetLoadQuery["scope"], sources?: AssetSource[], addresses?: string[]) => Promise<Result<AssetCollection, AssetLoadError>>;
+export const COLLECTION_TTL_MS = 30_000;
+export const REGISTRY_TTL_MS = 5_000;
 export const SOURCE_STALE_RETENTION_MS = 300_000;
 export const COLLECTION_PROVIDER_PAGE_LIMIT = 16;
 export const COLLECTION_SCAN_BUDGET_MS = 20_000;
 export const COLLECTION_DEADLINE_MS = 35_000;
 /** Stop waiting at the deadline; adapters also receive a budget to stop scheduling work. */
-function withinDeadline<T>(operation: Promise<T>, signal: AbortSignal, fallback: T): Promise<T> {
+export function withinDeadline<T>(operation: Promise<T>, signal: AbortSignal, fallback: T): Promise<T> {
   if (signal.aborted) return Promise.resolve(fallback);
   return new Promise<T>((resolve, reject) => {
     const aborted = () => resolve(fallback);
@@ -21,99 +22,141 @@ function withinDeadline<T>(operation: Promise<T>, signal: AbortSignal, fallback:
     void operation.then(value => { signal.removeEventListener("abort", aborted); resolve(value); }, error => { signal.removeEventListener("abort", aborted); reject(error); });
   });
 }
-/** One bounded materialization per configured deployment, independent of view/filter/page. */
-export function createAssetCollection(deployments: readonly CollectionDeployment[], read: ProviderRead = createProviderReader(), now: () => number = Date.now, budgets = { scanMs: COLLECTION_SCAN_BUDGET_MS, deadlineMs: COLLECTION_DEADLINE_MS }): CollectionRead {
+type Slice = { rows: AssetRow[]; health: AssetSourceHealth; launchHints?: LaunchHint[]; fusion?: FusionCollection };
+const all: AssetSource[] = ["fusion", "clanker", "bankr", "stocks"];
+const unavailable = (source: AssetSource, invalid = false): Slice => ({ rows: [], health: {
+  source, status: "unavailable", reason: some(invalid ? "invalid-data" : "upstream-failure"),
+  fetchedAtMs: none(), enumeration: "unknown", refresh: "idle",
+} });
+
+/** Cache and coalesce each independent source. A blocked external feed never owns
+ * the registry's refresh deadline or prevents a Fusion-only response. */
+export function createAssetCollection(deployments: readonly CollectionDeployment[], read: ProviderRead = createProviderReader(),
+  now: () => number = Date.now, budgets = { scanMs: COLLECTION_SCAN_BUDGET_MS, deadlineMs: COLLECTION_DEADLINE_MS }): CollectionRead {
   if (deployments.length > 8) throw new Error("At most eight asset deployments may be configured");
-  const cache = new Map<string, { collection: AssetCollection; fusion: FusionCollection | undefined }>();
-  const previousSources = new Map<string, { candidates: Candidate[]; fetchedAtMs: number; retainedAtMs: number }>();
-  const pending = new Map<string, Promise<Result<AssetCollection, AssetLoadError>>>();
-  return async scope => {
+  const cache = new Map<string, { slice: Slice; until: number }>();
+  const retained = new Map<string, { slice: Slice; until: number }>();
+  const pending = new Map<string, Promise<Slice>>();
+  const views = new Map<string, { parts: Slice[]; value: AssetCollection }>();
+
+  async function external(deployment: CollectionDeployment, source: CatalogSource, scan: AbortSignal, deadline: AbortSignal,
+    search = ""): Promise<Slice> {
+    const visited = new Set<string>(), candidates: Candidate[] = [];
+    let cursor = none<string>(), fetchedAtMs = none<number>();
+    let enumeration: AssetSourceHealth["enumeration"] = "partial", failure: AssetSourceHealth["reason"] = none();
+    for (let page = 0; page < COLLECTION_PROVIDER_PAGE_LIMIT; page++) {
+      if (scan.aborted || deadline.aborted) { failure = some("upstream-failure"); break; }
+      const result = await withinDeadline(read(source, { sources: [source], search, sort: "interleaved-discovery", pageSize: 50, cursor: none() }, cursor), deadline,
+        err({ source, code: "SOURCE_UNAVAILABLE" as const, retryAtMs: none<number>() }));
+      if (result.kind === "error") {
+        failure = some(result.error.code === "SOURCE_INVALID_DATA" ? "invalid-data" : result.error.code === "SOURCE_RATE_LIMITED" ? "rate-limited" : "upstream-failure");
+        break;
+      }
+      fetchedAtMs = some(result.value.fetchedAtMs);
+      candidates.push(...result.value.rows.filter(c => !search || c.row.identity.address.toLowerCase() === search));
+      cursor = result.value.next;
+      if (cursor.kind === "none") { enumeration = "complete"; break; }
+      if (search) break;
+      if (visited.has(cursor.value)) { failure = some("invalid-data"); break; }
+      visited.add(cursor.value);
+    }
+    const rows: AssetRow[] = [], launchHints: LaunchHint[] = [];
+    for (const candidate of candidates.slice(0, 5000)) {
+      try {
+        rows.push(normalizeCatalog(candidate.row, deployment.deploymentId, deployment.execution, now()));
+        if (candidate.launchHint) launchHints.push(candidate.launchHint);
+      } catch { failure = some("invalid-data"); }
+    }
+    return { rows, launchHints, health: { source, status: failure.kind === "some" ? rows.length ? "stale" : "unavailable" : "healthy",
+      reason: failure, fetchedAtMs, enumeration: failure.kind === "some" ? "partial" : enumeration, refresh: "idle" } };
+  }
+
+  async function refresh(deployment: CollectionDeployment, source: AssetSource, key: string): Promise<Slice> {
+    const started = now();
+    const scan = AbortSignal.timeout(budgets.scanMs), deadline = AbortSignal.timeout(budgets.deadlineMs);
+    const valid = (collection: FusionCollection) => deployment.validateFusion
+      ? withinDeadline(deployment.validateFusion(collection).catch(() => false), deadline, false) : Promise.resolve(true);
+    const current = cache.get(key);
+    if (current && current.until > now() && (!current.slice.fusion || await valid(current.slice.fusion))) return current.slice;
+    const saved = retained.get(key);
+    const previous = saved && saved.until > now() ? saved.slice : undefined;
+    if (!previous) retained.delete(key);
+    let slice: Slice;
+    if (source === "fusion") {
+      const result = await withinDeadline<Result<FusionCollection, FusionReadError>>(deployment.fusion(scan), deadline, err({ code: "RPC_UNAVAILABLE" }));
+      if (result.kind === "ok" && isDeepStrictEqual(result.value.execution, deployment.execution)) {
+        const fusion = result.value;
+        slice = { rows: fusion.rows, fusion, health: { source, status: "healthy", reason: none(),
+          fetchedAtMs: some(fusion.fetchedAtMs), enumeration: fusion.enumeration, refresh: "idle" } };
+      } else if (result.kind === "error" && result.error.code === "RPC_UNAVAILABLE" &&
+          previous?.fusion && deployment.validateFusion && await valid(previous.fusion)) {
+        slice = { ...previous, rows: previous.rows.map(row => markStale(row, now())),
+          health: { ...previous.health, status: "stale", reason: some("upstream-failure"), enumeration: "partial" } };
+      } else {
+        retained.delete(key);
+        slice = unavailable(source, result.kind === "ok" || result.error.code === "RPC_INVALID_DATA");
+      }
+    } else {
+      slice = await external(deployment, source, scan, deadline);
+      if (slice.health.status !== "healthy" && previous) {
+        const rows = [...slice.rows, ...previous.rows.map(row => markStale(row, now()))];
+        slice = { rows, launchHints: slice.launchHints, health: { ...slice.health, status: rows.length ? "stale" : "unavailable",
+          fetchedAtMs: slice.health.fetchedAtMs.kind === "none" ? previous.health.fetchedAtMs : slice.health.fetchedAtMs } };
+      }
+    }
+    if (slice.health.status === "healthy") retained.set(key, { slice, until: now() + SOURCE_STALE_RETENTION_MS });
+    cache.set(key, { slice, until: started + (source === "fusion" || slice.health.status !== "healthy" ? REGISTRY_TTL_MS : COLLECTION_TTL_MS) });
+    return slice;
+  }
+
+  function sourceRead(deployment: CollectionDeployment, source: AssetSource): Promise<Slice> {
+    const key = deployment.deploymentId + ":" + source;
+    const running = pending.get(key);
+    if (running) return running;
+    const operation = refresh(deployment, source, key).catch(() => unavailable(source)).finally(() => pending.delete(key));
+    pending.set(key, operation);
+    return operation;
+  }
+
+  return async (scope, requested = all, addresses) => {
     const deployment = deployments.find(d => d.deploymentId === scope.deploymentId && d.chainId === scope.chainId);
     if (!deployment) return err({ code: "UNSUPPORTED_DEPLOYMENT" });
-    const running = pending.get(deployment.deploymentId); if (running) return running;
-    const operation = (async (): Promise<Result<AssetCollection, AssetLoadError>> => {
-      const scan = AbortSignal.timeout(budgets.scanMs), deadline = AbortSignal.timeout(budgets.deadlineMs);
-      const cached = cache.get(deployment.deploymentId);
-      if (cached && now() - cached.collection.createdAtMs < COLLECTION_TTL_MS) {
-        const valid = !cached.fusion || !deployment.validateFusion || await withinDeadline(
-          deployment.validateFusion(cached.fusion).catch(() => false), deadline, false);
-        if (valid) return ok(cached.collection);
-        cache.delete(deployment.deploymentId);
-      }
-      const fusionPromise = withinDeadline<Result<FusionCollection, FusionReadError>>(deployment.fusion(scan), deadline, err({ code: "RPC_UNAVAILABLE" }));
-      const providerResultsPromise = Promise.all((["clanker", "bankr", "stocks"] as const).map(async (source: CatalogSource) => {
-        let cursor = none<string>(), fetchedAtMs = none<number>();
-        const visited = new Set<string>(), candidates: Candidate[] = [];
-        let enumeration: AssetSourceHealth["enumeration"] = "partial", failure: AssetSourceHealth["reason"] = none();
-        for (let page = 0; page < COLLECTION_PROVIDER_PAGE_LIMIT; page++) {
-          if (scan.aborted) { failure = some("upstream-failure"); break; }
-          const result = await withinDeadline(read(source, { sources: [source], search: "", sort: "interleaved-discovery", pageSize: 50, cursor: none() }, cursor), deadline,
-            err({ source, code: "SOURCE_UNAVAILABLE" as const, retryAtMs: none<number>() }));
-          if (result.kind === "error") { failure = some(result.error.code === "SOURCE_INVALID_DATA" ? "invalid-data" : result.error.code === "SOURCE_RATE_LIMITED" ? "rate-limited" : "upstream-failure"); break; }
-          fetchedAtMs = some(result.value.fetchedAtMs);
-          candidates.push(...result.value.rows);
-          cursor = result.value.next;
-          if (cursor.kind === "none") { enumeration = "complete"; break; }
-          if (visited.has(cursor.value)) { failure = some("invalid-data"); break; }
-          visited.add(cursor.value);
-        }
-        return { source, candidates, fetchedAtMs, enumeration, failure };
-      }));
-      const [freshFusion, providerResults] = await Promise.all([fusionPromise, providerResultsPromise]);
-      let fusion = freshFusion;
-      let fusionStale = false;
-      if (freshFusion.kind === "error" && freshFusion.error.code !== "BLOCK_REPLACED" && cached?.fusion && deployment.validateFusion &&
-          now() - cached.fusion.fetchedAtMs < SOURCE_STALE_RETENTION_MS &&
-          await withinDeadline(deployment.validateFusion(cached.fusion).catch(() => false), deadline, false)) {
-        fusion = ok({ ...cached.fusion, rows: cached.fusion.rows.map(row => markStale(row, now())), enumeration: "partial" });
-        fusionStale = true;
-      }
-      // Provider observations keep their original context even when used in a fork-scoped collection.
-      const execution = fusion.kind === "ok" ? fusion.value.execution : deployment.execution;
-      let clankerRanking: string[] = [];
-      const rows: AssetRow[] = [], sources: AssetSourceHealth[] = [];
-      if (fusion.kind === "ok") {
-        rows.push(...fusion.value.rows);
-        sources.push({ source: "fusion", status: fusionStale ? "stale" : "healthy", reason: fusionStale ? some("upstream-failure") : none(), fetchedAtMs: some(fusion.value.fetchedAtMs), enumeration: fusion.value.enumeration, refresh: "idle" });
-      } else sources.push({ source: "fusion", status: "unavailable", reason: some(fusion.error.code === "RPC_INVALID_DATA" ? "invalid-data" : "upstream-failure"), fetchedAtMs: none(), enumeration: "unknown", refresh: "idle" });
-      for (const result of providerResults) {
-        let failure = result.failure;
-        const sourceKey = `${deployment.deploymentId}:${result.source}`;
-        const previous = previousSources.get(sourceKey);
-        if (previous && now() - previous.retainedAtMs >= SOURCE_STALE_RETENTION_MS) previousSources.delete(sourceKey);
-        const usable: Candidate[] = [], sourceRows: AssetRow[] = [];
-        for (const candidate of result.candidates.slice(0, 5000)) {
-          const normalized = (() => { try { return normalizeCatalog(candidate.row, deployment.deploymentId, execution, now()); } catch { return undefined; } })();
-          if (normalized) { sourceRows.push(normalized); usable.push(candidate); } else failure = some("invalid-data");
-        }
-        let fetchedAtMs = result.fetchedAtMs;
-        if (failure.kind === "some") {
-          const retained = previousSources.get(sourceKey);
-          if (retained) {
-            for (const candidate of retained.candidates) {
-              sourceRows.push(markStale(normalizeCatalog(candidate.row, deployment.deploymentId, execution, now()), now()));
-            }
-            if (fetchedAtMs.kind === "none") fetchedAtMs = some(retained.fetchedAtMs);
-          }
-        } else if (fetchedAtMs.kind === "some") {
-          previousSources.set(sourceKey, { candidates: structuredClone(usable), fetchedAtMs: fetchedAtMs.value, retainedAtMs: now() });
-        }
-        if (result.source === "clanker") clankerRanking = [...new Set(sourceRows.map(row => row.identity.address.toLowerCase()))];
-        rows.push(...sourceRows);
-        sources.push({ source: result.source, status: failure.kind === "some" ? sourceRows.length ? "stale" : "unavailable" : "healthy", reason: failure, fetchedAtMs,
-          enumeration: failure.kind === "some" ? "partial" : result.enumeration, refresh: "idle" });
-      }
-      sources.sort((a, b) => a.source.localeCompare(b.source));
-      if (sources.every(s => s.status === "unavailable") && rows.length === 0) return err({ code: "ASSETS_UNAVAILABLE", sources });
-      const normalized = mergeAssets(rows.map(row => qualifyFreshness(row, now())));
-      if (normalized.some(row => !assetRowSchema.safeParse(row).success || !isDeepStrictEqual(row.execution, execution))) return err({ code: "ASSETS_UNAVAILABLE", sources: sources.map(s => ({ ...s, status: "unavailable", reason: some("invalid-data") })) });
-      const createdAtMs = now();
-      const dataRevision = createHash("sha256").update(JSON.stringify({ scope, rows: normalized, sources, clankerRanking })).digest("hex");
-      const collection = { clankerRanking, dataRevision, rows: normalized, sources, createdAtMs, execution };
-      cache.set(deployment.deploymentId, { collection, fusion: fusion.kind === "ok" ? fusion.value : undefined });
-      return ok(collection);
-    })();
-    pending.set(deployment.deploymentId, operation);
-    try { return await operation; } finally { pending.delete(deployment.deploymentId); }
+    const selected = all.filter(source => requested.includes(source));
+    if (!selected.length || (addresses && (!addresses.length || addresses.length > 10 || addresses.some(a => !/^0x[0-9a-f]{40}$/i.test(a))))) return err({ code: "INVALID_QUERY" });
+    const keys = addresses?.map(a => a.toLowerCase());
+    const parts = await Promise.all(selected.map(async source => {
+      if (!keys || source === "fusion" || source === "stocks") return sourceRead(deployment, source);
+      // Exact lookups can reach beyond ranked discovery. Never enumerate sixteen pages per address.
+      const deadline = AbortSignal.timeout(Math.min(12_000, budgets.deadlineMs));
+      const slices = await Promise.all(keys.map(address => external(deployment, source, deadline, deadline, address).catch(() => unavailable(source))));
+      const rows = slices.flatMap(slice => slice.rows);
+      const failed = slices.find(slice => slice.health.status !== "healthy");
+      const health = { ...(failed ?? slices[0]).health, enumeration: "partial" as const };
+      if (failed && rows.length) health.status = "stale";
+      return { rows, launchHints: slices.flatMap(slice => slice.launchHints ?? []), health };
+    }));
+    const view = deployment.deploymentId + ":" + selected.join(",");
+    const existing = views.get(view);
+    // Requalify observations even inside a source cache TTL; time can make a cached mark stale.
+    const sources = parts.map(s => s.health).sort((a, b) => a.source.localeCompare(b.source));
+    if (sources.every(s => s.status === "unavailable")) return err({ code: "ASSETS_UNAVAILABLE", sources });
+    const rows = parts.flatMap(part => part.rows).filter(row => !keys || keys.includes(row.identity.address.toLowerCase()));
+    const normalized = mergeAssets(rows.map(row => qualifyFreshness(expireFusionObservations(row, now(), SOURCE_STALE_RETENTION_MS), now(), deployment.fusionFreshnessMs)));
+    const execution = deployment.execution;
+    if (normalized.some(row => !assetRowSchema.safeParse(row).success || !isDeepStrictEqual(row.execution, execution))) {
+      return err({ code: "ASSETS_UNAVAILABLE", sources: sources.map(s => unavailable(s.source, true).health) });
+    }
+    const clankerRanking = [...new Set(parts.find(s => s.health.source === "clanker")?.rows.map(row => row.identity.address.toLowerCase()))];
+    const dataRevision = createHash("sha256").update(JSON.stringify({ scope, execution, rows: normalized, sources, clankerRanking })).digest("hex");
+    const value: AssetCollection = { clankerRanking, dataRevision, rows: normalized, sources, createdAtMs: now(), execution };
+    if (keys) {
+      value.rows.sort((a, b) => keys.indexOf(a.identity.address.toLowerCase()) - keys.indexOf(b.identity.address.toLowerCase()));
+      const hints = parts.flatMap(slice => slice.launchHints ?? []).filter(h => keys.includes(h.token.toLowerCase()));
+      value.launchHints = [...new Map(hints.map(h => [h.token.toLowerCase(), h])).values()];
+    } else {
+      if (existing?.value.dataRevision === dataRevision) return ok(existing.value);
+      views.set(view, { parts, value });
+    }
+    return ok(value);
   };
 }

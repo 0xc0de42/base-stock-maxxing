@@ -1,5 +1,6 @@
 import { createServer, type Server } from "node:http";
 import { createConfiguredCollection } from "./assets/configured";
+import { createAssetLoadServiceV2 } from "./assets/loadV2";
 import { createAssetLoadService } from "./assets/load";
 import { createCatalogHandler } from "./catalog/service";
 import { createAssetLoadHandler, LOAD_BODY_LIMIT } from "./assets/http";
@@ -7,7 +8,7 @@ import { createAssetLoadHandler, LOAD_BODY_LIMIT } from "./assets/http";
 /** One service instance owns process-local snapshots and continuation checkpoints. */
 export function createCatalogServer(handler = createCatalogHandler(), loadHandler?: ReturnType<typeof createAssetLoadHandler>, trendingHandler?: ReturnType<typeof createAssetLoadHandler>): Server {
   const collection = createConfiguredCollection();
-  const load = loadHandler ?? createAssetLoadHandler(createAssetLoadService(collection));
+  const load = loadHandler ?? createAssetLoadHandler(createAssetLoadService(collection), "load", createAssetLoadServiceV2(collection));
   const trending = trendingHandler ?? createAssetLoadHandler(createAssetLoadService(collection), "trending");
   const server = createServer({ maxHeaderSize: 16_384 }, (request, response) => {
     const send = async () => {

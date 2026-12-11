@@ -1,6 +1,7 @@
 import { err, ok } from "@fusion/catalog-contracts";
 import { hostRead, hostSnapshot, validHostIdentity, validHostAddress } from "../live/hostReads";
 import { IndexReadCache } from "./readCache";
+import { resumeTransactions } from "../live/recovery";
 import { Contract, Interface } from "ethers";
 import type { Backend, Snapshot } from "../core";
 import type { Address, BlockRef, LiveMarket, LiveSnapshot, TokenMeta } from "../live/types";
@@ -84,6 +85,7 @@ export function indexOriginalHost(client: IndexClient, scope: string): IndexHost
   };
   return {
     mode: "live",
+    resumeTransactions(account) { resumeTransactions(client, account); },
     async loadShell(account, signal) {
       if (account !== undefined && !validHostAddress(account)) return err({ code: "INVALID_IDENTITY", message: "Invalid wallet address." });
       return hostRead(signal, async () => {

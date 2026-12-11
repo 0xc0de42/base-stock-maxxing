@@ -190,7 +190,7 @@ export async function verifyOriginalLaunch(backend: LiveBackend, plan: PreparedA
   const receipt = await backend.provider.getTransactionReceipt(result.hash);
   if (!receipt || receipt.hash !== result.hash || receipt.blockNumber !== result.blockNumber)
     throw new Error("Launch receipt is unavailable.");
-  await checkLaunchReceipt(backend, receipt, plan.binding.account, { vault: result.createdVault, token: result.createdToken,
+  return checkLaunchReceipt(backend, receipt, plan.binding.account, { transaction: plan.transaction, vault: result.createdVault, token: result.createdToken,
     assets: draft.basket.assets, amounts: draft.basket.amounts, executionRoutes: draft.basket.executionRoutes, seedShares: draft.seedShares,
     minCreatorShares: draft.minCreatorShares, maxSupply: nativePlan.launchConfig.maxSupply });
 }

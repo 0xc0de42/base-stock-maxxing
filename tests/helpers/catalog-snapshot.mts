@@ -22,6 +22,7 @@ export function catalogToken(asset: { token: string; name: string; symbol: strin
     identity: { chainId: 8453, address: asset.token },
     execution: { kind: "source-chain" },
     name: asset.name, symbol: asset.symbol, logoUrl: none(), provenance: [source],
+    creator: none(), launchedAtMs: none(), reportedChanges: [],
     price: { status: "unavailable", reason: "not-reported" },
     volume: { status: "unavailable", reason: "not-reported" },
     change: { status: "unavailable", reason: "not-reported" },

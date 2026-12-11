@@ -47,7 +47,7 @@ async function main() {
   }
   await hre.run("compile");
   const bundled = await frontendRequire("esbuild").build({
-    entryPoints: ["backend", "units", "valuation", "h0", "basketAndPool"].map(
+    entryPoints: ["backend", "units", "valuation", "h0", "basketAndPool", "quickBuy"].map(
       (name) => path.join(frontend, "src/fusion/live", `${name}.ts`),
     ),
     bundle: true,
@@ -668,6 +668,23 @@ async function main() {
   console.log(
     "PASS H0 registration → refresh fixture (local registry and PoolManager, mocked native launch).",
   );
+  // A settlement-only backing basket exercises the real funded Quick Buy
+  // issuance path without requiring a public quoter or external router.
+  const quickConfig = { ...config, symbol: "QUICK", salt: ethers.id("journal quick buy"),
+    deadline: BigInt((await ethers.provider.getBlock("latest")).timestamp + 1800) };
+  const quickVault = await factory.predictVault(owner.address, quickConfig.salt);
+  await factory.createVaultInKind({ assets: [quote.target], amounts: [1000n * Q], routes: [[]] }, quickConfig, revenue);
+  const quickShare = await (await ethers.getContractAt("FusionVault", quickVault)).token();
+  const { runQuickBuy } = moduleFrom(bundled.outputFiles.find((x: { path: string }) => x.path.endsWith("quickBuy.js")));
+  const cashBeforeQuick = await quote.balanceOf(user.address);
+  const quickResult = await runQuickBuy(backend, { account: user.address, token: quickShare, amountIn: 10n * Q, slippageBps: 100 });
+  assert.equal(quickResult.issuance, true);
+  assert.ok(quickResult.received > 0n);
+  assert.ok(cashBeforeQuick - await quote.balanceOf(user.address) <= 10n * Q);
+  assert.equal(cashBeforeQuick - await quote.balanceOf(user.address), quickResult.spent);
+  assert.equal(quickResult.refund, 10n * Q - quickResult.spent);
+  assert.equal(await quote.allowance(user.address, quickVault), 0n);
+  console.log("PASS funded Quick Buy issuance: bounded approval, fresh funded simulation and verified exact shares/refund.");
   const alteredNative = {
     ...nativeModule,
     prepareLaunch: async (ctx: VenueContext, d: LaunchDraft) => {

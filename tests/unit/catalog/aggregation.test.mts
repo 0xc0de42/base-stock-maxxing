@@ -175,7 +175,7 @@ test("failed refresh retains stale provider observations and expires the bounded
     return ok({ rows: source === "bankr" ? [bankr(1)] : [], next: none(), fetchedAtMs: time });
   }, () => time);
   const first = await collection(scope); assert.equal(first.kind, "ok");
-  failed = true; time += 16_000;
+  failed = true; time += 31_000;
   const fallback = await collection(scope); assert.equal(fallback.kind, "ok");
   if (first.kind === "ok" && fallback.kind === "ok") {
     const before = first.value.rows[0].valuation.primary, after = fallback.value.rows[0].valuation.primary;
@@ -217,7 +217,7 @@ test("Fusion refresh fallback requires canonical validation and keeps original b
     validateFusion: async () => valid,
   }], async () => ok({ rows: [], next: none(), fetchedAtMs: time }), () => time);
   const original = await collection(scope); assert.equal(original.kind, "ok");
-  failed = true; time += 16_000;
+  failed = true; time += 31_000;
   const retained = await collection(scope); assert.equal(retained.kind, "ok");
   if (retained.kind === "ok" && original.kind === "ok") {
     const before = original.value.rows[0].valuation.primary, after = retained.value.rows[0].valuation.primary;

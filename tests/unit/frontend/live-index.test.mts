@@ -129,6 +129,7 @@ test("execution rejects a changed wallet session before any provider or signer a
 });
 test("wallet change while approval is mined blocks the portfolio transaction", async () => {
   const erc = new Interface([
+    "event Approval(address indexed owner,address indexed spender,uint256 amount)",
     "function balanceOf(address) view returns(uint256)",
     "function allowance(address,address) view returns(uint256)",
     "function approve(address,uint256) returns(bool)",
@@ -136,27 +137,34 @@ test("wallet change while approval is mined blocks the portfolio transaction", a
   let active = true,
     approvalCalls = 0,
     portfolioCalls = 0;
+  const submitted = "0x" + "01".repeat(32);
+  const provider = {
+    getTransactionCount: async () => 3,
+    getNetwork: async () => ({ chainId: 31337n }),
+    getBlock: async (tag: BlockTag) => ({ ...block, number: typeof tag === "number" ? tag : block.number }),
+    getTransaction: async () => ({
+      hash: submitted, chainId: 31337n, from: A, to: USDC, blockNumber: block.number, blockHash: block.hash,
+      data: erc.encodeFunctionData("approve", [B, 100n]), value: 0n, nonce: 3,
+    }),
+  };
   const signer = {
-    provider: {
-      getTransactionReceipt: async () => {
-        active = false;
-        return { status: 1, logs: [] };
-      },
-    },
+    provider,
+    getAddress: async () => A,
     call: async (tx: { data: string; value?: BigNumberish }) => {
       const call = erc.parseTransaction(tx);
       return erc.encodeFunctionResult(call!.name, [
-        call!.name === "balanceOf" ? 1000n : 0n,
+        call!.name === "balanceOf" ? 1000n : call!.name === "approve" ? 1n : 0n,
       ]);
     },
     sendTransaction: async (tx: { data: string; value?: BigNumberish }) => {
       assert.equal(erc.parseTransaction(tx)!.name, "approve");
       approvalCalls++;
       return {
-        hash: "0x" + "01".repeat(32),
+        hash: submitted, nonce: 3,
         wait: async () => {
           active = false;
-          return { status: 1, logs: [] };
+          return { hash: submitted, status: 1, blockNumber: block.number, blockHash: block.hash, from: A, to: USDC,
+            logs: [{ address: USDC, ...erc.encodeEventLog("Approval", [A, B, 100n]) }] };
         },
       };
     },
@@ -164,6 +172,7 @@ test("wallet change while approval is mined blocks the portfolio transaction", a
   const client = new IndexClient(
     manifest,
     testDouble<import("ethers").JsonRpcProvider>({
+      ...provider,
       call: async () => {
         portfolioCalls++;
         return "0x";
@@ -171,9 +180,13 @@ test("wallet change while approval is mined blocks the portfolio transaction", a
     }),
   );
   client.checkQuote = async () => {};
+  const prepared = quote();
+  prepared.data = new Interface(["function depositQuote(uint256,uint256,uint256)"])
+    .encodeFunctionData("depositQuote", [prepared.shares, prepared.maxUsdc, prepared.binding.deadline]);
+  prepared.fingerprint = quoteFingerprint(prepared);
   await assert.rejects(
     client.execute(
-      quote(),
+      prepared,
       testDouble<import("ethers").Signer>(signer),
       () => {},
       () => active,

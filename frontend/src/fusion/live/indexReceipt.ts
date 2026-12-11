@@ -1,0 +1,59 @@
+import { Contract, Interface, type AbstractProvider, type TransactionReceipt, type TransactionResponse } from "ethers";
+import type { IndexDeployment } from "../index/types";
+import { INDEX_FACTORY_ABI, INDEX_VAULT_ABI } from "../index/abi";
+import { decodeExecutionRoute } from "./executionRoutes";
+import { asAddress, hashValue, sameAddress } from "./units";
+import type { LaunchEvidence } from "./launchReceipt";
+import type { Address } from "./types";
+
+const registry = new Interface(INDEX_FACTORY_ABI);
+const vault = new Interface(INDEX_VAULT_ABI);
+
+/** Match the initial funding event, since a later deposit in this block may already have changed the holdings. */
+export async function checkIndexLaunchReceipt(
+  reader: { provider: AbstractProvider; manifest: IndexDeployment },
+  receipt: TransactionReceipt, account: Address, predictedVault: Address, supplied?: TransactionResponse,
+): Promise<LaunchEvidence> {
+  const { provider, manifest } = reader, { factory } = manifest.contracts;
+  const at = { blockTag: receipt.blockNumber };
+  const tx = supplied ?? await provider.getTransaction(receipt.hash);
+  if (receipt.status !== 1 || !receipt.to || !sameAddress(receipt.to, factory) || !sameAddress(receipt.from, account)
+      || !tx || tx.hash !== receipt.hash || tx.blockHash !== receipt.blockHash || tx.blockNumber !== receipt.blockNumber
+      || !tx.to || !sameAddress(tx.to, factory) || !sameAddress(tx.from, account) || tx.chainId !== BigInt(manifest.chainId)
+      || tx.value !== 0n) throw new Error("Index launch transaction identity mismatch.");
+  const call = registry.parseTransaction({ data: tx.data });
+  if (call?.name !== "createPortfolio") throw new Error("Expected an index portfolio creation.");
+  const config = call.args[0];
+  const unique = (abi: Interface, name: string, address: Address) => {
+    const topic = abi.getEvent(name)?.topicHash;
+    const matches = receipt.logs.filter(l => sameAddress(l.address, address) && l.topics[0] === topic);
+    if (matches.length !== 1) throw new Error("A unique index launch event is required.");
+    return abi.decodeEventLog(name, matches[0].data, matches[0].topics);
+  };
+  const created = unique(registry, "PortfolioCreated", factory);
+  const deposited = unique(vault, "Deposited", predictedVault);
+  if (!sameAddress(created.creator, account) || !sameAddress(created.token, predictedVault)
+      || !sameAddress(created.vault, predictedVault) || created.spent <= 0n || created.spent > config.maxQuote
+      || created.shares !== created.spent * 10n ** 12n || !sameAddress(deposited.holder, account)
+      || deposited.shares !== created.shares || deposited.spentQuote !== created.spent
+      || hashValue(deposited.amounts) !== hashValue(config.amounts)) throw new Error("Index launch funding mismatch.");
+  const f = new Contract(factory, registry, provider);
+  const v = new Contract(predictedVault, vault, provider);
+  const [predicted, registered, owner, creator, parent, quote, executor, assets] = await Promise.all([
+    f.predictVault(account, config.salt, at), f.isVault(predictedVault, at), f.vaultOf(predictedVault, at),
+    v.creator(at), v.factory(at), v.settlementToken(at), v.executor(at), v.constituents(at),
+  ]);
+  if (!registered || !sameAddress(predicted, predictedVault) || !sameAddress(owner, predictedVault)
+      || !sameAddress(creator, account) || !sameAddress(parent, factory) || !sameAddress(quote, manifest.settlementToken)
+      || !sameAddress(executor, manifest.contracts.executor) || !assets.length || assets.length > 10
+      || hashValue(assets) !== hashValue(config.assets)) throw new Error("Index registration mismatch.");
+  const routes = await Promise.all(Array.from(assets, async asset => decodeExecutionRoute(await v.executionRoute(asset, at))));
+  if (routes.some((route, i) => hashValue(route) !== hashValue(decodeExecutionRoute(config.routes[i]))))
+    throw new Error("Index launch routes changed.");
+  const block = await provider.getBlock(receipt.blockNumber);
+  if (!block?.hash || block.hash !== receipt.blockHash) throw new Error("Index launch receipt block changed.");
+  return {
+    issuanceModel: "deposit", vault: asAddress(predictedVault), share: asAddress(predictedVault), factory, account,
+    chainId: manifest.chainId, hash: receipt.hash, block: { number: receipt.blockNumber, hash: block.hash, timestamp: block.timestamp },
+  };
+}

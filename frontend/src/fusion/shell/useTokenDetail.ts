@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type Address, type Backend, same, type Snapshot } from "../core";
 import type { HostReadError, HostReadResult, TokenSnapshotIdentity } from "../live/hostReads";
 import type { LiveMarket, LiveSnapshot } from "../live/types";
+import { subscribeLaunchEvidence } from "../live/launchReceipt";
 
 const DETAIL_POLL_MS = 15_000;
 
@@ -73,8 +74,26 @@ export function useTokenDetail(backend: Backend, identity: Option<TokenSnapshotI
     if (!scope.identity) return;
     scope.active = true;
     void refresh();
-    const timer = setInterval(() => { if (!scope.controller) void refresh(); }, DETAIL_POLL_MS);
+    const poll = () => {
+      if (!scope.controller && document.visibilityState !== "hidden" && navigator.onLine !== false) void refresh();
+    };
+    const timer = setInterval(poll, DETAIL_POLL_MS);
+    document.addEventListener("visibilitychange", poll);
+    window.addEventListener("online", poll);
+    const unsubscribe = subscribeLaunchEvidence(({ state, evidence }) => {
+      const target = scope.identity;
+      if (!target || scopeRef.current !== scope || target.address.toLowerCase() !== evidence.share.toLowerCase()
+        || !account || !same(account, evidence.account) || (target.chainId !== 8453 && target.chainId !== evidence.chainId)) return;
+      if (state === "reorged") {
+        scope.controller?.abort();
+        setState({ scope, value: { status: "loading" } });
+      }
+      void refresh();
+    });
     return () => {
+      unsubscribe();
+      document.removeEventListener("visibilitychange", poll);
+      window.removeEventListener("online", poll);
       scope.active = false;
       scope.controller?.abort();
       clearInterval(timer);

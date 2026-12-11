@@ -2,7 +2,8 @@
 
 The dedicated catalog service lives under `src/` and runs separately from Next.js.
 It owns versioned catalog provider fetching, aggregation, caching and HTTP serving.
-The frontend proxies same-origin `/api/v1/assets` and `/api/v1/health` to this process.
+The frontend proxies same-origin `/api/v1/load`, `/api/v1/assets`,
+`/api/v1/assets/trending` and `/api/v1/health` to this process.
 Legacy backend routes remain under `frontend/app/api/` and live transaction adapters
 remain under `frontend/src/fusion/live/server/`; this migration does not move those
 transaction responsibilities. See [catalog architecture](../docs/architecture/CATALOG-SERVER.md).
@@ -56,3 +57,12 @@ the first representable rate above 10% in tests.
 
 Backend architecture is documented under `docs/architecture/`. Current runtime
 tests and test inventories are documented in the root README.
+
+Public discovery uses [load v2](../docs/architecture/LOAD-V2-COMPATIBILITY.md)
+with bootstrap, hydration, replayable pages and revision polling. The unversioned
+load and dedicated Trending contracts remain supported. Each source refreshes
+independently; Fusion registration runs separately from valuation. The default
+valuation cadence is sixty seconds, configurable with
+`FUSION_VALUATION_INTERVAL_MS`. See [source refresh](../docs/architecture/SOURCE-REFRESH.md)
+for bounds, freshness and measured local RPC cost. This service does not yet
+provide WebSocket transport or additional Bankr history/stock pricing feeds.

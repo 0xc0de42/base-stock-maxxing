@@ -1,6 +1,6 @@
 import { open } from "node:fs/promises";
 import { join } from "node:path";
-import { assetImageSchema, none, some, type Option } from "@fusion/catalog-contracts";
+import { assetImageSchema, parseIdentityOrigin, none, some, type Option } from "@fusion/catalog-contracts";
 const INLINE_LIMIT = 256 * 1024, LOCAL_LIMIT = 5 * 1024 * 1024;
 export interface ImageContext { chainId: number; identityOrigin?: string; identityDirectory?: string; }
 export type ImageRead = (uri: unknown) => Promise<Option<string>>;
@@ -22,6 +22,7 @@ function parseMetadata(json: string, chainId: number): Option<string> {
 }
 /** No remote metadata fetches. Local identities require explicitly configured origin and directory. */
 export function createImageReader(context: ImageContext, now: () => number = Date.now): ImageRead {
+  const identityOrigin = parseIdentityOrigin(context.identityOrigin);
   const cache = new Map<string, { expires: number; image: Promise<Option<string>> }>();
   const read = async (uri: string): Promise<Option<string>> => {
     const prefix = "data:application/json,";
@@ -30,11 +31,11 @@ export function createImageReader(context: ImageContext, now: () => number = Dat
       try { return parseMetadata(decodeURIComponent(uri.slice(prefix.length)), context.chainId); }
       catch { return none(); }
     }
-    if (context.chainId !== 31337 || !context.identityOrigin || !context.identityDirectory) return none();
+    if (context.chainId !== 31337 || identityOrigin.kind === "error" || !context.identityDirectory) return none();
     let hash: string;
     try {
-      const url = new URL(uri), origin = new URL(context.identityOrigin);
-      if (!["http:", "https:"].includes(origin.protocol) || url.origin !== origin.origin || url.username || url.password || url.search || url.hash || !/^\/api\/identity\/[a-f0-9]{64}$/.test(url.pathname)) return none();
+      const url = new URL(uri);
+      if (url.origin !== identityOrigin.value || url.username || url.password || url.search || url.hash || !/^\/api\/identity\/[a-f0-9]{64}$/.test(url.pathname)) return none();
       hash = url.pathname.slice("/api/identity/".length);
     } catch { return none(); }
     try {

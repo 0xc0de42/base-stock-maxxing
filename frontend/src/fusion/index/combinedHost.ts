@@ -6,6 +6,7 @@ import { errorMessage } from "../live/units";
 /** Both models are read at the same verified block; legacy operations remain available. */
 export function combinedIndexHost(legacy: Backend, index: IndexHost): Backend {
   return { ...legacy,
+    resumeTransactions(account) { legacy.resumeTransactions?.(account); index.resumeTransactions?.(account); },
     async loadShell(account, signal) {
       if (!index.loadShell) return err({ code: "UNSUPPORTED", message: "Shell reads are unavailable." });
       return index.loadShell(account, signal);

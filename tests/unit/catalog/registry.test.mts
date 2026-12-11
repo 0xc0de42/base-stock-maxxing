@@ -1,0 +1,279 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { toBeHex, type AbstractProvider, type Log } from "ethers";
+import { none, ok } from "@fusion/catalog-contracts";
+import { testDouble } from "../../helpers/test-double.cts";
+import { createRegistry } from "../../../backend/src/assets/registry.js";
+import { createAssetCollection } from "../../../backend/src/assets/collection.js";
+import { createIdentityReader } from "../../../backend/src/assets/registration.js";
+import { decodeCandidate } from "../../../backend/src/catalog/providers.js";
+import { BASE_CLANKER_DEPLOYMENTS } from "../../../packages/catalog-domain/src/clanker-deployments.js";
+
+const factory = toBeHex(100, 20), topic = toBeHex(1000, 32);
+const scope = { chainId: 8453 as const, deploymentId: factory };
+const execution = { kind: "source-chain" as const };
+function chain() {
+  const forks = new Map<number, number>();
+  const hash = (n: number) => toBeHex(n + (forks.get(n) ?? 0), 32);
+  const header = (n: number) => ({ number: n, hash: hash(n) });
+  const ranges: [number, number][] = [];
+  const bad = new Set<number>();
+  let failing = false;
+  const provider = testDouble<AbstractProvider>({
+    async getBlock(n: number) { return header(n); },
+    async getLogs({ fromBlock: start, toBlock: end }: { fromBlock: number; toBlock: number }) {
+      ranges.push([start, end]);
+      if (failing) throw new Error("Transient read failure");
+      return [10, 12, 15].filter(n => n >= start && n <= end).flatMap(n => {
+        const log = testDouble<Log>({ address: factory, topics: [topic], blockNumber: n, index: 0, removed: false,
+          transactionHash: hash(n + 100), blockHash: bad.has(n) ? hash(n + 1) : hash(n), data: hash(n) });
+        return [log, log];
+      });
+    },
+  });
+  const reader = () => createRegistry(provider, factory, 10, topic, log => log.data);
+  return { reader, ranges, forks, hash, header, bad, fail: (value: boolean) => { failing = value; } };
+}
+
+test("registry deduplicates, skips covered ranges, retries gaps and rebuilds on restart", async () => {
+  const c = chain(), read = c.reader();
+  const [a, b] = await Promise.all([read(c.header(11)), read(c.header(11))]);
+  assert.deepEqual(a, b);
+  assert.equal(a.kind === "ok" && a.value.entries.length, 1);
+  assert.deepEqual(c.ranges, [[10, 11]]);
+  c.fail(true);
+  assert.deepEqual(await read(c.header(13)), { kind: "error", error: { code: "RPC_UNAVAILABLE" } });
+  c.fail(false);
+  const caughtUp = await read(c.header(16));
+  assert.equal(caughtUp.kind === "ok" && caughtUp.value.entries.length, 3);
+  assert.deepEqual(await c.reader()(c.header(16)), caughtUp);
+  assert.deepEqual(c.ranges, [[10, 11], [12, 13], [12, 16], [10, 16]]);
+});
+
+test("registry rewinds to a surviving checkpoint and rejects stale interior logs", async () => {
+  const c = chain(), read = c.reader();
+  await read(c.header(11));
+  await read(c.header(13));
+  await read(c.header(15));
+  c.forks.set(15, 500);
+  c.forks.set(13, 500);
+  c.forks.set(12, 500);
+  c.bad.add(12);
+  assert.deepEqual(await read(c.header(16)), { kind: "error", error: { code: "BLOCK_REPLACED" } });
+  c.bad.clear();
+  const result = await read(c.header(16));
+  assert.deepEqual(c.ranges.slice(-2), [[12, 16], [12, 16]]);
+  assert.deepEqual(result.kind === "ok" && result.value.entries.map(e => e.value), [c.hash(15), c.hash(12), c.hash(10)]);
+});
+
+test("a previously blocked provider never delays the independent five-second registry refresh", async () => {
+  let time = 1000, registryReads = 0, reads = 0;
+  const gate = Promise.withResolvers<void>();
+  const load = createAssetCollection([{ ...scope, execution, fusion: async () => {
+    registryReads++;
+    return ok({ rows: [], execution, fetchedAtMs: time, enumeration: "complete" });
+  } }], async source => {
+    reads++;
+    if (source === "clanker") await gate.promise;
+    return ok({ rows: [], next: none(), fetchedAtMs: time });
+  }, () => time);
+  const all = load(scope);
+  try {
+    const independent = await Promise.race([load(scope, ["fusion"]), new Promise<null>(resolve => setTimeout(() => resolve(null), 250))]);
+    assert.equal(independent?.kind, "ok");
+    time += 5_000;
+    await load(scope, ["fusion"]);
+    assert.equal(registryReads, 2);
+    assert.equal(reads, 3);
+  } finally { gate.resolve(); }
+  assert.equal((await all).kind, "ok");
+  assert.equal((await load(scope, ["bankr"])).kind, "ok");
+  assert.equal(reads, 3);
+});
+
+test("pending valuation preserves verified identity, skips invalid bindings and never reports zero backing", async () => {
+  const read = createIdentityReader<string>(factory);
+  const entries = [factory, toBeHex(5, 20)].map((value, i) => ({ value, id: String(i), blockNumber: 10 }));
+  let calls = 0;
+  const verify = async (address: string) => {
+    calls++;
+    if (address === factory) throw new Error("No registration");
+    return { address, creator: factory, name: "Pending", symbol: "P" };
+  };
+  const result = await read(entries, execution, verify);
+  assert.equal(result.partial, true);
+  assert.equal(result.rows.length, 1);
+  const [row] = result.rows;
+  assert.equal(row.valuation.primary.status, "unavailable");
+  assert.equal(row.extension.kind === "fusion" && row.extension.backing.status, "unavailable");
+  assert.deepEqual(await read(entries, execution, verify), result);
+  assert.equal(calls, 3);
+  assert.deepEqual(await read([], execution, verify), { rows: [], partial: false });
+});
+
+test("exact lookup uses the provider address search and retains only scoped V0/V1 receipt locators", async () => {
+  const deployment = BASE_CLANKER_DEPLOYMENTS.find(d => d.version === "v1");
+  assert.ok(deployment);
+  const candidate = (address: string) => {
+    const value = decodeCandidate("clanker", { chain_id: 8453, factory_address: deployment.factory, type: deployment.type,
+      contract_address: address, tx_hash: topic, name: "Candidate", symbol: "T" }, 20);
+    assert.equal(value.kind, "ok");
+    return value.value;
+  };
+  const requested = [toBeHex(10, 20), toBeHex(1, 20)];
+  const calls: string[] = [];
+  const read = createAssetCollection([{ ...scope, execution, fusion: async () => ok({ rows: [], execution, enumeration: "complete", fetchedAtMs: 20 }) }],
+    async (source, query) => {
+      calls.push(query.search);
+      return ok({ rows: [candidate(query.search), candidate(factory)], next: none(), fetchedAtMs: 20 });
+    }, () => 20);
+  const result = await read(scope, ["clanker"], requested);
+  assert.equal(result.kind, "ok");
+  assert.deepEqual(calls, requested);
+  assert.deepEqual(result.value.rows.map(r => r.identity.address.toLowerCase()), requested);
+  assert.deepEqual(result.value.launchHints?.map(h => h.token.toLowerCase()), requested);
+});
+
+test("cached source observations become stale at their original deadline without another provider read", async () => {
+  let time = 50_000, calls = 0;
+  const token = toBeHex(7, 20);
+  const candidate = decodeCandidate("bankr", { tokenAddress: token, chain: "base", provider: "bankr_v4", poolId: topic,
+    name: "Token", symbol: "T", market: { priceUsd: 1 } }, 1_000);
+  assert.equal(candidate.kind, "ok");
+  const read = createAssetCollection([{ ...scope, execution, fusion: async () => ok({ rows: [], execution, enumeration: "complete", fetchedAtMs: time }) }],
+    async () => { calls++; return ok({ rows: [candidate.value], next: none(), fetchedAtMs: 1_000 }); }, () => time);
+  const initial = await read(scope, ["bankr"]);
+  assert.equal(initial.kind, "ok");
+  assert.equal(initial.value.rows[0].valuation.primary.status, "available");
+  time = 62_000;
+  const later = await read(scope, ["bankr"]);
+  assert.equal(later.kind, "ok");
+  const price = later.value.rows[0].valuation.primary;
+  assert.equal(price.status, "stale");
+  assert.equal(price.context.fetchedAtMs, 1_000);
+  assert.equal(calls, 1);
+  assert.notEqual(initial.value.dataRevision, later.value.dataRevision);
+});
+
+test("incremental partial valuation retains earlier canonical rows with original observations and expires them independently", async () => {
+  const { publicRegistry } = await import("../../../backend/src/assets/registration.js");
+  const identities = createIdentityReader<string>(factory);
+  const tokens = [toBeHex(7, 20), toBeHex(8, 20)];
+  const identity = await identities(tokens.map((value, i) => ({ id: String(i), blockNumber: 10, value })), execution,
+    async address => ({ address, name: "Basket", symbol: "B", creator: factory }));
+  let time = 1_000, pass = 0;
+  const read = publicRegistry(async (_signal, phase) => {
+    if (phase === "registry") return ok({ rows: identity.rows, execution, enumeration: "complete", fetchedAtMs: time });
+    const row = structuredClone(identity.rows[pass++ === 0 ? 0 : 1]);
+    row.metadata.image = { kind: "some", value: "https://example.test/valued.png" };
+    return ok({ rows: [row], execution, enumeration: "partial", fetchedAtMs: time });
+  }, async () => true, () => time, 500, 15_000);
+  await read();
+  await new Promise<void>(resolve => setImmediate(resolve));
+  time += 15_000;
+  await read();
+  await new Promise<void>(resolve => setImmediate(resolve));
+  const combined = await read();
+  assert.equal(combined.kind, "ok");
+  assert.deepEqual(combined.value.rows.map(row => row.metadata.image.kind), ["some", "some"]);
+  time = 302_000;
+  const expired = await read();
+  assert.equal(expired.kind, "ok");
+  assert.equal(expired.value.rows[0].metadata.image.kind, "none");
+});
+
+test("registry advances a bounded partial history instead of dropping older windows", async () => {
+  const c = chain(), read = c.reader();
+  const head = c.header(150_000);
+  const first = await read(head);
+  assert.equal(first.kind, "ok");
+  assert.equal(first.value.enumeration, "partial");
+  assert.equal(c.ranges.length, 64);
+  const second = await read(head);
+  assert.equal(second.kind, "ok");
+  assert.equal(second.value.enumeration, "complete");
+  assert.equal(second.value.entries.length, 3);
+  assert.equal(c.ranges[64][0], 128_010);
+});
+
+test("configured valuation cadence gives twenty seconds refresh allowance before canonical prices become stale", async () => {
+  const { publicRegistry } = await import("../../../backend/src/assets/registration.js");
+  const { projectFusion } = await import("../../../backend/src/assets/fusion.js");
+  const { valuationInterval } = await import("../../../backend/src/assets/configured.js");
+  assert.deepEqual(valuationInterval(undefined), ok(60_000));
+  assert.deepEqual(valuationInterval("15000"), ok(15_000));
+  for (const invalid of ["14999", "120001", "1e5", "", 60_000]) assert.equal(valuationInterval(invalid).kind, "error");
+  let time = 1_000, passes = 0;
+  const gate = Promise.withResolvers<void>();
+  const row = projectFusion({ address: factory, creator: factory, name: "Basket", symbol: "B", supply: 10n ** 18n,
+    backing: { amount: 1_000_000n, valued: 1, total: 1 }, block: { number: 10, hash: topic, timestamp: 1 },
+    fetchedAtMs: time, execution, deploymentId: factory });
+  const pending = structuredClone(row);
+  pending.valuation.primary = { status: "unavailable", reason: "not-reported" };
+  const read = publicRegistry(async (_signal, phase) => {
+    if (phase === "registry") return ok({ rows: [pending], execution, enumeration: "complete", fetchedAtMs: time });
+    if (++passes > 1) await gate.promise;
+    return ok({ rows: [row], execution, enumeration: "complete", fetchedAtMs: 1_000 });
+  }, async () => true, () => time);
+  try {
+    await read();
+    await new Promise<void>(resolve => setImmediate(resolve));
+    time = 60_999;
+    await read();
+    assert.equal(passes, 1);
+    time = 61_000;
+    const refreshing = await read();
+    assert.equal(passes, 2);
+    assert.equal(refreshing.kind, "ok");
+    assert.equal(refreshing.value.rows[0].valuation.primary.status, "available");
+    time = 81_000;
+    const boundary = await read();
+    assert.equal(boundary.kind, "ok");
+    assert.equal(boundary.value.rows[0].valuation.primary.status, "available");
+    time++;
+    const delayed = await read();
+    assert.equal(delayed.kind, "ok");
+    const price = delayed.value.rows[0].valuation.primary;
+    assert.equal(price.status, "stale");
+    assert.equal(price.context.fetchedAtMs, 1_000);
+    time = 301_001;
+    const expired = await read();
+    assert.equal(expired.kind, "ok");
+    assert.equal(expired.value.rows[0].valuation.primary.status, "unavailable");
+  } finally { gate.resolve(); }
+});
+
+test("a long provider-only read rechecks fork origin before publishing without a second caller", async () => {
+  const { forkScopedCollection } = await import("../../../backend/src/assets/configured.js");
+  let time = 0, hash = toBeHex(1, 32), polls = 0;
+  const read = forkScopedCollection({ chainId: 31337, deploymentBlock: 1, deploymentId: factory }, async () => {
+    polls++; return { chainId: 31337n, number: 1, hash };
+  }, execution => async () => {
+    time = 10_000;
+    hash = toBeHex(2, 32);
+    return ok({ dataRevision: "old", rows: [], sources: [], createdAtMs: 0, execution });
+  }, () => time);
+  const result = await read(scope, ["stocks"]);
+  assert.equal(polls, 2);
+  assert.deepEqual(result, { kind: "error", error: { code: "STALE_CURSOR" } });
+});
+
+test("recent registration refresh cannot extend an old valuation through a subsequent RPC outage", async () => {
+  const { projectFusion } = await import("../../../backend/src/assets/fusion.js");
+  let time = 299_000, unavailable = false;
+  const row = projectFusion({ address: factory, creator: factory, name: "Basket", symbol: "B", supply: 10n ** 18n,
+    backing: { amount: 1_000_000n, valued: 1, total: 1 }, block: { number: 10, hash: topic, timestamp: 1 },
+    fetchedAtMs: 1_000, execution, deploymentId: factory });
+  const read = createAssetCollection([{ ...scope, execution, validateFusion: async () => true,
+    fusion: async () => unavailable ? { kind: "error", error: { code: "RPC_UNAVAILABLE" } }
+      : ok({ rows: [row], execution, enumeration: "complete", fetchedAtMs: time }),
+  }], async () => ok({ rows: [], next: none(), fetchedAtMs: time }), () => time);
+  await read(scope, ["fusion"]);
+  time = 305_000;
+  unavailable = true;
+  const fallback = await read(scope, ["fusion"]);
+  assert.equal(fallback.kind, "ok");
+  assert.equal(fallback.value.rows.length, 1);
+  assert.equal(fallback.value.rows[0].valuation.primary.status, "unavailable");
+  assert.equal(fallback.value.sources[0].status, "stale");
+});

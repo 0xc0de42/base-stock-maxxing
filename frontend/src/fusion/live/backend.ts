@@ -14,7 +14,8 @@ import { usdtInterface, verifyUsdtRoute } from "./usdt";
 import { resolveRegisteredBacking } from "./registeredBacking";
 import { BASE_POOL_MANAGER, readSpotValuation, readV4SpotStates, registeredLaunchSpot, spotRatioForRoute, storedV3Spot, type SpotRatio } from "./valuation";
 import { RegistryDiscovery, type RegistryMarket } from "./discovery";
-import { confirmedTransaction } from "./confirmation";
+import { trackedTransaction } from "./recovery";
+import { reviewAction } from "./review";
 import { asAddress, errorMessage, hashValue, minOutput, requireRaw, sameAddress } from "./units";
 import type {
   ActionRequest, Address, ApprovalRequirement, Basket, BlockRef, DeploymentManifest, ExecutionResult,
@@ -49,6 +50,19 @@ export class LiveBackend {
   private plans = new Map<string, PreparedAction>();
   private executed = new Set<string>();
   private writing = false;
+  private readonly approvalBlocks = new Map<Address, { number: number; hash: string }>();
+  private async requireApprovalState(account: Address, block: BlockRef): Promise<void> {
+    const floor = this.approvalBlocks.get(account);
+    if (!floor) return;
+    if (block.number < floor.number) throw new Error("Approval RPC is behind the confirmed receipt. Retry the review shortly.");
+    const canonical = await this.provider.getBlock(floor.number);
+    if (!canonical?.hash) throw new Error("Approval block is unavailable. Retry the review shortly.");
+    if (canonical.hash !== floor.hash) {
+      this.approvalBlocks.delete(account);
+      this.plans.clear();
+      throw new Error("Approval block changed. Review the allowance again.");
+    }
+  }
 
   constructor(manifest: DeploymentManifest, provider: AbstractProvider, resolveSigner: SignerResolver, venue?: VenueAdapter, deployments: DeploymentManifest[] = [manifest]) {
     if (![8453, 31337].includes(manifest.chainId)) throw new Error("Only Base or explicit local development deployments are supported");
@@ -415,6 +429,7 @@ export class LiveBackend {
   private async prepare(account: Address, request: ActionRequest, options: {ttlSeconds?:number}, quoteOnly: boolean): Promise<PreparedAction> {
     const who = asAddress(account); if (who === ZeroAddress) throw new Error("Connect a wallet before preparing an action");
     const r = clone(request), block = await this.block(); await this.validateDeployment(block);
+    await this.requireApprovalState(who, block);
     const m = await this.market(r.vault, block, who), v = new Contract(m.vault, VAULT_ABI, this.provider), at = {blockTag:block.number};
     const ttl = options.ttlSeconds ?? 300;
     if (!Number.isSafeInteger(ttl) || ttl < 30 || ttl > 1800) throw new Error("Plan lifetime must be 30 to 1800 seconds");
@@ -544,6 +559,7 @@ export class LiveBackend {
     if(who===ZeroAddress)throw new Error("Connect a wallet before preparing a launch");
     const native=await this.venue.prepareLaunch({provider:this.provider,manifest:this.manifest,account:who,block:current,deployments:this.deployments},requested);
     const block=native.block,configuration=native.launchConfig;
+    await this.requireApprovalState(who, block);
     if(native.venue!==this.manifest.venue||native.chainId!==this.manifest.chainId||!sameAddress(native.factory,this.manifest.contracts.factory)
       ||!sameAddress(native.creator,who))throw new Error("Native preparation belongs to a different creator, chain or deployment");
     const nativeBlock=await this.provider.getBlock(block.number);
@@ -631,6 +647,7 @@ export class LiveBackend {
   private async fresh(plan:PreparedAction):Promise<BlockRef>{
     if(plan.binding.chainId!==this.manifest.chainId||!sameAddress(plan.binding.factory,this.manifest.contracts.factory))throw new Error("Plan deployment mismatch");
     const block=await this.block();
+    await this.requireApprovalState(plan.binding.account, block);
     if(block.timestamp>=plan.binding.expiresAt)throw new Error("Plan expired; prepare a fresh quote");
     await this.unchanged(plan.binding.block);await this.validateDeployment(block);
     if (plan.kind === "create" && plan.draft) {
@@ -664,8 +681,9 @@ export class LiveBackend {
     if(this.writing)throw new Error("Another wallet operation is in progress");
     const plan=this.stored(input);this.writing=true;
     try{
-      onProgress?.({stage:"validating"});const block=await this.fresh(plan);await this.signerFor(plan);
-      if(plan.blockers.length)throw new Error(plan.blockers.map(x=>x.message).join("; "));
+      onProgress?.({stage:"validating"});await this.fresh(plan);await this.signerFor(plan);
+      const review = reviewAction(plan);
+      if (review.kind !== "approvalRequired") throw new Error("Review an operation requiring a bounded approval first.");
       for(const requirement of plan.approvals){
         let signer=await this.signerFor(plan);const token=new Contract(requirement.token.address,ERC20_ABI,signer);
         const balance=await token.balanceOf(plan.binding.account);if(balance<requirement.amount)throw new Error(`Insufficient ${requirement.token.symbol} balance`);
@@ -676,18 +694,26 @@ export class LiveBackend {
         for(const value of values){
           await this.fresh(plan);signer=await this.signerFor(plan);
           const contract=new Contract(requirement.token.address,ERC20_ABI,signer);
-          await contract.approve.staticCall(requirement.spender,value);
-          onProgress?.({stage:"approving",token:requirement.token.address,message:`Approve ${requirement.token.symbol} for the reviewed amount`});
-          const tx=await contract.approve(requirement.spender,value,{chainId:plan.binding.chainId});
-          onProgress?.({stage:"approval_confirming",hash:tx.hash,token:requirement.token.address});
-          const receipt=await confirmedTransaction(tx,p=>onProgress?.({...p,token:requirement.token.address}));
-          onProgress?.({stage:"success",hash:receipt.hash,token:requirement.token.address,transactionStatus:"confirmed",
-            ...(receipt.hash!==tx.hash?{replacedHash:tx.hash}:{}),message:"Token approval confirmed."});
+          const reviewed = review.steps.some(s => sameAddress(s.token, requirement.token.address)
+            && sameAddress(s.spender, requirement.spender) && s.amount === value);
+          if (!reviewed || !await contract.approve.staticCall(requirement.spender,value))
+            throw new Error("Approval changed or failed simulation. Prepare a new review.");
+          onProgress?.({stage:"approving",token:requirement.token.address,message:value === 0n ? "Reset the existing allowance."
+            : `Approve ${requirement.token.symbol} for the reviewed amount`});
+          const call = { to: requirement.token.address, value: 0n, data: contract.interface.encodeFunctionData("approve", [requirement.spender, value]) };
+          const receipt = await trackedTransaction(this, { ...plan.binding, review: plan.id, step: value === 0n ? "reset" : "approval", call },
+            signer, p => onProgress?.({ ...p, token: requirement.token.address }));
+          this.approvalBlocks.set(plan.binding.account, { number: receipt.blockNumber, hash: receipt.blockHash });
+          const head = await this.block();
+          await this.requireApprovalState(plan.binding.account, head);
+          const allowanceAtHead = await new Contract(call.to, ERC20_ABI, this.provider).allowance(plan.binding.account, requirement.spender, { blockTag: head.number });
+          if (allowanceAtHead !== value) throw new Error("Approval did not establish the reviewed allowance.");
+          await this.unchanged(head);
+          onProgress?.({stage:"success",hash:receipt.hash,token:requirement.token.address,transactionStatus:"confirmed",message:"Token approval confirmed."});
         }
         allowance=await token.allowance(plan.binding.account,requirement.spender);
         if(allowance<requirement.amount)throw new Error("Approval did not establish the requested allowance");
       }
-      void block;
       // Any subsequent funded operation must be prepared from post-approval state.
       this.plans.delete(plan.id);
       onProgress?.({stage:"success",message:"Approval confirmed. Prepare and review a fresh quote before executing."});
@@ -696,7 +722,7 @@ export class LiveBackend {
   async execute(input:PreparedAction,onProgress?:(progress:Progress)=>void):Promise<ExecutionResult>{
     if(this.writing)throw new Error("Another wallet operation is in progress");
     const plan=this.stored(input);
-    if(plan.quoteOnly||plan.simulation!=="passed"||plan.blockers.length)throw new Error("Action is not executable. Complete approvals and prepare a successful reviewed simulation first.");
+    if(reviewAction(plan).kind !== "readyToSubmit")throw new Error("Action is not executable. Complete approvals and prepare a successful reviewed simulation first.");
     if(plan.request&&isLimitRequest(plan.request)){
       const request = plan.request;
       const minimum = request.kind === "redeemUsdt" ? request.minUsdt
@@ -716,11 +742,19 @@ export class LiveBackend {
       // Re-simulate the exact call immediately before requesting a wallet signature.
       await this.simulate(plan,block);
       onProgress?.({stage:"writing"});
-      const tx=await signer.sendTransaction({...plan.transaction,chainId:plan.binding.chainId,gasLimit});
-      this.executed.add(plan.id);this.plans.delete(plan.id);
-      onProgress?.({stage:"confirming",hash:tx.hash});const receipt=await confirmedTransaction(tx,onProgress);
+      let originalHash: string | undefined;
+      const receipt = await trackedTransaction(this, {
+        ...plan.binding, review: plan.id, step: plan.kind, call: plan.transaction,
+        ...(plan.nativePlan && { launch: { share: plan.nativePlan.predictedToken, vault: plan.nativePlan.predictedVault } }),
+      }, signer, p => {
+        if (p.hash) {
+          originalHash ??= p.hash;
+          this.executed.add(plan.id); this.plans.delete(plan.id);
+        }
+        onProgress?.(p);
+      }, undefined, gasLimit);
       const result:ExecutionResult={hash:receipt.hash,blockNumber:receipt.blockNumber,gasUsed:receipt.gasUsed,
-        ...(receipt.hash!==tx.hash?{replacedHash:tx.hash}:{})};
+        ...(originalHash && receipt.hash!==originalHash?{replacedHash:originalHash}:{})};
       if(plan.kind==="create"){
         const events=receipt.logs.filter(log=>sameAddress(log.address,this.manifest.contracts.factory)).flatMap(log=>{
           try{const parsed=factoryInterface.parseLog(log);return parsed?.name==="PortfolioLaunched"?[parsed]:[];}catch{return [];}

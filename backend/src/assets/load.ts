@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { randomUUID } from "node:crypto";
-import { ASSET_BUFFER_PAGES, ASSET_PAGE_SIZE, decodeAssetLoadRequest, decodeAssetLoadResponse, none, some,
+import { ASSET_BUFFER_PAGES, ASSET_PAGE_SIZE, decodeAssetLoadRequest, decodeAssetLoadResponse, err, none, ok, some,
+  type ExecutionContext, type Result,
   type AssetLoadError, type AssetLoadHttpResponse, type AssetLoadQuery, type AssetLoadResponse, type AssetRow, type AssetSource } from "@fusion/catalog-contracts";
 import type { CollectionRead } from "./collection";
 
@@ -8,7 +9,7 @@ export const SNAPSHOT_TTL_MS = 300_000;
 export const SNAPSHOT_LIMIT = 32;
 const ROW_LIMIT = 20_000;
 const sorts = ["interleaved-discovery", "newest", "name"] as const;
-interface Snapshot { response: Omit<AssetLoadResponse, "pages" | "nextCursor" | "exhausted">; rows: AssetRow[]; cursors: string[]; }
+export interface Snapshot { response: Omit<AssetLoadResponse, "pages" | "nextCursor" | "exhausted">; rows: AssetRow[]; cursors: string[]; }
 const identity = (row: AssetRow) => `${row.identity.chainId}:${row.identity.address.toLowerCase()}`;
 const compare = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
 function orderedRows(rows: AssetRow[], query: AssetLoadQuery, ranking: string[] = []): AssetRow[] {
@@ -48,12 +49,51 @@ function orderedRows(rows: AssetRow[], query: AssetLoadQuery, ranking: string[] 
     if (!advanced) return result;
   }
 }
-function failure(body: AssetLoadError): AssetLoadHttpResponse {
+export function failure(body: AssetLoadError): Exclude<AssetLoadHttpResponse, {status: 200}> {
   switch (body.code) {
     case "INVALID_QUERY": case "UNSUPPORTED_DEPLOYMENT": case "UNSUPPORTED_SORT": return { status: 400, body };
     case "STALE_CURSOR": return { status: 409, body };
     case "ASSETS_UNAVAILABLE": return { status: 503, body };
   }
+}
+export interface AssetView {
+  query: AssetLoadQuery;
+  execution: ExecutionContext;
+  rows: AssetRow[];
+  sources: AssetLoadResponse["sources"];
+  dataRevision: string;
+}
+export function invalidData(sources: AssetView["sources"]): AssetLoadError {
+  return { code: "ASSETS_UNAVAILABLE", sources: sources.map(source => ({ ...source, status: "unavailable", reason: some("invalid-data") })) };
+}
+
+/** Same ordering and coverage rules on both sides of the migration. */
+export async function readAssetView(read: CollectionRead, query: AssetLoadQuery): Promise<Result<AssetView, AssetLoadError>> {
+  const trending = query.sort === "provider-trending";
+  if (trending && (query.view !== "picker" || query.filters.sources.length !== 1 || query.filters.sources[0] !== "clanker"))
+    return err({ code: "UNSUPPORTED_SORT" });
+  const collection = await read(query.scope, query.filters.sources);
+  if (collection.kind === "error") return collection;
+  const { execution, clankerRanking, dataRevision } = collection.value;
+  const sources = query.filters.sources.map(source => collection.value.sources.find(health => health.source === source) ??
+    { source, status: "unavailable" as const, reason: some("integration-missing" as const), fetchedAtMs: none<number>(), enumeration: "unknown" as const, refresh: "idle" as const });
+  if (sources.every(s => s.status === "unavailable")) return err({ code: "ASSETS_UNAVAILABLE", sources });
+  if (trending && clankerRanking === undefined) return err({ code: "UNSUPPORTED_SORT" });
+  const rows = orderedRows(collection.value.rows, query, clankerRanking);
+  if (rows.length > ROW_LIMIT || new Set(rows.map(identity)).size !== rows.length ||
+      rows.some(row => !isDeepStrictEqual(row.execution, execution) || row.identity.chainId !== query.scope.chainId ||
+        row.capabilities.deploymentId !== query.scope.deploymentId)) return err(invalidData(sources));
+  return ok({ query, execution, dataRevision, rows, sources });
+}
+
+export function createSnapshot(view: AssetView, createdAtMs: number): Snapshot {
+  const { rows, query, dataRevision, sources } = view;
+  return { rows: structuredClone(rows), cursors: Array.from({ length: Math.max(1, Math.ceil(rows.length / ASSET_PAGE_SIZE)) }, () => randomUUID()),
+    response: { version: 1, query, snapshotId: randomUUID(), dataRevision, createdAtMs, expiresAtMs: createdAtMs + SNAPSHOT_TTL_MS,
+      policy: { pageSize: ASSET_PAGE_SIZE, bufferPages: ASSET_BUFFER_PAGES },
+      total: sources.every(source => source.enumeration === "complete" && source.status !== "unavailable") ? some(rows.length) : none(),
+      capabilities: { supportedSorts: query.sort === "provider-trending" ? ["provider-trending"] : [...sorts], vaultColumns: query.view === "discover" },
+      sources: structuredClone(sources) } };
 }
 /** Snapshot membership and observations are immutable; cursors are server-owned random capabilities. */
 export function createAssetLoadService(read: CollectionRead, now: () => number = Date.now) {
@@ -76,25 +116,11 @@ export function createAssetLoadService(read: CollectionRead, now: () => number =
       const index = snapshot?.cursors.indexOf(request.cursor) ?? -1;
       return snapshot && index >= 0 ? pageResponse(snapshot, index, 1) : failure({ code: "STALE_CURSOR" });
     }
-    const query = request.query;
-    const trendingScope = query.view === "picker" && query.filters.sources.length === 1 && query.filters.sources[0] === "clanker";
-    if (query.sort === "provider-trending" && !trendingScope) return failure({ code: "UNSUPPORTED_SORT" });
-    const collection = await read(query.scope);
-    if (collection.kind === "error") return failure(collection.error);
-    const sources = query.filters.sources.map(source => collection.value.sources.find(health => health.source === source) ??
-      { source, status: "unavailable" as const, reason: some("integration-missing" as const), fetchedAtMs: none<number>(), enumeration: "unknown" as const, refresh: "idle" as const });
-    if (query.sort === "provider-trending" && collection.value.clankerRanking === undefined) return failure({ code: "UNSUPPORTED_SORT" });
-    const rows = orderedRows(collection.value.rows, query, collection.value.clankerRanking);
-    if (!rows.length && sources.every(source => source.status === "unavailable")) return failure({ code: "ASSETS_UNAVAILABLE", sources });
-    const invalid = () => failure({ code: "ASSETS_UNAVAILABLE", sources: sources.map(source => ({ ...source, status: "unavailable", reason: some("invalid-data") })) });
-    if (rows.length > ROW_LIMIT || new Set(rows.map(identity)).size !== rows.length ||
-      rows.some(row => !isDeepStrictEqual(row.execution, collection.value.execution))) return invalid();
-    const createdAtMs = now(), snapshotId = randomUUID();
-    const snapshot: Snapshot = { rows: structuredClone(rows), cursors: Array.from({ length: Math.max(1, Math.ceil(rows.length / ASSET_PAGE_SIZE)) }, () => randomUUID()),
-      response: { version: 1, query, snapshotId, dataRevision: collection.value.dataRevision, createdAtMs, expiresAtMs: createdAtMs + SNAPSHOT_TTL_MS,
-        policy: { pageSize: ASSET_PAGE_SIZE, bufferPages: ASSET_BUFFER_PAGES },
-        total: sources.every(source => source.enumeration === "complete" && source.status !== "unavailable") ? some(rows.length) : none(),
-        capabilities: { supportedSorts: query.sort === "provider-trending" ? ["provider-trending"] : [...sorts], vaultColumns: query.view === "discover" }, sources } };
+    const view = await readAssetView(scope => read(scope), request.query);
+    if (view.kind === "error") return failure(view.error);
+    const snapshot = createSnapshot(view.value, now());
+    const { snapshotId, sources } = snapshot.response;
+    const invalid = () => failure(invalidData(sources));
     // Validate every stored page, including pages beyond the initial buffer.
     for (let index = 0; index < snapshot.cursors.length; index++) {
       const response = pageResponse(snapshot, index, 1);

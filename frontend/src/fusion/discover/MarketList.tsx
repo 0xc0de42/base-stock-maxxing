@@ -1,17 +1,18 @@
 "use client";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { ArrowUpDown, RefreshCw, Rocket, SlidersHorizontal, Star, X, Zap } from "lucide-react";
 import { Input } from "@/src/ui";
-import { ASSET_PAGE_SIZE, none, some, type AssetRow } from "@fusion/catalog-contracts";
+import { none, some, type AssetRow } from "@fusion/catalog-contracts";
 import { useAssetData } from "../assets/useAssetData";
 import { assetViewQuery, type AssetDeploymentScope } from "../assets/views";
 import { AssetDataStatus } from "../assetTable/AssetDataStatus";
-import { AssetPager } from "../assetTable/AssetPager";
-import { assetRowKey, capabilityText, creatorTitle, executionText, metricCell, rowAddress, rowDeploymentAddress, typeSourceText } from "../assetTable/cells";
-import { assetColumns, columnLabelKey, type AssetColumn } from "../assetTable/columns";
+import { AssetListEdge } from "../assetTable/AssetListEdge";
+import { blockedText, creatorTitle, executionText, metricCell, rowAddress, rowDeploymentAddress, rowImage, typeSourceText } from "../assetTable/cells";
+import { assetColumns, columnLabelKey, metricColumns } from "../assetTable/columns";
 import { MetricValue } from "../assetTable/MetricValue";
 import { DEFAULT_ASSET_SORT, supportedSorts, type AssetSort } from "../assetTable/sorts";
 import { SEARCH_DELAY_MS, useDebouncedValue } from "../assetTable/useDebouncedValue";
+import { useInfiniteRows, type RowViewport } from "../assetTable/useInfiniteRows";
 import { type Address, DAY, low, same } from "../core";
 import type { Ctx } from "../shell/context";
 import { Button } from "../ui/Button";
@@ -25,16 +26,16 @@ import { useDismiss } from "../ui/useDismiss";
 import type { ViewMode } from "../ui/viewMode";
 import { QuickBuyMenu, type QuickBuySettings, ViewToggle } from "./MarketToolbar";
 
-/** Discover columns: the shared data columns, then the two vault columns, then the Quick Buy control. */
+/** Discover columns: the shared data columns, then Vault backing, then the Quick Buy control. */
 const COLUMNS = assetColumns("discover");
-type MetricColumn = Exclude<AssetColumn, "asset" | "type">;
-const METRIC_COLUMNS = COLUMNS.filter((column): column is MetricColumn => column !== "asset" && column !== "type");
-// The Quick Buy track fits the full button so it never covers the vault columns; the asset track keeps a
-// symbol and its NEW sticker on one line, as before.
+const METRIC_COLUMNS = metricColumns("discover");
+// The Quick Buy track fits the full button so it never covers the vault column; the asset track keeps a
+// symbol and its NEW sticker on one line, with type/source beneath the name.
 const TABLE_COLS =
-  "lg:grid-cols-[24px_minmax(150px,1.6fr)_minmax(72px,0.9fr)_minmax(88px,1fr)_repeat(4,minmax(56px,0.7fr))_repeat(2,minmax(64px,0.8fr))_minmax(52px,0.6fr)_minmax(80px,0.9fr)_minmax(64px,0.7fr)_104px]";
+  "lg:grid-cols-[24px_minmax(200px,2fr)_minmax(88px,1fr)_minmax(64px,0.7fr)_repeat(3,minmax(80px,0.9fr))_104px]";
 /** Column minimums plus gutters; narrower desktop widths scroll horizontally instead of overlapping. */
-const TABLE_MIN = "lg:min-w-[1142px]";
+const TABLE_MIN = "lg:min-w-[840px]";
+const WINDOW_VIEWPORT: RowViewport = { kind: "window" };
 
 /** H0 market list backed by the unified load API. Server order, search and paging are authoritative:
  * this view never re-sorts, merges or pads rows. */
@@ -55,12 +56,16 @@ export function MarketList({ ctx, deployment, scope, favs, toggleFav, view, setV
   const closeMenu = useCallback(() => setMenu(null), []);
   useDismiss(toolbarRef, menu !== null, closeMenu);
 
-  const page = data.page.kind === "some" ? data.page.value : undefined;
-  const buffered = data.pages.flatMap(item => item.rows);
-  // Favorites are a wallet-local set the server cannot filter: show the starred rows already delivered,
-  // labelled as partial when some starred portfolios are outside the loaded pages.
-  const rows = scope === "favorites" ? buffered.filter(row => favs.has(low(row.identity.address))) : page?.rows ?? [];
-  const firstIndex = scope === "all" && page ? page.index * ASSET_PAGE_SIZE : 0;
+  const buffered = useMemo(() => data.pages.flatMap(item => item.rows), [data.pages]);
+  // Favorites are a wallet-local set the server cannot filter: show the starred rows already retained,
+  // labelled as partial when some starred portfolios are outside them. They share All's query, so only
+  // All reports and restores the scroll anchor.
+  const rows = useMemo(() => scope === "favorites" ? buffered.filter(row => favs.has(low(row.identity.address))) : buffered, [scope, buffered, favs]);
+  const rank = useMemo(() => new Map(buffered.map((row, i) => [row.identity.address, data.startRow + i + 1])), [buffered, data.startRow]);
+  const keys = useMemo(() => rows.map(row => row.identity.address), [rows]);
+  const listRef = useRef<HTMLUListElement | null>(null);
+  const geometry = useInfiniteRows({ data, keys, viewport: WINDOW_VIEWPORT, listRef, estimatePx: view === "list" ? 64 : 320,
+    virtualize: view === "list", track: scope === "all", resetKey: `${JSON.stringify(query.kind === "ok" ? query.value : null)}:${scope}:${view}` });
   const loading = data.state.status === "loading" && data.snapshot.kind === "none";
   const failed = data.state.status === "failed";
   const sorts = supportedSorts(data, sort);
@@ -76,7 +81,7 @@ export function MarketList({ ctx, deployment, scope, favs, toggleFav, view, setV
     const address = rowAddress(row), symbol = row.metadata.symbol;
     const label = ui.t("qb.buyAria", { amount: qb.amount, ticker: symbol });
     const unavailable = row.capabilities.status === "unavailable";
-    const title = !ctx.quickBuy ? ui.t("table.qb.notConfigured") : unavailable ? capabilityText(ui, row) : label;
+    const title = !ctx.quickBuy ? ui.t("table.qb.notConfigured") : blockedText(ui, row) ?? label;
     return <button type="button" data-fusion-qb="" title={title} aria-label={label}
       disabled={!ctx.quickBuy || ctx.quickBuy.busy || unavailable}
       onClick={event => {
@@ -176,7 +181,7 @@ export function MarketList({ ctx, deployment, scope, favs, toggleFav, view, setV
 
       <AssetDataStatus ui={ui} data={data} className="px-4 pt-3" />
       <p className="px-4 py-2 font-mono text-xs text-neutral-400">
-        {fork ? `${fork} · ` : ""}{ui.t("table.legend")}
+        {fork ? `${fork} · ` : ""}{ui.t("table.capNote")} {ui.t("table.legend")}
       </p>
       {scope === "favorites" && favs.size > rows.length && !loading ? (
         <p className="px-4 pb-2 text-xs text-[#9BA19A]">{ui.t("table.favorites.partial", { found: rows.length, total: favs.size })}</p>
@@ -188,7 +193,7 @@ export function MarketList({ ctx, deployment, scope, favs, toggleFav, view, setV
             <div className={cx("hidden items-end gap-2 border-y border-white/[0.06] py-2 pl-11 pr-4 text-[11px] font-semibold uppercase leading-tight tracking-wide text-[#7C827C] lg:grid", TABLE_COLS)}>
               <span>#</span>
               {COLUMNS.map(column => (
-                <span key={column} className={column === "asset" || column === "type" ? undefined : "text-right"}>{ui.t(columnLabelKey(column))}</span>
+                <span key={column} className={column === "asset" ? undefined : "text-right"}>{ui.t(columnLabelKey(column))}</span>
               ))}
               <span className="text-right">{ui.t("qb.label")}</span>
             </div>
@@ -246,11 +251,13 @@ export function MarketList({ ctx, deployment, scope, favs, toggleFav, view, setV
               </div>
             ) : null
           ) : null}
-          <ul hidden={loading} aria-busy={data.state.status === "navigating" || data.state.status === "refreshing"}
-            className={view === "grid" ? "grid grid-cols-2 gap-3 p-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5" : "mt-2 divide-y divide-white/[0.06] pb-1 lg:mt-0"}>
-            {rows.map((row, i) => {
+          {!loading && rows.length ? <AssetListEdge ui={ui} data={data} edge="start" sentinel={geometry.topSentinel} className="px-4 py-2" /> : null}
+          <ul ref={listRef} hidden={loading} aria-busy={data.state.status === "navigating" || data.state.status === "refreshing"}
+            className={cx("[overflow-anchor:none]", view === "grid" ? "grid grid-cols-2 gap-3 p-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5" : "mt-2 divide-y divide-white/[0.06] pb-1 lg:mt-0")}>
+            {geometry.padTop ? <li aria-hidden="true" style={{ height: geometry.padTop, border: 0 }} /> : null}
+            {rows.slice(geometry.start, geometry.end).map(row => {
               const address = rowAddress(row), symbol = row.metadata.symbol, name = row.metadata.name;
-              const image = row.metadata.image.kind === "some" ? row.metadata.image.value : undefined;
+              const image = rowImage(row), position = rank.get(row.identity.address) ?? 0;
               const unit = metricCell(ui, row, "unitValue"), day = metricCell(ui, row, "return24h"), backing = metricCell(ui, row, "backing");
               const type = typeSourceText(ui, row), created = age(row);
               const open = () => ctx.open(address, row.identity);
@@ -262,7 +269,7 @@ export function MarketList({ ctx, deployment, scope, favs, toggleFav, view, setV
               );
               if (view === "grid") {
                 return (
-                  <li key={assetRowKey(row)} title={creatorTitle(ui, row)} className="group relative">
+                  <li key={row.identity.address} data-row-key={row.identity.address} title={creatorTitle(ui, row)} className="group relative">
                     <button type="button" onClick={open} className={cx("flex w-full flex-col overflow-hidden border border-white/10 text-left transition-colors hover:bg-white/[0.03]", R_CTRL)}>
                       <TokenAvatar seed={address} symbol={symbol} src={image} size="lg" />
                       <span className="flex flex-1 flex-col gap-1.5 p-3">
@@ -293,9 +300,9 @@ export function MarketList({ ctx, deployment, scope, favs, toggleFav, view, setV
                 );
               }
               return (
-                <li key={assetRowKey(row)} className={cx("group relative grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 py-3 pl-11 pr-4 transition-colors hover:bg-white/[0.03] lg:gap-2", TABLE_COLS)}>
+                <li key={row.identity.address} data-row-key={row.identity.address} className={cx("group relative grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 py-3 pl-11 pr-4 transition-colors hover:bg-white/[0.03] lg:gap-2", TABLE_COLS)}>
                   <button type="button" onClick={open} title={creatorTitle(ui, row)} aria-label={ui.t("discover.open", { market: symbol })} className="absolute inset-0 z-[1]" />
-                  <span className={cx("hidden font-mono text-xs font-bold lg:block", firstIndex + i < 3 ? ACCENT_TEXT : "text-[#7C827C]")}>{firstIndex + i + 1}</span>
+                  <span className={cx("hidden font-mono text-xs font-bold lg:block", position <= 3 ? ACCENT_TEXT : "text-[#7C827C]")}>{position}</span>
                   <span className="flex min-w-0 items-center gap-3">
                     <TokenAvatar seed={address} symbol={symbol} src={image} size="sm" />
                     <span className="min-w-0">
@@ -305,8 +312,9 @@ export function MarketList({ ctx, deployment, scope, favs, toggleFav, view, setV
                         {created ? <span className="hidden font-mono text-[11px] text-[#7C827C] sm:inline">{created.text}</span> : null}
                       </span>
                       <span className="block truncate text-xs text-[#9BA19A]">{name}</span>
-                      <span className="mt-0.5 block truncate font-mono text-[11px] text-[#7C827C] lg:hidden">
-                        {type.type} · {ui.t("discover.metaShort", { vault: backingText })}
+                      <span className="mt-0.5 block truncate font-mono text-[11px] text-[#7C827C]">
+                        {type.type}<span className="hidden lg:inline"> · {type.sources}</span>
+                        <span className="lg:hidden"> · {ui.t("discover.metaShort", { vault: backingText })}</span>
                       </span>
                     </span>
                   </span>
@@ -316,10 +324,6 @@ export function MarketList({ ctx, deployment, scope, favs, toggleFav, view, setV
                       <MetricValue ui={ui} cell={day} className="text-xs" />
                     </span>
                     {buyBtn(row, "row")}
-                  </span>
-                  <span className="hidden min-w-0 text-xs leading-tight lg:block" title={executionText(ui, row)}>
-                    <span className="block truncate text-[#D4D4D4]">{type.type}</span>
-                    <span className="block truncate text-[11px] text-[#7C827C]">{type.sources}</span>
                   </span>
                   {METRIC_COLUMNS.map(column => (
                     <MetricValue key={column} ui={ui} cell={column === "unitValue" ? unit : column === "return24h" ? day : column === "backing" ? backing : metricCell(ui, row, column)}
@@ -331,10 +335,11 @@ export function MarketList({ ctx, deployment, scope, favs, toggleFav, view, setV
                 </li>
               );
             })}
+            {geometry.padBottom ? <li aria-hidden="true" style={{ height: geometry.padBottom, border: 0 }} /> : null}
           </ul>
         </div>
       </div>
-      {scope === "all" ? <AssetPager ui={ui} data={data} className="border-t border-white/[0.06] px-4 py-3" /> : null}
+      {!loading ? <AssetListEdge ui={ui} data={data} edge="end" sentinel={geometry.bottomSentinel} className="border-t border-white/[0.06] px-4 py-3" /> : null}
     </>
   );
 }

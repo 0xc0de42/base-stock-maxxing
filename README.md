@@ -153,6 +153,10 @@ The main checks are:
 ```sh
 npm run test:frontend
 npm run test:tooling
+npm run test:discovery
+npm run test:recovery
+npm run test:shell
+npm run test:index-chain
 npm run repo:check
 npm run validate
 ```
@@ -208,10 +212,13 @@ HTTP API, wallet sessions and WebSockets, transaction preparation/tracking, and
 the UI refactor. Each screen must preserve partial data, expose retryable
 outages, bind reviews to account/chain/block, and retain transaction hashes
 across reloads. The catalog backend is now a dedicated TypeScript Node.js service
-with a typed same-origin HTTP proxy. WebSocket serving and transaction migration
-remain future work; frontend components consume the shared catalog interface. Codex owns networking and adapters, while UI component changes
-remain with the UI owner. These plans are proposals and their four current
-transaction/catalog gaps are tracked in the plans themselves.
+with a typed same-origin HTTP proxy. [Load v2](docs/architecture/LOAD-V2-COMPATIBILITY.md)
+preloads discovery and picker destinations, then hydrates pending sources and
+polls revisions. [Independent source refresh](docs/architecture/SOURCE-REFRESH.md)
+separates registration from valuation. Browser transaction adapters persist a
+[journal and verify receipts during recovery](docs/architecture/TRANSACTION-RECOVERY.md); transaction preparation remains in
+the existing adapters. WebSocket transport remains future work. Codex owns
+networking and adapters, while UI component changes remain with the UI owner.
 
 The screen contract is: Discover starts with public configuration and a partial
 verified catalog; portfolio detail retains available holdings when a price is

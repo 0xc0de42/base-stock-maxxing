@@ -301,6 +301,8 @@ export interface CreatePlan {
 }
 
 export interface Backend extends MarketData, PortfolioOperations {
+  /** Resume submitted operations for this wallet using reads only. */
+  resumeTransactions?(account: Address): void;
   predictToken(factory: FactoryState, salt: Address): Address;
   mineSalt(factory: FactoryState, seed: string, onProgress: (tried: number) => void, isCancelled: () => boolean): Promise<Address | null>;
 }

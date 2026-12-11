@@ -1,3 +1,4 @@
+import { createAssetLoadServiceV2, type AssetLoadServiceV2 } from "./loadV2";
 import { decodeAssetLoadRequest } from "@fusion/catalog-contracts";
 import { createAssetLoadService, type AssetLoadService } from "./load";
 import { createConfiguredCollection } from "./configured";
@@ -21,7 +22,10 @@ export async function readBoundedJson(request: Request): Promise<{ kind: "ok"; v
   } catch { return { kind: "error" }; }
   finally { await reader.cancel().catch(() => undefined); }
 }
-export function createAssetLoadHandler(service: AssetLoadService = createAssetLoadService(createConfiguredCollection()), mode: "load" | "trending" = "load") {
+export function createAssetLoadHandler(service?: AssetLoadService, mode: "load" | "trending" = "load", v2?: AssetLoadServiceV2) {
+  const read = createConfiguredCollection();
+  const legacy = service ?? createAssetLoadService(read);
+  const current = v2 ?? createAssetLoadServiceV2(read);
   return async (request: Request): Promise<Response> => {
     if (request.method !== "POST") return new Response(null, { status: 405, headers: { allow: "POST" } });
     const input = await readBoundedJson(request);
@@ -33,7 +37,10 @@ export function createAssetLoadHandler(service: AssetLoadService = createAssetLo
         return Response.json({ code: "INVALID_QUERY" }, { status: 400 });
       }
     }
-    const result = input.kind === "ok" ? await service(input.value) : { status: 400, body: { code: "INVALID_QUERY" } };
+    if (input.kind === "error") return Response.json({ code: "INVALID_QUERY" }, { status: 400 });
+    const body = input.value;
+    const version2 = mode === "load" && typeof body === "object" && body !== null && "version" in body && body.version === 2;
+    const result = await (version2 ? current : legacy)(body);
     return Response.json(result.body, { status: result.status, headers: { "cache-control": "no-store" } });
   };
 }

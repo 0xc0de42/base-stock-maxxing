@@ -40,6 +40,7 @@ function test() {
   run(".", ["run", "repo:check"]);
   run("frontend", ["run", "test:chain"]);
   run("frontend", ["run", "test:native-chain"]);
+  run(".", ["run", "test:index-chain"]);
 }
 switch (process.argv[2]) {
   case "setup":

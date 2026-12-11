@@ -1,11 +1,12 @@
 "use client";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { ArrowUpDown, Check, Layers, X } from "lucide-react";
 import { Input } from "@/src/ui";
-import { ASSET_PAGE_SIZE } from "@fusion/catalog-contracts";
+import type { AssetRow, Option } from "@fusion/catalog-contracts";
 import type { AssetDataValue } from "../assets/store";
-import { AssetDataStatus } from "../assetTable/AssetDataStatus";
-import { AssetPager } from "../assetTable/AssetPager";
+import { useSelectedAssets } from "../assets/useAssetData";
+import type { AssetPickerCandidate, AssetViewQuery } from "../assets/views";
+import { AssetDataStatus, assetErrorKey } from "../assetTable/AssetDataStatus";
 import { executionText } from "../assetTable/cells";
 import { supportedSorts, type AssetSort } from "../assetTable/sorts";
 import type { PickerScope } from "../catalog/selection";
@@ -19,19 +20,24 @@ import { ACCENT_TEXT, TOOL_BTN } from "../ui/tokens";
 import { useDismiss } from "../ui/useDismiss";
 import { AssetPickerTable, type PickerTableRow } from "./AssetPickerTable";
 
-/** Unified picker scopes. Trending is not offered: the server has no trending ranking, and All already
- * interleaves every source in discovery order. */
-export const UNIFIED_PICK_SCOPES = ["all", "selected", "clanker", "bankr", "stocks", "fusion"] as const satisfies readonly PickerScope[];
+/** Unified picker scopes. Trending is Clanker's provider ranking (see `assetPickerQuery`). */
+export const UNIFIED_PICK_SCOPES = ["all", "selected", "trending", "clanker", "bankr", "stocks", "fusion"] as const satisfies readonly PickerScope[];
 
 const matches = (asset: AssetInfo, search: string) => {
   const term = search.trim().toLowerCase();
   return !term || asset.symbol.toLowerCase().includes(term) || (asset.name ?? "").toLowerCase().includes(term) || low(asset.address).includes(term);
 };
 
-/** L2 constituent picker on the unified load API. Pages, search and order are the server's; selection is local
- * and survives page, scope, search and refresh changes. */
-export function AssetPicker({ ui, data, pickScope, setPickScope, query, setQuery, sort, setSort, selected, picks, max, attention, full, toggle, blocked }: {
+const hasRow = (asset: AssetInfo): asset is AssetPickerCandidate => "assetRow" in asset;
+
+/** L2 constituent picker on the unified load API. Rows, search and order are the server's; selection is local
+ * and survives scroll, scope, search and refresh changes. */
+export function AssetPicker({ ui, data, queryKey, lookupQuery, pickScope, setPickScope, query, setQuery, sort, setSort, selected, picks, max, attention, full, toggle, blocked }: {
   ui: Ui; data: AssetDataValue;
+  /** Identity of the server query behind `data`; obsolete scroll geometry is discarded when it changes. */
+  queryKey: string;
+  /** Deployment query used to refresh Selected rows; the local draft stays authoritative. */
+  lookupQuery: Option<AssetViewQuery>;
   pickScope: PickerScope; setPickScope: (scope: PickerScope) => void;
   query: string; setQuery: (query: string) => void;
   sort: AssetSort; setSort: (sort: AssetSort) => void;
@@ -45,20 +51,14 @@ export function AssetPicker({ ui, data, pickScope, setPickScope, query, setQuery
   const closeMenu = useCallback(() => setMenu(false), []);
   useDismiss(toolbarRef, menu, closeMenu);
   const selectedKeys = new Set(selected.map(asset => low(asset.address)));
-  const buffered = new Map(data.pages.flatMap(page => page.rows).map(row => [low(row.identity.address), row]));
-  const page = data.page.kind === "some" ? data.page.value : undefined;
-  const firstBuffered = buffered.values().next();
-  const fork = firstBuffered.done ? undefined : executionText(ui, firstBuffered.value);
+  const retained = useMemo(() => data.pages.flatMap(page => page.rows), [data.pages]);
+  const fork = retained.length ? executionText(ui, retained[0]) : undefined;
   const showingSelected = pickScope === "selected";
-  const rows: PickerTableRow[] = showingSelected
-    ? selected.filter(asset => matches(asset, query)).map(asset => {
-      const row = buffered.get(low(asset.address));
-      return row ? { kind: "row", row } : { kind: "retained", asset };
-    })
-    : (page?.rows ?? []).map(row => ({ kind: "row", row }));
-  const loading = !showingSelected && data.state.status === "loading";
+  const trending = pickScope === "trending";
+  const rows = useMemo<PickerTableRow[]>(() => retained.map(row => ({ kind: "row", row })), [retained]);
   const searching = query.trim().length > 0;
-  const emptyLabel = ui.t(showingSelected ? "table.picker.noneSelected" : searching ? "table.picker.noMatch" : "table.picker.empty");
+  const emptyLabel = ui.t(searching ? "table.picker.noMatch" : "table.picker.empty");
+  const tableProps = { ui, selected: selectedKeys, full, toggle, blocked };
   const scopeLabel = (id: (typeof UNIFIED_PICK_SCOPES)[number]) => ui.t(`launch.pickScope.${id}`);
 
   return (
@@ -91,9 +91,10 @@ export function AssetPicker({ ui, data, pickScope, setPickScope, query, setQuery
           placeholder={ui.t(showingSelected ? "table.search.selected" : "table.search.assets")}
           onChange={(event: { target: { value: string } }) => setQuery(event.target.value)}
           className="h-9 min-w-[180px] flex-1" />
-        <button type="button" aria-haspopup="dialog" aria-expanded={menu} onClick={() => setMenu(!menu)} disabled={showingSelected} className={TOOL_BTN}>
+        <button type="button" aria-haspopup="dialog" aria-expanded={menu} onClick={() => setMenu(!menu)} disabled={showingSelected || trending}
+          title={trending ? ui.t("table.picker.trendingOrder") : undefined} className={TOOL_BTN}>
           <ArrowUpDown aria-hidden="true" className="h-3.5 w-3.5" />
-          {showingSelected ? ui.t("table.picker.selectionOrder") : ui.t(`table.sort.${sort}`)}
+          {showingSelected ? ui.t("table.picker.selectionOrder") : ui.t(`table.sort.${trending ? "provider-trending" : sort}`)}
         </button>
         {menu ? (
           <div role="dialog" aria-label={ui.t("table.sort.label")}
@@ -117,15 +118,47 @@ export function AssetPicker({ ui, data, pickScope, setPickScope, query, setQuery
           </div>
         ) : null}
       </div>
-      <AssetPickerTable ui={ui} rows={rows} firstIndex={!showingSelected && page ? page.index * ASSET_PAGE_SIZE : 0}
-        label={ui.t(showingSelected ? "table.picker.selectedLabel" : "table.picker.label")}
-        selected={selectedKeys} full={full} toggle={toggle} blocked={blocked} loading={loading} emptyLabel={emptyLabel} />
       {showingSelected ? (
-        <p className="mt-2 text-xs leading-5 text-[#7C827C]">{ui.t("table.picker.selectedNote")}</p>
+        lookupQuery.kind === "some"
+          ? <SelectedTable {...tableProps} query={lookupQuery.value} draft={selected} search={query} retained={retained} />
+          : <AssetPickerTable {...tableProps} rows={localRows(selected, query, retained)} list={{ kind: "local" }} label={ui.t("table.picker.selectedLabel")}
+            loading={false} emptyLabel={ui.t("table.picker.noneSelected")} />
       ) : (
-        <AssetPager ui={ui} data={data} className="mt-2" />
+        <AssetPickerTable {...tableProps} rows={rows} list={{ kind: "infinite", data, resetKey: queryKey }} label={ui.t("table.picker.label")}
+          loading={data.state.status === "loading"} emptyLabel={emptyLabel} />
       )}
-      <p className="mt-2 text-xs leading-5 text-[#7C827C]">{fork ? `${fork} · ` : ""}{ui.t("table.legend")}</p>
+      {trending && <p className="mt-2 text-xs leading-5 text-[#7C827C]">{ui.t("table.picker.trendingOrder")}</p>}
+      {showingSelected && <p className="mt-2 text-xs leading-5 text-[#7C827C]">{ui.t("table.picker.selectedNote")}</p>}
+      <p className="mt-2 text-xs leading-5 text-[#7C827C]">{fork ? `${fork} · ` : ""}{ui.t("table.capNote")} {ui.t("table.legend")}</p>
+    </>
+  );
+}
+
+/** Draft order and identities, with a current row where one is known (later entries win). */
+function localRows(draft: readonly AssetInfo[], search: string, ...sources: ReadonlyArray<readonly AssetRow[]>): PickerTableRow[] {
+  const current = new Map(sources.flat().map(row => [low(row.identity.address), row]));
+  return draft.filter(asset => matches(asset, search)).map(asset => {
+    const row = current.get(low(asset.address));
+    return row ? { kind: "row", row } : { kind: "retained", asset };
+  });
+}
+
+/** Selected scope: refreshes draft rows by identity. A failed or pending lookup never removes a choice. */
+function SelectedTable({ ui, query, draft, search, retained, selected, full, toggle, blocked }: {
+  ui: Ui; query: AssetViewQuery; draft: readonly AssetInfo[]; search: string; retained: readonly AssetRow[];
+  selected: ReadonlySet<string>; full: boolean; toggle: (address: Address) => void; blocked: (address: Address) => string | undefined;
+}) {
+  const lookup = useSelectedAssets(query, draft);
+  // Rows from the current snapshot apply meanwhile; a successful lookup supersedes them.
+  const looked = lookup.status === "ready" ? lookup.selected.filter(hasRow).map(asset => asset.assetRow) : [];
+  return (
+    <>
+      {lookup.status === "loading" && draft.length ? <p role="status" className="mt-2 text-xs text-[#9BA19A]">{ui.t("table.picker.lookupLoading")}</p> : null}
+      {lookup.status === "failed" ? (
+        <p role="alert" className="mt-2 text-xs text-[#F0B90B]">{ui.t("table.picker.lookupFailed", { error: ui.t(assetErrorKey(lookup.error)) })}</p>
+      ) : null}
+      <AssetPickerTable ui={ui} rows={localRows(draft, search, retained, looked)} list={{ kind: "local" }} label={ui.t("table.picker.selectedLabel")}
+        selected={selected} full={full} toggle={toggle} blocked={blocked} loading={false} emptyLabel={ui.t("table.picker.noneSelected")} />
     </>
   );
 }

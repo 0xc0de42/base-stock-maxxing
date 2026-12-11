@@ -1,0 +1,94 @@
+import { isDeepStrictEqual } from "node:util";
+import { assetRowSchema, none, ok, some, type AssetRow, type ExecutionContext } from "@fusion/catalog-contracts";
+import { withinDeadline } from "./collection";
+import { missing, qualifyFreshness } from "./normalize";
+import type { FusionCollection, FusionRead } from "./fusion";
+import type { Registration } from "./registry";
+
+export const VALUATION_INTERVAL_MS = 60_000;
+export const VALUATION_RETENTION_MS = 300_000;
+type VerifiedShare = { address: string; name: string; symbol: string; creator: string };
+
+/** Cache immutable identity only, keyed by the canonical registration log. An
+ * unpriced portfolio has no reported backing amount, even a partial zero. */
+export function createIdentityReader<T>(deploymentId: string) {
+  const identities = new Map<string, AssetRow>();
+  return async (entries: Registration<T>[], execution: ExecutionContext, verify: (item: T) => Promise<VerifiedShare>,
+    signal?: AbortSignal) => {
+    const live = new Set(entries.map(entry => entry.id));
+    for (const key of identities.keys()) if (!live.has(key)) identities.delete(key);
+    const todo = entries.filter(entry => !identities.has(entry.id)).values();
+    await Promise.all(Array.from({ length: 4 }, async () => {
+      for (const entry of todo) {
+        if (signal?.aborted) return;
+        try {
+          const info = await verify(entry.value);
+          const row = assetRowSchema.safeParse({
+            identity: { address: info.address, chainId: 8453 }, execution, classification: "fusion-portfolio",
+            metadata: { name: info.name, symbol: info.symbol, creator: some({ address: info.creator, role: "creator" }), image: none(), createdAtMs: none() },
+            provenance: ["fusion"], valuation: { primary: missing(), alternatives: [] },
+            returns: { "1h": missing(), "4h": missing(), "12h": missing(), "24h": missing() },
+            supplyValue: missing(), volume24h: missing(), holders: missing(),
+            capabilities: { status: "unverified", deploymentId },
+            extension: { kind: "fusion", backing: missing(), backingChange7d: missing("insufficient-history") },
+          });
+          if (row.success) identities.set(entry.id, row.data);
+        } catch { /* Keep this identity pending for a subsequent verified read. */ }
+      }
+    }));
+    const rows = new Map<string, AssetRow>();
+    for (const { id } of entries) {
+      const row = identities.get(id);
+      if (row && isDeepStrictEqual(row.execution, execution)) rows.set(row.identity.address.toLowerCase(), row);
+      else identities.delete(id);
+    }
+    return { rows: [...rows.values()], partial: rows.size !== entries.length };
+  };
+}
+
+/** Registration is never queued behind images, route pricing or nested backing.
+ * An older price is usable only while its own block is still canonical. */
+export function publicRegistry(read: FusionRead, validate: (value: FusionCollection) => Promise<boolean>, now = Date.now, validationMs = 500, intervalMs = VALUATION_INTERVAL_MS): FusionRead {
+  let lastStart = -Infinity;
+  let prices: FusionCollection | undefined;
+  const pricedAt = new Map<string, number>();
+  let running = false;
+  return async signal => {
+    const live = await read(signal, "registry");
+    if (live.kind === "error") return live;
+    const registry = live.value;
+    if (!running && registry.rows.length && now() - lastStart >= intervalMs) {
+      running = true;
+      lastStart = now();
+      void read(AbortSignal.timeout(20_000), "metrics").then(result => {
+        if (result.kind === "ok") {
+          const next = result.value;
+          const previous = prices;
+          const retained = new Map(previous && isDeepStrictEqual(previous.execution, next.execution) && next.enumeration === "partial"
+            ? previous.rows.filter(row => now() - (pricedAt.get(row.identity.address.toLowerCase()) ?? -Infinity) <= VALUATION_RETENTION_MS)
+              .map(row => [row.identity.address.toLowerCase(), row]) : []);
+          for (const row of next.rows) {
+            const key = row.identity.address.toLowerCase();
+            retained.set(key, row);
+            pricedAt.set(key, next.fetchedAtMs);
+          }
+          for (const key of pricedAt.keys()) if (!retained.has(key)) pricedAt.delete(key);
+          prices = { ...next, rows: [...retained.values()] };
+        }
+        else if (result.error.code === "BLOCK_REPLACED") prices = undefined;
+      }).catch(() => { prices = undefined; }).finally(() => { running = false; });
+    }
+    const cached = prices;
+    if (!cached || signal?.aborted || now() - cached.fetchedAtMs > VALUATION_RETENTION_MS || !isDeepStrictEqual(cached.execution, registry.execution)) return live;
+    // A slow canonicality check can drop the old marks but must never hold the live identity list.
+    const timeout = AbortSignal.timeout(validationMs);
+    const deadline = signal ? AbortSignal.any([signal, timeout]) : timeout;
+    if (!await withinDeadline(validate(cached).catch(() => false), deadline, false)) return live;
+    const valued = new Map(cached.rows.map(row => [row.identity.address.toLowerCase(), row]));
+    return ok({ ...registry, rows: registry.rows.map(row => {
+      const price = valued.get(row.identity.address.toLowerCase());
+      return price && now() - (pricedAt.get(row.identity.address.toLowerCase()) ?? -Infinity) <= VALUATION_RETENTION_MS
+        && isDeepStrictEqual(price.metadata.creator, row.metadata.creator) ? qualifyFreshness(price, now(), intervalMs + 20_000) : row;
+    }) });
+  };
+}

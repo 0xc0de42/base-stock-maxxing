@@ -1,5 +1,5 @@
 import { IndexReadCache } from "./readCache";
-import { confirmedTransaction } from "../live/confirmation";
+import { trackedTransaction } from "../live/recovery";
 import type { QuickBuyProgress } from "../live/quickBuy";
 import { requireConstituentAtSnapshot } from "../live/constituentAvailability";
 import { isForkMetadataUri } from "./identity";
@@ -306,10 +306,31 @@ export class IndexClient {
     if (BigInt(latest.timestamp) > q.binding.deadline || latest.number - q.binding.block.number > 20) throw new Error("Quote expired. Prepare it again.");
     await this.validate(latest);
   }
+  private verifyCall(q: IndexQuote): void {
+    const deadline = q.binding.deadline;
+    if (q.kind === "create") {
+      const [config] = factoryInterface.decodeFunctionData("createPortfolio", q.data);
+      if (!q.predictedVault || !q.spender || !sameAddress(q.to, this.manifest.contracts.factory)
+        || !sameAddress(q.spender, q.to) || config.maxQuote !== q.maxUsdc || config.deadline !== deadline
+        || q.rows.length !== config.assets.length || q.rows.some((row, i) =>
+          !sameAddress(row.token.address, config.assets[i]) || row.amount !== config.amounts[i]
+          || hashValue(row.route) !== hashValue(decodeExecutionRoute(config.routes[i]))))
+        throw new Error("Index creation calldata differs from the reviewed basket.");
+      return;
+    }
+    const method = q.kind === "deposit" ? "depositQuote" : q.kind === "redeem" ? "redeemQuote" : "redeemInKind";
+    const args = vaultInterface.decodeFunctionData(method, q.data);
+    if (q.shares <= 0n || args[0] !== q.shares || args.at(-1) !== deadline
+      || (q.kind === "deposit" ? !q.spender || !sameAddress(q.spender, q.to) || args[1] !== q.maxUsdc : !!q.spender)
+      || (q.kind === "redeem" && args[1] <= 0n)) throw new Error("Index call differs from the reviewed limits.");
+  }
   async execute(q: IndexQuote, signer: Signer, progress: (message: string) => void = () => {}, isCurrent: () => boolean = () => true, observe: (p: QuickBuyProgress) => void = () => {}): Promise<TransactionReceipt> {
     const current = () => { if (!isCurrent()) throw new Error("Wallet account or network changed. Prepare the quote again."); };
     current();
     await this.checkQuote(q, signer);
+    this.verifyCall(q);
+    const base = { account: q.binding.account, block: q.binding.block, expiresAt: Number(q.binding.deadline), review: q.fingerprint };
+    let minimumBlock = q.binding.block.number;
     if (q.spender) {
       const token = new Contract(this.manifest.settlementToken, INDEX_ERC20_ABI, signer);
       if (await token.balanceOf(q.binding.account) < q.maxUsdc) throw new Error("Insufficient USDC for the reviewed maximum.");
@@ -317,9 +338,23 @@ export class IndexClient {
         current();
         progress("Approve the USDC limit in your wallet.");
         observe({ kind: "approval", stage: "approving" });
-        const approval = await token.approve(q.spender, q.maxUsdc);
-        observe({ kind: "approval", stage: "approval_confirming", hash: approval.hash });
-        const receipt = await confirmedTransaction(approval, p => observe({ ...p, kind: "approval" }));
+        const call = { to: this.manifest.settlementToken, value: 0n,
+          data: token.interface.encodeFunctionData("approve", [q.spender, q.maxUsdc]) };
+        if (!await token.approve.staticCall(q.spender, q.maxUsdc, { from: base.account }))
+          throw new Error("USDC approval simulation failed.");
+        const receipt = await trackedTransaction(this, { ...base, step: "approval", call }, signer, p => {
+          observe({ ...p, kind: "approval" });
+          if (p.hash) progress(p.message ?? "Confirming USDC approval " + p.hash);
+        }, current);
+        current();
+        minimumBlock = receipt.blockNumber;
+        const block = await this.block();
+        if (block.number < minimumBlock || (await this.provider.getBlock(minimumBlock))?.hash !== receipt.blockHash)
+          throw new Error("Waiting for a canonical approval block. Refresh the review shortly.");
+        const allowance = await new Contract(call.to, INDEX_ERC20_ABI, this.provider)
+          .allowance(base.account, q.spender, { blockTag: block.number });
+        if (allowance < q.maxUsdc) throw new Error("Approval did not establish the reviewed allowance.");
+        await this.unchanged(block);
         observe({ kind: "approval", stage: "success", hash: receipt.hash, transactionStatus: "confirmed" });
       }
     }
@@ -327,20 +362,31 @@ export class IndexClient {
     await this.checkQuote(q, signer);
     progress("Simulating the complete transaction…");
     const tx = { from: q.binding.account, to: q.to, data: q.data, value: 0n };
-    await this.provider.call(tx);
+    const funded = await this.block();
+    if (funded.number < minimumBlock) throw new Error("The RPC is behind the confirmed approval.");
+    if (q.kind === "redeemInKind") {
+      const amounts = await new Contract(q.to, INDEX_VAULT_ABI, this.provider)
+        .previewRedeem(q.shares, { blockTag: funded.number });
+      if (q.rows.length !== amounts.length || q.rows.some((row, i) => row.amount > amounts[i]))
+        throw new Error("Redemption amounts changed. Review the basket again.");
+    }
+    const simulation = await this.provider.call({ ...tx, blockTag: funded.number });
+    if (q.kind === "create" && (!q.predictedVault
+      || !sameAddress(factoryInterface.decodeFunctionResult("createPortfolio", simulation)[0], q.predictedVault)))
+      throw new Error("Index creation simulation returned a different vault.");
+    await this.unchanged(funded);
     const gas = await this.provider.estimateGas(tx);
     await this.checkQuote(q, signer);
     current();
     progress(q.kind === "create" ? "Confirm portfolio creation in your wallet." : "Confirm the portfolio transaction in your wallet.");
     observe({ kind: "swap", stage: "writing" });
-    const sent = await signer.sendTransaction({ ...tx, gasLimit: gas * 120n / 100n });
-    progress(`Confirming ${sent.hash}`);
-    observe({ kind: "swap", stage: "confirming", hash: sent.hash });
-    const receipt = await confirmedTransaction(sent, p => observe({ ...p, kind: "swap" }));
-    if (q.kind === "create") {
-      const event = receipt.logs.filter(l => sameAddress(l.address, this.manifest.contracts.factory)).map(l => { try { return factoryInterface.parseLog(l); } catch { return null; } }).find(l => l?.name === "PortfolioCreated");
-      if (!event || !q.predictedVault || !sameAddress(event.args.vault, q.predictedVault) || !sameAddress(event.args.creator, q.binding.account) || event.args.spent > q.maxUsdc || event.args.shares !== event.args.spent * 10n ** 12n) throw new Error("Creation receipt does not match the reviewed portfolio.");
-    }
+    const receipt = await trackedTransaction(this, {
+      ...base, step: q.kind, call: tx, block: funded,
+      ...(q.predictedVault && { launch: { vault: q.predictedVault, share: q.predictedVault } }),
+    }, signer, p => {
+      if (p.hash) progress(p.message ?? "Confirming " + p.hash);
+      observe({ ...p, kind: "swap" });
+    }, current, gas * 120n / 100n);
     progress(`Confirmed ${receipt.hash}`); return receipt;
   }
 }

@@ -1,8 +1,8 @@
-import { AbiCoder, Contract, Interface, TransactionResponse, isError, type TransactionReceipt } from "ethers";
+import { AbiCoder, Contract, Interface, type TransactionReceipt } from "ethers";
 import { VAULT_ABI, ERC20_ABI } from "./abi";
 import type { LiveBackend } from "./backend";
 import { requireExecution } from "./deployment";
-import { confirmedTransaction } from "./confirmation";
+import { trackedTransaction } from "./recovery";
 import { resolveQuickBuyRoute } from "./quickBuyRoutes";
 import type { Address, BlockRef, Hex, Progress, UnsignedCall } from "./types";
 import { asAddress, errorMessage, hashValue, minOutput, requireRaw, sameAddress } from "./units";
@@ -30,7 +30,6 @@ const routerEvents = new Interface(["event QuickBuy(address indexed buyer,addres
 const fillTopic = routerEvents.getEvent("QuickBuy")!.topicHash;
 const quoteLifetime = 120;
 const active = new Set<string>();
-const unresolved = new Map<string, string>();
 
 /** The reviewed router measures the buyer's token balance before and after this swap. */
 function receivedInSwap(receipt: TransactionReceipt, router: Address, input: QuickBuyInput): bigint {
@@ -107,46 +106,19 @@ export async function runQuickBuy(
     current();
     if (Date.now() >= expiresWall) throw new Error("Quick Buy quote expired. Request a fresh quote.");
     onProgress(progress);
-    return signer.sendTransaction({ ...tx, gasLimit: gas + gas / 5n });
-  }
-  async function confirm(tx: TransactionResponse, kind: QuickBuyProgress["kind"], startBlock: number) {
-    unresolved.set(key, tx.hash);
-    const stage = kind === "approval" ? "approval_confirming" : "confirming";
-    onProgress({ kind, stage, hash: tx.hash });
-    // Watch the deployment RPC even if the user switches wallet networks while this hash is pending.
-    const monitored = tx.provider === provider ? tx : new TransactionResponse(tx, provider).replaceableTransaction(startBlock);
-    async function wait() {
-      for (;;) {
-        try {
-          // A block subscription can miss the receipt during an outage, even if the head then stops advancing.
-          return await monitored.wait(1, 15000);
-        } catch (error) {
-          if (provider.destroyed) throw error;
-          if (isError(error, "TIMEOUT") && error.shortMessage === "wait for transaction timeout") continue;
-          const disconnected = error instanceof TypeError && /fetch|network/i.test(error.message);
-          if (!disconnected && !isError(error, "NETWORK_ERROR") && !isError(error, "SERVER_ERROR")
-            && !isError(error, "TIMEOUT") && !isError(error, "UNKNOWN_ERROR")) throw error;
-          onProgress({ kind, stage, message: "Receipt unavailable. Checking the submitted transaction…" });
-          await new Promise(resolve => setTimeout(resolve, 4000));
-        }
-      }
-    }
-    const receipt = await confirmedTransaction({ hash: monitored.hash, wait }, p => {
-      if (p.replacedHash && p.hash) unresolved.set(key, p.hash);
-      if (p.transactionStatus) unresolved.delete(key);
-      onProgress({ ...p, kind });
-    });
-    unresolved.delete(key);
-    return receipt;
+    const step = progress.kind === "approval" ? "approval" : progress.kind === "settlement" ? "claimRevenue"
+      : call.data.startsWith(vaultEvents.getFunction("depositQuote")?.selector ?? "invalid") ? "depositQuote" : "quickBuy";
+    return trackedTransaction(backend, {
+      account, step, block: at, expiresAt: expires, call,
+      review: hashValue([deployment, input, call, at]),
+      ...(step === "quickBuy" && progress.minOut && { fill: { token, input: amountIn, minimum: progress.minOut } }),
+    }, signer, p => onProgress({ ...p, kind: progress.kind }), () => {
+      current();
+      if (Date.now() >= expiresWall) throw new Error("Quick Buy quote expired. Request a fresh quote.");
+    }, gas + gas / 5n);
   }
   try {
     current();
-    const pending = unresolved.get(key);
-    if (pending) {
-      const receipt = await provider.getTransactionReceipt(pending);
-      if (receipt?.status !== 1 && receipt?.status !== 0) throw new Error("Previous Quick Buy transaction is awaiting confirmation: " + pending);
-      unresolved.delete(key);
-    }
     // Collection is permissionless and pays the vault, never the buyer. Settle once,
     // then obtain the first share quote from the newly accounted backing.
     if (backend.nativeIssuanceSettlement) {
@@ -157,10 +129,9 @@ export async function runQuickBuy(
         if (await cash.balanceOf(account, { blockTag: at.number }) < amountIn)
           throw new Error("Insufficient USDC balance for Quick Buy.");
         await provider.call({ ...settlement, from: account, blockTag: at.number });
-        const tx = await send(settlement, at, at.timestamp + quoteLifetime, Date.now() + quoteLifetime * 1000, {
+        const receipt = await send(settlement, at, at.timestamp + quoteLifetime, Date.now() + quoteLifetime * 1000, {
           kind: "settlement", stage: "writing", message: "Confirm collecting pending portfolio fees. This uses network gas and does not spend your USDC.",
         });
-        const receipt = await confirm(tx, "settlement", at.number);
         if (!receipt.to || !sameAddress(receipt.to, settlement.to) || !sameAddress(receipt.from, account))
           throw new Error("Portfolio fee collection receipt does not match the wallet request.");
         onProgress({ kind: "settlement", stage: "success", transactionStatus: "confirmed", hash: receipt.hash,
@@ -182,15 +153,18 @@ export async function runQuickBuy(
         to: manifest.settlementToken, data: erc20.encodeFunctionData("approve", [route.spender, amountIn]) as Hex, value: 0n,
       };
       if (!await usdc.approve.staticCall(route.spender, amountIn, { from: account })) throw new Error("USDC approval simulation failed.");
-      const tx = await send(approval, at, at.timestamp + quoteLifetime, expiresWall, {
+      const receipt = await send(approval, at, at.timestamp + quoteLifetime, expiresWall, {
         kind: "approval", stage: "approving", expectedOut: route.expectedOut, minOut: firstMin, decimals: route.decimals, route: route.label,
       });
-      const receipt = await confirm(tx, "approval", at.number);
       onProgress({ kind: "approval", stage: "success", transactionStatus: "confirmed", hash: receipt.hash });
       if (!receipt.to || !sameAddress(receipt.to, manifest.settlementToken) || !sameAddress(receipt.from, account)) throw new Error("Approval receipt does not match the wallet request.");
-      const previousSpender = route.spender;
+      const previousRoute = route;
       ({ at, route, expiresWall } = await quote(receipt.blockNumber));
-      if (!sameAddress(route.spender, previousSpender)) throw new Error("Swap spender changed after approval. Request a fresh Quick Buy.");
+      if ((await provider.getBlock(receipt.blockNumber))?.hash !== receipt.blockHash)
+        throw new Error("Approval block changed. Review the allowance before buying again.");
+      if (!sameAddress(route.spender, previousRoute.spender)
+          || previousRoute.buildTransaction(1n, at.timestamp + quoteLifetime).data !== route.buildTransaction(1n, at.timestamp + quoteLifetime).data)
+        throw new Error("Swap route changed after approval. Request a fresh Quick Buy.");
       if (await usdc.allowance(account, route.spender, { blockTag: at.number }) < amountIn) throw new Error("USDC allowance is still insufficient after approval.");
     }
     if (route.expectedOut < firstMin) throw new Error("Price moved beyond your slippage limit. Request a fresh Quick Buy.");
@@ -204,8 +178,7 @@ export async function runQuickBuy(
     const simulated = await provider.call({ ...call, from: account, blockTag: at.number });
     const simulatedAmount: bigint = AbiCoder.defaultAbiCoder().decode(["uint256"], simulated)[0];
     if (route.kind === "issuance" ? simulatedAmount > amountIn : simulatedAmount < minOut) throw new Error("Swap simulation is below the minimum output.");
-    const tx = await send(call, at, deadline, expiresWall, { ...details, kind: "swap", stage: "writing" });
-    const receipt = await confirm(tx, "swap", at.number);
+    const receipt = await send(call, at, deadline, expiresWall, { ...details, kind: "swap", stage: "writing" });
     let received = 0n, spent = amountIn;
     if (route.kind === "issuance") {
       const logs = receipt.logs.filter(log => sameAddress(log.address, call.to) && log.topics[0] === depositedTopic);

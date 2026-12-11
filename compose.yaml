@@ -55,8 +55,12 @@ services:
       FUSION_DEPLOYMENT_FILE: /demo/deployment.json
       LOCAL_BASE_RPC_URL: http://127.0.0.1:${DEMO_RPC_PORT:-8545}
       CATALOG_PORT: ${CATALOG_PORT:-3001}
+      FUSION_VALUATION_INTERVAL_MS: ${FUSION_VALUATION_INTERVAL_MS:-60000}
+      FUSION_IDENTITY_ORIGIN: ${FUSION_IDENTITY_ORIGIN:-http://127.0.0.1:${DEMO_APP_PORT:-3000}}
+      FUSION_IDENTITY_DIRECTORY: /app/frontend/.fusion-metadata
     volumes:
       - demo-state:/demo:ro
+      - demo-metadata:/app/frontend/.fusion-metadata:ro
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:'+(process.env.CATALOG_PORT||'3001')+'/api/v1/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 10s
@@ -74,6 +78,7 @@ services:
       <<: *scenario
       BASE_RPC_URL: http://127.0.0.1:${DEMO_RPC_PORT:-8545}
       PORT: ${DEMO_APP_PORT:-3000}
+      FUSION_IDENTITY_ORIGIN: ${FUSION_IDENTITY_ORIGIN:-http://127.0.0.1:${DEMO_APP_PORT:-3000}}
       CATALOG_BACKEND_URL: http://127.0.0.1:${CATALOG_PORT:-3001}
     volumes:
       - demo-state:/demo:ro

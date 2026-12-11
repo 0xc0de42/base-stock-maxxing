@@ -1,3 +1,4 @@
+import { installAssetLoadFixture } from "../helpers/asset-load-fixture.mts";
 import { catalogQuery, catalogToken, fulfillCatalog } from "../helpers/catalog-snapshot.mts";
 import { browserPage } from "../helpers/browser-runtime.cts";
 import { arrayValue } from "../helpers/assert-values.cts";
@@ -16,6 +17,10 @@ try {
   );
   const errors: unknown = [];
   page.on("pageerror", (error) => arrayValue(errors).push(error.message));
+  await installAssetLoadFixture(page, origin.href, [
+    catalogToken({ token: "0x9Cb41FD9dC6891BAe8187029461bfAADF6CC0C69", symbol: "NOICE", name: "NOICE" }),
+    catalogToken({ token: "0x0000000000000000000000000000000000000091", symbol: "UNAVAILABLE", name: "Unavailable fixture" }),
+  ]);
   await page.route("**/api/v1/assets?*", route => {
     const query = catalogQuery(route.request().url());
     return fulfillCatalog(route, query.sources.includes("clanker") ? [

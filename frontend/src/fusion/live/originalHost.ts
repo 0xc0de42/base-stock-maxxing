@@ -1,6 +1,7 @@
 import { err } from "@fusion/catalog-contracts";
 import { projectHostSnapshot } from "./hostReads";
 import { reconcileActivity } from "./activity";
+import { resumeTransactions } from "./recovery";
 import type { Backend } from "../core";
 import type { LiveBackend } from "./backend";
 import { resolveRegisteredBacking } from "./registeredBacking";
@@ -12,8 +13,16 @@ export function originalHost(backend: LiveBackend, scope: string, backends: Live
   const unavailable = (): never => { throw new Error("Live transaction preparation is unavailable for this control."); };
   return {
     mode: "live",
+    resumeTransactions(account) { for (const owner of backends) resumeTransactions(owner, account); },
     async loadShell(account, signal) {
-      return projectHostSnapshot(await backend.loadShell(account, signal), scope, BigInt(backend.manifest.maxSupply));
+      // Older clients saved untracked hashes in local activity. The unified shell
+      // never loads the aggregate market snapshot that previously reconciled them.
+      const [shell] = await Promise.all([
+        backend.loadShell(account, signal),
+        account && !signal?.aborted ? Promise.all(backends.map(owner =>
+          reconcileActivity(owner, owner.manifest.chainId, owner.manifest.contracts.factory, account))) : undefined,
+      ]);
+      return projectHostSnapshot(shell, scope, BigInt(backend.manifest.maxSupply));
     },
     async loadTokenSnapshot(identity, account, signal) {
       for (const owner of backends) {

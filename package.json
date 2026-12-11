@@ -33,7 +33,11 @@
     "dev:backend": "node --import ./scripts/register.mjs backend/src/main.ts",
     "build:backend": "esbuild backend/src/main.ts --bundle --platform=node --target=node22 --outfile=backend/dist/server.cjs",
     "start:backend": "node backend/dist/server.cjs",
-    "typecheck:backend": "tsc -p backend/tsconfig.json"
+    "typecheck:backend": "tsc -p backend/tsconfig.json",
+    "test:recovery": "node --import ./scripts/register.mjs tests/browser/transaction-recovery.browser.mts",
+    "test:shell": "node --import ./scripts/register.mjs tests/browser/shell-snapshot.browser.mts",
+    "test:discovery": "node --import ./scripts/register.mjs tests/browser/asset-discovery.browser.mts",
+    "test:index-chain": "node --import ./scripts/register.mjs tests/integration/index-journal.integration.cts"
   },
   "devDependencies": {
     "@playwright/test": "1.60.0",

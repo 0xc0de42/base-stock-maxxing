@@ -1,11 +1,31 @@
-import type { ExecutionRoute } from "./types";
+import type { Address, BlockRef, ExecutionRoute, UnsignedCall } from "./types";
+export { checkIndexLaunchReceipt } from "./indexReceipt";
 import { decodeExecutionRoute, parseExecutionRoute } from "./executionRoutes";
-import { Contract, Interface, encodeBytes32String, id, type TransactionReceipt } from "ethers";
+import { Contract, Interface, encodeBytes32String, id, type TransactionReceipt, type TransactionResponse } from "ethers";
 import { FACTORY_ABI, VAULT_ABI } from "./abi";
 import type { LiveBackend } from "./backend";
-import { hashValue, sameAddress } from "./units";
+import { asAddress, hashValue, sameAddress } from "./units";
 import { poolIdOf } from "./valuation";
 
+export interface LaunchEvidence {
+  share: Address; vault: Address; factory: Address; account: Address; chainId: number;
+  issuanceModel: "inventory" | "deposit"; hash: string; block: BlockRef;
+  clankerToken?: Address; poolId?: string;
+}
+export type LaunchEvent = { state: "verified" | "reorged"; evidence: LaunchEvidence };
+const listeners = new Set<(event: LaunchEvent) => void>();
+export function subscribeLaunchEvidence(listener: (event: LaunchEvent) => void): () => void {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
+export function publishLaunchEvidence(event: LaunchEvent): void {
+  for (const listener of listeners) {
+    try { listener(structuredClone(event)); }
+    catch (error) { console.error("Launch subscriber failed", error); }
+  }
+}
+
+type NativeReader = Pick<LiveBackend, "manifest" | "provider">;
 const factoryAbi = new Interface(FACTORY_ABI);
 
 interface Expectations {
@@ -17,9 +37,10 @@ interface Expectations {
   seedShares: bigint;
   maxSupply: bigint;
   minCreatorShares: bigint;
+  transaction?: UnsignedCall;
 }
 
-export async function checkLaunchReceipt(backend: LiveBackend, receipt: TransactionReceipt, account: string, expected: Expectations) {
+export async function checkLaunchReceipt(backend: NativeReader, receipt: TransactionReceipt, account: string, expected: Expectations, supplied?: TransactionResponse) {
   const { provider, manifest } = backend;
   const factory = manifest.contracts.factory;
   const at = { blockTag: receipt.blockNumber };
@@ -36,10 +57,13 @@ export async function checkLaunchReceipt(backend: LiveBackend, receipt: Transact
   // A block-tagged call is the end of a block, not the state immediately after
   // this transaction. Establish initial quantities from its successful calldata
   // and factory event; subsequent legitimate trades/deposits must not invalidate it.
-  const tx = await provider.getTransaction(receipt.hash);
+  const tx = supplied ?? await provider.getTransaction(receipt.hash);
   if (!tx || tx.hash !== receipt.hash || tx.blockHash !== receipt.blockHash || tx.blockNumber !== receipt.blockNumber
     || tx.chainId !== BigInt(manifest.chainId) || !tx.to || !sameAddress(tx.to, factory) || !sameAddress(tx.from, account))
     throw new Error("Launch transaction identity verification failed.");
+  if (expected.transaction && (!sameAddress(tx.to, expected.transaction.to)
+    || tx.value !== expected.transaction.value || tx.data !== expected.transaction.data))
+    throw new Error("Launch transaction differs from the reviewed call.");
   const call = factoryAbi.parseTransaction({ data: tx.data });
   if (!call || !["createVaultInKind", "createVaultWithQuote", "createVaultWithRoutes"].includes(call.name)) throw new Error("Launch calldata verification failed.");
   const [basket, config] = call.args;
@@ -66,13 +90,19 @@ export async function checkLaunchReceipt(backend: LiveBackend, receipt: Transact
   }
 
   // Historical calls use a block number. Discard their results if the block was replaced.
-  if ((await provider.getBlock(receipt.blockNumber))?.hash !== receipt.blockHash)
-    throw new Error("Launch receipt block changed.");
+  const block = await provider.getBlock(receipt.blockNumber);
+  if (!block?.hash || block.hash !== receipt.blockHash) throw new Error("Launch receipt block changed.");
+  const share = asAddress(expected.token);
+  return {
+    issuanceModel: "inventory", share, vault: asAddress(expected.vault), factory, account: asAddress(account),
+    chainId: manifest.chainId, hash: receipt.hash, block: { number: receipt.blockNumber, hash: block.hash, timestamp: block.timestamp },
+    poolId: String(event.poolId), ...(manifest.venue === "clanker" && { clankerToken: share }),
+  } satisfies LaunchEvidence;
 }
 
-export async function recoverLaunchReceipt(backend: LiveBackend, receipt: TransactionReceipt, account: string) {
+export async function recoverLaunchReceipt(backend: NativeReader, receipt: TransactionReceipt, account: string, supplied?: TransactionResponse) {
   const { provider, manifest } = backend;
-  const tx = await provider.getTransaction(receipt.hash);
+  const tx = supplied ?? await provider.getTransaction(receipt.hash);
   if (!["clanker", "bankr"].includes(manifest.venue) || ![31337, 8453].includes(manifest.chainId) || !tx || tx.chainId !== BigInt(manifest.chainId)
     || tx.hash !== receipt.hash || tx.blockNumber !== receipt.blockNumber || tx.blockHash !== receipt.blockHash
     || !tx.to || !sameAddress(tx.to, manifest.contracts.factory) || !sameAddress(tx.from, account))
@@ -92,7 +122,7 @@ export async function recoverLaunchReceipt(backend: LiveBackend, receipt: Transa
   // Recover from its factory event and immutable registration; pre-submission
   // predictions remain checked when verifying the original prepared launch.
   const token = launched.token;
-  await checkLaunchReceipt(backend, receipt, account, { vault, token, assets: basket.assets, amounts: basket.amounts,
+  return checkLaunchReceipt(backend, receipt, account, { vault, token, assets: basket.assets, amounts: basket.amounts,
     ...(call.name === "createVaultWithRoutes" && { executionRoutes: Array.from(basket.routes, route => decodeExecutionRoute(route as Parameters<typeof decodeExecutionRoute>[0])) }),
-    seedShares: config.seedShares, maxSupply: config.maxSupply, minCreatorShares: config.minCreatorShares });
+    seedShares: config.seedShares, maxSupply: config.maxSupply, minCreatorShares: config.minCreatorShares }, tx);
 }

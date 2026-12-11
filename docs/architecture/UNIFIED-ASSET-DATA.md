@@ -24,12 +24,12 @@ observations; caching never rewrites their timestamps.
 | --- | --- | --- | --- |
 | Token market price | Clanker, Bankr | 60 seconds | Provider-reported USD market price |
 | Stock-token price | None until pricing adapter | — | Underlying equity cannot substitute |
-| Fusion deposit unit value | Consistent-block registry/collateral valuation | 30 seconds | Complete USDC NAV per share |
+| Fusion deposit unit value | Consistent-block registry/collateral valuation | Valuation interval + 20 seconds (80 seconds default) | Complete USDC NAV per share |
 | Returns | Compatible primary-value history; Clanker provider claims | 60 seconds | Requested windows with explicit actual coverage |
-| Supply value | Clanker, Bankr; Fusion calculation | 60 seconds market, 30 seconds Fusion | Provider unknown supply; Fusion total raw shares |
+| Supply value | Clanker, Bankr; Fusion calculation | 60 seconds market, valuation interval + 20 seconds Fusion | Provider unknown supply; Fusion total raw shares |
 | Volume 24h | Clanker, Bankr | 60 seconds | Reported USD trading volume and venue scope |
 | Holders | Clanker where reported; otherwise unavailable | 5 minutes | Positive-balance addresses only |
-| Backing | Fusion consistent-block collateral valuation | 30 seconds | USDC, complete or explicitly partial |
+| Backing | Fusion consistent-block collateral valuation | Valuation interval + 20 seconds | USDC, complete or explicitly partial |
 | Backing 7d | Retained complete Fusion backing history | 30 seconds latest sample | Same deployment, currency and valuation method |
 | Identity and creator metadata | Verified Fusion registry, Stocks directory, Clanker, Bankr | 5 minutes | Preserve reported creator role |
 
@@ -104,8 +104,9 @@ source unavailable returns `ASSETS_UNAVAILABLE` rather than a successful empty s
 ## Collection and deposit registry adapter
 
 A backend process configures at most eight deployment collections. Materialization
-is coalesced per deployment and cached for 15 seconds; observation timestamps are
-preserved. Each external source enumerates at most 16 upstream pages in one
+is coalesced independently per deployment and source. Fusion caches last five
+seconds; external slices last thirty seconds. Observation timestamps are preserved.
+Registration and valuation progress separately; see [source refresh policy](SOURCE-REFRESH.md). Each external source enumerates at most 16 upstream pages in one
 refresh (20 provider rows/page; the Stocks directory has a separate 5,000-row
 bound). Remaining pages produce `partial` enumeration. Three external sources
 read concurrently and independently; a failed source cannot erase another
@@ -114,8 +115,9 @@ normalized observations, scope and source health, independently of view queries.
 
 The deposit reader validates factory model/version/wiring and every admitted
 vault, reads supply and backing at a single block number, then confirms its hash.
-It enumerates up to 64 2,000-block log windows and 500 registry identities. Older
-unscanned blocks remain explicitly partial. Nested registered deposit backing is
+It incrementally enumerates up to 64 2,000-block log windows per pass and retains
+at most 20,000 canonical registrations. Older unscanned blocks remain explicitly
+partial until later passes advance the checkpoint. Nested registered deposit backing is
 valued recursively to depth ten; cycles and missing prices leave constituent
 valuation absent, and partial backing never produces NAV. Stored V3/V4 spot
 routes mark collateral using bigint ratios; provider USD marks never substitute
@@ -137,13 +139,14 @@ unintegrated holder and trading-volume sources report `integration-missing`.
 
 ### Collection request budgets
 
-Fusion and all three external feeds start concurrently. A 20-second cooperative
+Requested sources start concurrently; independent source caches permit a
+Fusion-only response while external reads are still pending. A 20-second cooperative
 scan budget stops new pages and registry work; a 35-second collection deadline
 returns completed sources even if another adapter has not settled. Provider and
 RPC transports retain their 10-second per-request limits. Already-issued RPCs
 may finish after the deadline, but budget checks prevent another scan stage.
 Deposit registry valuation uses four workers, depth at most ten, and at most
-500 completed memo entries. Completed-only nested memoization avoids promise
+20,000 completed memo entries. Completed-only nested memoization avoids promise
 cycles between workers. Partial scans retain completed rows and unknown totals.
 A final canonical hash check still gates publication of registry observations.
 
@@ -236,10 +239,22 @@ the frontend can be read from disk only when `FUSION_IDENTITY_ORIGIN` and
 accepted, with no credentials, query, or fragment. File reads stop at 5 MiB plus
 one byte. Unsupported/missing/malformed identities yield absent artwork.
 
+Both demo launchers configure the frontend metadata directory for the backend.
+Compose shares the `demo-metadata` volume read-only with the backend; the native
+launcher uses `frontend/.fusion-metadata`. Both services share the canonical metadata origin
+`FUSION_IDENTITY_ORIGIN`, defaulting to `http://127.0.0.1:<DEMO_APP_PORT>`.
+Uploads issue this origin even when the browser uses a different hostname, such
+as `localhost`. The setting must be an HTTP(S) origin without credentials, path,
+query, or fragment. Outside the demo launchers, an unset frontend setting falls
+back to the request origin; invalid configured values fail the upload. Request
+same-origin validation remains based on the actual request origin.
+Origins are not aliases: metadata created under a different origin remains
+unsupported until the backend is configured for that origin.
+
 Each deployment reader caches at most 128 metadata results for 60 seconds, keyed
 by the exact metadata URI within its chain-scoped reader. Metadata keys over
 8192 characters and resolved images over 64 KiB are not retained. Native metadata
-getters are reread on every collection refresh so URI changes invalidate artwork.
+getters are reread on valuation passes so URI changes invalidate artwork.
 
 ## Trending asset endpoint
 

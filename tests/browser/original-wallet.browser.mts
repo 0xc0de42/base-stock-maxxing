@@ -1,3 +1,4 @@
+import { installAssetLoadFixture } from "../helpers/asset-load-fixture.mts";
 import { emptyCatalogSnapshot } from "../helpers/catalog-snapshot.mts";
 import { browserPage } from "../helpers/browser-runtime.cts";
 import type { WalletListener } from "../helpers/browser-globals.js";
@@ -45,6 +46,7 @@ try {
   // Catalog availability is independent of the wallet and fork in this test.
   await page.route("**/api/assets?*", emptyCatalogPage);
   await page.route("**/api/v1/assets?*", emptyCatalogSnapshot);
+  await installAssetLoadFixture(page, origin.href, []);
   await page.addInitScript((accounts) => {
     let account = sessionStorage.getItem("testAccount"),
       chain = sessionStorage.getItem("testChain") || "0x1",

@@ -1,3 +1,5 @@
+import { installAssetLoadFixture } from "../helpers/asset-load-fixture.mts";
+import { catalogToken } from "../helpers/catalog-snapshot.mts";
 import { browserPage } from "../helpers/browser-runtime.cts";
 import { stringValue } from "../helpers/assert-values.cts";
 import { transactionEnvelope } from "../helpers/wallet-request.cts";
@@ -62,6 +64,7 @@ try {
   page.setDefaultTimeout(60000);
   let connected = false;
   const submitted: unknown[] = [];
+  await installAssetLoadFixture(page, origin.href, assets.map(asset => catalogToken(asset)));
   await page.route("**/api/assets?**", (route) =>
     new URL(route.request().url()).searchParams.get("q")
       ? route.continue()

@@ -74,11 +74,11 @@ export function mergeAssets(rows: AssetRow[]): AssetRow[] {
 }
 
 /** Staleness is evaluated at materialization, without changing any source timestamps. */
-export function qualifyFreshness(row: AssetRow, now: number): AssetRow {
+export function qualifyFreshness(row: AssetRow, now: number, fusionFreshMs = 30_000): AssetRow {
   function qualify<T extends { status: string; context?: { source: string; fetchedAtMs: number; measuredAtMs: { kind: "some"; value: number } | { kind: "none" } } }>(metric: T): T {
     if (metric.status !== "available" || !metric.context) return metric;
     const time = metric.context.measuredAtMs.kind === "some" ? metric.context.measuredAtMs.value : metric.context.fetchedAtMs;
-    const staleSinceMs = time + (metric.context.source === "fusion" ? 30_000 : 60_000);
+    const staleSinceMs = time + (metric.context.source === "fusion" ? fusionFreshMs : 60_000);
     return now > staleSinceMs ? { ...metric, status: "stale", staleSinceMs } : metric;
   }
   return { ...row, valuation: { primary: qualify(row.valuation.primary), alternatives: row.valuation.alternatives.map(qualify) },
@@ -94,4 +94,16 @@ export function markStale(row: AssetRow, staleSinceMs: number): AssetRow {
     returns: { "1h": stale(row.returns["1h"]), "4h": stale(row.returns["4h"]), "12h": stale(row.returns["12h"]), "24h": stale(row.returns["24h"]) },
     supplyValue: stale(row.supplyValue), volume24h: stale(row.volume24h), holders: stale(row.holders),
     extension: row.extension.kind === "none" ? row.extension : { ...row.extension, backing: stale(row.extension.backing), backingChange7d: stale(row.extension.backingChange7d) } };
+}
+
+/** Registration timestamps cannot extend the lifetime of independently fetched marks. */
+export function expireFusionObservations(row: AssetRow, now: number, retentionMs: number): AssetRow {
+  function expire<T extends { status: string; context?: { source: string; fetchedAtMs: number } }>(metric: T): T | ReturnType<typeof missing> {
+    return (metric.status === "available" || metric.status === "stale") && metric.context?.source === "fusion"
+      && now - metric.context.fetchedAtMs > retentionMs ? missing("upstream-failure") : metric;
+  }
+  return { ...row, valuation: { primary: expire(row.valuation.primary), alternatives: row.valuation.alternatives.map(expire) },
+    returns: { "1h": expire(row.returns["1h"]), "4h": expire(row.returns["4h"]), "12h": expire(row.returns["12h"]), "24h": expire(row.returns["24h"]) },
+    supplyValue: expire(row.supplyValue), volume24h: expire(row.volume24h), holders: expire(row.holders),
+    extension: row.extension.kind === "none" ? row.extension : { ...row.extension, backing: expire(row.extension.backing), backingChange7d: expire(row.extension.backingChange7d) } };
 }

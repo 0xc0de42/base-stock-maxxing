@@ -28,15 +28,16 @@ export const assetSourceHealthSchema = z.strictObject({ source: assetSourceSchem
   refresh: z.enum(["idle", "refreshing"]),
 });
 export const assetLoadPageSchema = z.strictObject({ index: z.number().int().nonnegative(), cursor: cursorSchema, rows: z.array(assetRowSchema).max(ASSET_PAGE_SIZE) });
-export const assetLoadResponseSchema = z.strictObject({ version: z.literal(ASSET_CONTRACT_VERSION), query: assetLoadQuerySchema,
+const assetLoadEnvelope = z.strictObject({ version: z.literal(ASSET_CONTRACT_VERSION), query: assetLoadQuerySchema,
   snapshotId: snapshotIdSchema, dataRevision: z.string().min(1).max(128), createdAtMs: timestampSchema, expiresAtMs: timestampSchema,
   policy: z.strictObject({ pageSize: z.literal(ASSET_PAGE_SIZE), bufferPages: z.literal(ASSET_BUFFER_PAGES) }),
   pages: z.array(assetLoadPageSchema).min(1).max(ASSET_BUFFER_PAGES), nextCursor: optionSchema(cursorSchema), exhausted: z.boolean(),
   total: optionSchema(z.number().int().nonnegative()),
   capabilities: z.strictObject({ supportedSorts: z.array(assetSortSchema).min(1), vaultColumns: z.boolean() }),
   sources: z.array(assetSourceHealthSchema).min(1).max(4),
-}).superRefine((value, ctx) => {
-  const issue = (message: string) => ctx.addIssue({ code: "custom", message });
+});
+/** Both transport versions validate the same page semantics once rows are resolved. */
+export function validateAssetPageChain(value: Omit<z.infer<typeof assetLoadEnvelope>, "version" | "policy">, issue: (message: string) => void) {
   if (value.expiresAtMs <= value.createdAtMs) issue("Snapshot expiry must follow creation");
   if (value.exhausted !== (value.nextCursor.kind === "none")) issue("Exhaustion and next cursor disagree");
   if (value.capabilities.vaultColumns !== (value.query.view === "discover")) issue("Only Discover has vault columns");
@@ -59,7 +60,9 @@ export const assetLoadResponseSchema = z.strictObject({ version: z.literal(ASSET
       if (value.query.view === "discover" && row.classification !== "fusion-portfolio") issue("Discover only contains verified Fusion identities");
     }
   }
-});
+}
+export const assetLoadResponseSchema = assetLoadEnvelope.superRefine((value, ctx) =>
+  validateAssetPageChain(value, message => ctx.addIssue({ code: "custom", message })));
 export const assetLoadErrorSchema = z.discriminatedUnion("code", [
   z.strictObject({ code: z.literal("INVALID_QUERY") }),
   z.strictObject({ code: z.literal("UNSUPPORTED_DEPLOYMENT") }),

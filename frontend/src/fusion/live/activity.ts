@@ -7,7 +7,8 @@ export interface SavedTransaction {
   replacedHash?: string;
   marketToken?: string;
   kind: string;
-  status: "pending" | "mined" | TransactionStatus;
+  status: "pending" | "mined" | "reorged" | TransactionStatus;
+  tracked?: boolean;
   at: number;
   block?: number;
 }
@@ -16,7 +17,7 @@ export function validTransactions(value: unknown): SavedTransaction[] {
   return Array.isArray(value) ? value.filter((v: SavedTransaction) => v && typeof v.hash === "string"
     && /^0x[\da-f]{64}$/i.test(v.hash) && typeof v.kind === "string" && Number.isFinite(v.at)
     && (v.replacedHash === undefined || (typeof v.replacedHash === "string" && /^0x[\da-f]{64}$/i.test(v.replacedHash)))
-    && ["pending", "mined", "confirmed", "reverted", "replaced", "cancelled"].includes(v.status)).slice(0, 50) : [];
+    && ["pending", "mined", "reorged", "confirmed", "reverted", "replaced", "cancelled"].includes(v.status)).slice(0, 50) : [];
 }
 
 export function activityKey(chainId: number, factory: string, account?: string) {
@@ -45,8 +46,11 @@ export function upsertActivity(chainId: number, factory: string, account: string
     const superseded = new Set([transaction.hash.toLowerCase(), replacedHash?.toLowerCase()]);
     // The final fill callback can report just the mined hash after the fee replacement.
     const existing = previous.find(row => superseded.has(row.hash.toLowerCase()));
+    // A late presentation callback cannot downgrade canonical journal evidence.
+    if (existing?.tracked && !transaction.tracked && existing.status === "confirmed" &&
+        (transaction.status === "pending" || transaction.status === "mined")) return;
     const original = existing?.replacedHash ?? replacedHash;
-    const entry = original ? { ...transaction, replacedHash: original } : transaction;
+    const entry = { ...transaction, ...(original && { replacedHash: original }), ...(existing?.tracked && { tracked: true }) };
     const transactions = [entry, ...previous.filter(row => !superseded.has(row.hash.toLowerCase()))].slice(0, 50);
     localStorage.setItem(key, JSON.stringify({ ...saved, transactions }));
   } catch { /* Browser storage is optional. */ }
@@ -61,7 +65,7 @@ export function recordLaunchProgress(chainId: number, factory: string, account: 
 
 export async function reconcileActivity(backend: LiveBackend, chainId: number, factory: string, account: string) {
   const key = activityKey(chainId, factory, account);
-  const pending = readActivity(key).filter(row => row.status === "pending" || (row.kind === "create" && row.status === "mined"));
+  const pending = readActivity(key).filter(row => !row.tracked && (row.status === "pending" || (row.kind === "create" && row.status === "mined")));
   if (!pending.length || backend.manifest.chainId !== chainId || backend.manifest.contracts.factory.toLowerCase() !== factory.toLowerCase()) return;
   try {
     if ((await backend.provider.getNetwork()).chainId !== BigInt(chainId)) return;

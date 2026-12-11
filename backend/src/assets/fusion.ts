@@ -1,3 +1,5 @@
+import { createIdentityReader } from "./registration";
+import { createRegistry } from "./registry";
 import { Contract, Interface, JsonRpcProvider, FetchRequest, formatUnits, isAddress } from "ethers";
 import { assetRowSchema, err, none, ok, some, type AssetRow, type AssetObservationContext, type ExecutionContext, type Result } from "@fusion/catalog-contracts";
 import { INDEX_FACTORY_ABI, INDEX_VAULT_ABI } from "../../../packages/fusion-read/src/indexAbi";
@@ -8,8 +10,8 @@ import type { DepositDeployment } from "./deployment";
 import { createImageReader, type ImageRead } from "./images";
 import { missing } from "./normalize";
 export interface FusionReadError { code: "RPC_UNAVAILABLE" | "RPC_INVALID_DATA" | "BLOCK_REPLACED" | "REGISTRY_LIMIT"; }
-export interface FusionCollection { rows: AssetRow[]; execution: ExecutionContext; enumeration: "complete" | "partial"; fetchedAtMs: number; }
-export type FusionRead = (signal?: AbortSignal) => Promise<Result<FusionCollection, FusionReadError>>;
+export interface FusionCollection { checkpoint?: BlockRef; rows: AssetRow[]; execution: ExecutionContext; enumeration: "complete" | "partial"; fetchedAtMs: number; }
+export type FusionRead = (signal?: AbortSignal, phase?: "registry" | "metrics") => Promise<Result<FusionCollection, FusionReadError>>;
 const address = (input: unknown): Address => {
   if (typeof input !== "string" || !isAddress(input)) throw new Error("Invalid RPC address");
   return input as Address;
@@ -44,7 +46,15 @@ export function rpcProvider(url: string): JsonRpcProvider {
 /** Bounded account-independent registry scan, with all calls pinned to one confirmed block. */
 export function createFusionReader(manifest: DepositDeployment, provider: JsonRpcProvider, now: () => number = Date.now, images: ImageRead = createImageReader({ chainId: manifest.chainId })): FusionRead {
   const factoryInterface = new Interface(INDEX_FACTORY_ABI);
-  return async (signal = AbortSignal.timeout(20_000)) => {
+  const event = factoryInterface.getEvent("PortfolioCreated");
+  if (!event) throw new Error("PortfolioCreated is missing from the factory ABI");
+  const scan = createRegistry(provider, manifest.contracts.factory, manifest.deploymentBlock, event.topicHash, log => {
+    const parsed = factoryInterface.parseLog(log);
+    if (!parsed || !same(address(parsed.args.token), address(parsed.args.vault))) throw new Error("Invalid share");
+    return { vault: address(parsed.args.vault), creator: address(parsed.args.creator) };
+  });
+  const identities = createIdentityReader<{ vault: Address; creator: Address }>(manifest.contracts.factory.toLowerCase());
+  return async (signal = AbortSignal.timeout(20_000), phase) => {
     const checkBudget = () => { if (signal?.aborted) throw new Error("Registry read budget exhausted"); };
     try {
       checkBudget();
@@ -60,20 +70,25 @@ export function createFusionReader(manifest: DepositDeployment, provider: JsonRp
       const factory = new Contract(manifest.contracts.factory, INDEX_FACTORY_ABI, provider);
       const [model, version, implementation, settlement, executor] = await Promise.all([factory.issuanceModel(at), factory.executionVersion(at), factory.implementation(at), factory.settlementToken(at), factory.executor(at)]);
       if (model !== "deposit" || version !== 2n || !same(address(implementation), manifest.contracts.implementation) || !same(address(settlement), manifest.settlementToken) || !same(address(executor), manifest.contracts.executor)) return err({ code: "RPC_INVALID_DATA" });
-      const event = factoryInterface.getEvent("PortfolioCreated");
-      if (!event) return err({ code: "RPC_INVALID_DATA" });
-      const registry = new Set<string>();
-      let enumeration: "complete" | "partial" = "complete";
-      // Latest 64 windows bound cold reads. Older deployments explicitly report partial enumeration.
-      const from = Math.max(manifest.deploymentBlock, block.number - 128_000 + 1);
-      if (from > manifest.deploymentBlock) enumeration = "partial";
-      for (let start = from; start <= block.number; start += 2000) {
-        if (signal?.aborted) { enumeration = "partial"; break; }
-        const logs = await provider.getLogs({ address: manifest.contracts.factory, fromBlock: start, toBlock: Math.min(start + 1999, block.number), topics: [event.topicHash] });
-        if (logs.length > 10_000) return err({ code: "REGISTRY_LIMIT" });
-        for (const log of logs) { const parsed = factoryInterface.parseLog(log); if (!parsed) return err({ code: "RPC_INVALID_DATA" }); registry.add(address(parsed.args.vault).toLowerCase()); }
-        if (registry.size > 500) return err({ code: "REGISTRY_LIMIT" });
+      const scanned = await scan(block, signal);
+      if (scanned.kind === "error") return scanned;
+      let { enumeration } = scanned.value;
+      if (phase === "registry") {
+        const result = await identities(scanned.value.entries, execution, async ({ vault: share, creator }) => {
+          const vault = new Contract(share, INDEX_VAULT_ABI, provider);
+          const [registered, mapped, ownFactory, owner, name, symbol, ownExecutor, ownSettlement] = await Promise.all([
+            factory.isVault(share, at), factory.vaultOf(share, at), vault.factory(at), vault.creator(at),
+            vault.name(at), vault.symbol(at), vault.executor(at), vault.settlementToken(at),
+          ]);
+          if (registered !== true || !same(address(mapped), share) || !same(address(ownFactory), manifest.contracts.factory)
+            || !same(address(owner), creator) || !same(address(ownExecutor), manifest.contracts.executor)
+            || !same(address(ownSettlement), manifest.settlementToken)) throw new Error("Invalid index registration");
+          return { address: share, creator, name: text(name, 256), symbol: text(symbol, 64) };
+        }, signal);
+        if ((await provider.getBlock(block.number))?.hash !== block.hash) return err({ code: "BLOCK_REPLACED" });
+        return ok({ rows: result.rows, execution, enumeration: result.partial ? "partial" : enumeration, fetchedAtMs: now(), checkpoint: block });
       }
+      const registry = new Set(scanned.value.entries.map(entry => entry.value.vault.toLowerCase()));
       const markets = new Map<string, { row: AssetRow; backing: Backing; supply: bigint }>();
       const readMarket = (vaultAddress: string, ancestors: Set<string>): Promise<{ row: AssetRow; backing: Backing; supply: bigint }> => {
         checkBudget();
@@ -112,7 +127,7 @@ export function createFusionReader(manifest: DepositDeployment, provider: JsonRp
           const image = await vault.metadataURI(at).then((uri: unknown) => images(uri), () => none<string>());
           return { backing, supply, row: projectFusion({ address: vaultAddress, name: text(name, 256), symbol: text(symbol, 64), creator: address(creator), supply, backing, image, block, fetchedAtMs: now(), execution, deploymentId }) };
         })();
-        return read.then(value => { if (markets.size < 500) markets.set(key, value); return value; });
+        return read.then(value => { if (markets.size < 20_000) markets.set(key, value); return value; });
       };
       const rows: AssetRow[] = [];
       const remaining = registry.values();
@@ -125,7 +140,7 @@ export function createFusionReader(manifest: DepositDeployment, provider: JsonRp
       }));
       rows.sort((a, b) => a.identity.address.localeCompare(b.identity.address));
       if ((await provider.getBlock(block.number))?.hash !== block.hash) return err({ code: "BLOCK_REPLACED" });
-      return ok({ rows, execution, enumeration, fetchedAtMs: now() });
+      return ok({ rows, execution, enumeration, fetchedAtMs: now(), checkpoint: block });
     } catch (error) {
       return err({ code: error instanceof TypeError || error instanceof SyntaxError ? "RPC_INVALID_DATA" : "RPC_UNAVAILABLE" });
     }

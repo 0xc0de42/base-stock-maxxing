@@ -1,3 +1,5 @@
+import { registeredMarket } from "../helpers/registered-market.mts";
+import { installAssetLoadFixture } from "../helpers/asset-load-fixture.mts";
 import { catalogQuery, catalogToken, fulfillCatalog } from "../helpers/catalog-snapshot.mts";
 import { browserPage } from "../helpers/browser-runtime.cts";
 import type { WalletRequest } from "../helpers/browser-globals.js";
@@ -5,7 +7,7 @@ import { transactionEnvelope } from "../helpers/wallet-request.cts";
 import { decodedEvent } from "../helpers/event-log.cts";
 import { recordValue, stringValue } from "../helpers/assert-values.cts";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { runFundedIndexLifecycle } from "./index-funded-lifecycle.browser.mts";
 import { mkdir, writeFile, readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -101,6 +103,7 @@ try {
   );
   page.setDefaultTimeout(120000);
   page.on("pageerror", (e) => evidence.pageErrors.push(e.message));
+  await installAssetLoadFixture(page, origin.href, assets.map(asset => catalogToken(asset, asset.symbol === "PINKY" ? "bankr" : "clanker")));
   await page.route("**/api/v1/assets?*", route => {
     const query = catalogQuery(route.request().url());
     return fulfillCatalog(route, assets
@@ -155,25 +158,17 @@ try {
           erc20.decodeFunctionData("approve", tx.data);
         }
         const hash = await rpc.send(method, params);
-        if (guard) approvalHash = hash;
+        if (guard) {
+          approvalHash = hash;
+          const approved = await rpc.waitForTransaction(stringValue(hash));
+          assert(approved && approved.status === 1);
+          switched = true;
+          current = second;
+          await page.evaluate((account) => window.originalChangeAccount(account), second);
+        }
         return hash;
       }
-      const value = await rpc.send(method, params);
-      if (
-        guard &&
-        method === "eth_getTransactionReceipt" &&
-        params[0] === approvalHash &&
-        value?.status === "0x1" &&
-        !switched
-      ) {
-        switched = true;
-        current = second;
-        await page.evaluate(
-          (account) => window.originalChangeAccount(account),
-          second,
-        );
-      }
-      return value;
+      return rpc.send(method, params);
     },
   );
   await page.addInitScript(() => {
@@ -346,16 +341,34 @@ try {
     page.getByRole("button", { name: "Confirm deposit", exact: true }),
   ).toBeVisible();
   evidence.depositQuote = true;
+  if (process.env.INDEX_FULL_LIFECYCLE === "1") {
+    const fixture = path.join(dir, "created-fixture.json");
+    await writeFile(
+      fixture,
+      JSON.stringify({
+        vault: decodedEvent(created).args.vault,
+        symbol: "ORIGUI",
+        factory: manifest.contracts.factory,
+      }),
+    );
+    await runFundedIndexLifecycle({
+      origin: origin.href,
+      endpoint: endpoint.href,
+      dir: path.join(dir, "row-lifecycle"),
+      vault: stringValue(decodedEvent(created).args.vault),
+      symbol: "ORIGUI",
+      factory: stringValue(manifest.contracts.factory),
+    });
+    evidence.rowLifecycle = true;
+  }
+
   await page
     .getByRole("button", { name: "Markets", exact: true })
     .first()
     .click();
   await page.reload();
   await page.locator("[data-live-block]").waitFor();
-  const row = page
-    .locator("#markets")
-    .getByRole("button", { name: /^Buy ORIGUI ·/ })
-    .locator("xpath=ancestor::li");
+  const row = await registeredMarket(page, stringValue(decodedEvent(created).args.vault), "ORIGUI");
   const logo = row.locator("img");
   await expect(logo).toBeVisible();
   await expect
@@ -374,36 +387,6 @@ try {
     fullPage: true,
   });
   evidence.metadata.reloadPixels = true;
-  if (process.env.INDEX_FULL_LIFECYCLE === "1") {
-    const fixture = path.join(dir, "created-fixture.json");
-    await writeFile(
-      fixture,
-      JSON.stringify({
-        vault: decodedEvent(created).args.vault,
-        symbol: "ORIGUI",
-        factory: manifest.contracts.factory,
-      }),
-    );
-    await new Promise<void>((resolve, reject) => {
-      const child = spawn(
-        process.execPath,
-        [path.join(root, "tests/archive/index-quick-buy.browser.mjs")],
-        {
-          stdio: "inherit",
-          env: {
-            ...process.env,
-            INDEX_DEMO_PATH: fixture,
-            EVIDENCE_DIR: path.join(dir, "row-lifecycle"),
-          },
-        },
-      );
-      child.on("error", reject);
-      child.on("exit", (code) =>
-        code === 0 ? resolve() : reject(Error("Row lifecycle failed: " + code)),
-      );
-    });
-    evidence.rowLifecycle = true;
-  }
   guard = true;
   await wizard("Wallet Guard Portfolio", "GUARD");
   const before = evidence.requests.length;
