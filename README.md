@@ -5,9 +5,16 @@
 ### Build an index of tokenized stocks, community tokens and other Fusion indices.<br>Buy the whole basket with USDC and hold it as one ERC-20 token.
 
 Creators choose the basket, set buy and sell fees, and split fees among
-basket reserves, creator earnings and external vault strategies.<br>
+basket reserves, creator claim and external vault strategies.<br>
 Holders can redeem through the index vault without a separate liquidity pool
 for the share token.
+
+On most memecoins, the trading fee leaves for the creator and the launchpad,
+and none of it stays with holders. **Fusion keeps part of every fee in the basket.**
+
+<sub>Built for <b>Base Stocks Maxxing</b> (Programmable Stock Markets) ·
+Runs on a local fork of Base mainnet · Not deployed · Not audited ·
+Demo video coming soon</sub>
 
 **[Nested indices](#an-index-inside-an-index)** ·
 **[Tokenomics](#tokenomics)** · **[Architecture](#architecture)** ·
@@ -27,7 +34,7 @@ indices compose. **JES** holds three Coinbase cStocks and a Clanker token.
 flowchart TD
     buyer["Buyer pays USDC"] --> parent["WMBTC · Parent index"]
     parent --> direct["AMDc · MSFTc"]
-    parent --> community["BLOOM · Display alias"]
+    parent --> community["BLOOM"]
     parent --> child["JES · Nested index"]
     child --> stocks["AMDc · GOOGLc · AMZNc"]
     child --> token["noice"]
@@ -82,14 +89,14 @@ The creator fixes the buy and sell rates independently at launch, from **1% to
 and a ceiling of 1% of the gross trade. That amount comes out of the quoted fee.
 
 Consider a **100 USDC** purchase in an existing index with a **2% buy tax**.
-The creator chose to retain 40% of the net fee for shareholders, claim 10%
+The creator chose to retain 40% of the net fee for holders, claim 10%
 and allocate 50% across three strategies.
 
 ```mermaid
 flowchart TD
     gross["100 USDC purchase"] --> backing["98.00 · Basket and existing cash"]
     gross --> fee["2.00 · Total buy fee"]
-    fee --> protocol["0.50 · Protocol"]
+    fee --> protocol["0.50 · Protocol (the 0.5% floor applies)"]
     fee --> net["1.50 · Net fee"]
     net -->|40%| reserve["0.60 · Retained USDC"]
     net -->|10%| creator["0.15 · Creator claim"]
@@ -102,7 +109,7 @@ flowchart TD
     class gross grossStyle
 ```
 
-The vault holds retained cash for shareholders. The fee escrow records separate
+The vault holds retained cash for holders. The fee escrow records separate
 creator and protocol claims. When the last holder exits, they receive their
 share of previously retained cash as part of gross proceeds. The creator
 receives the portion of the final fee that would otherwise have accumulated.
@@ -163,9 +170,14 @@ its own allocator to track its reserves.
 Buys and sales credit the reserves immediately. An operator
 can batch small fees into larger transactions while people continue trading.
 
+The operator is an address set when the factory is deployed, a dedicated test
+account in the demo. It only decides when to send a batch. Weights, destinations
+and per-batch limits are fixed before launch, and the operator cannot withdraw
+or redirect any balance. A separate guardian can pause a route.
+
 ```mermaid
 flowchart TD
-    net["Net fee after protocol share"] -->|40%| basket["Basket · Shareholder backing"]
+    net["Net fee after protocol share"] -->|40%| basket["Basket · Holder backing"]
     net -->|10%| creator["Escrow · Creator claim"]
     net -->|50%| allocator["Strategy treasury"]
     allocator -->|20% of net fee| av["Avantis · USDC reserve"]
@@ -196,13 +208,13 @@ The last column shows a separate fork run that batched fees across trades.
 
 The **20-transaction fork demonstration** also completed a purchase, a sale
 and final redemption while both transfers were outstanding. It used a USDC-only
-basket to isolate fee settlement. The contract tests
+basket to isolate fee settlement. The [contract tests](contracts/test/fusion-strategy.js)
 cover nested fee allocation and venue failures separately.
 
 > [!NOTE]
 > **What the strategies own.** The treasury holds avUSDC and idle strategy cash
 > outside the basket. These balances do not enter the index's net asset value or
-> redemption proceeds. Neither creators nor shareholders can withdraw them
+> redemption proceeds. Neither creators nor holders can withdraw them
 > personally. Residual strategy cash remains in the treasury after closure.
 
 > [!IMPORTANT]
@@ -210,7 +222,8 @@ cover nested fee allocation and venue failures separately.
 > private fork. Destination mints, LLP and HLP positions, and return transfers
 > remain outside this demonstration.
 
-The demonstration used Base block 68,001,374. The runner writes `report.md`
+The demonstration used Base block 68,001,374. Follow the
+[runner guide](docs/architecture/VAULT-STRATEGIES-DEMO.md) to reproduce it. The runner writes `report.md`
 and `report.json` under `test-results/vault-strategies/<instance-id>/`.
 
 ---
@@ -241,7 +254,9 @@ reproduces the strategy transactions independently of the browser.
 Use Node.js 22, npm, Docker with a Linux amd64 engine and Compose, curl and tar.
 Run `npm run setup` from the repository root to install dependencies.
 The browser walkthrough and local addresses describe the integration build.
-The strategy contracts and launch scripts are pending publication.
+The [strategy contracts](contracts/contracts/vault/FusionFeeAllocator.sol) and
+[fork runner](docs/architecture/VAULT-STRATEGIES-DEMO.md) are published. The browser
+launch scripts are pending publication.
 The launcher starts a disposable Base fork, deploys the contracts and checks the
 application's factory and route configuration against the deployment manifest.
 
