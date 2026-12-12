@@ -1,4 +1,4 @@
-import { getAddress, isHexString, ZeroAddress } from "ethers";
+import { getAddress, ZeroAddress } from "ethers";
 import { none, some, type Option } from "@fusion/catalog-contracts";
 import { BASE_CLANKER_DEPLOYMENTS, type ClankerVersion } from "./clanker-deployments";
 

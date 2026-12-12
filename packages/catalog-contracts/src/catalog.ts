@@ -51,7 +51,7 @@ export const sourceCoverageSchema = z.discriminatedUnion("status", [
   z.strictObject({ status: z.literal("failed"), source: sourceSchema, warning: sourceWarningSchema }),
 ]);
 export const catalogQuerySchema = z.strictObject({ search: z.string().max(200),
-  sources: z.array(sourceSchema).min(1).max(3).refine(v => new Set(v).size === v.length, "Duplicate sources"),
+  sources: z.array(sourceSchema).min(1).max(sourceSchema.options.length).refine(v => new Set(v).size === v.length, "Duplicate sources"),
   sort: z.enum(["provider-ranking", "newest", "interleaved-discovery"]),
   pageSize: z.number().int().min(1).max(100),
   cursor: optionSchema(z.string().min(1).max(4096)),

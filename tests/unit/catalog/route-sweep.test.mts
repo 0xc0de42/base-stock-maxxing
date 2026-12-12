@@ -1,0 +1,136 @@
+import assert from "node:assert/strict";
+import { test, type TestContext } from "node:test";
+import { setImmediate } from "node:timers/promises";
+import { toBeHex } from "ethers";
+import { err, none, ok, some } from "@fusion/catalog-contracts";
+import { decodeClankerLaunch, openClankerIndex, type IndexError, type IndexResult } from "../../../backend/src/catalog/indexer/index.ts";
+import { startRouteSweep, type RouteReads } from "../../../backend/src/catalog/routes/sweep.ts";
+import { indexedFork } from "../../../backend/src/assets/indexedFork.ts";
+import receipts from "./fixtures/clanker-logs.json" with { type: "json" };
+
+function success<T>(result: IndexResult<T>): T {
+  assert.equal(result.kind, "ok");
+  return result.value;
+}
+const source = success(decodeClankerLaunch(receipts[0].log));
+const block = { number: indexedFork.number + 1, hash: toBeHex(1, 32), timestamp: 100 };
+const token = (n: number) => toBeHex(n, 20);
+const launch = (n: number) => ({ ...source, token: token(n), logIndex: n });
+
+function fixture(t: TestContext, count: number) {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 1000 });
+  const index = success(openClankerIndex(":memory:"));
+  success(index.record(Array.from({ length: count }, (_, i) => launch(i + 1))));
+  const probes: string[] = [];
+  const errors: IndexError[] = [];
+  const reads: RouteReads = {
+    forkBlock: indexedFork.number,
+    busy: () => false,
+    head: async () => ok(block),
+    async probe(entry) { probes.push(entry.token); return ok(undefined); },
+  };
+  const sweep = startRouteSweep(index.reader, reads, error => errors.push(error));
+  t.after(async () => {
+    await sweep.stop();
+    success(index.close());
+  });
+  async function tick(ms = 2000) {
+    t.mock.timers.tick(ms);
+    await setImmediate();
+  }
+  return { ...sweep, index, reads, errors, probes, tick };
+}
+
+test("the sweep prioritizes exact then visible indexed launches and skips unverified, duplicate and post-fork hints", async t => {
+  const f = fixture(t, 4);
+  success(f.index.record([{ ...launch(5), blockNumber: indexedFork.number + 1 }]));
+  f.prioritize([token(7), token(5), token(2), token(2)]);
+  f.prioritize([token(1)], "exact");
+  f.reads.busy = () => true;
+  await f.tick();
+  f.reads.busy = () => false;
+  await f.tick(1999);
+  assert.deepEqual(f.probes, []);
+  await f.tick(1);
+  assert.deepEqual(f.probes, [token(1)]);
+  for (let i = 0; i < 5; i++) await f.tick();
+  assert.deepEqual(f.probes, [1, 2, 4, 3].map(token));
+  assert.deepEqual(f.candidates(), {
+    block: some({ number: block.number, hash: block.hash }), addresses: [3, 4, 2, 1].map(token),
+  });
+  assert.deepEqual(f.errors, []);
+});
+
+test("only successful probes are promoted, transient retries back off and expire", async t => {
+  const f = fixture(t, 3);
+  f.reads.probe = async entry => {
+    f.probes.push(entry.token);
+    if (entry.token === token(3)) return err({ status: "retry", reason: "RPC_FAILURE" });
+    if (entry.token === token(2)) return err({ status: "unavailable", reason: "SALE_FAILED" });
+    return ok(undefined);
+  };
+  for (let i = 0; i < 5; i++) await f.tick();
+  assert.deepEqual(f.probes, [3, 2, 1].map(token));
+  assert.deepEqual(f.candidates().addresses, [token(1)]);
+  await f.tick();
+  assert.deepEqual(f.probes, [3, 2, 1, 3].map(token));
+  await f.tick(30_000);
+  await f.tick(30_000);
+  assert.deepEqual(f.probes, [3, 2, 1, 3, 3].map(token));
+  f.reads.busy = () => true;
+  await f.tick(60_000);
+  assert.deepEqual(f.candidates().addresses, []);
+  f.reads.busy = () => false;
+  await f.tick(60_000);
+  assert.deepEqual(f.probes, [3, 2, 1, 3, 3, 3].map(token));
+});
+
+test("block replacement and an index rewind discard candidates including in-flight discoveries", async t => {
+  const f = fixture(t, 2);
+  await f.tick();
+  await f.tick();
+  const replacement = { ...block, hash: toBeHex(2, 32) };
+  f.reads.head = async () => ok(replacement);
+  await f.tick();
+  assert.deepEqual(f.candidates(), {
+    block: some({ number: replacement.number, hash: replacement.hash }), addresses: [token(2)],
+  });
+  f.reads.probe = async () => {
+    success(f.index.rewind(source.blockNumber));
+    return ok(undefined);
+  };
+  await f.tick();
+  assert.deepEqual(f.candidates(), { block: none(), addresses: [] });
+  assert.deepEqual(f.errors, [{ code: "STALE_REVISION" }]);
+});
+
+test("one pending discovery blocks overlapping probes and drains on shutdown", async t => {
+  const f = fixture(t, 3);
+  let release = () => {};
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  f.reads.probe = async entry => {
+    f.probes.push(entry.token);
+    await gate;
+    return ok(undefined);
+  };
+  await f.tick();
+  await f.tick(20_000);
+  assert.deepEqual(f.probes, [token(3)]);
+  let stopped = false;
+  const done = f.stop().then(() => { stopped = true; });
+  await setImmediate();
+  assert.equal(stopped, false);
+  release();
+  await done;
+  await f.tick(20_000);
+  assert.deepEqual(f.probes, [token(3)]);
+  assert.deepEqual(f.candidates(), { block: none(), addresses: [] });
+});
+
+test("the sweep advances beyond the most recent launch page and bounds the candidate snapshot", async t => {
+  const f = fixture(t, 52);
+  success(f.index.record(Array.from({ length: 100 }, (_, i) => ({ ...launch(i + 100), blockNumber: indexedFork.number + 1 }))));
+  for (let i = 0; i < 52; i++) await f.tick();
+  assert.deepEqual(f.probes, Array.from({ length: 52 }, (_, i) => token(52 - i)));
+  assert.deepEqual(f.candidates().addresses, Array.from({ length: 50 }, (_, i) => token(i + 1)));
+});

@@ -21,6 +21,5 @@ export interface DeploymentManifest {
   native: Record<string, string>;
   allowedHooks?: Address[];
   referenceFee?: number;
-  launchpadId?: string;
   assets?: Array<{ address: Address; routes?: PoolKey[]; label?: string; exactTransferReviewed?: boolean; assetClass?: "stock" | "crypto"; issuer?: string }>;
 }

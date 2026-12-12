@@ -11,6 +11,9 @@ export interface ConstituentEligibility extends Omit<ClankerEligibility, "source
   issuer?: string;
 }
 import { requireConstituentAtSnapshot, isRetryableConstituentError } from "./constituentAvailability";
+function requireConstituent(condition: unknown, message: string): asserts condition {
+  if (!condition) throw new Error(message);
+}
 const ADAPTER = ["function poolManager() view returns(address)"];
 
 async function suite(provider: AbstractProvider, manifest: DeploymentManifest, block: BlockRef) {

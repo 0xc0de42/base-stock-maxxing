@@ -3,7 +3,7 @@ import { isAddress, ZeroAddress } from "ethers";
 import { BASE_CLANKER_DEPLOYMENTS } from "../../../packages/catalog-domain/src/clanker-deployments";
 import { catalogRowSchema, err, none, ok, some, type CatalogQuery, type CatalogRow, type CatalogSource,
   type ObservationContext, type Option, type Result, type SourceWarning } from "@fusion/catalog-contracts";
-import { decodeClankerIdentity, decodeProviderIdentity } from "../../../packages/catalog-domain/src/identity";
+import { decodeClankerIdentity } from "../../../packages/catalog-domain/src/identity";
 
 export interface LaunchHint { token: string; factory: string; txHash: string }
 export interface Candidate { launchHint?: LaunchHint; row: CatalogRow; launchedAtMs: Option<number> }
@@ -23,25 +23,24 @@ const warning = (source: CatalogSource, code: SourceWarning["code"] = "SOURCE_IN
 export function decodeCandidate(source: "clanker", value: unknown, fetchedAtMs: number): Result<Candidate, SourceWarning> {
   const input = record(value);
   if (!input) return err(warning(source));
-  const decoded = decodeProviderIdentity(source, value);
-  const identity = decoded.kind === "some" ? decoded.value : undefined;
-  const address = identity?.address;
-  if (!address) return err(warning(source));
-  const market = source === "clanker" ? record(record(input.related)?.market) : record(input.market);
-  const measuredAtMs = source === "clanker" ? timestamp(market?.marketDataUpdatedAt) : none<number>();
-  if (source === "clanker" && market?.marketDataUpdatedAt != null && measuredAtMs.kind === "none") return err(warning(source));
+  const decoded = decodeClankerIdentity(value);
+  if (decoded.kind === "none") return err(warning(source));
+  const identity = decoded.value, { address } = identity;
+  const market = record(record(input.related)?.market);
+  const measuredAtMs = timestamp(market?.marketDataUpdatedAt);
+  if (market?.marketDataUpdatedAt != null && measuredAtMs.kind === "none") return err(warning(source));
   for (const hours of [1, 4, 12, 24]) {
     const change = market?.[`priceChangePercent${hours}h`];
     if (change != null && (typeof change !== "number" || !Number.isFinite(change))) return err(warning(source));
   }
-  const creatorFields = source === "clanker" ? [input.admin, input.msg_sender] : [input.launcher];
+  const creatorFields = [input.admin, input.msg_sender];
   for (const creator of creatorFields) {
     if (creator != null && (typeof creator !== "string" || !isAddress(creator))) return err(warning(source));
   }
   const creatorAddress = creatorFields.find(value => typeof value === "string" && value.toLowerCase() !== ZeroAddress);
   const creator = typeof creatorAddress === "string" ? some(creatorAddress) : none<string>();
   if (measuredAtMs.kind === "some" && measuredAtMs.value > fetchedAtMs + 60_000) return err(warning(source));
-  for (const field of ["priceUsd", source === "clanker" ? "volume24h" : "volume24hUsd", source === "clanker" ? "marketCap" : "marketCapUsd"]) {
+  for (const field of ["priceUsd", "volume24h", "marketCap"]) {
     if (market?.[field] != null && number(market[field]) === undefined) return err(warning(source));
   }
   const context: ObservationContext = { source, fetchedAtMs, measuredAtMs, block: none() };
@@ -68,20 +67,19 @@ export function decodeCandidate(source: "clanker", value: unknown, fetchedAtMs: 
   }
   const rawChange = market?.priceChangePercent24h;
   const change = typeof rawChange === "number" && Number.isFinite(rawChange) ? rawChange : undefined;
-  const image = source === "clanker" ? input.img_url : input.imageUrl;
+  const image = input.img_url;
   const logo = typeof image === "string" && /^https?:\/\//.test(image) ? some(image) : none<string>();
   const row = catalogRowSchema.safeParse({ identity: { chainId: 8453, address }, execution: { kind: "source-chain" },
-    name: identity?.name || address, symbol: identity?.symbol || address.slice(0, 10),
+    name: identity.name || address, symbol: identity.symbol || address.slice(0, 10),
     creator, launchedAtMs, reportedChanges,
     logoUrl: logo, provenance: [source], price: price === undefined ? missing : available({ amount: price, unit: "USD" }),
     supplyValueUsd: supplyValueUsd === undefined ? missing : available({ amount: supplyValueUsd, unit: "USD" }),
     volume: volume === undefined || endMs === 0 ? missing : available({ amount: volume, unit: "USD", interval }),
     change: change === undefined || endMs === 0 ? missing : available({ amount: change, unit: "percentage-points", interval }), supply: missing });
   if (!row.success) return err(warning(source));
-  if (source === "clanker" && typeof input.tx_hash === "string" && /^0x[0-9a-fA-F]{64}$/.test(input.tx_hash)) {
-    const launch = decodeClankerIdentity(input);
-    if (launch.kind === "some" && ["v0", "v1"].includes(launch.value.version)) {
-      return ok({ row: row.data, launchedAtMs, launchHint: { token: address, factory: launch.value.factory, txHash: input.tx_hash } });
+  if (typeof input.tx_hash === "string" && /^0x[0-9a-fA-F]{64}$/.test(input.tx_hash)) {
+    if (["v0", "v1"].includes(identity.version)) {
+      return ok({ row: row.data, launchedAtMs, launchHint: { token: address, factory: identity.factory, txHash: input.tx_hash } });
     }
   }
   return ok({ row: row.data, launchedAtMs });
@@ -176,17 +174,15 @@ export function createProviderReader(fetcher: typeof fetch = fetch, now: () => n
     if (cursor.kind === "some") params.set("cursor", cursor.value);
     const url = `https://www.clanker.world/api/tokens?${params}`;
     const result = await read(source, url); if (result.kind === "error") return result;
-    const body = record(result.value.body), values = source === "clanker" ? body?.data : body?.launches;
+    const body = record(result.value.body), values = body?.data;
     if (!body || !Array.isArray(values) || values.length > 20 || body.incomplete === true || body.partial === true) return err(warning(source));
     const next = body.cursor;
     if (next != null && (typeof next !== "string" || !next || next.length > 4096 || (cursor.kind === "some" && next === cursor.value))) return err(warning(source));
     const rows: Candidate[] = [];
     for (const value of values) {
-      if (source === "clanker") {
-        const admission = clankerAdmission(value, result.value.fetchedAtMs);
-        if (admission.kind === "error") return admission;
-        if (!admission.value) continue;
-      }
+      const admission = clankerAdmission(value, result.value.fetchedAtMs);
+      if (admission.kind === "error") return admission;
+      if (!admission.value) continue;
       const decoded = decodeCandidate(source, value, result.value.fetchedAtMs);
       if (decoded.kind === "error") return decoded;
       rows.push(decoded.value);

@@ -21,11 +21,19 @@ export function assetDestinationSources(destination: AssetDestination): AssetSou
   }
 }
 
+export function assetDestinationSort(destination: AssetDestination): AssetLoadQuery["sort"] {
+  switch (destination) {
+    case "trending": return "provider-trending";
+    case "stocks": return "name";
+    case "discover": case "all": case "clanker": case "fusion": return "newest";
+  }
+}
+
 /** These defaults are shared by the initial request and the interactive query cache. */
 export function assetDestinationQuery(scope: Scope, destination: AssetDestination): AssetLoadQuery {
   const sources = assetDestinationSources(destination);
   return { scope, view: destination === "discover" ? "discover" : "picker", filters: { search: "", sources },
-    sort: destination === "trending" ? "provider-trending" : "interleaved-discovery" };
+    sort: assetDestinationSort(destination) };
 }
 
 const version = z.literal(2);
@@ -86,7 +94,7 @@ const bootstrap = {
   hydration: optionSchema(z.strictObject({ token: id, retryAfterMs: z.number().int().positive().max(35_000), expiresAtMs: timestampSchema })),
 };
 const page = { ...common, dictionary, snapshot: snapshotSchema };
-const observed = { ...common, execution: executionContextSchema, sources: z.array(assetSourceHealthSchema).min(1).max(4) };
+const observed = { ...common, execution: executionContextSchema, sources: z.array(assetSourceHealthSchema).min(1).max(3) };
 const wire = z.discriminatedUnion("kind", [
   z.strictObject({ ...bootstrap, kind: z.literal("bootstrap") }),
   z.strictObject({ ...bootstrap, kind: z.literal("hydrate") }),

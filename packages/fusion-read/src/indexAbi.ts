@@ -24,3 +24,20 @@ export const INDEX_VAULT_ABI = [
 export const INDEX_ERC20_ABI = ["function name() view returns(string)", "function symbol() view returns(string)",
   "function decimals() view returns(uint8)", "function balanceOf(address) view returns(uint256)",
   "function allowance(address,address) view returns(uint256)", "function approve(address,uint256) returns(bool)"];
+
+export const VAULT_FEE_CONFIG = "(uint32 depositRate,uint32 withdrawalRate,uint16 accumulationBps)";
+export const FEE_VAULT_FACTORY_ABI = [
+  ...INDEX_FACTORY_ABI.filter(entry => !entry.includes("function createPortfolio(")),
+  `function createPortfolio((string name,string symbol,string metadataURI,bytes32 salt,address[] assets,uint256[] amounts,uint256 maxQuote,uint256 deadline,${VAULT_FEE_CONFIG} fees)) returns(address vault)`,
+];
+export const FEE_VAULT_ABI = [
+  ...INDEX_VAULT_ABI.filter(entry => !entry.includes("function redeemInKind(") && !entry.includes("function executionRoute(")),
+  "function fees() view returns(uint32 depositRate,uint32 withdrawalRate,uint16 accumulationBps)",
+  "function previewCash(uint256 shares,bool isDeposit) view returns(uint256)",
+  "function cashBalance() view returns(uint256)",
+  "function feeEscrow() view returns(address)",
+  "function previewFee(uint256 gross,bool isDeposit) view returns((uint256 totalFee,uint256 protocolFee,uint256 creatorFee,uint256 accumulationFee))",
+  "function previewExitFee(uint256 gross,uint256 shares) view returns((uint256 totalFee,uint256 protocolFee,uint256 creatorFee,uint256 accumulationFee))",
+  "function nestingDepth() view returns(uint256)",
+  "event FeeCharged(address indexed holder,bool indexed isDeposit,uint256 gross,uint256 totalFee,uint256 protocolFee,uint256 creatorFee,uint256 accumulationFee)",
+];

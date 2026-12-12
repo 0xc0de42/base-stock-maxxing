@@ -10,7 +10,7 @@ export const assetSortSchema = z.enum(["interleaved-discovery", "newest", "name"
 export const assetLoadQuerySchema = z.strictObject({ view: z.enum(["discover", "picker"]),
   // The configured deployment resolves execution/fork context server-side.
   scope: z.strictObject({ chainId: chainIdSchema, deploymentId: z.string().min(1).max(128) }),
-  filters: z.strictObject({ search: z.string().max(200), sources: z.array(assetSourceSchema).min(1).max(4).refine(v => new Set(v).size === v.length, "Duplicate sources") }),
+  filters: z.strictObject({ search: z.string().max(200), sources: z.array(assetSourceSchema).min(1).max(3).refine(v => new Set(v).size === v.length, "Duplicate sources") }),
   sort: assetSortSchema,
 });
 const cursorSchema = z.string().min(1).max(4096);
@@ -34,7 +34,7 @@ const assetLoadEnvelope = z.strictObject({ version: z.literal(ASSET_CONTRACT_VER
   pages: z.array(assetLoadPageSchema).min(1).max(ASSET_BUFFER_PAGES), nextCursor: optionSchema(cursorSchema), exhausted: z.boolean(),
   total: optionSchema(z.number().int().nonnegative()),
   capabilities: z.strictObject({ supportedSorts: z.array(assetSortSchema).min(1), vaultColumns: z.boolean() }),
-  sources: z.array(assetSourceHealthSchema).min(1).max(4),
+  sources: z.array(assetSourceHealthSchema).min(1).max(3),
 });
 /** Both transport versions validate the same page semantics once rows are resolved. */
 export function validateAssetPageChain(value: Omit<z.infer<typeof assetLoadEnvelope>, "version" | "policy">, issue: (message: string) => void) {

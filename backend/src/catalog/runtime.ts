@@ -1,0 +1,80 @@
+import { none, type Option, type RouteRequest, type RouteStatus } from "@fusion/catalog-contracts";
+import { openClankerIndex, startClankerWorker, type ClankerReader, type IndexError } from "./indexer";
+import { priorityLaunches } from "./priorityLaunches";
+import { localRouteService } from "./routes/service";
+import { startRouteSweep, type RouteCandidates } from "./routes/sweep";
+
+export interface IndexedCatalog {
+  reader: ClankerReader;
+  prioritize(token: string): Promise<void>;
+  check(request: RouteRequest): Promise<RouteStatus>;
+  routeCandidates?(): RouteCandidates;
+  prioritizeRoutes?(addresses: readonly string[]): void;
+  stop(): Promise<void>;
+}
+
+/** A deployed catalog is opt-in. The historical provider is never used for local execution. */
+export async function startIndexedCatalog(env: NodeJS.ProcessEnv): Promise<IndexedCatalog | undefined> {
+  const path = env.CLANKER_INDEX_FILE;
+  if (!path) return;
+  const rpc = env.CLANKER_BASE_RPC_URL;
+  if (!rpc) throw new Error("CLANKER_BASE_RPC_URL is required for launch indexing.");
+  const result = openClankerIndex(path);
+  if (result.kind === "error") throw new Error("Could not open the Clanker launch index.");
+  const index = result.value;
+  const priority = priorityLaunches(index, rpc);
+  const routes = await localRouteService(env, priority.exact);
+  const errors = new Map<string, number>();
+  function report(error: IndexError) {
+    const now = Date.now();
+    if ((errors.get(error.code) ?? 0) > now) return;
+    errors.set(error.code, now + 60_000);
+    console.warn("catalog.index.retry", error.code);
+  }
+  const worker = startClankerWorker(index, rpc, report);
+  const sweep = routes && startRouteSweep(index.reader, routes.reads, report);
+  let stopped = false;
+  let timer: NodeJS.Timeout | undefined;
+  let active: Promise<void> = Promise.resolve();
+  const cursors = new Map<"recent" | "oldest", Option<string>>();
+  let turn = 0;
+  async function refresh() {
+    const kind = (["trending", "recent", "oldest", "recent", "oldest"] as const)[turn++ % 5];
+    const cursor = kind === "trending" ? none<string>() : cursors.get(kind) ?? none<string>();
+    const page = await priority.ingest({ kind, cursor });
+    if (stopped) return;
+    if (page.kind === "error") {
+      report(page.error);
+      if (kind !== "trending" && page.error.code === "INVALID_RESPONSE") cursors.delete(kind);
+    } else if (kind !== "trending") cursors.set(kind, page.value);
+    timer = setTimeout(run, page.kind === "error" ? 30_000 : 10_000);
+    timer.unref();
+  }
+  function run() {
+    active = refresh().catch(() => report({ code: "UNEXPECTED" }));
+  }
+  run();
+  return {
+    reader: index.reader,
+    routeCandidates: sweep?.candidates,
+    prioritizeRoutes: sweep?.prioritize,
+    async prioritize(token) {
+      if (stopped) return;
+      const result = await priority.exact(token);
+      if (result.kind === "error") report(result.error);
+      else if (result.value.kind === "some") sweep?.prioritize([result.value.value.token], "exact");
+    },
+    async check(request) {
+      if (!routes || stopped) return { status: "unavailable", reason: "WRONG_DEPLOYMENT" };
+      return routes.check(request);
+    },
+    async stop() {
+      stopped = true;
+      clearTimeout(timer);
+      await Promise.all([worker.stop(), active, routes?.stop(sweep?.stop())]);
+      await priority.drain();
+      const closed = index.close();
+      if (closed.kind === "error") report(closed.error);
+    },
+  };
+}

@@ -50,7 +50,7 @@ export const assetRowSchema = z.strictObject({
   classification: z.enum(["token", "stock-token", "fusion-portfolio"]),
   metadata: z.strictObject({ name: z.string().min(1).max(256), symbol: z.string().min(1).max(64), image: optionSchema(assetImageSchema),
     creator: optionSchema(z.strictObject({ address: addressSchema, role: z.enum(["creator", "deployer", "admin", "provider-reported"]) })), createdAtMs: optionSchema(timestampSchema) }),
-  provenance: z.array(assetSourceSchema).min(1).max(4).refine(v => new Set(v).size === v.length, "Duplicate provenance"),
+  provenance: z.array(assetSourceSchema).min(1).max(assetSourceSchema.options.length).refine(v => new Set(v).size === v.length, "Duplicate provenance"),
   valuation: z.strictObject({ primary: assetObservationSchema(unitValueSchema), alternatives: z.array(assetObservationSchema(unitValueSchema)).max(4) }),
   returns: z.strictObject({ "1h": returnObservationSchema, "4h": returnObservationSchema, "12h": returnObservationSchema, "24h": returnObservationSchema }),
   supplyValue: assetObservationSchema(supplyValueSchema),
@@ -61,7 +61,12 @@ export const assetRowSchema = z.strictObject({
     z.strictObject({ status: z.literal("unverified"), deploymentId: z.string().min(1).max(128) }),
     z.strictObject({ status: z.literal("unavailable"), deploymentId: z.string().min(1).max(128), reason: z.enum(["unsupported-deployment", "unsupported-asset", "route-unavailable"]) }),
   ]),
-  extension: z.discriminatedUnion("kind", [z.strictObject({ kind: z.literal("none") }), z.strictObject({ kind: z.literal("fusion"), backing: assetObservationSchema(backingValueSchema), backingChange7d: returnObservationSchema })]),
+  extension: z.discriminatedUnion("kind", [z.strictObject({ kind: z.literal("none") }), z.strictObject({
+    kind: z.literal("fusion"),
+    /** The owning registry when one discovery scope includes multiple factories. */
+    factory: addressSchema.optional(),
+    backing: assetObservationSchema(backingValueSchema), backingChange7d: returnObservationSchema,
+  })]),
 }).superRefine((row, ctx) => {
   const issue = (message: string) => ctx.addIssue({ code: "custom", message });
   if ((row.classification === "fusion-portfolio") !== (row.extension.kind === "fusion")) issue("Fusion classification requires its extension exclusively");

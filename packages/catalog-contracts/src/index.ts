@@ -12,3 +12,4 @@ export * from "./image.js";
 export * from "./loadV2.js";
 export * from "./requestMatching.js";
 export * from "./identity-origin.js";
+export * from "./vault-route.js";

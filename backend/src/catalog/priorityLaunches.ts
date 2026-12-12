@@ -1,0 +1,82 @@
+import { addressSchema, err, hashSchema, none, ok, some, type Option, type Result } from "@fusion/catalog-contracts";
+import { z } from "zod";
+import { decodeClankerIdentity } from "../../../packages/catalog-domain/src/identity";
+import type { ClankerIndex, ClankerLaunch, IndexError } from "./indexer/contract";
+import { ingestClankerReceipts } from "./indexer/worker";
+
+const page = z.object({
+  data: z.array(z.unknown()).max(20), cursor: z.string().min(1).max(4096).nullish(),
+  partial: z.literal(false).optional(), incomplete: z.literal(false).optional(),
+});
+const launch = z.object({ tx_hash: hashSchema });
+type PageQuery = { kind: "recent" | "trending" | "oldest"; cursor: Option<string> } | { kind: "exact"; token: string };
+
+/** Provider pages are scheduling hints only. Successful receipts never advance the historical scan watermark. */
+export function priorityLaunches(index: ClankerIndex, rpc: string, fetcher: typeof fetch = fetch) {
+  const pending = new Map<string, Promise<Result<Option<ClankerLaunch>, IndexError>>>();
+  let cooldown = 0;
+  async function ingest(query: PageQuery): Promise<Result<Option<string>, IndexError>> {
+    if (cooldown > Date.now()) return err({ code: "THROTTLED" });
+    const params = new URLSearchParams({ chainId: "8453", type: "all", limit: "20",
+      sortBy: query.kind === "trending" ? "trending" : "deployed-at", sort: query.kind === "oldest" ? "asc" : "desc" });
+    if (query.kind === "exact") params.set("q", query.token);
+    else if (query.cursor.kind === "some") params.set("cursor", query.cursor.value);
+    try {
+      const response = await fetcher("https://www.clanker.world/api/tokens?" + params, {
+        signal: AbortSignal.timeout(10_000), redirect: "error", credentials: "omit", headers: { accept: "application/json" },
+      });
+      if (response.status === 429) {
+        const seconds = Number(response.headers.get("retry-after"));
+        cooldown = Date.now() + (Number.isFinite(seconds) && seconds > 0 ? seconds : 60) * 1000;
+        return err({ code: "THROTTLED" });
+      }
+      if (!response.ok) return err({ code: "RPC_FAILURE" });
+      const body = page.safeParse(await response.json());
+      if (!body.success) return err({ code: "INVALID_RESPONSE" });
+      const candidates = new Map<string, string>();
+      for (const row of body.data.data) {
+        const identity = decodeClankerIdentity(row);
+        const parsed = launch.safeParse(row);
+        if (identity.kind === "none" || !parsed.success) continue;
+        const token = identity.value.address.toLowerCase();
+        if (query.kind !== "exact" || query.token.toLowerCase() === token) candidates.set(token, parsed.data.tx_hash);
+      }
+      const status = index.reader.status();
+      if (status.kind === "error") return status;
+      const known = index.reader.lookup(status.value.revision, [...candidates.keys()]);
+      if (known.kind === "error") return known;
+      for (const entry of known.value) candidates.delete(entry.token);
+      if (candidates.size) {
+        const saved = await ingestClankerReceipts(index, rpc, [...candidates.values()]);
+        if (saved.kind === "error") return saved;
+      }
+      const next = body.data.cursor;
+      if (next && query.kind !== "exact" && query.cursor.kind === "some" && query.cursor.value === next)
+        return err({ code: "INVALID_RESPONSE" });
+      return ok(next ? some(next) : none());
+    } catch {
+      return err({ code: "RPC_FAILURE" });
+    }
+  }
+  function lookup(token: string): Result<Option<ClankerLaunch>,IndexError> {
+    const status = index.reader.status();
+    if (status.kind === "error") return status;
+    const found = index.reader.lookup(status.value.revision, [token]);
+    if (found.kind === "error") return found;
+    return ok(found.value.length ? some(found.value[0]) : none());
+  }
+  async function exact(address: string): Promise<Result<Option<ClankerLaunch>, IndexError>> {
+    if (!addressSchema.safeParse(address).success) return err({ code: "INVALID_QUERY" });
+    const token = address.toLowerCase();
+    const hit = lookup(token);
+    if (hit.kind === "error" || hit.value.kind === "some") return hit;
+    const active = pending.get(token);
+    if (active) return active;
+    if (pending.size >= 4) return err({ code: "THROTTLED" });
+    const task = ingest({ kind: "exact", token }).then(result => result.kind === "error" ? result : lookup(token))
+      .finally(() => pending.delete(token));
+    pending.set(token, task);
+    return task;
+  }
+  return { ingest, exact, async drain() { await Promise.allSettled(pending.values()); } };
+}
