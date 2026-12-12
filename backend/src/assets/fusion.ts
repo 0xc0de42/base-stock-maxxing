@@ -1,3 +1,4 @@
+import { withinDeadline } from "./collection";
 import { indexedForkBlock } from "./indexedFork";
 import { createIdentityReader, registeredRows } from "./registration";
 import { createRegistry, type RegistrationPosition, type RegistrationPositions } from "./registry";
@@ -111,6 +112,8 @@ function createFactoryReader(manifest: DepositDeployment, provider: JsonRpcProvi
     return { vault: address(parsed.args.vault), creator: address(parsed.args.creator) };
   }, storage);
   const identities = createIdentityReader<{ vault: Address; creator: Address }>(deploymentId);
+  const readImage = (vault: Contract, at: { blockTag: number }) =>
+    vault.metadataURI(at).then((uri: unknown) => images(uri)).catch(() => none<string>());
   let lastValuationVault: string | undefined;
   return async (block: BlockRef, execution: ExecutionContext, signal: AbortSignal,
     phase?: "registry" | "metrics", priority?: readonly string[]): Promise<Result<FusionCollection, FusionReadError>> => {
@@ -128,14 +131,15 @@ function createFactoryReader(manifest: DepositDeployment, provider: JsonRpcProvi
       if (phase === "registry") {
         const result = await identities(scanned.value.entries, execution, async ({ vault: share, creator }) => {
           const vault = new Contract(share, vaultAbi, provider);
-          const [registered, mapped, ownFactory, owner, name, symbol, ownExecutor, ownSettlement] = await Promise.all([
+          const [registered, mapped, ownFactory, owner, name, symbol, ownExecutor, ownSettlement, image] = await Promise.all([
             factory.isVault(share, at), factory.vaultOf(share, at), vault.factory(at), vault.creator(at),
             vault.name(at), vault.symbol(at), vault.executor(at), vault.settlementToken(at),
+            withinDeadline(readImage(vault, at), AbortSignal.timeout(250), none<string>()),
           ]);
           if (registered !== true || !same(address(mapped), share) || !same(address(ownFactory), manifest.contracts.factory)
             || !same(address(owner), creator) || !same(address(ownExecutor), manifest.contracts.executor)
             || !same(address(ownSettlement), manifest.settlementToken)) throw new Error("Invalid index registration");
-          return { address: share, creator, name: text(name, 256), symbol: text(symbol, 64) };
+          return { address: share, creator, image, name: text(name, 256), symbol: text(symbol, 64) };
         }, signal);
         if ((await provider.getBlock(block.number))?.hash !== block.hash) return err({ code: "BLOCK_REPLACED" });
         return ok({ ...registered(result.rows), execution, enumeration: result.partial ? "partial" : enumeration, fetchedAtMs: now(), checkpoint: block });
@@ -185,7 +189,7 @@ function createFactoryReader(manifest: DepositDeployment, provider: JsonRpcProvi
             if (cash) values.push(cash);
           }
           const backing = sumBacking(values);
-          const image = await vault.metadataURI(at).then((uri: unknown) => images(uri), () => none<string>());
+          const image = await readImage(vault, at);
           return { backing, supply, row: projectFusion({ address: vaultAddress, name: text(name, 256), symbol: text(symbol, 64), creator: address(creator), supply, backing, image, block, fetchedAtMs: now(), execution, deploymentId }) };
         })();
         return read.then(value => { if (markets.size < 20_000) markets.set(key, value); return value; });

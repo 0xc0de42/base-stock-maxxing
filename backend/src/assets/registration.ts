@@ -7,7 +7,7 @@ import type { Registration, RegistrationPosition } from "./registry";
 
 export const VALUATION_INTERVAL_MS = 60_000;
 export const VALUATION_RETENTION_MS = 300_000;
-type VerifiedShare = { address: string; name: string; symbol: string; creator: string };
+type VerifiedShare = { address: string; name: string; symbol: string; creator: string; image?: AssetRow["metadata"]["image"] };
 
 /** Only a verified share may inherit registration evidence. Keep the block position
  * internal and publish the block time through the existing creation date field. */
@@ -41,7 +41,7 @@ export function createIdentityReader<T>(deploymentId: string) {
           const info = await verify(entry.value);
           const row = assetRowSchema.safeParse({
             identity: { address: info.address, chainId: 8453 }, execution, classification: "fusion-portfolio",
-            metadata: { name: info.name, symbol: info.symbol, creator: some({ address: info.creator, role: "creator" }), image: none(), createdAtMs: none() },
+            metadata: { name: info.name, symbol: info.symbol, creator: some({ address: info.creator, role: "creator" }), image: info.image ?? none(), createdAtMs: none() },
             provenance: ["fusion"], valuation: { primary: missing(), alternatives: [] },
             returns: { "1h": missing(), "4h": missing(), "12h": missing(), "24h": missing() },
             supplyValue: missing(), volume24h: missing(), holders: missing(),
@@ -62,7 +62,7 @@ export function createIdentityReader<T>(deploymentId: string) {
   };
 }
 
-/** Registration is never queued behind images, route pricing or nested backing.
+/** Registration is independent of route pricing and nested backing.
  * An older price is usable only while its own block is still canonical. */
 export function publicRegistry(read: FusionRead, validate: (value: FusionCollection) => Promise<boolean>, now = Date.now, validationMs = 500, intervalMs = VALUATION_INTERVAL_MS): FusionRead {
   let lastStart = -Infinity;
@@ -138,7 +138,9 @@ export function publicRegistry(read: FusionRead, validate: (value: FusionCollect
       return price && now() - (pricedAt.get(row.identity.address.toLowerCase()) ?? -Infinity) <= VALUATION_RETENTION_MS
         && price.extension.kind === "fusion" && row.extension.kind === "fusion" && price.extension.factory === row.extension.factory
         && isDeepStrictEqual(price.metadata.creator, row.metadata.creator)
-        ? qualifyFreshness({ ...price, metadata: { ...price.metadata, createdAtMs: row.metadata.createdAtMs } }, now(), intervalMs + 20_000)
+        ? qualifyFreshness({ ...price, metadata: { ...price.metadata,
+            image: row.metadata.image.kind === "some" ? row.metadata.image : price.metadata.image,
+            createdAtMs: row.metadata.createdAtMs } }, now(), intervalMs + 20_000)
         : row;
     }) });
   };

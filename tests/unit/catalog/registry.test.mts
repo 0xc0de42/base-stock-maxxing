@@ -247,16 +247,19 @@ test("incremental partial valuation retains earlier canonical rows with original
   const { publicRegistry } = await import("../../../backend/src/assets/registration.js");
   const identities = createIdentityReader<string>(factory);
   const tokens = [toBeHex(7, 20), toBeHex(8, 20)];
+  const image = { kind: "some" as const, value: "https://example.test/registered.png" };
   const identity = await identities(tokens.map((value, i) => ({ id: String(i), blockNumber: 10, transactionIndex: i, logIndex: i, createdAtMs: none<number>(), value })), execution,
-    async address => ({ address, name: "Basket", symbol: "B", creator: factory }));
+    async address => ({ address, name: "Basket", symbol: "B", creator: factory, image: address === tokens[1] ? image : none<string>() }));
   let time = 1_000, pass = 0;
   const read = publicRegistry(async (_signal, phase) => {
     if (phase === "registry") return ok({ rows: identity.rows, execution, enumeration: "complete", fetchedAtMs: time });
     const row = structuredClone(identity.rows[pass++ === 0 ? 0 : 1]);
-    row.metadata.image = { kind: "some", value: "https://example.test/valued.png" };
+    row.metadata.image = pass === 2 ? none<string>() : { kind: "some", value: "https://example.test/valued.png" };
     return ok({ rows: [row], execution, enumeration: "partial", fetchedAtMs: time });
   }, async () => true, () => time, 500, 15_000);
-  await read();
+  const unpriced = await read();
+  assert.equal(unpriced.kind, "ok");
+  assert.deepEqual(unpriced.value.rows[1].metadata.image, image);
   await new Promise<void>(resolve => setImmediate(resolve));
   time += 15_000;
   await read();
@@ -268,6 +271,7 @@ test("incremental partial valuation retains earlier canonical rows with original
   const expired = await read();
   assert.equal(expired.kind, "ok");
   assert.equal(expired.value.rows[0].metadata.image.kind, "none");
+  assert.deepEqual(expired.value.rows[1].metadata.image, image);
 });
 
 test("registry advances a bounded partial history instead of dropping older windows", async () => {

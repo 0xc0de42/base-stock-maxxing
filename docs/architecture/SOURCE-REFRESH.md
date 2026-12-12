@@ -32,7 +32,10 @@ trigger a registry read inside the five-second cache window. Newly discovered
 shares take priority over visible rows in the next valuation pass. If a pass
 is running, additions wait for it to finish.
 
-Registration does not await image reads, nested backing or spot pricing. Newly
+Deposit vault registration reads the image alongside identity verification with
+a 250 ms image budget per vault. A missing image leaves the share visible and
+valuation can supply it later. Verified images survive price expiry. Registration
+does not wait for nested backing or spot pricing. Newly
 verified rows have unavailable metrics until pricing completes. Partial valuation
 passes preserve earlier canonical rows with their own expiry rather than clearing
 progress. A delayed refresh beyond the twenty-second allowance returns stale observations; it does

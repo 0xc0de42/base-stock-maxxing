@@ -206,6 +206,14 @@ test("registry adapter pins every contract read, isolates fork identity, and rej
   const provider = new RegistryProvider();
   try {
     const read = createFusionReader(manifest, provider, () => 100_000);
+    const registered = await read(undefined, "registry");
+    assert.equal(registered.kind, "ok");
+    assert.equal(registered.value.rows[0].valuation.primary.status, "unavailable");
+    assert.deepEqual(registered.value.rows[0].metadata.image, { kind: "some", value: "/demo-images/" + "a".repeat(64) + ".png" });
+    const brokenImage = createFusionReader(manifest, provider, () => 100_000, async () => { throw new Error("Unavailable metadata"); });
+    const fallback = await brokenImage(undefined, "registry");
+    assert.equal(fallback.kind, "ok");
+    assert.deepEqual(fallback.value.rows[0].metadata.image, none());
     const result = await read(); assert.equal(result.kind, "ok");
     if (result.kind === "ok") {
       assert.equal(result.value.rows.length, 1);
