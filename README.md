@@ -4,12 +4,14 @@
 
 ### Build an index of tokenized stocks, community tokens and other Fusion indices.<br>Buy the whole basket with USDC and hold it as one ERC-20 token.
 
-Creators choose the basket, set buy and sell fees, and split fees among
-basket reserves, creator earnings and external vault strategies.<br>
-Holders can redeem through the index vault without a separate liquidity pool
-for the share token.
+Creators set the basket, buy and sell fees, and the share of revenue that stays
+in the index.<br>Holders can redeem through the vault without a separate
+liquidity pool for the share token.
 
-**[Nested indices](#an-index-inside-an-index)** ·
+<sub>Built for <b>Base Stocks Maxxing</b> · Programmable Stock Markets ·
+Local Base mainnet fork · Unaudited</sub>
+
+**[Why Fusion](#why-fusion)** · **[Nested indices](#an-index-inside-an-index)** ·
 **[Tokenomics](#tokenomics)** · **[Architecture](#architecture)** ·
 **[Fee strategies](#fee-strategies)** · **[Browser walkthrough](#browser-walkthrough)**
 
@@ -17,40 +19,81 @@ for the share token.
 
 ---
 
+## Why Fusion
+
+**One purchase can fund an entire theme.** A community can pair its token
+with a basket of tokenized stocks. A second creator can include shares of
+that basket in a broader index. A buyer pays in USDC and holds one ERC-20
+token while the vault handles the underlying trades.
+
+| For | What Fusion makes possible |
+| --- | --- |
+| Creators | Launch a basket, publish its fee split and earn the configured creator share on deposits and redemptions. |
+| Holders | Inspect the underlying assets, buy a proportional share and redeem through the vault for USDC. |
+| Communities | Combine a Clanker token with cStocks and direct part of the trading fees back into the basket. |
+| Index builders | Use an existing Fusion vault as a constituent and let it manage its own backing. |
+
+### What makes the index programmable?
+
+- **The vault is the token.** Its ERC-20 supply expands on funded deposits and
+  contracts on redemption. The creator sets the initial basket composition.
+  The relative market values of the holdings can drift as prices change.
+- **A basket trade is atomic.** The vault enforces a spending cap on entry
+  and minimum net proceeds on exit. If one required trade fails, the whole
+  transaction reverts. Redemption depends on liquidity in the underlying markets.
+- **Fees have a purpose.** Creators can retain USDC as share backing, earn a
+  separate claim and reserve funds for three [external strategies](#fee-strategies).
+  The vault records the split from the first purchase.
+
+### On the roadmap
+
+Holder programs through Revvy, trader-managed strategies and broader stock
+coverage are planned extensions. The [stock catalog](backend/src/catalog/cstockPools.json)
+currently lists 14 cStock pools. Each deployment checks which routes it can execute.
+
+---
+
 ## An index inside an index
 
-Two portfolios created manually on a local Base fork illustrate how Fusion
-indices compose. **JES** holds three Coinbase cStocks and a Clanker token.
-**WMBTC** holds JES shares alongside three assets of its own.
+The browser demo combines **AAPLc**, **AX1** and shares of a Fusion vault
+holding **NVDAc**. The parent vault owns the child shares. The child vault
+holds the NVDAc.
 
 ```mermaid
 flowchart TD
-    buyer["Buyer pays USDC"] --> parent["WMBTC · Parent index"]
-    parent --> direct["AMDc · MSFTc"]
-    parent --> community["BLOOM · Display alias"]
-    parent --> child["JES · Nested index"]
-    child --> stocks["AMDc · GOOGLc · AMZNc"]
-    child --> token["noice"]
+    buyer["Buyer pays USDC"] --> parent["Mixed index"]
+    parent --> direct["AAPLc"]
+    parent --> community["AX1 · Clanker token"]
+    parent --> child["Fusion NVDAc Leaf"]
+    child --> stocks["NVDAc"]
     classDef vault fill:#16365b,color:#fff,stroke:#518fde,stroke-width:2px
     classDef stock fill:#e2f4ff,color:#11395e,stroke:#649dc8
     classDef social fill:#e5f8ed,color:#11472c,stroke:#52a87a
     class parent,child vault
     class direct,stocks stock
-    class community,token social
+    class community social
 ```
 
-> A **98.999812 USDC** purchase minted **96.099178 WMBTC** for the buyer.
-> In the same transaction, WMBTC spent **48.672813 USDC** to mint **47.025610 JES**
-> for its own vault. The buyer received one token. Both vaults collected fees.
+In a recorded browser run, the creator launched the mixed index. A second
+wallet bought shares and then sold half its position. Amounts below come
+from the local fork receipts, with shares rounded to six decimal places.
 
-Notice that AMDc appears twice. A WMBTC holder has direct exposure through
-WMBTC and additional exposure through JES. The two vaults keep separate
-balances, so that overlap is visible in their holdings.
+| Action | Wallet change in USDC | Parent share change | Parent fee in USDC |
+| --- | ---: | ---: | ---: |
+| Creator launches | −4.949997 | +4.850997 | 0.099000 |
+| Second wallet buys | −4.949996 | +4.818030 | 0.099000 |
+| Second wallet sells half | +2.329949 | −2.409015 | 0.047550 |
 
-Each index supports up to **10 direct constituents**, **one level of nesting**
-and **20 execution legs** after expanding child vaults. A parent can hold
-eligible child vaults from the same factory. The [browser walkthrough](#browser-walkthrough)
-shows how to assemble a similar index.
+The second wallet's purchase sent **1.622902 USDC** of its total spend
+through the child vault. The parent received **1.577420 child shares**.
+The child charged **0.032459 USDC** within that amount. A single wallet
+transaction can therefore include fees at both levels.
+
+Each vault supports **10 direct constituents**, **one level of nesting** and
+**20 execution legs** after expanding child vaults. A child must belong to
+the same factory and hold no other indices. The browser rejects routes where
+a child reuses a pool already needed by another leg because that would make
+the fee quote unreliable.
 
 ---
 
@@ -65,8 +108,8 @@ proportional claim on the assets and retained USDC recorded by that vault.
 | --- | --- | --- |
 | Launch | The creator funds the initial basket | One share per USDC of actual basket cost after the seed fee |
 | Buy | The buyer funds a proportional slice of the assets and existing cash | The vault mints the requested shares |
-| Accumulate | Part of each trading fee stays in the vault as USDC | No additional shares are issued for the fee |
-| Reinvest | The creator can spend retained cash on the existing basket in a separate transaction | Supply stays constant |
+| Accumulate | The selected accumulation share stays in the vault as USDC | No additional shares are issued for the fee |
+| Reinvest | The creator can spend retained cash on proportional basket purchases in a separate contract call | Supply stays constant |
 | Redeem | The vault sells the holder's slice and adds their share of retained cash before fees | Redeemed shares burn. The last redemption closes the vault |
 
 > [!TIP]
@@ -77,19 +120,20 @@ proportional claim on the assets and retained USDC recorded by that vault.
 
 ### Buy and sell tax
 
-The creator fixes the buy and sell rates independently at launch, from **1% to
-10%** each. The protocol receives 10% of the fee, subject to a floor of 0.5%
+The creator sets separate **1% to 10%** rates for deposits and redemptions.
+Both rates are fixed at launch. Wallet-to-wallet share transfers do not incur
+these vault fees. The protocol receives 10% of the fee, subject to a floor of 0.5%
 and a ceiling of 1% of the gross trade. That amount comes out of the quoted fee.
 
 Consider a **100 USDC** purchase in an existing index with a **2% buy tax**.
-The creator chose to retain 40% of the net fee for shareholders, claim 10%
+The creator chose to retain 40% of the net fee for holders, claim 10%
 and allocate 50% across three strategies.
 
 ```mermaid
 flowchart TD
     gross["100 USDC purchase"] --> backing["98.00 · Basket and existing cash"]
     gross --> fee["2.00 · Total buy fee"]
-    fee --> protocol["0.50 · Protocol"]
+    fee --> protocol["0.50 · Protocol (the 0.5% floor applies)"]
     fee --> net["1.50 · Net fee"]
     net -->|40%| reserve["0.60 · Retained USDC"]
     net -->|10%| creator["0.15 · Creator claim"]
@@ -102,7 +146,7 @@ flowchart TD
     class gross grossStyle
 ```
 
-The vault holds retained cash for shareholders. The fee escrow records separate
+Retained USDC immediately becomes part of the backing for all outstanding shares. The fee escrow records separate
 creator and protocol claims. When the last holder exits, they receive their
 share of previously retained cash as part of gross proceeds. The creator
 receives the portion of the final fee that would otherwise have accumulated.
@@ -123,7 +167,7 @@ vault enforces the user's spending cap or minimum proceeds on-chain.
 
 ```mermaid
 flowchart TD
-    app["Next.js · Discover and Launch"] <-->|Asset data| catalog["Catalog service · Index and prices"]
+    app["Next.js · Markets and Launch"] <-->|Asset data| catalog["Catalog service · Index and prices"]
     app -->|Review| wallet["User wallet"]
     wallet -->|Create| factory["Factory"]
     factory -->|Deploy and seed| vault["Fusion vault · ERC-20 shares"]
@@ -156,16 +200,21 @@ See the [catalog service](docs/architecture/CATALOG-SERVER.md),
 
 ## Fee strategies
 
-The creator sets five allocation weights that add up to 100% of the net fee.
-The factory binds those
-weights at launch, before the first purchase. Each index has
-its own allocator to track its reserves.
-Buys and sales credit the reserves immediately. An operator
-can batch small fees into larger transactions while people continue trading.
+The [factory](contracts/contracts/vault/FusionStrategyFactory.sol) binds five
+weights totaling 100% of the net fee before the first mint. Each index gets
+its own [allocator](contracts/contracts/vault/FusionFeeAllocator.sol). Selecting
+a strategy reserves USDC for that route. An operator executes the investment
+or transfer later, so the vault can keep trading during a venue outage.
+
+The operator chooses timing, amounts, deadlines and execution limits within
+the configured routes. The browser demo allows investments and dispatches of
+**1 to 5 USDC** per operation. The operator cannot redirect funds to a personal
+wallet. A guardian can pause new operations on individual routes. The operator
+can still redeem avUSDC back into the treasury during a pause or after closure.
 
 ```mermaid
 flowchart TD
-    net["Net fee after protocol share"] -->|40%| basket["Basket · Shareholder backing"]
+    net["Net fee after protocol share"] -->|40%| basket["Basket · Holder backing"]
     net -->|10%| creator["Escrow · Creator claim"]
     net -->|50%| allocator["Strategy treasury"]
     allocator -->|20% of net fee| av["Avantis · USDC reserve"]
@@ -183,47 +232,49 @@ flowchart TD
 ```
 
 The [100 USDC purchase](#buy-and-sell-tax) generates **1.50 USDC** in net fees.
-The example column shows how that single purchase contributes to each balance.
-The last column shows a separate fork run that batched fees across trades.
+The last column shows what happened after the operator batched fees from
+multiple trades in the mixed index on the local fork.
 
-| Destination | Net fee weight | USDC per example purchase | Recorded result after batching on the fork |
+| Destination | Net fee weight | USDC per example purchase | Recorded outcome |
 | --- | ---: | ---: | --- |
-| Basket | 40% | 0.600 | Retained cash counted in share pricing |
-| Creator | 10% | 0.150 | Creator claimed the escrow credit |
-| Avantis | 20% | 0.300 | Deposited 1.584331 USDC into avUSDC and recovered 1.582745 USDC across two redemptions |
-| Lighter LLP route | 15% | 0.225 | Initiated a 1.188248 USDC burn toward an Ethereum test receiver |
-| Hyperliquid HLP route | 15% | 0.225 | Initiated a 1.188249 USDC burn toward a HyperEVM test receiver |
+| Basket | 40% | 0.600 | Retained USDC backed the shares |
+| Creator | 10% | 0.150 | Escrow credited the creator separately |
+| Avantis | 20% | 0.300 | Deposited 1.866536 USDC into avUSDC and recovered 1.864668 USDC in two redemptions |
+| Lighter LLP route | 15% | 0.225 | Burned 1.399900 USDC on the source fork toward an Ethereum test receiver |
+| Hyperliquid HLP route | 15% | 0.225 | Burned 1.399911 USDC on the source fork toward a HyperEVM test receiver |
 
-The **20-transaction fork demonstration** also completed a purchase, a sale
-and final redemption while both transfers were outstanding. It used a USDC-only
-basket to isolate fee settlement. The contract tests
-cover nested fee allocation and venue failures separately.
+The mixed index continued trading while the Lighter route was paused and
+both transfers were outstanding. The Avantis round trip realized a **0.001868
+USDC loss**. The [contract tests](contracts/test/fusion-strategy.js) cover
+nested fee allocation, venue failures and final redemption.
 
 > [!NOTE]
-> **What the strategies own.** The treasury holds avUSDC and idle strategy cash
-> outside the basket. These balances do not enter the index's net asset value or
-> redemption proceeds. Neither creators nor shareholders can withdraw them
-> personally. Residual strategy cash remains in the treasury after closure.
+> **Treasury ownership.** External positions and idle strategy cash are
+> excluded from share backing and redemption proceeds. The treasury has no
+> designated beneficiary or payout function. A closeout rehearsal left
+> 1.953409 USDC in the treasury after all shares were redeemed and the
+> remaining avUSDC was unwound. The test then restored the funded snapshot.
 
 > [!IMPORTANT]
-> **What the bridge receipts prove.** Both routes executed source burns on the
-> private fork. Destination mints, LLP and HLP positions, and return transfers
-> remain outside this demonstration.
+> **Bridge scope.** The two Circle CCTP burns demonstrate transfer initiation
+> on a private fork. No destination mint, LLP or HLP position, or return
+> transfer was verified.
 
-The demonstration used Base block 68,001,374. The runner writes `report.md`
-and `report.json` under `test-results/vault-strategies/<instance-id>/`.
+The [standalone runner](docs/architecture/VAULT-STRATEGIES-DEMO.md#run-locally)
+uses a separate USDC-only basket to isolate fee settlement. Both experiments
+start at Base block 68,001,374. Their transactions and balances are independent.
 
 ---
 
 ## Browser walkthrough
 
-The browser brings index creation, fee allocation and transaction review into
-one flow. Frontend integration is in progress. The fork runner
-reproduces the strategy transactions independently of the browser.
+The browser handles launch, deposit and redemption. The operator runs strategy
+transactions separately. Start the [local environment](#local-environment)
+before following these steps.
 
-1. **Discover an index.** Inspect its assets and any child vaults to understand
-   the full basket behind one share.
-2. **Build a basket.** In **Launch**, combine AAPLc, the Clanker token USOV and
+1. **Open Markets.** Select an index and inspect its assets and any child
+   vaults to see what backs one share.
+2. **Build a basket.** In **Launch**, combine AAPLc, the Clanker token AX1 and
    the seeded Fusion index that holds NVDAc. The parent will hold shares of the
    NVDAc index alongside its direct assets.
 3. **Set the tax.** Choose buy and sell rates independently. To follow the
@@ -239,15 +290,26 @@ reproduces the strategy transactions independently of the browser.
 ### Local environment
 
 Use Node.js 22, npm, Docker with a Linux amd64 engine and Compose, curl and tar.
-Run `npm run setup` from the repository root to install dependencies.
-The browser walkthrough and local addresses describe the integration build.
-The strategy contracts and launch scripts are pending publication.
-The launcher starts a disposable Base fork, deploys the contracts and checks the
-application's factory and route configuration against the deployment manifest.
+The fork needs access to historical Base state. Run the commands below from
+the repository root in a checkout that includes the browser integration.
+If `npm run` does not list the browser launcher, use the [standalone contract
+walkthrough](docs/architecture/VAULT-STRATEGIES-DEMO.md#run-locally) to test
+the fee strategies without the UI.
+
+```sh
+npm run setup
+npm run demo:v6 -- start
+npm run demo:v6 -- check
+```
+
+The launcher funds local test wallets and deploys the contracts on the first
+start. The read-only check verifies the fork, factory, strategy routes and
+browser configuration. The [strategy factory](contracts/contracts/vault/FusionStrategyFactory.sol)
+restricts deployment to chain 31337.
 
 | Service | Local address |
 | --- | --- |
-| Browser | [localhost:3100](http://localhost:3100) |
+| Browser | [127.0.0.1:3100](http://127.0.0.1:3100) |
 | Wallet RPC | `http://127.0.0.1:18546` on chain 31337 |
 | Independent strategy runner | `http://127.0.0.1:18545` on chain 31337 |
 
@@ -259,8 +321,7 @@ application's factory and route configuration against the deployment manifest.
 
 ## Development and checks
 
-Run `npm run setup` to install dependencies without starting a demo. For an
-existing deployment, configure `BASE_RPC_URL` and optionally
+For an existing deployment, configure `BASE_RPC_URL` and optionally
 `FUSION_DEPLOYMENT_FILE` in the root `.env`. Run `npm run dev` to start Next.js
 and the catalog service. The frontend proxies catalog requests to the backend,
 which defaults to port 3001.
