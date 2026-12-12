@@ -44,6 +44,8 @@
     "live-valuation.test",
     "local-approval-repair.test",
     "navigation.test",
+    "v6-concurrency.test",
+    "v6-receipt-nonce.test",
     "vault-fees.test"
   ],
   "cases": [
@@ -413,6 +415,13 @@
     },
     {
       "file": "fee-mechanisms.test",
+      "name": "allocator reads preserve zero credit and paused balances without inventing a missing amount",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "fee-mechanisms.test",
       "name": "an unfilled mix is incomplete while a contradictory one is invalid",
       "nesting": 0,
       "skip": false,
@@ -427,6 +436,13 @@
     },
     {
       "file": "fee-mechanisms.test",
+      "name": "restored fee selections never change between V5 previews and V6 allocations implicitly",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "fee-mechanisms.test",
       "name": "stored drafts restore a mix still being filled but drop malformed or contradictory ones",
       "nesting": 0,
       "skip": false,
@@ -434,7 +450,42 @@
     },
     {
       "file": "fee-mechanisms.test",
+      "name": "the selected deployment determines preview, allocation and unsupported mechanisms",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "fee-mechanisms.test",
+      "name": "the wizard's versioned storage key restores its own draft and rejects conflicting fee versions",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "fee-mechanisms.test",
       "name": "toggling adds a mechanism with the unassigned share and removing one leaves its share unassigned",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "fee-mechanisms.test",
+      "name": "V6 canonicalizes a complete mix and displays the quoted credits without dividing the creator fee again",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "fee-mechanisms.test",
+      "name": "V6 draft storage pressure never substitutes a launch without its identity image",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "fee-mechanisms.test",
+      "name": "V6 preserves a work in progress but malformed draft fees cannot fall back to launch defaults",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1155,6 +1206,13 @@
     },
     {
       "file": "live-index-sizing.test",
+      "name": "a rejected V6 prompt releases the review and a lost approval response blocks every subsequent write",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index-sizing.test",
       "name": "creation cannot loosen the cap or reduce the allowance to fit the basket",
       "nesting": 0,
       "skip": false,
@@ -1191,6 +1249,55 @@
     {
       "file": "live-index-sizing.test",
       "name": "two equal leaves are requoted after sizing and only final child fees enter review",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index-sizing.test",
+      "name": "V6 binds the entire allocation to the simulated bytes, draft, review and deployment journal",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index-sizing.test",
+      "name": "V6 buys, partial sales and final exits check previewAllocation at the quote block",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index-sizing.test",
+      "name": "V6 checks every active pool across siblings and within a leaf, including bridge hops",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index-sizing.test",
+      "name": "V6 creation receipts verify the exact emitters, refund, backing, escrow and allocator credits at the mined block",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index-sizing.test",
+      "name": "V6 never signs a resized purchase or substitutes a default split, and V5 rejects strategy weights",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index-sizing.test",
+      "name": "V6 picker probes use a complete two-argument simulation without selecting any strategy route",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index-sizing.test",
+      "name": "V6 rejects shared parent and leaf liquidity on launch, buy, sale and pre-approval recheck",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1896,6 +2003,13 @@
       "todo": false
     },
     {
+      "file": "local-approval-repair.test",
+      "name": "V6 local approval repair checks the factory version and exact route hash before releasing the operation",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
       "file": "navigation.test",
       "name": "a verified portfolio URL preserves its execution chain and refuses a different configured owner",
       "nesting": 0,
@@ -1917,8 +2031,50 @@
       "todo": false
     },
     {
+      "file": "v6-concurrency.test",
+      "name": "V6 locks the wallet across steps and destinations before reading the pending nonce",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "v6-concurrency.test",
+      "name": "V6 rechecks the journal when an approval response is lost during deposit preparation",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "v6-receipt-nonce.test",
+      "name": "an immediately mined V6 approval keeps its actual nonce to recover an identical replacement after a reorg",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "vault-fees.test",
+      "name": "a single non-basket unit goes to the last enabled leg and only basket cash moves on full exit",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "vault-fees.test",
+      "name": "fee review covers both vault factories and rejects incompatible creation weights before RPC",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
       "file": "vault-fees.test",
       "name": "nested vault fees use the full pre-fee USDC amount in either direction",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "vault-fees.test",
+      "name": "strategy allocations agree with the independent oracle for rounding, sparse mixes, rate clamps and final exits",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1933,6 +2089,34 @@
     {
       "file": "vault-fees.test",
       "name": "the fee example follows the published protocol share and divides the rest exactly",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "vault-fees.test",
+      "name": "the same selection credits V5 previews to the creator and matches the V6 FeeAllocated seed event",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "vault-fees.test",
+      "name": "V6 fills omitted legs with zero and derives the exact accumulation percentage from the basket leg",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "vault-fees.test",
+      "name": "V6 refuses unsupported allocations, duplicate legs, incomplete totals and non-integral or invalid weights",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "vault-fees.test",
+      "name": "V6 uses canonical tuple bytes and launch identity across click orders and binds every non-basket change",
       "nesting": 0,
       "skip": false,
       "todo": false

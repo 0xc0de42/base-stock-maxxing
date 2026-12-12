@@ -5,7 +5,7 @@ import { isRetryableConstituentError } from "../live/constituentAvailability";
 import type { Address, BlockRef } from "../live/types";
 import { errorMessage, parseTokenAmount, sameAddress } from "../live/units";
 import type { BasketEligibility } from "../live/useBasketEligibility";
-import { FEE_VAULT_FACTORY_ABI } from "./abi";
+import { FEE_VAULT_FACTORY_ABI, STRATEGY_FACTORY_ABI } from "./abi";
 import { previewBasket } from "./basketPreview";
 import type { IndexClient } from "./client";
 import { vaultFeeConfig, vaultPrincipal } from "./feePolicy";
@@ -16,6 +16,7 @@ import { VAULT_FIRST_PURCHASE } from "./vaultFees";
 type Eligibility = Exclude<BasketEligibility, { status: "checking" }>;
 type Resolved = Awaited<ReturnType<IndexClient["route"]>>;
 const factory = new Interface(FEE_VAULT_FACTORY_ABI);
+const strategyFactory = new Interface(STRATEGY_FACTORY_ABI);
 const budget = parseTokenAmount(VAULT_FIRST_PURCHASE.budgetUsdc, 6);
 const slippageBps = parseTokenAmount(VAULT_FIRST_PURCHASE.slippagePercent, 2);
 const fees = vaultFeeConfig();
@@ -50,7 +51,7 @@ function supportedPath(route: IndexRoute, token: Address): boolean {
 async function probe(client: IndexClient, block: BlockRef, token: Address, count: number, { route, ratio }: Resolved): Promise<Eligibility> {
   const available: Eligibility = { status: "available", description: description(route) };
   const { manifest } = client;
-  if (manifest.executionVersion !== 5) return available;
+  if (manifest.executionVersion === 2) return available;
   if (!supportedPath(route, token)) return unavailable(unavailableReasons.UNSUPPORTED_POOL);
   if (ratio.numerator <= 0n || ratio.denominator <= 0n) return unavailable(unavailableReasons.INSUFFICIENT_LIQUIDITY);
 
@@ -69,10 +70,14 @@ async function probe(client: IndexClient, block: BlockRef, token: Address, count
     }
     // Only eth_call. The preview contract checks funded, open, same-factory leaf
     // admission and sells after depositing, even if a child has tiny initial supply.
-    const creation = factory.encodeFunctionData("createPortfolio", [{
+    const config = {
       name: "Eligibility", symbol: "CHECK", metadataURI: "", salt: ZeroHash, assets: [token], amounts: [amount],
       maxQuote: budget, deadline: BigInt(block.timestamp) + 300n, fees,
-    }]);
+    };
+    // This disposable liquidity probe never selects treasury routes on the user's behalf.
+    const creation = manifest.executionVersion === 6
+      ? strategyFactory.encodeFunctionData("createPortfolio", [config, [fees.accumulationBps, 10_000n - fees.accumulationBps, 0, 0, 0]])
+      : factory.encodeFunctionData("createPortfolio", [config]);
     const result = await previewBasket(client.provider, { address: manifest.preview, factory: manifest.contracts.factory,
       creation, blockNumber: block.number, budget, rate: fees.depositRate, slippageBps });
     let spent: bigint;
@@ -95,7 +100,7 @@ export async function checkIndexBasketEligibility(client: IndexClient, block: Bl
   const { manifest } = client;
   try {
     await client.validate(block);
-    if (manifest.executionVersion === 5) {
+    if (manifest.executionVersion !== 2) {
       if (!sameAddress(manifest.settlementToken, BASE_USDC)) return unavailable(unavailableReasons.WRONG_DEPLOYMENT);
       const earlier = [manifest.previousIndexDeployment, ...manifest.previousVaultDeployments ?? []];
       const factories = earlier.flatMap(entry => entry ? [entry.contracts.factory] : []);
@@ -107,7 +112,7 @@ export async function checkIndexBasketEligibility(client: IndexClient, block: Bl
       // route verifies code at the supplied hash and reads current registry membership and nesting depth.
       resolved = await client.route(token, block);
     } catch (failure) {
-      if (!(failure instanceof UnregisteredVaultAsset) || manifest.executionVersion !== 5 ||
+      if (!(failure instanceof UnregisteredVaultAsset) || manifest.executionVersion === 2 ||
           manifest.routePolicyVersion !== 1) throw failure;
       await client.unchanged(block);
       if (signal.aborted) return snapshotChanged();

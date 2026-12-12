@@ -77,6 +77,11 @@ test("durable registry resumes each factory at the first gap and decodes stored 
   assert.deepEqual(old.ranges, [[10, 15]]);
   await c.reader({ ...storage, chainId: 8453 })(c.header(16));
   assert.deepEqual(c.ranges.at(-1), [10, 16]);
+  const sameChain = { ...storage, instanceId: "other-fork" };
+  const scans = c.ranges.length;
+  await c.reader(sameChain)(c.header(16));
+  await c.reader(sameChain)(c.header(16));
+  assert.deepEqual(c.ranges.slice(scans), [[10, 16]]);
 });
 
 test("restart rewinds replaced registry checkpoints and drops orphaned entries before resuming", async t => {
@@ -440,7 +445,7 @@ test("a new registry head bypasses a canonical cache and queues the new share ah
   }, async () => true, () => 10_000);
   const read = createAssetCollection([{ ...scope, execution, fusion: registry,
     validateFusion: async (value, requireHead) => !requireHead || value.checkpoint?.number === height,
-  }], undefined, () => 10_000);
+  }], async () => ok({ rows: [], next: none(), fetchedAtMs: 10_000 }), () => 10_000);
   try {
     const initial = await read(scope, ["fusion"]);
     assert.equal(initial.kind, "ok");
@@ -459,5 +464,15 @@ test("a new registry head bypasses a canonical cache and queues the new share ah
     assert.deepEqual(priorities[1], [toBeHex(2, 20), ...visible]);
     await read(scope, ["fusion"], undefined, false, { requireHead: true });
     assert.equal(priorities.length, 2);
+    height++;
+    const lookup = await load({ version: 2, kind: "lookup", scope, addresses: [toBeHex(height, 20)] });
+    assert.equal(lookup.status, 200);
+    assert.equal(lookup.body.kind, "lookup");
+    assert.equal(lookup.body.rows[0]?.identity.address, toBeHex(height, 20));
+    height++;
+    const refreshed = await load({ version: 2, kind: "refresh", query: assetDestinationQuery(scope, "discover"), anchors: [] });
+    assert.equal(refreshed.status, 200);
+    assert.equal(refreshed.body.kind, "refresh");
+    assert.equal(refreshed.body.snapshot.pages[0].refs.length, height);
   } finally { gate.resolve(); }
 });

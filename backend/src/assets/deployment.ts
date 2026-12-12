@@ -1,39 +1,57 @@
 import { readDeploymentFiles, type DeploymentFileError } from "../../../packages/fusion-read/src/deploymentFiles";
+import { parseIndexDeployment, type IndexDeployment, type StrategyDeployment } from "../../../packages/fusion-read/src/indexDeployment";
+import { parseBasePin } from "../../../packages/fusion-read/src/baseFork";
+import { indexedFork } from "./indexedFork";
 import path from "node:path";
 import { z } from "zod";
-import { addressSchema, err, ok, type Result } from "@fusion/catalog-contracts";
+import { addressSchema, err, hashSchema, ok, type Result } from "@fusion/catalog-contracts";
+import { ZeroAddress, ZeroHash } from "ethers";
 // addressSchema validates the hexadecimal shape before narrowing the domain type.
-const nonzero = addressSchema.refine(value => BigInt(value) !== 0n).transform(value => value as `0x${string}`);
-const indexDeploymentBase = z.object({ schemaVersion: z.literal(1),
-  settlementToken: nonzero.refine(value => value.toLowerCase() === "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913"),
-  deploymentBlock: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER), contracts: z.object({ factory: nonzero, implementation: nonzero, executor: nonzero }) });
-const previousIndexSchema = indexDeploymentBase.extend({ issuanceModel: z.literal("deposit"), executionVersion: z.literal(2), chainId: z.union([z.literal(8453), z.literal(31337)]) });
-const vaultSchema = indexDeploymentBase.extend({ issuanceModel: z.literal("clanker-vault"), executionVersion: z.literal(5),
-  chainId: z.literal(31337), routePolicyVersion: z.literal(1).optional(), preview: nonzero.optional(), assets: z.array(z.object({ address: nonzero })).max(100).optional() });
-const historicalVault = vaultSchema.extend({
-  previousIndexDeployment: z.never().optional(), previousVaultDeployment: z.never().optional(),
-  previousVaultDeployments: z.never().optional(),
+const nonzero = addressSchema.refine(value => value !== ZeroAddress).transform(value => value as `0x${string}`);
+
+// Preserve the Anvil identity for server-side checks without exposing fixture metadata in /api/config.
+export type DepositDeployment = Exclude<IndexDeployment, StrategyDeployment> | (StrategyDeployment & { instance?: string });
+// Use the same version discrimination, route bindings and history checks as /api/config.
+export const depositDeploymentSchema = z.looseObject({
+  settlementToken: nonzero,
+  contracts: z.object({ factory: nonzero, implementation: nonzero, executor: nonzero }),
+}).transform((value, ctx): DepositDeployment => {
+  try {
+    const parsed = parseIndexDeployment(value);
+    if (parsed.executionVersion === 6) {
+      if (value.fork !== undefined) {
+        const pin = parseBasePin(value.fork);
+        if (pin.kind === "error" || pin.value.blockNumber !== indexedFork.number || pin.value.blockHash !== indexedFork.hash) {
+          ctx.addIssue({ code: "custom", message: "Strategy fork pin mismatch." });
+          return z.NEVER;
+        }
+      }
+      if (value.instance === undefined) return parsed;
+      const instance = hashSchema.safeParse(value.instance);
+      if (!instance.success || instance.data === ZeroHash) {
+        ctx.addIssue({ code: "custom", message: "Invalid strategy fork identity." });
+        return z.NEVER;
+      }
+      return { ...parsed, instance: instance.data.toLowerCase() };
+    }
+    if (parsed.executionVersion === 5) return parsed;
+    // V2 catalog consumers retain the original address spelling and read routes from the vault.
+    const { assets: _assets, ...legacy } = parsed;
+    return { ...legacy, settlementToken: value.settlementToken, contracts: value.contracts };
+  } catch {
+    ctx.addIssue({ code: "custom", message: "Invalid index deployment." });
+    return z.NEVER;
+  }
 });
-export const depositDeploymentSchema = z.discriminatedUnion("issuanceModel", [previousIndexSchema,
-  vaultSchema.extend({ previousIndexDeployment: previousIndexSchema.optional(),
-    previousVaultDeployment: historicalVault.optional(), previousVaultDeployments: z.array(historicalVault).max(6).optional() }),
-]).refine(manifest => {
-  if (manifest.executionVersion !== 5) return true;
-  if (manifest.previousVaultDeployment && manifest.previousVaultDeployments) return false;
-  const entries = [manifest, manifest.previousIndexDeployment, manifest.previousVaultDeployment,
-    ...manifest.previousVaultDeployments ?? []].filter(item => item !== undefined);
-  return entries.every(item => item.chainId === manifest.chainId)
-    && new Set(entries.map(item => item.contracts.factory.toLowerCase())).size === entries.length;
-}).transform(manifest => {
-  if (manifest.executionVersion !== 5) return manifest;
-  const { previousVaultDeployment, ...current } = manifest;
-  return previousVaultDeployment ? { ...current, previousVaultDeployments: [previousVaultDeployment] } : current;
-});
-export type DepositDeployment = z.infer<typeof depositDeploymentSchema>;
 export type DeploymentError = { code: DeploymentFileError["code"] | "DEPLOYMENT_UNSUPPORTED" };
 export function decodeDepositDeployment(input: unknown): Result<DepositDeployment, DeploymentError> {
   const decoded = depositDeploymentSchema.safeParse(input);
   return decoded.success ? ok(decoded.data) : err({ code: "DEPLOYMENT_INVALID" });
+}
+export function depositFactories(manifest: DepositDeployment): DepositDeployment[] {
+  if (manifest.executionVersion === 2) return [manifest];
+  return [manifest, ...(manifest.previousVaultDeployments ?? []), manifest.previousIndexDeployment]
+    .filter(entry => entry !== undefined);
 }
 /** The same active deployment file used by the web server; no browser-runtime imports. */
 export async function loadDepositDeployment(env: NodeJS.ProcessEnv = process.env): Promise<Result<DepositDeployment, DeploymentError>> {
@@ -72,13 +90,7 @@ export function decodeReadDeployments(value: unknown): Result<ReadDeployment[], 
   if ("issuanceModel" in value) {
     const deposit = decodeDepositDeployment(value);
     if (deposit.kind === "error") return deposit;
-    const entries: ReadDeployment[] = [{ kind: "deposit", manifest: deposit.value }];
-    if (deposit.value.executionVersion === 5) {
-      for (const manifest of deposit.value.previousVaultDeployments ?? []) entries.push({ kind: "deposit", manifest });
-    }
-    if (deposit.value.executionVersion === 5 && deposit.value.previousIndexDeployment)
-      entries.push({ kind: "deposit", manifest: deposit.value.previousIndexDeployment });
-    return ok(entries);
+    return ok(depositFactories(deposit.value).map(manifest => ({ kind: "deposit", manifest })));
   }
   const index = "indexDeployment" in value ? value.indexDeployment : undefined;
   const native: NativeDeployment[] = [];
@@ -102,10 +114,10 @@ export function decodeReadDeployments(value: unknown): Result<ReadDeployment[], 
   const manifest = native[0];
   if (!manifest) return err({ code: "DEPLOYMENT_INVALID" });
   const entries: ReadDeployment[] = native.map(item => ({ kind: "native", manifest: item, approved: native }));
-  if (index != null) {
+  if (index !== undefined) {
     const deposit = decodeDepositDeployment(index);
     if (deposit.kind === "error") return deposit;
-    entries.push({ kind: "deposit", manifest: deposit.value });
+    for (const manifest of depositFactories(deposit.value)) entries.push({ kind: "deposit", manifest });
   }
   const factories = new Set(entries.map(entry => entry.manifest.contracts.factory.toLowerCase()));
   if (entries.length > 8 || factories.size !== entries.length || entries.some(entry => entry.manifest.chainId !== manifest.chainId ||

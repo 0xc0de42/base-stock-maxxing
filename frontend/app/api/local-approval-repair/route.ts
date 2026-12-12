@@ -1,6 +1,6 @@
 import { baseFork } from "../../../../packages/fusion-read/src/baseFork";
 import { readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, isAbsolute, join } from "node:path";
 import { isHexString } from "ethers";
 import { evidenceName, inspectApproval, validRemoval } from "../../../src/fusion/live/approvalProof";
 import { configuredRpc, loadApplicationDeployment } from "../../../src/fusion/live/server/config";
@@ -27,11 +27,20 @@ export async function GET(request: Request): Promise<Response> {
   if (params.size !== 1 || !isHexString(hash, 32)) return jsonResponse({ code: "INVALID_HASH" }, 400);
 
   try {
-    const file = join(process.env.DEMO_STATE_DIR ?? "/demo", evidenceName(hash));
+    const directory = process.env.DEMO_STATE_DIR;
+    const browserFixture = directory === "/fixture" || basename(process.env.FUSION_DEPLOYMENT_FILE ?? "") === "manifest.json";
+    if (browserFixture && (!directory || !isAbsolute(directory)
+      || process.env.FUSION_DEPLOYMENT_FILE !== join(directory, "manifest.json")
+      || process.env.FUSION_BASE_FORK_FILE !== join(directory, "base-pin.json")
+      || process.env.BASE_RPC_URL !== "http://127.0.0.1:18546"))
+      return jsonResponse({ code: "WRONG_BROWSER_FIXTURE" }, 409);
+    const file = join(directory ?? "/demo", evidenceName(hash));
     const proof: unknown = JSON.parse(await readFile(file, "utf8"));
     if (!validRemoval(proof) || proof.hash !== hash) return jsonResponse({ code: "INVALID_EVIDENCE" }, 409);
     const deployment = await loadApplicationDeployment();
     if (!("issuanceModel" in deployment)) return jsonResponse({ code: "NOT_LOCAL" }, 403);
+    if (browserFixture !== (deployment.executionVersion === 6))
+      return jsonResponse({ code: "WRONG_BROWSER_FIXTURE" }, 409);
     const checked = await inspectApproval(configuredRpc(), deployment, proof, { kind: "removed", proof }, baseFork());
     if (checked.kind === "error") return jsonResponse({ code: checked.error }, 409);
     // Return only validated fields, never arbitrary contents of an operator file.

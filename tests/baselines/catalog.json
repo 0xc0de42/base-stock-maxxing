@@ -32,6 +32,13 @@
     },
     {
       "file": "aggregation.test",
+      "name": "a missing earlier registry remains partial while a mismatched V6 primary cannot publish V5 history",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "aggregation.test",
       "name": "a partial stock response keeps fresh fields, ages missing marks and expires old values in load V2",
       "nesting": 0,
       "skip": false,
@@ -180,6 +187,20 @@
     {
       "file": "aggregation.test",
       "name": "unpriced collateral has no backing observation, while observed zero remains available",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "aggregation.test",
+      "name": "V6 checks the compiled preview, policy, factory routes and both funded caps at one block",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "aggregation.test",
+      "name": "V6 registry, approved Clanker identities and nested NAV use their owning factories and the indexed fork",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -907,6 +928,13 @@
     },
     {
       "file": "deployment-selection.test",
+      "name": "incomplete, downgraded and nonlocal V6 manifests never select the V5 fallback",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "deployment-selection.test",
       "name": "malformed duplicates and duplicate factory scopes cannot be hidden by another valid file",
       "nesting": 0,
       "skip": false,
@@ -929,6 +957,20 @@
     {
       "file": "deployment-selection.test",
       "name": "standalone index selection ignores unrelated siblings and missing explicit files never fall back",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "deployment-selection.test",
+      "name": "V6 configuration and catalog retain the strategy identity and resolve each earlier factory separately",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "deployment-selection.test",
+      "name": "V6 route admission checks the selected factory, instance and head before serving a cached result",
       "nesting": 0,
       "skip": false,
       "todo": false

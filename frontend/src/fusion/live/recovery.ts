@@ -16,7 +16,7 @@ function stepKey(scope: string, step: ReviewedStep["step"], target: Address) {
 }
 /** Keep a second tab from treating an in-flight wallet prompt as a lost response.
  * IndexedDB still owns the persistent lock after this tab closes. */
-async function withStepLock<T>(active: string, run: () => Promise<T>): Promise<T | undefined> {
+async function withLock<T>(active: string, run: () => Promise<T>): Promise<T | undefined> {
   if (running.has(active)) return;
   const execute = async () => {
     running.add(active);
@@ -74,7 +74,7 @@ function confirmedLaunch({ manifest }: Reader, entry: Entry): LaunchEvidence | u
 
 async function reconcile(reader: Reader, entry: Entry): Promise<LaunchEvidence | undefined> {
   if (entry.removedAt) return;
-  return withStepLock(stepKey(entry.scope, entry.step, entry.target), () => reconcileLocked(reader, entry));
+  return withLock(stepKey(entry.scope, entry.step, entry.target), () => reconcileLocked(reader, entry));
 }
 
 async function reconcileLocked(reader: Reader, entry: Entry): Promise<LaunchEvidence | undefined> {
@@ -114,7 +114,15 @@ export async function retryLaunch(reader: Reader, account: Address, { operation 
       || !entry.launch || !operation.launch || !sameAddress(entry.launch.vault, operation.launch.vault)
       || !sameAddress(entry.launch.share, operation.launch.share))
       throw new Error("The original launch record is unavailable. Check wallet activity.");
+    const restored = reader.manifest.executionVersion === 6 && !!entry.mined;
     const evidence = await reconcile(reader, entry);
+    if (restored && evidence) {
+      // A persisted summary alone is insufficient evidence for a restored V6 launch.
+      const receipt = await retryRead(() => locateReceipt(reader, entry));
+      const checked = receipt && receipt.hash === evidence.hash && await verifyOutcome(reader, entry, receipt);
+      if (!checked || !checked.evidence) throw new Error("Waiting for the verified launch receipt. Check again shortly.");
+      return checked.evidence;
+    }
     if (evidence) return evidence;
     if (entry.status === "cancelled" || entry.status === "reverted" || entry.status === "replaced")
       throw new Error("Launch " + entry.status + ". Return to the previous step to prepare a new review.");
@@ -155,11 +163,32 @@ export async function trackedTransaction(...args: Parameters<typeof trackedOutco
   return (await trackedOutcome(...args)).receipt;
 }
 
+/** A lost approval response may have established an allowance. Verify it before even a funded retry. */
+async function resolveStrategySteps(reader: Reader, rows: Entry[], next: Entry, signer: Signer) {
+  for (const row of rows) {
+    if (row.mined || row.removedAt || row.active === next.active) continue;
+    if (!row.active || !sameAddress(row.account, next.account))
+      throw new Error("The saved transaction does not match this wallet.");
+    const resolved = await withLock(row.active, async () => {
+      const receipt = await retryRead(() => locateReceipt(reader, row, signer.provider ?? undefined));
+      if (!receipt) {
+        if (!await repairApproval(reader, row)) return false;
+        activity(row);
+        return true;
+      }
+      const { status } = await settle(reader, row, receipt);
+      return row.step === "approval" && row.review === next.review && status === "confirmed"
+        && hashValue(row.strategy) === hashValue(next.strategy);
+    });
+    if (!resolved) throw new Error("Check the previous wallet operation and prepare a fresh review before signing.");
+  }
+}
+
 /** Sign exactly once. Browser wallets return their hash before ethers performs its first receipt lookup. */
 export async function trackedOutcome(
   reader: Reader, intent: ReviewedStep, signer: Signer, progress: (p: Progress) => void,
   checkCurrent: (scope: string) => void = () => {}, gasLimit?: bigint, beforeSign?: () => Promise<void>,
-  prepareCreation?: () => Promise<{ block: ReviewedStep["block"]; gasLimit: bigint; beforeSign(): Promise<void> }>,
+  prepare?: () => Promise<{ block: ReviewedStep["block"]; gasLimit: bigint; beforeSign(): Promise<void> }>,
 ): Promise<{ receipt: TransactionReceipt; evidence?: LaunchEvidence }> {
   const { provider, manifest } = reader;
   const { call, ...review } = structuredClone(intent);
@@ -168,10 +197,12 @@ export async function trackedOutcome(
   const active = stepKey(scope, review.step, call.to);
   const entry: Entry = { ...review, scope, id: hashValue([active, review.review, call.data]), started: Date.now(),
     hashes: [], status: "unknown", target: call.to, value: call.value, dataHash: keccak256(call.data), active };
-  const submit = async () => {
+  const prepareAndSubmit = async () => {
     const creation = entry.step === "create";
-    if (creation) checkCurrent(scope);
-    const rows = await readEntries(provider, scope, creation);
+    const strategy = manifest.executionVersion === 6;
+    if (creation || strategy) checkCurrent(scope);
+    if (strategy && !entry.strategy) throw new Error("Missing strategy review.");
+    const rows = await readEntries(provider, scope, strategy ? "strategy" : creation);
     const existing = rows.find(row => row.active === active)
       ?? rows.find(row => creation && row.step === "create" && !row.mined && sameAddress(row.target, entry.target))
       ?? rows.find(row => row.id === entry.id)
@@ -184,7 +215,8 @@ export async function trackedOutcome(
           || (await signer.provider?.getNetwork())?.chainId !== BigInt(manifest.chainId))
           throw new Error("Wallet changed. Prepare a fresh review.");
         const sameReview = existing.id === entry.id && existing.review === entry.review
-          && existing.dataHash === entry.dataHash && existing.intentId === entry.intentId;
+          && existing.dataHash === entry.dataHash && existing.intentId === entry.intentId
+          && (!strategy || hashValue(existing.strategy) === hashValue(entry.strategy));
         // The draft commitment is also the factory salt. A refreshed review can
         // recover only the original predicted vault, never a sibling launch.
         const sameIntent = entry.intentId !== undefined && entry.intentId === existing.intentId;
@@ -196,7 +228,7 @@ export async function trackedOutcome(
         const receipt = await retryRead(() => locateReceipt(reader, existing, signer.provider ?? undefined));
         if (receipt) {
           const result = await settle(reader, existing, receipt);
-          const sameApproval = existing.step === "approval" && entry.step === "approval"
+          const sameApproval = !strategy && existing.step === "approval" && entry.step === "approval"
             && existing.dataHash === entry.dataHash && existing.value === entry.value;
           if (result.status === "confirmed" && (sameOperation || sameApproval)) {
             checkCurrent(scope);
@@ -217,13 +249,19 @@ export async function trackedOutcome(
       // Retain the cancelled operation even when the user retries the exact review.
       if (existing.removedAt && existing.id === entry.id) entry.id = hashValue([entry.id, existing.removedAt]);
     }
-    if (prepareCreation) {
-      const ready = await prepareCreation();
+    if (strategy) await resolveStrategySteps(reader, rows, entry, signer);
+    if (prepare) {
+      const ready = await prepare();
       entry.started = Date.now();
       entry.block = ready.block;
       gasLimit = ready.gasLimit;
       beforeSign = ready.beforeSign;
     }
+    // Preparation can submit its own approval. Serialize V6 writes after that
+    // step and recheck the whole wallet/deployment scope in the journal claim.
+    return strategy ? withLock(scope, submit) : submit();
+  };
+  const submit = async () => {
     entry.nonceHint = await retryRead(() => provider.getTransactionCount(review.account, "pending"));
     const claim = await saveEntry(provider, entry, "claim");
     if (claim.kind === "error") {
@@ -321,7 +359,7 @@ export async function trackedOutcome(
       transactionStatus: "confirmed", message: "Wallet fee replacement confirmed the reviewed transaction." });
     return { receipt, evidence };
   };
-  const outcome = await withStepLock(active, submit);
+  const outcome = await withLock(active, prepareAndSubmit);
   if (!outcome) throw new Error("This step is unresolved in another tab.");
   return outcome;
 }

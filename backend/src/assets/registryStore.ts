@@ -2,7 +2,7 @@ import { DatabaseSync } from "node:sqlite";
 import { err, hashSchema, ok, timestampSchema, type Result } from "@fusion/catalog-contracts";
 import { z } from "zod";
 
-export interface RegistryStorage { file: string; chainId: number }
+export interface RegistryStorage { file: string; chainId: number; instanceId?: string }
 type StorageResult<T> = Result<T, { code: "REGISTRY_STORAGE" | "REGISTRY_INVALID" }>;
 const height = z.number().int().nonnegative();
 const rowSchema = z.object({ start: height, end: height, hash: hashSchema, payload: z.string() });
@@ -19,7 +19,8 @@ interface Window {
 /** A row is an atomic commit of both a contiguous block range and its raw events.
  * Connections never span an RPC await or outlive a replaced fork reader. */
 export function registryStore(storage: RegistryStorage, factory: string, deploymentBlock: number, topic: string) {
-  const key = [storage.chainId, factory.toLowerCase(), deploymentBlock, topic].join(":");
+  const key = [storage.chainId, factory.toLowerCase(), deploymentBlock, topic, storage.instanceId]
+    .filter(part => part !== undefined).join(":");
   function access(work: (db: DatabaseSync) => StorageResult<void>): StorageResult<void> {
     try {
       const db = new DatabaseSync(storage.file);

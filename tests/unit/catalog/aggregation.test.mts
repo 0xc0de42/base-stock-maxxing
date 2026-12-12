@@ -8,6 +8,10 @@ import { createAssetLoadServiceV2 } from "../../../backend/src/assets/loadV2.ts"
 import { normalizeCatalog, decimal, mergeAssets } from "../../../backend/src/assets/normalize.ts";
 import { projectFusion, sumBacking } from "../../../backend/src/assets/fusion.ts";
 import { decodeDepositDeployment } from "../../../backend/src/assets/deployment.ts";
+import { approvedVaultClankerAssets } from "../../../backend/src/assets/approvedVaultAssets.ts";
+import { indexedForkBlock } from "../../../backend/src/assets/indexedFork.ts";
+import { StrategyWiringError, verifyStrategyWiring } from "../../../packages/fusion-read/src/strategyWiring.ts";
+import { strategyFixture } from "./fixtures/strategy.mts";
 const address = "0x1111111111111111111111111111111111111111";
 const block = { number: 25, hash: `0x${"ab".repeat(32)}`, timestamp: 100 };
 const scope = { chainId: 8453 as const, deploymentId: "fixture" };
@@ -548,6 +552,76 @@ test("unpriced collateral has no backing observation, while observed zero remain
   const zero = fusion([0n]).extension;
   assert.equal(missing.kind === "fusion" && missing.backing.status, "unavailable");
   assert.equal(zero.kind === "fusion" && zero.backing.status, "available");
+});
+
+test("V6 checks the compiled preview, policy, factory routes and both funded caps at one block", async () => {
+  const { provider, state, manifest, head } = strategyFixture();
+  const valid = { ...state };
+  await verifyStrategyWiring(provider, manifest, head);
+  for (const patch of [
+    { code: "0x" }, { code: state.code + "00" }, { previewVersion: 5n }, { factoryVersion: 5n },
+    { policy: 2n }, { previewFactory: address }, { previewHash: block.hash }, { chainId: 8453n },
+    { allowance: 9_999_999n }, { allowance: 10_000_001n }, { balance: 9_999_999n },
+    { routes: [...state.routes.slice(0, 8), [3, 5]] },
+  ]) {
+    Object.assign(state, valid, patch);
+    await assert.rejects(verifyStrategyWiring(provider, manifest, head), StrategyWiringError);
+  }
+  Object.assign(state, valid);
+  await assert.rejects(verifyStrategyWiring(provider, manifest, manifest.deploymentBlock - 1), StrategyWiringError);
+  await assert.rejects(verifyStrategyWiring(provider, { ...manifest, routeConfigHash: block.hash }, head), /route configuration/);
+});
+
+test("V6 registry, approved Clanker identities and nested NAV use their owning factories and the indexed fork", async () => {
+  const { provider, manifest, state, oldFactory, oldShare, clanker } = strategyFixture();
+  const read = createFusionReader(manifest, provider, () => 100_000);
+  const registered = await read(undefined, "registry");
+  assert.equal(registered.kind, "ok");
+  const { execution, rows } = registered.value;
+  assert.equal(execution.kind, "fork");
+  assert.deepEqual(execution.forkBlock, indexedForkBlock);
+  assert.equal(rows.length, 3);
+  for (const row of rows) {
+    assert.equal(row.extension.kind, "fusion");
+    assert.equal(row.extension.factory?.toLowerCase(), row.identity.address.toLowerCase() === oldShare
+      ? oldFactory : manifest.contracts.factory.toLowerCase());
+    assert.equal(row.valuation.primary.status, "unavailable");
+  }
+  const approved = approvedVaultClankerAssets(manifest, execution, provider);
+  assert.deepEqual((await approved()).map(row => row.identity.address), [clanker]);
+  const valued = await read(undefined, "metrics");
+  assert.equal(valued.kind, "ok");
+  assert.equal(valued.value.enumeration, "complete");
+  // The child owns 7 USDC plus 1 in cash over two shares. The parent holds one child,
+  // 3 USDC of stock and 0.5 in cash. No treasury credit belongs in either share price.
+  assert.deepEqual(valued.value.rows.map(row => [row.metadata.symbol,
+    row.valuation.primary.status === "available" && row.valuation.primary.value.amount]), [
+    ["LEAF", "4.0"], ["MIX", "3.75"], ["FIVE", "4.0"],
+  ]);
+  state.liquidity = 0n;
+  const partial = await read(undefined, "metrics");
+  assert.equal(partial.kind, "ok");
+  const parent = partial.value.rows.find(row => row.metadata.symbol === "MIX");
+  assert.equal(parent?.valuation.primary.status, "unavailable");
+  assert.equal(parent?.extension.kind, "fusion");
+  assert.equal(parent.extension.backing.status, "available");
+  assert.equal(parent.extension.backing.value.coverage, "partial");
+});
+
+test("a missing earlier registry remains partial while a mismatched V6 primary cannot publish V5 history", async () => {
+  const { provider, manifest, state } = strategyFixture();
+  const read = createFusionReader(manifest, provider);
+  state.priorVersion = 6n;
+  const partial = await read(undefined, "registry");
+  assert.equal(partial.kind, "ok");
+  assert.equal(partial.value.enumeration, "partial");
+  assert.deepEqual(partial.value.rows.map(row => row.metadata.symbol).sort(), ["LEAF", "MIX"]);
+  state.priorVersion = 5n;
+  state.factoryVersion = 5n;
+  assert.deepEqual(await read(undefined, "registry"), err({ code: "RPC_INVALID_DATA" }));
+  state.factoryVersion = 6n;
+  state.pin = block.hash;
+  assert.deepEqual(await read(undefined, "registry"), err({ code: "RPC_INVALID_DATA" }));
 });
 
 test("deposit valuation gives priority to registered visible vaults while rotating older addresses", async t => {

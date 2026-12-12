@@ -208,8 +208,11 @@ async function main() {
         signal: AbortSignal.timeout(10000),
       });
       const config = await response.json();
-      const supportedIndex = config.manifest?.issuanceModel === "deposit" || (
-        config.manifest?.issuanceModel === "clanker-vault" && config.manifest.executionVersion === 5
+      const manifest = config.manifest;
+      const supportedIndex = manifest?.issuanceModel === "deposit" || (
+        manifest?.issuanceModel === "clanker-vault" && (manifest.executionVersion === 5 ||
+          (manifest.executionVersion === 6 && manifest.chainId === 31337 &&
+            manifest.routePolicyVersion === 1 && manifest.preview && manifest.routeConfigHash))
       );
       if (
         !response.ok ||

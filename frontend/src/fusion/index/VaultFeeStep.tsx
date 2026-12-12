@@ -6,9 +6,10 @@ import { displayUnits, formatUnits } from "../core";
 import type { Ui } from "../shell/context";
 import { cx } from "../ui/classNames";
 import { ACCENT_TEXT, R_CTRL, TEXT_DANGER, TEXT_MUTED } from "../ui/tokens";
-import { DEFAULT_FEE_MIX, FEE_MECHANISM_STATUS, feeMixAmounts, feeMixSplit, toggleFeeMechanism,
+import { DEFAULT_FEE_MIX, feeMechanismStatus, feeMixAmounts, feeMixSplit, toggleFeeMechanism,
   type FeeMechanismId, type FeeMix } from "./feeMechanisms";
-import { FEE_MECHANISM_SWATCH, FeeMechanismPicker, feeMechanismName } from "./FeeMechanismPicker";
+import { FEE_MECHANISM_SWATCH, feeMechanismBadge, FeeMechanismPicker, feeMechanismName } from "./FeeMechanismPicker";
+import { StrategyFeeDisclosure } from "./VaultFeeBreakdown";
 import { VAULT_FEE_LIMITS, vaultFeeBps, vaultFeeExample, type VaultFeeForm, type VaultFeeRate } from "./vaultFees";
 
 const EXAMPLE_GROSS = 100_000_000n;
@@ -52,18 +53,21 @@ function PercentControl({ id, field, label, issue, step, value, onChange }: {
   );
 }
 
-/** Entry and exit fees of a version 5 vault, and the creator's mix of mechanisms for the part left after the protocol share. */
-export function VaultFeeStep({ ui, form, onChange }: {
+/** Entry and exit fees of a fee vault, and the creator's mix of mechanisms for the part left after the protocol share. */
+export function VaultFeeStep({ ui, form, executionVersion, onChange }: {
   ui: Ui;
   form: VaultFeeForm;
+  executionVersion?: number;
   onChange: (patch: Partial<VaultFeeForm>) => void;
 }) {
   const id = useId();
-  const mix: FeeMix = form.feeMix ?? DEFAULT_FEE_MIX;
-  const split = feeMixSplit(mix);
+  // A restored selection the deployment cannot settle is dropped, which leaves its share unassigned.
+  const mix: FeeMix = (form.feeMix ?? DEFAULT_FEE_MIX).filter(entry => feeMechanismStatus(entry.id, executionVersion) !== "unsupported");
+  const split = feeMixSplit(mix, executionVersion);
   const [locked, setLocked] = useState<ReadonlySet<string>>(() => new Set());
   const setMix = (feeMix: FeeMix) => onChange({ feeMix });
   const toggle = (mechanism: FeeMechanismId) => {
+    if (feeMechanismStatus(mechanism, executionVersion) === "unsupported") return;
     setLocked(prev => { const next = new Set(prev); next.delete(mechanism); return next; });
     setMix(toggleFeeMechanism(mix, mechanism));
   };
@@ -71,7 +75,7 @@ export function VaultFeeStep({ ui, form, onChange }: {
   const examples = (["buyTax", "sellTax"] as const).map(field => {
     const rate = vaultFeeBps(field, form[field]);
     if (rate.kind === "none" || split.kind === "error") return undefined;
-    const quote = vaultFeeExample(rate.value, split.value.accumulationBps, EXAMPLE_GROSS);
+    const quote = vaultFeeExample(rate.value, split.value.weights ?? split.value.accumulationBps, EXAMPLE_GROSS);
     return { quote, byMechanism: feeMixAmounts(mix, quote) };
   });
   type Example = NonNullable<(typeof examples)[number]>;
@@ -81,7 +85,7 @@ export function VaultFeeStep({ ui, form, onChange }: {
     ...mix.filter(entry => entry.bps > 0).map(entry => ({
       key: entry.id,
       label: feeMechanismName(ui, entry.id),
-      note: FEE_MECHANISM_STATUS[entry.id] === "preview" ? ui.t("vaultFee.mix.preview") : undefined,
+      note: feeMechanismBadge(ui, feeMechanismStatus(entry.id, executionVersion)),
       swatch: FEE_MECHANISM_SWATCH[entry.id],
       value: (fee: Example) => fee.byMechanism.get(entry.id) ?? 0n,
     })),
@@ -106,7 +110,7 @@ export function VaultFeeStep({ ui, form, onChange }: {
         <section aria-labelledby={`${id}-pick`} className="space-y-2">
           <h3 id={`${id}-pick`} className="text-xs font-bold uppercase tracking-wide">{ui.t("vaultFee.mix.pick")}</h3>
           <p className={cx("text-xs leading-5", TEXT_MUTED)}>{ui.t("vaultFee.mix.pickHint")}</p>
-          <FeeMechanismPicker ui={ui} selected={new Set(mix.map(entry => entry.id))} onToggle={toggle} />
+          <FeeMechanismPicker ui={ui} selected={new Set(mix.map(entry => entry.id))} executionVersion={executionVersion} onToggle={toggle} />
         </section>
 
         <section aria-labelledby={`${id}-weights`} className="border-t border-white/10 pt-4">
@@ -115,12 +119,13 @@ export function VaultFeeStep({ ui, form, onChange }: {
             <FillSplit ui={ui}
               rows={mix.map(entry => {
                 const name = feeMechanismName(ui, entry.id);
+                const status = feeMechanismStatus(entry.id, executionVersion);
                 return {
                   id: entry.id, name, swatch: FEE_MECHANISM_SWATCH[entry.id],
-                  label: FEE_MECHANISM_STATUS[entry.id] === "preview" ? (
+                  label: status === "preview" || status === "allocation" ? (
                     <>
                       <span className="block">{name}</span>
-                      <span className={cx("block text-xs font-normal leading-5", TEXT_MUTED)}>{ui.t("vaultFee.mix.previewRow")}</span>
+                      <span className={cx("block text-xs font-normal leading-5", TEXT_MUTED)}>{ui.t(status === "preview" ? "vaultFee.mix.previewRow" : "vaultFee.v6.allocationRow")}</span>
                     </>
                   ) : name,
                 };
@@ -150,6 +155,7 @@ export function VaultFeeStep({ ui, form, onChange }: {
             </p>
           ) : null}
         </section>
+        {executionVersion === 6 ? <StrategyFeeDisclosure t={key => ui.t(key)} /> : null}
       </fieldset>
 
       <div className={cx("border border-white/10 p-3", R_CTRL)}>

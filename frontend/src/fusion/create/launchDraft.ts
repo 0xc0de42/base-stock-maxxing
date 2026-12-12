@@ -6,11 +6,41 @@ import { readFusionStorage } from "../shell/storage";
 export const LAUNCH_DRAFT = "fusion.launch.draft.v1";
 
 export interface LaunchDraft {
+  /** A versioned storage key can supply this for drafts saved without a payload tag. */
+  executionVersion?: number;
   selectedAssets?: Record<string, AssetInfo>;
   form: CreateForm;
   total: string;
   poolPct: number;
   symbolEdited: boolean;
+}
+
+function writeDraft(key: string, draft: LaunchDraft): boolean {
+  try {
+    window.localStorage.setItem(key, JSON.stringify(draft));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function persistLaunchDraft(key: string, draft: LaunchDraft): "saved" | "session" {
+  if (writeDraft(key, draft)) return "saved";
+  // A local image can be the only source for the identity URI and launch
+  // salt. For V6, only cached labels can be dropped without changing intent.
+  const strategy = key.endsWith(":vault-v6");
+  const compact = strategy ? { ...draft, selectedAssets: undefined }
+    : { ...draft, form: { ...draft.form, imagePreview: "" } };
+  if (writeDraft(key, compact)) return "saved";
+  // Avoid restoring a previous revision of this draft as the signed one.
+  if (strategy && draft.form.draftId && readLaunchDraft(key)?.form.draftId === draft.form.draftId) {
+    try {
+      window.localStorage.removeItem(key);
+    } catch {
+      return "session";
+    }
+  }
+  return "session";
 }
 
 type StoredDraft = Partial<Omit<LaunchDraft, "form">> & { form: Partial<CreateForm> };
@@ -34,7 +64,7 @@ function savedLabel(asset: Address, cached: unknown): AssetInfo {
     ...(cached.group === "stock" && { group: "stock", category: "stock" }) };
 }
 
-export function restoreLaunchDraft(value: unknown): StoredDraft | null {
+export function restoreLaunchDraft(value: unknown, executionVersion?: number): StoredDraft | null {
   if (!record(value) || !record(value.form) || !Array.isArray(value.form.picks)) return null;
   const picks: CreateForm["picks"] = [];
   const selectedAssets: Record<string, AssetInfo> = {};
@@ -53,20 +83,38 @@ export function restoreLaunchDraft(value: unknown): StoredDraft | null {
     if (typeof value.form[field] === "string") form[field] = value.form[field];
   }
   if (typeof value.form.antiSnipe === "boolean") form.antiSnipe = value.form.antiSnipe;
-  const feeMix = parseFeeMix(value.form.feeMix);
-  if (feeMix) form.feeMix = feeMix;
+  // The wizard merges this result over defaults. An explicit empty mix keeps an
+  // incompatible or malformed selection unassigned until the user reviews it.
+  const savedVersion = value.executionVersion === undefined ? 5 : value.executionVersion;
+  const targetVersion = executionVersion ?? 5;
+  if (executionVersion === 5 || executionVersion === 6 || value.form.feeMix !== undefined || savedVersion === 6) {
+    form.feeMix = savedVersion === targetVersion ? parseFeeMix(value.form.feeMix, targetVersion) ?? [] : [];
+  }
+  if (targetVersion === 6) {
+    form.buyTax ??= "";
+    form.sellTax ??= "";
+  }
   if (value.form.dividendToken === "usd" || value.form.dividendToken === "self") form.dividendToken = value.form.dividendToken;
   return { form, selectedAssets,
+    ...(value.executionVersion === targetVersion && { executionVersion: targetVersion }),
     ...(typeof value.total === "string" && { total: value.total }),
     ...(typeof value.poolPct === "number" && Number.isFinite(value.poolPct) && { poolPct: value.poolPct }),
     ...(typeof value.symbolEdited === "boolean" && { symbolEdited: value.symbolEdited }) };
 }
 
-export function readLaunchDraft(key: string): StoredDraft | null {
+export function readLaunchDraft(key: string, executionVersion?: number): StoredDraft | null {
+  const suffix = /:vault-v(\d+)$/.exec(key);
+  const keyVersion = suffix ? Number(suffix[1]) : undefined;
+  if (executionVersion !== undefined && keyVersion !== undefined && executionVersion !== keyVersion) return null;
+  let saved: unknown;
   try {
     const raw = readFusionStorage(key);
-    return raw ? restoreLaunchDraft(JSON.parse(raw)) : null;
+    if (!raw) return null;
+    saved = JSON.parse(raw);
   } catch {
     return null;
   }
+  // A conflicting payload version must survive this merge so restoration rejects its mix.
+  const draft = keyVersion !== undefined && record(saved) ? { executionVersion: keyVersion, ...saved } : saved;
+  return restoreLaunchDraft(draft, executionVersion ?? keyVersion);
 }

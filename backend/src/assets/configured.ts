@@ -1,12 +1,13 @@
-import { indexedFork, indexedForkBlock } from "./indexedFork";
+import { indexedFork, indexedForkBlock, matchesStrategyInstance, strategyRpc } from "./indexedFork";
 import { err, hashSchema, none, ok, some, type ExecutionContext, type Result } from "@fusion/catalog-contracts";
 import { createAssetCollection, REGISTRY_TTL_MS, withinDeadline, type CollectionRead } from "./collection";
-import { loadReadDeployments, type ReadDeployment } from "./deployment";
+import { loadReadDeployments, type DepositDeployment, type ReadDeployment } from "./deployment";
 import { createNativeFusionReader } from "./native";
 import { createFusionReader, rpcProvider, type FusionCollection } from "./fusion";
 import { createImageReader } from "./images";
 import { publicRegistry, VALUATION_INTERVAL_MS } from "./registration";
 import { approvedVaultClankerAssets } from "./approvedVaultAssets";
+import { verifyStrategyWiring } from "../../../packages/fusion-read/src/strategyWiring";
 
 type Origin = { chainId: bigint; number: number; hash: string | null; sourceBlock?: typeof indexedForkBlock };
 type ConfiguredFork = { hash: string; read: CollectionRead };
@@ -89,11 +90,15 @@ export function valuationInterval(value: unknown): Result<number, { code: "INVAL
     ? ok(interval) : err({ code: "INVALID_VALUATION_INTERVAL" });
 }
 
-function configuredReader(deployment: ReadDeployment, env: NodeJS.ProcessEnv, intervalMs: number): CollectionRead {
+function configuredReader(deployment: ReadDeployment, env: NodeJS.ProcessEnv, intervalMs: number,
+  strategy?: Extract<DepositDeployment, { executionVersion: 6 }>): CollectionRead {
   const manifest = deployment.manifest, deploymentId = manifest.contracts.factory.toLowerCase();
+  const endpoint = env.LOCAL_BASE_RPC_URL ?? env.BASE_RPC_URL;
+  if (strategy && endpoint !== strategyRpc && endpoint !== strategyRpc + "/")
+    return async () => err({ code: "UNSUPPORTED_DEPLOYMENT" });
   const images = createImageReader({ chainId: manifest.chainId, identityOrigin: env.FUSION_IDENTITY_ORIGIN, identityDirectory: env.FUSION_IDENTITY_DIRECTORY });
   const localFork = manifest.chainId === 31337;
-  const provider = rpcProvider(env.LOCAL_BASE_RPC_URL ?? env.BASE_RPC_URL ?? "https://mainnet.base.org",
+  const provider = rpcProvider(endpoint ?? "https://mainnet.base.org",
     localFork ? FORK_RPC_TIMEOUT_MS : undefined);
   const validate = async (collection: FusionCollection, requireHead: boolean): Promise<boolean> => {
     try {
@@ -121,22 +126,31 @@ function configuredReader(deployment: ReadDeployment, env: NodeJS.ProcessEnv, in
     validate(collection, requireHead), AbortSignal.timeout(localFork ? FORK_RPC_TIMEOUT_MS : 1_000), false);
   const create = (execution: ExecutionContext) => {
     const storage = env.CLANKER_INDEX_FILE && env.CLANKER_INDEX_FILE !== ":memory:"
-      ? { file: env.CLANKER_INDEX_FILE + ".fusion.sqlite", chainId: manifest.chainId } : undefined;
+      ? { file: env.CLANKER_INDEX_FILE + ".fusion.sqlite", chainId: manifest.chainId,
+        instanceId: execution.kind === "fork" ? execution.instanceId : undefined } : undefined;
     const reader = deployment.kind === "deposit"
       ? createFusionReader(deployment.manifest, provider, Date.now, images, storage)
       : createNativeFusionReader(deployment.manifest, provider, Date.now, deployment.approved, images, storage);
-    const approvedClanker = deployment.kind === "deposit" && deployment.manifest.executionVersion === 5
+    const approvedClanker = deployment.kind === "deposit" && deployment.manifest.issuanceModel === "clanker-vault"
       ? approvedVaultClankerAssets(deployment.manifest, execution, provider) : undefined;
     return createAssetCollection([{ deploymentId, chainId: 8453, execution, validateFusion, approvedClanker,
       fusionFreshnessMs: intervalMs + 20_000, fusion: publicRegistry(reader, validateFusion, Date.now, 500, intervalMs) }]);
   };
   const read = manifest.chainId === 8453 ? create({ kind: "source-chain" }) :
     forkScopedCollection({ chainId: manifest.chainId, deploymentBlock: manifest.deploymentBlock, deploymentId }, async () => {
-      const indexed = deployment.kind === "deposit" && deployment.manifest.executionVersion === 5 &&
+      const indexed = deployment.kind === "deposit" && deployment.manifest.issuanceModel === "clanker-vault" &&
         deployment.manifest.routePolicyVersion === 1;
+      const requirePin = indexed || strategy !== undefined;
       const [network, origin, pin] = await Promise.all([provider.getNetwork(), provider.getBlock(manifest.deploymentBlock),
-        indexed ? provider.getBlock(indexedFork.number) : undefined]);
-      if (!origin || (indexed && pin?.hash !== indexedFork.hash)) return;
+        requirePin ? provider.getBlock(indexedFork.number) : undefined]);
+      if (!origin || (requirePin && pin?.hash !== indexedFork.hash)) return;
+      if (strategy) {
+        if (!await matchesStrategyInstance(provider, strategy.instance)) return;
+        const head = await provider.getBlock("latest");
+        if (!head?.hash) return;
+        await verifyStrategyWiring(provider, strategy, head.number);
+        if ((await provider.getBlock(head.number))?.hash !== head.hash) return;
+      }
       return { chainId: network.chainId, number: origin.number, hash: origin.hash,
         ...(indexed && { sourceBlock: indexedForkBlock }) };
     }, create);
@@ -160,7 +174,10 @@ export function createConfiguredCollection(env: NodeJS.ProcessEnv = process.env)
       }
       const active = configured.value.find(entry => entry.manifest.contracts.factory.toLowerCase() === scope.deploymentId);
       if (!active) return err({ code: "UNSUPPORTED_DEPLOYMENT" });
-      read = readers.get(scope.deploymentId) ?? configuredReader(active, env, interval.value);
+      // Earlier factory lookups must use the same verified fork as the selected deployment.
+      const primary = configured.value.find(entry => entry.kind === "deposit")?.manifest;
+      read = readers.get(scope.deploymentId) ?? configuredReader(active, env, interval.value,
+        primary?.executionVersion === 6 ? primary : undefined);
       readers.set(scope.deploymentId, read);
     }
     return read(scope, sources, addresses, allowMissingClanker, registry);

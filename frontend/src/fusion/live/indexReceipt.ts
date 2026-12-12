@@ -1,7 +1,10 @@
 import { Contract, Interface, ZeroAddress, type AbstractProvider, type TransactionReceipt, type TransactionResponse } from "ethers";
 import { vaultFeeQuote } from "../index/feePolicy";
 import type { IndexDeployment } from "../index/types";
-import { FEE_VAULT_FACTORY_ABI, FEE_VAULT_ABI, INDEX_FACTORY_ABI, INDEX_VAULT_ABI } from "../index/abi";
+import { FEE_VAULT_FACTORY_ABI, FEE_VAULT_ABI, INDEX_FACTORY_ABI, INDEX_VAULT_ABI,
+  STRATEGY_FACTORY_ABI, STRATEGY_VAULT_ABI } from "../index/abi";
+import { checkStrategyFill } from "./strategyReceipt";
+import type { StrategyReview } from "./strategyReview";
 import { decodeExecutionRoute } from "./executionRoutes";
 import { asAddress, hashValue, sameAddress } from "./units";
 import type { LaunchEvidence } from "./launchReceipt";
@@ -11,17 +14,20 @@ const registry = new Interface(INDEX_FACTORY_ABI);
 const vault = new Interface(INDEX_VAULT_ABI);
 const feeRegistry = new Interface(FEE_VAULT_FACTORY_ABI);
 const feeVault = new Interface(FEE_VAULT_ABI);
+const strategyRegistry = new Interface(STRATEGY_FACTORY_ABI);
+const strategyVault = new Interface(STRATEGY_VAULT_ABI);
 const shareToken = new Interface(["event Transfer(address indexed from,address indexed to,uint256 amount)"]);
 
 /** Match the initial funding event, since a later deposit in this block may already have changed the holdings. */
 export async function checkIndexLaunchReceipt(
   reader: { provider: AbstractProvider; manifest: IndexDeployment },
   receipt: TransactionReceipt, account: Address, predictedVault: Address, supplied?: TransactionResponse,
+  review?: StrategyReview,
 ): Promise<LaunchEvidence> {
   const { provider, manifest } = reader, { factory } = manifest.contracts;
-  const withFee = manifest.executionVersion === 5;
-  const registryAbi = withFee ? feeRegistry : registry;
-  const vaultAbi = withFee ? feeVault : vault;
+  const withFee = manifest.executionVersion !== 2;
+  const registryAbi = manifest.executionVersion === 6 ? strategyRegistry : withFee ? feeRegistry : registry;
+  const vaultAbi = manifest.executionVersion === 6 ? strategyVault : withFee ? feeVault : vault;
   const at = { blockTag: receipt.blockNumber };
   const tx = supplied ?? await provider.getTransaction(receipt.hash);
   if (receipt.status !== 1 || !receipt.to || !sameAddress(receipt.to, factory) || !sameAddress(receipt.from, account)
@@ -45,7 +51,7 @@ export async function checkIndexLaunchReceipt(
     throw new Error("Index launch funding mismatch.");
   const deposited = unique(vaultAbi, "Deposited", predictedVault);
   const fee = withFee ? unique(vaultAbi, "FeeCharged", predictedVault) : undefined;
-  if (fee) {
+  if (fee && manifest.executionVersion === 5) {
     const expected = vaultFeeQuote(created.spent, config.fees.depositRate, config.fees.accumulationBps);
     if (!sameAddress(fee.holder, account) || !fee.isDeposit || fee.gross !== created.spent
         || fee.totalFee !== expected.total || fee.protocolFee !== expected.protocol
@@ -71,13 +77,20 @@ export async function checkIndexLaunchReceipt(
     const stored = await v.fees(at);
     if (stored.depositRate !== config.fees.depositRate || stored.withdrawalRate !== config.fees.withdrawalRate
       || stored.accumulationBps !== config.fees.accumulationBps) throw new Error("Vault launch fee policy changed.");
+    if (manifest.executionVersion === 6) {
+      if (strategyRegistry.encodeFunctionData("createPortfolio", call.args) !== tx.data)
+        throw new Error("Invalid strategy launch calldata.");
+      await checkStrategyFill({ provider, manifest, receipt }, predictedVault, account, created.shares,
+        { kind: "create", weights: call.args[1], limit: config.maxQuote }, review);
+    }
   } else {
     const routes = await Promise.all(Array.from(assets, async asset => decodeExecutionRoute(await v.executionRoute(asset, at))));
     if (routes.some((route, i) => hashValue(route) !== hashValue(decodeExecutionRoute(config.routes[i]))))
       throw new Error("Index launch routes changed.");
   }
   const block = await provider.getBlock(receipt.blockNumber);
-  if (!block?.hash || block.hash !== receipt.blockHash) throw new Error("Index launch receipt block changed.");
+  if (!block?.hash || block.hash !== receipt.blockHash || block.number !== receipt.blockNumber)
+    throw new Error("Index launch receipt block changed.");
   return {
     issuanceModel: "deposit", vault: asAddress(predictedVault), share: asAddress(predictedVault), factory, account,
     chainId: manifest.chainId, hash: receipt.hash, block: { number: receipt.blockNumber, hash: block.hash, timestamp: block.timestamp },

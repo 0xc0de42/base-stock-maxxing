@@ -8,8 +8,8 @@ export interface IndexedCatalog {
   reader: ClankerReader;
   prioritize(token: string): Promise<void>;
   check(request: RouteRequest): Promise<RouteStatus>;
-  routeCandidates?(): RouteCandidates;
-  prioritizeRoutes?(addresses: readonly string[]): void;
+  routeCandidates?(deploymentId?: string): RouteCandidates;
+  prioritizeRoutes?(addresses: readonly string[], deploymentId: string): void;
   stop(): Promise<void>;
 }
 
@@ -56,8 +56,11 @@ export async function startIndexedCatalog(env: NodeJS.ProcessEnv): Promise<Index
   run();
   return {
     reader: index.reader,
-    routeCandidates: sweep?.candidates,
-    prioritizeRoutes: sweep?.prioritize,
+    routeCandidates: sweep && (deploymentId => deploymentId === undefined || deploymentId === routes?.deploymentId
+      ? sweep.candidates() : { block: none(), addresses: [] }),
+    prioritizeRoutes(addresses, deploymentId) {
+      if (deploymentId === routes?.deploymentId) sweep?.prioritize(addresses);
+    },
     async prioritize(token) {
       if (stopped) return;
       const result = await priority.exact(token);

@@ -74,7 +74,9 @@ assert.equal(rows.length, owners.size);
 assert.deepEqual(new Set(rows.map(row => row.identity.address.toLowerCase())), new Set(owners.keys()));
 for (const row of rows) {
   assert.equal(row.extension.kind, "fusion");
-  assert.equal(row.extension.factory?.toLowerCase(), owners.get(row.identity.address.toLowerCase()));
+  // A single registry uses the discovery scope. Mixed registries must name the owning factory.
+  const factory = row.extension.factory ?? (deployments.length === 1 ? row.capabilities.deploymentId : undefined);
+  assert.equal(factory?.toLowerCase(), owners.get(row.identity.address.toLowerCase()));
 }
 
 async function checkNews(page: Page) {

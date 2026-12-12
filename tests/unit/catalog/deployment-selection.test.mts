@@ -3,8 +3,14 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test, { type TestContext } from "node:test";
-import { getAddress } from "ethers";
-import { loadDepositDeployment, loadReadDeployments } from "../../../backend/src/assets/deployment.ts";
+import { getAddress, toBeHex, ZeroAddress, ZeroHash } from "ethers";
+import { none, ok } from "@fusion/catalog-contracts";
+import { decodeDepositDeployment, loadDepositDeployment, loadReadDeployments } from "../../../backend/src/assets/deployment.ts";
+import { createConfiguredCollection } from "../../../backend/src/assets/configured.ts";
+import { indexedFork } from "../../../backend/src/assets/indexedFork.ts";
+import { localRouteService } from "../../../backend/src/catalog/routes/service.ts";
+import { parseIndexDeployment } from "../../../packages/fusion-read/src/indexDeployment.ts";
+import { strategyFixture } from "./fixtures/strategy.mts";
 import { loadApplicationConfiguration } from "../../../frontend/src/fusion/live/server/config.ts";
 
 const address = (digit: string) => "0x" + digit.repeat(40);
@@ -19,6 +25,11 @@ const index = {
   schemaVersion: 1, issuanceModel: "deposit", executionVersion: 2, chainId: 31337, settlementToken, deploymentBlock: 34,
   contracts: { factory: address("a"), implementation: address("b"), executor: address("c") },
 };
+const vault = { ...index, issuanceModel: "clanker-vault", executionVersion: 5,
+  contracts: { ...index.contracts, factory: address("5") } };
+const strategy = { ...vault, executionVersion: 6, routePolicyVersion: 1, preview: address("7"),
+  contracts: { ...vault.contracts, factory: address("6") }, routeConfigHash: "0x" + "ab".repeat(32),
+  deploymentBlock: indexedFork.number + 1 };
 const save = (file: string, data: unknown) => writeFile(file, JSON.stringify(data));
 
 async function files(t: TestContext) {
@@ -130,4 +141,91 @@ test("both default paths load deployments.json and preserve the explicit default
   assert.equal(catalog.kind, "ok");
   assert.deepEqual(catalog.value.map(item => item.manifest.contracts.factory),
     [clanker.contracts.factory, index.contracts.factory]);
+});
+
+test("V6 configuration and catalog retain the strategy identity and resolve each earlier factory separately", async t => {
+  const { main, sibling } = await files(t);
+  const combined = { ...strategy, previousVaultDeployment: vault, previousIndexDeployment: index };
+  const instance = "0x" + "12".repeat(32);
+  const fork = { chainId: 8453, blockNumber: indexedFork.number, blockHash: indexedFork.hash };
+  await save(main, { ...combined, instance, fork, receipts: [{ ignored: true }] });
+  await save(sibling, vault);
+  const app = await loadApplicationConfiguration();
+  assert("issuanceModel" in app);
+  assert.equal(app.executionVersion, 6);
+  assert.equal(app.preview, strategy.preview);
+  assert.equal(app.routeConfigHash, strategy.routeConfigHash);
+  assert.equal("instance" in app || "receipts" in app, false);
+  assert.deepEqual(app.previousVaultDeployments?.map(entry => entry.executionVersion), [5]);
+  const active = await loadDepositDeployment();
+  assert.equal(active.kind, "ok");
+  assert.deepEqual(active.value, { ...app, instance });
+  const catalog = await loadReadDeployments();
+  assert.equal(catalog.kind, "ok");
+  assert.deepEqual(catalog.value.map(entry => entry.manifest.executionVersion), [6, 5, 2]);
+
+  await save(main, { ...clanker, indexDeployment: combined });
+  await rejected("DEPLOYMENT_CONFLICT", /conflicts/);
+  await save(sibling, combined);
+  const bundle = await loadReadDeployments();
+  assert.equal(bundle.kind, "ok");
+  assert.deepEqual(bundle.value.map(entry => entry.manifest.executionVersion), [undefined, 6, 5, 2]);
+  for (const patch of [{ instance: ZeroHash }, { fork: { ...fork, blockHash: instance } }])
+    assert.equal(decodeDepositDeployment({ ...strategy, ...patch }).kind, "error");
+});
+
+test("incomplete, downgraded and nonlocal V6 manifests never select the V5 fallback", async t => {
+  const { main, sibling, fallback } = await files(t);
+  await Promise.all([save(fallback, vault), save(sibling, vault)]);
+  for (const patch of [
+    { executionVersion: 5 }, { executionVersion: 7 }, { issuanceModel: "deposit" }, { chainId: 8453 },
+    { preview: undefined }, { preview: ZeroAddress }, { routePolicyVersion: undefined }, { routePolicyVersion: 2 },
+    { routeConfigHash: undefined }, { routeConfigHash: "0x1234" }, { routeConfigHash: ZeroHash },
+    { previousVaultDeployments: [vault, vault] }, { previousVaultDeployment: { ...vault, contracts: strategy.contracts } },
+    { previousIndexDeployment: { ...index, chainId: 8453 } }, { previousVaultDeployment: { ...vault, previousIndexDeployment: index } },
+  ]) {
+    const bad = { ...strategy, ...patch };
+    assert.throws(() => parseIndexDeployment(bad));
+    await save(main, bad);
+    await rejected("DEPLOYMENT_INVALID", /./);
+  }
+  await save(main, { ...strategy, previousVaultDeployment: vault });
+  for (const endpoint of [undefined, "http://127.0.0.1:8545", "http://127.0.0.1:18545", "https://example.invalid"]) {
+    const env = { FUSION_DEPLOYMENT_FILE: main, LOCAL_BASE_RPC_URL: endpoint, FUSION_LOCAL_ROUTE_REGISTRATION: "1" };
+    const read = createConfiguredCollection(env);
+    for (const { contracts } of [strategy, vault]) {
+      assert.deepEqual(await read({ chainId: 8453, deploymentId: contracts.factory }, ["fusion"]), {
+        kind: "error", error: { code: "UNSUPPORTED_DEPLOYMENT" },
+      });
+    }
+    await assert.rejects(localRouteService(env, async () => assert.fail("no route lookup")), /loopback|isolated/);
+  }
+});
+
+test("V6 route admission checks the selected factory, instance and head before serving a cached result", async t => {
+  const { main } = await files(t);
+  const { provider, manifest, state, head, clanker, oldFactory } = strategyFixture();
+  await save(main, { ...manifest, instance: state.instance });
+  const env = { FUSION_DEPLOYMENT_FILE: main, LOCAL_BASE_RPC_URL: "http://127.0.0.1:18546", FUSION_LOCAL_ROUTE_REGISTRATION: "1" };
+  let lookups = 0;
+  const service = await localRouteService(env, async () => { lookups++; return ok(none()); }, () => provider);
+  assert.ok(service);
+  t.after(() => service.stop());
+  const { factory, executor } = manifest.contracts;
+  const request = { chainId: manifest.chainId, factory, executor, token: clanker };
+  const wrong = { status: "unavailable", reason: "WRONG_DEPLOYMENT" };
+  assert.deepEqual(await service.check({ ...request, factory: oldFactory }), wrong);
+  state.clankerKind = 0n;
+  for (let i = 0; i < 2; i++) {
+    assert.deepEqual(await service.check(request), { status: "unavailable", reason: "NO_LAUNCH" });
+  }
+  assert.equal(lookups, 1);
+  state.clankerKind = 2n;
+  state.headHash = toBeHex(12, 32);
+  assert.deepEqual(await service.check(request), { status: "ready", block: head, hash: state.headHash });
+  state.factoryVersion = 5n;
+  assert.deepEqual(await service.check(request), wrong);
+  state.factoryVersion = 6n;
+  state.instance = state.headHash;
+  assert.deepEqual(await service.check(request), wrong);
 });

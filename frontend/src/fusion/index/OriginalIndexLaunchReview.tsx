@@ -10,13 +10,13 @@ import type { LaunchEvidence } from "../live/launchReceipt";
 import { PendingLaunch, retryLaunch } from "../live/recovery";
 import { errorMessage, hashValue, sameAddress } from "../live/units";
 import { Amount } from "../ui/Amount";
-import { WalletForkError, type IndexClient } from "./client";
+import { strategyCreationMatches, WalletForkError, type IndexClient } from "./client";
 import type { IndexQuote } from "./types";
 import { indexInputFromOriginalForm } from "./originalIndexLaunch";
 
 import { resolveIndexIdentity } from "./identity";
 import { LaunchReviewSummary } from "./LaunchReviewSummary";
-import { NestedVaultFeeNote,VaultFeeBreakdown } from "./VaultFeeBreakdown";
+import { NestedVaultFeeNote, StrategyFeeDisclosure, VaultFeeBreakdown } from "./VaultFeeBreakdown";
 import messages from "../i18n.json";
 import { feeMixSplit } from "./feeMechanisms";
 import { isFeeVault, VAULT_FIRST_PURCHASE, vaultFeeInput } from "./vaultFees";
@@ -30,8 +30,8 @@ interface Props {
   onAction(action: LaunchAction | undefined): void; onConfirmed(evidence: LaunchEvidence): Promise<void> | void;
 }
 export function OriginalIndexLaunchReview(props: Props) {
-  const key = hashValue({ form: props.form, total: props.total, account: props.account, chain: props.client.manifest.chainId,
-    factory: props.client.manifest.contracts.factory, deploymentBlock: props.client.manifest.deploymentBlock, wrongNetwork: props.wrongNetwork });
+  // The whole manifest is bound, so a new execution version, route policy or route configuration discards the review.
+  const key = hashValue({ form: props.form, total: props.total, account: props.account, manifest: props.client.manifest, wrongNetwork: props.wrongNetwork });
   return <Review key={key} {...props} />;
 }
 function Review({ client, form, total, account, wrongNetwork, signer, session, onAction, onConfirmed, addLocalNetwork, localWalletRpc, assetSymbols }: Props) {
@@ -48,10 +48,12 @@ function Review({ client, form, total, account, wrongNetwork, signer, session, o
     return () => { alive.current = false; };
   }, []);
   const feeVault = isFeeVault(client);
+  const { executionVersion } = client.manifest;
+  const strategyVault = executionVersion === 6;
   const input = useMemo(() => feeVault
-    ? indexInputFromOriginalForm({ ...form, slippage: VAULT_FIRST_PURCHASE.slippagePercent }, VAULT_FIRST_PURCHASE.budgetUsdc)
-    : indexInputFromOriginalForm(form, total), [feeVault, form, total]);
-  const fees = useMemo(() => feeVault ? vaultFeeInput(form) : undefined, [feeVault, form]);
+    ? indexInputFromOriginalForm({ ...form, slippage: VAULT_FIRST_PURCHASE.slippagePercent }, VAULT_FIRST_PURCHASE.budgetUsdc, executionVersion)
+    : indexInputFromOriginalForm(form, total), [feeVault, form, total, executionVersion]);
+  const fees = useMemo(() => feeVault ? vaultFeeInput(form, executionVersion) : undefined, [feeVault, form, executionVersion]);
   useEffect(() => {
     let active = true;
     const controller = new AbortController();
@@ -71,6 +73,10 @@ function Review({ client, form, total, account, wrongNetwork, signer, session, o
       .finally(() => { if (active) { setBusy(false); setProgress(""); } });
     return () => { active = false; controller.abort(); };
   }, [client, account, wrongNetwork, input, fees, retry, form.image]);
+  // A fee vault launch is signed only after its actual fees have been shown. Version 6 fees must also match the form.
+  const feesMatch = !strategyVault || (!!quote && fees?.kind === "ok" && strategyCreationMatches(quote, fees.value));
+  const reviewedFees = feesMatch ? quote?.fees : undefined;
+  const feesMissing = feeVault && !!quote && !reviewedFees;
   const run = async () => {
     if (locked.current || !account || wrongNetwork || !activeReview()) return;
     locked.current = true; setBusy(true); setError(""); setForkError(undefined);
@@ -80,7 +86,7 @@ function Review({ client, form, total, account, wrongNetwork, signer, session, o
         if (activeReview()) await onConfirmed(evidence);
         return;
       }
-      if (!quote) return;
+      if (!quote || feesMissing) return;
       const current = await session();
       const isCurrent = () => activeReview() && current.isCurrent() && sameAddress(current.account, account);
       if (!isCurrent()) throw new Error("Wallet changed. Refresh the launch quote.");
@@ -97,19 +103,18 @@ function Review({ client, form, total, account, wrongNetwork, signer, session, o
   };
   const runRef = useRef(run); runRef.current = run;
   const statusOnly = !!pending;
-  // A version 5 launch is signed only after its actual fees have been shown.
-  const feesMissing = feeVault && !!quote && !quote.fees;
-  const disabled = busy || (!quote && !statusOnly) || (feesMissing && !statusOnly) || !account || wrongNetwork;
+  const disabled = busy || ((!quote || feesMissing) && !statusOnly) || !account || wrongNetwork;
   useEffect(() => { onAction({ run: () => void runRef.current(), disabled, busy, statusOnly }); }, [onAction, disabled, busy, statusOnly]);
   useEffect(() => () => onAction(undefined), [onAction]);
   const money = (v: bigint) => <Amount raw={v} token={{ symbol: "USDC", decimals: 6 }} />;
   // The chosen mix is shown next to what the vault actually records, so preview mechanisms never read as connected.
-  const mix = feeVault && form.feeMix ? feeMixSplit(form.feeMix) : undefined;
+  const mix = feeVault && form.feeMix ? feeMixSplit(form.feeMix, executionVersion) : undefined;
   const mixText = form.feeMix?.filter(entry => entry.bps > 0)
     .map(entry => `${bpsText(entry.bps)}% ${messages.en[`vaultFee.mech.${entry.id}.name`]}`).join(" · ");
   const feeRows: Array<[string, string]> = fees?.kind !== "ok" ? [] : [["Buy fee", `${fees.value.depositPercent}%`], ["Sell fee", `${fees.value.withdrawalPercent}%`],
     ...(mixText ? [["Net fee mix", mixText] as [string, string]] : []),
-    ["Recorded by the vault", `${fees.value.accumulationPercent}% basket accumulation · ${bpsText(10_000 - pctToBps(fees.value.accumulationPercent))}% creator claim`]];
+    // Version 6 records every weight in the mix above, so only version 5 combines the rest into the creator claim.
+    ...(strategyVault ? [] : [["Recorded by the vault", `${fees.value.accumulationPercent}% basket accumulation · ${bpsText(10_000 - pctToBps(fees.value.accumulationPercent))}% creator claim`] as [string, string]])];
   const previewNote = mix?.kind === "ok" && mix.value.previewBps > 0 ? messages.en["vaultFee.mix.applied"]
     .replace("{preview}", `${bpsText(mix.value.previewBps)}%`).replace("{acc}", `${bpsText(mix.value.accumulationBps)}%`)
     .replace("{claim}", `${bpsText(mix.value.creatorClaimBps)}%`) : undefined;
@@ -126,9 +131,10 @@ function Review({ client, form, total, account, wrongNetwork, signer, session, o
     <dl className="divide-y divide-white/[0.06] text-sm">{rows.map(detail)}</dl>
     {feeRows.length > 0 && <dl aria-label="Vault fee terms" className="divide-y divide-white/[0.06] border border-white/15 px-3 py-1 text-sm">{feeRows.map(detail)}</dl>}
     {feeRows.length > 0 && previewNote && <p className="text-xs leading-5 text-[#9BA19A]">{previewNote}</p>}
-    {quote?.fees && <VaultFeeBreakdown kind="create" fees={quote.fees} />}
+    {strategyVault && <StrategyFeeDisclosure />}
+    {reviewedFees && <VaultFeeBreakdown kind="create" fees={reviewedFees} />}
     {quote && <NestedVaultFeeNote quote={quote} />}
-    {feesMissing && <Alert tone="warning">This quote has no fee breakdown. Refresh the launch quote before launching.</Alert>}
+    {feesMissing && <Alert tone="warning">{strategyVault ? messages.en["vaultFee.v6.launchMismatch"] : "This quote has no fee breakdown. Refresh the launch quote before launching."}</Alert>}
     {quote && !feeVault && <ul className="divide-y divide-white/[0.06] text-sm">{quote.rows.map(row => <li key={row.token.address} className="flex justify-between gap-3 py-2"><span>{row.token.symbol}</span><span className="break-all text-right font-mono text-xs text-[#9BA19A]"><Amount raw={row.amount} token={row.token} /></span></li>)}</ul>}
     <p className="text-xs leading-5 text-[#7C827C]">{feeVault
       ? "The buy fee comes out of your USDC. The rest buys the basket and mints your shares. Unspent USDC is returned. Gas is additional. The vault charges the buy and sell fees on later USDC trades. Share transfers have no vault fee."

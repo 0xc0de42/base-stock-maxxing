@@ -133,7 +133,8 @@ export function createAssetLoadServiceV2(read: CollectionRead, now: () => number
     const common = { version: 2 as const, scope: "query" in request ? request.query.scope : request.scope, epoch, sequence: ++sequence };
     if (request.kind === "bootstrap" || request.kind === "hydrate") return bootstrap(request, common.sequence);
     if (request.kind === "lookup") {
-      const read = await collect(request.scope, undefined, request.addresses, !!index);
+      // A just-mined vault can be absent from a still-canonical cached registry.
+      const read = await collect(request.scope, undefined, request.addresses, !!index, { requireHead: true });
       if (read.kind === "error") return failure(read.error);
       const collection = index ? indexedLookup(index, read.value, request.scope.deploymentId, request.addresses) : read;
       if (collection.kind === "error") return failure(collection.error);
@@ -175,7 +176,7 @@ export function createAssetLoadServiceV2(read: CollectionRead, now: () => number
       return reply({ ...common, kind: "check", query, snapshotId: request.snapshotId, execution, dataRevision, orderRevision: order,
         sources, status, rows });
     }
-    const view = await readAssetView(collect, query, index, { requireHead: request.kind === "query" });
+    const view = await readAssetView(collect, query, index, { requireHead: true });
     if (view.kind === "error") return failure(view.error);
     const saved = snapshots.save(view.value);
     if (saved.kind === "error") return failure(saved.error);

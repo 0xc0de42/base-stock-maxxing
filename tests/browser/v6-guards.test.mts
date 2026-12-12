@@ -1,0 +1,90 @@
+/** Offline guard regressions. These tests never connect to an application or a chain. */
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test, { type TestContext } from "node:test";
+import { Interface, getAddress, id, keccak256 } from "ethers";
+import { STRATEGY_FACTORY_ABI } from "../../packages/fusion-read/src/indexAbi.js";
+import { feeOracle } from "../../scripts/contracts/strategy-fork-oracle.cts";
+import { strategyPin } from "../../scripts/contracts/strategy-fork.cts";
+import { testDouble } from "../helpers/test-double.cts";
+import { cap, endpoint, environment, origin, rate, weights, type Fork } from "../helpers/v6-fork.mts";
+import { broadcast, exclusive, inspectExisting, receiptOf } from "../helpers/v6-journal.mts";
+import { creation } from "../helpers/v6-wallet.mts";
+
+const temp = (t: TestContext) => {
+  const directory = mkdtempSync(join(tmpdir(), "fusion-v6-browser-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  return directory;
+};
+
+test("browser writes require disposable mode and the dedicated loopback pair", t => {
+  const file = temp(t) + "/pin.json";
+  exclusive(file, strategyPin);
+  const env = { DISPOSABLE_VAULT_FORK: "1", LOCAL_BASE_RPC_URL: endpoint, FUSION_BASE_FORK_FILE: file };
+  assert.deepEqual(environment(env), { kind: "ok", value: strategyPin });
+  for (const change of [
+    { DISPOSABLE_VAULT_FORK: "0" }, { FUSION_BASE_FORK_FILE: "" }, { FRONTEND_URL: "http://127.0.0.1:3000" },
+    { LOCAL_BASE_RPC_URL: "http://127.0.0.1:8545" }, { LOCAL_BASE_RPC_URL: "http://127.0.0.1:18545" },
+    { LOCAL_BASE_RPC_URL: "https://example.org" }, { LOCAL_BASE_RPC_URL: endpoint + "/rpc" },
+  ]) assert.equal(environment({ ...env, ...change }).kind, "error");
+});
+
+const [from, to, asset] = [1, 2, 3].map(i => getAddress("0x" + String(i).repeat(40)));
+
+test("a changed block or wallet nonce stops before the first transaction", async t => {
+  const directory = temp(t);
+  const head = { number: 12, hash: id("current") };
+  const fork = testDouble<Fork>({ head: async () => head, rpc: { getTransactionCount: async () => 3 } });
+  const send = (hash: string, nonceHint: number) => broadcast(fork, directory, "parent-approval",
+    { from, to, data: "0x" }, { block: { hash }, nonceHint });
+  await assert.rejects(send(id("old"), 3), /STALE_WALLET_REQUEST/);
+  await assert.rejects(send(head.hash, 2), /WALLET_NONCE_CHANGED/);
+});
+
+test("L4 binds all five weights, all three quantities, the launch cap and local identity", () => {
+  const abi = new Interface(STRATEGY_FACTORY_ABI);
+  const config = {
+    name: "Mixed", symbol: "MIX", metadataURI: origin.origin + "/api/identity/" + "a".repeat(64), salt: id("salt"),
+    assets: [from, to, asset], amounts: [15n, 3n, 50n], maxQuote: cap, deadline: 5000n,
+    fees: { depositRate: rate, withdrawalRate: rate, accumulationBps: 4000 },
+  };
+  const gross = 4_900_000n, fee = feeOracle(gross, rate, weights.parent);
+  const review = {
+    kind: "parent" as const, name: config.name, symbol: config.symbol, gross, fee, weights: weights.parent,
+    childFee: 50n, bound: cap, shares: (gross - fee.totalFee) * 10n ** 12n,
+    rows: config.assets.map((token, i) => ({ token, amount: config.amounts[i] })),
+  };
+  const encode = (patch: Partial<typeof config>, tuple: readonly bigint[] = weights.parent) =>
+    abi.encodeFunctionData("createPortfolio", [{ ...config, ...patch }, tuple]);
+  assert.equal(creation(encode({}), review).salt, config.salt);
+  for (const invalid of [encode({}, [4000n, 2000n, 1000n, 1500n, 1500n]),
+    encode({ amounts: [15n, 4n, 50n] }), encode({ assets: [from, to, from] }),
+    encode({ maxQuote: cap + 1n }), encode({ metadataURI: "http://127.0.0.1:3000/api/identity/" + "a".repeat(64) }),
+    encode({}) + "00"]) assert.throws(() => creation(invalid, review));
+});
+
+test("an ambiguous send is claimed once and can only be inspected against its original nonce and canonical block", async t => {
+  const directory = temp(t);
+  const instance = id("instance"), before = { number: 10, hash: id("before") };
+  const tx = { from, to, hash: id("tx"), value: 0n, nonce: 7, chainId: 31337n, data: "0x1234", blockHash: id("mined") };
+  const receipt = { from, to, hash: tx.hash, status: 1, blockHash: tx.blockHash, blockNumber: 11 };
+  const claim = directory + "/parent-approval-intent.json";
+  const intent = { instance, from, to, before, nonce: tx.nonce, dataHash: keccak256(tx.data) };
+  exclusive(claim, intent);
+  assert.throws(() => exclusive(claim, { ...intent, nonce: 8 }), { code: "EEXIST" });
+  const block = { number: 11, hash: tx.blockHash, prefetchedTransactions: [tx], transactions: [tx.hash] };
+  const fork = testDouble<Fork>({ identity: { instance }, head: async () => block, rpc: {
+    getBlockNumber: async () => block.number, getBlock: async (n: number) => n === 10 ? before : block,
+    getTransaction: async () => tx, getTransactionReceipt: async () => receipt,
+  } });
+  const read = () => receiptOf(fork, directory, "parent-approval", true);
+  assert.equal((await read()).receipt.hash, tx.hash);
+  await assert.rejects(inspectExisting(fork, directory), /INCOMPLETE_RUN_NO_RESUBMISSION/);
+  tx.data = "0x4321";
+  await assert.rejects(read());
+  tx.data = "0x1234";
+  block.hash = id("replaced");
+  await assert.rejects(read());
+});

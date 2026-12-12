@@ -82,7 +82,7 @@ import { CatalogStatus, catalogEmptyLabel } from "./CatalogStatus";
 import { FillSplit } from "./FillSplit";
 import { Issues } from "./Issues";
 import { LAUNCH_STEP_CSS, LaunchFooter, LaunchImageField, LaunchLinkFields, LaunchStepBar, MEGA_BUTTON } from "./LaunchFrame";
-import { LAUNCH_DRAFT, type LaunchDraft, readLaunchDraft } from "./launchDraft";
+import { LAUNCH_DRAFT, type LaunchDraft, persistLaunchDraft, readLaunchDraft } from "./launchDraft";
 import { openVerifiedLaunch } from "./openVerifiedLaunch";
 import {
   FEE_KEYS,
@@ -189,8 +189,9 @@ function LegacyCreateView({ ctx, onBack }: { ctx: Ctx; onBack: () => void }) {
 function CreateFlow({ ctx, onBack, pickScope, setPickScope, query, setQuery, picker }: { ctx: Ctx; onBack: () => void } & PickerControls) {
   const liveMode = ctx.backend.mode === "live";
   const indexMode = !!ctx.indexClient;
-  // Version 5 vaults add USDC entry and exit fees to the deposit launch.
+  // Version 5 and 6 vaults add USDC entry and exit fees to the deposit launch.
   const feeVault = isFeeVault(ctx.indexClient);
+  const executionVersion = ctx.indexClient?.manifest.executionVersion;
   const live = ctx.snap.live;
   const { ui, wallet } = ctx;
   const feed = pickScope === "trending" ? "trending" : "recent";
@@ -204,7 +205,8 @@ function CreateFlow({ ctx, onBack, pickScope, setPickScope, query, setQuery, pic
   const registryError = !ctx.snap.live ? "Fusion registry is unavailable."
     : ctx.snap.live.warnings.some(issue => issue.code === "MARKET_READ_FAILED" || issue.code === "DEPLOYMENT_READ_FAILED")
       ? "Some Fusion portfolios could not be verified." : "";
-  const draftKey = `${ctx.snap.scope ? `${LAUNCH_DRAFT}:${ctx.snap.scope}` : LAUNCH_DRAFT}${feeVault ? ":vault-v5" : indexMode ? ":deposit" : ""}`;
+  // Drafts are kept per version, so a version 5 preview selection never becomes a binding version 6 allocation.
+  const draftKey = `${ctx.snap.scope ? `${LAUNCH_DRAFT}:${ctx.snap.scope}` : LAUNCH_DRAFT}${feeVault ? `:vault-v${executionVersion}` : indexMode ? ":deposit" : ""}`;
   const [saved] = useState(() => readLaunchDraft(draftKey));
   const [selectedMetadata, setSelectedMetadata] = useState<Record<string, AssetInfo>>(() =>
     Object.fromEntries(Object.entries(saved?.selectedAssets ?? {}).map(([key, asset]) => [key, pickerMetadata(asset)])));
@@ -251,7 +253,7 @@ function CreateFlow({ ctx, onBack, pickScope, setPickScope, query, setQuery, pic
   const [form, setForm] = useState<CreateForm>(() =>
     ({ ...startingForm(), ...saved?.form, ...(liveMode && originalV5FixedFields), ...vaultFixedFields }),
   );
-  const feesReady = !feeVault || vaultFeeInput(form).kind === "ok";
+  const feesReady = !feeVault || vaultFeeInput(form, executionVersion).kind === "ok";
   const [enteredTotal, setTotal] = useState(saved?.total ?? (indexMode ? "850" : LAUNCH_SIZE_DEFAULT));
   const total = feeVault ? VAULT_FIRST_PURCHASE.budgetUsdc : enteredTotal;
   const [eligibilityRefresh, setEligibilityRefresh] = useState(0);
@@ -296,21 +298,7 @@ function CreateFlow({ ctx, onBack, pickScope, setPickScope, query, setQuery, pic
     const selectedAssets = Object.fromEntries(form.picks.map(({ asset }) => low(asset))
       .filter(key => snap.assets[key]).map(key => [key, pickerMetadata(snap.assets[key])]));
     const draft: LaunchDraft = { form, total, poolPct, symbolEdited, selectedAssets };
-    try {
-      window.localStorage.setItem(draftKey, JSON.stringify(draft));
-      return "saved" as const;
-    } catch {
-      // A large image preview can exceed the storage quota: keep everything else.
-      try {
-        window.localStorage.setItem(
-          draftKey,
-          JSON.stringify({ ...draft, form: { ...form, imagePreview: "" } }),
-        );
-        return "saved" as const;
-      } catch {
-        return "session" as const;
-      }
-    }
+    return persistLaunchDraft(draftKey, draft);
   };
   // Drafts autosave silently on every change.
   useEffect(() => {
@@ -1077,7 +1065,7 @@ function CreateFlow({ ctx, onBack, pickScope, setPickScope, query, setQuery, pic
             {feeVault ? (
               <div id="launch-fees" className="space-y-3">
                 {secTitle(3, "fees", <span className="break-all font-mono text-xs text-[#9BA19A]">{ticker || "—"} / USDC</span>, ui.t("vaultLaunch.tradingFee"))}
-                <VaultFeeStep ui={ui} form={form} onChange={set} />
+                <VaultFeeStep ui={ui} form={form} executionVersion={executionVersion} onChange={set} />
               </div>
             ) : launchBudget}
           </Section>

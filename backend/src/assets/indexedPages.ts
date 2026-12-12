@@ -11,8 +11,8 @@ import { missing } from "./normalize";
 type Read<T> = Result<T, AssetLoadError>;
 /** Execution hints influence default discovery only. They never confer eligibility. */
 export interface AssetLaunchIndex extends ClankerReader {
-  preferredAddresses?(): readonly string[];
-  prioritizeRoutes?(addresses: readonly string[]): void;
+  preferredAddresses?(deploymentId: string): readonly string[];
+  prioritizeRoutes?(addresses: readonly string[], deploymentId: string): void;
 }
 interface Slot { position: number; row: AssetRow }
 export interface IndexedPages {
@@ -136,7 +136,7 @@ export function indexedView(reader: AssetLaunchIndex, view: AssetView, collectio
   const search = query.filters.search.trim().toLowerCase();
   const observed = new Map(structuredClone(view.rows).map(row => [key(row), row]));
   const priority = !search && query.sort === "interleaved-discovery"
-    ? new Set(reader.preferredAddresses?.().map(token => token.toLowerCase())) : new Set<string>();
+    ? new Set(reader.preferredAddresses?.(query.scope.deploymentId).map(token => token.toLowerCase())) : new Set<string>();
   const overlaps = reader.lookup(revision, [...observed.keys(), ...priority]);
   if (overlaps.kind === "error") return err(indexError(overlaps.error, sources));
   const launches = new Map(overlaps.value.map(launch => [launch.token, launch]));
@@ -183,7 +183,8 @@ export function indexedView(reader: AssetLaunchIndex, view: AssetView, collectio
       const result = limit ? reader.search({ ...filter, offset: start - before, limit }) : reader.lookup(revision, []);
       if (result.kind === "error") return err(indexError(result.error, sources));
       if (result.value.length !== limit) return err(indexError({ code: "STORAGE" }, sources));
-      reader.prioritizeRoutes?.(result.value.filter(launch => compatibleLaunch(launch, execution)).map(launch => launch.token));
+      reader.prioritizeRoutes?.(result.value.filter(launch => compatibleLaunch(launch, execution)).map(launch => launch.token),
+        query.scope.deploymentId);
       const rows = result.value.map(render);
       for (const slot of within) rows.splice(slot.position - start, 0, slot.row);
       return ok(rows);

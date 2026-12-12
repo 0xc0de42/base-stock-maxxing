@@ -1,6 +1,7 @@
 import { err, ok, type Result } from "@fusion/catalog-contracts";
 import { hexlify, randomBytes, type AbstractProvider } from "ethers";
 import type { IndexDeployment } from "../index/types";
+import { validWeights, type StrategyReview } from "./strategyReview";
 import type { Address, BlockRef, DeploymentManifest, PreparedAction, TransactionStatus } from "./types";
 import { hashValue } from "./units";
 
@@ -11,6 +12,7 @@ export interface ReviewedStep {
   call: { to: Address; data: string; value: bigint };
   launch?: { share: Address; vault: Address };
   intentId?: string;
+  strategy?: StrategyReview;
   fill?: { token: Address; input: bigint; minimum: bigint };
 }
 export type TrackingState = "unknown" | "pending" | "reorged" | TransactionStatus;
@@ -43,6 +45,15 @@ export function validEntry(x: unknown): x is Entry {
     && (x.mined === undefined || block(x.mined)) && (x.poolId === undefined || hash(x.poolId))
     && (x.launch === undefined || (record(x.launch) && address(x.launch.share) && address(x.launch.vault)))
     && (x.intentId === undefined || (hash(x.intentId) && x.step === "create" && x.launch !== undefined))
+    && (x.strategy === undefined || (record(x.strategy) && validWeights(x.strategy.weights)
+      && address(x.strategy.target) && typeof x.strategy.maxUsdc === "bigint"
+      && (x.strategy.kind === "create" ? x.strategy.maxUsdc === 5_000_000n
+        : x.strategy.kind === "deposit" ? x.strategy.maxUsdc > 0n : x.strategy.kind === "redeem" && x.strategy.maxUsdc === 0n)
+      && (x.step === "approval" ? x.strategy.kind !== "redeem" : x.step === x.strategy.kind && x.target === x.strategy.target)
+      && typeof x.strategy.gross === "bigint" && x.strategy.gross > 0n
+      && typeof x.strategy.shares === "bigint" && x.strategy.shares > 0n
+      && typeof x.strategy.childTotal === "bigint" && x.strategy.childTotal >= 0n
+      && hash(x.strategy.assetsHash) && hash(x.strategy.feesHash) && block(x.strategy.quoteBlock)))
     && (x.fill === undefined || (record(x.fill) && address(x.fill.token) && typeof x.fill.input === "bigint"
       && x.fill.input > 0n && typeof x.fill.minimum === "bigint" && x.fill.minimum > 0n));
 }
@@ -53,8 +64,10 @@ export async function journalScope({ manifest, provider }: Reader, account: Addr
   const anchor = deploymentBlock === undefined ? undefined : await provider.getBlock(deploymentBlock);
   if (deploymentBlock !== undefined && (!anchor?.hash || anchor.number !== deploymentBlock))
     throw new Error("The RPC cannot verify this deployment block yet.");
-  return hashValue([chainId, contracts, settlementToken, deploymentBlock, anchor?.hash, executionVersion,
-    "issuanceModel" in manifest ? manifest.issuanceModel : manifest.venue, account.toLowerCase()]);
+  const identity = [chainId, contracts, settlementToken, deploymentBlock, anchor?.hash, executionVersion,
+    "issuanceModel" in manifest ? manifest.issuanceModel : manifest.venue, account.toLowerCase()];
+  if (manifest.executionVersion === 6) identity.push(manifest.routeConfigHash, manifest.preview);
+  return hashValue(identity);
 }
 
 const table = "operations";
@@ -96,6 +109,10 @@ function expired(entries: Iterable<Entry>, scope: string): Entry[] {
 export type JournalIssue = { code: "DUPLICATE" | "STALE" | "UNAVAILABLE" };
 type WriteMode = "claim" | "update" | "reject";
 
+function blocksStrategyClaim(row: unknown): boolean {
+  return !validEntry(row) || !row.strategy || (!row.mined && !row.removedAt);
+}
+
 /** Each successful write rotates the revision, including a new claim for a rejected review.
  * Legacy rows have no revision until their first update. */
 function mayWrite(previous: unknown, entry: Entry, mode: WriteMode): boolean {
@@ -113,7 +130,8 @@ export async function saveEntry(provider: AbstractProvider, entry: Entry, mode: 
   const next = structuredClone({ ...entry, revision: hexlify(randomBytes(32)) });
   if (!validEntry(next)) return err({ code: "UNAVAILABLE" });
   if (typeof indexedDB === "undefined") {
-    if (mode === "claim" && [...cache.values()].some(v => v.id === entry.id || v.active === entry.active))
+    if (mode === "claim" && [...cache.values()].some(v => v.id === entry.id || v.active === entry.active
+      || (next.strategy && v.scope === next.scope && blocksStrategyClaim(v))))
       return err({ code: "DUPLICATE" });
     if (mode !== "claim" && !mayWrite(cache.get(entry.id), entry, mode)) return err({ code: "STALE" });
     if (mode === "reject") cache.delete(entry.id);
@@ -127,7 +145,7 @@ export async function saveEntry(provider: AbstractProvider, entry: Entry, mode: 
     const result = await new Promise<Result<void, JournalIssue>>((resolve) => {
       const tx = db.transaction(table, "readwrite");
       const store = tx.objectStore(table);
-      let stale = false;
+      let issue: JournalIssue | undefined;
       const write = () => {
         if (mode === "reject") store.delete(entry.id);
         else store.put(next);
@@ -139,15 +157,23 @@ export async function saveEntry(provider: AbstractProvider, entry: Entry, mode: 
           };
         }
       };
-      if (mode === "claim") store.add(next);
+      if (mode === "claim" && next.strategy) {
+        // Without Web Locks another tab can claim a different step during preparation.
+        // Check the whole scope and insert in the same IndexedDB write transaction.
+        const rows = store.index("byScope").getAll(next.scope);
+        rows.onsuccess = () => {
+          if (rows.result.some(blocksStrategyClaim)) issue = { code: "DUPLICATE" };
+          else store.add(next);
+        };
+      } else if (mode === "claim") store.add(next);
       else {
         const current = store.get(entry.id);
         current.onsuccess = () => {
           if (mayWrite(current.result, entry, mode)) write();
-          else stale = true;
+          else issue = { code: "STALE" };
         };
       }
-      tx.oncomplete = () => resolve(stale ? err({ code: "STALE" }) : ok(undefined));
+      tx.oncomplete = () => resolve(issue ? err(issue) : ok(undefined));
       tx.onabort = () => resolve(err({ code: tx.error?.name === "ConstraintError" ? "DUPLICATE" : "UNAVAILABLE" }));
     });
     if (result.kind === "ok") entry.revision = next.revision;
@@ -161,8 +187,10 @@ export async function saveEntry(provider: AbstractProvider, entry: Entry, mode: 
   }
 }
 
-export async function readEntries(provider: AbstractProvider, scope: string, requireCreations = false): Promise<Entry[]> {
+export async function readEntries(provider: AbstractProvider, scope: string, required: boolean | "strategy" = false): Promise<Entry[]> {
   const rows = new Map<string, Entry>();
+  if (required === "strategy" && typeof window !== "undefined" && typeof indexedDB === "undefined")
+    throw new Error("Transaction journal unavailable. Try again before signing.");
   if (typeof indexedDB !== "undefined") {
     try {
       const db = await open();
@@ -172,11 +200,11 @@ export async function readEntries(provider: AbstractProvider, scope: string, req
         request.onerror = () => reject(request.error);
       });
       for (const row of stored) {
-        if (validEntry(row) && row.scope === scope) rows.set(row.id, row);
-        else if (requireCreations && record(row) && row.step === "create") throw new Error("Invalid creation record.");
+        if (validEntry(row) && row.scope === scope && (required !== "strategy" || row.strategy)) rows.set(row.id, row);
+        else if (required === "strategy" || (required && record(row) && row.step === "create")) throw new Error("Invalid transaction record.");
       }
     } catch (error) {
-      if (requireCreations) throw new Error("Transaction journal unavailable. Try again before signing.");
+      if (required) throw new Error("Transaction journal unavailable. Try again before signing.");
       console.warn("Transaction history is temporarily unavailable.", error instanceof Error ? error.name : "storage");
     }
   }

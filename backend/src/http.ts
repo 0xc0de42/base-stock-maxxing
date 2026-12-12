@@ -12,7 +12,7 @@ export function createCatalogServer(handler = createCatalogHandler(), loadHandle
   const collection = createConfiguredCollection();
   const pickerIndex = index && {
     ...index.reader,
-    preferredAddresses: () => index.routeCandidates?.().addresses ?? [],
+    preferredAddresses: (deploymentId: string) => index.routeCandidates?.(deploymentId).addresses ?? [],
     prioritizeRoutes: index.prioritizeRoutes,
   };
   const load = loadHandler ?? createAssetLoadHandler(createAssetLoadService(collection), "load",

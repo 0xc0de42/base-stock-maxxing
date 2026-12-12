@@ -28,6 +28,10 @@ function matchesCall(entry: Entry, tx: TransactionResponse): boolean {
   return !!tx.to && sameAddress(tx.to, entry.target) && tx.value === entry.value && keccak256(tx.data) === entry.dataHash;
 }
 
+export function validNonce(nonce: number): boolean {
+  return Number.isSafeInteger(nonce) && nonce >= 0;
+}
+
 async function canonicalReceipt({ provider }: Reader, hash: string): Promise<TransactionReceipt | undefined> {
   const receipt = await provider.getTransactionReceipt(hash);
   if (!receipt || receipt.hash !== hash) return;
@@ -44,7 +48,7 @@ async function submittedNonce(reader: Reader, entry: Entry, wallet?: Provider): 
   if (!tx && wallet && wallet !== reader.provider && (await wallet.getNetwork()).chainId === BigInt(reader.manifest.chainId)
     && (await wallet.getBlock(entry.block.number))?.hash === entry.block.hash) tx = await wallet.getTransaction(hash);
   if (tx && tx.hash === hash && sameAddress(tx.from, entry.account) && tx.chainId === BigInt(reader.manifest.chainId)
-    && matchesCall(entry, tx) && Number.isSafeInteger(tx.nonce) && tx.nonce >= 0) return tx.nonce;
+    && matchesCall(entry, tx) && validNonce(tx.nonce)) return tx.nonce;
 }
 
 export async function locateReceipt(reader: Reader, entry: Entry, wallet?: Provider): Promise<TransactionReceipt | undefined> {

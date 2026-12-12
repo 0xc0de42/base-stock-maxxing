@@ -1,0 +1,126 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { AbiCoder, Interface, keccak256, toBeHex, type JsonRpcProvider, type TransactionRequest } from "ethers";
+import { z } from "zod";
+import artifact from "../../../../contracts/dist/FusionStrategyFactory.json" with { type: "json" };
+import { indexedFork } from "../../../../backend/src/assets/indexedFork.ts";
+import { BASE_CLANKER_DEPLOYMENTS } from "../../../../packages/catalog-domain/src/clanker-deployments.ts";
+import { INDEX_ERC20_ABI, STRATEGY_VAULT_ABI } from "../../../../packages/fusion-read/src/indexAbi.ts";
+import { parseIndexDeployment } from "../../../../packages/fusion-read/src/indexDeployment.ts";
+import { testDouble } from "../../../helpers/test-double.cts";
+
+// The test-only preview is not in contracts/dist. Compile in memory on clean checkouts.
+function previewCode(): string {
+  const root = new URL("../../../../contracts/", import.meta.url);
+  const file = "contracts/test/LocalStrategyVaultPreview.sol", name = "LocalStrategyVaultPreview";
+  const read = (path: string) => readFileSync(new URL(path, root), "utf8");
+  const solc = createRequire(new URL("package.json", root))("solc");
+  const input = { language: "Solidity", sources: { [file]: { content: read(file) } },
+    settings: { optimizer: { enabled: true, runs: 200 }, viaIR: true, evmVersion: "cancun",
+      outputSelection: { [file]: { [name]: ["evm.deployedBytecode.object"] } } } };
+  const output: unknown = JSON.parse(solc.compile(JSON.stringify(input), {
+    import: (path: string) => ({ contents: read(path.startsWith("@") ? "node_modules/" + path : path) }),
+  }));
+  const contract = z.object({ evm: z.object({ deployedBytecode: z.object({ object: z.string().regex(/^[a-f0-9]+$/) }) }) });
+  return "0x" + z.object({ contracts: z.object({ [file]: z.object({ [name]: contract }) }) })
+    .parse(output).contracts[file][name].evm.deployedBytecode.object;
+}
+
+let runtime: string | undefined;
+const factoryAbi = new Interface(artifact.abi);
+const shareAbi = new Interface(STRATEGY_VAULT_ABI);
+const executionAbi = new Interface([
+  "function settlementToken() view returns(address)", "function verifier() view returns(address)",
+  "function routePolicyVersion() view returns(uint256)", "function assetKind(address) view returns(uint8)",
+  "function stockPool(address) view returns(address)", "function nativeFactory() view returns(address)",
+]);
+const previewAbi = new Interface([
+  "function executionVersion() view returns(uint256)", "function factory() view returns(address)",
+  "function routeConfigHash() view returns(bytes32)", "function funder() view returns(address)",
+]);
+const tokenAbi = new Interface([...INDEX_ERC20_ABI, "function isLaunchToken(address) view returns(bool)"]);
+const poolAbi = new Interface(["function slot0() view returns(uint160)", "function liquidity() view returns(uint128)"]);
+
+export function strategyFixture() {
+  const account = (i: number) => toBeHex(i, 20);
+  const [factory, implementation, executor, preview, funder, verifier, child, parent, stock, pool, clanker, oldFactory, oldShare] =
+    Array.from({ length: 13 }, (_, i) => account(100 + i));
+  const settlementToken = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
+  const routes = [account(1), account(2), account(3), account(4), account(5), account(6), [5, 6, 7], [11, 12, 13], [3, 4]];
+  const output = factoryAbi.getFunction("routeConfig");
+  assert.ok(output);
+  const routeConfigHash = keccak256(AbiCoder.defaultAbiCoder().encode(["address", ...output.outputs], [settlementToken, routes]));
+  const deploymentBlock = indexedFork.number + 1, head = deploymentBlock + 3;
+  const base = { schemaVersion: 1, issuanceModel: "clanker-vault", chainId: 31337, deploymentBlock, settlementToken };
+  const manifest = parseIndexDeployment({ ...base, executionVersion: 6, routePolicyVersion: 1, preview,
+    contracts: { factory, implementation, executor }, routeConfigHash, assets: [{ address: clanker }],
+    previousVaultDeployment: { ...base, executionVersion: 5, contracts: { factory: oldFactory, implementation, executor } },
+  });
+  assert.equal(manifest.executionVersion, 6);
+  const nativeFactory = BASE_CLANKER_DEPLOYMENTS.find(entry => entry.version === "v5")?.factory;
+  const state = {
+    code: runtime ??= previewCode(), factoryVersion: 6n, priorVersion: 5n, previewVersion: 6n, policy: 1n,
+    previewFactory: factory, previewHash: routeConfigHash, balance: 10_000_000n, allowance: 10_000_000n,
+    liquidity: 10n, routes, pin: indexedFork.hash, instance: toBeHex(600, 32), chainId: 31337n,
+    headHash: toBeHex(head, 32), clankerKind: 2n,
+  };
+  const hash = (n: number) => n === indexedFork.number ? state.pin : n === head ? state.headHash : toBeHex(n, 32);
+  const provider = testDouble<JsonRpcProvider>({
+    async getSigner(index: number) { assert.equal(index, 16); return { address: verifier }; },
+    async send(method: string) {
+      if (method === "anvil_nodeInfo") return { forkConfig: { forkBlockNumber: indexedFork.number } };
+      if (method === "anvil_metadata") return { chainId: 31337, instanceId: state.instance };
+      assert.fail("Unexpected RPC method " + method);
+    },
+    destroy() {},
+    async getNetwork() { return { chainId: state.chainId }; },
+    async getBlock(tag: string | number) {
+      const number = tag === "latest" ? head : Number(tag);
+      return { number, hash: hash(number), timestamp: 100 };
+    },
+    async getCode(target: string, block: number) {
+      assert.equal(block, head);
+      assert.equal(target.toLowerCase(), preview);
+      return state.code;
+    },
+    async getLogs(filter: { address: string }) {
+      const event = factoryAbi.getEvent("PortfolioCreated");
+      assert.ok(event);
+      const emitter = filter.address.toLowerCase();
+      const shares = emitter === factory ? [child, parent] : [oldShare];
+      return shares.map((share, index) => ({
+        ...factoryAbi.encodeEventLog(event, [funder, share, share, 10n ** 18n, 1_000_000n]),
+        address: emitter, index, blockNumber: head, blockHash: hash(head), removed: false,
+        transactionHash: hash(head + index), transactionIndex: index,
+      }));
+    },
+    async call(tx: TransactionRequest) {
+      assert.equal(tx.blockTag, head);
+      const target = String(tx.to).toLowerCase();
+      const abi = target === factory || target === oldFactory ? factoryAbi : target === preview ? previewAbi :
+        target === executor ? executionAbi : target === pool ? poolAbi :
+        target === child || target === parent || target === oldShare ? shareAbi : tokenAbi;
+      const parsed = abi.parseTransaction({ data: String(tx.data) });
+      assert.ok(parsed);
+      const arg = parsed.args.length ? String(parsed.args[0]).toLowerCase() : "";
+      if (parsed.name === "allowance" || parsed.name === "balanceOf") assert.equal(arg, funder);
+      if (parsed.name === "allowance") assert.equal(String(parsed.args[1]).toLowerCase(), preview);
+      const values: Record<string, unknown> = {
+        issuanceModel: "clanker-vault", settlementToken, implementation, executor, MAX_LAUNCH_USDC: 5_000_000n,
+        executionVersion: target === preview ? state.previewVersion : target === factory ? state.factoryVersion : state.priorVersion,
+        routePolicyVersion: state.policy, verifier, routeConfig: state.routes, routeConfigHash: state.previewHash,
+        factory: target === preview ? state.previewFactory : target === oldShare ? oldFactory : factory,
+        funder, balanceOf: state.balance, allowance: state.allowance, nativeFactory, isLaunchToken: arg === clanker,
+        assetKind: arg === clanker ? state.clankerKind : arg === stock ? 1n : 0n, stockPool: pool, liquidity: state.liquidity, slot0: 1n << 96n,
+        isVault: target === oldFactory ? arg === oldShare : arg === child || arg === parent, vaultOf: arg,
+        creator: funder, name: "Portfolio", symbol: target === child ? "LEAF" : target === oldShare ? "FIVE" : "MIX",
+        metadataURI: "", totalSupply: 2n * 10n ** 18n, constituents: target === parent ? [stock, child] : [settlementToken],
+        collateralBalance: arg === stock ? 3_000_000n : arg === child ? 10n ** 18n : 7_000_000n,
+        cashBalance: target === parent ? 500_000n : 1_000_000n,
+      };
+      return abi.encodeFunctionResult(parsed.name, [values[parsed.name]]);
+    },
+  });
+  return { manifest, provider, state, head, child, parent, oldFactory, oldShare, clanker, verifier };
+}
