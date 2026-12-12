@@ -4,9 +4,31 @@ import { z } from "zod";
 import { addressSchema, err, ok, type Result } from "@fusion/catalog-contracts";
 // addressSchema validates the hexadecimal shape before narrowing the domain type.
 const nonzero = addressSchema.refine(value => BigInt(value) !== 0n).transform(value => value as `0x${string}`);
-export const depositDeploymentSchema = z.object({ schemaVersion: z.literal(1), issuanceModel: z.literal("deposit"), executionVersion: z.literal(2),
-  chainId: z.union([z.literal(8453), z.literal(31337)]), settlementToken: nonzero.refine(value => value.toLowerCase() === "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913"),
+const indexDeploymentBase = z.object({ schemaVersion: z.literal(1),
+  settlementToken: nonzero.refine(value => value.toLowerCase() === "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913"),
   deploymentBlock: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER), contracts: z.object({ factory: nonzero, implementation: nonzero, executor: nonzero }) });
+const previousIndexSchema = indexDeploymentBase.extend({ issuanceModel: z.literal("deposit"), executionVersion: z.literal(2), chainId: z.union([z.literal(8453), z.literal(31337)]) });
+const vaultSchema = indexDeploymentBase.extend({ issuanceModel: z.literal("clanker-vault"), executionVersion: z.literal(5),
+  chainId: z.literal(31337), routePolicyVersion: z.literal(1).optional(), preview: nonzero.optional(), assets: z.array(z.object({ address: nonzero })).max(100).optional() });
+const historicalVault = vaultSchema.extend({
+  previousIndexDeployment: z.never().optional(), previousVaultDeployment: z.never().optional(),
+  previousVaultDeployments: z.never().optional(),
+});
+export const depositDeploymentSchema = z.discriminatedUnion("issuanceModel", [previousIndexSchema,
+  vaultSchema.extend({ previousIndexDeployment: previousIndexSchema.optional(),
+    previousVaultDeployment: historicalVault.optional(), previousVaultDeployments: z.array(historicalVault).max(6).optional() }),
+]).refine(manifest => {
+  if (manifest.executionVersion !== 5) return true;
+  if (manifest.previousVaultDeployment && manifest.previousVaultDeployments) return false;
+  const entries = [manifest, manifest.previousIndexDeployment, manifest.previousVaultDeployment,
+    ...manifest.previousVaultDeployments ?? []].filter(item => item !== undefined);
+  return entries.every(item => item.chainId === manifest.chainId)
+    && new Set(entries.map(item => item.contracts.factory.toLowerCase())).size === entries.length;
+}).transform(manifest => {
+  if (manifest.executionVersion !== 5) return manifest;
+  const { previousVaultDeployment, ...current } = manifest;
+  return previousVaultDeployment ? { ...current, previousVaultDeployments: [previousVaultDeployment] } : current;
+});
 export type DepositDeployment = z.infer<typeof depositDeploymentSchema>;
 export type DeploymentError = { code: DeploymentFileError["code"] | "DEPLOYMENT_UNSUPPORTED" };
 export function decodeDepositDeployment(input: unknown): Result<DepositDeployment, DeploymentError> {
@@ -49,7 +71,14 @@ export function decodeReadDeployments(value: unknown): Result<ReadDeployment[], 
   if (!value || typeof value !== "object") return err({ code: "DEPLOYMENT_INVALID" });
   if ("issuanceModel" in value) {
     const deposit = decodeDepositDeployment(value);
-    return deposit.kind === "ok" ? ok([{ kind: "deposit", manifest: deposit.value }]) : deposit;
+    if (deposit.kind === "error") return deposit;
+    const entries: ReadDeployment[] = [{ kind: "deposit", manifest: deposit.value }];
+    if (deposit.value.executionVersion === 5) {
+      for (const manifest of deposit.value.previousVaultDeployments ?? []) entries.push({ kind: "deposit", manifest });
+    }
+    if (deposit.value.executionVersion === 5 && deposit.value.previousIndexDeployment)
+      entries.push({ kind: "deposit", manifest: deposit.value.previousIndexDeployment });
+    return ok(entries);
   }
   const index = "indexDeployment" in value ? value.indexDeployment : undefined;
   const native: NativeDeployment[] = [];

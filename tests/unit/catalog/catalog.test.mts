@@ -40,7 +40,7 @@ test("explicit observation states retain stale context and inapplicable absence"
   const result = decode(catalogRowSchema, roundTrip(input));
   assert.equal(result.kind, "ok");
   if (result.kind === "ok") assert.deepEqual(result.value, input);
-  assert.equal(decode(optionSchema(sourceSchema), { kind: "none", value: "bankr" }).kind, "error");
+  assert.equal(decode(optionSchema(sourceSchema), { kind: "none", value: "stocks" }).kind, "error");
 });
 test("source identity survives fork inspection and rejects conflicting fork or supply identities", () => {
   assert.equal(decode(catalogRowSchema, populatedRow).kind, "ok");
@@ -53,7 +53,7 @@ test("source identity survives fork inspection and rejects conflicting fork or s
 test("query bounds and explicit pagination absence are validated", () => {
   const query = catalogFixtures.populated.status === 200 ? catalogFixtures.populated.body.page.query : assert.fail();
   for (const patch of [{ search: "x".repeat(201) }, { pageSize: 0 }, { pageSize: 101 },
-    { sources: [] }, { sources: ["bankr", "bankr"] }, { cursor: null }, { cursor: { kind: "some", value: "" } }])
+    { sources: [] }, { sources: ["stocks", "stocks"] }, { cursor: null }, { cursor: { kind: "some", value: "" } }])
     assert.equal(decode(catalogQuerySchema, { ...query, ...patch }).kind, "error");
 });
 test("complete empty, partial empty, cached, and failure remain distinct picker outcomes", () => {
@@ -115,7 +115,7 @@ test("reported window claims reject complete coverage, duplicate windows and for
   for (const reportedChanges of [[reported, reported],
     [{ ...reported, value: { ...reported.value, coverage: "complete" } }],
     [{ ...reported, value: { ...reported.value, coverage: "partial" } }],
-    [{ ...reported, context: { ...reported.context, source: "bankr" } }]]) {
+    [{ ...reported, context: { ...reported.context, source: "stocks" } }]]) {
     assert.equal(decode(catalogRowSchema, { ...populatedRow, reportedChanges }).kind, "error");
   }
 });

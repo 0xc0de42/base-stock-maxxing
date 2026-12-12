@@ -5,9 +5,11 @@ import { createProviderReader, type ProviderRead, type LaunchHint, type Candidat
 import { normalizeCatalog, mergeAssets, qualifyFreshness, markStale, expireFusionObservations } from "./normalize";
 import type { FusionRead, FusionReadError, FusionCollection } from "./fusion";
 import type { RegistrationPositions } from "./registry";
-export interface AssetCollection { launchHints?: LaunchHint[]; clankerRanking?: string[]; registrationPositions?: RegistrationPositions; dataRevision: string; rows: AssetRow[]; sources: AssetSourceHealth[]; createdAtMs: number; execution: ExecutionContext; }
-export interface CollectionDeployment { deploymentId: string; chainId: 8453; execution: ExecutionContext; fusion: FusionRead; fusionFreshnessMs?: number; validateFusion?: (collection: FusionCollection) => Promise<boolean>; }
-export type CollectionRead = (scope: AssetLoadQuery["scope"], sources?: AssetSource[], addresses?: string[]) => Promise<Result<AssetCollection, AssetLoadError>>;
+export interface AssetCollection { approvedClankerAddresses?: string[]; launchHints?: LaunchHint[]; clankerRanking?: string[]; registrationPositions?: RegistrationPositions; dataRevision: string; rows: AssetRow[]; sources: AssetSourceHealth[]; createdAtMs: number; execution: ExecutionContext; }
+export interface CollectionDeployment { deploymentId: string; chainId: 8453; execution: ExecutionContext; fusion: FusionRead;
+  fusionFreshnessMs?: number; validateFusion?: (collection: FusionCollection) => Promise<boolean>;
+  approvedClanker?: (address?: string) => Promise<AssetRow[]>; }
+export type CollectionRead = (scope: AssetLoadQuery["scope"], sources?: AssetSource[], addresses?: string[], allowMissingClanker?: boolean) => Promise<Result<AssetCollection, AssetLoadError>>;
 export const COLLECTION_TTL_MS = 30_000;
 export const REGISTRY_TTL_MS = 5_000;
 export const SOURCE_STALE_RETENTION_MS = 300_000;
@@ -44,6 +46,9 @@ export function createAssetCollection(deployments: readonly CollectionDeployment
 
   async function external(deployment: CollectionDeployment, source: CatalogSource, scan: AbortSignal, deadline: AbortSignal,
     search = ""): Promise<Slice> {
+    const approved = source === "clanker" && deployment.approvedClanker
+      ? withinDeadline(deployment.approvedClanker(search || undefined).catch(() => []), deadline, [])
+      : Promise.resolve([]);
     const visited = new Set<string>(), candidates: Candidate[] = [];
     let cursor = none<string>(), fetchedAtMs = none<number>();
     let enumeration: AssetSourceHealth["enumeration"] = "partial", failure: AssetSourceHealth["reason"] = none();
@@ -72,7 +77,12 @@ export function createAssetCollection(deployments: readonly CollectionDeployment
         if (candidate.launchHint) launchHints.push(candidate.launchHint);
       } catch { failure = some("invalid-data"); }
     }
-    return { rows, launchHints, health: { source, status: failure.kind === "some" ? rows.length ? "stale" : "unavailable" : "healthy",
+    const clankerRanking = source === "clanker" ? rows.map(row => row.identity.address.toLowerCase()) : undefined;
+    const listed = new Set(clankerRanking);
+    const approvedRows = await approved;
+    const approvedClankerAddresses = approvedRows.map(row => row.identity.address.toLowerCase());
+    rows.push(...approvedRows.filter(row => !listed.has(row.identity.address.toLowerCase())));
+    return { rows, launchHints, clankerRanking, approvedClankerAddresses, health: { source, status: failure.kind === "some" ? rows.length ? "stale" : "unavailable" : "healthy",
       reason: failure, fetchedAtMs, enumeration: failure.kind === "some" ? "partial" : enumeration, refresh: "idle" } };
   }
 
@@ -105,7 +115,8 @@ export function createAssetCollection(deployments: readonly CollectionDeployment
       slice = await external(deployment, source, scan, deadline);
       if (slice.health.status !== "healthy" && previous) {
         const rows = [...slice.rows, ...previous.rows.map(row => markStale(row, now()))];
-        slice = { rows, launchHints: slice.launchHints, health: { ...slice.health, status: rows.length ? "stale" : "unavailable",
+        slice = { ...slice, rows, clankerRanking: [...(slice.clankerRanking ?? []), ...(previous.clankerRanking ?? [])],
+          health: { ...slice.health, status: rows.length ? "stale" : "unavailable",
           fetchedAtMs: slice.health.fetchedAtMs.kind === "none" ? previous.health.fetchedAtMs : slice.health.fetchedAtMs } };
       }
     }
@@ -123,7 +134,7 @@ export function createAssetCollection(deployments: readonly CollectionDeployment
     return operation;
   }
 
-  return async (scope, requested = all, addresses) => {
+  return async (scope, requested = all, addresses, allowMissingClanker = false) => {
     const deployment = deployments.find(d => d.deploymentId === scope.deploymentId && d.chainId === scope.chainId);
     if (!deployment) return err({ code: "UNSUPPORTED_DEPLOYMENT" });
     const selected = all.filter(source => requested.includes(source));
@@ -138,13 +149,14 @@ export function createAssetCollection(deployments: readonly CollectionDeployment
       const failed = slices.find(slice => slice.health.status !== "healthy");
       const health = { ...(failed ?? slices[0]).health, enumeration: "partial" as const };
       if (failed && rows.length) health.status = "stale";
-      return { rows, launchHints: slices.flatMap(slice => slice.launchHints ?? []), health };
+      return { rows, approvedClankerAddresses: slices.flatMap(slice => slice.approvedClankerAddresses ?? []), launchHints: slices.flatMap(slice => slice.launchHints ?? []), health,
+        clankerRanking: slices.flatMap(slice => slice.clankerRanking ?? []) };
     }));
     const view = deployment.deploymentId + ":" + selected.join(",");
     const existing = views.get(view);
     // Requalify observations even inside a source cache TTL; time can make a cached mark stale.
     const sources = parts.map(s => s.health).sort((a, b) => a.source.localeCompare(b.source));
-    if (sources.every(s => s.status === "unavailable")) return err({ code: "ASSETS_UNAVAILABLE", sources });
+    if (!(allowMissingClanker && selected.includes("clanker")) && sources.every(s => s.status === "unavailable")) return err({ code: "ASSETS_UNAVAILABLE", sources });
     const rows = parts.flatMap(part => part.rows).filter(row => !keys || keys.includes(row.identity.address.toLowerCase()));
     const normalized = mergeAssets(rows.map(row => qualifyFreshness(expireFusionObservations(row, now(), SOURCE_STALE_RETENTION_MS), now(), deployment.fusionFreshnessMs)));
     const execution = deployment.execution;
@@ -152,11 +164,11 @@ export function createAssetCollection(deployments: readonly CollectionDeployment
       return err({ code: "ASSETS_UNAVAILABLE", sources: sources.map(s => unavailable(s.source, true).health) });
     }
     const registrationPositions = parts.find(s => s.fusion)?.fusion?.registrationPositions;
-    const clankerRanking = [...new Set(parts.find(s => s.health.source === "clanker")?.rows.map(row => row.identity.address.toLowerCase()))];
+    const clankerRanking = [...new Set(parts.find(s => s.health.source === "clanker")?.clankerRanking)];
     // A source heartbeat advances health metadata independently of row observations.
     const health = sources.map(({ fetchedAtMs, ...state }) => state);
     const dataRevision = createHash("sha256").update(JSON.stringify({ scope, execution, rows: normalized, health, clankerRanking })).digest("hex");
-    const value: AssetCollection = { clankerRanking, registrationPositions, dataRevision, rows: normalized, sources, createdAtMs: now(), execution };
+    const value: AssetCollection = { approvedClankerAddresses: parts.flatMap(s => s.approvedClankerAddresses ?? []), clankerRanking, registrationPositions, dataRevision, rows: normalized, sources, createdAtMs: now(), execution };
     if (keys) {
       value.rows.sort((a, b) => keys.indexOf(a.identity.address.toLowerCase()) - keys.indexOf(b.identity.address.toLowerCase()));
       const hints = parts.flatMap(slice => slice.launchHints ?? []).filter(h => keys.includes(h.token.toLowerCase()));

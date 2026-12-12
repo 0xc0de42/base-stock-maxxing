@@ -67,7 +67,7 @@ const sample = { address: apple, symbol: "AAPLc", name: "Apple", decimals: 8, mu
 const single = { ...manifest, count: 1, issuedCount: 1, tokens: [sample] };
 
 test("stock admission rejects malformed snapshots atomically and deduplicates by contract, never by ticker", () => {
-  for (const patch of [{ chainId: 1 }, { issuer: "Bankr" }, { source: "https://example.org" }, { count: 2 }, { issuedCount: 0 },
+  for (const patch of [{ chainId: 1 }, { issuer: "Unapproved" }, { source: "https://example.org" }, { count: 2 }, { issuedCount: 0 },
     { schemaVersion: 2 }, { fetchedAt: "yesterday" }, { tokens: [{ address: apple, isStock: true }] },
     { tokens: [sample, { ...sample, address: apple.toLowerCase() }], count: 2, issuedCount: 2 }]) {
     assert.equal(decodeCStocks({ ...single, ...patch }).kind, "error");

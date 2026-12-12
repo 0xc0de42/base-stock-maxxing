@@ -10,7 +10,7 @@ export function catalogQuery(url: string) {
   const cursor = params.get("cursor");
   return catalogQuerySchema.parse({
     search: params.get("q") ?? "",
-    sources: (params.get("sources") ?? "clanker,bankr,stocks").split(","),
+    sources: (params.get("sources") ?? "clanker,stocks").split(","),
     sort: params.get("sort") ?? "interleaved-discovery",
     pageSize: Number(params.get("limit") ?? 20),
     cursor: cursor ? some(cursor) : none(),

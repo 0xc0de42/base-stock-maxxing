@@ -46,22 +46,22 @@ test("asset snapshots freeze observations, isolate cursors, expire and evict at 
   assert.equal((await load({ kind: "continue", snapshotId: retained.body.snapshotId, cursor: retained.body.pages[0]?.cursor })).status, 409);
 });
 test("asset query interleaves external sources before 50 Fusion rows, shares revisions and filters", async () => {
-  const rows = [...Array.from({ length: 60 }, (_, i) => row(i, "fusion")), row(100, "clanker"), row(101, "bankr"), row(102, "stocks")];
-  const sources: AssetSource[] = ["fusion", "clanker", "bankr", "stocks"];
+  const rows = [...Array.from({ length: 60 }, (_, i) => row(i, "fusion")), row(100, "clanker"), row(101, "stocks")];
+  const sources: AssetSource[] = ["fusion", "clanker", "stocks"];
   const load = createAssetLoadService(async () => ok(collection(rows, sources.map(health))));
   const picker = await load({ kind: "initial", query: { ...query, filters: { search: "", sources } } }); if (picker.status !== 200) assert.fail();
-  assert.deepEqual(picker.body.pages[0]?.rows.slice(0, 4).map(r => r.provenance[0]), sources);
+  assert.deepEqual(picker.body.pages[0]?.rows.slice(0, sources.length).map(r => r.provenance[0]), sources);
   const discover = await load({ kind: "initial", query: { ...query, view: "discover", filters: { search: "", sources } } }); if (discover.status !== 200) assert.fail();
   assert.equal(discover.body.dataRevision, picker.body.dataRevision); assert.notEqual(discover.body.snapshotId, picker.body.snapshotId);
   assert.ok(discover.body.pages.flatMap(p => p.rows).every(r => r.classification === "fusion-portfolio"));
-  const filtered = await load({ kind: "initial", query: { ...query, filters: { search: "101", sources: ["bankr"] }, sort: "name" } }); if (filtered.status !== 200) assert.fail(); assert.equal(filtered.body.pages[0]?.rows.length, 1);
+  const filtered = await load({ kind: "initial", query: { ...query, filters: { search: "101", sources: ["stocks"] }, sort: "name" } }); if (filtered.status !== 200) assert.fail(); assert.equal(filtered.body.pages[0]?.rows.length, 1);
 });
 test("asset partial enumeration exhausts materialized data without guessing totals or endless pages", async () => {
-  const warning: AssetSourceHealth = { ...health("bankr"), status: "unavailable", reason: some("upstream-failure"), enumeration: "unknown" };
+  const warning: AssetSourceHealth = { ...health("stocks"), status: "unavailable", reason: some("upstream-failure"), enumeration: "unknown" };
   const load = createAssetLoadService(async () => ok(collection([row(1)], [{ ...health("clanker"), enumeration: "partial" }, warning])));
-  const partial = await load({ kind: "initial", query: { ...query, filters: { search: "", sources: ["clanker", "bankr"] } } }); if (partial.status !== 200) assert.fail();
+  const partial = await load({ kind: "initial", query: { ...query, filters: { search: "", sources: ["clanker", "stocks"] } } }); if (partial.status !== 200) assert.fail();
   assert.equal(partial.body.exhausted, true); assert.deepEqual(partial.body.total, none());
-  assert.equal((await load({ kind: "initial", query: { ...query, filters: { search: "", sources: ["bankr"] } } })).status, 503);
+  assert.equal((await load({ kind: "initial", query: { ...query, filters: { search: "", sources: ["stocks"] } } })).status, 503);
   assert.equal((await load({ kind: "initial", query: { ...query, scope: { ...query.scope, execution: {} } } })).status, 400);
 });
 test("native load POST and Next proxy preserve validation, body bounds and credentials isolation", async () => {
@@ -119,7 +119,7 @@ test("trending preserves provider rank through buffering, search, refresh and re
   const searched = await load({ kind: "initial", query: { ...trendingQuery, filters: { ...query.filters, search: "Token 150" } } });
   if (searched.status !== 200) assert.fail();
   assert.equal(searched.body.pages[0]?.rows[0]?.metadata.name, "Token 150");
-  assert.equal((await load({ kind: "initial", query: { ...trendingQuery, filters: { search: "", sources: ["bankr"] } } })).status, 400);
+  assert.equal((await load({ kind: "initial", query: { ...trendingQuery, filters: { search: "", sources: ["stocks"] } } })).status, 400);
 });
 
 test("trending endpoint validates scope and isolates continuation from normal load", async () => {
@@ -144,7 +144,7 @@ test("trending endpoint validates scope and isolates continuation from normal lo
     const mixed = await fetch(url, { method: "POST", body: JSON.stringify(scoped(["clanker", "stocks"])) });
     assert.equal(mixed.status, 200);
     assert.deepEqual((await mixed.json()).pages[0].rows, [row(2), row(3, "stocks"), row(1)]);
-    assert.equal((await fetch(url, { method: "POST", body: JSON.stringify(scoped(["clanker", "bankr"])) })).status, 400);
+    assert.equal((await fetch(url, { method: "POST", body: JSON.stringify(scoped(["clanker", "fusion"])) })).status, 400);
     assert.equal((await fetch(url, { method: "POST", body: JSON.stringify(scoped(["stocks"])) })).status, 400);
     assert.equal((await normal({ kind: "continue", snapshotId: body.snapshotId, cursor: body.pages[0].cursor })).status, 409);
     assert.equal((await fetch(url, { method: "POST", body: JSON.stringify({ kind: "initial", query }) })).status, 400);

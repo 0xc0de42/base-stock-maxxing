@@ -2,12 +2,13 @@ import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import {
   ASSET_BOOTSTRAP_PAGES, ASSET_DESTINATIONS, DISCOVER_TICKER_SIZE, assetDestinationQuery, decodeAssetLoadRequestV2,
-  decodeAssetLoadWireHttpResponseV2, err, none, some, type AssetDestination, type AssetLoadError, type AssetLoadQuery,
+  decodeAssetLoadWireHttpResponseV2, err, none, ok, some, type AssetDestination, type AssetLoadError, type AssetLoadQuery,
   type AssetLoadRequestV2, type AssetLoadWireHttpResponseV2, type AssetLoadWireResponseV2, type AssetRow, type AssetSource, type Result,
 } from "@fusion/catalog-contracts";
 import type { CollectionRead } from "./collection";
+import { type AssetLaunchIndex, indexedLookup } from "./indexedPages";
 import { failure, readAssetView, SNAPSHOT_TTL_MS } from "./load";
-import { anchorPage, createSnapshotStore, orderRevision, pages, rowRefs, stale, type SavedSnapshot } from "./loadSnapshots";
+import { anchorPage, createSnapshotStore, cursorPage, orderRevision, pages, rowRefs, stale, type SavedSnapshot } from "./loadSnapshots";
 
 const REPLY_BYTES = 8_000_000;
 const HYDRATION_LIMIT = 16;
@@ -52,19 +53,19 @@ function select(rows: AssetRow[], addresses: string[]): AssetRow[] {
 
 /** Public read-only operations. Each server incarnation has independent revision ordering and cursor capabilities. */
 export function createAssetLoadServiceV2(read: CollectionRead, now: () => number = Date.now,
-  budgets = { readinessMs: 2_000, deadlineMs: 35_000 }) {
+  budgets = { readinessMs: 2_000, deadlineMs: 35_000 }, index?: AssetLaunchIndex) {
   const epoch = randomUUID();
   let sequence = 0;
   const snapshots = createSnapshotStore(now);
   const jobs = new Map<string, BootstrapJob>();
   const inFlight = new Map<string, ReturnType<CollectionRead>>();
-  const collect: CollectionRead = (scope, sources, addresses) => {
-    const key = JSON.stringify([scope, sources, addresses]);
+  const collect: CollectionRead = (scope, sources, addresses, allowMissingClanker) => {
+    const key = JSON.stringify([scope, sources, addresses, allowMissingClanker]);
     const running = inFlight.get(key);
     if (running) return running;
     const fallback = err(unavailable(sources ?? assetDestinationQuery(scope, "all").filters.sources));
     if (inFlight.size >= 64) return Promise.resolve(fallback);
-    const work = within(Promise.resolve().then(() => read(scope, sources, addresses)).catch(() => fallback), budgets.deadlineMs, fallback)
+    const work = within(Promise.resolve().then(() => read(scope, sources, addresses, allowMissingClanker)).catch(() => fallback), budgets.deadlineMs, fallback)
       .finally(() => inFlight.delete(key));
     inFlight.set(key, work);
     return work;
@@ -81,7 +82,7 @@ export function createAssetLoadServiceV2(read: CollectionRead, now: () => number
     jobs.set(job.token, job);
     job.ready = Promise.all(ASSET_DESTINATIONS.map(async name => {
       const query = assetDestinationQuery(scope, name);
-      const result = await readAssetView(collect, query);
+      const result = await readAssetView(collect, query, index);
       if (!jobs.has(job.token) || job.results.has(name)) return;
       job.results.set(name, now() >= job.deadline ? err(unavailable(query.filters.sources))
         : result.kind === "error" ? result : snapshots.save(result.value));
@@ -109,8 +110,9 @@ export function createAssetLoadServiceV2(read: CollectionRead, now: () => number
       if (result.kind === "error") return { status: "failed", error: result.error };
       const query = assetDestinationQuery(scope, name);
       const snapshot = snapshots.get(result.value.id, query);
-      return snapshot ? { status: "ready", snapshot: pages(snapshot, 0, ASSET_BOOTSTRAP_PAGES[query.view], dictionary, result.value.sources) }
-        : { status: "failed", error: stale };
+      if (!snapshot) return { status: "failed", error: stale };
+      const batch = pages(snapshot, 0, ASSET_BOOTSTRAP_PAGES[query.view], dictionary, result.value.sources);
+      return batch.kind === "ok" ? { status: "ready", snapshot: batch.value } : { status: "failed", error: batch.error };
     };
     const destinations = { discover: get("discover"), all: get("all"), trending: get("trending"), clanker: get("clanker"),
       stocks: get("stocks"), fusion: get("fusion"), selected: { status: "local" as const } };
@@ -131,7 +133,9 @@ export function createAssetLoadServiceV2(read: CollectionRead, now: () => number
     const common = { version: 2 as const, scope: "query" in request ? request.query.scope : request.scope, epoch, sequence: ++sequence };
     if (request.kind === "bootstrap" || request.kind === "hydrate") return bootstrap(request, common.sequence);
     if (request.kind === "lookup") {
-      const collection = await collect(request.scope, undefined, request.addresses);
+      const read = await collect(request.scope, undefined, request.addresses, !!index);
+      if (read.kind === "error") return failure(read.error);
+      const collection = index ? indexedLookup(index, read.value, request.scope.deploymentId, request.addresses) : read;
       if (collection.kind === "error") return failure(collection.error);
       const { rows, sources, execution, launchHints } = collection.value;
       const requested = new Set(request.addresses.map(address => address.toLowerCase()));
@@ -144,39 +148,47 @@ export function createAssetLoadServiceV2(read: CollectionRead, now: () => number
       const snapshot = snapshots.get(request.snapshotId, query);
       if (!snapshot) return failure(stale);
       if (request.kind === "continue") {
-        const index = snapshot.cursors.indexOf(request.cursor);
-        return index < 0 ? failure(stale) : reply({ ...common, kind: "continue", dictionary, snapshot: pages(snapshot, index, request.count, dictionary) });
+        const start = cursorPage(snapshot, request.cursor);
+        if (start.kind === "error") return failure(start.error);
+        const batch = pages(snapshot, start.value, request.count, dictionary);
+        return batch.kind === "error" ? failure(batch.error) : reply({ ...common, kind: "continue", dictionary, snapshot: batch.value });
       }
       const previous = snapshot.watch.get(request.dataRevision);
       if (request.orderRevision !== snapshot.orderRevision || !previous) return failure(stale);
       const ticker = request.ticker;
       if (ticker?.addresses.some((address, i) => snapshot.rows[i]?.identity.address.toLowerCase() !== address.toLowerCase())) return failure(stale);
       const addresses = ticker ? [...request.addresses, ...ticker.addresses] : request.addresses;
-      const originals = select(snapshot.rows, addresses);
-      if (originals.length !== addresses.length) return failure(stale);
-      const current = await readAssetView(collect, query);
+      const originals = snapshot.indexed?.select(addresses) ?? ok(select(snapshot.rows, addresses));
+      if (originals.kind === "error") return failure(originals.error);
+      if (originals.value.length !== addresses.length) return failure(stale);
+      const current = await readAssetView(collect, query, index);
       if (current.kind === "error") return failure(current.error);
       const { execution, sources } = current.value;
       if (!isDeepStrictEqual(snapshot.execution, execution) || snapshots.get(request.snapshotId, query) !== snapshot) return failure(stale);
       const order = orderRevision(current.value);
-      const changes = snapshot.watch.compare(previous, originals, select(current.value.rows, addresses), ticker);
+      const selected = current.value.indexed?.select(addresses) ?? ok(select(current.value.rows, addresses));
+      if (selected.kind === "error") return failure(selected.error);
+      const changes = snapshot.watch.compare(previous, originals.value, selected.value, ticker);
       if (changes.kind === "error") return failure(changes.error);
       const { rows, dataRevision } = changes.value;
       const status = order !== snapshot.orderRevision ? "replacement" : rows.length ? "metrics" : "unchanged";
       return reply({ ...common, kind: "check", query, snapshotId: request.snapshotId, execution, dataRevision, orderRevision: order,
         sources, status, rows });
     }
-    const view = await readAssetView(collect, query);
+    const view = await readAssetView(collect, query, index);
     if (view.kind === "error") return failure(view.error);
     const saved = snapshots.save(view.value);
     if (saved.kind === "error") return failure(saved.error);
     const snapshot = snapshots.get(saved.value.id, query);
     if (!snapshot) return failure(stale);
-    const start = request.kind === "refresh" ? anchorPage(snapshot.rows, request.anchors) : 0;
+    const start = request.kind === "refresh" ? anchorPage(snapshot, request.anchors) : ok(0);
+    if (start.kind === "error") return failure(start.error);
     const count = request.kind === "refresh" ? 1 : ASSET_BOOTSTRAP_PAGES[query.view];
-    const tickerRefs = request.kind === "refresh" && request.includeTicker && start > 0
+    const tickerRefs = request.kind === "refresh" && request.includeTicker && start.value > 0
       ? rowRefs(snapshot, snapshot.rows.slice(0, DISCOVER_TICKER_SIZE), dictionary) : undefined;
-    return reply({ ...common, kind: request.kind, dictionary, snapshot: pages(snapshot, start, count, dictionary, saved.value.sources),
+    const batch = pages(snapshot, start.value, count, dictionary, saved.value.sources);
+    if (batch.kind === "error") return failure(batch.error);
+    return reply({ ...common, kind: request.kind, dictionary, snapshot: batch.value,
       ...(tickerRefs ? { tickerRefs } : {}) });
   };
 }

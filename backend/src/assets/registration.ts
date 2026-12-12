@@ -104,6 +104,7 @@ export function publicRegistry(read: FusionRead, validate: (value: FusionCollect
     return ok({ ...registry, rows: registry.rows.map(row => {
       const price = valued.get(row.identity.address.toLowerCase());
       return price && now() - (pricedAt.get(row.identity.address.toLowerCase()) ?? -Infinity) <= VALUATION_RETENTION_MS
+        && price.extension.kind === "fusion" && row.extension.kind === "fusion" && price.extension.factory === row.extension.factory
         && isDeepStrictEqual(price.metadata.creator, row.metadata.creator)
         ? qualifyFreshness({ ...price, metadata: { ...price.metadata, createdAtMs: row.metadata.createdAtMs } }, now(), intervalMs + 20_000)
         : row;

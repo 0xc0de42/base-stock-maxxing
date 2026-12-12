@@ -149,10 +149,10 @@ test("client rejects row provenance and observation sources outside the requeste
   const page = { ...snapshot.page, query: singleQuery,
     sources: [{ source: "clanker", status: "complete", fetchedAtMs: 1_800_000_000_000 }] };
   for (const row of [
-    { ...populatedRow, provenance: ["bankr"] },
-    { ...populatedRow, provenance: ["clanker", "bankr"] },
+    { ...populatedRow, provenance: ["stocks"] },
+    { ...populatedRow, provenance: ["clanker", "stocks"] },
     { ...populatedRow, supplyValueUsd: { status: "available", value: { amount: 100, unit: "USD" },
-      context: { source: "bankr", fetchedAtMs: 1_800_000_000_000, measuredAtMs: none(), block: none() } } },
+      context: { source: "stocks", fetchedAtMs: 1_800_000_000_000, measuredAtMs: none(), block: none() } } },
   ]) {
     const client = createCatalogClient(async () => Response.json({ ...snapshot, page: { ...page, rows: [row] } }));
     const result = await client.read(singleQuery, new AbortController().signal);

@@ -13,8 +13,9 @@ const block = { number: 25, hash: `0x${"ab".repeat(32)}`, timestamp: 100 };
 const scope = { chainId: 8453 as const, deploymentId: "fixture" };
 const execution = { kind: "source-chain" as const };
 const fusion = (values: Array<bigint | undefined>, supply = 10n ** 18n) => projectFusion({ address, name: "Basket", symbol: "B", creator: address, supply, backing: sumBacking(values), block, fetchedAtMs: 100_000, execution, deploymentId: scope.deploymentId });
-function bankr(price: number | null, volume = 0) {
-  const parsed = decodeCandidate("bankr", { tokenAddress: address, chain: "base", provider: "bankr_v4", poolId: block.hash, name: "Token", symbol: "T", market: { priceUsd: price, marketCapUsd: price === null ? null : 100, volume24hUsd: volume } }, 100_000);
+function launchCandidate(price: number | null, volume = 0) {
+  const parsed = decodeCandidate("clanker", { contract_address: address, chain_id: 8453, factory_address: "0xE85A59c628F7d27878ACeB4bf3b35733630083a9", type: "clanker_v4",
+    name: "Token", symbol: "T", related: { market: { priceUsd: price, marketCap: price === null ? null : 100, volume24h: price === null ? null : volume } } }, 100_000);
   assert.equal(parsed.kind, "ok"); if (parsed.kind !== "ok") throw new Error("fixture"); return parsed.value;
 }
 test("Fusion complete backing produces exact USDC NAV and partial backing never produces NAV", () => {
@@ -32,12 +33,31 @@ test("zero backing is observed, zero share supply does not fabricate NAV", () =>
   const noShares = fusion([0n], 0n); assert.equal(noShares.valuation.primary.status, "unavailable");
 });
 test("provider normalization retains zero volume and unpriced launch absence", () => {
-  const priced = normalizeCatalog(bankr(1).row, scope.deploymentId, execution);
+  const priced = normalizeCatalog(launchCandidate(1).row, scope.deploymentId, execution);
   assert.equal(priced.volume24h.status, "available");
   if (priced.volume24h.status === "available") assert.equal(priced.volume24h.value.amount, "0");
-  const unpriced = normalizeCatalog(bankr(null).row, scope.deploymentId, execution);
+  const unpriced = normalizeCatalog(launchCandidate(null).row, scope.deploymentId, execution);
   assert.equal(unpriced.valuation.primary.status, "unavailable"); assert.equal(unpriced.volume24h.status, "unavailable");
   assert.equal(decimal(1e-18), "0.000000000000000001"); assert.equal(decimal(1e21), "1000000000000000000000");
+});
+test("approved Clanker identities remain selectable when the provider fails without creating a market mark or rank", async () => {
+  const unpriced = normalizeCatalog(launchCandidate(null).row, scope.deploymentId, execution);
+  const approved = assetRowSchema.parse({ ...unpriced, provenance: ["clanker"], metadata: { ...unpriced.metadata, symbol: "APPROVED" } });
+  const collection = createAssetCollection([{
+    ...scope, execution, fusion: async () => ok({ rows: [], execution, enumeration: "complete", fetchedAtMs: 100_000 }),
+    approvedClanker: async requested => !requested || requested === address ? [approved] : [],
+  }], async source => err({ source, code: "SOURCE_UNAVAILABLE", retryAtMs: none() }), () => 100_000);
+  for (const requested of [undefined, [address]]) {
+    const result = await collection(scope, ["clanker"], requested);
+    assert.equal(result.kind, "ok");
+    assert.deepEqual(result.value.rows.map(row => row.metadata.symbol), ["APPROVED"]);
+    assert.equal(result.value.rows[0].valuation.primary.status, "unavailable");
+    assert.equal(result.value.sources[0].status, "stale");
+    assert.equal(result.value.sources[0].enumeration, "partial");
+    assert.deepEqual(result.value.clankerRanking, []);
+  }
+  const stocks = await collection(scope, ["stocks"]);
+  assert.equal(stocks.kind, "error");
 });
 function stockRow(fetchedAtMs: number): CatalogRow {
   const identity = { chainId: 8453, address };
@@ -70,10 +90,10 @@ test("stock market metrics keep the paired market, measured supply, and returns 
   assert.equal(stock.supplyValue.context.derivation.kind, "derived");
   assert.deepEqual(stock.supplyValue.value, { amount: "250", currency: "USD", basis: "total-supply",
     supply: { currency: candidate.identity, decimals: 8, raw: "200000000" }, block: { number: "25", hash: block.hash } });
-  const other = normalizeCatalog(bankr(1).row, scope.deploymentId, execution);
+  const other = normalizeCatalog(launchCandidate(1).row, scope.deploymentId, execution);
   if (other.valuation.primary.status === "available") other.valuation.primary.context.fetchedAtMs = 100_000_000;
   const [merged] = mergeAssets([other, stock]);
-  assert.deepEqual(merged, { ...stock, provenance: ["stocks", "bankr"] });
+  assert.deepEqual(merged, { ...stock, provenance: ["stocks", "clanker"] });
   assert(assetRowSchema.safeParse(merged).success);
   const withoutSupply = normalizeCatalog({ ...candidate, supply: { status: "unavailable", reason: "provider-failed" } }, scope.deploymentId, execution);
   assert.deepEqual(withoutSupply.supplyValue, { status: "unavailable", reason: "incomplete-valuation" });
@@ -111,23 +131,31 @@ test("a partial stock response keeps fresh fields, ages missing marks and expire
   assert.deepEqual((await load()).row.volume24h, { status: "unavailable", reason: "upstream-failure" });
 });
 test("registry identity keeps NAV and USD alternative from duplicate provider", () => {
-  const [row] = mergeAssets([normalizeCatalog(bankr(1).row, scope.deploymentId, execution), fusion([10_000_000n])]);
-  assert.deepEqual(row.provenance, ["fusion", "bankr"]); assert.equal(row.classification, "fusion-portfolio");
+  const [row] = mergeAssets([normalizeCatalog(launchCandidate(1).row, scope.deploymentId, execution), fusion([10_000_000n])]);
+  assert.deepEqual(row.provenance, ["fusion", "clanker"]); assert.equal(row.classification, "fusion-portfolio");
   if (row.valuation.primary.status === "available") assert.equal(row.valuation.primary.value.currency, "USDC");
   assert.equal(row.valuation.alternatives.length, 1);
 });
 test("collection coalesces views and preserves observations through cache; healthy source survives outage", async () => {
   let calls = 0, time = 100_000;
-  const read: ProviderRead = async source => { calls++; return source === "bankr" ? ok({ rows: [bankr(1)], next: none(), fetchedAtMs: 99_000 }) : err({ source, code: "SOURCE_UNAVAILABLE", retryAtMs: none() }); };
+  const read: ProviderRead = async source => { calls++; return source === "clanker" ? ok({ rows: [launchCandidate(1)], next: none(), fetchedAtMs: 99_000 }) : err({ source, code: "SOURCE_UNAVAILABLE", retryAtMs: none() }); };
   const collection = createAssetCollection([{ ...scope, execution, fusion: async () => ok({ rows: [fusion([10n])], execution, enumeration: "complete", fetchedAtMs: 98_000 }) }], read, () => time);
   const [a, b] = await Promise.all([collection(scope), collection(scope)]);
-  assert.deepEqual(a, b); assert.equal(calls, 3); assert.equal(a.kind, "ok");
-  if (a.kind === "ok") { assert.equal(a.value.rows.length, 1); assert.equal(a.value.sources.find(s => s.source === "clanker")?.status, "unavailable"); }
-  time += 100; assert.deepEqual(await collection(scope), a); assert.equal(calls, 3);
+  assert.deepEqual(a, b); assert.equal(calls, 2); assert.equal(a.kind, "ok");
+  if (a.kind === "ok") { assert.equal(a.value.rows.length, 1); assert.equal(a.value.sources.find(s => s.source === "stocks")?.status, "unavailable"); }
+  time += 100; assert.deepEqual(await collection(scope), a); assert.equal(calls, 2);
   assert.deepEqual(await collection({ ...scope, deploymentId: "unknown" }), err({ code: "UNSUPPORTED_DEPLOYMENT" }));
 });
 test("invalid deployment manifests are typed failures", () => {
   assert.deepEqual(decodeDepositDeployment({ chainId: 31337 }), err({ code: "DEPLOYMENT_INVALID" }));
+  const feeVault = (id: number) => ({ ...manifest, executionVersion: 5, issuanceModel: "clanker-vault",
+    contracts: { ...manifest.contracts, factory: toBeHex(id, 20) } });
+  const current = { ...feeVault(5), previousIndexDeployment: manifest };
+  assert.equal(decodeDepositDeployment({ ...current, previousVaultDeployment: feeVault(6) }).kind, "ok");
+  for (const prior of [current, feeVault(5), manifest, { ...feeVault(6), chainId: 8453 },
+    { ...feeVault(6), contracts: manifest.contracts }, { ...feeVault(6), previousVaultDeployment: feeVault(7) }]) {
+    assert.deepEqual(decodeDepositDeployment({ ...current, previousVaultDeployment: prior }), err({ code: "DEPLOYMENT_INVALID" }));
+  }
 });
 
 import { Block, Interface, JsonRpcProvider, Log, Network, toBeHex, type BlockTag, type TransactionRequest } from "ethers";
@@ -277,14 +305,14 @@ test("deposit Newest leads with BASK096, preserves accepted pages and signals th
     return decoded.value.body;
   };
   const defaults = assetDestinationQuery(scope, "discover");
-  const query = { ...defaults, sort: "newest" };
+  const query = defaults;
   const old = await load({ version: 2, kind: "query", query });
   assert.equal(old.kind, "query");
   const { pages, snapshotId, orderRevision, dataRevision } = old.snapshot;
   assert.deepEqual(pages.map(page => page.rows.length), [50, 46]);
   assert.equal(pages[0].rows[0].metadata.symbol, "BASK096");
   assert.deepEqual(pages.flatMap(page => page.rows.map(row => row.identity.address.toLowerCase())), [...provider.shares].reverse());
-  const original = await load({ version: 2, kind: "query", query: defaults });
+  const original = await load({ version: 2, kind: "query", query: { ...defaults, sort: "interleaved-discovery" } });
   assert.equal(original.kind, "query");
   assert.equal(original.snapshot.pages[0].rows[0].metadata.symbol, "BASK001");
   const filtered = await load({ version: 2, kind: "query", query: { ...query, filters: { ...query.filters, search: "bask09" } } });
@@ -312,12 +340,12 @@ test("collection starts independent sources together and bounds a hung registry 
       calls.push("fusion"); assert.ok(signal); return new Promise(() => undefined);
     } }], async source => {
       calls.push(source);
-      return ok({ rows: source === "bankr" ? [bankr(1)] : [], next: none(), fetchedAtMs: 100_000 });
+      return ok({ rows: source === "clanker" ? [launchCandidate(1)] : [], next: none(), fetchedAtMs: 100_000 });
     }, () => 100_000, { scanMs: 10, deadlineMs: 30 });
     const started = performance.now();
     const result = await collection(scope);
     assert.ok(performance.now() - started < 500);
-    assert.deepEqual(calls.sort(), ["bankr", "clanker", "fusion", "stocks"]);
+    assert.deepEqual(calls.sort(), ["clanker", "fusion", "stocks"]);
     assert.equal(result.kind, "ok");
     if (result.kind === "ok") {
       assert.equal(result.value.rows.length, 1);
@@ -329,22 +357,22 @@ test("collection starts independent sources together and bounds a hung registry 
 test("collection retains completed pages and stops scheduling after its scan budget", async () => {
   let pages = 0;
   const collection = createAssetCollection([{ ...scope, execution, fusion: async () => ok({ rows: [], execution, enumeration: "complete", fetchedAtMs: 100_000 }) }], async source => {
-    if (source !== "bankr") return ok({ rows: [], next: none(), fetchedAtMs: 100_000 });
+    if (source !== "clanker") return ok({ rows: [], next: none(), fetchedAtMs: 100_000 });
     pages++;
     await new Promise(resolve => setTimeout(resolve, 20));
-    return ok({ rows: [bankr(1)], next: { kind: "some", value: "next" }, fetchedAtMs: 100_000 });
+    return ok({ rows: [launchCandidate(1)], next: { kind: "some", value: "next" }, fetchedAtMs: 100_000 });
   }, () => 100_000, { scanMs: 5, deadlineMs: 100 });
   const result = await collection(scope);
   assert.equal(pages, 1);
   assert.equal(result.kind, "ok");
   if (result.kind === "ok") {
     assert.equal(result.value.rows.length, 1);
-    assert.equal(result.value.sources.find(source => source.source === "bankr")?.enumeration, "partial");
+    assert.equal(result.value.sources.find(source => source.source === "clanker")?.enumeration, "partial");
   }
 });
 
 test("duplicate metric selection preserves complete coverage over a newer partial observation", () => {
-  const complete = normalizeCatalog(bankr(1).row, scope.deploymentId, execution);
+  const complete = normalizeCatalog(launchCandidate(1).row, scope.deploymentId, execution);
   const partial = structuredClone(complete);
   if (complete.volume24h.status !== "available" || partial.volume24h.status !== "available") throw new Error("fixture");
   complete.volume24h.value.interval.coverage = "complete";
@@ -370,7 +398,7 @@ test("failed refresh retains stale provider observations and expires the bounded
   let time = 100_000, failed = false;
   const collection = createAssetCollection([{ ...scope, execution, fusion: async () => ok({ rows: [], execution, enumeration: "complete", fetchedAtMs: time }) }], async source => {
     if (failed) return err({ source, code: "SOURCE_UNAVAILABLE", retryAtMs: none() });
-    return ok({ rows: source === "bankr" ? [bankr(1)] : [], next: none(), fetchedAtMs: time });
+    return ok({ rows: source === "clanker" ? [launchCandidate(1)] : [], next: none(), fetchedAtMs: time });
   }, () => time);
   const first = await collection(scope); assert.equal(first.kind, "ok");
   failed = true; time += 31_000;
@@ -381,8 +409,8 @@ test("failed refresh retains stale provider observations and expires the bounded
     if (before.status === "available" && after.status === "stale") {
       assert.deepEqual(after.context, before.context); assert.deepEqual(after.value, before.value);
     }
-    assert.equal(fallback.value.sources.find(source => source.source === "bankr")?.status, "stale");
-    assert.equal(fallback.value.sources.find(source => source.source === "bankr")?.enumeration, "partial");
+    assert.equal(fallback.value.sources.find(source => source.source === "clanker")?.status, "stale");
+    assert.equal(fallback.value.sources.find(source => source.source === "clanker")?.enumeration, "partial");
   }
   time += 300_000;
   const expired = await collection(scope); assert.equal(expired.kind, "ok");
@@ -394,7 +422,7 @@ test("cache hits validate canonical Fusion blocks and rebuild without orphaned o
   const collection = createAssetCollection([{ ...scope, execution,
     fusion: async () => { reads++; return replaced ? err({ code: "BLOCK_REPLACED" }) : ok({ rows: [fusion([10n])], execution, enumeration: "complete", fetchedAtMs: 100_000 }); },
     validateFusion: async value => { checks++; assert.equal(value.rows.length, 1); return !replaced; },
-  }], async source => ok({ rows: source === "bankr" ? [bankr(2)] : [], next: none(), fetchedAtMs: 100_000 }), () => 100_000);
+  }], async source => ok({ rows: source === "clanker" ? [launchCandidate(2)] : [], next: none(), fetchedAtMs: 100_000 }), () => 100_000);
   assert.equal((await collection(scope)).kind, "ok");
   assert.equal((await collection(scope)).kind, "ok");
   assert.equal(reads, 1); assert.equal(checks, 1);
@@ -403,7 +431,7 @@ test("cache hits validate canonical Fusion blocks and rebuild without orphaned o
   assert.equal(reads, 2); assert.equal(checks, 2);
   if (rebuilt.kind === "ok") {
     assert.equal(rebuilt.value.rows[0].classification, "token");
-    assert.deepEqual(rebuilt.value.rows[0].provenance, ["bankr"]);
+    assert.deepEqual(rebuilt.value.rows[0].provenance, ["clanker"]);
     assert.equal(rebuilt.value.sources.find(source => source.source === "fusion")?.status, "unavailable");
   }
 });
@@ -444,4 +472,65 @@ test("collection retains Clanker provider order independently of normalized iden
   const result = await load(scope);
   if (result.kind !== "ok") assert.fail();
   assert.deepEqual(result.value.clankerRanking, [first.row.identity.address.toLowerCase(), second.row.identity.address.toLowerCase()]);
+});
+
+test("one local discovery scope pages both vault registries at the same head and retains factory ownership", async t => {
+  const primary = toBeHex(555, 20), currentShare = toBeHex(999, 20);
+  const provider = new class extends RegistryProvider {
+    offline = false;
+    override async getLogs(filter: Parameters<JsonRpcProvider["getLogs"]>[0]) {
+      if (String(filter.address).toLowerCase() !== primary) return super.getLogs(filter);
+      if ("fromBlock" in filter && Number(filter.fromBlock) > 120) return [];
+      const event = this.factory.getEvent("PortfolioCreated");
+      assert.ok(event);
+      const log = this.factory.encodeEventLog(event, [address, currentShare, currentShare, 10n ** 18n, 1_000_000n]);
+      return [new Log({ address: primary, blockHash: this.hash(120), blockNumber: 120, data: log.data, topics: log.topics,
+        transactionHash: this.hash(120), transactionIndex: 1, index: 1, removed: false }, this)];
+    }
+    override async call(tx: TransactionRequest) {
+      const target = String(tx.to).toLowerCase();
+      if (target === factoryAddress && this.offline) throw new Error("Registry offline");
+      if (target !== primary && target !== currentShare) return super.call(tx);
+      this.pinned.push(tx.blockTag);
+      const abi = target === primary ? this.factory : this.vault;
+      const parsed = abi.parseTransaction({ data: String(tx.data) });
+      assert.ok(parsed);
+      const values: Record<string, unknown> = { issuanceModel: "clanker-vault", executionVersion: 5n,
+        implementation: address, executor: executorAddress, settlementToken: settlement, isVault: true,
+        vaultOf: currentShare, factory: primary, creator: address, name: "Current", symbol: "NEW" };
+      return abi.encodeFunctionResult(parsed.name, [values[parsed.name]]);
+    }
+  }();
+  t.after(() => provider.destroy());
+  provider.shares = Array.from({ length: 96 }, (_, i) => toBeHex(i + 1, 20));
+  const read = createFusionReader({ ...manifest, issuanceModel: "clanker-vault", executionVersion: 5,
+    contracts: { ...manifest.contracts, factory: primary }, deploymentBlock: 120, previousIndexDeployment: manifest }, provider);
+  const registry = await read(undefined, "registry");
+  assert.equal(registry.kind, "ok");
+  assert.equal(registry.value.enumeration, "complete");
+  assert.ok(provider.pinned.every(tag => tag === 120));
+  const scope = { chainId: 8453 as const, deploymentId: primary };
+  const collection = createAssetCollection([{ ...scope, execution: registry.value.execution, fusion: async () => registry }]);
+  const load = createAssetLoadServiceV2(collection);
+  const query = { ...assetDestinationQuery(scope, "discover"), sort: "newest" };
+  const reply = decodeAssetLoadHttpResponseV2(await load({ version: 2, kind: "query", query }));
+  assert.equal(reply.kind, "ok");
+  assert.equal(reply.value.status, 200);
+  assert.equal(reply.value.body.kind, "query");
+  const pages = reply.value.body.snapshot.pages;
+  assert.deepEqual(pages.map(page => page.rows.length), [50, 47]);
+  const rows = pages.flatMap(page => page.rows);
+  assert.equal(rows[0].metadata.symbol, "NEW");
+  assert.equal(rows[1].metadata.symbol, "BASK096");
+  assert.equal(new Set(rows.map(row => row.identity.address)).size, 97);
+  for (const [i, row] of rows.entries()) {
+    assert.equal(row.extension.kind, "fusion");
+    assert.equal(row.extension.factory, i === 0 ? primary : factoryAddress);
+    assert.equal(row.capabilities.deploymentId, primary);
+  }
+  provider.offline = true;
+  const partial = await read(undefined, "registry");
+  assert.equal(partial.kind, "ok");
+  assert.equal(partial.value.enumeration, "partial");
+  assert.deepEqual(partial.value.rows.map(row => row.metadata.symbol), ["NEW"]);
 });

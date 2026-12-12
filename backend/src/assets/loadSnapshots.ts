@@ -1,12 +1,16 @@
-import { createHash } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import {
   ASSET_BOOTSTRAP_PAGES, ASSET_LOOKAHEAD_PAGES, ASSET_PAGE_SIZE, assetRowKey, decodeAssetRow, err, none, ok, some,
   type AssetLoadError, type AssetLoadQuery, type AssetRow, type AssetWireSnapshotV2, type ExecutionContext, type Result,
 } from "@fusion/catalog-contracts";
-import { createSnapshot, invalidData, SNAPSHOT_LIMIT, type AssetView, type Snapshot } from "./load";
+import { snapshotHeader, invalidData, SNAPSHOT_LIMIT, type AssetView, type Snapshot } from "./load";
 
-interface Retained extends Snapshot {
+interface Retained {
+  response: Snapshot["response"];
+  rows: AssetRow[];
+  indexed?: AssetView["indexed"];
+  cursorKey: Buffer;
   execution: ExecutionContext;
   orderRevision: string;
   watch: ReturnType<typeof createWatchHistory>;
@@ -14,6 +18,7 @@ interface Retained extends Snapshot {
 export interface SavedSnapshot { id: string; sources: AssetView["sources"]; }
 
 export function orderRevision(view: AssetView): string {
+  if (view.indexed) return view.indexed.orderRevision;
   const digest = createHash("sha256");
   for (const row of view.rows) digest.update(row.identity.address.toLowerCase());
   return digest.digest("hex");
@@ -123,12 +128,13 @@ export function createSnapshotStore(now: () => number) {
       }
     }
     if (view.rows.some(row => decodeAssetRow(row).kind === "error")) return err(invalidData(view.sources));
-    const snapshot = createSnapshot(view, now());
+    const response = snapshotHeader(view, now());
     const oldest = retained.keys().next();
     if (retained.size >= SNAPSHOT_LIMIT && !oldest.done) retained.delete(oldest.value);
-    retained.set(snapshot.response.snapshotId, { ...snapshot, execution: structuredClone(view.execution), orderRevision: order,
+    retained.set(response.snapshotId, { response, rows: structuredClone(view.rows), indexed: view.indexed,
+      cursorKey: randomBytes(32), execution: structuredClone(view.execution), orderRevision: order,
       watch: createWatchHistory(view.dataRevision) });
-    return ok({ id: snapshot.response.snapshotId, sources: view.sources });
+    return ok({ id: response.snapshotId, sources: view.sources });
   }
   function get(id: string, query: AssetLoadQuery) {
     const snapshot = retained.get(id);
@@ -148,26 +154,50 @@ export function rowRefs(snapshot: Retained, rows: AssetRow[], dictionary: Record
   });
 }
 
+// The last rank is stable in the pinned order. A fresh per-snapshot key
+// binds it to this query, execution, deployment and revision without a map.
+function cursor(snapshot: Retained, index: number): string {
+  const rank = index * ASSET_PAGE_SIZE - 1;
+  const tag = createHmac("sha256", snapshot.cursorKey).update(String(rank)).digest("base64url");
+  return Buffer.from(rank + "." + tag).toString("base64url");
+}
+
+export function cursorPage(snapshot: Retained, token: string): Result<number, AssetLoadError> {
+  const rank = Number(Buffer.from(token, "base64url").toString().split(".")[0]);
+  const index = (rank + 1) / ASSET_PAGE_SIZE;
+  return Number.isSafeInteger(index) && index >= 0 && cursor(snapshot, index) === token ? ok(index) : err(stale);
+}
+
 export function pages(snapshot: Retained, start: number, count: number, dictionary: Record<string, AssetRow>,
-  sources = snapshot.response.sources): AssetWireSnapshotV2 {
-  const { response, execution, orderRevision, rows, cursors } = snapshot;
-  const end = Math.min(cursors.length, start + count);
-  const pages = cursors.slice(start, end).map((cursor, offset) => {
+  sources = snapshot.response.sources): Result<AssetWireSnapshotV2, AssetLoadError> {
+  const { response, execution, orderRevision, rows, indexed } = snapshot;
+  const length = indexed?.length ?? rows.length;
+  const pageCount = Math.max(1, Math.ceil(length / ASSET_PAGE_SIZE));
+  if (start >= pageCount) return err(stale);
+  const end = Math.min(pageCount, start + count);
+  const from = start * ASSET_PAGE_SIZE, to = Math.min(length, end * ASSET_PAGE_SIZE);
+  const batch = indexed ? indexed.range(from, to) : ok(rows.slice(from, to));
+  if (batch.kind === "error") return batch;
+  const pages = Array.from({ length: end - start }, (_, offset) => {
     const index = start + offset;
-    const refs = rowRefs(snapshot, rows.slice(index * ASSET_PAGE_SIZE, (index + 1) * ASSET_PAGE_SIZE), dictionary);
-    return { index, cursor, refs };
+    const refs = rowRefs(snapshot, batch.value.slice(offset * ASSET_PAGE_SIZE, (offset + 1) * ASSET_PAGE_SIZE), dictionary);
+    return { index, cursor: cursor(snapshot, index), refs };
   });
-  return { ...response, version: 2, execution, orderRevision, sources, pages, exhausted: !cursors[end],
+  return ok({ ...response, version: 2, execution, orderRevision, sources, pages, exhausted: end === pageCount,
     policy: { pageSize: ASSET_PAGE_SIZE, bootstrapPages: ASSET_BOOTSTRAP_PAGES[response.query.view], lookaheadPages: ASSET_LOOKAHEAD_PAGES },
-    nextCursor: cursors[end] ? some(cursors[end]) : none(), previousCursor: cursors[start - 1] ? some(cursors[start - 1]) : none() };
+    nextCursor: end < pageCount ? some(cursor(snapshot, end)) : none(), previousCursor: start ? some(cursor(snapshot, start - 1)) : none() });
 }
 
 /** The client supplies the leading identity, surviving successors, then predecessors in preference order. */
-export function anchorPage(rows: AssetRow[], anchors: string[]): number {
+export function anchorPage({ rows, indexed }: Retained, anchors: string[]): Result<number, AssetLoadError> {
+  if (indexed) {
+    const rank = indexed.anchor(anchors);
+    return rank.kind === "error" ? rank : ok(Math.floor(rank.value / ASSET_PAGE_SIZE));
+  }
   const positions = new Map(rows.map((row, index) => [row.identity.address.toLowerCase(), index]));
   for (const address of anchors) {
     const index = positions.get(address.toLowerCase());
-    if (index !== undefined) return Math.floor(index / ASSET_PAGE_SIZE);
+    if (index !== undefined) return ok(Math.floor(index / ASSET_PAGE_SIZE));
   }
-  return 0;
+  return ok(0);
 }

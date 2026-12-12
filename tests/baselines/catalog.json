@@ -2,19 +2,24 @@
   "version": 1,
   "files": [
     "aggregation.test",
+    "approved-vault-assets.test",
     "asset-contracts.test",
     "asset-load-v2.test",
     "asset-load.test",
     "backend.test",
     "catalog.test",
+    "clanker-index.test",
     "client.test",
     "cstocks.test",
     "deployment-selection.test",
     "exhaustive.test",
     "fusion-images.test",
+    "indexed-pages.test",
     "native-aggregation.test",
     "refresh.test",
     "registry.test",
+    "route-discovery.test",
+    "route-sweep.test",
     "standalone-http.test"
   ],
   "cases": [
@@ -28,6 +33,13 @@
     {
       "file": "aggregation.test",
       "name": "a partial stock response keeps fresh fields, ages missing marks and expires old values in load V2",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "aggregation.test",
+      "name": "approved Clanker identities remain selectable when the provider fails without creating a market mark or rank",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -118,6 +130,13 @@
     },
     {
       "file": "aggregation.test",
+      "name": "one local discovery scope pages both vault registries at the same head and retains factory ownership",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "aggregation.test",
       "name": "provider normalization retains zero volume and unpriced launch absence",
       "nesting": 0,
       "skip": false,
@@ -154,6 +173,34 @@
     {
       "file": "aggregation.test",
       "name": "zero backing is observed, zero share supply does not fabricate NAV",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "approved-vault-assets.test",
+      "name": "v5 approved identities remain available with partial coverage during a Clanker outage",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "approved-vault-assets.test",
+      "name": "v5 exact lookup checks only the requested approved identity and never fabricates market data",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "approved-vault-assets.test",
+      "name": "v5 vault discovery excludes non-Clanker routes, unregistered tokens and replaced blocks",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "approved-vault-assets.test",
+      "name": "v5 vault discovery fills a Clanker gap without altering provider observations or Trending",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -251,7 +298,7 @@
     },
     {
       "file": "asset-load-v2.test",
-      "name": "v2 ignores rolling Bankr fetch windows and delivers only the corrected row with its current intervals",
+      "name": "v2 ignores rolling Clanker fetch windows and delivers only the corrected row with its current intervals",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -419,7 +466,7 @@
     },
     {
       "file": "backend.test",
-      "name": "adapter preserves legitimate zero, unpriced sentinel, measurement absence and short window coverage",
+      "name": "adapter preserves legitimate zero, unpriced observations, measurement absence and short window coverage",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -455,6 +502,13 @@
     {
       "file": "backend.test",
       "name": "handler and shared decoder distinguish empty, partial empty, cached outage and uncached outage",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "backend.test",
+      "name": "independent Clanker evidence preserves a BNKR ticker without a retired provider read",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -588,6 +642,62 @@
     {
       "file": "catalog.test",
       "name": "zero price and full uint256 supply round trip without loss",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "clanker-index.test",
+      "name": "Base receipt logs identify the emitter, token, and legacy LP positions without counting presale reservations",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "clanker-index.test",
+      "name": "Base RPC rejects noncanonical receipts, wrong chains, and inconclusive block reconciliation",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "clanker-index.test",
+      "name": "Clanker launch validation rejects altered, removed, mismatched and noncanonical events but keeps unreadable labels",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "clanker-index.test",
+      "name": "discovery prioritizes the fork's launches and preserves anchors and explicit newest ordering",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "clanker-index.test",
+      "name": "exact discovery shares in-flight hints, ignores unrelated records, respects throttling and serves saved evidence",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "clanker-index.test",
+      "name": "Indexed search handles literal substrings, aliases and revision-pinned navigation across 100,000 identities",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "clanker-index.test",
+      "name": "SQLite preserves explicit gaps and retry counts across restart, commits atomically, and rejects replaced revisions",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "clanker-index.test",
+      "name": "Worker learns the Base RPC cap, keeps a gap during an outage, and rewinds a replaced canonical block",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -838,6 +948,34 @@
       "todo": false
     },
     {
+      "file": "indexed-pages.test",
+      "name": "All interleaves unique owners, uses ranked observations and preserves approved identities and Trending",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "indexed-pages.test",
+      "name": "indexed lookup works during outages and failed continuations can retry without skipping a page",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "indexed-pages.test",
+      "name": "indexed v2 pages pin 100,000 launches, search past 20,000 and recover a deep anchor after restart",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "indexed-pages.test",
+      "name": "recent route candidates lead discovery once without overriding explicit sorts, search or eligibility",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
       "file": "native-aggregation.test",
       "name": "bundle default factory ordering stays explicit and an embedded index cannot hide a malformed sibling",
       "nesting": 0,
@@ -846,7 +984,7 @@
     },
     {
       "file": "native-aggregation.test",
-      "name": "configured native, legacy and deposit factories keep distinct scopes with an embedded or sibling index",
+      "name": "configured native and deposit factories keep distinct scopes with an embedded or sibling index",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -916,6 +1054,13 @@
     },
     {
       "file": "registry.test",
+      "name": "a malformed stored event invalidates its window and subsequent coverage",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "registry.test",
       "name": "a previously blocked provider never delays the independent five-second registry refresh",
       "nesting": 0,
       "skip": false,
@@ -931,6 +1076,13 @@
     {
       "file": "registry.test",
       "name": "configured valuation cadence gives twenty seconds refresh allowance before canonical prices become stale",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "registry.test",
+      "name": "durable registry resumes each factory at the first gap and decodes stored creation logs again",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -987,6 +1139,90 @@
     {
       "file": "registry.test",
       "name": "registry rewinds to a surviving checkpoint and rejects stale interior logs",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "registry.test",
+      "name": "registry subdivides saturated ranges and returns every registration above 20,000",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "registry.test",
+      "name": "restart rewinds replaced registry checkpoints and drops orphaned entries before resuming",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "route-discovery.test",
+      "name": "a V0 position attests the exact USDC path and verifies a sale of the purchased amount",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "route-discovery.test",
+      "name": "missing evidence, substituted V3 pools and insufficient liquidity never reach a sale",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "route-discovery.test",
+      "name": "sale failures and zero net proceeds differ from RPC outages, post-fork assets and replaced blocks",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "route-discovery.test",
+      "name": "V4 only accepts the reviewed locker hook and inverts its WETH bridge for an exact-input sale",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "route-sweep.test",
+      "name": "block replacement and an index rewind discard candidates including in-flight discoveries",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "route-sweep.test",
+      "name": "one pending discovery blocks overlapping probes and drains on shutdown",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "route-sweep.test",
+      "name": "only successful probes are promoted, transient retries back off and expire",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "route-sweep.test",
+      "name": "the sweep advances beyond the most recent launch page and bounds the candidate snapshot",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "route-sweep.test",
+      "name": "the sweep prioritizes exact then visible indexed launches and skips unverified, duplicate and post-fork hints",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "standalone-http.test",
+      "name": "route checks accept local identities only and report when the verifier is disabled",
       "nesting": 0,
       "skip": false,
       "todo": false

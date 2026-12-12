@@ -1,3 +1,4 @@
+import { indexedFork, indexedForkBlock } from "./indexedFork";
 import { err, hashSchema, none, ok, some, type ExecutionContext, type Result } from "@fusion/catalog-contracts";
 import { createAssetCollection, REGISTRY_TTL_MS, withinDeadline, type CollectionRead } from "./collection";
 import { loadReadDeployments, type ReadDeployment } from "./deployment";
@@ -5,8 +6,9 @@ import { createNativeFusionReader } from "./native";
 import { createFusionReader, rpcProvider, type FusionCollection } from "./fusion";
 import { createImageReader } from "./images";
 import { publicRegistry, VALUATION_INTERVAL_MS } from "./registration";
+import { approvedVaultClankerAssets } from "./approvedVaultAssets";
 
-type Origin = { chainId: bigint; number: number; hash: string | null };
+type Origin = { chainId: bigint; number: number; hash: string | null; sourceBlock?: typeof indexedForkBlock };
 type ConfiguredFork = { hash: string; read: CollectionRead };
 
 /** Resolve the fork before publishing even provider-only rows. A replacement origin
@@ -26,7 +28,7 @@ export function forkScopedCollection(deployment: { chainId: number; deploymentBl
     }
     if (current?.hash === origin.hash) return;
     const execution: ExecutionContext = { kind: "fork", chainId: deployment.chainId, sourceChainId: 8453,
-      instanceId: deployment.deploymentId + ":" + origin.hash, forkBlock: { number: String(origin.number), hash: origin.hash } };
+      instanceId: deployment.deploymentId + ":" + origin.hash, forkBlock: origin.sourceBlock ?? { number: String(origin.number), hash: origin.hash } };
     current = { hash: origin.hash, read: create(execution) };
   }
   async function ensureCurrent() {
@@ -36,13 +38,13 @@ export function forkScopedCollection(deployment: { chainId: number; deploymentBl
     }
     if (probe) await probe;
   }
-  return async (scope, sources, addresses) => {
+  return async (scope, sources, addresses, allowMissingClanker) => {
     if (scope.chainId !== 8453 || scope.deploymentId !== deployment.deploymentId) return err({ code: "UNSUPPORTED_DEPLOYMENT" });
     await ensureCurrent();
     const instance = current;
     if (!instance) return err({ code: "ASSETS_UNAVAILABLE", sources: (sources ?? ["fusion", "clanker", "stocks"]).map(source => ({
       source, status: "unavailable", reason: some("upstream-failure"), fetchedAtMs: none(), enumeration: "unknown", refresh: "idle" })) });
-    const result = await instance.read(scope, sources, addresses);
+    const result = await instance.read(scope, sources, addresses, allowMissingClanker);
     await ensureCurrent();
     return instance === current ? result : err({ code: "STALE_CURSOR" });
   };
@@ -66,12 +68,12 @@ export function activeRegistry(read: CollectionRead, deploymentId: string, now =
     }, REGISTRY_TTL_MS);
     timer.unref();
   }
-  return (requested, sources, addresses) => {
+  return (requested, sources, addresses, allowMissingClanker) => {
     if (requested.chainId === scope.chainId && requested.deploymentId === deploymentId && (!sources || sources.includes("fusion"))) {
       activeUntil = now() + 30_000;
       schedule();
     }
-    return read(requested, sources, addresses);
+    return read(requested, sources, addresses, allowMissingClanker);
   };
 }
 
@@ -109,15 +111,25 @@ function configuredReader(deployment: ReadDeployment, env: NodeJS.ProcessEnv, in
   };
   const validateFusion = (collection: FusionCollection) => withinDeadline(validate(collection), AbortSignal.timeout(1_000), false);
   const create = (execution: ExecutionContext) => {
+    const storage = env.CLANKER_INDEX_FILE && env.CLANKER_INDEX_FILE !== ":memory:"
+      ? { file: env.CLANKER_INDEX_FILE + ".fusion.sqlite", chainId: manifest.chainId } : undefined;
     const reader = deployment.kind === "deposit"
-      ? createFusionReader(deployment.manifest, provider, Date.now, images)
-      : createNativeFusionReader(deployment.manifest, provider, Date.now, deployment.approved, images);
-    return createAssetCollection([{ deploymentId, chainId: 8453, execution, validateFusion, fusionFreshnessMs: intervalMs + 20_000, fusion: publicRegistry(reader, validateFusion, Date.now, 500, intervalMs) }]);
+      ? createFusionReader(deployment.manifest, provider, Date.now, images, storage)
+      : createNativeFusionReader(deployment.manifest, provider, Date.now, deployment.approved, images, storage);
+    const approvedClanker = deployment.kind === "deposit" && deployment.manifest.executionVersion === 5
+      ? approvedVaultClankerAssets(deployment.manifest, execution, provider) : undefined;
+    return createAssetCollection([{ deploymentId, chainId: 8453, execution, validateFusion, approvedClanker,
+      fusionFreshnessMs: intervalMs + 20_000, fusion: publicRegistry(reader, validateFusion, Date.now, 500, intervalMs) }]);
   };
   const read = manifest.chainId === 8453 ? create({ kind: "source-chain" }) :
     forkScopedCollection({ chainId: manifest.chainId, deploymentBlock: manifest.deploymentBlock, deploymentId }, async () => {
-      const [network, origin] = await Promise.all([provider.getNetwork(), provider.getBlock(manifest.deploymentBlock)]);
-      return origin ? { chainId: network.chainId, number: origin.number, hash: origin.hash } : undefined;
+      const indexed = deployment.kind === "deposit" && deployment.manifest.executionVersion === 5 &&
+        deployment.manifest.routePolicyVersion === 1;
+      const [network, origin, pin] = await Promise.all([provider.getNetwork(), provider.getBlock(manifest.deploymentBlock),
+        indexed ? provider.getBlock(indexedFork.number) : undefined]);
+      if (!origin || (indexed && pin?.hash !== indexedFork.hash)) return;
+      return { chainId: network.chainId, number: origin.number, hash: origin.hash,
+        ...(indexed && { sourceBlock: indexedForkBlock }) };
     }, create);
   return activeRegistry(read, deploymentId);
 }
@@ -127,7 +139,7 @@ export function createConfiguredCollection(env: NodeJS.ProcessEnv = process.env)
   const interval = valuationInterval(env.FUSION_VALUATION_INTERVAL_MS);
   let initialize: ReturnType<typeof loadReadDeployments> | undefined;
   const readers = new Map<string, CollectionRead>();
-  return async (scope, sources, addresses) => {
+  return async (scope, sources, addresses, allowMissingClanker) => {
     if (interval.kind === "error" || scope.chainId !== 8453) return err({ code: "UNSUPPORTED_DEPLOYMENT" });
     let read = readers.get(scope.deploymentId);
     if (!read) {
@@ -142,6 +154,6 @@ export function createConfiguredCollection(env: NodeJS.ProcessEnv = process.env)
       read = readers.get(scope.deploymentId) ?? configuredReader(active, env, interval.value);
       readers.set(scope.deploymentId, read);
     }
-    return read(scope, sources, addresses);
+    return read(scope, sources, addresses, allowMissingClanker);
   };
 }

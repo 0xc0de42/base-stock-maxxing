@@ -13,7 +13,7 @@ function unavailable(sources: AssetSource[]) {
 }
 
 export async function installAssetLoadFixture(page: Page, origin: string, external: readonly CatalogRow[]) {
-  const read: CollectionRead = async (scope, requested = ['fusion', 'clanker', 'bankr', 'stocks']) => {
+  const read: CollectionRead = async (scope, requested = ['fusion', 'clanker', 'stocks']) => {
     const query = assetDestinationQuery(scope, 'fusion');
     try {
       const response = await fetch(new URL('/api/v1/load', origin), {

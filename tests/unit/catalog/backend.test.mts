@@ -21,7 +21,7 @@ async function request(handler: ReturnType<typeof createCatalogHandler>, query =
   return decoded.value;
 }
 test("handler and shared decoder distinguish empty, partial empty, cached outage and uncached outage", async () => {
-  for (const sources of [["clanker"], ["clanker", "bankr"]] as CatalogSource[][]) {
+  for (const sources of [["clanker"], ["clanker", "stocks"]] as CatalogSource[][]) {
     let time = 1_800_000_000_000; let failing: CatalogSource[] = [];
     const read: ProviderRead = async source => failing.includes(source) ? err(warning(source)) : ok({ rows: [], next: none(), fetchedAtMs: time });
     const handler = createCatalogHandler(createCatalogService(read, () => time));
@@ -36,7 +36,7 @@ test("handler and shared decoder distinguish empty, partial empty, cached outage
     const unavailable = await request(handler, `${params}&q=uncached`); assert.equal(unavailable.status, 503);
     time += 300_001; assert.equal((await request(handler, params)).status, 503);
     if (sources.length > 1) {
-      failing = ["bankr"];
+      failing = ["stocks"];
       const partial = await request(handler, `${params}&q=partial`); assert.equal(partial.status, 200);
       if (partial.status === 200) { assert.equal(partial.body.page.coverage, "partial"); assert.deepEqual(partial.body.page.rows, []); }
     }
@@ -45,27 +45,27 @@ test("handler and shared decoder distinguish empty, partial empty, cached outage
 test("pagination retains overflow, merges identities rather than symbols, and binds immutable cursors", async () => {
   let time = 1_800_000_000_000;
   const read: ProviderRead = async (source, _query, cursor) => ok({ rows: cursor.kind === "some" ? [candidate(5, source)] :
-    source === "clanker" ? [candidate(1), candidate(2), candidate(3)] : [candidate(1, "bankr"), candidate(4, "bankr")],
-    next: cursor.kind === "some" || source === "bankr" ? none() : some("provider-page-2"), fetchedAtMs: time });
+    source === "clanker" ? [candidate(1), candidate(2), candidate(3)] : [candidate(1, "stocks"), candidate(4, "stocks")],
+    next: cursor.kind === "some" || source === "stocks" ? none() : some("provider-page-2"), fetchedAtMs: time });
   const handler = createCatalogHandler(createCatalogService(read, () => time));
-  let query = "sources=clanker,bankr&limit=1"; const ids: string[] = []; let firstCursor = "";
+  let query = "sources=clanker,stocks&limit=1"; const ids: string[] = []; let firstCursor = "";
   for (let page = 0; page < 8; page++) {
     const response = await request(handler, query); assert.equal(response.status, 200);
     if (response.status !== 200) break;
     ids.push(...response.body.page.rows.map(row => row.identity.address));
-    if (page === 0) assert.deepEqual(response.body.page.rows[0]?.provenance, ["clanker", "bankr"]);
+    if (page === 0) assert.deepEqual(response.body.page.rows[0]?.provenance, ["stocks", "clanker"]);
     const next = response.body.page.nextCursor; if (next.kind === "none") break;
     if (!firstCursor) firstCursor = next.value;
-    query = `sources=clanker,bankr&limit=1&cursor=${next.value}`;
+    query = `sources=clanker,stocks&limit=1&cursor=${next.value}`;
   }
   assert.equal(ids.length, 5); assert.equal(new Set(ids).size, 5);
   assert.equal(ids[1], candidate(4).row.identity.address, "one-row discovery pages rotate sources");
   for (const changed of ["q=changed", "sort=newest", "limit=2", "sources=clanker"]) {
-    const params = new URLSearchParams(`sources=clanker,bankr&limit=1&cursor=${firstCursor}`);
+    const params = new URLSearchParams(`sources=clanker,stocks&limit=1&cursor=${firstCursor}`);
     const change = new URLSearchParams(changed); change.forEach((value, key) => params.set(key, value));
     assert.equal((await request(handler, params.toString())).status, 409);
   }
-  time += 300_001; assert.equal((await request(handler, `sources=clanker,bankr&limit=1&cursor=${firstCursor}`)).status, 409);
+  time += 300_001; assert.equal((await request(handler, `sources=clanker,stocks&limit=1&cursor=${firstCursor}`)).status, 409);
 });
 test("query validation and concurrent request coalescing", async () => {
   let calls = 0;
@@ -84,19 +84,20 @@ test("filtering cannot leak unrelated rows and newest orders available candidate
   const newest = await request(handler, "sources=clanker&sort=newest");
   if (newest.status === 200) assert.deepEqual(newest.body.page.rows.map(row => row.name), ["Token 1", "Token 2", "Token 3"]);
 });
-const bankr = { chain: "base", provider: "bankr_v4", tokenAddress: "0x1111111111111111111111111111111111111111", poolId: `0x${"ab".repeat(32)}`,
-  symbol: "ZERO", name: "Zero", deployedAt: "2026-01-01T00:00:00Z", market: { priceUsd: 0, marketCapUsd: 0, volume24hUsd: 0 } };
-test("adapter preserves legitimate zero, unpriced sentinel, measurement absence and short window coverage", () => {
+const launch = { chain_id: 8453, factory_address: "0xE85A59c628F7d27878ACeB4bf3b35733630083a9", type: "clanker_v4",
+  contract_address: "0x1111111111111111111111111111111111111111", symbol: "ZERO", name: "Zero", deployed_at: "2026-01-01T00:00:00Z",
+  related: { market: { priceUsd: 0, marketCap: 0, volume24h: 0 } } };
+test("adapter preserves legitimate zero, unpriced observations, measurement absence and short window coverage", () => {
   const fetched = Date.parse("2026-01-01T01:00:00Z");
-  const zero = decodeCandidate("bankr", bankr, fetched); assert.equal(zero.kind, "ok");
+  const zero = decodeCandidate("clanker", launch, fetched); assert.equal(zero.kind, "ok");
   if (zero.kind === "ok") {
     assert.equal(zero.value.row.price.status, "available");
     const volume = zero.value.row.volume; assert.equal(volume.status, "available");
     if (volume.status === "available") { assert.equal(volume.value.amount, 0); assert.equal(volume.value.interval.coverage, "partial"); assert.deepEqual(volume.context.measuredAtMs, none()); assert.equal(volume.context.fetchedAtMs, fetched); }
   }
-  const unpriced = decodeCandidate("bankr", { ...bankr, market: { priceUsd: null, marketCapUsd: null, volume24hUsd: 0 } }, fetched);
+  const unpriced = decodeCandidate("clanker", { ...launch, related: { market: { priceUsd: null, marketCap: null, volume24h: null } } }, fetched);
   assert.equal(unpriced.kind, "ok"); if (unpriced.kind === "ok") assert.equal(unpriced.value.row.volume.status, "unavailable");
-  const historicalVolume = decodeCandidate("bankr", { ...bankr, market: { priceUsd: null, marketCapUsd: null, volume24hUsd: 25 } }, fetched);
+  const historicalVolume = decodeCandidate("clanker", { ...launch, related: { market: { priceUsd: null, marketCap: null, volume24h: 25 } } }, fetched);
   assert.equal(historicalVolume.kind, "ok");
   if (historicalVolume.kind === "ok") {
     assert.equal(historicalVolume.value.row.price.status, "unavailable");
@@ -104,27 +105,27 @@ test("adapter preserves legitimate zero, unpriced sentinel, measurement absence 
     assert.equal(volume.status, "available");
     if (volume.status === "available") assert.equal(volume.value.amount, 25);
   }
-  assert.equal(decodeCandidate("bankr", { ...bankr, chain: "ethereum" }, fetched).kind, "error");
+  assert.equal(decodeCandidate("clanker", { ...launch, chain_id: 1 }, fetched).kind, "error");
 });
 test("provider transport honors cached original fetch time, validates payloads and surfaces retry time", async () => {
   let time = 1_800_000_000_000; let calls = 0;
-  const fetcher: typeof fetch = async () => { calls++; return Response.json({ launches: [bankr], nextCursor: null }, { headers: { "cache-control": "max-age=30" } }); };
+  const fetcher: typeof fetch = async () => { calls++; return Response.json({ data: [launch], cursor: null }, { headers: { "cache-control": "max-age=30" } }); };
   const read = createProviderReader(fetcher, () => time);
-  const query = { search: "", sources: ["bankr"] as CatalogSource[], sort: "newest" as const, pageSize: 20, cursor: none<string>() };
-  const first = await read("bankr", query, none()); time += 1000;
-  const cached = await read("bankr", query, none()); assert.equal(calls, 1); assert.deepEqual(cached, first);
+  const query = { search: "", sources: ["clanker"] as CatalogSource[], sort: "newest" as const, pageSize: 20, cursor: none<string>() };
+  const first = await read("clanker", query, none()); time += 1000;
+  const cached = await read("clanker", query, none()); assert.equal(calls, 1); assert.deepEqual(cached, first);
   const limited = createProviderReader(async () => new Response(null, { status: 429, headers: { "retry-after": "3" } }), () => time);
-  assert.deepEqual(await limited("bankr", query, none()), err({ source: "bankr", code: "SOURCE_RATE_LIMITED", retryAtMs: some(time + 3000) }));
-  const malformed = createProviderReader(async () => Response.json({ launches: [null], nextCursor: null }));
-  const invalid = await malformed("bankr", query, none()); assert.equal(invalid.kind, "error"); if (invalid.kind === "error") assert.equal(invalid.error.code, "SOURCE_INVALID_DATA");
-  const truncated = createProviderReader(async () => Response.json({ launches: [bankr] }));
-  const missingContinuation = await truncated("bankr", query, none());
-  assert.equal(missingContinuation.kind, "error");
-  if (missingContinuation.kind === "error") assert.equal(missingContinuation.error.code, "SOURCE_INVALID_DATA");
+  assert.deepEqual(await limited("clanker", query, none()), err({ source: "clanker", code: "SOURCE_RATE_LIMITED", retryAtMs: some(time + 3000) }));
+  const malformed = createProviderReader(async () => Response.json({ data: [null], cursor: null }));
+  const invalid = await malformed("clanker", query, none()); assert.equal(invalid.kind, "error"); if (invalid.kind === "error") assert.equal(invalid.error.code, "SOURCE_INVALID_DATA");
+  const truncated = createProviderReader(async () => Response.json({ data: [launch], partial: true }));
+  const partialPage = await truncated("clanker", query, none());
+  assert.equal(partialPage.kind, "error");
+  if (partialPage.kind === "error") assert.equal(partialPage.error.code, "SOURCE_INVALID_DATA");
 });
 test("Clanker and stock fixtures retain provider provenance and missing metrics", () => {
   const fetched = Date.parse("2026-01-01T12:00:00Z"), measured = "2026-01-01T11:00:00Z";
-  const clanker = decodeCandidate("clanker", { chain_id: 8453, contract_address: bankr.tokenAddress,
+  const clanker = decodeCandidate("clanker", { chain_id: 8453, contract_address: launch.contract_address,
     factory_address: "0xE85A59c628F7d27878ACeB4bf3b35733630083a9", type: "clanker_v4", name: "Clanker", symbol: "CLANK",
     related: { market: { priceUsd: 0, volume24h: 0, marketDataUpdatedAt: measured, priceChangePercent24h: -2 } } }, fetched);
   assert.equal(clanker.kind, "ok");
@@ -150,11 +151,11 @@ test("filtered provider continuations are scanned before declaring a complete em
 
 test("an unavailable source cannot sustain empty pagination and refresh can recover it", async () => {
   let time = 1_800_000_000_000;
-  let bankrFailed = true;
-  const read: ProviderRead = async source => source === "bankr" && bankrFailed ? err(warning(source)) :
-    ok({ rows: source === "clanker" ? [candidate(1), candidate(2)] : [candidate(3, "bankr")], next: none(), fetchedAtMs: time });
+  let stocksFailed = true;
+  const read: ProviderRead = async source => source === "stocks" && stocksFailed ? err(warning(source)) :
+    ok({ rows: source === "clanker" ? [candidate(1), candidate(2)] : [candidate(3, "stocks")], next: none(), fetchedAtMs: time });
   const handler = createCatalogHandler(createCatalogService(read, () => time));
-  const query = "sources=clanker,bankr&limit=1";
+  const query = "sources=clanker,stocks&limit=1";
   const first = await request(handler, query);
   assert.equal(first.status, 200);
   if (first.status !== 200 || first.body.page.nextCursor.kind !== "some") return assert.fail("Expected buffered continuation");
@@ -170,16 +171,16 @@ test("an unavailable source cannot sustain empty pagination and refresh can reco
   assert.deepEqual(empty.body.page.rows, []);
   assert.deepEqual(empty.body.page.nextCursor, none());
   assert.equal(empty.body.page.coverage, "partial");
-  bankrFailed = false; time += 11_000;
+  stocksFailed = false; time += 11_000;
   const recovered = await request(handler, query);
   assert.equal(recovered.status, 200);
   if (recovered.status === 200) {
     assert.equal(recovered.body.page.coverage, "complete");
     const next = recovered.body.page.nextCursor;
-    if (next.kind !== "some") return assert.fail("Expected recovered Bankr rows");
+    if (next.kind !== "some") return assert.fail("Expected recovered stock rows");
     const continued = await request(handler, `${query}&cursor=${next.value}`);
     assert.equal(continued.status, 200);
-    if (continued.status === 200) assert.ok(continued.body.page.rows.some(row => row.provenance.includes("bankr")));
+    if (continued.status === 200) assert.ok(continued.body.page.rows.some(row => row.provenance.includes("stocks")));
   }
 });
 
@@ -225,12 +226,12 @@ test("a failed provider continuation terminates an empty partial page", async ()
   const read: ProviderRead = async (source, _query, cursor) => {
     if (source === "clanker") return ok({ rows: [], next: none(), fetchedAtMs: Date.now() });
     return cursor.kind === "some" ? err(warning(source)) :
-      ok({ rows: [candidate(1, source)], next: some("bankr-next"), fetchedAtMs: Date.now() });
+      ok({ rows: [candidate(1, source)], next: some("stocks-next"), fetchedAtMs: Date.now() });
   };
   const handler = createCatalogHandler(createCatalogService(read));
-  const query = "sources=clanker,bankr&limit=1";
+  const query = "sources=clanker,stocks&limit=1";
   const first = await request(handler, query);
-  if (first.status !== 200 || first.body.page.nextCursor.kind !== "some") return assert.fail("Expected viable Bankr continuation");
+  if (first.status !== 200 || first.body.page.nextCursor.kind !== "some") return assert.fail("Expected viable stock continuation");
   const failed = await request(handler, `${query}&cursor=${first.body.page.nextCursor.value}`);
   assert.equal(failed.status, 200);
   if (failed.status === 200) {
@@ -241,7 +242,7 @@ test("a failed provider continuation terminates an empty partial page", async ()
 });
 
 test("mixed Clanker deployment pages retain admitted rows and the upstream continuation", async () => {
-  const valid = { chain_id: 8453, contract_address: bankr.tokenAddress,
+  const valid = { chain_id: 8453, contract_address: launch.contract_address,
     factory_address: "0xE85A59c628F7d27878ACeB4bf3b35733630083a9", type: "clanker_v4", name: "Supported", symbol: "YES" };
   const unsupported = { ...valid, factory_address: "0x2222222222222222222222222222222222222222", type: "future_factory" };
   const query = { search: "", sources: ["clanker"] as CatalogSource[], sort: "newest" as const, pageSize: 20, cursor: none<string>() };
@@ -268,9 +269,9 @@ test("USD supply valuation survives provider, handler, client and legacy minimum
   const { createCatalogClient } = await import("../../../frontend/src/fusion/catalog/snapshot-client.ts");
   const { catalogRowToAsset } = await import("../../../frontend/src/fusion/catalog/projection.ts");
   const { pickerRows } = await import("../../../frontend/src/fusion/catalog/selection.ts");
-  const query = { search: "", sources: ["bankr"] as CatalogSource[], sort: "provider-ranking" as const, pageSize: 20, cursor: none<string>() };
+  const query = { search: "", sources: ["clanker"] as CatalogSource[], sort: "provider-ranking" as const, pageSize: 20, cursor: none<string>() };
   for (const value of [0, 5_000_000, null]) {
-    const provider = createProviderReader(async () => Response.json({ launches: [{ ...bankr, market: { ...bankr.market, marketCapUsd: value } }], nextCursor: null }), () => now, () => {});
+    const provider = createProviderReader(async () => Response.json({ data: [{ ...launch, related: { market: { ...launch.related.market, marketCap: value } } }], cursor: null }), () => now, () => {});
     const handler = createCatalogHandler(createCatalogService(provider, () => now));
     const client = createCatalogClient(async (input, init) => handler(new Request(new URL(String(input), "http://localhost"), init)));
     const result = await client.read(query, new AbortController().signal);
@@ -280,11 +281,11 @@ test("USD supply valuation survives provider, handler, client and legacy minimum
     assert.equal(row.supplyValueUsd.status, value === null ? "unavailable" : "available");
     const asset = catalogRowToAsset(row);
     assert.equal(asset.catalogMetrics?.supplyValueUsd, value ?? undefined);
-    assert.equal(pickerRows("bankr", [asset], [], [], "", { groups: [], minCap: 1_000_000, gainers: false, eligibleOnly: false }, now).length, value === 5_000_000 ? 1 : 0);
+    assert.equal(pickerRows("clanker", [asset], [], [], "", { groups: [], minCap: 1_000_000, gainers: false, eligibleOnly: false }, now).length, value === 5_000_000 ? 1 : 0);
   }
-  const malformed = decodeCandidate("bankr", { ...bankr, market: { marketCapUsd: "100" } }, now);
+  const malformed = decodeCandidate("clanker", { ...launch, related: { market: { marketCap: "100" } } }, now);
   assert.equal(malformed.kind, "error");
-  const clanker = decodeCandidate("clanker", { chain_id: 8453, contract_address: bankr.tokenAddress,
+  const clanker = decodeCandidate("clanker", { chain_id: 8453, contract_address: launch.contract_address,
     factory_address: "0xE85A59c628F7d27878ACeB4bf3b35733630083a9", type: "clanker_v4",
     related: { market: { marketCap: 123, marketDataUpdatedAt: "2026-01-01T00:00:00Z" } } }, now);
   assert.equal(clanker.kind, "ok");
@@ -296,15 +297,15 @@ test("USD supply valuation survives provider, handler, client and legacy minimum
 
 test("live Clanker fields retain creator, launch and all provider windows without inventing complete history", async () => {
   const fetched = Date.parse("2026-12-10T12:00:00Z");
-  const payload = { chain_id: 8453, contract_address: bankr.tokenAddress,
+  const payload = { chain_id: 8453, contract_address: launch.contract_address,
     factory_address: "0xE85A59c628F7d27878ACeB4bf3b35733630083a9", type: "clanker_v4", name: "Live shape", symbol: "LIVE",
-    admin: bankr.tokenAddress, msg_sender: "0x2222222222222222222222222222222222222222", deployed_at: "2026-12-10T10:00:00Z",
+    admin: launch.contract_address, msg_sender: "0x2222222222222222222222222222222222222222", deployed_at: "2026-12-10T10:00:00Z",
     related: { market: { priceUsd: 0, volume24h: 0, marketCap: 0, marketDataUpdatedAt: "2026-12-10T12:00:00Z",
       priceChangePercent1h: 0, priceChangePercent4h: -4, priceChangePercent12h: 12, priceChangePercent24h: 24 } } };
   const result = decodeCandidate("clanker", payload, fetched);
   if (result.kind !== "ok") return assert.fail("Representative live shape must decode");
   const row = result.value.row;
-  assert.deepEqual(row.creator, some(bankr.tokenAddress));
+  assert.deepEqual(row.creator, some(launch.contract_address));
   assert.deepEqual(row.launchedAtMs, some(Date.parse(payload.deployed_at)));
   assert.deepEqual(row.reportedChanges.map(change => change.status === "available" ? change.value : null), [
     { windowHours: 1, amount: 0, unit: "percentage-points", coverage: "unknown" },
@@ -314,7 +315,7 @@ test("live Clanker fields retain creator, launch and all provider windows withou
   ]);
   const { catalogRowToAsset } = await import("../../../frontend/src/fusion/catalog/projection.ts");
   const projected = catalogRowToAsset(row);
-  assert.equal(projected.trending?.creator, bankr.tokenAddress);
+  assert.equal(projected.trending?.creator, launch.contract_address);
   assert.equal(projected.trending?.createdAt, "2026-12-10T10:00:00.000Z");
   assert.equal(projected.change, undefined, "Partial provider claims cannot become fixed-day returns");
   assert.equal(projected.trending?.changes, undefined);
@@ -337,14 +338,27 @@ test("live Clanker fields retain creator, launch and all provider windows withou
     ...[1, 4, 12, 24].map(hours => ({ related: { market: { [`priceChangePercent${hours}h`]: "1" } } }))]) {
     assert.equal(decodeCandidate("clanker", { ...payload, ...patch }, fetched).kind, "error");
   }
-  const bankrMetadata = decodeCandidate("bankr", { ...bankr, launcher: bankr.tokenAddress }, fetched);
-  if (bankrMetadata.kind !== "ok") return assert.fail("Bankr launcher metadata must decode");
-  assert.deepEqual(bankrMetadata.value.row.creator, some(bankr.tokenAddress));
-  assert.deepEqual(bankrMetadata.value.row.launchedAtMs, some(Date.parse(bankr.deployedAt)));
   const stocks = readCStocks();
   assert.equal(stocks.kind, "ok");
   const stock = stocks.value.rows[0].row;
   assert.equal(stock.price.status, "unavailable");
   assert.deepEqual(stock.reportedChanges, []);
   assert.deepEqual(stock.launchedAtMs, none(), "First mint is not a provider deployment timestamp");
+});
+
+test("independent Clanker evidence preserves a BNKR ticker without a retired provider read", async () => {
+  const calls: URL[] = [];
+  const provider = createProviderReader(async input => {
+    calls.push(new URL(input instanceof Request ? input.url : input));
+    return Response.json({ data: [{ ...launch, symbol: "BNKR" }], cursor: null });
+  });
+  const handler = createCatalogHandler(createCatalogService(provider));
+  assert.equal((await request(handler, "sources=clanker,bankr")).status, 400);
+  for (const search of ["BNKR", launch.contract_address]) {
+    const response = await request(handler, `sources=clanker&q=${search}`);
+    if (response.status !== 200) assert.fail("Expected a Clanker lookup");
+    assert.deepEqual(response.body.page.rows.map(row => [row.symbol, row.provenance]), [["BNKR", ["clanker"]]]);
+  }
+  assert.deepEqual(calls.map(url => [url.origin, url.searchParams.get("q")]),
+    [["https://www.clanker.world", "BNKR"], ["https://www.clanker.world", launch.contract_address]]);
 });

@@ -1,6 +1,7 @@
 import { createIdentityReader, registeredRows } from "./registration";
 import { createRegistry } from "./registry";
-import { Contract, Interface, encodeBytes32String, id, formatUnits, isAddress, type AbstractProvider } from "ethers";
+import type { RegistryStorage } from "./registryStore";
+import { Contract, Interface, encodeBytes32String, formatUnits, isAddress, type AbstractProvider } from "ethers";
 import { assetRowSchema, err, ok, some, none, type AssetRow, type ExecutionContext } from "@fusion/catalog-contracts";
 import { NATIVE_FACTORY_ABI, NATIVE_VAULT_ABI } from "../../../packages/fusion-read/src/nativeAbi";
 import { decodeExecutionRoute } from "../../../packages/fusion-read/src/executionRoutes";
@@ -50,14 +51,15 @@ export function projectNative(input: Parameters<typeof projectFusion>[0] & { spo
   return assetRowSchema.parse(row);
 }
 /** Public read only. Supports both native factory generations without enabling launch creation. */
-export function createNativeFusionReader(manifest: NativeDeployment, provider: AbstractProvider, now: () => number = Date.now, approved: NativeDeployment[] = [], images: ImageRead = createImageReader({ chainId: manifest.chainId })): FusionRead {
+export function createNativeFusionReader(manifest: NativeDeployment, provider: AbstractProvider, now: () => number = Date.now,
+  approved: NativeDeployment[] = [], images: ImageRead = createImageReader({ chainId: manifest.chainId }), storage?: RegistryStorage): FusionRead {
   const iface = new Interface(NATIVE_FACTORY_ABI), event = iface.getEvent("PortfolioLaunched");
   if (!event) throw new Error("PortfolioLaunched is missing from the factory ABI");
   const scan = createRegistry(provider, manifest.contracts.factory, manifest.deploymentBlock, event.topicHash, log => {
     const parsed = iface.parseLog(log);
     if (!parsed) throw new Error("Invalid factory event");
     return { token: address(parsed.args.token), vault: address(parsed.args.vault), creator: address(parsed.args.creator) };
-  });
+  }, storage);
   const identities = createIdentityReader<{ token: Address; vault: Address; creator: Address }>(manifest.contracts.factory.toLowerCase());
   let nextStart = 0;
   return async (signal = AbortSignal.timeout(20_000), phase) => {

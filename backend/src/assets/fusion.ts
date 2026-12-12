@@ -1,15 +1,18 @@
+import { indexedForkBlock } from "./indexedFork";
 import { createIdentityReader, registeredRows } from "./registration";
-import { createRegistry, type RegistrationPositions } from "./registry";
+import { createRegistry, type RegistrationPosition, type RegistrationPositions } from "./registry";
+import type { RegistryStorage } from "./registryStore";
 import { Contract, Interface, JsonRpcProvider, FetchRequest, formatUnits, isAddress } from "ethers";
 import { assetRowSchema, err, none, ok, some, type AssetRow, type AssetObservationContext, type ExecutionContext, type Result } from "@fusion/catalog-contracts";
-import { INDEX_FACTORY_ABI, INDEX_VAULT_ABI } from "../../../packages/fusion-read/src/indexAbi";
+import { FEE_VAULT_ABI, INDEX_FACTORY_ABI, INDEX_VAULT_ABI } from "../../../packages/fusion-read/src/indexAbi";
 import { decodeExecutionRoute } from "../../../packages/fusion-read/src/executionRoutes";
 import { BASE_POOL_MANAGER, readV4SpotStates, spotRatioForRoute, storedV3Spot } from "../../../packages/fusion-read/src/spot";
+import { readVaultRoute, vaultMarketRatio } from "../../../packages/fusion-read/src/vaultRoutes";
 import type { Address, BlockRef } from "../../../packages/fusion-read/src/types";
 import type { DepositDeployment } from "./deployment";
 import { createImageReader, type ImageRead } from "./images";
 import { missing } from "./normalize";
-export interface FusionReadError { code: "RPC_UNAVAILABLE" | "RPC_INVALID_DATA" | "BLOCK_REPLACED" | "REGISTRY_LIMIT"; }
+export interface FusionReadError { code: "RPC_UNAVAILABLE" | "RPC_INVALID_DATA" | "BLOCK_REPLACED" | "REGISTRY_LIMIT" | "REGISTRY_INVALID" | "REGISTRY_STORAGE"; }
 export interface FusionCollection { checkpoint?: BlockRef; registrationPositions?: RegistrationPositions; rows: AssetRow[]; execution: ExecutionContext; enumeration: "complete" | "partial"; fetchedAtMs: number; }
 export type FusionRead = (signal?: AbortSignal, phase?: "registry" | "metrics") => Promise<Result<FusionCollection, FusionReadError>>;
 const address = (input: unknown): Address => {
@@ -44,7 +47,61 @@ export function rpcProvider(url: string): JsonRpcProvider {
   return new JsonRpcProvider(request, undefined, { batchMaxCount: 20, cacheTimeout: -1 });
 }
 /** Bounded account-independent registry scan, with all calls pinned to one confirmed block. */
-export function createFusionReader(manifest: DepositDeployment, provider: JsonRpcProvider, now: () => number = Date.now, images: ImageRead = createImageReader({ chainId: manifest.chainId })): FusionRead {
+export function createFusionReader(manifest: DepositDeployment, provider: JsonRpcProvider, now: () => number = Date.now,
+  images: ImageRead = createImageReader({ chainId: manifest.chainId }), storage?: RegistryStorage): FusionRead {
+  const deploymentId = manifest.contracts.factory.toLowerCase();
+  const factories = manifest.executionVersion === 5
+    ? [manifest, ...(manifest.previousVaultDeployments ?? []), manifest.previousIndexDeployment].filter(item => item !== undefined)
+    : [manifest];
+  const readers = factories.map(factory => createFactoryReader(factory, provider, now, images, deploymentId, storage));
+  return async (signal = AbortSignal.timeout(20_000), phase) => {
+    try {
+      if (signal.aborted) return err({ code: "RPC_UNAVAILABLE" });
+      if ((await provider.getNetwork()).chainId !== BigInt(manifest.chainId)) return err({ code: "RPC_INVALID_DATA" });
+      const latest = await provider.getBlock("latest");
+      if (!latest?.hash || !Number.isSafeInteger(latest.number) || latest.number < manifest.deploymentBlock) return err({ code: "RPC_INVALID_DATA" });
+      const block = { number: latest.number, hash: latest.hash, timestamp: latest.timestamp };
+      const origin = await provider.getBlock(manifest.deploymentBlock);
+      if (!origin?.hash) return err({ code: "RPC_INVALID_DATA" });
+      const execution: ExecutionContext = manifest.chainId === 8453 ? { kind: "source-chain" } : { kind: "fork", chainId: manifest.chainId, sourceChainId: 8453,
+        instanceId: `${deploymentId}:${origin.hash}`.slice(0, 128), forkBlock:
+          manifest.executionVersion === 5 && manifest.routePolicyVersion === 1
+            ? indexedForkBlock : { number: String(origin.number), hash: origin.hash } };
+      // Resolve one head and one fork identity for the entire discovery snapshot.
+      // Each registry still checks its own wiring and uses its own ABI and scan range.
+      const results = await Promise.all(readers.map(read => read(block, execution, signal, phase)));
+      if (results.length === 1) return results[0];
+      if (results.some(result => result.kind === "error" && result.error.code === "BLOCK_REPLACED")
+        || (await provider.getBlock(block.number))?.hash !== block.hash) return err({ code: "BLOCK_REPLACED" });
+
+      const rows: AssetRow[] = [];
+      const registrationPositions = new Map<string, RegistrationPosition>();
+      const seen = new Set<string>();
+      let enumeration: FusionCollection["enumeration"] = "complete";
+      for (const [i, result] of results.entries()) {
+        if (result.kind === "error") { enumeration = "partial"; continue; }
+        if (result.value.enumeration === "partial") enumeration = "partial";
+        for (const row of result.value.rows) {
+          const key = row.identity.address.toLowerCase();
+          if (seen.has(key) || row.extension.kind !== "fusion") return err({ code: "RPC_INVALID_DATA" });
+          seen.add(key);
+          rows.push({ ...row, extension: { ...row.extension, factory: factories[i].contracts.factory } });
+          const position = result.value.registrationPositions?.get(key);
+          if (position) registrationPositions.set(key, position);
+        }
+      }
+      if (results.every(result => result.kind === "error")) return results[0];
+      return ok({ rows, registrationPositions, enumeration, execution, checkpoint: block, fetchedAtMs: now() });
+    } catch {
+      return err({ code: "RPC_UNAVAILABLE" });
+    }
+  };
+}
+
+function createFactoryReader(manifest: DepositDeployment, provider: JsonRpcProvider, now: () => number,
+  images: ImageRead, deploymentId: string, storage?: RegistryStorage) {
+  const feeVault = manifest.executionVersion === 5;
+  const vaultAbi = feeVault ? FEE_VAULT_ABI : INDEX_VAULT_ABI;
   const factoryInterface = new Interface(INDEX_FACTORY_ABI);
   const event = factoryInterface.getEvent("PortfolioCreated");
   if (!event) throw new Error("PortfolioCreated is missing from the factory ABI");
@@ -52,32 +109,25 @@ export function createFusionReader(manifest: DepositDeployment, provider: JsonRp
     const parsed = factoryInterface.parseLog(log);
     if (!parsed || !same(address(parsed.args.token), address(parsed.args.vault))) throw new Error("Invalid share");
     return { vault: address(parsed.args.vault), creator: address(parsed.args.creator) };
-  });
-  const identities = createIdentityReader<{ vault: Address; creator: Address }>(manifest.contracts.factory.toLowerCase());
+  }, storage);
+  const identities = createIdentityReader<{ vault: Address; creator: Address }>(deploymentId);
   let lastValuationVault: string | undefined;
-  return async (signal = AbortSignal.timeout(20_000), phase) => {
-    const checkBudget = () => { if (signal?.aborted) throw new Error("Registry read budget exhausted"); };
+  return async (block: BlockRef, execution: ExecutionContext, signal: AbortSignal,
+    phase?: "registry" | "metrics"): Promise<Result<FusionCollection, FusionReadError>> => {
+    const checkBudget = () => { if (signal.aborted) throw new Error("Registry read budget exhausted"); };
     try {
-      checkBudget();
-      if ((await provider.getNetwork()).chainId !== BigInt(manifest.chainId)) return err({ code: "RPC_INVALID_DATA" });
-      const latest = await provider.getBlock("latest");
-      if (!latest?.hash || !Number.isSafeInteger(latest.number) || latest.number < manifest.deploymentBlock) return err({ code: "RPC_INVALID_DATA" });
-      const block = { number: latest.number, hash: latest.hash, timestamp: latest.timestamp }, at = { blockTag: block.number };
-      const origin = await provider.getBlock(manifest.deploymentBlock);
-      if (!origin?.hash) return err({ code: "RPC_INVALID_DATA" });
-      const deploymentId = manifest.contracts.factory.toLowerCase();
-      const execution: ExecutionContext = manifest.chainId === 8453 ? { kind: "source-chain" } : { kind: "fork", chainId: manifest.chainId, sourceChainId: 8453,
-        instanceId: `${deploymentId}:${origin.hash}`.slice(0, 128), forkBlock: { number: String(origin.number), hash: origin.hash } };
+      if (block.number < manifest.deploymentBlock) return err({ code: "RPC_INVALID_DATA" });
+      const at = { blockTag: block.number };
       const factory = new Contract(manifest.contracts.factory, INDEX_FACTORY_ABI, provider);
       const [model, version, implementation, settlement, executor] = await Promise.all([factory.issuanceModel(at), factory.executionVersion(at), factory.implementation(at), factory.settlementToken(at), factory.executor(at)]);
-      if (model !== "deposit" || version !== 2n || !same(address(implementation), manifest.contracts.implementation) || !same(address(settlement), manifest.settlementToken) || !same(address(executor), manifest.contracts.executor)) return err({ code: "RPC_INVALID_DATA" });
+      if (model !== manifest.issuanceModel || version !== BigInt(manifest.executionVersion) || !same(address(implementation), manifest.contracts.implementation) || !same(address(settlement), manifest.settlementToken) || !same(address(executor), manifest.contracts.executor)) return err({ code: "RPC_INVALID_DATA" });
       const scanned = await scan(block, signal);
       if (scanned.kind === "error") return scanned;
       const registered = (rows: AssetRow[]) => registeredRows(rows, scanned.value.entries, item => item.vault);
       let { enumeration } = scanned.value;
       if (phase === "registry") {
         const result = await identities(scanned.value.entries, execution, async ({ vault: share, creator }) => {
-          const vault = new Contract(share, INDEX_VAULT_ABI, provider);
+          const vault = new Contract(share, vaultAbi, provider);
           const [registered, mapped, ownFactory, owner, name, symbol, ownExecutor, ownSettlement] = await Promise.all([
             factory.isVault(share, at), factory.vaultOf(share, at), vault.factory(at), vault.creator(at),
             vault.name(at), vault.symbol(at), vault.executor(at), vault.settlementToken(at),
@@ -100,7 +150,7 @@ export function createFusionReader(manifest: DepositDeployment, provider: JsonRp
         const read = (async () => {
           if (await factory.isVault(vaultAddress, at) !== true) throw new Error("Unregistered portfolio");
           checkBudget();
-          const vault = new Contract(vaultAddress, INDEX_VAULT_ABI, provider);
+          const vault = new Contract(vaultAddress, vaultAbi, provider);
           const [name, symbol, creator, rawSupply, assets, ownFactory, ownExecutor, ownSettlement] = await Promise.all([vault.name(at), vault.symbol(at), vault.creator(at), vault.totalSupply(at), vault.constituents(at), vault.factory(at), vault.executor(at), vault.settlementToken(at)]);
           if (!same(address(ownFactory), manifest.contracts.factory) || !same(address(ownExecutor), manifest.contracts.executor) || !same(address(ownSettlement), manifest.settlementToken) || !Array.isArray(assets) || assets.length > 10) throw new Error("Invalid portfolio wiring");
           const supply = uint(rawSupply), values: Array<bigint | undefined> = [];
@@ -114,7 +164,7 @@ export function createFusionReader(manifest: DepositDeployment, provider: JsonRp
               if (await factory.isVault(asset, at) === true) {
                 const nested = await readMarket(asset, nextAncestors);
                 values.push(nested.backing.valued === nested.backing.total && nested.supply > 0n ? amount * nested.backing.amount / nested.supply : undefined);
-              } else {
+              } else if (!feeVault) {
                 checkBudget();
                 const route = decodeExecutionRoute(await vault.executionRoute(asset, at));
                 checkBudget();
@@ -122,8 +172,17 @@ export function createFusionReader(manifest: DepositDeployment, provider: JsonRp
                 const ratio = route.kind === "v3" ? (same(route.tokens[0], manifest.settlementToken) && same(route.tokens[route.tokens.length - 1], asset) ? await storedV3Spot(provider, route, block) : undefined)
                   : spotRatioForRoute(address(manifest.settlementToken), asset, route.pools, await readV4SpotStates(provider, BASE_POOL_MANAGER, route.pools, block));
                 values.push(ratio && ratio.numerator > 0n ? amount * ratio.denominator / ratio.numerator : undefined);
+              } else {
+                const quote = address(manifest.settlementToken);
+                const route = await readVaultRoute(provider, manifest.contracts.factory, manifest.contracts.executor, quote, asset, block);
+                const ratio = route.kind === "index" ? undefined : await vaultMarketRatio(provider, quote, asset, route, block);
+                values.push(ratio && ratio.numerator > 0n ? amount * ratio.denominator / ratio.numerator : undefined);
               }
             } catch { values.push(undefined); }
+          }
+          if (feeVault) {
+            const cash = uint(await vault.cashBalance(at));
+            if (cash) values.push(cash);
           }
           const backing = sumBacking(values);
           const image = await vault.metadataURI(at).then((uri: unknown) => images(uri), () => none<string>());

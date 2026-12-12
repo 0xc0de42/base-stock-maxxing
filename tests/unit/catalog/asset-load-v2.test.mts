@@ -4,7 +4,7 @@ import { createAssetLoadService } from "../../../backend/src/assets/load.js";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  ASSET_DESTINATIONS, assetDestinationQuery, decodeAssetLoadHttpResponseV2, decodeAssetLoadResponseV2, err, none, ok, some,
+  ASSET_DESTINATIONS, assetDestinationQuery, decodeAssetLoadRequestV2, decodeAssetLoadHttpResponseV2, decodeAssetLoadResponseV2, err, none, ok, some,
   type AssetLoadQuery, type AssetLoadRequestV2, type AssetLoadWireResponseV2, type AssetRow, type AssetSource, type AssetSourceHealth,
 } from "@fusion/catalog-contracts";
 import { createAssetLoadServiceV2, type AssetLoadServiceV2 } from "../../../backend/src/assets/loadV2.js";
@@ -58,13 +58,18 @@ async function check(service: AssetLoadServiceV2, snapshot: Awaited<ReturnType<t
 }
 
 test("v2 bootstrap delivers fixed, shared destinations and rejects corrupt dictionaries", async () => {
-  const all = data([...Array.from({ length: 151 }, (_, i) => row(i, "fusion")), row(200), row(201), row(300, "bankr"), row(400, "stocks")]);
+  const all = data([...Array.from({ length: 151 }, (_, i) => row(i, "fusion")), row(200), row(201), row(400, "stocks")]);
   const service = createAssetLoadServiceV2(async () => ok(all));
   const raw = await service(bootstrap);
   if (raw.status !== 200 || raw.body.kind !== "bootstrap") assert.fail();
   type Initial = Extract<AssetLoadWireResponseV2, { kind: "bootstrap" }>;
-  assert.equal(Object.keys(raw.body.dictionary).length, 154);
+  assert.equal(Object.keys(raw.body.dictionary).length, 153);
   assert.equal(raw.body.destinations.selected.status, "local");
+  assert.equal(decodeAssetLoadResponseV2({ ...raw.body, destinations: {
+    ...raw.body.destinations, bankr: { status: "pending" },
+  } }).kind, "error");
+  assert.equal(decodeAssetLoadRequestV2({ version: 2, kind: "query",
+    query: { ...query, filters: { search: "", sources: ["clanker", "bankr"] } } }).kind, "error");
   assert.deepEqual(raw.body.hydration, none());
   for (const name of ASSET_DESTINATIONS) {
     const dest: Initial["destinations"][typeof name] = raw.body.destinations[name];
@@ -104,7 +109,7 @@ test("v2 Trending keeps Clanker ranks and alternates unique cStocks in ticker or
   stocks[3].metadata.symbol = "AAPLc";
   stocks[3].provenance.push("clanker");
   const tokens = Array.from({ length: 53 }, (_, i) => row(i + 1));
-  const current = data([...stocks].reverse().concat(tokens, row(90, "bankr"), row(91, "fusion")));
+  const current = data([...stocks].reverse().concat(tokens, row(91, "fusion")));
   current.clankerRanking = [address(53), address(52), address(84), address(53), ...tokens.slice(0, 51).reverse().map(r => r.identity.address)];
   const service = createAssetLoadServiceV2(async () => ok(current));
   const trending = assetDestinationQuery(scope, "trending");
@@ -126,8 +131,8 @@ test("v2 Trending keeps Clanker ranks and alternates unique cStocks in ticker or
   assert.deepEqual(await search("cStocks"), [stocks[3], stocks[1], stocks[2], stocks[0]]);
   assert.deepEqual(await search(address(81)), [stocks[0]]);
   const stocksQuery = assetDestinationQuery(scope, "stocks");
-  assert.deepEqual((await first(service, stocksQuery)).pages[0].rows, [stocks[3], stocks[1], stocks[2], stocks[0]]);
-  assert.deepEqual((await first(service, { ...stocksQuery, sort: "name" })).pages[0].rows, stocks);
+  assert.deepEqual((await first(service, { ...stocksQuery, sort: "interleaved-discovery" })).pages[0].rows, [stocks[3], stocks[1], stocks[2], stocks[0]]);
+  assert.deepEqual((await first(service, stocksQuery)).pages[0].rows, stocks);
 
   current.rows.reverse();
   assert.equal((await check(service, snapshot, [address(81)])).status, "unchanged");
@@ -160,7 +165,7 @@ test("v2 hydrates delayed sources once, preserving healthy destinations and scop
   let time = 100;
   const service = createAssetLoadServiceV2(async (_scope, sources) => {
     calls.push(String(sources));
-    if (sources?.includes("bankr")) return slow.promise;
+    if (sources?.includes("clanker")) return slow.promise;
     if (sources?.includes("stocks")) return err({ code: "ASSETS_UNAVAILABLE", sources: [{ ...health("stocks"), status: "unavailable" }] });
     return ok(data([row(1, "fusion"), row(2)]));
   }, () => time, { readinessMs: 5, deadlineMs: 2_000 });
@@ -173,11 +178,11 @@ test("v2 hydrates delayed sources once, preserving healthy destinations and scop
   assert.equal(calls.filter(c => c === "fusion").length, 1);
   const request = { version: 2, kind: "hydrate", scope, token: initial.hydration.value.token } as const;
   assert.equal((await service({ ...request, scope: { ...scope, deploymentId: "other" } })).status, 409);
-  slow.resolve(ok(data([row(1, "fusion"), row(2), row(3, "bankr")], "resolved")));
+  slow.resolve(ok(data([row(1, "fusion"), row(2)], "resolved")));
   await new Promise<void>(resolve => setImmediate(resolve));
   const completed = await load(service, request);
   if (completed.kind !== "hydrate") assert.fail();
-  assert.equal(completed.destinations.bankr.status, "ready");
+  assert.equal(completed.destinations.clanker.status, "ready");
   assert.deepEqual(completed.hydration, none());
   assert.deepEqual(completed.destinations.discover, initial.destinations.discover);
   time += SNAPSHOT_TTL_MS;
@@ -299,18 +304,18 @@ test("v2 keeps a 50-row heartbeat small, publishes fresh health and sends only f
   assert.deepEqual(refetched.sources[0].fetchedAtMs, some(time));
 });
 
-function bankrInput(i: number) {
-  return { chain: "base", provider: "bankr_v4", poolId: "0x" + "aa".repeat(32), tokenAddress: address(i), name: "Demo", symbol: "DEMO",
-    market: { priceUsd: 1, marketCapUsd: 100, volume24hUsd: 50, priceChangePercent24h: 5 } };
+function clankerInput(i: number) {
+  return { chain_id: 8453, factory_address: "0xE85A59c628F7d27878ACeB4bf3b35733630083a9", type: "clanker_v4", contract_address: address(i), name: "Demo", symbol: "DEMO",
+    related: { market: { priceUsd: 1, marketCap: 100, volume24h: 50, priceChangePercent24h: 5 } } };
 }
 
-test("v2 ignores rolling Bankr fetch windows and delivers only the corrected row with its current intervals", async t => {
+test("v2 ignores rolling Clanker fetch windows and delivers only the corrected row with its current intervals", async t => {
   let time = 1_750_000_000_000;
   const now = () => time, execution = { kind: "source-chain" } as const;
-  const rows = Array.from({ length: 50 }, (_, i) => bankrInput(i + 1));
+  const rows = Array.from({ length: 50 }, (_, i) => clankerInput(i + 1));
   const read = createAssetCollection([{ ...scope, chainId: 8453, execution,
     fusion: async () => ok({ rows: [], execution, enumeration: "complete", fetchedAtMs: time }) }], async source => {
-    assert.equal(source, "bankr");
+    assert.equal(source, "clanker");
     const candidates = rows.map(input => {
       const result = decodeCandidate(source, input, time);
       if (result.kind === "error") assert.fail(JSON.stringify(result.error));
@@ -319,14 +324,14 @@ test("v2 ignores rolling Bankr fetch windows and delivers only the corrected row
     return ok({ rows: candidates, next: none(), fetchedAtMs: time });
   }, now);
   const service = createAssetLoadServiceV2(read, now);
-  const initial = await first(service, assetDestinationQuery(scope, "bankr"));
+  const initial = await first(service, assetDestinationQuery(scope, "clanker"));
   const addresses = initial.pages[0].rows.map(r => r.identity.address);
   assert.equal(addresses.length, 50);
   assert.deepEqual((await check(service, initial, addresses)).rows, []);
   time += 31_000;
   const beat = await check(service, initial, addresses);
   const bytes = Buffer.byteLength(JSON.stringify(beat));
-  t.diagnostic(`Bankr heartbeat: ${beat.rows.length} rows, ${bytes} bytes`);
+  t.diagnostic(`Clanker heartbeat: ${beat.rows.length} rows, ${bytes} bytes`);
   assert.equal(beat.status, "unchanged");
   assert.deepEqual(beat.rows, []);
   assert.equal(beat.dataRevision, initial.dataRevision);
@@ -334,9 +339,9 @@ test("v2 ignores rolling Bankr fetch windows and delivers only the corrected row
   assert.ok(bytes < 2_000);
 
   time += 31_000;
-  rows[2].market.volume24hUsd = 51;
+  rows[2].related.market.volume24h = 51;
   const corrected = await check(service, initial, addresses, beat.dataRevision);
-  t.diagnostic(`Bankr correction: ${corrected.rows.length} rows, ${Buffer.byteLength(JSON.stringify(corrected))} bytes`);
+  t.diagnostic(`Clanker correction: ${corrected.rows.length} rows, ${Buffer.byteLength(JSON.stringify(corrected))} bytes`);
   assert.equal(corrected.status, "metrics");
   assert.deepEqual(corrected.rows.map(r => r.identity.address), [address(3)]);
   const { volume24h, returns } = corrected.rows[0], change = returns["24h"];
@@ -351,15 +356,15 @@ test("v2 ignores rolling Bankr fetch windows and delivers only the corrected row
 
 test("v2 preserves partial starts, coverage and measured interval corrections in a watch", async () => {
   const time = 1_750_000_000_000;
-  const input = { ...bankrInput(1), deployedAt: new Date(time - 60_000).toISOString() };
+  const input = { ...clankerInput(1), deployed_at: new Date(time - 60_000).toISOString() };
   const at = (fetchedAtMs: number) => {
-    const result = decodeCandidate("bankr", input, fetchedAtMs);
+    const result = decodeCandidate("clanker", input, fetchedAtMs);
     if (result.kind === "error") assert.fail();
     return normalizeCatalog(result.value.row, "base", { kind: "source-chain" });
   };
   const current = data([at(time)]);
   const service = createAssetLoadServiceV2(async () => ok(current));
-  const initial = await first(service, assetDestinationQuery(scope, "bankr"));
+  const initial = await first(service, assetDestinationQuery(scope, "clanker"));
   current.rows[0] = at(time + 31_000);
   assert.deepEqual((await check(service, initial, [address(1)])).rows, []);
   let revision = initial.dataRevision;

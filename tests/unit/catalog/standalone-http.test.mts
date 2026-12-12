@@ -8,7 +8,7 @@ import { createCatalogProxy } from "../../../frontend/src/fusion/catalog/backend
 import { decodeCatalogResponse, err, none, ok } from "@fusion/catalog-contracts";
 
 test("standalone HTTP serves health, validates query and preserves partial/error protocol", async t => {
-  const server = createCatalogServer(createCatalogHandler(createCatalogService(async source => source === "bankr"
+  const server = createCatalogServer(createCatalogHandler(createCatalogService(async source => source === "stocks"
     ? err({ source, code: "SOURCE_UNAVAILABLE", retryAtMs: none() })
     : ok({ rows: [], next: none(), fetchedAtMs: Date.now() }))));
   server.listen(0, "127.0.0.1"); await once(server, "listening");
@@ -17,13 +17,14 @@ test("standalone HTTP serves health, validates query and preserves partial/error
   const origin = `http://127.0.0.1:${address.port}`;
   const health = await fetch(`${origin}/api/v1/health`);
   assert.deepEqual(await health.json(), { status: "ok", catalogProtocolVersion: 1 });
-  const partial = await fetch(`${origin}/api/v1/assets?sources=clanker,bankr`);
+  assert.equal((await fetch(`${origin}/api/v1/assets?sources=bankr`)).status, 400);
+  const partial = await fetch(`${origin}/api/v1/assets?sources=clanker,stocks`);
   assert.equal(partial.status, 200); assert.equal(partial.headers.get("cache-control"), "no-store");
   const decoded = decodeCatalogResponse({ status: partial.status, body: await partial.json() });
   assert.equal(decoded.kind, "ok");
   if (decoded.kind === "ok" && decoded.value.status === 200) assert.equal(decoded.value.body.page.coverage, "partial");
   assert.equal((await fetch(`${origin}/api/v1/assets?limit=0`)).status, 400);
-  assert.equal((await fetch(`${origin}/api/v1/assets?sources=bankr`)).status, 503);
+  assert.equal((await fetch(`${origin}/api/v1/assets?sources=stocks`)).status, 503);
   assert.equal((await fetch(`${origin}/missing`)).status, 404);
   assert.equal((await fetch(`${origin}/api/v1/assets`, { method: "POST" })).status, 405);
 });
@@ -57,4 +58,23 @@ test("same-origin proxy retains validated errors and bounds failures without for
     assert.equal(result.kind, "error");
     if (result.kind === "error") assert.equal(result.error.code, "CATALOG_UNAVAILABLE");
   }
+});
+
+test("route checks accept local identities only and report when the verifier is disabled", async t => {
+  const server = createCatalogServer();
+  server.listen(0, "127.0.0.1"); await once(server, "listening");
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const address = server.address(); assert(address && typeof address !== "string");
+  const endpoint = `http://127.0.0.1:${address.port}/api/v1/assets/route-check`;
+  const request = { chainId: 31337, factory: "0x" + "1".repeat(40), executor: "0x" + "2".repeat(40), token: "0x" + "3".repeat(40) };
+  const post = (input: unknown, site = "same-origin") => fetch(endpoint, { method: "POST",
+    headers: { "content-type": "application/json", "sec-fetch-site": site }, body: JSON.stringify(input) });
+  assert.equal((await fetch(endpoint)).status, 405);
+  assert.equal((await post({ ...request, chainId: 8453 })).status, 400);
+  assert.equal((await post({ ...request, data: "0xabcd" })).status, 400);
+  assert.equal((await post(request, "cross-site")).status, 400);
+  const response = await post(request);
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("cache-control"), "no-store");
+  assert.deepEqual(await response.json(), { status: "unavailable", reason: "WRONG_DEPLOYMENT" });
 });

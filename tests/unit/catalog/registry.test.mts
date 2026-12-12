@@ -1,4 +1,8 @@
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import assert from "node:assert/strict";
 import { toBeHex, type AbstractProvider, type Log } from "ethers";
 import { none, ok } from "@fusion/catalog-contracts";
@@ -12,7 +16,12 @@ import { BASE_CLANKER_DEPLOYMENTS } from "../../../packages/catalog-domain/src/c
 const factory = toBeHex(100, 20), topic = toBeHex(1000, 32);
 const scope = { chainId: 8453 as const, deploymentId: factory };
 const execution = { kind: "source-chain" as const };
-function chain() {
+async function registryFile(t: TestContext) {
+  const dir = await mkdtemp(join(tmpdir(), "fusion-registry-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  return { file: join(dir, "registry.sqlite"), chainId: 31337 };
+}
+function chain(emitter = factory) {
   const forks = new Map<number, number>();
   const hash = (n: number) => toBeHex(n + (forks.get(n) ?? 0), 32);
   const header = (n: number) => ({ number: n, hash: hash(n), timestamp: 100 + n });
@@ -25,13 +34,14 @@ function chain() {
       ranges.push([start, end]);
       if (failing) throw new Error("Transient read failure");
       return [10, 12, 15].filter(n => n >= start && n <= end).flatMap(n => {
-        const log = testDouble<Log>({ address: factory, topics: [topic], blockNumber: n, transactionIndex: 0, index: 0, removed: false,
+        const log = testDouble<Log>({ address: emitter, topics: [topic], blockNumber: n, transactionIndex: 0, index: 0, removed: false,
           transactionHash: hash(n + 100), blockHash: bad.has(n) ? hash(n + 1) : hash(n), data: hash(n) });
         return [log, log];
       });
     },
   });
-  const reader = () => createRegistry(provider, factory, 10, topic, log => log.data);
+  const reader = (storage?: { file: string; chainId: number }, decode = (data: string) => data) =>
+    createRegistry(provider, emitter, 10, topic, log => decode(log.data), storage);
   return { reader, ranges, forks, hash, header, bad, fail: (value: boolean) => { failing = value; } };
 }
 
@@ -48,6 +58,66 @@ test("registry deduplicates, skips covered ranges, retries gaps and rebuilds on 
   assert.equal(caughtUp.kind === "ok" && caughtUp.value.entries.length, 3);
   assert.deepEqual(await c.reader()(c.header(16)), caughtUp);
   assert.deepEqual(c.ranges, [[10, 11], [12, 13], [12, 16], [10, 16]]);
+});
+
+test("durable registry resumes each factory at the first gap and decodes stored creation logs again", async t => {
+  const storage = await registryFile(t), c = chain(), old = chain(toBeHex(101, 20));
+  const read = c.reader(storage);
+  await read(c.header(11));
+  await old.reader(storage)(old.header(15));
+  c.fail(true);
+  assert.deepEqual(await read(c.header(16)), { kind: "error", error: { code: "RPC_UNAVAILABLE" } });
+  c.fail(false);
+  const restored = await c.reader(storage, data => "decoded-" + data)(c.header(16));
+  assert.equal(restored.kind, "ok");
+  assert.deepEqual(restored.value.entries.map(entry => entry.value), [15, 12, 10].map(n => "decoded-" + c.hash(n)));
+  assert.deepEqual(restored.value.entries[2].createdAtMs, { kind: "some", value: 110_000 });
+  assert.deepEqual(c.ranges, [[10, 11], [12, 16], [12, 16]]);
+  assert.equal((await old.reader(storage)(old.header(15))).kind, "ok");
+  assert.deepEqual(old.ranges, [[10, 15]]);
+  await c.reader({ ...storage, chainId: 8453 })(c.header(16));
+  assert.deepEqual(c.ranges.at(-1), [10, 16]);
+});
+
+test("restart rewinds replaced registry checkpoints and drops orphaned entries before resuming", async t => {
+  const storage = await registryFile(t), c = chain(), read = c.reader(storage);
+  for (const height of [11, 13, 15]) await read(c.header(height));
+  for (const height of [12, 13, 15]) c.forks.set(height, 500);
+  const restored = await c.reader(storage)(c.header(16));
+  assert.equal(restored.kind, "ok");
+  assert.deepEqual(restored.value.entries.map(entry => entry.value), [c.hash(15), c.hash(12), c.hash(10)]);
+  assert.deepEqual(await c.reader(storage)(c.header(16)), restored);
+  assert.deepEqual(c.ranges, [[10, 11], [12, 13], [14, 15], [12, 16]]);
+});
+
+test("a malformed stored event invalidates its window and subsequent coverage", async t => {
+  const storage = await registryFile(t), c = chain(), read = c.reader(storage);
+  for (const height of [11, 13, 15]) await read(c.header(height));
+  const db = new DatabaseSync(storage.file);
+  try { db.exec("UPDATE registry SET payload=json_set(payload, '$.logs[0].data', 'malformed') WHERE start=12"); }
+  finally { db.close(); }
+  const restored = await c.reader(storage)(c.header(16));
+  assert.equal(restored.kind, "ok");
+  assert.deepEqual(restored.value.entries.map(entry => entry.value), [c.hash(15), c.hash(12), c.hash(10)]);
+  assert.deepEqual(c.ranges.at(-1), [12, 16]);
+});
+
+test("registry subdivides saturated ranges and returns every registration above 20,000", async () => {
+  const c = chain();
+  const read = createRegistry(testDouble<AbstractProvider>({
+    async getBlock(n: number) { return c.header(n); },
+    async getLogs({ fromBlock, toBlock }: { fromBlock: number; toBlock: number }) {
+      if (fromBlock !== toBlock) return Array.from({ length: 10_000 });
+      return Array.from({ length: 6_667 }, (_, index) => testDouble<Log>({
+        address: factory, topics: [topic], data: "0x", blockNumber: fromBlock,
+        index, transactionIndex: 0, transactionHash: topic, blockHash: c.hash(fromBlock), removed: false,
+      }));
+    },
+  }), factory, 10, topic, log => log.blockNumber);
+  const result = await read(c.header(12));
+  assert.equal(result.kind, "ok");
+  assert.equal(result.value.enumeration, "complete");
+  assert.equal(result.value.entries.length, 20_001);
 });
 
 test("registry rewinds to a surviving checkpoint and rejects stale interior logs", async () => {
@@ -72,7 +142,7 @@ test("registry rejects malformed transaction positions without advancing the che
   const read = createRegistry(testDouble<AbstractProvider>({
     async getBlock() { return header; },
     async getLogs() { return [testDouble<Log>({ address: factory, topics: [topic], blockNumber: 10, index: 0,
-      transactionIndex, transactionHash: topic, blockHash: topic, removed: false })]; },
+      transactionIndex, transactionHash: topic, blockHash: topic, removed: false, data: "0x" })]; },
   }), factory, 10, topic, () => factory);
   for (const invalid of [-1, 0.2, Number.MAX_SAFE_INTEGER + 1]) {
     transactionIndex = invalid;
@@ -102,11 +172,11 @@ test("a previously blocked provider never delays the independent five-second reg
     time += 5_000;
     await load(scope, ["fusion"]);
     assert.equal(registryReads, 2);
-    assert.equal(reads, 3);
+    assert.equal(reads, 2);
   } finally { gate.resolve(); }
   assert.equal((await all).kind, "ok");
-  assert.equal((await load(scope, ["bankr"])).kind, "ok");
-  assert.equal(reads, 3);
+  assert.equal((await load(scope, ["clanker"])).kind, "ok");
+  assert.equal(reads, 2);
 });
 
 test("pending valuation preserves verified identity, skips invalid bindings and never reports zero backing", async () => {
@@ -155,16 +225,16 @@ test("exact lookup uses the provider address search and retains only scoped V0/V
 test("cached source observations become stale at their original deadline without another provider read", async () => {
   let time = 50_000, calls = 0;
   const token = toBeHex(7, 20);
-  const candidate = decodeCandidate("bankr", { tokenAddress: token, chain: "base", provider: "bankr_v4", poolId: topic,
-    name: "Token", symbol: "T", market: { priceUsd: 1 } }, 1_000);
+  const candidate = decodeCandidate("clanker", { contract_address: token, chain_id: 8453, factory_address: "0xE85A59c628F7d27878ACeB4bf3b35733630083a9", type: "clanker_v4",
+    name: "Token", symbol: "T", related: { market: { priceUsd: 1 } } }, 1_000);
   assert.equal(candidate.kind, "ok");
   const read = createAssetCollection([{ ...scope, execution, fusion: async () => ok({ rows: [], execution, enumeration: "complete", fetchedAtMs: time }) }],
     async () => { calls++; return ok({ rows: [candidate.value], next: none(), fetchedAtMs: 1_000 }); }, () => time);
-  const initial = await read(scope, ["bankr"]);
+  const initial = await read(scope, ["clanker"]);
   assert.equal(initial.kind, "ok");
   assert.equal(initial.value.rows[0].valuation.primary.status, "available");
   time = 62_000;
-  const later = await read(scope, ["bankr"]);
+  const later = await read(scope, ["clanker"]);
   assert.equal(later.kind, "ok");
   const price = later.value.rows[0].valuation.primary;
   assert.equal(price.status, "stale");

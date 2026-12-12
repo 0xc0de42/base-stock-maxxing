@@ -20,7 +20,7 @@ const extra = ["function contractURI() view returns(string)", "function metadata
 class NativeProvider extends JsonRpcProvider {
   launches = [{ token, vault, transactionIndex: 0, index: 0 }];
   headers = 0;
-  calls: unknown[] = []; replaced = false; wrongVault = false; partial = false; cycle = false; bankr = false; stock = false;
+  calls: unknown[] = []; replaced = false; wrongVault = false; partial = false; cycle = false; stock = false;
   iface = new Interface([...NATIVE_FACTORY_ABI, ...NATIVE_VAULT_ABI, ...EXECUTOR_ABI, ...extra, "function extsload(bytes32[]) view returns(bytes32[])"]);
   constructor() { super("http://unused.invalid"); }
   override async getNetwork() { return new Network("fixture", 31337); }
@@ -41,7 +41,7 @@ class NativeProvider extends JsonRpcProvider {
     this.calls.push(tx.blockTag);
     const parsed = this.iface.parseTransaction({ data: String(tx.data) }); assert.ok(parsed);
     const values: Record<string, unknown> = { contractURI: "data:application/json," + encodeURIComponent(JSON.stringify({ image: "https://images.example.com/native.png" })), metadataUri: "", implementation: impl, launchAdapter: adapter, executor, settlementToken: quote, maxSupply: BigInt(manifest.maxSupply),
-      priceGuard: guard, inventoryCustody: custody, manager: this.stock ? "0x498581fF718922c3f8e6A244956aF099B2652b2b" : manager, poolManager: this.stock ? "0x498581fF718922c3f8e6A244956aF099B2652b2b" : manager, venue: this.bankr ? id("BANKR_NATIVE") : encodeBytes32String("CLANKER_V5"),
+      priceGuard: guard, inventoryCustody: custody, manager: this.stock ? "0x498581fF718922c3f8e6A244956aF099B2652b2b" : manager, poolManager: this.stock ? "0x498581fF718922c3f8e6A244956aF099B2652b2b" : manager, venue: encodeBytes32String("CLANKER_V5"),
       isVault: true, vaultOf: this.wrongVault || parsed.name !== "vaultOf" ? ZeroAddress : this.launches.find(l => l.token === String(parsed.args[0]).toLowerCase())?.vault ?? ZeroAddress,
       token: this.launches.find(l => l.vault === String(tx.to).toLowerCase())?.token, factory, funded: true, creator: token,
       constituents: this.cycle ? [token] : (this.partial || this.stock) ? [quote, a("a")] : [quote], outstandingSupply: 2n * 10n ** 18n, inventory: 98n * 10n ** 18n,
@@ -57,7 +57,7 @@ class NativeProvider extends JsonRpcProvider {
 }
 test("native manifest accepts supported and legacy read scopes, rejects invalid deposit models", () => {
   assert.equal(decodeReadDeployments(manifest).kind, "ok");
-  assert.equal(decodeReadDeployments({ ...manifest, venue: "bankr" }).kind, "ok");
+  assert.equal(decodeReadDeployments({ ...manifest, venue: "bankr" }).kind, "error");
   assert.equal(decodeReadDeployments({ schemaVersion: 2, defaultVenue: "clanker", deployments: { clanker: manifest } }).kind, "ok");
   assert.equal(decodeReadDeployments({ ...manifest, issuanceModel: "native" }).kind, "error");
   assert.equal(decodeReadDeployments({ ...manifest, contracts: { ...manifest.contracts, factory: ZeroAddress } }).kind, "error");
@@ -75,10 +75,7 @@ test("native public reader preserves cash split, separate NAV, block and legacy 
     const nav = row.valuation.alternatives[0]; assert.equal(nav.status, "available");
     if (nav.status === "available") assert.equal(nav.value.amount, "55.0");
     assert.ok(provider.calls.every(tag => tag === 25));
-    provider.bankr = true;
-    const legacy = await createNativeFusionReader({ ...manifest, venue: "bankr" }, provider)();
-    assert.equal(legacy.kind, "ok"); if (legacy.kind === "ok") assert.equal(legacy.value.rows.length, 1);
-    provider.bankr = false; provider.replaced = true;
+    provider.replaced = true;
     assert.deepEqual(await read(), { kind: "error", error: { code: "BLOCK_REPLACED" } });
   } finally { provider.destroy(); }
 });
@@ -156,36 +153,36 @@ test("native Newest uses same-block transaction and log positions, keeping provi
   assert.equal(initial.kind, "ok");
   assert.equal(provider.headers, 5, "block evidence is checked once per range, not per launch");
   const candidate = (tokenAddress: string, time?: number) => {
-    const result = decodeCandidate("bankr", { tokenAddress, chain: "base", provider: "bankr_v4", poolId: hash,
-      name: "Other", symbol: "O", deployedAt: time === undefined ? undefined : new Date(time).toISOString() }, now());
+    const result = decodeCandidate("clanker", { contract_address: tokenAddress, chain_id: 8453, factory_address: "0xE85A59c628F7d27878ACeB4bf3b35733630083a9", type: "clanker_v4",
+      name: "Other", symbol: "O", deployed_at: time === undefined ? undefined : new Date(time).toISOString() }, now());
     assert.equal(result.kind, "ok");
     return result.value;
   };
   const external = [candidate(a("8"), 90_000), candidate(a("6")), candidate(a("7"), 110_000), candidate(token, 130_000)];
   const scope = { chainId: 8453 as const, deploymentId: factory };
   const collection = createAssetCollection([{ ...scope, execution: initial.value.execution, fusion: signal => read(signal, "registry") }],
-    async source => ok({ rows: source === "bankr" ? external : [], next: none(), fetchedAtMs: now() }), now);
+    async source => ok({ rows: source === "clanker" ? external : [], next: none(), fetchedAtMs: now() }), now);
   const load = createAssetLoadService(collection, now);
-  const result = await load({ kind: "initial", query: { scope, view: "picker", filters: { sources: ["fusion", "bankr"], search: "" }, sort: "newest" } });
+  const result = await load({ kind: "initial", query: { scope, view: "picker", filters: { sources: ["fusion", "clanker"], search: "" }, sort: "newest" } });
   assert.equal(result.status, 200);
   const rows = result.body.pages[0].rows;
   assert.deepEqual(rows.map(row => row.identity.address.toLowerCase()), [a("7"), a("d"), a("b"), token, a("8"), a("6")]);
   assert.deepEqual(rows[3].metadata.createdAtMs, some(100_000));
-  assert.deepEqual(rows[3].provenance, ["fusion", "bankr"]);
+  assert.deepEqual(rows[3].provenance, ["fusion", "clanker"]);
   const full = await read();
   assert.equal(full.kind, "ok");
   assert.deepEqual(full.value.registrationPositions, initial.value.registrationPositions);
 });
 
-test("configured native, legacy and deposit factories keep distinct scopes with an embedded or sibling index", async t => {
+test("configured native and deposit factories keep distinct scopes with an embedded or sibling index", async t => {
   const indexDeployment = { schemaVersion: 1, issuanceModel: "deposit", executionVersion: 2, chainId: 31337,
     settlementToken: quote, deploymentBlock: 26, contracts: { factory: a("a"), implementation: impl, executor } };
   const bankr = { ...manifest, venue: "bankr", contracts: { ...manifest.contracts, factory: a("b") } };
-  const bundle = { schemaVersion: 2, defaultVenue: "clanker", deployments: { clanker: manifest, bankr } };
+  const bundle = { schemaVersion: 2, defaultVenue: "clanker", deployments: { clanker: manifest } };
   const result = decodeReadDeployments({ ...bundle, indexDeployment });
   assert.equal(result.kind, "ok");
   assert.deepEqual(result.value.map(row => [row.kind, row.manifest.contracts.factory]),
-    [["native", factory], ["native", a("b")], ["deposit", a("a")]]);
+    [["native", factory], ["deposit", a("a")]]);
   const directory = await mkdtemp(path.join(tmpdir(), "fusion-deployments-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const file = path.join(directory, "deployment.json");
@@ -202,7 +199,8 @@ test("configured native, legacy and deposit factories keep distinct scopes with 
 
 test("bundle default factory ordering stays explicit and an embedded index cannot hide a malformed sibling", async t => {
   const bankr = { ...manifest, venue: "bankr", contracts: { ...manifest.contracts, factory: a("b") } };
-  const bundle = { schemaVersion: 2, defaultVenue: "clanker", deployments: { bankr, clanker: manifest } };
+  const bundle = { schemaVersion: 2, defaultVenue: "clanker", deployments: { clanker: manifest } };
+  assert.equal(decodeReadDeployments({ ...bundle, deployments: { bankr, clanker: manifest } }).kind, "error");
   const result = decodeReadDeployments(bundle);
   assert.equal(result.kind, "ok");
   assert.equal(result.value[0].manifest.contracts.factory, factory);

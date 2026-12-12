@@ -116,8 +116,7 @@ test("standalone index selection ignores unrelated siblings and missing explicit
 
 test("both default paths load deployments.json and preserve the explicit default venue and native factories", async t => {
   const { root, fallback, sibling } = await files(t);
-  const bankr = { ...clanker, venue: "bankr", launchpadId: "1", contracts: { ...clanker.contracts, factory: address("8") } };
-  await save(fallback, { schemaVersion: 2, defaultVenue: "bankr", deployments: { clanker, bankr } });
+  await save(fallback, { schemaVersion: 2, defaultVenue: "clanker", deployments: { clanker } });
   await save(sibling, index);
   delete process.env.FUSION_DEPLOYMENT_FILE;
   process.chdir(root);
@@ -125,10 +124,10 @@ test("both default paths load deployments.json and preserve the explicit default
   process.chdir(path.join(root, "frontend"));
   const app = await loadApplicationConfiguration();
   assert("deployments" in app);
-  assert.equal(app.defaultVenue, "bankr");
-  assert.equal(app.deployments[app.defaultVenue]?.contracts.factory, bankr.contracts.factory);
+  assert.equal(app.defaultVenue, "clanker");
+  assert.equal(app.deployments[app.defaultVenue]?.contracts.factory, clanker.contracts.factory);
   assert.equal(app.indexDeployment?.contracts.factory.toLowerCase(), index.contracts.factory);
   assert.equal(catalog.kind, "ok");
   assert.deepEqual(catalog.value.map(item => item.manifest.contracts.factory),
-    [bankr.contracts.factory, clanker.contracts.factory, index.contracts.factory]);
+    [clanker.contracts.factory, index.contracts.factory]);
 });
