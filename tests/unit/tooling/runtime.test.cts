@@ -68,7 +68,7 @@ async function upstream(
         ? "0x2105"
         : method === "eth_getBlockByNumber"
           ? { hash: fork.blockHash }
-          : "0x1234";
+          : method === "eth_call" ? "0x" + "6".padStart(64, "0") : "0x1234";
     response.setHeader("content-type", "application/json");
     response.end(JSON.stringify({ jsonrpc: "2.0", id, result }));
   });
@@ -93,6 +93,21 @@ test("Anvil preflight rejects wrong-chain responses without writing chain state"
   assert.match(result.output, /archive preflight failed/);
   assert.deepEqual(fs.readdirSync(state), []);
 });
+test("archive preflight rejects an RPC serving block headers and code without historical USDC state", async (t) => {
+  const state = temp(t);
+  const url = await upstream(t, method => {
+    if (method === "eth_chainId") return "0x2105";
+    if (method === "eth_getBlockByNumber") return { hash: fork.blockHash };
+    if (method === "eth_getCode") return "0x1234";
+    return "0x";
+  });
+  const result = await child(t, "scripts/demo/runtime.cts", ["anvil"], {
+    DEMO_STATE_DIR: state, BASE_FORK_UPSTREAM_RPC_URL: url,
+  }).done;
+  assert.equal(result.code, 1);
+  assert.match(result.output, /archive preflight failed/);
+  assert.deepEqual(fs.readdirSync(state), []);
+});
 test("Anvil launch reports missing executable and propagates a failed child exit", async (t) => {
   const directory = temp(t),
     url = await upstream(t);
@@ -111,6 +126,24 @@ test("Anvil launch reports missing executable and propagates a failed child exit
   const failed = await child(t, "scripts/demo/runtime.cts", ["anvil"], env)
     .done;
   assert.equal(failed.code, 7);
+});
+test("indexed preset retains historical state and uses Anvil's default checkpoint cadence", async t => {
+  const directory = temp(t), url = await upstream(t);
+  const fixture = path.join(directory, "flags.cjs");
+  fs.writeFileSync(fixture, `
+    const args = process.argv.slice(2);
+    const flag = args.indexOf("--state");
+    if (flag < 0 || !args[flag+1].endsWith("/chain/state.json")) process.exit(2);
+    if (args.includes("--state-interval") || !args.includes("--preserve-historical-states")) process.exit(3);
+  `);
+  fs.writeFileSync(path.join(directory, "anvil"),
+    `#!/bin/sh\nexec "${process.execPath}" "${fixture}" "$@"\n`, { mode: 0o755 });
+  const env = { DEMO_STATE_DIR: directory, BASE_FORK_UPSTREAM_RPC_URL: url, DEMO_INDEXED_PRESET: "1", PATH: directory };
+  const start = () => child(t, "scripts/demo/runtime.cts", ["anvil"], env).done;
+  assert.equal((await start()).code, 0);
+  fs.writeFileSync(path.join(directory, "chain", "state.json"), "{}");
+  fs.writeFileSync(path.join(directory, "bootstrap.json"), "{}");
+  assert.equal((await start()).code, 0);
 });
 test("Anvil runtime forwards SIGTERM and waits for its child to exit", async (t) => {
   const directory = temp(t),

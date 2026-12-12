@@ -1,5 +1,5 @@
 import { err, ok, type Result } from "@fusion/catalog-contracts";
-import type { AbstractProvider } from "ethers";
+import { hexlify, randomBytes, type AbstractProvider } from "ethers";
 import type { IndexDeployment } from "../index/types";
 import type { Address, BlockRef, DeploymentManifest, PreparedAction, TransactionStatus } from "./types";
 import { hashValue } from "./units";
@@ -10,12 +10,14 @@ export interface ReviewedStep {
   account: Address; review: string; step: Step; block: BlockRef; expiresAt: number;
   call: { to: Address; data: string; value: bigint };
   launch?: { share: Address; vault: Address };
+  intentId?: string;
   fill?: { token: Address; input: bigint; minimum: bigint };
 }
 export type TrackingState = "unknown" | "pending" | "reorged" | TransactionStatus;
 export interface Entry extends Omit<ReviewedStep, "call"> {
   id: string; scope: string; started: number; target: Address; dataHash: string; value: bigint;
   nonceHint?: number; nonce?: number; hashes: string[]; status: TrackingState;
+  revision?: string; removedAt?: BlockRef;
   active?: string; mined?: BlockRef; poolId?: string;
 }
 
@@ -35,8 +37,12 @@ export function validEntry(x: unknown): x is Entry {
     && typeof x.status === "string" && states.includes(x.status) && (x.active === undefined || hash(x.active))
     && Array.isArray(x.hashes) && x.hashes.every(hash) && x.hashes.length <= 32
     && (x.nonce === undefined || uint(x.nonce)) && (x.nonceHint === undefined || uint(x.nonceHint))
+    && (x.revision === undefined || hash(x.revision))
+    && (x.removedAt === undefined || (block(x.removedAt) && x.status === "cancelled" && x.step === "approval"
+      && x.active === undefined && x.mined === undefined))
     && (x.mined === undefined || block(x.mined)) && (x.poolId === undefined || hash(x.poolId))
     && (x.launch === undefined || (record(x.launch) && address(x.launch.share) && address(x.launch.vault)))
+    && (x.intentId === undefined || (hash(x.intentId) && x.step === "create" && x.launch !== undefined))
     && (x.fill === undefined || (record(x.fill) && address(x.fill.token) && typeof x.fill.input === "bigint"
       && x.fill.input > 0n && typeof x.fill.minimum === "bigint" && x.fill.minimum > 0n));
 }
@@ -83,44 +89,79 @@ function memory(provider: AbstractProvider) {
 }
 /** Retain the display history plus all unresolved operations, regardless of age. */
 function expired(entries: Iterable<Entry>, scope: string): Entry[] {
-  return [...entries].filter(row => row.scope === scope && row.mined && !row.active)
+  return [...entries].filter(row => row.scope === scope && (row.mined || row.removedAt) && !row.active
+    && !(row.intentId && row.status === "confirmed"))
     .sort((a, b) => b.started - a.started).slice(50);
 }
-export type JournalIssue = { code: "DUPLICATE" | "UNAVAILABLE" };
-export async function saveEntry(provider: AbstractProvider, entry: Entry, mode: "claim" | "update" | "reject" = "update"):
+export type JournalIssue = { code: "DUPLICATE" | "STALE" | "UNAVAILABLE" };
+type WriteMode = "claim" | "update" | "reject";
+
+/** Each successful write rotates the revision, including a new claim for a rejected review.
+ * Legacy rows have no revision until their first update. */
+function mayWrite(previous: unknown, entry: Entry, mode: WriteMode): boolean {
+  if (previous === undefined) return mode !== "reject" && entry.revision === undefined;
+  if (!validEntry(previous) || previous.revision !== entry.revision || previous.scope !== entry.scope
+    || previous.started !== entry.started || previous.removedAt) return false;
+  if (mode === "reject") return !!previous.active && previous.active === entry.active
+    && previous.status === "unknown" && !previous.hashes.length && !previous.mined;
+  return previous.hashes.every(hash => entry.hashes.includes(hash));
+}
+
+export async function saveEntry(provider: AbstractProvider, entry: Entry, mode: WriteMode = "update"):
     Promise<Result<void, JournalIssue>> {
   const cache = memory(provider);
-  if (mode === "claim" && [...cache.values()].some(v => v.id === entry.id || v.active === entry.active))
-    return err({ code: "DUPLICATE" });
-  if (mode === "reject") cache.delete(entry.id);
-  else cache.set(entry.id, structuredClone(entry));
-  if (entry.mined) for (const row of expired(cache.values(), entry.scope)) cache.delete(row.id);
+  const next = structuredClone({ ...entry, revision: hexlify(randomBytes(32)) });
+  if (!validEntry(next)) return err({ code: "UNAVAILABLE" });
+  if (typeof indexedDB === "undefined") {
+    if (mode === "claim" && [...cache.values()].some(v => v.id === entry.id || v.active === entry.active))
+      return err({ code: "DUPLICATE" });
+    if (mode !== "claim" && !mayWrite(cache.get(entry.id), entry, mode)) return err({ code: "STALE" });
+    if (mode === "reject") cache.delete(entry.id);
+    else cache.set(entry.id, next);
+    for (const row of expired(cache.values(), entry.scope)) cache.delete(row.id);
+    entry.revision = next.revision;
+    return err({ code: "UNAVAILABLE" });
+  }
   try {
     const db = await open();
     const result = await new Promise<Result<void, JournalIssue>>((resolve) => {
       const tx = db.transaction(table, "readwrite");
       const store = tx.objectStore(table);
-      if (mode === "claim") store.add(entry);
-      else if (mode === "reject") store.delete(entry.id);
-      else store.put(entry);
-      if (entry.mined) {
-        const rows = store.index("byScope").getAll(entry.scope);
-        rows.onsuccess = () => {
-          const values: unknown[] = rows.result;
-          for (const row of expired(values.filter(validEntry), entry.scope)) store.delete(row.id);
+      let stale = false;
+      const write = () => {
+        if (mode === "reject") store.delete(entry.id);
+        else store.put(next);
+        if (next.mined || next.removedAt) {
+          const rows = store.index("byScope").getAll(entry.scope);
+          rows.onsuccess = () => {
+            const values: unknown[] = rows.result;
+            for (const row of expired(values.filter(validEntry), entry.scope)) store.delete(row.id);
+          };
+        }
+      };
+      if (mode === "claim") store.add(next);
+      else {
+        const current = store.get(entry.id);
+        current.onsuccess = () => {
+          if (mayWrite(current.result, entry, mode)) write();
+          else stale = true;
         };
       }
-      tx.oncomplete = () => resolve(ok(undefined));
+      tx.oncomplete = () => resolve(stale ? err({ code: "STALE" }) : ok(undefined));
       tx.onabort = () => resolve(err({ code: tx.error?.name === "ConstraintError" ? "DUPLICATE" : "UNAVAILABLE" }));
     });
-    // A conflicting claim never owns the operation. A failed update, however,
-    // must retain its known hash/reorg evidence in memory for this tab.
-    if (result.kind === "ok" || (mode === "claim" && result.error.code === "DUPLICATE")) cache.delete(entry.id);
+    if (result.kind === "ok") entry.revision = next.revision;
+    if (result.kind === "error" && result.error.code === "UNAVAILABLE" && mode === "update")
+      cache.set(entry.id, structuredClone(entry));
+    else cache.delete(entry.id);
     return result;
-  } catch { return err({ code: "UNAVAILABLE" }); }
+  } catch {
+    if (mode === "update") cache.set(entry.id, structuredClone(entry));
+    return err({ code: "UNAVAILABLE" });
+  }
 }
 
-export async function readEntries(provider: AbstractProvider, scope: string): Promise<Entry[]> {
+export async function readEntries(provider: AbstractProvider, scope: string, requireCreations = false): Promise<Entry[]> {
   const rows = new Map<string, Entry>();
   if (typeof indexedDB !== "undefined") {
     try {
@@ -130,11 +171,18 @@ export async function readEntries(provider: AbstractProvider, scope: string): Pr
         request.onsuccess = () => resolve(request.result);
         request.onerror = () => reject(request.error);
       });
-      for (const row of stored) if (validEntry(row) && row.scope === scope) rows.set(row.id, row);
+      for (const row of stored) {
+        if (validEntry(row) && row.scope === scope) rows.set(row.id, row);
+        else if (requireCreations && record(row) && row.step === "create") throw new Error("Invalid creation record.");
+      }
     } catch (error) {
+      if (requireCreations) throw new Error("Transaction journal unavailable. Try again before signing.");
       console.warn("Transaction history is temporarily unavailable.", error instanceof Error ? error.name : "storage");
     }
   }
-  for (const row of memory(provider).values()) if (row.scope === scope) rows.set(row.id, structuredClone(row));
+  for (const row of memory(provider).values()) {
+    const stored = rows.get(row.id);
+    if (row.scope === scope && (!stored || stored.revision === row.revision)) rows.set(row.id, structuredClone(row));
+  }
   return [...rows.values()].sort((a, b) => b.started - a.started);
 }

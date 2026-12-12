@@ -18,7 +18,7 @@ resolver reports `DEPLOYMENT_CONFLICT`. A malformed copy also blocks loading.
 | --- | --- |
 | Registration/source Fusion slice | Five-second cache and active refresh cadence |
 | Active lease | Thirty seconds after a user Fusion read; timer reads do not renew it |
-| Valuation | First registration starts one background pass; subsequent passes start at most once per sixty seconds |
+| Valuation | First nonempty registry starts a background pass. Regular passes start at most once per sixty seconds by default. New registrations can trigger an earlier pass. |
 | Valuation override | `FUSION_VALUATION_INTERVAL_MS`, integer milliseconds from 15,000 through 120,000; invalid configuration is rejected |
 | Clanker feed | Thirty-second cache with a five-second retry on failure |
 | Stocks | Thirty-second cache of 14 Aero pool observations and Base supplies. The [issuer snapshot](CATALOG-SERVER.md#coinbase-cstocks) changes only on manual import and backend rebuild. |
@@ -26,6 +26,12 @@ resolver reports `DEPLOYMENT_CONFLICT`. A malformed copy also blocks loading.
 | Retained valuation/provider fallback | At most five minutes; failure and reuse never renew an observation timestamp |
 
 At most one warm registration job and one valuation pass run per factory instance.
+For load-v2 bootstrap and fresh queries, the backend compares the cached Fusion
+checkpoint hash with the latest execution head. A newer head can therefore
+trigger a registry read inside the five-second cache window. Newly discovered
+shares take priority over visible rows in the next valuation pass. If a pass
+is running, additions wait for it to finish.
+
 Registration does not await image reads, nested backing or spot pricing. Newly
 verified rows have unavailable metrics until pricing completes. Partial valuation
 passes preserve earlier canonical rows with their own expiry rather than clearing
@@ -58,12 +64,38 @@ the same factory decoder. A malformed range forces a rescan from that range.
 The execution RPC confirms the surviving checkpoint before publication. Factory
 and share verification still runs against the current execution head.
 
-Fork origins are checked on the five-second cadence before publishing even
-provider-only data. A long request rechecks an expired origin probe before returning.
-An origin replacement creates a new reader, identity cache, scanner and valuation
-cache; an old in-flight response is rejected. Cached valuation reuse validates
-network, origin, checkpoint and metric block hashes. Failed validation drops marks,
-and a replaced-block read cannot fall back to orphaned data.
+### Fork replacement
+
+The indexed demo checks both the pinned Base block (68,001,374) and the local
+factory deployment block. The Base pin identifies the source snapshot. The
+factory address and local deployment block hash identify the execution instance.
+Two forks can share the same Base pin and chain ID while having different
+deployment hashes.
+
+Concurrent requests share a fork check, including provider-only reads. The local
+RPC can queue behind wallet and valuation requests, so origin and checkpoint
+checks allow up to fifteen seconds. A successful origin check starts a five-second
+freshness window. A long request rechecks an expired probe before returning.
+A missing origin, timeout or wrong pin blocks publication. The next request can
+retry immediately. The scanner can resume only after the same fork is verified.
+A changed deployment hash creates a
+fresh reader, scanner and caches. In-flight reads from the previous instance
+fail with `STALE_CURSOR`. When the browser observes a new execution instance,
+it discards active and inactive catalog snapshots and restarts discovery.
+
+A verified launch invalidates the newest Markets, Fusion and All snapshots.
+When Markets is inactive, the browser starts one default Markets read with
+a fifteen-second deadline. Returning to Markets reuses that request or its
+verified result. Active searches keep their own results. If a listing lags,
+the active view retries briefly and preserves its existing rows. A verified
+receipt alone never inserts a market row.
+
+Within one instance, cached valuations still require canonical network, origin,
+checkpoint and metric blocks. A replaced block cannot supply fallback prices.
+These checks affect catalog data only. Preserve the fork volumes and transaction
+journals when [changing the local runtime](CLANKER-VAULT-DEMO.md#repeatable-indexed-preset).
+
+### Provider and valuation bounds
 
 The [indexed load path](CLANKER-INDEX.md#indexed-load-requests) pages verified
 launches independently of the provider feed. External feed enumeration is

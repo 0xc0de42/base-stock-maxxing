@@ -1,6 +1,8 @@
 import { BrowserProvider, JsonRpcSigner, isError, isHexString, keccak256, type Signer, type TransactionReceipt, type TransactionResponse } from "ethers";
 import { activityKey, readActivity, upsertActivity } from "./activity";
 import { journalScope, readEntries, saveEntry, type Entry, type Reader, type ReviewedStep } from "./journal";
+import { repairApproval } from "./localApprovalRepair";
+import { locateReceipt, nonceGap, retryRead } from "./receiptLookup";
 import { publishLaunchEvidence, type LaunchEvidence } from "./launchReceipt";
 import { verifyOutcome, type MinedOutcome } from "./receiptChecks";
 import { errorMessage, hashValue, sameAddress } from "./units";
@@ -12,9 +14,25 @@ const lastHash = (entry: Entry) => entry.hashes.at(-1);
 function stepKey(scope: string, step: ReviewedStep["step"], target: Address) {
   return hashValue([scope, step === "reset" ? "approval" : step, target.toLowerCase()]);
 }
+/** Keep a second tab from treating an in-flight wallet prompt as a lost response.
+ * IndexedDB still owns the persistent lock after this tab closes. */
+async function withStepLock<T>(active: string, run: () => Promise<T>): Promise<T | undefined> {
+  if (running.has(active)) return;
+  const execute = async () => {
+    running.add(active);
+    try { return await run(); }
+    finally { running.delete(active); }
+  };
+  if (typeof navigator !== "undefined" && navigator.locks)
+    return navigator.locks.request("fusion:" + active, { ifAvailable: true }, lock => lock ? execute() : undefined);
+  return execute();
+}
+
 function appendHash(entry: Entry, hash: string): void {
   if (!isHexString(hash, 32)) throw new Error("The wallet returned an invalid transaction hash.");
-  if (lastHash(entry) !== hash) entry.hashes.push(hash);
+  if (lastHash(entry) === hash) return;
+  entry.hashes = entry.hashes.filter(previous => previous !== hash);
+  entry.hashes.push(hash);
 }
 
 function activity(entry: Entry) {
@@ -28,51 +46,19 @@ function activity(entry: Entry) {
 }
 
 async function settle(reader: Reader, entry: Entry, receipt: TransactionReceipt) {
-  const result = await verifyOutcome(reader, entry, receipt);
+  const result = await retryRead(() => verifyOutcome(reader, entry, receipt));
+  if (await retryRead(() => journalScope(reader, entry.account)) !== entry.scope) throw new Error("The deployment changed during confirmation.");
   appendHash(entry, receipt.hash);
   entry.status = result.status;
   entry.mined = result.block;
   entry.poolId = result.evidence?.poolId;
   delete entry.active;
-  await saveEntry(reader.provider, entry);
+  const saved = await saveEntry(reader.provider, entry);
+  if (saved.kind === "error" && saved.error.code !== "UNAVAILABLE")
+    throw new Error("Transaction record changed during verification. Check wallet activity again.");
   activity(entry);
   if (result.evidence) publishLaunchEvidence({ state: "verified", evidence: result.evidence });
   return result;
-}
-
-/** Locate the block where the wallet nonce advanced. A pre-send nonce is only a hint.
- * A different call can supersede an operation only when we know the actual submitted nonce. */
-async function locateReceipt(reader: Reader, entry: Entry): Promise<TransactionReceipt | undefined> {
-  const { provider } = reader;
-  const hash = lastHash(entry);
-  if (hash) {
-    const receipt = await provider.getTransactionReceipt(hash);
-    if (receipt) {
-      if (receipt.hash !== hash) throw new Error("Receipt hash mismatch.");
-      return receipt;
-    }
-    if (entry.nonce === undefined) {
-      const tx = await provider.getTransaction(hash);
-      if (tx && tx.hash === hash && sameAddress(tx.from, entry.account)) {
-        entry.nonce = tx.nonce;
-        await saveEntry(provider, entry);
-      }
-    }
-  }
-  const nonce = entry.nonce ?? entry.nonceHint;
-  if (nonce === undefined || await provider.getTransactionCount(entry.account, "latest") <= nonce) return;
-  let low = entry.block.number, high = await provider.getBlockNumber();
-  while (low < high) {
-    const mid = Math.floor((low + high) / 2);
-    if (await provider.getTransactionCount(entry.account, mid) <= nonce) low = mid + 1;
-    else high = mid;
-  }
-  const block = await provider.getBlock(low, true);
-  const tx = block?.prefetchedTransactions.find(t => t.nonce === nonce && sameAddress(t.from, entry.account));
-  if (!tx || (entry.nonce === undefined && (!tx.to || !sameAddress(tx.to, entry.target)
-    || tx.value !== entry.value || keccak256(tx.data) !== entry.dataHash))) return;
-  const receipt = await provider.getTransactionReceipt(tx.hash);
-  if (receipt && receipt.hash === tx.hash && receipt.blockHash === block?.hash) return receipt;
 }
 
 function confirmedLaunch({ manifest }: Reader, entry: Entry): LaunchEvidence | undefined {
@@ -87,7 +73,11 @@ function confirmedLaunch({ manifest }: Reader, entry: Entry): LaunchEvidence | u
 }
 
 async function reconcile(reader: Reader, entry: Entry): Promise<LaunchEvidence | undefined> {
-  if (running.has(entry.id)) return;
+  if (entry.removedAt) return;
+  return withStepLock(stepKey(entry.scope, entry.step, entry.target), () => reconcileLocked(reader, entry));
+}
+
+async function reconcileLocked(reader: Reader, entry: Entry): Promise<LaunchEvidence | undefined> {
   const { provider } = reader;
   if (entry.mined) {
     const canonical = await provider.getBlock(entry.mined.number);
@@ -101,8 +91,8 @@ async function reconcile(reader: Reader, entry: Entry): Promise<LaunchEvidence |
     await saveEntry(provider, entry);
     activity(entry);
   }
-  const receipt = await locateReceipt(reader, entry);
-  if (receipt && !running.has(entry.id)) return (await settle(reader, entry, receipt)).evidence;
+  const receipt = await retryRead(() => locateReceipt(reader, entry));
+  if (receipt) return (await settle(reader, entry, receipt)).evidence;
 }
 
 /** Only the view that initiated this launch gets a read-only retry for its exact operation. */
@@ -113,7 +103,7 @@ export class PendingLaunch extends Error {
 }
 
 export async function retryLaunch(reader: Reader, account: Address, { operation }: PendingLaunch): Promise<LaunchEvidence> {
-  const [scope, network] = await Promise.all([journalScope(reader, account), reader.provider.getNetwork()]);
+  const [scope, network] = await retryRead(() => Promise.all([journalScope(reader, account), reader.provider.getNetwork()]));
   if (!sameAddress(operation.account, account) || scope !== operation.scope || network.chainId !== BigInt(reader.manifest.chainId))
     throw new Error("Return to the wallet and deployment used for this launch.");
   if (recovering.has(scope)) throw new Error("Checking wallet activity. Check the launch status again shortly.");
@@ -133,7 +123,7 @@ export async function retryLaunch(reader: Reader, account: Address, { operation 
 }
 
 export async function recoverTransactions(reader: Reader, account: Address): Promise<void> {
-  const scope = await journalScope(reader, account);
+  const scope = await retryRead(() => journalScope(reader, account));
   if (recovering.has(scope)) return;
   recovering.add(scope);
   try {
@@ -146,7 +136,7 @@ export async function recoverTransactions(reader: Reader, account: Address): Pro
       const missing = entries.filter(entry => lastHash(entry) && !known.has(lastHash(entry))).slice(0, 50 - existing.length);
       for (const entry of missing.reverse()) activity(entry);
     }
-    const active = entries.filter(row => !row.mined);
+    const active = entries.filter(row => row.active && !row.mined);
     const recent = entries.filter(row => row.mined).slice(0, 12);
     // One failed RPC never changes the outcome or removes the outstanding operation.
     for (const entry of [...active, ...recent]) {
@@ -168,23 +158,80 @@ export async function trackedTransaction(...args: Parameters<typeof trackedOutco
 /** Sign exactly once. Browser wallets return their hash before ethers performs its first receipt lookup. */
 export async function trackedOutcome(
   reader: Reader, intent: ReviewedStep, signer: Signer, progress: (p: Progress) => void,
-  checkCurrent: (scope: string) => void = () => {}, gasLimit?: bigint,
+  checkCurrent: (scope: string) => void = () => {}, gasLimit?: bigint, beforeSign?: () => Promise<void>,
+  prepareCreation?: () => Promise<{ block: ReviewedStep["block"]; gasLimit: bigint; beforeSign(): Promise<void> }>,
 ): Promise<{ receipt: TransactionReceipt; evidence?: LaunchEvidence }> {
   const { provider, manifest } = reader;
   const { call, ...review } = structuredClone(intent);
-  const [scope, nonceHint] = await Promise.all([journalScope(reader, review.account),
-    provider.getTransactionCount(review.account, "pending")]);
+  const scope = await retryRead(() => journalScope(reader, review.account));
+
   const active = stepKey(scope, review.step, call.to);
   const entry: Entry = { ...review, scope, id: hashValue([active, review.review, call.data]), started: Date.now(),
-    nonceHint, hashes: [], status: "unknown", target: call.to, value: call.value, dataHash: keccak256(call.data), active };
-  if (running.has(entry.id)) throw new Error("This review is already awaiting a wallet response.");
-  running.add(entry.id);
-  try {
+    hashes: [], status: "unknown", target: call.to, value: call.value, dataHash: keccak256(call.data), active };
+  const submit = async () => {
+    const creation = entry.step === "create";
+    if (creation) checkCurrent(scope);
+    const rows = await readEntries(provider, scope, creation);
+    const existing = rows.find(row => row.active === active)
+      ?? rows.find(row => creation && row.step === "create" && !row.mined && sameAddress(row.target, entry.target))
+      ?? rows.find(row => row.id === entry.id)
+      ?? rows.find(row => entry.intentId && row.intentId === entry.intentId && row.status === "confirmed");
+    if (existing) {
+      if (!sameAddress(existing.account, entry.account) || !sameAddress(existing.target, entry.target))
+        throw new Error("The saved wallet operation does not match this review.");
+      if (!existing.removedAt) {
+        if (!sameAddress(await signer.getAddress(), entry.account)
+          || (await signer.provider?.getNetwork())?.chainId !== BigInt(manifest.chainId))
+          throw new Error("Wallet changed. Prepare a fresh review.");
+        const sameReview = existing.id === entry.id && existing.review === entry.review
+          && existing.dataHash === entry.dataHash && existing.intentId === entry.intentId;
+        // The draft commitment is also the factory salt. A refreshed review can
+        // recover only the original predicted vault, never a sibling launch.
+        const sameIntent = entry.intentId !== undefined && entry.intentId === existing.intentId;
+        const sameOperation = existing.step === entry.step && existing.value === entry.value
+          && (existing.id === entry.id ? sameReview : sameIntent) && (!creation || (existing.launch && entry.launch
+            && sameAddress(existing.launch.vault, entry.launch.vault) && sameAddress(existing.launch.share, entry.launch.share)));
+        if (creation && (existing.id === entry.id || sameIntent) && !sameOperation)
+          throw new Error("The saved launch does not match this review.");
+        const receipt = await retryRead(() => locateReceipt(reader, existing, signer.provider ?? undefined));
+        if (receipt) {
+          const result = await settle(reader, existing, receipt);
+          const sameApproval = existing.step === "approval" && entry.step === "approval"
+            && existing.dataHash === entry.dataHash && existing.value === entry.value;
+          if (result.status === "confirmed" && (sameOperation || sameApproval)) {
+            checkCurrent(scope);
+            return { receipt, evidence: result.evidence };
+          }
+          if (creation || existing.id === entry.id || result.status === "confirmed")
+            throw new Error("Previous transaction " + result.status + ". Prepare a fresh review.");
+        } else if (await repairApproval(reader, existing)) activity(existing);
+        else {
+          const hash = lastHash(existing);
+          const gap = await nonceGap(reader, existing, signer.provider ?? undefined);
+          const message = `This step was submitted or is still unresolved. Account ${review.account}, step ${review.step}.` +
+            (hash ? ` Saved transaction ${hash}.` : " No transaction hash was recorded.") + gap +
+            " Check wallet activity before preparing another operation.";
+          throw sameOperation && creation ? new PendingLaunch(message, existing) : new Error(message);
+        }
+      }
+      // Retain the cancelled operation even when the user retries the exact review.
+      if (existing.removedAt && existing.id === entry.id) entry.id = hashValue([entry.id, existing.removedAt]);
+    }
+    if (prepareCreation) {
+      const ready = await prepareCreation();
+      entry.started = Date.now();
+      entry.block = ready.block;
+      gasLimit = ready.gasLimit;
+      beforeSign = ready.beforeSign;
+    }
+    entry.nonceHint = await retryRead(() => provider.getTransactionCount(review.account, "pending"));
     const claim = await saveEntry(provider, entry, "claim");
-    if (claim.kind === "error" && claim.error.code === "DUPLICATE")
-      throw new Error("This step was submitted or is still unresolved. Check wallet activity before preparing another operation.");
-    if (claim.kind === "error" && typeof window !== "undefined")
-      progress({ stage: "validating", message: "Browser storage is unavailable. Keep this tab open and save the transaction hash after submitting; recovery across tabs or reloads is unavailable." });
+    if (claim.kind === "error") {
+      if (claim.error.code === "DUPLICATE") throw new Error("This step is already submitted or unresolved in another tab.");
+      if (typeof indexedDB !== "undefined") throw new Error("Transaction journal unavailable. Try again before signing.");
+      if (typeof window !== "undefined")
+        progress({ stage: "validating", message: "Browser storage is unavailable. Keep this tab open and save the transaction hash after submitting; recovery across tabs or reloads is unavailable." });
+    }
     let signing = false;
     let sent: TransactionResponse | undefined;
     try {
@@ -193,15 +240,17 @@ export async function trackedOutcome(
       if (signer instanceof JsonRpcSigner && tx.gasLimit === undefined)
         tx.gasLimit = await signer.estimateGas(tx);
       const [account, walletNetwork, rpcBlock, walletBlock, head, rpcNetwork, authorized] = await Promise.all([
-        signer.getAddress(), signer.provider?.getNetwork(), provider.getBlock(review.block.number),
-        signer.provider?.getBlock(review.block.number), provider.getBlock("latest"), provider.getNetwork(),
+        signer.getAddress(), signer.provider?.getNetwork(), provider.getBlock(entry.block.number),
+        signer.provider?.getBlock(entry.block.number), provider.getBlock("latest"), provider.getNetwork(),
         signer.provider instanceof BrowserProvider ? signer.provider.hasSigner(review.account) : true,
       ]);
       if (!authorized || !sameAddress(account, review.account) || rpcNetwork.chainId !== BigInt(manifest.chainId)
         || walletNetwork?.chainId !== rpcNetwork.chainId
-        || rpcBlock?.hash !== review.block.hash || walletBlock?.hash !== review.block.hash
-        || !head?.hash || head.number < review.block.number || head.timestamp >= review.expiresAt)
+        || rpcBlock?.hash !== entry.block.hash || walletBlock?.hash !== entry.block.hash
+        || !head?.hash || head.number < entry.block.number || head.timestamp >= review.expiresAt)
         throw new Error("The wallet, deployment or review block changed, or this review expired. Review again.");
+      if (await retryRead(() => journalScope(reader, entry.account)) !== scope) throw new Error("The deployment changed. Review again.");
+      await beforeSign?.();
       checkCurrent(scope);
       signing = true;
       if (signer instanceof JsonRpcSigner) appendHash(entry, await signer.sendUncheckedTransaction(tx));
@@ -234,12 +283,19 @@ export async function trackedOutcome(
         try { receipt = (await sent.wait(1, 15_000)) ?? undefined; }
         catch (error) {
           if (isError(error, "TRANSACTION_REPLACED") || isError(error, "CALL_EXCEPTION")) receipt = error.receipt ?? undefined;
-          else if (!isError(error, "TIMEOUT")) throw error;
+          else if (!isError(error, "TIMEOUT")) {
+            receipt = await retryRead(() => locateReceipt(reader, entry));
+            if (!receipt) throw error;
+          }
         }
       }
       for (let i = 0; !receipt && i < 30; i++) {
         if (i) await new Promise(resolve => setTimeout(resolve, 2000));
-        receipt = await locateReceipt(reader, entry);
+        receipt = await retryRead(() => locateReceipt(reader, entry, signer.provider ?? undefined));
+        if (!receipt && !i) {
+          const gap = await nonceGap(reader, entry, signer.provider ?? undefined);
+          if (gap) progress({ stage, hash, message: gap.trim() });
+        }
       }
       if (!receipt) throw new Error("Receipt is still pending.");
       if (receipt.hash !== hash) {
@@ -264,5 +320,8 @@ export async function trackedOutcome(
     if (receipt.hash !== hash) progress({ stage: "replaced", hash: receipt.hash, ...replacement,
       transactionStatus: "confirmed", message: "Wallet fee replacement confirmed the reviewed transaction." });
     return { receipt, evidence };
-  } finally { running.delete(entry.id); }
+  };
+  const outcome = await withStepLock(active, submit);
+  if (!outcome) throw new Error("This step is unresolved in another tab.");
+  return outcome;
 }

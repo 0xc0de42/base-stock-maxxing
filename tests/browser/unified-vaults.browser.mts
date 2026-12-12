@@ -3,14 +3,17 @@ import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { chromium, expect, type Page } from "@playwright/test";
 import { Interface, JsonRpcProvider } from "ethers";
-import { assetDestinationQuery, decodeAssetLoadHttpResponseV2 } from "@fusion/catalog-contracts";
+import {
+  assetDestinationQuery, decodeAssetLoadHttpResponseV2, matchesAssetRequest,
+  type AssetLoadRequestV2, type AssetSnapshotV2,
+} from "@fusion/catalog-contracts";
 import { parseIndexDeployment } from "../../packages/fusion-read/src/indexDeployment.js";
 import { INDEX_FACTORY_ABI } from "../../packages/fusion-read/src/indexAbi.js";
 import { browserPage } from "../helpers/browser-runtime.cts";
 import { recordValue, stringValue } from "../helpers/assert-values.cts";
 
-const origin = new URL(process.env.FRONTEND_URL ?? "http://127.0.0.1:13000");
-const endpoint = new URL(process.env.LOCAL_BASE_RPC_URL ?? "http://127.0.0.1:18545");
+const origin = new URL(process.env.FRONTEND_URL ?? "http://127.0.0.1:3000");
+const endpoint = new URL(process.env.LOCAL_BASE_RPC_URL ?? "http://127.0.0.1:8545");
 for (const url of [origin, endpoint]) assert.equal(url.href, `http://127.0.0.1:${url.port}/`);
 const app = origin.origin;
 const directory = process.env.EVIDENCE_DIR ?? "test-results/clanker-vault/unified";
@@ -39,13 +42,33 @@ try {
   }
 } finally { rpc.destroy(); }
 
-const reply = await fetch(app + "/api/v1/load", { method: "POST", headers: { "Content-Type": "application/json" },
-  body: JSON.stringify({ version: 2, kind: "query", query: assetDestinationQuery(scope, "discover") }) });
-const decoded = decodeAssetLoadHttpResponseV2({ status: reply.status, body: await reply.json() });
-assert.equal(decoded.kind, "ok");
-assert.equal(decoded.value.status, 200);
-assert.equal(decoded.value.body.kind, "query");
-const { pages } = decoded.value.body.snapshot;
+async function loadBatch(request: Extract<AssetLoadRequestV2, { kind: "query" | "continue" }>): Promise<AssetSnapshotV2> {
+  const reply = await fetch(app + "/api/v1/load", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(request) });
+  const decoded = decodeAssetLoadHttpResponseV2({ status: reply.status, body: await reply.json() });
+  assert.equal(decoded.kind, "ok");
+  assert.equal(decoded.value.status, 200);
+  const { body } = decoded.value;
+  assert.equal(body.kind, request.kind);
+  assert.ok(matchesAssetRequest(request, body));
+  return body.snapshot;
+}
+
+const query = assetDestinationQuery(scope, "discover");
+let batch = await loadBatch({ version: 2, kind: "query", query });
+assert.deepEqual(batch.policy, { pageSize: 50, bootstrapPages: 3, lookaheadPages: 3 });
+const { pageSize, bootstrapPages, lookaheadPages } = batch.policy;
+const expectedPages = Math.ceil(owners.size / pageSize);
+const pages = [...batch.pages];
+assert.equal(pages.length, Math.min(bootstrapPages, expectedPages));
+while (batch.nextCursor.kind === "some") {
+  assert.ok(pages.length < expectedPages, "Discovery returned a cursor beyond the registered portfolios");
+  batch = await loadBatch({ version: 2, kind: "continue", query, snapshotId: batch.snapshotId,
+    cursor: batch.nextCursor.value, count: lookaheadPages });
+  assert.equal(batch.pages[0].index, pages.length);
+  assert.equal(batch.pages.length, Math.min(lookaheadPages, expectedPages - pages.length));
+  pages.push(...batch.pages);
+}
 const rows = pages.flatMap(page => page.rows);
 assert.equal(rows.length, owners.size);
 assert.deepEqual(new Set(rows.map(row => row.identity.address.toLowerCase())), new Set(owners.keys()));
@@ -117,9 +140,12 @@ try {
     }
     await checkNews(page);
     const seen = new Set<string>();
-    for (let i = 0; i < 60; i++) {
+    let lastProgress = Date.now();
+    while (seen.size < owners.size && Date.now() - lastProgress < 15_000) {
+      const before = seen.size;
       const visible = await page.locator("li[data-row-key]").evaluateAll(elements => elements.map(el => el.getAttribute("data-row-key")));
       for (const key of visible) if (key) seen.add(key.toLowerCase());
+      if (seen.size > before) lastProgress = Date.now();
       if (seen.size === owners.size) break;
       await page.evaluate(() => window.scrollBy(0, 650));
       await page.waitForTimeout(100);
@@ -136,10 +162,14 @@ try {
       await selected.locator("button").first().click();
       const action = page.getByRole("button", { name: deployment.executionVersion === 5 ? "Buy with USDC" : "Deposit", exact: true });
       await action.waitFor();
-      await expect(page).toHaveURL(new RegExp("factory=" + factory));
+      const isPortfolio = (url: URL) => url.pathname.toLowerCase() === "/portfolio/" + row.identity.address.toLowerCase()
+        && url.searchParams.get("chainId") === String(deployment.chainId)
+        && url.searchParams.get("factory")?.toLowerCase() === factory;
+      await expect(page).toHaveURL(isPortfolio);
       await page.screenshot({ path: directory + "/" + device + "-portfolio-" + factory + ".png", fullPage: true });
       await page.reload();
       await action.waitFor();
+      await expect(page).toHaveURL(isPortfolio);
       await page.getByRole("button", { name: "Markets", exact: true }).first().click();
       await page.locator("li[data-row-key]").first().waitFor();
     }

@@ -192,6 +192,20 @@ export function createAssetCatalog(scope: Scope, client: AssetClient, executionC
   }
   return {
     subscribe, getSnapshot: (query: AssetLoadQuery) => entryFor(query).store.getSnapshot(),
+    launch(share: string, state: "verified" | "reorged") {
+      for (const name of ["discover", "fusion", "all"] as const) {
+        const entry = entryFor(assetDestinationQuery(scope, name));
+        entry.nextAttempt = 0;
+        entry.delay = POLL_MS;
+        entry.store.launch(share, state);
+        if (name === "discover" && !entry.readers && state === "verified") {
+          // Let same-turn launches or a returning reader share one page-zero read.
+          queueMicrotask(() => {
+            if (!entry.readers && available()) entry.store.warmLaunch(share);
+          });
+        }
+      }
+    },
     check: tick, client: scoped,
   };
 }

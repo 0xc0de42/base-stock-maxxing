@@ -534,3 +534,28 @@ test("one local discovery scope pages both vault registries at the same head and
   assert.equal(partial.value.enumeration, "partial");
   assert.deepEqual(partial.value.rows.map(row => row.metadata.symbol), ["NEW"]);
 });
+
+test("unpriced collateral has no backing observation, while observed zero remains available", () => {
+  const missing = fusion([undefined]).extension;
+  const zero = fusion([0n]).extension;
+  assert.equal(missing.kind === "fusion" && missing.backing.status, "unavailable");
+  assert.equal(zero.kind === "fusion" && zero.backing.status, "available");
+});
+
+test("deposit valuation gives priority to registered visible vaults while rotating older addresses", async t => {
+  const provider = new RegistryProvider();
+  t.after(() => provider.destroy());
+  provider.shares = Array.from({ length: 12 }, (_, i) => toBeHex(i + 1, 20));
+  let budget = new AbortController();
+  const read = createFusionReader(manifest, provider, () => 200_000, async () => {
+    budget.abort();
+    return none();
+  });
+  const visible = provider.shares.slice(0, 3);
+  for (const index of [11, 10]) {
+    budget = new AbortController();
+    const result = await read(budget.signal, "metrics", [toBeHex(999, 20), ...visible]);
+    assert.equal(result.kind, "ok");
+    assert.deepEqual(result.value.rows.map(row => row.identity.address.toLowerCase()), [...visible, provider.shares[index]]);
+  }
+});

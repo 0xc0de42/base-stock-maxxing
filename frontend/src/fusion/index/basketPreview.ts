@@ -15,8 +15,11 @@ const errors = {
   SALE: "The second holder could not sell every basket asset back to USDC.",
   SLIPPAGE: "The combined trades leave too little room for the 1% slippage allowance.",
 };
-type PreviewFailure = { code: keyof typeof errors; message: string };
-function failure(code: keyof typeof errors): Result<never, PreviewFailure> {
+type SimulationError = Exclude<keyof typeof errors, "SLIPPAGE">;
+type PreviewFailure =
+  | { code: SimulationError; message: string }
+  | { code: "SLIPPAGE"; message: string; spent: bigint };
+function failure(code: SimulationError): Result<never, PreviewFailure> {
   return err({ code, message: errors[code] });
 }
 
@@ -32,7 +35,7 @@ interface PreviewInput {
 
 /** One discarded EVM state covers the exact basket purchase, another holder's deposit and USDC exit. */
 export async function previewBasket(provider: Pick<JsonRpcProvider, "call">, input: PreviewInput):
-  Promise<Result<{ principal: bigint }, PreviewFailure>> {
+  Promise<Result<{ principal: bigint; spent: bigint }, PreviewFailure>> {
   if (!input.address) return failure("UNAVAILABLE");
   const data = preview.encodeFunctionData("simulate", [input.creation]);
   let response: unknown;
@@ -56,8 +59,11 @@ export async function previewBasket(provider: Pick<JsonRpcProvider, "call">, inp
       || principal <= 0n || output.shares !== principal * 10n ** 12n
       || output.spent !== vaultGross(principal, input.rate) || output.spent > input.budget
       || output.deposited <= 0n || output.deposited > input.budget || output.received <= 0n) return failure("INVALID");
-    if (output.spent * (10_000n + input.slippageBps) > input.budget * 10_000n) return failure("SLIPPAGE");
-    return ok({ principal });
+    // Only a verified round trip can supply a debit for resizing before review.
+    const spent: bigint = output.spent;
+    if (spent * (10_000n + input.slippageBps) > input.budget * 10_000n)
+      return err({ code: "SLIPPAGE", message: errors.SLIPPAGE, spent });
+    return ok({ principal, spent });
   } catch {
     return failure("INVALID");
   }

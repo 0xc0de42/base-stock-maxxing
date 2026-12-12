@@ -2,8 +2,14 @@
 # one-shot jobs need to pick up a rebuilt application image on an active fork.
 services:
   anvil:
+    # Large saved forks can take minutes to reload historical state.
+    healthcheck:
+      start_period: 9m
     environment:
+      # Leave workers available for mining and receipts during concurrent fork reads.
+      TOKIO_WORKER_THREADS: "64"
       DEMO_INDEXED_PRESET: "1"
+      DEMO_SERIAL_RPC: "1"
   bootstrap:
     image: fusion-demo:clanker-vault
     environment:

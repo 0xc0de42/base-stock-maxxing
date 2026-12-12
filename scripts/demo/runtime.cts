@@ -3,6 +3,7 @@ import fs = require("node:fs");
 import path = require("node:path");
 import { spawn } from "node:child_process";
 import { mnemonic as publicMnemonic } from "./accounts.cts";
+import { createLocalRpcServer } from "./local-rpc.cts";
 const fork = require("../../contracts/config/base-fork.json");
 import { integer, scenario } from "./settings.cts";
 const root = process.env.DEMO_STATE_DIR || "/demo";
@@ -47,6 +48,7 @@ function child(command: string, args: readonly string[]) {
     process.off("SIGINT", interrupt);
     process.exitCode = code ?? (signal ? 1 : 0);
   });
+  return processChild;
 }
 async function main() {
   switch (process.argv[2]) {
@@ -67,11 +69,18 @@ async function main() {
           false,
         ]);
         if (block?.hash !== fork.blockHash) throw new Error("Wrong block.");
-        const code = await rpc(upstream, "eth_getCode", [
+        const code: unknown = await rpc(upstream, "eth_getCode", [
           fork.settlementToken,
           "0x" + fork.blockNumber.toString(16),
         ]);
-        if (code === "0x") throw new Error("Missing historical token.");
+        if (typeof code !== "string" || !/^0x(?:[\da-f]{2})+$/i.test(code))
+          throw new Error("Missing historical token.");
+        const decimals: unknown = await rpc(upstream, "eth_call", [
+          { to: fork.settlementToken, data: "0x313ce567" },
+          "0x" + fork.blockNumber.toString(16),
+        ]);
+        if (typeof decimals !== "string" || !/^0x0{63}6$/i.test(decimals))
+          throw new Error("Historical USDC state unavailable.");
       } catch {
         throw new Error(
           "Base archive preflight failed. Check provider access, chain 8453 and state at the pinned block.",
@@ -101,35 +110,51 @@ async function main() {
       console.log(
         `Starting local chain ${fork.chainId} from Base block ${fork.blockNumber}; RPC port ${rpcPort()}.`,
       );
-      // Base Anvil may block new transactions while periodically dumping a
-      // cold fork. The preset performs a graceful checkpoint after seeding.
-      const firstSeed = process.env.DEMO_INDEXED_PRESET === "1" &&
-        !fs.existsSync(path.join(root, "bootstrap.json"));
-      child("anvil", [
+      // Use the Base node's default checkpoint cadence for large indexed
+      // histories. --state also writes a final checkpoint on clean shutdown.
+      const indexedPreset = process.env.DEMO_INDEXED_PRESET === "1";
+      const serialized = indexedPreset && process.env.DEMO_SERIAL_RPC === "1";
+      const port = rpcPort();
+      const internalPort = serialized ? (port === 18567 ? 18568 : 18567) : port;
+      const node = child("anvil", [
         ...(process.env.DEMO_BASE_PRECOMPILES === "1" ? ["--base"] : []),
         "--silent",
         "--host",
-        process.env.DEMO_ANVIL_HOST || "0.0.0.0",
+        serialized ? "127.0.0.1" : process.env.DEMO_ANVIL_HOST || "0.0.0.0",
         "--accounts",
         "20",
         "--port",
-        String(rpcPort()),
+        String(internalPort),
         "--chain-id",
         String(fork.chainId),
         "--fork-url",
         upstream,
         "--fork-block-number",
         String(fork.blockNumber),
+        // A cold storage read can hold up local mining and receipt queries.
+        // Allow burst limits during snapshot restoration to clear between retries.
+        "--timeout", "4500",
+        "--retries", "4",
+        "--fork-retry-backoff", "1000",
         "--mnemonic",
         fs.readFileSync(mnemonic, "utf8").trim(),
         "--state",
         state,
-        ...(firstSeed ? [] : ["--state-interval", "30"]),
+        ...(indexedPreset ? [] : ["--state-interval", "30"]),
         "--preserve-historical-states",
         "--max-persisted-states",
         "20000",
         "--no-storage-caching",
       ]);
+      if (serialized) {
+        const server = createLocalRpcServer(internalPort);
+        server.once("error", () => {
+          console.error("Cannot start the indexed demo RPC listener.");
+          node.kill("SIGTERM");
+        });
+        node.once("close", () => server.close());
+        server.listen(port, process.env.DEMO_ANVIL_HOST || "0.0.0.0");
+      }
       break;
     }
     case "health-anvil": {

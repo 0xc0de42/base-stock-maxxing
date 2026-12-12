@@ -3,6 +3,7 @@
   "files": [
     "bootstrap.test",
     "inventory.test",
+    "local-rpc.test",
     "modules.test",
     "population.test",
     "runtime.test"
@@ -46,6 +47,41 @@
     {
       "file": "inventory.test",
       "name": "test discovery rejects empty suites and duplicate source versions",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "local-rpc.test",
+      "name": "an expired queued submission never reaches Anvil when the queue resumes",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "local-rpc.test",
+      "name": "gives automining 400 ms after each direct or batched submission without polling",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "local-rpc.test",
+      "name": "preflight stays local and batch responses retain RPC errors, status and exact bytes",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "local-rpc.test",
+      "name": "rejects oversized input and recovers from redirects and lost replies without retrying",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "local-rpc.test",
+      "name": "serializes through response end and skips a disconnected queued write",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -123,6 +159,20 @@
     {
       "file": "runtime.test",
       "name": "Anvil runtime forwards SIGTERM and waits for its child to exit",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "runtime.test",
+      "name": "archive preflight rejects an RPC serving block headers and code without historical USDC state",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "runtime.test",
+      "name": "indexed preset retains historical state and uses Anvil's default checkpoint cadence",
       "nesting": 0,
       "skip": false,
       "todo": false

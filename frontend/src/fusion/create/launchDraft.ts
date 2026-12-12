@@ -45,6 +45,8 @@ export function restoreLaunchDraft(value: unknown): StoredDraft | null {
     selectedAssets[key] = savedLabel(pick.asset, record(value.selectedAssets) ? value.selectedAssets[key] : undefined);
   }
   const form: Partial<CreateForm> = { picks };
+  if (typeof value.form.draftId === "string" && /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i.test(value.form.draftId))
+    form.draftId = value.form.draftId;
   for (const field of ["name", "symbol", "description", "image", "imagePreview", "website", "twitter", "telegram", "github",
     "youtube", "debox", "nav", "seed", "poolShares", "poolUsd", "slippage", "buyTax", "sellTax", "taxDays", "antiFarmerMinutes",
     "dividends", "lp", "acc", "ret", "minHold", "minStrategy", "creatorShares"] as const) {

@@ -8,6 +8,16 @@ the canonical deployment-block hash, so a fork reset cannot reuse another execut
 instance's history. An IndexedDB unique key excludes unresolved duplicate steps
 across tabs. Approval resets and approvals share the same exclusion key.
 
+New live drafts carry a random local identifier across navigation and reload.
+The index client binds the factory salt to the draft, account, deployment,
+identity, basket, fee terms and purchase limits. A refreshed review of that
+draft can recover the same predicted vault. Start Over generates a new draft.
+The creation lock covers reconciliation, approval and simulation. Recovery
+checks for a verified creation before asking for another approval, even when
+the old review expired or the first purchase consumed the allowance. A draft
+saved before this change can only recover by matching its original review
+or the recorded transaction.
+
 The adapter requests a signature once. It records the returned transaction hash
 before receipt polling. Explicit rejection releases the reservation; transport loss
 after a wallet prompt remains ambiguous and reserved. Recovery reads transactions,
@@ -27,7 +37,8 @@ reads behind a verified launch receipt cannot supersede that receipt's required 
 Storage failure keeps known hashes in memory and reports a warning before signing
 and a manual-tracking hash after submission. This fallback cannot provide durable
 reload recovery or cross-tab exclusion. Unresolved entries are retained without an
-age limit. Settled history retains fifty entries per scope. A connected wallet on
+age limit. Confirmed draft identifiers remain available for reconciliation.
+Other settled history retains fifty entries per scope. A connected wallet on
 the correct network resumes read-only recovery every fifteen seconds while
 visible and online. It also resumes on focus, reconnect and visibility changes.
 This applies with unified discovery enabled or disabled, independently of any
@@ -39,6 +50,65 @@ on a different execution. Legacy unscoped summaries require a matching canonical
 receipt on the current network before import. Unverified history can remain
 absent after migration. An unavailable historical block can suppress that scope's
 activity without obscuring other balances.
+
+## Local queued launch approval
+
+Only the operator of the indexed demo can remove one verified queued launch
+approval. Confirm the Compose project, ports, wallet address, transaction hash
+and actual submitted nonce first. Pause wallet submissions during the check.
+From the repository root, with the same Compose environment and image as the
+running preset, set `HASH`, `SENDER` and `NONCE` to the exact values. This command
+changes the local pool and writes evidence to the selected demo volume.
+
+```sh
+docker compose -p "${FUSION_PRESET_PROJECT:-fusion-demo-indexed}" \
+  -f compose.yaml -f docker/demo-vault.compose.yaml -f docker/demo-base.compose.yaml \
+  -f docker/demo-indexed.compose.yaml -f docker/demo-preset.compose.yaml \
+  run --rm --no-deps -T populate node /app/scripts/demo/approval-repair.cts \
+  --drop "$HASH" "$SENDER" "$NONCE"
+```
+
+The CLI uses the preset's direct loopback RPC and `/demo/indexed.json`. It checks
+Anvil chain 31337, pinned Base block 68,001,374 and its hash, the deployment
+anchor, factory code, the receipt and transaction lookups, both pool sections
+and their combined count. It requires a nonce above the next pending nonce,
+zero ETH and exactly 5 USDC approved to the active factory. The `--drop` mode
+requires the exact hash back from `anvil_dropTransaction` and successful
+absence checks. On Base Anvil v1.5.1 this call can return null and leave a
+nonce-gap approval in the pool. The command stops without trying another method.
+
+**Pause every wallet, relayer and script submitting for this sender before
+using `--drop-sole-queued`. Keep submissions paused until the command finishes.**
+The operator may explicitly replace the last line of the command above with
+`--drop-sole-queued "$HASH" "$SENDER" "$NONCE"` only if the approval is still
+queued. This invokes `anvil_removePoolTransactions` for the sender. Anvil can
+remove every transaction for that sender, including one submitted between the
+final check and removal. The checks and removal are separate RPC calls.
+
+This mode verifies the entire pool twice, including immediately before removal.
+The exact approval must be the only transaction across all senders. The latest,
+pending and block-pinned sender counts must agree below the submitted nonce.
+The deployment, canonical head and next nonce must remain unchanged through
+the post-check. A successful JSON-RPC null result also requires an empty pool
+with zero reported counts and null transaction and receipt lookups. Evidence
+records mode `sole-queued`, the null result and the pool change from one to
+zero. Only hash mode records a returned `droppedHash`.
+
+The CLI exclusively creates `/demo/approval-removal-<hash>.json` and removes
+its own incomplete file on failure. A forced interruption can bypass cleanup.
+Investigate an interrupted operation or failed post-check before proceeding.
+A previously missing transaction cannot be certified retroactively from null
+lookups. Never fabricate or edit evidence.
+
+Keep the web service bound to loopback and its demo volume read-only. The trust
+boundary is the local server and the operator-controlled volume. No signing key
+is used. On the next normal retry from the original browser origin, a same-origin
+GET to `/api/local-approval-repair?hash=<hash>` on localhost or 127.0.0.1 checks
+the evidence against the current fork, pool, nonce and receipt again. The response
+is uncached. The browser independently checks the journal identity and canonical
+blocks before a revision-checked update retains the cancelled record and releases
+only its reservation. The public RPC stays read-only. This cannot repair creations,
+reset nonces, authorize an automatic resend or clear history by URL.
 
 ## Review and output guarantees
 
@@ -81,6 +151,13 @@ isolated from other wallets. Index detail renders the verified detail snapshot,
 so a subsequent poll can replace totals without remounting the user’s form.
 
 ## Verification
+
+Run the isolated operator and browser fixtures from the repository root.
+
+```sh
+node --import ./scripts/register.mjs --test tests/unit/frontend/local-approval-repair.test.mts
+node --import ./scripts/register.mjs tests/browser/local-approval-recovery.browser.mts
+```
 
 - `npm run test:recovery`: real Chromium IndexedDB persistence, cross-tab exclusion,
   reload recovery, reorg invalidation and visible storage-failure fallback with

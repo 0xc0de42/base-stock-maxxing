@@ -34,21 +34,21 @@ if (action === "stop") {
   if (action === "start") {
     prepareBaseAnvil();
     compose("build", "bootstrap");
-    const up = ["up", "-d", "--no-build", "--no-deps", "--wait", "--wait-timeout", "180"];
-    compose(...up, "--no-recreate", "anvil");
+    const up = ["up", "-d", "--no-build", "--no-deps", "--wait"];
+    const startNode = () => compose(...up, "--wait-timeout", "720", "--no-recreate", "anvil");
+    startNode();
     const fresh = compose("exec", "-T", "anvil", "node", "-e",
       'console.log(require("node:fs").existsSync("/demo/bootstrap.json") ? "existing" : "fresh")') === "fresh";
     compose(...run, "bootstrap");
-    compose(...up, "backend", "frontend");
+    compose(...up, "--wait-timeout", "180", "backend", "frontend");
     compose(...run, "populate");
     if (fresh) {
-      // Only the first, empty project starts without interval dumps. Persist
-      // the complete journal and prove it can be restored before reporting ready.
+      // Checkpoint the seeded journal on shutdown and verify its restoration.
       console.log("Checkpointing the new preset and verifying the saved fork.");
       compose("stop", "frontend", "backend");
       compose("stop", "anvil");
-      compose(...up, "--no-recreate", "anvil");
-      compose(...up, "backend", "frontend");
+      startNode();
+      compose(...up, "--wait-timeout", "180", "backend", "frontend");
     }
   } else {
     compose(...run, "bootstrap", "node", "node_modules/.cache/fusion-demo/bootstrap.cjs", "--verify");

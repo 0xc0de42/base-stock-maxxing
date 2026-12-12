@@ -14,7 +14,7 @@ The browser still requests same-origin `/api/v1/assets`. Next routes forward to
 The proxy forwards only the query and an Accept header, rejects redirects, enforces
 a 45-second deadline and two-megabyte response limit, validates catalog responses,
 and translates unavailable/malformed backend responses to 503 `CATALOG_UNAVAILABLE`.
-Legacy API routes, wallet flows, RPC proxy and metadata remain in Next unchanged.
+Legacy API routes, wallet flows, the read-only RPC proxy and metadata remain in Next.
 
 `npm run dev` supervises both processes; `npm run build` builds the backend bundle
 and Next; `npm run start` supervises both production processes. Backend-only commands
@@ -41,6 +41,35 @@ paths return 404. Unexpected defects are logged at the Node request boundary and
 return a generic 500; expected provider/input failures retain the shared contract.
 On termination, the server stops accepting requests and closes remaining connections
 after five seconds. Root supervision terminates the sibling process if either exits.
+
+## Read-only POST /api/rpc
+
+Next sends allowlisted JSON-RPC 2.0 reads and simulations to the configured
+execution RPC. The wallet submits transactions directly. The proxy rejects
+writes, Anvil administration and transaction-pool methods, including in mixed
+batches. It checks the Origin header when present and accepts up to 256 KiB of
+JSON with 1–80 calls, distinct IDs and array parameters. `eth_getLogs` requires
+an address or nonempty address list and explicit hex block numbers with
+`0 ≤ toBlock − fromBlock ≤ 10,000`.
+
+The frontend server applies `RPC_REQUEST_TIMEOUT_MS` to each upstream HTTP
+request through body consumption. It accepts integer milliseconds from 1 to
+120,000 and defaults to 25,000 for missing or invalid values. Client cancellation
+also aborts the fetch. This setting is independent of the catalog deadline,
+[Anvil startup](CLANKER-VAULT-DEMO.md#repeatable-indexed-preset) and wallet confirmation.
+
+| HTTP status | Code | Cause |
+| --- | --- | --- |
+| 400 | `INVALID_REQUEST` | Invalid origin, body, method or batch |
+| 429 | `RPC_CAPACITY` | 12 requests already in flight, per-process read budget exceeded (24,000 calls/minute by default via `RPC_READS_PER_MINUTE`), or upstream 429 |
+| 502 | `RPC_UNAVAILABLE` | Configuration failure, connection loss, redirect, other upstream HTTP failure or invalid reply |
+| 504 | `RPC_TIMEOUT` | Proxy deadline, transport timeout or upstream HTTP 408/504 |
+
+Responses use `Cache-Control: no-store`. Every request ID must have exactly one
+reply, in any order, with either a result or a JSON-RPC error. Valid replies
+preserve simulation revert data and null receipts. A timeout or null receipt
+leaves the transaction outcome unresolved. Follow
+[transaction recovery](TRANSACTION-RECOVERY.md) before attempting another submission.
 
 ## Standalone GET /api/v1/assets
 

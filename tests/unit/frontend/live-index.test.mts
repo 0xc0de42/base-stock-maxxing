@@ -1,3 +1,7 @@
+import { INDEX_ERC20_ABI, INDEX_FACTORY_ABI, INDEX_VAULT_ABI } from "../../../frontend/src/fusion/index/abi.ts";
+import { defaultForm, type CreateForm, type Snapshot } from "../../../frontend/src/fusion/core.ts";
+import { restoreLaunchDraft } from "../../../frontend/src/fusion/create/launchDraft.ts";
+import { indexInputFromOriginalForm } from "../../../frontend/src/fusion/index/originalIndexLaunch.ts";
 import { testDouble } from "../../helpers/test-double.cts";
 import type { JsonRpcProvider, Signer, BlockTag } from "ethers";
 import type {
@@ -168,6 +172,7 @@ test("execution rejects a changed wallet session before any provider or signer a
   );
   client.checkQuote = async () => {
     touched = true;
+    return block;
   };
   await assert.rejects(
     client.execute(
@@ -179,6 +184,30 @@ test("execution rejects a changed wallet session before any provider or signer a
     /Wallet account or network changed/,
   );
   assert.equal(touched, false);
+});
+test("submission reads USDC and allowance at the current shared block before requesting approval", async () => {
+  const latest = { ...block, number: 13, hash: "0x" + "cd".repeat(32) };
+  const tag = (height: BlockTag) => height === block.number ? block : latest;
+  const provider = { getBlock: async (height: BlockTag) => tag(height), getNetwork: async () => ({ chainId: 31337n }) };
+  const client = new IndexClient(manifest, testDouble<JsonRpcProvider>(provider));
+  client.validate = async () => {};
+  const token = new Interface(["function balanceOf(address) view returns(uint256)", "function allowance(address,address) view returns(uint256)"]);
+  const reads: BlockTag[] = [];
+  const signer = testDouble<Signer>({
+    provider, getAddress: async () => A,
+    call: async (tx: { data: string; blockTag: BlockTag }) => {
+      const parsed = token.parseTransaction(tx);
+      assert(parsed);
+      reads.push(tx.blockTag);
+      return token.encodeFunctionResult(parsed.name, [tx.blockTag === block.number ? 100n : 0n]);
+    },
+  });
+  const q = quote();
+  q.data = new Interface(["function depositQuote(uint256,uint256,uint256)"])
+    .encodeFunctionData("depositQuote", [q.shares, q.maxUsdc, q.binding.deadline]);
+  q.fingerprint = quoteFingerprint(q);
+  await assert.rejects(client.execute(q, signer), /Insufficient USDC.*block 13/);
+  assert.deepEqual(reads, [13, 13]);
 });
 test("wallet change while approval is mined blocks the portfolio transaction", async () => {
   const erc = new Interface([
@@ -234,7 +263,7 @@ test("wallet change while approval is mined blocks the portfolio transaction", a
       },
     }),
   );
-  client.checkQuote = async () => {};
+  client.checkQuote = async () => block;
   const prepared = quote();
   prepared.data = new Interface(["function depositQuote(uint256,uint256,uint256)"])
     .encodeFunctionData("depositQuote", [prepared.shares, prepared.maxUsdc, prepared.binding.deadline]);
@@ -450,4 +479,85 @@ test("small deposits escape rounded exact-output costs without exceeding the bud
   assert(q.shares > 0n);
   assert(q.estimatedUsdc * 10300n <= q.maxUsdc * 10000n);
   assert.equal(q.maxUsdc, 1_000_000n);
+});
+
+test("a restored launch recovers only its original purchase before expiry, funding or simulation checks", async () => {
+  const factory = new Interface(INDEX_FACTORY_ABI), vault = new Interface(INDEX_VAULT_ABI);
+  const erc = new Interface([...INDEX_ERC20_ABI, "event Transfer(address indexed from,address indexed to,uint256 amount)"]);
+  const latest = { ...block, number: 55, timestamp: 2000, hash: keccak256("0x55") };
+  const hash = keccak256("0x11");
+  const calls = { funding: 0, simulation: 0, sends: 0 };
+  let head = block, available = false;
+  const results: Record<string, unknown> = { predictVault: B, isVault: true, vaultOf: B, creator: A, factory: A,
+    executor: A, settlementToken: USDC, constituents: [USDC], executionRoute: [0, [], [], []], createPortfolio: B };
+  const provider = testDouble<JsonRpcProvider>({
+    getNetwork: async () => ({ chainId: 31337n }),
+    getBlock: async (tag: BlockTag) => tag === "latest" || tag === latest.number ? head
+      : { ...block, number: tag },
+    getTransactionCount: async () => 0,
+    estimateGas: async () => 100n,
+    call: async (tx: { to: string; data: string }) => {
+      const abi = tx.to === A ? factory : vault;
+      const parsed = abi.parseTransaction(tx);
+      assert.ok(parsed);
+      if (parsed.name === "createPortfolio") calls.simulation++;
+      return abi.encodeFunctionResult(parsed.name, [results[parsed.name]]);
+    },
+  });
+  const client = new IndexClient(manifest, provider);
+  client.validate = async () => {};
+  client.token = async address => ({ address, name: "USD Coin", symbol: "USDC", decimals: 6 });
+  const snapshot = testDouble<Snapshot>({ mode: "live" });
+  const form: CreateForm = { ...defaultForm(snapshot), name: "Portfolio", symbol: "PF", picks: [{ asset: USDC, weight: "100" }] };
+  const input = indexInputFromOriginalForm(form, "5");
+  const original = await client.prepareCreate(A, input);
+  const tx = { hash, data: original.data, from: A, to: A, chainId: 31337n, value: 0n,
+    nonce: 0, blockNumber: block.number, blockHash: block.hash };
+  const receipt = { ...tx, status: 1, logs: [
+    { address: B, ...erc.encodeEventLog("Transfer", [ZeroAddress, A, original.shares]) },
+    { address: A, ...factory.encodeEventLog("PortfolioCreated", [A, B, B, original.shares, original.estimatedUsdc]) },
+    { address: B, ...vault.encodeEventLog("Deposited", [A, original.shares, original.estimatedUsdc, [original.rows[0].amount]]) },
+  ] };
+  provider.getTransaction = async () => testDouble<import("ethers").TransactionResponse>(tx);
+  provider.getTransactionReceipt = async () => available ? testDouble<import("ethers").TransactionReceipt>(receipt) : null;
+  const signer = testDouble<Signer>({
+    provider, getAddress: async () => A,
+    call: async (request: { data: string }) => {
+      calls.funding++;
+      const parsed = erc.parseTransaction(request);
+      assert.ok(parsed);
+      return erc.encodeFunctionResult(parsed.name, [head === block ? original.maxUsdc : 0n]);
+    },
+    sendTransaction: async () => {
+      calls.sends++;
+      return { hash, nonce: 0, wait: async () => { throw new Error("receipt offline"); } };
+    },
+  });
+  await assert.rejects(client.execute(original, signer), /Tracking continues/);
+  const initial = { ...calls };
+  assert.equal(initial.sends, 1);
+  head = latest;
+  const saved = restoreLaunchDraft(JSON.parse(JSON.stringify({ form })));
+  assert.ok(saved?.form.draftId);
+  const restored = await client.prepareCreate(A, indexInputFromOriginalForm({ ...defaultForm(snapshot), ...saved.form }, "5"));
+  assert.notEqual(original.fingerprint, restored.fingerprint);
+  assert.equal(original.intentId, restored.intentId);
+  const another = await client.prepareCreate(A, indexInputFromOriginalForm({ ...form, draftId: defaultForm(snapshot).draftId }, "5"));
+  assert.notEqual(another.intentId, original.intentId);
+  const edited = await client.prepareCreate(A, { ...input, symbol: "NEW" });
+  assert.notEqual(edited.intentId, original.intentId);
+  await assert.rejects(client.execute(another, signer), /unresolved/);
+  await assert.rejects(client.execute(original, signer), /unresolved/);
+  available = true;
+  await assert.rejects(client.execute({ ...original, shares: 1n }, signer), /Quote changed/);
+  await assert.rejects(client.execute(original, testDouble<Signer>({ provider, getAddress: async () => B })), /Wallet changed/);
+  const changed = new IndexClient({ ...manifest, contracts: { ...manifest.contracts, executor: B } }, provider);
+  await assert.rejects(changed.execute(original, signer), /Quote changed/);
+  assert.equal((await client.executeLaunch(restored, signer, () => {}, () => true)).hash, hash);
+  assert.equal((await client.execute(original, signer)).hash, hash);
+  assert.equal((await client.execute(restored, signer)).hash, hash);
+  assert.deepEqual(calls, initial);
+  for (const fresh of [another, edited]) await assert.rejects(client.execute(fresh, signer), /Insufficient USDC/);
+  assert.ok(calls.funding > initial.funding);
+  assert.equal(calls.sends, 1);
 });

@@ -6,15 +6,16 @@ import { assetQueryKey, createAssetClient, type AssetClientError } from "./clien
 import { createAssetCatalog, type AssetCatalog } from "./catalog";
 import { emptyAssetView, type AssetDataValue } from "./store";
 import type { LiveMarket } from "../live/types";
+import type { LaunchEvent } from "../live/launchReceipt";
 import { assetCandidateRegistry, assetPickerQuery, type AssetDeploymentScope, type AssetViewQuery } from "./views";
 
 const disabled = { subscribe: () => () => {}, getSnapshot: () => emptyAssetView };
 let current: { key: string; catalog: AssetCatalog } | undefined;
 
-/** A receipt prompts an early revision check without reordering any visible list. */
-export function checkAssetRevisions(factory: string, chainId: number) {
-  const key = JSON.stringify([8453, factory.toLowerCase(), chainId]);
-  if (current?.key === key) current.catalog.check();
+/** Public discovery belongs to the deployment, independently of wallet shell readiness. */
+export function reconcileAssetLaunch({ state, evidence }: LaunchEvent) {
+  const key = JSON.stringify([8453, evidence.factory.toLowerCase(), evidence.chainId]);
+  if (current?.key === key) current.catalog.launch(evidence.share, state);
 }
 function session(scope: AssetLoadQuery["scope"], executionChainId: number) {
   const key = JSON.stringify([scope.chainId, scope.deploymentId, executionChainId]);

@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { buildSync } from "esbuild";
-import { AbiCoder, encodeBytes32String, id, Interface, keccak256, type AbstractProvider, type Signer } from "ethers";
+import { ZeroAddress, AbiCoder, encodeBytes32String, id, Interface, keccak256, type AbstractProvider, type Signer } from "ethers";
 import type { Reader, ReviewedStep } from "../../../frontend/src/fusion/live/journal.ts";
 import type { PreparedAction } from "../../../frontend/src/fusion/live/types.ts";
 import type { LaunchEvidence, LaunchEvent } from "../../../frontend/src/fusion/live/launchReceipt.ts";
@@ -36,8 +36,8 @@ const approvalLogs = [{ address: token, ...erc.encodeEventLog("Approval", [accou
 
 function harness(review = approve, logs = approvalLogs) {
   const state = { sends: 0, outcome: "mined", available: true, deployment: id("factory"), canonical: mined.hash,
-    height: 102, observed: "", hash: transactionHash, data: review.call.data, to: review.call.to, account: String(account) };
-  const transaction = () => ({ hash: state.hash, nonce: 5, chainId: 31337n, blockHash: mined.hash, from: account,
+    height: 102, nonce: 5, observed: "", hash: transactionHash, data: review.call.data, to: review.call.to, account: String(account) };
+  const transaction = () => ({ hash: state.hash, nonce: state.nonce, chainId: 31337n, blockHash: mined.hash, from: account,
     blockNumber: mined.number, data: state.data, to: state.to, value: review.call.value });
   const receipt = () => ({ ...transaction(), status: 1, logs });
   const provider = testDouble<AbstractProvider>({
@@ -50,7 +50,7 @@ function harness(review = approve, logs = approvalLogs) {
     },
     getBlockNumber: async () => state.height,
     getTransactionCount: async (_account: string, tag: string | number) =>
-      tag === "pending" || !state.available || (typeof tag === "number" && tag < 102) ? 5 : 6,
+      tag === "pending" || !state.available || (typeof tag === "number" && tag < 102) ? 5 : state.nonce + 1,
     getTransaction: async (hash: string) => hash === state.hash ? transaction() : null,
     getTransactionReceipt: async (hash: string) => state.available && hash === state.hash ? receipt() : null,
   });
@@ -65,13 +65,13 @@ function harness(review = approve, logs = approvalLogs) {
       state.observed = (await history())[0]?.status ?? "missing";
       if (state.outcome === "unknown") throw new Error("lost response");
       if (state.outcome === "rejected") throw Object.assign(new Error("wallet rejected"), { code: 4001 });
-      return { hash: transactionHash, nonce: 5, wait: async () => {
+      return { hash: transactionHash, nonce: state.nonce, wait: async () => {
         if (!state.available) throw new Error("offline");
         return receipt();
       } };
     },
   });
-  return { reader, state, history, submit: (step = review) => trackedTransaction(reader, step, signer, () => {}),
+  return { reader, state, history, signer, review, submit: (step = review) => trackedTransaction(reader, step, signer, () => {}),
     launch: () => trackedOutcome(reader, review, signer, () => {}) };
 }
 
@@ -109,7 +109,13 @@ test("a rejected approval releases its reservation and an ambiguous send stays l
   state.available = false;
   await assert.rejects(submit(), /outcome unknown/);
   assert.equal(state.observed, "unknown");
-  await assert.rejects(submit({ ...approve, review: id("another") }), /unresolved/);
+  await assert.rejects(submit({ ...approve, review: id("another") }), (error: unknown) => {
+    assert(error instanceof Error);
+    assert.match(error.message, /unresolved/);
+    assert(error.message.includes(`Account ${account}, step approval.`));
+    assert.match(error.message, /No transaction hash was recorded/);
+    return true;
+  });
   await recoverTransactions(reader, account);
   assert.equal((await history())[0].status, "unknown");
   state.available = true;
@@ -296,7 +302,9 @@ test("deposit launch verifies the registered vault, funding and canonical block,
   const data = registry.encodeFunctionData("createPortfolio", [["Portfolio", "P", "ipfs://P", id("salt"),
     [token], [45n], [route], 50n, 1150n]]);
   const shares = 45n * 10n ** 12n;
-  const logs = [{ address: factory, ...registry.encodeEventLog("PortfolioCreated", [account, share, share, shares, 45n]) },
+  const mint = new Interface(["event Transfer(address indexed from,address indexed to,uint256 amount)"]);
+  const logs = [{ address: share, ...mint.encodeEventLog("Transfer", [ZeroAddress, account, shares]) },
+    { address: factory, ...registry.encodeEventLog("PortfolioCreated", [account, share, share, shares, 45n]) },
     { address: share, ...vault.encodeEventLog("Deposited", [account, shares, 45n, [45n]]) }];
   const { state, launch, history, reader } = harness({ ...approve, step: "create", launch: { vault: share, share },
     call: { to: factory, value: 0n, data } }, logs);
@@ -326,3 +334,113 @@ test("deposit launch verifies the registered vault, funding and canonical block,
     assert.equal(state.sends, 1);
   } finally { unsubscribe(); }
 })
+
+test("a normal retry reconciles a mined approval despite a temporary receipt outage", async () => {
+  const { reader, state, submit, history } = harness();
+  state.available = false;
+  await assert.rejects(submit(), /Tracking continues/);
+  const [stale] = await history();
+  state.available = true;
+  const read = reader.provider.getTransactionReceipt.bind(reader.provider);
+  let reads = 0;
+  reader.provider.getTransactionReceipt = async hash => {
+    if (!reads++) throw Object.assign(new Error("RPC temporarily unavailable"), { code: "TIMEOUT" });
+    return read(hash);
+  };
+  const receipt = await submit({ ...approve, review: id("refreshed") });
+  assert.equal(receipt.hash, transactionHash);
+  assert.equal(state.sends, 1);
+  assert.equal(reads, 2);
+  const result = await loaded.exports.saveEntry(reader.provider, stale);
+  assert.deepEqual(result, { kind: "error", error: { code: "STALE" } });
+  assert.equal((await history())[0].status, "confirmed");
+});
+
+test("the recorded submitted nonce wins over the hint, and all recorded hashes remain recoverable", async () => {
+  const { reader, state, submit, history } = harness();
+  state.nonce = 24;
+  state.available = false;
+  await assert.rejects(submit(), /Tracking continues/);
+  await assert.rejects(submit(), /Queued nonce 24/);
+  const [entry] = await history();
+  assert.equal(entry.nonceHint, 5);
+  assert.equal(entry.nonce, 24);
+  entry.hashes.push(id("orphan"));
+  await loaded.exports.saveEntry(reader.provider, entry);
+  state.available = true;
+  await recoverTransactions(reader, account);
+  const [resolved] = await history();
+  assert.equal(resolved.status, "confirmed");
+  assert.equal(resolved.hashes.at(-1), transactionHash);
+  assert.equal(state.sends, 1);
+});
+
+test("lost send response can be recovered after intervening unrelated nonces", async () => {
+  const { state, submit, history, reader } = harness();
+  state.outcome = "unknown";
+  state.nonce = 7;
+  await assert.rejects(submit(), /outcome unknown/);
+  await recoverTransactions(reader, account);
+  assert.equal((await history())[0].status, "confirmed");
+  assert.equal(state.sends, 1);
+});
+
+test("a retry of a mined creation verifies the original launch without signing again", async () => {
+  const { state, launch } = nativeLaunch();
+  state.available = false;
+  await assert.rejects(launch(), PendingLaunch);
+  state.available = true;
+  const result = await launch();
+  assert.equal(result.evidence?.vault, nativeVault);
+  assert.equal(state.sends, 1);
+});
+
+test("deployment scope retries timeouts but rejects deterministic failures immediately", async () => {
+  for (const timeout of [true, false]) {
+    const { reader, submit, state } = harness();
+    const getBlock = reader.provider.getBlock.bind(reader.provider);
+    let failures = 0;
+    reader.provider.getBlock = async (tag, prefetch) => {
+      if (tag === 5 && (!timeout || !failures)) {
+        failures++;
+        throw Object.assign(new Error("scope read failed"), { code: timeout ? "TIMEOUT" : "BAD_DATA" });
+      }
+      return getBlock(tag, prefetch);
+    };
+    if (timeout) await submit();
+    else await assert.rejects(submit(), /scope read failed/);
+    assert.equal(failures, 1);
+    assert.equal(state.sends, timeout ? 1 : 0);
+  }
+});
+
+test("an unrelated pending creation never becomes a status retry or a success for the next review", async () => {
+  const { state, launch, submit, review, history } = nativeLaunch();
+  state.available = false;
+  await assert.rejects(launch(), PendingLaunch);
+  const next: typeof review = { ...review, review: id("next review"), launch: { vault: token, share: account } };
+  await assert.rejects(submit(next), (error: unknown) =>
+    error instanceof Error && !(error instanceof PendingLaunch) && /unresolved/.test(error.message));
+  state.available = true;
+  await assert.rejects(submit(next), /Previous transaction confirmed/);
+  assert.equal((await history())[0].status, "confirmed");
+  assert.equal(state.sends, 1);
+  state.outcome = "rejected";
+  await assert.rejects(submit(next), /wallet rejected/);
+  assert.equal(state.sends, 2);
+});
+
+test("the creation lock covers pre-sign funding and a failed preparation makes no reservation", async () => {
+  const { reader, review, signer, state, history, launch } = nativeLaunch();
+  const attempt = trackedOutcome(reader, review, signer, () => {}, undefined, undefined, undefined, async () => {
+    await assert.rejects(launch(), /another tab/);
+    throw new Error("Expired review");
+  });
+  await assert.rejects(attempt, /Expired review/);
+  assert.equal(state.sends, 0);
+  assert.deepEqual(await history(), []);
+  await launch();
+  assert.equal(state.sends, 1);
+  const [entry] = await history();
+  assert.equal(validEntry({ ...entry, intentId: "invalid" }), false);
+});

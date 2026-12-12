@@ -59,13 +59,13 @@ export function createAssetLoadServiceV2(read: CollectionRead, now: () => number
   const snapshots = createSnapshotStore(now);
   const jobs = new Map<string, BootstrapJob>();
   const inFlight = new Map<string, ReturnType<CollectionRead>>();
-  const collect: CollectionRead = (scope, sources, addresses, allowMissingClanker) => {
-    const key = JSON.stringify([scope, sources, addresses, allowMissingClanker]);
+  const collect: CollectionRead = (scope, sources, addresses, allowMissingClanker, registry) => {
+    const key = JSON.stringify([scope, sources, addresses, allowMissingClanker, registry]);
     const running = inFlight.get(key);
     if (running) return running;
     const fallback = err(unavailable(sources ?? assetDestinationQuery(scope, "all").filters.sources));
     if (inFlight.size >= 64) return Promise.resolve(fallback);
-    const work = within(Promise.resolve().then(() => read(scope, sources, addresses, allowMissingClanker)).catch(() => fallback), budgets.deadlineMs, fallback)
+    const work = within(Promise.resolve().then(() => read(scope, sources, addresses, allowMissingClanker, registry)).catch(() => fallback), budgets.deadlineMs, fallback)
       .finally(() => inFlight.delete(key));
     inFlight.set(key, work);
     return work;
@@ -82,7 +82,7 @@ export function createAssetLoadServiceV2(read: CollectionRead, now: () => number
     jobs.set(job.token, job);
     job.ready = Promise.all(ASSET_DESTINATIONS.map(async name => {
       const query = assetDestinationQuery(scope, name);
-      const result = await readAssetView(collect, query, index);
+      const result = await readAssetView(collect, query, index, { requireHead: true });
       if (!jobs.has(job.token) || job.results.has(name)) return;
       job.results.set(name, now() >= job.deadline ? err(unavailable(query.filters.sources))
         : result.kind === "error" ? result : snapshots.save(result.value));
@@ -161,7 +161,7 @@ export function createAssetLoadServiceV2(read: CollectionRead, now: () => number
       const originals = snapshot.indexed?.select(addresses) ?? ok(select(snapshot.rows, addresses));
       if (originals.kind === "error") return failure(originals.error);
       if (originals.value.length !== addresses.length) return failure(stale);
-      const current = await readAssetView(collect, query, index);
+      const current = await readAssetView(collect, query, index, { visible: addresses });
       if (current.kind === "error") return failure(current.error);
       const { execution, sources } = current.value;
       if (!isDeepStrictEqual(snapshot.execution, execution) || snapshots.get(request.snapshotId, query) !== snapshot) return failure(stale);
@@ -175,7 +175,7 @@ export function createAssetLoadServiceV2(read: CollectionRead, now: () => number
       return reply({ ...common, kind: "check", query, snapshotId: request.snapshotId, execution, dataRevision, orderRevision: order,
         sources, status, rows });
     }
-    const view = await readAssetView(collect, query, index);
+    const view = await readAssetView(collect, query, index, { requireHead: request.kind === "query" });
     if (view.kind === "error") return failure(view.error);
     const saved = snapshots.save(view.value);
     if (saved.kind === "error") return failure(saved.error);

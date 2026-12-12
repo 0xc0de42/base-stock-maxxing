@@ -1,4 +1,5 @@
 import { IndexReadCache } from "./readCache";
+import { journalScope } from "../live/journal";
 import { trackedOutcome, trackedTransaction } from "../live/recovery";
 import type { QuickBuyProgress } from "../live/quickBuy";
 import { requireConstituentAtSnapshot } from "../live/constituentAvailability";
@@ -10,6 +11,7 @@ import { readVaultRoute, VAULT_EXECUTION_ABI, vaultMarketRatio } from "../../../
 import { nestedVaultFees, vaultFeeConfig, vaultFeeQuote, vaultGross, vaultPrincipal } from "./feePolicy";
 import { VAULT_FIRST_PURCHASE } from "./vaultFees";
 import { previewBasket } from "./basketPreview";
+import { checkBasketWeights, type BasketLeg } from "./basketSizing";
 import type { Address, BlockRef, ExecutionRoute, TokenMeta, PoolKey } from "../live/types";
 import { asAddress, hashValue, parseTokenAmount, sameAddress } from "../live/units";
 import { decodeExecutionRoute, encodeExecutionRoute } from "../live/executionRoutes";
@@ -229,55 +231,89 @@ export class IndexClient {
     const policy = this.feeEnabled ? vaultFeeConfig(input.fees) : undefined;
     if (budget <= 0n) throw new Error("Enter a positive USDC backing budget.");
     const block = await this.block(); await this.validate(block);
-    const rows: IndexQuote["rows"] = [];
+    // A reload may change prices and the deadline. Keep the factory salt stable
+    // only for the same draft, creator, deployment and requested launch terms.
+    const scope = input.draftId ? await journalScope(this, account) : undefined;
+    const manifestHash = hashValue(this.manifest);
+    const intentId = scope && hashValue([scope, input.draftId, input.name.trim(), input.symbol.trim(),
+      input.description.trim(), metadataURI, picks, budget, slip, policy]);
+    const legs: BasketLeg[] = [];
     const indexed = this.manifest.executionVersion === 5 && this.manifest.routePolicyVersion === 1;
     const available = policy ? vaultPrincipal(budget, policy.depositRate) : budget;
     // Independent quotes omit shared pool movement. Leave one basis point before checking the exact debit.
     const principalCap = indexed && picks.length > 1 ? available * (BPS - 1n) / BPS : available;
     for (const pick of picks) {
       const token = await this.token(pick.address, block), { route, ratio } = await this.route(pick.address, block);
+      if (ratio.numerator <= 0n || ratio.denominator <= 0n) throw new Error(`No active price for ${pick.address}.`);
       const allocated = principalCap * pick.weight / BPS * BPS / (BPS + slip);
-      rows.push({ token, route, amount: allocated * ratio.numerator / ratio.denominator });
+      const amount = allocated * ratio.numerator / ratio.denominator;
+      legs.push({ row: { token, route, amount }, weight: pick.weight, ratio });
     }
-    let estimated = 0n, childTotal = 0n;
-    for (let attempt = 0; attempt < 5; attempt++) {
-      estimated = 0n; childTotal = 0n;
-      for (const r of rows) {
-        // A fee vault commits its exact path at deployment. Only v2 accepts a new path in calldata.
-        if (r.route.kind === "v3" && !this.feeEnabled) {
-          const discovery = await discoverV3BasketRoutes(this.provider, r.token.address, block);
-          const result = await quoteV3BasketCandidates(this.provider, discovery, r.amount, block);
-          if (result.status !== "available") throw new Error(`No executable USDC quote for ${r.token.symbol} at this amount.`);
-          r.route = result.route; estimated += result.amountIn;
-        } else if (r.route.kind === "index") {
-          const child = (await this.quoteBacking(r.route.address, r.amount, block, true, false)).fees;
-          estimated += child.gross;
-          childTotal += child.total;
-        } else estimated += await this.cost(r.token.address, r.route, r.amount, block);
+    const rows = legs.map(leg => leg.row);
+    const deadline = await this.quoteDeadline(block), salt = intentId ?? hexlify(randomBytes(32));
+    const principalLimit = principalCap * BPS / (BPS + slip);
+    const spendLimit = budget * BPS / (BPS + slip);
+    const maxAttempts = 5;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      if (indexed) {
+        const weights = checkBasketWeights(legs);
+        if (weights.kind === "error") throw Object.assign(new Error(weights.error.message), { code: weights.error.code });
       }
-      if (estimated * (BPS + slip) <= principalCap * BPS) break;
-      const factor = principalCap * BPS / (BPS + slip);
-      rows.forEach(r => { r.amount = r.amount * factor / estimated; });
-      if (attempt === 4) throw new Error("Could not fit this basket inside the USDC budget. Reduce the amount or change the basket.");
+      const { principal, childTotal } = await this.quoteCreationRows(rows, block);
+      if (principal > principalLimit) {
+        await this.unchanged(block);
+        if (attempt === maxAttempts) break;
+        for (const row of rows) row.amount = row.amount * principalLimit / principal;
+        continue;
+      }
+
+      const data = this.creationInterface.encodeFunctionData("createPortfolio", [{ name: input.name.trim(), symbol: input.symbol.trim(), metadataURI, salt,
+        assets: rows.map(r => r.token.address), amounts: rows.map(r => r.amount), maxQuote: budget, deadline,
+        ...(policy ? { fees: policy } : { routes: rows.map(r => encodeExecutionRoute(typedRoute(r.route))) }) }]);
+      let estimated = principal;
+      let gross = policy ? vaultGross(principal, policy.depositRate) : principal;
+      if (policy && indexed) {
+        const result = await previewBasket(this.provider, {
+          address: this.manifest.preview, factory: this.manifest.contracts.factory, creation: data,
+          blockNumber: block.number, budget, rate: policy.depositRate, slippageBps: slip,
+        });
+        if (result.kind === "error") {
+          const failure = result.error;
+          if (failure.code !== "SLIPPAGE" || attempt === maxAttempts)
+            throw Object.assign(new Error(failure.message), { code: failure.code });
+          await this.unchanged(block);
+          for (const row of rows) row.amount = row.amount * spendLimit / failure.spent;
+          continue;
+        }
+        estimated = result.value.principal;
+        gross = result.value.spent;
+      }
+      const fees = policy ? vaultFeeQuote(gross, policy.depositRate, policy.accumulationBps) : undefined;
+      const predictedVault = asAddress(await new Contract(this.manifest.contracts.factory, INDEX_FACTORY_ABI, this.provider).predictVault(account, salt, { blockTag: block.number }));
+      await this.unchanged(block);
+      return this.quote({ kind: "create", intentId, binding: { account, manifestHash, scope, chainId: this.manifest.chainId, factory: this.manifest.contracts.factory, block, deadline },
+        to: this.manifest.contracts.factory, data, spender: this.manifest.contracts.factory, maxUsdc: budget, estimatedUsdc: estimated, shares: estimated * 10n ** 12n, rows, predictedVault,
+        ...(fees && { fees, nestedFees: nestedVaultFees(fees, childTotal, true) }) });
     }
-    const deadline = await this.quoteDeadline(block), salt = hexlify(randomBytes(32));
-    const predictedVault = asAddress(await new Contract(this.manifest.contracts.factory, INDEX_FACTORY_ABI, this.provider).predictVault(account, salt, { blockTag: block.number }));
-    const data = this.creationInterface.encodeFunctionData("createPortfolio", [{ name: input.name.trim(), symbol: input.symbol.trim(), metadataURI, salt,
-      assets: rows.map(r => r.token.address), amounts: rows.map(r => r.amount), maxQuote: budget, deadline,
-      ...(policy ? { fees: policy } : { routes: rows.map(r => encodeExecutionRoute(typedRoute(r.route))) }) }]);
-    if (policy && indexed) {
-      const result = await previewBasket(this.provider, {
-        address: this.manifest.preview, factory: this.manifest.contracts.factory, creation: data,
-        blockNumber: block.number, budget, rate: policy.depositRate, slippageBps: slip,
-      });
-      if (result.kind === "error") throw new Error(result.error.message);
-      estimated = result.value.principal;
+    throw new Error("Could not fit this basket inside the USDC budget. Reduce the amount or change the basket.");
+  }
+
+  private async quoteCreationRows(rows: IndexQuote["rows"], block: BlockRef): Promise<{ principal: bigint; childTotal: bigint }> {
+    let principal = 0n, childTotal = 0n;
+    for (const r of rows) {
+      // A fee vault commits its exact path at deployment. Only v2 accepts a new path in calldata.
+      if (r.route.kind === "v3" && !this.feeEnabled) {
+        const discovery = await discoverV3BasketRoutes(this.provider, r.token.address, block);
+        const result = await quoteV3BasketCandidates(this.provider, discovery, r.amount, block);
+        if (result.status !== "available") throw new Error(`No executable USDC quote for ${r.token.symbol} at this amount.`);
+        r.route = result.route; principal += result.amountIn;
+      } else if (r.route.kind === "index") {
+        const child = (await this.quoteBacking(r.route.address, r.amount, block, true, false)).fees;
+        principal += child.gross;
+        childTotal += child.total;
+      } else principal += await this.cost(r.token.address, r.route, r.amount, block);
     }
-    const fees = policy ? vaultFeeQuote(vaultGross(estimated, policy.depositRate), policy.depositRate, policy.accumulationBps) : undefined;
-    await this.unchanged(block);
-    return this.quote({ kind: "create", binding: { account, chainId: this.manifest.chainId, factory: this.manifest.contracts.factory, block, deadline },
-      to: this.manifest.contracts.factory, data, spender: this.manifest.contracts.factory, maxUsdc: budget, estimatedUsdc: estimated, shares: estimated * 10n ** 12n, rows, predictedVault,
-      ...(fees && { fees, nestedFees: nestedVaultFees(fees, childTotal, true) }) });
+    return { principal, childTotal };
   }
   async market(address: Address, account?: Address, supplied?: BlockRef, allowChildren = true): Promise<IndexMarket> {
     const block = supplied ?? await this.block(); await this.validate(block);
@@ -396,11 +432,12 @@ export class IndexClient {
       data: inKind ? vaultInterface.encodeFunctionData("redeemInKind", [shares, deadline]) : vaultInterface.encodeFunctionData("redeemQuote", [shares, min, deadline]),
       maxUsdc: 0n, estimatedUsdc: estimated, shares, rows });
   }
-  async checkQuote(q: IndexQuote, signer: Signer): Promise<void> {
-    if (quoteFingerprint(q) !== q.fingerprint || q.binding.chainId !== this.manifest.chainId || !sameAddress(q.binding.factory, this.manifest.contracts.factory)) throw new Error("Quote changed. Prepare it again.");
+  async checkQuote(q: IndexQuote, signer: Signer, mode: "sign" | "recover" = "sign"): Promise<BlockRef> {
+    if (quoteFingerprint(q) !== q.fingerprint || (q.binding.manifestHash !== undefined && q.binding.manifestHash !== hashValue(this.manifest))
+      || q.binding.chainId !== this.manifest.chainId || !sameAddress(q.binding.factory, this.manifest.contracts.factory)) throw new Error("Quote changed. Prepare it again.");
     if (!sameAddress(await signer.getAddress(), q.binding.account) || !signer.provider || (await signer.provider.getNetwork()).chainId !== BigInt(q.binding.chainId)) throw new Error("Wallet changed. Prepare the quote again.");
     const block = await this.block();
-    if (BigInt(block.timestamp) > q.binding.deadline || block.number - q.binding.block.number > 20) throw new Error("Quote expired. Prepare it again.");
+    if (mode === "sign" && (BigInt(block.timestamp) > q.binding.deadline || block.number - q.binding.block.number > 20)) throw new Error("Quote expired. Prepare it again.");
     await this.unchanged(q.binding.block);
     // Hold the target height fixed while a lagging wallet catches up. Never retry a
     // confirmed hash mismatch, or accept a common ancestor instead of this head.
@@ -420,14 +457,50 @@ export class IndexClient {
     // Catch a reset/reorg or quote expiry while waiting for the wallet.
     await this.unchanged(q.binding.block); await this.unchanged(block);
     const latest = await this.block();
-    if (BigInt(latest.timestamp) > q.binding.deadline || latest.number - q.binding.block.number > 20) throw new Error("Quote expired. Prepare it again.");
+    if (mode === "sign" && (BigInt(latest.timestamp) > q.binding.deadline || latest.number - q.binding.block.number > 20)) throw new Error("Quote expired. Prepare it again.");
     await this.validate(latest);
+    return block;
+  }
+
+  private async checkFunding(q: IndexQuote, signer: Signer, block: BlockRef): Promise<boolean> {
+    if (!q.spender) return true;
+    const token = new Contract(this.manifest.settlementToken, INDEX_ERC20_ABI, signer);
+    const at = { blockTag: block.number };
+    const [balance, allowance]: [bigint, bigint] = await Promise.all([
+      token.balanceOf(q.binding.account, at), token.allowance(q.binding.account, q.spender, at),
+    ]);
+    await this.unchanged(block);
+    if (balance < q.maxUsdc) throw new Error(
+      `Insufficient USDC for the reviewed maximum. Account ${q.binding.account} has ${formatUnits(balance, 6)} USDC at block ${block.number}; ${formatUnits(q.maxUsdc, 6)} USDC required. Refresh the quote after funding.`,
+    );
+    return allowance >= q.maxUsdc;
+  }
+
+  /** Approval can advance the fork. Replay the reviewed calldata without resizing it. */
+  private async checkLaunchEconomics(q: IndexQuote, block: BlockRef): Promise<void> {
+    if (q.kind !== "create" || this.manifest.executionVersion !== 5 || this.manifest.routePolicyVersion !== 1
+        || block.hash === q.binding.block.hash) return;
+    const [config] = this.creationInterface.decodeFunctionData("createPortfolio", q.data);
+    const result = await previewBasket(this.provider, {
+      address: this.manifest.preview, factory: q.to, creation: q.data, blockNumber: block.number,
+      budget: q.maxUsdc, rate: config.fees.depositRate,
+      slippageBps: parseSlippage(VAULT_FIRST_PURCHASE.slippagePercent),
+    });
+    if (result.kind === "error") throw new Error(result.error.message);
+    let childTotal = 0n;
+    for (const row of q.rows) {
+      if (row.route.kind === "index")
+        childTotal += (await this.quoteBacking(row.route.address, row.amount, block, true, false)).fees.total;
+    }
+    if (result.value.principal !== q.estimatedUsdc || result.value.spent !== q.fees?.gross
+        || childTotal !== (q.nestedFees?.childTotal ?? 0n)) throw new Error("Quote changed. Prepare it again.");
   }
   private verifyCall(q: IndexQuote): void {
     const deadline = q.binding.deadline;
     if (q.kind === "create") {
       const [config] = this.creationInterface.decodeFunctionData("createPortfolio", q.data);
       if (!q.predictedVault || !q.spender || !sameAddress(q.to, this.manifest.contracts.factory)
+        || (q.intentId !== undefined && (!q.binding.scope || config.salt !== q.intentId))
         || (this.feeEnabled && q.maxUsdc !== parseTokenAmount(VAULT_FIRST_PURCHASE.budgetUsdc, 6))
         || !sameAddress(q.spender, q.to) || config.maxQuote !== q.maxUsdc || config.deadline !== deadline
         || q.rows.length !== config.assets.length || q.rows.some((row, i) =>
@@ -452,22 +525,44 @@ export class IndexClient {
     return evidence;
   }
   private async submit(q: IndexQuote, signer: Signer, progress: (message: string) => void, isCurrent: (scope?: string) => boolean, observe: (p: QuickBuyProgress) => void) {
-    const current = (scope?: string) => { if (!isCurrent(scope)) throw new Error("Wallet account or network changed. Prepare the quote again."); };
+    const current = (scope?: string) => {
+      if ((scope && q.binding.scope && scope !== q.binding.scope) || !isCurrent(scope))
+        throw new Error("Wallet account or network changed. Prepare the quote again.");
+    };
     current();
-    await this.checkQuote(q, signer);
-    this.verifyCall(q);
+    if (q.kind === "create") {
+      await this.checkQuote(q, signer, "recover");
+      this.verifyCall(q);
+      current();
+    }
     const base = { account: q.binding.account, block: q.binding.block, expiresAt: Number(q.binding.deadline), review: q.fingerprint };
+    const tx = { from: q.binding.account, to: q.to, data: q.data, value: 0n };
+    const prepare = () => this.prepareSubmission(q, signer, progress, current, observe);
+    // Hold the creation lock through approval and simulation. Recovery must run
+    // first, even if the old approval was spent or the review has expired.
+    const ready = q.kind === "create" ? undefined : await prepare();
+    const outcome = await trackedOutcome(this, {
+      ...base, step: q.kind, call: tx, block: ready?.block ?? base.block, intentId: q.intentId,
+      ...(q.predictedVault && { launch: { vault: q.predictedVault, share: q.predictedVault } }),
+    }, signer, p => {
+      if (p.message || p.hash) progress(p.message ?? "Confirming " + p.hash);
+      observe({ ...p, kind: "swap" });
+    }, current, ready?.gasLimit, ready?.beforeSign, ready ? undefined : prepare);
+    current();
+    progress(`Confirmed ${outcome.receipt.hash}`);
+    return outcome;
+  }
+
+  private async prepareSubmission(q: IndexQuote, signer: Signer, progress: (message: string) => void,
+    current: (scope?: string) => void, observe: (p: QuickBuyProgress) => void) {
+    const reviewed = await this.checkQuote(q, signer);
+    this.verifyCall(q);
+    await this.checkLaunchEconomics(q, reviewed);
+    const base = { account: q.binding.account, expiresAt: Number(q.binding.deadline), review: q.fingerprint };
     let minimumBlock = q.binding.block.number;
     if (q.spender) {
       const token = new Contract(this.manifest.settlementToken, INDEX_ERC20_ABI, signer);
-      // checkQuote verified this exact block through both providers. Pin wallet
-      // reads too, avoiding cached "latest" responses after a local fork restart.
-      const at = { blockTag: q.binding.block.number };
-      const balance: bigint = await token.balanceOf(q.binding.account, at);
-      if (balance < q.maxUsdc) throw new Error(
-        `Insufficient USDC for the reviewed maximum. Account ${q.binding.account} has ${formatUnits(balance, 6)} USDC at block ${q.binding.block.number}; ${formatUnits(q.maxUsdc, 6)} USDC required. Refresh the quote after funding.`,
-      );
-      if (await token.allowance(q.binding.account, q.spender, at) < q.maxUsdc) {
+      if (!await this.checkFunding(q, signer, reviewed)) {
         current();
         progress("Approve the USDC limit in your wallet.");
         observe({ kind: "approval", stage: "approving" });
@@ -475,10 +570,14 @@ export class IndexClient {
           data: token.interface.encodeFunctionData("approve", [q.spender, q.maxUsdc]) };
         if (!await token.approve.staticCall(q.spender, q.maxUsdc, { from: base.account }))
           throw new Error("USDC approval simulation failed.");
-        const receipt = await trackedTransaction(this, { ...base, step: "approval", call }, signer, p => {
+        const receipt = await trackedTransaction(this, { ...base, block: reviewed, step: "approval", call }, signer, p => {
           observe({ ...p, kind: "approval" });
           if (p.message || p.hash) progress(p.message ?? "Confirming USDC approval " + p.hash);
-        }, current);
+        }, current, undefined, async () => {
+          const head = await this.checkQuote(q, signer);
+          if ((q.kind === "create" && head.hash !== reviewed.hash) || await this.checkFunding(q, signer, head))
+            throw new Error("Quote changed. Prepare it again.");
+        });
         current();
         minimumBlock = receipt.blockNumber;
         const block = await this.block();
@@ -492,11 +591,14 @@ export class IndexClient {
       }
     }
     current();
-    await this.checkQuote(q, signer);
+    const funded = await this.checkQuote(q, signer);
     progress("Simulating the complete transaction…");
     const tx = { from: q.binding.account, to: q.to, data: q.data, value: 0n };
-    const funded = await this.block();
     if (funded.number < minimumBlock) throw new Error("The RPC is behind the confirmed approval.");
+    if (funded.hash !== reviewed.hash) {
+      if (!await this.checkFunding(q, signer, funded)) throw new Error("Approval did not establish the reviewed allowance.");
+      await this.checkLaunchEconomics(q, funded);
+    }
     if (q.kind === "redeemInKind") {
       const amounts = await new Contract(q.to, INDEX_VAULT_ABI, this.provider)
         .previewRedeem(q.shares, { blockTag: funded.number });
@@ -509,18 +611,14 @@ export class IndexClient {
       throw new Error("Index creation simulation returned a different vault.");
     await this.unchanged(funded);
     const gas = await this.provider.estimateGas(tx);
-    await this.checkQuote(q, signer);
     current();
     progress(q.kind === "create" ? "Confirm portfolio creation in your wallet." : "Confirm the portfolio transaction in your wallet.");
     observe({ kind: "swap", stage: "writing" });
-    const outcome = await trackedOutcome(this, {
-      ...base, step: q.kind, call: tx, block: funded,
-      ...(q.predictedVault && { launch: { vault: q.predictedVault, share: q.predictedVault } }),
-    }, signer, p => {
-      if (p.message || p.hash) progress(p.message ?? "Confirming " + p.hash);
-      observe({ ...p, kind: "swap" });
-    }, current, gas * 120n / 100n);
-    progress(`Confirmed ${outcome.receipt.hash}`);
-    return outcome;
+    const beforeSign = async () => {
+      const head = await this.checkQuote(q, signer);
+      if (q.kind === "create" && head.hash !== funded.hash) throw new Error("Quote changed. Prepare it again.");
+      if (!await this.checkFunding(q, signer, head)) throw new Error("Approval did not establish the reviewed allowance.");
+    };
+    return { block: funded, gasLimit: gas * 120n / 100n, beforeSign };
   }
 }

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import {
   assetDestinationQuery, decodeAssetLoadRequestV2, none, ok, some, err, type AssetLoadQuery,
   type AssetLoadRequestV2, type AssetRow, type AssetSnapshotV2,
@@ -572,4 +572,370 @@ test("window bounds cursor history without losing the adjacent backward replay",
   }
   assert.equal(cursors.has(0), false);
   assert.equal(cursors.has(pages[0].index - 1), true);
+});
+
+function launchFixture() {
+  const fixtureData = fixture(0);
+  const { source } = fixtureData;
+  source.sources[0].source = "fusion";
+  const add = (id: number) => {
+    const item = row(id);
+    item.classification = "fusion-portfolio";
+    item.provenance = ["fusion"];
+    item.extension = { kind: "fusion", backing: missing, backingChange7d: missing };
+    item.metadata.createdAtMs = some(id);
+    source.rows.unshift(item);
+    source.dataRevision = String(id);
+    return item.identity.address;
+  };
+  return { ...fixtureData, add };
+}
+
+test("verified launches replace inactive newest snapshots once, preserving other searches and lookahead", async () => {
+  const { source, client, add, requests } = launchFixture();
+  for (let id = 1; id <= 205; id++) add(id);
+  const catalog = createAssetCatalog(query.scope, client);
+  const defaults = (["discover", "fusion", "all"] as const).map(name => assetDestinationQuery(query.scope, name));
+  const [discover] = defaults;
+  const search = { ...discover, filters: { ...discover.filters, search: "Token 20" } };
+  const stop = catalog.subscribe(discover, () => {});
+  await settle();
+  stop();
+  await settle();
+  const stopSearch = catalog.subscribe(search, () => {});
+  try {
+    await settle();
+    const searched = catalog.getSnapshot(search);
+    const first = add(206), second = add(207);
+    const start = requests.length;
+    catalog.launch(first, "verified");
+    catalog.launch(second, "verified");
+    await settle();
+    assert.deepEqual(requests.slice(start), [{ version: 2, kind: "query", query: discover }]);
+    const warmed = catalog.getSnapshot(discover);
+    assert.equal(warmed.pages.length, 3);
+    assert.equal(page(warmed).rows[0].identity.address, second);
+    assert.equal(catalog.getSnapshot(search), searched);
+    for (const destination of defaults) {
+      const before = requests.length;
+      const release = catalog.subscribe(destination, () => {});
+      try {
+        await settle();
+        const data = catalog.getSnapshot(destination);
+        assert.equal(requests[before].kind, destination === discover ? "continue" : "query");
+        assert.equal(data.pages.length, 4);
+        assert.equal(page(data).rows.length, 50);
+        assert.deepEqual(page(data).rows.slice(0, 2).map(item => item.identity.address), [second, first]);
+        assert.equal(data.pages.flatMap(p => p.rows).filter(item => item.identity.address === first).length, 1);
+        assert.equal(data.refreshAvailable, false);
+        if (destination === discover) assert.deepEqual(data.ticker[0], source.rows[0]);
+      } finally { release(); }
+    }
+  } finally { stopSearch(); }
+});
+
+test("with no readers a verified launch warms only default Markets and preserves a cached search", async () => {
+  const { client, add, requests } = launchFixture();
+  for (let id = 1; id <= 106; id++) add(id);
+  const discover = assetDestinationQuery(query.scope, "discover");
+  const search = { ...discover, filters: { ...discover.filters, search: "Token 10" } };
+  const catalog = createAssetCatalog(query.scope, client);
+  const stop = catalog.subscribe(search, () => {});
+  await settle();
+  stop();
+  await settle();
+  const searched = catalog.getSnapshot(search);
+  const before = requests.length;
+  const share = add(107);
+  catalog.launch(share, "verified");
+  await settle();
+  assert.equal(catalog.getSnapshot(search), searched);
+  assert.equal(page(catalog.getSnapshot(discover)).rows[0].identity.address, share);
+  const release = catalog.subscribe(discover, () => {});
+  try {
+    await settle();
+    assert.deepEqual(requests.slice(before), [{ version: 2, kind: "query", query: discover }]);
+    assert.equal(catalog.getSnapshot(discover).pages.length, 3);
+  } finally { release(); }
+});
+
+test("returning to Markets adopts the pending launch query beyond its idle timeout", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { client, add, requests } = launchFixture();
+  const discover = assetDestinationQuery(query.scope, "discover");
+  const gate = Promise.withResolvers<void>();
+  const catalog = createAssetCatalog(query.scope, { async read(input, signal) {
+    const reply = await client.read(input, signal);
+    if (input.kind === "query") await gate.promise;
+    return reply;
+  } });
+  add(1);
+  const stop = catalog.subscribe(discover, () => {});
+  await settle();
+  stop();
+  const before = requests.length;
+  const share = add(2);
+  catalog.launch(share, "verified");
+  await settle();
+  assert.deepEqual(requests.slice(before).map(r => r.kind), ["query"]);
+  const release = catalog.subscribe(discover, () => {});
+  try {
+    assert.equal(catalog.getSnapshot(discover).state.status, "refreshing");
+    t.mock.timers.tick(16_000);
+    gate.resolve();
+    await settle();
+    assert.deepEqual(requests.slice(before).map(r => r.kind), ["query"]);
+    assert.equal(page(catalog.getSnapshot(discover)).rows[0].identity.address, share);
+  } finally { gate.resolve(); release(); }
+});
+
+test("an inactive launch miss keeps the accepted snapshot and waits for activation to retry", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { client, add, requests } = launchFixture();
+  const discover = assetDestinationQuery(query.scope, "discover");
+  const catalog = createAssetCatalog(query.scope, client);
+  add(1);
+  const stop = catalog.subscribe(discover, () => {});
+  await settle();
+  stop();
+  const previous = catalog.getSnapshot(discover);
+  const before = requests.length;
+  catalog.launch(row(2).identity.address, "verified");
+  await settle();
+  t.mock.timers.tick(60_000);
+  await settle();
+  assert.deepEqual(requests.slice(before).map(r => r.kind), ["query"]);
+  assert.equal(catalog.getSnapshot(discover), previous);
+  const share = add(2);
+  const release = catalog.subscribe(discover, () => {});
+  try {
+    await settle();
+    assert.deepEqual(requests.slice(before).map(r => r.kind), ["query", "query"]);
+    assert.equal(page(catalog.getSnapshot(discover)).rows[0].identity.address, share);
+  } finally { release(); }
+});
+
+test("timeout and reorg both discard late inactive launch replies without background retries", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { client, add, requests } = launchFixture();
+  const discover = assetDestinationQuery(query.scope, "discover");
+  const gate = Promise.withResolvers<void>();
+  const signals: AbortSignal[] = [];
+  const catalog = createAssetCatalog(query.scope, { async read(input, signal) {
+    signals.push(signal);
+    const reply = await client.read(input, signal);
+    await gate.promise;
+    return reply;
+  } });
+  catalog.launch(add(1), "verified");
+  await settle();
+  t.mock.timers.tick(15_000);
+  assert.equal(signals[0].aborted, true);
+  const orphan = add(2);
+  catalog.launch(orphan, "verified");
+  await settle();
+  catalog.launch(orphan, "reorged");
+  assert.equal(signals[1].aborted, true);
+  gate.resolve();
+  await settle();
+  assert.deepEqual(requests.map(r => r.kind), ["query", "query"]);
+  assert.equal(catalog.getSnapshot(discover).snapshot.kind, "none");
+});
+
+test("a lagging launch retries without synthesizing a row, then a reorg rejects stale membership", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { source, client, add, requests } = launchFixture();
+  const previous = add(1);
+  const catalog = createAssetCatalog(query.scope, client);
+  const discover = assetDestinationQuery(query.scope, "discover");
+  const release = catalog.subscribe(discover, () => {});
+  try {
+    await settle();
+    const share = row(2).identity.address;
+    catalog.launch(share, "verified");
+    await settle();
+    assert.deepEqual(page(catalog.getSnapshot(discover)).rows.map(item => item.identity.address), [previous]);
+    add(2);
+    t.mock.timers.tick(1_000);
+    await settle();
+    assert.equal(page(catalog.getSnapshot(discover)).rows[0].identity.address, share);
+    catalog.launch(share, "reorged");
+    await settle();
+    assert.equal(catalog.getSnapshot(discover).pages.length, 0);
+    source.rows.shift();
+    source.dataRevision = "reorg";
+    t.mock.timers.tick(1_000);
+    await settle();
+    assert.deepEqual(page(catalog.getSnapshot(discover)).rows.map(item => item.identity.address), [previous]);
+    const count = requests.length;
+    t.mock.timers.tick(6_000);
+    await settle();
+    assert.equal(requests.length, count);
+  } finally { release(); }
+});
+
+async function exhaustLaunchRetries(t: TestContext) {
+  await settle();
+  for (const delay of [1_000, 4_500, 5_500]) {
+    t.mock.timers.tick(delay);
+    await settle();
+  }
+}
+
+test("exhausted launch retries leave the retained window pageable and a late listing recovers on check", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { client, add, requests } = launchFixture();
+  for (let i = 1; i <= 260; i++) add(i);
+  const store = createAssetStore(assetDestinationQuery(query.scope, "discover"), client);
+  store.activate();
+  try {
+    await settle();
+    const original = store.getSnapshot().pages;
+    const before = requests.length;
+    const share = row(261).identity.address;
+    store.launch(share, "verified");
+    await exhaustLaunchRetries(t);
+    t.mock.timers.tick(60_000);
+    await settle();
+    assert.deepEqual(requests.slice(before).map(r => r.kind), ["query", "query", "query", "query"]);
+    assert.deepEqual(store.getSnapshot().state, { status: "retained-error", error: { code: "STALE_CURSOR" } });
+    assert.equal(store.getSnapshot().pages, original);
+    store.getSnapshot().loadNext();
+    await settle();
+    assert.equal(store.getSnapshot().pages.length, 5);
+    store.check(); await settle();
+    assert.equal(requests.at(-1)?.kind, "check");
+    add(261);
+    store.check(); await settle();
+    assert.equal(store.getSnapshot().state.status, "ready");
+    assert.equal(page(store.getSnapshot()).rows[0].identity.address, share);
+    assert.equal(store.getSnapshot().pages.length, 4);
+    const recovered = requests.length;
+    store.getSnapshot().refresh(); await settle();
+    assert.equal(requests[recovered].kind, "refresh");
+  } finally { store.pause(); }
+});
+
+test("a missing first launch cannot block the next verified launch after the retry budget", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { client, add } = launchFixture();
+  const store = createAssetStore(assetDestinationQuery(query.scope, "discover"), client);
+  store.launch(row(1).identity.address, "verified");
+  store.activate();
+  try {
+    await exhaustLaunchRetries(t);
+    assert.deepEqual(store.getSnapshot().state, { status: "failed", error: { code: "STALE_CURSOR" } });
+    assert.equal(store.getSnapshot().page.kind, "none");
+    const second = add(2);
+    store.launch(second, "verified"); await settle();
+    assert.equal(store.getSnapshot().state.status, "ready");
+    assert.deepEqual(page(store.getSnapshot()).rows.map(item => item.identity.address), [second]);
+  } finally { store.pause(); }
+});
+
+test("a failed continuation after launch retries still requires explicit refresh", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { client, add, requests } = launchFixture();
+  for (let i = 1; i <= 205; i++) add(i);
+  let rejectPage = false;
+  const store = createAssetStore(assetDestinationQuery(query.scope, "discover"), { async read(input, signal) {
+    if (rejectPage && input.kind === "continue") return err({ code: "NETWORK_ERROR" });
+    return client.read(input, signal);
+  } });
+  store.activate();
+  try {
+    await settle();
+    const share = row(206).identity.address;
+    store.launch(share, "verified");
+    await exhaustLaunchRetries(t);
+    rejectPage = true;
+    store.getSnapshot().loadNext(); await settle();
+    const before = requests.length;
+    rejectPage = false;
+    add(206);
+    store.pause(); store.activate(); await settle();
+    store.check(); await settle();
+    assert.deepEqual(requests.slice(before).map(r => r.kind), ["check"]);
+    assert.deepEqual(store.getSnapshot().state, { status: "retained-error", error: { code: "NETWORK_ERROR" } });
+    store.getSnapshot().refresh(); await settle();
+    assert.equal(store.getSnapshot().state.status, "ready");
+    assert.equal(page(store.getSnapshot()).rows[0].identity.address, share);
+  } finally { store.pause(); }
+});
+
+test("exhausting retries never allows a reorged listing through a later refresh", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { client, source, add } = launchFixture();
+  const original = add(1), orphan = add(2);
+  const store = createAssetStore(assetDestinationQuery(query.scope, "discover"), client);
+  store.activate();
+  try {
+    await settle();
+    store.launch(orphan, "reorged");
+    await exhaustLaunchRetries(t);
+    store.getSnapshot().refresh(); await settle();
+    assert.deepEqual(store.getSnapshot().state, { status: "failed", error: { code: "STALE_CURSOR" } });
+    assert.equal(store.getSnapshot().pages.length, 0);
+    source.rows.shift();
+    source.dataRevision = "reorg";
+    store.check(); await settle();
+    assert.equal(store.getSnapshot().state.status, "ready");
+    assert.deepEqual(page(store.getSnapshot()).rows.map(item => item.identity.address), [original]);
+  } finally { store.pause(); }
+});
+
+test("post-launch discovery verifies page zero before restoring a scrolled anchor", async () => {
+  const { client, add, requests } = launchFixture();
+  for (let i = 1; i <= 210; i++) add(i);
+  const store = createAssetStore(assetDestinationQuery(query.scope, "discover"), client);
+  store.activate();
+  await settle();
+  const key = store.getSnapshot().pages[1].rows[49].identity.address;
+  store.getSnapshot().onLeadingRow(key, -8);
+  await settle();
+  store.pause();
+  const share = add(211);
+  store.launch(share, "verified");
+  const before = requests.length;
+  store.warmLaunch(share);
+  await settle();
+  assert.equal(requests.length, before);
+  assert.deepEqual(store.getSnapshot().anchor, some({ address: key, offsetPx: -8 }));
+  store.activate();
+  try {
+    await settle();
+    assert.deepEqual(requests.slice(before, before + 2).map(request => request.kind), ["query", "refresh"]);
+    assert.deepEqual(store.getSnapshot().anchor, some({ address: key, offsetPx: -8 }));
+    assert.equal(page(store.getSnapshot()).index, 2);
+    assert.equal(store.getSnapshot().ticker[0].identity.address, share);
+  } finally { store.pause(); }
+});
+
+test("a superseded launch reply cannot resurrect a reorged share", async () => {
+  const { client, source, add } = launchFixture();
+  const original = add(1);
+  const gate = Promise.withResolvers<void>();
+  let delay = false;
+  const store = createAssetStore(assetDestinationQuery(query.scope, "discover"), { async read(input) {
+    const result = await client.read(input, new AbortController().signal);
+    if (delay) await gate.promise;
+    return result;
+  } });
+  store.activate();
+  try {
+    await settle();
+    delay = true;
+    const share = add(2);
+    store.launch(share, "verified");
+    await settle();
+    delay = false;
+    source.rows.shift();
+    source.dataRevision = "replacement";
+    store.launch(share, "reorged");
+    await settle();
+    gate.resolve();
+    await settle();
+    assert.deepEqual(page(store.getSnapshot()).rows.map(item => item.identity.address), [original]);
+    assert.equal(store.getSnapshot().state.status, "ready");
+  } finally { gate.resolve(); store.pause(); }
 });

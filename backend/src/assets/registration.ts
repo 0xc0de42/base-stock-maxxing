@@ -69,14 +69,17 @@ export function publicRegistry(read: FusionRead, validate: (value: FusionCollect
   let prices: FusionCollection | undefined;
   const pricedAt = new Map<string, number>();
   let running = false;
-  return async signal => {
-    const live = await read(signal, "registry");
-    if (live.kind === "error") return live;
-    const registry = live.value;
-    if (!running && registry.rows.length && now() - lastStart >= intervalMs) {
+  let known: Set<string> | undefined;
+  const additions = new Set<string>();
+  let visible: readonly string[] = [];
+
+  function scheduleMetrics() {
+    if (!running && known?.size && (additions.size || now() - lastStart >= intervalMs)) {
+      const priority = [...additions, ...visible];
+      additions.clear();
       running = true;
       lastStart = now();
-      void read(AbortSignal.timeout(20_000), "metrics").then(result => {
+      void read(AbortSignal.timeout(20_000), "metrics", priority).then(result => {
         if (result.kind === "ok") {
           const next = result.value;
           const previous = prices;
@@ -92,8 +95,37 @@ export function publicRegistry(read: FusionRead, validate: (value: FusionCollect
           prices = { ...next, rows: [...retained.values()] };
         }
         else if (result.error.code === "BLOCK_REPLACED") prices = undefined;
-      }).catch(() => { prices = undefined; }).finally(() => { running = false; });
+      }).catch(error => {
+        console.error("Fusion valuation failed", error);
+      }).finally(() => {
+        running = false;
+        // A launch during an older pass gets the next budget without waiting a full interval.
+        if (additions.size) scheduleMetrics();
+      });
     }
+  }
+
+  return async (signal, _phase, watched) => {
+    const live = await read(signal, "registry");
+    if (live.kind === "error") {
+      if (live.error.code === "BLOCK_REPLACED") {
+        prices = undefined;
+        known = undefined;
+        additions.clear();
+        lastStart = -Infinity;
+      }
+      return live;
+    }
+    const registry = live.value;
+    const current = new Set(registry.rows.map(row => row.identity.address.toLowerCase()));
+    if (known) {
+      for (const key of current) if (!known.has(key)) additions.add(key);
+      if (registry.enumeration === "partial") for (const key of known) current.add(key);
+    }
+    known = current;
+    for (const key of additions) if (!current.has(key)) additions.delete(key);
+    visible = watched ?? [];
+    scheduleMetrics();
     const cached = prices;
     if (!cached || signal?.aborted || now() - cached.fetchedAtMs > VALUATION_RETENTION_MS || !isDeepStrictEqual(cached.execution, registry.execution)) return live;
     // A slow canonicality check can drop the old marks but must never hold the live identity list.

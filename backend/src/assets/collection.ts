@@ -7,9 +7,10 @@ import type { FusionRead, FusionReadError, FusionCollection } from "./fusion";
 import type { RegistrationPositions } from "./registry";
 export interface AssetCollection { approvedClankerAddresses?: string[]; launchHints?: LaunchHint[]; clankerRanking?: string[]; registrationPositions?: RegistrationPositions; dataRevision: string; rows: AssetRow[]; sources: AssetSourceHealth[]; createdAtMs: number; execution: ExecutionContext; }
 export interface CollectionDeployment { deploymentId: string; chainId: 8453; execution: ExecutionContext; fusion: FusionRead;
-  fusionFreshnessMs?: number; validateFusion?: (collection: FusionCollection) => Promise<boolean>;
+  fusionFreshnessMs?: number; validateFusion?: (collection: FusionCollection, requireHead?: boolean) => Promise<boolean>;
   approvedClanker?: (address?: string) => Promise<AssetRow[]>; }
-export type CollectionRead = (scope: AssetLoadQuery["scope"], sources?: AssetSource[], addresses?: string[], allowMissingClanker?: boolean) => Promise<Result<AssetCollection, AssetLoadError>>;
+export interface RegistryRequest { requireHead?: boolean; visible?: readonly string[] }
+export type CollectionRead = (scope: AssetLoadQuery["scope"], sources?: AssetSource[], addresses?: string[], allowMissingClanker?: boolean, registry?: RegistryRequest) => Promise<Result<AssetCollection, AssetLoadError>>;
 export const COLLECTION_TTL_MS = 30_000;
 export const REGISTRY_TTL_MS = 5_000;
 export const SOURCE_STALE_RETENTION_MS = 300_000;
@@ -42,6 +43,7 @@ export function createAssetCollection(deployments: readonly CollectionDeployment
   const cache = new Map<string, { slice: Slice; until: number }>();
   const retained = new Map<string, { slice: Slice; until: number }>();
   const pending = new Map<string, Promise<Slice>>();
+  const visible = new Map<string, readonly string[]>();
   const views = new Map<string, { parts: Slice[]; value: AssetCollection }>();
 
   async function external(deployment: CollectionDeployment, source: CatalogSource, scan: AbortSignal, deadline: AbortSignal,
@@ -86,19 +88,19 @@ export function createAssetCollection(deployments: readonly CollectionDeployment
       reason: failure, fetchedAtMs, enumeration: failure.kind === "some" ? "partial" : enumeration, refresh: "idle" } };
   }
 
-  async function refresh(deployment: CollectionDeployment, source: AssetSource, key: string): Promise<Slice> {
+  async function refresh(deployment: CollectionDeployment, source: AssetSource, key: string, requireHead: boolean): Promise<Slice> {
     const started = now();
     const scan = AbortSignal.timeout(budgets.scanMs), deadline = AbortSignal.timeout(budgets.deadlineMs);
-    const valid = (collection: FusionCollection) => deployment.validateFusion
-      ? withinDeadline(deployment.validateFusion(collection).catch(() => false), deadline, false) : Promise.resolve(true);
+    const valid = (collection: FusionCollection, latest = false) => deployment.validateFusion
+      ? withinDeadline(deployment.validateFusion(collection, latest).catch(() => false), deadline, false) : Promise.resolve(true);
     const current = cache.get(key);
-    if (current && current.until > now() && (!current.slice.fusion || await valid(current.slice.fusion))) return current.slice;
+    if (current && current.until > now() && (!current.slice.fusion || await valid(current.slice.fusion, requireHead))) return current.slice;
     const saved = retained.get(key);
     const previous = saved && saved.until > now() ? saved.slice : undefined;
     if (!previous) retained.delete(key);
     let slice: Slice;
     if (source === "fusion") {
-      const result = await withinDeadline<Result<FusionCollection, FusionReadError>>(deployment.fusion(scan), deadline, err({ code: "RPC_UNAVAILABLE" }));
+      const result = await withinDeadline<Result<FusionCollection, FusionReadError>>(deployment.fusion(scan, "registry", visible.get(key)), deadline, err({ code: "RPC_UNAVAILABLE" }));
       if (result.kind === "ok" && isDeepStrictEqual(result.value.execution, deployment.execution)) {
         const fusion = result.value;
         slice = { rows: fusion.rows, fusion, health: { source, status: "healthy", reason: none(),
@@ -125,23 +127,24 @@ export function createAssetCollection(deployments: readonly CollectionDeployment
     return slice;
   }
 
-  function sourceRead(deployment: CollectionDeployment, source: AssetSource): Promise<Slice> {
+  function sourceRead(deployment: CollectionDeployment, source: AssetSource, registry?: RegistryRequest): Promise<Slice> {
     const key = deployment.deploymentId + ":" + source;
+    if (source === "fusion" && registry?.visible?.length) visible.set(key, registry.visible);
     const running = pending.get(key);
     if (running) return running;
-    const operation = refresh(deployment, source, key).catch(() => unavailable(source)).finally(() => pending.delete(key));
+    const operation = refresh(deployment, source, key, !!registry?.requireHead).catch(() => unavailable(source)).finally(() => pending.delete(key));
     pending.set(key, operation);
     return operation;
   }
 
-  return async (scope, requested = all, addresses, allowMissingClanker = false) => {
+  return async (scope, requested = all, addresses, allowMissingClanker = false, registry) => {
     const deployment = deployments.find(d => d.deploymentId === scope.deploymentId && d.chainId === scope.chainId);
     if (!deployment) return err({ code: "UNSUPPORTED_DEPLOYMENT" });
     const selected = all.filter(source => requested.includes(source));
     if (!selected.length || (addresses && (!addresses.length || addresses.length > 10 || addresses.some(a => !/^0x[0-9a-f]{40}$/i.test(a))))) return err({ code: "INVALID_QUERY" });
     const keys = addresses?.map(a => a.toLowerCase());
     const parts: Slice[] = await Promise.all(selected.map(async source => {
-      if (!keys || source === "fusion" || source === "stocks") return sourceRead(deployment, source);
+      if (!keys || source === "fusion" || source === "stocks") return sourceRead(deployment, source, registry);
       // Exact lookups can reach beyond ranked discovery. Never enumerate sixteen pages per address.
       const deadline = AbortSignal.timeout(Math.min(12_000, budgets.deadlineMs));
       const slices = await Promise.all(keys.map(address => external(deployment, source, deadline, deadline, address).catch(() => unavailable(source))));

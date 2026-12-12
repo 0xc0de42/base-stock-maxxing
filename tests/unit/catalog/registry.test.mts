@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import assert from "node:assert/strict";
 import { toBeHex, type AbstractProvider, type Log } from "ethers";
-import { none, ok } from "@fusion/catalog-contracts";
+import { assetDestinationQuery, none, ok } from "@fusion/catalog-contracts";
 import { testDouble } from "../../helpers/test-double.cts";
 import { createRegistry } from "../../../backend/src/assets/registry.js";
 import { createAssetCollection } from "../../../backend/src/assets/collection.js";
@@ -331,6 +331,55 @@ test("configured valuation cadence gives twenty seconds refresh allowance before
   } finally { gate.resolve(); }
 });
 
+test("queued origin checks share one probe and start the freshness window on success", async () => {
+  const { forkScopedCollection } = await import("../../../backend/src/assets/configured.js");
+  let time = 0, polls = 0;
+  const gate = Promise.withResolvers<void>();
+  const read = forkScopedCollection({ chainId: 31337, deploymentBlock: 1, deploymentId: factory }, async () => {
+    polls++;
+    await gate.promise;
+    return { chainId: 31337n, number: 1, hash: topic };
+  }, execution => async () => ok({ dataRevision: "fresh", rows: [], sources: [], createdAtMs: time, execution }), () => time);
+  const requests = [read(scope, ["fusion"]), read(scope, ["stocks"])];
+  time = 7_000;
+  gate.resolve();
+  for (const result of await Promise.all(requests)) assert.equal(result.kind, "ok");
+  assert.equal(polls, 1);
+  time = 12_000;
+  assert.equal((await read(scope)).kind, "ok");
+  assert.equal(polls, 2);
+});
+
+test("failed origin checks block every source until reverified and reuse only the same fork", async () => {
+  const { forkScopedCollection } = await import("../../../backend/src/assets/configured.js");
+  let time = 0, readers = 0, published = 0;
+  let hash: string | undefined = topic;
+  const read = forkScopedCollection({ chainId: 31337, deploymentBlock: 1, deploymentId: factory }, async () =>
+    hash ? { chainId: 31337n, number: 1, hash } : undefined, execution => {
+    const dataRevision = String(++readers);
+    return async () => {
+      published++;
+      return ok({ dataRevision, rows: [], sources: [], createdAtMs: time, execution });
+    };
+  }, () => time);
+  assert.equal((await read(scope)).kind, "ok");
+  time = 5_000;
+  hash = undefined;
+  const unavailable = await read(scope);
+  assert.equal(unavailable.kind, "error");
+  assert.equal(unavailable.error.code, "ASSETS_UNAVAILABLE");
+  assert.equal(published, 1);
+  hash = topic;
+  const recovered = await read(scope);
+  assert.equal(recovered.kind, "ok");
+  assert.equal(recovered.value.dataRevision, "1");
+  time = 10_000;
+  hash = toBeHex(2, 32);
+  const replaced = await read(scope);
+  assert.equal(replaced.kind, "ok");
+  assert.equal(replaced.value.dataRevision, "2");
+});
+
 test("a long provider-only read rechecks fork origin before publishing without a second caller", async () => {
   const { forkScopedCollection } = await import("../../../backend/src/assets/configured.js");
   let time = 0, hash = toBeHex(1, 32), polls = 0;
@@ -364,4 +413,47 @@ test("recent registration refresh cannot extend an old valuation through a subse
   assert.equal(fallback.value.rows.length, 1);
   assert.equal(fallback.value.rows[0].valuation.primary.status, "unavailable");
   assert.equal(fallback.value.sources[0].status, "stale");
+});
+
+test("a new registry head bypasses a canonical cache and queues the new share ahead of the viewport", async () => {
+  const { publicRegistry } = await import("../../../backend/src/assets/registration.js");
+  const { projectFusion } = await import("../../../backend/src/assets/fusion.js");
+  const gate = Promise.withResolvers<void>();
+  const priorities: string[][] = [];
+  let height = 1;
+  const registry = publicRegistry(async (_signal, phase, priority) => {
+    const checkpoint = { number: height, hash: toBeHex(height, 32), timestamp: 10 };
+    const rows = Array.from({ length: height }, (_, i) => projectFusion({
+      address: toBeHex(i + 1, 20), creator: factory, name: "Basket", symbol: "B", supply: 10n ** 18n,
+      backing: { amount: 1_000_000n, valued: 1, total: 1 }, block: checkpoint,
+      fetchedAtMs: 10_000, execution, deploymentId: factory,
+    }));
+    if (phase === "metrics") {
+      priorities.push([...(priority ?? [])]);
+      await gate.promise;
+    }
+    return ok({ checkpoint, rows, execution, enumeration: "complete", fetchedAtMs: 10_000 });
+  }, async () => true, () => 10_000);
+  const read = createAssetCollection([{ ...scope, execution, fusion: registry,
+    validateFusion: async (value, requireHead) => !requireHead || value.checkpoint?.number === height,
+  }], undefined, () => 10_000);
+  try {
+    const initial = await read(scope, ["fusion"]);
+    assert.equal(initial.kind, "ok");
+    height++;
+    const visible = [toBeHex(1, 20)];
+    const cached = await read(scope, ["fusion"], undefined, false, { visible });
+    assert.equal(cached.kind === "ok" && cached.value.rows.length, 1);
+    const { createAssetLoadServiceV2 } = await import("../../../backend/src/assets/loadV2.js");
+    const load = createAssetLoadServiceV2(read);
+    const fresh = await load({ version: 2, kind: "query", query: assetDestinationQuery(scope, "discover") });
+    assert.equal(fresh.status, 200);
+    assert.equal(fresh.body.kind === "query" && fresh.body.snapshot.pages[0].refs.length, 2);
+    assert.equal(priorities.length, 1);
+    gate.resolve();
+    await new Promise<void>(resolve => setImmediate(resolve));
+    assert.deepEqual(priorities[1], [toBeHex(2, 20), ...visible]);
+    await read(scope, ["fusion"], undefined, false, { requireHead: true });
+    assert.equal(priorities.length, 2);
+  } finally { gate.resolve(); }
 });

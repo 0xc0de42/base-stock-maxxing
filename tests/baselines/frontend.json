@@ -8,6 +8,7 @@
     "core.test",
     "deployment-choice.test",
     "fee-mechanisms.test",
+    "index-basket-eligibility.test",
     "live-basket-eligibility.test",
     "live-basket-routes.test",
     "live-catalog.test",
@@ -26,6 +27,7 @@
     "live-index-identity.test",
     "live-index-original-host.test",
     "live-index-quick-buy.test",
+    "live-index-sizing.test",
     "live-index.test",
     "live-launch-readiness.test",
     "live-market-stats.test",
@@ -36,13 +38,36 @@
     "live-quick-buy.test",
     "live-recovery.test",
     "live-registered-backing.test",
+    "live-rpc-proxy.test",
     "live-usdt.test",
     "live-v4-basket-quote.test",
     "live-valuation.test",
+    "local-approval-repair.test",
     "navigation.test",
     "vault-fees.test"
   ],
   "cases": [
+    {
+      "file": "asset-data.test",
+      "name": "a failed continuation after launch retries still requires explicit refresh",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "asset-data.test",
+      "name": "a lagging launch retries without synthesizing a row, then a reorg rejects stale membership",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "asset-data.test",
+      "name": "a missing first launch cannot block the next verified launch after the retry budget",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
     {
       "file": "asset-data.test",
       "name": "a successful metric check clears a preceding check failure",
@@ -52,7 +77,21 @@
     },
     {
       "file": "asset-data.test",
+      "name": "a superseded launch reply cannot resurrect a reorged share",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "asset-data.test",
       "name": "active window keeps N through N+3, evicts after 1,000 rows and replays earlier cursors",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "asset-data.test",
+      "name": "an inactive launch miss keeps the accepted snapshot and waits for activation to retry",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -81,6 +120,20 @@
     {
       "file": "asset-data.test",
       "name": "empty, short and page-boundary queries stop at exhaustion",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "asset-data.test",
+      "name": "exhausted launch retries leave the retained window pageable and a late listing recovers on check",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "asset-data.test",
+      "name": "exhausting retries never allows a reorged listing through a later refresh",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -122,6 +175,13 @@
     },
     {
       "file": "asset-data.test",
+      "name": "post-launch discovery verifies page zero before restoring a scrolled anchor",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "asset-data.test",
       "name": "query scope preserves canonical chain while candidate selection preserves fork and retained metadata",
       "nesting": 0,
       "skip": false,
@@ -143,6 +203,13 @@
     },
     {
       "file": "asset-data.test",
+      "name": "returning to Markets adopts the pending launch query beyond its idle timeout",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "asset-data.test",
       "name": "revision checks patch only watched metrics and offer reordered rankings without moving rows",
       "nesting": 0,
       "skip": false,
@@ -157,6 +224,13 @@
     },
     {
       "file": "asset-data.test",
+      "name": "timeout and reorg both discard late inactive launch replies without background retries",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "asset-data.test",
       "name": "untrusted continuations cannot repeat an earlier cursor or a retained identity",
       "nesting": 0,
       "skip": false,
@@ -164,7 +238,21 @@
     },
     {
       "file": "asset-data.test",
+      "name": "verified launches replace inactive newest snapshots once, preserving other searches and lookahead",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "asset-data.test",
       "name": "window bounds cursor history without losing the adjacent backward replay",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "asset-data.test",
+      "name": "with no readers a verified launch warms only default Markets and preserves a cached search",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -347,6 +435,41 @@
     {
       "file": "fee-mechanisms.test",
       "name": "toggling adds a mechanism with the unassigned share and removing one leaves its share unassigned",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "index-basket-eligibility.test",
+      "name": "an over-limit simulated debit must pass another full round trip at the reduced size",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "index-basket-eligibility.test",
+      "name": "configured stock and Clanker paths must pass a pinned purchase, deposit and USDC sale",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "index-basket-eligibility.test",
+      "name": "failed round trips are unavailable, replaced snapshots and RPC outages are retryable",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "index-basket-eligibility.test",
+      "name": "missing code, deployment mismatch, dust, and non-WETH hops fail before simulation",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "index-basket-eligibility.test",
+      "name": "only current leaf shares reach a simulated parent purchase at the two-pick size",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1024,6 +1147,62 @@
       "todo": false
     },
     {
+      "file": "live-index-sizing.test",
+      "name": "a reduction cannot erase a leg or skew a coarse token beyond one basis point",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index-sizing.test",
+      "name": "creation cannot loosen the cap or reduce the allowance to fit the basket",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index-sizing.test",
+      "name": "no retry for failed simulations, invalid debits or replaced blocks, and no unlimited retries",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index-sizing.test",
+      "name": "one micro-USDC over the limit reduces all ten quantities and retries the entire preview",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index-sizing.test",
+      "name": "the reviewed net mix settles only accumulation and creator claims after protocol fees",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index-sizing.test",
+      "name": "TST spends three micro-USDC too much, then fits exactly with the final fees and calldata",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index-sizing.test",
+      "name": "two equal leaves are requoted after sizing and only final child fees enter review",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index.test",
+      "name": "a restored launch recovers only its original purchase before expiry, funding or simulation checks",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
       "file": "live-index.test",
       "name": "basket weights are strict, duplicate assets rejected, quantities remain integer based",
       "nesting": 0,
@@ -1103,6 +1282,13 @@
     {
       "file": "live-index.test",
       "name": "small deposits escape rounded exact-output costs without exceeding the budget",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index.test",
+      "name": "submission reads USDC and allowance at the current shared block before requesting approval",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1417,7 +1603,28 @@
     },
     {
       "file": "live-recovery.test",
+      "name": "a normal retry reconciles a mined approval despite a temporary receipt outage",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-recovery.test",
       "name": "a rejected approval releases its reservation and an ambiguous send stays locked until reconciled",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-recovery.test",
+      "name": "a retry of a mined creation verifies the original launch without signing again",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-recovery.test",
+      "name": "an unrelated pending creation never becomes a status retry or a success for the next review",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1438,7 +1645,21 @@
     },
     {
       "file": "live-recovery.test",
+      "name": "deployment scope retries timeouts but rejects deterministic failures immediately",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-recovery.test",
       "name": "deposit launch verifies the registered vault, funding and canonical block, and invalidates on reorg",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-recovery.test",
+      "name": "lost send response can be recovered after intervening unrelated nonces",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1479,6 +1700,20 @@
       "todo": false
     },
     {
+      "file": "live-recovery.test",
+      "name": "the creation lock covers pre-sign funding and a failed preparation makes no reservation",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-recovery.test",
+      "name": "the recorded submitted nonce wins over the hint, and all recorded hashes remain recoverable",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
       "file": "live-registered-backing.test",
       "name": "a later A backing change revalues existing A collateral in B while both pool marks stay fixed",
       "nesting": 0,
@@ -1502,6 +1737,55 @@
     {
       "file": "live-registered-backing.test",
       "name": "unverified, stale, zero-supply, zero-backing and unpriced children propagate unknown",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-rpc-proxy.test",
+      "name": "a stalled node exhausts capacity, times out before or after headers and releases all slots",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-rpc-proxy.test",
+      "name": "a transport timeout before the proxy deadline also returns 504",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-rpc-proxy.test",
+      "name": "bounded log reads forward only the validated RPC fields",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-rpc-proxy.test",
+      "name": "connection loss, upstream HTTP errors, throttling and timeouts retain distinct statuses",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-rpc-proxy.test",
+      "name": "invalid input, writes and mixed batches never reach the node",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-rpc-proxy.test",
+      "name": "invalid JSON, malformed envelopes and mismatched batch members fail as 502",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-rpc-proxy.test",
+      "name": "out-of-order replies preserve pending receipts and simulation revert data",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1579,6 +1863,34 @@
     {
       "file": "live-valuation.test",
       "name": "Zero outstanding supply has no per-share NAV; reorgs and wrong-chain reads invalidate marks",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "local-approval-repair.test",
+      "name": "null hash reply never escalates and leaves the exact queued approval available for explicit operator repair",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "local-approval-repair.test",
+      "name": "only exact queued removals produce evidence and each same-origin GET independently rechecks the fork",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "local-approval-repair.test",
+      "name": "sender-wide removal requires a sole exact approval and stable gap on both inspections",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "local-approval-repair.test",
+      "name": "sender-wide success requires a null result, empty pool, absent lookups and unchanged nonce and head",
       "nesting": 0,
       "skip": false,
       "todo": false

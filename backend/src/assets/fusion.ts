@@ -14,7 +14,7 @@ import { createImageReader, type ImageRead } from "./images";
 import { missing } from "./normalize";
 export interface FusionReadError { code: "RPC_UNAVAILABLE" | "RPC_INVALID_DATA" | "BLOCK_REPLACED" | "REGISTRY_LIMIT" | "REGISTRY_INVALID" | "REGISTRY_STORAGE"; }
 export interface FusionCollection { checkpoint?: BlockRef; registrationPositions?: RegistrationPositions; rows: AssetRow[]; execution: ExecutionContext; enumeration: "complete" | "partial"; fetchedAtMs: number; }
-export type FusionRead = (signal?: AbortSignal, phase?: "registry" | "metrics") => Promise<Result<FusionCollection, FusionReadError>>;
+export type FusionRead = (signal?: AbortSignal, phase?: "registry" | "metrics", priority?: readonly string[]) => Promise<Result<FusionCollection, FusionReadError>>;
 const address = (input: unknown): Address => {
   if (typeof input !== "string" || !isAddress(input)) throw new Error("Invalid RPC address");
   return input as Address;
@@ -40,10 +40,10 @@ export function projectFusion(input: { address: string; name: string; symbol: st
     returns: { "1h": missing("insufficient-history"), "4h": missing("insufficient-history"), "12h": missing("insufficient-history"), "24h": missing("insufficient-history") },
     supplyValue: complete ? available({ amount: formatUnits(backing.amount, 6), currency: "USDC", basis: "share-supply", supply: { raw: String(supply), decimals: 18, currency: { chainId: 8453, address: input.address } }, block: ref }) : missing("incomplete-valuation"),
     volume24h: missing(), holders: missing(), capabilities: { status: "unverified", deploymentId: input.deploymentId },
-    extension: { kind: "fusion", backing: available({ amount: formatUnits(backing.amount, 6), currency: "USDC", coverage: complete ? "complete" : "partial", valuedConstituents: backing.valued, totalConstituents: backing.total, block: ref, valuationMethod: "stored-route-spot-backing" }), backingChange7d: missing("insufficient-history") } });
+    extension: { kind: "fusion", backing: !backing.valued && !complete ? missing("incomplete-valuation") : available({ amount: formatUnits(backing.amount, 6), currency: "USDC", coverage: complete ? "complete" : "partial", valuedConstituents: backing.valued, totalConstituents: backing.total, block: ref, valuationMethod: "stored-route-spot-backing" }), backingChange7d: missing("insufficient-history") } });
 }
-export function rpcProvider(url: string): JsonRpcProvider {
-  const request = new FetchRequest(url); request.timeout = 10_000;
+export function rpcProvider(url: string, timeoutMs = 10_000): JsonRpcProvider {
+  const request = new FetchRequest(url); request.timeout = timeoutMs;
   return new JsonRpcProvider(request, undefined, { batchMaxCount: 20, cacheTimeout: -1 });
 }
 /** Bounded account-independent registry scan, with all calls pinned to one confirmed block. */
@@ -54,7 +54,7 @@ export function createFusionReader(manifest: DepositDeployment, provider: JsonRp
     ? [manifest, ...(manifest.previousVaultDeployments ?? []), manifest.previousIndexDeployment].filter(item => item !== undefined)
     : [manifest];
   const readers = factories.map(factory => createFactoryReader(factory, provider, now, images, deploymentId, storage));
-  return async (signal = AbortSignal.timeout(20_000), phase) => {
+  return async (signal = AbortSignal.timeout(20_000), phase, priority) => {
     try {
       if (signal.aborted) return err({ code: "RPC_UNAVAILABLE" });
       if ((await provider.getNetwork()).chainId !== BigInt(manifest.chainId)) return err({ code: "RPC_INVALID_DATA" });
@@ -69,7 +69,7 @@ export function createFusionReader(manifest: DepositDeployment, provider: JsonRp
             ? indexedForkBlock : { number: String(origin.number), hash: origin.hash } };
       // Resolve one head and one fork identity for the entire discovery snapshot.
       // Each registry still checks its own wiring and uses its own ABI and scan range.
-      const results = await Promise.all(readers.map(read => read(block, execution, signal, phase)));
+      const results = await Promise.all(readers.map(read => read(block, execution, signal, phase, priority)));
       if (results.length === 1) return results[0];
       if (results.some(result => result.kind === "error" && result.error.code === "BLOCK_REPLACED")
         || (await provider.getBlock(block.number))?.hash !== block.hash) return err({ code: "BLOCK_REPLACED" });
@@ -113,7 +113,7 @@ function createFactoryReader(manifest: DepositDeployment, provider: JsonRpcProvi
   const identities = createIdentityReader<{ vault: Address; creator: Address }>(deploymentId);
   let lastValuationVault: string | undefined;
   return async (block: BlockRef, execution: ExecutionContext, signal: AbortSignal,
-    phase?: "registry" | "metrics"): Promise<Result<FusionCollection, FusionReadError>> => {
+    phase?: "registry" | "metrics", priority?: readonly string[]): Promise<Result<FusionCollection, FusionReadError>> => {
     const checkBudget = () => { if (signal.aborted) throw new Error("Registry read budget exhausted"); };
     try {
       if (block.number < manifest.deploymentBlock) return err({ code: "RPC_INVALID_DATA" });
@@ -194,7 +194,19 @@ function createFactoryReader(manifest: DepositDeployment, provider: JsonRpcProvi
       // New launches prepend to the registry. Resume by address so they cannot
       // push older vaults out of each successive metrics budget.
       const offset = phase === "metrics" && lastValuationVault ? registry.indexOf(lastValuationVault) + 1 : 0;
-      const queue = offset ? [...registry.slice(offset), ...registry.slice(0, offset)] : registry;
+      const rotated = [...registry.slice(offset), ...registry.slice(0, offset)];
+      // Reserve a worker in each wave for the rotating backlog. A busy viewport
+      // must not prevent older vaults from ever receiving a valuation.
+      const registeredKeys = new Set(registry);
+      const preferred = new Set(priority?.map(key => key.toLowerCase()).filter(key => registeredKeys.has(key)));
+      const backlog = rotated.filter(key => !preferred.has(key));
+      const queue: string[] = [];
+      let cursor = 0;
+      for (const key of preferred) {
+        queue.push(key);
+        if (queue.length % 4 === 3 && cursor < backlog.length) queue.push(backlog[cursor++]);
+      }
+      queue.push(...backlog.slice(cursor));
       let started = 0, settled = 0;
       await Promise.all(Array.from({ length: 4 }, async () => {
         while (started < queue.length) {
@@ -212,7 +224,8 @@ function createFactoryReader(manifest: DepositDeployment, provider: JsonRpcProvi
       if ((await provider.getBlock(block.number))?.hash !== block.hash) return err({ code: "BLOCK_REPLACED" });
       if (phase === "metrics" && started) {
         // Allow interrupted reads another turn, but advance even if the entire first wave timed out.
-        lastValuationVault = queue[(settled || started) - 1];
+        const processed = queue.slice(0, settled || started);
+        lastValuationVault = processed.reverse().find(key => !preferred.has(key)) ?? lastValuationVault;
       }
       return ok({ ...registered(rows), execution, enumeration, fetchedAtMs: now(), checkpoint: block });
     } catch (error) {

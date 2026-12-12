@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { ASSET_BUFFER_PAGES, ASSET_PAGE_SIZE, decodeAssetLoadRequest, decodeAssetLoadResponse, err, none, ok, some,
   type ExecutionContext, type Result,
   type AssetLoadError, type AssetLoadHttpResponse, type AssetLoadQuery, type AssetLoadResponse, type AssetRow, type AssetSource } from "@fusion/catalog-contracts";
-import type { AssetCollection, CollectionRead } from "./collection";
+import type { AssetCollection, CollectionRead, RegistryRequest } from "./collection";
 import { type AssetLaunchIndex, indexedView, type IndexedPages } from "./indexedPages";
 import { newestRegistration } from "./registry";
 
@@ -95,11 +95,11 @@ export function invalidData(sources: AssetView["sources"]): AssetLoadError {
 }
 
 /** Same ordering and coverage rules on both sides of the migration. */
-export async function readAssetView(read: CollectionRead, query: AssetLoadQuery, reader?: AssetLaunchIndex): Promise<Result<AssetView, AssetLoadError>> {
+export async function readAssetView(read: CollectionRead, query: AssetLoadQuery, reader?: AssetLaunchIndex, registry?: RegistryRequest): Promise<Result<AssetView, AssetLoadError>> {
   const trending = query.sort === "provider-trending";
   if (trending && !isTrendingPickerQuery(query)) return err({ code: "UNSUPPORTED_SORT" });
   const index = query.view === "picker" && !trending && query.filters.sources.includes("clanker") ? reader : undefined;
-  const collection = await read(query.scope, query.filters.sources, undefined, !!index);
+  const collection = await read(query.scope, query.filters.sources, undefined, !!index, registry);
   if (collection.kind === "error") return collection;
   const { execution, clankerRanking, dataRevision } = collection.value;
   const sources = query.filters.sources.map(source => collection.value.sources.find(health => health.source === source) ??

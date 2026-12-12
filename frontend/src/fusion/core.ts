@@ -255,6 +255,8 @@ export interface CreatePick {
 }
 
 export interface CreateForm {
+  /** Local only. A fresh form, including Start Over, starts a distinct launch. */
+  draftId?: string;
   name: string;
   symbol: string;
   description: string;
@@ -870,8 +872,8 @@ export function createUnavailableBackend(): Backend {
 // ───────────────────────────── create: plan + validation (mirrors createVault and _feeConfigs) ─────────────────────────────
 
 export function defaultForm(snap: Snapshot | null): CreateForm {
-  void snap; // starts empty: the whole 100% is unassigned until the creator places it
   return {
+    ...(snap?.mode === "live" && { draftId: crypto.randomUUID() }),
     name: "",
     symbol: "",
     description: "",

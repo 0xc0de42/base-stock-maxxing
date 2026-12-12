@@ -1,3 +1,12 @@
+/**
+ * Disposable funded fork only. Run once per loopback origin, with separate evidence directories.
+ * LAUNCH_PAIR=1 CLAIM_LOCAL_VAULT_BROWSER_WRITES=1 FRONTEND_URL=http://127.0.0.1:13000 \
+ * LOCAL_BASE_RPC_URL=http://127.0.0.1:18545 EVIDENCE_DIR=test-results/launch-pair \
+ * node --import ./scripts/register.mjs tests/browser/clanker-vault.browser.mts
+ */
+import fork from "../../contracts/config/base-fork.json" with { type: "json" };
+import { capture, checkDetail, checkImage, checkMarkets, checkMetadata, configureFees, marketRow,
+  readReview, stocks, type Launched } from "../helpers/launch-pair.mts";
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -26,12 +35,13 @@ await mkdir(directory, { recursive: true });
 const rpc = new JsonRpcProvider(endpoint.href, undefined, { cacheTimeout: -1 });
 const browser = await chromium.launch();
 const expect = baseExpect.configure({ timeout: 60_000 });
-const liveCatalog = process.env.VAULT_BROWSER_LIVE_CATALOG === "1";
+const pair = process.env.LAUNCH_PAIR === "1";
+const liveCatalog = pair || process.env.VAULT_BROWSER_LIVE_CATALOG === "1";
 const asset = { token: "0x5e5a06bC36e70A8af64316472DE18f3ceF94ccCc", symbol: "USOV", name: "USOV" };
 const indexed = process.env.VAULT_BROWSER_INDEXED === "1";
 const mixed = indexed || process.env.VAULT_BROWSER_BASE_MARKETS === "1";
 if (mixed) assert(liveCatalog, "Base markets require the live catalog.");
-const picks = indexed ? [
+const legacyPicks = indexed ? [
   { symbol: "MILF", token: "0x2d4bCC58fd1B101ae71c4B15C02178e1fBe777dF", tab: "Clanker", kind: 3n },
   { symbol: "Conway", token: "0x86Cdd90bc48f7b5a866fEaAF5023B8802Dc2Ab07", tab: "Clanker", kind: 3n },
   { symbol: "noice", token: "0x9Cb41FD9dC6891BAe8187029461bfAADF6CC0C69", tab: "Clanker", kind: 3n },
@@ -39,6 +49,7 @@ const picks = indexed ? [
   { symbol: "AX1", token: "0x0947FB7076BFa307796F8fd533055f6016C6cccC", tab: "Clanker", kind: 2n },
   { symbol: "AAPLc", token: "0xb200000000000000000000C2e324d24d7eEcd1fb", tab: "Stocks", kind: 1n },
 ] : [{ ...asset, tab: "Clanker", kind: 2n }];
+const picks = pair ? stocks : legacyPicks;
 const depositCap = 5_000_000n;
 const seedCap = 5_000_000n;
 const submissions: Array<ReturnType<typeof transactionEnvelope> & { hash: string; operation: string }> = [];
@@ -58,7 +69,7 @@ function event(receipt: TransactionReceipt, abi: Interface, contract: string, na
   return abi.decodeEventLog(name, log[0].data, log[0].topics);
 }
 
-function checkFee(receipt: TransactionReceipt, vault: string, holder: string, deposit: boolean) {
+function checkFee(receipt: TransactionReceipt, vault: string, holder: string, deposit: boolean, accumulationBps = 7_000n) {
   const { gross, totalFee, protocolFee, creatorFee, accumulationFee, isDeposit, holder: who } =
     event(receipt, vaultAbi, vault, "FeeCharged");
   assert.equal(who, holder);
@@ -66,23 +77,30 @@ function checkFee(receipt: TransactionReceipt, vault: string, holder: string, de
   assert.equal(totalFee, (gross * 2n + 99n) / 100n);
   assert.equal(protocolFee, totalFee / 4n);
   const remainder = totalFee - protocolFee;
-  assert.equal(creatorFee, remainder * 3n / 10n);
+  assert.equal(creatorFee, remainder * (10_000n - accumulationBps) / 10_000n);
   assert.equal(accumulationFee, remainder - creatorFee);
   return { gross, totalFee, protocolFee, creatorFee, accumulationFee };
 }
 
 async function receiptOf(operation: string): Promise<TransactionReceipt> {
   await expect.poll(() => submissions.filter(tx => tx.operation === operation).length).toBe(1);
-  const { hash } = submissions.find(tx => tx.operation === operation) ?? assert.fail(operation);
+  const { hash, from, to, data } = submissions.find(tx => tx.operation === operation) ?? assert.fail(operation);
+  // Let the application record the receipt first. The independent verifier
+  // must not race the local miner by starting a second polling loop at send.
+  if (pair) await new Promise(resolve => setTimeout(resolve, 1000));
   const receipt = await rpc.waitForTransaction(hash, 1, 30_000);
   assert(receipt);
-  assert.equal(receipt.status, 1, `${operation} reverted`);
   await writeFile(path.join(directory, `${operation}-receipt.json`),
     JSON.stringify(await rpc.send("eth_getTransactionReceipt", [hash]), null, 2));
+  assert.equal(receipt.status, 1, `${operation} reverted`);
+  assert.equal(receipt.from, getAddress(from));
+  assert.equal(receipt.to, getAddress(to));
+  assert.equal((await rpc.getBlock(receipt.blockNumber))?.hash, receipt.blockHash);
+  assert.equal((await rpc.getTransaction(hash))?.data, data);
   return receipt;
 }
 
-async function journalStatus(walletPage: Page, hash: string) {
+async function journalEntry(walletPage: Page, hash: string) {
   return walletPage.evaluate(async value => {
     const open = indexedDB.open("fusion.transaction-journal");
     const db = await new Promise<IDBDatabase>((resolve, reject) => {
@@ -96,9 +114,13 @@ async function journalStatus(walletPage: Page, hash: string) {
         read.onsuccess = () => resolve(read.result);
         read.onerror = () => reject(read.error);
       });
-      return entries.find(entry => entry.hashes.includes(value))?.status;
+      return entries.find(entry => entry.hashes.includes(value));
     } finally { db.close(); }
   }, hash);
+}
+
+async function journalStatus(walletPage: Page, hash: string) {
+  return (await journalEntry(walletPage, hash))?.status;
 }
 
 async function nestedFeeDisclosure(walletPage: Page, side: "buy" | "sell") {
@@ -113,9 +135,23 @@ async function nestedFeeDisclosure(walletPage: Page, side: "buy" | "sell") {
   return { child, own, combined };
 }
 
-try {
+const appRpc = new JsonRpcProvider(new URL("/api/rpc", origin).href, undefined, { cacheTimeout: -1 });
+async function matchingBlock() {
+  const head = await rpc.getBlock("latest");
+  assert(head?.hash);
+  assert.equal((await appRpc.getNetwork()).chainId, 31337n);
+  assert.equal((await appRpc.getBlock(head.number))?.hash, head.hash, "Wallet and application forks differ");
+  return { number: head.number, hash: head.hash };
+}
+
+async function run() {
+  if (pair) {
+    assert(origin.port && origin.port !== "3000" && endpoint.port && endpoint.port !== "8545",
+      "Use separate app and wallet ports for the disposable launch pair.");
+  }
   assert.equal((await rpc.getNetwork()).chainId, 31337n);
   const appConfig = recordValue(await (await fetch(new URL("/api/config", origin))).json());
+  if (pair) assert.equal(appConfig.localWalletRpc, endpoint.origin, "The app must use the isolated wallet endpoint");
   const manifest = parseIndexDeployment(appConfig.indexDeployment ?? appConfig.manifest);
   assert.equal(manifest.executionVersion, 5, "Expected the running version 5 application");
   assert.equal(manifest.chainId, 31337);
@@ -124,20 +160,55 @@ try {
   for (const pick of picks) assert.equal(await execution.assetKind(pick.token), pick.kind);
   const accounts = arrayValue(await rpc.send("eth_accounts", [])).map(value => getAddress(stringValue(value)));
   const creator = accounts[18], buyer = accounts[17];
-  assert(creator && buyer);
+  assert(creator && (pair || buyer));
   const cash = new Contract(usdc, erc20Abi, rpc);
-  assert((await cash.balanceOf(creator)) >= seedCap && (await cash.balanceOf(buyer)) >= depositCap);
+  const registry = new Contract(factory, factoryAbi, rpc);
+  const startBlock = pair ? await rpc.getBlockNumber() : 0;
+  if (pair) {
+    evidence.environment = { origin: origin.href, endpoint: endpoint.href, creator, factory, usdc,
+      executor: manifest.contracts.executor, preview: manifest.preview };
+    const node = recordValue(await rpc.send("anvil_nodeInfo", []));
+    assert.equal(Number(recordValue(node.forkConfig).forkBlockNumber), fork.blockNumber);
+    assert.equal((await rpc.getBlock(fork.blockNumber))?.hash, fork.blockHash);
+    assert.equal(usdc, getAddress(fork.settlementToken));
+    assert.equal(await registry.executor(), getAddress(manifest.contracts.executor));
+    assert.equal(await registry.settlementToken(), usdc);
+    assert(manifest.preview);
+    assert.equal(await new Contract(manifest.preview, ["function factory() view returns(address)"], rpc).factory(), factory);
+    assert(await rpc.getBalance(creator) > 0n);
+    assert(await cash.balanceOf(creator) >= 2n * seedCap, "Fund demo wallet 18 with at least 10 USDC");
+    evidence.start = await matchingBlock();
+  } else {
+    assert((await cash.balanceOf(creator)) >= seedCap && (await cash.balanceOf(buyer)) >= depositCap);
+  }
   const protocolRecipient = await new Contract(factory, ["function protocolRecipient() view returns(address)"], rpc).protocolRecipient();
   assert(![creator, buyer].includes(protocolRecipient));
   let account = creator, vaultAddress: string | undefined, hiddenReceipt: string | undefined;
   const nestedVault = process.env.VAULT_BROWSER_NESTED_VAULT ? getAddress(process.env.VAULT_BROWSER_NESTED_VAULT) : undefined;
-  const symbol = indexed ? "BTRIO" : mixed ? "BSLDR" : `V${Date.now().toString(36).slice(-7).toUpperCase()}`;
-  evidence.symbol = symbol;
-  page = await browserPage(browser.newPage({ viewport: { width: 1440, height: 1100 } }));
+  const suffix = Date.now().toString(36).slice(-6).toUpperCase();
+  const legacySymbol = indexed ? "BTRIO" : mixed ? "BSLDR" : `V${Date.now().toString(36).slice(-7).toUpperCase()}`;
+  let symbol = legacySymbol, prefix = "", selected = legacyPicks, accumulationBps = 7_000n;
+  let review: Awaited<ReturnType<typeof readReview>> | undefined;
+  const predictions = new Map<string, string>();
+  const requested = new Set<string>();
+  const rejected: string[] = [];
+  const stages: string[] = [];
+  evidence.stages = stages;
+  evidence.rejectedWalletRequests = rejected;
+  const walletPage = await browserPage(browser.newPage({ viewport: { width: 1440, height: 1100 }, reducedMotion: "reduce" }));
+  page = walletPage;
   page.setDefaultTimeout(30_000);
   page.on("pageerror", error => pageErrors.push(error.message));
+  if (pair) {
+    const rpcFailures: { step: string; status: number }[] = [];
+    evidence.rpcFailures = rpcFailures;
+    page.on("response", response => {
+      if (!response.ok() && response.url() === new URL("/api/rpc", origin).href)
+        rpcFailures.push({ step: String(evidence.step), status: response.status() });
+    });
+  }
   if (!liveCatalog) await installAssetLoadFixture(page, origin.href, [catalogToken(asset, "clanker")]);
-  await page.route("**/api/rpc", async route => {
+  if (!pair) await page.route("**/api/rpc", async route => {
     if (!hiddenReceipt) { await route.continue(); return; }
     const request = route.request().postDataJSON() as { id: number; method: string; params?: string[] } | Array<{ id: number; method: string; params?: string[] }>;
     const ids = [...(Array.isArray(request) ? request : [request])]
@@ -167,7 +238,7 @@ try {
         const creating = account === creator;
         assert((creating ? [factory] : [vaultAddress, nestedVault]).includes(spender));
         assert.equal(limit, creating ? seedCap : depositCap);
-        operation = creating ? "seed-approval" : spender === nestedVault ? "nested-deposit-approval" : "deposit-approval";
+        operation = creating ? prefix + "seed-approval" : spender === nestedVault ? "nested-deposit-approval" : "deposit-approval";
         break;
       }
       case factory: {
@@ -175,11 +246,16 @@ try {
         const [config] = factoryAbi.decodeFunctionData("createPortfolio", tx.data);
         assert.equal(config.symbol, symbol);
         assert.equal(config.maxQuote, seedCap);
-        assert.deepEqual(Array.from(config.assets), picks.map(pick => getAddress(pick.token)));
+        assert.deepEqual(Array.from(config.assets), selected.map(pick => getAddress(pick.token)));
         assert.equal(config.fees.depositRate, 2_000_000n);
         assert.equal(config.fees.withdrawalRate, 2_000_000n);
-        assert.equal(config.fees.accumulationBps, 7_000n);
-        operation = "creation";
+        assert.equal(config.fees.accumulationBps, accumulationBps);
+        if (pair) {
+          assert(review);
+          assert.deepEqual(Array.from(config.amounts), [review.amount]);
+          predictions.set(symbol, getAddress(await registry.predictVault(creator, config.salt)));
+        }
+        operation = prefix + "creation";
         break;
       }
       case vaultAddress: case nestedVault: {
@@ -199,82 +275,247 @@ try {
       }
       default: throw new Error(`Unexpected wallet target ${tx.to}`);
     }
-    assert(!submissions.some(tx => tx.operation === operation), `Repeated wallet operation ${operation}`);
+    if (requested.has(operation)) {
+      rejected.push(operation);
+      assert.fail(`Repeated wallet operation ${operation}`);
+    }
+    requested.add(operation);
+    if (pair) {
+      assert(review, "Unexpected request outside review");
+      evidence[operation + "-head"] = await matchingBlock();
+      if (operation === prefix + "creation") {
+        if (requested.has(prefix + "seed-approval")) await receiptOf(prefix + "seed-approval");
+        assert(await cash.allowance(creator, factory) >= seedCap);
+      }
+    }
     const hash = stringValue(await rpc.send(method, params));
     if (operation === "deposit") hiddenReceipt = hash;
     submissions.push({ ...tx, operation, hash });
+    if (pair) console.log("Submitted", operation, hash);
     return hash;
   });
-  await page.addInitScript(() => {
+  await page.addInitScript(({ rejectFirst, settlement }) => {
+    let declined = false;
     const listeners = new Set<WalletListener>();
     window.ethereum = {
-      request: value => window.originalWallet(value),
+      request: async value => {
+        if (rejectFirst && !declined && value.method === "eth_sendTransaction") {
+          const tx = value.params?.[0];
+          if (tx && typeof tx === "object" && "to" in tx && String(tx.to).toLowerCase() === settlement) {
+            declined = true;
+            throw Object.assign(new Error("User rejected the request."), { code: 4001 });
+          }
+        }
+        return window.originalWallet(value);
+      },
       on: (event, listener) => { if (event === "accountsChanged") listeners.add(listener); },
       removeListener: (event, listener) => { if (event === "accountsChanged") listeners.delete(listener); },
     };
     window.originalChangeAccount = value => { for (const listener of listeners) listener([value]); };
-  });
+  }, { rejectFirst: pair && process.env.REJECT_FIRST_APPROVAL === "1", settlement: usdc.toLowerCase() });
 
-  console.log("Clanker vault browser: review and launch");
-  await page.goto(new URL("/launch", origin).href);
-  await page.locator("[data-live-block]").waitFor();
-  await page.locator("#fusion-create-name").fill(indexed ? "Base Trio" : mixed ? "Base Leaders" : "Browser QA Vault");
-  await page.locator("#fusion-create-symbol").fill(symbol);
-  if (imageFile) {
-    await page.locator("#launch-image").setInputFiles(imageFile);
-    await expect(page.locator('label[for="launch-image"] img')).toHaveAttribute("src", /^data:image\//);
+  const launches: Launched[] = [];
+  const markets = () => walletPage.getByRole("button", { name: "Markets", exact: true }).first().click();
+  const openWizard = () => walletPage.getByRole("button", { name: "Launch a market", exact: true }).first().click();
+  const step = (stage: string) => {
+    evidence.step = prefix + stage;
+    stages.push(prefix + stage);
+    console.log("Clanker vault browser", evidence.step);
+  };
+  async function launch(page: Page, index: number) {
+    const stock = stocks[index], preview = pair && index === 1;
+    prefix = pair ? `launch-${index + 1}-` : "";
+    symbol = pair ? (preview ? "NV" : "AP") + suffix : legacySymbol;
+    selected = pair ? [stock] : legacyPicks;
+    accumulationBps = preview ? 6_000n : 7_000n;
+    const name = pair ? "Browser " + stock.symbol : indexed ? "Base Trio" : mixed ? "Base Leaders" : "Browser QA Vault";
+    const upload = imageFile ?? (pair ? stock.image : undefined);
+    evidence[prefix + "symbol"] = symbol;
+    step("identity");
+    if (pair) await openWizard();
+    else await page.goto(new URL("/launch", origin).href);
+    await page.locator("[data-live-block]").waitFor();
+    const ticker = page.locator("#fusion-create-symbol");
+    const logo = page.locator('label[for="launch-image"] img');
+    if (pair) {
+      await expect(ticker).toHaveValue("");
+      await expect(logo).toHaveCount(0);
+    }
+    await page.locator("#fusion-create-name").fill(name);
+    await ticker.fill(symbol);
+    let image = "";
+    if (upload) {
+      await page.locator("#launch-image").setInputFiles(upload);
+      await expect(logo).toHaveAttribute("src", /^data:image\//);
+      image = stringValue(await logo.getAttribute("src"));
+    }
+    if (pair) {
+      // Remount the draft through normal navigation, preserving the warm Markets snapshot.
+      await markets();
+      await checkMarkets(page, launches);
+      await openWizard();
+      await expect(ticker).toHaveValue(symbol);
+      await expect(page.locator("#fusion-create-name")).toHaveValue(name);
+      await checkImage(logo, image);
+      await capture(page, directory, prefix + "L1");
+    }
+    step("basket");
+    await page.getByRole("button", { name: /^02 Basket$/ }).click();
+    const picker = page.locator("#launch-assets");
+    for (const pick of selected) {
+      if (pair || mixed) await picker.getByRole("button", { name: pick.tab, exact: true }).click();
+      await picker.locator("input").first().fill(indexed && !pair ? pick.token : pick.symbol);
+      const row = picker.locator(`[data-row-key="${pick.token}" i]`);
+      await row.click();
+      await expect(row).toHaveAttribute("aria-selected", "true");
+    }
+    await page.locator("#launch-weights").getByRole("button", { name: "Spread 100%", exact: true }).click();
+    await expect(page.locator("#fusion-create-budget, #fusion-create-slippage")).toHaveCount(0);
+    if (pair) {
+      await expect(page.getByLabel("Selected asset funding routes")).toContainText("USDC funding route available");
+      await capture(page, directory, prefix + "L2");
+    }
+    step("fees");
+    await page.getByRole("button", { name: /^03 Fee$/ }).click();
+    await configureFees(page, preview);
+    if (pair) await capture(page, directory, prefix + "L3");
+    else await page.locator("#launch-fees fieldset").screenshot({ path: path.join(directory, "strategy-previews.png") });
+    step("review");
+    await page.getByRole("button", { name: /^04 / }).click();
+    await expect(page.getByLabel("Fee breakdown")).toContainText("Seed capital after fee");
+    await expect(page.getByText("First purchase", { exact: true }).locator("..")).toContainText("5 USDC");
+    if (pair) {
+      await checkImage(page.locator("#launch-summary img").first(), image);
+      review = await readReview(page, stock.symbol, symbol, preview);
+      evidence[prefix + "review"] = review;
+      await capture(page, directory, prefix + "L4");
+    } else await page.screenshot({ path: path.join(directory, "launch-review.png"), fullPage: true });
+
+    step("sign");
+    const beforeCreatorCash = await cash.balanceOf(creator);
+    if (pair && index === 0 && process.env.REJECT_FIRST_APPROVAL === "1") {
+      assert(await cash.allowance(creator, factory) < seedCap, "The rejection scenario requires a fresh approval");
+      await page.getByRole("button", { name: "Launch portfolio", exact: true }).click();
+      await expect(page.getByLabel("Fee breakdown")).toHaveCount(0);
+      assert.equal(submissions.length, 0);
+      assert.equal(await cash.balanceOf(creator), beforeCreatorCash);
+      await page.getByRole("button", { name: "Refresh launch quote", exact: true }).click();
+      await expect(page.getByLabel("Fee breakdown")).toContainText("Seed capital after fee");
+      review = await readReview(page, stock.symbol, symbol, preview);
+      evidence[prefix + "review"] = review;
+      evidence.rejectedBeforeBroadcast = true;
+    }
+    await page.getByRole("button", { name: "Launch portfolio", exact: true }).click();
+    const creation = await receiptOf(prefix + "creation");
+    step("receipt");
+    const created = event(creation, factoryAbi, factory, "PortfolioCreated");
+    const address = getAddress(created.vault);
+    vaultAddress = address;
+    const vault = new Contract(address, vaultAbi, rpc);
+    const seedFee = checkFee(creation, address, creator, true, accumulationBps);
+    const seedShares: bigint = await vault.balanceOf(creator);
+    const afterCreatorCash = await cash.balanceOf(creator);
+    evidence[prefix + "creation"] = { vaultAddress: address, shares: seedShares, hash: creation.hash,
+      status: creation.status, block: creation.blockNumber, fee: seedFee, beforeCreatorCash, afterCreatorCash };
+    assert.equal(created.creator, creator);
+    assert.equal(created.token, address);
+    assert.equal(created.spent, seedFee.gross);
+    assert.equal(created.shares, seedShares);
+    assert.equal(beforeCreatorCash - afterCreatorCash, seedFee.gross);
+    assert.equal(seedShares, (seedFee.gross - seedFee.totalFee) * 10n ** 12n);
+    assert.equal(await vault.totalSupply(), seedShares);
+    assert.equal(await vault.cashBalance(), seedFee.accumulationFee);
+    const uri = stringValue(await vault.metadataURI());
+    if (upload) {
+      await checkMetadata(uri, origin, symbol, image);
+      evidence[prefix + "metadataURI"] = uri;
+    }
+    await expect.poll(() => journalStatus(page, creation.hash)).toBe("confirmed");
+    if (pair) {
+      assert(review);
+      const entry = await journalEntry(page, creation.hash);
+      assert(entry?.launch);
+      evidence[prefix + "reviewBlock"] = entry.block;
+      assert.equal((await rpc.getBlock(entry.block.number))?.hash, entry.block.hash);
+      assert.equal(predictions.get(symbol), address);
+      assert.equal(getAddress(entry.launch.vault), address);
+      assert.equal(getAddress(entry.launch.share), address);
+      assert(!launches.some(item => item.address === address));
+      assert.equal(await registry.isVault(address), true);
+      assert.equal(await vault.factory(), factory);
+      assert.equal(await vault.creator(), creator);
+      assert.equal(await vault.funded(), true);
+      assert.equal(await vault.symbol(), symbol);
+      assert.equal((await vault.fees()).accumulationBps, accumulationBps);
+      assert.equal(seedShares, review.shares);
+      assert.deepEqual(seedFee, review.fees);
+      const deposit = event(creation, vaultAbi, address, "Deposited");
+      assert.equal(deposit.holder, creator);
+      assert.equal(deposit.shares, seedShares);
+      assert.equal(deposit.spentQuote, seedFee.gross);
+      assert.deepEqual(Array.from(deposit.amounts), [review.amount]);
+      assert.deepEqual(Array.from(await vault.constituents()), [getAddress(stock.token)]);
+      const underlying = await new Contract(stock.token, erc20Abi, rpc).balanceOf(address);
+      evidence[prefix + "underlying"] = { asset: stock.token, amount: underlying };
+      assert.equal(underlying, review.amount);
+      assert.equal(await vault.collateralBalance(stock.token), underlying);
+      assert.equal(await cash.balanceOf(address), seedFee.accumulationFee);
+      const escrow = new Contract(await vault.feeEscrow(), ["function owed(address,address) view returns(uint256)"], rpc);
+      assert.equal(await escrow.owed(protocolRecipient, usdc), seedFee.protocolFee);
+      assert.equal(await escrow.owed(creator, usdc), seedFee.creatorFee);
+      assert.equal(await cash.balanceOf(escrow), seedFee.creatorFee + seedFee.protocolFee);
+      review = undefined;
+      const completed = { address, symbol, shares: seedShares, image, uri };
+      launches.push(completed);
+      step("success");
+      await checkDetail(page, completed, factory);
+      await capture(page, directory, prefix + "success");
+      step("markets");
+      const startedAt = Date.now();
+      await markets();
+      evidence[prefix + "H0"] = await checkMarkets(page, launches);
+      evidence[prefix + "visibilityMs"] = Date.now() - startedAt;
+      await capture(page, directory, prefix + "H0");
+    } else await expect(page.getByRole("heading", { name: symbol, exact: true })).toBeVisible();
+    return { vault, seedShares, seedFee };
   }
-  await page.getByRole("button", { name: /^02 Basket$/ }).click();
-  const picker = page.locator("#launch-assets");
-  for (const pick of picks) {
-    if (mixed) await picker.getByRole("button", { name: pick.tab, exact: true }).click();
-    await picker.locator("input").first().fill(indexed ? pick.token : pick.symbol);
-    await picker.locator(`[data-row-key="${pick.token}" i]`).click();
+
+  if (pair) {
+    step("H0-before");
+    await page.goto(origin.href);
+    await page.locator("[data-live-block]").waitFor();
+    const started = await page.evaluate(() => performance.timeOrigin);
+    evidence.before = await checkMarkets(page, []);
+    await capture(page, directory, "H0-before");
+    await launch(page, 0);
+    await launch(page, 1);
+    // Both launches must already be discoverable before the first document reload.
+    assert.equal(await page.evaluate(() => performance.timeOrigin), started, "The page reloaded during the launch pair");
+    prefix = "";
+    step("H0-reload");
+    await page.reload();
+    evidence.reloaded = await checkMarkets(page, launches);
+    for (const item of launches) {
+      step("detail-" + item.symbol);
+      await marketRow(page, item.address).locator("button").first().click();
+      await checkDetail(page, item, factory);
+      await page.reload();
+      await checkDetail(page, item, factory);
+      await checkMetadata(item.uri, origin, item.symbol, item.image);
+      await capture(page, directory, "detail-" + item.symbol);
+      await markets();
+      await checkMarkets(page, launches);
+    }
+    const hashes = submissions.filter(tx => tx.operation.endsWith("-creation")).map(tx => tx.hash);
+    assert.equal(hashes.length, 2);
+    const logs = await rpc.getLogs({ address: factory, fromBlock: startBlock + 1,
+      topics: factoryAbi.encodeFilterTopics("PortfolioCreated", [creator]) });
+    assert.deepEqual(logs.map(log => log.transactionHash), hashes, "Unexpected creation count or order for demo wallet 18");
+    assert.deepEqual(rejected, []);
+    return;
   }
-  await page.locator("#launch-weights").getByRole("button", { name: "Spread 100%", exact: true }).click();
-  await expect(page.locator("#fusion-create-budget, #fusion-create-slippage")).toHaveCount(0);
-  await page.getByRole("button", { name: /^03 Fee$/ }).click();
-  await expect(page.locator("#fusion-vault-buyTax")).toHaveValue("2");
-  await expect(page.locator("#fusion-vault-sellTax")).toHaveValue("2");
-  await expect(page.locator("#fusion-vault-acc")).toHaveValue("70");
-  const previews = page.getByRole("region", { name: "Strategy previews" });
-  for (const name of ["Buyback & burn", "Revvy", "Avantis", "Lighter LLP", "Hyperliquid HLP"])
-    await expect(previews.getByText(name, { exact: true })).toBeVisible();
-  await expect(previews.getByText("Unavailable", { exact: true })).toHaveCount(5);
-  await expect(previews.locator("button, input, select")).toHaveCount(0);
-  await previews.screenshot({ path: path.join(directory, "strategy-previews.png") });
-  await page.getByRole("button", { name: /^04 / }).click();
-  await expect(page.getByLabel("Fee breakdown")).toContainText("Seed capital after fee");
-  await expect(page.getByText("First purchase", { exact: true }).locator("..")).toContainText("5 USDC");
-  await page.screenshot({ path: path.join(directory, "launch-review.png"), fullPage: true });
-  const beforeCreatorCash = await cash.balanceOf(creator);
-  await page.getByRole("button", { name: "Launch portfolio", exact: true }).click();
-  const creation = await receiptOf("creation");
-  const created = event(creation, factoryAbi, factory, "PortfolioCreated");
-  vaultAddress = getAddress(created.vault);
-  const vault = new Contract(vaultAddress, vaultAbi, rpc);
-  if (imageFile) {
-    const uri = new URL(stringValue(await vault.metadataURI()));
-    assert.equal(uri.origin, `http://127.0.0.1:${origin.port}`);
-    assert.match(uri.pathname, /^\/api\/identity\/[a-f0-9]{64}$/);
-    const metadata = await fetch(uri);
-    assert.equal(metadata.status, 200);
-    const stored = recordValue(await metadata.json());
-    assert.equal(stored.symbol, symbol);
-    assert.match(stringValue(stored.image), /^data:image\//);
-    evidence.metadataURI = uri.href;
-  }
-  const seedFee = checkFee(creation, vaultAddress, creator, true);
-  const seedShares = await vault.balanceOf(creator);
-  assert.equal(created.token, vaultAddress);
-  assert.equal(created.spent, seedFee.gross);
-  assert.equal(beforeCreatorCash - await cash.balanceOf(creator), seedFee.gross);
-  assert.equal(seedShares, (seedFee.gross - seedFee.totalFee) * 10n ** 12n);
-  assert.equal(await vault.totalSupply(), seedShares);
-  assert.equal(await vault.cashBalance(), seedFee.accumulationFee);
-  evidence.creation = { vaultAddress, shares: seedShares, hash: creation.hash, fee: seedFee };
-  await expect(page.getByRole("heading", { name: symbol, exact: true })).toBeVisible();
-  assert.equal(await journalStatus(page, creation.hash), "confirmed");
+  const { vault, seedShares, seedFee } = await launch(page, 0);
+  assert(vaultAddress);
 
   console.log("Clanker vault browser: buy and recover the pending receipt after reload");
   account = buyer;
@@ -288,11 +529,11 @@ try {
   const beforeBuyCash = await cash.balanceOf(buyer);
   await page.getByRole("button", { name: "Confirm buy", exact: true }).click();
   const deposit = await receiptOf("deposit");
-  await expect.poll(() => journalStatus(page!, deposit.hash)).toBe("pending");
+  await expect.poll(() => journalStatus(walletPage, deposit.hash)).toBe("pending");
   await page.reload({ waitUntil: "commit" });
   hiddenReceipt = undefined;
   await expect(page.getByRole("heading", { name: symbol, exact: true })).toBeVisible();
-  await expect.poll(() => journalStatus(page!, deposit.hash)).toBe("confirmed");
+  await expect.poll(() => journalStatus(walletPage, deposit.hash)).toBe("confirmed");
   assert.equal(submissions.filter(tx => tx.operation === "deposit").length, 1);
   const bought = event(deposit, vaultAbi, vaultAddress, "Deposited");
   const boughtFee = checkFee(deposit, vaultAddress, buyer, true);
@@ -315,7 +556,7 @@ try {
   const beforeSellCash = await cash.balanceOf(buyer);
   await page.getByRole("button", { name: "Confirm sale", exact: true }).click();
   const redemption = await receiptOf("redemption");
-  await expect.poll(() => journalStatus(page!, redemption.hash)).toBe("confirmed");
+  await expect.poll(() => journalStatus(walletPage, redemption.hash)).toBe("confirmed");
   const redeemed = event(redemption, vaultAbi, vaultAddress, "Redeemed");
   const soldFee = checkFee(redemption, vaultAddress, buyer, false);
   const redeemedTx = submissions.find(tx => tx.operation === "redemption") ?? assert.fail("Expected submitted sale");
@@ -340,7 +581,6 @@ try {
     assert.equal(await composite.nestingDepth(), 1n);
     const compositeSymbol = stringValue(await composite.symbol());
     const children = arrayValue(await composite.constituents()).map(stringValue);
-    const registry = new Contract(factory, factoryAbi, rpc);
     assert(children.length >= 2);
     for (const child of children) assert.equal(await registry.isVault(child), true);
     const before = submissions.length;
@@ -356,7 +596,7 @@ try {
     await page.screenshot({ path: path.join(directory, "nested-quote-mobile.png"), fullPage: true });
     await page.getByRole("button", { name: "Confirm buy", exact: true }).click();
     const nestedBuy = await receiptOf("nested-deposit");
-    await expect.poll(() => journalStatus(page!, nestedBuy.hash)).toBe("confirmed");
+    await expect.poll(() => journalStatus(walletPage, nestedBuy.hash)).toBe("confirmed");
     const purchased = BigInt(await composite.balanceOf(buyer)) - initialShares;
     assert(purchased > 0n);
     const buyFee = checkFee(nestedBuy, address, buyer, true);
@@ -371,7 +611,7 @@ try {
     const beforeCash = await cash.balanceOf(buyer);
     await page.getByRole("button", { name: "Confirm sale", exact: true }).click();
     const nestedSell = await receiptOf("nested-redemption");
-    await expect.poll(() => journalStatus(page!, nestedSell.hash)).toBe("confirmed");
+    await expect.poll(() => journalStatus(walletPage, nestedSell.hash)).toBe("confirmed");
     const sellFee = checkFee(nestedSell, address, buyer, false);
     const childSellFees = children.reduce((total, child) => total + BigInt(checkFee(nestedSell, child, address, false).totalFee), 0n);
     assert(childSellFees > 0n);
@@ -388,11 +628,25 @@ try {
       buy: { hash: nestedBuy.hash, quotedFees: buyQuoteFees, own: buyFee.totalFee, child: childBuyFees },
       sell: { hash: nestedSell.hash, quotedFees: sellQuoteFees, own: sellFee.totalFee, child: childSellFees } };
   }
+}
+
+try {
+  await run();
   assert.deepEqual(pageErrors, []);
   evidence.status = "passed";
 } catch (error) {
   evidence.error = error instanceof Error ? error.stack : String(error);
   if (page) {
+    for (const tx of submissions) {
+      try {
+        const receipt = await rpc.getTransactionReceipt(tx.hash);
+        const entry = await journalEntry(page, tx.hash);
+        evidence[tx.operation + "-diagnostic"] = { receiptStatus: receipt?.status ?? null,
+          block: receipt?.blockNumber, journal: entry?.status, reviewed: entry?.block };
+      } catch (diagnosticError) {
+        evidence[tx.operation + "-diagnosticError"] = String(diagnosticError);
+      }
+    }
     evidence.body = await page.locator("body").innerText().catch(() => undefined);
     await page.screenshot({ path: path.join(directory, "failure.png"), fullPage: true }).catch(() => undefined);
   }
@@ -401,5 +655,6 @@ try {
   await browser.close();
   await writeFile(path.join(directory, "result.json"),
     JSON.stringify(evidence, (_, value) => typeof value === "bigint" ? String(value) : value, 2) + "\n");
+  appRpc.destroy();
   rpc.destroy();
 }

@@ -1,0 +1,223 @@
+import assert from "node:assert/strict";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test, { type TestContext } from "node:test";
+import { id, Interface, toQuantity } from "ethers";
+import fork from "../../../contracts/config/base-fork.json" with { type: "json" };
+import { repair } from "../../../scripts/demo/approval-repair.cts";
+import { GET } from "../../../frontend/app/api/local-approval-repair/route.ts";
+
+const sender = "0x" + "1".repeat(40);
+const factory = "0x" + "2".repeat(40);
+const hash = id("approval");
+const rpc = "http://127.0.0.1:12345";
+const args = ["--drop", hash, sender, "24"];
+const deploymentBlock = fork.blockNumber + 1;
+const head = { number: toQuantity(deploymentBlock + 1), hash: id("head") };
+const advancedHead = { number: toQuantity(deploymentBlock + 2), hash: id("next") };
+const manifest = { schemaVersion: 1, chainId: 31337, issuanceModel: "clanker-vault", executionVersion: 5,
+  deploymentBlock, settlementToken: fork.settlementToken, contracts: { factory, implementation: sender, executor: sender } };
+const input = new Interface(["function approve(address,uint256)"]).encodeFunctionData("approve", [factory, 5_000_000n]);
+const tx = { hash, from: sender, nonce: "0x18", value: "0x0", chainId: "0x7a69", to: fork.settlementToken,
+  input, blockNumber: null, blockHash: null };
+
+function request(host = "localhost:3000", site = "same-origin", query: string = hash) {
+  return new Request("http://" + host + "/api/local-approval-repair?hash=" + query, {
+    headers: { host, "sec-fetch-site": site },
+  });
+}
+
+async function fixture(t: TestContext) {
+  const directory = await mkdtemp(join(tmpdir(), "approval-"));
+  const deployment = join(directory, "indexed.json");
+  const file = join(directory, "approval-removal-" + hash + ".json");
+  await writeFile(deployment, JSON.stringify(manifest));
+  const previous = process.env;
+  process.env = { ...previous, DEMO_STATE_DIR: directory, FUSION_DEPLOYMENT_FILE: deployment, BASE_RPC_URL: rpc };
+  t.after(async () => {
+    process.env = previous;
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  const state = { present: true, inspections: 0 };
+  const changes = new Map<number, Record<string, unknown>>();
+  const senderDrops: unknown[] = [];
+  const overrides: Record<string, unknown> = {};
+  const drops: unknown[] = [];
+  t.mock.method(globalThis, "fetch", async (url: string, options: RequestInit) => {
+    assert.equal(url, rpc);
+    const { method, params } = JSON.parse(String(options.body));
+    if (method === "eth_chainId") state.inspections++;
+    const { present, inspections } = state;
+    const change = changes.get(inspections);
+    const blocks: Record<string, unknown> = {
+      [toQuantity(fork.blockNumber)]: { number: toQuantity(fork.blockNumber), hash: fork.blockHash },
+      [toQuantity(deploymentBlock)]: { number: toQuantity(deploymentBlock), hash: id("deployment") },
+      latest: change?.latestHead ?? head,
+      [head.number]: change?.canonicalHead ?? head,
+      [advancedHead.number]: advancedHead,
+    };
+    const results: Record<string, unknown> = {
+      eth_chainId: "0x7a69", anvil_nodeInfo: { forkConfig: { forkBlockNumber: fork.blockNumber } },
+      eth_getBlockByNumber: blocks[params[0]],
+      eth_getCode: "0x1234", eth_getTransactionCount: params[1] === head.number ? change?.pinnedNonce ?? "0x1" : "0x1",
+      eth_getTransactionReceipt: null,
+      eth_getTransactionByHash: present ? tx : null,
+      txpool_status: { pending: "0x0", queued: present ? "0x1" : "0x0" },
+      txpool_content: { pending: present ? { [sender]: { 24: tx } } : {}, queued: {} },
+      anvil_dropTransaction: hash, anvil_removePoolTransactions: null, ...overrides, ...change,
+    };
+    if (method === "anvil_dropTransaction") {
+      drops.push(params);
+      if (results[method] === hash) state.present = false;
+    }
+    if (method === "anvil_removePoolTransactions") {
+      senderDrops.push(params);
+      state.present = false;
+    }
+    return Response.json({ jsonrpc: "2.0", id: 1, result: results[method] });
+  });
+
+  return { directory, file, state, overrides, changes, drops, senderDrops };
+}
+
+test("only exact queued removals produce evidence and each same-origin GET independently rechecks the fork", async t => {
+  const { directory, file, state, overrides, drops, senderDrops } = await fixture(t);
+  assert.equal((await GET(request())).status, 404);
+  assert.equal((await GET(request("example.org"))).status, 403);
+  assert.equal((await GET(request("localhost:3000", "cross-site"))).status, 403);
+  assert.equal((await GET(request("localhost:3000", "same-origin", hash + "&hash=" + hash))).status, 400);
+  assert.equal((await repair(args, directory, "https://example.org")).kind, "error");
+  assert.equal((await repair(args.slice(1), directory, rpc)).kind, "error");
+  assert.equal((await repair(["--drop", hash, factory, "24"], directory, rpc)).kind, "error");
+  for (const [method, value] of Object.entries({
+    eth_chainId: "0x2105", eth_getTransactionReceipt: { transactionHash: hash },
+    eth_getTransactionCount: "0x18", eth_getTransactionByHash: { ...tx, input: "0x" },
+    txpool_status: { pending: "0x1", queued: "0x1" }, txpool_content: { pending: {} },
+    anvil_nodeInfo: { forkConfig: { forkBlockNumber: 1 } },
+  })) {
+    overrides[method] = value;
+    assert.equal((await repair(args, directory, rpc)).kind, "error", method);
+    delete overrides[method];
+  }
+  assert.deepEqual(drops, []);
+
+  const result = await repair(args, directory, rpc);
+  assert.equal(result.kind, "ok");
+  assert.deepEqual(JSON.parse(await readFile(file, "utf8")), result.value);
+  const response = await GET(request("127.0.0.1:3000"));
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("cache-control"), "no-store");
+  assert.deepEqual(await response.json(), result.value);
+  assert.equal(result.value.mode, "hash");
+  await writeFile(file, JSON.stringify({ ...result.value, mode: undefined }));
+  assert.equal((await GET(request())).status, 200);
+  for (const [method, value] of Object.entries({
+    eth_getTransactionByHash: tx, eth_getTransactionReceipt: {}, eth_getTransactionCount: "0x19",
+    txpool_content: { pending: {}, queued: { [sender]: { 24: { ...tx, hash: id("replacement") } } } },
+    eth_getBlockByNumber: { number: toQuantity(deploymentBlock), hash: id("other") },
+  })) {
+    overrides[method] = value;
+    assert.equal((await GET(request())).status, 409, method);
+    delete overrides[method];
+  }
+  await writeFile(file, JSON.stringify({ ...result.value, droppedHash: id("other") }));
+  assert.equal((await GET(request())).status, 409);
+  assert.deepEqual(drops, [[hash]]);
+
+  await rm(file);
+  for (const [method, value] of [["anvil_dropTransaction", null], ["eth_getTransactionByHash", tx]] as const) {
+    state.present = true;
+    overrides[method] = value;
+    assert.equal((await repair(args, directory, rpc)).kind, "error");
+    await assert.rejects(readFile(file), { code: "ENOENT" });
+    assert.notEqual((await GET(request())).status, 200);
+    delete overrides[method];
+  }
+  assert.deepEqual(senderDrops, []);
+});
+
+const soleArgs = ["--drop-sole-queued", hash, sender, "24"];
+
+test("null hash reply never escalates and leaves the exact queued approval available for explicit operator repair", async t => {
+  const { directory, file, state, overrides, drops, senderDrops } = await fixture(t);
+  overrides.anvil_dropTransaction = null;
+  assert.deepEqual(await repair(args, directory, rpc), { kind: "error", error: "DROP_UNVERIFIED" });
+  assert.deepEqual(senderDrops, []);
+  await assert.rejects(readFile(file), { code: "ENOENT" });
+
+  state.inspections = 0;
+  const result = await repair(soleArgs, directory, rpc);
+  assert.equal(result.kind, "ok");
+  assert.equal(state.inspections, 3);
+  assert.deepEqual(drops, [[hash]]);
+  assert.deepEqual(senderDrops, [[sender]]);
+  assert.equal(result.value.mode, "sole-queued");
+  assert.equal(result.value.rpcResult, null);
+  assert.equal(result.value.poolBefore, 1);
+  assert.equal(result.value.poolAfter, 0);
+  assert.equal("droppedHash" in result.value, false);
+  assert.deepEqual(JSON.parse(await readFile(file, "utf8")), result.value);
+  assert.deepEqual(await (await GET(request())).json(), result.value);
+  overrides.eth_getTransactionCount = "0x2";
+  assert.equal((await GET(request())).status, 409);
+  delete overrides.eth_getTransactionCount;
+  for (const invalid of [{ droppedHash: hash }, { mode: "other" }, { rpcResult: hash }, { poolBefore: 2 }, { poolAfter: 1 }]) {
+    await writeFile(file, JSON.stringify({ ...result.value, ...invalid }));
+    assert.equal((await GET(request())).status, 409);
+  }
+});
+
+test("sender-wide removal requires a sole exact approval and stable gap on both inspections", async t => {
+  const { directory, file, state, changes, senderDrops, drops } = await fixture(t);
+  const other = { ...tx, hash: id("other"), nonce: "0x19", input: "0x" };
+  for (const inspection of [1, 2]) {
+    for (const change of [
+      ...[sender, factory].map(from => ({
+        txpool_content: { pending: { [sender]: { 24: tx } }, queued: { [from]: { 25: { ...other, from } } } },
+        txpool_status: { pending: 1, queued: 1 },
+      })),
+      { txpool_content: { pending: {}, queued: {} }, txpool_status: { pending: 0, queued: 0 } },
+      { txpool_content: { pending: {}, queued: { [sender]: { 24: { ...tx, value: "0x1" } } } } },
+      { eth_getTransactionCount: "0x2" },
+      { pinnedNonce: "0x2" },
+      { latestHead: advancedHead },
+      { canonicalHead: { ...head, hash: id("reorg") } },
+      { eth_getTransactionReceipt: { transactionHash: hash } },
+    ]) {
+      state.inspections = 0;
+      changes.clear();
+      changes.set(inspection, change);
+      assert.equal((await repair(soleArgs, directory, rpc)).kind, "error");
+      await assert.rejects(readFile(file), { code: "ENOENT" });
+    }
+  }
+  assert.deepEqual(senderDrops, []);
+  assert.deepEqual(drops, []);
+});
+
+test("sender-wide success requires a null result, empty pool, absent lookups and unchanged nonce and head", async t => {
+  const { directory, file, state, changes, senderDrops } = await fixture(t);
+  for (const change of [
+    { anvil_removePoolTransactions: hash },
+    { anvil_removePoolTransactions: undefined },
+    { txpool_content: { pending: { [sender]: { 24: tx } }, queued: {} }, txpool_status: { pending: 1, queued: 0 } },
+    { txpool_status: { pending: 0, queued: 1 } },
+    { eth_getTransactionByHash: tx },
+    { eth_getTransactionReceipt: {} },
+    { eth_getTransactionCount: "0x2" },
+    { latestHead: advancedHead },
+    { canonicalHead: { ...head, hash: id("reorg") } },
+    { pinnedNonce: "0x2" },
+  ]) {
+    state.inspections = 0;
+    state.present = true;
+    changes.clear();
+    changes.set("anvil_removePoolTransactions" in change ? 2 : 3, change);
+    const count = senderDrops.length;
+    assert.equal((await repair(soleArgs, directory, rpc)).kind, "error");
+    assert.equal(senderDrops.length, count + 1);
+    await assert.rejects(readFile(file), { code: "ENOENT" });
+  }
+});

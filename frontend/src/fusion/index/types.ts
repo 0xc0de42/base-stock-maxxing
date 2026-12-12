@@ -9,10 +9,12 @@ export interface IndexMarket {
   supply: bigint; userShares: bigint; holdings: IndexHolding[]; backingUsdc?: bigint; cashUsdc?: bigint; closed: boolean; block: BlockRef;
 }
 export interface IndexCreateInput { name: string; symbol: string; description: string; metadataURI?: string; budgetUsdc: string; slippagePercent: string; picks: Array<{ address: string; weight: string }>;
+  draftId?: string;
   fees?: { depositPercent: string; withdrawalPercent: string; accumulationPercent: string } }
 export interface IndexFeeQuote { gross: bigint; total: bigint; protocol: bigint; creator: bigint; accumulation: bigint }
 export interface NestedIndexFees { childTotal: bigint; combinedTotal: bigint; effectiveBps: bigint }
-export interface IndexBinding { chainId: number; factory: Address; account: Address; block: BlockRef; deadline: bigint }
+export interface IndexBinding { chainId: number; factory: Address; account: Address; block: BlockRef; deadline: bigint;
+  manifestHash?: string; scope?: string }
 export interface IndexQuote {
   kind: "create" | "deposit" | "redeem" | "redeemInKind";
   binding: IndexBinding; to: Address; data: string; spender?: Address; maxUsdc: bigint; estimatedUsdc: bigint;
@@ -20,4 +22,5 @@ export interface IndexQuote {
   fees?: IndexFeeQuote;
   nestedFees?: NestedIndexFees;
   predictedVault?: Address; fingerprint: string;
+  intentId?: string;
 }

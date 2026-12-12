@@ -218,3 +218,32 @@ test("recent route candidates lead discovery once without overriding explicit so
   const search = await first(service, clanker, "Launch 2");
   assert.deepEqual(search.pages[0].rows.map(row => row.identity.address), [address(2)]);
 });
+
+test("fork discovery skips incompatible hints but preserves newest, name, search and lookup", async t => {
+  const db = success(openClankerIndex(":memory:"));
+  t.after(() => success(db.close()));
+  success(db.record([launch(1), launch(2), launch(3), launch(4)]));
+  const source = collection();
+  source.execution = { kind: "fork", instanceId: "local", chainId: 31337, sourceChainId: 8453,
+    forkBlock: { number: String(launch(3).blockNumber), hash: launch(3).blockHash } };
+  const hints: string[] = [];
+  const service = createAssetLoadServiceV2(async () => ok(source), Date.now, undefined, {
+    ...db.reader, preferredAddresses: () => [address(4), address(1)], prioritizeRoutes: tokens => hints.push(...tokens),
+  });
+  const discovery = (await first(service, clanker)).pages[0].rows;
+  assert.deepEqual(discovery.map(row => row.identity.address), [1, 3, 2, 4].map(address));
+  assert.deepEqual(discovery.map(row => row.capabilities.status), ["unverified", "unverified", "unverified", "unavailable"]);
+  const newest = (await first(service, { ...clanker, sort: "newest" })).pages[0].rows;
+  assert.deepEqual(newest.map(row => row.identity.address), [4, 3, 2, 1].map(address));
+  const named = (await first(service, { ...clanker, sort: "name" })).pages[0].rows;
+  assert.deepEqual(named.map(row => row.identity.address), [1, 2, 3, 4].map(address));
+  const unavailable = { status: "unavailable", deploymentId: scope.deploymentId, reason: "unsupported-deployment" };
+  assert.deepEqual((await first(service, clanker, "launch 4")).pages[0].rows[0].capabilities, unavailable);
+  const lookup = await load(service, { version: 2, kind: "lookup", scope, addresses: [address(4)] });
+  if (lookup.kind !== "lookup") assert.fail();
+  assert.deepEqual(lookup.rows[0].capabilities, unavailable);
+  assert.ok(hints.includes(address(3)));
+  assert.ok(!hints.includes(address(4)));
+  source.execution.forkBlock.hash = hash(99);
+  assert.deepEqual((await first(service, clanker, "launch 3")).pages[0].rows[0].capabilities, unavailable);
+});

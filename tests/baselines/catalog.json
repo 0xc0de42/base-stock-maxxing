@@ -95,6 +95,13 @@
     },
     {
       "file": "aggregation.test",
+      "name": "deposit valuation gives priority to registered visible vaults while rotating older addresses",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "aggregation.test",
       "name": "duplicate metric selection preserves complete coverage over a newer partial observation",
       "nesting": 0,
       "skip": false,
@@ -166,6 +173,13 @@
     {
       "file": "aggregation.test",
       "name": "stock market metrics keep the paired market, measured supply, and returns together across merged sources",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "aggregation.test",
+      "name": "unpriced collateral has no backing observation, while observed zero remains available",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -956,6 +970,13 @@
     },
     {
       "file": "indexed-pages.test",
+      "name": "fork discovery skips incompatible hints but preserves newest, name, search and lookup",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "indexed-pages.test",
       "name": "indexed lookup works during outages and failed continuations can retry without skipping a page",
       "nesting": 0,
       "skip": false,
@@ -1061,6 +1082,13 @@
     },
     {
       "file": "registry.test",
+      "name": "a new registry head bypasses a canonical cache and queues the new share ahead of the viewport",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "registry.test",
       "name": "a previously blocked provider never delays the independent five-second registry refresh",
       "nesting": 0,
       "skip": false,
@@ -1096,6 +1124,13 @@
     },
     {
       "file": "registry.test",
+      "name": "failed origin checks block every source until reverified and reuse only the same fork",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "registry.test",
       "name": "incremental partial valuation retains earlier canonical rows with original observations and expires them independently",
       "nesting": 0,
       "skip": false,
@@ -1104,6 +1139,13 @@
     {
       "file": "registry.test",
       "name": "pending valuation preserves verified identity, skips invalid bindings and never reports zero backing",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "registry.test",
+      "name": "queued origin checks share one probe and start the freshness window on success",
       "nesting": 0,
       "skip": false,
       "todo": false

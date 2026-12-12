@@ -10,43 +10,46 @@ import { approvedVaultClankerAssets } from "./approvedVaultAssets";
 
 type Origin = { chainId: bigint; number: number; hash: string | null; sourceBlock?: typeof indexedForkBlock };
 type ConfiguredFork = { hash: string; read: CollectionRead };
+// The local node serializes requests with wallet submissions and valuation batches.
+const FORK_RPC_TIMEOUT_MS = 15_000;
 
 /** Resolve the fork before publishing even provider-only rows. A replacement origin
  * gets a fresh scanner, source cache and valuation cache. In-flight old reads cannot escape. */
 export function forkScopedCollection(deployment: { chainId: number; deploymentBlock: number; deploymentId: string },
   readOrigin: () => Promise<Origin | undefined>, create: (execution: ExecutionContext) => CollectionRead,
-  now = Date.now, timeoutMs = 1_000): CollectionRead {
+  now = Date.now, timeoutMs = FORK_RPC_TIMEOUT_MS): CollectionRead {
   let current: ConfiguredFork | undefined;
-  let probe: Promise<void> | undefined;
+  let probe: Promise<ConfiguredFork | undefined> | undefined;
   let nextProbe = -Infinity;
   async function update() {
     const origin = await withinDeadline(readOrigin().catch(() => undefined), AbortSignal.timeout(timeoutMs), undefined);
-    if (!origin || origin.chainId !== BigInt(deployment.chainId) || origin.number !== deployment.deploymentBlock ||
+    // An inconclusive probe cannot publish or renew the lease. Keep the scanner
+    // dormant until a subsequent probe verifies the same execution instance.
+    if (!origin) return;
+    if (origin.chainId !== BigInt(deployment.chainId) || origin.number !== deployment.deploymentBlock ||
         !origin.hash || !hashSchema.safeParse(origin.hash).success) {
       current = undefined;
       return;
     }
-    if (current?.hash === origin.hash) return;
-    const execution: ExecutionContext = { kind: "fork", chainId: deployment.chainId, sourceChainId: 8453,
-      instanceId: deployment.deploymentId + ":" + origin.hash, forkBlock: origin.sourceBlock ?? { number: String(origin.number), hash: origin.hash } };
-    current = { hash: origin.hash, read: create(execution) };
+    if (current?.hash !== origin.hash) {
+      const execution: ExecutionContext = { kind: "fork", chainId: deployment.chainId, sourceChainId: 8453,
+        instanceId: deployment.deploymentId + ":" + origin.hash, forkBlock: origin.sourceBlock ?? { number: String(origin.number), hash: origin.hash } };
+      current = { hash: origin.hash, read: create(execution) };
+    }
+    nextProbe = now() + REGISTRY_TTL_MS;
+    return current;
   }
   async function ensureCurrent() {
-    if (!probe && now() >= nextProbe) {
-      nextProbe = now() + REGISTRY_TTL_MS;
-      probe = update().finally(() => { probe = undefined; });
-    }
-    if (probe) await probe;
+    if (now() < nextProbe) return current;
+    return probe ??= update().finally(() => { probe = undefined; });
   }
-  return async (scope, sources, addresses, allowMissingClanker) => {
+  return async (scope, sources, addresses, allowMissingClanker, registry) => {
     if (scope.chainId !== 8453 || scope.deploymentId !== deployment.deploymentId) return err({ code: "UNSUPPORTED_DEPLOYMENT" });
-    await ensureCurrent();
-    const instance = current;
+    const instance = await ensureCurrent();
     if (!instance) return err({ code: "ASSETS_UNAVAILABLE", sources: (sources ?? ["fusion", "clanker", "stocks"]).map(source => ({
       source, status: "unavailable", reason: some("upstream-failure"), fetchedAtMs: none(), enumeration: "unknown", refresh: "idle" })) });
-    const result = await instance.read(scope, sources, addresses, allowMissingClanker);
-    await ensureCurrent();
-    return instance === current ? result : err({ code: "STALE_CURSOR" });
+    const result = await instance.read(scope, sources, addresses, allowMissingClanker, registry);
+    return instance === await ensureCurrent() ? result : err({ code: "STALE_CURSOR" });
   };
 }
 
@@ -68,12 +71,12 @@ export function activeRegistry(read: CollectionRead, deploymentId: string, now =
     }, REGISTRY_TTL_MS);
     timer.unref();
   }
-  return (requested, sources, addresses, allowMissingClanker) => {
+  return (requested, sources, addresses, allowMissingClanker, registry) => {
     if (requested.chainId === scope.chainId && requested.deploymentId === deploymentId && (!sources || sources.includes("fusion"))) {
       activeUntil = now() + 30_000;
       schedule();
     }
-    return read(requested, sources, addresses, allowMissingClanker);
+    return read(requested, sources, addresses, allowMissingClanker, registry);
   };
 }
 
@@ -89,13 +92,18 @@ export function valuationInterval(value: unknown): Result<number, { code: "INVAL
 function configuredReader(deployment: ReadDeployment, env: NodeJS.ProcessEnv, intervalMs: number): CollectionRead {
   const manifest = deployment.manifest, deploymentId = manifest.contracts.factory.toLowerCase();
   const images = createImageReader({ chainId: manifest.chainId, identityOrigin: env.FUSION_IDENTITY_ORIGIN, identityDirectory: env.FUSION_IDENTITY_DIRECTORY });
-  const provider = rpcProvider(env.LOCAL_BASE_RPC_URL ?? env.BASE_RPC_URL ?? "https://mainnet.base.org");
-  const validate = async (collection: FusionCollection): Promise<boolean> => {
+  const localFork = manifest.chainId === 31337;
+  const provider = rpcProvider(env.LOCAL_BASE_RPC_URL ?? env.BASE_RPC_URL ?? "https://mainnet.base.org",
+    localFork ? FORK_RPC_TIMEOUT_MS : undefined);
+  const validate = async (collection: FusionCollection, requireHead: boolean): Promise<boolean> => {
     try {
       if ((await provider.getNetwork()).chainId !== BigInt(manifest.chainId)) return false;
       const blocks = new Map<string, string>();
       if (collection.execution.kind === "fork") blocks.set(collection.execution.forkBlock.number, collection.execution.forkBlock.hash);
-      if (collection.checkpoint) blocks.set(String(collection.checkpoint.number), collection.checkpoint.hash);
+      if (collection.checkpoint) {
+        // A canonical cached block can still predate a newly mined registration.
+        blocks.set(requireHead ? "latest" : String(collection.checkpoint.number), collection.checkpoint.hash);
+      }
       for (const row of collection.rows) {
         const metrics = [row.valuation.primary, ...row.valuation.alternatives, row.supplyValue,
           ...(row.extension.kind === "fusion" ? [row.extension.backing] : [])];
@@ -105,11 +113,12 @@ function configuredReader(deployment: ReadDeployment, env: NodeJS.ProcessEnv, in
           blocks.set(block.number, block.hash);
         }
       }
-      const checks = await Promise.all([...blocks].map(async ([number, hash]) => (await provider.getBlock(Number(number)))?.hash === hash));
+      const checks = await Promise.all([...blocks].map(async ([number, hash]) => (await provider.getBlock(number === "latest" ? "latest" : Number(number)))?.hash === hash));
       return checks.every(Boolean);
     } catch { return false; }
   };
-  const validateFusion = (collection: FusionCollection) => withinDeadline(validate(collection), AbortSignal.timeout(1_000), false);
+  const validateFusion = (collection: FusionCollection, requireHead = false) => withinDeadline(
+    validate(collection, requireHead), AbortSignal.timeout(localFork ? FORK_RPC_TIMEOUT_MS : 1_000), false);
   const create = (execution: ExecutionContext) => {
     const storage = env.CLANKER_INDEX_FILE && env.CLANKER_INDEX_FILE !== ":memory:"
       ? { file: env.CLANKER_INDEX_FILE + ".fusion.sqlite", chainId: manifest.chainId } : undefined;
@@ -139,7 +148,7 @@ export function createConfiguredCollection(env: NodeJS.ProcessEnv = process.env)
   const interval = valuationInterval(env.FUSION_VALUATION_INTERVAL_MS);
   let initialize: ReturnType<typeof loadReadDeployments> | undefined;
   const readers = new Map<string, CollectionRead>();
-  return async (scope, sources, addresses, allowMissingClanker) => {
+  return async (scope, sources, addresses, allowMissingClanker, registry) => {
     if (interval.kind === "error" || scope.chainId !== 8453) return err({ code: "UNSUPPORTED_DEPLOYMENT" });
     let read = readers.get(scope.deploymentId);
     if (!read) {
@@ -154,6 +163,6 @@ export function createConfiguredCollection(env: NodeJS.ProcessEnv = process.env)
       read = readers.get(scope.deploymentId) ?? configuredReader(active, env, interval.value);
       readers.set(scope.deploymentId, read);
     }
-    return read(scope, sources, addresses, allowMissingClanker);
+    return read(scope, sources, addresses, allowMissingClanker, registry);
   };
 }

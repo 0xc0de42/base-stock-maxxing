@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Address, Backend, Snapshot } from "../core";
 import { subscribeLaunchEvidence, type LaunchEvidence } from "../live/launchReceipt";
-import { checkAssetRevisions } from "../assets/useAssetData";
+import { reconcileAssetLaunch } from "../assets/useAssetData";
 
 const SHELL_POLL_MS = 15_000;
 
@@ -80,21 +80,21 @@ export function useShellSnapshot(backend: Backend, account: Address | undefined,
   }, [refreshScope, load]);
   const live = state?.scope === refreshScope ? state.snap?.live : undefined;
   useEffect(() => {
-    if (!enabled || !account || !live) return;
+    if (!enabled || !account) return;
     return subscribeLaunchEvidence(({ state, evidence }) => {
       if (!refreshScope.active || refreshScopeRef.current !== refreshScope ||
-        account.toLowerCase() !== evidence.account.toLowerCase() || live.chainId !== evidence.chainId ||
+        account.toLowerCase() !== evidence.account.toLowerCase()) return;
+      reconcileAssetLaunch({ state, evidence });
+      if (!live || live.chainId !== evidence.chainId ||
         live.factory.toLowerCase() !== evidence.factory.toLowerCase()) return;
       refreshScope.launch = state === "verified" ? evidence : undefined;
       if (state === "reorged") setState({ scope: refreshScope, snap: null, loadError: false });
       refreshScope.releaseUntil = state === "verified" ? Date.now() + 15_000 : 0;
       void load();
-      checkAssetRevisions(evidence.factory, evidence.chainId);
       clearTimeout(refreshScope.retry);
       refreshScope.retry = setTimeout(() => {
         if (refreshScope.active && document.visibilityState !== "hidden") {
           if (refreshScope.launch && !refreshScope.controller) void load();
-          checkAssetRevisions(evidence.factory, evidence.chainId);
         }
       }, 5_500);
     });

@@ -46,6 +46,14 @@ function withBadge(row: AssetRow): AssetRow {
   return row.provenance.includes("clanker") ? row : { ...row, provenance: [...row.provenance, "clanker"] };
 }
 
+/** The source launch can rule out fork compatibility, never prove executable code or liquidity. */
+function compatibleLaunch(launch: ClankerLaunch, execution: ExecutionContext): boolean {
+  if (execution.kind !== "fork") return true;
+  const fork = BigInt(execution.forkBlock.number);
+  return BigInt(launch.blockNumber) < fork || (BigInt(launch.blockNumber) === fork &&
+    launch.blockHash.toLowerCase() === execution.forkBlock.hash.toLowerCase());
+}
+
 function identity(launch: ClankerLaunch, execution: ExecutionContext, deploymentId: string, observation?: AssetRow): AssetRow {
   if (observation && observation.classification !== "token") return withBadge(observation);
   const { token, name, symbol } = launch;
@@ -53,13 +61,16 @@ function identity(launch: ClankerLaunch, execution: ExecutionContext, deployment
     name: name.kind === "some" ? name.value : observation?.metadata.name ?? token,
     symbol: symbol.kind === "some" ? symbol.value : observation?.metadata.symbol ?? token,
   };
-  if (observation) return { ...withBadge(observation), metadata: { ...observation.metadata, ...metadata } };
+  const capabilities: AssetRow["capabilities"] = compatibleLaunch(launch, execution)
+    ? observation?.capabilities ?? { status: "unverified", deploymentId }
+    : { status: "unavailable", deploymentId, reason: "unsupported-deployment" };
+  if (observation) return { ...withBadge(observation), capabilities, metadata: { ...observation.metadata, ...metadata } };
   const absent = missing("not-reported");
   return { execution, identity: { chainId: launch.chainId, address: token }, classification: "token", provenance: ["clanker"],
     metadata: { ...metadata, createdAtMs: none(), creator: none(), image: none() },
     valuation: { primary: absent, alternatives: [] }, volume24h: absent, supplyValue: absent, holders: absent,
     returns: { "1h": absent, "4h": absent, "12h": absent, "24h": absent },
-    capabilities: { status: "unverified", deploymentId }, extension: { kind: "none" } };
+    capabilities, extension: { kind: "none" } };
 }
 
 export function indexedLookup(reader: ClankerReader, collection: AssetCollection, deploymentId: string, addresses: string[]): Read<AssetCollection> {
@@ -147,7 +158,7 @@ export function indexedView(reader: AssetLaunchIndex, view: AssetView, collectio
   const preferred: AssetRow[] = [];
   for (const token of priority) {
     const launch = launches.get(token);
-    if (!launch || exclude.includes(token)) continue;
+    if (!launch || !compatibleLaunch(launch, execution) || exclude.includes(token)) continue;
     exclude.push(token);
     preferred.push(render(launch));
   }
@@ -172,7 +183,7 @@ export function indexedView(reader: AssetLaunchIndex, view: AssetView, collectio
       const result = limit ? reader.search({ ...filter, offset: start - before, limit }) : reader.lookup(revision, []);
       if (result.kind === "error") return err(indexError(result.error, sources));
       if (result.value.length !== limit) return err(indexError({ code: "STORAGE" }, sources));
-      reader.prioritizeRoutes?.(result.value.map(launch => launch.token));
+      reader.prioritizeRoutes?.(result.value.filter(launch => compatibleLaunch(launch, execution)).map(launch => launch.token));
       const rows = result.value.map(render);
       for (const slot of within) rows.splice(slot.position - start, 0, slot.row);
       return ok(rows);

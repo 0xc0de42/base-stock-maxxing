@@ -1,4 +1,5 @@
-import { Contract, Interface, type AbstractProvider, type TransactionReceipt, type TransactionResponse } from "ethers";
+import { Contract, Interface, ZeroAddress, type AbstractProvider, type TransactionReceipt, type TransactionResponse } from "ethers";
+import { vaultFeeQuote } from "../index/feePolicy";
 import type { IndexDeployment } from "../index/types";
 import { FEE_VAULT_FACTORY_ABI, FEE_VAULT_ABI, INDEX_FACTORY_ABI, INDEX_VAULT_ABI } from "../index/abi";
 import { decodeExecutionRoute } from "./executionRoutes";
@@ -10,6 +11,7 @@ const registry = new Interface(INDEX_FACTORY_ABI);
 const vault = new Interface(INDEX_VAULT_ABI);
 const feeRegistry = new Interface(FEE_VAULT_FACTORY_ABI);
 const feeVault = new Interface(FEE_VAULT_ABI);
+const shareToken = new Interface(["event Transfer(address indexed from,address indexed to,uint256 amount)"]);
 
 /** Match the initial funding event, since a later deposit in this block may already have changed the holdings. */
 export async function checkIndexLaunchReceipt(
@@ -36,10 +38,20 @@ export async function checkIndexLaunchReceipt(
     return abi.decodeEventLog(name, matches[0].data, matches[0].topics);
   };
   const created = unique(registryAbi, "PortfolioCreated", factory);
+  // A later transfer in this block can change balanceOf. The vault's own mint
+  // event identifies exactly how many shares the creator received at launch.
+  const mint = unique(shareToken, "Transfer", predictedVault);
+  if (mint.from !== ZeroAddress || !sameAddress(mint.to, account) || mint.amount !== created.shares)
+    throw new Error("Index launch funding mismatch.");
   const deposited = unique(vaultAbi, "Deposited", predictedVault);
   const fee = withFee ? unique(vaultAbi, "FeeCharged", predictedVault) : undefined;
-  if (fee && (!sameAddress(fee.holder, account) || !fee.isDeposit || fee.gross !== created.spent
-      || fee.protocolFee + fee.creatorFee + fee.accumulationFee !== fee.totalFee)) throw new Error("Vault launch fee mismatch.");
+  if (fee) {
+    const expected = vaultFeeQuote(created.spent, config.fees.depositRate, config.fees.accumulationBps);
+    if (!sameAddress(fee.holder, account) || !fee.isDeposit || fee.gross !== created.spent
+        || fee.totalFee !== expected.total || fee.protocolFee !== expected.protocol
+        || fee.creatorFee !== expected.creator || fee.accumulationFee !== expected.accumulation)
+      throw new Error("Vault launch fee mismatch.");
+  }
   if (!sameAddress(created.creator, account) || !sameAddress(created.token, predictedVault)
       || !sameAddress(created.vault, predictedVault) || created.spent <= 0n || created.spent > config.maxQuote
       || created.shares !== (BigInt(created.spent) - BigInt(fee?.totalFee ?? 0n)) * 10n ** 12n || !sameAddress(deposited.holder, account)

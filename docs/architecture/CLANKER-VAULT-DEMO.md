@@ -22,7 +22,7 @@ transaction client. Older links with a factory constraint still check ownership.
 ## Indexed local deployment
 
 Use the [funded demo accounts](../DEMO.md) on an isolated **Base Anvil**
-copy of the seeded fork. The example below uses project `fusion-demo-indexed`,
+copy of the seeded fork. The example below uses project `fusion-demo-indexed-copy`,
 app port 13003 and RPC port 18548. The standard demo uses different ports.
 Install the [Base binary](#expanded-local-fork) first. Run `npm run setup` on
 the host and build the image from the same checkout. Keep the original chain,
@@ -36,7 +36,7 @@ Include any existing project overrides before the three shown below.
 export DEMO_APP_PORT=13003 DEMO_RPC_PORT=18548
 export DEMO_VAULT_MANIFEST=/demo/indexed.json
 indexed_demo_compose() {
-  docker compose -p fusion-demo-indexed -f compose.yaml \
+  docker compose -p fusion-demo-indexed-copy -f compose.yaml \
     -f docker/demo-vault.compose.yaml -f docker/demo-base.compose.yaml \
     -f docker/demo-indexed.compose.yaml "$@"
 }
@@ -94,9 +94,39 @@ would hide new portfolios. Never restore an older snapshot over later trades.
 
 Run `npm run demo:preset` after installing dependencies or `npm run setup -- --preset`
 on a fresh checkout. The wrapper combines the vault, Base, indexed and preset
-Compose overrides. It uses project `fusion-demo-indexed`, app port 13000 and
-local RPC port 18545. On the first start it fetches the Linux amd64 Base Anvil
+Compose overrides. It defaults to project `fusion-demo-indexed`, app port 3000 and
+local RPC port 8545. Export `FUSION_PRESET_PROJECT`, `DEMO_APP_PORT` and
+`DEMO_RPC_PORT` in the shell to override these defaults. The wrapper passes
+the project name explicitly to Compose, overriding `COMPOSE_PROJECT_NAME`.
+On the first start it fetches the Linux amd64 Base Anvil
 release below if missing and verifies the archive and executable checksums.
+
+Before starting Anvil, the runtime checks Base chain 8453, the pinned block
+hash, USDC bytecode and a historical `decimals()` call returning 6. A provider
+that serves headers alone fails this check. Anvil uses a 4.5-second upstream
+timeout, four retries and a one-second initial retry backoff for fork reads.
+The preset gives Anvil 64 Tokio workers to leave room for mining and receipt
+lookups while the catalog reads historical state. A single
+simulation may need multiple reads. The [app RPC deadline](CATALOG-SERVER.md#read-only-post-apirpc)
+applies to the whole upstream request.
+
+Large saved forks can take minutes to load. The preset gives Anvil a 9-minute
+healthcheck start period and waits up to 720 seconds for node readiness on
+each start. Backend and frontend have a separate 180-second wait together.
+These limits exclude the build and population jobs. A healthy node can proceed
+immediately.
+
+The indexed preset puts a local HTTP queue in front of Base Anvil. The
+published wallet port stays on the host loopback interface. Inside the
+container Anvil listens on loopback port 18567 (18568 if the wallet port
+is 18567). The queue forwards one POST at a time, including JSON-RPC batches.
+It waits 400 ms after submissions for local mining and never retries a
+submission. The queue accepts up to 128 waiting requests of at most 1 MiB
+each. Upload and queue time is capped at 30 seconds and forwarding at 60
+seconds. Cold fork reads can still exceed the app deadline. The public
+`/api/rpc` route remains read-only. Use the wallet endpoint only with the
+local demo. Set `DEMO_SERIAL_RPC` to `0` on the Anvil service to run the
+direct node instead.
 
 A new fork funds the 20 public demo accounts before deploying the indexed
 factory and its local preview. Account 2 launches 96 portfolios with bundled
@@ -105,21 +135,11 @@ first purchase and 1% slippage. Account 3 buys shares of each for a budget
 of 1–5 USDC. This preset uses actual local mint and deposit transactions.
 On the first start, wait for the preset-ready message before using the
 app. The launcher stops and restores the new fork once after population to
-save a complete checkpoint and enable periodic snapshots. This keeps
-snapshot writes out of the initial minting run. The Clanker index can
-continue filling while portfolios are visible.
-
-To exercise a smaller, independent fork, export the following variables
-in a separate shell before running the commands. Keep the same values
-when restarting, verifying or stopping that project.
-
-```sh
-export FUSION_PRESET_PROJECT=fusion-demo-indexed-small
-export DEMO_APP_PORT=13004 DEMO_RPC_PORT=18549 DEMO_HISTORY=6
-npm run demo:preset
-npm run demo:preset -- verify
-npm run demo:preset -- stop
-```
+save and verify a complete checkpoint. The indexed preset uses Anvil's
+default checkpoint cadence and writes the final state on graceful shutdown.
+To save later trades, stop with `npm run demo:preset -- stop` and wait for Anvil to exit.
+A crash or forced stop can lose transactions since the last checkpoint.
+The Clanker index can continue filling while portfolios are visible.
 
 Startup preserves the running node and volumes. It validates the fork,
 deployment, accounts and funding before starting the app. Completed seed
@@ -127,13 +147,104 @@ receipts are replayed from the journal without minting or refilling wallets.
 On a previously upgraded fork the active manifest must name the original
 deposit factory. The existing seed cohort remains in that factory, while
 additional user launches stay visible. Verification checks mint events,
-receipts, supply, artwork, and the shared wallet and app head.
+receipts, supply, artwork, and the shared wallet and app head. It records
+current balances in `/demo/balances-current.json` and reports USDC, ETH,
+WETH and first-purchase readiness for each configured additional wallet.
+
+The preset starts Anvil with `--no-recreate`. Rebuilding the app or restarting
+an existing container retains its original node image, arguments and provider
+configuration. Older containers therefore keep their previous timeout and
+healthcheck settings. To test a replacement runtime or archive provider, use a new
+project on unused ports. If you need existing trades, use a consistent,
+independent copy of the saved state, metadata and catalog volumes. Check the
+copied head hash, factory history and receipts against the source checkpoint
+before signing. See [fork replacement](SOURCE-REFRESH.md#fork-replacement)
+for how catalog readers handle a changed deployment.
 
 If the provider hits a quota, restore archive access before retrying.
 A pending bootstrap marker, missing chain state, mismatched scenario or
 unconfirmed transaction requires inspection. Preserve the state, metadata
 and catalog volumes together. Never remove a marker or reuse the project
-for a different fork to force a restart. The stop command retains volumes.
+for a different fork to force a restart. Avoid `anvil_reset`, volume deletion
+(`docker compose down -v`) and clearing wallet or browser journals.
+`npm run demo:preset -- stop` retains the selected project's volumes.
+
+## Isolated launch checks
+
+### Browser pair
+
+Run from the repository root with dependencies, Playwright Chromium and
+archive access configured. Choose two unused ports and a new project name.
+The example starts a six-portfolio preset and **writes two launches** through
+the live wizard using public demo account 18 (at least 10 USDC plus gas).
+The subshell keeps the test settings separate from the regular demo.
+
+```sh
+(
+  set -eu
+  export FUSION_PRESET_PROJECT="fusion-demo-indexed-pair-$(date -u +%Y%m%d%H%M%S)"
+  export DEMO_APP_PORT=13004 DEMO_RPC_PORT=18549 DEMO_HISTORY=6
+  export FRONTEND_URL="http://127.0.0.1:$DEMO_APP_PORT"
+  export LOCAL_BASE_RPC_URL="http://127.0.0.1:$DEMO_RPC_PORT"
+  export EVIDENCE_DIR="test-results/$FUSION_PRESET_PROJECT"
+  echo "$FUSION_PRESET_PROJECT"
+  npm run demo:preset
+  npm run demo:preset -- verify
+  LAUNCH_PAIR=1 CLAIM_LOCAL_VAULT_BROWSER_WRITES=1 \
+    node --import ./scripts/register.mjs tests/browser/clanker-vault.browser.mts
+  npm run demo:preset -- stop
+)
+```
+
+The driver compares wallet and app block hashes on chain 31337, launches
+AAPLc and NVDAc portfolios and checks both appear once in Markets before
+reload. It verifies metadata and holdings after reload. Keep the screenshots,
+receipts and `result.json` in the evidence directory. To exercise the other
+browser origin, use `http://localhost:$DEMO_APP_PORT` for `FRONTEND_URL` in
+a separate run. Keep the same origin throughout any recovery.
+With an unapproved demo wallet, set `REJECT_FIRST_APPROVAL=1` to decline the
+first wallet request before broadcast, refresh the review and then run both
+purchases. The driver checks that the declined request spent nothing.
+
+If verification or the driver fails, the subshell exits before stopping the
+project. Re-export `FUSION_PRESET_PROJECT` with the printed name and the same
+ports and history before inspecting, verifying or stopping it. Check submitted
+hashes and receipts before any retry.
+
+### Fork matrix
+
+The matrix targets **only** a prepared, disposable copy named
+`fusion-demo-indexed-launchqa` with app port 13021 and RPC port 18566.
+It checks the Compose port mappings, fork pin, deployment and public account
+11 (at least 20 USDC plus gas). It needs unique, funded, open TST and BTRIO
+leaf vaults in the active factory and BTRIO's three registered Clanker routes.
+A fresh cStock preset lacks these fixtures. If the copy is unavailable,
+leave the original demo and its TST vault untouched.
+
+Run the read-only eligibility and quote checks first. Capture the JSON Lines
+output in a new file for every run.
+
+```sh
+(
+  set -eu
+  export FRONTEND_URL=http://127.0.0.1:13021
+  export LOCAL_BASE_RPC_URL=http://127.0.0.1:18566
+  mkdir -p test-results
+  evidence=$(mktemp -d test-results/launch-matrix-XXXXXX)
+  echo "$evidence"
+  node --import ./scripts/register.mjs tests/fork/launch-matrix.mts > "$evidence/review.jsonl"
+)
+```
+
+For an authorized write run on that disposable copy, add `--execute` after
+`launch-matrix.mts` and redirect to `"$evidence/execute.jsonl"`. This submits
+four purchases covering TST, equal TST/BTRIO, a single stock and ten mixed
+assets. Check for four verified purchases. A failure can leave earlier
+purchases mined. Preserve the evidence and reconcile them before continuing.
+To run only the remaining purchases after checking the receipts, list the
+desired scenario symbols after `--execute`. The symbols are `QATST`,
+`QAPAIR`, `QASTOCK` and `QATEN`. This skips the general eligibility
+sweep and runs the selected scenarios with fresh reviews and simulations.
 
 ## Expanded local fork
 
@@ -191,15 +302,20 @@ and omit the indexed override. Use matching app and RPC ports for browser checks
 
 ## Using the demo
 
-The browser checks default to ports 13000 and 18545. Use the exported
-endpoints above for an isolated copy. On the fixed deployment, to verify
+Set `FRONTEND_URL` and `LOCAL_BASE_RPC_URL` explicitly for the intended
+project. On the fixed deployment, to verify
 the 14 stocks and six Clanker tokens without a wallet, run
 `node --import ./scripts/register.mjs tests/browser/vault-base-markets.browser.mts`.
 It searches the live picker in three baskets and checks the funding status of every selection.
 
 Once each configured registry has at least one portfolio, run the read-only
-combined list check against the seeded demo with
-`node --import ./scripts/register.mjs tests/browser/unified-vaults.browser.mts`.
+combined list check against the seeded demo. For the default preset ports use
+
+```sh
+FRONTEND_URL=http://127.0.0.1:3000 LOCAL_BASE_RPC_URL=http://127.0.0.1:8545 \
+  node --import ./scripts/register.mjs tests/browser/unified-vaults.browser.mts
+```
+
 It compares the initial three-page buffer with all configured factories' creation logs,
 scrolls the table on desktop and mobile and verifies detail links after reload.
 It also checks automatic scrolling, pause, keyboard navigation and reduced
@@ -209,7 +325,7 @@ per-share valuation or their availability status. Only source-chain rows
 with a registration timestamp show a launch date, since the demo advances
 the fork clock while seeding.
 
-Open [the launch wizard](http://localhost:13000/launch). The four steps use
+Open `/launch` on the selected app origin. The four steps use
 the Strategy V4 layout with a single portfolio share. Set the name, symbol
 and artwork in Identity. On the Basket step,
 search for AAPLc in Stocks or AX1 in Clanker. USOV is also available.
@@ -233,21 +349,23 @@ The funded browser test creates a portfolio and uses a second local wallet for
 a buy and sale. When a parent is supplied, it also buys and sells its shares, leaving the
 original holders' shares in place. The test delays receipt visibility during a
 reload to check that the wallet submits the purchase once. Run it only against
-the local demo. The optional parent and its children must belong to the
+a disposable copy. The optional parent and its children must belong to the
 active factory for this test. Use the following example while the seeded
 USVC factory is active. Omit `VAULT_BROWSER_NESTED_VAULT` after upgrading.
 
 ```sh
 manifest=.demo-local/vault-rollout/clanker-vault-final.json
 parent=$(node -p 'require("./" + process.argv[1]).demoVaults.find(v => v.symbol === "USVC").address' "$manifest")
+FRONTEND_URL=http://127.0.0.1:13003 LOCAL_BASE_RPC_URL=http://127.0.0.1:18548 \
 CLAIM_LOCAL_VAULT_BROWSER_WRITES=1 VAULT_BROWSER_LIVE_CATALOG=1 \
   VAULT_BROWSER_NESTED_VAULT="$parent" EVIDENCE_DIR=test-results/clanker-vault/browser-live \
   node --import ./scripts/register.mjs tests/browser/clanker-vault.browser.mts
 ```
 
-For a funded mixed launch on the expanded or indexed demo, use
-`CLAIM_LOCAL_VAULT_BROWSER_WRITES=1 VAULT_BROWSER_LIVE_CATALOG=1 VAULT_BROWSER_BASE_MARKETS=1 node --import ./scripts/register.mjs tests/browser/clanker-vault.browser.mts`.
-This leaves a Base Leaders portfolio backed by AX1 and AAPLc on the local fork.
+For a funded mixed launch on a disposable expanded or indexed demo with
+AX1 and AAPLc routes, replace `VAULT_BROWSER_NESTED_VAULT="$parent"` with
+`VAULT_BROWSER_BASE_MARKETS=1` in the driver command. This leaves a Base
+Leaders portfolio backed by AX1 and AAPLc on that copy.
 
 The [partner integration specification](CLANKER-VAULT-PARTNERS.md) describes
 the separate USDC receiver and what requires agreement with Clanker or Revvy.
