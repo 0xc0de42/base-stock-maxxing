@@ -83,7 +83,7 @@ export function createNativeFusionReader(manifest: NativeDeployment, provider: A
       ]);
       const expectedManager = manifest.native.poolManager ?? manifest.native.manager;
       if (!expectedManager || !same(guard, c.guard) || !same(custody, c.inventory) || !same(manager, expectedManager) || !same(executorManager, expectedManager) || !same(custodyManager, expectedManager)
-        || (manifest.chainId === 8453 && !same(manager, BASE_POOL_MANAGER)) || venue !== (manifest.venue === "clanker" ? encodeBytes32String("CLANKER_V5") : id("BANKR_NATIVE"))) return err({ code: "RPC_INVALID_DATA" });
+        || (manifest.chainId === 8453 && !same(manager, BASE_POOL_MANAGER)) || venue !== encodeBytes32String("CLANKER_V5")) return err({ code: "RPC_INVALID_DATA" });
       const scanned = await scan(block, signal);
       if (scanned.kind === "error") return scanned;
       const registered = (rows: AssetRow[]) => registeredRows(rows, scanned.value.entries, item => item.token);
@@ -190,7 +190,7 @@ export function createNativeFusionReader(manifest: NativeDeployment, provider: A
             const ratio = spotRatioForRoute(market.token, address(manifest.settlementToken), [market.pool], states);
             spot = ratio ? 10n ** 18n * ratio.numerator / ratio.denominator : undefined;
           } catch { /* Missing market mark does not discard independently verified backing. */ }
-          const getter = manifest.venue === "bankr" ? "metadataUri" : "contractURI";
+          const getter = "contractURI";
           const image = await new Contract(market.token, [`function ${getter}() view returns(string)`], provider)[getter](at).then((uri: unknown) => images(uri), () => none<string>());
           rows.push(projectNative({ image, address: market.token, name: market.name, symbol: market.symbol, creator: market.creator, supply: market.supply,
             totalSupply: market.totalSupply, backing: await backing(market, new Set()), spot, block, fetchedAtMs: now(), execution, deploymentId }));

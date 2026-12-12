@@ -51,7 +51,7 @@ export async function checkLaunchReceipt(backend: NativeReader, receipt: Transac
     || !event || !sameAddress(event.creator, account) || !sameAddress(event.vault, expected.vault)
     || !sameAddress(event.token, expected.token) || event.outstandingSupply !== expected.seedShares
     || event.creatorShares < expected.minCreatorShares || event.creatorShares >= expected.seedShares
-    || event.venue !== (manifest.venue === "clanker" ? encodeBytes32String("CLANKER_V5") : id("BANKR_NATIVE")))
+    || event.venue !== encodeBytes32String("CLANKER_V5"))
     throw new Error("Launch receipt identity verification failed.");
 
   // A block-tagged call is the end of a block, not the state immediately after
@@ -106,7 +106,7 @@ export async function checkLaunchReceipt(backend: NativeReader, receipt: Transac
 export async function recoverLaunchReceipt(backend: NativeReader, receipt: TransactionReceipt, account: string, supplied?: TransactionResponse) {
   const { provider, manifest } = backend;
   const tx = supplied ?? await provider.getTransaction(receipt.hash);
-  if (!["clanker", "bankr"].includes(manifest.venue) || ![31337, 8453].includes(manifest.chainId) || !tx || tx.chainId !== BigInt(manifest.chainId)
+  if (manifest.venue !== "clanker" || ![31337, 8453].includes(manifest.chainId) || !tx || tx.chainId !== BigInt(manifest.chainId)
     || tx.hash !== receipt.hash || tx.blockNumber !== receipt.blockNumber || tx.blockHash !== receipt.blockHash
     || !tx.to || !sameAddress(tx.to, manifest.contracts.factory) || !sameAddress(tx.from, account))
     throw new Error("Mined launch transaction is unavailable for this deployment.");

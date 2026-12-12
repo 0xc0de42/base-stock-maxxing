@@ -6,7 +6,7 @@ import type { Address, DeploymentConfiguration, DeploymentManifest, Venue } from
 
 // Legacy consumers use this only as a default. Runtime selection uses the deployment map.
 export const selectedVenue: Venue = "clanker";
-const VENUES: Venue[] = ["clanker", "bankr"];
+const VENUES: Venue[] = ["clanker"];
 const address = (input: unknown): Address => {
   if (typeof input !== "string") throw new Error("Deployment address is missing.");
   const result = getAddress(input) as Address;
@@ -15,7 +15,7 @@ const address = (input: unknown): Address => {
 };
 
 export function validateManifest(value: DeploymentManifest): DeploymentManifest {
-  if (!value || !VENUES.includes(value.venue)) throw new Error("Deployment venue must be clanker or bankr.");
+  if (!value || !VENUES.includes(value.venue)) throw new Error("Deployment venue must be clanker.");
   if (![8453, 31337].includes(value.chainId)) throw new Error("Only Base and local development deployments are supported.");
   if (typeof value.maxSupply !== "string" || !/^\d+$/.test(value.maxSupply) || BigInt(value.maxSupply) === 0n) throw new Error("Invalid fixed share supply.");
   const deploymentBlock = value.deploymentBlock ?? value.receipts?.reduce((n, receipt) => Math.min(n, receipt.blockNumber), Number.MAX_SAFE_INTEGER);
@@ -27,9 +27,6 @@ export function validateManifest(value: DeploymentManifest): DeploymentManifest 
   for (const key of ["factory", "hook", "ledger", "settings", "registry", "poolManager", "manager", "buyAdapter", "feeEscrow", "escrow"]) {
     if (value.native?.[key]) native[key] = address(value.native[key]);
   }
-  if (value.venue === "bankr" && (typeof value.launchpadId !== "string" || !/^\d+$/.test(value.launchpadId)))
-    throw new Error("Bankr launchpadId is required as a decimal string.");
-  if (value.venue === "bankr" && BigInt(value.launchpadId!) >= 2n ** 64n) throw new Error("Bankr launchpadId exceeds uint64.");
   if (value.executionEnabled !== undefined && typeof value.executionEnabled !== "boolean") throw new Error("executionEnabled must be boolean.");
   if (value.executionVersion !== undefined && value.executionVersion !== 2) throw new Error("Unsupported execution version.");
   const assets = (value.assets ?? []).map(asset => ({

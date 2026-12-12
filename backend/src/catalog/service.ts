@@ -16,7 +16,7 @@ function boundedSet<K, V>(map: Map<K, V>, key: K, value: V, limit: number) {
   map.set(key, value);
 }
 function merge(first: CatalogRow, second: CatalogRow): CatalogRow {
-  const priority: Record<CatalogSource, number> = { stocks: 0, clanker: 1, bankr: 2 };
+  const priority: Record<CatalogSource, number> = { stocks: 0, clanker: 1 };
   const rank = (row: CatalogRow) => Math.min(...row.provenance.map(source => priority[source]));
   if (rank(second) < rank(first)) return merge(second, first);
   const choose = <T extends { status: string }>(a: T, b: T): T => a.status === "unavailable" || a.status === "inapplicable" ? b : a;

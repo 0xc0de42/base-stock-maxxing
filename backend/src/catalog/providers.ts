@@ -20,7 +20,7 @@ const missing = { status: "unavailable", reason: "not-reported" } as const;
 const warning = (source: CatalogSource, code: SourceWarning["code"] = "SOURCE_INVALID_DATA", retryAtMs: Option<number> = none()): SourceWarning => ({ source, code, retryAtMs });
 
 /** Reuse the legacy deployment/chain checks, but retain zero values and actual fetch times. */
-export function decodeCandidate(source: "clanker" | "bankr", value: unknown, fetchedAtMs: number): Result<Candidate, SourceWarning> {
+export function decodeCandidate(source: "clanker", value: unknown, fetchedAtMs: number): Result<Candidate, SourceWarning> {
   const input = record(value);
   if (!input) return err(warning(source));
   const decoded = decodeProviderIdentity(source, value);
@@ -46,10 +46,9 @@ export function decodeCandidate(source: "clanker" | "bankr", value: unknown, fet
   }
   const context: ObservationContext = { source, fetchedAtMs, measuredAtMs, block: none() };
   const price = number(market?.priceUsd);
-  const supplyValueUsd = number(source === "clanker" ? market?.marketCap : market?.marketCapUsd);
-  const unpriced = source === "bankr" && market?.priceUsd == null && market?.marketCapUsd == null && market?.volume24hUsd === 0;
-  const volume = unpriced ? undefined : number(source === "clanker" ? market?.volume24h : market?.volume24hUsd);
-  const launchTime = source === "clanker" ? input.deployed_at : input.deployedAt;
+  const supplyValueUsd = number(market?.marketCap);
+  const volume = number(market?.volume24h);
+  const launchTime = input.deployed_at;
   const launchedAtMs = timestamp(launchTime);
   if (launchTime != null && (launchedAtMs.kind === "none" || launchedAtMs.value > fetchedAtMs + 60_000)) return err(warning(source));
   const endMs = measuredAtMs.kind === "some" ? measuredAtMs.value : fetchedAtMs;
@@ -172,17 +171,14 @@ export function createProviderReader(fetcher: typeof fetch = fetch, now: () => n
   const stocks = createStockReader(url => read("stocks", url), fetcher, now);
   return async (source, query, cursor) => {
     if (source === "stocks") return cursor.kind === "some" ? err(warning(source)) : stocks();
-    const params = new URLSearchParams(source === "clanker" ? { chainId: "8453", type: "all", includeMarket: "true", includeUser: "true", limit: "20", sortBy: query.sort === "newest" ? "deployed-at" : "trending", sort: "desc" }
-      : { chain: "base", provider: "bankr_v4", visibility: "all", limit: "20" });
+    const params = new URLSearchParams({ chainId: "8453", type: "all", includeMarket: "true", includeUser: "true", limit: "20", sortBy: query.sort === "newest" ? "deployed-at" : "trending", sort: "desc" });
     if (query.search) params.set("q", query.search);
     if (cursor.kind === "some") params.set("cursor", cursor.value);
-    const url = source === "clanker" ? `https://www.clanker.world/api/tokens?${params}` : `https://api.bankr.bot/launches?${params}`;
+    const url = `https://www.clanker.world/api/tokens?${params}`;
     const result = await read(source, url); if (result.kind === "error") return result;
     const body = record(result.value.body), values = source === "clanker" ? body?.data : body?.launches;
     if (!body || !Array.isArray(values) || values.length > 20 || body.incomplete === true || body.partial === true) return err(warning(source));
-    const next = source === "clanker" ? body.cursor : body.nextCursor;
-    // Bankr explicitly uses null for exhaustion. A missing field cannot prove the feed ended.
-    if (source === "bankr" && next === undefined) return err(warning(source));
+    const next = body.cursor;
     if (next != null && (typeof next !== "string" || !next || next.length > 4096 || (cursor.kind === "some" && next === cursor.value))) return err(warning(source));
     const rows: Candidate[] = [];
     for (const value of values) {

@@ -136,10 +136,6 @@ function ConfiguredApp({ deployments, defaultVenue, indexDeployment, localWallet
   };
   const runtime: FusionRuntime = {
     backend, liveBackend, quickBuy, indexClient, indexSigner: wallet.signer, indexSession: wallet.prepareQuickBuy,
-    launchpads: { selected, options: (["clanker", "bankr"] as const).map(venue => ({
-      venue, label: venue === "clanker" ? "Clanker" : "Bankr", available: !!deployments[venue],
-      reason: deployments[venue] ? undefined : "Import a confirmed Fusion deployment to enable this launchpad.",
-    })), select: venue => { if (deployments[venue]) setSelected(venue); } },
     resolveMarket: (market, snapshot) => {
       const owner = backends.find(b => b.manifest.venue === market.venue);
       const owned = snapshot.deployments?.[market.venue] ?? (snapshot.venue === market.venue ? snapshot : undefined);

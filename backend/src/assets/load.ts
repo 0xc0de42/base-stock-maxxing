@@ -54,7 +54,7 @@ function orderedRows({ rows, clankerRanking = [], registrationPositions }: Asset
     return compare(identity(a), identity(b));
   });
   if (query.sort !== "interleaved-discovery") return selected;
-  const sources: AssetSource[] = ["fusion", "clanker", "bankr", "stocks"];
+  const sources: AssetSource[] = ["fusion", "clanker", "stocks"];
   const queues = sources.filter(source => query.filters.sources.includes(source)).map(source => selected.filter(row => row.provenance.includes(source)));
   return interleave(queues);
 }

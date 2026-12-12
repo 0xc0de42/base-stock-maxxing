@@ -2,7 +2,7 @@ import { z } from "zod";
 import { assetImageSchema } from "./image.js";
 import { addressSchema, assetIdentitySchema, blockSchema, executionContextSchema, intervalSchema, optionSchema, rawAmountSchema, timestampSchema } from "./primitives.js";
 
-export const assetSourceSchema = z.enum(["fusion", "clanker", "bankr", "stocks"]);
+export const assetSourceSchema = z.enum(["fusion", "clanker", "stocks"]);
 /** Exact decimal notation only: callers round for display, never for transport. */
 export const decimalSchema = z.string().max(256).regex(/^-?(0|[1-9][0-9]*)(\.[0-9]+)?$/);
 export const nonnegativeDecimalSchema = decimalSchema.refine(v => !v.startsWith("-"), "Expected nonnegative amount");

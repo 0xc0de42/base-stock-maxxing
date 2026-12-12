@@ -113,7 +113,7 @@ export function createAssetLoadServiceV2(read: CollectionRead, now: () => number
         : { status: "failed", error: stale };
     };
     const destinations = { discover: get("discover"), all: get("all"), trending: get("trending"), clanker: get("clanker"),
-      bankr: get("bankr"), stocks: get("stocks"), fusion: get("fusion"), selected: { status: "local" as const } };
+      stocks: get("stocks"), fusion: get("fusion"), selected: { status: "local" as const } };
     const pending = job.results.size < ASSET_DESTINATIONS.length;
     // Retain completed jobs only if a hydration token has actually been issued.
     if (pending) job.issued = true;

@@ -96,7 +96,6 @@ export async function resolveQuickBuyRoute(provider: AbstractProvider, manifest:
   const bridge = sameAddress(route.paired, ZeroAddress) ? "WETH → ETH" :
     sameAddress(route.paired, WETH) ? "WETH" : route.paired;
   const venue = source === "fusion" ? "Fusion"
-    : source === "bankr-v4" ? "Bankr"
     : source === "stock" ? "Stock"
     : source === "settlement" ? "USDC" : `Clanker ${source.slice("clanker-".length)}`;
   return {

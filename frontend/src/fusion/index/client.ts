@@ -13,7 +13,6 @@ import { discoverV3BasketRoutes, quoteV3BasketCandidates, BASKET_V3_QUOTER } fro
 import { BASE_POOL_MANAGER, readV4SpotStates, spotRatioForRoute, storedV3Spot, type SpotRatio } from "../live/valuation";
 import { BASE_V4_QUOTER, quoteV4BasketExactOutput } from "../live/v4BasketQuote";
 import { EXECUTOR_ABI } from "../live/abi";
-import { readBaseBankrPool } from "../live/venues/bankr-routes";
 import nativeAbi from "../live/venues/clanker-route-abis.json";
 
 const WAD = 10n ** 18n, BPS = 10000n;
@@ -112,27 +111,10 @@ export class IndexClient {
         }
       }
     }
-    let unsupportedBankrQuote: Address | undefined;
-    if (!route) {
-      const registration = await readBaseBankrPool(this.provider, address, block);
-      if (registration) {
-        if (registration.tradingStart > BigInt(block.timestamp) || registration.balanceLimitEnd > BigInt(block.timestamp)) {
-          throw new Error("Bankr trading or transfer restrictions are active for this asset.");
-        }
-        if (sameAddress(registration.quote, this.manifest.settlementToken)) {
-          route = { kind: "v4", pools: [registration.pool] };
-        } else {
-          unsupportedBankrQuote = registration.quote;
-        }
-      }
-    }
     if (!route) {
       const discovery = await discoverV3BasketRoutes(this.provider, address, block);
       const candidate = discovery.candidates[0];
-      if (!candidate) {
-        if (unsupportedBankrQuote) throw new Error(`This Bankr asset trades against ${sameAddress(unsupportedBankrQuote, WETH) ? "WETH" : unsupportedBankrQuote}. No supported USDC funding route is available on this snapshot. Remove this asset or choose a USDC-quoted Bankr asset; mixed V3/V4 funding routes are not supported.`);
-        throw new Error(`No liquid USDC route for ${address}.`);
-      }
+      if (!candidate) throw new Error(`No liquid USDC route for ${address}.`);
       route = candidate.route;
     }
     await new Contract(this.manifest.contracts.executor, EXECUTOR_ABI, this.provider).validateTypedRoute(encodeExecutionRoute(route), this.manifest.settlementToken, address, { blockTag: block.number });

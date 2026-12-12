@@ -36,9 +36,6 @@ const QUIET_WARNINGS = new Set(["ADDITIONAL_PURCHASE_COST", "FRESH_SIMULATION_RE
 export function OriginalLaunchReview(props: Props) {
   const { backend, snapshot, account, wrongNetwork, form } = props;
   const metadata = useMemo(() => metadataUri(identityMetadata(form)), [form]);
-  // Clanker is the only supported native launch venue; a Bankr deployment is never offered a launch review.
-  if (backend.manifest.venue !== "clanker")
-    return <Alert tone="warning">Native Fusion launches support Clanker only. Existing Bankr portfolios remain available from their market pages.</Alert>;
   if (!account || wrongNetwork || !executionEnabled(backend.manifest) || snapshot.chainId !== backend.manifest.chainId
     || !snapshot.account || !sameAddress(account, snapshot.account) || !sameAddress(snapshot.factory, backend.manifest.contracts.factory))
     return <Alert tone="warning">Connect the review wallet on the configured deployment.</Alert>;

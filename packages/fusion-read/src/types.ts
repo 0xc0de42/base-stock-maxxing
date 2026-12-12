@@ -3,7 +3,7 @@ export interface BlockRef { number: number; hash: string; timestamp: number }
 export interface PoolKey { currency0: Address; currency1: Address; fee: number; tickSpacing: number; hooks: Address }
 export type ExecutionRoute = { kind: "v4"; pools: PoolKey[] } | { kind: "v3"; tokens: Address[]; fees: number[] };
 
-export type Venue = "clanker" | "bankr";
+export type Venue = "clanker";
 export interface DeploymentManifest {
   schemaVersion?: number;
   executionVersion?: 2;

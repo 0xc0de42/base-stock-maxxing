@@ -20,7 +20,6 @@ interface IFusionLaunchAdapter {
     struct LaunchResult {
         address token;
         PoolKey pool;
-        // Bankr's immediately vested inventory is claimed by the vault itself.
         // Clanker returns zero: its launch buy delivers inventory to the vault.
         address vestingEscrow;
         address distributor;

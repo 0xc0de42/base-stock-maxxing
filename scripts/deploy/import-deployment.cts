@@ -5,7 +5,7 @@ import fs = require("node:fs");
 import path = require("node:path");
 import { parseArgs } from "node:util";
 const root = path.resolve(__dirname, "../..");
-const VENUES = ["clanker", "bankr"];
+const VENUES = ["clanker"];
 const isHash = (value: unknown) =>
   typeof value === "string" && /^0x[\da-f]{64}$/i.test(value);
 function address(value: unknown) {
@@ -26,9 +26,9 @@ function object(value: unknown): JsonRecord {
 function normalizeDeployment(raw: unknown) {
   const input = object(raw),
     venue = input.venue;
-  if (venue !== "clanker" && venue !== "bankr")
+  if (venue !== "clanker")
     throw new Error(
-      "Deployment must explicitly select venue clanker or bankr.",
+      "Deployment must explicitly select venue clanker.",
     );
   if (input.status !== "deployed")
     throw new Error(
@@ -56,11 +56,9 @@ function normalizeDeployment(raw: unknown) {
     inventory: "FusionInventory",
     executor: input.executionVersion === 2 ? "FusionExecutor" : "V4Executor",
     guard: "V3TwapGuard",
-    adapter:
-      venue === "clanker" ? "FusionClankerAdapter" : "FusionBankrAdapter",
+    adapter: "FusionClankerAdapter",
     implementation: "FusionVault",
-    factory:
-      venue === "clanker" ? "FusionClankerFactory" : "FusionBankrFactory",
+    factory: "FusionClankerFactory",
   };
   const inputContracts = object(input.contracts);
   const contracts = Object.fromEntries(
@@ -130,20 +128,6 @@ function normalizeDeployment(raw: unknown) {
     : ["factory", "hook", "poolManager", "ledger", "settings", "registry"])
     if (!native[key]) throw new Error(`Missing native ${venue} ${key}.`);
   if (
-    venue === "bankr" &&
-    (!/^\d+$/.test(String(input.launchpadId)) ||
-      (typeof input.launchpadId !== "string" &&
-        !(
-          typeof input.launchpadId === "number" &&
-          Number.isSafeInteger(input.launchpadId)
-        )))
-  )
-    throw new Error(
-      "Bankr launchpadId must be an unsigned integer string or safe integer.",
-    );
-  if (venue === "bankr" && BigInt(String(input.launchpadId)) >= 2n ** 64n)
-    throw new Error("Bankr launchpadId must fit uint64.");
-  if (
     !Array.isArray(input.allowedHooks) ||
     !input.allowedHooks.some(
       (hook) =>
@@ -171,7 +155,6 @@ function normalizeDeployment(raw: unknown) {
     native,
     allowedHooks: input.allowedHooks.map(address),
     referenceFee: input.referenceFee,
-    launchpadId: venue === "bankr" ? String(input.launchpadId) : undefined,
     assets: input.assets || [],
   };
 }

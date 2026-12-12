@@ -17,21 +17,21 @@ export const populatedRow: CatalogRow = {
 };
 const warning = (source: SourceWarning["source"]): SourceWarning => ({ source, code: "SOURCE_UNAVAILABLE", retryAtMs: some(fetchedAtMs + 30_000) });
 const page: CatalogPage = {
-  query: { search: "", sources: ["clanker", "bankr"], sort: "interleaved-discovery", pageSize: 25, cursor: none() },
+  query: { search: "", sources: ["clanker", "stocks"], sort: "interleaved-discovery", pageSize: 25, cursor: none() },
   rows: [populatedRow], nextCursor: none(), coverage: "complete", freshness: { status: "fresh" },
-  sources: [{ source: "clanker", status: "complete", fetchedAtMs }, { source: "bankr", status: "complete", fetchedAtMs }],
+  sources: [{ source: "clanker", status: "complete", fetchedAtMs }, { source: "stocks", status: "complete", fetchedAtMs }],
 };
 const snapshot = (value: CatalogPage): CatalogSnapshot => ({ version: 1, resource: "catalog", streamId: "catalog:fixture-query:first-page", revision: "1", page: value });
 const success = (value: CatalogPage): CatalogHttpResponse => ({ status: 200, body: snapshot(value) });
-const partial: CatalogPage = { ...page, coverage: "partial", sources: [page.sources[0], { source: "bankr", status: "failed", warning: warning("bankr") }] };
+const partial: CatalogPage = { ...page, coverage: "partial", sources: [page.sources[0], { source: "stocks", status: "failed", warning: warning("stocks") }] };
 export const catalogFixtures = {
   populated: success(page),
   empty: success({ ...page, rows: [] }),
   partial: success(partial),
   partialEmpty: success({ ...partial, rows: [] }),
   cached: success({ ...page, freshness: { status: "cached", cachedAtMs: fetchedAtMs,
-    servedAtMs: fetchedAtMs + 120_000, failures: [warning("clanker"), warning("bankr")] } }),
-  failed: { status: 503, body: { code: "CATALOG_UNAVAILABLE", failedSources: [warning("clanker"), warning("bankr")] } },
+    servedAtMs: fetchedAtMs + 120_000, failures: [warning("clanker"), warning("stocks")] } }),
+  failed: { status: 503, body: { code: "CATALOG_UNAVAILABLE", failedSources: [warning("clanker"), warning("stocks")] } },
   singleEmpty: success({ ...page, rows: [], query: { ...page.query, sources: ["clanker"] }, sources: [page.sources[0]] }),
   singleCached: success({ ...page, query: { ...page.query, sources: ["clanker"] }, sources: [page.sources[0]],
     freshness: { status: "cached", cachedAtMs: fetchedAtMs, servedAtMs: fetchedAtMs + 120_000, failures: [warning("clanker")] } }),

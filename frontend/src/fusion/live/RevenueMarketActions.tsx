@@ -66,8 +66,7 @@ function readAt<T>(block: LiveSnapshot["block"], promise: Promise<T>): Promise<R
 }
 
 /** Earning eligibility and an already accrued payout are different states.
- * Bankr readRewards excludes unpayable open streams but retains closed epochs;
- * the venue's fresh rewardClaim validation remains the execution authority. */
+ * The venue's fresh rewardClaim validation remains the execution authority. */
 export function holderRewardClaimBlocker(venue: Venue, rewards: HolderRewards): string | undefined {
   if (venue === "clanker") {
     const restriction = rewards.warnings?.find(w => ["DIVIDENDS_DISABLED", "DIVIDEND_EXCLUDED", "DIVIDEND_REDIRECTED"].includes(w.code));

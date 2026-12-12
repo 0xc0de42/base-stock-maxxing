@@ -73,7 +73,6 @@ function catalogMemberships(sources: readonly AssetSource[] = []): CatalogSource
   return sources.flatMap(source => {
     switch (source) {
       case "clanker":
-      case "bankr":
       case "stocks":
         return [source];
       case "fusion":
@@ -90,7 +89,6 @@ function sourceLabel(asset: AssetInfo, observed: CatalogRow | undefined): string
   const operator = asset.sources?.includes("operator") === true;
   const stockSuffix = (stocksNamed: boolean) => asset.category === "stock" && !stocksNamed ? " · Stock" : "";
   if (observed) return `${provenanceLabel(observed)}${operator ? " · Operator candidate" : ""}${stockSuffix(observed.provenance.includes("stocks"))}`;
-  if (asset.launchVenue === "bankr") return `Bankr${stockSuffix(false)}`;
   if (asset.launchVenue === "clanker") return `Clanker${stockSuffix(false)}`;
   const memberships = catalogMemberships(asset.sources);
   const named = [...memberships.map(source => SOURCE_NAMES[source]), ...(operator ? ["Operator candidate"] : [])];
@@ -100,7 +98,7 @@ function sourceLabel(asset: AssetInfo, observed: CatalogRow | undefined): string
 const short = (value: string) => value.startsWith("0x") ? `${value.slice(0, 6)}…${value.slice(-4)}` : value;
 const created = (value?: string | null) => !value || !Number.isFinite(Date.parse(value)) ? "—" : new Date(value).toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric", timeZone: "UTC" });
 const createdTitle = (value?: string | null) => !value || !Number.isFinite(Date.parse(value)) ? "Launch time not reported" : `Launched ${new Date(value).toUTCString()}`;
-const names: Record<string, string> = { trending: "Blended trending discovery", recent: "Recent Clanker assets", clanker: "Clanker assets", bankr: "Bankr assets", stocks: "Stock candidates", all: "All assets", fusion: "Fusion portfolios", selected: "Selected assets" };
+const names: Record<string, string> = { trending: "Blended trending discovery", recent: "Recent Clanker assets", clanker: "Clanker assets", stocks: "Stock candidates", all: "All assets", fusion: "Fusion portfolios", selected: "Selected assets" };
 const columns: Array<{ label: string; key?: AssetSortKey; numeric?: boolean }> = [
   { label: "#" }, { label: "Token", key: "token" }, { label: "Source / capability" }, { label: "Creator", key: "creator" }, { label: "Created", key: "created", numeric: true },
   { label: "1h", key: "1h", numeric: true }, { label: "4h", key: "4h", numeric: true }, { label: "12h", key: "12h", numeric: true }, { label: "24h", key: "24h", numeric: true },

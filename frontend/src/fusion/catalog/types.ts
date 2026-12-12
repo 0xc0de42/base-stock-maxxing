@@ -1,6 +1,6 @@
 import type { AssetInfo } from "../core";
 
-export const CATALOG_SOURCES = ["clanker", "bankr", "stocks"] as const;
+export const CATALOG_SOURCES = ["clanker", "stocks"] as const;
 export type CatalogSource = typeof CATALOG_SOURCES[number];
 export type CatalogFeed = "recent" | "trending";
 export interface CatalogPage {
@@ -23,9 +23,9 @@ export interface CatalogStatus {
   coverage?: string;
   count: number;
 }
-export const SOURCE_NAMES: Record<CatalogSource, string> = { clanker: "Clanker", bankr: "Bankr", stocks: "Stocks" };
+export const SOURCE_NAMES: Record<CatalogSource, string> = { clanker: "Clanker", stocks: "Stocks" };
 
-export const TRENDING_COVERAGE = "Trending interleaves Clanker's ranked feed, recent Bankr launches and Coinbase cStocks. Provider ranks are not comparable. Operator candidates and registry-only Fusion portfolios are unranked additions. Sort by volume to order loaded rows with reported USD data.";
+export const TRENDING_COVERAGE = "Trending interleaves Clanker's ranked feed and Coinbase cStocks. Provider ranks are not comparable. Operator candidates and registry-only Fusion portfolios are unranked additions. Sort by volume to order loaded rows with reported USD data.";
 
 /** Lowercase addresses are local map keys only after the chain is pinned. */
 export function assetId(asset: Pick<AssetInfo, "address" | "chainId">): string {

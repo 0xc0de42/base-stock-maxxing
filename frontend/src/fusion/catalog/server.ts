@@ -1,7 +1,6 @@
 import { err, none, ok, some, type CatalogReadError, type Result } from "@fusion/catalog-contracts";
 import type { AssetInfo } from "../core";
 import { searchClankerAssets } from "../live/venues/clanker-index";
-import { searchBankrAssets } from "../live/venues/bankr-index";
 import { createCatalogProxy } from "./backend-proxy";
 import { catalogRowToAsset } from "./projection";
 import { createCatalogClient } from "./snapshot-client";
@@ -32,7 +31,6 @@ async function searchStockAssets(query: string, { request, cursor, limit, feed }
 }
 
 export async function searchCatalog(source: CatalogSource, query: string, options: SearchOptions): Promise<SearchResult> {
-  if (source === "bankr") return ok(await searchBankrAssets(query, options));
   if (source === "stocks") return searchStockAssets(query, options);
   const page = await searchClankerAssets(query, { cursor: options.cursor, limit: options.limit,
     trending: options.feed === "trending", recent: options.feed !== "trending" });

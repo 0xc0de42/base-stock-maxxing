@@ -21,9 +21,8 @@ export async function loadDepositDeployment(env: NodeJS.ProcessEnv = process.env
   return deposit ? ok(deposit.manifest) : err({ code: "DEPLOYMENT_UNSUPPORTED" });
 }
 
-/** Native reads retain legacy Bankr positions; this schema grants no launch capability. */
 export const nativeDeploymentSchema = z.object({
-  schemaVersion: z.literal(1).optional(), venue: z.enum(["clanker", "bankr"]),
+  schemaVersion: z.literal(1).optional(), venue: z.literal("clanker"),
   chainId: z.union([z.literal(8453), z.literal(31337)]),
   settlementToken: nonzero.refine(value => value.toLowerCase() === "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913"),
   executionVersion: z.literal(2).optional(), maxSupply: z.string().regex(/^[1-9][0-9]*$/).refine(value => BigInt(value) < 2n ** 256n),
@@ -38,9 +37,9 @@ export type NativeDeployment = z.infer<typeof nativeDeploymentSchema>;
 export type ReadDeployment = { kind: "deposit"; manifest: DepositDeployment } | { kind: "native"; manifest: NativeDeployment; approved: NativeDeployment[] };
 function decodeNative(value: unknown): Result<NativeDeployment, DeploymentError> {
   if (!value || typeof value !== "object" || "issuanceModel" in value) return err({ code: "DEPLOYMENT_INVALID" });
-  const legacy = z.object({ venue: z.enum(["clanker", "bankr"]), deploymentBlock: z.number().optional(), block: z.object({ number: z.number() }).optional(),
+  const legacy = z.object({ venue: z.literal("clanker"), deploymentBlock: z.number().optional(), block: z.object({ number: z.number() }).optional(),
     receipts: z.array(z.object({ contract: z.string(), blockNumber: z.number() })).optional() }).safeParse(value);
-  const start = legacy.success ? legacy.data.deploymentBlock ?? legacy.data.receipts?.find(receipt => receipt.contract === (legacy.data.venue === "bankr" ? "FusionBankrFactory" : "FusionClankerFactory"))?.blockNumber ?? legacy.data.block?.number : undefined;
+  const start = legacy.success ? legacy.data.deploymentBlock ?? legacy.data.receipts?.find(receipt => receipt.contract === "FusionClankerFactory")?.blockNumber ?? legacy.data.block?.number : undefined;
   const parsed = nativeDeploymentSchema.safeParse({ ...value, deploymentBlock: start });
   return parsed.success ? ok(parsed.data) : err({ code: "DEPLOYMENT_INVALID" });
 }
@@ -55,7 +54,7 @@ export function decodeReadDeployments(value: unknown): Result<ReadDeployment[], 
   const index = "indexDeployment" in value ? value.indexDeployment : undefined;
   const native: NativeDeployment[] = [];
   if ("deployments" in value) {
-    const bundle = z.object({ schemaVersion: z.literal(2), defaultVenue: z.enum(["clanker", "bankr"]),
+    const bundle = z.object({ schemaVersion: z.literal(2), defaultVenue: z.literal("clanker"),
       deployments: z.record(z.string(), z.unknown()) }).safeParse(value);
     if (!bundle.success || !bundle.data.deployments[bundle.data.defaultVenue]) return err({ code: "DEPLOYMENT_INVALID" });
     const candidates = Object.entries(bundle.data.deployments);

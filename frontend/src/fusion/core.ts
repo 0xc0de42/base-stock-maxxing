@@ -78,17 +78,17 @@ export interface AssetInfo {
   /** Identity is chain + address. Catalog membership never authorizes a transaction. */
   chainId?: number;
   catalogChainId?: number;
-  sources?: Array<"clanker" | "bankr" | "stocks" | "fusion" | "operator">;
-  launchVenue?: "clanker" | "bankr";
+  sources?: Array<"clanker" | "stocks" | "fusion" | "operator">;
+  launchVenue?: "clanker";
   category?: "stock" | "crypto" | "unknown";
-  fusionRegistration?: { factory?: Address; vault: Address; venue?: "clanker" | "bankr" };
+  fusionRegistration?: { factory?: Address; vault: Address; venue?: "clanker" };
   capability?: { inKind: "unknown" | "available" | "unavailable"; quote: "unknown" | "available" | "unavailable"; reason?: string; block?: number };
-  catalogMetrics?: { source: "clanker" | "bankr"; observedAt: number; marketUpdatedAt?: number; priceUsd?: number; supplyValueUsd?: number; volume24hUsd?: number; changes?: Array<number | null> };
+  catalogMetrics?: { source: "clanker"; observedAt: number; marketUpdatedAt?: number; priceUsd?: number; supplyValueUsd?: number; volume24hUsd?: number; changes?: Array<number | null> };
   catalogNote?: string;
   statsUnit?: string;
   statsBlock?: number;
   version?: ClankerVersion;
-  source?: "clanker-public-index" | "bankr-public-index" | "stock-catalog" | "fusion-registry" | "operator-manifest";
+  source?: "clanker-public-index" | "stock-catalog" | "fusion-registry" | "operator-manifest";
   trending?: { creator?: string | null; createdAt?: string | null; pair?: string | null; changes?: Array<number | null>; volume?: number | null; liquidity?: number | null };
   address: Address;
   symbol: string;

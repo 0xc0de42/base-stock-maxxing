@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.39;
-// TEST ONLY. Not a Clanker or Bankr implementation. It gives the common frontend
+// TEST ONLY. This fixture gives the common frontend
 // real v4 swap/custody behavior while keeping external native launches explicit mocks.
 import {ERC20} from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
@@ -72,11 +72,6 @@ abstract contract LiveIntegrationAdapter is IFusionLaunchAdapter,IUnlockCallback
     function setOwed(address vault,uint256 value) external {owed[vault]=value;}
     function pendingRevenue(address,address,address vault) external view returns(uint256){return owed[vault];}
     function claimRevenue(address,address quote,address vault) external {uint256 amount=owed[vault];owed[vault]=0;IERC20(quote).transfer(vault,amount);}
-}
-// Venue identities only. Neither fixture imports or implements a native launchpad.
-contract LiveIntegrationBankrAdapter is LiveIntegrationAdapter {
-    constructor(IPoolManager m) LiveIntegrationAdapter(m) {}
-    function venue() external pure override returns(bytes32){return keccak256("BANKR_NATIVE");}
 }
 contract LiveIntegrationClankerAdapter is LiveIntegrationAdapter {
     constructor(IPoolManager m) LiveIntegrationAdapter(m) {}

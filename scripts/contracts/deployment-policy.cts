@@ -14,17 +14,10 @@ const BASE = Object.freeze({
     buyAdapter: "0xb1C24BF5dD08f8EEB948f6911ab253B482Ede544",
     feeEscrow: "0x5dd237d1f716C65426CCd2FAe82B95109825FA61",
   },
-  bankr: {
-    factory: "0x8cdE4Edb9A51909eef93F102f5Ce1b950769792E",
-    hook: "0xf8Df392d399aF9c1235B02e5df8c56fEdb7978Cc",
-    ledger: "0x7C836e937831Cd5931A1ACbB9117dF9714D7d1F7",
-    settings: "0xdaaee43D50D7b081C6b990eD362E2d4cFc56e1aa",
-    registry: "0x893Bfef8dD523e9cf28f91498eE305Cbeb37ac80",
-  },
 });
 const same = (a: unknown, b: unknown) =>
   String(a).toLowerCase() === String(b).toLowerCase();
-const reviewedHooks = () => [BASE.clanker.hook, BASE.bankr.hook];
+const reviewedHooks = () => [BASE.clanker.hook];
 function hooksFor(additional: string[] = []) {
   if (!Array.isArray(additional))
     throw new Error("additionalAllowedHooks must be an array.");

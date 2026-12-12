@@ -5,10 +5,9 @@ import type { Address, BlockRef, DeploymentManifest, PoolKey } from "./types";
 import { asAddress, errorMessage, sameAddress } from "./readAddress";
 import { BASE_POOL_MANAGER, poolIdOf, readV4SpotStates } from "./spot";
 import { assessClankerConstituent, type ConstituentEligibility as ClankerEligibility } from "./clanker-eligibility";
-import { bankrRequire, readBankrNativePool } from "./bankr-routes";
 
 export interface ConstituentEligibility extends Omit<ClankerEligibility, "source"> {
-  source: ClankerEligibility["source"] | "bankr-v4" | "stock" | "settlement";
+  source: ClankerEligibility["source"] | "stock" | "settlement";
   issuer?: string;
 }
 import { requireConstituentAtSnapshot, isRetryableConstituentError } from "./constituentAvailability";
@@ -21,11 +20,11 @@ async function suite(provider: AbstractProvider, manifest: DeploymentManifest, b
     factory.launchAdapter(at), factory.executor(at), factory.settlementToken(at), executor.manager(at),
     new Contract(manifest.contracts.adapter, ADAPTER, provider).poolManager(at),
   ]);
-  bankrRequire(sameAddress(adapter, manifest.contracts.adapter) && sameAddress(boundExecutor, manifest.contracts.executor)
+  requireConstituent(sameAddress(adapter, manifest.contracts.adapter) && sameAddress(boundExecutor, manifest.contracts.executor)
     && sameAddress(quote, manifest.settlementToken) && sameAddress(manager, adapterManager), "Fusion deployment wiring mismatch");
   const configuredManager = manifest.native?.poolManager ?? manifest.native?.manager;
-  bankrRequire(!configuredManager || sameAddress(manager, configuredManager), "Configured PoolManager differs from the active executor");
-  bankrRequire(manifest.chainId !== 8453 || sameAddress(manager, BASE_POOL_MANAGER), "Unexpected Base PoolManager");
+  requireConstituent(!configuredManager || sameAddress(manager, configuredManager), "Configured PoolManager differs from the active executor");
+  requireConstituent(manifest.chainId !== 8453 || sameAddress(manager, BASE_POOL_MANAGER), "Unexpected Base PoolManager");
   return { factory, executor, manager: asAddress(manager), at };
 }
 
@@ -37,15 +36,15 @@ export async function assessConstituent(provider: AbstractProvider, manifest: De
   const token = asAddress(rawToken);
   await requireConstituentAtSnapshot(provider, manifest.chainId, token, block);
   const decimals = Number(await new Contract(token, ERC20_ABI, provider).decimals({ blockTag: block.number }));
-  bankrRequire(Number.isInteger(decimals) && decimals >= 0 && decimals <= 18, "Unsupported constituent decimals");
+  requireConstituent(Number.isInteger(decimals) && decimals >= 0 && decimals <= 18, "Unsupported constituent decimals");
   const active = await suite(provider, manifest, block);
   if (sameAddress(token, manifest.settlementToken)) {
-    bankrRequire((await provider.getBlock(block.number))?.hash === block.hash, "Constituent snapshot was reorganized");
+    requireConstituent((await provider.getBlock(block.number))?.hash === block.hash, "Constituent snapshot was reorganized");
     return { token, decimals, source: "settlement", route: [] };
   }
   const approved = [manifest, ...approvedDeployments].filter((d, i, all) => d.chainId === manifest.chainId
     && all.findIndex(x => sameAddress(x.contracts.factory, d.contracts.factory)) === i);
-  bankrRequire(approved.length <= 8, "Too many approved Fusion deployments");
+  requireConstituent(approved.length <= 8, "Too many approved Fusion deployments");
   let result: ConstituentEligibility | undefined;
   const configured = manifest.assets?.find(a => sameAddress(a.address, token));
 
@@ -61,7 +60,7 @@ export async function assessConstituent(provider: AbstractProvider, manifest: De
       const [registered, share, factory, funded, key] = await Promise.all([
         binding.factory.isVault(vaultAddress, binding.at), vault.token(binding.at), vault.factory(binding.at), vault.funded(binding.at), vault.pool(binding.at),
       ]);
-      bankrRequire(registered && funded && sameAddress(share, token) && sameAddress(factory, deployment.contracts.factory),
+      requireConstituent(registered && funded && sameAddress(share, token) && sameAddress(factory, deployment.contracts.factory),
         "Invalid Fusion token-to-vault registration");
       result = { token, decimals, source: "fusion", vault: asAddress(vaultAddress), route: null,
         pricingPool: { currency0: asAddress(key.currency0), currency1: asAddress(key.currency1), hooks: asAddress(key.hooks), fee: Number(key.fee), tickSpacing: Number(key.tickSpacing) } };
@@ -73,7 +72,7 @@ export async function assessConstituent(provider: AbstractProvider, manifest: De
     }
   }
   if (!result && configured?.assetClass === "stock") {
-    bankrRequire(configured.exactTransferReviewed === true && !!configured.issuer?.trim(),
+    requireConstituent(configured.exactTransferReviewed === true && !!configured.issuer?.trim(),
       "This stock needs issuer and exact-transfer review in the active deployment before it can back Fusion");
     result = { token, decimals, source: "stock", issuer: configured.issuer?.trim(), route: null };
     if (configured.routes?.length === 1) {
@@ -87,28 +86,13 @@ export async function assessConstituent(provider: AbstractProvider, manifest: De
     }
   }
   if (!result) {
-    for (const deployment of approved.filter(d => d.venue === "bankr")) {
-      let native;
-      try { native = await readBankrNativePool(provider, deployment, token, block); }
-      catch (error) {
-        if (sameAddress(deployment.contracts.factory, manifest.contracts.factory)) throw error;
-        continue;
-      }
-      if (!native) continue;
-      bankrRequire(native.tradingStart <= BigInt(block.timestamp), "Bankr trading has not started; constituent transfers are restricted");
-      bankrRequire(native.balanceLimitEnd <= BigInt(block.timestamp), "Bankr wallet cap is active; wait for it to end before using this constituent");
-      result = { token, decimals, source: "bankr-v4", route: null, pricingPool: native.pool };
-      break;
-    }
-  }
-  if (!result) {
     let reason: unknown;
     for (const deployment of approved.filter(d => d.venue === "clanker")) {
       try { result = await assessClankerConstituent(provider, deployment, token, block, [], hints); break; }
       catch (error) { reason = error; }
     }
     if (!result) throw new Error(reason ? errorMessage(reason)
-      : "No approved Fusion, Bankr or Clanker registration, or reviewed stock configuration, for this constituent");
+      : "No approved Fusion or Clanker registration, or reviewed stock configuration, for this constituent");
   }
 
   try {
@@ -124,16 +108,16 @@ export async function assessConstituent(provider: AbstractProvider, manifest: De
         if (bridge?.length && bridge.length < 3) candidate = [...bridge, p];
       }
     }
-    bankrRequire(candidate?.length, "No reviewed settlement swap route; in-kind transfers still require full simulation");
+    requireConstituent(candidate?.length, "No reviewed settlement swap route; in-kind transfers still require full simulation");
     await active.executor.validateRoute(candidate, manifest.settlementToken, token, active.at);
     const states = await readV4SpotStates(provider, active.manager, candidate, block);
-    bankrRequire(candidate.every(p => states.get(poolIdOf(p))), "Route has an uninitialized pool or no active liquidity");
+    requireConstituent(candidate.every(p => states.get(poolIdOf(p))), "Route has an uninitialized pool or no active liquidity");
     result.route = candidate; delete result.routeReason;
     if (result.source === "stock" && candidate.length === 1) result.pricingPool = candidate[0];
   } catch (error) {
     if (isRetryableConstituentError(error)) throw error;
     result.route = null; result.routeReason = errorMessage(error);
   }
-  bankrRequire((await provider.getBlock(block.number))?.hash === block.hash, "Constituent snapshot was reorganized");
+  requireConstituent((await provider.getBlock(block.number))?.hash === block.hash, "Constituent snapshot was reorganized");
   return result;
 }

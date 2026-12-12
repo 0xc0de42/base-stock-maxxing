@@ -1,15 +1,13 @@
 import type { AssetInfo } from "../core";
 import { fullDayChange, matchesAsset, mergeCatalogRows, type CatalogSource } from "./types";
 
-export type PickerScope = "all" | "selected" | "clanker" | "bankr" | "stocks" | "trending" | "fusion";
-// Dedicated Bankr browsing is hidden. Existing positions, combined feeds and selected assets stay readable.
-type VisibleScope = Exclude<PickerScope, "bankr">;
-export const UNIFIED_PICK_SCOPES = ["all", "selected", "trending", "clanker", "stocks", "fusion"] as const satisfies readonly VisibleScope[];
-export const LEGACY_PICK_SCOPES = ["all", "selected", "clanker", "stocks", "trending", "fusion"] as const satisfies readonly VisibleScope[];
+export type PickerScope = "all" | "selected" | "clanker" | "stocks" | "trending" | "fusion";
+export const UNIFIED_PICK_SCOPES = ["all", "selected", "trending", "clanker", "stocks", "fusion"] as const satisfies readonly PickerScope[];
+export const LEGACY_PICK_SCOPES = ["all", "selected", "clanker", "stocks", "trending", "fusion"] as const satisfies readonly PickerScope[];
 
 export function sourcesForScope(scope: PickerScope): CatalogSource[] {
   if (scope === "selected" || scope === "fusion") return [];
-  if (scope === "all" || scope === "trending") return ["clanker", "bankr", "stocks"];
+  if (scope === "all" || scope === "trending") return ["clanker", "stocks"];
   return [scope];
 }
 export function freshCatalogMetrics(asset: AssetInfo, now = Date.now()) {
@@ -24,7 +22,6 @@ export function pickerRows(scope: PickerScope, catalog: AssetInfo[], registry: A
     : scope === "fusion" ? mergeCatalogRows([registry])
     : scope === "trending" ? mergeCatalogRows([catalog, registry]) : mergeCatalogRows([registry, catalog]);
   return rows.filter(asset => (scope !== "clanker" || asset.launchVenue === "clanker" || asset.sources?.includes("clanker")) &&
-    (scope !== "bankr" || asset.launchVenue === "bankr" || asset.sources?.includes("bankr")) &&
     (scope !== "stocks" || asset.category === "stock") && matchesAsset(asset, query) &&
     (!filters.groups.length || filters.groups.includes(asset.group)) &&
     (!filters.eligibleOnly || asset.capability?.inKind === "available" || asset.capability?.quote === "available") &&

@@ -5,7 +5,7 @@ import type { Address, BlockRef, DeploymentManifest } from "./types";
 
 export interface RegistryMarket { token: Address; vault: Address; creator: Address; launchBlock: number; launchedAt?: number }
 export function deploymentStart(manifest: DeploymentManifest): number {
-  const receipt = manifest.receipts?.find(r => r.contract === (manifest.venue === "bankr" ? "FusionBankrFactory" : "FusionClankerFactory"));
+  const receipt = manifest.receipts?.find(r => r.contract === "FusionClankerFactory");
   const start = manifest.deploymentBlock ?? receipt?.blockNumber ?? manifest.block?.number;
   if (!Number.isSafeInteger(start) || (start as number) < 0) throw new Error("Manifest requires the factory deployment block for registry discovery");
   return start as number;

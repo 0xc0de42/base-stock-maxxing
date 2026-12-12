@@ -63,7 +63,7 @@ export function buildOriginalLaunch(form: CreateForm, funding: LaunchFunding, qu
   if (seedShares > cap || minCreatorShares >= seedShares) throw new Error("Check the initial supply and minimum creator allocation.");
   // Allow a per-share NAV smaller than one raw settlement unit.
   const backingBudget = requireRaw(parseTokenAmount(form.nav, 18) * seedShares * 10n ** BigInt(quote.decimals) / (WAD * WAD), "Basket backing budget");
-  const quoteBudget = requireRaw(parseTokenAmount(funding.reserveBudget.trim() || (venue === "bankr" ? "0" : ""), quote.decimals), "Native purchase budget", venue === "bankr");
+  const quoteBudget = requireRaw(parseTokenAmount(funding.reserveBudget.trim(), quote.decimals), "Native purchase budget");
   if (form.picks.length < 1 || form.picks.length > 10) throw new Error("Choose one to ten basket assets.");
   const weights = form.picks.map(p => requireRaw(percent(p.weight), "Target weight"));
   if (weights.reduce((a, b) => a + b, 0n) !== BPS) throw new Error("Initial basket weights must total 100%.");
@@ -83,9 +83,6 @@ export function buildOriginalLaunch(form: CreateForm, funding: LaunchFunding, qu
     ? requireRaw(parseTokenAmount(form.minStrategy, quote.decimals), "Minimum strategy balance") : 0n;
   const minimumHolding = venue === "clanker" && holders > 0n ? cap * parseTokenAmount(form.minHold, 4) / 1000000n : 0n;
   if (minimumHolding > cap) throw new Error("Minimum dividend holding exceeds the fixed supply.");
-  const allocatedShares = venue === "bankr" && form.creatorShares ? parseTokenAmount(form.creatorShares, 18) : minCreatorShares;
-  if (venue === "bankr" && (allocatedShares < minCreatorShares || allocatedShares >= seedShares))
-    throw new Error("Bankr creator shares must meet the minimum and leave a positive native pool allocation.");
   const slippage = funding.mode === "withQuote" ? percent(form.slippage) : 0n;
   if (slippage > BPS) throw new Error("Slippage cannot exceed 100%.");
   const basketCap = (backingBudget * (BPS + slippage) + BPS - 1n) / BPS;
@@ -96,10 +93,7 @@ export function buildOriginalLaunch(form: CreateForm, funding: LaunchFunding, qu
     basket: { assets: rows.map(r => r.address), amounts: rows.map(r => r.amount), routes: rows.map(r => r.executionRoute ?? []),
       ...(funding.mode === "withQuote" && rows.every(r => r.typedRoute) && { executionRoutes: rows.map(r => r.typedRoute!) }) },
     revenue: { denominator: Number(vaultShare), accumulation: Number(accumulation), retirement: Number(retirement), minStrategyQuote },
-    venueOptions: venue === "bankr" ? {
-      buyFeePips: Number(parseTokenAmount(form.buyTax, 4)), sellFeePips: Number(parseTokenAmount(form.sellTax, 4)),
-      holdersBps: Number(holders), autoLpBps: 0, poolShares: (seedShares - allocatedShares).toString(), devBuyMinOut: "0",
-    } : { buyTaxRate: parseTokenAmount(form.buyTax, 6), sellTaxRate: parseTokenAmount(form.sellTax, 6),
+    venueOptions: { buyTaxRate: parseTokenAmount(form.buyTax, 6), sellTaxRate: parseTokenAmount(form.sellTax, 6),
       dividendAllocationShare: holders * 10000n, minimumDividendHolding: minimumHolding,
       antiSnipeEnabled: funding.antiSnipeEnabled, metadataEditable: false },
   };
@@ -110,7 +104,7 @@ export async function prepareOriginalLaunch(backend: LiveBackend, account: Addre
   salt?: `0x${string}`) {
   const { provider, manifest } = backend;
   requireExecution(manifest);
-  if (!["clanker", "bankr"].includes(manifest.venue) || (await provider.getNetwork()).chainId !== BigInt(manifest.chainId))
+  if (manifest.venue !== "clanker" || (await provider.getNetwork()).chainId !== BigInt(manifest.chainId))
     throw new Error("Select the configured launchpad network.");
   if (!form.picks.length || form.picks.length > 10) throw new Error("Choose one to ten basket assets.");
   const head = await provider.getBlock("latest");

@@ -6,7 +6,7 @@ export function createCatalogProxy(path: "/api/v1/assets" | "/api/v1/health", fe
   return async (request: Request): Promise<Response> => {
     const query = parseCatalogQuery(new URL(request.url));
     if (path === "/api/v1/assets" && !query) return Response.json({ code: "INVALID_QUERY" }, { status: 400, headers: { "cache-control": "no-store" } });
-    const unavailable = () => Response.json({ code: "CATALOG_UNAVAILABLE", failedSources: (query?.sources ?? ["clanker", "bankr", "stocks"]).map(source =>
+    const unavailable = () => Response.json({ code: "CATALOG_UNAVAILABLE", failedSources: (query?.sources ?? ["clanker", "stocks"]).map(source =>
       ({ source, code: "SOURCE_UNAVAILABLE", retryAtMs: none() })) }, { status: 503, headers: { "cache-control": "no-store" } });
     try {
       const target = new URL(path, process.env.CATALOG_BACKEND_URL ?? `http://127.0.0.1:${process.env.CATALOG_PORT ?? "3001"}`);

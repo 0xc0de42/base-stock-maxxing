@@ -8,13 +8,13 @@ import { decode } from "./decode.js";
 export const ASSET_LOOKAHEAD_PAGES = 3;
 export const DISCOVER_TICKER_SIZE = 10;
 export const ASSET_BOOTSTRAP_PAGES = { discover: 3, picker: 1 } as const;
-export const ASSET_DESTINATIONS = ["discover", "all", "trending", "clanker", "bankr", "stocks", "fusion"] as const;
+export const ASSET_DESTINATIONS = ["discover", "all", "trending", "clanker", "stocks", "fusion"] as const;
 export type AssetDestination = typeof ASSET_DESTINATIONS[number];
 type Scope = AssetLoadQuery["scope"];
 
 export function assetDestinationSources(destination: AssetDestination): AssetSource[] {
   switch (destination) {
-    case "all": return ["fusion", "clanker", "bankr", "stocks"];
+    case "all": return ["fusion", "clanker", "stocks"];
     case "discover": return ["fusion"];
     case "trending": return ["clanker", "stocks"];
     default: return [destination];
@@ -81,7 +81,7 @@ const destination = z.discriminatedUnion("status", [
 ]);
 const bootstrap = {
   ...common, dictionary,
-  destinations: z.strictObject({ discover: destination, all: destination, trending: destination, clanker: destination, bankr: destination,
+  destinations: z.strictObject({ discover: destination, all: destination, trending: destination, clanker: destination,
     stocks: destination, fusion: destination, selected: z.strictObject({ status: z.literal("local") }) }),
   hydration: optionSchema(z.strictObject({ token: id, retryAfterMs: z.number().int().positive().max(35_000), expiresAtMs: timestampSchema })),
 };
@@ -215,7 +215,7 @@ function resolveResponse(body: AssetLoadWireResponseV2) {
     return entry.status === "ready" ? { status: "ready", snapshot: inflate(entry.snapshot, dictionary) } : entry;
   };
   return { ...rest, destinations: { discover: get("discover"), all: get("all"), trending: get("trending"),
-    clanker: get("clanker"), bankr: get("bankr"), stocks: get("stocks"), fusion: get("fusion"), selected: destinations.selected } };
+    clanker: get("clanker"), stocks: get("stocks"), fusion: get("fusion"), selected: destinations.selected } };
 }
 const [, badRequest, stale, unavailable] = assetLoadHttpResponseSchema.options;
 export const assetLoadWireHttpResponseSchemaV2 = z.discriminatedUnion("status", [

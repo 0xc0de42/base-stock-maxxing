@@ -40,7 +40,7 @@ export function forkScopedCollection(deployment: { chainId: number; deploymentBl
     if (scope.chainId !== 8453 || scope.deploymentId !== deployment.deploymentId) return err({ code: "UNSUPPORTED_DEPLOYMENT" });
     await ensureCurrent();
     const instance = current;
-    if (!instance) return err({ code: "ASSETS_UNAVAILABLE", sources: (sources ?? ["fusion", "clanker", "bankr", "stocks"]).map(source => ({
+    if (!instance) return err({ code: "ASSETS_UNAVAILABLE", sources: (sources ?? ["fusion", "clanker", "stocks"]).map(source => ({
       source, status: "unavailable", reason: some("upstream-failure"), fetchedAtMs: none(), enumeration: "unknown", refresh: "idle" })) });
     const result = await instance.read(scope, sources, addresses);
     await ensureCurrent();

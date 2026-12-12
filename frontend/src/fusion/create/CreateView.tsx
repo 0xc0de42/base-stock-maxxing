@@ -660,85 +660,9 @@ function CreateFlow({ ctx, onBack, pickScope, setPickScope, query, setQuery, pic
             {ui.t("create.title")}
           </h2>
         </div>
-        {/* Native Fusion launches use Clanker only; there is no venue choice. Bankr and Stocks assets remain
-            selectable as constituents, and existing Bankr positions keep their detail actions. */}
-        {liveMode && !indexMode && selectedVenue !== "clanker" && (
-          <div className="mt-4">
-            <Alert tone="warning">
-              {ui.t("launch.clankerOnly")}{" "}
-              {ctx.launchpads?.options.some(option => option.venue === "clanker" && option.available) && (
-                <button type="button" onClick={() => ctx.launchpads?.select("clanker")} className="underline">{ui.t("launch.useClanker")}</button>
-              )}
-            </Alert>
-          </div>
-        )}
-        <div className="mt-4">
-          <nav
-            aria-label={ui.t("launch.stepsLabel")}
-            className="grid gap-1.5"
-            style={{
-              gridTemplateColumns: `repeat(${LAUNCH_STEPS.length}, minmax(0, 1fr))`,
-            }}
-          >
-            {LAUNCH_STEPS.map((key, n) => {
-              const bad = errorsBySection.some(
-                (item) => STAGE_OF[item.section] === n,
-              );
-              return (
-                <button
-                  key={key}
-                  type="button"
-                  onClick={() => goStage(n)}
-                  disabled={n > 1 && !basketRoutesReady}
-                  aria-current={n === stage ? "step" : undefined}
-                  aria-label={`${String(n + 1).padStart(2, "0")} ${stepNames[n]}`}
-                  className="group flex min-h-[44px] min-w-0 flex-col gap-1.5 text-left lg:min-h-0"
-                >
-                  <span
-                    data-fusion-bar=""
-                    className={cx(
-                      "block h-1.5 w-full transition-colors",
-                      n <= stage
-                        ? "bg-[var(--fusion-accent,#D0FF00)]"
-                        : "bg-white/10 group-hover:bg-white/25",
-                    )}
-                  />
-                  <span
-                    className={cx(
-                      "flex min-w-0 items-center gap-1.5 font-mono text-[11px] font-bold uppercase tracking-wider",
-                      n === stage
-                        ? "text-white"
-                        : "text-[#7C827C] group-hover:text-white",
-                    )}
-                  >
-                    <span className={n <= stage ? ACCENT_TEXT : undefined}>
-                      {String(n + 1).padStart(2, "0")}
-                    </span>
-                    <span className="hidden truncate sm:inline">
-                      {stepNames[n]}
-                    </span>
-                    {bad && n !== stage && n < stage ? (
-                      <span
-                        aria-hidden="true"
-                        className="h-1.5 w-1.5 shrink-0 bg-[#F0B90B]"
-                      />
-                    ) : null}
-                  </span>
-                </button>
-              );
-            })}
-          </nav>
-          <p className="mt-2 font-mono text-xs font-bold uppercase tracking-wider sm:hidden">
-            <span className={ACCENT_TEXT}>
-              {String(stage + 1).padStart(2, "0")}
-            </span>{" "}
-            {stepNames[stage]}
-            <span className="text-[#7C827C]">
-              {" "}
-              / {String(LAUNCH_STEPS.length).padStart(2, "0")}
-            </span>
-          </p>
-        </div>
+        <LaunchStepBar ui={ui} steps={stepNames} stage={stage} onStep={goStage}
+          disabled={stepBlocked}
+          flagged={n => errorsBySection.some(item => STAGE_OF[item.section] === n)} />
       </Section>
 
       <div key={`step-${stage}`} data-fusion-step="" style={stepAnim}>

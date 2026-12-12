@@ -70,7 +70,7 @@ export function normalizeCatalog(row: CatalogRow, deploymentId: string, executio
   return assetRowSchema.parse(observedAtMs === undefined ? result : qualifyFreshness(result, observedAtMs));
 }
 // Registry and issuer metadata take precedence over launch listings for the same contract.
-const priority = { fusion: 0, stocks: 1, clanker: 2, bankr: 3 };
+const priority = { fusion: 0, stocks: 1, clanker: 2 };
 /** Registry identity wins; every field retains the context of the selected observation. */
 export function mergeAssets(rows: AssetRow[]): AssetRow[] {
   const merged = new Map<string, AssetRow>();

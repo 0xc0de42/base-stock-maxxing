@@ -67,7 +67,7 @@ export class LiveBackend {
 
   constructor(manifest: DeploymentManifest, provider: AbstractProvider, resolveSigner: SignerResolver, venue?: VenueAdapter, deployments: DeploymentManifest[] = [manifest]) {
     if (![8453, 31337].includes(manifest.chainId)) throw new Error("Only Base or explicit local development deployments are supported");
-    if (!['clanker', 'bankr'].includes(manifest.venue) || (venue && venue.venue !== manifest.venue)) throw new Error("Venue module does not match deployment");
+    if (manifest.venue !== "clanker" || (venue && venue.venue !== manifest.venue)) throw new Error("Venue module does not match deployment");
     for (const a of Object.values(manifest.contracts)) asAddress(a);
     asAddress(manifest.settlementToken);
     if (!/^\d+$/.test(manifest.maxSupply)) throw new Error("Manifest maxSupply must be a raw decimal string");
@@ -103,7 +103,7 @@ export class LiveBackend {
     const [guard, inventory, manager1, manager2, manager3, venue] = await Promise.all([
       implementation.priceGuard(at), implementation.inventoryCustody(at), executor.manager(at), custody.manager(at), adapterContract.poolManager(at), adapterContract.venue(at)
     ]);
-    const expectedVenue = this.manifest.venue === "clanker" ? encodeBytes32String("CLANKER_V5") : ethersId("BANKR_NATIVE");
+    const expectedVenue = encodeBytes32String("CLANKER_V5");
     if (!sameAddress(guard, c.guard) || !sameAddress(inventory, c.inventory) || !sameAddress(manager1, manager2)
       || !sameAddress(manager1, manager3) || venue !== expectedVenue) throw new Error("Deployment guard, inventory, manager or native venue mismatch");
     if (this.manifest.chainId === 8453 && !sameAddress(manager1, "0x498581fF718922c3f8e6A244956aF099B2652b2b")) throw new Error("Unexpected Base PoolManager");
@@ -159,7 +159,7 @@ export class LiveBackend {
     catch { unclaimedRevenue = null; warnings.push(issue("REVENUE_UNAVAILABLE", "Native unclaimed revenue could not be read; issuance must be revalidated before signing.")); }
     // Metadata is optional presentation data, read only after registry verification.
     // Re-read at every snapshot so native metadata updates invalidate image caches.
-    const getter = this.manifest.venue === "bankr" ? "metadataUri" : "contractURI";
+    const getter = "contractURI";
     const metadataURI = await new Contract(token.address, [`function ${getter}() view returns(string)`], this.provider)[getter](at).catch(() => undefined);
     const userShares = account ? await new Contract(token.address, ERC20_ABI, this.provider).balanceOf(account, at) : undefined;
     return {

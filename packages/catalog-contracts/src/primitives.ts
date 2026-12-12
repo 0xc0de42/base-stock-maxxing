@@ -19,7 +19,7 @@ export const executionContextSchema = z.discriminatedUnion("kind", [
 ]);
 export const rawAmountSchema = z.strictObject({ raw: uint256Schema, decimals: z.number().int().min(0).max(255),
   currency: assetIdentitySchema });
-export const sourceSchema = z.enum(["clanker", "bankr", "stocks"]);
+export const sourceSchema = z.enum(["clanker", "stocks"]);
 export const observationContextSchema = z.strictObject({
   source: sourceSchema,
   measuredAtMs: optionSchema(timestampSchema),

@@ -23,7 +23,7 @@ export function createAssetLoadProxy(fetcher: typeof fetch = fetch, endpoint: "/
       ? decodeAssetLoadRequestV2(input) : decodeAssetLoadRequest(input);
     if (decoded.kind === "error") return respond({ code: "INVALID_QUERY" }, 400);
     const accepted = decoded.value;
-    const sources = "query" in accepted ? accepted.query.filters.sources : ["fusion", "clanker", "bankr", "stocks"];
+    const sources = "query" in accepted ? accepted.query.filters.sources : ["fusion", "clanker", "stocks"];
     const unavailable = () => respond({ code: "ASSETS_UNAVAILABLE", sources: sources.map(source => ({
       source, status: "unavailable", reason: some("upstream-failure"), fetchedAtMs: none(), enumeration: "unknown", refresh: "idle",
     })) }, 503);

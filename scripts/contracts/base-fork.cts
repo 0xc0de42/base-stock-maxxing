@@ -150,12 +150,9 @@ async function verifyFusion(
 ) {
   const { factory, implementation, adapter, executor, guard, inventory } =
     manifest.contracts;
-  if (!["clanker", "bankr"].includes(manifest.venue))
+  if (manifest.venue !== "clanker")
     throw new Error("Unsupported manifest venue.");
-  const native: Record<string, string> =
-    manifest.venue === "clanker"
-      ? fork.native
-      : { ...BASE.bankr, poolManager: BASE.poolManager };
+  const native = fork.native;
   expect("Manifest chain ID", manifest.chainId, fork.chainId);
   expect("Manifest settlement", manifest.settlementToken, fork.settlementToken);
   expect("Manifest launch supply", manifest.maxSupply, supply);
@@ -176,7 +173,7 @@ async function verifyFusion(
     )
   ) {
     throw new Error(
-      "Local manifest must include its native hook and only the reviewed Clanker/Bankr hooks.",
+      "Local manifest must include only the reviewed Clanker hook.",
     );
   }
   if (manifest.fork) {
@@ -365,13 +362,9 @@ async function verifyFusion(
       [manifest.executionVersion === 2 ? "FusionExecutor" : "V4Executor"]:
         executor,
       V3TwapGuard: guard,
-      [manifest.venue === "clanker"
-        ? "FusionClankerAdapter"
-        : "FusionBankrAdapter"]: adapter,
+      FusionClankerAdapter: adapter,
       FusionVault: implementation,
-      [manifest.venue === "clanker"
-        ? "FusionClankerFactory"
-        : "FusionBankrFactory"]: factory,
+      FusionClankerFactory: factory,
     });
     expect(
       "Deployment receipt count",

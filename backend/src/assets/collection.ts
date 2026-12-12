@@ -23,8 +23,8 @@ export function withinDeadline<T>(operation: Promise<T>, signal: AbortSignal, fa
     void operation.then(value => { signal.removeEventListener("abort", aborted); resolve(value); }, error => { signal.removeEventListener("abort", aborted); reject(error); });
   });
 }
-type Slice = { rows: AssetRow[]; health: AssetSourceHealth; launchHints?: LaunchHint[]; fusion?: FusionCollection };
-const all: AssetSource[] = ["fusion", "clanker", "bankr", "stocks"];
+type Slice = { rows: AssetRow[]; health: AssetSourceHealth; approvedClankerAddresses?: string[]; launchHints?: LaunchHint[]; fusion?: FusionCollection; clankerRanking?: string[] };
+const all: AssetSource[] = ["fusion", "clanker", "stocks"];
 const warningReason = ({ code }: SourceWarning): AssetSourceHealth["reason"] =>
   some(code === "SOURCE_INVALID_DATA" ? "invalid-data" : code === "SOURCE_RATE_LIMITED" ? "rate-limited" : "upstream-failure");
 const unavailable = (source: AssetSource, invalid = false): Slice => ({ rows: [], health: {

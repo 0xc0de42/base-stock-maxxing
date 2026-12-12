@@ -341,7 +341,7 @@ export function LegacyMarketList({ ctx, scope, favs, toggleFav, view, setView, q
           const fresh = index.launchedAt > 0 && now - index.launchedAt < 3 * DAY;
           const tags = (
             <>
-              {index.launchVenue && <span className="text-[10px] text-[#9BA19A]">Fusion · {index.launchVenue === "bankr" ? "Bankr" : "Clanker"}</span>}
+              {index.launchVenue && <span className="text-[10px] text-[#9BA19A]">Fusion · Clanker</span>}
               {index.version && <span className="shrink-0 font-mono text-[10px] text-[#9BA19A]" title={`Clanker ${index.version.toUpperCase()}`}>{index.version.toUpperCase()}</span>}
               {fresh ? <Sticker tone="new">{ui.t("discover.new")}</Sticker> : null}
               {hot.has(index.token) ? <Sticker tone="hot">{ui.t("discover.hot")}</Sticker> : null}

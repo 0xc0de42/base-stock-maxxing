@@ -34,10 +34,10 @@ describe('Combined deployment planning and manifest boundaries', function () {
       expect(rows.map(x => x[0])).deep.eq(['inventory', 'executor', 'guard', 'adapter', 'implementation', 'factory', 'usdtRouter', 'quickBuyRouter']);
       const typed = definitionsFor(venue, manifest.contracts, BASE[venue], BASE.usdc, cap, 3000, hooksFor(), 7n, routerOptions({}, BASE.usdc), 2);
       expect(typed[1]).deep.eq(['executor', 'FusionExecutor', [BASE.poolManager, hooksFor(), BASE.v3Factory, BASE.v3Router, BASE.weth]]);
-      expect(rows[1][2][1]).deep.eq([BASE.clanker.hook, BASE.bankr.hook]);
+      expect(rows[1][2][1]).deep.eq([BASE.clanker.hook]);
       expect(rows[6][2]).deep.eq([manifest.contracts.factory]);
     }
-    expect(hooksFor([BASE.bankr.hook])).length(2);
+    expect(hooksFor([BASE.clanker.hook])).deep.eq([BASE.clanker.hook]);
   });
   it('does not deploy USDC-only wrappers for a different standalone settlement token', function () {
     expect(routerOptions({}, address(999))).deep.eq({ usdt: false, quickBuy: false });
@@ -45,7 +45,7 @@ describe('Combined deployment planning and manifest boundaries', function () {
     expect(() => routerOptions({ deployQuickBuyRouter: 'false' }, BASE.usdc)).to.throw('boolean');
   });
   it('rejects Bankr deployment definitions before any deployment', function () {
-    expect(() => definitionsFor('bankr', {}, BASE.bankr, BASE.usdc, cap, 3000, hooksFor(), 7n, routerOptions({}, BASE.usdc))).to.throw('UNSUPPORTED_LAUNCH_VENUE');
+    expect(() => definitionsFor('bankr', {}, {}, BASE.usdc, cap, 3000, hooksFor(), routerOptions({}, BASE.usdc))).to.throw('UNSUPPORTED_LAUNCH_VENUE');
   });
   it('rejects the retired local deployment CLI before contacting RPC', function () {
     const root = path.resolve(__dirname, '../..');
