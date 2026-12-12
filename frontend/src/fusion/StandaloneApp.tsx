@@ -12,7 +12,6 @@ import { errorMessage } from "./live/units";
 import type { DeploymentConfiguration, Venue } from "./live/types";
 import { IndexClient } from "./index/client";
 import { parseIndexDeployment, type IndexDeployment } from "./index/types";
-import { isFeeVault } from "./index/vaultFees";
 import { combinedIndexHost } from "./index/combinedHost";
 import { indexOriginalHost } from "./index/originalHost";
 import { indexDeploymentHost } from "./index/deployments";
@@ -90,9 +89,7 @@ function ConfiguredIndexApp({ manifest, localWalletRpc }: { manifest: IndexDeplo
       connect: () => act(wallet.connect), switchChain: () => act(wallet.switchChain) },
     i18n: { locale: "en", t: (key, fallback, params) => {
       const dictionary: Record<string, string> = messages.en;
-      const copy = key !== "hero.body" ? dictionary[key] ?? fallback ?? key
-        : isFeeVault(client) ? "Bring assets together in a shared vault. Choose your basket and fund it with USDC. Buying mints proportional shares and selling returns USDC, each with the vault's own fee."
-        : "Bring assets together in a shared vault. Choose your basket and fund it with USDC. Deposits mint proportional shares; redemptions return their backing.";
+      const copy = dictionary[key] ?? fallback ?? key;
       return Object.entries(params ?? {}).reduce((text, [name, value]) => text.replaceAll(`{${name}}`, String(value)), copy);
     } },
     notify: { success: setNotice, error: setNotice, warning: setNotice, info: setNotice },
@@ -171,7 +168,7 @@ function ConfiguredApp({ deployments, defaultVenue, indexDeployment, localWallet
       connect: () => act(wallet.connect), switchChain: () => act(wallet.switchChain)},
     i18n: {locale, t: (key, fallback, params) => {
       const dictionary: Record<string,string> = messages[locale];
-      return Object.entries(params ?? {}).reduce((text, [name,value]) => text.replaceAll(`{${name}}`, String(value)), indexClient && key === "hero.body" ? "Bring assets together in a shared vault. Choose your basket and fund it with USDC. Deposits mint proportional shares; redemptions return their backing." : dictionary[key] ?? fallback ?? key);
+      return Object.entries(params ?? {}).reduce((text, [name,value]) => text.replaceAll(`{${name}}`, String(value)), dictionary[key] ?? fallback ?? key);
     }},
     notify: {success:setNotice, error:setNotice, warning:setNotice, info:setNotice},
   };

@@ -61,7 +61,7 @@ try {
 
     await page.goto(origin);
     const home = page.locator('#markets');
-    await expect(page.getByRole('heading', { name: 'Combine assets. Create markets.' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /LAUNCH IT LIKE A MEMECOIN/ })).toBeVisible();
     await expect(home.getByText('HARBOR', { exact: true })).toBeVisible();
     await expect(home.locator('table')).toHaveCount(0);
     await expect(home.locator('[data-fusion-qb]').first()).toBeDisabled();

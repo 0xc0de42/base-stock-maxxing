@@ -7,6 +7,7 @@
     "combined-view.test",
     "core.test",
     "deployment-choice.test",
+    "fee-mechanisms.test",
     "live-basket-eligibility.test",
     "live-basket-routes.test",
     "live-catalog.test",
@@ -311,6 +312,41 @@
     {
       "file": "deployment-choice.test",
       "name": "the earlier registry must be a separate same-chain deposit deployment",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "fee-mechanisms.test",
+      "name": "a mix maps to the accumulation weight and a creator claim that includes every preview weight",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "fee-mechanisms.test",
+      "name": "an unfilled mix is incomplete while a contradictory one is invalid",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "fee-mechanisms.test",
+      "name": "example amounts keep the contract's accumulation and divide the creator claim exactly by weight",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "fee-mechanisms.test",
+      "name": "stored drafts restore a mix still being filled but drop malformed or contradictory ones",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "fee-mechanisms.test",
+      "name": "toggling adds a mechanism with the unassigned share and removing one leaves its share unassigned",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1577,6 +1613,13 @@
     },
     {
       "file": "vault-fees.test",
+      "name": "the contract receives only the accumulation weight; preview mechanisms fold into the creator claim",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "vault-fees.test",
       "name": "the fee example follows the published protocol share and divides the rest exactly",
       "nesting": 0,
       "skip": false,
@@ -1584,7 +1627,7 @@
     },
     {
       "file": "vault-fees.test",
-      "name": "vault fee defaults are 2% to buy, 2% to sell and 70% accumulation",
+      "name": "vault fee defaults are 2% to buy, 2% to sell and a 70% accumulation, 30% creator mix",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1592,6 +1635,13 @@
     {
       "file": "vault-fees.test",
       "name": "vault fee inputs accept each side's bounds independently and normalize the text",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "vault-fees.test",
+      "name": "vault fee inputs reject a missing, empty, unfilled or malformed mix",
       "nesting": 0,
       "skip": false,
       "todo": false

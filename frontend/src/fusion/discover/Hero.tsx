@@ -20,7 +20,7 @@ export function Hero({ ui, onLaunch }: { ui: Ui; onLaunch?: () => void }) {
           </span>
         </span>
         <div>
-          <h1 className="text-3xl font-black leading-[0.95] tracking-tight sm:text-5xl">
+          <h1 className="whitespace-pre-line text-3xl font-black leading-[0.95] tracking-tight sm:text-5xl">
             {ui.t("hero.title")}
           </h1>
           <p className="mt-3 max-w-[52ch] text-sm leading-6 text-[#9BA19A] sm:text-base">

@@ -1,4 +1,5 @@
 import type { ClankerVersion } from "./live/venues/clanker-deployments";
+import type { FeeMix } from "./index/feeMechanisms";
 
 /** Exact decimal formatting for simulation amounts, independent of any chain SDK. */
 export function formatUnits(value: bigint, decimals = 18): string {
@@ -279,6 +280,8 @@ export interface CreateForm {
   lp: string;
   acc: string;
   ret: string;
+  /** Version 5 vault: where the net fee goes. Only basket accumulation reaches the contract; see feeMechanisms. */
+  feeMix?: FeeMix;
   dividendToken: "usd" | "self";
   minHold: string;
   minStrategy: string;

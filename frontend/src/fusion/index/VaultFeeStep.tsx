@@ -1,20 +1,21 @@
 "use client";
-import { useId } from "react";
+import { useId, useState } from "react";
 import { bpsText } from "../create/bps";
+import { FillSplit } from "../create/FillSplit";
 import { displayUnits, formatUnits } from "../core";
 import type { Ui } from "../shell/context";
 import { cx } from "../ui/classNames";
-import { SPLIT_COLORS } from "../ui/SplitBar";
 import { ACCENT_TEXT, R_CTRL, TEXT_DANGER, TEXT_MUTED } from "../ui/tokens";
-import { VAULT_FEE_LIMITS, vaultFeeBps, vaultFeeExample, type VaultFeeForm, type VaultFeeQuote } from "./vaultFees";
+import { DEFAULT_FEE_MIX, FEE_MECHANISM_STATUS, feeMixAmounts, feeMixSplit, toggleFeeMechanism,
+  type FeeMechanismId, type FeeMix } from "./feeMechanisms";
+import { FEE_MECHANISM_SWATCH, FeeMechanismPicker, feeMechanismName } from "./FeeMechanismPicker";
+import { VAULT_FEE_LIMITS, vaultFeeBps, vaultFeeExample, type VaultFeeForm, type VaultFeeRate } from "./vaultFees";
 
 const EXAMPLE_GROSS = 100_000_000n;
-/** Possible future programs, listed for information only. None is wired to the form or the launch. */
-const STRATEGY_PREVIEWS = ["buyback", "revvy", "avantis", "lighter", "hyperliquid"] as const;
 
 function PercentControl({ id, field, label, issue, step, value, onChange }: {
   id: string;
-  field: keyof VaultFeeForm;
+  field: VaultFeeRate;
   label: string;
   issue: string;
   step: number;
@@ -51,31 +52,41 @@ function PercentControl({ id, field, label, issue, step, value, onChange }: {
   );
 }
 
-/** Entry and exit fees of a version 5 vault, and how the part left after the protocol share is divided. */
+/** Entry and exit fees of a version 5 vault, and the creator's mix of mechanisms for the part left after the protocol share. */
 export function VaultFeeStep({ ui, form, onChange }: {
   ui: Ui;
   form: VaultFeeForm;
   onChange: (patch: Partial<VaultFeeForm>) => void;
 }) {
   const id = useId();
-  const accumulation = vaultFeeBps("acc", form.acc);
-  const example = (field: "buyTax" | "sellTax") => {
-    const rate = vaultFeeBps(field, form[field]);
-    return rate.kind === "some" && accumulation.kind === "some"
-      ? vaultFeeExample(rate.value, accumulation.value, EXAMPLE_GROSS) : undefined;
+  const mix: FeeMix = form.feeMix ?? DEFAULT_FEE_MIX;
+  const split = feeMixSplit(mix);
+  const [locked, setLocked] = useState<ReadonlySet<string>>(() => new Set());
+  const setMix = (feeMix: FeeMix) => onChange({ feeMix });
+  const toggle = (mechanism: FeeMechanismId) => {
+    setLocked(prev => { const next = new Set(prev); next.delete(mechanism); return next; });
+    setMix(toggleFeeMechanism(mix, mechanism));
   };
-  const examples = [example("buyTax"), example("sellTax")];
-  const exampleRows: Array<{ label: string; value: (fee: VaultFeeQuote) => bigint; strong?: boolean }> = [
-    { label: ui.t("vaultFee.total"), value: fee => fee.total, strong: true },
-    { label: ui.t("vaultFee.protocol"), value: fee => fee.protocol },
-    { label: ui.t("vaultFee.creator"), value: fee => fee.creator },
-    { label: ui.t("vaultFee.accumulation"), value: fee => fee.accumulation },
-    { label: ui.t("vaultFee.net"), value: fee => fee.gross - fee.total, strong: true },
+
+  const examples = (["buyTax", "sellTax"] as const).map(field => {
+    const rate = vaultFeeBps(field, form[field]);
+    if (rate.kind === "none" || split.kind === "error") return undefined;
+    const quote = vaultFeeExample(rate.value, split.value.accumulationBps, EXAMPLE_GROSS);
+    return { quote, byMechanism: feeMixAmounts(mix, quote) };
+  });
+  type Example = NonNullable<(typeof examples)[number]>;
+  const exampleRows: Array<{ key: string; label: string; note?: string; swatch?: string; value: (fee: Example) => bigint; strong?: boolean }> = [
+    { key: "total", label: ui.t("vaultFee.total"), value: fee => fee.quote.total, strong: true },
+    { key: "protocol", label: ui.t("vaultFee.protocol"), value: fee => fee.quote.protocol },
+    ...mix.filter(entry => entry.bps > 0).map(entry => ({
+      key: entry.id,
+      label: feeMechanismName(ui, entry.id),
+      note: FEE_MECHANISM_STATUS[entry.id] === "preview" ? ui.t("vaultFee.mix.preview") : undefined,
+      swatch: FEE_MECHANISM_SWATCH[entry.id],
+      value: (fee: Example) => fee.byMechanism.get(entry.id) ?? 0n,
+    })),
+    { key: "net", label: ui.t("vaultFee.net"), value: fee => fee.quote.gross - fee.quote.total, strong: true },
   ];
-  const destinations = accumulation.kind === "some" ? [
-    { key: "acc" as const, bps: accumulation.value, label: ui.t("vaultFee.accumulation"), hint: ui.t("vaultFee.accumulationHint") },
-    { key: "creator" as const, bps: 10_000 - accumulation.value, label: ui.t("vaultFee.creator"), hint: ui.t("vaultFee.creatorHint") },
-  ] : [];
 
   return (
     <div className="min-w-0 space-y-5">
@@ -88,6 +99,59 @@ export function VaultFeeStep({ ui, form, onChange }: {
         ))}
       </div>
 
+      <fieldset className="min-w-0 space-y-3" aria-describedby={`${id}-protocol`}>
+        <legend className="text-sm font-bold">{ui.t("vaultFee.split")}</legend>
+        <p id={`${id}-protocol`} className={cx("text-xs leading-5", TEXT_MUTED)}>{ui.t("vaultFee.protocolHint")}</p>
+
+        <section aria-labelledby={`${id}-pick`} className="space-y-2">
+          <h3 id={`${id}-pick`} className="text-xs font-bold uppercase tracking-wide">{ui.t("vaultFee.mix.pick")}</h3>
+          <p className={cx("text-xs leading-5", TEXT_MUTED)}>{ui.t("vaultFee.mix.pickHint")}</p>
+          <FeeMechanismPicker ui={ui} selected={new Set(mix.map(entry => entry.id))} onToggle={toggle} />
+        </section>
+
+        <section aria-labelledby={`${id}-weights`} className="border-t border-white/10 pt-4">
+          <h3 id={`${id}-weights`} className="text-xs font-bold uppercase tracking-wide">{ui.t("vaultFee.mix.weights")}</h3>
+          {mix.length ? (
+            <FillSplit ui={ui}
+              rows={mix.map(entry => {
+                const name = feeMechanismName(ui, entry.id);
+                return {
+                  id: entry.id, name, swatch: FEE_MECHANISM_SWATCH[entry.id],
+                  label: FEE_MECHANISM_STATUS[entry.id] === "preview" ? (
+                    <>
+                      <span className="block">{name}</span>
+                      <span className={cx("block text-xs font-normal leading-5", TEXT_MUTED)}>{ui.t("vaultFee.mix.previewRow")}</span>
+                    </>
+                  ) : name,
+                };
+              })}
+              values={mix.map(entry => entry.bps)}
+              onChange={values => setMix(mix.map((entry, i) => ({ ...entry, bps: values[i] ?? entry.bps })))}
+              mustFill
+              fillerLabel={ui.t("launch.weights.unassigned")}
+              fillerHint={ui.t("vaultFee.mix.fillerHint")}
+              locked={locked}
+              onToggleLock={key => setLocked(prev => {
+                const next = new Set(prev);
+                if (!next.delete(key)) next.add(key);
+                return next;
+              })}
+              onRemove={key => { const entry = mix.find(item => item.id === key); if (entry) toggle(entry.id); }} />
+          ) : (
+            <p role="alert" className={cx("mt-2 text-xs", TEXT_DANGER)}>{ui.t("vaultFee.mix.empty")}</p>
+          )}
+          {split.kind === "ok" && split.value.previewBps > 0 ? (
+            <p className={cx("mt-2 text-xs leading-5", TEXT_MUTED)}>
+              {ui.t("vaultFee.mix.applied", {
+                preview: `${bpsText(split.value.previewBps)}%`,
+                acc: `${bpsText(split.value.accumulationBps)}%`,
+                claim: `${bpsText(split.value.creatorClaimBps)}%`,
+              })}
+            </p>
+          ) : null}
+        </section>
+      </fieldset>
+
       <div className={cx("border border-white/10 p-3", R_CTRL)}>
         <table className="w-full text-sm">
           <caption className={cx("pb-2 text-left text-xs leading-5", TEXT_MUTED)}>{ui.t("vaultFee.example")}</caption>
@@ -99,9 +163,14 @@ export function VaultFeeStep({ ui, form, onChange }: {
             </tr>
           </thead>
           <tbody className="divide-y divide-white/[0.06]">
-            {exampleRows.map(({ label, value, strong }) => (
-              <tr key={label}>
-                <th scope="row" className={cx("py-1.5 text-left", strong ? "font-semibold" : cx("pl-3 font-normal", TEXT_MUTED))}>{label}</th>
+            {exampleRows.map(({ key, label, note, swatch, value, strong }) => (
+              <tr key={key}>
+                <th scope="row" className={cx("py-1.5 text-left", strong ? "font-semibold" : cx("pl-3 font-normal", TEXT_MUTED))}>
+                  <span className="flex items-center gap-2">
+                    {swatch ? <span aria-hidden="true" className={cx("h-2 w-2 shrink-0", swatch)} /> : null}
+                    <span>{label}{note ? <span className="ml-1.5 text-[10px] uppercase tracking-wide">· {note}</span> : null}</span>
+                  </span>
+                </th>
                 {examples.map((fee, side) => (
                   <td key={side} title={fee ? `${formatUnits(value(fee), 6)} USDC` : undefined}
                     className={cx("py-1.5 pl-3 text-right font-mono tabular-nums", strong && cx("font-bold", ACCENT_TEXT))}>
@@ -113,46 +182,6 @@ export function VaultFeeStep({ ui, form, onChange }: {
           </tbody>
         </table>
       </div>
-
-      <fieldset className="min-w-0 space-y-3" aria-describedby={`${id}-protocol`}>
-        <legend className="text-sm font-bold">{ui.t("vaultFee.split")}</legend>
-        <p id={`${id}-protocol`} className={cx("text-xs leading-5", TEXT_MUTED)}>{ui.t("vaultFee.protocolHint")}</p>
-        <PercentControl id="fusion-vault-acc" field="acc" step={5}
-          label={ui.t("vaultFee.accumulationShare")} issue={ui.t("vaultFee.err.accumulation")}
-          value={form.acc} onChange={acc => onChange({ acc })} />
-        {destinations.length ? (
-          <ul className={cx("divide-y divide-white/10 border border-white/10", R_CTRL)}>
-            {destinations.map(({ key, bps, label, hint }) => (
-              <li key={key} className="flex items-start gap-3 px-3 py-2.5">
-                <span aria-hidden="true" className={cx("mt-1 h-3 w-3 shrink-0", SPLIT_COLORS[key])} />
-                <span className="min-w-0 flex-1">
-                  <span className="block text-sm font-semibold">{label}</span>
-                  <span className={cx("mt-0.5 block text-xs leading-5", TEXT_MUTED)}>{hint}</span>
-                </span>
-                <span className="font-mono text-sm font-bold tabular-nums">{bpsText(bps)}%</span>
-              </li>
-            ))}
-          </ul>
-        ) : null}
-      </fieldset>
-
-      <section aria-labelledby={`${id}-strategies`} className="space-y-2 border-t border-white/10 pt-4">
-        <h3 id={`${id}-strategies`} className="text-sm font-bold">{ui.t("vaultFee.strategy.title")}</h3>
-        <p className={cx("text-xs leading-5", TEXT_MUTED)}>{ui.t("vaultFee.strategy.note")}</p>
-        <ul className="grid gap-2 sm:grid-cols-2">
-          {STRATEGY_PREVIEWS.map(strategy => (
-            <li key={strategy} className={cx("min-w-0 border border-dashed border-white/15 px-3 py-2.5 sm:last:col-span-2", R_CTRL)}>
-              <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
-                <span className="text-sm font-semibold">{ui.t(`vaultFee.strategy.${strategy}.name`)}</span>
-                <span className={cx("border border-white/15 px-1.5 text-[10px] font-semibold uppercase leading-4 tracking-wide", R_CTRL, TEXT_MUTED)}>
-                  {ui.t("vaultFee.strategy.unavailable")}
-                </span>
-              </div>
-              <p className={cx("mt-0.5 text-xs leading-5", TEXT_MUTED)}>{ui.t(`vaultFee.strategy.${strategy}.desc`)}</p>
-            </li>
-          ))}
-        </ul>
-      </section>
     </div>
   );
 }

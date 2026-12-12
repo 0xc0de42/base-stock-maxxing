@@ -19,17 +19,17 @@ const mod = { exports: {} as typeof import("../../../frontend/src/fusion/index/v
 new Function("require", "module", "exports", compiled.outputFiles[0].text)(createRequire(import.meta.url), mod, mod.exports);
 const { VAULT_FEE_DEFAULTS, vaultFeeExample, vaultFeeInput } = mod.exports;
 
-test("vault fee defaults are 2% to buy, 2% to sell and 70% accumulation", () => {
+test("vault fee defaults are 2% to buy, 2% to sell and a 70% accumulation, 30% creator mix", () => {
   assert.deepEqual(vaultFeeInput(VAULT_FEE_DEFAULTS), {
     kind: "ok", value: { depositPercent: "2", withdrawalPercent: "2", accumulationPercent: "70" },
   });
 });
 
 test("vault fee inputs accept each side's bounds independently and normalize the text", () => {
-  assert.deepEqual(vaultFeeInput({ buyTax: " 1.00 ", sellTax: "10", acc: "0" }), {
+  assert.deepEqual(vaultFeeInput({ buyTax: " 1.00 ", sellTax: "10", feeMix: [{ id: "creator", bps: 10_000 }] }), {
     kind: "ok", value: { depositPercent: "1", withdrawalPercent: "10", accumulationPercent: "0" },
   });
-  assert.deepEqual(vaultFeeInput({ buyTax: "2.05", sellTax: "2.5", acc: "100" }), {
+  assert.deepEqual(vaultFeeInput({ buyTax: "2.05", sellTax: "2.5", feeMix: [{ id: "acc", bps: 10_000 }] }), {
     kind: "ok", value: { depositPercent: "2.05", withdrawalPercent: "2.5", accumulationPercent: "100" },
   });
 });
@@ -39,8 +39,23 @@ test("vault fee inputs reject out-of-range, over-precise and malformed percentag
     assert.equal(vaultFeeInput({ ...VAULT_FEE_DEFAULTS, buyTax: rate }).kind, "error", `buy ${rate}`);
     assert.equal(vaultFeeInput({ ...VAULT_FEE_DEFAULTS, sellTax: rate }).kind, "error", `sell ${rate}`);
   }
-  for (const share of ["", "100.01", "101", "-1", "70.555"])
-    assert.equal(vaultFeeInput({ ...VAULT_FEE_DEFAULTS, acc: share }).kind, "error", `accumulation ${share}`);
+});
+
+test("the contract receives only the accumulation weight; preview mechanisms fold into the creator claim", () => {
+  assert.deepEqual(vaultFeeInput({ ...VAULT_FEE_DEFAULTS,
+    feeMix: [{ id: "acc", bps: 5_000 }, { id: "hyperliquid", bps: 2_000 }, { id: "creator", bps: 1_000 }, { id: "buyback", bps: 2_000 }] }), {
+    kind: "ok", value: { depositPercent: "2", withdrawalPercent: "2", accumulationPercent: "50" },
+  });
+  assert.deepEqual(vaultFeeInput({ ...VAULT_FEE_DEFAULTS, feeMix: [{ id: "avantis", bps: 10_000 }] }), {
+    kind: "ok", value: { depositPercent: "2", withdrawalPercent: "2", accumulationPercent: "0" },
+  });
+});
+
+test("vault fee inputs reject a missing, empty, unfilled or malformed mix", () => {
+  for (const feeMix of [undefined, [], [{ id: "acc", bps: 6_950 }], [{ id: "acc", bps: 7_000 }, { id: "creator", bps: 3_050 }],
+    [{ id: "acc", bps: 5_000 }, { id: "acc", bps: 5_000 }], [{ id: "acc", bps: 7_000.5 }, { id: "creator", bps: 2_999.5 }],
+    [{ id: "acc", bps: -100 }, { id: "creator", bps: 10_100 }]] as const)
+    assert.equal(vaultFeeInput({ ...VAULT_FEE_DEFAULTS, feeMix }).kind, "error", JSON.stringify(feeMix));
 });
 
 test("the fee example follows the published protocol share and divides the rest exactly", () => {

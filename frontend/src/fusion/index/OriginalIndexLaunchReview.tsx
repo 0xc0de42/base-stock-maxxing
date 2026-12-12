@@ -17,6 +17,8 @@ import { indexInputFromOriginalForm } from "./originalIndexLaunch";
 import { resolveIndexIdentity } from "./identity";
 import { LaunchReviewSummary } from "./LaunchReviewSummary";
 import { NestedVaultFeeNote,VaultFeeBreakdown } from "./VaultFeeBreakdown";
+import messages from "../i18n.json";
+import { feeMixSplit } from "./feeMechanisms";
 import { isFeeVault, VAULT_FIRST_PURCHASE, vaultFeeInput } from "./vaultFees";
 
 interface Props {
@@ -59,7 +61,7 @@ function Review({ client, form, total, account, wrongNetwork, signer, session, o
       setError("Use an HTTPS or IPFS image URL in Identity."); return;
     }
     if (fees?.kind === "error") {
-      setError("Check the buy fee, sell fee and accumulation share in the Fee step."); return;
+      setError("Check the buy fee, sell fee and net fee mix in the Fee step."); return;
     }
     setBusy(true); setError(""); setForkError(undefined); setQuote(undefined); setProgress("Quoting basket purchases…");
     void resolveIndexIdentity(input, client.manifest.chainId, controller.signal).then(resolved => {
@@ -101,8 +103,16 @@ function Review({ client, form, total, account, wrongNetwork, signer, session, o
   useEffect(() => { onAction({ run: () => void runRef.current(), disabled, busy, statusOnly }); }, [onAction, disabled, busy, statusOnly]);
   useEffect(() => () => onAction(undefined), [onAction]);
   const money = (v: bigint) => <Amount raw={v} token={{ symbol: "USDC", decimals: 6 }} />;
+  // The chosen mix is shown next to what the vault actually records, so preview mechanisms never read as connected.
+  const mix = feeVault && form.feeMix ? feeMixSplit(form.feeMix) : undefined;
+  const mixText = form.feeMix?.filter(entry => entry.bps > 0)
+    .map(entry => `${bpsText(entry.bps)}% ${messages.en[`vaultFee.mech.${entry.id}.name`]}`).join(" · ");
   const feeRows: Array<[string, string]> = fees?.kind !== "ok" ? [] : [["Buy fee", `${fees.value.depositPercent}%`], ["Sell fee", `${fees.value.withdrawalPercent}%`],
-    ["Net fee split", `${fees.value.accumulationPercent}% basket accumulation · ${bpsText(10_000 - pctToBps(fees.value.accumulationPercent))}% creator`]];
+    ...(mixText ? [["Net fee mix", mixText] as [string, string]] : []),
+    ["Recorded by the vault", `${fees.value.accumulationPercent}% basket accumulation · ${bpsText(10_000 - pctToBps(fees.value.accumulationPercent))}% creator claim`]];
+  const previewNote = mix?.kind === "ok" && mix.value.previewBps > 0 ? messages.en["vaultFee.mix.applied"]
+    .replace("{preview}", `${bpsText(mix.value.previewBps)}%`).replace("{acc}", `${bpsText(mix.value.accumulationBps)}%`)
+    .replace("{claim}", `${bpsText(mix.value.creatorClaimBps)}%`) : undefined;
   // The version 5 summary shows identity and spend above the composition, and fee terms are grouped below.
   const identityRows: Array<[string, string]> = feeVault ? [] : [["Name", form.name], ["Symbol", form.symbol.toUpperCase()], ["Maximum USDC spend", `${total} USDC`]];
   const rows: Array<[string, ReactNode]> = [...identityRows, ["Initial ownership", "100% to your wallet"],
@@ -115,6 +125,7 @@ function Review({ client, form, total, account, wrongNetwork, signer, session, o
       picks={form.picks} symbols={assetSymbols} rows={quote?.rows ?? []} />}
     <dl className="divide-y divide-white/[0.06] text-sm">{rows.map(detail)}</dl>
     {feeRows.length > 0 && <dl aria-label="Vault fee terms" className="divide-y divide-white/[0.06] border border-white/15 px-3 py-1 text-sm">{feeRows.map(detail)}</dl>}
+    {feeRows.length > 0 && previewNote && <p className="text-xs leading-5 text-[#9BA19A]">{previewNote}</p>}
     {quote?.fees && <VaultFeeBreakdown kind="create" fees={quote.fees} />}
     {quote && <NestedVaultFeeNote quote={quote} />}
     {feesMissing && <Alert tone="warning">This quote has no fee breakdown. Refresh the launch quote before launching.</Alert>}

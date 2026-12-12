@@ -1,5 +1,6 @@
 import { assetSourceSchema } from "@fusion/catalog-contracts";
 import type { Address, AssetInfo, CreateForm } from "../core";
+import { parseFeeMix } from "../index/feeMechanisms";
 import { readFusionStorage } from "../shell/storage";
 
 export const LAUNCH_DRAFT = "fusion.launch.draft.v1";
@@ -50,6 +51,8 @@ export function restoreLaunchDraft(value: unknown): StoredDraft | null {
     if (typeof value.form[field] === "string") form[field] = value.form[field];
   }
   if (typeof value.form.antiSnipe === "boolean") form.antiSnipe = value.form.antiSnipe;
+  const feeMix = parseFeeMix(value.form.feeMix);
+  if (feeMix) form.feeMix = feeMix;
   if (value.form.dividendToken === "usd" || value.form.dividendToken === "self") form.dividendToken = value.form.dividendToken;
   return { form, selectedAssets,
     ...(typeof value.total === "string" && { total: value.total }),

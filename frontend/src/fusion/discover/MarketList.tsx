@@ -7,7 +7,7 @@ import { useAssetData } from "../assets/useAssetData";
 import { assetViewQuery, type AssetDeploymentScope } from "../assets/views";
 import { AssetDataStatus } from "../assetTable/AssetDataStatus";
 import { AssetListEdge } from "../assetTable/AssetListEdge";
-import { blockedText, creatorTitle, executionText, metricCell, rowAddress, rowDeploymentAddress, rowImage, typeSourceText } from "../assetTable/cells";
+import { blockedText, creatorTitle, metricCell, rowAddress, rowDeploymentAddress, rowImage, typeSourceText } from "../assetTable/cells";
 import { assetColumns, columnLabelKey, metricColumns } from "../assetTable/columns";
 import { MetricValue } from "../assetTable/MetricValue";
 import { DISCOVER_DEFAULT_SORT, discoverSorts, type AssetSort } from "../assetTable/sorts";
@@ -79,7 +79,6 @@ export function MarketList({ ctx, deployment, scope, favs, toggleFav, view, setV
     ...(sort !== DISCOVER_DEFAULT_SORT ? [{ key: "sort", label: ui.t(`table.sort.${sort}`), clear: () => setSort(DISCOVER_DEFAULT_SORT) }] : []),
   ];
   const clearAll = () => { setSearch(""); setSort(DISCOVER_DEFAULT_SORT); };
-  const fork = buffered.length ? executionText(ui, buffered[0]) : undefined;
   const nowMs = ctx.now * 1000;
 
   const buyBtn = (row: AssetRow, size: "row" | "card") => {
@@ -188,9 +187,6 @@ export function MarketList({ ctx, deployment, scope, favs, toggleFav, view, setV
       ) : null}
 
       <AssetDataStatus ui={ui} data={data} className="px-4 pt-3" />
-      <p className="px-4 py-2 font-mono text-xs text-neutral-400">
-        {fork ? `${fork} · ` : ""}{ui.t("table.capNote")} {ui.t("table.legend")}
-      </p>
       {scope === "favorites" && favs.size > rows.length && !loading ? (
         <p className="px-4 pb-2 text-xs text-[#9BA19A]">{ui.t("table.favorites.partial", { found: rows.length, total: favs.size })}</p>
       ) : null}
