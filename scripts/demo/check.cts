@@ -4,10 +4,10 @@ import assert = require("node:assert/strict");
 import fs = require("node:fs");
 import { createHash } from "node:crypto";
 import { parseIndexDeployment } from "../../packages/fusion-read/src/indexDeployment";
-import { JsonRpcProvider, Contract, parseUnits, EventLog } from "ethers";
+import { JsonRpcProvider, Contract, EventLog } from "ethers";
 import path = require("node:path");
 const root = process.env.DEMO_STATE_DIR || "/demo";
-import { balances, verifyFunding } from "./funding.cts";
+import { additionalBalances, balances, canFundFirstPurchase, verifyFunding } from "./funding.cts";
 import { scenario } from "./settings.cts";
 async function main() {
   const { history, live } = scenario();
@@ -42,16 +42,21 @@ async function main() {
       JSON.parse(fs.readFileSync(path.join(root, "funding.json"), "utf8")),
     );
     const accounts = await balances(provider);
-    const funded = accounts.filter(({ balances }) =>
-      parseUnits(balances.USDC, 6) >= 5_000_000n && parseUnits(balances.ETH, 18) > 0n);
+    const funded = accounts.filter(canFundFirstPurchase);
     assert(funded.length > 0, "No demo wallet has both launch USDC and gas");
     console.log(`Verified funding for ${accounts.length} wallets. ${funded.length} can fund a first purchase.`);
+    const additionalWallets = await additionalBalances(provider);
+    for (const wallet of additionalWallets) {
+      const { USDC, ETH, WETH } = wallet.balances;
+      console.log(`${wallet.address} · ${USDC} USDC, ${ETH} ETH, ${WETH} WETH · first purchase ${wallet.canFundFirstPurchase ? "ready" : "underfunded"}`);
+    }
     fs.writeFileSync(
       path.join(root, "balances-current.json"),
       JSON.stringify(
         {
           capturedAt: new Date().toISOString(),
           accounts,
+          additionalWallets,
         },
         null,
         2,

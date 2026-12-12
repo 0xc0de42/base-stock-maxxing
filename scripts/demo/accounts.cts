@@ -51,10 +51,8 @@ export function accounts(): DemoAccount[] {
 
 /** Additional user wallets funded on fresh local preset creation. No private keys. */
 export const additionalSeedWallets = [
-  {
-    address: "0x75F3599f7ED686FE87C5E2e30C86d0578D2A7016",
-    usdc: "10000",
-    eth: "100",
-    weth: "10",
-  },
-] as const;
+  "0x75F3599f7ED686FE87C5E2e30C86d0578D2A7016",
+  "0xB64c94312De7Ff21FBb7f323Bfc3d9f1A6A3f1cE",
+  "0xe716a4894a5558140c3E3FdE2772AE71A69aAB9e",
+  "0x0cdf9fa9934aC2F8615d2ccD2b65A9968a275C1b",
+].map(address => ({ address, usdc: "10000", eth: "100", weth: "10" } as const));

@@ -4,9 +4,17 @@ import test = require("node:test");
 import assert = require("node:assert/strict");
 import { accounts } from "../../../scripts/demo/accounts.cts";
 import {
+  canFundFirstPurchase,
   validateAccounts,
   verifyFunding,
 } from "../../../scripts/demo/funding.cts";
+test("first purchase requires the full USDC maximum and native gas even with WETH", () => {
+  const ready = (USDC: string, ETH: string) =>
+    canFundFirstPurchase({ balances: { USDC, ETH, WETH: "10" } });
+  assert.equal(ready("4.999999", "100"), false);
+  assert.equal(ready("10000", "0"), false);
+  assert.equal(ready("5", "1"), true);
+});
 test("funding rejects an existing random-account demo or fewer than 20 wallets", async () => {
   const wallets = accounts().map((a) => a.address);
   for (const actual of [

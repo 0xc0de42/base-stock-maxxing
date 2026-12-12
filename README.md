@@ -40,9 +40,10 @@ npm run demo:preset -- stop
 
 Open **http://localhost:3000**. The wallet RPC is **http://127.0.0.1:8545**
 on chain 31337. A new project starts with 20 funded public test wallets and
-96 minted portfolios. Fresh presets also fund wallet
-`0x75F3599f7ED686FE87C5E2e30C86d0578D2A7016` with 10,000 USDC, 100 ETH
-and 10 WETH. Additional wallets are configured in `scripts/demo/accounts.cts`.
+96 minted portfolios. Fresh presets also fund each of the four additional wallets
+in [accounts.cts](scripts/demo/accounts.cts) with 10,000 USDC, 100 ETH and 10 WETH.
+`npm run demo:preset -- verify` reports each additional wallet's current balances
+and whether it has 5 USDC and ETH for gas.
 Existing presets retain their balances without automatic refills. Use account 1 for an interactive wallet or accounts
 2 and 3 to inspect the creator and buyer holdings. Never send real funds
 to these public accounts. Connecting a wallet still requires your approval.

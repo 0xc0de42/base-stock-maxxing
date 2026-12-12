@@ -74,19 +74,33 @@ async function prepareAccounts(provider: CodeProvider) {
   }
   return initialization;
 }
+async function walletBalances(provider: JsonRpcProvider, address: string): Promise<Record<string, string>> {
+  const balance: Record<string, string> = {};
+  for (const [symbol, asset] of assetEntries) {
+    const raw = asset.address
+      ? await new Contract(asset.address, abi, provider).balanceOf(address)
+      : await provider.getBalance(address);
+    balance[symbol] = formatUnits(raw, asset.decimals);
+  }
+  return balance;
+}
 async function balances(provider: JsonRpcProvider): Promise<FundedAccount[]> {
   const result = [];
   for (const account of await validateAccounts(provider)) {
-    const balance: Record<string, string> = {};
-    for (const [symbol, asset] of assetEntries) {
-      const raw = asset.address
-        ? await new Contract(asset.address, abi, provider).balanceOf(
-            account.address,
-          )
-        : await provider.getBalance(account.address);
-      balance[symbol] = formatUnits(raw, asset.decimals);
-    }
-    result.push({ ...account, balances: balance });
+    result.push({ ...account, balances: await walletBalances(provider, account.address) });
+  }
+  return result;
+}
+
+export function canFundFirstPurchase({ balances }: { balances: Record<string, string> }): boolean {
+  return parseUnits(balances.USDC, 6) >= 5_000_000n && parseUnits(balances.ETH, 18) > 0n;
+}
+
+export async function additionalBalances(provider: JsonRpcProvider) {
+  const result = [];
+  for (const { address } of additionalSeedWallets) {
+    const balances = await walletBalances(provider, address);
+    result.push({ address, balances, canFundFirstPurchase: canFundFirstPurchase({ balances }) });
   }
   return result;
 }

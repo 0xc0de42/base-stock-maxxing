@@ -30,6 +30,13 @@
     },
     {
       "file": "funding.test",
+      "name": "first purchase requires the full USDC maximum and native gas even with WETH",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "funding.test",
       "name": "funding rejects an existing random-account demo or fewer than 20 wallets",
       "nesting": 0,
       "skip": false,
