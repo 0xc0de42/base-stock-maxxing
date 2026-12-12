@@ -1,58 +1,95 @@
 import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, rmdirSync } from "node:fs";
+import { parseEnv } from "node:util";
+import { parseBasePin } from "../../packages/fusion-read/src/baseFork";
 import { prepareBaseAnvil } from "./base-anvil.cts";
+import { forkMode } from "./fork-lifecycle.cts";
 import { integer } from "./settings.cts";
 
 const action = process.argv[2] ?? "start";
 const project = process.env.FUSION_PRESET_PROJECT ?? "fusion-demo-indexed";
+const checkpoint = process.argv[3];
 if (!/^fusion-demo-indexed(?:-[a-z0-9-]+)?$/.test(project) ||
-    !["start", "verify", "stop"].includes(action) || process.argv.length > 3) {
-  console.error("Use demo:preset [start|verify|stop] and a fusion-demo-indexed project.");
+    !["start", "restart", "resume", "restore", "verify", "stop"].includes(action) ||
+    (action === "restore" ? process.argv.length !== 4 || !/^\d{13}$/.test(checkpoint) : process.argv.length > 3)) {
+  console.error("Use demo:preset [start|restart|resume|restore <checkpoint>|verify|stop] and a fusion-demo-indexed project.");
   process.exit(1);
 }
-const appPort = integer(process.env.DEMO_APP_PORT ?? "3000", "DEMO_APP_PORT", 1024, 65535);
-const rpcPort = integer(process.env.DEMO_RPC_PORT ?? "8545", "DEMO_RPC_PORT", 1024, 65535);
+const settings = existsSync(".env") ? parseEnv(readFileSync(".env", "utf8")) : {};
+const mode = forkMode(action === "resume" || action === "restore" ? "resume" : process.env.FORK_MODE ?? settings.FORK_MODE);
+if (mode.kind === "error" && action !== "stop" && action !== "verify") {
+  console.error("FORK_MODE must be fresh or resume.");
+  process.exit(1);
+}
+const appPort = integer(process.env.DEMO_APP_PORT ?? settings.DEMO_APP_PORT ?? "3000", "DEMO_APP_PORT", 1024, 65535);
+const rpcPort = integer(process.env.DEMO_RPC_PORT ?? settings.DEMO_RPC_PORT ?? "8545", "DEMO_RPC_PORT", 1024, 65535);
 const origin = `http://127.0.0.1:${appPort}`;
 const files = ["compose.yaml", "docker/demo-vault.compose.yaml", "docker/demo-base.compose.yaml",
   "docker/demo-indexed.compose.yaml", "docker/demo-preset.compose.yaml"];
 function compose(...args: string[]) {
-  const inspect = args[0] === "exec";
+  const capture = args.at(-1) === "select-fork";
   const result = spawnSync("docker", ["compose", "-p", project, ...files.flatMap(file => ["-f", file]), ...args], {
-    stdio: inspect ? ["ignore", "pipe", "inherit"] : "inherit", encoding: "utf8",
+    stdio: capture ? ["ignore", "pipe", "inherit"] : "inherit", encoding: "utf8",
     env: { ...process.env, DEMO_APP_PORT: String(appPort), DEMO_RPC_PORT: String(rpcPort),
       DEMO_LIVE_COUNT: "0", DEMO_VAULT_MANIFEST: "/demo/indexed.json", FUSION_IDENTITY_ORIGIN: origin },
   });
-  if (result.error) console.error(result.error.message);
-  if (result.status !== 0) process.exit(result.status ?? 1);
+  if (result.error) throw result.error;
+  if (result.status !== 0) throw new Error("Compose " + args[0] + " failed.");
   return result.stdout?.trim();
 }
 
-if (action === "stop") {
+function stop() {
   compose("stop", "frontend", "backend");
   compose("stop", "anvil");
-} else {
+}
+
+function runPreset() {
+  if (action === "stop") return stop();
   const run = ["run", "--rm", "--no-deps", "-T"];
-  if (action === "start") {
+  if (action === "verify") {
+    compose(...run, "bootstrap", "node", "node_modules/.cache/fusion-demo/bootstrap.cjs", "--verify");
+  } else {
     prepareBaseAnvil();
     compose("build", "bootstrap");
+    const runtime = [...run, "anvil", "node", "/app/scripts/demo/runtime.cts"];
+    const fresh = mode.kind === "ok" && mode.value === "fresh";
+    const prepare = [...runtime, "prepare-fork"];
+    if (fresh) {
+      // Do not interrupt the existing stack if the upstream is unavailable.
+      const pin = parseBasePin(JSON.parse(compose(...runtime, "select-fork") ?? "null"));
+      if (pin.kind === "error") throw new Error("Invalid finalized Base snapshot.");
+      prepare.push("fresh", JSON.stringify(pin.value));
+    } else if (action === "restore") prepare.push("restore", checkpoint);
+    else prepare.push("resume");
+    stop();
+    compose(...prepare);
     const up = ["up", "-d", "--no-build", "--no-deps", "--wait"];
-    const startNode = () => compose(...up, "--wait-timeout", "720", "--no-recreate", "anvil");
-    startNode();
-    const fresh = compose("exec", "-T", "anvil", "node", "-e",
-      'console.log(require("node:fs").existsSync("/demo/bootstrap.json") ? "existing" : "fresh")') === "fresh";
+    compose(...up, "--wait-timeout", "720", "--force-recreate", "anvil");
     compose(...run, "bootstrap");
-    compose(...up, "--wait-timeout", "180", "backend", "frontend");
+    compose(...up, "--wait-timeout", "180", "--force-recreate", "backend", "frontend");
     compose(...run, "populate");
     if (fresh) {
-      // Checkpoint the seeded journal on shutdown and verify its restoration.
       console.log("Checkpointing the new preset and verifying the saved fork.");
-      compose("stop", "frontend", "backend");
-      compose("stop", "anvil");
-      startNode();
+      stop();
+      compose(...up, "--wait-timeout", "720", "--no-recreate", "anvil");
       compose(...up, "--wait-timeout", "180", "backend", "frontend");
     }
-  } else {
-    compose(...run, "bootstrap", "node", "node_modules/.cache/fusion-demo/bootstrap.cjs", "--verify");
   }
   compose(...run, "populate", "node", "/app/scripts/demo/check.cts");
   console.log(`Preset ready at http://localhost:${appPort} (Anvil 31337 on 127.0.0.1:${rpcPort}).`);
 }
+
+// Concurrent preset runs must never rotate a volume underneath bootstrap.
+mkdirSync(".demo-local", { recursive: true });
+const lock = ".demo-local/" + project + ".lock";
+try {
+  mkdirSync(lock);
+} catch {
+  console.error("Cannot lock " + lock + ". Check for another preset command before removing a stale lock.");
+  process.exit(1);
+}
+try { runPreset(); }
+catch (error) {
+  console.error(error instanceof Error ? error.message : "Unexpected preset failure.");
+  process.exitCode = 1;
+} finally { rmdirSync(lock); }

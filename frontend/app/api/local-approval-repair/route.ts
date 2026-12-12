@@ -1,3 +1,4 @@
+import { baseFork } from "../../../../packages/fusion-read/src/baseFork";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { isHexString } from "ethers";
@@ -31,7 +32,7 @@ export async function GET(request: Request): Promise<Response> {
     if (!validRemoval(proof) || proof.hash !== hash) return jsonResponse({ code: "INVALID_EVIDENCE" }, 409);
     const deployment = await loadApplicationDeployment();
     if (!("issuanceModel" in deployment)) return jsonResponse({ code: "NOT_LOCAL" }, 403);
-    const checked = await inspectApproval(configuredRpc(), deployment, proof, { kind: "removed", proof });
+    const checked = await inspectApproval(configuredRpc(), deployment, proof, { kind: "removed", proof }, baseFork());
     if (checked.kind === "error") return jsonResponse({ code: checked.error }, 409);
     // Return only validated fields, never arbitrary contents of an operator file.
     const removal = proof.mode === "sole-queued"

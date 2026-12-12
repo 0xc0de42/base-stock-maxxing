@@ -14,7 +14,8 @@ import { IndexClient } from "../../frontend/src/fusion/index/client";
 import { parseIndexDeployment } from "../../frontend/src/fusion/index/types";
 import { demoPortfolio } from "../../frontend/src/fusion/live/demoPopulation";
 import { asAddress } from "../../frontend/src/fusion/live/units";
-import fork from "../../contracts/config/base-fork.json";
+import { baseFork } from "../../packages/fusion-read/src/baseFork";
+const fork = baseFork();
 const repo = process.env.DEMO_REPO_ROOT || path.resolve(process.cwd(), "..");
 const { scenario } = require(path.join(repo, "scripts/demo/settings.cts"));
 const { connectFork } = require(

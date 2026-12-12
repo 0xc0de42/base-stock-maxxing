@@ -2,6 +2,7 @@
   "version": 1,
   "files": [
     "bootstrap.test",
+    "fork-lifecycle.test",
     "inventory.test",
     "local-rpc.test",
     "modules.test",
@@ -33,6 +34,41 @@
     {
       "file": "bootstrap.test",
       "name": "bootstrap reserves a persistent marker before initialization and refuses a second attempt after failure",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "fork-lifecycle.test",
+      "name": "fresh archives an entire checkpoint, resume keeps its pin and restore retrieves the earlier history",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "fork-lifecycle.test",
+      "name": "fresh resolves one finalized Base snapshot and preflights USDC at that exact number",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "fork-lifecycle.test",
+      "name": "legacy checkpoints retain their static pin and corrupt pins never silently downgrade",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "fork-lifecycle.test",
+      "name": "only fresh and resume modes are accepted, with fresh as the startup default",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "fork-lifecycle.test",
+      "name": "wrong chain, unsupported finality, conflicting headers and missing historical state fail closed",
       "nesting": 0,
       "skip": false,
       "todo": false

@@ -1,10 +1,11 @@
+import { baseFork } from "../../packages/fusion-read/src/baseFork.js";
 /**
  * Disposable funded fork only. Run once per loopback origin, with separate evidence directories.
  * LAUNCH_PAIR=1 CLAIM_LOCAL_VAULT_BROWSER_WRITES=1 FRONTEND_URL=http://127.0.0.1:13000 \
  * LOCAL_BASE_RPC_URL=http://127.0.0.1:18545 EVIDENCE_DIR=test-results/launch-pair \
  * node --import ./scripts/register.mjs tests/browser/clanker-vault.browser.mts
  */
-import fork from "../../contracts/config/base-fork.json" with { type: "json" };
+
 import { capture, checkDetail, checkImage, checkMarkets, checkMetadata, configureFees, marketRow,
   readReview, stocks, type Launched } from "../helpers/launch-pair.mts";
 import assert from "node:assert/strict";
@@ -22,6 +23,7 @@ import type { WalletListener, WalletRequest } from "../helpers/browser-globals.j
 import { catalogToken } from "../helpers/catalog-snapshot.mts";
 import { transactionEnvelope } from "../helpers/wallet-request.cts";
 
+const fork = baseFork();
 const origin = new URL(process.env.FRONTEND_URL ?? "http://127.0.0.1:13000");
 const endpoint = new URL(process.env.LOCAL_BASE_RPC_URL ?? "http://127.0.0.1:18545");
 assert(["localhost", "127.0.0.1"].includes(origin.hostname));

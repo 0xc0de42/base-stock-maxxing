@@ -1,3 +1,4 @@
+import { indexedFork } from "../../assets/indexedFork";
 import { err, hashSchema, ok } from "@fusion/catalog-contracts";
 import type { BlockRange, ClankerIndex, ClankerLaunch, IndexError, IndexResult } from "./contract";
 import { baseRpc, type BaseRpc } from "./rpc";
@@ -98,7 +99,7 @@ export function createClankerScanner(index: ClankerIndex,rpc: BaseRpc,now: () =>
 /** Only one scan can be in flight. Alternate the head, fork vicinity and historical
  * coverage. A forward tail cannot starve historical reads on range-capped providers. */
 export function startClankerWorker(index: ClankerIndex,url: string,onError: (error: IndexError) => void,
-  priorityBlock = 68_001_374): { stop(): Promise<void> } {
+  priorityBlock = indexedFork.number): { stop(): Promise<void> } {
   const scan = createClankerScanner(index,baseRpc(url));
   let stopped = false, iteration = 0, delay = 1000;
   let timer: NodeJS.Timeout | undefined;

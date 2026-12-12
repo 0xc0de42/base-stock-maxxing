@@ -25,7 +25,7 @@ for sources, refresh behavior and tests.
 
 ## Getting started
 
-### Indexed preset on localhost:13000
+### Indexed preset on localhost:3000
 
 Use Node.js 22, an amd64 Linux Docker engine with Compose v2, curl and tar.
 Set `BASE_FORK_UPSTREAM_RPC_URL` in the root `.env` to an archive-capable Base RPC.
@@ -33,10 +33,19 @@ The indexed preset downloads and verifies the pinned Base Anvil binary on first 
 
 ```sh
 npm run setup -- --preset   # Install dependencies, build and start the demo
-npm run demo:preset         # Start again with the existing data
+npm run demo:preset -- restart  # Fresh finalized Base fork by default
+npm run demo:preset -- resume   # Keep existing local trades and balances
 npm run demo:preset -- verify
 npm run demo:preset -- stop
 ```
+
+Use the preset command for intentional Docker Compose restarts. The default
+`FORK_MODE=fresh` archives the previous local chain, deploys fresh contracts,
+funds wallets and seeds portfolios. To keep the existing checkpoint on every
+start, set `FORK_MODE=resume` in .env. A plain `docker compose restart` reuses
+the selected snapshot and skips the preset launcher. A finalized snapshot can
+still predate new token launches. See the [recovery instructions](docs/architecture/CLANKER-VAULT-DEMO.md#repeatable-indexed-preset)
+before switching back to an earlier local chain.
 
 Open **http://localhost:3000**. The wallet RPC is **http://127.0.0.1:8545**
 on chain 31337. A new project starts with 20 funded public test wallets and
@@ -44,7 +53,7 @@ on chain 31337. A new project starts with 20 funded public test wallets and
 in [accounts.cts](scripts/demo/accounts.cts) with 10,000 USDC, 100 ETH and 10 WETH.
 `npm run demo:preset -- verify` reports each additional wallet's current balances
 and whether it has 5 USDC and ETH for gas.
-Existing presets retain their balances without automatic refills. Use account 1 for an interactive wallet or accounts
+Resumed presets retain their balances without automatic refills. Use account 1 for an interactive wallet or accounts
 2 and 3 to inspect the creator and buyer holdings. Never send real funds
 to these public accounts. Connecting a wallet still requires your approval.
 

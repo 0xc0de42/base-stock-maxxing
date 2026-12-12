@@ -8,7 +8,8 @@ import {
 import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { Contract, Interface, JsonRpcProvider, formatUnits } from "ethers";
-import fork from "../../contracts/config/base-fork.json";
+import { baseFork } from "../../packages/fusion-read/src/baseFork";
+const fork = baseFork();
 import stocks from "../../backend/src/catalog/cstockPools.json";
 import { VAULT_FIRST_PURCHASE } from "../../frontend/src/fusion/index/vaultFees";
 import { IndexClient } from "../../frontend/src/fusion/index/client";

@@ -4,7 +4,8 @@ import path = require("node:path");
 import { spawn } from "node:child_process";
 import { mnemonic as publicMnemonic } from "./accounts.cts";
 import { createLocalRpcServer } from "./local-rpc.cts";
-const fork = require("../../contracts/config/base-fork.json");
+import { baseFork, parseBasePin } from "../../packages/fusion-read/src/baseFork";
+import { finalizedPin, prepareFork } from "./fork-lifecycle.cts";
 import { integer, scenario } from "./settings.cts";
 const root = process.env.DEMO_STATE_DIR || "/demo";
 const rpcPort = () =>
@@ -52,7 +53,27 @@ function child(command: string, args: readonly string[]) {
 }
 async function main() {
   switch (process.argv[2]) {
+    case "select-fork": {
+      const upstream = process.env.BASE_FORK_UPSTREAM_RPC_URL;
+      if (!upstream) throw new Error("Missing Base upstream.");
+      const result = await finalizedPin((method, params) => rpc(upstream, method, params));
+      if (result.kind === "error") throw new Error("Cannot select a finalized Base fork: " + result.error);
+      console.log(JSON.stringify(result.value));
+      return;
+    }
+    case "prepare-fork": {
+      const [mode, argument] = process.argv.slice(3);
+      if (mode !== "resume" && mode !== "restore" && mode !== "fresh") throw new Error("Invalid fork mode.");
+      const parsed = mode === "fresh" ? parseBasePin(JSON.parse(argument)) : undefined;
+      if (parsed?.kind === "error") throw new Error("Invalid fork pin.");
+      const result = prepareFork(root, parsed ? { kind: "fresh", pin: parsed.value }
+        : mode === "restore" ? { kind: "restore", id: argument } : { kind: "resume" });
+      if (result.kind === "error") throw new Error("Cannot prepare preset: " + result.error);
+      console.log("Base snapshot", result.value.blockNumber, result.value.blockHash);
+      return;
+    }
     case "anvil": {
+      const fork = baseFork();
       const upstream = process.env.BASE_FORK_UPSTREAM_RPC_URL;
       if (
         !upstream ||
@@ -158,6 +179,7 @@ async function main() {
       break;
     }
     case "health-anvil": {
+      const fork = baseFork();
       const url = rpcUrl();
       if (Number(await rpc(url, "eth_chainId")) !== fork.chainId)
         throw new Error("Wrong local chain.");

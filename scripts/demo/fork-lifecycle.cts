@@ -1,0 +1,84 @@
+import { existsSync, mkdirSync, readdirSync, renameSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { err, ok, type Result } from "@fusion/catalog-contracts";
+import { baseFork, parseBasePin, type BasePin } from "../../packages/fusion-read/src/baseFork";
+import defaults from "../../contracts/config/base-fork.json";
+
+export type ForkMode = "fresh" | "resume";
+export function forkMode(input: unknown): Result<ForkMode, "INVALID_FORK_MODE"> {
+  if (input === undefined || input === "fresh") return ok("fresh");
+  if (input === "resume") return ok("resume");
+  return err("INVALID_FORK_MODE");
+}
+
+type Read = (method: string, params: unknown[]) => Promise<unknown>;
+/** Use a single finalized number throughout bootstrap. Verify the upstream
+ * actually serves the state at that height before touching a saved demo. */
+export async function finalizedPin(read: Read): Promise<Result<BasePin,
+    "WRONG_NETWORK" | "INVALID_BASE_PIN" | "FORK_STATE_UNAVAILABLE" | "RPC_UNAVAILABLE">> {
+  try {
+    if (await read("eth_chainId", []) !== "0x2105") return err("WRONG_NETWORK");
+    const block = await read("eth_getBlockByNumber", ["finalized", false]);
+    if (!block || typeof block !== "object" || !("number" in block) || !("hash" in block) ||
+        typeof block.number !== "string" || !/^0x[1-9a-f][0-9a-f]*$/i.test(block.number)) return err("INVALID_BASE_PIN");
+    const parsed = parseBasePin({ chainId: 8453, blockNumber: Number(block.number), blockHash: block.hash });
+    if (parsed.kind === "error") return parsed;
+    const canonical = await read("eth_getBlockByNumber", [block.number, false]);
+    if (!canonical || typeof canonical !== "object" || !("hash" in canonical) || !("number" in canonical)
+        || canonical.hash !== block.hash || canonical.number !== block.number) return err("INVALID_BASE_PIN");
+    const code = await read("eth_getCode", [defaults.settlementToken, block.number]);
+    if (typeof code !== "string" || !/^0x(?:[a-f0-9]{2})+$/i.test(code)) return err("FORK_STATE_UNAVAILABLE");
+    const decimals = await read("eth_call", [{ to: defaults.settlementToken, data: "0x313ce567" }, block.number]);
+    if (typeof decimals !== "string" || !/^0x0{63}6$/i.test(decimals)) return err("FORK_STATE_UNAVAILABLE");
+    return parsed;
+  } catch { return err("RPC_UNAVAILABLE"); }
+}
+
+const pinFile = "fork.json";
+const backups = "checkpoints";
+function entries(root: string) {
+  return readdirSync(root).filter(name => name !== backups);
+}
+
+/** Only run with the project stopped. Same-volume renames keep large Anvil
+ * checkpoints intact without copying or overwriting prior generations. */
+function archive(root: string) {
+  const files = entries(root);
+  if (!files.length) return;
+  let id = Date.now();
+  while (existsSync(join(root, backups, String(id)))) id++;
+  const directory = join(root, backups, String(id));
+  mkdirSync(join(root, backups), { recursive: true });
+  mkdirSync(directory);
+  console.log("Saving previous demo in /demo/checkpoints/" + id);
+  for (const name of files) renameSync(join(root, name), join(directory, name));
+  console.log("Recover with npm run demo:preset -- restore " + id);
+}
+
+export function prepareFork(root: string, operation: { kind: "fresh"; pin: BasePin } | { kind: "resume" }
+    | { kind: "restore"; id: string }): Result<BasePin, "MISSING_CHECKPOINT" | "INVALID_BASE_PIN" | "CHECKPOINT_IO"> {
+  try {
+    const file = join(root, pinFile);
+    if (operation.kind === "fresh") {
+      const parsed = parseBasePin(operation.pin);
+      if (parsed.kind === "error") return parsed;
+      archive(root);
+      writeFileSync(file, JSON.stringify(parsed.value) + "\n", { flag: "wx", flush: true });
+      return parsed;
+    }
+    if (operation.kind === "restore" && !/^\d{13}$/.test(operation.id)) return err("MISSING_CHECKPOINT");
+    const source = operation.kind === "restore" ? join(root, backups, operation.id) : root;
+    if (!["chain/state.json", "chain/mnemonic", "bootstrap.json", "indexed.json", "funding.json"].every(
+      name => existsSync(join(source, name)))) return err("MISSING_CHECKPOINT");
+    const stored = join(source, pinFile);
+    // Original indexed volumes used a fixed block and predate the pin file.
+    const fork = existsSync(stored) ? baseFork(stored) : defaults;
+    const pin: BasePin = { chainId: 8453, blockNumber: fork.blockNumber, blockHash: fork.blockHash };
+    if (operation.kind === "restore") {
+      archive(root);
+      for (const name of entries(source)) renameSync(join(source, name), join(root, name));
+    }
+    if (!existsSync(file)) writeFileSync(file, JSON.stringify(pin) + "\n", { flag: "wx", flush: true });
+    return ok(pin);
+  } catch { return err("CHECKPOINT_IO"); }
+}

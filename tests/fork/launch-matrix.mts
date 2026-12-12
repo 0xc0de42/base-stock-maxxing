@@ -6,7 +6,8 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { Contract, Interface, JsonRpcProvider, type TransactionReceipt } from "ethers";
-import fork from "../../contracts/config/base-fork.json" with { type: "json" };
+import { baseFork } from "../../packages/fusion-read/src/baseFork.js";
+const fork = baseFork();
 import stocks from "../../backend/src/catalog/cstockPools.json" with { type: "json" };
 import { checkIndexBasketEligibility } from "../../frontend/src/fusion/index/basketEligibility.js";
 import { IndexClient } from "../../frontend/src/fusion/index/client.js";

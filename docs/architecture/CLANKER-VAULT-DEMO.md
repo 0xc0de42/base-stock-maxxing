@@ -1,7 +1,7 @@
 # Clanker Vault local demo
 
-The Clanker Vault demo uses the funded local Anvil fork of Base block
-68,001,374. Its deployment script verifies the fork identity and refuses to
+The original fixed-route Clanker Vault demo uses Base block 68,001,374.
+The indexed preset below selects its own Base snapshot. Its deployment script verifies the fork identity and refuses to
 overwrite a manifest. The initial fixed-route deployment configures USOV and seeds two
 USOV/USDC vaults and a parent holding shares from both. Wallets settle buys and
 sells in USDC. The expanded deployment uses a Base-compatible node for native cStocks.
@@ -101,6 +101,43 @@ the project name explicitly to Compose, overriding `COMPOSE_PROJECT_NAME`.
 On the first start it fetches the Linux amd64 Base Anvil
 release below if missing and verifies the archive and executable checksums.
 
+### Starting and restoring snapshots
+
+`npm run demo:preset`, `npm run demo:preset -- start` and
+`npm run demo:preset -- restart` run the full Docker Compose workflow. Set
+`FORK_MODE` in .env or export it in the shell, which takes precedence.
+
+| Mode | Startup |
+| --- | --- |
+| `fresh` (default) | Resolve Base’s finalized block, verify its hash by number and check USDC state before stopping the running stack. Save the previous chain and create a new deployment. |
+| `resume` | Require an existing saved deployment and use its original pin, accounts, journal and balances. An empty volume is an error. |
+
+Use `npm run demo:preset -- resume` for a one-off resume. Allow outstanding
+wallet operations to settle before intentionally replacing a chain. A fresh
+deployment has a separate transaction history. Reload the application before
+reviewing new transactions. The selected block stays fixed for the run.
+Finality can lag the live token catalog, and repeated fresh starts can select
+the same block until finality advances.
+
+The launcher stops web services, then Anvil so the node writes its checkpoint.
+It moves the previous contents of the state volume into
+`/demo/checkpoints/<id>` and prints the recovery command. Use
+`npm run demo:preset -- restore <id>` with the original project and scenario
+settings to switch back. This archives the current state before moving the
+selected checkpoint back into place. The shared artwork volume and canonical
+Base index remain in place. Local factory checkpoints are revalidated on read.
+Backups remain on disk in the same volume and can be large. Keep an independent
+backup of important volumes. Never commit or share the funding files.
+
+All services read the verified Base number and hash from `/demo/fork.json`.
+The first resume of a pre-upgrade preset records the legacy block 68,001,374
+and verifies it against the node. Container restarts, crash recovery and the
+internal checkpoint restart reuse this pin. A bare `docker compose restart`
+cannot run the launcher’s preflight, archive and one-shot jobs. Use the preset
+command to refresh. Concurrent launches from this checkout share a per-project
+lock. After a forced interruption, check for running jobs before removing
+a stale `.demo-local/<project>.lock` directory.
+
 Before starting Anvil, the runtime checks Base chain 8453, the pinned block
 hash, USDC bytecode and a historical `decimals()` call returning 6. A provider
 that serves headers alone fails this check. Anvil uses a 4.5-second upstream
@@ -141,7 +178,7 @@ To save later trades, stop with `npm run demo:preset -- stop` and wait for Anvil
 A crash or forced stop can lose transactions since the last checkpoint.
 The Clanker index can continue filling while portfolios are visible.
 
-Startup preserves the running node and volumes. It validates the fork,
+Resume validates the fork,
 deployment, accounts and funding before starting the app. Completed seed
 receipts are replayed from the journal without minting or refilling wallets.
 On a previously upgraded fork the active manifest must name the original
@@ -151,15 +188,10 @@ receipts, supply, artwork, and the shared wallet and app head. It records
 current balances in `/demo/balances-current.json` and reports USDC, ETH,
 WETH and first-purchase readiness for each configured additional wallet.
 
-The preset starts Anvil with `--no-recreate`. Rebuilding the app or restarting
-an existing container retains its original node image, arguments and provider
-configuration. Older containers therefore keep their previous timeout and
-healthcheck settings. To test a replacement runtime or archive provider, use a new
-project on unused ports. If you need existing trades, use a consistent,
-independent copy of the saved state, metadata and catalog volumes. Check the
-copied head hash, factory history and receipts against the source checkpoint
-before signing. See [fork replacement](SOURCE-REFRESH.md#fork-replacement)
-for how catalog readers handle a changed deployment.
+The launcher recreates the stopped node with the rebuilt image and current
+upstream settings. The post-seeding checkpoint check restarts that same
+container. See [fork replacement](SOURCE-REFRESH.md#fork-replacement) for
+how catalog readers handle a changed deployment.
 
 If the provider hits a quota, restore archive access before retrying.
 A pending bootstrap marker, missing chain state, mismatched scenario or
@@ -190,6 +222,9 @@ The subshell keeps the test settings separate from the regular demo.
   echo "$FUSION_PRESET_PROJECT"
   npm run demo:preset
   npm run demo:preset -- verify
+  mkdir -p "$EVIDENCE_DIR"
+  export FUSION_BASE_FORK_FILE="$EVIDENCE_DIR/fork.json"
+  docker cp "$FUSION_PRESET_PROJECT-anvil-1:/demo/fork.json" "$FUSION_BASE_FORK_FILE"
   LAUNCH_PAIR=1 CLAIM_LOCAL_VAULT_BROWSER_WRITES=1 \
     node --import ./scripts/register.mjs tests/browser/clanker-vault.browser.mts
   npm run demo:preset -- stop

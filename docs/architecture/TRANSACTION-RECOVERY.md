@@ -69,7 +69,7 @@ docker compose -p "${FUSION_PRESET_PROJECT:-fusion-demo-indexed}" \
 ```
 
 The CLI uses the preset's direct loopback RPC and `/demo/indexed.json`. It checks
-Anvil chain 31337, pinned Base block 68,001,374 and its hash, the deployment
+Anvil chain 31337, the saved Base pin in `/demo/fork.json` and its hash, the deployment
 anchor, factory code, the receipt and transaction lookups, both pool sections
 and their combined count. It requires a nonce above the next pending nonce,
 zero ETH and exactly 5 USDC approved to the active factory. The `--drop` mode

@@ -11,7 +11,8 @@ import type {
   DeploymentReceipt,
 } from "./deployment-types.cts";
 type Getter = [string, string, unknown, string[]?];
-const fork = require("../../contracts/config/base-fork.json");
+import { baseFork } from "../../packages/fusion-read/src/baseFork";
+const fork = baseFork();
 const stable = require("../../frontend/config/base-usdt-route.json");
 import { reviewedHooks } from "./deployment-policy.cts";
 

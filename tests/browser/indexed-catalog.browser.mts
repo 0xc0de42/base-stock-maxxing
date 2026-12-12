@@ -1,9 +1,11 @@
+import { baseFork } from "../../packages/fusion-read/src/baseFork.js";
 /** Read-only check against the indexed Base demo with a partial backfill. */
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { chromium, expect } from "@playwright/test";
 import { browserPage } from "../helpers/browser-runtime.cts";
 
+const fork = baseFork();
 const origin = new URL(process.env.FRONTEND_URL ?? "http://127.0.0.1:13000");
 assert.equal(origin.href, `http://127.0.0.1:${origin.port}/`);
 const directory = process.env.EVIDENCE_DIR ?? "test-results/asset-catalog";
@@ -77,7 +79,7 @@ try {
   await capture("scroll");
   await writeFile(`${directory}/indexed-scroll.json`, JSON.stringify({ coverage: await coverage.innerText(), first151 }, null, 2));
 
-  // Two noice launches on opposite sides of Base fork block 68,001,374.
+  // Only expect an absent contract for launches after this run’s Base pin.
   const search = picker.getByLabel("Search assets");
   for (const [block, address] of [
     [69_424_947, "0xb69f7d1e146d20dbd38a4503d35bd1b89270cccc"],
@@ -88,7 +90,7 @@ try {
     await expect(rows).toHaveAttribute("data-row-key", new RegExp(`^${address}$`, "i"), { timeout: 30_000 });
     await expect(rows).toContainText("noice");
     await capture(`noice-${block}`);
-    if (block > 68_001_374) {
+    if (block > fork.blockNumber) {
       await rows.click();
       const routes = page.getByLabel("Selected asset funding routes");
       await expect(routes).toContainText(/Unavailable on this fork snapshot|unavailable at the local Base fork/i,

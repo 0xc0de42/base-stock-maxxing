@@ -1,3 +1,4 @@
+import { baseFork } from "../../packages/fusion-read/src/baseFork";
 import { open, readFile, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { err, ok, type Result } from "@fusion/catalog-contracts";
@@ -21,8 +22,9 @@ export async function repair(args: string[], directory: string, rpc: string): Pr
   } catch {
     return err("DEPLOYMENT_UNAVAILABLE");
   }
+  const pin = baseFork();
   const mode = action === "--drop" ? "hash" : "sole-queued";
-  const before = await inspectApproval(rpc, deployment, identity, { kind: "queued", mode });
+  const before = await inspectApproval(rpc, deployment, identity, { kind: "queued", mode }, pin);
   if (before.kind === "error") return before;
 
   // Reserve a new file before the only mutation. An incomplete file never authorizes repair.
@@ -38,7 +40,7 @@ export async function repair(args: string[], directory: string, rpc: string): Pr
     // This RPC removes *all* transactions for the sender. The operator must
     // pause submissions. Never select it based on a failed hash removal.
     if (mode === "sole-queued") {
-      const repeated = await inspectApproval(rpc, deployment, identity, { kind: "queued", mode });
+      const repeated = await inspectApproval(rpc, deployment, identity, { kind: "queued", mode }, pin);
       if (repeated.kind === "error") return repeated;
       if (repeated.value.nextNonce !== before.value.nextNonce) return err("NONCE_CONFLICT");
       if (repeated.value.blockNumber !== before.value.blockNumber || repeated.value.blockHash !== before.value.blockHash
@@ -66,7 +68,7 @@ export async function repair(args: string[], directory: string, rpc: string): Pr
       if (reply.result !== null) return err("DROP_UNVERIFIED");
       proof = { ...before.value, status: "removed", mode, rpcResult: reply.result, poolBefore: 1, poolAfter: 0 };
     }
-    const after = await inspectApproval(rpc, deployment, identity, { kind: "postcheck", proof });
+    const after = await inspectApproval(rpc, deployment, identity, { kind: "postcheck", proof }, pin);
     if (after.kind === "error") return err("POSTCHECK_FAILED");
     await file.writeFile(JSON.stringify(proof) + "\n");
     await file.sync();

@@ -66,7 +66,7 @@ and share verification still runs against the current execution head.
 
 ### Fork replacement
 
-The indexed demo checks both the pinned Base block (68,001,374) and the local
+The indexed demo checks both the saved Base block from `/demo/fork.json` and the local
 factory deployment block. The Base pin identifies the source snapshot. The
 factory address and local deployment block hash identify the execution instance.
 Two forks can share the same Base pin and chain ID while having different

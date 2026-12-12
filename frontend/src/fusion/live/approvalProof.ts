@@ -111,9 +111,9 @@ type ReadMethod = "eth_chainId" | "anvil_nodeInfo" | "eth_getBlockByNumber" | "e
 
 /** Read directly from the configured loopback node. Never expose pool methods through the browser RPC. */
 export async function inspectApproval(url: string, manifest: IndexDeployment, identity: ApprovalIdentity,
-  phase: Inspection): Promise<Result<Snapshot, InspectionFailure>> {
+  phase: Inspection, pin: { blockNumber: number; blockHash: string } = fork): Promise<Result<Snapshot, InspectionFailure>> {
   if (!localRpc(url) || !validIdentity(identity) || manifest.chainId !== 31337
-    || manifest.executionVersion !== 5 || manifest.deploymentBlock <= fork.blockNumber
+    || manifest.executionVersion !== 5 || manifest.deploymentBlock <= pin.blockNumber
     || manifest.settlementToken.toLowerCase() !== fork.settlementToken.toLowerCase()) return err("NOT_LOCAL");
   const data = new Interface(["function approve(address,uint256)"])
     .encodeFunctionData("approve", [manifest.contracts.factory, 5_000_000n]);
@@ -133,7 +133,7 @@ export async function inspectApproval(url: string, manifest: IndexDeployment, id
     const blockTag = phase.kind === "queued" || (sole && phase.kind === "postcheck")
       ? "latest" : toQuantity(phase.proof.blockNumber);
     const [chain, info, base, deployment, block, code, latest, pending, receipt, tx] = await Promise.all([
-      read("eth_chainId"), read("anvil_nodeInfo"), read("eth_getBlockByNumber", toQuantity(fork.blockNumber), false),
+      read("eth_chainId"), read("anvil_nodeInfo"), read("eth_getBlockByNumber", toQuantity(pin.blockNumber), false),
       read("eth_getBlockByNumber", toQuantity(manifest.deploymentBlock), false),
       read("eth_getBlockByNumber", blockTag, false),
       read("eth_getCode", manifest.contracts.factory, "latest"),
@@ -141,11 +141,11 @@ export async function inspectApproval(url: string, manifest: IndexDeployment, id
       read("eth_getTransactionReceipt", hash), read("eth_getTransactionByHash", hash),
     ]);
     if (quantity(chain) !== 31337 || !record(info) || !record(info.forkConfig)
-      || (info.forkConfig.forkBlockNumber !== fork.blockNumber
-        && info.forkConfig.forkBlockNumber !== String(fork.blockNumber)
-        && quantity(info.forkConfig.forkBlockNumber) !== fork.blockNumber)
-      || !record(base) || base.hash !== fork.blockHash
-      || quantity(base.number) !== fork.blockNumber || !record(deployment) || !isHexString(deployment.hash, 32)
+      || (info.forkConfig.forkBlockNumber !== pin.blockNumber
+        && info.forkConfig.forkBlockNumber !== String(pin.blockNumber)
+        && quantity(info.forkConfig.forkBlockNumber) !== pin.blockNumber)
+      || !record(base) || base.hash !== pin.blockHash
+      || quantity(base.number) !== pin.blockNumber || !record(deployment) || !isHexString(deployment.hash, 32)
       || quantity(deployment.number) !== manifest.deploymentBlock || !record(block) || !isHexString(block.hash, 32)
       || !isHexString(code, true) || code === "0x") return err("WRONG_FORK");
     const blockNumber = quantity(block.number);

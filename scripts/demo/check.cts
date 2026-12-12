@@ -1,3 +1,4 @@
+import { baseFork } from "../../packages/fusion-read/src/baseFork";
 import { present } from "../lib/values.cts";
 ("use strict");
 import assert = require("node:assert/strict");
@@ -37,6 +38,13 @@ async function main() {
     new URL("/api/rpc", process.env.FRONTEND_URL).href,
   );
   try {
+    if (indexed) {
+      const pin = baseFork();
+      const [direct, proxied] = await Promise.all([provider.getBlock(pin.blockNumber), app.getBlock(pin.blockNumber)]);
+      assert.equal(direct?.hash, pin.blockHash, "Wallet Base pin mismatch");
+      assert.equal(proxied?.hash, pin.blockHash, "App Base pin mismatch");
+      console.log("Verified shared Base snapshot", pin.blockNumber, pin.blockHash);
+    }
     await verifyFunding(
       provider,
       JSON.parse(fs.readFileSync(path.join(root, "funding.json"), "utf8")),

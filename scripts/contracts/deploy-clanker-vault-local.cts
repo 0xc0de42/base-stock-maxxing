@@ -1,3 +1,4 @@
+import { asAddress } from "../../packages/fusion-read/src/readAddress";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -66,7 +67,7 @@ async function main() {
       receipts.push({ contract: name, address: present(receipt.contractAddress), ...record(name, receipt) });
       return new Contract(await result.getAddress(), artifact.abi, signer);
     }
-    const olderMarkets = expanded && !indexed ? legacyMarkets(fork.settlementToken) : [];
+    const olderMarkets = expanded && !indexed ? legacyMarkets(asAddress(fork.settlementToken)) : [];
     const stocks = expanded ? await deploy("AeroStockExecutor", [stockRegistry.factory, USDC,
       stockRegistry.pools.map(stock => stock.address), stockRegistry.pools.map(stock => stock.pool)]) : undefined;
     const market = expanded ? await deploy("FusionExecutor", [fork.native.poolManager, [fork.native.hook, v4Hook],
