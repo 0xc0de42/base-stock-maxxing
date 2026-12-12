@@ -1,303 +1,285 @@
-# Fusion portfolios on Base
+<div align="center">
 
-Fusion portfolios hold baskets of Clanker tokens, approved Coinbase cStocks and
-eligible Fusion shares. Discover lists registered portfolios. The Launch picker
-offers All, Trending, Clanker, Stocks and Fusion. A listing alone cannot establish
-whether a basket can be bought and sold on the selected deployment.
+# Fusion · Programmable indices on Base
 
-The [indexed vault demo](docs/architecture/CLANKER-VAULT-DEMO.md#indexed-local-deployment)
-extends a funded local Base fork with a persistent [Clanker index](docs/architecture/CLANKER-INDEX.md)
-and on-demand USDC route registration. It keeps earlier portfolios with their
-owning factories.
+### Build an index of tokenized stocks, community tokens and other Fusion indices.<br>Buy the whole basket with USDC and hold it as one ERC-20 token.
 
-## Coinbase cStocks in the Launch picker
+Creators choose the basket, set buy and sell fees, and split fees among
+basket reserves, creator earnings and external vault strategies.<br>
+Holders can redeem through the index vault without a separate liquidity pool
+for the share token.
 
-The Stocks tab lists 14 selected Coinbase cStocks paired with native USDC on
-Base. The [pool list](backend/src/catalog/cstockPools.json) fixes the contracts
-for Stocks, Trending and All. Trending interleaves the tickers with Clanker’s
-ranked tokens.
+**[Nested indices](#an-index-inside-an-index)** ·
+**[Tokenomics](#tokenomics)** · **[Architecture](#architecture)** ·
+**[Fee strategies](#fee-strategies)** · **[Browser walkthrough](#browser-walkthrough)**
 
-The backend fetches USD prices, 24h changes and 24h volume from DEX Screener
-for those exact Aero CL10 pools. Supply value uses the Base token supply at
-a recorded block. These are discovery metrics. The deployment still checks
-execution separately. See the [catalog guide](docs/architecture/CATALOG-SERVER.md#coinbase-cstocks)
-for sources, refresh behavior and tests.
+</div>
 
-## Getting started
+---
 
-### Indexed preset on localhost:3000
+## An index inside an index
 
-Use Node.js 22, an amd64 Linux Docker engine with Compose v2, curl and tar.
-Set `BASE_FORK_UPSTREAM_RPC_URL` in the root `.env` to an archive-capable Base RPC.
-The indexed preset downloads and verifies the pinned Base Anvil binary on first use.
+Two portfolios created manually on a local Base fork illustrate how Fusion
+indices compose. **JES** holds three Coinbase cStocks and a Clanker token.
+**WMBTC** holds JES shares alongside three assets of its own.
 
-```sh
-npm run setup -- --preset   # Install dependencies, build and start the demo
-npm run demo:preset -- restart  # Fresh finalized Base fork by default
-npm run demo:preset -- resume   # Keep existing local trades and balances
-npm run demo:preset -- verify
-npm run demo:preset -- stop
+```mermaid
+flowchart TD
+    buyer["Buyer pays USDC"] --> parent["WMBTC · Parent index"]
+    parent --> direct["AMDc · MSFTc"]
+    parent --> community["BLOOM · Display alias"]
+    parent --> child["JES · Nested index"]
+    child --> stocks["AMDc · GOOGLc · AMZNc"]
+    child --> token["noice"]
+    classDef vault fill:#16365b,color:#fff,stroke:#518fde,stroke-width:2px
+    classDef stock fill:#e2f4ff,color:#11395e,stroke:#649dc8
+    classDef social fill:#e5f8ed,color:#11472c,stroke:#52a87a
+    class parent,child vault
+    class direct,stocks stock
+    class community,token social
 ```
 
-Use the preset command for intentional Docker Compose restarts. The default
-`FORK_MODE=fresh` archives the previous local chain, deploys fresh contracts,
-funds wallets and seeds portfolios. To keep the existing checkpoint on every
-start, set `FORK_MODE=resume` in .env. A plain `docker compose restart` reuses
-the selected snapshot and skips the preset launcher. A finalized snapshot can
-still predate new token launches. See the [recovery instructions](docs/architecture/CLANKER-VAULT-DEMO.md#repeatable-indexed-preset)
-before switching back to an earlier local chain.
+> A **98.999812 USDC** purchase minted **96.099178 WMBTC** for the buyer.
+> In the same transaction, WMBTC spent **48.672813 USDC** to mint **47.025610 JES**
+> for its own vault. The buyer received one token. Both vaults collected fees.
 
-Open **http://localhost:3000**. The wallet RPC is **http://127.0.0.1:8545**
-on chain 31337. A new project starts with 20 funded public test wallets and
-96 minted portfolios. Fresh presets also fund each of the four additional wallets
-in [accounts.cts](scripts/demo/accounts.cts) with 10,000 USDC, 100 ETH and 10 WETH.
-`npm run demo:preset -- verify` reports each additional wallet's current balances
-and whether it has 5 USDC and ETH for gas.
-Resumed presets retain their balances without automatic refills. Use account 1 for an interactive wallet or accounts
-2 and 3 to inspect the creator and buyer holdings. Never send real funds
-to these public accounts. Connecting a wallet still requires your approval.
+Notice that AMDc appears twice. A WMBTC holder has direct exposure through
+WMBTC and additional exposure through JES. The two vaults keep separate
+balances, so that overlap is visible in their holdings.
 
-The [preset guide](docs/architecture/CLANKER-VAULT-DEMO.md#repeatable-indexed-preset)
-covers smaller runs, upgrades and recovery. Plain `npm run setup` only installs dependencies.
+Each index supports up to **10 direct constituents**, **one level of nesting**
+and **20 execution legs** after expanding child vaults. A parent can hold
+eligible child vaults from the same factory. The [browser walkthrough](#browser-walkthrough)
+shows how to assemble a similar index.
 
-### Earlier deposit demo with Docker Compose
+---
 
-On macOS, install Docker Desktop (Apple Silicon and Intel supported). On Linux,
-install Docker Engine and Compose v2. No host Node or Foundry is needed.
+## Tokenomics
 
-From the repository root, copy the example **only if `.env` does not exist**:
+### What one share represents
 
-```sh
-cp .env.example .env
+The vault address is also the ERC-20 token address. Each share represents a
+proportional claim on the assets and retained USDC recorded by that vault.
+
+| Action | What happens to the backing | What happens to supply |
+| --- | --- | --- |
+| Launch | The creator funds the initial basket | One share per USDC of actual basket cost after the seed fee |
+| Buy | The buyer funds a proportional slice of the assets and existing cash | The vault mints the requested shares |
+| Accumulate | Part of each trading fee stays in the vault as USDC | No additional shares are issued for the fee |
+| Reinvest | The creator can spend retained cash on the existing basket in a separate transaction | Supply stays constant |
+| Redeem | The vault sells the holder's slice and adds their share of retained cash before fees | Redeemed shares burn. The last redemption closes the vault |
+
+> [!TIP]
+> For example, if a vault has 1,000 shares outstanding and 50 USDC in retained
+> cash, each share has **0.05 USDC of cash backing** in addition to its basket
+> assets. A buyer minting 100 more shares contributes 5 USDC toward that reserve,
+> preserving the existing holders' cash per share before the new fee is credited.
+
+### Buy and sell tax
+
+The creator fixes the buy and sell rates independently at launch, from **1% to
+10%** each. The protocol receives 10% of the fee, subject to a floor of 0.5%
+and a ceiling of 1% of the gross trade. That amount comes out of the quoted fee.
+
+Consider a **100 USDC** purchase in an existing index with a **2% buy tax**.
+The creator chose to retain 40% of the net fee for shareholders, claim 10%
+and allocate 50% across three strategies.
+
+```mermaid
+flowchart TD
+    gross["100 USDC purchase"] --> backing["98.00 · Basket and existing cash"]
+    gross --> fee["2.00 · Total buy fee"]
+    fee --> protocol["0.50 · Protocol"]
+    fee --> net["1.50 · Net fee"]
+    net -->|40%| reserve["0.60 · Retained USDC"]
+    net -->|10%| creator["0.15 · Creator claim"]
+    net -->|50%| treasury["0.75 · Strategy treasury"]
+    classDef backingStyle fill:#ddf7ea,color:#124932,stroke:#40946d
+    classDef feeStyle fill:#fff4dc,color:#5a3d07,stroke:#c99a2e
+    classDef grossStyle fill:#16365b,color:#fff,stroke:#518fde,stroke-width:2px
+    class backing,reserve backingStyle
+    class fee,protocol,net,creator,treasury feeStyle
+    class gross grossStyle
 ```
 
-Set `BASE_FORK_UPSTREAM_RPC_URL` to an archive-capable Base RPC that serves the
-pinned block, then start:
+The vault holds retained cash for shareholders. The fee escrow records separate
+creator and protocol claims. When the last holder exits, they receive their
+share of previously retained cash as part of gross proceeds. The creator
+receives the portion of the final fee that would otherwise have accumulated.
+The three strategy allocations keep their usual weights on that final trade.
 
-```sh
-sh docker/demo.sh start
+Each nested vault charges its own rate on the amount routed through it. The
+[fee policy](contracts/contracts/vault/VaultFeePolicy.sol) defines rounding,
+and the [vault accounting guide](docs/architecture/CLANKER-VAULT.md) covers
+share pricing, reinvestment and closeout.
+
+---
+
+## Architecture
+
+Fusion separates market discovery from trade execution. The catalog helps
+people find assets. The wallet authorizes a specific transaction, and the
+vault enforces the user's spending cap or minimum proceeds on-chain.
+
+```mermaid
+flowchart TD
+    app["Next.js · Discover and Launch"] <-->|Asset data| catalog["Catalog service · Index and prices"]
+    app -->|Review| wallet["User wallet"]
+    wallet -->|Create| factory["Factory"]
+    factory -->|Deploy and seed| vault["Fusion vault · ERC-20 shares"]
+    wallet -->|Buy or redeem| vault
+    vault --> execution["Execution registry"]
+    execution --> stocks["Aerodrome · cStocks"]
+    execution --> tokens["Uniswap V3 / V4 · Clanker"]
+    vault -->|USDC| nested["Child Fusion vault"]
+    vault --> fees["Fee escrow"]
+    vault -->|Strategy fees| strategies["Strategy allocator"]
+    classDef core fill:#16365b,color:#fff,stroke:#518fde,stroke-width:2px
+    class vault,nested core
 ```
 
-Open **http://localhost:3000**. Startup deploys contracts, seeds 20 public test
-wallets, and creates 96 portfolios with bundled artwork. Each wallet initially
-receives **1,000 ETH, 1,000,000 USDC, 1,000,000 USDT, and 100 WETH**.
-These keys are publicly known: use them only on the disposable local fork.
+- **Discovery.** The backend combines the Clanker index, approved cStock pools
+  and registered Fusion vaults. The browser checks route eligibility separately
+  from displayed prices.
+- **Execution.** The vault buys exact asset quantities and refunds unused USDC.
+  It settles child vault shares directly in USDC. If a required trade fails or
+  exceeds the user's limits, the whole transaction reverts.
+- **Settlement.** The vault records collateral and retained cash separately
+  from fee claims. The allocator tracks each strategy's USDC balance.
+  External investments run in separate transactions.
 
-```sh
-sh docker/demo.sh verify  # After population finishes
-sh docker/demo.sh stop    # Preserve the chain and journals
+See the [catalog service](docs/architecture/CATALOG-SERVER.md),
+[market execution](docs/architecture/CLANKER-VAULT-EXECUTION.md) and
+[transaction recovery](docs/architecture/TRANSACTION-RECOVERY.md) guides.
+
+---
+
+## Fee strategies
+
+The creator sets five allocation weights that add up to 100% of the net fee.
+The factory binds those
+weights at launch, before the first purchase. Each index has
+its own allocator to track its reserves.
+Buys and sales credit the reserves immediately. An operator
+can batch small fees into larger transactions while people continue trading.
+
+```mermaid
+flowchart TD
+    net["Net fee after protocol share"] -->|40%| basket["Basket · Shareholder backing"]
+    net -->|10%| creator["Escrow · Creator claim"]
+    net -->|50%| allocator["Strategy treasury"]
+    allocator -->|20% of net fee| av["Avantis · USDC reserve"]
+    allocator -->|15% of net fee| llp["Lighter · USDC reserve"]
+    allocator -->|15% of net fee| hlp["Hyperliquid · USDC reserve"]
+    av <-->|Deposit and redeem| shares["avUSDC · Base fork"]
+    llp --> eth["CCTP burn toward Ethereum"]
+    hlp --> hyper["CCTP burn toward HyperEVM"]
+    classDef treasury fill:#16365b,color:#fff,stroke:#518fde,stroke-width:2px
+    classDef backingStyle fill:#ddf7ea,color:#124932,stroke:#40946d
+    classDef feeStyle fill:#fff4dc,color:#5a3d07,stroke:#c99a2e
+    class allocator treasury
+    class basket backingStyle
+    class creator feeStyle
 ```
 
-See [Demo setup](docs/DEMO.md) for addresses, public test keys, reports and reset
-behavior, and the Docker operations section below for ports and project volumes.
-Existing random-account demos require a fresh Compose project; preserve the old
-volumes and choose a new `COMPOSE_PROJECT_NAME` in `.env`.
+The [100 USDC purchase](#buy-and-sell-tax) generates **1.50 USDC** in net fees.
+The example column shows how that single purchase contributes to each balance.
+The last column shows a separate fork run that batched fees across trades.
 
-### Demo without Docker
+| Destination | Net fee weight | USDC per example purchase | Recorded result after batching on the fork |
+| --- | ---: | ---: | --- |
+| Basket | 40% | 0.600 | Retained cash counted in share pricing |
+| Creator | 10% | 0.150 | Creator claimed the escrow credit |
+| Avantis | 20% | 0.300 | Deposited 1.584331 USDC into avUSDC and recovered 1.582745 USDC across two redemptions |
+| Lighter LLP route | 15% | 0.225 | Initiated a 1.188248 USDC burn toward an Ethereum test receiver |
+| Hyperliquid HLP route | 15% | 0.225 | Initiated a 1.188249 USDC burn toward a HyperEVM test receiver |
 
-Install Node 22–24, npm and Anvil v1.5.1 on your PATH. Configure the same root
-`.env`, then run:
+The **20-transaction fork demonstration** also completed a purchase, a sale
+and final redemption while both transfers were outstanding. It used a USDC-only
+basket to isolate fee settlement. The contract tests
+cover nested fee allocation and venue failures separately.
 
-```sh
-npm run setup
-npm run demo:local
-```
+> [!NOTE]
+> **What the strategies own.** The treasury holds avUSDC and idle strategy cash
+> outside the basket. These balances do not enter the index's net asset value or
+> redemption proceeds. Neither creators nor shareholders can withdraw them
+> personally. Residual strategy cash remains in the treasury after closure.
 
-Ctrl+C stops the services gracefully. State remains in `.demo-local/`.
-To run alongside Compose, use different ports:
+> [!IMPORTANT]
+> **What the bridge receipts prove.** Both routes executed source burns on the
+> private fork. Destination mints, LLP and HLP positions, and return transfers
+> remain outside this demonstration.
 
-```sh
-DEMO_APP_PORT=13001 DEMO_RPC_PORT=18546 npm run demo:local
-```
+The demonstration used Base block 68,001,374. The runner writes `report.md`
+and `report.json` under `test-results/vault-strategies/<instance-id>/`.
 
-### Frontend development
+---
 
-For an existing deployment, configure `BASE_RPC_URL` and optionally
-`FUSION_DEPLOYMENT_FILE` in root `.env`, then run `npm run dev`.
-The root development commands and frontend `dev`, `build`, and `start` commands load root
-`.env`. Exported shell variables take precedence. Next.js still supports
-`frontend/.env.local` for frontend-only settings; values already supplied by the
-shell/root environment take precedence. Demo launchers set their own local RPC
-and runtime manifest explicitly. Root `dev` and `start` supervise Next.js and the
-dedicated catalog backend; root `build` builds both. The backend defaults to port
-3001 (`CATALOG_PORT`), with browser requests proxied through the frontend origin.
-See [catalog service topology](docs/architecture/CATALOG-SERVER.md).
+## Browser walkthrough
+
+The browser brings index creation, fee allocation and transaction review into
+one flow. Frontend integration is in progress. The fork runner
+reproduces the strategy transactions independently of the browser.
+
+1. **Discover an index.** Inspect its assets and any child vaults to understand
+   the full basket behind one share.
+2. **Build a basket.** In **Launch**, combine AAPLc, the Clanker token USOV and
+   the seeded Fusion index that holds NVDAc. The parent will hold shares of the
+   NVDAc index alongside its direct assets.
+3. **Set the tax.** Choose buy and sell rates independently. To follow the
+   example above, set both to 2% and assign 40% to the basket, 10% to the
+   creator, 20% to Avantis and 15% each to Lighter and Hyperliquid.
+4. **Review the launch.** Check the assets, five weights, wallet, network and
+   maximum USDC spend. The local launch cap is 5 USDC. The 100 USDC example
+   illustrates a subsequent purchase.
+5. **Buy and redeem.** Compare the shares minted with the USDC spent. On exit,
+   review the estimated proceeds after fees and the minimum amount the wallet
+   will accept.
+
+### Local environment
+
+Use Node.js 22, npm, Docker with a Linux amd64 engine and Compose, curl and tar.
+Run `npm run setup` from the repository root to install dependencies.
+The browser walkthrough and local addresses describe the integration build.
+The strategy contracts and launch scripts are pending publication.
+The launcher starts a disposable Base fork, deploys the contracts and checks the
+application's factory and route configuration against the deployment manifest.
+
+| Service | Local address |
+| --- | --- |
+| Browser | [localhost:3100](http://localhost:3100) |
+| Wallet RPC | `http://127.0.0.1:18546` on chain 31337 |
+| Independent strategy runner | `http://127.0.0.1:18545` on chain 31337 |
+
+> [!WARNING]
+> Use test funds only. The local accounts have publicly known keys. Check the
+> RPC port before signing because both forks use the same chain ID.
+
+---
 
 ## Development and checks
 
-```sh
-npm run test:frontend  # Frontend unit/regression tests
-npm run test:tooling   # Demo/tooling regression tests
-npm run repo:check    # Layout, entrypoints, documentation links and ignore rules
-npm run validate      # Contracts, frontend, local chain integration and build
-```
+Run `npm run setup` to install dependencies without starting a demo. For an
+existing deployment, configure `BASE_RPC_URL` and optionally
+`FUSION_DEPLOYMENT_FILE` in the root `.env`. Run `npm run dev` to start Next.js
+and the catalog service. The frontend proxies catalog requests to the backend,
+which defaults to port 3001.
 
-[Development and deployment](docs/DEVELOPMENT.md) covers manual deployments,
-legacy native models and wallet setup. The testing section below explains which
-checks need isolated forks, configured fixtures or a running browser app.
-
-## Repository layout
-
-| Location | Purpose |
+| Command | Coverage |
 | --- | --- |
-| `frontend/` | Next.js application, same-origin proxy and legacy API routes |
-| `backend/` | Dedicated Node.js catalog HTTP service, aggregation and caches |
-| `packages/` | Shared catalog contracts and pure provider identity/domain logic |
-| `contracts/` | Solidity, Hardhat configuration, contract tests and exported artifacts |
-| `scripts/` | Operational commands: demo, deployment, contract tooling, maintenance |
-| `tests/` | Frontend unit, browser, integration and fork tests; historical investigations |
-| `docker/` | Container build and Compose lifecycle shell commands |
-| `docs/` | Current guides, architecture, open work, migration plan and historical archive |
+| `npm run repo:check` | Repository layout, entry points, documentation links and ignore rules |
+| `npm run typecheck:tools` | TypeScript tooling |
+| `npm run test:unit` | Catalog, frontend, demo and tooling suites |
+| `npm --prefix contracts run validate` | Solidity compilation, exports, tests and contract size limits |
+| `npm run validate` | Broader validation including local chain integration and build |
+| `npm run qa:fork -- --help` | Available opt-in fork scenarios |
 
-The root package owns shared JavaScript tooling (`ethers`, `esbuild`, Playwright)
-and has its own lockfile. `npm run setup` installs all three packages. Root
-`node_modules` is now intentional; no package relies on a global installation.
-Generated results, caches, local state and secrets are ignored by Git and Docker.
+Install Chromium with `npx playwright install chromium` for browser checks.
+Keep generated receipts, screenshots and logs in the ignored `test-results/`
+directory.
 
-## Docker operations
+### Further reading
 
-Docker Desktop is supported on Apple Silicon and Intel Macs; Linux Docker
-Engine with Compose v2 is supported as well. Node, npm and Foundry run inside
-the image. The containers share Anvil's network namespace, and the published
-ports bind to loopback only.
-
-Copy `.env.example` to `.env` only when a root `.env` does not already exist.
-Set `BASE_FORK_UPSTREAM_RPC_URL` to an archive-capable Base RPC serving block
-68001374, then run:
-
-```sh
-sh docker/demo.sh start
-sh docker/demo.sh logs
-sh docker/demo.sh verify
-```
-
-The defaults are app port `3000`, RPC port `8545`, 96 historical portfolios,
-the bundled 96-image catalog, and zero additional live portfolios. Change both
-ports with `DEMO_APP_PORT` and `DEMO_RPC_PORT`. For a parallel instance use a
-new `COMPOSE_PROJECT_NAME` and, for example, ports `13000` and `18545`.
-Existing named volumes are preserved by `stop`; `reset` deletes the selected
-Compose project's disposable volumes. A successful `bootstrap` or `populate`
-service exits with code 0 while Anvil and the frontend remain running.
-
-The demo seeds 20 public development accounts with 1,000 ETH, 1,000,000 USDC,
-1,000,000 USDT and 100 WETH each. The keys are intentionally public and must
-only be used on the local fork. The population journal is resumable and refuses
-to replay uncertain transactions, changed fork blocks, or mismatched image
-catalogs. `sh docker/smoke.sh` exercises fresh startup, metadata persistence,
-asset transfers, full recreation and a no-refill fingerprint.
-
-`DEMO_HISTORY` accepts 2–1000, `DEMO_LIVE_COUNT` adds one portfolio per minute
-or accepts `continuous`, and `DEMO_LIVE_BUDGET` caps continuous mode. Large
-runs can exhaust pinned pool liquidity. `DEMO_IMAGES=none` resumes an older
-image-free journal. Images are a fixed CoinGecko pump.fun-category snapshot,
-stored under `frontend/public/demo-images/` with source metadata and SHA-256
-checksums in `frontend/config/demo-images.json`; refresh only before a new run
-with `npm --prefix frontend run demo:images`.
-
-For host mode, install Node 22–24 and Anvil v1.5.1, then run `npm run setup`
-and `npm run demo:local`. State is stored in `.demo-local/`; use separate ports
-when running beside Compose. `npm run demo:local -- verify` checks the same
-deployment, receipts, balances, journals and app/RPC head agreement.
-
-## Testing and evidence
-
-Run the checks from the repository root. For a standalone source ZIP, initialize
-a local Git repository with `git init` before running the repository checks.
-Those checks inspect tracked files and ignore rules.
-
-```sh
-npm run test:frontend
-npm run test:tooling
-npm run test:discovery
-npm run test:discover-rpc
-npm run test:recovery
-npm run test:shell
-npm run test:index-chain
-npm run repo:check
-npm run validate
-```
-
-The frontend suite covers unit and browser regressions; tooling covers demo
-funding, journals, loaders, runtime failures and test inventory. Local chain
-integration covers native Clanker and deposit-index portfolios. Fork scenarios
-are explicit opt-in checks through `npm run qa:fork -- --help`. Install Playwright browsers
-with `npx playwright install chromium` when needed. Raw screenshots, traces,
-receipts and logs belong in ignored `test-results/` or CI artifacts.
-
-The TypeScript migration uses strict `tsconfig.tools.json`, pinned Node 22–24
-support, `.mts` ESM and `.cts` CommonJS entrypoints, and the registered loader
-in `scripts/register.mjs`. The pinned provenance planner and archived
-investigations remain JavaScript by design. See
-[TypeScript migration notes](docs/maintenance/TYPESCRIPT-MIGRATION.md).
-
-The checked-in test inventories cover frontend, demo and tooling files, cases,
-skips and todos. Compatibility fixture `tests/fixtures/tooling/funding-v1.json`
-freezes the prior funding format and must not be regenerated from the current
-producer. Historical investigations under `tests/archive` are evidence only;
-extract reusable assertions into maintained fork or browser fixtures before
-reviving them. The original H0/L2 screenshots are historical UI context, not a
-current visual baseline.
-
-The historical H0/L2 capture recorded a desktop 1440×1000 and mobile 390×844
-Discover and `02 Vault` flow: hero and Community markets, wallet connection and
-Favorites, the All/Selected/Clanckr/Trending picker tabs, sortable MCap, and a
-20% KESTREL selection surviving a FERN search, Selected view and reload. It was
-captured from commit `7db961ca04a61b0ad799d8a7c38a274cca812569` with a fixed
-clock and synthetic catalog response. Reproduce it only from a detached
-historical worktree; the capture script and PNGs remain under
-`frontend/docs/ui-baseline/`.
-
-`funding-v1.json` contains twenty intentionally public Hardhat accounts, four
-decimal-string asset allocations and 62 synthetic receipt references. It is
-replayed through the production verifier with a read-only provider. A schema
-change must retain the fixture and add an explicit migration or rejection test.
-Archived investigations may depend on historical ports, wallets, ignored
-results, absolute Anvil paths or prior chain state; they are not supported as
-fresh-clone entrypoints. One archived launch-funding flow targets removed UI and
-must remain archived rather than weakening its assertions.
-
-## Architecture and roadmap
-
-See the [catalog server](docs/architecture/CATALOG-SERVER.md),
-[vault execution](docs/architecture/CLANKER-VAULT-EXECUTION.md),
-[native deployment policy](docs/architecture/clanker-only-launches.md) and
-[open work](docs/OPEN-WORK.md). Historical plans remain under `docs/archive/`.
-
-The active roadmap is organized around shared contracts, data aggregation, the
-HTTP API, wallet sessions and WebSockets, transaction preparation/tracking, and
-the UI refactor. Each screen must preserve partial data, expose retryable
-outages, bind reviews to account/chain/block, and retain transaction hashes
-across reloads. The catalog backend is now a dedicated TypeScript Node.js service
-with a typed same-origin HTTP proxy. [Load v2](docs/architecture/LOAD-V2-COMPATIBILITY.md)
-preloads discovery and picker destinations, then hydrates pending sources and
-polls revisions. [Independent source refresh](docs/architecture/SOURCE-REFRESH.md)
-separates registration from valuation. Browser transaction adapters persist a
-[journal and verify receipts during recovery](docs/architecture/TRANSACTION-RECOVERY.md); transaction preparation remains in
-the existing adapters. WebSocket transport remains future work. Codex owns
-networking and adapters, while UI component changes remain with the UI owner.
-
-The screen contract is: Discover starts with public configuration and a partial
-verified catalog; portfolio detail retains available holdings when a price is
-missing and names its snapshot block; the wizard preserves drafts during source
-outages and marks unknown eligibility; tax and review show approval requirements,
-policy changes, expiry, account and chain changes; success and activity retain
-the hash while a receipt is pending. A wallet is required only for account-bound
-actions and signing follows an explicit user action.
-
-The intended delivery order is to capture the UI/test baseline, ship catalog
-discovery through backend and picker, add revisioned updates and reconnectable
-wallet sessions, migrate one transaction flow through preparation/signing/
-tracking, then follow the UI refactor boundaries and run the full suites before
-each merge gate. Open design decisions include one verified wallet across tabs, the first-wizard tax model, whether seven-day
-change means assets-under-management or per-share performance, and stale-data
-windows per provider.
-
-## Documentation and package boundaries
-
-The four maintained README files are this root guide, [frontend/README.md](frontend/README.md),
-[backend/README.md](backend/README.md), and [contracts/README.md](contracts/README.md).
-The frontend README covers the Next.js application and live adapters. The
-backend README covers server routes, operational scripts, shared contracts and
-fork/demo tooling. The contracts README covers Solidity, Hardhat, deployment,
-native launch and accounting. Package-specific documentation stays close to
-the relevant code; shared setup and operating instructions stay here.
+- [Frontend](frontend/README.md) · [Backend](backend/README.md) · [Contracts](contracts/README.md)
+- [Catalog and pricing](docs/architecture/CATALOG-SERVER.md) · [Clanker index](docs/architecture/CLANKER-INDEX.md)
+- [Wallet transaction recovery](docs/architecture/TRANSACTION-RECOVERY.md) · [Development and deployment](docs/DEVELOPMENT.md)
