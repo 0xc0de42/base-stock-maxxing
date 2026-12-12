@@ -44,21 +44,6 @@ await forkCase(
     const { rpc, app, manifest, origin, dir, result } = qa;
     const owner = await qa.signer(2),
       mover = await qa.signer(3);
-    if (manifest.venue === "bankr") {
-      // Buy enough of the constituent for the mover's later sale to cross
-      // the slippage floor on the seeded Bankr curve.
-      const fill = await poolPurchase(qa.backend(2), {
-        account: getAddress(owner.address),
-        token: underlying,
-        amountIn: 100_000_000n,
-        slippageBps: 100,
-      });
-      const evidenceFunding = (result.funding = {
-        hash: fill.hash,
-        block: fill.blockNumber,
-        received: fill.received,
-      });
-    }
     const { launch } = await launchFixture(qa, {
       form: {
         name: "QA Slippage Basket",

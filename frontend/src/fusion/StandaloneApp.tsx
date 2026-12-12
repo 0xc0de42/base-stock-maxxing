@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { JsonRpcProvider } from "ethers";
-import { FusionLoader, FUSION_MOTION_CSS } from "./Brand";
+import { RefreshCw } from "lucide-react";
 import { FusionView, type MarketScope } from "./FusionView";
 import { LiveBackend } from "./live/backend";
 import { venueAdapter } from "./live/selectedVenue";
@@ -12,9 +12,13 @@ import { errorMessage } from "./live/units";
 import type { DeploymentConfiguration, Venue } from "./live/types";
 import { IndexClient } from "./index/client";
 import { parseIndexDeployment, type IndexDeployment } from "./index/types";
+import { isFeeVault } from "./index/vaultFees";
 import { combinedIndexHost } from "./index/combinedHost";
 import { indexOriginalHost } from "./index/originalHost";
+import { indexDeploymentHost } from "./index/deployments";
 import type { FusionRuntime } from "./ports";
+import { AppLoaderPage } from "./shell/AppLoader";
+import { Button } from "./ui/Button";
 import messages from "./i18n.json";
 
 export default function StandaloneApp() {
@@ -29,7 +33,8 @@ export default function StandaloneApp() {
       if (!response.ok) throw new Error("Unable to load deployment configuration.");
       const config = await response.json();
       if (!config.configured || !config.manifest) throw new Error(config.message || "Deployment configuration is missing.");
-      if (config.manifest.issuanceModel === "deposit") return { index: parseIndexDeployment(config.manifest), localWalletRpc: config.localWalletRpc as string | undefined };
+      if (config.manifest.issuanceModel === "deposit" || config.manifest.issuanceModel === "clanker-vault")
+        return { index: parseIndexDeployment(config.manifest), localWalletRpc: config.localWalletRpc as string | undefined };
       return { schemaVersion: 2 as const, defaultVenue: (config.defaultVenue ?? config.manifest.venue) as Venue,
         deployments: config.deployments ?? { [config.manifest.venue]: config.manifest }, indexDeployment: config.indexDeployment ? parseIndexDeployment(config.indexDeployment) : undefined, localWalletRpc: config.localWalletRpc as string | undefined };
     };
@@ -38,16 +43,21 @@ export default function StandaloneApp() {
     }).catch(cause => { if (!controller.signal.aborted) setError(errorMessage(cause)); });
     return () => controller.abort();
   }, [attempt]);
-  if (configuration && "index" in configuration) return <ConfiguredIndexApp manifest={configuration.index} localWalletRpc={configuration.localWalletRpc} />;
+  if (configuration && "index" in configuration) return <ConfiguredIndexApp manifest={configuration.index}localWalletRpc={configuration.localWalletRpc} />;
   if (configuration) return <ConfiguredApp {...configuration} />;
-  return <main className="grid min-h-screen place-items-center bg-[#070808] p-6 text-white">
-    <style>{FUSION_MOTION_CSS}</style>
-    <div className="flex max-w-md flex-col items-center gap-5 text-center">
-      <FusionLoader className="h-36 w-36" />
-      {error ? <><p role="alert">{error}</p><button type="button" onClick={() => setAttempt(value => value + 1)} className="border border-white/30 px-5 py-2">Retry loading</button></>
-        : <p role="status">Loading Fusion configuration…</p>}
-    </div>
+  return <main>
+    {error
+      ? <AppLoaderPage name={messages.en["app.name"]} state="failed" message={error}
+        action={<Button data-fusion-btn="secondary" variant="outline" onClick={() => setAttempt(value => value + 1)} className="w-full sm:w-auto">
+          <RefreshCw aria-hidden="true" className="h-4 w-4" />{messages.en["load.retry"]}
+        </Button>} />
+      : <StartupLoader />}
   </main>;
+}
+
+/** Configuration, provider and shell reads share one loader, so startup shows no blank frame or second design. */
+function StartupLoader() {
+  return <AppLoaderPage name={messages.en["app.name"]} state="loading" status={messages.en["load.loading"]} />;
 }
 
 /** The same Fusion shell and navigation, with deposit-driven transaction services. */
@@ -63,19 +73,26 @@ function ConfiguredIndexApp({ manifest, localWalletRpc }: { manifest: IndexDeplo
   }, []);
   const scope = [manifest.chainId, manifest.contracts.factory.toLowerCase(), wallet.account?.toLowerCase() || "public", wallet.chainId ?? "unknown"].join(":");
   const client = useMemo(() => provider ? new IndexClient(manifest, provider) : undefined, [manifest, provider]);
-  const backend = useMemo(() => client ? indexOriginalHost(client, scope) : undefined, [client, scope]);
+  const previousIndexClient = useMemo(() => provider && manifest.executionVersion === 5 && manifest.previousIndexDeployment
+    ? new IndexClient(manifest.previousIndexDeployment, provider) : undefined, [manifest, provider]);
+  const previousVaultClients = useMemo(() => provider
+    ? (manifest.executionVersion === 5 ? manifest.previousVaultDeployments ?? [] : []).map(deployment => new IndexClient(deployment, provider))
+    : [], [manifest, provider]);
+  const backend = useMemo(() => client ? indexDeploymentHost(client, scope, previousIndexClient, ...previousVaultClients) : undefined, [client, scope, previousIndexClient, previousVaultClients]);
   const { quickBuy, alerts, dismiss } = useListQuickBuy(manifest, provider, wallet, localWalletRpc, [], client);
-  if (!backend || !client) return null;
+  if (!backend || !client) return <StartupLoader />;
   const act = async (action: () => Promise<void>) => { try { await action(); } catch (e) { setNotice(errorMessage(e)); } };
   const runtime: FusionRuntime = {
-    backend, quickBuy, indexClient: client, indexSigner: wallet.signer, indexSession: wallet.prepareQuickBuy,
+    backend, quickBuy, indexClient: client, indexSigner: wallet.signer, indexSession: wallet.prepareQuickBuy, previousIndexClient, previousVaultClients,
     wallet: { localWalletRpc, available: wallet.available, address: wallet.account, isConnected: wallet.connected, isWrongNetwork: wallet.wrongNetwork,
       accounts: wallet.accounts, selectAccount: address => act(() => wallet.selectAccount(address)), requestAccounts: () => act(wallet.requestAccounts),
       addLocalNetwork: manifest.chainId === 31337 && localWalletRpc && wallet.available ? () => act(() => wallet.switchChain(true)) : undefined,
       connect: () => act(wallet.connect), switchChain: () => act(wallet.switchChain) },
     i18n: { locale: "en", t: (key, fallback, params) => {
       const dictionary: Record<string, string> = messages.en;
-      const copy = key === "hero.body" ? "Bring assets together in a shared vault. Choose your basket and fund it with USDC. Deposits mint proportional shares; redemptions return their backing." : dictionary[key] ?? fallback ?? key;
+      const copy = key !== "hero.body" ? dictionary[key] ?? fallback ?? key
+        : isFeeVault(client) ? "Bring assets together in a shared vault. Choose your basket and fund it with USDC. Buying mints proportional shares and selling returns USDC, each with the vault's own fee."
+        : "Bring assets together in a shared vault. Choose your basket and fund it with USDC. Deposits mint proportional shares; redemptions return their backing.";
       return Object.entries(params ?? {}).reduce((text, [name, value]) => text.replaceAll(`{${name}}`, String(value)), copy);
     } },
     notify: { success: setNotice, error: setNotice, warning: setNotice, info: setNotice },
@@ -88,9 +105,8 @@ function ConfiguredIndexApp({ manifest, localWalletRpc }: { manifest: IndexDeplo
 }
 
 function ConfiguredApp({ deployments, defaultVenue, indexDeployment, localWalletRpc }: DeploymentConfiguration & { localWalletRpc?: string }) {
-  const [selected, setSelected] = useState<Venue>(defaultVenue);
   const manifests = useMemo(() => Object.values(deployments), [deployments]);
-  const manifest = deployments[selected]!;
+  const manifest = deployments[defaultVenue]!;
   const wallet = useWallet(manifest.chainId, localWalletRpc);
   const [locale] = useState<"en" | "zh">("en");
   const marketScope = useRef<MarketScope>("all");
@@ -103,7 +119,7 @@ function ConfiguredApp({ deployments, defaultVenue, indexDeployment, localWallet
   }, []);
   const scope = [manifest.chainId, manifests.map(m => m.contracts.factory.toLowerCase()).sort().join(","), wallet.account?.toLowerCase() || "public", wallet.chainId ?? "unknown"].join(":");
   const { signer } = wallet;
-  const session = useMemo(() => ({ scope, selected }), [scope, selected]);
+  const session = useMemo(() => ({ scope }), [scope]);
   const currentSession = useRef<typeof session | null>(session);
   currentSession.current = session;
   useEffect(() => {
@@ -122,7 +138,7 @@ function ConfiguredApp({ deployments, defaultVenue, indexDeployment, localWallet
       return result;
     }, venueAdapter(deployment.venue), manifests));
   }, [manifests, provider, session, signer]);
-  const liveBackend = backends.find(b => b.manifest.venue === selected);
+  const liveBackend = backends.find(b => b.manifest.venue === defaultVenue);
   const indexClient = useMemo(() => provider && indexDeployment ? new IndexClient(indexDeployment, provider) : undefined, [provider, indexDeployment]);
   const backend = useMemo(() => {
     if (!liveBackend) return undefined;
@@ -130,7 +146,7 @@ function ConfiguredApp({ deployments, defaultVenue, indexDeployment, localWallet
     return indexClient ? combinedIndexHost(legacy, indexOriginalHost(indexClient, scope, backends)) : legacy;
   }, [liveBackend, scope, backends, indexClient]);
   const { quickBuy, alerts, dismiss } = useListQuickBuy(manifest, provider, wallet, localWalletRpc, manifests, indexClient);
-  if (!backend) return null;
+  if (!backend) return <StartupLoader />;
   const act = async (action: () => Promise<void>) => {
     try { await action(); } catch (cause) { setNotice(errorMessage(cause)); }
   };

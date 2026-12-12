@@ -154,10 +154,10 @@ function LaunchSummary({ backend, snapshot, account, form, assetSymbols, onConfi
     ["Creator allocation", review ? `${shares(review.creatorShares)} (at least ${shares(review.minCreatorShares)})` : form.creatorShares || "—"],
     ["Buy fee", `${form.buyTax}%`], ["Sell fee", `${form.sellTax}%`],
     ["Holder allocation", `${form.dividends}%`],
-    ...(backend.manifest.venue === "clanker" ? [["Dividend threshold", `${form.minHold}%`] as [string, string]] : []),
+    ["Dividend threshold", `${form.minHold}%`],
     ["Accumulation", `${form.acc}%`], ["Retirement", `${form.ret}%`],
     ["Strategy threshold", `${form.minStrategy} ${symbol}`],
-    ...(backend.manifest.venue === "clanker" ? [["Opening anti-snipe", form.antiSnipe ? "Enabled" : "Disabled"] as [string, string]] : []), ["Slippage", `${form.slippage}%`],
+    ["Opening anti-snipe", form.antiSnipe ? "Enabled" : "Disabled"], ["Slippage", `${form.slippage}%`],
   ];
   const row = (label: string, value: string, strong?: boolean) => <div key={label} className="flex justify-between gap-4 py-2">
     <dt className={strong ? "font-semibold" : undefined}>{label}</dt>

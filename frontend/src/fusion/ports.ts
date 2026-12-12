@@ -40,6 +40,11 @@ export interface FusionRuntime {
   backend: Backend;
   liveBackend?: import("./live/backend").LiveBackend;
   indexClient?: import("./index/client").IndexClient;
+  /** Earlier portfolios retain their original settlement client. Launches use indexClient. */
+  previousIndexClient?: import("./index/client").IndexClient;
+  previousVaultClients?: readonly import("./index/client").IndexClient[];
+  /** Plan B combined launch and portfolio reads. Absent in A3 runtimes. */
+  combined?: import("./combined/types").CombinedPort;
   indexSigner?: () => Promise<import("ethers").Signer>;
   indexSession?: () => Promise<{ account: Address; isCurrent(): boolean }>;
   wallet: Wallet;

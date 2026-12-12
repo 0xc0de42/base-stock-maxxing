@@ -9,7 +9,7 @@ import { assessConstituent } from "./venues/constituent";
 import { requireExecution } from "./deployment";
 import { asAddress, parseTokenAmount, requireRaw, sameAddress } from "./units";
 import { readV4SpotStates, registeredLaunchSpot, spotRatioForRoute, type SpotRatio } from "./valuation";
-import type { Address, BlockRef, ExecutionResult, ExecutionRoute, LaunchDraft, PoolKey, PreparedAction, Progress, TokenMeta, Venue } from "./types";
+import type { Address, BlockRef, ExecutionResult, ExecutionRoute, LaunchDraft, PoolKey, PreparedAction, Progress, TokenMeta } from "./types";
 
 export const originalV5FixedFields = {
   taxDays: "0", antiFarmerMinutes: "0", lp: "0", poolUsd: "0", poolShares: "0", dividendToken: "usd",
@@ -50,7 +50,7 @@ export function creatorTargets(form: CreateForm, cap: bigint) {
 }
 
 export function buildOriginalLaunch(form: CreateForm, funding: LaunchFunding, quote: TokenMeta,
-  cap: bigint, priced: PricedAsset[], venue: Venue = "clanker") {
+  cap: bigint, priced: PricedAsset[]) {
   if (!form.name.trim() || !form.symbol.trim() || Array.from(form.symbol.trim()).length > 10)
     throw new Error("Enter a name and a symbol of up to ten characters.");
   if (!/^(ipfs|https):\/\/[^\s]+$/i.test(funding.metadataURI.trim()) || funding.metadataURI.length > 2048)
@@ -81,7 +81,7 @@ export function buildOriginalLaunch(form: CreateForm, funding: LaunchFunding, qu
   if (vaultShare <= 0n || accumulation + retirement > vaultShare) throw new Error("Fee allocations must leave room for the selected vault strategies.");
   const minStrategyQuote = accumulation + retirement > 0n
     ? requireRaw(parseTokenAmount(form.minStrategy, quote.decimals), "Minimum strategy balance") : 0n;
-  const minimumHolding = venue === "clanker" && holders > 0n ? cap * parseTokenAmount(form.minHold, 4) / 1000000n : 0n;
+  const minimumHolding = holders > 0n ? cap * parseTokenAmount(form.minHold, 4) / 1000000n : 0n;
   if (minimumHolding > cap) throw new Error("Minimum dividend holding exceeds the fixed supply.");
   const slippage = funding.mode === "withQuote" ? percent(form.slippage) : 0n;
   if (slippage > BPS) throw new Error("Slippage cannot exceed 100%.");
@@ -135,7 +135,7 @@ export async function prepareOriginalLaunch(backend: LiveBackend, account: Addre
     const typedRoute: ExecutionRoute | undefined = manifest.executionVersion === 2 ? (eligibility.route ? { kind: "v4", pools: eligibility.route } : v3?.candidates[0]?.route) : undefined;
     return { token, ratio, executionRoute: eligibility.route, typedRoute };
   }));
-  const built = buildOriginalLaunch(form, funding, quote, BigInt(manifest.maxSupply), priced, manifest.venue);
+  const built = buildOriginalLaunch(form, funding, quote, BigInt(manifest.maxSupply), priced);
   if (manifest.executionVersion === 2 && funding.mode === "withQuote") {
     let quotedTotal = 0n;
     for (const row of built.rows) {

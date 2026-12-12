@@ -98,7 +98,7 @@ const meta = (address: Address, decimals: number, symbol: string) => ({
 });
 const quote = meta(q, 6, "USDC");
 const manifest = deploymentFixture({
-  venue: "bankr",
+  venue: "clanker",
   settlementToken: q,
   native: { poolManager: manager },
 });

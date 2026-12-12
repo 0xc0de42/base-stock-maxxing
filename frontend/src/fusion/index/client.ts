@@ -3,9 +3,13 @@ import { trackedOutcome, trackedTransaction } from "../live/recovery";
 import type { QuickBuyProgress } from "../live/quickBuy";
 import { requireConstituentAtSnapshot } from "../live/constituentAvailability";
 import { isForkMetadataUri } from "./identity";
-import { Contract, Interface, JsonRpcProvider, ZeroAddress, hexlify, randomBytes, solidityPacked, type Signer, type TransactionReceipt } from "ethers";
-import { INDEX_ERC20_ABI, INDEX_FACTORY_ABI, INDEX_VAULT_ABI } from "./abi";
-import type { IndexCreateInput, IndexDeployment, IndexMarket, IndexQuote } from "./types";
+import { Contract, Interface, JsonRpcProvider, ZeroAddress, formatUnits, hexlify, randomBytes, solidityPacked, type Signer, type TransactionReceipt } from "ethers";
+import { FEE_VAULT_ABI, FEE_VAULT_FACTORY_ABI, INDEX_ERC20_ABI, INDEX_FACTORY_ABI, INDEX_VAULT_ABI } from "./abi";
+import type { IndexCreateInput, IndexDeployment, IndexFeeQuote, IndexMarket, IndexQuote, IndexRoute } from "./types";
+import { readVaultRoute, VAULT_EXECUTION_ABI, vaultMarketRatio } from "../../../../packages/fusion-read/src/vaultRoutes";
+import { nestedVaultFees, vaultFeeConfig, vaultFeeQuote, vaultGross, vaultPrincipal } from "./feePolicy";
+import { VAULT_FIRST_PURCHASE } from "./vaultFees";
+import { previewBasket } from "./basketPreview";
 import type { Address, BlockRef, ExecutionRoute, TokenMeta, PoolKey } from "../live/types";
 import { asAddress, hashValue, parseTokenAmount, sameAddress } from "../live/units";
 import { decodeExecutionRoute, encodeExecutionRoute } from "../live/executionRoutes";
@@ -22,6 +26,14 @@ const V3_FACTORY = "0x33128a8fC17869897dcE68Ed026d694621f6FDfD";
 const V3_ROUTER = "0x2626664c2603336E57B271c5C0b26F421741e481";
 const WETH = "0x4200000000000000000000000000000000000006";
 const factoryInterface = new Interface(INDEX_FACTORY_ABI), vaultInterface = new Interface(INDEX_VAULT_ABI);
+const feeFactoryInterface = new Interface(FEE_VAULT_FACTORY_ABI);
+const AERO_QUOTER = "0x1dDfeC5058180C207F55BB77D95AcDd0d8227868";
+const AERO_QUOTES = ["function quoteExactInputSingleV3(address,address,uint256,uint160) returns(uint256,uint160,uint32)",
+  "function quoteExactOutputSingleV3(address,address,uint256,uint160) returns(uint256,uint160,uint32)"];
+function typedRoute(route: IndexRoute): ExecutionRoute {
+  if (route.kind !== "v3" && route.kind !== "v4") throw new Error("Route is not supported by the legacy index executor.");
+  return route;
+}
 export function parseSlippage(text: string): bigint {
   const value = parseTokenAmount(text, 2);
   if (value < 1n || value > 1000n) throw new Error("Slippage must be between 0.01% and 10%.");
@@ -56,10 +68,22 @@ export class IndexClient {
     return hashValue([this.manifest, block.number, block.hash, identity]);
   }
   constructor(readonly manifest: IndexDeployment, readonly provider: JsonRpcProvider) {}
+  private get feeEnabled() { return this.manifest.executionVersion === 5; }
+  private get creationInterface() { return this.feeEnabled ? feeFactoryInterface : factoryInterface; }
+  private vault(address: Address) { return new Contract(address, this.feeEnabled ? FEE_VAULT_ABI : INDEX_VAULT_ABI, this.provider); }
   async block(): Promise<BlockRef> {
     const b = await this.provider.getBlock("latest");
     if (!b?.hash) throw new Error("Chain block is unavailable.");
     return { number: b.number, hash: b.hash, timestamp: b.timestamp };
+  }
+  private async quoteDeadline(block: BlockRef): Promise<bigint> {
+    // A local Anvil fork only advances the canonical timestamp when it mines.
+    // The approval can mine at the pending timestamp after a long idle period.
+    if (this.feeEnabled && this.manifest.chainId === 31337) {
+      const pending = await this.provider.getBlock("pending");
+      if (pending) return BigInt(Math.max(block.timestamp, pending.timestamp) + 300);
+    }
+    return BigInt(block.timestamp + 300);
   }
   async validate(block: BlockRef): Promise<void> {
     if ((await this.provider.getNetwork()).chainId !== BigInt(this.manifest.chainId)) throw new Error("Wrong chain for this deployment.");
@@ -69,8 +93,13 @@ export class IndexClient {
   private async validateWiring(block: BlockRef): Promise<void> {
     const f = new Contract(this.manifest.contracts.factory, INDEX_FACTORY_ABI, this.provider), at = { blockTag: block.number };
     const [model, version, implementation, quote, executor] = await Promise.all([f.issuanceModel(at), f.executionVersion(at), f.implementation(at), f.settlementToken(at), f.executor(at)]);
-    if (model !== "deposit" || version !== 2n || !sameAddress(implementation, this.manifest.contracts.implementation) ||
+    if (model !== this.manifest.issuanceModel || version !== BigInt(this.manifest.executionVersion) || !sameAddress(implementation, this.manifest.contracts.implementation) ||
       !sameAddress(quote, this.manifest.settlementToken) || !sameAddress(executor, this.manifest.contracts.executor)) throw new Error("Index deployment wiring mismatch.");
+    if (this.feeEnabled) {
+      const market = new Contract(executor, VAULT_EXECUTION_ABI, this.provider);
+      if (!sameAddress(await market.settlementToken(at), quote)) throw new Error("Unexpected vault execution asset.");
+      return;
+    }
     const e = new Contract(executor, EXECUTOR_ABI, this.provider);
     const [manager, factory, router, weth] = await Promise.all([e.manager(at), e.v3Factory(at), e.v3Router(at), e.weth(at)]);
     if (!sameAddress(manager, BASE_POOL_MANAGER) || !sameAddress(factory, V3_FACTORY) || !sameAddress(router, V3_ROUTER) || !sameAddress(weth, WETH)) throw new Error("Unexpected route executor.");
@@ -96,9 +125,26 @@ export class IndexClient {
     if (decimals < 0n || decimals > 18n) throw new Error("Token decimals are unsupported.");
     return { address, name: String(name).slice(0, 200), symbol: String(symbol).slice(0, 80), decimals: Number(decimals) };
   }
-  async route(address: Address, block: BlockRef): Promise<{ route: ExecutionRoute; ratio: SpotRatio }> {
+  async isPreviousPortfolio(token: Address, block: BlockRef, factories: readonly Address[]) {
+    const registered = await Promise.all(factories.map(factory =>
+      new Contract(factory, INDEX_FACTORY_ABI, this.provider).isVault(token, { blockTag: block.number })));
+    return registered.some(value => value === true);
+  }
+  private feeRoute(address: Address, block: BlockRef) {
+    const { contracts, settlementToken } = this.manifest;
+    return readVaultRoute(this.provider, contracts.factory, contracts.executor, settlementToken, address, block);
+  }
+  async route(address: Address, block: BlockRef): Promise<{ route: IndexRoute; ratio: SpotRatio }> {
     if (sameAddress(address, this.manifest.settlementToken)) return { route: { kind: "v4", pools: [] }, ratio: { numerator: 1n, denominator: 1n } };
     await requireConstituentAtSnapshot(this.provider, this.manifest.chainId, address, block);
+    if (this.feeEnabled) {
+      const route = await this.feeRoute(address, block);
+      if (route.kind === "index" && await this.vault(address).nestingDepth({ blockTag: block.number }) !== 0n)
+        throw new Error("Only leaf vaults can be selected as constituents.");
+      const ratio = await this.ratio(address, route, block);
+      if (!ratio) throw new Error(`No approved USDC value for ${address}.`);
+      return { route, ratio };
+    }
     let route = this.manifest.assets?.find(a => sameAddress(a.address, address))?.route;
     if (!route) {
       const f = new Contract(NATIVE_FACTORY, nativeAbi.factory, this.provider), at = { blockTag: block.number };
@@ -122,22 +168,53 @@ export class IndexClient {
     if (!ratio) throw new Error(`No active price for ${address}.`);
     return { route, ratio };
   }
-  async ratio(address: Address, route: ExecutionRoute, block: BlockRef): Promise<SpotRatio | undefined> {
+  async ratio(address: Address, route: IndexRoute, block: BlockRef): Promise<SpotRatio | undefined> {
     return this.ratioReads.read(this.readKey(block, [address.toLowerCase(), route]),
       () => this.readRatio(address, route, block), value => value !== undefined);
   }
-  private async readRatio(address: Address, route: ExecutionRoute, block: BlockRef): Promise<SpotRatio | undefined> {
+  private async readRatio(address: Address, route: IndexRoute, block: BlockRef): Promise<SpotRatio | undefined> {
     if (sameAddress(address, this.manifest.settlementToken)) return { numerator: 1n, denominator: 1n };
+    if (route.kind === "index") {
+      const market = await this.market(route.address, undefined, block, false);
+      return market.backingUsdc && market.supply > 0n ? { numerator: market.supply, denominator: market.backingUsdc } : undefined;
+    }
+    if (route.kind === "aerodrome") return vaultMarketRatio(this.provider, this.manifest.settlementToken, address, route, block);
     return route.kind === "v3" ? storedV3Spot(this.provider, route, block) : spotRatioForRoute(this.manifest.settlementToken, address, route.pools,
       await readV4SpotStates(this.provider, BASE_POOL_MANAGER, route.pools, block));
   }
-  async cost(address: Address, route: ExecutionRoute, amount: bigint, block: BlockRef): Promise<bigint> {
+  async cost(address: Address, route: IndexRoute, amount: bigint, block: BlockRef): Promise<bigint> {
     if (amount <= 0n) throw new Error("Deposit is too small for one of the basket assets.");
     if (sameAddress(address, this.manifest.settlementToken)) return amount;
+    if (route.kind === "aerodrome") return (await new Contract(AERO_QUOTER, AERO_QUOTES, this.provider)
+      .quoteExactOutputSingleV3.staticCall(route.pool, this.manifest.settlementToken, amount, 0, { blockTag: block.number }))[0];
+    if (route.kind === "index") return (await this.quoteBacking(route.address, amount, block, true, false)).fees.gross;
     if (route.kind === "v4") return quoteV4BasketExactOutput(this.provider, this.manifest.settlementToken, address, route.pools, amount, block);
     const result = await quoteV3BasketCandidates(this.provider, { candidates: [{ route, pools: [], spotRatio: { numerator: 1n, denominator: 1n } }], issues: [] }, amount, block);
     if (result.status !== "available") throw new Error(`This deposit amount cannot be quoted for ${address}.`);
     return result.amountIn;
+  }
+  private async quoteBacking(address: Address, shares: bigint, block: BlockRef, deposit: boolean, allowChildren = true):
+    Promise<{ rows: IndexQuote["rows"]; fees: IndexFeeQuote; nestedFees?: IndexQuote["nestedFees"] }> {
+    const market = await this.market(address, undefined, block, allowChildren), v = this.vault(address), at = { blockTag: block.number };
+    const [amounts, cash, config] = await Promise.all([
+      deposit ? v.previewDeposit(shares, at) : v.previewRedeem(shares, at), v.previewCash(shares, deposit, at), v.fees(at),
+    ]);
+    const rows = market.holdings.map((h, i) => ({ token: h.token, route: h.route, amount: BigInt(amounts[i]) }));
+    let principal = BigInt(cash), childTotal = 0n;
+    for (const row of rows) {
+      if (row.route.kind === "index" && row.amount > 0n) {
+        const child = (await this.quoteBacking(row.route.address, row.amount, block, deposit, false)).fees;
+        childTotal += child.total;
+        principal += deposit ? child.gross : child.gross - child.total;
+      } else {
+        principal += deposit ? await this.cost(row.token.address, row.route, row.amount, block)
+          : await this.proceeds(row.token.address, row.route, row.amount, block);
+      }
+    }
+    const gross = deposit ? vaultGross(principal, config.depositRate) : principal;
+    const fee = deposit ? await v.previewFee(gross, true, at) : await v.previewExitFee(gross, shares, at);
+    const fees: IndexFeeQuote = { gross, total: fee.totalFee, protocol: fee.protocolFee, creator: fee.creatorFee, accumulation: fee.accumulationFee };
+    return { rows, fees, nestedFees: nestedVaultFees(fees, childTotal, deposit) };
   }
   private quote(value: Omit<IndexQuote, "fingerprint">): IndexQuote { return { ...value, fingerprint: quoteFingerprint(value) }; }
   async prepareCreate(account: Address, input: IndexCreateInput): Promise<IndexQuote> {
@@ -146,57 +223,84 @@ export class IndexClient {
     if (!/^(data:application\/json,|https:\/\/|ipfs:\/\/)/.test(metadataURI) && !isForkMetadataUri(metadataURI, this.manifest.chainId)) throw new Error("Unsupported metadata URI.");
     if (new TextEncoder().encode(metadataURI).length > 2048) throw new Error("Identity metadata is too long to store inline. Use a published image URL and shorten the description.");
     const picks = normalizePicks(input.picks), budget = parseTokenAmount(input.budgetUsdc, 6), slip = parseSlippage(input.slippagePercent);
+    if (this.feeEnabled && (budget !== parseTokenAmount(VAULT_FIRST_PURCHASE.budgetUsdc, 6)
+      || slip !== parseSlippage(VAULT_FIRST_PURCHASE.slippagePercent)))
+      throw new Error("Review the fixed first purchase before launching this vault.");
+    const policy = this.feeEnabled ? vaultFeeConfig(input.fees) : undefined;
     if (budget <= 0n) throw new Error("Enter a positive USDC backing budget.");
     const block = await this.block(); await this.validate(block);
-    const rows = [];
+    const rows: IndexQuote["rows"] = [];
+    const indexed = this.manifest.executionVersion === 5 && this.manifest.routePolicyVersion === 1;
+    const available = policy ? vaultPrincipal(budget, policy.depositRate) : budget;
+    // Independent quotes omit shared pool movement. Leave one basis point before checking the exact debit.
+    const principalCap = indexed && picks.length > 1 ? available * (BPS - 1n) / BPS : available;
     for (const pick of picks) {
       const token = await this.token(pick.address, block), { route, ratio } = await this.route(pick.address, block);
-      const allocated = budget * pick.weight / BPS * BPS / (BPS + slip);
+      const allocated = principalCap * pick.weight / BPS * BPS / (BPS + slip);
       rows.push({ token, route, amount: allocated * ratio.numerator / ratio.denominator });
     }
-    let estimated = 0n;
+    let estimated = 0n, childTotal = 0n;
     for (let attempt = 0; attempt < 5; attempt++) {
-      estimated = 0n;
+      estimated = 0n; childTotal = 0n;
       for (const r of rows) {
-        if (r.route.kind === "v3") {
+        // A fee vault commits its exact path at deployment. Only v2 accepts a new path in calldata.
+        if (r.route.kind === "v3" && !this.feeEnabled) {
           const discovery = await discoverV3BasketRoutes(this.provider, r.token.address, block);
           const result = await quoteV3BasketCandidates(this.provider, discovery, r.amount, block);
           if (result.status !== "available") throw new Error(`No executable USDC quote for ${r.token.symbol} at this amount.`);
           r.route = result.route; estimated += result.amountIn;
+        } else if (r.route.kind === "index") {
+          const child = (await this.quoteBacking(r.route.address, r.amount, block, true, false)).fees;
+          estimated += child.gross;
+          childTotal += child.total;
         } else estimated += await this.cost(r.token.address, r.route, r.amount, block);
       }
-      if (estimated * (BPS + slip) <= budget * BPS) break;
-      const factor = budget * BPS / (BPS + slip);
+      if (estimated * (BPS + slip) <= principalCap * BPS) break;
+      const factor = principalCap * BPS / (BPS + slip);
       rows.forEach(r => { r.amount = r.amount * factor / estimated; });
       if (attempt === 4) throw new Error("Could not fit this basket inside the USDC budget. Reduce the amount or change the basket.");
     }
-    const deadline = BigInt(block.timestamp + 300), salt = hexlify(randomBytes(32));
+    const deadline = await this.quoteDeadline(block), salt = hexlify(randomBytes(32));
     const predictedVault = asAddress(await new Contract(this.manifest.contracts.factory, INDEX_FACTORY_ABI, this.provider).predictVault(account, salt, { blockTag: block.number }));
-    const data = factoryInterface.encodeFunctionData("createPortfolio", [{ name: input.name.trim(), symbol: input.symbol.trim(), metadataURI, salt,
-      assets: rows.map(r => r.token.address), amounts: rows.map(r => r.amount), routes: rows.map(r => encodeExecutionRoute(r.route)), maxQuote: budget, deadline }]);
+    const data = this.creationInterface.encodeFunctionData("createPortfolio", [{ name: input.name.trim(), symbol: input.symbol.trim(), metadataURI, salt,
+      assets: rows.map(r => r.token.address), amounts: rows.map(r => r.amount), maxQuote: budget, deadline,
+      ...(policy ? { fees: policy } : { routes: rows.map(r => encodeExecutionRoute(typedRoute(r.route))) }) }]);
+    if (policy && indexed) {
+      const result = await previewBasket(this.provider, {
+        address: this.manifest.preview, factory: this.manifest.contracts.factory, creation: data,
+        blockNumber: block.number, budget, rate: policy.depositRate, slippageBps: slip,
+      });
+      if (result.kind === "error") throw new Error(result.error.message);
+      estimated = result.value.principal;
+    }
+    const fees = policy ? vaultFeeQuote(vaultGross(estimated, policy.depositRate), policy.depositRate, policy.accumulationBps) : undefined;
     await this.unchanged(block);
     return this.quote({ kind: "create", binding: { account, chainId: this.manifest.chainId, factory: this.manifest.contracts.factory, block, deadline },
-      to: this.manifest.contracts.factory, data, spender: this.manifest.contracts.factory, maxUsdc: budget, estimatedUsdc: estimated, shares: estimated * 10n ** 12n, rows, predictedVault });
+      to: this.manifest.contracts.factory, data, spender: this.manifest.contracts.factory, maxUsdc: budget, estimatedUsdc: estimated, shares: estimated * 10n ** 12n, rows, predictedVault,
+      ...(fees && { fees, nestedFees: nestedVaultFees(fees, childTotal, true) }) });
   }
-  async market(address: Address, account?: Address, supplied?: BlockRef): Promise<IndexMarket> {
+  async market(address: Address, account?: Address, supplied?: BlockRef, allowChildren = true): Promise<IndexMarket> {
     const block = supplied ?? await this.block(); await this.validate(block);
     const at = { blockTag: block.number }, f = new Contract(this.manifest.contracts.factory, INDEX_FACTORY_ABI, this.provider);
     if (!await f.isVault(address, at)) throw new Error("Unregistered portfolio.");
-    const v = new Contract(address, INDEX_VAULT_ABI, this.provider);
+    const v = this.vault(address);
     const [name, symbol, metadataURI, creator, supply, userShares, assets, closed, factory, executor, settlement] = await Promise.all([
       v.name(at), v.symbol(at), v.metadataURI(at), v.creator(at), v.totalSupply(at), account ? v.balanceOf(account, at) : 0n,
       v.constituents(at), v.closed(at), v.factory(at), v.executor(at), v.settlementToken(at)]);
     if (!sameAddress(factory, this.manifest.contracts.factory) || !sameAddress(executor, this.manifest.contracts.executor) || !sameAddress(settlement, this.manifest.settlementToken)) throw new Error("Portfolio wiring mismatch.");
     const holdings = [];
     for (const raw of assets) {
-      const asset = asAddress(raw), token = await this.token(asset, block), route = decodeExecutionRoute(await v.executionRoute(asset, at));
+      const asset = asAddress(raw), token = await this.token(asset, block);
+      const route = this.feeEnabled ? await this.feeRoute(asset, block) : decodeExecutionRoute(await v.executionRoute(asset, at));
+      if (!allowChildren && route.kind === "index") throw new Error("Invalid nested vault depth.");
       const amount: bigint = await v.collateralBalance(asset, at);
       const ratio = await this.ratio(asset, route, block).catch(() => undefined);
       holdings.push({ token, amount, route, valueUsdc: ratio ? amount * ratio.denominator / ratio.numerator : undefined });
     }
-    const backingUsdc = holdings.every(h => h.valueUsdc !== undefined) ? holdings.reduce((n, h) => n + h.valueUsdc!, 0n) : undefined;
+    const cashUsdc: bigint | undefined = this.feeEnabled ? await v.cashBalance(at) : undefined;
+    const backingUsdc = holdings.every(h => h.valueUsdc !== undefined) ? holdings.reduce((n, h) => n + (h.valueUsdc ?? 0n), cashUsdc ?? 0n) : undefined;
     await this.unchanged(block);
-    return { address, name, symbol, metadataURI, creator: asAddress(creator), supply, userShares, holdings, backingUsdc, closed, block };
+    return { address, name, symbol, metadataURI, creator: asAddress(creator), supply, userShares, holdings, backingUsdc, cashUsdc, closed, block };
   }
   async markets(account?: Address): Promise<IndexMarket[]> {
     const block = await this.block(); await this.validate(block);
@@ -214,6 +318,21 @@ export class IndexClient {
     if (market.closed || !market.backingUsdc || market.supply === 0n) throw new Error("Portfolio is closed or cannot be valued.");
     const budget = parseTokenAmount(budgetText, 6), slip = parseSlippage(slippage);
     if (budget <= 0n) throw new Error("Enter a positive deposit.");
+    if (this.feeEnabled) {
+      let shares = budget * market.supply / market.backingUsdc * BPS / (BPS + slip);
+      const deadline = await this.quoteDeadline(block);
+      for (let attempt = 0; attempt < 5 && shares > 0n; ++attempt) {
+        const { rows, fees, nestedFees } = await this.quoteBacking(address, shares, block, true);
+        if (fees.gross * (BPS + slip) <= budget * BPS) {
+          await this.unchanged(block);
+          return this.quote({ kind: "deposit", binding: { account, chainId: this.manifest.chainId, factory: this.manifest.contracts.factory, block, deadline },
+            to: address, data: vaultInterface.encodeFunctionData("depositQuote", [shares, budget, deadline]), spender: address,
+            maxUsdc: budget, estimatedUsdc: fees.gross, fees, nestedFees, shares, rows });
+        }
+        shares = shares * budget * (BPS - 1n) / ((BPS + slip) * fees.gross);
+      }
+      throw new Error("Deposit cannot fit its USDC limit including fees.");
+    }
     let shares = budget * market.supply / market.backingUsdc * BPS / (BPS + slip), estimated = 0n;
     const v = new Contract(address, INDEX_VAULT_ABI, this.provider); let rows: IndexQuote["rows"] = [];
     for (let attempt = 0; attempt < 5; attempt++) {
@@ -232,9 +351,15 @@ export class IndexClient {
     return this.quote({ kind: "deposit", binding: { account, chainId: this.manifest.chainId, factory: this.manifest.contracts.factory, block, deadline },
       to: address, data: vaultInterface.encodeFunctionData("depositQuote", [shares, budget, deadline]), spender: address, maxUsdc: budget, estimatedUsdc: estimated, shares, rows });
   }
-  async proceeds(address: Address, route: ExecutionRoute, amount: bigint, block: BlockRef): Promise<bigint> {
+  async proceeds(address: Address, route: IndexRoute, amount: bigint, block: BlockRef): Promise<bigint> {
     if (!amount) return 0n;
     if (sameAddress(address, this.manifest.settlementToken)) return amount;
+    if (route.kind === "aerodrome") return (await new Contract(AERO_QUOTER, AERO_QUOTES, this.provider)
+      .quoteExactInputSingleV3.staticCall(route.pool, address, amount, 0, { blockTag: block.number }))[0];
+    if (route.kind === "index") {
+      const { fees } = await this.quoteBacking(route.address, amount, block, false, false);
+      return fees.gross - fees.total;
+    }
     if (route.kind === "v3") {
       const tokens = [...route.tokens].reverse(), fees = [...route.fees].reverse(), types = ["address"], values: Array<string | number> = [tokens[0]];
       fees.forEach((fee, i) => { types.push("uint24", "address"); values.push(fee, tokens[i + 1]); });
@@ -250,6 +375,16 @@ export class IndexClient {
   async prepareRedeem(account: Address, address: Address, sharesText: string, slippage: string, inKind = false): Promise<IndexQuote> {
     const market = await this.market(address, account), shares = parseTokenAmount(sharesText, 18), block = market.block;
     if (!shares || shares > market.userShares) throw new Error("Enter shares within your wallet balance.");
+    if (this.feeEnabled) {
+      if (inKind) throw new Error("This vault settles withdrawals in USDC.");
+      const { rows, fees, nestedFees } = await this.quoteBacking(address, shares, block, false);
+      const estimatedUsdc = fees.gross - fees.total;
+      const minimum = estimatedUsdc * (BPS - parseSlippage(slippage)) / BPS, deadline = await this.quoteDeadline(block);
+      if (!minimum) throw new Error("Redemption is too small for a USDC quote.");
+      await this.unchanged(block);
+      return this.quote({ kind: "redeem", binding: { account, chainId: this.manifest.chainId, factory: this.manifest.contracts.factory, block, deadline },
+        to: address, data: vaultInterface.encodeFunctionData("redeemQuote", [shares, minimum, deadline]), maxUsdc: 0n, estimatedUsdc, fees, nestedFees, shares, rows });
+    }
     const amounts: bigint[] = Array.from(await new Contract(address, INDEX_VAULT_ABI, this.provider).previewRedeem(shares, { blockTag: block.number }));
     const rows = market.holdings.map((h, i) => ({ token: h.token, route: h.route, amount: amounts[i] }));
     let estimated = 0n;
@@ -291,12 +426,13 @@ export class IndexClient {
   private verifyCall(q: IndexQuote): void {
     const deadline = q.binding.deadline;
     if (q.kind === "create") {
-      const [config] = factoryInterface.decodeFunctionData("createPortfolio", q.data);
+      const [config] = this.creationInterface.decodeFunctionData("createPortfolio", q.data);
       if (!q.predictedVault || !q.spender || !sameAddress(q.to, this.manifest.contracts.factory)
+        || (this.feeEnabled && q.maxUsdc !== parseTokenAmount(VAULT_FIRST_PURCHASE.budgetUsdc, 6))
         || !sameAddress(q.spender, q.to) || config.maxQuote !== q.maxUsdc || config.deadline !== deadline
         || q.rows.length !== config.assets.length || q.rows.some((row, i) =>
           !sameAddress(row.token.address, config.assets[i]) || row.amount !== config.amounts[i]
-          || hashValue(row.route) !== hashValue(decodeExecutionRoute(config.routes[i]))))
+          || (!this.feeEnabled && hashValue(row.route) !== hashValue(decodeExecutionRoute(config.routes[i])))))
         throw new Error("Index creation calldata differs from the reviewed basket.");
       return;
     }
@@ -324,8 +460,14 @@ export class IndexClient {
     let minimumBlock = q.binding.block.number;
     if (q.spender) {
       const token = new Contract(this.manifest.settlementToken, INDEX_ERC20_ABI, signer);
-      if (await token.balanceOf(q.binding.account) < q.maxUsdc) throw new Error("Insufficient USDC for the reviewed maximum.");
-      if (await token.allowance(q.binding.account, q.spender) < q.maxUsdc) {
+      // checkQuote verified this exact block through both providers. Pin wallet
+      // reads too, avoiding cached "latest" responses after a local fork restart.
+      const at = { blockTag: q.binding.block.number };
+      const balance: bigint = await token.balanceOf(q.binding.account, at);
+      if (balance < q.maxUsdc) throw new Error(
+        `Insufficient USDC for the reviewed maximum. Account ${q.binding.account} has ${formatUnits(balance, 6)} USDC at block ${q.binding.block.number}; ${formatUnits(q.maxUsdc, 6)} USDC required. Refresh the quote after funding.`,
+      );
+      if (await token.allowance(q.binding.account, q.spender, at) < q.maxUsdc) {
         current();
         progress("Approve the USDC limit in your wallet.");
         observe({ kind: "approval", stage: "approving" });
@@ -363,7 +505,7 @@ export class IndexClient {
     }
     const simulation = await this.provider.call({ ...tx, blockTag: funded.number });
     if (q.kind === "create" && (!q.predictedVault
-      || !sameAddress(factoryInterface.decodeFunctionResult("createPortfolio", simulation)[0], q.predictedVault)))
+      || !sameAddress(this.creationInterface.decodeFunctionResult("createPortfolio", simulation)[0], q.predictedVault)))
       throw new Error("Index creation simulation returned a different vault.");
     await this.unchanged(funded);
     const gas = await this.provider.estimateGas(tx);

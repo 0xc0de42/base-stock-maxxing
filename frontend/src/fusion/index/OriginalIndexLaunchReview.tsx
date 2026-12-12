@@ -1,22 +1,28 @@
 "use client";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Signer } from "ethers";
 import { Alert } from "@/src/ui";
-import type { CreateForm } from "../core";
+import { bpsText } from "../create/bps";
+import { pctToBps, type CreateForm } from "../core";
 import type { Address } from "../live/types";
 import type { LaunchAction } from "../live/OriginalLaunchReview";
 import type { LaunchEvidence } from "../live/launchReceipt";
 import { PendingLaunch, retryLaunch } from "../live/recovery";
-import { errorMessage, formatTokenAmount, hashValue, sameAddress } from "../live/units";
+import { errorMessage, hashValue, sameAddress } from "../live/units";
+import { Amount } from "../ui/Amount";
 import { WalletForkError, type IndexClient } from "./client";
 import type { IndexQuote } from "./types";
 import { indexInputFromOriginalForm } from "./originalIndexLaunch";
 
 import { resolveIndexIdentity } from "./identity";
+import { LaunchReviewSummary } from "./LaunchReviewSummary";
+import { NestedVaultFeeNote,VaultFeeBreakdown } from "./VaultFeeBreakdown";
+import { isFeeVault, VAULT_FIRST_PURCHASE, vaultFeeInput } from "./vaultFees";
 
 interface Props {
   client: IndexClient; form: CreateForm; total: string; account?: Address; wrongNetwork: boolean;
   localWalletRpc?: string;
+  assetSymbols?: Record<string, string>;
   addLocalNetwork?(): Promise<void>;
   signer(): Promise<Signer>; session(): Promise<{ account: Address; isCurrent(): boolean }>;
   onAction(action: LaunchAction | undefined): void; onConfirmed(evidence: LaunchEvidence): Promise<void> | void;
@@ -26,7 +32,7 @@ export function OriginalIndexLaunchReview(props: Props) {
     factory: props.client.manifest.contracts.factory, deploymentBlock: props.client.manifest.deploymentBlock, wrongNetwork: props.wrongNetwork });
   return <Review key={key} {...props} />;
 }
-function Review({ client, form, total, account, wrongNetwork, signer, session, onAction, onConfirmed, addLocalNetwork, localWalletRpc }: Props) {
+function Review({ client, form, total, account, wrongNetwork, signer, session, onAction, onConfirmed, addLocalNetwork, localWalletRpc, assetSymbols }: Props) {
   const [quote, setQuote] = useState<IndexQuote>(), [error, setError] = useState("");
   const [forkError, setForkError] = useState<WalletForkError>();
   const [pending, setPending] = useState<PendingLaunch>();
@@ -39,22 +45,30 @@ function Review({ client, form, total, account, wrongNetwork, signer, session, o
     alive.current = true;
     return () => { alive.current = false; };
   }, []);
-  const input = useMemo(() => indexInputFromOriginalForm(form, total), [form, total]);
+  const feeVault = isFeeVault(client);
+  const input = useMemo(() => feeVault
+    ? indexInputFromOriginalForm({ ...form, slippage: VAULT_FIRST_PURCHASE.slippagePercent }, VAULT_FIRST_PURCHASE.budgetUsdc)
+    : indexInputFromOriginalForm(form, total), [feeVault, form, total]);
+  const fees = useMemo(() => feeVault ? vaultFeeInput(form) : undefined, [feeVault, form]);
   useEffect(() => {
     let active = true;
     const controller = new AbortController();
-    if (!account || wrongNetwork) { setError("Connect your wallet on the configured network to review this launch."); return; }
+    // The review is keyed by account and network, so a wallet change remounts it with fresh state.
+    if (!account || wrongNetwork) return;
     if (form.image && !/^(https:\/\/|ipfs:\/\/)/.test(form.image)) {
       setError("Use an HTTPS or IPFS image URL in Identity."); return;
+    }
+    if (fees?.kind === "error") {
+      setError("Check the buy fee, sell fee and accumulation share in the Fee step."); return;
     }
     setBusy(true); setError(""); setForkError(undefined); setQuote(undefined); setProgress("Quoting basket purchases…");
     void resolveIndexIdentity(input, client.manifest.chainId, controller.signal).then(resolved => {
       if (!active) throw new Error("Launch review changed.");
-      return client.prepareCreate(account, resolved);
+      return client.prepareCreate(account, fees ? { ...resolved, fees: fees.value } : resolved);
     }).then(q => { if (active) setQuote(q); }).catch(e => { if (active) setError(errorMessage(e)); })
       .finally(() => { if (active) { setBusy(false); setProgress(""); } });
     return () => { active = false; controller.abort(); };
-  }, [client, account, wrongNetwork, input, retry, form.image]);
+  }, [client, account, wrongNetwork, input, fees, retry, form.image]);
   const run = async () => {
     if (locked.current || !account || wrongNetwork || !activeReview()) return;
     locked.current = true; setBusy(true); setError(""); setForkError(undefined);
@@ -81,19 +95,35 @@ function Review({ client, form, total, account, wrongNetwork, signer, session, o
   };
   const runRef = useRef(run); runRef.current = run;
   const statusOnly = !!pending;
-  const disabled = busy || (!quote && !statusOnly) || !account || wrongNetwork;
+  // A version 5 launch is signed only after its actual fees have been shown.
+  const feesMissing = feeVault && !!quote && !quote.fees;
+  const disabled = busy || (!quote && !statusOnly) || (feesMissing && !statusOnly) || !account || wrongNetwork;
   useEffect(() => { onAction({ run: () => void runRef.current(), disabled, busy, statusOnly }); }, [onAction, disabled, busy, statusOnly]);
   useEffect(() => () => onAction(undefined), [onAction]);
-  const money = (v: bigint) => `${formatTokenAmount(v, 6)} USDC`;
-  const rows: Array<[string, string]> = [["Name", form.name], ["Symbol", form.symbol.toUpperCase()],
-    ["Maximum USDC spend", `${total} USDC`], ["Initial ownership", "100% to your wallet"], ["Slippage", `${form.slippage}%`], ["Network gas", "Additional ETH · shown by your wallet"]];
-  if (quote) rows.push(["Estimated basket purchase", money(quote.estimatedUsdc)],
-    ["Estimated shares to your wallet", `${formatTokenAmount(quote.shares, 18)} ${form.symbol.toUpperCase()}`]);
+  const money = (v: bigint) => <Amount raw={v} token={{ symbol: "USDC", decimals: 6 }} />;
+  const feeRows: Array<[string, string]> = fees?.kind !== "ok" ? [] : [["Buy fee", `${fees.value.depositPercent}%`], ["Sell fee", `${fees.value.withdrawalPercent}%`],
+    ["Net fee split", `${fees.value.accumulationPercent}% basket accumulation · ${bpsText(10_000 - pctToBps(fees.value.accumulationPercent))}% creator`]];
+  // The version 5 summary shows identity and spend above the composition, and fee terms are grouped below.
+  const identityRows: Array<[string, string]> = feeVault ? [] : [["Name", form.name], ["Symbol", form.symbol.toUpperCase()], ["Maximum USDC spend", `${total} USDC`]];
+  const rows: Array<[string, ReactNode]> = [...identityRows, ["Initial ownership", "100% to your wallet"],
+    ["Slippage", `${input.slippagePercent}%`], ["Network gas", "Additional ETH · shown by your wallet"]];
+  if (quote && !feeVault) rows.push(["Estimated basket purchase", money(quote.estimatedUsdc)]);
+  if (quote) rows.push(["Estimated shares to your wallet", <Amount raw={quote.shares} token={{ symbol: form.symbol.toUpperCase(), decimals: 18 }} />]);
+  const detail = ([label, value]: [string, ReactNode]) => <div key={label} className="flex justify-between gap-4 py-2"><dt className="text-[#9BA19A]">{label}</dt><dd className="max-w-[65%] break-words text-right font-mono">{value}</dd></div>;
   return <div className="space-y-3">
-    <dl className="divide-y divide-white/[0.06] text-sm">{rows.map(([label, value]) => <div key={label} className="flex justify-between gap-4 py-2"><dt className="text-[#9BA19A]">{label}</dt><dd className="max-w-[65%] break-words text-right font-mono">{value}</dd></div>)}</dl>
-    {quote && <ul className="divide-y divide-white/[0.06] text-sm">{quote.rows.map(row => <li key={row.token.address} className="flex justify-between gap-3 py-2"><span>{row.token.symbol}</span><span className="break-all text-right font-mono text-xs text-[#9BA19A]">{formatTokenAmount(row.amount, row.token.decimals)}</span></li>)}</ul>}
-    <p className="text-xs leading-5 text-[#7C827C]">Your deposit buys the basket and mints your shares. Unspent USDC is returned. Gas is additional. Later deposits mint proportional shares; redemptions burn them.</p>
+    {feeVault && <LaunchReviewSummary name={form.name} symbol={form.symbol} image={form.imagePreview} total={input.budgetUsdc}
+      picks={form.picks} symbols={assetSymbols} rows={quote?.rows ?? []} />}
+    <dl className="divide-y divide-white/[0.06] text-sm">{rows.map(detail)}</dl>
+    {feeRows.length > 0 && <dl aria-label="Vault fee terms" className="divide-y divide-white/[0.06] border border-white/15 px-3 py-1 text-sm">{feeRows.map(detail)}</dl>}
+    {quote?.fees && <VaultFeeBreakdown kind="create" fees={quote.fees} />}
+    {quote && <NestedVaultFeeNote quote={quote} />}
+    {feesMissing && <Alert tone="warning">This quote has no fee breakdown. Refresh the launch quote before launching.</Alert>}
+    {quote && !feeVault && <ul className="divide-y divide-white/[0.06] text-sm">{quote.rows.map(row => <li key={row.token.address} className="flex justify-between gap-3 py-2"><span>{row.token.symbol}</span><span className="break-all text-right font-mono text-xs text-[#9BA19A]"><Amount raw={row.amount} token={row.token} /></span></li>)}</ul>}
+    <p className="text-xs leading-5 text-[#7C827C]">{feeVault
+      ? "The buy fee comes out of your USDC. The rest buys the basket and mints your shares. Unspent USDC is returned. Gas is additional. The vault charges the buy and sell fees on later USDC trades. Share transfers have no vault fee."
+      : "Your deposit buys the basket and mints your shares. Unspent USDC is returned. Gas is additional. Later deposits mint proportional shares; redemptions burn them."}</p>
     {progress && <p role="status" className="break-all text-sm text-[#9BA19A]">{progress}</p>}
+    {(!account || wrongNetwork) && <Alert tone="info">Connect your wallet on the configured network to review this launch.</Alert>}
     {error && <Alert tone="danger">{error}</Alert>}
     {forkError && <details className="break-all text-xs text-[#9BA19A]"><summary>Connection details</summary>
       <p>Chain {client.manifest.chainId}, block {forkError.blockNumber}</p>

@@ -1,7 +1,7 @@
 import { decodeAssetLoadRequest, decodeAssetLoadHttpResponse, decodeAssetLoadRequestV2,
   decodeAssetLoadHttpResponseV2, matchesAssetRequest, none, some } from "@fusion/catalog-contracts";
 
-async function readJson(request: Request | Response, limit: number): Promise<unknown> {
+export async function readJson(request: Request | Response, limit: number): Promise<unknown> {
   const reader = request.body?.getReader();
   if (!reader) throw new Error("Missing body");
   const chunks: Uint8Array[] = []; let size = 0;

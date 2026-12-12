@@ -1,25 +1,18 @@
 "use client";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
-  ArrowLeft,
   Check,
   ChevronRight,
-  Github,
-  Globe,
   ImagePlus,
   Landmark,
   Layers,
-  MessageCircle,
   RefreshCw,
   Rocket,
-  Send,
   SlidersHorizontal,
   Sparkles,
   TrendingUp,
-  Twitter,
   Wallet,
   X,
-  Youtube,
 } from "lucide-react";
 import { Alert, Input } from "@/src/ui";
 import { none, some, type CatalogQuery, type Option as Maybe } from "@fusion/catalog-contracts";
@@ -27,7 +20,7 @@ import type { AssetDataValue } from "../assets/store";
 import { useAssetData } from "../assets/useAssetData";
 import { assetCandidateRegistry, assetPickerQuery, type AssetDeploymentScope, type AssetViewQuery } from "../assets/views";
 import { assetDeployment } from "../assetTable/deployment";
-import { DEFAULT_ASSET_SORT, type AssetSort } from "../assetTable/sorts";
+import { pickerDefaultSort, type AssetSort } from "../assetTable/sorts";
 import { SEARCH_DELAY_MS, useDebouncedValue } from "../assetTable/useDebouncedValue";
 import type { CatalogPickerAsset } from "../catalog/projection";
 import { LEGACY_PICK_SCOPES, pickerRows, sourcesForScope, type PickerScope } from "../catalog/selection";
@@ -48,8 +41,6 @@ import {
   isUsd,
   LAUNCH_POOL_DEFAULT,
   LAUNCH_SIZE_DEFAULT,
-  linkBad,
-  type LinkKey,
   low,
   MAX_ASSETS,
   pctToBps,
@@ -58,8 +49,11 @@ import {
   toNum,
   ZERO_ADDRESS,
 } from "../core";
+import { CombinedCreateView } from "../combined/CombinedCreateView";
 import { OriginalIndexLaunchReview } from "../index/OriginalIndexLaunchReview";
 import { useIndexBasketEligibility } from "../index/useIndexBasketEligibility";
+import { isFeeVault, VAULT_FEE_DEFAULTS, VAULT_FIRST_PURCHASE, vaultFeeInput } from "../index/vaultFees";
+import { VaultFeeStep } from "../index/VaultFeeStep";
 import { NestedFusionDisclosure } from "../live/H0MarketDetail";
 import { originalV5FixedFields } from "../live/originalLaunch";
 import { OriginalLaunchReview, type LaunchAction } from "../live/OriginalLaunchReview";
@@ -80,13 +74,14 @@ import { Panel } from "../ui/Panel";
 import { Row } from "../ui/Row";
 import { SecNo } from "../ui/SectionTitle";
 import { SPLIT_COLORS, SplitBar } from "../ui/SplitBar";
-import { ACCENT_TEXT, QUIET_BTN, R_CTRL, R_PANEL, SHADES, TOOL_BTN } from "../ui/tokens";
+import { ACCENT_TEXT, R_CTRL, R_PANEL, SHADES, TOOL_BTN } from "../ui/tokens";
 import type { ViewMode } from "../ui/viewMode";
 import { AssetPicker } from "./AssetPicker";
 import { bpsText } from "./bps";
 import { CatalogStatus, catalogEmptyLabel } from "./CatalogStatus";
 import { FillSplit } from "./FillSplit";
 import { Issues } from "./Issues";
+import { LAUNCH_STEP_CSS, LaunchFooter, LaunchImageField, LaunchLinkFields, LaunchStepBar, MEGA_BUTTON } from "./LaunchFrame";
 import { LAUNCH_DRAFT, type LaunchDraft, readLaunchDraft } from "./launchDraft";
 import { openVerifiedLaunch } from "./openVerifiedLaunch";
 import {
@@ -116,6 +111,7 @@ import {
 } from "./picker";
 import { Section } from "./Section";
 import { suggestTicker } from "./suggestTicker";
+import { OptionalFields,VAULT_LAUNCH_CSS, VAULT_LAUNCH_STEP_KEYS } from "./VaultLaunchParts";
 
 /** Where picker candidates come from: the unified load API, or the pre-3.1 catalog for rollback. */
 type PickerData =
@@ -131,6 +127,15 @@ interface PickerControls {
 }
 
 export function CreateView({ ctx, onBack }: { ctx: Ctx; onBack: () => void }) {
+  const launch = ctx.launch;
+  switch (launch.kind) {
+    case "combined": return <CombinedCreateView ctx={ctx} port={launch.port} onBack={onBack} />;
+    case "legacy-deposit": case "legacy-native": case "legacy-demo": return <LegacyLaunchView ctx={ctx} onBack={onBack} />;
+  }
+}
+
+/** A3 deposit, native and in-memory launches. The combined launch never falls back to these. */
+function LegacyLaunchView({ ctx, onBack }: { ctx: Ctx; onBack: () => void }) {
   const deployment = assetDeployment(ctx);
   return deployment.kind === "some"
     ? <UnifiedCreateView ctx={ctx} onBack={onBack} deployment={deployment.value} />
@@ -144,13 +149,15 @@ function UnifiedCreateView({ ctx, onBack, deployment }: { ctx: Ctx; onBack: () =
   const [selectedQuery, setSelectedQuery] = useState("");
   const [pickScope, setPickScope] = useState<PickerScope>("all");
   const [dataScope, setDataScope] = useState<Exclude<PickerScope, "selected">>("all");
-  const [sort, setSort] = useState<AssetSort>(DEFAULT_ASSET_SORT);
+  const [sort, setSort] = useState<AssetSort>(() => pickerDefaultSort("all"));
   const search = useDebouncedValue(query.trim(), query.trim() ? SEARCH_DELAY_MS : 0);
   // Sources and order come from the picker destination; Trending is Clanker's provider ranking.
   const assetQuery = assetPickerQuery(deployment, dataScope, search, sort);
   const data = useAssetData(assetQuery.kind === "ok" ? some(assetQuery.value) : none());
   const lookup = assetPickerQuery(deployment, "all");
   const choose = (scope: PickerScope) => {
+    // A tab switch restores that tab's default order; Selected follows the draft.
+    if (scope !== pickScope && scope !== "selected") setSort(pickerDefaultSort(scope));
     setPickScope(scope);
     if (scope !== "selected") setDataScope(scope);
   };
@@ -182,11 +189,12 @@ function LegacyCreateView({ ctx, onBack }: { ctx: Ctx; onBack: () => void }) {
 function CreateFlow({ ctx, onBack, pickScope, setPickScope, query, setQuery, picker }: { ctx: Ctx; onBack: () => void } & PickerControls) {
   const liveMode = ctx.backend.mode === "live";
   const indexMode = !!ctx.indexClient;
+  // Version 5 vaults add USDC entry and exit fees to the deposit launch.
+  const feeVault = isFeeVault(ctx.indexClient);
   const live = ctx.snap.live;
   const { ui, wallet } = ctx;
   const feed = pickScope === "trending" ? "trending" : "recent";
-  const selectedVenue = ctx.launchpads?.selected ?? ctx.liveBackend?.manifest.venue ?? "clanker";
-  const reviewSnapshot = live?.deployments?.[selectedVenue] ?? live;
+  const reviewSnapshot = live?.deployments?.clanker ?? live;
   const showRegistry = pickScope === "fusion" || pickScope === "all";
   const sources = sourcesForScope(pickScope);
   const showCatalog = sources.length > 0;
@@ -196,7 +204,7 @@ function CreateFlow({ ctx, onBack, pickScope, setPickScope, query, setQuery, pic
   const registryError = !ctx.snap.live ? "Fusion registry is unavailable."
     : ctx.snap.live.warnings.some(issue => issue.code === "MARKET_READ_FAILED" || issue.code === "DEPLOYMENT_READ_FAILED")
       ? "Some Fusion portfolios could not be verified." : "";
-  const draftKey = `${ctx.snap.scope ? `${LAUNCH_DRAFT}:${ctx.snap.scope}` : LAUNCH_DRAFT}${indexMode ? ":deposit" : ""}`;
+  const draftKey = `${ctx.snap.scope ? `${LAUNCH_DRAFT}:${ctx.snap.scope}` : LAUNCH_DRAFT}${feeVault ? ":vault-v5" : indexMode ? ":deposit" : ""}`;
   const [saved] = useState(() => readLaunchDraft(draftKey));
   const [selectedMetadata, setSelectedMetadata] = useState<Record<string, AssetInfo>>(() =>
     Object.fromEntries(Object.entries(saved?.selectedAssets ?? {}).map(([key, asset]) => [key, pickerMetadata(asset)])));
@@ -237,10 +245,15 @@ function CreateFlow({ ctx, onBack, pickScope, setPickScope, query, setQuery, pic
     }
     return { ...ctx.snap, assets, factory: { ...ctx.snap.factory, candidates: Object.values(assets).map(asset => asset.address) } };
   }, [ctx.snap, catalogAssets, registry, configured, selectedMetadata, unifiedPages]);
+  // The fee-vault first purchase is fixed; drafts and imports cannot change its spend cap or slippage.
+  const vaultFixedFields = feeVault ? { slippage: VAULT_FIRST_PURCHASE.slippagePercent } : undefined;
+  const startingForm = () => ({ ...defaultForm(snap), ...(feeVault && VAULT_FEE_DEFAULTS), ...vaultFixedFields });
   const [form, setForm] = useState<CreateForm>(() =>
-    ({ ...defaultForm(snap), ...saved?.form, ...(liveMode && originalV5FixedFields) }),
+    ({ ...startingForm(), ...saved?.form, ...(liveMode && originalV5FixedFields), ...vaultFixedFields }),
   );
-  const [total, setTotal] = useState(saved?.total ?? (indexMode ? "850" : LAUNCH_SIZE_DEFAULT));
+  const feesReady = !feeVault || vaultFeeInput(form).kind === "ok";
+  const [enteredTotal, setTotal] = useState(saved?.total ?? (indexMode ? "850" : LAUNCH_SIZE_DEFAULT));
+  const total = feeVault ? VAULT_FIRST_PURCHASE.budgetUsdc : enteredTotal;
   const [eligibilityRefresh, setEligibilityRefresh] = useState(0);
   const nativeEligibility = useBasketEligibility(liveMode && !indexMode ? ctx.liveBackend : undefined, live?.block, form.picks.map(item => item.asset), eligibilityRefresh);
   const indexEligibility = useIndexBasketEligibility(ctx.indexClient, live?.block, form.picks.map(item => item.asset), eligibilityRefresh);
@@ -278,7 +291,6 @@ function CreateFlow({ ctx, onBack, pickScope, setPickScope, query, setQuery, pic
     setForm((prev) => ({ ...prev, ...patch }));
 
   const [draftState, setDraftState] = useState<"saved" | "session">("saved");
-  const [confirmReset, setConfirmReset] = useState(false);
   const saveDraft = () => {
     // Drafts keep identity metadata; observations are read again rather than restored as current.
     const selectedAssets = Object.fromEntries(form.picks.map(({ asset }) => low(asset))
@@ -304,11 +316,6 @@ function CreateFlow({ ctx, onBack, pickScope, setPickScope, query, setQuery, pic
   useEffect(() => {
     if (!created) setDraftState(saveDraft());
   }, [created, form, total, poolPct, symbolEdited, snap.assets]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => {
-    if (!confirmReset) return;
-    const timer = setTimeout(() => setConfirmReset(false), 5000);
-    return () => clearTimeout(timer);
-  }, [confirmReset]);
   useEffect(() => {
     if (!pickMenu) return;
     const onDown = (event: MouseEvent) => {
@@ -469,9 +476,10 @@ function CreateFlow({ ctx, onBack, pickScope, setPickScope, query, setQuery, pic
     code,
     section: SECTION_OF_ERROR[code] ?? "fees",
   }));
+  const stepBlocked = (n: number) => (n > 1 && !basketRoutesReady) || (n > 2 && !feesReady);
   const goStage = (n: number) => {
     if (n === stage) return;
-    if (n > 1 && !basketRoutesReady) return;
+    if (stepBlocked(n)) return;
     setDir(n > stage ? 1 : -1);
     setStage(n);
     const el = formRef.current;
@@ -517,7 +525,7 @@ function CreateFlow({ ctx, onBack, pickScope, setPickScope, query, setQuery, pic
     );
   };
   const startOver = () => {
-    setForm({ ...defaultForm(snap), ...(liveMode && originalV5FixedFields) });
+    setForm({ ...startingForm(), ...(liveMode && originalV5FixedFields) });
     setImage({ status: "idle" });
     setPickFilters(NO_PICK_FILTERS);
     setPickScope("all");
@@ -593,12 +601,12 @@ function CreateFlow({ ctx, onBack, pickScope, setPickScope, query, setQuery, pic
       : ui.t("create.launch");
   const launchDisabled =
     ready && (!plan?.ok || mining.state !== "found" || txBusy(tx.state));
-  const secTitle = (n: number, key: LaunchSection, right?: ReactNode) => (
+  const secTitle = (n: number, key: LaunchSection, right?: ReactNode, title?: string) => (
     <div className="flex flex-wrap items-start justify-between gap-2">
       <div className="flex items-start gap-2">
         <h3 className="text-base font-bold leading-snug">
           <SecNo n={n} />
-          {ui.t(`launch.sec.${key}`)}
+          {title ?? ui.t(`launch.sec.${key}`)}
           {sectionBad(key) ? (
             <span
               aria-hidden="true"
@@ -616,7 +624,22 @@ function CreateFlow({ ctx, onBack, pickScope, setPickScope, query, setQuery, pic
     swatch: SHADES[i % SHADES.length],
   }));
 
-  const stepNames = LAUNCH_STEPS.map((key, i) => indexMode && i === 2 ? "Budget" : ui.t(`launch.step.${key}`));
+  const vaultSteps = VAULT_LAUNCH_STEP_KEYS.map(key => ui.t(key));
+  const stepNames: string[] = feeVault ? vaultSteps
+    : LAUNCH_STEPS.map((key, i) => ui.t(indexMode && i === 2 ? "launch.step.budget" : `launch.step.${key}`));
+  const launchBudget = (
+    <div id="launch-size" className="space-y-3">
+      {secTitle(3, "size")}
+      <div className="space-y-3">
+        <Field id="fusion-create-budget" label="Initial backing budget" suffix="USDC"
+          hint="The maximum USDC you authorize for the basket purchase, including slippage. Unspent USDC returns to your wallet."
+          value={total} onChange={setTotal} />
+        <Field id="fusion-create-slippage" label="Slippage" suffix="%"
+          value={form.slippage} onChange={slippage => set({ slippage })} />
+      </div>
+      <p className="text-xs leading-5 text-[#9BA19A]">You receive all initial portfolio shares. Their amount is calculated from the completed purchase. New deposits mint proportional shares and redemptions burn them.</p>
+    </div>
+  );
   const stepAnim = {
     animation: `${dir > 0 ? "h-step-next" : "h-step-prev"} .42s cubic-bezier(.2,.8,.2,1) both`,
   };
@@ -627,36 +650,22 @@ function CreateFlow({ ctx, onBack, pickScope, setPickScope, query, setQuery, pic
     (pickFilters.minCap ? 1 : 0) +
     (pickFilters.gainers ? 1 : 0);
   const toolBtn = TOOL_BTN;
-  const links: Array<{
-    key: LinkKey;
-    icon: typeof Globe;
-    placeholder: string;
-  }> = [
-    { key: "website", icon: Globe, placeholder: "https://" },
-    { key: "twitter", icon: Twitter, placeholder: "https://x.com/…" },
-    { key: "telegram", icon: Send, placeholder: "https://t.me/…" },
-    { key: "github", icon: Github, placeholder: "https://github.com/…" },
-    { key: "youtube", icon: Youtube, placeholder: "https://youtube.com/…" },
-    { key: "debox", icon: MessageCircle, placeholder: "https://debox.pro/…" },
-  ];
 
   return (
     <div
       ref={formRef}
+      data-fusion-wizard={feeVault ? "v5" : undefined}
       className={cx(
         R_PANEL,
         "min-w-0 overflow-hidden border border-white/[0.08] bg-[#0A0C0B]",
       )}
     >
-      <style>
-        {
-          "@keyframes h-step-next{from{opacity:0;transform:translateX(32px)}to{opacity:1;transform:none}}@keyframes h-step-prev{from{opacity:0;transform:translateX(-32px)}to{opacity:1;transform:none}}@keyframes h-rise{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}@media (prefers-reduced-motion:reduce){[data-fusion-step]{animation:none!important}}"
-        }
-      </style>
+      <style>{LAUNCH_STEP_CSS}</style>
+      {feeVault && <style>{VAULT_LAUNCH_CSS}</style>}
       <Section first>
         <div className="flex items-center gap-2.5">
           <BrandTile />
-          <h2 className="text-2xl font-black leading-tight">
+          <h2 className={cx("font-black leading-tight", feeVault ? "min-w-0 text-xl sm:text-2xl" : "text-2xl")}>
             {ui.t("create.title")}
           </h2>
         </div>
@@ -670,106 +679,11 @@ function CreateFlow({ ctx, onBack, pickScope, setPickScope, query, setQuery, pic
           <Section className="space-y-5">
             <div id="launch-identity" className="space-y-5">
               {secTitle(1, "identity")}
-              <div className="flex flex-wrap items-start gap-4">
-                <label
-                  htmlFor="launch-image"
-                  className={cx(
-                    "relative grid h-28 w-28 shrink-0 cursor-pointer place-items-center overflow-hidden border-2 border-dashed",
-                    form.imagePreview
-                      ? "border-white/15"
-                      : "border-white/30 hover:border-white/60",
-                  )}
-                >
-                  {form.imagePreview ? (
-                    <img
-                      src={form.imagePreview}
-                      alt=""
-                      className="h-full w-full object-cover"
-                    />
-                  ) : (
-                    <span className="flex flex-col items-center gap-1 px-2 text-center text-xs text-[#9BA19A]">
-                      <ImagePlus aria-hidden="true" className="h-6 w-6" />
-                      {ui.t("launch.image.choose")}
-                    </span>
-                  )}
-                  {image.status === "uploading" ? (
-                    <span className="absolute inset-0 grid place-items-center bg-black/60 font-mono text-[11px]">
-                      {ui.t("launch.image.uploading")}
-                    </span>
-                  ) : null}
-                </label>
-                <input
-                  id="launch-image"
-                  type="file"
-                  accept="image/png,image/jpeg,image/gif,image/webp"
-                  className="sr-only"
-                  onChange={(event: {
-                    target: { files: FileList | null; value: string };
-                  }) => {
-                    const file = event.target.files?.[0];
-                    event.target.value = "";
-                    if (file) void pickImage(file);
-                  }}
-                />
-                <div className="min-w-0 flex-1 space-y-1.5">
-                  <p className="text-sm font-semibold">
-                    {ui.t("launch.image.label")}{" "}
-                    <span className={ACCENT_TEXT}>*</span>
-                  </p>
-                  <p className="text-xs leading-5 text-[#9BA19A]">
-                    {indexMode ? "Choose an image for your portfolio. On the local fork, this app stores the image with your identity metadata." : ui.t(liveMode ? "launch.image.draftHint" : "launch.image.hint")}
-                  </p>
-                  {image.status === "error" ? (
-                    <p className="text-xs text-[#FF9AA6]">
-                      {ui.t(image.error ?? "launch.image.failed")}
-                    </p>
-                  ) : null}
-                  {form.image ? (
-                    <p className="text-[11px] text-[#7C827C]">
-                      <Check
-                        aria-hidden="true"
-                        className={cx("mr-1 inline h-3 w-3", ACCENT_TEXT)}
-                      />
-                      {ui.t("launch.image.done")}
-                    </p>
-                  ) : null}
-                  <div className="flex gap-2 pt-1">
-                    <label
-                      htmlFor="launch-image"
-                      className={cx(
-                        "inline-flex h-8 cursor-pointer items-center gap-1.5 border border-white/15 px-3 text-xs font-semibold hover:border-white/30",
-                        R_CTRL,
-                      )}
-                    >
-                      <ImagePlus aria-hidden="true" className="h-3.5 w-3.5" />
-                      {ui.t(
-                        form.imagePreview
-                          ? "launch.image.replace"
-                          : "launch.image.choose",
-                      )}
-                    </label>
-                    {form.imagePreview ? (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          set({ image: "", imagePreview: "" });
-                          setImage({ status: "idle" });
-                        }}
-                        className={cx(
-                          "inline-flex h-8 items-center gap-1.5 border border-white/15 px-3 text-xs font-semibold hover:border-white/30",
-                          R_CTRL,
-                        )}
-                      >
-                        <X aria-hidden="true" className="h-3.5 w-3.5" />
-                        {ui.t("launch.image.remove")}
-                      </button>
-                    ) : null}
-                  </div>
-                </div>
-              </div>
-              {indexMode && <Field id="fusion-create-image-url" label="Published image URL" inputMode="text"
-                hint="Optional HTTPS or IPFS URL. On the local fork, uploaded images are saved with your portfolio metadata by this app."
-                value={form.image} onChange={image => { set({ image, ...(image && { imagePreview: image.startsWith("https://") ? image : "" }) }); setImage({ status: image ? "done" : "idle" }); }} />}
+              <LaunchImageField ui={ui} inputId="launch-image" preview={form.imagePreview} uploading={image.status === "uploading"}
+                error={image.status === "error" ? ui.t(image.error ?? "launch.image.failed") : undefined} done={!!form.image}
+                hint={ui.t(indexMode ? "launch.image.portfolioHint" : liveMode ? "launch.image.draftHint" : "launch.image.hint")}
+                onPick={file => void pickImage(file)}
+                onRemove={() => { set({ image: "", imagePreview: "" }); setImage({ status: "idle" }); }} />
               <div className="grid gap-3 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
                 <Field
                   id="fusion-create-name"
@@ -822,55 +736,12 @@ function CreateFlow({ ctx, onBack, pickScope, setPickScope, query, setQuery, pic
                   )}
                 />
               </div>
-              <div>
-                <p className="text-xs text-[#9BA19A]">{ui.t("launch.links")}</p>
-                <div className="mt-2 grid gap-2 sm:grid-cols-2">
-                  {links.map(({ key, icon: Icon, placeholder }) => (
-                    <div key={key}>
-                      <label
-                        className={cx(
-                          "flex h-11 items-center gap-2 border bg-black/50 pl-3",
-                          R_CTRL,
-                          linkBad(form[key])
-                            ? "border-[#F6465D]/60"
-                            : "border-white/15 focus-within:border-[var(--fusion-accent,#D0FF00)]",
-                        )}
-                      >
-                        <Icon
-                          aria-hidden="true"
-                          className="h-4 w-4 shrink-0 text-[#9BA19A]"
-                        />
-                        <span className="sr-only">
-                          {ui.t(`launch.link.${key}`)}
-                        </span>
-                        <input
-                          type="url"
-                          inputMode="url"
-                          autoComplete="off"
-                          placeholder={`${ui.t(`launch.link.${key}`)} · ${placeholder}`}
-                          value={form[key]}
-                          onChange={(event: { target: { value: string } }) =>
-                            set({
-                              [key]: event.target.value,
-                            } as Partial<CreateForm>)
-                          }
-                          className="h-full min-w-0 flex-1 border-0 bg-transparent pr-3 text-sm text-white outline-none"
-                          style={{
-                            border: 0,
-                            background: "transparent",
-                            boxShadow: "none",
-                          }}
-                        />
-                      </label>
-                      {linkBad(form[key]) ? (
-                        <p className="mt-1 text-xs text-[#FF9AA6]">
-                          {ui.t("launch.linkBad")}
-                        </p>
-                      ) : null}
-                    </div>
-                  ))}
-                </div>
-              </div>
+              {(() => {
+                const links = <LaunchLinkFields ui={ui} values={form} onChange={(key, value) => set({ [key]: value } as Partial<CreateForm>)} />;
+                return feeVault
+                  ? <OptionalFields summary={ui.t("vaultLaunch.links")} initiallyOpen={[form.website, form.twitter, form.telegram, form.github, form.youtube, form.debox].some(Boolean)}>{links}</OptionalFields>
+                  : <div><p className="text-xs text-[#9BA19A]">{ui.t("launch.links")}</p>{links}</div>;
+              })()}
             </div>
           </Section>
         ) : null}
@@ -883,7 +754,8 @@ function CreateFlow({ ctx, onBack, pickScope, setPickScope, query, setQuery, pic
                 {picker.kind === "unified" ? (
                   <AssetPicker ui={ui} data={picker.data} queryKey={picker.queryKey} lookupQuery={picker.lookupQuery} pickScope={pickScope} setPickScope={setPickScope} query={query} setQuery={setQuery}
                     sort={picker.sort} setSort={picker.setSort} selected={selectedRows} picks={form.picks.length} max={MAX_ASSETS}
-                    attention={sectionBad("assets")} full={full} toggle={togglePick} blocked={settlementBlocked} />
+                    attention={sectionBad("assets")} full={full} toggle={togglePick} blocked={settlementBlocked}
+                    title={feeVault ? vaultSteps[1] : undefined} />
                 ) : <>
                 {showCatalog && <CatalogStatus state={picker.catalog.state} sources={picker.catalogQuery.sources} pages={picker.catalog.pages} rows={picker.catalog.rows} repeatedPage={repeatedPage} onRetry={picker.catalog.refresh} />}
                 {pickScope === "trending" && <p className="mb-3 text-xs text-[#9BA19A]">{TRENDING_COVERAGE}</p>}
@@ -896,7 +768,7 @@ function CreateFlow({ ctx, onBack, pickScope, setPickScope, query, setQuery, pic
                       title={ui.t("create.pickHint", { max: MAX_ASSETS })}
                     >
                       <SecNo n={2} />
-                      {ui.t("launch.sec.assets")}
+                      {feeVault ? vaultSteps[1] : ui.t("launch.sec.assets")}
                       {sectionBad("assets") ? (
                         <span
                           aria-hidden="true"
@@ -1134,19 +1006,17 @@ function CreateFlow({ ctx, onBack, pickScope, setPickScope, query, setQuery, pic
                 />
                 </>}
                 {picker.kind === "unified" && hasFusionPick && <NestedFusionDisclosure />}
-                <p className="mt-2 text-xs leading-5 text-[#7C827C]">
-                  Your selections and weights are saved in this draft. Selected assets are checked for a supported USDC funding route. Review quotes the actual purchase amount automatically.
-                </p>
-                {liveMode && form.picks.length > 0 && <ul className="mt-3 space-y-2 text-sm" aria-live="polite" aria-label="Selected asset funding routes">
+                {liveMode && form.picks.length > 0 && <ul className="mt-3 space-y-2 text-sm" aria-live="polite" aria-label={ui.t("launch.route.label")}>
                   {form.picks.map(({ asset }) => {
                     const result = basketEligibility[low(asset)];
                     return <li key={asset} className={(result?.status === "unavailable" || result?.status === "error") ? "text-amber-300" : "text-[#9BA19A]"}>
                       <strong>{snap.assets[low(asset)]?.symbol ?? asset}</strong>{": "}
-                      {result?.status === "available" ? `${result.description}. Purchase quote pending Review.` : (result?.status === "unavailable" || result?.status === "error") ? result.reason : "Checking USDC funding route…"}
+                      {result?.status === "available" ? ui.t("launch.route.available") : result?.status === "unavailable" ? result.reason
+                        : result?.status === "error" ? ui.t("launch.route.retry") : ui.t("launch.route.checking")}
                     </li>;
                   })}
                 </ul>}
-                {liveMode && form.picks.length > 0 && <button type="button" onClick={() => setEligibilityRefresh(value => value + 1)} className="mt-2 text-sm underline">Refresh eligibility</button>}
+                {liveMode && form.picks.length > 0 && <button type="button" onClick={() => setEligibilityRefresh(value => value + 1)} className="mt-2 text-sm underline">{ui.t("launch.route.refresh")}</button>}
                 {hasMore && <button type="button" disabled={catalogBusy} onClick={loadMore} className="mt-3 border border-white/20 px-4 py-2 text-sm">Load more assets</button>}
               </div>
             </Section>
@@ -1160,7 +1030,7 @@ function CreateFlow({ ctx, onBack, pickScope, setPickScope, query, setQuery, pic
                   <div id="launch-weights">
                     <div className="flex items-start gap-2">
                       <h3 className="text-base font-bold leading-snug">
-                        {ui.t("launch.sec.weights")}
+                        {ui.t(feeVault ? "vaultLaunch.composition" : "launch.sec.weights")}
                         {sectionBad("weights") ? (
                           <span
                             aria-hidden="true"
@@ -1204,15 +1074,12 @@ function CreateFlow({ ctx, onBack, pickScope, setPickScope, query, setQuery, pic
 
         {stage === 2 && indexMode ? (
           <Section>
-            <div id="launch-size" className="space-y-3">
-              {secTitle(3, "size")}
-              <Field id="fusion-create-budget" label="Initial backing budget" suffix="USDC"
-                hint="The maximum USDC you authorize for the basket purchase, including slippage. Unspent USDC returns to your wallet."
-                value={total} onChange={setTotal} />
-              <Field id="fusion-create-slippage" label="Slippage" suffix="%"
-                value={form.slippage} onChange={slippage => set({ slippage })} />
-              <p className="text-xs leading-5 text-[#9BA19A]">You receive all initial portfolio shares. Their amount is calculated from the completed purchase. New deposits mint proportional shares and redemptions burn them.</p>
-            </div>
+            {feeVault ? (
+              <div id="launch-fees" className="space-y-3">
+                {secTitle(3, "fees", <span className="break-all font-mono text-xs text-[#9BA19A]">{ticker || "—"} / USDC</span>, ui.t("vaultLaunch.tradingFee"))}
+                <VaultFeeStep ui={ui} form={form} onChange={set} />
+              </div>
+            ) : launchBudget}
           </Section>
         ) : null}
 
@@ -1240,17 +1107,17 @@ function CreateFlow({ ctx, onBack, pickScope, setPickScope, query, setQuery, pic
                     suffix="%" value={form[key]} onChange={value => set({ [key]: value })} />)}
               </div>
               <p className="text-xs leading-5 text-[#7C827C]">Native buy and sell fees are permanent once launched.</p>
-              {selectedVenue === "clanker" && <label className="flex items-center gap-2 text-sm">
+              <label className="flex items-center gap-2 text-sm">
                 <input type="checkbox" checked={form.antiSnipe === true} onChange={e => set({ antiSnipe: e.target.checked })} />
                 Enable the native opening anti-snipe schedule
-              </label>}
+              </label>
               <div className="grid gap-3 sm:grid-cols-2">
                 <Field id="fusion-create-dividends" label={ui.t("split.dividends")}
                   suffix="%" value={form.dividends} onChange={dividends => set({ dividends })} />
-                {selectedVenue === "clanker" && pctToBps(form.dividends) > 0 && <Field id="fusion-create-min-hold" label={ui.t("create.minHold")}
+                {pctToBps(form.dividends) > 0 && <Field id="fusion-create-min-hold" label={ui.t("create.minHold")}
                   suffix="%" value={form.minHold} onChange={minHold => set({ minHold })} />}
               </div>
-              {selectedVenue === "clanker" && pctToBps(form.dividends) > 0 && <p className="text-xs leading-5 text-[#7C827C]">Holder rewards pay in {live.quote.symbol}.</p>}
+              {pctToBps(form.dividends) > 0 && <p className="text-xs leading-5 text-[#7C827C]">Holder rewards pay in {live.quote.symbol}.</p>}
               <div className="grid gap-3 sm:grid-cols-2">
                 {(["acc", "ret"] as const).map(key =>
                   <Field key={key} id={`fusion-create-${key}`} label={ui.t(`split.${key}`)}
@@ -1619,6 +1486,16 @@ function CreateFlow({ ctx, onBack, pickScope, setPickScope, query, setQuery, pic
         {stage === 3 ? (
           <Section className="space-y-4">
             <div id="launch-summary" className="space-y-4">
+              {/* The fee-vault review summary owns the artwork, name, basket and bar. */}
+              {feeVault ? (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-base font-bold leading-snug"><SecNo n={4} />{vaultSteps[3]}</h3>
+                  <button type="button" onClick={() => goSection("weights")}
+                    className={cx("inline-flex h-8 items-center border border-white/15 px-3 text-xs font-semibold text-[#9BA19A] hover:border-white/30", R_CTRL)}>
+                    {ui.t("vaultLaunch.editBasket")}
+                  </button>
+                </div>
+              ) : <>
               <div className="flex items-center gap-3">
                 {form.imagePreview ? (
                   <img
@@ -1678,9 +1555,11 @@ function CreateFlow({ ctx, onBack, pickScope, setPickScope, query, setQuery, pic
                     : ui.t("launch.weights.empty")}
                 </span>
               </button>
+              </>}
               {indexMode && ctx.indexClient && ctx.indexSigner && ctx.indexSession ? (
                 <OriginalIndexLaunchReview client={ctx.indexClient} form={form} total={total}
                   account={wallet.address} wrongNetwork={wallet.isWrongNetwork}
+                  assetSymbols={Object.fromEntries(Object.entries(snap.assets).map(([address, asset]) => [address.toLowerCase(), asset.symbol]))}
                   signer={ctx.indexSigner} session={ctx.indexSession} onAction={setLiveLaunch} addLocalNetwork={wallet.addLocalNetwork} localWalletRpc={wallet.localWalletRpc}
                   onConfirmed={onConfirmed} />
               ) : liveMode ? (live && ctx.liveBackend ? (
@@ -1831,105 +1710,17 @@ function CreateFlow({ ctx, onBack, pickScope, setPickScope, query, setQuery, pic
         ) : null}
       </div>
 
-      <div
-        data-fusion-split=""
-        className="flex flex-wrap items-center gap-3 border-t border-white/[0.08] p-4"
-      >
-        <div className="mr-auto flex min-w-0 flex-wrap items-center gap-x-2 gap-y-3">
-          <Button
-            data-fusion-btn="secondary"
-            variant="outline"
-            onClick={() => (stage > 0 ? goStage(stage - 1) : onBack())}
-            aria-label={ui.t("launch.backTo", {
-              name: stage > 0 ? stepNames[stage - 1] : ui.t("launch.back"),
-            })}
-            className="min-h-[52px] px-4"
-          >
-            <ArrowLeft aria-hidden="true" className="h-4 w-4" />
-            {ui.t("common.back")}
-            <span className="hidden font-semibold normal-case tracking-normal text-[#9BA19A] sm:inline">
-              · {stage > 0 ? stepNames[stage - 1] : ui.t("launch.back")}
-            </span>
-          </Button>
-          {confirmReset ? null : (
-            <button
-              type="button"
-              data-fusion-btn="quiet"
-              data-fusion-tone="danger"
-              onClick={() => setConfirmReset(true)}
-              aria-label={ui.t("launch.startOver")}
-              className={QUIET_BTN}
-            >
-              <RefreshCw aria-hidden="true" className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">
-                {ui.t("launch.startOver")}
-              </span>
-            </button>
-          )}
-          {draftState === "session" ? (
-            <span
-              role="status"
-              className="w-full text-xs font-semibold text-[#F0B90B] sm:w-auto"
-            >
-              {ui.t("launch.draftSession")}
-            </span>
-          ) : null}
-        </div>
-        {confirmReset ? (
-          <span
-            role="group"
-            aria-label={ui.t("launch.startOverConfirm")}
-            className="order-last flex w-full flex-wrap items-center border border-[#F6465D]/40 bg-[#F6465D]/10 sm:order-none sm:w-auto"
-          >
-            <span className="px-2.5 text-[13px] font-semibold text-white">
-              {ui.t("launch.startOverConfirm")}
-            </span>
-            <button
-              type="button"
-              data-fusion-btn="quiet"
-              data-fusion-tone="danger"
-              onClick={() => {
-                setConfirmReset(false);
-                startOver();
-                goStage(0);
-              }}
-              className={cx(QUIET_BTN, "!text-[#FF9AA6]")}
-            >
-              {ui.t("launch.startOverYes")}
-            </button>
-            <button
-              type="button"
-              data-fusion-btn="quiet"
-              onClick={() => setConfirmReset(false)}
-              className={QUIET_BTN}
-            >
-              {ui.t("common.cancel")}
-            </button>
-          </span>
-        ) : null}
-        {stage < LAUNCH_STEPS.length - 1 ? (
-          <button
-            type="button"
-            data-fusion-mega=""
-            aria-label={ui.t("launch.nextStep", { name: stepNames[stage + 1] })}
-            onClick={() => goStage(stage + 1)}
-            disabled={stage >= 1 && !basketRoutesReady}
-            className="flex min-h-[52px] items-center gap-3 border-[3px] border-[#070808] bg-[var(--fusion-accent,#D0FF00)] px-5 text-base font-black uppercase tracking-tight text-[#070808] sm:text-lg"
-          >
-            <span className="sm:hidden">{ui.t("common.next")}</span>
-            <span className="hidden sm:inline">
-              {ui.t("launch.nextStep", { name: stepNames[stage + 1] })}
-            </span>
-            <ChevronRight aria-hidden="true" className="h-5 w-5" />
-          </button>
-        ) : null}
+      <LaunchFooter ui={ui} steps={stepNames} stage={stage} onBack={onBack} onStep={goStage}
+        nextDisabled={stepBlocked(stage + 1)} draftSession={draftState === "session"}
+        onStartOver={() => { startOver(); goStage(0); }}
+        finalAction={<>
         {stage === LAUNCH_STEPS.length - 1 && !ready ? (
           <button
             type="button"
             data-fusion-mega=""
             aria-label={launchLabel}
             onClick={launch}
-            className="flex min-h-[52px] items-center gap-3 border-[3px] border-[#070808] bg-[var(--fusion-accent,#D0FF00)] px-5 text-base font-black uppercase tracking-tight text-[#070808] sm:text-lg"
+            className={MEGA_BUTTON}
           >
             <Wallet aria-hidden="true" className="h-5 w-5" />
             {launchLabel}
@@ -1942,7 +1733,7 @@ function CreateFlow({ ctx, onBack, pickScope, setPickScope, query, setQuery, pic
             onClick={liveLaunch.run}
             disabled={liveLaunch.disabled || (!liveLaunch.statusOnly && !basketRoutesReady)}
             aria-busy={liveLaunch.busy || undefined}
-            className="flex min-h-[52px] items-center gap-3 border-[3px] border-[#070808] bg-[var(--fusion-accent,#D0FF00)] px-5 text-base font-black uppercase tracking-tight text-[#070808] disabled:cursor-not-allowed disabled:opacity-50 sm:text-lg"
+            className={cx(MEGA_BUTTON, "disabled:cursor-not-allowed disabled:opacity-50")}
           >
             <Rocket aria-hidden="true" className="h-5 w-5" />
             {liveLaunch.statusOnly
@@ -1950,7 +1741,7 @@ function CreateFlow({ ctx, onBack, pickScope, setPickScope, query, setQuery, pic
               : liveLaunch.busy ? "Launching…" : "Launch portfolio"}
           </button>
         ) : null}
-      </div>
+        </>} />
     </div>
   );
 }

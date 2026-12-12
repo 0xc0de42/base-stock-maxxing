@@ -24,7 +24,7 @@ export function validateManifest(value: DeploymentManifest): DeploymentManifest 
   const contracts = Object.fromEntries(["factory", "implementation", "adapter", "executor", "guard", "inventory"].map(key =>
     [key, address(value.contracts?.[key as keyof DeploymentManifest["contracts"]])])) as DeploymentManifest["contracts"];
   const native: Record<string, string> = {};
-  for (const key of ["factory", "hook", "ledger", "settings", "registry", "poolManager", "manager", "buyAdapter", "feeEscrow", "escrow"]) {
+  for (const key of ["factory", "hook", "poolManager", "manager", "buyAdapter", "feeEscrow", "escrow"]) {
     if (value.native?.[key]) native[key] = address(value.native[key]);
   }
   if (value.executionEnabled !== undefined && typeof value.executionEnabled !== "boolean") throw new Error("executionEnabled must be boolean.");
@@ -48,7 +48,7 @@ export function validateManifest(value: DeploymentManifest): DeploymentManifest 
     ...(value.usdtRouter !== undefined && { usdtRouter: address(value.usdtRouter) }),
     ...(value.quickBuyRouter !== undefined && { quickBuyRouter: address(value.quickBuyRouter) }),
     native, allowedHooks: value.allowedHooks?.map(address), referenceFee: value.referenceFee,
-    launchpadId: value.launchpadId, assets,
+    assets,
   };
 }
 
@@ -80,7 +80,7 @@ export async function loadApplicationConfiguration(): Promise<DeploymentConfigur
   if (loaded.kind === "error") throw new Error(loaded.error.message);
   const value = loaded.value;
   if ("issuanceModel" in value) {
-    if (value.issuanceModel !== "deposit") throw new Error("Unsupported issuance model.");
+    if (value.issuanceModel !== "deposit" && value.issuanceModel !== "clanker-vault") throw new Error("Unsupported issuance model.");
     return parseIndexDeployment(value);
   }
   // The legacy validator takes the decoded type but checks the input at runtime.

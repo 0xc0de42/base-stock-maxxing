@@ -317,14 +317,11 @@ await forkCase(
       assert(reservePoolInputRaw <= launchFundingRaw);
       if (reserveSwap) assert(reservePoolInputRaw > 0n);
       const gasWei = sum(requests.map((r) => present(r.gasFeeWei)));
-      const nativeLaunchFeeWei =
-        manifest.venue === "bankr"
-          ? 0n
-          : await new Contract(
-              manifest.native.factory,
-              ["function nativeLaunchFee() view returns(uint256)"],
-              app,
-            ).nativeLaunchFee(at);
+      const nativeLaunchFeeWei = await new Contract(
+        manifest.native.factory,
+        ["function nativeLaunchFee() view returns(uint256)"],
+        app,
+      ).nativeLaunchFee(at);
       assert.equal(requests[0].nativeValueWei, 0n);
       assert.equal(requests[1].nativeValueWei, review.plan.transaction.value);
       assert.equal(requests[1].nativeValueWei, nativeLaunchFeeWei);

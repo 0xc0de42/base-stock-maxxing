@@ -3,8 +3,8 @@ import type { AbstractProvider, Signer } from "ethers";
 export type Address = `0x${string}`;
 export type Hex = `0x${string}`;
 export interface BlockRef { number: number; hash: string; timestamp: number }
-export type { DeploymentManifest } from "../../../../packages/fusion-read/src/types";
-import type { DeploymentManifest } from "../../../../packages/fusion-read/src/types";
+export type { DeploymentManifest, Venue } from "../../../../packages/fusion-read/src/types";
+import type { DeploymentManifest, Venue } from "../../../../packages/fusion-read/src/types";
 export interface DeploymentConfiguration {
   schemaVersion: 2;
   indexDeployment?: import("../index/types").IndexDeployment;

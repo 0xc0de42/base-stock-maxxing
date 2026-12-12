@@ -2,6 +2,7 @@ import type { CSSProperties } from "react";
 import type { Address, Backend, Params, Snapshot } from "../core";
 import type { DesignConfig } from "../design/config";
 import type { TokenSnapshotIdentity } from "../live/hostReads";
+import type { LaunchCapability } from "../combined/types";
 import type { FusionRuntime } from "../ports";
 
 export interface Format {
@@ -52,6 +53,8 @@ export interface Ctx {
   backend: Backend;
   liveBackend?: FusionRuntime["liveBackend"];
   indexClient?: FusionRuntime["indexClient"];
+  /** Which launch flow this runtime supports; selects the wizard and detail renderers. */
+  launch: LaunchCapability;
   indexSigner?: FusionRuntime["indexSigner"];
   indexSession?: FusionRuntime["indexSession"];
   launchpads?: FusionRuntime["launchpads"];

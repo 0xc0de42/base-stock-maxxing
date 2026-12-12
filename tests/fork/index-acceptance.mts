@@ -111,10 +111,7 @@ const result: {
   transactions: [],
 };
 const NOICE = "0x9Cb41FD9dC6891BAe8187029461bfAADF6CC0C69";
-const v4Asset =
-  process.env.INDEX_MIXED_BANKR === "1"
-    ? "0x7da8dE695e6fC0A8e53e764108f613896912E9B2"
-    : "0xc6113b61cCf7184C44C12016E6739ac40f48CcCC";
+const v4Asset = "0xc6113b61cCf7184C44C12016E6739ac40f48CcCC";
 const WETH = "0x4200000000000000000000000000000000000006";
 const ROUTER = "0x2626664c2603336E57B271c5C0b26F421741e481";
 const erc20 = [
@@ -630,8 +627,6 @@ try {
 }
 
 function createInput(name: string, symbol: string) {
-  // PINKY's smaller pool supports a lower portfolio allocation at this block.
-  const mixed = process.env.INDEX_MIXED_BANKR === "1";
   return {
     name,
     symbol,
@@ -639,8 +634,8 @@ function createInput(name: string, symbol: string) {
     budgetUsdc: "850",
     slippagePercent: "1",
     picks: [
-      { address: NOICE, weight: mixed ? "99.99" : "50" },
-      { address: v4Asset, weight: mixed ? "0.01" : "50" },
+      { address: NOICE, weight: "50" },
+      { address: v4Asset, weight: "50" },
     ],
   };
 }

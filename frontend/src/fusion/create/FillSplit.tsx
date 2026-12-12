@@ -32,9 +32,11 @@ export function FillSplit({
   locked,
   onToggleLock,
   onRemove,
+  pinned,
 }: {
   ui: Ui;
-  rows: Array<{ id: string; label: ReactNode; swatch: string }>;
+  /** `name` is the accessible name when the visible label is rich content. */
+  rows: Array<{ id: string; label: ReactNode; swatch: string; name?: string }>;
   values: number[];
   onChange: (next: number[]) => void;
   fillerLabel: string;
@@ -43,9 +45,12 @@ export function FillSplit({
   locked?: ReadonlySet<string>;
   onToggleLock?: (id: string) => void;
   onRemove?: (id: string) => void;
+  /** A fixed row set outside this editor (e.g. by a launch policy). It takes its share before the filler. */
+  pinned?: { id: string; label: ReactNode; swatch: string; bps: number; note: string };
 }) {
+  const capacity = 10_000 - (pinned?.bps ?? 0);
   const used = values.reduce((sum, v) => sum + v, 0);
-  const filler = Math.max(0, 10_000 - used);
+  const filler = Math.max(0, capacity - used);
   const lockedIdx = new Set(
     rows.flatMap((row, i) => (locked?.has(row.id) ? [i] : [])),
   );
@@ -61,12 +66,12 @@ export function FillSplit({
     const base = dragBase.current ?? values;
     const baseFiller = Math.max(
       0,
-      10_000 - base.reduce((sum, v) => sum + v, 0),
+      capacity - base.reduce((sum, v) => sum + v, 0),
     );
     onChange(
       spreadBps(
         base,
-        baseFiller - Math.max(0, Math.min(10_000, Math.round(bps))),
+        baseFiller - Math.max(0, Math.min(capacity, Math.round(bps))),
         lockedIdx,
       ),
     );
@@ -85,6 +90,7 @@ export function FillSplit({
         data-fusion-bar=""
         className="flex h-4 w-full overflow-hidden border border-white/15"
       >
+        {pinned ? <span className={pinned.swatch} style={{ width: `${pinned.bps / 100}%` }} /> : null}
         {rows.map((row, i) => (
           <span
             key={row.id}
@@ -105,9 +111,24 @@ export function FillSplit({
         />
       </div>
       <ul className="divide-y divide-white/[0.06]">
+        {pinned ? (
+          <li data-fusion-pinned="" className="flex flex-wrap items-center gap-x-3 gap-y-2 py-2.5">
+            <span className="flex min-w-[8rem] flex-1 items-center gap-2">
+              <span aria-hidden="true" className={cx("h-3 w-3 shrink-0", pinned.swatch)} />
+              <span className="min-w-0">
+                <span className="block break-words text-sm font-semibold">{pinned.label}</span>
+                <span className="block text-xs leading-5 text-[#7C827C]">{pinned.note}</span>
+              </span>
+            </span>
+            <span className="flex items-center gap-2 font-mono text-sm font-bold">
+              <Lock aria-hidden="true" className="h-3.5 w-3.5 text-[#9BA19A]" />
+              {bpsText(pinned.bps)}%
+            </span>
+          </li>
+        ) : null}
         {rows.map((row, i) => {
           const isLocked = lockedIdx.has(i);
-          const label = typeof row.label === "string" ? row.label : row.id;
+          const label = row.name ?? (typeof row.label === "string" ? row.label : row.id);
           return (
             <li
               key={row.id}
@@ -126,7 +147,7 @@ export function FillSplit({
                 type="range"
                 aria-label={label}
                 min={0}
-                max={10_000}
+                max={capacity}
                 step={50}
                 value={values[i]}
                 disabled={isLocked}
@@ -173,7 +194,7 @@ export function FillSplit({
                 <button
                   type="button"
                   aria-pressed={isLocked}
-                  aria-label={ui.t(isLocked ? "launch.unlock" : "launch.lock")}
+                  aria-label={`${ui.t(isLocked ? "launch.unlock" : "launch.lock")}: ${label}`}
                   title={ui.t(isLocked ? "launch.unlock" : "launch.lock")}
                   onClick={() => onToggleLock(row.id)}
                   className={cx(
@@ -187,7 +208,7 @@ export function FillSplit({
               {onRemove ? (
                 <button
                   type="button"
-                  aria-label={ui.t("create.remove")}
+                  aria-label={`${ui.t("create.remove")}: ${label}`}
                   onClick={() => onRemove(row.id)}
                   className={cx(
                     "grid h-9 w-9 place-items-center border border-white/15 hover:border-white/30",
@@ -230,7 +251,7 @@ export function FillSplit({
             type="range"
             aria-label={fillerLabel}
             min={0}
-            max={10_000}
+            max={capacity}
             step={50}
             value={filler}
             disabled={!rows.length}

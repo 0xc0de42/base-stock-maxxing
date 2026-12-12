@@ -10,7 +10,7 @@ export interface ClankerIndexedAsset {
   creator?: string | null; createdAt?: string | null; pair?: string | null;
   changes?: Array<number | null>; liquidityUsd?: number | null;
   token: Address; poolId: Hex | null; launcher: Address | null; quote: Address | null;
-  name: string | null; symbol: string | null; imageURL: string | null; launchpadId: string | null;
+  name: string | null; symbol: string | null; imageURL: string | null;
   hidden: boolean; priceUsd: number | null; marketCapUsd: number | null; volume24hUsd: number | null;
   source: "clanker-public-index"; observedAt: number; marketUpdatedAt: number | null;
 }
@@ -62,7 +62,7 @@ export function decodeClankerIndexedAsset(value: unknown): ClankerIndexedAsset |
   const deployment = decoded.value, token = deployment.address;
   const txHash = isHexString(row.tx_hash, 32) ? row.tx_hash as Hex : null;
   return { token, version: deployment.version, factory: deployment.factory, txHash, poolId: null, launcher: null, quote: null, name: label(row.name, 200), symbol: label(row.symbol, 80),
-    imageURL: null, launchpadId: null, hidden: false, priceUsd: null, marketCapUsd: null, volume24hUsd: null,
+    imageURL: null, hidden: false, priceUsd: null, marketCapUsd: null, volume24hUsd: null,
     source: "clanker-public-index", observedAt: Date.now(), marketUpdatedAt: null };
 }
 

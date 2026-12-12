@@ -8,7 +8,7 @@ import { useSelectedAssets } from "../assets/useAssetData";
 import type { AssetPickerCandidate, AssetViewQuery } from "../assets/views";
 import { AssetDataStatus, assetErrorKey } from "../assetTable/AssetDataStatus";
 import { executionText } from "../assetTable/cells";
-import { supportedSorts, type AssetSort } from "../assetTable/sorts";
+import { pickerSorts, type AssetSort } from "../assetTable/sorts";
 import { UNIFIED_PICK_SCOPES, type PickerScope } from "../catalog/selection";
 import { type Address, type AssetInfo, low } from "../core";
 import type { Ui } from "../shell/context";
@@ -29,7 +29,7 @@ const hasRow = (asset: AssetInfo): asset is AssetPickerCandidate => "assetRow" i
 
 /** L2 constituent picker on the unified load API. Rows, search and order are the server's; selection is local
  * and survives scroll, scope, search and refresh changes. */
-export function AssetPicker({ ui, data, queryKey, lookupQuery, pickScope, setPickScope, query, setQuery, sort, setSort, selected, picks, max, attention, full, toggle, blocked }: {
+export function AssetPicker({ ui, data, queryKey, lookupQuery, pickScope, setPickScope, query, setQuery, sort, setSort, selected, picks, max, attention, full, toggle, blocked, scopes = UNIFIED_PICK_SCOPES, title, counter }: {
   ui: Ui; data: AssetDataValue;
   /** Identity of the server query behind `data`; obsolete scroll geometry is discarded when it changes. */
   queryKey: string;
@@ -42,6 +42,11 @@ export function AssetPicker({ ui, data, queryKey, lookupQuery, pickScope, setPic
   selected: readonly AssetInfo[];
   picks: number; max: number; attention: boolean; full: boolean;
   toggle: (address: Address) => void; blocked: (address: Address) => string | undefined;
+  /** Picker tabs; a launch preset may offer fewer than the general picker. */
+  scopes?: readonly PickerScope[];
+  title?: string;
+  /** Heading counter when the launch counts more constituents than picked rows (e.g. a pinned token). */
+  counter?: { n: number; max: number };
 }) {
   const [menu, setMenu] = useState(false);
   const toolbarRef = useRef<HTMLDivElement | null>(null);
@@ -56,7 +61,7 @@ export function AssetPicker({ ui, data, queryKey, lookupQuery, pickScope, setPic
   const searching = query.trim().length > 0;
   const emptyLabel = ui.t(searching ? "table.picker.noMatch" : "table.picker.empty");
   const tableProps = { ui, selected: selectedKeys, full, toggle, blocked };
-  const scopeLabel = (id: (typeof UNIFIED_PICK_SCOPES)[number]) => ui.t(`launch.pickScope.${id}`);
+  const scopeLabel = (id: PickerScope) => ui.t(`launch.pickScope.${id}`);
 
   return (
     <>
@@ -66,15 +71,15 @@ export function AssetPicker({ ui, data, queryKey, lookupQuery, pickScope, setPic
         <div className="flex items-start gap-2">
           <h3 className="text-base font-bold leading-snug" title={ui.t("create.pickHint", { max })}>
             <SecNo n={2} />
-            {ui.t("launch.sec.assets")}
+            {title ?? ui.t("launch.sec.assets")}
             {attention ? <span aria-hidden="true" className="ml-2 inline-block h-2 w-2 translate-y-[-2px] bg-[#F0B90B]" /> : null}
           </h3>
         </div>
-        <span className={cx("font-mono text-xs font-bold", full ? ACCENT_TEXT : "text-[#9BA19A]")}>{ui.t("launch.picked", { n: picks, max })}</span>
+        <span className={cx("font-mono text-xs font-bold", full ? ACCENT_TEXT : "text-[#9BA19A]")}>{ui.t("launch.picked", counter ?? { n: picks, max })}</span>
       </div>
       <div className="mt-3 flex items-center gap-2">
-        <div role="group" aria-label={ui.t("launch.sec.assets")} className="flex min-w-0 flex-wrap gap-1">
-          {UNIFIED_PICK_SCOPES.map(id => (
+        <div role="group" aria-label={title ?? ui.t("launch.sec.assets")} className="flex min-w-0 flex-wrap gap-1">
+          {scopes.map(id => (
             <button key={id} type="button" aria-pressed={pickScope === id} onClick={() => setPickScope(id)} className={TOOL_BTN}>
               {id === "all" ? <Layers aria-hidden="true" className="h-3.5 w-3.5" /> : <Check aria-hidden="true" className="h-3.5 w-3.5" />}
               {scopeLabel(id)}
@@ -107,7 +112,7 @@ export function AssetPicker({ ui, data, queryKey, lookupQuery, pickScope, setPic
             </div>
             <div className="space-y-3 p-4">
               <FilterRow icon={ArrowUpDown} label={ui.t("table.sort.label")}>
-                <ChipRow label={ui.t("table.sort.label")} value={sort} options={supportedSorts(data, sort)}
+                <ChipRow label={ui.t("table.sort.label")} value={sort} options={pickerSorts(data, sort)}
                   onChange={next => { setSort(next); closeMenu(); }} format={option => ui.t(`table.sort.${option}`)} />
               </FilterRow>
               <p className="text-xs text-[#9BA19A]">{ui.t("table.picker.orderNote")}</p>

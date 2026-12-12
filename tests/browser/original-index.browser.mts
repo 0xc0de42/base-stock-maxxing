@@ -69,17 +69,11 @@ const assets = [
     symbol: "NOICE",
     name: "NOICE",
   },
-  process.env.INDEX_MIXED_BANKR === "1"
-    ? {
-        token: "0x7da8dE695e6fC0A8e53e764108f613896912E9B2",
-        symbol: "PINKY",
-        name: "PINKY",
-      }
-    : {
-        token: "0xc6113b61cCf7184C44C12016E6739ac40f48CcCC",
-        symbol: "TEST",
-        name: "TEST",
-      },
+  {
+    token: "0xc6113b61cCf7184C44C12016E6739ac40f48CcCC",
+    symbol: "TEST",
+    name: "TEST",
+  },
 ];
 try {
   assert.equal((await rpc.getNetwork()).chainId, 31337n);
@@ -103,18 +97,18 @@ try {
   );
   page.setDefaultTimeout(120000);
   page.on("pageerror", (e) => evidence.pageErrors.push(e.message));
-  await installAssetLoadFixture(page, origin.href, assets.map(asset => catalogToken(asset, asset.symbol === "PINKY" ? "bankr" : "clanker")));
+  await installAssetLoadFixture(page, origin.href, assets.map(asset => catalogToken(asset, "clanker")));
   await page.route("**/api/v1/assets?*", route => {
     const query = catalogQuery(route.request().url());
     return fulfillCatalog(route, assets
-      .map(asset => catalogToken(asset, asset.symbol === "PINKY" ? "bankr" : "clanker"))
+      .map(asset => catalogToken(asset, "clanker"))
       .filter(row => row.provenance.some(source => query.sources.includes(source)))
       .filter(row => `${row.identity.address} ${row.name} ${row.symbol}`.toLowerCase().includes(query.search.toLowerCase())));
   });
   await page.route("**/api/assets?*", (route) => {
     const source = new URL(route.request().url()).searchParams.get("source");
     const listed = assets
-      .filter((a) => (a.symbol === "PINKY" ? "bankr" : "clanker") === source)
+      .filter(() => source === "clanker")
       .map((a) => ({
         ...a,
         address: a.token,
@@ -219,12 +213,6 @@ try {
       .locator("#launch-weights")
       .getByRole("button", { name: "Spread 100%", exact: true })
       .click();
-    if (process.env.INDEX_MIXED_BANKR === "1") {
-      await page.getByLabel("PINKY %", { exact: true }).fill("0.01");
-      await page.getByLabel("PINKY %", { exact: true }).press("Tab");
-      await page.getByLabel("NOICE %", { exact: true }).fill("99.99");
-      await page.getByLabel("NOICE %", { exact: true }).press("Tab");
-    }
     await expect(page.getByRole("button", { name: /^03 / })).toBeEnabled();
     await page.getByRole("button", { name: /^03 / }).click();
     await page

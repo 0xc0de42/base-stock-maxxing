@@ -22,21 +22,17 @@ const named: Record<string, string> = {
   M1: "market-row.browser.mts",
 };
 const args = process.argv.slice(2).map((arg) => arg.toUpperCase());
-const dual = args.includes("--DUAL");
-const requested = args.filter((arg) => arg !== "--DUAL");
+const requested = args;
 if (!requested.length || requested.includes("--HELP")) {
   console.log(
-    "npm run qa:fork -- [--dual] ALL | W1 T1 M1 | MX1 ...\n" +
-      "Set FRONTEND_URL, LOCAL_BASE_RPC_URL and TEST_MARKET_TOKEN. For dual mode set CLANKER_TEST_MARKET_TOKEN and BANKR_TEST_MARKET_TOKEN. " +
-      "Venue prefixes also apply to TEST_TRADED_MARKET and TEST_EMPTY_MARKET. M3 can use M3_FRONTEND_URL and M3_LOCAL_BASE_RPC_URL. W3 needs ALTERNATE_WALLET_RPC_URL. " +
-      "QA_VENUE selects a single venue. --dual ALL runs 56 native and 10 mixed cases.",
+    "npm run qa:fork -- ALL | W1 T1 M1 | MX1 ...\n" +
+      "Set FRONTEND_URL, LOCAL_BASE_RPC_URL and TEST_MARKET_TOKEN. " +
+      "M3 can use M3_FRONTEND_URL and M3_LOCAL_BASE_RPC_URL. W3 needs ALTERNATE_WALLET_RPC_URL.",
   );
 } else {
   const ids =
     requested.join() === "ALL"
-      ? dual
-        ? [...nativeIds, ...mixedIds]
-        : nativeIds
+      ? nativeIds
       : requested;
   assert(
     ids.every((id) => nativeIds.includes(id) || mixedIds.includes(id)) &&
@@ -78,10 +74,7 @@ if (!requested.length || requested.includes("--HELP")) {
     process.env.LOCAL_BASE_RPC_URL,
   );
   const primaryConfig = primary.config;
-  const venues = dual ? ["clanker", "bankr"] : [primaryConfig.manifest.venue];
-  const cases = venues.flatMap((venue) =>
-    ids.map((id) => ({ venue, id, key: dual ? venue + "/" + id : id })),
-  );
+  const cases = ids.map(id => ({ venue: primaryConfig.manifest.venue, id, key: id }));
   const parent = path.resolve(process.env.QA_EVIDENCE_DIR ?? "test-results");
   await mkdir(parent, { recursive: true });
   const dir = await mkdtemp(path.join(parent, "fork-"));
@@ -130,21 +123,10 @@ if (!requested.length || requested.includes("--HELP")) {
       ]) {
         if (env[venue.toUpperCase() + "_" + name])
           env[name] = env[venue.toUpperCase() + "_" + name];
-        else if (dual) delete env[name];
       }
       const snapshot = await rpc.send("evm_snapshot", []);
       try {
         assert(manifest, "Missing native deployment for " + venue);
-        if (dual && /^(W[123]|M1|T[123]|I[13]|X[123])$/.test(id))
-          assert(
-            env.TEST_MARKET_TOKEN,
-            "Set " + venue.toUpperCase() + "_TEST_MARKET_TOKEN",
-          );
-        if (dual && id === "M3")
-          assert(
-            env.TEST_TRADED_MARKET && env.TEST_EMPTY_MARKET,
-            "Provide both venue-specific M3 fixtures",
-          );
         // Optional legacy inventory preparation belongs inside the case snapshot.
         // Other launch, pool, strategy and revenue cases retain the creator's original holdings.
         if (

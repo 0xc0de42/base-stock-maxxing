@@ -6,7 +6,7 @@ import { parseUnits } from "ethers";
 import { forkCase } from "./fixture.mts";
 import { installWallet } from "./browser-wallet.mts";
 import {
-  BANKR,
+  NOICE,
   TEST,
   factoryAt,
   inputs,
@@ -53,11 +53,6 @@ await forkCase(
       .getByRole("button", { name: "Launch a market", exact: true })
       .first()
       .click();
-    const venue = qa.manifest.venue === "bankr" ? "Bankr" : "Clanker";
-    await tab
-      .getByRole("group", { name: "Launch venue" })
-      .getByRole("button", { name: venue, exact: true })
-      .click();
     await tab.getByRole("button", { name: /^02 / }).click();
     const bad = tab
       .getByRole("list", { name: "Selected asset funding routes" })
@@ -101,7 +96,7 @@ await forkCase(
     const vault = review.plan.nativePlan!.predictedVault,
       token = review.plan.nativePlan!.predictedToken;
     const registry = factoryAt(qa, qa.manifest);
-    const watched = [qa.manifest.settlementToken, TEST, BANKR].map((a) =>
+    const watched = [qa.manifest.settlementToken, TEST, NOICE].map((a) =>
       tokenAt(qa, a),
     );
     const state = async () => ({
@@ -124,7 +119,7 @@ await forkCase(
         qa.backend(3),
         {
           account: addressValue(mover),
-          token: BANKR,
+          token: TEST,
           amountIn: parseUnits("100", 6),
           slippageBps: 100,
         },

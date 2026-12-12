@@ -2,8 +2,11 @@
   "version": 1,
   "files": [
     "asset-data.test",
+    "combined-capability.test",
+    "combined-draft.test",
+    "combined-view.test",
     "core.test",
-    "live-bankr.test",
+    "deployment-choice.test",
     "live-basket-eligibility.test",
     "live-basket-routes.test",
     "live-catalog.test",
@@ -11,6 +14,7 @@
     "live-clanker.test",
     "live-common.test",
     "live-constituent-availability.test",
+    "live-constituent.test",
     "live-demo-images.test",
     "live-demo-population.test",
     "live-dual-runtime.test",
@@ -34,7 +38,8 @@
     "live-usdt.test",
     "live-v4-basket-quote.test",
     "live-valuation.test",
-    "navigation.test"
+    "navigation.test",
+    "vault-fees.test"
   ],
   "cases": [
     {
@@ -164,6 +169,97 @@
       "todo": false
     },
     {
+      "file": "combined-capability.test",
+      "name": "a combined port selects the combined launch even when a deposit client is also configured",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "combined-capability.test",
+      "name": "without a combined port, A3 runtimes keep their existing launch flows",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "combined-draft.test",
+      "name": "a combined draft round-trips through storage, including the chosen quote and symbolic defaults",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "combined-draft.test",
+      "name": "display labels are hints: a bad label is dropped without discarding the draft",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "combined-draft.test",
+      "name": "drafts are scoped to the wallet and deployment scope",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "combined-draft.test",
+      "name": "dropping the image preview for storage quota keeps the published image",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "combined-draft.test",
+      "name": "legacy drafts, other versions and malformed values are discarded rather than migrated",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "combined-view.test",
+      "name": "a basket still being checked never settles on the candidates checked so far",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "combined-view.test",
+      "name": "a step opens only when every earlier step is clear",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "combined-view.test",
+      "name": "issues appear only for fields the user changed, and stock edits cover their weights",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "combined-view.test",
+      "name": "review actions follow the transaction journal and never offer a second launch for a pending receipt",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "combined-view.test",
+      "name": "the quote control is read-only for one candidate, a choice for several, and explains an empty result",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "combined-view.test",
+      "name": "the suggestion follows only wizard-set quotes; removing a quote requires a new choice",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
       "file": "core.test",
       "name": "a disconnected demo account cannot transact",
       "nesting": 0,
@@ -192,85 +288,29 @@
       "todo": false
     },
     {
-      "file": "live-bankr.test",
-      "name": "Bankr holder rewards preserve token-specific decimals and previously earned rewards with zero current balance",
+      "file": "deployment-choice.test",
+      "name": "a single registry keeps its own detail client",
       "nesting": 0,
       "skip": false,
       "todo": false
     },
     {
-      "file": "live-bankr.test",
-      "name": "Bankr launch preparation rejects before RPC while legacy routes remain available",
+      "file": "deployment-choice.test",
+      "name": "both local registries remain addressable while new launches stay on the primary factory",
       "nesting": 0,
       "skip": false,
       "todo": false
     },
     {
-      "file": "live-bankr.test",
-      "name": "Bankr native route requires token/factory/pool bindings, active liquidity and executor approval",
+      "file": "deployment-choice.test",
+      "name": "only portfolios owned by a fee vault factory need a fee review before buying",
       "nesting": 0,
       "skip": false,
       "todo": false
     },
     {
-      "file": "live-bankr.test",
-      "name": "Closed BNKR epochs remain claimable by excluded holders and transactions pay only the connected account",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-bankr.test",
-      "name": "Cross-factory Fusion registration requires an explicitly approved, correctly bound funded vault",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-bankr.test",
-      "name": "Generic assessor preserves the verified Clanker V4 registry and locker path",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-bankr.test",
-      "name": "Generic eligibility admits verified native assets while an unavailable foreign suite grants no provenance",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-bankr.test",
-      "name": "Holder claims refuse wrong native launcher, distributor binding or missing inventory exclusion",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-bankr.test",
-      "name": "Retired Bankr endpoint returns a stable rejection without configuration or RPC",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-bankr.test",
-      "name": "Reward UI keeps unpayable Bankr open streams disabled",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-bankr.test",
-      "name": "Reward UI preserves Clanker exclusions, disabled dividends and recipient redirects despite displayed accrual",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-bankr.test",
-      "name": "Stock catalogue labels alone do not admit collateral; reviewed direct routes expose only verified single-pool pricing",
+      "file": "deployment-choice.test",
+      "name": "the earlier registry must be a separate same-chain deposit deployment",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -361,20 +401,6 @@
     },
     {
       "file": "live-catalog.test",
-      "name": "Bankr decoding rejects other chains/providers and does not treat unpriced zero volume as data",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-catalog.test",
-      "name": "Bankr launch discovery keeps its bounded public endpoint and partial coverage",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-catalog.test",
       "name": "blended trending alternates source order and does not merge proprietary ranks",
       "nesting": 0,
       "skip": false,
@@ -404,6 +430,13 @@
     {
       "file": "live-catalog.test",
       "name": "identity dedup merges provenance and keeps stock classification independent of launch venue",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-catalog.test",
+      "name": "legacy discovery rejects a retired source before any network request",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -445,7 +478,7 @@
     },
     {
       "file": "live-catalog.test",
-      "name": "Trending includes stock/operator candidates and both registry-only Fusion venues with identity dedup",
+      "name": "Trending includes stock/operator candidates and registry-only Fusion portfolios with identity dedup",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -724,6 +757,34 @@
       "todo": false
     },
     {
+      "file": "live-constituent.test",
+      "name": "Cross-factory Fusion registration requires an explicitly approved, correctly bound funded vault",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-constituent.test",
+      "name": "Generic assessor preserves the verified Clanker V4 registry and locker path",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-constituent.test",
+      "name": "Reward UI preserves Clanker exclusions, disabled dividends and recipient redirects despite displayed accrual",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-constituent.test",
+      "name": "Stock catalogue labels alone do not admit collateral; reviewed direct routes expose only verified single-pool pricing",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
       "file": "live-demo-images.test",
       "name": "all 96 ranked images match their downloaded bytes and fit in minted metadata",
       "nesting": 0,
@@ -746,6 +807,13 @@
     },
     {
       "file": "live-dual-runtime.test",
+      "name": "a failed native registry cannot produce an empty successful snapshot",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-dual-runtime.test",
       "name": "Base execution requires explicit readiness while imported read-only deployments remain usable",
       "nesting": 0,
       "skip": false,
@@ -753,28 +821,21 @@
     },
     {
       "file": "live-dual-runtime.test",
-      "name": "combined configuration rejects mixed chains, quotes, identities and missing Bankr pad",
+      "name": "Clanker bundles and standalone native manifests share the same validated config",
       "nesting": 0,
       "skip": false,
       "todo": false
     },
     {
       "file": "live-dual-runtime.test",
-      "name": "discovery unions registries while retaining each factory snapshot for action routing",
+      "name": "native discovery retains the originating factory and account scope for actions",
       "nesting": 0,
       "skip": false,
       "todo": false
     },
     {
       "file": "live-dual-runtime.test",
-      "name": "one failed registry does not hide verified portfolios from the other",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-dual-runtime.test",
-      "name": "two native systems load through one validated config while legacy manifests still work",
+      "name": "unknown native venues cannot enter a deployment bundle",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -900,6 +961,13 @@
     },
     {
       "file": "live-index-quick-buy.test",
+      "name": "fee vaults require the detail review before a wallet prompt",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index-quick-buy.test",
       "name": "index Quick Buy verifies signed shares, cap, backing, holder and refund",
       "nesting": 0,
       "skip": false,
@@ -957,6 +1025,13 @@
     {
       "file": "live-index.test",
       "name": "index manifest is explicitly deposit-driven and canonical USDC only",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index.test",
+      "name": "indexed launch review requires a pinned simulation of the exact creation and a funded exit",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1061,27 +1136,6 @@
     },
     {
       "file": "live-original-launch.test",
-      "name": "Bankr issues the selected creator allocation independently of swap slippage",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-original-launch.test",
-      "name": "Bankr original form maps fee units and allows a zero native buy budget",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-original-launch.test",
-      "name": "each native venue preserves sorted mixed typed routes and reviewed basket amounts",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-original-launch.test",
       "name": "five target weights convert to sorted raw quantities across token decimals",
       "nesting": 0,
       "skip": false,
@@ -1090,6 +1144,20 @@
     {
       "file": "live-original-launch.test",
       "name": "legacy and typed factory launches recover after reload only with matching receipt-block evidence",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-original-launch.test",
+      "name": "native launch preserves sorted mixed typed routes and reviewed basket amounts",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-original-launch.test",
+      "name": "native launches reject a zero native purchase budget",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1111,20 +1179,6 @@
     {
       "file": "live-original-launch.test",
       "name": "unsupported economics, duplicate assets and unrepresentable allocations fail closed",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-portfolio-images.test",
-      "name": "bankr metadata resolves https://example.org/ image",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-portfolio-images.test",
-      "name": "bankr metadata resolves ipfs://bafyfixture/ image",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1173,7 +1227,7 @@
     },
     {
       "file": "live-portfolio-images.test",
-      "name": "H0 carries registered images to both venues without cross-chain or same-symbol leakage",
+      "name": "H0 carries registered images to both portfolios without cross-chain or same-symbol leakage",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1510,6 +1564,41 @@
     {
       "file": "navigation.test",
       "name": "malformed or ambiguous links never supply a portfolio read target",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "vault-fees.test",
+      "name": "nested vault fees use the full pre-fee USDC amount in either direction",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "vault-fees.test",
+      "name": "the fee example follows the published protocol share and divides the rest exactly",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "vault-fees.test",
+      "name": "vault fee defaults are 2% to buy, 2% to sell and 70% accumulation",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "vault-fees.test",
+      "name": "vault fee inputs accept each side's bounds independently and normalize the text",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "vault-fees.test",
+      "name": "vault fee inputs reject out-of-range, over-precise and malformed percentages",
       "nesting": 0,
       "skip": false,
       "todo": false

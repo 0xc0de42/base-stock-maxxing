@@ -6,6 +6,8 @@ import { runIndexQuickBuy } from "../index/quickBuy";
 import { Contract, type JsonRpcProvider } from "ethers";
 import { useEffect, useRef, useState } from "react";
 import type { QuickBuyIntent, QuickBuyPort } from "../ports";
+import { formatUnits } from "../core";
+import { amountText } from "../ui/Amount";
 import { ERC20_ABI } from "./abi";
 import { activityKey, quickBuyScope, upsertActivity } from "./activity";
 import { LiveBackend } from "./backend";
@@ -20,6 +22,7 @@ interface SubmittedTransaction {
   id: string;
   label: string;
   spend: string;
+  spendExact?: string;
   account: Address;
   hash: string;
   replacedHash?: string;
@@ -107,17 +110,19 @@ export function useListQuickBuy(manifest: DeploymentManifest | IndexDeployment, 
         ? await runIndexQuickBuy(index, { account, token, amount, slippage }, wallet.signer, report, isCurrent)
         : await runQuickBuy(backend!, { account, token, amountIn, slippageBps }, report, isCurrent);
       const alertId = pending?.id;
+      const usdc = (raw: bigint) => amountText({ raw, token: { symbol: "USDC", decimals: 6 } });
       if (result.issuance) setAlerts(rows => rows.map(row => row.id === alertId
-        ? { ...row, spend: `${formatTokenAmount(result.spent, 6)} USDC spent · ${formatTokenAmount(result.refund, 6)} USDC refunded` } : row));
+        ? { ...row, spend: `${usdc(result.spent)} spent · ${usdc(result.refund)} refunded`,
+          spendExact: `${formatUnits(result.spent, 6)} USDC spent · ${formatUnits(result.refund, 6)} USDC refunded` } : row));
       setLastFill({ token, block: result.blockNumber });
       setConfirmations(n => n + 1);
       if (!isCurrent()) return;
-      const receipt = `${result.issuance ? "Issued" : "Bought"} ${formatTokenAmount(result.received, result.decimals)} ${symbol} · ${formatTokenAmount(result.spent, 6)} USDC spent${result.refund ? ` · ${formatTokenAmount(result.refund, 6)} USDC refunded` : ""} · Confirmed in block ${result.blockNumber}`;
+      const receipt = `${result.issuance ? "Issued" : "Bought"} ${amountText({ raw: result.received, token: { symbol, decimals: result.decimals } })} · ${usdc(result.spent)} spent${result.refund ? ` · ${usdc(result.refund)} refunded` : ""} · Confirmed in block ${result.blockNumber}`;
       show(receipt);
       const balances = await Promise.allSettled([owner.settlementToken, token].map(address =>
         new Contract(address, ERC20_ABI, provider).balanceOf(binding.account, { blockTag: result.blockNumber }) as Promise<bigint>));
       const amounts = balances.map((balance, i) => balance.status === "fulfilled"
-        ? formatTokenAmount(balance.value, i ? result.decimals : 6) + " " + (i ? symbol : "USDC") : undefined);
+        ? i ? amountText({ raw: balance.value, token: { symbol, decimals: result.decimals } }) : usdc(balance.value) : undefined);
       if (isCurrent() && amounts.some(Boolean)) show(receipt + " · Balance: " + amounts.filter(Boolean).join(" / "));
     } catch (error) {
       if (pending?.status === "submitted") {
@@ -171,7 +176,7 @@ export function QuickBuyAlerts({ alerts, dismiss }: { alerts: SubmittedTransacti
         <strong>{alert.label}</strong>
         <button type="button" aria-label="Dismiss transaction alert" onClick={() => dismiss(alert.id)}>×</button>
       </div>
-      <p>{alert.spend} · {statusText[alert.status]}</p>
+      <p title={alert.spendExact}>{alert.spend} ·{statusText[alert.status]}</p>
       <p title={alert.account} className="text-xs text-neutral-400">Wallet {alert.account.slice(0, 6)}…{alert.account.slice(-4)}</p>
       <HashField key={alert.hash} hash={alert.hash}/>
       {alert.replacedHash && <p className="mt-1 break-all text-xs text-neutral-400">Original hash {alert.replacedHash}</p>}

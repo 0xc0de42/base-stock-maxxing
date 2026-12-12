@@ -36,8 +36,7 @@ export function assetId(asset: Pick<AssetInfo, "address" | "chainId">): string {
 export function mergeAsset(a: AssetInfo, b: AssetInfo): AssetInfo {
   if (assetId(a) !== assetId(b)) throw new Error("Cannot merge assets from different chains or addresses");
   const registry = b.fusionRegistration ? b : a.fusionRegistration ? a : undefined;
-  const reportedVenue = a.launchVenue && b.launchVenue && a.launchVenue !== b.launchVenue
-    ? undefined : b.launchVenue ?? a.launchVenue;
+  const reportedVenue = b.launchVenue ?? a.launchVenue;
   const metrics = !a.catalogMetrics ? b.catalogMetrics : !b.catalogMetrics ? a.catalogMetrics
     : a.catalogMetrics.observedAt >= b.catalogMetrics.observedAt ? a.catalogMetrics : b.catalogMetrics;
   return { ...a, ...b, ...(registry ? { address: registry.address, symbol: registry.symbol, name: registry.name,

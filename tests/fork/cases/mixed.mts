@@ -23,7 +23,6 @@ import {
   formatUnits,
   getAddress,
   parseUnits,
-  ZeroAddress,
   ContractRunner,
   Addressable,
 } from "ethers";
@@ -36,7 +35,6 @@ import { FixtureManifest } from "./config.mts";
 import { ForkContext } from "./fixture.mts";
 
 export const TEST = "0xc6113b61cCf7184C44C12016E6739ac40f48CcCC";
-export const BANKR = "0x7da8dE695e6fC0A8e53e764108f613896912E9B2";
 export const NOICE = "0x9Cb41FD9dC6891BAe8187029461bfAADF6CC0C69";
 const tokenAbi = [
   "function balanceOf(address) view returns(uint256)",
@@ -56,9 +54,7 @@ export const vaultAt = (
 ) => new Contract(address, vaultAbi, qa.rpc);
 export const factoryAt = (qa: ForkContext, manifest: FixtureManifest) =>
   new Contract(manifest.contracts.factory, factoryAbi, qa.rpc);
-export const opposite = (qa: ForkContext) =>
-  qa.deployments.find((d) => d.venue !== qa.manifest.venue);
-export const weights = (first = TEST, second = BANKR) => [
+export const weights = (first = TEST, second = NOICE) => [
   { asset: getAddress(first), weight: "65" },
   { asset: getAddress(second), weight: "35" },
 ];
@@ -76,11 +72,6 @@ export function inputs(qa: ForkContext, id: string, picks = weights()) {
     nav: "0.000000001",
     slippage: "1",
   });
-  if (qa.manifest.venue === "bankr")
-    Object.assign(funding, {
-      reserveBudget: "0",
-      minimumCreatorShares: "100000",
-    });
   return { form, funding };
 }
 
@@ -133,12 +124,9 @@ async function selectMixedBasket(tab: Page, form: CreateForm) {
 
 async function casePage(qa: ForkContext) {
   const tab = await qa.page();
-  if (qa.result.id === "MX1" && qa.manifest.venue === "bankr") {
-    await tab.setViewportSize({ width: 390, height: 844 });
-  }
   tab.on("response", async (response) => {
     if (
-      !/\/api\/(clanker|bankr)\/prepare$/.test(new URL(response.url()).pathname)
+      !/\/api\/clanker\/prepare$/.test(new URL(response.url()).pathname)
     )
       return;
     const status = response.status();
@@ -185,20 +173,17 @@ function observeReceipt(qa: ForkContext) {
 export async function wizardLaunch(
   qa: ForkContext,
   id: string,
-  switchVenue = false,
 ) {
   const form = {
     ...wizardForm(qa, id),
     picks: weights(),
     symbol: id + qa.manifest.venue[0].toUpperCase(),
   };
-  const initialVenue = switchVenue ? opposite(qa)!.venue : qa.manifest.venue;
   const wizardTab = await casePage(qa);
   const { tab, account, calls, submit } = await reviewWizard(
     { ...qa, page: () => Promise.resolve(wizardTab) },
     {
       form,
-      initialVenue,
       configureBasket: id === "MX1" ? selectMixedBasket : undefined,
     },
     { afterSend: observeReceipt(qa) },
@@ -278,10 +263,6 @@ export async function wizardLaunch(
   const at = { blockTag: receipt!.blockNumber };
   assert.equal(creator, account);
   assert.equal(await registry.vaultOf(token, at), vault);
-  assert.equal(
-    await factoryAt(qa, present(opposite(qa))).vaultOf(token, at),
-    ZeroAddress,
-  );
   const recorded = vaultAt(qa, vault);
   for (const [i, a] of Array.from(basket.assets).entries()) {
     assert.equal(
@@ -313,7 +294,6 @@ export async function wizardLaunch(
     clickToWalletMs: writes[0].requestedAtMs - started,
     receiptToVisibleMs: visibleAt - writes.at(-1)!.receiptObservedAtMs!,
     elapsedMs: visibleAt - started,
-    initialVenue,
   };
   return { tab, token, symbol: form.symbol, vault };
 }
@@ -322,7 +302,6 @@ export async function buyRow(
   qa: ForkContext,
   owner: FixtureManifest,
   token: unknown,
-  selectedVenue?: string,
 ) {
   const tab = await casePage(qa);
   const issueVault = await issuanceVault(owner, qa.rpc, stringValue(token));
@@ -337,24 +316,6 @@ export async function buyRow(
     },
   );
   await tab.goto(qa.origin.href, { waitUntil: "domcontentloaded" });
-  if (selectedVenue) {
-    await tab
-      .getByRole("button", { name: "Launch a market", exact: true })
-      .first()
-      .click();
-    const venue = tab
-      .getByRole("group", { name: "Launch venue" })
-      .getByRole("button", {
-        name: selectedVenue === "bankr" ? "Bankr" : "Clanker",
-        exact: true,
-      });
-    await venue.click();
-    await expect(venue).toHaveAttribute("aria-pressed", "true");
-    await tab
-      .getByRole("button", { name: "Markets", exact: true })
-      .first()
-      .click();
-  }
   const share = tokenAt(qa, stringValue(token)),
     cash = tokenAt(qa, owner.settlementToken);
   const symbol = await share.symbol(),
@@ -452,22 +413,20 @@ export async function buyRow(
     .toBeGreaterThanOrEqual(rc!.blockNumber);
   assert(await row.evaluate((el: HTMLElement) => window.__mxRow === el));
   await row.screenshot({ path: path.join(qa.dir, "quick-buy.png") });
-  if (!selectedVenue) {
-    const balance = await share.balanceOf(account, at);
-    await tab
-      .locator("#markets")
-      .getByRole("button", { name: /My holdings/i })
-      .click();
-    const held = tab.locator("#markets").getByRole("button", {
-      name:
-        formatUnits(balance, await share.decimals()).replace(/\.0$/, "") +
-        " " +
-        symbol,
-      exact: true,
-    });
-    await expect(held).toBeVisible({ timeout: 60000 });
-    await held.screenshot({ path: path.join(qa.dir, "buyer-holdings.png") });
-  }
+  const balance = await share.balanceOf(account, at);
+  await tab
+    .locator("#markets")
+    .getByRole("button", { name: /My holdings/i })
+    .click();
+  const held = tab.locator("#markets").getByRole("button", {
+    name:
+      formatUnits(balance, await share.decimals()).replace(/\.0$/, "") +
+      " " +
+      symbol,
+    exact: true,
+  });
+  await expect(held).toBeVisible({ timeout: 60000 });
+  await held.screenshot({ path: path.join(qa.dir, "buyer-holdings.png") });
   if (qa.result.id === "MX1")
     await tab
       .context()
@@ -476,7 +435,6 @@ export async function buyRow(
     token,
     account,
     minimum: ordered.shares,
-    selectedVenue,
     owner: owner.venue,
     spender: rc!.to,
     hash: rc!.hash,

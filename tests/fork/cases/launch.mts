@@ -29,26 +29,12 @@ export async function launchFixture(
     2,
     "ipfs://local-integration-fixture/{symbol}",
   );
-  const bankr = qa.manifest.venue === "bankr";
-  const fixturePicks =
-    qa.deployments.length > 1
-      ? ["TEST", "PINKY"].map((label) => {
-          const asset = qa.manifest.assets!.find(
-            (asset) => asset.label === label,
-          );
-          assert(asset, "Dual regression fixture requires configured " + label);
-          return { asset: asset.address, weight: "50" };
-        })
-      : defaults.form.picks;
   const fields = {
     ...defaults.form,
-    picks: fixturePicks,
-    ...(bankr && { creatorShares: "1000000" }),
     ...form,
   };
   const terms = {
     ...defaults.funding,
-    ...(bankr && { reserveBudget: "0" }),
     ...funding,
   };
   const creator = getAddress((await qa.signer(account)).address);
@@ -117,12 +103,7 @@ export async function launchRewardFixture(qa: ForkContext) {
   });
   const holder = getAddress((await qa.signer(3)).address);
   const fills = [];
-  // Bankr holder fees stream over time once the verified distributor reaches
-  // its quote activation floor. Fund the stream with actual taxed swaps.
-  const bankrRewards =
-    qa.manifest.venue === "bankr" &&
-    ["R1", "R2", "R3", "S2"].includes(stringValue(qa.result.id));
-  const amountIn = bankrRewards ? 1000_000_000n : 1000000n;
+  const amountIn = 1000000n;
   for (let i = 0; i < 2; i++) {
     fills.push(
       await poolPurchase(
@@ -138,34 +119,6 @@ export async function launchRewardFixture(qa: ForkContext) {
         },
       ),
     );
-    if (bankrRewards) {
-      const shares = new Contract(
-        present(launch.createdToken),
-        ["function rewardHook() view returns(address)"],
-        qa.rpc,
-      );
-      const tracker = new Contract(
-        await shares.rewardHook(),
-        [
-          "function reconcile()",
-          "function rewardStreamSecs() view returns(uint32)",
-        ],
-        await qa.signer(3),
-      );
-      const rc = await (await tracker.reconcile({ gasLimit: 2500000 })).wait();
-      assert.equal(rc.status, 1);
-      qa.result.transactions.push({
-        action: "Activate Bankr holder streams",
-        hash: rc.hash,
-        block: rc.blockNumber,
-      });
-      const delay =
-        i === 1 && ["R2", "R3"].includes(stringValue(qa.result.id))
-          ? Number(await tracker.rewardStreamSecs()) + 1
-          : 120;
-      await qa.rpc.send("evm_increaseTime", [delay]);
-      await qa.rpc.send("evm_mine", []);
-    }
   }
   return {
     token: launch.createdToken,
@@ -186,30 +139,8 @@ export async function launchNestedFixture(qa: ForkContext) {
       sellTax: "1",
       acc: "50",
       minStrategy: "0.000001",
-      ...(qa.deployments.length > 1 && {
-        picks: [
-          { asset: "0xc6113b61cCf7184C44C12016E6739ac40f48CcCC", weight: "65" },
-          { asset: "0x7da8dE695e6fC0A8e53e764108f613896912E9B2", weight: "35" },
-        ],
-      }),
     },
   });
-  if (qa.manifest.venue === "bankr") {
-    // The one-sided native curve may start exactly at its first tick. A real
-    // purchase gives its child shares an executable two-sided market.
-    const holder = await qa.signer(3);
-    const fill = await poolPurchase(qa.backend(3), {
-      account: getAddress(holder.address),
-      token: child.launch.createdToken,
-      amountIn: 1_000_000n,
-      slippageBps: 100,
-    });
-    qa.result.childLiquidityTrade = {
-      hash: fill.hash,
-      block: fill.blockNumber,
-      received: fill.received,
-    };
-  }
   const parent = await launchFixture(qa, {
     form: {
       name: "QA Parent Portfolio",

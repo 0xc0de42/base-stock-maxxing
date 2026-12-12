@@ -26,7 +26,7 @@ export function indexLiveMarket(market: IndexMarket, launchBlock: number, launch
     token: { address: market.address, name: market.name, symbol: market.symbol, decimals: 18 }, creator: market.creator,
     launchBlock, launchedAt, assets: market.holdings.map(h => h.token), collateral: market.holdings.map(h => h.amount),
     routes: Object.fromEntries(market.holdings.map(h => [h.token.address.toLowerCase(), h.route.kind === "v4" ? h.route.pools : []])),
-    executionRoutes: Object.fromEntries(market.holdings.map(h => [h.token.address.toLowerCase(), h.route])),
+    executionRoutes: Object.fromEntries(market.holdings.flatMap(h => h.route.kind === "v3" || h.route.kind === "v4" ? [[h.token.address.toLowerCase(), h.route]] : [])),
     pool: { currency0: ZERO, currency1: ZERO, fee: 0, tickSpacing: 0, hooks: ZERO }, maxSupply: 0n,
     outstanding: market.supply, inventory: 0n, creatorCredit: 0n, accumulationCash: 0n, retirementCash: 0n,
     pending: { creator: 0n, accumulation: 0n, retirement: 0n }, unclaimedRevenue: null,
@@ -34,7 +34,7 @@ export function indexLiveMarket(market: IndexMarket, launchBlock: number, launch
     lastAccumulation: 0, lastRetirement: 0, buyFeeBps: 0, closed: market.closed, userShares: market.userShares,
     warnings: [], valuation: {
       basis: valued ? "registered-pool-spot" : "unavailable", block: market.block,
-      assetValuesQuote: market.holdings.map(h => h.valueUsdc), strategyCashQuote: 0n,
+      assetValuesQuote: market.holdings.map(h => h.valueUsdc), strategyCashQuote: market.cashUsdc ?? 0n,
       backingQuote: market.backingUsdc,
       navQuote: valued && market.supply > 0n ? market.backingUsdc! * 10n ** 18n / market.supply : undefined,
       // NAV is not a secondary-market trading price.

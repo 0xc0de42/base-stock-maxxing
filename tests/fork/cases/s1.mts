@@ -40,24 +40,6 @@ await forkCase(
         sellTax: "1",
       },
     });
-    if (manifest.venue === "bankr") {
-      const trader = await qa.signer(3);
-      const firstFill = await poolPurchase(
-        qa.backend(3),
-        {
-          account: getAddress(trader.address),
-          token: child.createdToken,
-          amountIn: 1000000n,
-          slippageBps: 100,
-        },
-        () => {},
-      );
-      qa.result.transactions.push({
-        action: "Move Bankr one-sided curve into active liquidity",
-        hash: firstFill.hash,
-        block: firstFill.blockNumber,
-      });
-    }
     const { launch: parent } = await launchFixture(qa, {
       form: {
         name: "QA Accumulating Portfolio",

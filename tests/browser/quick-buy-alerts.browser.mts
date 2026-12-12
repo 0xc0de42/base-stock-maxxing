@@ -45,18 +45,18 @@ const bundle = await build({
     import {activityKey} from "./src/fusion/live/activity";
     import {journalScope} from "./src/fusion/live/journal";
     const manifest = {chainId: 31337, deploymentBlock: 5, venue: "clanker", contracts: {factory: "${token}"}, maxSupply: "100", settlementToken: "${first}"};
-    const bankr = {...manifest, venue: "bankr", contracts: {factory: "${address(9)}"}};
-    const deployments = [manifest, bankr];
+    const other = {...manifest, contracts: {factory: "${address(9)}"}};
+    const deployments = [manifest, other];
     const provider = {
       getNetwork: async () => ({chainId: 31337n}),
       getBlock: async number => ({number, hash: sessionStorage.getItem("fork") ?? "${hash(20)}"}),
       getTransactionReceipt: async () => null,
     };
-    journalScope({manifest: bankr, provider}, "${second}").then(scope => sessionStorage.setItem("secondKey", activityKey(scope)));
+    journalScope({manifest: other, provider}, "${second}").then(scope => sessionStorage.setItem("secondKey", activityKey(scope)));
     function App() {
       const wallet = useWallet(31337);
       const {quickBuy, alerts, dismiss} = useListQuickBuy(manifest, provider, wallet, undefined, deployments);
-      window.buy = () => quickBuy.buy({factory: bankr.contracts.factory, token: "${token}", symbol: "TEST", amount: "10", slippage: "1"});
+      window.buy = () => quickBuy.buy({factory: other.contracts.factory, token: "${token}", symbol: "TEST", amount: "10", slippage: "1"});
       return <><div key={wallet.account}><button onClick={window.buy} disabled={quickBuy.busy}>Buy</button><p>{quickBuy.feedback?.message}</p></div>
         <QuickBuyAlerts alerts={alerts} dismiss={dismiss}/></>;
     }
@@ -75,7 +75,7 @@ try {
   );
   await page.goto("http://localhost/quick-buy-test");
   await page.evaluate(
-    ({ first, approval, swap, replacement }) => {
+    ({ first, approval, swap, replacement, factory }) => {
       let accounts: unknown = [],
         chain = "0x1";
       const events = new Map();
@@ -107,11 +107,12 @@ try {
       window.calls = 0;
       window.runQuickBuy = async (_backend, _input, report, isCurrent) => {
         if (
-          _backend.manifest.venue !== "bankr" ||
-          _backend.venue!.venue !== "bankr" ||
+          _backend.manifest.contracts.factory !== factory ||
+          _backend.manifest.venue !== "clanker" ||
+          _backend.venue?.venue !== "clanker" ||
           _backend.deployments.length !== 2
         )
-          throw new Error("Quick Buy lost the Bankr row owner");
+          throw new Error("Quick Buy lost the originating factory");
         window.calls++;
         report!({
           kind: "approval",
@@ -156,7 +157,7 @@ try {
         };
       };
     },
-    { first, approval: hash(1), swap: hash(2), replacement: hash(3) },
+    { first, factory: address(9), approval: hash(1), swap: hash(2), replacement: hash(3) },
   );
   await page.addScriptTag({ content: bundle.outputFiles[0].text });
   const buy = page.getByRole("button", { name: "Buy", exact: true });

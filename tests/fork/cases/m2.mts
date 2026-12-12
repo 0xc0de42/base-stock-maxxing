@@ -22,19 +22,7 @@ import { forkCase } from "./fixture.mts";
 import pricing from "../../../frontend/test/fixtures/clanker-v3-pricing-fork.json" with { type: "json" };
 import { FixtureManifest } from "./config.mts";
 
-const bankr = process.env.QA_VENUE === "bankr";
-const token = bankr
-  ? "0x7da8dE695e6fC0A8e53e764108f613896912E9B2"
-  : pricing.v4.token;
-const key = bankr
-  ? {
-      currency0: token,
-      currency1: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
-      fee: 8388608,
-      tickSpacing: 200,
-      hooks: "0xf8Df392d399aF9c1235B02e5df8c56fEdb7978Cc",
-    }
-  : pricing.v4.key;
+const { token, key } = pricing.v4;
 const factory = "0xE85A59c628F7d27878ACeB4bf3b35733630083a9";
 const bridgeFactory = "0x33128a8fC17869897dcE68Ed026d694621f6FDfD";
 const logo =
@@ -108,54 +96,40 @@ async function reference(
     BigInt(key.tickSpacing),
     key.hooks,
   ];
-  let bridgeAddress, bridge: Contract;
-  if (bankr) {
-    const native = new Contract(
-      manifest.native.factory,
-      [
-        "function poolOf(address) view returns(bytes32,(address,address,uint24,int24,address))",
-      ],
-      rpc,
-    );
-    const [id, pool] = await native.poolOf(token, at);
-    assert.equal(id, poolId);
-    assert.deepEqual([...pool], expectedKey);
-  } else {
-    const registration = await registry.deploymentInfoForToken(token, at);
-    assert.equal(registration.token, token);
-    assert.equal(registration.hook, key.hooks);
-    const locker = new Contract(
-      registration.locker,
-      [
-        "function tokenRewards(address) view returns(tuple(address token,tuple(address,address,uint24,int24,address) poolKey,uint256 positionId,uint256 numPositions,uint16[],address[],address[]))",
-      ],
-      rpc,
-    );
-    const registered = await locker.tokenRewards(token, at);
-    assert.equal(registered.token, token);
-    assert.deepEqual([...registered.poolKey], expectedKey);
-    bridgeAddress = await v3.getPool(key.currency1, quote.target, 500, at);
-    bridge = new Contract(
-      bridgeAddress,
-      [
-        "function token0() view returns(address)",
-        "function token1() view returns(address)",
-        "function slot0() view returns(uint160,int24,uint16,uint16,uint16,uint8,bool)",
-        "function liquidity() view returns(uint128)",
-      ],
-      rpc,
-    );
-    assert.equal(await bridge.token0(at), key.currency1);
-    assert.equal(await bridge.token1(at), quote.target);
-  }
+  const registration = await registry.deploymentInfoForToken(token, at);
+  assert.equal(registration.token, token);
+  assert.equal(registration.hook, key.hooks);
+  const locker = new Contract(
+    registration.locker,
+    [
+      "function tokenRewards(address) view returns(tuple(address token,tuple(address,address,uint24,int24,address) poolKey,uint256 positionId,uint256 numPositions,uint16[],address[],address[]))",
+    ],
+    rpc,
+  );
+  const registered = await locker.tokenRewards(token, at);
+  assert.equal(registered.token, token);
+  assert.deepEqual([...registered.poolKey], expectedKey);
+  const bridgeAddress = await v3.getPool(key.currency1, quote.target, 500, at);
+  const bridge = new Contract(
+    bridgeAddress,
+    [
+      "function token0() view returns(address)",
+      "function token1() view returns(address)",
+      "function slot0() view returns(uint160,int24,uint16,uint16,uint16,uint8,bool)",
+      "function liquidity() view returns(uint128)",
+    ],
+    rpc,
+  );
+  assert.equal(await bridge.token0(at), key.currency1);
+  assert.equal(await bridge.token1(at), quote.target);
   assert.equal(key.currency0, token);
   const manager = manifest.native.poolManager;
   async function readSpot(block: number) {
     const [state, liquidity, bridgeSlot, bridgeLiquidity] = await Promise.all([
       rpc!.getStorage(manager, stateSlot, block),
       rpc!.getStorage(manager, BigInt(stateSlot) + 3n, block),
-      bridge ? bridge.slot0({ blockTag: block }) : [1n << 96n],
-      bridge ? bridge.liquidity({ blockTag: block }) : 1n,
+      bridge.slot0({ blockTag: block }),
+      bridge.liquidity({ blockTag: block }),
     ]);
     const sqrt = BigInt(state) & ((1n << 160n) - 1n);
     if (!(sqrt && BigInt(liquidity) && bridgeSlot[0] && bridgeLiquidity))
@@ -381,7 +355,7 @@ await forkCase(
     await tab.getByRole("button", { name: "02 Vault", exact: true }).click();
     const picker = tab.locator("#launch-assets");
     await picker
-      .getByRole("button", { name: bankr ? "Bankr" : "Clanker", exact: true })
+      .getByRole("button", { name: "Clanker", exact: true })
       .click();
     await picker.locator("input").first().fill(token);
     await expect.poll(() => evidenceQueries.includes(token)).toBe(true);

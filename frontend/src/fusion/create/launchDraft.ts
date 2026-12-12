@@ -1,4 +1,5 @@
-import type { AssetInfo, CreateForm } from "../core";
+import { assetSourceSchema } from "@fusion/catalog-contracts";
+import type { Address, AssetInfo, CreateForm } from "../core";
 import { readFusionStorage } from "../shell/storage";
 
 export const LAUNCH_DRAFT = "fusion.launch.draft.v1";
@@ -11,10 +12,55 @@ export interface LaunchDraft {
   symbolEdited: boolean;
 }
 
-export function readLaunchDraft(key: string): LaunchDraft | null {
+type StoredDraft = Partial<Omit<LaunchDraft, "form">> & { form: Partial<CreateForm> };
+const record = (value: unknown): value is Record<string, unknown> =>
+  !!value && typeof value === "object" && !Array.isArray(value);
+const address = (value: unknown): value is Address =>
+  typeof value === "string" && /^0x[0-9a-f]{40}$/i.test(value);
+
+// Labels keep the draft readable until the current catalog resolves each address.
+// Never restore old provenance, registry bindings, routes or transaction capability.
+function savedLabel(asset: Address, cached: unknown): AssetInfo {
+  const fallback: AssetInfo = { address: asset, symbol: asset, nameKey: "", group: "graduate", pool: null };
+  if (!record(cached) || !address(cached.address) || cached.address.toLowerCase() !== asset.toLowerCase() ||
+      typeof cached.symbol !== "string" || !cached.symbol || cached.symbol.length > 80 ||
+      (cached.launchVenue !== undefined && cached.launchVenue !== "clanker") ||
+      (cached.sources !== undefined && (!Array.isArray(cached.sources) ||
+        cached.sources.some(source => source !== "operator" && !assetSourceSchema.safeParse(source).success)))) return fallback;
+  return { ...fallback, symbol: cached.symbol,
+    ...(typeof cached.name === "string" && { name: cached.name }),
+    ...(typeof cached.logoURI === "string" && { logoURI: cached.logoURI }),
+    ...(cached.group === "stock" && { group: "stock", category: "stock" }) };
+}
+
+export function restoreLaunchDraft(value: unknown): StoredDraft | null {
+  if (!record(value) || !record(value.form) || !Array.isArray(value.form.picks)) return null;
+  const picks: CreateForm["picks"] = [];
+  const selectedAssets: Record<string, AssetInfo> = {};
+  for (const pick of value.form.picks) {
+    if (!record(pick) || !address(pick.asset) || typeof pick.weight !== "string") return null;
+    const key = pick.asset.toLowerCase();
+    picks.push({ asset: pick.asset, weight: pick.weight });
+    selectedAssets[key] = savedLabel(pick.asset, record(value.selectedAssets) ? value.selectedAssets[key] : undefined);
+  }
+  const form: Partial<CreateForm> = { picks };
+  for (const field of ["name", "symbol", "description", "image", "imagePreview", "website", "twitter", "telegram", "github",
+    "youtube", "debox", "nav", "seed", "poolShares", "poolUsd", "slippage", "buyTax", "sellTax", "taxDays", "antiFarmerMinutes",
+    "dividends", "lp", "acc", "ret", "minHold", "minStrategy", "creatorShares"] as const) {
+    if (typeof value.form[field] === "string") form[field] = value.form[field];
+  }
+  if (typeof value.form.antiSnipe === "boolean") form.antiSnipe = value.form.antiSnipe;
+  if (value.form.dividendToken === "usd" || value.form.dividendToken === "self") form.dividendToken = value.form.dividendToken;
+  return { form, selectedAssets,
+    ...(typeof value.total === "string" && { total: value.total }),
+    ...(typeof value.poolPct === "number" && Number.isFinite(value.poolPct) && { poolPct: value.poolPct }),
+    ...(typeof value.symbolEdited === "boolean" && { symbolEdited: value.symbolEdited }) };
+}
+
+export function readLaunchDraft(key: string): StoredDraft | null {
   try {
     const raw = readFusionStorage(key);
-    return raw ? (JSON.parse(raw) as LaunchDraft) : null;
+    return raw ? restoreLaunchDraft(JSON.parse(raw)) : null;
   } catch {
     return null;
   }

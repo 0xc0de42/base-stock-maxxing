@@ -64,7 +64,6 @@ export async function loadLiveLibrary() {
         "units",
         "valuation",
         "venues/clanker",
-        "venues/bankr",
         "quickBuy",
         "demoPopulation",
       ]
@@ -87,7 +86,7 @@ export function forkVenueAdapter(
   id: Venue,
   origin: URL,
 ): VenueAdapter {
-  const adapter = id === "bankr" ? lib.bankrVenue : lib.clankerVenue;
+  const adapter = lib.clankerVenue;
   return {
     ...adapter,
     async prepareLaunch(context: VenueContext, draft: LaunchDraft) {

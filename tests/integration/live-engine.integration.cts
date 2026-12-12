@@ -20,7 +20,7 @@ const venue =
   process.env.FUSION_TEST_VENUE ||
   contractRequire("./package.json").fusionVenue ||
   "clanker";
-assert(["bankr", "clanker"].includes(venue), "Unknown isolated contract venue");
+assert.equal(venue, "clanker", "Unknown isolated contract venue");
 process.chdir(contractRoot);
 const hre = contractRequire("hardhat");
 const { ethers, network } = hre;
@@ -164,9 +164,7 @@ async function main() {
   const quote = await fixture("LiveIntegrationToken", "USDC", 6),
     asset = await fixture("LiveIntegrationToken", "BASKET", 6);
   const native = await fixture(
-    venue === "clanker"
-      ? "LiveIntegrationClankerAdapter"
-      : "LiveIntegrationBankrAdapter",
+    "LiveIntegrationClankerAdapter",
     manager.target,
   );
   const custody = await deploy("FusionInventory", manager.target),
@@ -242,7 +240,6 @@ async function main() {
   const manifest = {
     schemaVersion: 1,
     venue,
-    ...(venue === "bankr" ? { launchpadId: "0" } : {}),
     chainId: 31337,
     settlementToken: quote.target,
     maxSupply: CAP.toString(),
@@ -587,18 +584,6 @@ async function main() {
     async () => user,
   );
   await assert.rejects(() => wrong.load(user.address), /wiring differs/);
-  if (venue === "bankr") {
-    await assert.rejects(
-      () => creatorEngine.prepareLaunch(user.address, draft),
-      (error: unknown) =>
-        typeof error === "object" && error !== null &&
-        "code" in error && error.code === "UNSUPPORTED_LAUNCH_VENUE",
-    );
-    console.log(
-      "PASS legacy Bankr local integration: existing quote issue/redeem/pool trade, revenue collection, account/expiry guards, wiring validation and in-kind availability remain supported; new native launch is explicitly rejected.",
-    );
-    return;
-  }
   let launch = await creatorEngine.prepareLaunch(user.address, draft);
   assert.equal(launch.simulation, "needs-approval");
   await creatorEngine.approve(launch);

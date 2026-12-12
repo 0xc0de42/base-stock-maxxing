@@ -6,7 +6,6 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import { expect } from "@playwright/test";
 import { Contract, getAddress, parseUnits } from "ethers";
-import { fundAndCloseEpoch, claimFormerEpoch } from "./bankr-epoch.mts";
 import { trackerFor } from "./native-reads.mts";
 import { installWallet } from "./browser-wallet.mts";
 import { launchRewardFixture } from "./launch.mts";
@@ -31,36 +30,6 @@ export async function runHolderClaim(qa: ForkContext) {
     minimum,
     earned,
   } = await trackerFor(qa, present(token));
-  const isBankr = qa.manifest.venue === "bankr";
-  const formerHolder = isBankr && result.id === "R2";
-  if (formerHolder) {
-    const prior = await fundAndCloseEpoch(qa, tracker, holder);
-    const held = await shares.balanceOf(holder);
-    const accrued = await earned(holder, { blockTag: "latest" });
-    assert(held > 0n && accrued > 0n);
-    const recipient = (await qa.signer(4)).address;
-    const receipt = await (
-      await shares.connect(await qa.signer(3)).getFunction("transfer")(
-        recipient,
-        held,
-      )
-    ).wait();
-    assert.equal(receipt.status, 1);
-    assert.equal(await shares.balanceOf(holder), 0n);
-    assert.equal(
-      await earned(holder, { blockTag: receipt.blockNumber }),
-      accrued,
-    );
-    await claimFormerEpoch(qa, vault, tracker, holder, prior);
-    result.transactions.push({
-      action: "Transfer all shares after reward accrual",
-      recipient,
-      held,
-      accrued,
-      hash: receipt.hash,
-      block: receipt.blockNumber,
-    });
-  }
   const head = await app.getBlock("latest");
   const at = { blockTag: head!.number };
   const reward = new Contract(rewardToken, [...erc20, transfer], app);
@@ -75,7 +44,7 @@ export async function runHolderClaim(qa: ForkContext) {
     symbol,
     shareSymbol,
   ] = await Promise.all([
-    isBankr ? holder : tracker.receiverOf(holder, at),
+    tracker.receiverOf(holder, at),
     isExcluded(holder, at),
     shares.balanceOf(holder, at),
     earned(holder, at),
@@ -86,15 +55,13 @@ export async function runHolderClaim(qa: ForkContext) {
   ]);
   assert.equal(receiver, holder);
   assert.equal(excluded, false);
-  if (formerHolder) assert.equal(held, 0n);
-  else assert(held > 0n && held >= minimum);
+  assert(held > 0n && held >= minimum);
   assert(
     claimable > 0n,
     "Reward fixture must provide a positive withdrawable balance",
   );
   const claim = (result.claim = {
     holder,
-    formerHolder,
     receiver,
     token,
     vault,
@@ -139,7 +106,7 @@ export async function runHolderClaim(qa: ForkContext) {
     await claimSummary.click();
     await expect(
       panel.getByText(
-        "Currently earning rewards · " + (formerHolder ? "No" : "Yes"),
+        "Currently earning rewards · Yes",
         { exact: true },
       ),
     ).toBeVisible({ timeout: 60000 });
@@ -171,18 +138,15 @@ export async function runHolderClaim(qa: ForkContext) {
     assert.equal(getAddress(review.to), tracker.target);
     assert.equal(Number(review.chainId), qa.manifest.chainId);
     assert.equal(BigInt(review.value), 0n);
-    if (isBankr)
-      assert.equal(review.data, tracker.interface.encodeFunctionData("claim"));
-    else
-      assert.deepEqual(
-        [
-          ...tracker.interface.decodeFunctionData(
-            "withdrawDividendsFor",
-            review.data,
-          ),
-        ],
-        [holder, false],
-      );
+    assert.deepEqual(
+      [
+        ...tracker.interface.decodeFunctionData(
+          "withdrawDividendsFor",
+          review.data,
+        ),
+      ],
+      [holder, false],
+    );
     assert.equal(signing().length, 0);
     await panel.screenshot({ path: path.join(dir, "claim-review.png") });
     await confirm.click();
@@ -236,11 +200,9 @@ export async function runHolderClaim(qa: ForkContext) {
         { timeout: 60000 },
       )
       .toBeGreaterThanOrEqual(receipt.blockNumber);
-    if (isBankr) await expect(claimLine).toHaveCount(0, { timeout: 60000 });
-    else
-      await expect(claimLine).toHaveText("Claimable · 0 " + symbol, {
-        timeout: 60000,
-      });
+    await expect(claimLine).toHaveText("Claimable · 0 " + symbol, {
+      timeout: 60000,
+    });
     const uiBlock = Number(await snapshot.getAttribute("data-live-block"));
     assert.equal(await earned(holder, { blockTag: uiBlock }), 0n);
     Object.assign(claim, {

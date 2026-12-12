@@ -17,6 +17,7 @@ import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 import { build } from "esbuild";
 import {
+  encodeBytes32String,
   getAddress,
   Interface,
   id,
@@ -65,7 +66,7 @@ const iface = new Interface(
   require("./src/fusion/live/abis/FusionFactory.json"),
 );
 const address = (n: BigNumberish) => getAddress(toBeHex(n, 20));
-const manifest = deploymentFixture({ venue: "bankr", deploymentBlock: 1 });
+const manifest = deploymentFixture({ venue: "clanker", deploymentBlock: 1 });
 const block = (n: number, branch = "a") => ({
   number: n,
   hash: id(`${branch}-${n}`),
@@ -595,7 +596,7 @@ test("native shell has wallet context with zero enumeration and detail probes on
     implementation: ["address", c.implementation], launchAdapter: ["address", c.adapter], executor: ["address", c.executor],
     settlementToken: ["address", deployment.settlementToken], maxSupply: ["uint256", 100n], priceGuard: ["address", c.guard],
     inventoryCustody: ["address", c.inventory], manager: ["address", address(88)], poolManager: ["address", address(88)],
-    venue: ["bytes32", id("BANKR_NATIVE")], executionVersion: ["uint256", 2n], decimals: ["uint8", 6],
+    venue: ["bytes32", encodeBytes32String("CLANKER_V5")], executionVersion: ["uint256", 2n], decimals: ["uint8", 6],
     name: ["string", "USD Coin"], symbol: ["string", "USDC"], balanceOf: ["uint256", 23n], vaultOf: ["address", address(0)],
   };
   const abi = new Interface(Object.entries(signatures).map(([name, [type]]) =>

@@ -96,7 +96,22 @@ test("identity uploads issue the canonical origin across browser host aliases an
     process.env.FUSION_IDENTITY_ORIGIN = "http://127.0.0.1:13000/";
     const canonical = await mod.exports.POST(request());
     assert.equal(canonical.status, 200);
-    assert.match((await canonical.json()).uri, /^http:\/\/127\.0\.0\.1:13000\/api\/identity\/[a-f0-9]{64}$/);
+    const responseBody: unknown = await canonical.json();
+    assert(responseBody && typeof responseBody === "object" && "uri" in responseBody);
+    const { uri } = responseBody;
+    assert(typeof uri === "string");
+    assert.match(uri, /^http:\/\/127\.0\.0\.1:13000\/api\/identity\/[a-f0-9]{64}$/);
+    const { validStoredIdentity } = mod.exports;
+    const local = "http://localhost:13000";
+    for (const host of [local, "http://127.0.0.1:13000", "http://[::1]:13000"])
+      assert.equal(validStoredIdentity(uri, host, 31337), true);
+    assert.equal(validStoredIdentity(uri, local, 8453), false);
+    for (const other of ["https://localhost:13000", "http://localhost:13001", "http://elsewhere.test:13000"])
+      assert.equal(validStoredIdentity(uri, other, 31337), false);
+    for (const invalid of [null, "malformed", uri + "?x", uri + "#x", uri.slice(0, -1),
+      uri.replace("127.0.0.1", "user@127.0.0.1"), uri.replace("127.0.0.1", "localhost.example"),
+      uri.replace("/api/", "/other/../api/")])
+      assert.equal(validStoredIdentity(invalid, local, 31337), false);
     assert.equal((await mod.exports.POST(request("http://other.example"))).status, 400);
     delete process.env.FUSION_IDENTITY_ORIGIN;
     const fallback = await mod.exports.POST(request());

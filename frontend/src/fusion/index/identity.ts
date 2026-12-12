@@ -1,11 +1,28 @@
 import type { IndexCreateInput } from "./types";
 
+const identityPath = /^\/api\/identity\/[a-f0-9]{64}$/;
+const localHosts = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+/** The local store issues a single canonical URI even when the browser uses a loopback alias. */
+export function validStoredIdentity(uri: unknown, origin: string, chainId: number): uri is string {
+  if (chainId !== 31337 || typeof uri !== "string") return false;
+  try {
+    const stored = new URL(uri);
+    const app = new URL(origin);
+    if (!identityPath.test(stored.pathname) || uri !== stored.origin + stored.pathname) return false;
+    if (stored.protocol !== "https:" && stored.protocol !== "http:") return false;
+    return stored.origin === app.origin ||
+      (stored.protocol === app.protocol && stored.port === app.port &&
+        localHosts.has(stored.hostname) && localHosts.has(app.hostname));
+  } catch { return false; }
+}
+
 /** Only the fork may use the app's HTTP metadata storage. Public deployments require HTTPS/IPFS. */
 export function isForkMetadataUri(uri: string, chainId: number): boolean {
   if (chainId !== 31337) return false;
   try {
     const url = new URL(uri);
-    return url.protocol === "http:" && !url.username && !url.password && !url.search && !url.hash && /^\/api\/identity\/[a-f0-9]{64}$/.test(url.pathname);
+    return url.protocol === "http:" && !url.username && !url.password && !url.search && !url.hash && identityPath.test(url.pathname);
   } catch { return false; }
 }
 export async function resolveIndexIdentity(input: IndexCreateInput, chainId: number, signal?: AbortSignal): Promise<IndexCreateInput> {
@@ -20,6 +37,6 @@ export async function resolveIndexIdentity(input: IndexCreateInput, chainId: num
   if (!result || typeof result !== "object") throw new Error("Invalid metadata storage response.");
   const value = result as Record<string, unknown>;
   if (!response.ok) throw new Error(typeof value.error === "string" ? value.error : "Unable to store identity metadata.");
-  if (typeof value.uri !== "string" || new URL(value.uri).origin !== window.location.origin || !/^\/api\/identity\/[a-f0-9]{64}$/.test(new URL(value.uri).pathname)) throw new Error("Invalid stored metadata URL.");
+  if (!validStoredIdentity(value.uri, window.location.origin, chainId)) throw new Error("Invalid stored metadata URL.");
   return { ...input, metadataURI: value.uri };
 }

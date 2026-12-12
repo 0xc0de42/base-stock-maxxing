@@ -25,8 +25,7 @@
         "poolManager": "0x498581fF718922c3f8e6A244956aF099B2652b2b"
       },
       "allowedHooks": [
-        "0x5E320eA6278107968C119942E57d876c5F922AcC",
-        "0xf8Df392d399aF9c1235B02e5df8c56fEdb7978Cc"
+        "0x5E320eA6278107968C119942E57d876c5F922AcC"
       ],
       "referenceFee": 3000,
       "assets": [],

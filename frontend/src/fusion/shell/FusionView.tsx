@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback,useEffect, useRef, useState } from "react";
 import { none, some } from "@fusion/catalog-contracts";
 import {
   ArrowUp,
@@ -15,12 +15,13 @@ import {
   X,
 } from "lucide-react";
 import { assetViewQuery } from "../assets/views";
-import { useAssetData } from "../assets/useAssetData";
+import { useAssetData, usePortfolioAssets } from "../assets/useAssetData";
 import { rowAddress } from "../assetTable/cells";
 import { assetDeployment } from "../assetTable/deployment";
-import { DEFAULT_ASSET_SORT } from "../assetTable/sorts";
-import { FUSION_MOTION_CSS, FusionLoader } from "../Brand";
+import { DISCOVER_DEFAULT_SORT } from "../assetTable/sorts";
+import { FUSION_MOTION_CSS } from "../Brand";
 import { type Address, nowSeconds, type Params, same, shortAddress, type Tab } from "../core";
+import { launchCapability } from "../combined/capability";
 import { CreateView } from "../create/CreateView";
 import { DesignPanel } from "../design/DesignPanel";
 import { designVars } from "../design/designVars";
@@ -28,6 +29,7 @@ import { SHOW_DESIGN_PANEL } from "../design/flags";
 import { FUSION_CSS, SWATCH_CSS } from "../design/skinCss";
 import { useDesign } from "../design/useDesign";
 import { DetailReadState, DetailRefreshWarning } from "../detail/DetailReadState";
+import { CombinedDetailView } from "../combined/CombinedDetailView";
 import { DetailView } from "../detail/DetailView";
 import { H0MarketActions } from "../detail/H0MarketActions";
 import { AssetDiscoverStats } from "../discover/AssetDiscoverStats";
@@ -37,6 +39,7 @@ import { DiscoverView } from "../discover/DiscoverView";
 import { Hero } from "../discover/Hero";
 import type { Scope } from "../discover/scope";
 import { TrendingNewsBar } from "../discover/TrendingNewsBar";
+import { indexClientForFactory } from "../index/deployments";
 import { OriginalIndexDetail } from "../index/OriginalIndexDetail";
 import { H0MarketDetail } from "../live/H0MarketDetail";
 import { type TokenSnapshotIdentity, validHostIdentity } from "../live/hostReads";
@@ -55,6 +58,7 @@ import {
   SOLID_RED,
 } from "../ui/tokens";
 import { useFusionSnapshot } from "../useSnapshot";
+import { AppLoader } from "./AppLoader";
 import type { Ctx, DiscoverContext, Ui, WalletView } from "./context";
 import { createFormat } from "./format";
 import { matchesPortfolioScope, parseFusionRoute, portfolioPath } from "./navigation";
@@ -97,7 +101,8 @@ export function FusionView({runtime, marketScope, walletScope}: {runtime: Fusion
   const t = (key: string, params?: Params) => i18n.t(key, undefined, params);
   const { location, navigate } = useFusionNavigation(walletScope);
   const nativeDeployments = runtime.liveBackend ? runtime.liveBackend.deployments ?? [runtime.liveBackend.manifest] : [];
-  const route = parseFusionRoute(location, runtime.indexClient ? [runtime.indexClient.manifest, ...nativeDeployments] : nativeDeployments);
+  const indexDeployments = [runtime.indexClient, runtime.previousIndexClient, ...(runtime.previousVaultClients ?? [])].flatMap(client => client ? [client.manifest] : []);
+  const route = parseFusionRoute(location, [...indexDeployments, ...nativeDeployments]);
   const tab = route.kind === "launch" ? "launch" : "discover";
   const detail = route.kind === "portfolio" ? route : null;
   const tick = useNow();
@@ -123,7 +128,7 @@ export function FusionView({runtime, marketScope, walletScope}: {runtime: Fusion
     await Promise.all([refreshSnapshot(), unified ? refreshDetail() : undefined]);
   }, [refreshSnapshot, refreshDetail, unified]);
   // Section 01 and the ticker summarize the default Discover snapshot; the market list owns its own query.
-  const summaryQuery = deployment.kind === "some" ? assetViewQuery(deployment.value, "discover", "", ["fusion"], DEFAULT_ASSET_SORT) : undefined;
+  const summaryQuery = deployment.kind === "some" ? assetViewQuery(deployment.value, "discover", "", ["fusion"], DISCOVER_DEFAULT_SORT) : undefined;
   const summary = useAssetData(summaryQuery?.kind === "ok" ? some(summaryQuery.value) : none());
   const confirmations = runtime.quickBuy?.confirmations;
   const lastConfirmation = useRef(confirmations);
@@ -217,9 +222,9 @@ export function FusionView({runtime, marketScope, walletScope}: {runtime: Fusion
         backend,
         liveBackend: runtime.liveBackend,
         indexClient: runtime.indexClient,
+        launch: launchCapability(runtime),
         indexSigner: runtime.indexSigner,
         indexSession: runtime.indexSession,
-        launchpads: runtime.launchpads,
         wallet: walletView,
         notify,
         now: tick ?? snap.now,
@@ -267,6 +272,7 @@ export function FusionView({runtime, marketScope, walletScope}: {runtime: Fusion
   const detailLive = unified ? openedRead?.live : ctx?.snap.live;
   const liveMarket = unified ? openedRead?.market
     : ctx?.snap.live?.markets.find(market => detail && same(market.token.address, detail.token));
+  const portfolioAssets = usePortfolioAssets(deployment, liveMarket);
   const owner = liveMarket && detailLive ? { chainId: detailLive.chainId, factory: liveMarket.factory ?? detailLive.factory } : undefined;
   const invalidLink = route.kind === "invalid" || !!(detail && owner && !matchesPortfolioScope(detail, owner));
   const canonicalPath = detail && owner && !invalidLink ? portfolioPath(detail.token, owner) : undefined;
@@ -281,10 +287,12 @@ export function FusionView({runtime, marketScope, walletScope}: {runtime: Fusion
     : undefined;
   const detailSymbol = liveMarket?.token.symbol ?? detailIndex?.symbol ?? (unified && detail ? shortAddress(detail.token) : undefined);
   const hasDetail = !!detail || invalidLink;
-  const marketView = ctx && detailLive && liveMarket?.issuanceModel === "deposit" && runtime.indexClient && runtime.indexSigner && runtime.indexSession
+  const detailIndexClient = indexClientForFactory(owner?.factory, runtime.indexClient, runtime.previousIndexClient, ...(runtime.previousVaultClients ?? []));
+  const marketView = ctx && detailLive && liveMarket?.issuanceModel === "deposit" && detailIndexClient && runtime.indexSigner && runtime.indexSession
     ? <OriginalIndexDetail key={[detailLive.chainId, liveMarket.factory ?? detailLive.factory, liveMarket.vault, account].join(":")}
-        client={runtime.indexClient} snapshot={detailLive} market={liveMarket} account={account} wrongNetwork={wallet.isWrongNetwork}
-        signer={runtime.indexSigner} session={runtime.indexSession} onBack={closeDetail} onConfirmed={refresh} />
+        client={detailIndexClient} snapshot={detailLive} market={liveMarket} account={account} wrongNetwork={wallet.isWrongNetwork}
+        signer={runtime.indexSigner} session={runtime.indexSession} onBack={closeDetail} onConfirmed={refresh}
+        assets={portfolioAssets} onOpen={openDetail} />
     : ctx && liveMarket && detailLive
     ? <H0MarketDetail t={ctx.ui.t} market={liveMarket} snapshot={resolvedMarket?.snapshot ?? detailLive} onBack={closeDetail}
         renderActions={resolvedMarket && (({ snapshot, market }) => <H0MarketActions backend={resolvedMarket.backend}
@@ -292,8 +300,11 @@ export function FusionView({runtime, marketScope, walletScope}: {runtime: Fusion
     : ctx && detailIndex ? <DetailView ctx={ctx} index={detailIndex} onBack={closeDetail} /> : null;
   const retryDetail = () => void tokenDetail.refresh();
   const detailView = invalidLink
-    ? <StateNotice tone="danger" live="assertive" title={t("detail.failedTitle")} body={t("detail.error.invalidIdentity")}
+    ? <StateNotice tone="danger" live="assertive" title={t("detail.failedTitle")} body={t(route.kind === "invalid" && route.reason === "address" ? "detail.error.invalidAddress" : "detail.error.invalidIdentity")}
         action={<Button variant="outline" onClick={closeDetail}>{t("discover.title")}</Button>} />
+    // A combined-launch portfolio is read only through its port; it never falls back to the legacy detail reads.
+    : ctx && detail && ctx.launch.kind === "combined" && ctx.launch.port.ownsPortfolio(detail.token)
+    ? <CombinedDetailView key={detail.token} ctx={ctx} port={ctx.launch.port} portfolio={detail.token} onBack={closeDetail} />
     : !unified && ctx && detail && !marketView
     ? <DetailReadState ui={ui} state={{ status: "failed", error: { code: "NOT_FOUND", message: t("detail.error.notFound") } }}
         onBack={closeDetail} onRetry={() => void refreshSnapshot()} />
@@ -453,22 +464,7 @@ export function FusionView({runtime, marketScope, walletScope}: {runtime: Fusion
             />
           </div>
         ) : !ctx ? (
-          <div
-            role="status"
-            aria-live="polite"
-            aria-busy="true"
-            className="grid min-h-[70vh] place-items-center"
-          >
-            <div className="flex w-full max-w-[320px] flex-col items-center gap-5 text-center">
-              <FusionLoader className="h-36 w-36" />
-              <span className="text-3xl font-black uppercase tracking-tight">
-                {t("app.name")}
-              </span>
-              <span className="font-mono text-xs uppercase tracking-wider text-[#9BA19A]">
-                {t("load.loading")}
-              </span>
-            </div>
-          </div>
+          <AppLoader name={t("app.name")} state="loading" status={t("load.loading")} />
         ) : hasDetail && design.navStyle !== "sheet" ? (
           detailView
         ) : (

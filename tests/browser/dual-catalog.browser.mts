@@ -26,11 +26,11 @@ const address=n=>'0x'+n.toString(16).padStart(40,'0');
 const block={number:100,hash:'0x'+'11'.repeat(32),timestamp:Math.floor(Date.now()/1000)};
 const quote={address:address(9),symbol:'USDC',name:'USD Coin',decimals:6};
 const account=address(50);
-const makeMarket=(venue,n)=>({venue,factory:address(n+10),vault:address(n+20),creator:account,token:{address:address(n),symbol:venue==='bankr'?'FUS_BANKR':'FUS_CLANKER',name:venue==='bankr'?'Fusion Bankr Portfolio':'Fusion Clanker Portfolio',decimals:18},
+const makeMarket=(venue,n)=>({venue,factory:address(11),vault:address(n+20),creator:account,token:{address:address(n),symbol:n===2?'FUS_SECOND':'FUS_CLANKER',name:n===2?'Second Fusion Portfolio':'Fusion Clanker Portfolio',decimals:18},
  launchBlock:95,launchTimestamp:block.timestamp-3600,assets:[],collateral:[],routes:{},pool:{currency0:address(n),currency1:quote.address,fee:3000,tickSpacing:60,hooks:address(70)},
  maxSupply:1000000n*10n**18n,outstanding:1000n*10n**18n,inventory:999000n*10n**18n,creatorCredit:0n,accumulationCash:0n,retirementCash:0n,pending:{creator:0n,accumulation:0n,retirement:0n},
  unclaimedRevenue:0n,revenue:{denominator:10000,accumulation:5000,retirement:5000,minStrategyQuote:0n},lastAccumulation:0,lastRetirement:0,buyFeeBps:0,closed:false,userShares:0n,warnings:[]});
-const markets=[makeMarket('clanker',1),makeMarket('bankr',2)];
+const markets=[makeMarket('clanker',1),makeMarket('clanker',2)];
 markets[0].issuanceModel='deposit';
 markets[0].valuation={basis:'recursive-backing',block,assetValuesQuote:[],strategyCashQuote:0n,
  navQuote:1234567n,backingQuote:1234567000n,warnings:[]};
@@ -42,15 +42,14 @@ if(new URLSearchParams(location.search).has('nav-sort')){
 const unavailable=()=>{throw new Error('Mock catalog browser harness never sends transactions')};
 function App(){
  const [selected,setSelected]=useState('clanker');
- useEffect(()=>{const change=()=>setSelected('bankr');window.addEventListener('fixture-venue-change',change);return()=>window.removeEventListener('fixture-venue-change',change)},[]);
  const [scope,setScope]=useState('dual-browser-fixture');
  useEffect(()=>{const change=()=>setScope('second-wallet-scope');window.addEventListener('fixture-wallet-change',change);return()=>window.removeEventListener('fixture-wallet-change',change)},[]);
  const backends=useMemo(()=>Object.fromEntries(markets.map(m=>[m.venue,{manifest:{venue:m.venue,chainId:8453,settlementToken:quote.address,maxSupply:m.maxSupply.toString(),contracts:{factory:m.factory},assets:[{address:address(104),label:'OPERATOR_ASSET',assetClass:'stock',issuer:'Browser fixture issuer',exactTransferReviewed:true}]},provider:{}}])),[]);
- const snapshots=useMemo(()=>Object.fromEntries(markets.map(m=>[m.venue,{venue:m.venue,chainId:8453,factory:m.factory,block,quote,markets:[m],account,warnings:[]}])),[]);
+ const snapshots=useMemo(()=>Object.fromEntries(markets.map(m=>[m.venue,{venue:m.venue,chainId:8453,factory:m.factory,block,quote,markets,account,warnings:[]}])),[]);
  const host=useMemo(()=>({mode:'live',load:async()=>({mode:'live',scope,now:block.timestamp,live:{...snapshots[selected],markets,deployments:snapshots},
    factory:{address:snapshots[selected].factory,usd:quote.address,maxSupply:1000000n*10n**18n,minimumLiquidity:0n,identityReady:false,candidates:[]},assets:{},indexes:[],user:null,dividendsLive:false,routerReady:false}),
    create:unavailable,mineSalt:unavailable,predictToken:unavailable,mint:unavailable,redeem:unavailable,poolTrade:unavailable,claim:unavailable,observe:unavailable,accumulate:unavailable,retire:unavailable,forward:unavailable,dispatch:unavailable}),[selected,scope]);
- const runtime={backend:host,liveBackend:backends[selected],launchpads:{selected,select:setSelected,options:[{venue:'clanker',label:'Clanker',available:true},{venue:'bankr',label:'Bankr',available:true}]},
+ const runtime={backend:host,liveBackend:backends[selected],launchpads:{selected,select:setSelected,options:[{venue:'clanker',label:'Clanker',available:true}]},
    resolveMarket:(market)=>({backend:backends[market.venue],snapshot:snapshots[market.venue]}),
    wallet:{address:account,isConnected:true,isWrongNetwork:false,connect:unavailable,switchChain:unavailable},
    i18n:{locale:'en',t:(key,fallback,params)=>Object.entries(params||{}).reduce((text,[name,value])=>text.replaceAll('{'+name+'}',String(value)),messages.en[key]||fallback||key)},
@@ -163,12 +162,12 @@ try {
   let releaseScopeRead: (() => void) | undefined;
   const scopeRead = new Promise<void>(resolve => { releaseScopeRead = resolve; });
   const unavailable = (source: CatalogSource) => err({ source, code: "SOURCE_UNAVAILABLE" as const, retryAtMs: none<number>() });
-  const sourceId = { clanker: 101, bankr: 102, stocks: 103 };
+  const sourceId = { clanker: 101, stocks: 103 };
   const row = (source: CatalogSource, search: string, id = sourceId[source]): Candidate => {
     const missing = { status: "unavailable", reason: "not-reported" } as const;
     const asset: CatalogRow = {
       identity: { chainId: 8453, address: `0x${id.toString(16).padStart(40, "0")}` }, execution: { kind: "source-chain" },
-      symbol: search ? `${search.toUpperCase()}_${id}` : { clanker: "CLANKER_ASSET", bankr: "BANKR_ASSET", stocks: "STOCK_ASSET" }[source],
+      symbol: search ? `${search.toUpperCase()}_${id}` : { clanker: "CLANKER_ASSET", stocks: "STOCK_ASSET" }[source],
       name: `${source} ${search} fixture candidate`, logoUrl: none(), provenance: [source],
       creator: none(), launchedAtMs: none(), reportedChanges: [],
       price: missing, supply: missing, supplyValueUsd: missing,
@@ -208,7 +207,7 @@ try {
     if (query.search === "slow") await slowRead;
     if (query.search === "scope-slow") await scopeRead;
     if (query.search === "uncached-outage" || (query.search === "cached" && cachedOutage) ||
-      (query.search === "partial-empty" && source === "bankr")) return unavailable(source);
+      (query.search === "partial-empty" && source === "stocks")) return unavailable(source);
     if (query.search === "complete-empty" || query.search === "partial-empty") return ok({ rows: [], next: none(), fetchedAtMs: time });
     const rows = query.search === "metric-matrix" ? Array.from({ length: 9 }, (_, n) => row(source, query.search, 300 + n)) : query.search === "paged" ? Array.from({ length: cursor.kind === "none" ? 20 : 1 }, (_, n) =>
       row(source, query.search, 200 + (cursor.kind === "none" ? n : 20))) : [row(source, query.search)];
@@ -224,8 +223,7 @@ try {
     if (url.searchParams.get("q") === "cached" && refreshFailed) {
       await route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ code: "CATALOG_UNAVAILABLE", failedSources: [
         { source: "clanker", code: "SOURCE_INVALID_DATA", retryAtMs: none() },
-        { source: "bankr", code: "SOURCE_RATE_LIMITED", retryAtMs: some(time + 60_000) },
-        { source: "stocks", code: "SOURCE_UNAVAILABLE", retryAtMs: none() },
+        { source: "stocks", code: "SOURCE_RATE_LIMITED", retryAtMs: some(time + 60_000) },
       ] }) });
       return;
     }
@@ -236,8 +234,8 @@ try {
   await page.getByRole("heading", { name: /Community markets/ }).waitFor();
   await page.locator("[data-live-block='100']").waitFor();
   await page.getByText("FUS_CLANKER", { exact: true }).first().waitFor();
-  await page.getByText("FUS_BANKR", { exact: true }).first().waitFor();
-  assert.equal(await page.getByText("BANKR_ASSET", { exact: true }).count(), 0);
+  await page.getByText("FUS_SECOND", { exact: true }).first().waitFor();
+  assert.equal(await page.getByText("CLANKER_ASSET", { exact: true }).count(), 0);
   assert.equal(
     requests.length,
     0,
@@ -277,20 +275,20 @@ try {
   await tabs.getByRole("button", { name: /^Selected/ }).waitFor();
   const table = page.locator("table");
   await expect.poll(() => requests.length).toBe(1);
-  assert.equal(requests[0]?.sources?.split(",").length, 3, "blended picker uses one request for all requested sources");
+  assert.equal(requests[0]?.sources?.split(",").length, 2, "blended picker uses one request for all requested sources");
   await expect(tabs.getByRole("button", { name: "Bankr", exact: true })).toHaveCount(0);
-  await table.getByText("BANKR_ASSET", { exact: true }).waitFor();
-  await table.getByText("BANKR_ASSET", { exact: true }).click();
+  await table.getByText("CLANKER_ASSET", { exact: true }).waitFor();
+  await table.getByText("CLANKER_ASSET", { exact: true }).click();
   await tabs.getByRole("button", { name: "Stocks", exact: true }).click();
   await table.getByText("STOCK_ASSET", { exact: true }).click();
   await tabs.getByRole("button", { name: /^Selected/ }).click();
-  await table.getByText("BANKR_ASSET", { exact: true }).waitFor();
+  await table.getByText("CLANKER_ASSET", { exact: true }).waitFor();
   await table.getByText("STOCK_ASSET", { exact: true }).waitFor();
   const previousRequests = requests.length;
   await page
     .getByRole("textbox", { name: "Search assets", exact: true })
-    .fill("BANKR");
-  await table.getByText("BANKR_ASSET", { exact: true }).waitFor();
+    .fill("CLANKER");
+  await table.getByText("CLANKER_ASSET", { exact: true }).waitFor();
   assert.equal(
     await table.getByText("STOCK_ASSET", { exact: true }).count(),
     0,
@@ -303,44 +301,40 @@ try {
     previousRequests,
     "Selected search must be local",
   );
-  // A legacy host can still change deployments. The launch wizard exposes no Bankr selector.
   await expect(page.getByRole("group", { name: "Launch venue", exact: true })).toHaveCount(0);
-  await page.evaluate(() => window.dispatchEvent(new Event("fixture-venue-change")));
-  await expect(page.getByText(/Native Fusion launches support Clanker only/)).toBeVisible();
-  await table.getByText("BANKR_ASSET", { exact: true }).waitFor();
+  await table.getByText("CLANKER_ASSET", { exact: true }).waitFor();
   await table.getByText("STOCK_ASSET", { exact: true }).waitFor();
   assert.equal(
     await table.locator("tbody tr[aria-selected='true']").count(),
     2,
-    "Switching launch venue retains both basket selections",
+    "Clearing selected search retains both basket selections",
   );
-  const retainedBankr = table.locator("tbody tr").filter({ hasText: "BANKR_ASSET" });
-  await expect(retainedBankr.locator("td").nth(2)).toContainText("Bankr");
-  await expect(retainedBankr.locator("td").nth(2)).not.toContainText("Origin unverified");
-  await expect(retainedBankr.locator("td").nth(8)).toHaveText("—");
+  const retainedClanker = table.locator("tbody tr").filter({ hasText: "CLANKER_ASSET" });
+  await expect(retainedClanker.locator("td").nth(2)).toContainText("Clanker");
+  await expect(retainedClanker.locator("td").nth(2)).not.toContainText("Origin unverified");
+  await expect(retainedClanker.locator("td").nth(8)).toHaveText("—");
   await capture("selected");
   await tabs.getByRole("button", { name: "Fusion", exact: true }).click();
   await table.getByText("FUS_CLANKER", { exact: true }).waitFor();
-  await table.getByText("FUS_BANKR", { exact: true }).waitFor();
+  await table.getByText("FUS_SECOND", { exact: true }).waitFor();
   assert.equal(await table.locator("tbody tr").count(), 2);
   await tabs.getByRole("button", { name: "Trending", exact: true }).click();
   await table.getByText("CLANKER_ASSET", { exact: true }).waitFor();
-  await table.getByText("BANKR_ASSET", { exact: true }).waitFor();
   await table.getByText("STOCK_ASSET", { exact: true }).waitFor();
   await expect(table.getByText("OPERATOR_ASSET", { exact: true })).toHaveCount(0);
   await table.getByText("FUS_CLANKER", { exact: true }).waitFor();
-  await table.getByText("FUS_BANKR", { exact: true }).waitFor();
+  await table.getByText("FUS_SECOND", { exact: true }).waitFor();
   assert.equal(
     await table.locator("tbody tr").count(),
-    5,
-    "Trending includes curated stocks and registry-only Fusion rows from both venues",
+    4,
+    "Trending includes curated stocks and registry-only Fusion rows",
   );
   await page.getByText(/Provider ranks are not comparable/).waitFor();
   await capture("trending");
   await tabs.getByRole("button", { name: "Clanker", exact: true }).click();
   await table.getByText("CLANKER_ASSET", { exact: true }).waitFor();
   assert.equal(
-    await table.getByText("BANKR_ASSET", { exact: true }).count(),
+    await table.getByText("STOCK_ASSET", { exact: true }).count(),
     0,
   );
   await tabs.getByRole("button", { name: "All", exact: true }).click();
@@ -449,21 +443,21 @@ try {
   await capture("partial-empty");
   await search.fill("cached");
   await expect(catalogState.getByRole("button", { name: "Refresh sources", exact: true })).toBeVisible();
-  await expect(table.locator("tbody tr")).toHaveCount(3);
+  await expect(table.locator("tbody tr")).toHaveCount(2);
   cachedOutage = true; time += 11_000;
   await catalogState.getByRole("button", { name: "Refresh sources", exact: true }).click();
   await expect(catalogState.getByText(/Sources are unavailable. Showing saved results/)).toBeVisible();
-  await expect(table.locator("tbody tr")).toHaveCount(3);
+  await expect(table.locator("tbody tr")).toHaveCount(2);
   await capture("cached");
   const observedBeforeFailure = await catalogState.getByRole("alert").filter({ hasText: /Clanker · 1 loaded/ }).innerText();
   refreshFailed = true;
   await catalogState.getByRole("button", { name: "Retry", exact: true }).click();
   await expect(catalogState.getByText(/Couldn't update assets/)).toBeVisible();
-  await expect(table.locator("tbody tr")).toHaveCount(3);
+  await expect(table.locator("tbody tr")).toHaveCount(2);
   const clankerLine = catalogState.getByRole("alert").filter({ hasText: /Clanker · 1 loaded/ });
   await expect(clankerLine).toContainText("returned invalid data");
   assert.equal((await clankerLine.innerText()).split("observed ")[1], observedBeforeFailure.split("observed ")[1], "failed refresh retains original observation timestamp");
-  await expect(catalogState.getByRole("alert").filter({ hasText: /Bankr · 1 loaded/ })).toContainText("rate limited until");
+  await expect(catalogState.getByRole("alert").filter({ hasText: /Stocks · 1 loaded/ })).toContainText("rate limited until");
   await page.screenshot({ path: `${artifacts}/desktop-refresh-failed.png`, fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(clankerLine).toContainText("returned invalid data");
@@ -503,16 +497,16 @@ try {
   const navOrder = () => page.locator('li button[aria-label^="Open FUS_"]').evaluateAll(elements => elements.map(element => element.getAttribute("aria-label")));
   const navSort = page.getByRole("button", { name: "NAV/share", exact: true });
   await navSort.click();
-  assert.deepEqual(await navOrder(), ["Open FUS_BANKR", "Open FUS_CLANKER"], "adjacent bigint NAV values sort descending exactly above Number.MAX_SAFE_INTEGER");
+  assert.deepEqual(await navOrder(), ["Open FUS_SECOND", "Open FUS_CLANKER"], "adjacent bigint NAV values sort descending exactly above Number.MAX_SAFE_INTEGER");
   await page.getByRole("button", { name: /^NAV\/share/ }).click();
-  assert.deepEqual(await navOrder(), ["Open FUS_CLANKER", "Open FUS_BANKR"]);
+  assert.deepEqual(await navOrder(), ["Open FUS_CLANKER", "Open FUS_SECOND"]);
   await page.getByRole("button", { name: "Vault", exact: true }).click();
-  assert.deepEqual(await navOrder(), ["Open FUS_CLANKER", "Open FUS_BANKR"], "backing sort retains adjacent raw quote differences");
+  assert.deepEqual(await navOrder(), ["Open FUS_CLANKER", "Open FUS_SECOND"], "backing sort retains adjacent raw quote differences");
   await page.getByRole("button", { name: /^Vault ·/ }).click();
-  assert.deepEqual(await navOrder(), ["Open FUS_BANKR", "Open FUS_CLANKER"]);
+  assert.deepEqual(await navOrder(), ["Open FUS_SECOND", "Open FUS_CLANKER"]);
   assert.deepEqual(errors, []);
   console.log(
-    `PASS: browser ${browser.version()} — actual FusionView, six picker tabs, Fusion-only discovery, Bankr/Stocks selection, local selected search, venue-switch retention, Trending includes curated stock candidates and both Fusion registries, exact deposit NAV labels, provider-reported partial/unknown/stale windows and metadata, supply value and fixed-24h display/sorting, failed-refresh warning precedence and retained timestamps, desktop/mobile state matrix, four real-handler HTTP outcomes, one request per page, stale query rejection, blended coverage and mobile fit (deterministic read-only fixtures; no transactions)`,
+    `PASS: browser ${browser.version()} — actual FusionView, six picker tabs, Fusion-only discovery, Clanker/Stocks selection, local selected search, Trending includes curated stock candidates and both Fusion portfolios, exact deposit NAV labels, provider-reported partial/unknown/stale windows and metadata, supply value and fixed-24h display/sorting, failed-refresh warning precedence and retained timestamps, desktop/mobile state matrix, four real-handler HTTP outcomes, one request per page, stale query rejection, blended coverage and mobile fit (deterministic read-only fixtures; no transactions)`,
   );
 } finally {
   await browser?.close();

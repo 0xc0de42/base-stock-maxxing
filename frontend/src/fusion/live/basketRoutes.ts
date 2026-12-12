@@ -1,11 +1,11 @@
-import { Contract, ZeroAddress, solidityPacked, type AbstractProvider } from "ethers";
+import { Contract, ZeroAddress, type AbstractProvider } from "ethers";
 import baseRoute from "../../../config/base-usdt-route.json";
 import { MARKET_BRIDGE_FEES, type SpotRatio } from "./valuation";
-import type { Address, BlockRef, ExecutionRoute, Hex } from "./types";
+import type { Address, BlockRef, ExecutionRoute } from "./types";
 import { asAddress, sameAddress } from "./units";
 
-export const BASKET_WETH = asAddress("0x4200000000000000000000000000000000000006");
-export const BASKET_V3_QUOTER = asAddress("0x3d4e44Eb1374240CE5F1B871ab261CD16335B76a");
+import { BASKET_WETH, BASKET_V3_QUOTER, checkedRoute, encodeV3ExactOutputPath, V3_BASKET_QUOTER_ABI } from "../../../../packages/fusion-read/src/routeQuotes";
+export { BASKET_WETH, BASKET_V3_QUOTER, encodeV3ExactOutputPath } from "../../../../packages/fusion-read/src/routeQuotes";
 type V3Route = Extract<ExecutionRoute, { kind: "v3" }>;
 export interface BasketRouteIssue {
   code: "POOL_UNAVAILABLE" | "READ_FAILED" | "QUOTE_FAILED";
@@ -33,11 +33,6 @@ const poolAbi = [
   "function fee() view returns(uint24)", "function liquidity() view returns(uint128)",
   "function slot0() view returns(uint160 sqrtPriceX96,int24,uint16,uint16,uint16,uint8,bool)",
 ];
-const quoterAbi = [
-  "function factory() view returns(address)",
-  "function WETH9() view returns(address)",
-  "function quoteExactOutput(bytes,uint256) returns(uint256 amountIn,uint160[],uint32[],uint256 gasEstimate)",
-];
 const quoteToken = asAddress(baseRoute.usdc);
 const Q192 = 1n << 192n;
 
@@ -47,27 +42,6 @@ async function checkedBlock(provider: AbstractProvider, block: BlockRef) {
   const [network, current] = await Promise.all([provider.getNetwork(), provider.getBlock(block.number)]);
   if (![31337n, 8453n].includes(network.chainId)) throw new Error("Basket routing requires Base or its local fork.");
   if (current?.hash !== block.hash) throw new Error("Basket quote block changed or is unavailable.");
-}
-
-function checkedRoute(route: V3Route): V3Route {
-  const tokens = route.tokens.map(asAddress);
-  if (route.kind !== "v3" || tokens.length < 2 || tokens.length > 3 || route.fees.length !== tokens.length - 1 ||
-      !sameAddress(tokens[0], quoteToken) || new Set(tokens.map(t => t.toLowerCase())).size !== tokens.length ||
-      (tokens.length === 3 && !sameAddress(tokens[1], BASKET_WETH)) ||
-      route.fees.some(fee => !Number.isSafeInteger(fee) || !MARKET_BRIDGE_FEES.some(allowed => allowed === fee)))
-    throw new Error("Invalid USDC basket V3 path.");
-  return { kind: "v3", tokens, fees: [...route.fees] };
-}
-
-/** Uniswap exact-output paths encode the output token first. */
-export function encodeV3ExactOutputPath(route: V3Route): Hex {
-  const checked = checkedRoute(route);
-  const tokens = [...checked.tokens].reverse();
-  const fees = [...checked.fees].reverse();
-  const types = ["address"];
-  const values: (string | number)[] = [tokens[0]];
-  fees.forEach((fee, i) => { types.push("uint24", "address"); values.push(fee, tokens[i + 1]); });
-  return solidityPacked(types, values) as Hex;
 }
 
 /** Discover only canonical V3 pools, with at most one intermediate WETH asset. */
@@ -128,7 +102,7 @@ export async function quoteV3BasketCandidates(provider: AbstractProvider, discov
   if (typeof amountOut !== "bigint" || amountOut <= 0n || amountOut >= 1n << 127n)
     throw new Error("Basket output amount must be positive and below the execution limit.");
   await checkedBlock(provider, block);
-  const quoter = new Contract(BASKET_V3_QUOTER, quoterAbi, provider);
+  const quoter = new Contract(BASKET_V3_QUOTER, V3_BASKET_QUOTER_ABI, provider);
   const at = { blockTag: block.number };
   const [factory, weth] = await Promise.all([quoter.factory(at), quoter.WETH9(at)]);
   if (!sameAddress(factory, baseRoute.v3Factory) || !sameAddress(weth, BASKET_WETH)) throw new Error("Unexpected Base V3 quoter wiring.");

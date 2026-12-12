@@ -27,7 +27,6 @@ const make = (venue: Venue, offset = 0): DeploymentManifest => ({
   maxSupply: "1000000000000000000000000000",
   deploymentBlock: 1,
   native: {},
-  ...(venue === "bankr" && { launchpadId: "1" }),
   contracts: Object.fromEntries(
     [
       "factory",
@@ -39,42 +38,28 @@ const make = (venue: Venue, offset = 0): DeploymentManifest => ({
     ].map((k, i) => [k, a(1 + offset + i)]),
   ) as DeploymentManifest["contracts"],
 });
-const clanker = make("clanker"),
-  bankr = make("bankr", 10);
+const clanker = make("clanker");
 const bundle = {
   schemaVersion: 2 as const,
   defaultVenue: "clanker" as const,
-  deployments: { clanker, bankr },
+  deployments: { clanker },
 };
 
-test("two native systems load through one validated config while legacy manifests still work", () => {
+test("Clanker bundles and standalone native manifests share the same validated config", () => {
   const result = validateConfiguration(bundle);
-  assert.deepEqual(Object.keys(result.deployments), ["clanker", "bankr"]);
+  assert.deepEqual(Object.keys(result.deployments), ["clanker"]);
   assert.equal(
-    result.deployments.bankr!.contracts.factory.toLowerCase(),
-    bankr.contracts.factory,
+    result.deployments.clanker?.contracts.factory.toLowerCase(),
+    clanker.contracts.factory,
   );
   assert.equal(validateConfiguration(clanker).defaultVenue, "clanker");
   assert.equal(result.deployments.clanker!.executionEnabled, true);
 });
 
-test("combined configuration rejects mixed chains, quotes, identities and missing Bankr pad", () => {
-  for (const patch of [
-    { chainId: 8453 },
-    { settlementToken: a(900) },
-    { contracts: clanker.contracts },
-    { launchpadId: undefined },
-  ]) {
-    assert.throws(() =>
-      validateConfiguration({
-        ...bundle,
-        deployments: { clanker, bankr: { ...bankr, ...patch } },
-      }),
-    );
-  }
-  assert.throws(() =>
-    validateConfiguration({ ...bundle, deployments: { clanker: bankr } }),
-  );
+test("unknown native venues cannot enter a deployment bundle", () => {
+  const retired = { ...clanker, venue: "bankr" };
+  assert.throws(() => validateConfiguration(testDouble<DeploymentManifest>(retired)));
+  assert.throws(() => validateConfiguration({ ...bundle, deployments: { ...bundle.deployments, ...{ bankr: retired } } }));
 });
 
 test("Base execution requires explicit readiness while imported read-only deployments remain usable", () => {
@@ -99,7 +84,7 @@ function fake(manifest: DeploymentManifest, token: Address, failure = false) {
       signal: AbortSignal | undefined,
       at: BlockRef,
     ) {
-      assert.deepEqual(at, block, "both registries use one pinned block");
+      assert.equal(at, undefined);
       if (failure) throw new Error("temporarily unavailable");
       return {
         venue: manifest.venue,
@@ -128,30 +113,14 @@ function fake(manifest: DeploymentManifest, token: Address, failure = false) {
   });
 }
 
-test("discovery unions registries while retaining each factory snapshot for action routing", async () => {
-  const c = fake(clanker, a(201)),
-    b = fake(bankr, a(202));
-  const snapshot = await originalHost(c, "wallet-scope", [c, b]).load();
-  assert.equal(snapshot.live!.markets.length, 2);
-  assert.equal(snapshot.live!.factory, clanker.contracts.factory);
-  assert.equal(
-    snapshot.live!.deployments!.bankr!.factory,
-    bankr.contracts.factory,
-  );
+test("native discovery retains the originating factory and account scope for actions", async () => {
+  const snapshot = await originalHost(fake(clanker, a(201)), "wallet-scope").load();
+  assert.equal(snapshot.live?.markets.length, 1);
+  assert.equal(snapshot.live?.factory, clanker.contracts.factory);
+  assert.equal(snapshot.live?.markets[0].factory, clanker.contracts.factory);
   assert.equal(snapshot.scope, "wallet-scope");
-  const switched = await originalHost(b, "wallet-scope", [c, b]).load();
-  assert.equal(switched.live!.factory, bankr.contracts.factory);
-  assert.deepEqual(
-    switched.live!.markets.map((m) => m.token.address),
-    snapshot.live!.markets.map((m) => m.token.address),
-  );
 });
 
-test("one failed registry does not hide verified portfolios from the other", async () => {
-  const c = fake(clanker, a(201), true),
-    b = fake(bankr, a(202));
-  const snapshot = await originalHost(c, "scope", [c, b]).load();
-  assert.equal(snapshot.live!.markets.length, 1);
-  assert.equal(snapshot.live!.deployments!.clanker, undefined);
-  assert.equal(snapshot.live!.warnings[0].code, "DEPLOYMENT_READ_FAILED");
+test("a failed native registry cannot produce an empty successful snapshot", async () => {
+  await assert.rejects(originalHost(fake(clanker, a(201), true), "scope").load(), /temporarily unavailable/);
 });

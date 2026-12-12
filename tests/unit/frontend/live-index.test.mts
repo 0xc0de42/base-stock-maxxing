@@ -9,7 +9,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { buildSync } from "esbuild";
-import { BigNumberish, Interface } from "ethers";
+import { BigNumberish, Interface, ZeroAddress, ZeroHash, keccak256 } from "ethers";
 const compiled = buildSync({
   stdin: {
     contents:
@@ -76,6 +76,59 @@ test("index manifest is explicitly deposit-driven and canonical USDC only", () =
     { executionVersion: 3 },
   ])
     assert.throws(() => parseIndexDeployment({ ...manifest, ...patch }));
+});
+test("indexed launch review requires a pinned simulation of the exact creation and a funded exit", async () => {
+  const indexed = { ...manifest, issuanceModel: "clanker-vault", executionVersion: 5, routePolicyVersion: 1, preview: B };
+  assert.throws(() => parseIndexDeployment({ ...manifest, preview: B }));
+  assert.throws(() => parseIndexDeployment({ ...indexed, preview: ZeroAddress }));
+  assert.throws(() => parseIndexDeployment({ ...indexed, routePolicyVersion: undefined }));
+  const abi = new Interface([
+    "function predictVault(address,bytes32) returns(address)",
+    "function simulate(bytes creation) returns(address,bytes32,uint256,uint256,uint256,uint256)",
+  ]);
+  const calls: string[] = [];
+  let response = (creation: string) => abi.encodeFunctionResult("simulate", [
+    A, keccak256(creation), 4_900_000n, 4_802_000n * 10n ** 12n, 2_500_000n, 2_300_000n,
+  ]);
+  const provider = testDouble<JsonRpcProvider>({
+    getBlock: async () => block,
+    async call(tx: { to: string; from: string; data: string; blockTag: number }) {
+      if (tx.to === A) return abi.encodeFunctionResult("predictVault", [B]);
+      assert.equal(tx.to, B);
+      assert.equal(tx.from, ZeroAddress);
+      assert.equal(tx.blockTag, block.number);
+      const [creation] = abi.decodeFunctionData("simulate", tx.data);
+      calls.push(creation);
+      return response(creation);
+    },
+  });
+  function prepare(deployment: unknown) {
+    const client = new IndexClient(parseIndexDeployment(deployment), provider);
+    client.validate = async () => {};
+    client.token = async address => ({ name: "Asset", symbol: "ABC", decimals: 6, address });
+    client.route = async () => ({ route: { kind: "aerodrome", pool: B }, ratio: { numerator: 1n, denominator: 1n } });
+    client.cost = async (_asset, _route, amount) => amount;
+    return client.prepareCreate(B, {
+      name: "Weighted", symbol: "W", description: "", budgetUsdc: "5", slippagePercent: "1",
+      picks: [{ address: A, weight: "25" }, { address: USDC, weight: "75" }],
+    });
+  }
+  const created = await prepare(indexed);
+  assert.deepEqual(calls, [created.data]);
+  assert.equal(created.fees?.gross, 4_900_000n);
+  assert.equal(created.shares, 4_802_000n * 10n ** 12n);
+  await assert.rejects(prepare({ ...indexed, preview: undefined }), /simulation is unavailable/);
+  for (const patch of [{ target: B }, { hash: ZeroHash }, { received: 0n }, { deposit: 0n }]) {
+    response = creation => abi.encodeFunctionResult("simulate", [
+      patch.target ?? A, patch.hash ?? keccak256(creation), 4_900_000n, 4_802_000n * 10n ** 12n,
+      patch.deposit ?? 2_500_000n, patch.received ?? 2_300_000n,
+    ]);
+    await assert.rejects(prepare(indexed), /did not match/);
+  }
+  response = creation => abi.encodeFunctionResult("simulate", [
+    A, keccak256(creation), 5_000_000n, 4_900_000n * 10n ** 12n, 2_500_000n, 2_300_000n,
+  ]);
+  await assert.rejects(prepare(indexed), /slippage allowance/);
 });
 test("basket weights are strict, duplicate assets rejected, quantities remain integer based", () => {
   assert.deepEqual(
@@ -150,8 +203,10 @@ test("wallet change while approval is mined blocks the portfolio transaction", a
   const signer = {
     provider,
     getAddress: async () => A,
-    call: async (tx: { data: string; value?: BigNumberish }) => {
+    call: async (tx: { data: string; value?: BigNumberish; blockTag?: BlockTag }) => {
       const call = erc.parseTransaction(tx);
+      if (call?.name === "balanceOf" || call?.name === "allowance")
+        assert.equal(tx.blockTag, block.number, "Wallet funding reads must use the verified quote block");
       return erc.encodeFunctionResult(call!.name, [
         call!.name === "balanceOf" ? 1000n : call!.name === "approve" ? 1n : 0n,
       ]);

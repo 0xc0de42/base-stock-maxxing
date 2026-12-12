@@ -63,18 +63,6 @@ await forkCase(
         symbol,
         seed: "999000000",
         nav: "0.00000001",
-        ...(qa.deployments.length > 1 && {
-          picks: [
-            {
-              asset: "0xc6113b61cCf7184C44C12016E6739ac40f48CcCC",
-              weight: "99",
-            },
-            {
-              asset: "0x7da8dE695e6fC0A8e53e764108f613896912E9B2",
-              weight: "1",
-            },
-          ],
-        }),
       },
     });
     const vault = new Contract(present(launch.createdVault), vaultAbi, app);

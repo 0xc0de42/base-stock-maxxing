@@ -11,7 +11,6 @@ import {
   BytesLike,
   Interface,
   encodeBytes32String,
-  id,
   keccak256,
 } from "ethers";
 
@@ -369,7 +368,7 @@ test("legacy and typed factory launches recover after reload only with matching 
     provider,
     manifest: {
       chainId: 31337,
-      venue: "clanker" as "clanker" | "bankr",
+      venue: "clanker" as const,
       executionEnabled: true,
       maxSupply: cap.toString(),
       settlementToken: quote.address,
@@ -476,21 +475,8 @@ test("legacy and typed factory launches recover after reload only with matching 
   // Recovery on Base is read-only and remains available even when writes are disabled.
   tx.chainId = 8453n;
   backend.manifest.chainId = 8453;
-  backend.manifest.venue = "bankr";
   backend.manifest.executionEnabled = false;
-  const bankrEvent = factory.encodeEventLog(
-    present(factory.getEvent("PortfolioLaunched")),
-    [
-      creator,
-      createdVault,
-      share,
-      poolId,
-      draft.seedShares,
-      one,
-      id("BANKR_NATIVE"),
-    ],
-  );
-  receipt.logs = [{ address: registry, ...bankrEvent }];
+  receipt.logs = [{ address: registry, ...event }];
   const baseScope = await activityScope(backend, creator);
   upsertActivity(activityKey(baseScope), { hash, kind: "create", status: "pending", at: Date.now() });
   await reconcileActivity(backend, creator, baseScope);
@@ -500,45 +486,11 @@ test("legacy and typed factory launches recover after reload only with matching 
   );
 });
 
-test("Bankr original form maps fee units and allows a zero native buy budget", () => {
-  const built = buildOriginalLaunch(
-    form,
-    { ...funding, reserveBudget: "0" },
-    quote,
-    2000000000n * one,
-    priced,
-    "bankr",
-  );
-  assert.equal(built.draft.quoteBudget, 0n);
-  assert.equal(built.draft.venueOptions.buyFeePips, 20000);
-  assert.equal(built.draft.venueOptions.sellFeePips, 35000);
-  assert.equal(built.draft.venueOptions.holdersBps, 1000);
-  assert.equal(
-    built.draft.venueOptions.poolShares,
-    (built.draft.seedShares - built.draft.minCreatorShares).toString(),
-  );
-  assert.equal(built.minimumHolding, 0n);
+test("native launches reject a zero native purchase budget", () => {
   assert.throws(() => make(form, { ...funding, reserveBudget: "0" }), /budget/);
 });
 
-test("Bankr issues the selected creator allocation independently of swap slippage", () => {
-  const { draft } = buildOriginalLaunch(
-    { ...form, creatorShares: "2" },
-    { ...funding, minimumCreatorShares: "1.9", reserveBudget: "0" },
-    quote,
-    2000000000n * one,
-    priced,
-    "bankr",
-  );
-  assert.equal(
-    draft.venueOptions.poolShares,
-    (draft.seedShares - 2n * one).toString(),
-  );
-  assert.equal(draft.minCreatorShares, (19n * one) / 10n);
-  assert.equal(draft.quoteBudget, 0n);
-});
-
-test("each native venue preserves sorted mixed typed routes and reviewed basket amounts", () => {
+test("native launch preserves sorted mixed typed routes and reviewed basket amounts", () => {
   const assets = priced.slice(0, 2).map((asset, i) => ({
     ...asset,
     typedRoute:
@@ -558,27 +510,20 @@ test("each native venue preserves sorted mixed typed routes and reviewed basket 
       { asset: assets[0].token.address, weight: "30" },
     ],
   };
-  for (const venue of ["bankr", "clanker"]) {
-    const nativeFunding = {
-      ...funding,
-      reserveBudget: venue === "bankr" ? "0" : funding.reserveBudget,
-    };
-    const { draft } = buildOriginalLaunch(
-      mixed,
-      nativeFunding,
-      quote,
-      2000000000n * one,
-      assets,
-      venue,
-    );
-    assert.deepEqual(
-      draft.basket.assets,
-      assets.map((asset) => asset.token.address),
-    );
-    assert.deepEqual(draft.basket.amounts, [15n, 35_000_000n]);
-    assert.deepEqual(
-      draft.basket.executionRoutes,
-      assets.map((asset) => asset.typedRoute),
-    );
-  }
+  const { draft } = buildOriginalLaunch(
+    mixed,
+    funding,
+    quote,
+    2000000000n * one,
+    assets,
+  );
+  assert.deepEqual(
+    draft.basket.assets,
+    assets.map((asset) => asset.token.address),
+  );
+  assert.deepEqual(draft.basket.amounts, [15n, 35_000_000n]);
+  assert.deepEqual(
+    draft.basket.executionRoutes,
+    assets.map((asset) => asset.typedRoute),
+  );
 });

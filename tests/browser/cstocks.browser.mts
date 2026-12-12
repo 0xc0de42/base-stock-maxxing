@@ -31,9 +31,6 @@ const provider = createProviderReader(async (input, init) => {
       contract_address: "0x" + "7".repeat(40), name: "Clanker fixture", symbol: "CLNKFIX",
     }], cursor: null });
   }
-  if (url.hostname === "api.bankr.bot" && url.pathname === "/launches") {
-    return Response.json({ launches: [], nextCursor: null });
-  }
   unexpected.push(url.href);
   return new Response(null, { status: 503 });
 });

@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useState, type ReactNode } from "react";
 import { Alert } from "@/src/ui";
+import { Amount } from "../ui/Amount";
 import { ReviewedMarketAction, type MarketActionHost } from "./ReviewedMarketAction";
 import { Field, Panel } from "./components";
 import { tokenAmount } from "./h0";
@@ -40,7 +41,7 @@ function StrategyAction({ host, kind }: { host: Props; kind: "accumulate" | "ret
   const remaining = Math.max(0, last + 1800 - snapshot.block.timestamp);
   const cash = (accumulate ? market.accumulationCash : market.retirementCash) + market.pending[allocation];
   const minimum = market.revenue.minStrategyQuote;
-  const quote = (value: bigint) => tokenAmount(value, snapshot.quote);
+  const quote = (value: bigint) => <Amount raw={value} token={snapshot.quote} />;
   const blocker = !market.revenue[allocation] ? "This strategy has no revenue allocation."
     : !market.outstanding ? "This strategy requires outstanding shares."
     : cash < minimum ? "Available strategy cash is below the minimum spend."
@@ -48,7 +49,7 @@ function StrategyAction({ host, kind }: { host: Props; kind: "accumulate" | "ret
   const request = (): ActionRequest => {
     if (accumulate) return { kind, vault: market.vault, scaleWad: requireRaw(parseTokenAmount(input, 18), "Basket expansion factor") };
     const budget = requireRaw(parseTokenAmount(input, snapshot.quote.decimals), "Retirement budget");
-    if (budget < minimum || budget > cash) throw new Error(`Enter a budget from ${quote(minimum)} to ${quote(cash)}.`);
+    if (budget < minimum || budget > cash) throw new Error(`Enter a budget from ${tokenAmount(minimum, snapshot.quote)} to ${tokenAmount(cash, snapshot.quote)}.`);
     return { kind, vault: market.vault, budget };
   };
   return <Action host={host} title={accumulate ? "Accumulate basket assets" : "Retire shares into inventory"} blocker={blocker} request={request}>
@@ -99,7 +100,7 @@ export function RevenueMarketActions(host: Props) {
     : !backend.venue?.readRewards || !backend.venue.rewardClaim ? "Holder rewards are unavailable for this venue."
     : holderRead?.error || (!rewards ? "Reading holder rewards…"
     : holderRewardClaimBlocker(backend.manifest.venue, rewards));
-  const quote = (value: bigint | null) => tokenAmount(value, snapshot.quote);
+  const quote = (value: bigint | null) => <Amount raw={value} token={snapshot.quote} />;
   const credit = market.creatorCredit + market.pending.creator;
   const pending = market.pending.creator + market.pending.accumulation + market.pending.retirement;
   const vault = market.vault;
@@ -115,11 +116,11 @@ export function RevenueMarketActions(host: Props) {
     </Action>
     <Action host={host} title="Forward vault ETH" request={() => ({ kind: "forwardNativeRevenue", vault })}
       blocker={nativeRead?.error || (nativeRead?.value === undefined ? "Reading vault ETH balance…" : !nativeRead.value ? "The vault has no ETH to forward." : undefined)}>
-      <p>Forward the vault’s full ETH balance ({tokenAmount(nativeRead?.value, { symbol: "ETH", decimals: 18 })}) to the creator.</p>
+      <p>Forward the vault’s full ETH balance (<Amount raw={nativeRead?.value} token={{ symbol: "ETH", decimals: 18 }} />) to the creator.</p>
     </Action>
     <Action host={host} title="Claim holder rewards" request={() => ({ kind: "claimRewards", vault })} blocker={rewardBlocker}>
       <p>The tracker pays the connected wallet’s accrued rewards. The review verifies the tracker and payout recipient.</p>
-      {rewards?.rewards.map(row => <p key={row.token.address} className="break-words">Claimable · {tokenAmount(row.amount, row.token)}</p>)}
+      {rewards?.rewards.map(row => <p key={row.token.address} className="break-words">Claimable · <Amount raw={row.amount} token={row.token} /></p>)}
       {rewards?.eligible !== undefined && <p>Currently earning rewards · {rewards.eligible ? "Yes" : "No"}</p>}
       {rewards?.warnings?.filter(w => w.message !== rewardBlocker).map(w => <Alert key={w.code} tone="warning">{w.message}</Alert>)}
     </Action>

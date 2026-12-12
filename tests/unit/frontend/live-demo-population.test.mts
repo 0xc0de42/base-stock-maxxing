@@ -61,6 +61,9 @@ test("population selects standalone and combined index configuration, while keep
     index,
   );
   assert.equal(select({ manifest: { venue: "clanker" as const } }), undefined);
+  const indexed = { issuanceModel: "clanker-vault", executionVersion: 5, routePolicyVersion: 1 };
+  assert.equal(select({ manifest: indexed }), indexed);
+  assert.equal(select({ manifest: { ...indexed, routePolicyVersion: undefined } }), undefined);
   assert.equal(select({ manifest: null }), undefined);
 });
 

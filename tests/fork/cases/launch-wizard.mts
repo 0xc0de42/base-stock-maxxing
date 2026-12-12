@@ -1,7 +1,6 @@
 import { present } from "../../../scripts/lib/values.cts";
 import type { Page } from "@playwright/test";
 import type { CreateForm } from "../../../frontend/src/fusion/core.ts";
-import type { Venue } from "../../../frontend/src/fusion/live/types.ts";
 import assert from "node:assert/strict";
 import { expect } from "@playwright/test";
 import { installWallet } from "./browser-wallet.mts";
@@ -11,11 +10,9 @@ export async function reviewWizard(
   qa: ForkContext,
   {
     form,
-    initialVenue,
     configureBasket,
   }: {
     form: CreateForm;
-    initialVenue?: Venue;
     configureBasket?: (tab: Page, form: CreateForm) => Promise<void>;
   },
   {
@@ -61,21 +58,7 @@ export async function reviewWizard(
     .getByRole("button", { name: "Launch a market", exact: true })
     .first()
     .click();
-  const venue = qa.manifest.venue === "bankr" ? "Bankr" : "Clanker";
-  const picker = tab
-    .getByRole("group", { name: "Launch venue" })
-    .getByRole("button", { name: venue, exact: true });
-  const first =
-    initialVenue && initialVenue !== qa.manifest.venue
-      ? initialVenue === "clanker"
-        ? "Clanker"
-        : "Bankr"
-      : venue;
-  const firstPicker = tab
-    .getByRole("group", { name: "Launch venue" })
-    .getByRole("button", { name: first, exact: true });
-  await firstPicker.click();
-  await expect(firstPicker).toHaveAttribute("aria-pressed", "true");
+  await expect(tab.getByRole("group", { name: "Launch venue" })).toHaveCount(0);
   await tab.locator("#fusion-create-name").fill(form.name);
   await tab.locator("#fusion-create-symbol").fill(form.symbol);
   await tab.getByRole("button", { name: /^02 / }).click();
@@ -98,25 +81,7 @@ export async function reviewWizard(
     name: "Launch portfolio",
     exact: true,
   });
-  if (first !== venue) {
-    await expect(cell("Launch venue")).toHaveText(first);
-    await expect(submit).toBeEnabled({ timeout: 180000 });
-    const priorReview = await summary.innerText();
-    const nextPlan = tab.waitForResponse(
-      (r) =>
-        new URL(r.url()).pathname ===
-          "/api/" + qa.manifest.venue + "/prepare" && r.ok(),
-      { timeout: 180000 },
-    );
-    await picker.click();
-    await nextPlan;
-    qa.result.venueSwitch = {
-      initialVenue,
-      target: qa.manifest.venue,
-      priorReview,
-    };
-  }
-  await expect(cell("Launch venue")).toHaveText(venue);
+  await expect(cell("Launch venue")).toHaveText("Clanker");
   for (const { weight } of form.picks)
     await expect(
       summary

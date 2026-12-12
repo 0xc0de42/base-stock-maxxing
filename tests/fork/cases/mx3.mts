@@ -4,15 +4,13 @@ import { present } from "../../../scripts/lib/values.cts";
 import assert from "node:assert/strict";
 import path from "node:path";
 import { expect } from "@playwright/test";
-import { parseUnits, ZeroAddress } from "ethers";
+import { parseUnits } from "ethers";
 import { forkCase } from "./fixture.mts";
 import { launchFixture } from "./launch.mts";
 import {
-  BANKR,
   TEST,
   factoryAt,
   inputs,
-  opposite,
   prepareAction,
   registeredMarket,
   tokenAt,
@@ -22,19 +20,19 @@ import {
 
 await forkCase(
   "MX3",
-  "Create a parent with opposite-venue child shares and an ordinary token, then redeem in kind.",
+  "Create a parent with same-factory child shares and an ordinary token, then redeem in kind.",
   "The aggregate detail values the child position from its own backing. Redemption transfers child shares without changing the child vault.",
   async (qa) => {
-    const issuer = opposite(qa),
-      child = await registeredMarket(qa, present(issuer));
+    const issuer = qa.manifest,
+      child = await registeredMarket(qa, issuer);
     assert.equal(
       await factoryAt(qa, qa.manifest).vaultOf(child.token),
-      ZeroAddress,
+      child.vault,
     );
     const args = inputs(
       qa,
       "MX3",
-      weights(child.token, qa.manifest.venue === "bankr" ? BANKR : TEST),
+      weights(child.token, TEST),
     );
     const { launch, review, creator } = await launchFixture(qa, args);
     const parent = vaultAt(qa, present(launch.createdVault)),
@@ -47,7 +45,7 @@ await forkCase(
     assert(i >= 0);
     const position = await backed.balanceOf(parent.target);
     assert.equal(position, await parent.collateralBalance(child.token));
-    const childBackend = qa.backend(2, issuer!.venue);
+    const childBackend = qa.backend(2, issuer.venue);
     const block = blockRef(await qa.rpc.getBlock("latest"));
     const snapshot = await childBackend.load(creator, undefined, block);
     const mark = snapshot.markets.find((m) => m.vault === child.vault);
@@ -105,7 +103,7 @@ await forkCase(
     qa.result.nesting = {
       parent: launch,
       child,
-      childFactory: issuer!.contracts.factory,
+      childFactory: issuer.contracts.factory,
       parentAssets,
       position,
       childBacking: mark!.valuation!.backingQuote,

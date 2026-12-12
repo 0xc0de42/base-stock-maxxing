@@ -1,5 +1,5 @@
 import { Interface, keccak256, type TransactionReceipt } from "ethers";
-import { INDEX_VAULT_ABI } from "../index/abi";
+import { FEE_VAULT_ABI, INDEX_VAULT_ABI } from "../index/abi";
 import { ERC20_ABI, EXECUTOR_ABI, VAULT_ABI } from "./abi";
 import type { Entry, Reader } from "./journal";
 import { checkIndexLaunchReceipt, recoverLaunchReceipt, type LaunchEvidence } from "./launchReceipt";
@@ -11,6 +11,7 @@ const erc20 = new Interface([...ERC20_ABI, "event Approval(address indexed owner
   "event Transfer(address indexed from,address indexed to,uint256 amount)"]);
 const vault = new Interface(VAULT_ABI);
 const index = new Interface(INDEX_VAULT_ABI);
+const feeVault = new Interface(FEE_VAULT_ABI);
 const executor = new Interface(EXECUTOR_ABI);
 const router = new Interface([
   "event DepositedUsdt(address indexed user,address indexed vault,uint256 shares,uint256 usdtSpent,uint256 usdcSpent)",
@@ -68,10 +69,18 @@ function verifyFill(reader: Reader, entry: Entry, receipt: TransactionReceipt, d
     case "deposit": case "redeem": case "redeemInKind": case "depositInKind": case "depositQuote": case "redeemQuote": {
       const deposit = step.startsWith("deposit"), inKind = step.endsWith("InKind");
       const isIndex = "issuanceModel" in reader.manifest;
-      const abi = isIndex ? index : vault;
+      const withFee = isIndex && reader.manifest.executionVersion === 5;
+      const abi = withFee ? feeVault : isIndex ? index : vault;
       const call = abi.decodeFunctionData(step === "deposit" ? "depositQuote" : step === "redeem" ? "redeemQuote" : step, data);
       const fill = event(abi, (deposit ? "Deposited" : "Redeemed") + (isIndex ? "" : inKind ? "InKind" : "Quote"));
       requireMatch(sameAddress(fill.holder, account) && fill.shares === call[0]);
+      if (withFee) {
+        const fee = event(abi, "FeeCharged");
+        requireMatch(!inKind && sameAddress(fee.holder, account) && fee.isDeposit === deposit
+          && fee.totalFee > 0n && fee.gross > fee.totalFee
+          && fee.totalFee === fee.protocolFee + fee.creatorFee + fee.accumulationFee
+          && (deposit ? fee.gross === fill.spentQuote : fee.gross === fill.receivedQuote + fee.totalFee));
+      }
       if (inKind) {
         if (isIndex) requireMatch(fill.receivedQuote === 0n && fill.amounts.length > 0);
         else {

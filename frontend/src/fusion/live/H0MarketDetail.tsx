@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { ArrowLeft } from "lucide-react";
-import { marketMark, tokenAmount } from "./h0";
+import { Amount as TokenValue } from "../ui/Amount";
+import { marketMark } from "./h0";
 import type { LiveMarket, LiveSnapshot } from "./types";
 
 export function NestedFusionDisclosure() {
@@ -10,7 +11,7 @@ export function NestedFusionDisclosure() {
   </p>;
 }
 
-function Amount({ label, value }: { label: string; value: string }) {
+function Amount({ label, value }: { label: string; value: ReactNode }) {
   return <div className="min-w-0 bg-[#0A0C0B] p-3">
     <dt className="text-xs text-[#9BA19A]">{label}</dt>
     <dd className="mt-1 break-words font-mono text-sm font-bold">{value}</dd>
@@ -29,8 +30,8 @@ export function H0MarketDetail({ snapshot, market, onBack, t, renderActions }: H
 }) {
   const mark = marketMark(snapshot, market);
   const childTokens = new Set(snapshot.markets.map(child => child.token.address.toLowerCase()));
-  const quote = (raw?: bigint | null) => tokenAmount(raw, snapshot.quote);
-  const shares = (raw?: bigint) => tokenAmount(raw, market.token);
+  const quote = (raw?: bigint | null, places?: number) => <TokenValue raw={raw} token={snapshot.quote} places={places} />;
+  const shares = (raw?: bigint) => <TokenValue raw={raw} token={market.token} />;
   const panel = "border border-white/[0.08] bg-[#0A0C0B] p-4 sm:p-5";
   const metrics = "mt-4 grid grid-cols-2 gap-px border border-white/[0.06] bg-white/[0.06]";
   return <div className="space-y-4">
@@ -46,7 +47,7 @@ export function H0MarketDetail({ snapshot, market, onBack, t, renderActions }: H
       </div>
       <dl className={metrics + " sm:grid-cols-4"}>
         <Amount label={t("stat.backing")} value={quote(mark?.backingQuote)} />
-        <Amount label={t("stat.nav")} value={quote(mark?.navQuote)} />
+        <Amount label={t("stat.nav")} value={quote(mark?.navQuote, 6)} />
         <Amount label={t("live.outstanding")} value={shares(market.outstanding)} />
         <Amount label={t("live.inventory")} value={shares(market.inventory)} />
       </dl>
@@ -62,7 +63,7 @@ export function H0MarketDetail({ snapshot, market, onBack, t, renderActions }: H
         <p className="break-all font-mono text-xs text-[#9BA19A]">{market.vault}</p>
         <ul className="mt-3 divide-y divide-white/[0.06]">{market.assets.map((asset, i) =>
           <li key={asset.address} className="flex flex-wrap justify-between gap-3 py-2 text-sm">
-            <div>{asset.name}<p className="font-mono">{tokenAmount(market.collateral[i], asset)}</p></div>
+            <div>{asset.name}<p className="font-mono"><TokenValue raw={market.collateral[i]} token={asset} /></p></div>
             <span className="font-mono">{quote(mark?.assetValuesQuote[i])}</span>
           </li>)}</ul>
         {mark?.basis === "recursive-backing" && <p className="mt-3 text-xs leading-5 text-[#9BA19A]">

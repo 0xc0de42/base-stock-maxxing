@@ -83,17 +83,17 @@ async function verifySelectedRetry(service: Awaited<ReturnType<typeof installAss
     assert(response.status === 200 && response.body.kind === 'lookup');
     const lookup = response.body;
     if (reads.length === 2) {
-      // Only Bankr returns the visible choice. Its new symbol must be searchable while Clanker is down.
+      // Only Stocks returns the visible choice. Its new symbol must be searchable while Clanker is down.
       const found = lookup.rows.find(row => row.identity.address.toLowerCase() === draft[1]);
       assert(found);
       return route.fulfill({ status: 200, json: { ...lookup,
-        rows: [{ ...found, provenance: ['bankr'], metadata: { ...found.metadata, symbol: 'HYDRATED' } }],
+        rows: [{ ...found, provenance: ['stocks'], metadata: { ...found.metadata, symbol: 'HYDRATED' } }],
         sources: lookup.sources.map(health => health.source === 'clanker' ? outage : health),
       } });
     }
     // Full resolution needs no retry even if another provider remains down.
     await route.fulfill({ status: 200, json: { ...lookup,
-      sources: lookup.sources.map(health => health.source === 'bankr' ? { ...outage, source: 'bankr' } : health),
+      sources: lookup.sources.map(health => health.source === 'stocks' ? { ...outage, source: 'stocks' } : health),
     } });
   };
   await page.route('**/api/v1/load', interceptLookup);

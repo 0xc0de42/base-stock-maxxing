@@ -1,7 +1,7 @@
 import type { Address, BlockRef, ExecutionRoute, UnsignedCall } from "./types";
 export { checkIndexLaunchReceipt } from "./indexReceipt";
 import { decodeExecutionRoute, parseExecutionRoute } from "./executionRoutes";
-import { Contract, Interface, encodeBytes32String, id, type TransactionReceipt, type TransactionResponse } from "ethers";
+import { Contract, Interface, encodeBytes32String, type TransactionReceipt, type TransactionResponse } from "ethers";
 import { FACTORY_ABI, VAULT_ABI } from "./abi";
 import type { LiveBackend } from "./backend";
 import { asAddress, hashValue, sameAddress } from "./units";

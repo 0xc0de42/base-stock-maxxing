@@ -122,6 +122,7 @@ test("row adapter preserves the preset, exact quote and session checks", async (
   let executions = 0;
   const progress: QuickBuyProgress[] = [];
   const client = {
+    manifest: { executionVersion: 2 },
     prepareDeposit: async (...args: unknown[]) => {
       assert.deepEqual(args, [a, v, "100", "1"]);
       return q;
@@ -166,6 +167,7 @@ test("row adapter preserves the preset, exact quote and session checks", async (
 test("unverified index deposit is never reported as successful", async () => {
   const progress: QuickBuyProgress[] = [];
   const client = {
+    manifest: { executionVersion: 2 },
     prepareDeposit: async () => q,
     execute: async () => ({ ...receipt, logs: [] }),
   };
@@ -186,4 +188,13 @@ test("unverified index deposit is never reported as successful", async () => {
     progress.some((p) => p.transactionStatus === "confirmed"),
     false,
   );
+});
+
+test("fee vaults require the detail review before a wallet prompt", async () => {
+  const client = testDouble<import("../../../frontend/src/fusion/index/client.ts").IndexClient>({
+    manifest: { executionVersion: 5 },
+    prepareDeposit: async () => assert.fail("Quick Buy must stop before quoting"),
+  });
+  await assert.rejects(runIndexQuickBuy(client, { account: a, token: v, amount: "100", slippage: "1" },
+    async () => assert.fail("Quick Buy must not request a signer"), () => {}, () => true), /review its fees/);
 });

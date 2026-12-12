@@ -10,7 +10,6 @@ type LoadedModules = {
   "../../../frontend/src/fusion/catalog/types.ts": typeof import("../../../frontend/src/fusion/catalog/types.ts");
   "../../../frontend/src/fusion/catalog/selection.ts": typeof import("../../../frontend/src/fusion/catalog/selection.ts");
   "../../../frontend/src/fusion/catalog/client.ts": typeof import("../../../frontend/src/fusion/catalog/client.ts");
-  "../../../frontend/src/fusion/live/venues/bankr-index.ts": typeof import("../../../frontend/src/fusion/live/venues/bankr-index.ts");
   "../../../frontend/src/fusion/live/h0.ts": typeof import("../../../frontend/src/fusion/live/h0.ts");
   "../../../frontend/src/fusion/registryAssets.ts": typeof import("../../../frontend/src/fusion/registryAssets.ts");
 };
@@ -37,11 +36,10 @@ async function load<K extends keyof LoadedModules>(
   )(module, module.exports);
   return module.exports;
 }
-const [types, selection, client, bankr, h0, registry, route] = await Promise.all([
+const [types, selection, client, h0, registry, route] = await Promise.all([
   load("../../../frontend/src/fusion/catalog/types.ts"),
   load("../../../frontend/src/fusion/catalog/selection.ts"),
   load("../../../frontend/src/fusion/catalog/client.ts"),
-  load("../../../frontend/src/fusion/live/venues/bankr-index.ts"),
   load("../../../frontend/src/fusion/live/h0.ts"),
   load("../../../frontend/src/fusion/registryAssets.ts"),
   load("../../../frontend/app/api/assets/route.ts"),
@@ -63,7 +61,7 @@ const asset = (
   pool: null,
   change: 0,
   sources: [source],
-  launchVenue: source === "clanker" || source === "bankr" ? source : undefined,
+  launchVenue: source === "clanker" ? source : undefined,
   capability: { inKind: "unknown", quote: "unknown" },
   ...extra,
 });
@@ -100,11 +98,6 @@ test("identity dedup merges provenance and keeps stock classification independen
     "clanker",
     "stock classification must not erase native origin",
   );
-  assert.equal(
-    types.mergeAsset(c, asset(1, "bankr")).launchVenue,
-    undefined,
-    "conflicting catalog claims do not establish origin",
-  );
   const registered = asset(1, "fusion", {
     symbol: "VERIFIED",
     source: "fusion-registry",
@@ -138,19 +131,17 @@ test("selected search uses retained metadata without remote sources and full-day
   assert.deepEqual(selection.UNIFIED_PICK_SCOPES, ["all", "selected", "trending", "clanker", "stocks", "fusion"]);
   assert.deepEqual(selection.LEGACY_PICK_SCOPES, ["all", "selected", "clanker", "stocks", "trending", "fusion"]);
   const selected = [
-    asset(1, "bankr", { symbol: "ALPHA" }),
+    asset(1, "stocks", { symbol: "ALPHA" }),
     asset(2, "clanker", { symbol: "BETA" }),
   ];
   assert.deepEqual(selection.sourcesForScope("selected"), []);
   assert.deepEqual(selection.sourcesForScope("fusion"), []);
   assert.deepEqual(selection.sourcesForScope("all"), [
     "clanker",
-    "bankr",
     "stocks",
   ]);
   assert.deepEqual(selection.sourcesForScope("trending"), [
     "clanker",
-    "bankr",
     "stocks",
   ]);
   assert.deepEqual(
@@ -200,9 +191,9 @@ test("selected search uses retained metadata without remote sources and full-day
 
 test("provider filters and sorting inspect loaded candidates before display slicing", () => {
   const rows = Array.from({ length: 75 }, (_, i) =>
-    asset(i + 1, "bankr", {
+    asset(i + 1, "clanker", {
       catalogMetrics: {
-        source: "bankr",
+        source: "clanker",
         observedAt: now,
         supplyValueUsd: i === 74 ? 10_000_000 : 1,
         volume24hUsd: i,
@@ -243,7 +234,7 @@ test("blended trending alternates source order and does not merge proprietary ra
   const rows = types.mergeCatalogRows(
     [
       [asset(1), asset(2)],
-      [asset(3, "bankr"), asset(4, "bankr")],
+      [asset(3, "stocks"), asset(4, "stocks")],
     ],
     true,
   );
@@ -254,12 +245,12 @@ test("blended trending alternates source order and does not merge proprietary ra
   assert.match(types.TRENDING_COVERAGE, /not comparable/);
 });
 
-test("Trending includes stock/operator candidates and both registry-only Fusion venues with identity dedup", () => {
+test("Trending includes stock/operator candidates and registry-only Fusion portfolios with identity dedup", () => {
   const clanker = asset(1, "clanker", {
     catalogMetrics: { source: "clanker", observedAt: now, volume24hUsd: 30 },
   });
-  const nativeBankr = asset(2, "bankr", {
-    catalogMetrics: { source: "bankr", observedAt: now, volume24hUsd: 70 },
+  const secondLaunch = asset(2, "clanker", {
+    catalogMetrics: { source: "clanker", observedAt: now, volume24hUsd: 70 },
   });
   const stock = asset(3, "stocks", { category: "stock", group: "stock" });
   const operator = asset(4, "operator", {
@@ -267,7 +258,7 @@ test("Trending includes stock/operator candidates and both registry-only Fusion 
     category: "stock",
     group: "stock",
   });
-  const registered = (n: number, venue: "clanker" | "bankr") =>
+  const registered = (n: number, venue: "clanker") =>
     asset(n, "fusion", {
       symbol: `FUS_${n}`,
       launchVenue: venue,
@@ -280,13 +271,13 @@ test("Trending includes stock/operator candidates and both registry-only Fusion 
   const rows = selection.pickerRows(
     "trending",
     [
-      ...types.mergeCatalogRows([[clanker], [nativeBankr], [stock]], true),
+      ...types.mergeCatalogRows([[clanker, secondLaunch], [stock]], true),
       operator,
     ],
     [
       registered(1, "clanker"),
       registered(5, "clanker"),
-      registered(6, "bankr"),
+      registered(6, "clanker"),
     ],
     [],
     "",
@@ -295,7 +286,7 @@ test("Trending includes stock/operator candidates and both registry-only Fusion 
   );
   assert.deepEqual(
     rows.map((row) => row.address),
-    [1, 2, 3, 4, 5, 6].map(address),
+    [1, 3, 2, 4, 5, 6].map(address),
   );
   assert.equal(rows[0].symbol, "FUS_1");
   assert.deepEqual(rows[0].sources, ["clanker", "fusion"]);
@@ -317,7 +308,7 @@ test("Trending includes stock/operator candidates and both registry-only Fusion 
   assert.equal(
     rows.find((row: { address: string }) => row.address === address(6))!
       .launchVenue,
-    "bankr",
+    "clanker",
   );
   assert.deepEqual(
     selection
@@ -345,7 +336,7 @@ test("catalog source failure, completeness and cursors are independent", async (
   const store = new client.CatalogStore(
     "",
     "recent",
-    ["clanker", "bankr", "stocks"],
+    ["clanker", "stocks"],
     async (input: Parameters<typeof fetch>[0]) => {
       const url = new URL(
           input instanceof Request ? input.url : input,
@@ -354,41 +345,35 @@ test("catalog source failure, completeness and cursors are independent", async (
         source = url.searchParams.get("source"),
         cursor = url.searchParams.get("cursor");
       arrayValue(seen).push([source, cursor]);
-      if (source === "bankr")
-        return new Response("unavailable", { status: 503 });
-      if (source === "stocks")
-        return Response.json(
-          page(source, [asset(6, "stocks")], null, { incomplete: true }),
-        );
+      if (source === "stocks") return new Response("unavailable", { status: 503 });
       return Response.json(
-        page(source, [asset(cursor ? 2 : 1)], cursor ? null : "next-clanker"),
+        page(source, [asset(cursor ? 2 : 1)], cursor ? null : "next-clanker", { incomplete: true }),
       );
     },
     () => now,
   );
   await store.start();
   const state = store.getSnapshot();
-  assert.equal(state.assets.length, 2);
+  assert.equal(state.assets.length, 1);
   assert.match(
     present(
-      state.statuses.find((s: { source: string }) => s.source === "bankr")!
+      state.statuses.find((s: { source: string }) => s.source === "stocks")!
         .error,
     ),
     /unavailable/,
   );
   assert.equal(
-    state.statuses.find((s: { source: string }) => s.source === "stocks")!
+    state.statuses.find((s: { source: string }) => s.source === "clanker")!
       .incomplete,
     true,
   );
   await store.more();
   assert.deepEqual(seen, [
     ["clanker", null],
-    ["bankr", null],
     ["stocks", null],
     ["clanker", "next-clanker"],
   ]);
-  assert.equal(store.getSnapshot().assets.length, 3);
+  assert.equal(store.getSnapshot().assets.length, 2);
   assert.equal(store.getSnapshot().hasMore, false);
 });
 
@@ -398,7 +383,7 @@ test("expired catalog refresh replaces rankings and refuses repeated cursors", a
   const store = new client.CatalogStore(
     "",
     "trending",
-    ["bankr"],
+    ["clanker"],
     async (input: Parameters<typeof fetch>[0]) => {
       calls++;
       const cursor = new URL(
@@ -406,7 +391,7 @@ test("expired catalog refresh replaces rankings and refuses repeated cursors", a
         "https://test.local",
       ).searchParams.get("cursor");
       return Response.json(
-        page("bankr", [asset(calls, "bankr")], cursor ? "same" : "same"),
+        page("clanker", [asset(calls, "clanker")], cursor ? "same" : "same"),
       );
     },
     () => clock,
@@ -443,32 +428,6 @@ test("a superseded page cannot replace a refreshed source even when fetch ignore
   assert.equal(store.getSnapshot().assets[0].symbol, "T2");
 });
 
-test("Bankr decoding rejects other chains/providers and does not treat unpriced zero volume as data", () => {
-  const row = {
-    chain: "base",
-    provider: "bankr_v4",
-    tokenAddress: address(1),
-    poolId: toBeHex(2, 32),
-    symbol: "BN",
-    name: "Bankr token",
-    launcher: address(3),
-    deployedAt: "2026-01-01T00:00:00Z",
-    market: { priceUsd: null, marketCapUsd: null, volume24hUsd: 0 },
-  };
-  const result = bankr.decodeBankrAsset(row, now);
-  assert.equal(result!.launchVenue, "bankr");
-  assert.equal(result!.catalogMetrics!.volume24hUsd, undefined);
-  assert.equal(result!.capability!.inKind, "unknown");
-  assert.equal(
-    bankr.decodeBankrAsset({ ...row, chain: "ethereum" }),
-    undefined,
-  );
-  assert.equal(
-    bankr.decodeBankrAsset({ ...row, provider: "doppler" }),
-    undefined,
-  );
-  assert.equal(bankr.decodeBankrAsset({ ...row, poolId: "0x01" }), undefined);
-});
 
 function stockRow(index: number): CatalogRow {
   const missing = { status: "unavailable", reason: "not-reported" } as const;
@@ -485,7 +444,7 @@ test("legacy stocks and trending request stock candidates without granting a ven
   for (const scope of ["stocks", "trending"] as const) {
     const query = pickerCatalogQuery(scope, " EXAMPLE ");
     assert.equal(query.search, "EXAMPLE");
-    assert.deepEqual(query.sources, scope === "stocks" ? ["stocks"] : ["clanker", "bankr", "stocks"]);
+    assert.deepEqual(query.sources, scope === "stocks" ? ["stocks"] : ["clanker", "stocks"]);
     assert.equal(query.sort, scope === "stocks" ? "newest" : "interleaved-discovery");
     const stock = pickerCatalogAsset(stockRow(5), 8453);
     assert.deepEqual(selection.pickerRows(scope, [stock], [], [], query.search, noFilters), [stock]);
@@ -558,50 +517,20 @@ test("legacy stocks mark cached reads incomplete and surface backend outages", a
   assert.equal(recordValue(await unavailable.json()).assets, undefined);
 });
 
-test("Bankr launch discovery keeps its bounded public endpoint and partial coverage", async (context) => {
-  const calls: URL[] = [];
-  context.mock.method(
-    globalThis,
-    "fetch",
-    async (
-      input: string | URL,
-      init: {
-        credentials: unknown;
-        redirect: unknown;
-        method: unknown;
-        headers: { [x: string]: unknown };
-      },
-    ) => {
-      const url = new URL(input);
-      calls.push(url);
-      assert.equal(url.origin, "https://api.bankr.bot");
-      assert.equal(init.credentials, "omit");
-      assert.equal(init.redirect, "error");
-      assert.equal(init.method, undefined);
-      assert.equal(init.headers["X-API-Key"], undefined);
-      assert.equal(url.pathname, "/launches");
-      return Response.json({
-        launches: [],
-        nextCursor: null,
-        incomplete: { code: "INDEX_UNAVAILABLE", chains: ["base"] },
-      });
-    },
-  );
-  const response = await route.GET(new Request("https://frontend.test/api/assets?source=bankr&q=review-test"));
-  assert.equal(response.status, 200);
-  const launches = recordValue(await response.json());
-  assert.equal(launches.incomplete, true);
-  assert.equal(calls.length, 1);
-  assert.equal(calls[0].searchParams.get("provider"), "bankr_v4");
-  assert.equal(calls[0].searchParams.get("visibility"), "all");
-  assert.equal(calls[0].searchParams.get("limit"), "20");
+test("legacy discovery rejects a retired source before any network request", async context => {
+  const request = context.mock.method(globalThis, "fetch", async () => { throw new Error("unexpected network access"); });
+  for (const query of ["source=bankr", "source=clanker&source=bankr", "sources=bankr"]) {
+    const response = await route.GET(new Request(`https://frontend.test/api/assets?${query}`));
+    assert.equal(response.status, 400);
+  }
+  assert.equal(request.mock.callCount(), 0);
 });
 
 test("Fusion discovery excludes every external catalog row and retains verified timestamp and venue", () => {
   const block = { number: 9, hash: toBeHex(9, 32), timestamp: now / 1000 };
   const market = marketFixture({
     token: { address: address(1), symbol: "FUS", name: "Fusion", decimals: 18 },
-    venue: "bankr" as const,
+    venue: "clanker" as const,
     vault: address(2),
     factory: address(3),
     creator: address(4),
@@ -609,7 +538,7 @@ test("Fusion discovery excludes every external catalog row and retains verified 
     launchTimestamp: block.timestamp - 3600,
   });
   const snapshot = {
-    venue: "bankr" as const,
+    venue: "clanker" as const,
     chainId: 8453,
     factory: address(3),
     block,
@@ -624,12 +553,12 @@ test("Fusion discovery excludes every external catalog row and retains verified 
   };
   const rows = h0.h0Rows(snapshot, [
     asset(7),
-    asset(1, "bankr", { logoURI: "https://example.org/fusion.png" }),
+    asset(1, "clanker", { logoURI: "https://example.org/fusion.png" }),
   ]);
   assert.equal(rows.length, 1);
   assert.equal(rows[0].market, market);
   assert.equal(rows[0].index.launchedAt, market.launchTimestamp);
-  assert.equal(rows[0].index.launchVenue, "bankr");
+  assert.equal(rows[0].index.launchVenue, "clanker");
   assert.equal(h0.h0Rows(undefined, [asset(7)]).length, 0);
   const mapped =
     registry.registryAssets(snapshot)[market.token.address.toLowerCase()];

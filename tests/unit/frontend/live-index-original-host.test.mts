@@ -91,10 +91,10 @@ test("index detail renders the verified block's totals, retaining quantities wit
   const { createElement } = frontendRequire("react");
   const { renderToStaticMarkup } = frontendRequire("react-dom/server");
   const unavailable = async (): Promise<never> => { throw new Error("Read-only render"); };
-  function render(source: IndexMarket, account = market.creator): string {
+  function render(source: IndexMarket, account = market.creator, executionVersion: 2 | 5 = 2): string {
     const live = indexLiveMarket(source, 100);
     const props: OriginalIndexDetailProps = {
-      client: testDouble({}), account, market: live, wrongNetwork: false,
+      client: testDouble({ manifest: { executionVersion } }), account, market: live, wrongNetwork: false,
       snapshot: {
         chainId: 31337, factory: "0x5555555555555555555555555555555555555555", venue: "clanker",
         block: source.block, markets: [live], account: market.creator, warnings: [],
@@ -113,6 +113,8 @@ test("index detail renders the verified block's totals, retaining quantities wit
   for (const expected of ["107 PORT", "2 PORT", "214 USDC", "214 ASSET", "2 USDC", "Snapshot block 124"]) {
     assert.ok(text.includes(expected), expected);
   }
+  assert.match(text, /Deposit\s+Redeem/);
+  assert.match(render(next, market.creator, 5).replace(/<[^>]+>/g, " "), /Buy with USDC\s+Sell to USDC/);
   const partial = render({ ...next, backingUsdc: undefined, holdings: [{ ...next.holdings[0], valueUsdc: undefined }] }, token.address);
   assert.match(partial, /214 ASSET/);
   assert.doesNotMatch(partial, /\d+ USDC|2 PORT/);

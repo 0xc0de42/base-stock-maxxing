@@ -1,0 +1,37 @@
+import { parseTokenAmount } from "../live/units";
+import type { IndexCreateInput, IndexFeeQuote, NestedIndexFees } from "./types";
+
+const SCALE = 100_000_000n;
+const ceilDiv = (amount: bigint, divisor: bigint) => (amount + divisor - 1n) / divisor;
+
+export function vaultFeeConfig(input?: IndexCreateInput["fees"]) {
+  const config = {
+    depositRate: parseTokenAmount(input?.depositPercent ?? "2", 2) * 10_000n,
+    withdrawalRate: parseTokenAmount(input?.withdrawalPercent ?? "2", 2) * 10_000n,
+    accumulationBps: parseTokenAmount(input?.accumulationPercent ?? "70", 2),
+  };
+  if (config.depositRate < 1_000_000n || config.depositRate > 10_000_000n
+    || config.withdrawalRate < 1_000_000n || config.withdrawalRate > 10_000_000n
+    || config.accumulationBps < 0n || config.accumulationBps > 10_000n) throw new Error("Fees must be 1–10% and accumulation must be 0–100%.");
+  return config;
+}
+
+export const vaultGross = (principal: bigint, rate: bigint) => ceilDiv(principal * SCALE, SCALE - rate);
+export const vaultPrincipal = (gross: bigint, rate: bigint) => gross - ceilDiv(gross * rate, SCALE);
+
+/** Mirrors VaultFeePolicy's integer rounding for a launch that has no vault yet. */
+export function vaultFeeQuote(gross: bigint, rate: bigint, accumulationBps: bigint): IndexFeeQuote {
+  const total = gross - vaultPrincipal(gross, rate);
+  const min = 500_000n * SCALE, max = 1_000_000n * SCALE, proportional = rate * 10_000_000n;
+  const protocol = total * (proportional < min ? min : proportional > max ? max : proportional) / (rate * SCALE);
+  const creator = (total - protocol) * (10_000n - accumulationBps) / 10_000n;
+  return { gross, total, protocol, creator, accumulation: total - protocol - creator };
+}
+
+/** A sale reaches the parent after child fees; a purchase starts at the parent's gross debit. */
+export function nestedVaultFees(fee: IndexFeeQuote, childTotal: bigint, deposit: boolean): NestedIndexFees | undefined {
+  if (childTotal === 0n) return undefined;
+  const combinedTotal = fee.total + childTotal;
+  const grossBeforeFees = deposit ? fee.gross : fee.gross + childTotal;
+  return { childTotal, combinedTotal, effectiveBps: (combinedTotal * 10_000n + grossBeforeFees / 2n) / grossBeforeFees };
+}

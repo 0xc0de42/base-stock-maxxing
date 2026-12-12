@@ -4,7 +4,7 @@ import { quoteV3BasketCandidates } from "./basketRoutes";
 import { quoteV4BasketExactOutput } from "./v4BasketQuote";
 import { decodeExecutionRoute, encodeExecutionRoute, parseExecutionRoute } from "./executionRoutes";
 import {
-  Contract, Interface, ZeroAddress, encodeBytes32String, id as ethersId,
+  Contract, Interface, ZeroAddress, encodeBytes32String,
   type AbstractProvider, type Signer
 } from "ethers";
 import { ADAPTER_ABI, ERC20_ABI, EXECUTOR_ABI, FACTORY_ABI, GUARD_ABI, INVENTORY_ABI, VAULT_ABI } from "./abi";

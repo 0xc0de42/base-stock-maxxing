@@ -17,22 +17,28 @@ export function combinedIndexHost(legacy: Backend, index: IndexHost): Backend {
       if (deposit.kind === "ok" || deposit.error.code !== "NOT_FOUND") return deposit;
       return legacy.loadTokenSnapshot(identity, account, signal);
     },
-    async load(account, signal) {
-    const native = await legacy.load(account, signal);
-    if (!native.live) throw new Error("Legacy portfolio snapshot is unavailable.");
+    load: combinedMarketLoad(legacy, index),
+  };
+}
+
+/** The first host supplies the aggregate wallet context and pins the other registry to its block. */
+export function combinedMarketLoad(primary: Backend, additional: IndexHost): Backend["load"] {
+  return async (account, signal) => {
+    const base = await primary.load(account, signal);
+    if (!base.live) throw new Error("Primary portfolio snapshot is unavailable.");
     try {
-      const deposits = await index.load(account, signal, native.live.block);
-      if (!deposits.live || native.live.chainId !== deposits.live.chainId
-        || native.live.quote.address.toLowerCase() !== deposits.live.quote.address.toLowerCase()
-        || native.live.block.hash !== deposits.live.block.hash) throw new Error("Portfolio deployment identity mismatch.");
-      return { ...native, live: { ...native.live,
-        activityKeys: [...(native.live.activityKeys ?? []), ...(deposits.live.activityKeys ?? [])],
-        markets: [...native.live.markets, ...deposits.live.markets],
-        warnings: [...native.live.warnings, ...deposits.live.warnings] } };
+      const deposits = await additional.load(account, signal, base.live.block);
+      if (!deposits.live || base.live.chainId !== deposits.live.chainId
+        || base.live.quote.address.toLowerCase() !== deposits.live.quote.address.toLowerCase()
+        || base.live.block.hash !== deposits.live.block.hash) throw new Error("Portfolio deployment identity mismatch.");
+      return { ...base, live: { ...base.live,
+        activityKeys: [...(base.live.activityKeys ?? []), ...(deposits.live.activityKeys ?? [])],
+        markets: [...base.live.markets, ...deposits.live.markets],
+        warnings: [...base.live.warnings, ...deposits.live.warnings] } };
     } catch (error) {
       signal?.throwIfAborted();
-      return { ...native, live: { ...native.live, warnings: [...native.live.warnings,
+      return { ...base, live: { ...base.live, warnings: [...base.live.warnings,
         { code: "DEPLOYMENT_READ_FAILED", message: `Deposit portfolios: ${errorMessage(error)}` }] } };
     }
-  } };
+  };
 }

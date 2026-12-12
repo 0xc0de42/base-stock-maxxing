@@ -5,7 +5,7 @@ import { Addressable, parseUnits } from "ethers";
 import { forkCase } from "./fixture.mts";
 import { launchFixture } from "./launch.mts";
 import {
-  BANKR,
+  TEST,
   NOICE,
   inputs,
   prepareAction,
@@ -18,7 +18,7 @@ await forkCase(
   "Create a mixed V3/V4 basket, deposit USDC through its stored routes, then redeem to USDC.",
   "Signed caps, exact share deltas, proportional custody and cleared router/executor allowances reconcile.",
   async (qa) => {
-    const args = inputs(qa, "MX4", weights(NOICE, BANKR));
+    const args = inputs(qa, "MX4", weights(NOICE, TEST));
     args.form.seed = "999000000";
     args.form.nav = "0.00000001";
     const { launch, review, creator } = await launchFixture(qa, args);

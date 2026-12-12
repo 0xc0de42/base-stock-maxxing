@@ -30,6 +30,7 @@ export function indexDepositFill(q: IndexQuote, receipt: TransactionReceipt) {
 export async function runIndexQuickBuy(client: IndexClient,
   input: { account: Address; token: Address; amount: string; slippage: string }, signer: () => Promise<Signer>,
   report: (p: QuickBuyProgress) => void, isCurrent: (scope?: string) => boolean) {
+  if (client.manifest.executionVersion === 5) throw new Error("Open the vault to review its fees before buying shares.");
   const current = () => { if (!isCurrent()) throw new Error("Wallet account or network changed. Select Buy again."); };
   current();
   report({ kind: "swap", stage: "validating", message: "Quoting proportional backing and newly issued shares…" });

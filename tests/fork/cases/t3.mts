@@ -443,11 +443,7 @@ await forkCase(
       const taxNumerator = buy
         ? paidRaw * buyTaxRate
         : poolOutputRaw * sellTaxRate;
-      // Bankr FeeMath charges exact-input swaps on the gross quote leg, rounded up.
-      const expectedTaxRaw =
-        manifest.venue === "bankr"
-          ? (taxNumerator + taxScale - 1n) / taxScale
-          : taxNumerator / taxScale;
+      const expectedTaxRaw = taxNumerator / taxScale;
       leg.actual = {
         paidRaw,
         receivedRaw,

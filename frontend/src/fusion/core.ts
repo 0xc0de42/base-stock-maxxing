@@ -8,6 +8,17 @@ export function formatUnits(value: bigint, decimals = 18): string {
   const fraction = raw.slice(-decimals).replace(/0+$/,"");
   return sign + raw.slice(0,-decimals) + (fraction ? "." + fraction : "");
 }
+/** Display only: grouped, cut to `places` with integer math. `up` rounds limits a user may pay. */
+export function displayUnits(value: bigint, decimals: number, places: number, up = false): string {
+  const raw = value < 0n ? -value : value;
+  const shown = Math.min(places, decimals);
+  const step = 10n ** BigInt(decimals - shown);
+  const units = raw / step + (up && raw % step ? 1n : 0n);
+  const sign = value < 0n ? "-" : "";
+  if (raw && !units) return `${sign ? ">-" : "<"}${formatUnits(1n, shown)}`;
+  const [whole, fraction] = formatUnits(units, shown).split(".");
+  return sign + whole.replace(/\B(?=(\d{3})+$)/g, ",") + (fraction ? "." + fraction : "");
+}
 export type TransactionStep = "idle" | "validating" | "approving" | "approval_confirming" | "simulating" | "writing" | "confirming" | "success" | "failed";
 
 // Shared simulation models and exact-integer calculations.

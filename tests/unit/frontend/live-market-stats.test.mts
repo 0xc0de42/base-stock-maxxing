@@ -100,7 +100,7 @@ function fixture(
     provider,
   };
   const snapshot: LiveSnapshot = {
-    venue: "bankr",
+    venue: "clanker",
     chainId,
     factory: token,
     warnings: [],
