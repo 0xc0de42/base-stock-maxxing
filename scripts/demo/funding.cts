@@ -10,7 +10,7 @@ import {
   JsonRpcSigner,
   ContractTransactionResponse,
 } from "ethers";
-import { accounts, assets, type DemoAsset } from "./accounts.cts";
+import { accounts, assets, additionalSeedWallets, type DemoAsset } from "./accounts.cts";
 import {
   parseFundingReport,
   type FundingReport,
@@ -234,3 +234,33 @@ async function verifyFunding(provider: FundingReader, raw: unknown) {
   }
 }
 export { fund, balances, verifyFunding, validateAccounts, prepareAccounts };
+
+/** Called once during fresh bootstrap, after the public test wallets are funded. */
+export async function fundAdditionalWallets(provider: JsonRpcProvider): Promise<void> {
+  assert.equal((await provider.getNetwork()).chainId, 31337n);
+  const donor = await provider.getSigner(19);
+  const transferAbi = [
+    "function balanceOf(address) view returns(uint256)",
+    "function transfer(address,uint256) returns(bool)",
+  ];
+  for (const wallet of additionalSeedWallets) {
+    for (const [address, decimals, amount] of [
+      [assets.USDC.address, 6, wallet.usdc],
+      [assets.WETH.address, 18, wallet.weth],
+    ] as const) {
+      const token = new Contract(address, transferAbi, donor);
+      const target = parseUnits(amount, decimals);
+      const before: bigint = await token.balanceOf(wallet.address);
+      if (before < target) {
+        const receipt = await (await token.transfer(wallet.address, target - before)).wait();
+        assert(receipt && receipt.status === 1, "Additional wallet funding failed");
+      }
+      assert((await token.balanceOf(wallet.address)) >= target);
+    }
+    const targetEth = parseEther(wallet.eth);
+    if ((await provider.getBalance(wallet.address)) < targetEth)
+      await provider.send("anvil_setBalance", [wallet.address, toQuantity(targetEth)]);
+    assert(BigInt(await provider.send("eth_getBalance", [wallet.address, "latest"])) >= targetEth);
+  }
+  await provider.send("evm_mine", []);
+}

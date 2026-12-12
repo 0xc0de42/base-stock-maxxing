@@ -1,0 +1,10 @@
+# Add after the configured demo Compose files and recreate only backend/frontend.
+services:
+  backend:
+    image: fusion-demo:clanker-vault
+    environment:
+      FUSION_DEPLOYMENT_FILE: ${DEMO_VAULT_MANIFEST:-/demo/clanker-vault-deployment.json}
+  frontend:
+    image: fusion-demo:clanker-vault
+    environment:
+      FUSION_DEPLOYMENT_FILE: ${DEMO_VAULT_MANIFEST:-/demo/clanker-vault-deployment.json}

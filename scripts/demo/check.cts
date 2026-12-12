@@ -3,7 +3,8 @@ import { present } from "../lib/values.cts";
 import assert = require("node:assert/strict");
 import fs = require("node:fs");
 import { createHash } from "node:crypto";
-import { JsonRpcProvider, Contract } from "ethers";
+import { parseIndexDeployment } from "../../packages/fusion-read/src/indexDeployment";
+import { JsonRpcProvider, Contract, parseUnits, EventLog } from "ethers";
 import path = require("node:path");
 const root = process.env.DEMO_STATE_DIR || "/demo";
 import { balances, verifyFunding } from "./funding.cts";
@@ -13,13 +14,23 @@ async function main() {
   const response = await fetch(
     new URL("/api/config", process.env.FRONTEND_URL),
   );
-  const config = await response.json();
-  assert(
-    response.ok &&
-      config.configured &&
-      config.manifest.issuanceModel === "deposit",
-    "Frontend must serve a configured index",
-  );
+  const config: unknown = await response.json();
+  assert(response.ok && config && typeof config === "object" && "configured" in config &&
+    config.configured === true && "manifest" in config && "localWalletRpc" in config,
+    "Frontend must serve a configured index");
+  const active = parseIndexDeployment(config.manifest);
+  const indexed = process.env.DEMO_INDEXED_PRESET === "1";
+  if (indexed) {
+    const expected = parseIndexDeployment(JSON.parse(fs.readFileSync(path.join(root, "indexed.json"), "utf8")));
+    assert(active.executionVersion === 5 && active.routePolicyVersion === 1 && active.preview);
+    assert.deepEqual(active, expected, "App is serving the wrong deployment");
+  } else {
+    assert.equal(active.issuanceModel, "deposit");
+  }
+  const seed = JSON.parse(fs.readFileSync(path.join(root, "bootstrap.json"), "utf8"));
+  const manifest = active.executionVersion === 5 && seed.factory !== active.contracts.factory
+    ? active.previousIndexDeployment : active;
+  assert(manifest && manifest.contracts.factory === seed.factory, "Missing preset factory");
   assert.equal(config.localWalletRpc, process.env.LOCAL_BASE_RPC_URL);
   const provider = new JsonRpcProvider(process.env.LOCAL_BASE_RPC_URL);
   const app = new JsonRpcProvider(
@@ -30,12 +41,17 @@ async function main() {
       provider,
       JSON.parse(fs.readFileSync(path.join(root, "funding.json"), "utf8")),
     );
+    const accounts = await balances(provider);
+    const funded = accounts.filter(({ balances }) =>
+      parseUnits(balances.USDC, 6) >= 5_000_000n && parseUnits(balances.ETH, 18) > 0n);
+    assert(funded.length > 0, "No demo wallet has both launch USDC and gas");
+    console.log(`Verified funding for ${accounts.length} wallets. ${funded.length} can fund a first purchase.`);
     fs.writeFileSync(
       path.join(root, "balances-current.json"),
       JSON.stringify(
         {
           capturedAt: new Date().toISOString(),
-          accounts: await balances(provider),
+          accounts,
         },
         null,
         2,
@@ -61,7 +77,7 @@ async function main() {
       "Population has not finished the selected scenario",
     );
     const factory = new Contract(
-      config.manifest.contracts.factory,
+      manifest.contracts.factory,
       [
         "event PortfolioCreated(address indexed creator,address indexed vault,address indexed token,uint256 shares,uint256 spent)",
       ],
@@ -69,15 +85,19 @@ async function main() {
     );
     const launches = await factory.queryFilter(
       factory.filters.PortfolioCreated(),
-      config.manifest.deploymentBlock,
+      manifest.deploymentBlock,
       present(head).number,
     );
-    assert.equal(
-      launches.length,
-      records.length,
-      "Factory history must match the journal with no duplicate launches",
-    );
+    // A returning user may have launched more portfolios after setup.
+    const created = new Map<string, string>();
+    for (const event of launches) {
+      assert(event instanceof EventLog);
+      created.set(event.transactionHash, event.args.vault);
+    }
+    assert.equal(new Set(records.map(record => record.creation)).size, records.length,
+      "Duplicate creation in population journal");
     for (const record of records) {
+      assert.equal(created.get(record.creation), record.vault, "Seed vault missing from factory history");
       assert.equal(
         present(await provider.getBlock(record.block)).hash,
         record.blockHash,

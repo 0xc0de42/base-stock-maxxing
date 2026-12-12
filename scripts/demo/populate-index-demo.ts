@@ -9,10 +9,13 @@ import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { Contract, Interface, JsonRpcProvider, formatUnits } from "ethers";
 import fork from "../../contracts/config/base-fork.json";
+import stocks from "../../backend/src/catalog/cstockPools.json";
+import { VAULT_FIRST_PURCHASE } from "../../frontend/src/fusion/index/vaultFees";
 import { IndexClient } from "../../frontend/src/fusion/index/client";
 import { parseIndexDeployment } from "../../frontend/src/fusion/index/types";
 import {
   INDEX_ERC20_ABI,
+  INDEX_FACTORY_ABI,
   INDEX_VAULT_ABI,
 } from "../../frontend/src/fusion/index/abi";
 import { demoPortfolio } from "../../frontend/src/fusion/live/demoPopulation";
@@ -21,7 +24,36 @@ import { asAddress, hashValue } from "../../frontend/src/fusion/live/units";
 import { createHash } from "node:crypto";
 import { demoImageMetadata, loadDemoImages } from "./demo-images";
 
-/** Uses the same reviewed, simulated deposit-index client as the selected UI. */
+/** Anvil can forward an immediate receipt lookup for an unmined local hash
+ * to the archive RPC. Wait for local automining before starting receipt checks.
+ * The index client still checks the actual receipt and its canonical block. */
+class PresetProvider extends JsonRpcProvider {
+  private readonly submitted = new Map<string, number>();
+
+  override async send(method: string, params: unknown[] | Record<string, unknown>): Promise<unknown> {
+    if (method !== "eth_sendTransaction") return super.send(method, params);
+    const before = await this.getBlockNumber();
+    const hash: unknown = await super.send(method, params);
+    // Let the transaction tracker journal the hash before waiting for a block.
+    if (typeof hash === "string") this.submitted.set(hash, before);
+    return hash;
+  }
+
+  override async getTransactionReceipt(hash: string) {
+    const before = this.submitted.get(hash);
+    if (before !== undefined) {
+      const until = Date.now() + 180_000;
+      while (await this.getBlockNumber() <= before) {
+        if (Date.now() >= until) throw new Error(`Anvil has not mined ${hash}. Check the receipt before resuming.`);
+        await sleep(250);
+      }
+      this.submitted.delete(hash);
+    }
+    return super.getTransactionReceipt(hash);
+  }
+}
+
+/** Uses the same reviewed, simulated index client as the selected UI. */
 export async function populateIndexDemo(
   config: Record<string, unknown>,
   origin: URL,
@@ -35,6 +67,17 @@ export async function populateIndexDemo(
   const manifest = parseIndexDeployment(demoIndexDeployment(config));
   if (manifest.chainId !== 31337 || config.localWalletRpc !== rpcUrl.origin)
     throw new Error("Expected the configured local index fork.");
+  const indexed = manifest.executionVersion === 5;
+  const purchase = indexed ? VAULT_FIRST_PURCHASE : { budgetUsdc: "10", slippagePercent: "3" };
+  function portfolio(index: number) {
+    const slot = demoPortfolio(index, options.history, "");
+    if (indexed) {
+      slot.form.picks = slot.form.picks.map((pick, offset) => ({
+        ...pick, asset: asAddress(stocks.pools[(index + offset) % stocks.pools.length].address),
+      }));
+    }
+    return slot;
+  }
   const dir = resolve(options.state);
   mkdirSync(dir, { recursive: true });
   const lock = join(dir, "runner.lock");
@@ -49,7 +92,8 @@ export async function populateIndexDemo(
       );
     throw error;
   }
-  const rpc = new JsonRpcProvider(rpcUrl.href, undefined, {
+  const ForkProvider = indexed ? PresetProvider : JsonRpcProvider;
+  const rpc = new ForkProvider(rpcUrl.href, undefined, {
     cacheTimeout: -1,
     pollingInterval: 100,
   });
@@ -89,7 +133,7 @@ export async function populateIndexDemo(
       traderAddress = asAddress(trader.address);
     const clockHead = await client.block(),
       clockPending = await rpc.getBlock("pending");
-    if (clockPending && clockPending.timestamp !== clockHead.timestamp) {
+    if (!indexed && clockPending && clockPending.timestamp !== clockHead.timestamp) {
       await rpc.send("evm_setNextBlockTimestamp", [
         Math.max(clockHead.timestamp + 1, clockPending.timestamp),
       ]);
@@ -100,19 +144,34 @@ export async function populateIndexDemo(
       throw new Error("App and wallet fork disagree.");
     await client.validate(head);
     const identity = hashValue({
-      scenario: "deposit-index-v1",
+      scenario: indexed ? "indexed-stocks-v1" : "deposit-index-v1",
+      ...(indexed && { stocks: stocks.pools, purchase }),
       manifest,
       history: options.history,
       creatorAddress,
       traderAddress,
       ...(artwork && { imageCatalog: artwork.digest }),
     });
+    if (indexed) {
+      // Salts are random. Losing a journal file must never silently mint a second copy.
+      const slots = Array.from({ length: options.history }, (_, i) =>
+        read(portfolio(i).form.symbol + ".json"));
+      if (slots.some(slot => !slot)) {
+        const known = new Set(slots.map(slot => slot?.creation ?? slot?.creationHash));
+        const factory = new Contract(manifest.contracts.factory, INDEX_FACTORY_ABI, rpc);
+        const minted = await factory.queryFilter(factory.filters.PortfolioCreated(creatorAddress),
+          manifest.deploymentBlock, head.number);
+        if (minted.some(event => !known.has(event.transactionHash))) {
+          throw new Error("The creator already has unjournaled launches. Restore the matching population journal.");
+        }
+      }
+    }
     if (!read("run.json")) {
       // Check every constituent before advancing the local clock or sending transactions.
       const assets = new Set(
         Array.from(
-          { length: 6 },
-          (_, i) => demoPortfolio(i, options.history, "").form.picks,
+          { length: indexed ? stocks.pools.length : 6 },
+          (_, i) => portfolio(i).form.picks,
         )
           .flat()
           .map((p) => p.asset),
@@ -141,7 +200,7 @@ export async function populateIndexDemo(
       i < options.history + options.live && !stop.signal.aborted;
       i++
     ) {
-      const slot = demoPortfolio(i, options.history, ""),
+      const slot = portfolio(i),
         symbol = slot.form.symbol,
         name = symbol + ".json";
       let journal = read(name);
@@ -205,7 +264,7 @@ export async function populateIndexDemo(
       if ((await app.getBlock(tip.number))?.hash !== tip.hash)
         throw new Error("App and wallet fork disagree.");
       const scheduled =
-        slot.phase.kind === "history"
+        !indexed && slot.phase.kind === "history"
           ? run.epoch + slot.phase.offsetSeconds
           : tip.timestamp;
       if (
@@ -242,8 +301,7 @@ export async function populateIndexDemo(
           ...(image && {
             metadataURI: demoImageMetadata(slot.form.name, symbol, image),
           }),
-          budgetUsdc: "10",
-          slippagePercent: "3",
+          ...purchase,
           picks: slot.form.picks.map((p) => ({
             address: p.asset,
             weight: p.weight,
@@ -287,7 +345,7 @@ export async function populateIndexDemo(
           traderAddress,
           journal.vault,
           formatUnits(slot.buyUsdcRaw, 6),
-          "3",
+          purchase.slippagePercent,
         );
         journal.depositPending = true;
         save(name, journal);
@@ -337,7 +395,7 @@ export async function populateIndexDemo(
         market.userShares <= 0n ||
         traderSpent <= 0n ||
         traderSpent > slot.buyUsdcRaw ||
-        BigInt(journal.creatorSpent) > 10000000n
+        BigInt(journal.creatorSpent) > BigInt(purchase.budgetUsdc) * 1_000_000n
       )
         throw new Error("Deposit balance verification failed.");
       for (const h of market.holdings)

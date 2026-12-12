@@ -83,7 +83,7 @@ async function main() {
         mnemonic = path.join(directory, "mnemonic");
       if (
         (!fs.existsSync(state) || !fs.existsSync(mnemonic)) &&
-        fs.existsSync(path.join(root, "deployment.json"))
+        ["deployment.json", "indexed.json", "bootstrap.json"].some(name => fs.existsSync(path.join(root, name)))
       )
         throw new Error(
           "Chain state/accounts are missing but a deployment exists. Restore the matching volume or reset the demo.",
@@ -101,7 +101,12 @@ async function main() {
       console.log(
         `Starting local chain ${fork.chainId} from Base block ${fork.blockNumber}; RPC port ${rpcPort()}.`,
       );
+      // Base Anvil may block new transactions while periodically dumping a
+      // cold fork. The preset performs a graceful checkpoint after seeding.
+      const firstSeed = process.env.DEMO_INDEXED_PRESET === "1" &&
+        !fs.existsSync(path.join(root, "bootstrap.json"));
       child("anvil", [
+        ...(process.env.DEMO_BASE_PRECOMPILES === "1" ? ["--base"] : []),
         "--silent",
         "--host",
         process.env.DEMO_ANVIL_HOST || "0.0.0.0",
@@ -119,8 +124,7 @@ async function main() {
         fs.readFileSync(mnemonic, "utf8").trim(),
         "--state",
         state,
-        "--state-interval",
-        "30",
+        ...(firstSeed ? [] : ["--state-interval", "30"]),
         "--preserve-historical-states",
         "--max-persisted-states",
         "20000",
@@ -157,10 +161,13 @@ async function main() {
         signal: AbortSignal.timeout(10000),
       });
       const config = await response.json();
+      const supportedIndex = config.manifest?.issuanceModel === "deposit" || (
+        config.manifest?.issuanceModel === "clanker-vault" && config.manifest.executionVersion === 5
+      );
       if (
         !response.ok ||
         !config.configured ||
-        config.manifest?.issuanceModel !== "deposit" ||
+        !supportedIndex ||
         config.localWalletRpc !== rpcUrl()
       )
         throw new Error("Frontend has not loaded the local index deployment.");
@@ -178,6 +185,14 @@ async function main() {
       break;
     }
     case "populate": {
+      if (process.env.DEMO_INDEXED_PRESET === "1") {
+        const checkpoint = JSON.parse(fs.readFileSync(path.join(root, "bootstrap.json"), "utf8"));
+        const manifest = JSON.parse(fs.readFileSync(path.join(root, "indexed.json"), "utf8"));
+        if (checkpoint.factory === manifest.previousIndexDeployment?.contracts.factory) {
+          console.log("Keeping the existing deposit portfolio journal on this upgraded fork.");
+          return;
+        }
+      }
       const settings = scenario();
       console.log(
         `Population: ${settings.history} historical + ${settings.live} live launches${settings.continuous ? " (continuous-mode funding ceiling)" : ""}.`,

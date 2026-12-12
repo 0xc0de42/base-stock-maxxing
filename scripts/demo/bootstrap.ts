@@ -8,6 +8,7 @@ import {
 } from "node:fs";
 import { spawn } from "node:child_process";
 import { Contract, JsonRpcProvider } from "ethers";
+import { record } from "./records.cts";
 import path from "node:path";
 import { IndexClient } from "../../frontend/src/fusion/index/client";
 import { parseIndexDeployment } from "../../frontend/src/fusion/index/types";
@@ -19,12 +20,13 @@ const { scenario } = require(path.join(repo, "scripts/demo/settings.cts"));
 const { connectFork } = require(
   path.join(repo, "scripts/contracts/base-fork.cts"),
 );
-const { fund, verifyFunding, validateAccounts, prepareAccounts } = require(
+const { fund, fundAdditionalWallets, verifyFunding, validateAccounts, prepareAccounts } = require(
   path.join(repo, "scripts/demo/funding.cts"),
 );
 
+const indexed = process.env.DEMO_INDEXED_PRESET === "1";
 const directory = process.env.DEMO_STATE_DIR || "/demo",
-  deploymentFile = directory + "/deployment.json";
+  deploymentFile = path.join(directory, indexed ? "indexed.json" : "deployment.json");
 const readyFile = directory + "/bootstrap.json",
   pendingFile = directory + "/bootstrap.pending.json";
 const read = (file: string) => JSON.parse(readFileSync(file, "utf8"));
@@ -56,16 +58,24 @@ async function run(file: string, args: string[]) {
     });
   });
 }
-async function verify(provider: JsonRpcProvider, raw: any) {
+async function verify(provider: JsonRpcProvider, raw: unknown) {
   const manifest = parseIndexDeployment(raw);
-  if (
-    raw.status !== "deployed" ||
-    manifest.chainId !== fork.chainId ||
-    raw.fork?.blockHash !== fork.blockHash ||
-    raw.fork?.blockNumber !== fork.blockNumber ||
-    raw.fork?.chainId !== fork.upstreamChainId
-  )
-    throw new Error("Deployment is not from this pinned fork.");
+  record(raw);
+  if (indexed) {
+    if (manifest.executionVersion !== 5 || manifest.routePolicyVersion !== 1 ||
+        !manifest.preview || manifest.settlementToken.toLowerCase() !== fork.settlementToken.toLowerCase() ||
+        await provider.getCode(manifest.preview) === "0x") {
+      throw new Error("Expected the indexed local factory, Base USDC and a deployed preview.");
+    }
+  } else {
+    record(raw.fork);
+    if (manifest.issuanceModel !== "deposit" || raw.status !== "deployed" ||
+        manifest.chainId !== fork.chainId || raw.fork.blockHash !== fork.blockHash ||
+        raw.fork.blockNumber !== fork.blockNumber || raw.fork.chainId !== fork.upstreamChainId) {
+      throw new Error("Deployment is not from this pinned fork.");
+    }
+  }
+  if (!Array.isArray(raw.receipts)) throw new Error("Missing deployment receipts.");
   const client = new IndexClient(manifest, provider),
     head = await client.block();
   await client.validate(head);
@@ -74,11 +84,14 @@ async function verify(provider: JsonRpcProvider, raw: any) {
       throw new Error("Deployment code is missing.");
   for (const key of ["factory", "executor"] as const) {
     const address = manifest.contracts[key];
-    const saved = raw.receipts?.find(
-      (receipt: any) =>
-        receipt.address?.toLowerCase() === address.toLowerCase(),
-    );
-    const receipt = saved && (await provider.getTransactionReceipt(saved.hash));
+    const saved: unknown = raw.receipts.find((value: unknown) =>
+      value && typeof value === "object" && "address" in value &&
+      typeof value.address === "string" && value.address.toLowerCase() === address.toLowerCase());
+    record(saved);
+    if (typeof saved.hash !== "string" || typeof saved.blockNumber !== "number") {
+      throw new Error(`Invalid ${key} deployment receipt.`);
+    }
+    const receipt = await provider.getTransactionReceipt(saved.hash);
     if (
       !receipt ||
       receipt.status !== 1 ||
@@ -91,6 +104,7 @@ async function verify(provider: JsonRpcProvider, raw: any) {
         `Missing or changed ${key} deployment receipt. Restore matching chain state or reset the demo.`,
       );
   }
+  if (indexed) return manifest;
   const implementation = new Contract(
     manifest.contracts.implementation,
     [
@@ -142,7 +156,9 @@ async function main() {
         manifest = await verify(provider, read(deploymentFile));
       if (
         JSON.stringify(ready.accounts) !== JSON.stringify(accounts) ||
-        ready.factory !== manifest.contracts.factory ||
+        (ready.factory !== manifest.contracts.factory &&
+          !(indexed && manifest.executionVersion === 5 &&
+            manifest.previousIndexDeployment?.contracts.factory === ready.factory)) ||
         ready.history !== settings.history ||
         settings.live > ready.live ||
         (await provider.getBlock(ready.block))?.hash !== ready.hash
@@ -156,7 +172,7 @@ async function main() {
       );
       return;
     }
-    if (existsSync(deploymentFile))
+    if (["deployment.json", "indexed.json", "funding.json", "population"].some(name => existsSync(path.join(directory, name))))
       throw new Error(
         "A deployment exists without a completed bootstrap. Inspect it before resetting.",
       );
@@ -169,24 +185,32 @@ async function main() {
       { flag: "wx", flush: true },
     );
     const initialization = await prepareAccounts(provider);
+    async function fundWallets() {
+      save(pendingFile, { phase: "fund", accounts, settings, initialization });
+      save(path.join(directory, "funding.json"), {
+        ...(await fund(provider)),
+        initialization,
+      });
+    }
+    // The indexed preview requires funded accounts 0 and 15 at deployment.
+    if (indexed) await fundWallets();
     save(pendingFile, { phase: "deploy", accounts, settings, initialization });
-    await run(path.join(repo, "scripts/contracts/deploy-index-local.cts"), [
-      "--manifest",
-      deploymentFile,
+    const deploy = indexed ? "deploy-clanker-vault-local.cts" : "deploy-index-local.cts";
+    await run(path.join(repo, "scripts/contracts", deploy), [
+      ...(indexed ? ["--indexed-markets"] : []),
+      "--manifest", deploymentFile,
     ]);
     const manifest = await verify(provider, read(deploymentFile));
-    save(pendingFile, { phase: "fund", accounts, settings, initialization });
-    save(path.join(directory, "funding.json"), {
-      ...(await fund(provider)),
-      initialization,
-    });
+    if (!indexed) await fundWallets();
+    await fundAdditionalWallets(provider);
     const head = await provider.getBlock("latest");
+    if (!head?.hash) throw new Error("No confirmed bootstrap block.");
     save(readyFile, {
       ...settings,
       accounts,
       factory: manifest.contracts.factory,
-      block: head!.number,
-      hash: head!.hash,
+      block: head.number,
+      hash: head.hash,
     });
     unlinkSync(pendingFile);
     console.log(

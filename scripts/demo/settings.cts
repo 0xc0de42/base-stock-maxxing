@@ -34,5 +34,6 @@ export function scenario(env: DemoEnvironment = process.env): DemoScenario {
   const slots = history + live;
   const traderUsdc =
     Math.floor(slots / 5) * 15 + ((slots % 5) * ((slots % 5) + 1)) / 2;
-  return { history, live, continuous, creatorUsdc: slots * 10, traderUsdc };
+  const firstPurchase = env.DEMO_INDEXED_PRESET === "1" ? 5 : 10;
+  return { history, live, continuous, creatorUsdc: slots * firstPurchase, traderUsdc };
 }

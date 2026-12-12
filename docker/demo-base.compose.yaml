@@ -1,0 +1,9 @@
+# Use with demo-vault.compose.yaml and a separate copy of the seeded volume.
+services:
+  anvil:
+    image: fusion-demo:clanker-vault
+    environment:
+      DEMO_BASE_PRECOMPILES: "1"
+    volumes:
+      - ./.demo-local/base-foundry/anvil:/usr/local/bin/anvil:ro
+      - /etc/ssl/certs/ca-certificates.crt:/etc/ssl/certs/ca-certificates.crt:ro

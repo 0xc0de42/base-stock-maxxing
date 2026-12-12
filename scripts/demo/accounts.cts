@@ -48,3 +48,13 @@ export function accounts(): DemoAccount[] {
     };
   });
 }
+
+/** Additional user wallets funded on fresh local preset creation. No private keys. */
+export const additionalSeedWallets = [
+  {
+    address: "0x75F3599f7ED686FE87C5E2e30C86d0578D2A7016",
+    usdc: "10000",
+    eth: "100",
+    weth: "10",
+  },
+] as const;

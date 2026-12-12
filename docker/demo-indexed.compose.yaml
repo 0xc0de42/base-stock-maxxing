@@ -1,0 +1,11 @@
+# Local, funded Base Anvil only. Mount after demo-base.compose.yaml.
+services:
+  backend:
+    environment:
+      CLANKER_INDEX_FILE: /var/lib/fusion/clanker.sqlite
+      CLANKER_BASE_RPC_URL: ${CLANKER_BASE_RPC_URL:-${BASE_FORK_UPSTREAM_RPC_URL:?Base RPC is required}}
+      FUSION_LOCAL_ROUTE_REGISTRATION: "1"
+    volumes:
+      - demo-catalog:/var/lib/fusion
+volumes:
+  demo-catalog:

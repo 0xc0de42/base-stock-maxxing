@@ -2,7 +2,7 @@
   "name": "base-stock-maxxing",
   "version": "3.0.0",
   "private": true,
-  "description": "Tokenized portfolios on Base with Clanker and Bankr integration",
+  "description": "Tokenized portfolios on Base with Clanker, cStocks and Fusion",
   "fusionVenue": "clanker",
   "engines": {
     "node": ">=22 <25"
@@ -21,6 +21,7 @@
     "demo:populate": "npm --prefix frontend run demo:populate --",
     "qa:fork": "node --import ./scripts/register.mjs tests/fork/run-fork-cases.mts",
     "demo:local": "node --import ./scripts/register.mjs scripts/demo/demo-local.cts",
+    "demo:preset": "node --import ./scripts/register.mjs scripts/demo/preset.cts",
     "demo:docs": "node --import ./scripts/register.mjs scripts/demo/demo-docs.cts",
     "test:tooling": "node --import ./scripts/register.mjs scripts/testing/run-unit.cts demo && node --import ./scripts/register.mjs scripts/testing/run-unit.cts tooling",
     "test:frontend": "npm --prefix frontend test",

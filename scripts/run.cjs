@@ -13,6 +13,7 @@ function run(command, parameters, cwd) {
 }
 if (args[0] === 'setup') {
   for (const directory of ['.', 'contracts', 'frontend']) run(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['ci'], path.join(root, directory));
+  if (args.includes("--preset")) run(process.execPath, ["--import", "./scripts/register.mjs", "scripts/demo/preset.cts"], root);
 } else {
   const child = spawn(process.execPath, ['--import', pathToFileURL(path.join(__dirname, 'register.mjs')).href, path.join(__dirname, 'run.cts'), ...args], { cwd: root, stdio: 'inherit' });
   for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => child.kill(signal));

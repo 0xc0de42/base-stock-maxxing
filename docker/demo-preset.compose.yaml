@@ -1,0 +1,14 @@
+# The node keeps its existing state across upgrades. Only the web services and
+# one-shot jobs need to pick up a rebuilt application image on an active fork.
+services:
+  anvil:
+    environment:
+      DEMO_INDEXED_PRESET: "1"
+  bootstrap:
+    image: fusion-demo:clanker-vault
+    environment:
+      DEMO_INDEXED_PRESET: "1"
+  populate:
+    image: fusion-demo:clanker-vault
+    environment:
+      DEMO_INDEXED_PRESET: "1"
