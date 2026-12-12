@@ -64,7 +64,7 @@ cases and 18 tooling cases. Added preparation coverage includes:
   occupied host ports.
 
 Run `npm run validate` for strict checks, contract validation, inventory-checked
-unit suites, local Clanker/Bankr lifecycle integrations and the production build.
+unit suites, local Clanker lifecycle integration and the production build.
 See the root README for browser and fork fixtures, and `sh docker/smoke.sh` for
 isolated Compose startup/recreation checks.
 

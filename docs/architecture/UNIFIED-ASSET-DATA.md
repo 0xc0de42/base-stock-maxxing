@@ -3,7 +3,7 @@
 The new `POST /api/v1/load` contract is independent of the existing catalog v1
 contract. Legacy catalog callers retain their existing meanings during rollout.
 The [cStocks snapshot](CATALOG-SERVER.md#coinbase-cstocks) supplies stock identities.
-Stock-token pricing and Bankr historical returns remain unavailable where
+Prices and historical returns remain unavailable where
 no market observation exists. A valid reported zero volume remains a value.
 
 Identity uses source chain plus address. Only configured deployments resolve
@@ -22,16 +22,16 @@ observations; caching never rewrites their timestamps.
 
 | Metric | Eligible sources in priority order | Freshness threshold | Basis |
 | --- | --- | --- | --- |
-| Token market price | Clanker, Bankr | 60 seconds | Provider-reported USD market price |
+| Token market price | Clanker | 60 seconds | Provider-reported USD market price |
 | Stock-token price | DEX Screener for 14 direct Aero CL10 pools | 60 seconds | USD price per cStock |
 | Fusion deposit unit value | Consistent-block registry/collateral valuation | Valuation interval + 20 seconds (80 seconds default) | Complete USDC NAV per share |
 | Returns | Compatible primary-value history, Clanker and cStock provider claims | 60 seconds | Requested windows with explicit actual coverage |
-| Supply value | Clanker, Bankr, cStock and Fusion calculations | 60 seconds market, valuation interval + 20 seconds Fusion | Provider unknown supply, verified cStock supply or Fusion total raw shares |
-| Volume 24h | Clanker, Bankr, cStock pool | 60 seconds | Reported USD trading volume and venue scope |
+| Supply value | Clanker, cStock and Fusion calculations | 60 seconds market, valuation interval + 20 seconds Fusion | Provider unknown supply, verified cStock supply or Fusion total raw shares |
+| Volume 24h | Clanker, cStock pool | 60 seconds | Reported USD trading volume and venue scope |
 | Holders | Clanker where reported; otherwise unavailable | 5 minutes | Positive-balance addresses only |
 | Backing | Fusion consistent-block collateral valuation | Valuation interval + 20 seconds | USDC, complete or explicitly partial |
 | Backing 7d | Retained complete Fusion backing history | 30 seconds latest sample | Same deployment, currency and valuation method |
-| Identity and creator metadata | Verified Fusion registry, Stocks directory, Clanker, Bankr | Stocks use the bundled snapshot date. Other sources use 5 minutes | Preserve reported creator role |
+| Identity and creator metadata | Verified Fusion registry, Stocks directory, Clanker | Stocks use the bundled snapshot date. Other sources use 5 minutes | Preserve reported creator role |
 
 Fusion calculated supply valuation uses ERC-20 `totalSupply` as a decimal raw
 string with share decimals, at the same number/hash as collateral reads. Multiply
@@ -95,7 +95,7 @@ Fusion registrations by descending canonical block, transaction and log index.
 The scanner uses the timestamp of the already verified block header when sorting
 against provider assets. Missing dates sort last and identity breaks ties.
 Registration order survives valuation refreshes. Discovery rotates
-Fusion, Clanker, Bankr and Stocks queues, skipping already emitted identities and
+Fusion, Clanker and Stocks queues, skipping already emitted identities and
 exhausted queues. Stocks alone defaults to case-insensitive ticker order
 with address as the tie-breaker. Sort order describes the bounded materialized collection;
 partial enumeration is never represented as a complete upstream ordering. No
@@ -112,16 +112,16 @@ is coalesced independently per deployment and source. Fusion caches last five
 seconds; external slices last thirty seconds. Observation timestamps are preserved.
 Registration and valuation progress separately; see [source refresh policy](SOURCE-REFRESH.md). Each external source enumerates at most 16 upstream pages in one
 refresh (20 provider rows/page; the curated Stocks source has a separate 14-row
-bound). Remaining pages produce `partial` enumeration. Three external sources
-read concurrently and independently; a failed source cannot erase another
-source's data. No unbounded retry loop runs inside a request. Revisions hash the
+bound). Remaining pages produce `partial` enumeration. The two external sources
+refresh independently. Failed reads preserve other sources' data. No unbounded retry loop runs inside a request. Revisions hash the
 normalized observations, scope and source health, independently of view queries.
 
 The deposit reader validates factory model/version/wiring and every admitted
 vault, reads supply and backing at a single block number, then confirms its hash.
-It incrementally enumerates up to 64 2,000-block log windows per pass and retains
-at most 20,000 canonical registrations. Older unscanned blocks remain explicitly
-partial until later passes advance the checkpoint. Nested registered deposit backing is
+It incrementally enumerates up to 64 log windows of up to 2,000 blocks per pass
+and retains all canonical registrations. The [registry scanner](SOURCE-REFRESH.md#bounds-and-canonicality)
+persists verified windows when the indexed catalog is enabled. Unscanned ranges
+remain explicitly partial until later passes advance the checkpoint. Nested registered deposit backing is
 valued recursively to depth ten; cycles and missing prices leave constituent
 valuation absent, and partial backing never produces NAV. Stored V3/V4 spot
 routes mark collateral using bigint ratios; provider USD marks never substitute
@@ -157,16 +157,15 @@ A final canonical hash check still gates publication of registry observations.
 ## Native registry read path
 
 The active deployment decoder accepts a deposit deployment, a native Clanker
-manifest, or a configured native bundle. Native Bankr manifests are accepted for
-existing-position reads only; this adapter exposes no launch method or launch
-configuration. Bundle members remain explicit approved registries for constituent
+manifest, a Clanker Vault deployment, or a configured native bundle.
+Bundle members remain explicit approved registries for constituent
 provenance. Legacy receipt/block deployment-start metadata remains supported.
 
 Native discovery reads `PortfolioLaunched` and verifies both registry mappings,
 factory implementation/adapter/executor/quote/cap, manager/guard/inventory/venue,
 and each funded vault's token, creator, supply invariant and immutable wiring.
-The same bounded 128,000-block/500-market scan policy applies as for deposits;
-truncated scans and invalid candidates report partial enumeration. Reads honor
+The [registry scan limits](SOURCE-REFRESH.md#bounds-and-canonicality) are the same
+as for deposits. Truncated scans and invalid candidates report partial enumeration. Reads honor
 the collection abort budget and use one block, rechecking its hash before publish.
 Cached Fusion observations are also checked against canonical block hashes before
 reuse. No account or wallet balance is required.
@@ -180,7 +179,7 @@ outstanding raw shares, with cycle detection and at most four nested edges.
 Missing marks preserve partial backing and suppress complete NAV.
 
 Stored V3/V4 routes and registered-pool fallbacks use the extracted shared read
-adapters in `packages/fusion-read`. Registered Clanker V0–V5, legacy Bankr, and
+adapters in `packages/fusion-read`. Registered Clanker V0–V5 and
 reviewed stock routes retain their provenance checks; these observations confer
 no execution capability. V0/V1 receipt locators come from a bounded public-index
 lookup and are independently verified against on-chain receipts. Frontend wallet
@@ -227,8 +226,8 @@ network and final-review safeguards remain authoritative.
 
 ### Fusion artwork
 
-Registry readers read deposit `metadataURI`, or native token `contractURI` (Clanker)
-/ `metadataUri` (Bankr), at the same block as the row. Missing metadata does not
+Registry readers read deposit `metadataURI` or native token `contractURI`
+at the same block as the row. Missing metadata does not
 discard otherwise valid backing observations. Inline JSON metadata is limited to
 256 KiB. The image contract accepts credential-free HTTP(S) references (4096
 characters), raster PNG/JPEG/GIF/WebP data URLs (5 MiB), and the exact bundled

@@ -1,8 +1,10 @@
 # Catalog HTTP server
 
 The catalog runs in a dedicated TypeScript Node.js process under `backend/src/`.
-The built-in HTTP server owns `/api/v1/assets` and `/api/v1/health`. Aggregation,
-provider transport, caches and cursor checkpoints live only in this process.
+The server owns [load and Trending](LOAD-V2-COMPATIBILITY.md), the standalone
+catalog, [local route checks](CLANKER-VAULT-EXECUTION.md#on-demand-registration)
+and health reporting. This process owns aggregation, provider transport,
+caches and cursor checkpoints.
 `packages/catalog-domain/src/` contains pure provider identity checks and Base
 Clanker deployment metadata shared with legacy venue adapters; it does not import
 frontend code. Shared response contracts remain in `packages/catalog-contracts`.
@@ -23,33 +25,36 @@ the frontend and fork ports. Standalone backend commands receive exported enviro
 variables; the root workflow also loads the root `.env`.
 
 Compose adds a separate `backend` service sharing the existing Anvil network namespace.
-It does not publish another host port or mount/change the fork/deployment volumes.
+It reads the demo manifest and metadata from read-only mounts. The optional
+indexed configuration adds a writable catalog volume. No backend port is published.
 Frontend startup waits for backend health, and its server-side proxy uses loopback in
 that namespace. Rebuild/recreate backend and frontend without replacing Anvil or
 rerunning bootstrap/populate to retain the current seeded state. The backend can be
 restarted independently, though its process-local cursors become stale.
 
 `GET /api/v1/health` reports process readiness and catalog protocol version 1 without
-contacting providers. The Next health endpoint proxies this readiness. Both endpoints
+contacting providers. With indexing enabled, `clankerIndex` reports local
+[coverage and gaps](CLANKER-INDEX.md#canonical-coverage) or an index error.
+Readiness alone cannot establish full coverage. Next proxies this response. Both endpoints
 disable downstream HTTP caches. Unsupported methods return 405; unknown backend
 paths return 404. Unexpected defects are logged at the Node request boundary and
 return a generic 500; expected provider/input failures retain the shared contract.
 On termination, the server stops accepting requests and closes remaining connections
 after five seconds. Root supervision terminates the sibling process if either exits.
 
-## Request and ordering
+## Standalone GET /api/v1/assets
 
 | Parameter | Default | Contract |
 | --- | --- | --- |
 | `q` | empty | Trimmed search, up to 200 characters; case-insensitive substring of name, symbol, address, or stock category |
-| `sources` | `clanker,bankr,stocks` | Comma-separated unique nonempty subset; normalized to Clanker, Bankr, Stocks order |
+| `sources` | `clanker,stocks` | Comma-separated unique nonempty subset in normalized Clanker, Stocks order |
 | `sort` | `interleaved-discovery` | `provider-ranking`, `newest`, or `interleaved-discovery` |
 | `limit` | 20 | Integer 1–100 |
 | `cursor` | absent | Opaque continuation, up to 4096 characters |
 
 Unknown/repeated parameters, duplicate sources and unsupported sort values return
-400 `INVALID_QUERY`. Provider ranking requires one source: Clanker trending rank,
-Bankr launch order or the bundled cStock directory order. Blended discovery rotates the source
+400 `INVALID_QUERY`. Provider ranking uses a single source, either Clanker trending
+rank or the bundled cStock directory order. Blended discovery rotates the source
 order across small pages and interleaves each source's fetched rows. Newest orders
 available candidates by reported launch time, placing unknown times last. Neither
 newest nor discovery promises a market-wide ranking: coverage is limited to the
@@ -65,8 +70,8 @@ not that the entire upstream universe was downloaded. `nextCursor` describes mor
 work. Provider `partial`/`incomplete` flags and malformed pages are failed coverage,
 never a fabricated complete result.
 
-Rows merge by source chain and lowercase address, never symbol. For duplicates in
-the issuer directory takes precedence for stock metadata. Clanker precedes Bankr.
+Rows merge by source chain and lowercase address, never symbol. For duplicates,
+the issuer directory takes precedence for stock metadata.
 Other sources can fill missing metrics and add provenance.
 Each metric retains its own source and timestamps. Already-emitted identities are
 suppressed on later pages. Late provider duplicates do not rewrite earlier pages.
@@ -105,8 +110,7 @@ redemption still requires independent deployment and transaction checks.
 ### Market data
 
 The backend embeds the selected issuer identities from `backend/src/catalog/cstocks.json`.
-It does not enumerate markets, read the Coinbase directory or call Bankr for stock
-data at runtime. One [DEX Screener pairs request](https://docs.dexscreener.com/api/reference)
+The Coinbase directory is read only during manual refresh. One [DEX Screener pairs request](https://docs.dexscreener.com/api/reference)
 uses the comma-separated pool addresses at `/latest/dex/pairs/base/{pairIds}`.
 Only matching chain, venue, unique pool address, stock contract and USDC quote
 are admitted. Name and ticker come from the issuer. Neither pool order nor
@@ -139,8 +143,7 @@ The stock reader coalesces requests and caches successful windows for 30 seconds
 The unified load collection can reuse qualified stale fields for up to five
 minutes during an outage. A partial window prompts a five-second retry. A cold
 outage still leaves searchable identity rows. The Stocks tab keeps alphabetical
-order. The Bankr tab is hidden in both picker versions. Other combined feeds
-and existing positions keep Bankr compatibility.
+order.
 
 ### Maintenance and tests
 
@@ -216,18 +219,14 @@ age without request search terms or payloads.
 Clanker identity validation reuses the existing Base deployment/type checks.
 Structurally valid unsupported factory/type rows are skipped while retaining admitted
 rows and the upstream continuation; malformed identities or market data fail the page.
-Provider-reported `marketCap` (Clanker) and `marketCapUsd` (Bankr) become the explicit
-`supplyValueUsd` USD observation, including legitimate zero and measurement freshness.
-This is reported supply valuation, not a claim of circulating market capitalization.
-The Bankr adapter validates launch identities. The Stocks adapter validates the issuer snapshot. Market mapping operates on validated unknown payloads, preserves zero
-price/volume, and treats Bankr's null-price/null-cap zero-volume sentinel as missing.
-Missing metrics are unavailable. The cStock market reader enriches local identities from the 14 pinned pools. Clanker measurement timestamps remain distinct from fetch
-times, and observations older than two minutes are marked stale. Bankr has no
-reported measurement time. Cached provider bodies retain their original fetch
-time. Reported 24-hour statistics carry unknown historical completeness, or partial
+Clanker's reported `marketCap` maps to `supplyValueUsd` with its own measurement
+time. Observations older than two minutes are marked stale. The Stocks adapter
+validates the issuer snapshot and enriches identities from the 14 pinned pools.
+Market values preserve zero and report missing fields as unavailable. Cached
+provider bodies retain their original fetch time. Reported 24-hour statistics
+carry unknown historical completeness, or partial
 coverage beginning at a known recent launch; they never claim a verified full
-historical interval. No on-chain reads, fork observations, block cache or transaction
-capabilities are introduced here.
+historical interval. No catalog observation grants transaction capability.
 
 Identity and market values currently share one provider payload cache because the
 public endpoints return them together. A separate long-lived static identity cache

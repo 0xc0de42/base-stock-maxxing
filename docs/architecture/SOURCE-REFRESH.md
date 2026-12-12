@@ -1,7 +1,7 @@
 # Public source refresh and registration
 
 Collections are isolated by configured factory and execution instance. Each of
-Fusion, Clanker, Bankr and Stocks has its own cache and in-flight read. Requesting
+Fusion, Clanker and Stocks has its own cache and in-flight read. Requesting
 Fusion alone does not wait for an external feed already running for another view.
 Only explicitly configured factories acquire providers; a bundle validates each
 issuance model, chain, settlement token and unique factory. The bundle's explicit
@@ -11,7 +11,6 @@ specify an embedded `indexDeployment`, a sibling `index-deployment.json`, or
 both. When both are present, the validated configurations must match after
 address normalization. Remove one copy or reconcile the settings if the
 resolver reports `DEPLOYMENT_CONFLICT`. A malformed copy also blocks loading.
-Public Bankr reads do not enable Bankr launches.
 
 ## Active refresh policy
 
@@ -21,7 +20,7 @@ Public Bankr reads do not enable Bankr launches.
 | Active lease | Thirty seconds after a user Fusion read; timer reads do not renew it |
 | Valuation | First registration starts one background pass; subsequent passes start at most once per sixty seconds |
 | Valuation override | `FUSION_VALUATION_INTERVAL_MS`, integer milliseconds from 15,000 through 120,000; invalid configuration is rejected |
-| Clanker, Bankr | Independent thirty-second caches with a five-second retry on failure |
+| Clanker feed | Thirty-second cache with a five-second retry on failure |
 | Stocks | Thirty-second cache of 14 Aero pool observations and Base supplies. The [issuer snapshot](CATALOG-SERVER.md#coinbase-cstocks) changes only on manual import and backend rebuild. |
 | Fusion observation freshness | Original observation time plus configured interval and twenty-second refresh allowance (eighty seconds by default); older canonical marks are explicitly stale |
 | Retained valuation/provider fallback | At most five minutes; failure and reuse never renew an observation timestamp |
@@ -41,13 +40,23 @@ requests and bounds remaining read-only provider work to five seconds.
 
 ## Bounds and canonicality
 
-Each registry scan advances through at most 64 windows of 2,000 blocks, retaining
-progress across requests. It retains at most 20,000 canonical registrations and
-64 checkpoints. Every window checks its end hash, preceding checkpoint and the
-hashes of blocks containing interior logs. Reorgs rewind to a surviving checkpoint;
-loss of retained ancestry restarts at the deployment block. Failed windows never
-advance the checkpoint. Registration and valuation scans serialize checkpoint
-mutation while their remaining work progresses independently.
+Each Fusion registry scan attempts at most 64 windows of up to 2,000 blocks.
+Results with at least 10,000 logs trigger a smaller window. A single block at
+that limit returns `REGISTRY_LIMIT` and leaves the checkpoint unchanged.
+The scanner retains all canonical registrations and the latest 64 checkpoints
+in memory. Every window checks its end hash, preceding checkpoint and the
+hashes of blocks containing interior logs. Reorgs rewind to a surviving checkpoint.
+Loss of retained ancestry restarts at the deployment block. Registration and
+valuation scans serialize checkpoint mutation.
+
+Setting `CLANKER_INDEX_FILE` to a filesystem path also enables a sibling SQLite
+database at `${CLANKER_INDEX_FILE}.fusion.sqlite` in WAL mode. A single row commits
+each verified range, its ending hash, creation logs and observed block times.
+Chain, emitting factory, deployment block and event topic scope those records.
+On restart the scanner validates contiguous coverage and replays events through
+the same factory decoder. A malformed range forces a rescan from that range.
+The execution RPC confirms the surviving checkpoint before publication. Factory
+and share verification still runs against the current execution head.
 
 Fork origins are checked on the five-second cadence before publishing even
 provider-only data. A long request rechecks an expired origin probe before returning.
@@ -56,9 +65,11 @@ cache; an old in-flight response is rejected. Cached valuation reuse validates
 network, origin, checkpoint and metric block hashes. Failed validation drops marks,
 and a replaced-block read cannot fall back to orphaned data.
 
-External enumeration is bounded to sixteen pages, with twenty rows per paged
+The [indexed load path](CLANKER-INDEX.md#indexed-load-requests) pages verified
+launches independently of the provider feed. External feed enumeration is
+bounded to sixteen pages, with twenty rows per paged
 provider response and 14 curated Stocks rows. Cooperative scanning stops after
-twenty seconds and waiting after thirty-five seconds. Exact Clanker/Bankr address
+twenty seconds and waiting after thirty-five seconds. Exact Clanker address
 lookups use at most ten address searches and one page per address, bounded to twelve
 seconds. Native metrics use four workers and an eight-second scheduling budget;
 deposit valuation uses four workers, bounded nested recursion, and stored routes.

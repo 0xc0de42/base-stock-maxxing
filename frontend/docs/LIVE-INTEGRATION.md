@@ -1,8 +1,11 @@
 # Integration decisions and extension points
 
-## One product model, independent native implementations
+## Deployment and ownership
 
-The confirmed deployment configuration selects native portfolios or the deposit index. In native mode the app creates a backend for each configured factory, reads both registries at a common block and selects the adapter by market ownership. The wizard’s venue choice applies to the portfolio being created. Source metadata identifies candidate constituents, and the selected executor determines how they can be purchased.
+A confirmed deployment selects native Clanker, deposit-index or Clanker Vault
+issuance. The catalog reads configured registries at a common block. Each
+market uses its owning factory for transactions. The active deployment
+determines how new baskets can be purchased.
 
 The original frontend already separated demo networking and UI transformations, but its data model included simulated balances, constant-product estimates and dollar-valued numbers. Those are not a valid on-chain interface for native V4 pools. The integrated live views use a dedicated exact-amount model under `src/fusion/live`. Existing brand, components and the complete original demo remain available. This keeps the existing design reviewable without treating demo calculations as transaction quotes.
 
@@ -18,7 +21,7 @@ The executable plan is not serialized into browser storage. A JSON object copied
 
 The native venue module supplies launch preparation and holder reward reads/calls. It validates the server planner response again in the browser, including intent, native policy and the predicted token/vault. The planner server is read-only and uses a fixed operator configuration, never a client-selected RPC or artifact path.
 
-Clanker uses launch-and-buy semantics, protocol salt mining, reserve acquisition, fee escrow and its dividend tracker. Bankr resolves native pad/curve terms, direct allocation, optional dev buy, native fee settings, and its reward distributor. Source references, exact ABI provenance and native-specific limitations accompany each implementation.
+Clanker uses launch-and-buy semantics, protocol salt mining, reserve acquisition, fee escrow and its dividend tracker.
 
 ## Assets and valuation
 

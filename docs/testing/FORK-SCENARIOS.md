@@ -1,6 +1,6 @@
 # Fork regression scenarios
 
-Run 28 native scenarios per venue across nine hot paths (plus five mixed scenarios in each direction) on a disposable Base fork. Start with the regression that prompted this work. A disconnected user clicks Quick Buy once, connects, approves and buys. The same table stays on screen and reflects the confirmed trade. A passing run should explain any discrepancy using the wallet request, transaction receipt and state at the block the table displays.
+Run 28 Clanker scenarios across nine hot paths and five mixed-basket scenarios on a disposable Base fork. Start with the regression that prompted this work. A disconnected user clicks Quick Buy once, connects, approves and buys. The same table stays on screen and reflects the confirmed trade. A passing run should explain any discrepancy using the wallet request, transaction receipt and state at the block the table displays.
 
 ## Prepare the run
 
@@ -84,7 +84,7 @@ Run W1, T1 and M1 first. They can share one instrumented browser trace if each a
 
 ## Populated venue demo
 
-Run the demo on its own pinned Anvil fork. The 27 regression cases still start from their specified snapshots. The demo models three years of venue use by advancing the local block clock between actual launches. Dates after the Base pin describe simulated local history. For a mainnet comparison, use an inherited constituent and compare its pool, price or logs at the same upstream block **and hash**. Use the fork’s registry, receipts and balances for every locally created market.
+Run the demo on its own pinned Anvil fork. The regression cases still start from their specified snapshots. The demo models three years of venue use by advancing the local block clock between actual launches. Dates after the Base pin describe simulated local history. For a mainnet comparison, use an inherited constituent and compare its pool, price or logs at the same upstream block **and hash**. Use the fork’s registry, receipts and balances for every locally created market.
 
 1. Follow the [fork setup](../DEVELOPMENT.md#local-base-fork), deploy and verify the manifest including the Quick Buy router, and start the matching frontend. Give unlocked Anvil account 2 (creator) and account 3 (trader) ETH for gas and USDC using the [funding helper](../DEVELOPMENT.md#development-wallet-and-token-funding). For 96 historical launches, budget 990 USDC for the creator and 290 USDC for the trader. Allow up to 10.103 USDC for creation and 1–5 USDC for the buy per additional live slot. Use both wallets exclusively for the bot. For a reusable venue, start Anvil with a dedicated `--dump-state /absolute/path/demo-state.json --state-interval 45` and retain the matching journal. Add `--preserve-historical-states` when the restored venue needs historical contract calls as well as blocks, logs and current balances.
 2. Preview the exact sequence with `npm run demo:populate`. By default, 96 registered portfolios rotate five pinned Clanker constituents across six weighting profiles. The last 24 historical launches fall in the final twelve simulated hours. Each launch acquires its basket with USDC, purchases the reserve and receives its own vault and share token. The trader then makes a real Quick Buy. Repeated activity therefore produces independently readable pool logs and wallet holdings.
@@ -103,11 +103,11 @@ The [TypeScript scenario](../../frontend/src/fusion/live/demoPopulation.ts) supp
 
 ## Replaying the fork cases
 
-Implement each case in a fresh context with its ID, fixture, pass condition and evidence directory. Run the case, use its first failing assertion to correct the driver or application, then restore the fixture and repeat. After the individual cases pass, replay all 27 against the same frontend sources.
+Implement each case in a fresh context with its ID, fixture, pass condition and evidence directory. Run the case, use its first failing assertion to correct the driver or application, then restore the fixture and repeat. After the individual cases pass, replay them against the same frontend sources.
 
 Use the QA checkout and an exclusive disposable fork. Export `FRONTEND_URL`, `LOCAL_BASE_RPC_URL` and `TEST_MARKET_TOKEN` for that instance. Set the token to the registered LGTEST address or its funded replacement. For M3, `TEST_TRADED_MARKET` and `TEST_EMPTY_MARKET` select registered pools with a recent swap and an empty 24-hour window. The demo journal identifies both by address and block. For W3, set `ALTERNATE_WALLET_RPC_URL` to a separate loopback Anvil running a different chain ID. W2 creates its own same-ID mismatch.
 
-Run `npm run qa:fork -- W1 T1 M1` for the first regression group. Pass individual IDs to repeat a failure, or `ALL` for the matrix. The runner snapshots the fixture before each case, restores it afterward and writes a summary plus a directory per ID under `test-results/`. Set `QA_EVIDENCE_DIR` to choose another parent directory. Each invocation creates a fresh run directory.
+Run `npm run qa:fork -- W1 T1 M1` for the first regression group. Pass individual IDs to repeat a failure, or `ALL` for the 28 native cases. Run `npm run qa:fork -- MX1 MX2 MX3 MX4 MX5` for the mixed-basket cases. The runner snapshots the fixture before each case, restores it afterward and writes a summary plus a directory per ID under `test-results/`. Set `QA_EVIDENCE_DIR` to choose another parent directory. Each invocation creates a fresh run directory.
 
 ## Evidence and completion
 

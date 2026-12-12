@@ -3,7 +3,7 @@
 The dedicated catalog service lives under `src/` and runs separately from Next.js.
 It owns versioned catalog provider fetching, aggregation, caching and HTTP serving.
 The frontend proxies same-origin `/api/v1/load`, `/api/v1/assets`,
-`/api/v1/assets/trending` and `/api/v1/health` to this process.
+`/api/v1/assets/trending`, `/api/v1/assets/route-check` and `/api/v1/health` to this process.
 Legacy backend routes remain under `frontend/app/api/` and live transaction adapters
 remain under `frontend/src/fusion/live/server/`; this migration does not move those
 transaction responsibilities. See [catalog architecture](../docs/architecture/CATALOG-SERVER.md).
@@ -64,5 +64,10 @@ load and dedicated Trending contracts remain supported. Each source refreshes
 independently; Fusion registration runs separately from valuation. The default
 valuation cadence is sixty seconds, configurable with
 `FUSION_VALUATION_INTERVAL_MS`. See [source refresh](../docs/architecture/SOURCE-REFRESH.md)
-for bounds, freshness and measured local RPC cost. This service does not yet
-provide WebSocket transport or additional Bankr history/stock pricing feeds.
+for bounds, freshness and measured local RPC cost. WebSocket transport remains outside this service.
+
+The [indexed demo](../docs/architecture/CLANKER-VAULT-DEMO.md#indexed-local-deployment)
+uses a persistent SQLite database for Base launch evidence. Check
+`GET /api/v1/health` for `clankerIndex` coverage. With local registration
+enabled, [route checks](../docs/architecture/CLANKER-VAULT-EXECUTION.md#on-demand-registration)
+can submit transactions to the isolated Anvil fork using a demo verifier.

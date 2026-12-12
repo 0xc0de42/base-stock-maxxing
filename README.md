@@ -1,17 +1,21 @@
 # Fusion portfolios on Base
 
-Fusion creates deposit-index portfolios backed by baskets of Clanker and Bankr
-assets. Creators receive the initial portfolio shares; later deposits and
-redemptions adjust proportional ownership. Existing native portfolios retain
-their supported operations.
+Fusion portfolios hold baskets of Clanker tokens, approved Coinbase cStocks and
+eligible Fusion shares. Discover lists registered portfolios. The Launch picker
+offers All, Trending, Clanker, Stocks and Fusion. A listing alone cannot establish
+whether a basket can be bought and sold on the selected deployment.
+
+The [indexed vault demo](docs/architecture/CLANKER-VAULT-DEMO.md#indexed-local-deployment)
+extends a funded local Base fork with a persistent [Clanker index](docs/architecture/CLANKER-INDEX.md)
+and on-demand USDC route registration. It keeps earlier portfolios with their
+owning factories.
 
 ## Coinbase cStocks in the Launch picker
 
 The Stocks tab lists 14 selected Coinbase cStocks paired with native USDC on
 Base. The [pool list](backend/src/catalog/cstockPools.json) fixes the contracts
 for Stocks, Trending and All. Trending interleaves the tickers with Clanker’s
-ranked tokens. The Bankr tab is hidden. Existing combined feeds and positions
-retain Bankr support. Discover stays Fusion-only.
+ranked tokens.
 
 The backend fetches USD prices, 24h changes and 24h volume from DEX Screener
 for those exact Aero CL10 pools. Supply value uses the Base token supply at
@@ -21,7 +25,32 @@ for sources, refresh behavior and tests.
 
 ## Getting started
 
-### Demo with Docker Compose
+### Indexed preset on localhost:13000
+
+Use Node.js 22, an amd64 Linux Docker engine with Compose v2, curl and tar.
+Set `BASE_FORK_UPSTREAM_RPC_URL` in the root `.env` to an archive-capable Base RPC.
+The indexed preset downloads and verifies the pinned Base Anvil binary on first use.
+
+```sh
+npm run setup -- --preset   # Install dependencies, build and start the demo
+npm run demo:preset         # Start again with the existing data
+npm run demo:preset -- verify
+npm run demo:preset -- stop
+```
+
+Open **http://localhost:3000**. The wallet RPC is **http://127.0.0.1:8545**
+on chain 31337. A new project starts with 20 funded public test wallets and
+96 minted portfolios. Fresh presets also fund wallet
+`0x75F3599f7ED686FE87C5E2e30C86d0578D2A7016` with 10,000 USDC, 100 ETH
+and 10 WETH. Additional wallets are configured in `scripts/demo/accounts.cts`.
+Existing presets retain their balances without automatic refills. Use account 1 for an interactive wallet or accounts
+2 and 3 to inspect the creator and buyer holdings. Never send real funds
+to these public accounts. Connecting a wallet still requires your approval.
+
+The [preset guide](docs/architecture/CLANKER-VAULT-DEMO.md#repeatable-indexed-preset)
+covers smaller runs, upgrades and recovery. Plain `npm run setup` only installs dependencies.
+
+### Earlier deposit demo with Docker Compose
 
 On macOS, install Docker Desktop (Apple Silicon and Intel supported). On Linux,
 install Docker Engine and Compose v2. No host Node or Foundry is needed.
@@ -180,8 +209,8 @@ npm run validate
 
 The frontend suite covers unit and browser regressions; tooling covers demo
 funding, journals, loaders, runtime failures and test inventory. Local chain
-integration covers both native venues, while fork scenarios are explicit
-opt-in checks through `npm run qa:fork -- --help`. Install Playwright browsers
+integration covers native Clanker and deposit-index portfolios. Fork scenarios
+are explicit opt-in checks through `npm run qa:fork -- --help`. Install Playwright browsers
 with `npx playwright install chromium` when needed. Raw screenshots, traces,
 receipts and logs belong in ignored `test-results/` or CI artifacts.
 
@@ -219,10 +248,10 @@ must remain archived rather than weakening its assertions.
 
 ## Architecture and roadmap
 
-Current architecture, routing, open work, development commands, demo account
-records and deployment details live under `docs/architecture/`, `docs/OPEN-WORK.md`,
-`docs/DEVELOPMENT.md`, `docs/DEMO.md`, `docs/PARITY.md`, `docs/CLANKER.md` and
-`docs/BANKR.md`. Historical plans remain under `docs/archive/`.
+See the [catalog server](docs/architecture/CATALOG-SERVER.md),
+[vault execution](docs/architecture/CLANKER-VAULT-EXECUTION.md),
+[native deployment policy](docs/architecture/clanker-only-launches.md) and
+[open work](docs/OPEN-WORK.md). Historical plans remain under `docs/archive/`.
 
 The active roadmap is organized around shared contracts, data aggregation, the
 HTTP API, wallet sessions and WebSockets, transaction preparation/tracking, and

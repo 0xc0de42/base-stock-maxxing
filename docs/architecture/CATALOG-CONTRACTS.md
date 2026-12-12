@@ -54,7 +54,7 @@ future fees must explicitly specify their unit rather than reuse return units.
 ## Query and HTTP outcomes
 
 Query search is bounded to 200 characters, sources to a nonempty unique subset of
-Clanker/Bankr/Stocks, page size to 1–100, and cursor to 1–4096 characters or none.
+Clanker/Stocks, page size to 1–100, and cursor to 1–4096 characters or none.
 Cursors are opaque; the future backend must bind them to the query, source
 continuations and sort. The contract distinguishes provider ranking, newest, and
 interleaved discovery; it does not imply comparable cross-provider ranking scores.
@@ -134,12 +134,12 @@ refresh begins a new first-page traversal.
 full row alongside picker metadata. It only projects an available,
 complete 24-hour percentage-point change. The required `supplyValueUsd` observation
 preserves provider-reported USD supply valuation separately from raw token supply.
-Available Clanker, Bankr or cStock valuation projects into `AssetInfo.catalogMetrics.supplyValueUsd`
+Available Clanker or cStock valuation projects into `AssetInfo.catalogMetrics.supplyValueUsd`
 with its original fetch/measurement timestamps for the existing minimum-cap filter.
 Stale and unavailable valuations remain absent from that legacy projection.
 
 `creator` is an optional validated provider address (Clanker `admin`, falling back
-to `msg_sender`; Bankr `launcher`). `launchedAtMs` retains `deployed_at`/`deployedAt`
+to `msg_sender`). `launchedAtMs` retains `deployed_at`
 as Unix milliseconds. Missing metadata stays absent; malformed supplied metadata
 is an invalid source response. These fields project to legacy `trending.creator`
 and `trending.createdAt` for the existing table metadata.

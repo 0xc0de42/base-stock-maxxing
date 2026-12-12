@@ -1,6 +1,6 @@
 # Fusion frontend — live Base integration
 
-The confirmed deployment record selects the portfolio model. Native deployments can configure Clanker, Bankr or both. The wizard selects the venue for each launch, and each registered market uses its owning factory for transactions. A deposit-index deployment opens the same interface with proportional deposits and redemptions.
+The confirmed deployment record selects the portfolio model. Native launches use Clanker. Deposit-index and Clanker Vault portfolios issue proportional shares. Each registered market uses its owning factory for transactions.
 
 ## Run
 
@@ -20,7 +20,7 @@ npm run import:deployment -- /absolute/path/to/confirmed-deployment.json
 cp .env.example .env
 ```
 
-Set `BASE_RPC_URL` in root `.env` and restart. The server reads `frontend/config/deployment.json`; private keys are never needed by the frontend. See `config/deployment.example.json` for a single venue and `config/deployments.example.json` for a dual deployment. Import both confirmed records to configure the two native venues.
+Set `BASE_RPC_URL` in root `.env` and restart. The server reads `frontend/config/deployment.json`; private keys are never needed by the frontend. See `config/deployment.example.json` for a native manifest and `config/deployments.example.json` for its bundle form. The [indexed vault demo](../docs/architecture/CLANKER-VAULT-DEMO.md#indexed-local-deployment) uses a separate deployment manifest.
 
 ## Application and adapter boundaries
 
@@ -33,7 +33,8 @@ Set `BASE_RPC_URL` in root `.env` and restart. The server reads `frontend/config
 | Native launch/reward/route adapter | `src/fusion/live/venues/` |
 | Active pool spot valuation (V3 and V4) | `src/fusion/live/valuation.ts` |
 | Fixed deployment and read-only RPC | `app/api/config/`, `app/api/rpc/` |
-| Read-only native launch preparation | `app/api/clanker/prepare/`, `app/api/bankr/prepare/` and `src/fusion/live/server/` |
+| Read-only native launch preparation | `app/api/clanker/prepare/` and `src/fusion/live/server/` |
+| Local vault route registration | `app/api/v1/assets/route-check/` and `src/fusion/index/routeCheck.ts` |
 | Native asset search | `app/api/assets/` and `src/fusion/catalog/` |
 | Optional signed IPFS metadata publication | `app/api/metadata/` |
 

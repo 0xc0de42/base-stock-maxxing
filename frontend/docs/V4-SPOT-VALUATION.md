@@ -122,12 +122,12 @@ invent historical charts, USD conversion or a guaranteed redemption value.
 
 ## Verification
 
-`scripts/live-valuation.test.mjs` checks slot packing and masking, pool
+`tests/unit/frontend/live-valuation.test.mts` checks slot packing and masking, pool
 deduplication, six/eighteen-decimal currency orientations, multihop precision,
 outstanding supply, creator-credit exclusion, unavailable state, zero liquidity,
 wrong-chain reads and reorgs.
 
 The common chain integration test additionally compares the frontend's decoded
 sqrt price and active liquidity against a Solidity fixture using the pinned
-`StateLibrary.getSlot0` and `getLiquidity`, after real PoolManager swaps. That
-comparison passes in both independent Clanker and Bankr test configurations.
+`StateLibrary.getSlot0` and `getLiquidity`, after real PoolManager swaps
+in the Clanker fixture.

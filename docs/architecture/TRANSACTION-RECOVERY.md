@@ -87,8 +87,8 @@ so a subsequent poll can replace totals without remounting the user’s form.
   simulated RPC responses.
 - `npm run test:shell`: hook ownership, stale responses, launch receipt readiness,
   lagging RPC and immediate reorg invalidation.
-- `npm --prefix frontend run test:chain`: funded isolated Clanker and legacy Bankr
-  lifecycles, including native bounded approvals, creation, basket/pool operations
+- `npm --prefix frontend run test:chain`: a funded isolated Clanker
+  lifecycle, including native bounded approvals, creation, basket/pool operations
   and Quick Buy issuance. Native launch pricing is explicitly mocked.
 - `npm --prefix frontend run test:native-chain`: isolated native Clanker integration
   using production calldata and real PoolManager custody; native pricing is mocked.
