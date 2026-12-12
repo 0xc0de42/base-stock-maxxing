@@ -5,7 +5,8 @@ import type { AssetInfo } from "../core";
 import { assetQueryKey, createAssetClient, type AssetClientError } from "./client";
 import { createAssetCatalog, type AssetCatalog } from "./catalog";
 import { emptyAssetView, type AssetDataValue } from "./store";
-import { assetCandidateRegistry, type AssetViewQuery } from "./views";
+import type { LiveMarket } from "../live/types";
+import { assetCandidateRegistry, assetPickerQuery, type AssetDeploymentScope, type AssetViewQuery } from "./views";
 
 const disabled = { subscribe: () => () => {}, getSnapshot: () => emptyAssetView };
 let current: { key: string; catalog: AssetCatalog } | undefined;
@@ -43,15 +44,15 @@ type SelectionRead = { key: string; attempt: number; rows: AssetRow[] } & (
   | { status: "failed"; error: AssetClientError }
 );
 
-/** Selections render in draft order immediately. A missing row or lookup outage never removes an operator choice. */
-export function useSelectedAssets(query: AssetViewQuery, selected: readonly AssetInfo[]) {
-  const { scope, executionChainId = scope.chainId } = query;
-  const addresses = [...new Set(selected.map(item => item.address.toLowerCase()))];
+/** Exact, cancellable reads are independent of the visible table window. */
+function useAssetLookup(query: AssetViewQuery | undefined, addresses: string[]) {
+  const scope = query?.scope;
+  const executionChainId = query?.executionChainId ?? scope?.chainId;
   const [attempt, setAttempt] = useState(0);
-  const key = JSON.stringify([scope.chainId, scope.deploymentId, executionChainId, addresses]);
+  const key = JSON.stringify([scope?.chainId, scope?.deploymentId, executionChainId, addresses]);
   const [read, setRead] = useState<SelectionRead>();
   useEffect(() => {
-    if (!addresses.length) return;
+    if (!scope || !executionChainId || !addresses.length) return;
     const controller = new AbortController();
     const { client } = session(scope, executionChainId);
     void client.read({ version: 2, kind: "lookup", scope, addresses }, controller.signal).then(response => {
@@ -66,12 +67,32 @@ export function useSelectedAssets(query: AssetViewQuery, selected: readonly Asse
     });
     return () => controller.abort();
   }, [key, attempt]);
+  return { read: read?.key === key ? read : undefined, attempt, retry: () => setAttempt(value => value + 1) };
+}
+
+/** Portfolio decoration is optional. Wallet state and transaction amounts always come from the verified market.
+ * Ten backing assets plus the portfolio itself require two lookups at the API limit. */
+export function usePortfolioAssets(deployment: Option<AssetDeploymentScope>, market: LiveMarket | undefined): ReadonlyMap<string, AssetRow> {
+  const request = deployment.kind === "some" && market?.issuanceModel === "deposit"
+    ? assetPickerQuery(deployment.value, "all") : undefined;
+  const query = request?.kind === "ok" ? request.value : undefined;
+  const addresses = market && query ? [...new Set([market.token, ...market.assets].map(token => token.address.toLowerCase()))] : [];
+  const first = useAssetLookup(query, addresses.slice(0, 10));
+  const last = useAssetLookup(query, addresses.slice(10));
+  const rows = [...(first.read?.rows ?? []), ...(last.read?.rows ?? [])];
+  return new Map(rows.filter(row => (row.execution.kind === "fork" ? row.execution.chainId : row.identity.chainId) === query?.executionChainId)
+    .map(row => [row.identity.address.toLowerCase(), row]));
+}
+
+/** Selections render in draft order immediately. A missing row or lookup outage never removes an operator choice. */
+export function useSelectedAssets(query: AssetViewQuery, selected: readonly AssetInfo[]) {
+  const addresses = [...new Set(selected.map(item => item.address.toLowerCase()))];
+  const { read, attempt, retry } = useAssetLookup(query, addresses);
   if (!addresses.length) return { status: "ready" as const, selected };
-  if (!read || read.key !== key) return { status: "loading" as const, selected };
+  if (!read) return { status: "loading" as const, selected };
   const records = assetCandidateRegistry(read.rows, Object.fromEntries(selected.map(item => [item.address.toLowerCase(), item])));
   const hydrated = selected.map(item => records[item.address.toLowerCase()] ?? item);
   if (read.attempt !== attempt) return { status: "loading" as const, selected: hydrated };
-  const retry = () => setAttempt(value => value + 1);
   if (read.status === "failed") return { status: read.status, error: read.error, selected: hydrated, retry };
 
   // Exact lookups can report partial enumeration even when healthy. Only an outage

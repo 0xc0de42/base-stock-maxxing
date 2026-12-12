@@ -4,8 +4,8 @@ import { h0Rows, type H0Row } from "../live/h0";
 import { usePortfolioImages } from "../live/usePortfolioImages";
 import type { Ctx } from "../shell/context";
 import { TokenAvatar } from "../ui/TokenAvatar";
-import { ACCENT_TEXT } from "../ui/tokens";
 import { useAssets } from "../useClankerAssets";
+import { NewsStrip } from "./NewsStrip";
 
 const NEWS_COUNT = 10;
 
@@ -26,12 +26,16 @@ export function TrendingNewsBar({ ctx }: { ctx: Ctx }) {
         return assertNever(metrics);
     }
   };
-  return <div role="region" aria-label="Registered Fusion markets" className="flex overflow-x-auto border-b border-white/10 bg-black/40 py-2">
-    {top.map((row, i) => { const { index, volume } = row; return <button type="button" key={index.token} onClick={() => ctx.open(index.token)}
-      className="flex shrink-0 items-center gap-2 border-r border-white/10 px-4 font-mono text-xs hover:bg-white/[0.03]">
-      <TokenAvatar seed={index.token} symbol={index.symbol} src={index.logoURI} size="xs" /><span className={ACCENT_TEXT}>#{i + 1} Fusion</span><span className="font-bold">{index.symbol}</span>
+  return <NewsStrip label="Registered Fusion markets"
+    labels={{ updates: ui.t("news.updates") }}
+    items={top.map(row => { const { index, volume } = row; return {
+    key: index.token,
+    open: () => ctx.open(index.token),
+    content: <>
+      <TokenAvatar seed={index.token} symbol={index.symbol} src={index.logoURI} size="xs" />
+      <span><span className="font-bold">{index.symbol}</span> launched</span>
       {value(row)}
       <span className="text-[#9BA19A]">{ui.t("news.vol")} {volume == null ? "—" : `${ui.f.big(volume)} ${ctx.snap.live?.quote.symbol ?? ""}`}</span>
-    </button>; })}
-  </div>;
+    </>,
+  }; })} />;
 }

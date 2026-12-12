@@ -32,11 +32,10 @@ export function ViewToggle({ ui, view, onChange }: { ui: Ui; view: ViewMode; onC
 }
 
 /** Quick Buy amount/slippage button and its popover. Rendered inside a relative toolbar, which anchors the popover. */
-export function QuickBuyMenu({ ctx, qb, setQb, open, onToggle, switching, setSwitching }: {
+export function QuickBuyMenu({ ctx, qb, setQb, open, onToggle }: {
   ctx: DiscoverContext; qb: QuickBuySettings; setQb: (next: QuickBuySettings) => void; open: boolean; onToggle: () => void;
-  switching: boolean; setSwitching: (value: boolean) => void;
 }) {
-  const { ui, wallet } = ctx;
+  const { ui } = ctx;
   return (
     <>
       <button type="button" disabled={!ctx.snap} aria-haspopup="dialog" aria-expanded={open} onClick={onToggle} className={cx(TOOL_BTN, "border-[var(--fusion-accent,#D0FF00)]")}>
@@ -63,11 +62,6 @@ export function QuickBuyMenu({ ctx, qb, setQb, open, onToggle, switching, setSwi
             <ChipRow label={ui.t("trade.slippage")} value={qb.slippage} options={QB_SLIPPAGE}
               onChange={(slippage) => setQb({ ...qb, slippage })} format={(s) => `${s}%`} />
           </FilterRow>
-          {wallet.addLocalNetwork && <button type="button" className={TOOL_BTN} disabled={ctx.quickBuy?.busy || switching}
-            onClick={async () => {
-              setSwitching(true);
-              try { await wallet.addLocalNetwork?.(); } finally { setSwitching(false); }
-            }}>{ui.t("wallet.addLocalNetwork")}</button>}
           <p className="text-xs leading-5 text-[#7C827C]">{ui.t("qb.note")}</p>
         </div>
       ) : null}

@@ -38,7 +38,7 @@ export function assetCandidateRegistry(rows: readonly AssetRow[], retained: Read
   const candidates = { ...retained };
   for (const row of rows) {
     const candidate = assetRowToCandidate(row), key = candidate.address.toLowerCase(), previous = retained[key];
-    candidates[key] = previous ? { ...candidate, ...previous, name: candidate.name, symbol: candidate.symbol, assetRow: row } : candidate;
+    candidates[key] = previous ? { ...candidate, ...previous, name: candidate.name, symbol: candidate.symbol, sources: row.provenance, group: candidate.group, category: candidate.category, assetRow: row } : candidate;
   }
   return candidates;
 }

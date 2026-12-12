@@ -75,7 +75,7 @@ export function DiscoverView({
   }, []);
   const toolBtn = TOOL_BTN;
   const panel = cx(R_PANEL, "border border-white/[0.08] bg-[#0A0C0B]");
-  const listProps = { favs, toggleFav, view, setView, qb, setQb, switching: switchingAccount, setSwitching: setSwitchingAccount, onLaunch };
+  const listProps = { favs, toggleFav, view, setView, qb, setQb, onLaunch };
   return (
     <div className={panel}>
       <section
@@ -92,14 +92,15 @@ export function DiscoverView({
             <SecNo n={2} />
             {ui.t("discover.title")}
           </h2>
-          <div role="group" aria-label={ui.t("discover.scopeLabel")} className="flex max-w-full flex-wrap gap-1">
+          {/* One row on phones: the decorative icons drop and padding tightens below `sm`; narrower than ~390px the row scrolls. */}
+          <div role="group" aria-label={ui.t("discover.scopeLabel")} className="flex max-w-full gap-1 max-sm:w-full max-sm:overflow-x-auto max-sm:[scrollbar-width:none] sm:flex-wrap">
             {SCOPES.map((id) => {
               const Icon = id === "all" ? Layers : id === "favorites" ? Star : Wallet;
               const needsWallet = id !== "all" && !wallet.isConnected;
               return (
                 <button key={id} type="button" disabled={id === "holdings" && !snap} aria-pressed={scope === id} onClick={() => setScope(id)}
-                  className={cx(toolBtn, scope === id ? "" : "text-[#D4D4D4]")}>
-                  <Icon aria-hidden="true" className={cx("h-3.5 w-3.5", id === "favorites" && favoriteCount ? "fill-current" : undefined)} />
+                  className={cx(toolBtn, "max-sm:gap-1.5 max-sm:px-2", scope === id ? "" : "text-[#D4D4D4]")}>
+                  <Icon aria-hidden="true" className={cx("h-3.5 w-3.5 max-sm:hidden", id === "favorites" && favoriteCount ? "fill-current" : undefined)} />
                   {ui.t(`discover.scope.${id}`)}
                   {id === "favorites" && favoriteCount ? <span className="font-bold">{favoriteCount}</span> : null}
                   {id === "holdings" && myMarkets ? <span className="font-bold">{myMarkets}</span> : null}

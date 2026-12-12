@@ -1,7 +1,8 @@
 "use client";
 import { backing, toNum } from "../core";
-import { tokenAmount, totalBacking } from "../live/h0";
+import { totalBacking } from "../live/h0";
 import type { Ctx } from "../shell/context";
+import { Amount } from "../ui/Amount";
 import { cx } from "../ui/classNames";
 import { marketTone } from "../ui/marketTone";
 import { SecNo } from "../ui/SectionTitle";
@@ -36,7 +37,7 @@ export function DiscoverStats({ ctx }: { ctx: Ctx }) {
               ACCENT_TEXT,
             )}
           >
-            {snap.live ? tokenAmount(totalBacking(snap.live), snap.live.quote) : ui.f.usd(vaultTotal)}
+            {snap.live ? <Amount raw={totalBacking(snap.live)} token={snap.live.quote} /> : ui.f.usd(vaultTotal)}
           </p>
         </div>
         <dl className="flex gap-6">

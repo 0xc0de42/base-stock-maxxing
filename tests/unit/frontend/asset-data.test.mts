@@ -10,8 +10,9 @@ import { createAssetClient, type AssetClient } from "../../../frontend/src/fusio
 import { createAssetStore, type AssetDataValue } from "../../../frontend/src/fusion/assets/store.js";
 import { createAssetCatalog } from "../../../frontend/src/fusion/assets/catalog.js";
 import { assetPickerQuery, assetPickerSources, assetViewQuery, assetRowToCandidate, assetCandidateRegistry } from "../../../frontend/src/fusion/assets/views.js";
+import { restoreLaunchDraft } from "../../../frontend/src/fusion/create/launchDraft.js";
 import { mergeWindow } from "../../../frontend/src/fusion/assets/window.js";
-const query: AssetLoadQuery = { view: "picker", scope: { chainId: 8453, deploymentId: "base" }, filters: { search: "", sources: ["clanker"] }, sort: "interleaved-discovery" };
+const query = assetDestinationQuery({ chainId: 8453, deploymentId: "base" }, "clanker");
 const missing = { status: "unavailable", reason: "integration-missing" } as const;
 function row(index: number): AssetRow {
   return { identity: { chainId: 8453, address: `0x${index.toString(16).padStart(40, "0")}` }, execution: { kind: "source-chain" }, classification: "token",
@@ -443,8 +444,14 @@ test("picker destinations derive provider trending without sending source defaul
   const stocks = assetPickerQuery(deployment, "stocks", "", result.value.sort);
   assert.equal(stocks.kind, "ok");
   assert.deepEqual(stocks.value.filters.sources, ["stocks"]);
-  assert.equal(stocks.value.sort, "interleaved-discovery");
-  assert.deepEqual(assetPickerSources("all"), ["fusion", "clanker", "bankr", "stocks"]);
+  assert.equal(stocks.value.sort, "name");
+  for (const tab of ["all", "clanker", "fusion", "stocks", "trending"] as const) {
+    const picker = assetPickerQuery(deployment, tab);
+    assert.equal(picker.kind, "ok");
+    assert.equal(picker.value.sort, tab === "stocks" ? "name" : tab === "trending" ? "provider-trending" : "newest");
+    assert.equal(picker.value.sort, assetDestinationQuery(query.scope, tab).sort);
+  }
+  assert.deepEqual(assetPickerSources("all"), ["fusion", "clanker", "stocks"]);
 });
 test("query scope preserves canonical chain while candidate selection preserves fork and retained metadata", () => {
   const factory = `0x${"A".repeat(40)}`;
@@ -456,6 +463,19 @@ test("query scope preserves canonical chain while candidate selection preserves 
   const selected = { ...candidate, fusionRegistration: { vault: candidate.address }, logoURI: "https://example.com/selected.png" };
   const registry = assetCandidateRegistry([asset], { [candidate.address]: selected, other: selected });
   assert.deepEqual(registry[candidate.address]?.fusionRegistration, selected.fusionRegistration); assert.equal(registry.other, selected);
+  const other = row(2).identity.address;
+  const picks = [{ asset: other, weight: "25" }, { asset: candidate.address, weight: "75" }];
+  const restored = restoreLaunchDraft({ form: { picks }, selectedAssets: {
+    [other]: { address: other, symbol: "OLD", sources: ["bankr"], capability: { inKind: "available" } },
+    [candidate.address]: { ...selected, symbol: "SAVED" },
+  } });
+  assert.deepEqual(restored?.form.picks, picks);
+  assert.equal(restored?.selectedAssets?.[other].symbol, other);
+  assert.equal(restored?.selectedAssets?.[other].capability, undefined);
+  assert.equal(restored?.selectedAssets?.[candidate.address].symbol, "SAVED");
+  const resolved = assetCandidateRegistry([asset], restored?.selectedAssets ?? {});
+  assert.equal(resolved[candidate.address].symbol, asset.metadata.symbol);
+  assert.equal(resolved[other].address, other);
 });
 
 test("infinite edges replay evicted rows and expose absolute row geometry", async () => {

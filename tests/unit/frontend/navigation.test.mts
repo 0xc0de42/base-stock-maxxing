@@ -30,6 +30,8 @@ test("a verified portfolio URL preserves its execution chain and refuses a diffe
 });
 
 test("malformed or ambiguous links never supply a portfolio read target", () => {
+  assert.deepEqual(parse("/portfolio/not-an-address"), { kind: "invalid", reason: "address" });
+  assert.deepEqual(parse(`/portfolio/${token}?chainId=999&factory=${index.factory}`), { kind: "invalid", reason: "scope" });
   for (const path of ["/portfolio", "/portfolio/0xdead", "/portfolio/0x" + "0".repeat(40),
     `/portfolio/${token}/extra`, `/portfolio/${token}%2F`, `/portfolio/${token}?chainId=31337`,
     `/portfolio/${token}?factory=${index.factory}`, `/portfolio/${token}?chainId=8453&factory=${index.factory}`,

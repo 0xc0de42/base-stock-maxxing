@@ -5,7 +5,7 @@ import { validHostAddress } from "../live/hostReads";
 
 interface PortfolioScope { chainId: number; factory: Address }
 type PortfolioRoute = { kind: "portfolio"; token: Address; scope: Option<PortfolioScope> };
-export type FusionRoute = { kind: "discover" } | { kind: "launch" } | { kind: "invalid" } | PortfolioRoute;
+export type FusionRoute = { kind: "discover" } | { kind: "launch" } | { kind: "invalid"; reason: "address" | "scope" } | PortfolioRoute;
 
 /** A link may constrain ownership. Only configured hosts can supply a deployment or read a market. */
 export function parseFusionRoute(
@@ -15,17 +15,17 @@ export function parseFusionRoute(
   if (pathname === "/launch") return { kind: "launch" };
   if (pathname === "/") return { kind: "discover" };
   const token = /^\/portfolio\/([^/]+)$/.exec(pathname)?.[1].toLowerCase();
-  if (!token || !validHostAddress(token)) return { kind: "invalid" };
+  if (!token || !validHostAddress(token)) return { kind: "invalid", reason: "address" };
   const params = new URLSearchParams(search);
   const chains = params.getAll("chainId"), factories = params.getAll("factory");
   if (!chains.length && !factories.length) return { kind: "portfolio", token, scope: none() };
   const factory = factories[0]?.toLowerCase();
-  if (chains.length !== 1 || factories.length !== 1 || !validHostAddress(factory)) return { kind: "invalid" };
+  if (chains.length !== 1 || factories.length !== 1 || !validHostAddress(factory)) return { kind: "invalid", reason: "scope" };
   const configured = deployments.find(item =>
     String(item.chainId) === chains[0] && item.contracts.factory.toLowerCase() === factory);
   return configured
     ? { kind: "portfolio", token, scope: some({ chainId: configured.chainId, factory }) }
-    : { kind: "invalid" };
+    : { kind: "invalid", reason: "scope" };
 }
 
 export function portfolioPath(token: Address, owner?: PortfolioScope): string {

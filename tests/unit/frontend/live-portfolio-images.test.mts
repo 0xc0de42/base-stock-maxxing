@@ -28,7 +28,7 @@ Function(
   built.outputFiles[0].text,
 )(require, loaded, loaded.exports);
 const { readPortfolioImage, portfolioImageKey, portfolioUri } = loaded.exports;
-for (const venue of ["clanker", "bankr"])
+for (const venue of ["clanker"])
   for (const scheme of ["https://example.org/", "ipfs://bafyfixture/"]) {
     test(`${venue} metadata resolves ${scheme} image`, async () => {
       const image = scheme + "image.png";
@@ -100,7 +100,7 @@ test("cache identity separates chains, factories, same-symbol tokens and metadat
   ] as const)
     assert.notEqual(portfolioImageKey(chain, { ...market, ...changes }), base);
 });
-test("H0 carries registered images to both venues without cross-chain or same-symbol leakage", async () => {
+test("H0 carries registered images to both portfolios without cross-chain or same-symbol leakage", async () => {
   const bundle = await build({
     entryPoints: ["src/fusion/live/h0.ts"],
     bundle: true,
@@ -120,18 +120,18 @@ test("H0 carries registered images to both venues without cross-chain or same-sy
     "exports",
     bundle.outputFiles[0].text,
   )(require, mod, mod.exports);
-  const markets = (["clanker", "bankr"] as Venue[]).map((venue, i) =>
+  const markets = ["alpha", "beta"].map((name, i) =>
     marketFixture({
-      venue,
-      factory: ("0x" + venue) as Address,
+      venue: "clanker",
+      factory: "0x01",
       token: {
         address: ("0x" + i) as Address,
         symbol: "SAME",
-        name: venue,
+        name,
         decimals: 18,
       },
       launchBlock: i,
-      metadataURI: "https://example.org/" + venue,
+      metadataURI: "https://example.org/" + name,
     }),
   );
   const snapshot: LiveSnapshot = {
@@ -146,14 +146,14 @@ test("H0 carries registered images to both venues without cross-chain or same-sy
   const images = Object.fromEntries(
     markets.map((m) => [
       portfolioImageKey(31337, m),
-      "https://example.org/" + m.venue + ".png",
+      "https://example.org/" + m.token.name + ".png",
     ]),
   );
   assert.deepEqual(
     mod.exports
       .h0Rows(snapshot, [], undefined, images)
       .map((r) => r.index.logoURI),
-    ["https://example.org/bankr.png", "https://example.org/clanker.png"],
+    ["https://example.org/beta.png", "https://example.org/alpha.png"],
   );
   assert.ok(
     mod.exports

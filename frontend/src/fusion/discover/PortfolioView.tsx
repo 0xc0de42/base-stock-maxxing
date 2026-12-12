@@ -13,13 +13,13 @@ import {
 } from "lucide-react";
 import { backing, type IndexState, low, poolPrice, same, shortAddress, toNum } from "../core";
 import { readActivity, type SavedTransaction } from "../live/activity";
-import { tokenAmount } from "../live/h0";
 import { validHostAddress } from "../live/hostReads";
 import type { Ctx } from "../shell/context";
 import { dateLabel } from "../shell/format";
 import { indexName } from "../shell/labels";
 import { txBusy, txLabel, useTx } from "../shell/tx";
 import { ActionRow } from "../ui/ActionRow";
+import { Amount } from "../ui/Amount";
 import { Button, TxButton } from "../ui/Button";
 import { Chip } from "../ui/Chip";
 import { cx } from "../ui/classNames";
@@ -107,12 +107,12 @@ export function PortfolioView({ ctx, embedded, positionSource = "snapshot" }: { 
     return <section className="space-y-4 border-t border-white/[0.08] p-4">
       <h2 className="text-lg font-black">{ui.t("portfolio.title")} · {shortAddress(snap.live.account)}</h2>
       <div className="grid grid-cols-2 gap-2">
-        <StatBox label={live.quote.symbol} value={tokenAmount(live.quoteBalance, live.quote)} />
-        <StatBox label="Gas" value={tokenAmount(live.nativeBalance, {decimals: 18, symbol: "ETH"})} />
+        <StatBox label={live.quote.symbol} value={<Amount raw={live.quoteBalance} token={live.quote} />} />
+        <StatBox label="Gas" value={<Amount raw={live.nativeBalance} token={{ decimals: 18, symbol: "ETH" }} />} />
       </div>
       <h3 className="font-bold">{ui.t("portfolio.positions")}</h3>
       {positionSource === "per-market" ?<p className="text-sm leading-6 text-[#9BA19A]">{ui.t("portfolio.positionsOnDemand")}</p> : held.length ? held.map(m =>
-        <button type="button" className="block text-left hover:underline" key={m.vault} onClick={() => ctx.open(m.token.address)}>{tokenAmount(m.userShares, m.token)}</button>) : live.warnings.length ? null : <p>{ui.t("portfolio.empty")}</p>}
+        <button type="button" className="block text-left hover:underline" key={m.vault} onClick={() => ctx.open(m.token.address)}><Amount raw={m.userShares} token={m.token} /></button>) : live.warnings.length ? null : <p>{ui.t("portfolio.empty")}</p>}
       {live.warnings.length > 0 && <p role="status">{ui.t("live.partialMarkets")}</p>}
       <h3 className="font-bold">{ui.t("portfolio.activity")}</h3>
       {activity.length ? activity.map(({ key, tx }) => {

@@ -10,10 +10,11 @@ import { AssetListEdge } from "../assetTable/AssetListEdge";
 import { blockedText, creatorTitle, executionText, metricCell, rowAddress, rowDeploymentAddress, rowImage, typeSourceText } from "../assetTable/cells";
 import { assetColumns, columnLabelKey, metricColumns } from "../assetTable/columns";
 import { MetricValue } from "../assetTable/MetricValue";
-import { DEFAULT_ASSET_SORT, supportedSorts, type AssetSort } from "../assetTable/sorts";
+import { DISCOVER_DEFAULT_SORT, discoverSorts, type AssetSort } from "../assetTable/sorts";
 import { SEARCH_DELAY_MS, useDebouncedValue } from "../assetTable/useDebouncedValue";
 import { useInfiniteRows, type RowViewport } from "../assetTable/useInfiniteRows";
 import { type Address, DAY, low, same } from "../core";
+import { needsFeeReview } from "../index/vaultFees";
 import type { DiscoverContext } from "../shell/context";
 import { Button } from "../ui/Button";
 import { ChipRow } from "../ui/ChipRow";
@@ -33,21 +34,25 @@ const METRIC_COLUMNS = metricColumns("discover");
 // symbol and its NEW sticker on one line, with type/source beneath the name.
 const TABLE_COLS =
   "lg:grid-cols-[24px_minmax(200px,2fr)_minmax(88px,1fr)_repeat(2,minmax(80px,0.9fr))_104px]";
+const TABLE_COLS_NO_BUY = "lg:grid-cols-[24px_minmax(200px,2fr)_minmax(88px,1fr)_repeat(2,minmax(80px,0.9fr))]";
 /** Column minimums plus gutters; narrower desktop widths scroll horizontally instead of overlapping. */
 const TABLE_MIN = "lg:min-w-[680px]";
 const WINDOW_VIEWPORT: RowViewport = { kind: "window" };
 
 /** H0 market list backed by the unified load API. Server order, search and paging are authoritative:
  * this view never re-sorts, merges or pads rows. */
-export function MarketList({ ctx, deployment, scope, favs, toggleFav, view, setView, qb, setQb, switching, setSwitching, onLaunch }: {
+export function MarketList({ ctx, deployment, scope, favs, toggleFav, view, setView, qb, setQb, onLaunch }: {
   ctx: DiscoverContext; deployment: AssetDeploymentScope; scope: "all" | "favorites";
   favs: ReadonlySet<string>; toggleFav: (token: Address) => void;
   view: ViewMode; setView: (next: ViewMode) => void; qb: QuickBuySettings; setQb: (next: QuickBuySettings) => void;
-  switching: boolean; setSwitching: (value: boolean) => void; onLaunch: () => void;
+  onLaunch: () => void;
 }) {
   const { ui, wallet } = ctx;
+  // Fee vault shares are bought from the vault page, after its fees are reviewed.
+  const quickBuyOff = needsFeeReview(ctx.indexClient, deployment.contracts.factory);
+  const tableCols = quickBuyOff ? TABLE_COLS_NO_BUY : TABLE_COLS;
   const [search, setSearch] = useState("");
-  const [sort, setSort] = useState<AssetSort>(DEFAULT_ASSET_SORT);
+  const [sort, setSort] = useState<AssetSort>(DISCOVER_DEFAULT_SORT);
   const settledSearch = useDebouncedValue(search.trim(), search.trim() ? SEARCH_DELAY_MS : 0);
   const query = assetViewQuery(deployment, "discover", settledSearch, ["fusion"], sort);
   const data = useAssetData(query.kind === "ok" ? some(query.value) : none());
@@ -68,16 +73,17 @@ export function MarketList({ ctx, deployment, scope, favs, toggleFav, view, setV
     virtualize: view === "list", track: scope === "all", resetKey: `${JSON.stringify(query.kind === "ok" ? query.value : null)}:${scope}:${view}` });
   const loading = data.state.status === "loading" && data.snapshot.kind === "none";
   const failed = data.state.status === "failed";
-  const sorts = supportedSorts(data, sort);
+  const sorts = discoverSorts(data, sort);
   const activeFilters: Array<{ key: string; label: string; clear: () => void }> = [
     ...(settledSearch ? [{ key: "search", label: `“${settledSearch}”`, clear: () => setSearch("") }] : []),
-    ...(sort !== DEFAULT_ASSET_SORT ? [{ key: "sort", label: ui.t(`table.sort.${sort}`), clear: () => setSort(DEFAULT_ASSET_SORT) }] : []),
+    ...(sort !== DISCOVER_DEFAULT_SORT ? [{ key: "sort", label: ui.t(`table.sort.${sort}`), clear: () => setSort(DISCOVER_DEFAULT_SORT) }] : []),
   ];
-  const clearAll = () => { setSearch(""); setSort(DEFAULT_ASSET_SORT); };
+  const clearAll = () => { setSearch(""); setSort(DISCOVER_DEFAULT_SORT); };
   const fork = buffered.length ? executionText(ui, buffered[0]) : undefined;
   const nowMs = ctx.now * 1000;
 
   const buyBtn = (row: AssetRow, size: "row" | "card") => {
+    if (quickBuyOff || needsFeeReview(ctx.indexClient, rowDeploymentAddress(row))) return null;
     const address = rowAddress(row), symbol = row.metadata.symbol;
     const label = ui.t("qb.buyAria", { amount: qb.amount, ticker: symbol });
     const unavailable = row.capabilities.status === "unavailable";
@@ -133,7 +139,8 @@ export function MarketList({ ctx, deployment, scope, favs, toggleFav, view, setV
           ) : null}
         </button>
         <ViewToggle ui={ui} view={view} onChange={setView} />
-        <QuickBuyMenu ctx={ctx} qb={qb} setQb={setQb} open={!!ctx.snap && menu === "qb"} onToggle={() => setMenu(menu === "qb" ? null : "qb")} switching={switching} setSwitching={setSwitching} />
+        {quickBuyOff ? null
+          : <QuickBuyMenu ctx={ctx} qb={qb} setQb={setQb} open={!!ctx.snap && menu === "qb"} onToggle={() => setMenu(menu === "qb" ? null : "qb")} />}
         <Input aria-label={ui.t("table.search.label")} maxLength={64} placeholder={ui.t("table.search.markets")} autoComplete="off"
           value={search} onChange={(event: { target: { value: string } }) => setSearch(event.target.value)}
           className="h-11 min-w-[180px] flex-1 lg:h-9" />
@@ -191,12 +198,12 @@ export function MarketList({ ctx, deployment, scope, favs, toggleFav, view, setV
       <div className={view === "list" ? "lg:overflow-x-auto" : undefined}>
         <div className={view === "list" ? TABLE_MIN : undefined}>
           {view === "list" ? (
-            <div className={cx("hidden items-end gap-2 border-y border-white/[0.06] py-2 pl-11 pr-4 text-[11px] font-semibold uppercase leading-tight tracking-wide text-[#7C827C] lg:grid", TABLE_COLS)}>
+            <div className={cx("hidden items-end gap-2 border-y border-white/[0.06] py-2 pl-11 pr-4 text-[11px] font-semibold uppercase leading-tight tracking-wide text-[#7C827C] lg:grid", tableCols)}>
               <span>#</span>
               {COLUMNS.map(column => (
                 <span key={column} className={column === "asset" ? undefined : "text-right"}>{ui.t(columnLabelKey(column))}</span>
               ))}
-              <span className="text-right">{ui.t("qb.label")}</span>
+              {quickBuyOff ? null : <span className="text-right">{ui.t("qb.label")}</span>}
             </div>
           ) : null}
           {loading ? (
@@ -279,7 +286,6 @@ export function MarketList({ ctx, deployment, scope, favs, toggleFav, view, setV
                           {tags}
                         </span>
                         <span className="block truncate text-xs text-[#9BA19A]">{name}</span>
-                        <span className="font-mono text-[11px] text-[#7C827C]">{type.type} · {type.sources}</span>
                         <MetricValue ui={ui} cell={unit} className="text-xs font-bold" />
                         <span className="flex items-baseline justify-between gap-2 font-mono text-[11px]">
                           <span title={backing.title}>
@@ -299,7 +305,7 @@ export function MarketList({ ctx, deployment, scope, favs, toggleFav, view, setV
                 );
               }
               return (
-                <li key={row.identity.address} data-row-key={row.identity.address} className={cx("group relative grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 py-3 pl-11 pr-4 transition-colors hover:bg-white/[0.03] lg:gap-2", TABLE_COLS)}>
+                <li key={row.identity.address} data-row-key={row.identity.address} className={cx("group relative grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 py-3 pl-11 pr-4 transition-colors hover:bg-white/[0.03] lg:gap-2", tableCols)}>
                   <button type="button" disabled={!ctx.snap} onClick={open} title={creatorTitle(ui, row)} aria-label={ui.t("discover.open", { market: symbol })} className="absolute inset-0 z-[1]" />
                   <span className={cx("hidden font-mono text-xs font-bold lg:block", position <= 3 ? ACCENT_TEXT : "text-[#7C827C]")}>{position}</span>
                   <span className="flex min-w-0 items-center gap-3">
@@ -325,7 +331,7 @@ export function MarketList({ ctx, deployment, scope, favs, toggleFav, view, setV
                     <MetricValue key={column} ui={ui} cell={column === "unitValue" ? unit : column === "backing" ? backing : metricCell(ui, row, column)}
                       className={cx("hidden text-right text-xs lg:block", (column === "unitValue" || column === "backing") && "font-semibold", column === "backing" && backing.kind === "value" && ACCENT_TEXT)} />
                   ))}
-                  <span className="hidden justify-end lg:flex">{buyBtn(row, "row")}</span>
+                  {quickBuyOff ? null : <span className="hidden justify-end lg:flex">{buyBtn(row, "row")}</span>}
                   {star(row, "left-2 top-1/2")}
                   {feedback(row)}
                 </li>

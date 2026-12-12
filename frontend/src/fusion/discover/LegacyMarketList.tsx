@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, ArrowUpDown, Clock, Landmark, RefreshCw, Rocket, SlidersHorizontal, Star, X, Zap } from "lucide-react";
 import { type Address, DAY, low, same } from "../core";
+import { isFeeVault, needsFeeReview } from "../index/vaultFees";
 import { h0Rows, marketMark, type H0Token } from "../live/h0";
 import { usePortfolioImages } from "../live/usePortfolioImages";
 import type { Ctx } from "../shell/context";
@@ -36,13 +37,15 @@ const TABLE_COLS =
 
 /** Rollback path (`NEXT_PUBLIC_UNIFIED_ASSET_DATA=false` or no configured deployment): the pre-3.1 market list,
  * aggregated and sorted in the browser. Retire with the frontend aggregators once the unified list is verified. */
-export function LegacyMarketList({ ctx, scope, favs, toggleFav, view, setView, qb, setQb, switching, setSwitching, onLaunch }: {
+export function LegacyMarketList({ ctx, scope, favs, toggleFav, view, setView, qb, setQb, onLaunch }: {
   ctx: Ctx; scope: "all" | "favorites";
   favs: ReadonlySet<string>; toggleFav: (token: Address) => void;
   view: ViewMode; setView: (next: ViewMode) => void; qb: QuickBuySettings; setQb: (next: QuickBuySettings) => void;
-  switching: boolean; setSwitching: (value: boolean) => void; onLaunch: () => void;
+  onLaunch: () => void;
 }) {
   const { ui, snap, wallet } = ctx;
+  // Fee vault shares are bought from the vault page. A list that also holds native portfolios keeps Quick Buy for those.
+  const quickBuyOff = isFeeVault(ctx.indexClient) && !ctx.liveBackend;
   const now = snap.live?.block.timestamp ?? ctx.now;
   // null keeps the trending feed's own order.
   const [sort, setSort] = useState<MarketSort | null>(null);
@@ -86,7 +89,12 @@ export function LegacyMarketList({ ctx, scope, favs, toggleFav, view, setView, q
   const favoriteCount = rows.filter(row => favs.has(low(row.index.token))).length;
   const loading = catalog.loading && rows.length === 0;
   const openToken = (token: Address) => window.open(`https://www.clanker.world/clanker/${token}`, "_blank", "noopener,noreferrer");
+  const owningFactory = (token: Address) => {
+    const market = snap.live?.markets.find(row => same(row.token.address, token));
+    return market && (market.factory ?? snap.live?.deployments?.[market.venue]?.factory ?? snap.live?.factory);
+  };
   const buyBtn = (index: H0Token, size: "row" | "card") => {
+    if (quickBuyOff || needsFeeReview(ctx.indexClient, owningFactory(index.token))) return null;
     const label = ui.t("qb.buyAria", { amount: qb.amount, ticker: index.symbol });
     const title = !ctx.quickBuy ? "Trading is not configured for this deployment."
       : catalog.stats[low(index.token)]?.missingContract ? ui.t("discover.noTokenCode") : label;
@@ -98,9 +106,7 @@ export function LegacyMarketList({ ctx, scope, favs, toggleFav, view, setView, q
           ctx.notify.warning(ui.t("err.poolUnavailable"));
           return;
         }
-        const market = snap.live?.markets.find(row => same(row.token.address, index.token));
-        const factory = market && (market.factory ?? snap.live?.deployments?.[market.venue]?.factory ?? snap.live?.factory);
-        ctx.quickBuy.buy({ token: index.token, factory, symbol: index.symbol, amount: qb.amount, slippage: qb.slippage });
+        ctx.quickBuy.buy({ token: index.token, factory: owningFactory(index.token), symbol: index.symbol, amount: qb.amount, slippage: qb.slippage });
       }}
       className={cx(
         "relative z-[3] flex cursor-pointer items-center gap-1 whitespace-nowrap border-2 font-mono font-black uppercase",
@@ -195,7 +201,8 @@ export function LegacyMarketList({ ctx, scope, favs, toggleFav, view, setView, q
           ) : null}
         </button>
         <ViewToggle ui={ui} view={view} onChange={setView} />
-        <QuickBuyMenu ctx={ctx} qb={qb} setQb={setQb} open={menu === "qb"} onToggle={() => setMenu(menu === "qb" ? null : "qb")} switching={switching} setSwitching={setSwitching} />
+        {quickBuyOff ? null
+          : <QuickBuyMenu ctx={ctx} qb={qb} setQb={setQb} open={menu === "qb"} onToggle={() => setMenu(menu === "qb" ? null : "qb")} />}
         {menu === "filter" ? (
           <div role="dialog" aria-label={ui.t("discover.filters")} data-fusion-pop=""
             className="fixed inset-x-0 bottom-0 z-50 max-h-[85vh] overflow-y-auto border-t-2 border-white/80 bg-[#0A0C0B] sm:absolute sm:inset-x-auto sm:bottom-auto sm:left-4 sm:top-full sm:mt-2 sm:w-[400px] sm:border-2 sm:shadow-[4px_4px_0_var(--fusion-accent,#D0FF00)]">

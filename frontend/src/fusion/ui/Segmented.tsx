@@ -8,12 +8,14 @@ export function Segmented<T extends string>({
   onChange,
   label,
   small,
+  disabled,
 }: {
   value: T;
   options: Array<{ id: T; label: string }>;
   onChange: (next: T) => void;
   label: string;
   small?: boolean;
+  disabled?: boolean;
 }) {
   return (
     <div
@@ -28,10 +30,11 @@ export function Segmented<T extends string>({
         <button
           key={option.id}
           type="button"
+          disabled={disabled}
           aria-pressed={value === option.id}
           onClick={() => onChange(option.id)}
           className={cx(
-            "flex-1 rounded-[calc(var(--fusion-radius-sm,9px)-2px)] font-semibold transition-colors",
+            "disabled:opacity-40 flex-1 rounded-[calc(var(--fusion-radius-sm,9px)-2px)] font-semibold transition-colors",
             small ? "min-h-[32px] px-2 text-xs" : "min-h-[38px] px-3 text-sm",
             value === option.id
               ? ACCENT_FILL

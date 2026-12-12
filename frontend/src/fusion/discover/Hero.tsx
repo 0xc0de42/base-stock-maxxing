@@ -37,13 +37,16 @@ export function Hero({ ui, onLaunch }: { ui: Ui; onLaunch?: () => void }) {
         >
           <span className="flex items-center gap-3">
             <Rocket aria-hidden="true" className="h-7 w-7 shrink-0" />
-            <span className="text-xl font-black uppercase leading-none tracking-tight min-[375px]:text-2xl sm:text-3xl">
+            {/* One line on phones: the skin's mono label needs ~10.2× its font size in width, and the button
+                leaves it the viewport minus ~144px once the decorative chevron is hidden below `sm`. Fixed px
+                steps, because the skin's type scale overrides the plain text-* classes ahead of any min-[…] variant. */}
+            <span className="whitespace-nowrap text-[16px] font-black uppercase leading-none tracking-tight min-[360px]:text-[20px] min-[390px]:text-[23px] sm:text-3xl">
               {ui.t("hero.launch")}
             </span>
           </span>
           <ChevronRight
             aria-hidden="true"
-            className="h-8 w-8 shrink-0 transition-transform group-hover:translate-x-1"
+            className="hidden h-8 w-8 shrink-0 transition-transform group-hover:translate-x-1 sm:block"
           />
         </button>
       </div>

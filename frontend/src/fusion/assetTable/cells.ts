@@ -355,7 +355,7 @@ export const assetRowKey = (row: AssetRow) => `${row.identity.chainId}:${row.ide
 export const rowAddress = (row: AssetRow): Address => `0x${row.identity.address.slice(2)}`;
 /** The deployment that verified this row's registry identity, when it is an address. */
 export function rowDeploymentAddress(row: AssetRow): Address | undefined {
-  const id = row.capabilities.deploymentId;
+  const id = (row.extension.kind === "fusion" ? row.extension.factory : undefined) ?? row.capabilities.deploymentId;
   return /^0x[0-9a-fA-F]{40}$/.test(id) ? `0x${id.slice(2)}` : undefined;
 }
 export const shortAddress = (address: string) => `${address.slice(0, 6)}…${address.slice(-4)}`;
