@@ -4,7 +4,8 @@
     "environment.test",
     "funding.test",
     "persistence.test",
-    "settings.test"
+    "settings.test",
+    "v6-fixture.test"
   ],
   "cases": [
     {
@@ -80,6 +81,20 @@
     {
       "file": "settings.test",
       "name": "live population has an explicit funding ceiling and settings reject malformed values",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "v6-fixture.test",
+      "name": "replaying V6 acceptance requires a verified restoration bound to the same operator and fork",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "v6-fixture.test",
+      "name": "V6 browser uses only the dedicated local RPC, origin and pin",
       "nesting": 0,
       "skip": false,
       "todo": false

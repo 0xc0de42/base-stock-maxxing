@@ -1,28 +1,61 @@
 import { baseFork } from "../../packages/fusion-read/src/baseFork";
 import { open, readFile, unlink } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { err, ok, type Result } from "@fusion/catalog-contracts";
 import { parseIndexDeployment } from "../../packages/fusion-read/src/indexDeployment";
+import { strategyPin } from "../contracts/strategy-fork.cts";
 import { evidenceName, inspectApproval, validIdentity, validRpcReply,
   type ApprovalRemoval, type InspectionFailure } from "../../frontend/src/fusion/live/approvalProof";
 
 type Failure = "INVALID_ARGUMENTS" | "DEPLOYMENT_UNAVAILABLE" | "EVIDENCE_UNWRITABLE"
   | "DROP_UNVERIFIED" | "POSTCHECK_FAILED" | "EVIDENCE_WRITE_FAILED"
-  | InspectionFailure;
+  | "WRONG_BROWSER_FIXTURE" | "WRONG_PIN" | InspectionFailure;
 
-export async function repair(args: string[], directory: string, rpc: string): Promise<Result<ApprovalRemoval, Failure>> {
+const browserRpc = "http://127.0.0.1:18546";
+
+// Only the host can write the fixture. The browser service mounts it read-only.
+export async function repairCli(args: string[], env: NodeJS.ProcessEnv, root = process.cwd()): Promise<Result<ApprovalRemoval, Failure>> {
+  if (args[0] !== "--v6") {
+    if (env.DISPOSABLE_VAULT_FORK === "1" || env.DEMO_STATE_DIR === "/fixture"
+      || basename(env.FUSION_DEPLOYMENT_FILE ?? "") === "manifest.json")
+      return err("WRONG_BROWSER_FIXTURE");
+    return repair(args, env.DEMO_STATE_DIR ?? "/demo", env.LOCAL_BASE_RPC_URL ?? "");
+  }
+  const directory = resolve(root, "test-results/v6-browser");
+  if (env.DISPOSABLE_VAULT_FORK !== "1" ||
+      (env.LOCAL_BASE_RPC_URL !== undefined && env.LOCAL_BASE_RPC_URL !== browserRpc) ||
+      (env.DEMO_STATE_DIR !== undefined && resolve(env.DEMO_STATE_DIR) !== directory) ||
+      (env.FUSION_DEPLOYMENT_FILE !== undefined && resolve(env.FUSION_DEPLOYMENT_FILE) !== join(directory, "manifest.json")) ||
+      (env.FUSION_BASE_FORK_FILE !== undefined && resolve(env.FUSION_BASE_FORK_FILE) !== join(directory, "base-pin.json")))
+    return err("WRONG_BROWSER_FIXTURE");
+  return repair(args.slice(1), directory, browserRpc, 6);
+}
+
+export async function repair(args: string[], directory: string, rpc: string,
+  version: 5 | 6 = 5): Promise<Result<ApprovalRemoval, Failure>> {
   const [action, hash, sender, nonce] = args;
   const identity = { hash, sender, nonce: Number(nonce) };
   if (args.length !== 4 || (action !== "--drop" && action !== "--drop-sole-queued")
     || !/^[1-9]\d*$/.test(nonce) || !validIdentity(identity))
     return err("INVALID_ARGUMENTS");
+  const v6 = version === 6;
+  if (v6 && rpc !== browserRpc) return err("WRONG_BROWSER_FIXTURE");
   let deployment;
   try {
-    deployment = parseIndexDeployment(JSON.parse(await readFile(join(directory, "indexed.json"), "utf8")));
+    const manifest = join(directory, v6 ? "manifest.json" : "indexed.json");
+    deployment = parseIndexDeployment(JSON.parse(await readFile(manifest, "utf8")));
   } catch {
     return err("DEPLOYMENT_UNAVAILABLE");
   }
-  const pin = baseFork();
+  if (deployment.executionVersion !== version) return err("WRONG_BROWSER_FIXTURE");
+  let pin;
+  try {
+    pin = baseFork(v6 ? join(directory, "base-pin.json") : undefined);
+  } catch {
+    return err("WRONG_PIN");
+  }
+  if (v6 && (pin.blockNumber !== strategyPin.blockNumber || pin.blockHash !== strategyPin.blockHash))
+    return err("WRONG_PIN");
   const mode = action === "--drop" ? "hash" : "sole-queued";
   const before = await inspectApproval(rpc, deployment, identity, { kind: "queued", mode }, pin);
   if (before.kind === "error") return before;
@@ -86,7 +119,7 @@ export async function repair(args: string[], directory: string, rpc: string): Pr
 }
 
 if (require.main === module) {
-  repair(process.argv.slice(2), process.env.DEMO_STATE_DIR ?? "/demo", process.env.LOCAL_BASE_RPC_URL ?? "")
+  repairCli(process.argv.slice(2), process.env)
     .then(result => {
       if (result.kind === "ok") console.log(JSON.stringify(result.value));
       else {

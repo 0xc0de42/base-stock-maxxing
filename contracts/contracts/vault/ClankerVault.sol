@@ -139,11 +139,11 @@ contract ClankerVault is ERC20, ReentrancyGuardTransient {
         return Math.mulDiv(cashBalance, shares, totalSupply(), isDeposit ? Math.Rounding.Ceil : Math.Rounding.Floor);
     }
 
-    function previewFee(uint256 gross, bool isDeposit) external view active returns (VaultFeePolicy.Breakdown memory) {
+    function previewFee(uint256 gross, bool isDeposit) external view virtual active returns (VaultFeePolicy.Breakdown memory) {
         return VaultFeePolicy.split(gross, isDeposit ? fees.depositRate : fees.withdrawalRate, fees.accumulationBps);
     }
 
-    function previewExitFee(uint256 gross, uint256 shares) external view active returns (VaultFeePolicy.Breakdown memory) {
+    function previewExitFee(uint256 gross, uint256 shares) external view virtual active returns (VaultFeePolicy.Breakdown memory) {
         if (shares == 0 || shares > totalSupply()) revert InvalidAmount();
         return VaultFeePolicy.split(gross, fees.withdrawalRate, shares == totalSupply() ? 0 : fees.accumulationBps);
     }
@@ -245,7 +245,7 @@ contract ClankerVault is ERC20, ReentrancyGuardTransient {
         emit Deposited(holder, shares, gross, amounts);
     }
 
-    function _creditFee(address holder, bool isDeposit, uint256 gross, VaultFeePolicy.Breakdown memory fee) private {
+    function _creditFee(address holder, bool isDeposit, uint256 gross, VaultFeePolicy.Breakdown memory fee) internal virtual {
         cashBalance += fee.accumulationFee;
         uint256 payableFee = fee.creatorFee + fee.protocolFee;
         if (payableFee != 0) {

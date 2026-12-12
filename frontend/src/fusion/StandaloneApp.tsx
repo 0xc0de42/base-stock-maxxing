@@ -72,10 +72,10 @@ function ConfiguredIndexApp({ manifest, localWalletRpc }: { manifest: IndexDeplo
   }, []);
   const scope = [manifest.chainId, manifest.contracts.factory.toLowerCase(), wallet.account?.toLowerCase() || "public", wallet.chainId ?? "unknown"].join(":");
   const client = useMemo(() => provider ? new IndexClient(manifest, provider) : undefined, [manifest, provider]);
-  const previousIndexClient = useMemo(() => provider && manifest.executionVersion === 5 && manifest.previousIndexDeployment
+  const previousIndexClient = useMemo(() => provider && manifest.executionVersion !== 2 && manifest.previousIndexDeployment
     ? new IndexClient(manifest.previousIndexDeployment, provider) : undefined, [manifest, provider]);
   const previousVaultClients = useMemo(() => provider
-    ? (manifest.executionVersion === 5 ? manifest.previousVaultDeployments ?? [] : []).map(deployment => new IndexClient(deployment, provider))
+    ? (manifest.executionVersion !== 2 ? manifest.previousVaultDeployments ?? [] : []).map(deployment => new IndexClient(deployment, provider))
     : [], [manifest, provider]);
   const backend = useMemo(() => client ? indexDeploymentHost(client, scope, previousIndexClient, ...previousVaultClients) : undefined, [client, scope, previousIndexClient, previousVaultClients]);
   const { quickBuy, alerts, dismiss } = useListQuickBuy(manifest, provider, wallet, localWalletRpc, [], client);

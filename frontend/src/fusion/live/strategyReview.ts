@@ -1,0 +1,70 @@
+import { Contract, ZeroAddress, type AbstractProvider } from "ethers";
+import type { StrategyDeployment } from "../../../../packages/fusion-read/src/indexDeployment";
+import { ALLOCATOR_ABI } from "../index/abi";
+import { strategyFeeQuote } from "../index/feePolicy";
+import type { IndexFeeQuote, IndexQuote, StrategyWeights } from "../index/types";
+import type { Address, BlockRef } from "./types";
+import { asAddress, hashValue, sameAddress } from "./units";
+
+export function validWeights(value: unknown): value is StrategyWeights {
+  return Array.isArray(value) && value.length === 5
+    && Array.from(value).every(bps => Number.isInteger(bps) && bps >= 0 && bps <= 10_000)
+    && value.reduce((sum, bps) => sum + bps, 0) === 10_000;
+}
+
+/** Calldata commits the limits. These additional terms let a reload verify the exact reviewed economics. */
+export interface StrategyReview {
+  kind: "create" | "deposit" | "redeem";
+  target: Address;
+  maxUsdc: bigint;
+  weights: StrategyWeights;
+  gross: bigint;
+  shares: bigint;
+  childTotal: bigint;
+  assetsHash: string;
+  feesHash: string;
+  quoteBlock: BlockRef;
+}
+
+export function strategyReview(q: IndexQuote): StrategyReview {
+  if (q.kind === "redeemInKind" || !q.fees?.strategy || !validWeights(q.fees.strategy.weights)
+    || !q.binding.scope || !q.binding.manifestHash)
+    throw new Error("Missing strategy fee review. Prepare the quote again.");
+  return {
+    kind: q.kind, target: q.to, maxUsdc: q.maxUsdc, weights: q.fees.strategy.weights, gross: q.fees.gross, shares: q.shares,
+    childTotal: q.nestedFees?.childTotal ?? 0n, feesHash: hashValue(q.fees), quoteBlock: q.binding.block,
+    assetsHash: hashValue([q.rows.map(row => row.token.address.toLowerCase()), q.rows.map(row => row.amount)]),
+  };
+}
+
+export async function readStrategyAllocator(provider: AbstractProvider, manifest: StrategyDeployment,
+  address: Address, vault: Contract, blockNumber: number) {
+  const at = { blockTag: blockNumber };
+  const target = asAddress(await vault.allocator(at));
+  if (target === ZeroAddress) throw new Error("Missing vault allocator.");
+  const allocator = new Contract(target, ALLOCATOR_ABI, provider);
+  const [owner, settlement, routeHash, weights] = await Promise.all([
+    allocator.vault(at), allocator.settlement(at), allocator.routeConfigHash(at),
+    Promise.all([0, 1, 2, 3, 4].map(async index => Number(await allocator.weights(index, at)))),
+  ]);
+  if (!sameAddress(owner, address) || !sameAddress(settlement, manifest.settlementToken)
+    || routeHash !== manifest.routeConfigHash || !validWeights(weights))
+    throw new Error("Vault allocator configuration mismatch.");
+  return { allocator, target, weights };
+}
+
+export async function previewStrategyFees(provider: AbstractProvider, manifest: StrategyDeployment, address: Address,
+  vault: Contract, blockNumber: number, gross: bigint, deposit: boolean, shares: bigint, finalExit: boolean,
+  config: { depositRate: bigint; withdrawalRate: bigint; accumulationBps: bigint }): Promise<IndexFeeQuote> {
+  const [{ weights }, [fee, amounts]] = await Promise.all([
+    readStrategyAllocator(provider, manifest, address, vault, blockNumber),
+    vault.previewAllocation(gross, deposit, shares, { blockTag: blockNumber }),
+  ]);
+  const expected = strategyFeeQuote(gross, deposit ? config.depositRate : config.withdrawalRate, weights, finalExit);
+  const legs = expected.strategy;
+  if (!legs || config.accumulationBps !== BigInt(weights[0]) || fee.totalFee !== expected.total
+    || fee.protocolFee !== expected.protocol || fee.creatorFee !== expected.creator || fee.accumulationFee !== expected.accumulation
+    || amounts[0] !== legs.avantis || amounts[1] !== legs.llp || amounts[2] !== legs.hlp)
+    throw new Error("Strategy fee preview differs from the vault allocation.");
+  return expected;
+}

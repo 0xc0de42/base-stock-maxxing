@@ -3,16 +3,17 @@ import type { CreateForm } from "../core";
 import { bpsText } from "../create/bps";
 import type { IndexClient } from "./client";
 import { DEFAULT_FEE_MIX, feeMixSplit } from "./feeMechanisms";
-import { vaultFeeQuote } from "./feePolicy";
-import type { IndexCreateInput, IndexQuote } from "./types";
+import { strategyFeeQuote, vaultFeeQuote } from "./feePolicy";
+import type { IndexCreateInput, IndexQuote, StrategyWeights } from "./types";
 
-/** Execution version 5 settles in USDC and charges its own entry and exit fees. Earlier versions charge none. */
-export const isFeeVault = (client: Pick<IndexClient, "manifest"> | undefined) => client?.manifest.executionVersion === 5;
+/** Both vault versions settle entry and exit fees in USDC. */
+export const isFeeVault = (client: Pick<IndexClient, "manifest"> | undefined) =>
+  client?.manifest.executionVersion === 5 || client?.manifest.executionVersion === 6;
 
 /** Lists cannot show a fee review, so they never buy from a fee vault factory directly. The vault page does. */
 export const needsFeeReview = (client: Pick<IndexClient, "manifest"> | undefined, factory: string | undefined) => {
   const manifest = client?.manifest;
-  if (!factory || manifest?.executionVersion !== 5) return false;
+  if (!factory || (manifest?.executionVersion !== 5 && manifest?.executionVersion !== 6)) return false;
   return [manifest, ...(manifest.previousVaultDeployments ?? [])].some(entry =>
     entry?.contracts.factory.toLowerCase() === factory.toLowerCase());
 };
@@ -36,6 +37,7 @@ export const VAULT_FEE_LIMITS: Record<VaultFeeRate, { minBps: number; maxBps: nu
 
 /** A percentage with at most two decimals, inside the field's limits. */
 export function vaultFeeBps(field: VaultFeeRate, text: string): Option<number> {
+  if (typeof text !== "string") return none();
   const match = /^(\d{1,3})(?:\.(\d{1,2}))?$/.exec(text.trim());
   if (!match) return none();
   const bps = Number(match[1]) * 100 + Number((match[2] ?? "").padEnd(2, "0"));
@@ -43,18 +45,18 @@ export function vaultFeeBps(field: VaultFeeRate, text: string): Option<number> {
   return bps >= minBps && bps <= maxBps ? some(bps) : none();
 }
 
-/** The contract input. Only the basket accumulation weight reaches the vault; the rest of the mix is the creator claim. */
-export function vaultFeeInput(form: VaultFeeForm): Result<VaultFeeInput, "INVALID_VAULT_FEES"> {
+/** V5 takes just the accumulation percentage. V6 also requires every allocator weight. */
+export function vaultFeeInput(form: VaultFeeForm, executionVersion = 5): Result<VaultFeeInput, "INVALID_VAULT_FEES"> {
   const deposit = vaultFeeBps("buyTax", form.buyTax);
   const withdrawal = vaultFeeBps("sellTax", form.sellTax);
-  const split = form.feeMix ? feeMixSplit(form.feeMix) : undefined;
+  const split = form.feeMix ? feeMixSplit(form.feeMix, executionVersion) : undefined;
   if (deposit.kind === "none" || withdrawal.kind === "none" || split?.kind !== "ok") return err("INVALID_VAULT_FEES");
   return ok({ depositPercent: bpsText(deposit.value), withdrawalPercent: bpsText(withdrawal.value),
-    accumulationPercent: bpsText(split.value.accumulationBps) });
+    accumulationPercent: bpsText(split.value.accumulationBps), ...(split.value.weights && { weights: split.value.weights }) });
 }
 
-
 /** Illustrates the launch settings on a round amount. Reviews always use the fees in the prepared quote. */
-export function vaultFeeExample(rateBps: number, accumulationBps: number, gross: bigint): VaultFeeQuote {
-  return vaultFeeQuote(gross, BigInt(rateBps) * 10_000n, BigInt(accumulationBps));
+export function vaultFeeExample(rateBps: number, split: number | StrategyWeights, gross: bigint): VaultFeeQuote {
+  const rate = BigInt(rateBps) * 10_000n;
+  return typeof split === "number" ? vaultFeeQuote(gross, rate, BigInt(split)) : strategyFeeQuote(gross, rate, split);
 }

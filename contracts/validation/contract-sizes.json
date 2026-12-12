@@ -63,7 +63,7 @@
       "runtimeLimit": 24576,
       "initCodeLimit": 49152,
       "runtimeHeadroom": 7306,
-      "sourceSha256": "3793ed5f3e4432c2d5c13587084a48dd5de9a295cde4ea8b55b66398c9c37853"
+      "sourceSha256": "1cf5f2009649fadd6d4a3ed1d899b5372a867226b4bc1ba93642c46187e40cba"
     },
     {
       "contract": "ClankerVaultFactory",
@@ -134,6 +134,56 @@
       "initCodeLimit": 49152,
       "runtimeHeadroom": 21559,
       "sourceSha256": "df8e4bd50beb8f371e6ffabe5367c6500ddba673dd5b07bf7bb3b1adb58d7320"
+    },
+    {
+      "contract": "FusionStrategyFactory",
+      "source": "contracts/vault/FusionStrategyFactory.sol",
+      "runtimeBytes": 21119,
+      "initCodeBytes": 43491,
+      "runtimeLimit": 24576,
+      "initCodeLimit": 49152,
+      "runtimeHeadroom": 3457,
+      "sourceSha256": "4925b735c27ebcc7e566edf796af1ddc34997b5a3cf1896a3e5f6c9d58f0ae0e"
+    },
+    {
+      "contract": "FusionStrategyVault",
+      "source": "contracts/vault/FusionStrategyVault.sol",
+      "runtimeBytes": 19856,
+      "initCodeBytes": 21386,
+      "runtimeLimit": 24576,
+      "initCodeLimit": 49152,
+      "runtimeHeadroom": 4720,
+      "sourceSha256": "2117ff78aa8db283978d7c3805dc2649aa7faf751972a3d9c5c065f5acaf8f1c"
+    },
+    {
+      "contract": "FusionFeeAllocator",
+      "source": "contracts/vault/FusionFeeAllocator.sol",
+      "runtimeBytes": 5960,
+      "initCodeBytes": 16990,
+      "runtimeLimit": 24576,
+      "initCodeLimit": 49152,
+      "runtimeHeadroom": 18616,
+      "sourceSha256": "d469610412f1811941990601378f8fa15eb807347ea40b3d31fdd7b72b4983ae"
+    },
+    {
+      "contract": "AvantisStrategy",
+      "source": "contracts/vault/AvantisStrategy.sol",
+      "runtimeBytes": 4415,
+      "initCodeBytes": 5211,
+      "runtimeLimit": 24576,
+      "initCodeLimit": 49152,
+      "runtimeHeadroom": 20161,
+      "sourceSha256": "05cd21a1393dc7ed12b979392c4542ce2d76843f1b5ff4a6ec7b7d92572a549a"
+    },
+    {
+      "contract": "CctpUsdcDispatcher",
+      "source": "contracts/vault/CctpUsdcDispatcher.sol",
+      "runtimeBytes": 3188,
+      "initCodeBytes": 3705,
+      "runtimeLimit": 24576,
+      "initCodeLimit": 49152,
+      "runtimeHeadroom": 21388,
+      "sourceSha256": "7ee6a5e8c8be5073f3470936b4a5bca9e8692cb4b1a83d587944b4e1098d22f0"
     },
     {
       "contract": "ClankerFeeRecipient",

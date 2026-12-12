@@ -1,3 +1,6 @@
+import { hashSchema } from "@fusion/catalog-contracts";
+import type { JsonRpcProvider } from "ethers";
+import { z } from "zod";
 import { baseFork } from "../../../packages/fusion-read/src/baseFork";
 
 // The Base snapshot predates the local vault deployment. Its hash and number
@@ -5,3 +8,12 @@ import { baseFork } from "../../../packages/fusion-read/src/baseFork";
 const fork = baseFork();
 export const indexedFork = { number: fork.blockNumber, hash: fork.blockHash };
 export const indexedForkBlock = { number: String(indexedFork.number), hash: indexedFork.hash };
+
+export const strategyRpc = "http://127.0.0.1:18546";
+const metadata = z.object({ chainId: z.literal(31337), instanceId: hashSchema });
+export async function matchesStrategyInstance(provider: JsonRpcProvider, instance?: string): Promise<boolean> {
+  if (instance === undefined) return true;
+  const response: unknown = await provider.send("anvil_metadata", []);
+  const parsed = metadata.safeParse(response);
+  return parsed.success && parsed.data.instanceId.toLowerCase() === instance;
+}

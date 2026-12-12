@@ -1,17 +1,19 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { id, Interface, toQuantity } from "ethers";
+import { AbiCoder, id, Interface, keccak256, toQuantity } from "ethers";
+import { STRATEGY_FACTORY_ABI, STRATEGY_ROUTES } from "../../../packages/fusion-read/src/indexAbi.ts";
 import fork from "../../../contracts/config/base-fork.json" with { type: "json" };
-import { repair } from "../../../scripts/demo/approval-repair.cts";
+import { repair, repairCli } from "../../../scripts/demo/approval-repair.cts";
 import { GET } from "../../../frontend/app/api/local-approval-repair/route.ts";
 
 const sender = "0x" + "1".repeat(40);
 const factory = "0x" + "2".repeat(40);
 const hash = id("approval");
 const rpc = "http://127.0.0.1:12345";
+const browserRpc = "http://127.0.0.1:18546";
 const args = ["--drop", hash, sender, "24"];
 const deploymentBlock = fork.blockNumber + 1;
 const head = { number: toQuantity(deploymentBlock + 1), hash: id("head") };
@@ -21,6 +23,8 @@ const manifest = { schemaVersion: 1, chainId: 31337, issuanceModel: "clanker-vau
 const input = new Interface(["function approve(address,uint256)"]).encodeFunctionData("approve", [factory, 5_000_000n]);
 const tx = { hash, from: sender, nonce: "0x18", value: "0x0", chainId: "0x7a69", to: fork.settlementToken,
   input, blockNumber: null, blockHash: null };
+const strategy = new Interface(STRATEGY_FACTORY_ABI);
+const routes = [sender, factory, sender, factory, sender, factory, [10, 10, 10], [100, 100, 100], [0, 0]];
 
 function request(host = "localhost:3000", site = "same-origin", query: string = hash) {
   return new Request("http://" + host + "/api/local-approval-repair?hash=" + query, {
@@ -28,25 +32,28 @@ function request(host = "localhost:3000", site = "same-origin", query: string = 
   });
 }
 
-async function fixture(t: TestContext) {
-  const directory = await mkdtemp(join(tmpdir(), "approval-"));
+async function fixture(t: TestContext, endpoint = rpc) {
+  const root = await mkdtemp(join(tmpdir(), "approval-"));
+  const directory = endpoint === browserRpc ? join(root, "test-results/v6-browser") : root;
+  if (directory !== root) await mkdir(directory, { recursive: true });
   const deployment = join(directory, "indexed.json");
   const file = join(directory, "approval-removal-" + hash + ".json");
   await writeFile(deployment, JSON.stringify(manifest));
   const previous = process.env;
-  process.env = { ...previous, DEMO_STATE_DIR: directory, FUSION_DEPLOYMENT_FILE: deployment, BASE_RPC_URL: rpc };
+  process.env = { ...previous, DEMO_STATE_DIR: directory, FUSION_DEPLOYMENT_FILE: deployment, BASE_RPC_URL: endpoint };
+  delete process.env.FUSION_BASE_FORK_FILE;
   t.after(async () => {
     process.env = previous;
-    await rm(directory, { recursive: true, force: true });
+    await rm(root, { recursive: true, force: true });
   });
 
-  const state = { present: true, inspections: 0 };
+  const state = { present: true, inspections: 0, version: 5 };
   const changes = new Map<number, Record<string, unknown>>();
   const senderDrops: unknown[] = [];
   const overrides: Record<string, unknown> = {};
   const drops: unknown[] = [];
   t.mock.method(globalThis, "fetch", async (url: string, options: RequestInit) => {
-    assert.equal(url, rpc);
+    assert.equal(url, endpoint);
     const { method, params } = JSON.parse(String(options.body));
     if (method === "eth_chainId") state.inspections++;
     const { present, inspections } = state;
@@ -59,6 +66,9 @@ async function fixture(t: TestContext) {
       [advancedHead.number]: advancedHead,
     };
     const results: Record<string, unknown> = {
+      eth_call: method !== "eth_call" ? undefined : params[0].data === strategy.encodeFunctionData("executionVersion")
+        ? strategy.encodeFunctionResult("executionVersion", [state.version])
+        : strategy.encodeFunctionResult("routeConfig", [routes]),
       eth_chainId: "0x7a69", anvil_nodeInfo: { forkConfig: { forkBlockNumber: fork.blockNumber } },
       eth_getBlockByNumber: blocks[params[0]],
       eth_getCode: "0x1234", eth_getTransactionCount: params[1] === head.number ? change?.pinnedNonce ?? "0x1" : "0x1",
@@ -79,8 +89,61 @@ async function fixture(t: TestContext) {
     return Response.json({ jsonrpc: "2.0", id: 1, result: results[method] });
   });
 
-  return { directory, file, state, overrides, changes, drops, senderDrops };
+  return { root, directory, file, state, overrides, changes, drops, senderDrops };
 }
+
+test("V6 local approval repair checks the factory version and exact route hash before releasing the operation", async t => {
+  const { root, directory, file, state, drops } = await fixture(t, browserRpc);
+  const path = join(directory, "manifest.json");
+  const pinPath = join(directory, "base-pin.json");
+  const pin = { chainId: 8453, blockNumber: fork.blockNumber, blockHash: fork.blockHash };
+  const env = { DISPOSABLE_VAULT_FORK: "1" };
+  const run = (overrides: NodeJS.ProcessEnv = {}) => repairCli(["--v6", ...args], { ...env, ...overrides }, root);
+  process.env.FUSION_DEPLOYMENT_FILE = path;
+  process.env.FUSION_BASE_FORK_FILE = pinPath;
+  const routeConfigHash = keccak256(AbiCoder.defaultAbiCoder().encode(["address", STRATEGY_ROUTES], [fork.settlementToken, routes]));
+  const deployment = { ...manifest, executionVersion: 6, routePolicyVersion: 1, preview: sender, routeConfigHash };
+  // A valid indexed.json is deliberately present. No V6 failure may select it.
+  assert.deepEqual(await repairCli(args, { ...env, DEMO_STATE_DIR: directory, LOCAL_BASE_RPC_URL: browserRpc }, root),
+    { kind: "error", error: "WRONG_BROWSER_FIXTURE" });
+  assert.deepEqual(await run(), { kind: "error", error: "DEPLOYMENT_UNAVAILABLE" });
+  await writeFile(path, JSON.stringify(manifest));
+  assert.deepEqual(await run(), { kind: "error", error: "WRONG_BROWSER_FIXTURE" });
+  await writeFile(path, JSON.stringify(deployment));
+  assert.deepEqual(await run(), { kind: "error", error: "WRONG_PIN" });
+  await writeFile(pinPath, JSON.stringify({ ...pin, blockHash: id("other fork") }));
+  assert.deepEqual(await run(), { kind: "error", error: "WRONG_PIN" });
+  await writeFile(pinPath, JSON.stringify(pin));
+  for (const override of [
+    { DISPOSABLE_VAULT_FORK: "0" }, { LOCAL_BASE_RPC_URL: "http://127.0.0.1:8545" },
+    { LOCAL_BASE_RPC_URL: "http://127.0.0.1:18545" }, { DEMO_STATE_DIR: "/demo" },
+    { FUSION_DEPLOYMENT_FILE: join(directory, "indexed.json") }, { FUSION_BASE_FORK_FILE: "/demo/fork.json" },
+  ]) assert.deepEqual(await run(override), { kind: "error", error: "WRONG_BROWSER_FIXTURE" });
+  assert.equal(state.inspections, 0);
+  assert.deepEqual(await run(), { kind: "error", error: "WRONG_FORK" });
+  state.version = 6;
+  await writeFile(path, JSON.stringify({ ...deployment, routeConfigHash: id("wrong routes") }));
+  assert.deepEqual(await run(), { kind: "error", error: "WRONG_FORK" });
+  assert.deepEqual(drops, []);
+  await writeFile(path, JSON.stringify(deployment));
+  const result = await run();
+  assert.equal(result.kind, "ok");
+  assert.deepEqual(JSON.parse(await readFile(file, "utf8")), result.value);
+  assert.deepEqual(drops, [[hash]]);
+  assert.deepEqual(await (await GET(request("localhost:3100"))).json(), result.value);
+  for (const key of ["DEMO_STATE_DIR", "FUSION_BASE_FORK_FILE"]) {
+    const previous = process.env;
+    process.env = { ...previous };
+    delete process.env[key];
+    assert.equal((await GET(request("localhost:3100"))).status, 409);
+    process.env = previous;
+  }
+  await writeFile(path, JSON.stringify(manifest));
+  assert.equal((await GET(request("localhost:3100"))).status, 409);
+  await writeFile(path, JSON.stringify(deployment));
+  state.version = 5;
+  assert.equal((await GET(request("localhost:3100"))).status, 409);
+});
 
 test("only exact queued removals produce evidence and each same-origin GET independently rechecks the fork", async t => {
   const { directory, file, state, overrides, drops, senderDrops } = await fixture(t);
@@ -103,7 +166,9 @@ test("only exact queued removals produce evidence and each same-origin GET indep
   }
   assert.deepEqual(drops, []);
 
-  const result = await repair(args, directory, rpc);
+  const result = await repairCli(args, {
+    DEMO_STATE_DIR: directory, LOCAL_BASE_RPC_URL: rpc, FUSION_DEPLOYMENT_FILE: join(directory, "deployment.json"),
+  });
   assert.equal(result.kind, "ok");
   assert.deepEqual(JSON.parse(await readFile(file, "utf8")), result.value);
   const response = await GET(request("127.0.0.1:3000"));

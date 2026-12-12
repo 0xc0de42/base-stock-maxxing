@@ -1,0 +1,87 @@
+# Separate, disposable browser fixture. Do not overlay the V5 preset.
+name: fusion-v6-browser
+
+x-app: &app
+  image: fusion-demo:v6-browser
+  build:
+    context: ..
+    dockerfile: docker/Dockerfile
+  init: true
+  network_mode: service:anvil
+
+x-environment: &environment
+  FUSION_DEPLOYMENT_FILE: /fixture/manifest.json
+  FUSION_BASE_FORK_FILE: /fixture/base-pin.json
+  LOCAL_BASE_RPC_URL: http://127.0.0.1:18546
+  FUSION_IDENTITY_ORIGIN: http://127.0.0.1:3100
+  CATALOG_PORT: "3101"
+
+services:
+  anvil:
+    image: ghcr.io/foundry-rs/foundry:v1.5.1@sha256:3a70bfa9bd2c732a767bb60d12c8770b40e8f9b6cca28efc4b12b1be81c7f28e
+    entrypoint: /base-anvil
+    command:
+      - --base
+      - --quiet
+      - --host=0.0.0.0
+      - --port=18546
+      - --chain-id=31337
+      - --accounts=20
+      - --fork-url=https://mainnet.base.org
+      - --fork-block-number=68001374
+      - --retries=5
+      - --fork-retry-backoff=1000
+      - --preserve-historical-states
+    ports:
+      - "127.0.0.1:18546:18546"
+      - "127.0.0.1:3100:3100"
+    volumes:
+      - ../.demo-local/base-foundry/anvil:/base-anvil:ro
+      - /etc/ssl/certs/ca-certificates.crt:/etc/ssl/certs/ca-certificates.crt:ro
+    healthcheck:
+      test: ["CMD", "cast", "chain-id", "--rpc-url", "http://127.0.0.1:18546"]
+      interval: 5s
+      timeout: 10s
+      retries: 12
+
+  backend:
+    <<: *app
+    command: ["node", "/app/backend/dist/server.cjs"]
+    environment:
+      <<: *environment
+      FUSION_IDENTITY_DIRECTORY: /app/frontend/.fusion-metadata
+    volumes:
+      - ../test-results/v6-browser:/fixture:ro
+      - metadata:/app/frontend/.fusion-metadata:ro
+    depends_on:
+      anvil:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "/app/scripts/demo/runtime.cts", "health-backend"]
+      interval: 5s
+      timeout: 10s
+      retries: 12
+
+  frontend:
+    <<: *app
+    environment:
+      <<: *environment
+      DEMO_STATE_DIR: /fixture
+      BASE_RPC_URL: http://127.0.0.1:18546
+      CATALOG_BACKEND_URL: http://127.0.0.1:3101
+      FRONTEND_URL: http://127.0.0.1:3100
+      PORT: "3100"
+      RPC_REQUEST_TIMEOUT_MS: "25000"
+    volumes:
+      - ../test-results/v6-browser:/fixture:ro
+      - metadata:/app/frontend/.fusion-metadata
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "/app/scripts/demo/runtime.cts", "health-frontend"]
+      interval: 5s
+      timeout: 30s
+      retries: 12
+volumes:
+  metadata:

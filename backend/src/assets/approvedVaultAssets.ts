@@ -3,6 +3,7 @@ import { assetRowSchema, none, type AssetRow, type ExecutionContext } from "@fus
 import { localV3Markets, localV4Markets } from "../../../packages/catalog-domain/src/local-clanker-markets";
 import { BASE_CLANKER_DEPLOYMENTS } from "../../../packages/catalog-domain/src/clanker-deployments";
 import { INDEX_ERC20_ABI, INDEX_FACTORY_ABI } from "../../../packages/fusion-read/src/indexAbi";
+import { verifyStrategyWiring } from "../../../packages/fusion-read/src/strategyWiring";
 import type { DepositDeployment } from "./deployment";
 import { missing } from "./normalize";
 
@@ -12,7 +13,7 @@ const routerAbi = ["function settlementToken() view returns(address)", "function
   "function assetKind(address) view returns(uint8)"];
 
 /** Identity-only discovery for configured Clanker routes beyond the provider's ranked window. */
-export function approvedVaultClankerAssets(manifest: Extract<DepositDeployment, { executionVersion: 5 }>,
+export function approvedVaultClankerAssets(manifest: Extract<DepositDeployment, { issuanceModel: "clanker-vault" }>,
   execution: ExecutionContext, provider: AbstractProvider) {
   const { settlementToken, contracts } = manifest;
   const deploymentId = contracts.factory.toLowerCase();
@@ -26,12 +27,18 @@ export function approvedVaultClankerAssets(manifest: Extract<DepositDeployment, 
     const at = { blockTag: head.number };
     const factory = new Contract(contracts.factory, INDEX_FACTORY_ABI, provider);
     const router = new Contract(contracts.executor, routerAbi, provider);
-    const [model, version, executor, settlement, issuer] = await Promise.all([
-      factory.issuanceModel(at), factory.executionVersion(at), factory.executor(at),
-      router.settlementToken(at), router.nativeFactory(at),
-    ]);
-    if (model !== "clanker-vault" || version !== 5n || executor.toLowerCase() !== contracts.executor.toLowerCase()
-      || settlement.toLowerCase() !== settlementToken.toLowerCase() || issuer.toLowerCase() !== v5Factory.toLowerCase()) return [];
+    if (manifest.executionVersion === 6) {
+      if (execution.kind !== "fork" || execution.chainId !== manifest.chainId) return [];
+      await verifyStrategyWiring(provider, manifest, head.number);
+    } else {
+      const [model, version, executor, settlement] = await Promise.all([
+        factory.issuanceModel(at), factory.executionVersion(at), factory.executor(at), router.settlementToken(at),
+      ]);
+      if (model !== manifest.issuanceModel || version !== BigInt(manifest.executionVersion) ||
+          executor.toLowerCase() !== contracts.executor.toLowerCase() ||
+          settlement.toLowerCase() !== settlementToken.toLowerCase()) return [];
+    }
+    if ((await router.nativeFactory(at)).toLowerCase() !== v5Factory.toLowerCase()) return [];
     const native = new Contract(v5Factory, ["function isLaunchToken(address) view returns(bool)"], provider);
     const rows = await Promise.allSettled(selected.map(async asset => {
       const kind: unknown = await router.assetKind(asset, at);

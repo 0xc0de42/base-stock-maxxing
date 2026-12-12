@@ -19,13 +19,21 @@ import { R_PANEL } from "../ui/tokens";
 import type { IndexClient } from "./client";
 import type { IndexQuote } from "./types";
 import { INDEX_VAULT_ABI } from "./abi";
-import { NestedVaultFeeNote, VaultFeeBreakdown } from "./VaultFeeBreakdown";
-import { isFeeVault } from "./vaultFees";
+import { NestedVaultFeeNote, StrategyFeeDisclosure, VaultFeeBreakdown } from "./VaultFeeBreakdown";
+import { isFeeVault, type VaultFeeQuote } from "./vaultFees";
+import { validWeights } from "../live/strategyReview";
+import messages from "../i18n.json";
 
 const panel = `${R_PANEL} border border-white/[0.08] bg-[#0A0C0B] p-4 sm:p-5`;
 const field = "mt-2 h-11 w-full border border-white/15 bg-[#0A0C0B] px-3 font-mono text-sm text-white outline-none focus:border-[var(--fusion-accent,#D0FF00)]/70 disabled:opacity-50";
 const caption = "font-mono text-[11px] font-bold uppercase tracking-wider text-[#9BA19A]";
 const vaultInterface = new Interface(INDEX_VAULT_ABI);
+/** The client checks a version 6 quote against the vault's allocator. The amounts shown must also add up to its fee. */
+function strategyFeesComplete(fees: VaultFeeQuote | undefined): boolean {
+  if (!fees?.strategy || !validWeights(fees.strategy.weights)) return false;
+  const { avantis, llp, hlp } = fees.strategy;
+  return fees.protocol + fees.creator + fees.accumulation + avantis + llp + hlp === fees.total;
+}
 interface ActionCopy { tab: string; amount: string; amountLabel: string; confirm: string; note: string }
 const DEPOSIT_COPY: Record<"deposit" | "redeem", ActionCopy> = {
   deposit: { tab: "Deposit", amount: "USDC amount (maximum)", amountLabel: "Deposit USDC amount", confirm: "Confirm deposit",
@@ -33,7 +41,7 @@ const DEPOSIT_COPY: Record<"deposit" | "redeem", ActionCopy> = {
   redeem: { tab: "Redeem", amount: "Shares to redeem", amountLabel: "Shares to redeem", confirm: "Confirm redemption",
     note: "Redeemed shares are burned. Execution fees and slippage affect USDC received." },
 };
-/** Version 5 settles both directions in USDC and charges the vault's own fee on each. */
+/** Fee vaults settle both directions in USDC and charge the vault's own fee on each. */
 const FEE_VAULT_COPY: typeof DEPOSIT_COPY = {
   deposit: { tab: "Buy with USDC", amount: "USDC to spend (maximum, fee included)", amountLabel: "USDC to spend", confirm: "Confirm buy",
     note: "The buy fee comes out of your USDC. The rest buys proportional backing and mints your shares. Unspent USDC is returned." },
@@ -57,6 +65,7 @@ export function OriginalIndexDetail({ client, snapshot, market, account: wallet,
   const { vault, token } = market;
   const mark = marketMark(snapshot, market);
   const feeVault = isFeeVault(client);
+  const strategyVault = client.manifest.executionVersion === 6;
   const retainedFees = market.valuation?.strategyCashQuote ?? 0n;
   const walletMatches = wallet?.toLowerCase() === snapshot.account?.toLowerCase();
   const account = walletMatches ? wallet : undefined;
@@ -66,6 +75,9 @@ export function OriginalIndexDetail({ client, snapshot, market, account: wallet,
   const [amount, setAmount] = useState("100"), [slippage, setSlippage] = useState("1");
   const [quote, setQuote] = useState<IndexQuote>(), [busy, setBusy] = useState(false);
   const generation = useRef(0), lock = useRef(false);
+  // A fee vault quote can be signed only after its actual fees, including any strategy credits, have been shown.
+  const reviewedFees = strategyVault && !strategyFeesComplete(quote?.fees) ? undefined : quote?.fees;
+  const feesMissing = feeVault && !!quote && !reviewedFees;
   // New heads update the display without replacing the user's reviewed transaction.
   useEffect(() => {
     setQuote(undefined);
@@ -82,7 +94,7 @@ export function OriginalIndexDetail({ client, snapshot, market, account: wallet,
     finally { lock.current = false; setBusy(false); }
   };
   const execute = async () => {
-    if (!quote || !account || wrongNetwork || lock.current) return;
+    if (!quote || feesMissing || !account || wrongNetwork || lock.current) return;
     lock.current = true; setBusy(true); setError("");
     try {
       const active = await session();
@@ -94,8 +106,6 @@ export function OriginalIndexDetail({ client, snapshot, market, account: wallet,
   };
   const side = mode === "deposit" ? "deposit" : "redeem";
   const copy = feeVault ? FEE_VAULT_COPY : DEPOSIT_COPY;
-  // A version 5 quote can be signed only after its actual fees have been shown.
-  const feesMissing = feeVault && !!quote && !quote.fees;
   const minReturn = quote?.kind === "redeem" ? vaultInterface.decodeFunctionData("redeemQuote", quote.data).minQuote as bigint : undefined;
   const setAction = (next: typeof mode) => { setMode(next); setAmount(next === "deposit" ? "100" : formatTokenAmount(userShares ?? 0n, token.decimals)); setError(""); setProgress(""); };
   const usdc = (raw?: bigint, up = false, places?: number) => <Amount raw={raw} token={snapshot.quote} up={up} places={places} />;
@@ -136,8 +146,8 @@ export function OriginalIndexDetail({ client, snapshot, market, account: wallet,
             <label className="mt-5 block text-xs text-[#9BA19A]">{copy[side].amount}
               <input aria-label={copy[side].amountLabel} value={amount} inputMode="decimal" disabled={busy} onChange={e => setAmount(e.target.value)} className={field} /></label>
             {mode !== "redeemInKind" && <label className="mt-4 block text-xs text-[#9BA19A]">Slippage (%)<input aria-label="Action slippage percent" inputMode="decimal" className={field} value={slippage} disabled={busy} onChange={e => setSlippage(e.target.value)} /></label>}
-            {quote?.fees && quote.kind !== "redeemInKind" && <div className="mt-5 space-y-3"><VaultFeeBreakdown kind={quote.kind} fees={quote.fees} /><NestedVaultFeeNote quote={quote} /></div>}
-            {feesMissing && <p role="alert" className="mt-4 text-xs text-[#F0B90B]">This quote has no fee breakdown. Change the amount or slippage to request a new quote.</p>}
+            {quote && reviewedFees && quote.kind !== "redeemInKind" && <div className="mt-5 space-y-3"><VaultFeeBreakdown kind={quote.kind} fees={reviewedFees} /><NestedVaultFeeNote quote={quote} />{strategyVault && <StrategyFeeDisclosure />}</div>}
+            {feesMissing && <p role="alert" className="mt-4 text-xs text-[#F0B90B]">{strategyVault ? messages.en["vaultFee.v6.tradeMismatch"] : "This quote has no fee breakdown. Change the amount or slippage to request a new quote."}</p>}
             {quote && <dl className="mt-5 space-y-3 border-t border-white/[0.08] pt-4 text-xs">
               {!feeVault && <div className="flex justify-between gap-3"><dt className="text-[#9BA19A]">{mode === "deposit" ? "Estimated purchase" : "Estimated return"}</dt><dd className="font-mono">{mode === "redeemInKind" ? "Basket assets" : usdc(quote.estimatedUsdc)}</dd></div>}
               {mode === "deposit" && <div className="flex justify-between gap-3"><dt className="text-[#9BA19A]">Maximum spend</dt><dd className="font-mono">{usdc(quote.maxUsdc, true)}</dd></div>}
