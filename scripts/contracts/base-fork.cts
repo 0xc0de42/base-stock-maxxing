@@ -13,7 +13,7 @@ import type {
 type Getter = [string, string, unknown, string[]?];
 const fork = require("../../contracts/config/base-fork.json");
 const stable = require("../../frontend/config/base-usdt-route.json");
-import { BASE, reviewedHooks } from "./deployment-policy.cts";
+import { reviewedHooks } from "./deployment-policy.cts";
 
 function expect(label: string, actual: unknown, expected: unknown) {
   if (String(actual).toLowerCase() !== String(expected).toLowerCase()) {
@@ -225,18 +225,9 @@ async function verifyFusion(
     ["nativeFactory", "address", native.factory],
     ["nativeHook", "address", native.hook],
     ["poolManager", "address", native.poolManager],
+    ["nativeFeeEscrow", "address", native.feeEscrow],
+    ["nativeBuyAdapter", "address", native.buyAdapter],
   ];
-  if (manifest.venue === "clanker")
-    nativeBindings.push(
-      ["nativeFeeEscrow", "address", native.feeEscrow],
-      ["nativeBuyAdapter", "address", native.buyAdapter],
-    );
-  else
-    nativeBindings.push(
-      ["fusionFactory", "address", factory],
-      ["feeLedger", "address", native.ledger],
-      ["launchpadId", "uint64", manifest.launchpadId],
-    );
   await checkGetters(
     provider,
     "Fusion native adapter",

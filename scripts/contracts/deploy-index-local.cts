@@ -110,7 +110,6 @@ async function main() {
         },
       },
       { address: "0x9Cb41FD9dC6891BAe8187029461bfAADF6CC0C69", label: "NOICE" },
-      { address: "0x7da8dE695e6fC0A8e53e764108f613896912E9B2", label: "PINKY" },
     ],
     fork: {
       chainId: fork.upstreamChainId,

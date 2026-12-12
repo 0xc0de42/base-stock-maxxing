@@ -118,7 +118,6 @@ async function main() {
           ).launchSupply();
     if (maxSupply < 1000n * 10n ** 18n || maxSupply > 10n ** 33n)
       throw new Error("maxSupply outside supported range.");
-    const launchpadId = undefined;
     const block = await provider.getBlock("latest");
     const decimals = await new Contract(
       settlementToken,
@@ -130,7 +129,6 @@ async function main() {
       venue,
       settlementToken,
       maxSupply,
-      launchpadId,
       Number(decimals),
       present(block).number,
     );
@@ -242,7 +240,6 @@ async function main() {
       maxSupply,
       referenceFee,
       hooks,
-      launchpadId,
       { usdt: true, quickBuy: true },
       executionVersion,
     );
@@ -258,7 +255,6 @@ async function main() {
       native,
       allowedHooks: hooks,
       referenceFee,
-      launchpadId,
       fork: {
         chainId: fork.upstreamChainId,
         blockNumber: fork.blockNumber,

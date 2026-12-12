@@ -113,9 +113,6 @@ function normalizeDeployment(raw: unknown) {
   for (const key of [
     "factory",
     "hook",
-    "ledger",
-    "settings",
-    "registry",
     "poolManager",
     "manager",
     "buyAdapter",
@@ -123,9 +120,7 @@ function normalizeDeployment(raw: unknown) {
     "escrow",
   ])
     if (rawNative[key]) native[key] = address(rawNative[key]);
-  for (const key of venue === "clanker"
-    ? ["factory", "hook", "poolManager", "buyAdapter", "feeEscrow"]
-    : ["factory", "hook", "poolManager", "ledger", "settings", "registry"])
+  for (const key of ["factory", "hook", "poolManager", "buyAdapter", "feeEscrow"])
     if (!native[key]) throw new Error(`Missing native ${venue} ${key}.`);
   if (
     !Array.isArray(input.allowedHooks) ||
@@ -185,26 +180,6 @@ function mergeDeployment(
     throw new Error(
       `Venue ${deployment.venue} is already configured. Review it and pass --replace to replace only that venue.`,
     );
-  for (const [venue, value] of Object.entries(deployments)) {
-    if (venue === deployment.venue) continue;
-    const current = object(value);
-    if (current.venue !== venue || current.chainId !== deployment.chainId)
-      throw new Error(
-        "Both active deployments must use the same chain. Use --out for a separate standalone configuration.",
-      );
-    if (
-      String(object(current.contracts).factory).toLowerCase() ===
-      deployment.contracts.factory.toLowerCase()
-    )
-      throw new Error("Each venue requires its own factory.");
-    if (
-      String(current.settlementToken).toLowerCase() !==
-      deployment.settlementToken.toLowerCase()
-    )
-      throw new Error(
-        "Both active deployments must use the same settlement token. Use --out for a separate standalone configuration.",
-      );
-  }
   deployments[deployment.venue] = deployment;
   const defaultVenue = makeDefault
     ? deployment.venue
@@ -226,7 +201,7 @@ function main(argv = process.argv.slice(2)) {
   });
   if (values.help) {
     console.log(
-      "Usage: npm run import:deployment -- completed-deployment.json [--replace] [--default] [--out reviewed-bundle.json]\nMerges confirmed native venues in frontend/config/deployment.json. Both venues must share chain and settlement. --replace replaces that venue only; --default makes it the selected venue. No RPC or broadcast.",
+      "Usage: npm run import:deployment -- completed-deployment.json [--replace] [--default] [--out reviewed-bundle.json]\nImports a confirmed Clanker deployment into frontend/config/deployment.json. --replace replaces the selected deployment. No RPC or broadcast.",
     );
     return;
   }
@@ -244,7 +219,7 @@ function main(argv = process.argv.slice(2)) {
       ? alternate
       : active;
   fs.mkdirSync(path.dirname(destination), { recursive: true });
-  // Serialize read-modify-rename so simultaneous imports cannot drop another venue.
+  // Serialize read-modify-rename so simultaneous imports cannot overwrite each other.
   const lock = destination + ".lock";
   let handle;
   try {
@@ -271,7 +246,7 @@ function main(argv = process.argv.slice(2)) {
     if (existing && "issuanceModel" in existing) {
       if (!values.replace)
         throw new Error(
-          "Deposit model currently selected. Use --out for a separate configuration or --replace to select native venues.",
+          "Deposit model currently selected. Use --out for a separate configuration or --replace to select Clanker.",
         );
       existing = undefined;
     } else if (existing && VENUES.includes(existing.venue)) {

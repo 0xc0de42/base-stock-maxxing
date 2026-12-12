@@ -1,6 +1,6 @@
 # Fusion contracts on Base
 
-The native factory launches backed portfolios through Clanker v5 and binds its adapter, vault implementation, executor and inventory. Bankr launch contracts are retired; existing position read/redemption compatibility remains in application adapters. The deposit-index factory issues proportional vault shares. Its deployment and accounting are described in the [deposit-index refactor](../docs/architecture/DEPOSIT-INDEX.md).
+The native factory launches backed portfolios through Clanker v5 and binds its adapter, vault implementation, executor and inventory. See the [native deployment policy](../docs/architecture/clanker-only-launches.md). The deposit-index factory issues proportional vault shares. Its deployment and accounting are described in the [deposit-index refactor](../docs/architecture/DEPOSIT-INDEX.md).
 
 ## Native portfolio accounting
 
@@ -31,16 +31,16 @@ Tests use real upstream Uniswap PoolManager and v3 artifacts for execution/custo
 
 ## Deployment plan
 
-Set the deployer, settlement asset, cap and reference fee tier in `config/deploy.example.json` for Clanker. Bankr deployment configurations are rejected. [Legacy Bankr position compatibility](docs/BANKR.md) The example settlement asset is Base USDC; raw units must match the actual asset. Native dependencies are pinned to reviewed Base addresses.
+Set the deployer, settlement asset, cap and reference fee tier in `config/deploy.example.json` for Clanker. The example settlement asset is Base USDC; raw units must match the actual asset. Native dependencies are pinned to reviewed Base addresses.
 
-Set `executionVersion: 2` in the deployment JSON to deploy `FusionExecutor` with typed V3/V4 basket routes. Omitting it preserves the legacy V4 executor. V3 paths support direct USDC pools or one intermediate WETH hop; each stored path uses a single protocol. Existing vault executors are immutable, so the new routing requires a new deployment. For an isolated local fork, run `node ../scripts/contracts/deploy-local.cjs --typed-routes --manifest /absolute/path/to/new-deployment.json` from this directory with `LOCAL_BASE_RPC_URL` set to the fork. The command compiles current sources and refuses to overwrite an existing manifest.
+Set `executionVersion: 2` in the deployment JSON to deploy `FusionExecutor` with typed V3/V4 basket routes. Omitting it preserves the legacy V4 executor. V3 paths support direct USDC pools or one intermediate WETH hop; each stored path uses a single protocol. Existing vault executors are immutable, so the new routing requires a new deployment. For an isolated local fork, run `node --import ../scripts/register.mjs ../scripts/contracts/deploy-local.cts --typed-routes --manifest /absolute/path/to/new-deployment.json` from this directory with `LOCAL_BASE_RPC_URL` set to the fork. The command compiles current sources and refuses to overwrite an existing manifest.
 
 ```bash
 export BASE_RPC_URL='YOUR_BASE_RPC_URL'
-node ../scripts/contracts/deploy.cjs --config config/deploy.example.json --out deployment-plan.json
+node --import ../scripts/register.mjs ../scripts/contracts/deploy.cts --config config/deploy.example.json --out deployment-plan.json
 ```
 
-By default this reads chain state and emits **seven unsigned Clanker deployment transactions** for the six core contracts and the Quick Buy router. It does not send them. The output contains predicted addresses, constructor arguments, native code hashes and the exact nonce order. It refuses to overwrite an existing output file.
+By default this reads chain state and emits unsigned Clanker deployment transactions for the core contracts and configured routers. It does not send them. The output contains predicted addresses, constructor arguments, native code hashes and the exact nonce order. It refuses to overwrite an existing output file.
 
 An operator may explicitly add `--broadcast` with a matching `DEPLOYER_PRIVATE_KEY` after reviewing the implementation and resolving the remaining integration gates. That mode sends infrastructure deployments and records transaction hashes/receipts; it never creates a portfolio or transfers basket backing. No secret is included in the plan. Preserve partial-deployment records and avoid concurrent transactions from that deployer.
 
@@ -52,7 +52,7 @@ After the Fusion infrastructure is deployed, prepare the venue's JSON input usin
 node ../scripts/contracts/plan-clanker.cjs --config launch.json --manifest deployment-plan.json --out launch-plan.json
 ```
 
-The launch planner is read-only. It predicts the vault/token, resolves native configuration, and reports blockers. A deployment manifest with only predicted, undeployed addresses is not sufficient. The exact funded creation call still needs simulation against the live native suite before submission. The two venue planners intentionally have different native input schemas; `--help` explains each.
+The launch planner is read-only. It predicts the vault/token, resolves native configuration, and reports blockers. A deployment manifest with only predicted, undeployed addresses is not sufficient. The exact funded creation call still needs simulation against the live native suite before submission. Use `--help` for the native input schema.
 
 ## Contract layout
 
@@ -65,9 +65,10 @@ The launch planner is read-only. It predicts the vault/token, resolves native co
 | `contracts/execution/V4Executor.sol` | Exact-input/output execution over reviewed ERC20 v4 routes. |
 | `contracts/execution/FusionExecutor.sol` | Version 2 executor retaining V4 calls and adding canonical V3 direct/WETH paths. |
 | `contracts/execution/V3TwapGuard.sol` | Treasury-only mature reference price and liquidity bounds. |
+| `contracts/vault/` | [Clanker Vault accounting](../docs/architecture/CLANKER-VAULT.md) and [USDC execution](../docs/architecture/CLANKER-VAULT-EXECUTION.md). |
 | `dist/` | ABI and compiler bytecode exports for the core contracts and routers. |
 
-Each deployed system owns its own adapter, factory, vault implementation, executor, guard and inventory credits. There is no dependency on the other package, upgrade administrator or creator backing-withdrawal function.
+Each deployed system owns its own adapter, factory, vault implementation, executor, guard and inventory credits. There is no upgrade administrator or creator backing-withdrawal function.
 
 ## Documentation
 

@@ -3,7 +3,6 @@
 This system creates a native Clanker v5 token on Base and backs its outstanding
 shares with the Fusion basket. A separate Fusion factory, adapter, vault
 implementation, inventory custodian, executor and price guard serve this venue.
-It does not depend on the Bankr system.
 
 **The native launch purchase is an additional cost, separate from basket
 collateral.** Clanker first puts its entire fixed supply into its locked native

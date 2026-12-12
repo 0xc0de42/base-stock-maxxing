@@ -30,9 +30,9 @@ describe('Combined deployment planning and manifest boundaries', function () {
   it('keeps reviewed asset hooks and USDC wrappers for Clanker launches', function () {
     for (const venue of ['clanker']) {
       const manifest = { contracts: { factory: address(105), implementation: address(104) } };
-      const rows = definitionsFor(venue, manifest.contracts, BASE[venue], BASE.usdc, cap, 3000, hooksFor(), 7n, routerOptions({}, BASE.usdc));
+      const rows = definitionsFor(venue, manifest.contracts, BASE[venue], BASE.usdc, cap, 3000, hooksFor(), routerOptions({}, BASE.usdc));
       expect(rows.map(x => x[0])).deep.eq(['inventory', 'executor', 'guard', 'adapter', 'implementation', 'factory', 'usdtRouter', 'quickBuyRouter']);
-      const typed = definitionsFor(venue, manifest.contracts, BASE[venue], BASE.usdc, cap, 3000, hooksFor(), 7n, routerOptions({}, BASE.usdc), 2);
+      const typed = definitionsFor(venue, manifest.contracts, BASE[venue], BASE.usdc, cap, 3000, hooksFor(), routerOptions({}, BASE.usdc), 2);
       expect(typed[1]).deep.eq(['executor', 'FusionExecutor', [BASE.poolManager, hooksFor(), BASE.v3Factory, BASE.v3Router, BASE.weth]]);
       expect(rows[1][2][1]).deep.eq([BASE.clanker.hook]);
       expect(rows[6][2]).deep.eq([manifest.contracts.factory]);

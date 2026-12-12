@@ -19,7 +19,6 @@ export interface DeploymentRecord extends Record<string, unknown> {
   native: Record<string, string>;
   allowedHooks: string[];
   referenceFee: number;
-  launchpadId?: bigint | string;
   deploymentBlock?: number;
   fork?: { chainId: number; blockNumber: number; blockHash: string };
   receipts?: DeploymentReceipt[];

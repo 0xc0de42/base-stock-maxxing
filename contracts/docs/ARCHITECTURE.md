@@ -2,16 +2,16 @@
 
 Implementation candidate, 8 December 2026. This is a source migration and new deployment architecture. It does not upgrade an existing Fusion vault, bridge its collateral, transfer existing holders, or deploy to a public chain.
 
-## Independent systems
+## Native Clanker contracts
 
-Each package deploys six contracts: a venue adapter, a venue factory, a FusionVault implementation, FusionInventory, V4Executor and V3TwapGuard. Every launched portfolio is an immutable EIP-1167 clone of that package's vault implementation. There is no proxy upgrade administrator, mutable execution allowlist, arbitrary router-call endpoint or privileged withdrawal of basket backing.
+The six core contracts are a Clanker adapter, a Clanker factory, a FusionVault implementation, FusionInventory, V4Executor and V3TwapGuard. Every launched portfolio is an immutable EIP-1167 clone of that package's vault implementation. There is no proxy upgrade administrator, mutable execution allowlist, arbitrary router-call endpoint or privileged withdrawal of basket backing.
 
-The common source is copied into each package. The Clanker system does not call the Bankr system, and the Bankr system does not call the Clanker system. They use the existing canonical Base Uniswap PoolManager as external infrastructure; each has its own inventory credit accounts and executors.
+See [Clanker Vault accounting](../../docs/architecture/CLANKER-VAULT.md) for the separate funded-share model.
 
 | Contract | Responsibility |
 | --- | --- |
-| FusionClankerFactory / FusionBankrFactory | Validate the launch, clone the vault deterministically, fund collateral, invoke the native adapter and finalize distribution atomically. |
-| FusionClankerAdapter / FusionBankrAdapter | Construct the exact supported native launch parameters; bind token, pool, reserve and revenue to the intended vault; collect that venue's realized fees. |
+| FusionClankerFactory | Validate the launch, clone the vault deterministically, fund collateral, invoke the native adapter and finalize distribution atomically. |
+| FusionClankerAdapter | Construct the exact supported native launch parameters; bind token, pool, reserve and revenue to the intended vault; collect that venue's realized fees. |
 | FusionVault | Basket backing, fixed-supply inventory issuance, redemption, creator credit, accumulation and retirement. |
 | FusionInventory | Hold reserve shares as ERC6909 PoolManager claims, with separate nontransferable credit for each depositing vault. |
 | V4Executor | Typed, atomic Uniswap v4 swaps with exact input or output, fixed hook permissions, and no arbitrary external-call data. |
@@ -49,13 +49,7 @@ Clanker v5 initially places all fixed supply into native locked liquidity. The a
 
 The launch buy must acquire at least `M − S + minCreatorShares`. This quote funding is **additional to** basket collateral. Buying a large fraction of supply can be prohibitively expensive or unavailable within the curve's liquidity and price bounds. A planner cannot infer a feasible budget merely from the desired reserve percentage. A failed minimum receipt reverts the whole creation transaction, including collateral funding.
 
-### Bankr
-
-The adapter constructs a native immediate extra allocation of `M − P` shares to the vault, where `P` is nominal pool shares. It sets no cliff or duration and disables the normal creator vest. The vault excludes itself from rewards, releases the allocation in the same creation transaction, retains `M − S`, and gives `S − P + B` to the creator, where `B` is the optional dev-buy output.
-
-This avoids purchasing reserve inventory. The configured launchpad must permit the requested allocation, contract vesting recipient, zero transfer cap and fee terms, and must have takeover disabled. The absolute allocation limit is 99.99%; a launchpad may impose tighter bounds. The adapter pins the expected token, resolved terms and operator payees. Its current policy permits zero optional operator take only.
-
-Both venues create their own native one-sided liquidity and initial curve. The former Flap arbitrary two-sided liquidity deposit is not an equivalent parameter. Native liquidity is protocol-locked; it is not a redeemable LP position owned by the Fusion creator.
+Clanker locks its native one-sided liquidity. The Fusion creator cannot redeem it as an LP position.
 
 ## Revenue accounting
 
@@ -63,14 +57,11 @@ Realized quote received by a vault is separated into four ledgers: recorded quot
 
 `RevenueConfig` uses relative weights of the **net amount actually delivered to Fusion**, after native protocol fees, holder rewards and any native LP allocation. Let `D` be `denominator`, `A` accumulation and `R` retirement. The creator receives the remainder `(D − A − R) / D`. Fractional carries preserve the intended split across small receipts. These are not percentages of gross swap volume.
 
-Native fee collection:
-
-- Clanker: `FeeEscrow.owed(vault, quote)` followed by `claimFor(vault, quote)`.
-- Bankr: settle the creator and decay buckets for the vault, then `withdrawFor(vault, [quote])`. A vault configures restricted claims and authorizes only its adapter before launch. Settled ledger balances remain included in pending revenue.
+Clanker fee collection reads `FeeEscrow.owed(vault, quote)` and then calls `claimFor(vault, quote)`.
 
 When either shareholder strategy is enabled, issuance rejects undispatched native fees with `DispatchRequired`. Call `vault.claimRevenue()` and obtain fresh previews. Primary in-kind redemption is independent of the fee-claim service: holders can redeem delivered backing during a fee-claim outage. A fee claim made after a holder exits does not retroactively pay that holder. After a reachable full closure, later delivered quote goes to the creator, matching the original policy.
 
-Native holder rewards remain native, with their own claiming APIs. They do not increase Fusion basket backing. Bankr's compulsory protocol-side holder leg may pay BNKR on Base, separately from an optional creator-side quote reward allocation. Neither package implements arbitrary conversion into a creator-selected dividend asset.
+Native holder rewards remain native, with their own claiming APIs. They do not increase Fusion basket backing.
 
 ## Primary execution and treasury
 
@@ -86,7 +77,7 @@ Treasury execution requires a direct reference pool for `asset/settlementToken` 
 
 ## Inaccessible native share balances
 
-Native pool rounding can leave inaccessible shares. Bankr sends seed-liquidity dust to its burn address; Clanker may retain rounding residue in the hook. The systems conservatively count every share outside reserve as outstanding. This preserves backing but may prevent `S` from ever reaching zero and leave proportional collateral permanently in the vault. There is no administrator sweep or silent write-off of those shares.
+Native pool rounding can leave inaccessible shares. Clanker may retain rounding residue in the hook. The vault conservatively counts every share outside reserve as outstanding. This preserves backing but may prevent `S` from ever reaching zero and leave proportional collateral permanently in the vault. There is no administrator sweep or silent write-off of those shares.
 
 ## Public API guide
 
@@ -114,6 +105,6 @@ Amounts are raw token units, deadlines are Unix seconds and basket arrays follow
 
 Use `npm ci`, then `npm run validate`. The compiler is pinned locally to Solidity 0.8.39 with optimizer 200, viaIR and Cancun. Transient storage is required. Do not compile these contracts for an older EVM and assume equivalent behavior.
 
-The deployment script produces seven unsigned Clanker deployment transactions (including the Quick Buy router) and records their predicted addresses and nonce order. `--broadcast` is an explicit operator option, not part of validation. Bankr's adapter permanently binds the factory predicted at deployment time; keep the exact deployment order and use a deployer with no concurrent transactions. An interrupted partial deployment requires inspecting receipts before any retry.
+The deployment script produces unsigned Clanker deployment transactions and records predicted addresses and nonce order. Only `--broadcast` sends transactions. Keep the exact deployment order and use a deployer with no concurrent transactions. An interrupted partial deployment requires inspecting receipts before any retry.
 
 Before public use, the remaining integration work is concrete: obtain a usable Base RPC and native launchpad terms, simulate real launch budgets and reserve acquisition, run end-to-end tests against current native contracts including actual dividend accrual and LP compounding, establish suitable reference pools, and obtain independent security review. Local native mocks verify interface and rejection behavior; they do not prove a live launch's economic feasibility or native reward accounting.

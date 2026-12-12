@@ -10,13 +10,8 @@ Original supplied snapshot: `fusion-codebase-as-is-2026-12-08.zip`, SHA256 `3b2d
 
 - [Clanker v5 contracts and semantics](https://clanker.gitbook.io/documentation/references/core-contracts/v5).
 - [Clanker creator rewards and fees](https://github.com/clanker-devco/DOCS/blob/main/general/creator-rewards-and-fees.md).
-- [Bankr Launch SDK overview](https://docs.bankr.bot/token-launching/launch-sdk/overview/).
-- [Bankr launch configuration](https://docs.bankr.bot/token-launching/launch-sdk/configuration/).
-- [Bankr fee waterfall](https://docs.bankr.bot/token-launching/launch-sdk/fees/).
-- [Bankr chain addresses](https://docs.bankr.bot/token-launching/launch-sdk/chains/).
-- [Bankr custom launchpad](https://docs.bankr.bot/token-launching/launch-sdk/your-own-launchpad/).
 
-Each venue directory's `PROVENANCE.md` gives exact verified-source paths, matching status, source/package hashes and ABI correspondence. Interfaces are extracted subsets of the reviewed native ABI, not invented callback interfaces. The Bankr adapter targets the ordinary native launch suite, not Bankr IndexVault; native IndexVault would change Fusion's issuance and retirement model.
+[Clanker provenance](../contracts/clanker/PROVENANCE.md) gives verified-source paths, matching status, source and package hashes, and ABI correspondence.
 
 ## Execution and EVM
 

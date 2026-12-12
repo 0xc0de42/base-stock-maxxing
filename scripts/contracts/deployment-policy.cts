@@ -1,4 +1,3 @@
-import { present } from "../lib/values.cts";
 ("use strict");
 import { ethers } from "ethers";
 import type { Venue } from "../../frontend/src/fusion/live/types";
@@ -55,7 +54,6 @@ function definitionsFor(
   cap: bigint,
   referenceFee: number,
   hooks: string[],
-  launchpadId: bigint | undefined,
   routers: { usdt: boolean; quickBuy: boolean },
   executionVersion?: number,
 ) {
@@ -107,7 +105,6 @@ async function readNativePolicy(
   venue: Venue,
   quote: string,
   cap: bigint,
-  id: bigint | undefined,
   decimals: number,
   blockTag: number,
 ) {

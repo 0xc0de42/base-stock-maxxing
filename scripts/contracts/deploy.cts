@@ -79,7 +79,6 @@ async function main() {
   const deployer = ethers.getAddress(c.deployer);
   const settlementToken = ethers.getAddress(c.settlementToken);
   const cap = uint(c.maxSupply, "maxSupply");
-  const launchpadId = undefined;
   uint(c.referenceFee, "referenceFee");
   if (cap < 1000n * 10n ** 18n || cap > 10n ** 33n)
     throw new Error("maxSupply outside supported range.");
@@ -133,7 +132,6 @@ async function main() {
       c.venue,
       settlementToken,
       cap,
-      launchpadId,
       quoteDecimals,
       present(block).number,
     );
@@ -173,7 +171,6 @@ async function main() {
     cap,
     c.referenceFee,
     hooks,
-    launchpadId,
     routers,
     c.executionVersion,
   );
@@ -213,7 +210,6 @@ async function main() {
     quoteDecimals,
     maxSupply: cap,
     referenceFee: c.referenceFee,
-    launchpadId,
     contracts,
     usdtRouter: transactions.find((item) => item.label === "usdtRouter")
       ?.predictedAddress,

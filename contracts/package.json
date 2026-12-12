@@ -2,7 +2,7 @@
   "name": "fusion-contracts",
   "version": "2.0.0",
   "private": true,
-  "description": "Fusion portfolio contracts for Clanker and Bankr on Base",
+  "description": "Fusion portfolio contracts for Clanker on Base",
   "scripts": {
     "compile": "hardhat compile",
     "test": "node --import ../scripts/register.mjs node_modules/hardhat/internal/cli/cli.js test",

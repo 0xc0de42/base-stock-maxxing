@@ -56,6 +56,96 @@
       "sourceSha256": "d2d6a7c9cacd41f655e6e306ab3f7b52871240af9817c1cd9683e54769ec95c3"
     },
     {
+      "contract": "ClankerVault",
+      "source": "contracts/vault/ClankerVault.sol",
+      "runtimeBytes": 17270,
+      "initCodeBytes": 18730,
+      "runtimeLimit": 24576,
+      "initCodeLimit": 49152,
+      "runtimeHeadroom": 7306,
+      "sourceSha256": "3793ed5f3e4432c2d5c13587084a48dd5de9a295cde4ea8b55b66398c9c37853"
+    },
+    {
+      "contract": "ClankerVaultFactory",
+      "source": "contracts/vault/ClankerVaultFactory.sol",
+      "runtimeBytes": 3003,
+      "initCodeBytes": 22159,
+      "runtimeLimit": 24576,
+      "initCodeLimit": 49152,
+      "runtimeHeadroom": 21573,
+      "sourceSha256": "5feda8055c74476473b369e523defc09079d9e6934154d500a83d4c42e9bdd21"
+    },
+    {
+      "contract": "ClankerVaultExecution",
+      "source": "contracts/vault/ClankerVaultExecution.sol",
+      "runtimeBytes": 7320,
+      "initCodeBytes": 13861,
+      "runtimeLimit": 24576,
+      "initCodeLimit": 49152,
+      "runtimeHeadroom": 17256,
+      "sourceSha256": "e10d7fb565afe58203ce24b9381ce904072e97b27f147fd327350a3cf6904d0f"
+    },
+    {
+      "contract": "LocalClankerVaultFactory",
+      "source": "contracts/vault/LocalClankerVaultFactory.sol",
+      "runtimeBytes": 3047,
+      "initCodeBytes": 22498,
+      "runtimeLimit": 24576,
+      "initCodeLimit": 49152,
+      "runtimeHeadroom": 21529,
+      "sourceSha256": "672d37714c2362e2feb723af4476366705a8c4e433e86cb42e0b3a014e51080c"
+    },
+    {
+      "contract": "LocalClankerVaultExecution",
+      "source": "contracts/vault/LocalClankerVaultExecution.sol",
+      "runtimeBytes": 18665,
+      "initCodeBytes": 26842,
+      "runtimeLimit": 24576,
+      "initCodeLimit": 49152,
+      "runtimeHeadroom": 5911,
+      "sourceSha256": "882a242f8b7e3f38b789458aa6ba2403b857ddc9863a9f419ecd5086e91a7e41"
+    },
+    {
+      "contract": "AeroStockExecutor",
+      "source": "contracts/vault/AeroStockExecutor.sol",
+      "runtimeBytes": 5541,
+      "initCodeBytes": 7954,
+      "runtimeLimit": 24576,
+      "initCodeLimit": 49152,
+      "runtimeHeadroom": 19035,
+      "sourceSha256": "5c54d419469f50ab8aa8a27c2b66c8e09d1ab121d7458af1161acc8093158a21"
+    },
+    {
+      "contract": "VaultFeeEscrow",
+      "source": "contracts/vault/VaultFeeEscrow.sol",
+      "runtimeBytes": 2619,
+      "initCodeBytes": 3098,
+      "runtimeLimit": 24576,
+      "initCodeLimit": 49152,
+      "runtimeHeadroom": 21957,
+      "sourceSha256": "9f5de11079c0017f2b45c165244c5df146f13a508562feab9fbc91a26b7a586b"
+    },
+    {
+      "contract": "VaultSavingsRecipient",
+      "source": "contracts/vault/VaultSavingsRecipient.sol",
+      "runtimeBytes": 3017,
+      "initCodeBytes": 3539,
+      "runtimeLimit": 24576,
+      "initCodeLimit": 49152,
+      "runtimeHeadroom": 21559,
+      "sourceSha256": "df8e4bd50beb8f371e6ffabe5367c6500ddba673dd5b07bf7bb3b1adb58d7320"
+    },
+    {
+      "contract": "ClankerFeeRecipient",
+      "source": "contracts/vault/ClankerFeeRecipient.sol",
+      "runtimeBytes": 2481,
+      "initCodeBytes": 3013,
+      "runtimeLimit": 24576,
+      "initCodeLimit": 49152,
+      "runtimeHeadroom": 22095,
+      "sourceSha256": "ac5d0cab12a3768907857a76c545bf23196ca6dbccaa99720de773f4264771d2"
+    },
+    {
       "contract": "V3TwapGuard",
       "source": "contracts/execution/V3TwapGuard.sol",
       "runtimeBytes": 5100,
