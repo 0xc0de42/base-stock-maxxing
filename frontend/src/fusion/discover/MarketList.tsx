@@ -51,21 +51,24 @@ export function MarketList({ ctx, deployment, scope, favs, toggleFav, view, setV
   const review = ctx.quickBuy?.review;
   const [answered, setAnswered] = useState<QuickBuyReview>();
   const buyOrigin = useRef<HTMLButtonElement | null>(null);
+  // Window scroll when the review opened; closing the review restores it so the list never jumps.
+  const reviewScroll = useRef({ x: 0, y: 0 });
   const returnFocus = () => {
     const origin = buyOrigin.current;
-    if (!origin?.isConnected) return;
-    // The button is disabled while the buy is busy, so bring its row (and feedback) into view explicitly.
-    origin.closest("li")?.scrollIntoView({ block: "nearest" });
-    origin.focus();
+    // Row feedback is a live region, so progress and errors are announced without scrolling to the row.
+    if (origin?.isConnected) origin.focus({ preventScroll: true });
+    window.scrollTo(reviewScroll.current.x, reviewScroll.current.y);
   };
   const answer = (next: QuickBuyReview, confirmed: boolean) => {
     setAnswered(next);
     if (confirmed) next.confirm();
     else next.cancel();
-    // Row feedback carries progress, wallet prompts, cancellation and errors; keep that row in view.
     requestAnimationFrame(returnFocus);
   };
-  useEffect(() => { if (!review) setAnswered(undefined); }, [review]);
+  useEffect(() => {
+    if (review) reviewScroll.current = { x: window.scrollX, y: window.scrollY };
+    else setAnswered(undefined);
+  }, [review]);
   const [search, setSearch] = useState("");
   const [sort, setSort] = useState<AssetSort>(DISCOVER_DEFAULT_SORT);
   const settledSearch = useDebouncedValue(search.trim(), search.trim() ? SEARCH_DELAY_MS : 0);
@@ -99,11 +102,13 @@ export function MarketList({ ctx, deployment, scope, favs, toggleFav, view, setV
   const buyBtn = (row: AssetRow, size: "row" | "card") => {
     const address = rowAddress(row), symbol = row.metadata.symbol, factory = rowDeploymentAddress(row);
     const label = ui.t("qb.buyAria", { amount: qb.amount, ticker: symbol });
-    const unavailable = row.capabilities.status === "unavailable";
+    // Unavailable rows and rows verified without funding cannot be bought; unverified rows are checked in review.
+    const capability = row.capabilities;
+    const unfundable = capability.status === "unavailable" || (capability.status === "verified" && !capability.funding);
     const supported = ctx.quickBuy?.supports(factory) ?? false;
     const title = !ctx.snap ? ui.t("load.chainBody") : !ctx.quickBuy || !supported ? ui.t("table.qb.notConfigured") : blockedText(ui, row) ?? label;
     return <button type="button" data-fusion-qb="" title={title} aria-label={label}
-      disabled={!ctx.quickBuy || !supported || ctx.quickBuy.busy || unavailable}
+      disabled={!ctx.quickBuy || !supported || ctx.quickBuy.busy || unfundable}
       onClick={event => {
         event.stopPropagation();
         if (!ctx.quickBuy) {

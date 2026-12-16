@@ -27,7 +27,8 @@ export function QuickBuyReviewDialog({ ui, review, onConfirm, onCancel }: {
   // A version 6 quote can be signed only after its strategy credits add up to the vault's fee.
   const strategy = !!fees?.strategy;
   const feesMissing = strategy && !strategyFeesComplete(fees);
-  useEffect(() => { dialogRef.current?.focus(); }, [review]);
+  // The dialog is fixed, so focusing it must not scroll the page underneath.
+  useEffect(() => { dialogRef.current?.focus({ preventScroll: true }); }, [review]);
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key === "Escape") {
@@ -41,10 +42,10 @@ export function QuickBuyReviewDialog({ ui, review, onConfirm, onCancel }: {
     if (!first || !last) return;
     if (event.shiftKey && (document.activeElement === first || document.activeElement === dialogRef.current)) {
       event.preventDefault();
-      last.focus();
+      last.focus({ preventScroll: true });
     } else if (!event.shiftKey && document.activeElement === last) {
       event.preventDefault();
-      first.focus();
+      first.focus({ preventScroll: true });
     }
   };
 
@@ -69,7 +70,7 @@ export function QuickBuyReviewDialog({ ui, review, onConfirm, onCancel }: {
             <X aria-hidden="true" className="h-4 w-4" />
           </button>
         </div>
-        <div className="space-y-3 overflow-y-auto p-4 text-xs">
+        <div className="space-y-3 overflow-y-auto overscroll-contain p-4 text-xs">
           <dl className="space-y-2">
             {row("Portfolio", intent.symbol, true)}
             <div className="flex items-center justify-between gap-3">
@@ -86,7 +87,7 @@ export function QuickBuyReviewDialog({ ui, review, onConfirm, onCancel }: {
           {feesMissing ? <p role="alert" className="text-xs text-[#F0B90B]">{ui.t("vaultFee.v6.tradeMismatch")}</p> : null}
           <p className="leading-5 text-[#7C827C]">{ui.t("qb.note")} Gas is additional.</p>
         </div>
-        <div className="flex items-center gap-2 border-t border-white/10 px-4 py-3">
+        <div className="flex items-center gap-2 border-t border-white/10 px-4 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:pb-3">
           <Button data-fusion-btn="secondary" variant="outline" onClick={onCancel}>Cancel</Button>
           <Button data-fusion-btn="primary" className="flex-1" disabled={feesMissing} onClick={onConfirm}>Confirm buy</Button>
         </div>
