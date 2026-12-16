@@ -43,7 +43,7 @@ const bundle = await build({
         wallet: { ...wallet, isConnected: wallet.connected, isWrongNetwork: wallet.wrongNetwork, address: wallet.account },
         i18n: { locale: "en", t: (key, _, params) => Object.entries(params ?? {})
           .reduce((text, [name, value]) => text.replaceAll("{" + name + "}", String(value)), messages.en[key] ?? key) },
-        quickBuy: { busy: false, confirmations: 0, buy() { throw Error("Unexpected Quick Buy"); } },
+        quickBuy: { busy: false, confirmations: 0, supports: () => true, buy() { throw Error("Unexpected Quick Buy"); } },
         notify: { warning(message) { throw Error(message); } },
       }} />;
     }

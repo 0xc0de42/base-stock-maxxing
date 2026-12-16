@@ -39,7 +39,7 @@ const bundle = await build({
         wallet: { available: true, address: wallet === "disconnected" ? undefined : account, isConnected: wallet !== "disconnected", isWrongNetwork: wallet === "wrong-network",
           connect() { window.__walletPrompts = (window.__walletPrompts ?? 0) + 1; }, async switchChain() { window.__walletPrompts = (window.__walletPrompts ?? 0) + 1; } },
         i18n: { locale: "en", t: (key, _, params) => Object.entries(params ?? {}).reduce((text, [name, value]) => text.replaceAll("{" + name + "}", String(value)), messages.en[key] ?? key) },
-        quickBuy: { busy: false, confirmations: 0, buy() { throw Error("Unexpected Quick Buy"); } },
+        quickBuy: { busy: false, confirmations: 0, supports: () => true, buy() { throw Error("Unexpected Quick Buy"); } },
         notify: { success() {}, error(message) { throw Error(message); }, warning() {}, info() {} },
       }} />;
     }
