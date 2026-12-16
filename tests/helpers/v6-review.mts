@@ -66,14 +66,14 @@ const row = (container: Locator | Page, label: string | RegExp) =>
   container.locator("dt").filter({ hasText: typeof label === "string" ? new RegExp("^" + label.replace(/[()]/g, "\\$&") + "$") : label })
     .locator("..").locator("dd");
 
-export async function breakdown(page: Page, kind: Launch | "buy" | "sell") {
+export async function breakdown(page: Page, kind: Launch | "buy" | "sell", directOnly = kind === "control") {
   const selling = kind === "sell";
   const netLabel = selling ? "Estimated USDC to your wallet" : kind === "buy" ? "Net into the vault" : "Seed capital after fee";
   const table = page.getByLabel("Fee breakdown", { exact: true });
   await expect(table).toContainText(netLabel);
   await disclosure(page);
   const gross = await exact(row(table, selling ? "Estimated sale proceeds (gross)" : "Estimated USDC spend (gross)"));
-  const tuple = weights[kind === "control" ? "control" : "parent"];
+  const tuple = weights[directOnly ? "control" : "parent"];
   const fee = feeOracle(gross, rate, tuple);
   assert(gross > fee.totalFee && fee.totalFee > 0n);
   assert.equal(await exact(row(table, selling ? "Sell fee" : "Buy fee")), -fee.totalFee);
@@ -85,7 +85,7 @@ export async function breakdown(page: Page, kind: Launch | "buy" | "sell") {
   }
   for (const venue of removedVenues) await expect(table).not.toContainText(venue);
   const nested = page.getByLabel("Fees including child vaults");
-  if (kind === "control") {
+  if (directOnly) {
     await expect(nested).toHaveCount(0);
     return { gross, fee, weights: tuple, childFee: 0n };
   }
@@ -100,11 +100,12 @@ function canonicalRows(rows: { token: string; amount: bigint }[]) {
   return rows.sort((a, b) => BigInt(a.token) < BigInt(b.token) ? -1 : 1);
 }
 
-export async function reviewLaunch(page: Page, directory: string, identity: Fork["identity"], kind: Launch,
-  stage: Stage, mode: "funded" | "review") {
+export async function reviewLaunch(page: Page, directory: string, identity: Pick<Fork["identity"], "assets" | "instance">, kind: Launch,
+  stage: Stage, mode: "funded" | "review" | "inline") {
   const parent = kind === "parent";
   const name = parent ? "V6 Mixed Basket" : "V6 Control";
-  const symbol = (parent ? "MX" : "CT") + identity.instance.slice(2, 8).toUpperCase();
+  const symbol = mode === "inline" ? "RT" + identity.assets[0].token.slice(2, 8).toUpperCase()
+    : (parent ? "MX" : "CT") + identity.instance.slice(2, 8).toUpperCase();
   const assets = parent ? identity.assets : identity.assets.slice(0, 1);
   stage(kind + "-identity");
   await button(page, "Launch a market").click();
@@ -150,7 +151,7 @@ export async function reviewLaunch(page: Page, directory: string, identity: Fork
   stage(kind + "-quoted");
   if (image) await checkImage(page.locator("#launch-summary img").first(), image);
   await capture(page, directory, kind + "-L4");
-  return { image, review: { ...quote, kind, name, symbol, bound: cap } };
+  return { image, review: { ...quote, kind, name, symbol, bound: cap, ...(mode === "inline" && { inline: true }) } };
 }
 
 export async function readLaunch(page: Page, kind: Launch, assets: Asset[], symbol: string) {
@@ -176,13 +177,13 @@ export async function readLaunch(page: Page, kind: Launch, assets: Asset[], symb
 }
 
 export async function reviewTrade(page: Page, directory: string, assets: Asset[], symbol: string,
-  side: "buy" | "sell", amount: bigint) {
+  side: "buy" | "sell", amount: bigint, directOnly = false) {
   const buy = side === "buy";
   await button(page, buy ? "Buy with USDC" : "Sell to USDC").click();
   await page.getByLabel(buy ? "USDC to spend" : "Shares to sell", { exact: true }).fill(formatUnits(amount, buy ? 6 : 18));
   await expect(page.getByLabel("Action slippage percent")).toHaveValue("1");
   await button(page, "Review quote").click();
-  const quote = await breakdown(page, side);
+  const quote = await breakdown(page, side, directOnly);
   const bound = await exact(row(page, buy ? "Maximum spend" : "Minimum received after fee"));
   const shareRow = row(page, buy ? "Shares minted" : "Shares sold");
   const shares = await exact(shareRow, symbol, 18);
@@ -199,7 +200,7 @@ export async function reviewTrade(page: Page, directory: string, assets: Asset[]
     return { token: asset.token, amount: await exact(line, asset.symbol, asset.decimals) };
   })));
   await capture(page, directory, side + "-review");
-  return { ...quote, kind: side, rows, shares, bound };
+  return { ...quote, kind: side, directOnly, rows, shares, bound };
 }
 
 export type Review = Awaited<ReturnType<typeof reviewLaunch>>["review"] | Awaited<ReturnType<typeof reviewTrade>>;

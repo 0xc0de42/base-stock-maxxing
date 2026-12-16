@@ -1,0 +1,213 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync } from "node:fs";
+import { chromium, expect, type Browser, type Page } from "@playwright/test";
+import { AbiCoder, JsonRpcProvider, ZeroHash, getAddress, keccak256 } from "ethers";
+import { routeRequestSchema, routeStatusSchema } from "@fusion/catalog-contracts";
+import { localV4Markets } from "../../packages/catalog-domain/src/local-clanker-markets.js";
+import { ROUTE_TUPLE } from "../../packages/fusion-read/src/indexAbi.js";
+import { save } from "../../scripts/contracts/strategy-journal.mts";
+import { addressValue } from "../helpers/assert-values.cts";
+import { capture } from "../helpers/launch-pair.mts";
+import { pendingExit } from "../helpers/preset-exit.mts";
+import { endpoint, origin, presetFork, type PresetFork } from "../helpers/preset-fork.mts";
+import { verifySettlement } from "../helpers/v6-accounting.mts";
+import { cap } from "../helpers/v6-fork.mts";
+import { exclusive } from "../helpers/v6-journal.mts";
+import { button, reviewLaunch, reviewTrade } from "../helpers/v6-review.mts";
+import { creation, wallet } from "../helpers/v6-wallet.mts";
+
+function v4Market(symbol: string) {
+  const market = localV4Markets.find(([name]) => name === symbol);
+  assert(market);
+  return getAddress(market[1]);
+}
+const tokens = {
+  ax1: getAddress("0x0947fb7076bfa307796f8fd533055f6016c6cccc"),
+  boar: v4Market("boar"),
+  emmet: v4Market("Emmet"),
+};
+const [mode = "inspect", asset = "ax1"] = process.argv.slice(2);
+assert(process.argv.length <= 4 && ["inspect", "register", "review", "trade", "exit"].includes(mode));
+assert(asset === "ax1" || asset === "boar" || asset === "emmet");
+const token = tokens[asset];
+const root = "test-results/preset-browser";
+mkdirSync(root, { recursive: true });
+const directory = mkdtempSync(root + "/" + asset + "-" + mode + "-");
+console.log("Evidence", directory);
+const stages: { name: string; time: number }[] = [];
+function stage(name: string) {
+  stages.push({ name, time: Date.now() });
+  save(directory + "/stages.json", stages);
+  console.log(name);
+}
+
+async function registration(fork: PresetFork) {
+  const { rpc, executor, identity: { manifest, verifier, digest: before } } = fork;
+  const head = await fork.head();
+  const logs = await rpc.getLogs({ address: manifest.contracts.executor, fromBlock: manifest.deploymentBlock,
+    toBlock: head.number, topics: executor.interface.encodeFilterTopics("RouteRegistered", [token]) });
+  assert.equal(logs.length, 1);
+  const [log] = logs;
+  const receipt = await rpc.getTransactionReceipt(log.transactionHash);
+  const tx = await rpc.getTransaction(log.transactionHash);
+  assert(receipt && tx);
+  save(directory + "/registration.json", { before, receipt: receipt.toJSON(), transaction: tx.toJSON() });
+  assert.equal(receipt.from, verifier);
+  assert.equal(receipt.to, manifest.contracts.executor);
+  assert.equal(receipt.status, 1);
+  assert.equal(receipt.blockHash, (await rpc.getBlock(log.blockNumber))?.hash);
+  const event = executor.interface.decodeEventLog("RouteRegistered", log.data, log.topics);
+  const [target, issuer, route] = executor.interface.decodeFunctionData("registerRoute", tx.data);
+  assert.equal(target, token);
+  assert.equal(issuer, event.issuer);
+  const digest = keccak256(AbiCoder.defaultAbiCoder().encode([ROUTE_TUPLE], [route]));
+  assert.equal(event.digest, digest);
+  assert.equal(await executor.routeDigest(token, { blockTag: log.blockNumber }), digest);
+  assert.equal(await executor.routeDigest(token, { blockTag: head.number }), digest);
+  if (before === ZeroHash) assert(log.blockNumber > fork.identity.start.number);
+  else assert.equal(digest, before);
+  save(directory + "/route.json", { token, issuer, digest, before, route, transaction: tx.hash });
+}
+
+async function browse(page: Page) {
+  await button(page, "Launch a market").click();
+  await page.locator("#fusion-create-name").fill("Route check");
+  await page.locator("#fusion-create-symbol").fill("CHECK");
+  await button(page, "02 Basket").click();
+  const picker = page.locator("#launch-assets");
+  await picker.getByRole("button", { name: "Clanker", exact: true }).click();
+  await picker.locator("input").first().fill(token);
+  const pick = picker.locator(`[data-row-key="${token}" i]`);
+  await pick.waitFor();
+  await capture(page, directory, "discovery");
+  if (mode === "register") {
+    const [response] = await Promise.all([
+      page.waitForResponse(new URL("/api/v1/assets/route-check", origin).href), pick.click(),
+    ]);
+    const status = routeStatusSchema.parse(await response.json());
+    save(directory + "/route-response.json", status);
+    if (status.status !== "ready") assert.fail(status.reason);
+    await expect(pick).toHaveAttribute("aria-selected", "true", { timeout: 90_000 });
+    await expect(page.getByLabel("Selected asset funding routes")).toContainText("USDC funding route available", { timeout: 90_000 });
+    await capture(page, directory, "registered");
+  }
+}
+
+const failures: { stage?: string; path: string; status: number }[] = [];
+
+async function run(browser: Browser, fork: PresetFork) {
+  function monitor(page: Page) {
+    page.on("response", response => {
+      const url = new URL(response.url());
+      if (url.origin === origin.origin && url.pathname.startsWith("/api/") && response.status() >= 400)
+        failures.push({ stage: stages.at(-1)?.name, path: url.pathname, status: response.status() });
+    });
+  }
+  const { identity, factory } = fork;
+  const { manifest, digest } = identity;
+  const { factory: registry, executor } = manifest.contracts;
+  if (mode === "register") assert.equal(digest, ZeroHash, "ALREADY_REGISTERED");
+  if (mode === "trade" || mode === "review" || mode === "exit") assert.notEqual(digest, ZeroHash, "REGISTER_FIRST");
+  const creator = await wallet(browser, fork, directory, "creator", stage);
+  const { page } = creator;
+  monitor(page);
+  let requests = 0;
+  await page.route("**/api/v1/assets/route-check", async route => {
+    const parsed = routeRequestSchema.safeParse(route.request().postDataJSON());
+    if (mode !== "register" || !parsed.success || getAddress(parsed.data.token) !== token ||
+      getAddress(parsed.data.factory) !== registry || getAddress(parsed.data.executor) !== executor || requests++ !== 0)
+      return route.abort("blockedbyclient");
+    await fork.head();
+    save(directory + "/route-request.json", parsed.data);
+    await route.continue();
+  });
+  stage("markets");
+  page.setDefaultTimeout(90_000);
+  await page.goto(origin.href, { waitUntil: "domcontentloaded" });
+  await page.locator("[data-live-block]").waitFor();
+  if (mode === "inspect" || mode === "register") {
+    stage("discovery");
+    await browse(page);
+    creator.healthy();
+    if (mode === "register") assert.equal(requests, 1);
+    if (mode === "register" || digest !== ZeroHash) await registration(fork);
+    return;
+  }
+  await registration(fork);
+  const claim = root + "/" + identity.deployment.hash + "-" + asset + ".json";
+  async function launchPortfolio() {
+    if (mode === "exit") {
+      const pending = await pendingExit(fork, claim, token);
+      exclusive(claim + ".exit", { directory });
+      return pending;
+    }
+    const { review } = await reviewLaunch(page, directory, identity, "control", stage, "inline");
+    creator.healthy();
+    if (mode === "review") return;
+    // Scope to the deployed chain, since Anvil instance IDs rotate on resume.
+    exclusive(claim, { directory });
+    const launch = await creator.sign(review, registry);
+    const { salt } = creation(launch.tx.data, review);
+    const address = addressValue(await factory.predictVault(identity.creator, salt));
+    const seed = await verifySettlement(fork, launch, review, address);
+    save(directory + "/launch-settlement.json", seed);
+
+    return { address, seed: seed.direct.after.supply, symbol: review.symbol, amount: cap };
+  }
+  const portfolio = await launchPortfolio();
+  if (!portfolio) return;
+  const { address, seed, symbol } = portfolio;
+  await page.close();
+  const buyer = await wallet(browser, fork, directory, "buyer", stage);
+  monitor(buyer.page);
+  buyer.page.setDefaultTimeout(90_000);
+  const url = new URL("/portfolio/" + address, origin);
+  url.searchParams.set("chainId", "31337");
+  url.searchParams.set("factory", registry.toLowerCase());
+  await buyer.page.goto(url.href, { waitUntil: "domcontentloaded" });
+  let amount = portfolio.amount;
+  for (const side of ["buy", "sell"] as const) {
+    if (mode === "exit" && side === "buy") continue;
+    stage(side + "-review");
+    const terms = await reviewTrade(buyer.page, directory, identity.assets, symbol, side, amount, true);
+    const mined = await buyer.sign(terms, address);
+    const settlement = await verifySettlement(fork, mined, terms, address);
+    save(directory + "/" + side + "-settlement.json", settlement);
+    amount = settlement.direct.after.shares;
+    if (side === "sell") assert.equal(settlement.direct.after.supply, seed);
+    buyer.healthy();
+  }
+  assert.equal(amount, 0n);
+  await registration(fork);
+}
+
+const rpc = new JsonRpcProvider(endpoint, undefined, { cacheTimeout: -1, pollingInterval: 250 });
+const app = new JsonRpcProvider(new URL("/api/rpc", origin).href, undefined, { cacheTimeout: -1 });
+let browser: Browser | undefined;
+try {
+  stage("preflight");
+  const fork = await presetFork(rpc, app, token);
+  save(directory + "/environment.json", { ...fork.identity, mode,
+    revision: execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim() });
+  browser = await chromium.launch();
+  await run(browser, fork);
+  const end = await fork.head();
+  save(directory + "/result.json", { status: "passed", end });
+  stage("passed");
+} catch (error) {
+  const source = error instanceof Error ? error.stack?.match(/[a-z0-9-]+\.mts:\d+:\d+/)?.[0] : undefined;
+  const code = error instanceof Error && /^[A-Z_]{2,50}$/.test(error.message) ? error.message
+    : error instanceof assert.AssertionError ? "ASSERTION_FAILED" : "BROWSER_CHECK_FAILED";
+  const failure = { status: "failed", source, code, stage: stages.at(-1)?.name };
+  save(directory + "/result.json", failure);
+  console.error(failure);
+  process.exitCode = 1;
+  const page = browser?.contexts().flatMap(context => context.pages()).at(-1);
+  if (page && !page.isClosed()) await page.screenshot({ path: directory + "/failure.png", fullPage: true });
+} finally {
+  await browser?.close();
+  save(directory + "/http-errors.json", failures);
+  rpc.destroy();
+  app.destroy();
+}

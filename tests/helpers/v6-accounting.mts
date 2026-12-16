@@ -4,7 +4,7 @@ import { ALLOCATOR_ABI, INDEX_ERC20_ABI, STRATEGY_VAULT_ABI } from "../../packag
 import { feeOracle } from "../../scripts/contracts/strategy-fork-oracle.cts";
 import { addressValue, arrayValue, bigintValue } from "./assert-values.cts";
 import { transferArgs } from "./event-args.cts";
-import { cap, rate, type Fork } from "./v6-fork.mts";
+import { cap, rate, type BrowserFork } from "./v6-fork.mts";
 import type { receiptOf } from "./v6-journal.mts";
 import type { Review } from "./v6-review.mts";
 import { creation } from "./v6-wallet.mts";
@@ -29,7 +29,7 @@ function transferred(receipt: TransactionReceipt, token: string, from: string, t
     .reduce((sum, tx) => sum + tx.value, 0n);
 }
 
-async function portfolio(fork: Fork, address: string, blockTag: number) {
+async function portfolio(fork: BrowserFork, address: string, blockTag: number) {
   const { rpc, factory, identity } = fork;
   const { manifest, protocol, fixture } = identity;
   const at = { blockTag };
@@ -59,7 +59,7 @@ type Portfolio = Awaited<ReturnType<typeof portfolio>>;
 
 // A new clone has no readable storage in the preceding block. Verify code
 // absence first, and still read the real pre-launch ERC-20 balances.
-async function ledger(fork: Fork, p: Portfolio, holder: string, blockTag: number, fresh = false) {
+async function ledger(fork: BrowserFork, p: Portfolio, holder: string, blockTag: number, fresh = false) {
   const { rpc, cash, identity } = fork;
   const { protocol, manifest } = identity;
   const { address, vault, escrow, allocator, creator } = p;
@@ -90,7 +90,7 @@ async function ledger(fork: Fork, p: Portfolio, holder: string, blockTag: number
     protocol: bigintValue(protocolClaim), creator: bigintValue(creatorClaim), idle, holdings };
 }
 
-async function movement(fork: Fork, receipt: TransactionReceipt, p: Portfolio, holder: string,
+async function movement(fork: BrowserFork, receipt: TransactionReceipt, p: Portfolio, holder: string,
   shares: bigint, buy: boolean, fresh: boolean) {
   const { address, vault, allocator, escrow, weights } = p;
   const usdc = fork.identity.manifest.settlementToken;
@@ -143,7 +143,7 @@ async function movement(fork: Fork, receipt: TransactionReceipt, p: Portfolio, h
     holdings, amounts, gross, fee, cashShare, debit, credit, shares };
 }
 
-export async function verifySettlement(fork: Fork, { receipt, tx }: Awaited<ReturnType<typeof receiptOf>>,
+export async function verifySettlement(fork: BrowserFork, { receipt, tx }: Awaited<ReturnType<typeof receiptOf>>,
   review: Review, address: string) {
   const { rpc, factory, cash, identity } = fork;
   const { creator, buyer, fixture, manifest, thresholds } = identity;
@@ -158,7 +158,8 @@ export async function verifySettlement(fork: Fork, { receipt, tx }: Awaited<Retu
   assert.deepEqual([p.buyRate, p.sellRate], [rate, rate]);
   assert.deepEqual(weights, review.weights);
   assert.deepEqual(p.assets, review.rows.map(item => item.token));
-  assert.equal(await vault.nestingDepth(at), review.kind === "control" ? 0n : 1n);
+  const directOnly = review.kind === "control" || (!creating && review.directOnly);
+  assert.equal(await vault.nestingDepth(at), directOnly ? 0n : 1n);
   if (creating) {
     const config = creation(tx.data, review);
     assert.equal(address, await factory.predictVault(creator, config.salt, at));
@@ -186,7 +187,7 @@ export async function verifySettlement(fork: Fork, { receipt, tx }: Awaited<Retu
     assert(direct.gross * 10_100n <= cap * 10_000n);
   } else {
     assert.equal(direct.debit, 0n);
-    assert(direct.credit >= review.bound && direct.after.shares > 0n);
+    assert(direct.credit >= review.bound && (directOnly || direct.after.shares > 0n));
   }
   if (review.kind === "parent") {
     const limits = await Promise.all([0, 1, 2].map(i => allocator.threshold(i, at)));
@@ -197,12 +198,12 @@ export async function verifySettlement(fork: Fork, { receipt, tx }: Awaited<Retu
   }
   const leafIndex = p.assets.findIndex(asset => asset === fixture.leaf);
   const evidence = { hash: receipt.hash, block, blockHash: receipt.blockHash, wallet: { holder, before, after }, direct };
-  if (review.kind === "control") {
+  if (directOnly) {
     assert.equal(leafIndex, -1);
     assert.deepEqual(direct.after.idle, [0n, 0n, 0n]);
     return evidence;
   }
-  assert(leafIndex >= 0);
+  assert(fixture.leaf && leafIndex >= 0);
   const leaf = await portfolio(fork, fixture.leaf, block);
   const child = await movement(fork, receipt, leaf, address, direct.amounts[leafIndex], buy, false);
   assert.equal(child.fee.totalFee, review.childFee);
@@ -210,7 +211,7 @@ export async function verifySettlement(fork: Fork, { receipt, tx }: Awaited<Retu
   return { ...evidence, child };
 }
 
-export async function verifyUnchanged(fork: Fork, control: Awaited<ReturnType<typeof verifySettlement>>, block: number) {
+export async function verifyUnchanged(fork: BrowserFork, control: Awaited<ReturnType<typeof verifySettlement>>, block: number) {
   const p = await portfolio(fork, control.direct.address, block);
   assert.deepEqual(await ledger(fork, p, fork.identity.creator, block), control.direct.after);
 }

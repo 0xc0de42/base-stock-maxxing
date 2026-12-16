@@ -4,7 +4,7 @@ import { keccak256, toQuantity, type JsonRpcProvider } from "ethers";
 import { z } from "zod";
 import { address, hash, json, save } from "../../scripts/contracts/strategy-journal.mts";
 import { addressValue } from "./assert-values.cts";
-import { endpoint, readJson, root, type Fork } from "./v6-fork.mts";
+import { readJson, root, type BrowserFork, type Fork } from "./v6-fork.mts";
 
 export const operations = ["parent-approval", "parent", "control-approval", "control", "buy-approval", "buy", "sell"] as const;
 export type Operation = typeof operations[number];
@@ -21,7 +21,7 @@ export function exclusive(file: string, value: unknown) {
 
 // One immutable claim per operation, shared across attempts on this instance.
 // A crash on either side of send leaves a claim even without a response hash.
-export async function broadcast(fork: Fork, directory: string, operation: Operation,
+export async function broadcast(fork: BrowserFork, directory: string, operation: Operation,
   tx: { from: string; to: string; data: string; gas?: string; nonce?: string },
   checked: { block: { hash: string }; nonceHint?: number }) {
   const before = await fork.head();
@@ -35,7 +35,7 @@ export async function broadcast(fork: Fork, directory: string, operation: Operat
   const prefix = directory + "/" + operation;
   exclusive(prefix + "-intent.json", intent);
   // No redirect or automatic retry for a write. Forward only reviewed fields.
-  const response = await fetch(endpoint, { method: "POST", redirect: "error", signal: AbortSignal.timeout(60_000),
+  const response = await fetch(fork.endpoint, { method: "POST", redirect: "error", signal: AbortSignal.timeout(60_000),
     headers: { "content-type": "application/json" }, body: JSON.stringify({
       jsonrpc: "2.0", id: 1, method: "eth_sendTransaction", params: [{
         from: tx.from, to: tx.to, data: tx.data, gas: tx.gas, chainId: "0x7a69", value: "0x0", nonce: toQuantity(nonce),
@@ -59,7 +59,7 @@ async function findMined(rpc: JsonRpcProvider, intent: Intent) {
   assert.fail("UNRESOLVED_WRITE");
 }
 
-export async function receiptOf(fork: Fork, directory: string, operation: Operation, replay = false) {
+export async function receiptOf(fork: BrowserFork, directory: string, operation: Operation, replay = false) {
   const prefix = directory + "/" + operation;
   const intent = intentSchema.parse(readJson(prefix + "-intent.json"));
   assert.equal(intent.instance, fork.identity.instance);

@@ -5,6 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { Interface, getAddress, id, keccak256 } from "ethers";
+import { parseIndexDeployment } from "../../packages/fusion-read/src/indexDeployment.js";
+import { checkConfig, endpoint as presetEndpoint } from "../helpers/preset-fork.mts";
 import { STRATEGY_FACTORY_ABI } from "../../packages/fusion-read/src/indexAbi.js";
 import { feeOracle } from "../../scripts/contracts/strategy-fork-oracle.cts";
 import { strategyPin } from "../../scripts/contracts/strategy-fork.cts";
@@ -59,6 +61,14 @@ test("L4 binds all five weights, all three quantities, the launch cap and local 
   const encode = (patch: Partial<typeof config>, tuple: readonly bigint[] = weights.parent) =>
     abi.encodeFunctionData("createPortfolio", [{ ...config, ...patch }, tuple]);
   assert.equal(creation(encode({}), review).salt, config.salt);
+  const metadataURI = "data:application/json," + encodeURIComponent(JSON.stringify({
+    name: config.name, symbol: config.symbol, description: "",
+  }));
+  const inline = { ...review, inline: true };
+  assert.equal(creation(encode({ metadataURI }), inline).uri, metadataURI);
+  assert.throws(() => creation(encode({ metadataURI: metadataURI + "extra" }), inline));
+  assert.throws(() => creation(encode({}), inline));
+  assert.throws(() => creation(encode({ metadataURI }), review));
   for (const invalid of [encode({}, [4000n, 2000n, 1000n, 1500n, 1500n]),
     encode({ amounts: [15n, 4n, 50n] }), encode({ assets: [from, to, from] }),
     encode({ maxQuote: cap + 1n }), encode({ metadataURI: "http://127.0.0.1:3000/api/identity/" + "a".repeat(64) }),
@@ -87,4 +97,22 @@ test("an ambiguous send is claimed once and can only be inspected against its or
   tx.data = "0x1234";
   block.hash = id("replaced");
   await assert.rejects(read());
+});
+
+test("the populated wallet guard rejects another deployment or RPC before approval", () => {
+  const manifest = parseIndexDeployment({
+    schemaVersion: 1, chainId: 31337, issuanceModel: "clanker-vault", executionVersion: 6,
+    routePolicyVersion: 1, settlementToken: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", preview: getAddress("0x" + "4".repeat(40)),
+    routeConfigHash: id("config"), deploymentBlock: 10, contracts: {
+      factory: from, executor: to, implementation: getAddress("0x" + "5".repeat(40)),
+    },
+  });
+  assert.equal(manifest.executionVersion, 6);
+  const config = { configured: true, localWalletRpc: presetEndpoint, manifest };
+  checkConfig(config, manifest);
+  for (const field of ["factory", "executor"]) {
+    const contracts = { ...manifest.contracts, [field]: getAddress("0x" + "6".repeat(40)) };
+    assert.throws(() => checkConfig({ ...config, manifest: { ...manifest, contracts } }, manifest), /DEPLOYMENT_MISMATCH/);
+  }
+  assert.throws(() => checkConfig({ ...config, localWalletRpc: endpoint }, manifest));
 });

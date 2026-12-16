@@ -142,7 +142,7 @@ export async function preflight(rpc: JsonRpcProvider, app: JsonRpcProvider, pin:
   }
   assert.deepEqual(await canonical(rpc, app, start.number), start);
   const identity = { instance, pin, manifest, deployment, start, fixture, protocol, creator, buyer, funder, thresholds, assets, codeHashes };
-  return { rpc, factory, cash, identity, head };
+  return { origin, endpoint, rpc, factory, cash, identity, head };
 }
 export type Fork = Awaited<ReturnType<typeof preflight>>;
 export type Asset = Fork["identity"]["assets"][number];
@@ -160,3 +160,12 @@ export async function freshWallets({ rpc, factory, cash, identity }: Fork) {
   assert.deepEqual(logs.map(log => getAddress(factory.interface.decodeEventLog("PortfolioCreated", log.data, log.topics).vault)),
     [fixture.leaf], "Expected only the preseeded V6 leaf");
 }
+
+// Shared signing and settlement surface. The populated preset has no fixture leaf.
+export type BrowserFork = Pick<Fork, "rpc" | "factory" | "cash" | "head"> & {
+  origin: URL;
+  endpoint: string;
+  identity: Pick<Fork["identity"], "creator" | "buyer" | "instance" | "manifest" | "protocol" | "thresholds" | "assets"> & {
+    fixture: { operator: string; guardian: string; leaf?: string };
+  };
+};

@@ -9,7 +9,7 @@ import { addressValue, arrayValue, bigintValue, recordValue, stringValue } from 
 import { browserPage } from "./browser-runtime.cts";
 import { checkMetadata } from "./launch-pair.mts";
 import { transactionEnvelope } from "./wallet-request.cts";
-import { cap, origin, rate, type Fork } from "./v6-fork.mts";
+import { cap, origin, rate, type BrowserFork } from "./v6-fork.mts";
 import { broadcast, receiptOf, type Operation } from "./v6-journal.mts";
 import { button, type Review, type Stage } from "./v6-review.mts";
 
@@ -52,13 +52,16 @@ export function creation(data: string, review: Extract<Review, { name: string }>
   assert.deepEqual(Array.from(config.assets), review.rows.map(item => item.token));
   assert.deepEqual(Array.from(config.amounts), review.rows.map(item => item.amount));
   const uri = stringValue(config.metadataURI);
-  assert.equal(new URL(uri).origin, origin.origin);
+  if (review.inline) {
+    const expected = JSON.stringify({ name: review.name, symbol: review.symbol, description: "" });
+    assert.equal(uri, "data:application/json," + encodeURIComponent(expected));
+  } else assert.equal(new URL(uri).origin, origin.origin);
   return { uri, salt: stringValue(config.salt), deadline: bigintValue(config.deadline), weights: arrayValue(tuple).map(bigintValue) };
 }
 
 // Compare the browser's persisted review with the exact L4/detail numbers
 // *before* signing, including the approval where the calldata has no weights.
-async function checkIntent(page: Page, fork: Fork, review: Review, target: string, tx: ReturnType<typeof transactionEnvelope>) {
+async function checkIntent(page: Page, fork: BrowserFork, review: Review, target: string, tx: ReturnType<typeof transactionEnvelope>) {
   const dataHash = keccak256(tx.data);
   const active = (await entries(page)).filter(item => item.active && item.dataHash === dataHash);
   assert.equal(active.length, 1);
@@ -84,7 +87,7 @@ async function checkIntent(page: Page, fork: Fork, review: Review, target: strin
   return entry;
 }
 
-async function validate(page: Page, fork: Fork, review: Review, target: string,
+async function validate(page: Page, fork: BrowserFork, review: Review, target: string,
   tx: ReturnType<typeof transactionEnvelope>, image: string | undefined) {
   const { rpc, cash, identity } = fork;
   const { creator, buyer, manifest } = identity;
@@ -108,8 +111,10 @@ async function validate(page: Page, fork: Fork, review: Review, target: string,
     if (creating) {
       assert.equal(entry.step, "create");
       const { uri, salt, deadline } = creation(tx.data, review);
-      assert(image);
-      await checkMetadata(uri, origin, review.symbol, image);
+      if (!review.inline) {
+        assert(image);
+        await checkMetadata(uri, fork.origin, review.symbol, image);
+      }
       assert.equal(salt, entry.intentId);
       assert.equal(deadline, BigInt(entry.expiresAt));
       const predicted = addressValue(await fork.factory.predictVault(from, salt));
@@ -130,7 +135,7 @@ async function validate(page: Page, fork: Fork, review: Review, target: string,
   return entry;
 }
 
-export async function wallet(browser: Browser, fork: Fork, directory: string, role: "creator" | "buyer", stage: Stage) {
+export async function wallet(browser: Browser, fork: BrowserFork, directory: string, role: "creator" | "buyer", stage: Stage) {
   const page = await browserPage(browser.newPage({ viewport: { width: 1440, height: 1100 }, reducedMotion: "reduce" }));
   const account = fork.identity[role];
   let send: ((tx: ReturnType<typeof transactionEnvelope>) => Promise<string>) | undefined;
@@ -138,7 +143,7 @@ export async function wallet(browser: Browser, fork: Fork, directory: string, ro
   page.on("pageerror", error => { failure ??= error; });
   await page.exposeBinding("originalWallet", async ({ frame }, input: unknown) => {
     try {
-      assert(frame === page.mainFrame() && new URL(frame.url()).origin === origin.origin);
+      assert(frame === page.mainFrame() && new URL(frame.url()).origin === fork.origin.origin);
       const request = recordValue(input), method = stringValue(request.method);
       const params = arrayValue(request.params ?? []);
       if (method === "eth_accounts" || method === "eth_requestAccounts") return [account];
