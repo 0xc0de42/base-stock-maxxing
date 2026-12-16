@@ -1,3 +1,4 @@
+import routerArtifact from "../../../contracts/dist/FusionQuickBuyRouter.json" with { type: "json" };
 import { blockRef } from "../../helpers/block-ref.cts";
 import { deploymentFixture } from "../../helpers/fixtures.cts";
 import { decodedEvent } from "../../helpers/event-log.cts";
@@ -56,19 +57,25 @@ test("Quick Buy rejects unexpected router code before resolving a route or askin
     settlementToken: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
     quickBuyRouter: getAddress(ZeroAddress),
   });
-  await assert.rejects(
+  const resolve = (code: string) =>
     resolveQuickBuyRoute(
       testDouble<import("ethers").AbstractProvider>({
-        getCode: async () => "0x6000",
+        getCode: async () => code,
+        getNetwork: async () => ({ chainId: 1n }),
       }),
       manifest,
       getAddress(ZeroAddress),
       getAddress(ZeroAddress),
       1000000n,
       { number: 1, hash: "0x01", timestamp: 0 },
-    ),
-    /bytecode/,
-  );
+    );
+
+  // Only the reviewed runtime should reach the next guard on this wrong network.
+  const code = routerArtifact.deployedBytecode;
+  await assert.rejects(resolve(code), /Network mismatch/);
+  await assert.rejects(resolve("0x6000"), /bytecode/);
+  const changedMetadata = code.slice(0, -32) + (code.at(-32) === "0" ? "1" : "0") + code.slice(-31);
+  await assert.rejects(resolve(changedMetadata), /bytecode/);
 });
 
 async function firstPortfolioToken(
@@ -130,7 +137,7 @@ test(
       const amount = 1000000n;
       const router = new Contract(
         spender,
-        require("../../../contracts/dist/FusionQuickBuyRouter.json").abi,
+        routerArtifact.abi,
         signer,
       );
       const samples = [

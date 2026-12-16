@@ -11,6 +11,9 @@ const WETH = "0x4200000000000000000000000000000000000006";
 const REVIEWED_ROUTER_HASHES = new Set([
   "0x39f6d7d02541ad9ae857b4c99395f61d18c8f98dfa04038f9e749a1859007d8c",
   "0x061474473143fe59f67118d4699a5752725a95e41b97f1e0a16579e094d7a631",
+  // Removing a comment in IFusionLaunchAdapter changed only the Solidity metadata.
+  // Keep checking the full runtime, including that metadata, for each reviewed build.
+  "0x791a555e3b73c4ceac26fbbfbb95bead214e3614d821361a73a0fd25a57864db",
 ]);
 const KEY_TYPE = "(address currency0,address currency1,uint24 fee,int24 tickSpacing,address hooks)";
 const ROUTE_TYPE = `(address token,address paired,uint24 bridgeFee,uint24 legacyFee,bool legacy,${KEY_TYPE} key)`;
