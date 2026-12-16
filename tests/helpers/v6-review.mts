@@ -67,14 +67,14 @@ export const row = (container: Locator | Page, label: string | RegExp) =>
     .locator("..").locator("dd");
 
 export async function breakdown(page: Page, kind: Launch | "buy" | "sell", directOnly = kind === "control",
-  tuple: readonly bigint[] = weights[directOnly ? "control" : "parent"]) {
+  tuple: readonly bigint[] = weights[directOnly ? "control" : "parent"], feeRate: bigint = rate) {
   const selling = kind === "sell";
   const netLabel = selling ? "Estimated USDC to your wallet" : kind === "buy" ? "Net into the vault" : "Seed capital after fee";
   const table = page.getByLabel("Fee breakdown", { exact: true });
   await expect(table).toContainText(netLabel);
   await disclosure(page);
   const gross = await exact(row(table, selling ? "Estimated sale proceeds (gross)" : "Estimated USDC spend (gross)"));
-  const fee = feeOracle(gross, rate, tuple);
+  const fee = feeOracle(gross, feeRate, tuple);
   assert(gross > fee.totalFee && fee.totalFee > 0n);
   assert.equal(await exact(row(table, selling ? "Sell fee" : "Buy fee")), -fee.totalFee);
   assert.equal(await exact(row(table, "Protocol share")), fee.protocol);
@@ -87,12 +87,12 @@ export async function breakdown(page: Page, kind: Launch | "buy" | "sell", direc
   const nested = page.getByLabel("Fees including child vaults");
   if (directOnly) {
     await expect(nested).toHaveCount(0);
-    return { gross, fee, weights: tuple, childFee: 0n };
+    return { gross, fee, rate: feeRate, weights: tuple, childFee: 0n };
   }
   const childFee = await exact(row(nested, selling ? "Child vault sell fees" : "Child vault buy fees"));
   assert(childFee > 0n);
   assert.equal(await exact(row(nested, /^Total vault fees/)), childFee + fee.totalFee);
-  return { gross, fee, weights: tuple, childFee };
+  return { gross, fee, rate: feeRate, weights: tuple, childFee };
 }
 
 function canonicalRows(rows: { token: string; amount: bigint }[]) {
@@ -177,13 +177,13 @@ export async function readLaunch(page: Page, kind: Launch, assets: Asset[], symb
 }
 
 export async function reviewTrade(page: Page, directory: string, assets: Asset[], symbol: string,
-  side: "buy" | "sell", amount: bigint, directOnly = false, tuple?: readonly bigint[]) {
+  side: "buy" | "sell", amount: bigint, directOnly = false, tuple?: readonly bigint[], feeRate: bigint = rate) {
   const buy = side === "buy";
   await button(page, buy ? "Buy with USDC" : "Sell to USDC").click();
   await page.getByLabel(buy ? "USDC to spend" : "Shares to sell", { exact: true }).fill(formatUnits(amount, buy ? 6 : 18));
   await expect(page.getByLabel("Action slippage percent")).toHaveValue("1");
   await button(page, "Review quote").click();
-  const quote = await breakdown(page, side, directOnly, tuple);
+  const quote = await breakdown(page, side, directOnly, tuple, feeRate);
   const bound = await exact(row(page, buy ? "Maximum spend" : "Minimum received after fee"));
   const shareRow = row(page, buy ? "Shares minted" : "Shares sold");
   const shares = await exact(shareRow, symbol, 18);

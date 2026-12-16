@@ -4,7 +4,7 @@ import { ALLOCATOR_ABI, INDEX_ERC20_ABI, STRATEGY_VAULT_ABI } from "../../packag
 import { feeOracle } from "../../scripts/contracts/strategy-fork-oracle.cts";
 import { addressValue, arrayValue, bigintValue } from "./assert-values.cts";
 import { transferArgs } from "./event-args.cts";
-import { cap, rate, type BrowserFork } from "./v6-fork.mts";
+import { type BrowserFork } from "./v6-fork.mts";
 import type { receiptOf } from "./v6-journal.mts";
 import type { Review } from "./v6-review.mts";
 import { creation } from "./v6-wallet.mts";
@@ -155,7 +155,7 @@ export async function verifySettlement(fork: BrowserFork, { receipt, tx }: Await
   assert.equal(receipt.from, holder);
   assert.equal(receipt.to, creating ? manifest.contracts.factory : address);
   assert.equal(p.creator, creator);
-  assert.deepEqual([p.buyRate, p.sellRate], [rate, rate]);
+  assert.deepEqual([p.buyRate, p.sellRate], [review.rate, review.rate]);
   assert.deepEqual(weights, review.weights);
   assert.deepEqual(p.assets, review.rows.map(item => item.token));
   const directOnly = review.kind === "control" || (!creating && review.directOnly);
@@ -182,6 +182,7 @@ export async function verifySettlement(fork: BrowserFork, { receipt, tx }: Await
   const after = bigintValue(await cash.balanceOf(holder, at));
   assert.equal(before - after, direct.debit - direct.credit);
   if (buy) {
+    const cap = review.bound;
     assert.equal(direct.debit, cap);
     assert.equal(direct.credit, cap - direct.gross);
     assert(direct.gross * 10_100n <= cap * 10_000n);
