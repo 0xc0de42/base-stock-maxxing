@@ -106,9 +106,10 @@ try {
   await expect(stats).not.toContainText(/Held in community vaults|collection-wide backing/);
   const headers = page.locator("#markets").getByText("Asset", { exact: true }).locator("../span");
   await expect(headers).toHaveText(["#", "Asset", "Unit value", "Supply value", "Vault backing", "Quick buy"]);
-  const checkValues = async () => {
+  const checkValues = async (view: "grid" | "list" = "list") => {
     const first = markets.first();
-    await expect(first).toContainText("Fusion portfolio · Fusion registry");
+    if (view === "list") await expect(first).toContainText("Fusion portfolio · Fusion registry");
+    else await expect(first.getByText("Portfolio 1", { exact: true })).toBeVisible();
     await expect(first.getByText("NAV/share", { exact: true }).filter({ visible: true })).toBeVisible();
     await expect(first).not.toContainText(/Insufficient history|No source|Not reported/);
   };
@@ -126,7 +127,7 @@ try {
   await checkValues();
   await expect(markets.first().getByText("Vault 1 USDC", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Grid", exact: true }).click();
-  await checkValues();
+  await checkValues("grid");
   await expect(markets.first().getByText("Vault backing", { exact: true })).toBeVisible();
   await expect(markets.first().locator("[data-fusion-qb]")).toBeDisabled();
   await page.getByRole("button", { name: "List", exact: true }).click();
