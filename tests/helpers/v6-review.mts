@@ -10,6 +10,8 @@ import { cap, origin, rate, weights, type Asset, type Fork } from "./v6-fork.mts
 const expect = baseExpect.configure({ timeout: 90_000 });
 type Launch = keyof typeof weights;
 // Labels for weight slots 0 to 2. Slots 3 and 4 are reserved legacy V6 slots and stay zero.
+export const staticWeights = [0n, 10_000n, 0n, 0n, 0n] as const;
+export const staticRate = 1_000_000n;
 const labels = ["Basket accumulation", "Creator", "Avantis"];
 const removedVenues = ["Lighter", "Hyperliquid", "Revvy"];
 export type Stage = (name: string) => void;
@@ -24,7 +26,7 @@ async function disclosure(page: Page) {
   for (const venue of removedVenues) await expect(note).not.toContainText(venue);
 }
 
-export async function selectFees(page: Page, kind: Launch) {
+export async function selectFees(page: Page, kind: Launch, historical = false) {
   await expect(page.locator("#fusion-vault-buyTax")).toHaveValue("2");
   await expect(page.locator("#fusion-vault-sellTax")).toHaveValue("2");
   await disclosure(page);
@@ -33,7 +35,12 @@ export async function selectFees(page: Page, kind: Launch) {
   await expect(card("Buyback & burn")).toBeDisabled();
   for (const venue of removedVenues)
     await expect(page.locator("#launch-fees fieldset button[aria-pressed]").filter({ hasText: venue })).toHaveCount(0);
-  const wanted = weights[kind];
+  if (historical) {
+    await page.locator("#fusion-vault-buyTax").fill("1");
+    await page.locator("#fusion-vault-sellTax").fill("1");
+    await card(labels[0]).click();
+  }
+  const wanted = historical ? staticWeights : weights[kind];
   assert(wanted[3] === 0n && wanted[4] === 0n);
   const field = (i: number) => page.getByLabel(labels[i] + " %", { exact: true });
   // Each added card takes the unassigned remainder.
@@ -101,12 +108,14 @@ function canonicalRows(rows: { token: string; amount: bigint }[]) {
 }
 
 export async function reviewLaunch(page: Page, directory: string, identity: Pick<Fork["identity"], "assets" | "instance">, kind: Launch,
-  stage: Stage, mode: "funded" | "review" | "inline") {
+  stage: Stage, mode: "funded" | "review" | "inline" | "historical", staticSymbol = "AXAPPLE") {
+  const historical = mode === "historical";
+  if (historical) assert.equal(kind, "control");
   const parent = kind === "parent";
-  const name = parent ? "V6 Mixed Basket" : "V6 Control";
-  const symbol = mode === "inline" ? "RT" + identity.assets[0].token.slice(2, 8).toUpperCase()
+  const name = historical ? "Apple and AX1" : parent ? "V6 Mixed Basket" : "V6 Control";
+  const symbol = historical ? staticSymbol : mode === "inline" ? "RT" + identity.assets[0].token.slice(2, 8).toUpperCase()
     : (parent ? "MX" : "CT") + identity.instance.slice(2, 8).toUpperCase();
-  const assets = parent ? identity.assets : identity.assets.slice(0, 1);
+  const assets = parent || historical ? identity.assets : identity.assets.slice(0, 1);
   stage(kind + "-identity");
   await button(page, "Launch a market").click();
   const ticker = page.locator("#fusion-create-symbol");
@@ -143,23 +152,23 @@ export async function reviewLaunch(page: Page, directory: string, identity: Pick
 
   stage(kind + "-fees");
   await button(page, "03 Fee").click();
-  await selectFees(page, kind);
+  await selectFees(page, kind, historical);
   await capture(page, directory, kind + "-L3");
   stage(kind + "-review");
   await page.getByRole("button", { name: /^04 / }).click();
-  const quote = await readLaunch(page, kind, assets, symbol);
+  const quote = await readLaunch(page, kind, assets, symbol, historical);
   stage(kind + "-quoted");
   if (image) await checkImage(page.locator("#launch-summary img").first(), image);
   await capture(page, directory, kind + "-L4");
-  return { image, review: { ...quote, kind, name, symbol, bound: cap, ...(mode === "inline" && { inline: true }) } };
+  return { image, review: { ...quote, kind, name, symbol, bound: cap, ...((mode === "inline" || historical) && { inline: true }) } };
 }
 
-export async function readLaunch(page: Page, kind: Launch, assets: Asset[], symbol: string) {
-  const quote = await breakdown(page, kind);
+export async function readLaunch(page: Page, kind: Launch, assets: Asset[], symbol: string, historical = false) {
+  const quote = historical ? await breakdown(page, kind, true, staticWeights, staticRate) : await breakdown(page, kind);
   await expect(row(page, "Slippage")).toHaveText("1%");
   await expect(row(page, "First purchase").first()).toHaveText("5 USDC");
   const terms = page.getByLabel("Vault fee terms");
-  for (const side of ["Buy fee", "Sell fee"]) await expect(row(terms, side)).toHaveText("2%");
+  for (const side of ["Buy fee", "Sell fee"]) await expect(row(terms, side)).toHaveText(historical ? "1%" : "2%");
   for (const [i, bps] of quote.weights.entries()) {
     if (bps > 0n) await expect(terms).toContainText(`${bps / 100n}% ${labels[i]}`);
   }
@@ -167,7 +176,7 @@ export async function readLaunch(page: Page, kind: Launch, assets: Asset[], symb
   await expect(basket).toHaveCount(assets.length);
   const rows = canonicalRows(await Promise.all(assets.map(async (asset, i) => {
     const item = basket.nth(i);
-    await expect(item).toContainText(kind === "parent" ? (i === 0 ? "33.34%" : "33.33%") : "100%");
+    await expect(item).toContainText(historical ? "50%" : kind === "parent" ? (i === 0 ? "33.34%" : "33.33%") : "100%");
     return { token: asset.token, amount: await exact(item, asset.symbol, asset.decimals) };
   })));
   const shares = await exact(row(page, "Estimated shares to your wallet"), symbol, 18);

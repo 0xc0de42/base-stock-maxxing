@@ -54,7 +54,7 @@ test("L4 binds all five weights, all three quantities, the launch cap and local 
   };
   const gross = 4_900_000n, fee = feeOracle(gross, rate, weights.parent);
   const review = {
-    kind: "parent" as const, name: config.name, symbol: config.symbol, gross, fee, weights: weights.parent,
+    kind: "parent" as const, name: config.name, symbol: config.symbol, gross, fee, rate, weights: weights.parent,
     childFee: 50n, bound: cap, shares: (gross - fee.totalFee) * 10n ** 12n,
     rows: config.assets.map((token, i) => ({ token, amount: config.amounts[i] })),
   };

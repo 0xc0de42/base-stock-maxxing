@@ -27,7 +27,7 @@ export function checkConfig(input: unknown, expected: StrategyDeployment) {
   assert.deepEqual(parseIndexDeployment(config.indexDeployment ?? config.manifest), expected, "DEPLOYMENT_MISMATCH");
 }
 
-export async function presetFork(rpc: JsonRpcProvider, app: JsonRpcProvider, token: string) {
+export async function presetFork(rpc: JsonRpcProvider, app: JsonRpcProvider, token: string, roles: "default" | "acceptance" = "default") {
   const raw = recordValue(volume("indexed"));
   const pin = parseBasePin(volume("fork"));
   assert.equal(pin.kind, "ok");
@@ -83,7 +83,7 @@ export async function presetFork(rpc: JsonRpcProvider, app: JsonRpcProvider, tok
   ], rpc);
   const at = { blockTag: start.number };
   const accounts = z.array(address).min(19).parse(await rpc.send("eth_accounts", [])).map(addressValue);
-  const creator = accounts[18], buyer = accounts[17];
+  const creator = accounts[roles === "default" ? 18 : 13], buyer = accounts[roles === "default" ? 17 : 14];
   const routes = arrayValue(await factory.routeConfig(at));
   const fixture = { operator: addressValue(routes[0]), guardian: addressValue(routes[1]) };
   const thresholds = arrayValue(routes[4]).map(bigintValue);

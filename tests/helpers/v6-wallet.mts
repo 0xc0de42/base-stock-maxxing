@@ -135,8 +135,9 @@ async function validate(page: Page, fork: BrowserFork, review: Review, target: s
   return entry;
 }
 
-export async function wallet(browser: Browser, fork: BrowserFork, directory: string, role: "creator" | "buyer", stage: Stage, options: { touch?: boolean; reloadDuringBuy?: boolean } = {}) {
-  const page = await browserPage(browser.newPage({ hasTouch: options.touch, viewport: { width: 1440, height: 1100 }, reducedMotion: "reduce" }));
+export async function wallet(browser: Browser, fork: BrowserFork, directory: string, role: "creator" | "buyer", stage: Stage, options: { touch?: boolean; reloadDuringBuy?: boolean; videoDir?: string } = {}) {
+  const page = await browserPage(browser.newPage({ hasTouch: options.touch,
+    recordVideo: options.videoDir ? { dir: options.videoDir } : undefined, viewport: { width: 1440, height: 1100 }, reducedMotion: "reduce" }));
   const account = fork.identity[role];
   let authorized = true;
   let send: ((tx: ReturnType<typeof transactionEnvelope>) => Promise<string>) | undefined;
