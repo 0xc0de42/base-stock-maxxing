@@ -119,6 +119,29 @@ reviewing new transactions. The selected block stays fixed for the run.
 Finality can lag the live token catalog, and repeated fresh starts can select
 the same block until finality advances.
 
+To replay an archived Base snapshot on a clean deployment, save the original
+`/demo/fork.json` outside the volume. Run the candidate revision with a new
+project name and unused ports. For example, from the repository root run
+
+```sh
+(
+  export FUSION_PRESET_PROJECT=fusion-demo-indexed-replay
+  export DEMO_APP_PORT=3100 DEMO_RPC_PORT=8645
+  FORK_MODE=fresh FUSION_REPLAY_FORK_FILE=/path/to/archived/fork.json npm run demo:preset &&
+    npm run demo:preset -- verify &&
+    npm run demo:preset -- resume
+)
+```
+
+Only fresh starts read `FUSION_REPLAY_FORK_FILE` from the shell. The file must
+contain Base chain ID 8453, a positive integer `blockNumber` and its lowercase
+32-byte `blockHash` in the original pin format. Before stopping services, the
+launcher checks finality, the canonical header and historical USDC state at
+that number. A failed check aborts replay. The new deployment and population
+create their own local history. Compare the new `/demo/fork.json` with the
+archive and record the new manifest and local head separately. Resume and
+restore always use the saved volume pin.
+
 The launcher stops web services, then Anvil so the node writes its checkpoint.
 It moves the previous contents of the state volume into
 `/demo/checkpoints/<id>` and prints the recovery command. Use

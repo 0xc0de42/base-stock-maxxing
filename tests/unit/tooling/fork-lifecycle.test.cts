@@ -4,7 +4,7 @@ import fs = require("node:fs");
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { baseFork, parseBasePin, type BasePin } from "../../../packages/fusion-read/src/baseFork";
-import { finalizedPin, forkMode, prepareFork } from "../../../scripts/demo/fork-lifecycle.cts";
+import { finalizedPin, forkMode, prepareFork, replayPin } from "../../../scripts/demo/fork-lifecycle.cts";
 
 const pin: BasePin = { chainId: 8453, blockNumber: 71_000_000, blockHash: "0x" + "ab".repeat(32) };
 const block = { number: "0x" + pin.blockNumber.toString(16), hash: pin.blockHash };
@@ -82,4 +82,46 @@ test("legacy checkpoints retain their static pin and corrupt pins never silently
     assert.throws(() => baseFork(file));
     assert.equal(prepareFork(root, { kind: "resume" }).kind, "error");
   }
+});
+
+test("archived replay checks state at the recorded height and resumes without advancing the pin", async t => {
+  const root = fixture(t);
+  const replay = replayPin(JSON.stringify(pin));
+  assert.equal(replay.kind, "ok");
+  const tip = { number: "0x5000000", hash: "0x" + "ef".repeat(32) };
+  const replies = ["0x2105", tip, block, "0x6000", "0x" + "6".padStart(64, "0")];
+  const calls: unknown[] = [];
+  const result = await finalizedPin(async (method, params) => {
+    calls.push([method, params]);
+    return replies.shift();
+  }, replay.value);
+  assert.equal(result.kind, "ok");
+  assert.deepEqual(result.value, pin);
+  const token = baseFork().settlementToken;
+  assert.deepEqual(calls, [["eth_chainId", []], ["eth_getBlockByNumber", ["finalized", false]],
+    ["eth_getBlockByNumber", [block.number, false]], ["eth_getCode", [token, block.number]],
+    ["eth_call", [{ to: token, data: "0x313ce567" }, block.number]]]);
+  assert.equal(prepareFork(root, { kind: "fresh", pin: result.value }).kind, "ok");
+  checkpoint(root, "replay");
+  assert.deepEqual(prepareFork(root, { kind: "resume" }), result);
+});
+
+test("invalid, unfinalized or unavailable archived pins never fall back to a new snapshot", async () => {
+  for (const input of ["", "{", "null", JSON.stringify({ ...pin, chainId: 31337 }), JSON.stringify(block)]) {
+    assert.deepEqual(replayPin(input), { kind: "error", error: "INVALID_BASE_PIN" });
+  }
+  const replay = replayPin(JSON.stringify(pin));
+  assert.equal(replay.kind, "ok");
+  const other = { ...block, hash: "0x" + "ef".repeat(32) };
+  for (const replies of [
+    ["0x2105", { ...block, number: "0x1" }, block],
+    ["0x2105", other, block],
+    ["0x2105", { ...other, number: "0x5000000" }, other],
+  ]) {
+    assert.deepEqual(await finalizedPin(async () => replies.shift(), replay.value),
+      { kind: "error", error: "INVALID_BASE_PIN" });
+  }
+  const replies = ["0x2105", block, block, "0x6000", "0x"];
+  assert.deepEqual(await finalizedPin(async () => replies.shift(), replay.value),
+    { kind: "error", error: "FORK_STATE_UNAVAILABLE" });
 });

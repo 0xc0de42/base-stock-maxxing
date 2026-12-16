@@ -5,7 +5,7 @@ import { spawn } from "node:child_process";
 import { mnemonic as publicMnemonic } from "./accounts.cts";
 import { createLocalRpcServer } from "./local-rpc.cts";
 import { baseFork, parseBasePin } from "../../packages/fusion-read/src/baseFork";
-import { finalizedPin, prepareFork } from "./fork-lifecycle.cts";
+import { finalizedPin, prepareFork, replayPin } from "./fork-lifecycle.cts";
 import { integer, scenario } from "./settings.cts";
 const root = process.env.DEMO_STATE_DIR || "/demo";
 const rpcPort = () =>
@@ -56,7 +56,9 @@ async function main() {
     case "select-fork": {
       const upstream = process.env.BASE_FORK_UPSTREAM_RPC_URL;
       if (!upstream) throw new Error("Missing Base upstream.");
-      const result = await finalizedPin((method, params) => rpc(upstream, method, params));
+      const replay = replayPin(process.argv[3]);
+      if (replay.kind === "error") throw new Error(replay.error);
+      const result = await finalizedPin((method, params) => rpc(upstream, method, params), replay.value);
       if (result.kind === "error") throw new Error("Cannot select a finalized Base fork: " + result.error);
       console.log(JSON.stringify(result.value));
       return;

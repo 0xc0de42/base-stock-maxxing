@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { err, ok, type Result } from "@fusion/catalog-contracts";
+import { err, none, ok, some, type Option, type Result } from "@fusion/catalog-contracts";
 import { baseFork, parseBasePin, type BasePin } from "../../packages/fusion-read/src/baseFork";
 import defaults from "../../contracts/config/base-fork.json";
 
@@ -11,10 +11,18 @@ export function forkMode(input: unknown): Result<ForkMode, "INVALID_FORK_MODE"> 
   return err("INVALID_FORK_MODE");
 }
 
+export function replayPin(json: string | undefined): Result<Option<BasePin>, "INVALID_BASE_PIN"> {
+  if (json === undefined) return ok(none());
+  try {
+    const parsed = parseBasePin(JSON.parse(json));
+    return parsed.kind === "error" ? parsed : ok(some(parsed.value));
+  } catch { return err("INVALID_BASE_PIN"); }
+}
+
 type Read = (method: string, params: unknown[]) => Promise<unknown>;
 /** Use a single finalized number throughout bootstrap. Verify the upstream
  * actually serves the state at that height before touching a saved demo. */
-export async function finalizedPin(read: Read): Promise<Result<BasePin,
+export async function finalizedPin(read: Read, replay: Option<BasePin> = none()): Promise<Result<BasePin,
     "WRONG_NETWORK" | "INVALID_BASE_PIN" | "FORK_STATE_UNAVAILABLE" | "RPC_UNAVAILABLE">> {
   try {
     if (await read("eth_chainId", []) !== "0x2105") return err("WRONG_NETWORK");
@@ -23,14 +31,19 @@ export async function finalizedPin(read: Read): Promise<Result<BasePin,
         typeof block.number !== "string" || !/^0x[1-9a-f][0-9a-f]*$/i.test(block.number)) return err("INVALID_BASE_PIN");
     const parsed = parseBasePin({ chainId: 8453, blockNumber: Number(block.number), blockHash: block.hash });
     if (parsed.kind === "error") return parsed;
-    const canonical = await read("eth_getBlockByNumber", [block.number, false]);
+    const pin = replay.kind === "some" ? replay.value : parsed.value;
+    if (pin.blockNumber > parsed.value.blockNumber ||
+        (pin.blockNumber === parsed.value.blockNumber && pin.blockHash !== parsed.value.blockHash))
+      return err("INVALID_BASE_PIN");
+    const number = "0x" + pin.blockNumber.toString(16);
+    const canonical = await read("eth_getBlockByNumber", [number, false]);
     if (!canonical || typeof canonical !== "object" || !("hash" in canonical) || !("number" in canonical)
-        || canonical.hash !== block.hash || canonical.number !== block.number) return err("INVALID_BASE_PIN");
-    const code = await read("eth_getCode", [defaults.settlementToken, block.number]);
+        || canonical.hash !== pin.blockHash || canonical.number !== number) return err("INVALID_BASE_PIN");
+    const code = await read("eth_getCode", [defaults.settlementToken, number]);
     if (typeof code !== "string" || !/^0x(?:[a-f0-9]{2})+$/i.test(code)) return err("FORK_STATE_UNAVAILABLE");
-    const decimals = await read("eth_call", [{ to: defaults.settlementToken, data: "0x313ce567" }, block.number]);
+    const decimals = await read("eth_call", [{ to: defaults.settlementToken, data: "0x313ce567" }, number]);
     if (typeof decimals !== "string" || !/^0x0{63}6$/i.test(decimals)) return err("FORK_STATE_UNAVAILABLE");
-    return parsed;
+    return ok(pin);
   } catch { return err("RPC_UNAVAILABLE"); }
 }
 

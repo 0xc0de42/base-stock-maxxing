@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, rmdirSync } from "node:fs";
 import { parseEnv } from "node:util";
 import { parseBasePin } from "../../packages/fusion-read/src/baseFork";
 import { prepareBaseAnvil } from "./base-anvil.cts";
-import { forkMode } from "./fork-lifecycle.cts";
+import { forkMode, replayPin } from "./fork-lifecycle.cts";
 import { integer } from "./settings.cts";
 
 const action = process.argv[2] ?? "start";
@@ -27,7 +27,7 @@ const origin = `http://127.0.0.1:${appPort}`;
 const files = ["compose.yaml", "docker/demo-vault.compose.yaml", "docker/demo-base.compose.yaml",
   "docker/demo-indexed.compose.yaml", "docker/demo-preset.compose.yaml"];
 function compose(...args: string[]) {
-  const capture = args.at(-1) === "select-fork";
+  const capture = args.includes("select-fork");
   const result = spawnSync("docker", ["compose", "-p", project, ...files.flatMap(file => ["-f", file]), ...args], {
     stdio: capture ? ["ignore", "pipe", "inherit"] : "inherit", encoding: "utf8",
     env: { ...process.env, DEMO_APP_PORT: String(appPort), DEMO_RPC_PORT: String(rpcPort),
@@ -49,15 +49,23 @@ function runPreset() {
   if (action === "verify") {
     compose(...run, "bootstrap", "node", "node_modules/.cache/fusion-demo/bootstrap.cjs", "--verify");
   } else {
+    const fresh = mode.kind === "ok" && mode.value === "fresh";
+    const file = process.env.FUSION_REPLAY_FORK_FILE;
+    const parsed = replayPin(fresh && file !== undefined ? readFileSync(file, "utf8") : undefined);
+    if (parsed.kind === "error") throw new Error("Invalid archived fork.json.");
+    const replay = parsed.value;
     prepareBaseAnvil();
     compose("build", "bootstrap");
     const runtime = [...run, "anvil", "node", "/app/scripts/demo/runtime.cts"];
-    const fresh = mode.kind === "ok" && mode.value === "fresh";
     const prepare = [...runtime, "prepare-fork"];
     if (fresh) {
       // Do not interrupt the existing stack if the upstream is unavailable.
-      const pin = parseBasePin(JSON.parse(compose(...runtime, "select-fork") ?? "null"));
+      const select = [...runtime, "select-fork"];
+      if (replay.kind === "some") select.push(JSON.stringify(replay.value));
+      const pin = parseBasePin(JSON.parse(compose(...select) ?? "null"));
       if (pin.kind === "error") throw new Error("Invalid finalized Base snapshot.");
+      if (replay.kind === "some" && (pin.value.blockNumber !== replay.value.blockNumber ||
+          pin.value.blockHash !== replay.value.blockHash)) throw new Error("Replay pin mismatch.");
       prepare.push("fresh", JSON.stringify(pin.value));
     } else if (action === "restore") prepare.push("restore", checkpoint);
     else prepare.push("resume");
