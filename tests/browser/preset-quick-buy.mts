@@ -184,6 +184,7 @@ async function run() {
     await search.fill(symbol);
     await expect(buy).toBeDisabled();
     await page.screenshot({ path: directory + "/unavailable.png" });
+    await page.unrouteAll({ behavior: "wait" });
     buyer.healthy();
     assert.deepEqual(await fork.head(), start);
     return;
