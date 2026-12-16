@@ -78,7 +78,7 @@ function ConfiguredIndexApp({ manifest, localWalletRpc }: { manifest: IndexDeplo
     ? (manifest.executionVersion !== 2 ? manifest.previousVaultDeployments ?? [] : []).map(deployment => new IndexClient(deployment, provider))
     : [], [manifest, provider]);
   const backend = useMemo(() => client ? indexDeploymentHost(client, scope, previousIndexClient, ...previousVaultClients) : undefined, [client, scope, previousIndexClient, previousVaultClients]);
-  const { quickBuy, alerts, dismiss } = useListQuickBuy(manifest, provider, wallet, localWalletRpc, [], client);
+  const { quickBuy, alerts, dismiss } = useListQuickBuy(manifest, provider, wallet, localWalletRpc, [], client, [previousIndexClient, ...previousVaultClients]);
   if (!backend || !client) return <StartupLoader />;
   const act = async (action: () => Promise<void>) => { try { await action(); } catch (e) { setNotice(errorMessage(e)); } };
   const runtime: FusionRuntime = {

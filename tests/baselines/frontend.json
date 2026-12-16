@@ -1178,7 +1178,7 @@
     },
     {
       "file": "live-index-quick-buy.test",
-      "name": "fee vaults require the detail review before a wallet prompt",
+      "name": "fee vaults require an explicit review before a wallet prompt",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1200,6 +1200,13 @@
     {
       "file": "live-index-quick-buy.test",
       "name": "unverified index deposit is never reported as successful",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index-quick-buy.test",
+      "name": "V6 review binds fees, owning deployment, wallet and exact quote before requesting a signer",
       "nesting": 0,
       "skip": false,
       "todo": false

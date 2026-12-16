@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowUpDown, RefreshCw, Rocket, SlidersHorizontal, Star, X, Zap } from "lucide-react";
 import { Input } from "@/src/ui";
 import { none, some, type AssetRow } from "@fusion/catalog-contracts";
@@ -14,7 +14,6 @@ import { DISCOVER_DEFAULT_SORT, discoverSorts, type AssetSort } from "../assetTa
 import { SEARCH_DELAY_MS, useDebouncedValue } from "../assetTable/useDebouncedValue";
 import { useInfiniteRows, type RowViewport } from "../assetTable/useInfiniteRows";
 import { type Address, DAY, low, same } from "../core";
-import { needsFeeReview } from "../index/vaultFees";
 import type { DiscoverContext } from "../shell/context";
 import { Button } from "../ui/Button";
 import { ChipRow } from "../ui/ChipRow";
@@ -26,6 +25,7 @@ import { ACCENT_TEXT, R_CTRL, TOOL_BTN } from "../ui/tokens";
 import { useDismiss } from "../ui/useDismiss";
 import type { ViewMode } from "../ui/viewMode";
 import { QuickBuyMenu, type QuickBuySettings, ViewToggle } from "./MarketToolbar";
+import { QuickBuyReviewDialog, type QuickBuyReview } from "./QuickBuyReviewDialog";
 
 /** Rank and Quick Buy flank the Discover data columns. */
 const COLUMNS = assetColumns("discover");
@@ -34,7 +34,6 @@ const METRIC_COLUMNS = metricColumns("discover");
 // symbol and its NEW sticker on one line, with type/source beneath the name.
 const TABLE_COLS =
   "lg:grid-cols-[24px_minmax(200px,2fr)_minmax(88px,1fr)_repeat(2,minmax(80px,0.9fr))_104px]";
-const TABLE_COLS_NO_BUY = "lg:grid-cols-[24px_minmax(200px,2fr)_minmax(88px,1fr)_repeat(2,minmax(80px,0.9fr))]";
 /** Column minimums plus gutters; narrower desktop widths scroll horizontally instead of overlapping. */
 const TABLE_MIN = "lg:min-w-[680px]";
 const WINDOW_VIEWPORT: RowViewport = { kind: "window" };
@@ -48,9 +47,25 @@ export function MarketList({ ctx, deployment, scope, favs, toggleFav, view, setV
   onLaunch: () => void;
 }) {
   const { ui, wallet } = ctx;
-  // Fee vault shares are bought from the vault page, after its fees are reviewed.
-  const quickBuyOff = needsFeeReview(ctx.indexClient, deployment.contracts.factory);
-  const tableCols = quickBuyOff ? TABLE_COLS_NO_BUY : TABLE_COLS;
+  // Fee vault buys are signed only after this review; the transaction service owns the quote and its lifecycle.
+  const review = ctx.quickBuy?.review;
+  const [answered, setAnswered] = useState<QuickBuyReview>();
+  const buyOrigin = useRef<HTMLButtonElement | null>(null);
+  const returnFocus = () => {
+    const origin = buyOrigin.current;
+    if (!origin?.isConnected) return;
+    // The button is disabled while the buy is busy, so bring its row (and feedback) into view explicitly.
+    origin.closest("li")?.scrollIntoView({ block: "nearest" });
+    origin.focus();
+  };
+  const answer = (next: QuickBuyReview, confirmed: boolean) => {
+    setAnswered(next);
+    if (confirmed) next.confirm();
+    else next.cancel();
+    // Row feedback carries progress, wallet prompts, cancellation and errors; keep that row in view.
+    requestAnimationFrame(returnFocus);
+  };
+  useEffect(() => { if (!review) setAnswered(undefined); }, [review]);
   const [search, setSearch] = useState("");
   const [sort, setSort] = useState<AssetSort>(DISCOVER_DEFAULT_SORT);
   const settledSearch = useDebouncedValue(search.trim(), search.trim() ? SEARCH_DELAY_MS : 0);
@@ -82,21 +97,22 @@ export function MarketList({ ctx, deployment, scope, favs, toggleFav, view, setV
   const nowMs = ctx.now * 1000;
 
   const buyBtn = (row: AssetRow, size: "row" | "card") => {
-    if (quickBuyOff || needsFeeReview(ctx.indexClient, rowDeploymentAddress(row))) return null;
-    const address = rowAddress(row), symbol = row.metadata.symbol;
+    const address = rowAddress(row), symbol = row.metadata.symbol, factory = rowDeploymentAddress(row);
     const label = ui.t("qb.buyAria", { amount: qb.amount, ticker: symbol });
     const unavailable = row.capabilities.status === "unavailable";
-    const title = !ctx.snap ? ui.t("load.chainBody") : !ctx.quickBuy ? ui.t("table.qb.notConfigured") : blockedText(ui, row) ?? label;
+    const supported = ctx.quickBuy?.supports(factory) ?? false;
+    const title = !ctx.snap ? ui.t("load.chainBody") : !ctx.quickBuy || !supported ? ui.t("table.qb.notConfigured") : blockedText(ui, row) ?? label;
     return <button type="button" data-fusion-qb="" title={title} aria-label={label}
-      disabled={!ctx.quickBuy || ctx.quickBuy.busy || unavailable}
+      disabled={!ctx.quickBuy || !supported || ctx.quickBuy.busy || unavailable}
       onClick={event => {
         event.stopPropagation();
         if (!ctx.quickBuy) {
           ctx.notify.warning(ui.t("err.poolUnavailable"));
           return;
         }
+        buyOrigin.current = event.currentTarget;
         // The owning factory selects the transaction service; Quick Buy re-verifies wallet, network, market and route.
-        ctx.quickBuy.buy({ token: address, factory: rowDeploymentAddress(row), symbol, amount: qb.amount, slippage: qb.slippage });
+        ctx.quickBuy.buy({ token: address, factory, symbol, amount: qb.amount, slippage: qb.slippage });
       }}
       className={cx("relative z-[3] flex cursor-pointer items-center gap-1 whitespace-nowrap border-2 font-mono font-black uppercase",
         !ctx.snap && "opacity-50",
@@ -138,8 +154,7 @@ export function MarketList({ ctx, deployment, scope, favs, toggleFav, view, setV
           ) : null}
         </button>
         <ViewToggle ui={ui} view={view} onChange={setView} />
-        {quickBuyOff ? null
-          : <QuickBuyMenu ctx={ctx} qb={qb} setQb={setQb} open={!!ctx.snap && menu === "qb"} onToggle={() => setMenu(menu === "qb" ? null : "qb")} />}
+        <QuickBuyMenu ctx={ctx} qb={qb} setQb={setQb} open={!!ctx.snap && menu === "qb"} onToggle={() => setMenu(menu === "qb" ? null : "qb")} />
         <Input aria-label={ui.t("table.search.label")} maxLength={64} placeholder={ui.t("table.search.markets")} autoComplete="off"
           value={search} onChange={(event: { target: { value: string } }) => setSearch(event.target.value)}
           className="h-11 min-w-[180px] flex-1 lg:h-9" />
@@ -194,12 +209,12 @@ export function MarketList({ ctx, deployment, scope, favs, toggleFav, view, setV
       <div className={view === "list" ? "lg:overflow-x-auto" : undefined}>
         <div className={view === "list" ? TABLE_MIN : undefined}>
           {view === "list" ? (
-            <div className={cx("hidden items-end gap-2 border-y border-white/[0.06] py-2 pl-11 pr-4 text-[11px] font-semibold uppercase leading-tight tracking-wide text-[#7C827C] lg:grid", tableCols)}>
+            <div className={cx("hidden items-end gap-2 border-y border-white/[0.06] py-2 pl-11 pr-4 text-[11px] font-semibold uppercase leading-tight tracking-wide text-[#7C827C] lg:grid", TABLE_COLS)}>
               <span>#</span>
               {COLUMNS.map(column => (
                 <span key={column} className={column === "asset" ? undefined : "text-right"}>{ui.t(columnLabelKey(column))}</span>
               ))}
-              {quickBuyOff ? null : <span className="text-right">{ui.t("qb.label")}</span>}
+              <span className="text-right">{ui.t("qb.label")}</span>
             </div>
           ) : null}
           {loading ? (
@@ -301,7 +316,7 @@ export function MarketList({ ctx, deployment, scope, favs, toggleFav, view, setV
                 );
               }
               return (
-                <li key={row.identity.address} data-row-key={row.identity.address} className={cx("group relative grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 py-3 pl-11 pr-4 transition-colors hover:bg-white/[0.03] lg:gap-2", tableCols)}>
+                <li key={row.identity.address} data-row-key={row.identity.address} className={cx("group relative grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 py-3 pl-11 pr-4 transition-colors hover:bg-white/[0.03] lg:gap-2", TABLE_COLS)}>
                   <button type="button" disabled={!ctx.snap} onClick={open} title={creatorTitle(ui, row)} aria-label={ui.t("discover.open", { market: symbol })} className="absolute inset-0 z-[1]" />
                   <span className={cx("hidden font-mono text-xs font-bold lg:block", position <= 3 ? ACCENT_TEXT : "text-[#7C827C]")}>{position}</span>
                   <span className="flex min-w-0 items-center gap-3">
@@ -327,7 +342,7 @@ export function MarketList({ ctx, deployment, scope, favs, toggleFav, view, setV
                     <MetricValue key={column} ui={ui} cell={column === "unitValue" ? unit : column === "backing" ? backing : metricCell(ui, row, column)}
                       className={cx("hidden text-right text-xs lg:block", (column === "unitValue" || column === "backing") && "font-semibold", column === "backing" && backing.kind === "value" && ACCENT_TEXT)} />
                   ))}
-                  {quickBuyOff ? null : <span className="hidden justify-end lg:flex">{buyBtn(row, "row")}</span>}
+                  <span className="hidden justify-end lg:flex">{buyBtn(row, "row")}</span>
                   {star(row, "left-2 top-1/2")}
                   {feedback(row)}
                 </li>
@@ -338,6 +353,9 @@ export function MarketList({ ctx, deployment, scope, favs, toggleFav, view, setV
         </div>
       </div>
       {!loading ? <AssetListEdge ui={ui} data={data} edge="end" sentinel={geometry.bottomSentinel} className="border-t border-white/[0.06] px-4 py-3" /> : null}
+      {review && review !== answered ? (
+        <QuickBuyReviewDialog ui={ui} review={review} onConfirm={() => answer(review, true)} onCancel={() => answer(review, false)} />
+      ) : null}
     </>
   );
 }

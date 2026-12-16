@@ -21,7 +21,15 @@ export interface QuickBuyIntent {
   amount: string;
   slippage: string;
 }
+export interface QuickBuyReview {
+  intent: QuickBuyIntent;
+  quote: import("./index/types").IndexQuote;
+  confirm(): void;
+  cancel(): void;
+}
 export interface QuickBuyPort {
+  review?: QuickBuyReview;
+  supports(factory: Address | undefined): boolean;
   buy(intent: QuickBuyIntent): void;
   busy: boolean;
   feedback?: { token: Address; account?: Address; message: string; error?: boolean };

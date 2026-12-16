@@ -1,3 +1,4 @@
+import { validWeights } from "../live/strategyReview";
 import { err, none, ok, some, type Option, type Result } from "@fusion/catalog-contracts";
 import type { CreateForm } from "../core";
 import { bpsText } from "../create/bps";
@@ -10,7 +11,13 @@ import type { IndexCreateInput, IndexQuote, StrategyWeights } from "./types";
 export const isFeeVault = (client: Pick<IndexClient, "manifest"> | undefined) =>
   client?.manifest.executionVersion === 5 || client?.manifest.executionVersion === 6;
 
-/** Lists cannot show a fee review, so they never buy from a fee vault factory directly. The vault page does. */
+/** Both deposit entry points require every allocator credit before signing. */
+export function strategyFeesComplete(fees: VaultFeeQuote | undefined): boolean {
+  if (!fees?.strategy || !validWeights(fees.strategy.weights)) return false;
+  return fees.protocol + fees.creator + fees.accumulation + fees.strategy.avantis === fees.total;
+}
+
+/** Includes earlier fee vault factories served by this deployment. */
 export const needsFeeReview = (client: Pick<IndexClient, "manifest"> | undefined, factory: string | undefined) => {
   const manifest = client?.manifest;
   if (!factory || (manifest?.executionVersion !== 5 && manifest?.executionVersion !== 6)) return false;

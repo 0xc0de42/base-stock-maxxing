@@ -142,7 +142,8 @@ test("row adapter preserves the preset, exact quote and session checks", async (
     (p) => progress.push(p),
     () => true,
   );
-  assert.equal(result.refund, 1000000n);
+  assert.equal(result.kind, "ok");
+  assert.equal(result.value.refund, 1000000n);
   assert.equal(executions, 1);
   assert.equal(progress.at(-1)!.transactionStatus, "confirmed");
   let active = true;
@@ -190,11 +191,48 @@ test("unverified index deposit is never reported as successful", async () => {
   );
 });
 
-test("fee vaults require the detail review before a wallet prompt", async () => {
+test("fee vaults require an explicit review before a wallet prompt", async () => {
   const client = testDouble<import("../../../frontend/src/fusion/index/client.ts").IndexClient>({
     manifest: { executionVersion: 5 },
     prepareDeposit: async () => assert.fail("Quick Buy must stop before quoting"),
   });
-  await assert.rejects(runIndexQuickBuy(client, { account: a, token: v, amount: "100", slippage: "1" },
-    async () => assert.fail("Quick Buy must not request a signer"), () => {}, () => true), /review its fees/);
+  assert.deepEqual(await runIndexQuickBuy(client, { account: a, token: v, amount: "100", slippage: "1" },
+    async () => assert.fail("Quick Buy must not request a signer"), () => {}, () => true), { kind: "error", error: "REVIEW_REQUIRED" });
+});
+
+test("V6 review binds fees, owning deployment, wallet and exact quote before requesting a signer", async () => {
+  const valid: IndexQuote = { ...q, fees: { gross: q.estimatedUsdc, total: 10n, protocol: 2n, creator: 5n, accumulation: 3n,
+    strategy: { weights: [4000, 6000, 0, 0, 0], avantis: 0n } } };
+  let current = true, prompts = 0, reviews = 0, executions = 0;
+  const buy = (quote: IndexQuote, decision: "confirm" | "cancel" | "change") => {
+    const client = testDouble<import("../../../frontend/src/fusion/index/client.ts").IndexClient>({
+      manifest: { executionVersion: 6, chainId: 31337, contracts: { factory: v } },
+      prepareDeposit: async () => quote,
+      execute: async (signed: IndexQuote) => {
+        assert.equal(signed, valid);
+        executions++;
+        return receipt;
+      },
+    });
+    return runIndexQuickBuy(client, { account: a, token: v, amount: "100", slippage: "1" },
+      async () => { prompts++; return testDouble<Signer>({}); }, () => {}, () => current,
+      async shown => {
+        assert.equal(shown, valid);
+        reviews++;
+        if (decision === "change") current = false;
+        return decision === "cancel" ? "cancel" : "confirm";
+      });
+  };
+  for (const invalid of [q, { ...valid, binding: { ...q.binding, chainId: 1 } },
+    { ...valid, binding: { ...q.binding, factory: a } }, { ...valid, fees: { ...present(valid.fees), total: 11n } }]) {
+    assert.deepEqual(await buy(invalid, "confirm"), { kind: "error", error: "INVALID_TERMS" });
+  }
+  assert.equal(reviews, 0);
+  assert.deepEqual(await buy(valid, "cancel"), { kind: "error", error: "CANCELLED" });
+  await assert.rejects(buy(valid, "change"), /Wallet/);
+  assert.equal(prompts, 0);
+  current = true;
+  assert.equal((await buy(valid, "confirm")).kind, "ok");
+  assert.equal(prompts, 1);
+  assert.equal(executions, 1);
 });

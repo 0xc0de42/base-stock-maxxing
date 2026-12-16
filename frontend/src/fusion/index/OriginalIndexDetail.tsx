@@ -20,19 +20,13 @@ import type { IndexClient } from "./client";
 import type { IndexQuote } from "./types";
 import { INDEX_VAULT_ABI } from "./abi";
 import { NestedVaultFeeNote, StrategyFeeDisclosure, VaultFeeBreakdown } from "./VaultFeeBreakdown";
-import { isFeeVault, type VaultFeeQuote } from "./vaultFees";
-import { validWeights } from "../live/strategyReview";
+import { isFeeVault, strategyFeesComplete } from "./vaultFees";
 import messages from "../i18n.json";
 
 const panel = `${R_PANEL} border border-white/[0.08] bg-[#0A0C0B] p-4 sm:p-5`;
 const field = "mt-2 h-11 w-full border border-white/15 bg-[#0A0C0B] px-3 font-mono text-sm text-white outline-none focus:border-[var(--fusion-accent,#D0FF00)]/70 disabled:opacity-50";
 const caption = "font-mono text-[11px] font-bold uppercase tracking-wider text-[#9BA19A]";
 const vaultInterface = new Interface(INDEX_VAULT_ABI);
-/** The client checks a version 6 quote against the vault's allocator. The amounts shown must also add up to its fee. */
-function strategyFeesComplete(fees: VaultFeeQuote | undefined): boolean {
-  if (!fees?.strategy || !validWeights(fees.strategy.weights)) return false;
-  return fees.protocol + fees.creator + fees.accumulation + fees.strategy.avantis === fees.total;
-}
 interface ActionCopy { tab: string; amount: string; amountLabel: string; confirm: string; note: string }
 const DEPOSIT_COPY: Record<"deposit" | "redeem", ActionCopy> = {
   deposit: { tab: "Deposit", amount: "USDC amount (maximum)", amountLabel: "Deposit USDC amount", confirm: "Confirm deposit",

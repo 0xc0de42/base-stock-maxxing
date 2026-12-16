@@ -340,8 +340,8 @@ test("V6 never signs a resized purchase or substitutes a default split, and V5 r
   await assert.rejects(client.execute(q, signer), /Quote changed/);
   assert.equal(calls.length, 3);
   assert.equal(calls[2], q.data);
-  await assert.rejects(runIndexQuickBuy(client, { account, token: first, amount: "5", slippage: "1" },
-    async () => assert.fail("unexpected wallet request"), () => {}, () => true), /review its fees/);
+  assert.deepEqual(await runIndexQuickBuy(client, { account, token: first, amount: "5", slippage: "1" },
+    async () => assert.fail("unexpected wallet request"), () => {}, () => true), { kind: "error", error: "REVIEW_REQUIRED" });
 });
 
 test("V6 picker probes use a complete two-argument simulation without selecting any strategy route", async () => {
