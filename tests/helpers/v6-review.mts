@@ -56,24 +56,24 @@ export async function selectFees(page: Page, kind: Launch) {
   }
 }
 
-async function exact(container: Locator, symbol = "USDC", decimals = 6) {
+export async function exact(container: Locator, symbol = "USDC", decimals = 6) {
   // Visible amounts are rounded. Use the same exact hover values as the V5 driver.
   const title = stringValue(await container.locator("span[title]").getAttribute("title"));
   assert(title.endsWith(" " + symbol));
   return parseUnits(title.slice(0, -1 - symbol.length), decimals);
 }
-const row = (container: Locator | Page, label: string | RegExp) =>
+export const row = (container: Locator | Page, label: string | RegExp) =>
   container.locator("dt").filter({ hasText: typeof label === "string" ? new RegExp("^" + label.replace(/[()]/g, "\\$&") + "$") : label })
     .locator("..").locator("dd");
 
-export async function breakdown(page: Page, kind: Launch | "buy" | "sell", directOnly = kind === "control") {
+export async function breakdown(page: Page, kind: Launch | "buy" | "sell", directOnly = kind === "control",
+  tuple: readonly bigint[] = weights[directOnly ? "control" : "parent"]) {
   const selling = kind === "sell";
   const netLabel = selling ? "Estimated USDC to your wallet" : kind === "buy" ? "Net into the vault" : "Seed capital after fee";
   const table = page.getByLabel("Fee breakdown", { exact: true });
   await expect(table).toContainText(netLabel);
   await disclosure(page);
   const gross = await exact(row(table, selling ? "Estimated sale proceeds (gross)" : "Estimated USDC spend (gross)"));
-  const tuple = weights[directOnly ? "control" : "parent"];
   const fee = feeOracle(gross, rate, tuple);
   assert(gross > fee.totalFee && fee.totalFee > 0n);
   assert.equal(await exact(row(table, selling ? "Sell fee" : "Buy fee")), -fee.totalFee);
@@ -177,13 +177,13 @@ export async function readLaunch(page: Page, kind: Launch, assets: Asset[], symb
 }
 
 export async function reviewTrade(page: Page, directory: string, assets: Asset[], symbol: string,
-  side: "buy" | "sell", amount: bigint, directOnly = false) {
+  side: "buy" | "sell", amount: bigint, directOnly = false, tuple?: readonly bigint[]) {
   const buy = side === "buy";
   await button(page, buy ? "Buy with USDC" : "Sell to USDC").click();
   await page.getByLabel(buy ? "USDC to spend" : "Shares to sell", { exact: true }).fill(formatUnits(amount, buy ? 6 : 18));
   await expect(page.getByLabel("Action slippage percent")).toHaveValue("1");
   await button(page, "Review quote").click();
-  const quote = await breakdown(page, side, directOnly);
+  const quote = await breakdown(page, side, directOnly, tuple);
   const bound = await exact(row(page, buy ? "Maximum spend" : "Minimum received after fee"));
   const shareRow = row(page, buy ? "Shares minted" : "Shares sold");
   const shares = await exact(shareRow, symbol, 18);

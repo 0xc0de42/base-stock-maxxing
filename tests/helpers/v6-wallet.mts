@@ -135,8 +135,8 @@ async function validate(page: Page, fork: BrowserFork, review: Review, target: s
   return entry;
 }
 
-export async function wallet(browser: Browser, fork: BrowserFork, directory: string, role: "creator" | "buyer", stage: Stage) {
-  const page = await browserPage(browser.newPage({ viewport: { width: 1440, height: 1100 }, reducedMotion: "reduce" }));
+export async function wallet(browser: Browser, fork: BrowserFork, directory: string, role: "creator" | "buyer", stage: Stage, options: { touch?: boolean; reloadDuringBuy?: boolean } = {}) {
+  const page = await browserPage(browser.newPage({ hasTouch: options.touch, viewport: { width: 1440, height: 1100 }, reducedMotion: "reduce" }));
   const account = fork.identity[role];
   let send: ((tx: ReturnType<typeof transactionEnvelope>) => Promise<string>) | undefined;
   let failure: unknown;
@@ -191,6 +191,12 @@ export async function wallet(browser: Browser, fork: BrowserFork, directory: str
       const { block, dataHash, nonceHint, expiresAt, strategy } = intent;
       save(directory + "/" + operation + "-wallet.json", { block, dataHash, nonceHint, expiresAt, strategy, fingerprint });
       const hash = await broadcast(fork, directory, operation, { ...tx, from: account, to: getAddress(tx.to) }, intent);
+      if (operation === "buy" && options.reloadDuringBuy) {
+        // Lose the wallet response after broadcast. Recovery must find the original call by nonce.
+        stage("reload-before-hash");
+        await page.reload({ waitUntil: "domcontentloaded" });
+        await page.locator("[data-live-block]").waitFor();
+      }
       submitted.push(operation);
       if (operation === approval) next = kind;
       return hash;

@@ -224,7 +224,7 @@ test("V6 review binds fees, owning deployment, wallet and exact quote before req
       });
   };
   for (const invalid of [q, { ...valid, binding: { ...q.binding, chainId: 1 } },
-    { ...valid, binding: { ...q.binding, factory: a } }, { ...valid, fees: { ...present(valid.fees), total: 11n } }]) {
+    { ...valid, binding: { ...q.binding, factory: a } }, { ...valid, fees: { ...present(valid.fees), total: 11n } }] satisfies IndexQuote[]) {
     assert.deepEqual(await buy(invalid, "confirm"), { kind: "error", error: "INVALID_TERMS" });
   }
   assert.equal(reviews, 0);
