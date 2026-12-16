@@ -53,3 +53,27 @@ and app configuration. Call `head()` immediately before every submission.
 The V6 wallet helper also checks the journal, calldata, nonce and current
 block before broadcasting. Run `inspect` again after resume to verify the
 original route remains registered.
+
+## Quick Buy
+
+Run each command separately on the populated deployment. The first seeded
+vault (D0001) uses the 70/30 basket/creator allocation. Each mode compares
+exact shares, fee allocations and the 5 USDC spend cap against the detail
+review at the same head, using wallet 17. No other writer may advance the
+fork during comparison.
+
+```sh
+node --import ./scripts/register.mjs tests/browser/preset-quick-buy.mts review
+node --import ./scripts/register.mjs tests/browser/preset-quick-buy.mts buy List
+node --import ./scripts/register.mjs tests/browser/preset-quick-buy.mts buy Grid
+```
+
+The review run exercises desktop and touch controls, rejection, expiry,
+account disconnect and an unavailable route. It simulates expiry and route
+loss by overriding browser responses only. Each buy mode allows one
+purchase per deployment and view. Grid reloads after broadcast before the
+wallet returns the hash. The journal must recover the original transaction
+and verify it. Preserve the claims and evidence in
+`test-results/preset-browser`, including exact wallet balances,
+screenshots, submitted hashes and receipts. Reconcile any incomplete
+operation against the wallet and canonical receipts before proceeding.
