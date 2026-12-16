@@ -2,11 +2,12 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync } from "node:fs";
 import { chromium, expect as baseExpect, type Page } from "@playwright/test";
-import { Contract, JsonRpcProvider, getAddress } from "ethers";
+import { Contract, JsonRpcProvider, getAddress, id, isError } from "ethers";
 import { INDEX_ERC20_ABI, STRATEGY_VAULT_ABI } from "../../packages/fusion-read/src/indexAbi.js";
 import { save } from "../../scripts/contracts/strategy-journal.mts";
 import { addressValue, arrayValue, bigintValue, recordValue, stringValue } from "../helpers/assert-values.cts";
 import { endpoint, origin, presetFork, type PresetFork } from "../helpers/preset-fork.mts";
+import { swapFlows } from "../helpers/preset-swaps.mts";
 import { verifySettlement } from "../helpers/v6-accounting.mts";
 import { cap } from "../helpers/v6-fork.mts";
 import { exclusive } from "../helpers/v6-journal.mts";
@@ -15,7 +16,8 @@ import { wallet } from "../helpers/v6-wallet.mts";
 
 const expect = baseExpect.configure({ timeout: 90_000 });
 const [mode = "review", view = "List"] = process.argv.slice(2);
-assert(["review", "buy"].includes(mode) && ["Grid", "List"].includes(view));
+const nested = mode === "nested";
+assert(["review", "buy", "nested"].includes(mode) && ["Grid", "List"].includes(view));
 const root = "test-results/preset-browser";
 mkdirSync(root, { recursive: true });
 const directory = mkdtempSync(root + "/quick-" + view + "-");
@@ -28,12 +30,19 @@ const weights = [7000n, 3000n, 0n, 0n, 0n] as const;
 async function seeded(fork: PresetFork) {
   const { identity, factory } = fork;
   const creator = addressValue(arrayValue(await rpc.send("eth_accounts", []))[2]);
-  const [log] = await rpc.getLogs({ address: identity.manifest.contracts.factory, fromBlock: identity.manifest.deploymentBlock,
+  const launches = await rpc.getLogs({ address: identity.manifest.contracts.factory, fromBlock: identity.manifest.deploymentBlock,
     topics: factory.interface.encodeFilterTopics("PortfolioCreated", [creator]) });
+  const log = launches[nested ? 2 : 0];
   const address = addressValue(factory.interface.decodeEventLog("PortfolioCreated", log.data, log.topics).vault);
   const vault = new Contract(address, STRATEGY_VAULT_ABI, rpc);
   const symbol = stringValue(await vault.symbol());
-  assert.match(symbol, /^D00/);
+  assert.equal(symbol, nested ? "D0003" : "D0001");
+  if (nested) {
+    assert.equal(await vault.name(), "Tech Basket of Baskets");
+    const children = launches.slice(0, 2).map(item =>
+      addressValue(factory.interface.decodeEventLog("PortfolioCreated", item.data, item.topics).vault));
+    assert.deepEqual(arrayValue(await vault.constituents()).map(addressValue).sort(), children.sort());
+  }
   const assets = await Promise.all(arrayValue(await vault.constituents()).map(async item => {
     const token = addressValue(item);
     const asset = new Contract(token, INDEX_ERC20_ABI, rpc);
@@ -65,7 +74,7 @@ async function run() {
   url.searchParams.set("factory", fork.identity.manifest.contracts.factory.toLowerCase());
   const start = await fork.head();
   await detail.page.goto(url.href, { waitUntil: "domcontentloaded" });
-  const terms = await reviewTrade(detail.page, directory, fork.identity.assets, symbol, "buy", cap, true, weights);
+  const terms = await reviewTrade(detail.page, directory, fork.identity.assets, symbol, "buy", cap, !nested, weights);
   save(directory + "/detail.json", terms);
   detail.healthy();
   await detail.page.close();
@@ -98,7 +107,7 @@ async function run() {
       assert.equal(await exact(row(review, "Expected shares"), symbol, 18), terms.shares);
       assert.equal(await exact(row(review, "Maximum USDC")), terms.bound);
       await expect(row(review, "Slippage protection")).toHaveText("1%");
-      const quoted = await breakdown(page, "buy", true, weights);
+      const quoted = await breakdown(page, "buy", !nested, weights);
       assert.deepEqual(quoted.fee, terms.fee);
       assert.equal(quoted.gross, terms.gross);
       await page.screenshot({ path: directory + "/" + layout + width + "-review.png" });
@@ -120,9 +129,10 @@ async function run() {
   assert.equal(await exact(row(review, "Maximum USDC")), terms.bound);
   await expect(review.getByTitle(address)).toBeVisible();
   await page.screenshot({ path: directory + "/confirmation.png" });
-  const quoted = await breakdown(page, "buy", true, weights);
+  const quoted = await breakdown(page, "buy", !nested, weights);
   assert.deepEqual(quoted.fee, terms.fee);
   assert.equal(quoted.gross, terms.gross);
+  assert.equal(quoted.childFee, terms.childFee);
   assert.deepEqual(await fork.head(), start);
   buyer.healthy();
   if (mode === "review") {
@@ -178,7 +188,7 @@ async function run() {
     assert.deepEqual(await fork.head(), start);
     return;
   }
-  exclusive(root + "/" + fork.identity.deployment.hash + "-quick-" + view + ".json", { directory });
+  exclusive(root + "/" + fork.identity.deployment.hash + (nested ? "-nested-" : "-quick-") + view + ".json", { directory });
   const mined = await buyer.sign(terms, address);
   const settlement = await verifySettlement(fork, mined, terms, address);
   save(directory + "/settlement.json", settlement);
@@ -187,6 +197,46 @@ async function run() {
   await expect(row(page, "Your shares").locator("span[title]")).toBeVisible();
   assert.equal(await exact(row(page, "Your shares"), symbol, 18), settlement.direct.after.shares);
   await page.screenshot({ path: directory + "/position.png", fullPage: true });
+  buyer.healthy();
+  if (!nested) return;
+
+  const shares = settlement.direct.shares;
+  const holder = fork.identity.buyer;
+  const vault = new Contract(address, STRATEGY_VAULT_ABI, rpc);
+  const head = await fork.head();
+  const call = { from: holder, blockTag: head.number };
+  const deadline = head.timestamp + 300;
+  const proceeds = bigintValue(await vault.redeemQuote.staticCall(shares, 1n, deadline, call));
+  assert(proceeds > 0n);
+  await assert.rejects(vault.redeemQuote.staticCall(shares, proceeds + 1n, deadline, call),
+    (cause: unknown) => isError(cause, "CALL_EXCEPTION") && cause.data === id("Slippage()").slice(0, 10));
+  assert.equal(await vault.balanceOf(holder), settlement.direct.after.shares);
+  for (const asset of settlement.direct.after.holdings) {
+    assert.equal(await vault.collateralBalance(asset.token), asset.collateral);
+  }
+  save(directory + "/minimum.json", { head, proceeds, rejectedMinimum: proceeds + 1n });
+  const sale = await reviewTrade(page, directory, fork.identity.assets, symbol, "sell", shares, false, weights);
+  const sold = await buyer.sign(sale, address);
+  const exit = await verifySettlement(fork, sold, sale, address);
+  save(directory + "/exit.json", exit);
+  assert.equal(exit.direct.after.shares, settlement.direct.before.shares);
+  assert.equal(exit.direct.after.supply, settlement.direct.before.supply);
+  assert.equal(exit.wallet.before, settlement.wallet.after);
+  assert.equal(exit.wallet.after - exit.wallet.before, proceeds);
+  for (const [side, result, receipt] of [
+    ["buy", settlement, mined.receipt], ["sell", exit, sold.receipt],
+  ] as const) {
+    assert("children" in result && result.children?.length === 2);
+    const vaults = [result.direct, ...result.children];
+    const fees = vaults.reduce((sum, leg) => sum + leg.fee.totalFee, 0n);
+    const cash = vaults.reduce((sum, leg) => sum + leg.cashShare, 0n);
+    const swaps = swapFlows(receipt, fork.identity.manifest.settlementToken, side === "buy");
+    assert.equal(swaps.legs.length, 4);
+    const debit = result.wallet.before - result.wallet.after;
+    const principal = swaps.total + cash;
+    assert.equal(debit, fees + (side === "buy" ? principal : -principal));
+    save(directory + "/" + side + "-economics.json", { swaps, fees, cash, debit });
+  }
   buyer.healthy();
 }
 

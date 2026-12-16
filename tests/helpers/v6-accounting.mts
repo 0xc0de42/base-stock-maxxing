@@ -188,7 +188,8 @@ export async function verifySettlement(fork: BrowserFork, { receipt, tx }: Await
     assert(direct.gross * 10_100n <= cap * 10_000n);
   } else {
     assert.equal(direct.debit, 0n);
-    assert(direct.credit >= review.bound && (directOnly || direct.after.shares > 0n));
+    assert(direct.credit >= review.bound);
+    if (fixture.leaf && !directOnly) assert(direct.after.shares > 0n);
   }
   if (review.kind === "parent") {
     const limits = await Promise.all([0, 1, 2].map(i => allocator.threshold(i, at)));
@@ -204,12 +205,20 @@ export async function verifySettlement(fork: BrowserFork, { receipt, tx }: Await
     assert.deepEqual(direct.after.idle, [0n, 0n, 0n]);
     return evidence;
   }
-  assert(fixture.leaf && leafIndex >= 0);
-  const leaf = await portfolio(fork, fixture.leaf, block);
-  const child = await movement(fork, receipt, leaf, address, direct.amounts[leafIndex], buy, false);
-  assert.equal(child.fee.totalFee, review.childFee);
-  assert.equal(child.after.shares, direct.after.holdings[leafIndex].balance);
-  return { ...evidence, child };
+  // The standalone fixture mixes one known child with direct assets. The
+  // populated showcase owns two children and no direct assets.
+  if (fixture.leaf) assert(leafIndex >= 0);
+  else assert.equal(p.assets.length, 2);
+  const indices = fixture.leaf ? [leafIndex] : p.assets.map((_, i) => i);
+  const children = await Promise.all(indices.map(async i => {
+    const leaf = await portfolio(fork, p.assets[i], block);
+    assert.equal(await leaf.vault.nestingDepth(at), 0n);
+    const child = await movement(fork, receipt, leaf, address, direct.amounts[i], buy, false);
+    assert.equal(child.after.shares, direct.after.holdings[i].balance);
+    return child;
+  }));
+  assert.equal(children.reduce((sum, child) => sum + child.fee.totalFee, 0n), review.childFee);
+  return fixture.leaf ? { ...evidence, child: children[0] } : { ...evidence, children };
 }
 
 export async function verifyUnchanged(fork: BrowserFork, control: Awaited<ReturnType<typeof verifySettlement>>, block: number) {
