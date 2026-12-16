@@ -4,6 +4,7 @@ import assert = require("node:assert/strict");
 import fs = require("node:fs");
 import os = require("node:os");
 import path = require("node:path");
+import { normalizePicks } from "../../../frontend/src/fusion/index/client";
 import { build } from "esbuild";
 import ethers = require("ethers");
 const fork = require("../../../contracts/config/base-fork.json");
@@ -23,7 +24,7 @@ const compilation = build({
       setup(build) {
         build.onLoad({ filter: /fusion\/index\/client\.ts$/ }, () => ({
           contents:
-            'export const IndexClient = require("fusion-test-fixture").IndexClient;',
+            'export const { IndexClient, normalizePicks } = require("fusion-test-fixture");',
           loader: "js",
         }));
       },
@@ -95,7 +96,7 @@ async function fixture(t: test.TestContext) {
       name === "ethers"
         ? { ...ethers, JsonRpcProvider, Contract: class {} }
         : name === "fusion-test-fixture"
-          ? { IndexClient }
+          ? { IndexClient, normalizePicks }
           : require(name),
     loaded,
     loaded.exports,

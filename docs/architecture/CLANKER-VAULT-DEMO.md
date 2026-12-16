@@ -190,7 +190,7 @@ direct node instead.
 
 A new fork funds the 20 public demo accounts before deploying the indexed
 V6 strategy factory and its local preview. Resuming an existing V5 checkpoint preserves its V5 vaults. A fresh run issues new V6 vaults. Account 2 launches 96 portfolios with bundled
-artwork, rotating through the 14 cStocks using the UI client's fixed 5 USDC
+artwork using the UI client's fixed 5 USDC
 first purchase and 1% slippage. Account 3 buys shares of each for a budget
 of 1–5 USDC. This preset uses actual local mint and deposit transactions.
 On the first start, wait for the preset-ready message before using the
@@ -200,6 +200,36 @@ default checkpoint cadence and writes the final state on graceful shutdown.
 To save later trades, stop with `npm run demo:preset -- stop` and wait for Anvil to exit.
 A crash or forced stop can lose transactions since the last checkpoint.
 The Clanker index can continue filling while portfolios are visible.
+
+The `indexed-showcase-v2` scenario reserves the first three slots. The
+other 93 rotate through the stock catalog. Bootstrap registers the verified
+direct AX1/USDC route on the new executor before backend startup. Skip
+manual AX1 registration for this scenario.
+
+| Symbol | Search name | Launch target by value |
+| --- | --- | --- |
+| D0001 | Chipmakers | 60% NVDAc, 40% AMDc |
+| D0002 | Base and Big Tech | 70% AAPLc, 30% AX1 |
+| D0003 | Tech Basket of Baskets | 50% D0001, 50% D0002 |
+
+Both children must have confirmed creation and purchase receipts before
+the parent can use their share addresses. The parent targets 30% NVDAc,
+20% AMDc, 35% AAPLc and 15% AX1 before costs and retained cash.
+`/demo/population/run.json` records the scenario and fee settings.
+Each symbol journal stores the review block and exact price ratios for
+checking receipt quantities. For these three examples, `launchExposure`
+records post-trade spot values in micro-USDC and weights in parts per
+million, including each vault's proportional retained cash. Per-position
+rounding can leave the sum just below one million.
+
+Preserve the stock-only checkpoint with its matching revision. Use the
+recorded snapshot replay procedure for a
+fresh scenario. A mismatched journal fails before population can send a
+transaction. If an RPC call fails after submission, retain all journal
+files and reconcile the transaction hash and canonical receipt before
+retrying. Resume can recover a mined hash. It stops on an unresolved
+creation or deposit to avoid signing twice. Restore a matching checkpoint
+if the chain and journal disagree.
 
 Resume validates the fork,
 deployment, accounts and funding before starting the app. Completed seed

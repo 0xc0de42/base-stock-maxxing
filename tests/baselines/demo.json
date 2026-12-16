@@ -5,6 +5,7 @@
     "funding.test",
     "persistence.test",
     "settings.test",
+    "showcase.test",
     "v6-fixture.test"
   ],
   "cases": [
@@ -81,6 +82,34 @@
     {
       "file": "settings.test",
       "name": "live population has an explicit funding ceiling and settings reject malformed values",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "showcase.test",
+      "name": "parent requires both confirmed children even when resuming after a partial launch",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "showcase.test",
+      "name": "receipt weights use value, reject swapped assets, changed amounts and drift",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "showcase.test",
+      "name": "showcase keeps 96 distinct symbols and reserves only three stock slots",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "showcase.test",
+      "name": "verified direct AX1 route matches the recorded executor digest",
       "nesting": 0,
       "skip": false,
       "todo": false

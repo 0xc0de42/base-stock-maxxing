@@ -8,6 +8,7 @@ import {
 } from "node:fs";
 import { spawn } from "node:child_process";
 import { Contract, JsonRpcProvider } from "ethers";
+import { ensureAx1, recovery, showcase } from "./showcase";
 import { record } from "./records.cts";
 import path from "node:path";
 import { IndexClient } from "../../frontend/src/fusion/index/client";
@@ -167,6 +168,11 @@ async function main() {
         throw new Error(
           "Accounts, scenario, funding ceiling or chain checkpoint changed. Restore matching settings or reset the demo.",
         );
+      if (indexed && manifest.executionVersion === 6) {
+        if (ready.scenario !== showcase.version) throw new Error(recovery);
+        const route = await ensureAx1(provider, manifest.contracts.executor, false);
+        if (route.kind === "error") throw new Error("Base and Big Tech blocked: " + route.error);
+      }
       await verifyFunding(provider, read(path.join(directory, "funding.json")));
       console.log(
         "Existing deployment, routes, accounts and funding checkpoint verified; no redeployment or repeated funding.",
@@ -202,12 +208,17 @@ async function main() {
       "--manifest", deploymentFile,
     ]);
     const manifest = await verify(provider, read(deploymentFile));
+    if (indexed && manifest.executionVersion === 6) {
+      const route = await ensureAx1(provider, manifest.contracts.executor, true);
+      if (route.kind === "error") throw new Error("Base and Big Tech blocked: " + route.error);
+    }
     if (!indexed) await fundWallets();
     await fundAdditionalWallets(provider);
     const head = await provider.getBlock("latest");
     if (!head?.hash) throw new Error("No confirmed bootstrap block.");
     save(readyFile, {
       ...settings,
+      ...(indexed && manifest.executionVersion === 6 && { scenario: showcase.version }),
       accounts,
       factory: manifest.contracts.factory,
       block: head.number,

@@ -23,6 +23,9 @@ import { demoPortfolio } from "../../frontend/src/fusion/live/demoPopulation";
 import { demoIndexDeployment } from "../../frontend/src/fusion/live/demoConfiguration";
 import { asAddress, hashValue } from "../../frontend/src/fusion/live/units";
 import { createHash } from "node:crypto";
+import { indexedSlot, showcase, recovery } from "./showcase";
+import { verifyLaunch, exposure, launchReview } from "./launch-evidence";
+import type { Address } from "../../frontend/src/fusion/live/types";
 import { demoImageMetadata, loadDemoImages } from "./demo-images";
 
 /** Anvil can forward an immediate receipt lookup for an unmined local hash
@@ -72,14 +75,11 @@ export async function populateIndexDemo(
   const fees = manifest.executionVersion === 6 ? vaultFeeInput(VAULT_FEE_DEFAULTS, 6) : undefined;
   if (fees?.kind === "error") throw new Error(fees.error);
   const purchase = indexed ? VAULT_FIRST_PURCHASE : { budgetUsdc: "10", slippagePercent: "3" };
+  const mixed = manifest.executionVersion === 6;
+  const children = new Map<string, Address>();
   function portfolio(index: number) {
-    const slot = demoPortfolio(index, options.history, "");
-    if (indexed) {
-      slot.form.picks = slot.form.picks.map((pick, offset) => ({
-        ...pick, asset: asAddress(stocks.pools[(index + offset) % stocks.pools.length].address),
-      }));
-    }
-    return slot;
+    return indexed ? indexedSlot(index, options.history, mixed ? children : undefined)
+      : demoPortfolio(index, options.history, "");
   }
   const dir = resolve(options.state);
   mkdirSync(dir, { recursive: true });
@@ -147,7 +147,8 @@ export async function populateIndexDemo(
       throw new Error("App and wallet fork disagree.");
     await client.validate(head);
     const identity = hashValue({
-      scenario: indexed ? "indexed-stocks-v1" : "deposit-index-v1",
+      scenario: mixed ? showcase : indexed ? "indexed-stocks-v1" : "deposit-index-v1",
+      ...(mixed && fees && { fees: fees.value }),
       ...(indexed && { stocks: stocks.pools, purchase }),
       manifest,
       history: options.history,
@@ -155,10 +156,14 @@ export async function populateIndexDemo(
       traderAddress,
       ...(artwork && { imageCatalog: artwork.digest }),
     });
+    const existing = read("run.json");
+    if (existing && (existing.identity !== identity || (mixed && fees &&
+      (hashValue(existing.scenario ?? null) !== hashValue(showcase) ||
+       hashValue(existing.fees ?? null) !== hashValue(fees.value))))) throw new Error(recovery);
     if (indexed) {
       // Salts are random. Losing a journal file must never silently mint a second copy.
       const slots = Array.from({ length: options.history }, (_, i) =>
-        read(portfolio(i).form.symbol + ".json"));
+        read(demoPortfolio(i, options.history, "").form.symbol + ".json"));
       if (slots.some(slot => !slot)) {
         const known = new Set(slots.map(slot => slot?.creation ?? slot?.creationHash));
         const factory = new Contract(manifest.contracts.factory, INDEX_FACTORY_ABI, rpc);
@@ -169,10 +174,23 @@ export async function populateIndexDemo(
         }
       }
     }
-    if (!read("run.json")) {
+    async function preflight(asset: string, example: string) {
+      try {
+        await client.route(asAddress(asset), await client.block());
+      } catch (cause) {
+        throw new Error(`${example} blocked: asset ${asset} unavailable.`, { cause });
+      }
+    }
+    if (mixed) {
+      for (const index of [0, 1]) {
+        const { name, picks } = portfolio(index).form;
+        for (const pick of picks) await preflight(pick.asset, name);
+      }
+    }
+    if (!existing) {
       // Check every constituent before advancing the local clock or sending transactions.
       const assets = new Set(
-        Array.from(
+        mixed ? stocks.pools.map(pool => pool.address) : Array.from(
           { length: indexed ? stocks.pools.length : 6 },
           (_, i) => portfolio(i).form.picks,
         )
@@ -182,6 +200,7 @@ export async function populateIndexDemo(
       for (const asset of assets) await client.route(asAddress(asset), head);
       save("run.json", {
         identity,
+        ...(mixed && fees && { scenario: showcase, fees: fees.value, purchase }),
         epoch: head.timestamp,
         block: head.number,
         hash: head.hash,
@@ -195,7 +214,7 @@ export async function populateIndexDemo(
       run.identity !== identity ||
       (await rpc.getBlock(run.block))?.hash !== run.hash
     )
-      throw new Error("Journal does not match this fork/scenario.");
+      throw new Error(recovery);
     const usdc = new Contract(manifest.settlementToken, INDEX_ERC20_ABI, rpc);
     // Stock pools can reprice when an approval mines. Prepare the V6 review at the
     // funded block, with the same spender and exact USDC cap as the demo purchase.
@@ -217,10 +236,20 @@ export async function populateIndexDemo(
       const slot = portfolio(i),
         symbol = slot.form.symbol,
         name = symbol + ".json";
+      if (mixed && i === 2) {
+        for (const pick of slot.form.picks) await preflight(pick.asset, slot.form.name);
+      }
+      async function confirmChild() {
+        if (mixed && i < 2) {
+          const address = await verifyLaunch(rpc, manifest.contracts.factory, slot, read(name), creatorAddress, traderAddress);
+          children.set(symbol, address);
+        }
+      }
       let journal = read(name);
       if (journal?.complete) {
         if ((await rpc.getBlock(journal.block))?.hash !== journal.blockHash)
           throw new Error("Completed receipt block changed: " + symbol);
+        await confirmChild();
         if (slot.phase.kind === "live")
           nextLive = Math.max(
             nextLive,
@@ -327,6 +356,7 @@ export async function populateIndexDemo(
           symbol,
           phase: slot.phase,
           vault: q.predictedVault,
+          ...(mixed && { name: slot.form.name, review: await launchReview(client, q) }),
           creatorBefore: await usdc.balanceOf(creatorAddress),
           traderBefore: await usdc.balanceOf(traderAddress),
           ...(image && {
@@ -354,6 +384,15 @@ export async function populateIndexDemo(
         journal.creation = receipt.hash;
         journal.creatorSpent =
           journal.creatorBefore - (await usdc.balanceOf(creatorAddress));
+        save(name, journal);
+      }
+      if (mixed && i < showcase.baskets.length && !journal.launchExposure) {
+        const launch = await rpc.getTransactionReceipt(journal.creation);
+        const block = launch && await rpc.getBlock(launch.blockNumber);
+        if (!block?.hash) throw new Error("Missing creation block " + symbol);
+        const market = await client.market(journal.vault, creatorAddress,
+          { number: block.number, hash: block.hash, timestamp: block.timestamp });
+        journal.launchExposure = await exposure(client, market);
         save(name, journal);
       }
       if (!journal.deposit) {
@@ -433,6 +472,7 @@ export async function populateIndexDemo(
         timestamp: market.block.timestamp,
       });
       save(name, journal);
+      await confirmChild();
       console.log(
         json({
           symbol,

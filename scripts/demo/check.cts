@@ -9,6 +9,9 @@ import { JsonRpcProvider, Contract, EventLog } from "ethers";
 import path = require("node:path");
 const root = process.env.DEMO_STATE_DIR || "/demo";
 import { additionalBalances, balances, canFundFirstPurchase, verifyFunding } from "./funding.cts";
+import { indexedSlot, recovery, showcase } from "./showcase";
+import { verifyLaunch } from "./launch-evidence";
+import type { Address } from "../../frontend/src/fusion/live/types";
 import { scenario } from "./settings.cts";
 async function main() {
   const { history, live } = scenario();
@@ -79,6 +82,7 @@ async function main() {
     const records = fs
       .readdirSync(path.join(root, "population"))
       .filter((name) => /^D[0-9A-Z]+\.json$/.test(name))
+      .sort()
       .map((name) =>
         JSON.parse(
           fs.readFileSync(path.join(root, "population", name), "utf8"),
@@ -109,7 +113,21 @@ async function main() {
     }
     assert.equal(new Set(records.map(record => record.creation)).size, records.length,
       "Duplicate creation in population journal");
-    for (const record of records) {
+    const mixed = indexed && manifest.executionVersion === 6;
+    const children = new Map<string, Address>();
+    if (mixed) {
+      const run = JSON.parse(fs.readFileSync(path.join(root, "population", "run.json"), "utf8"));
+      assert.deepEqual(run.scenario, showcase, recovery);
+      assert.equal(run.creatorAddress, seed.accounts[1]);
+      assert.equal(run.traderAddress, seed.accounts[2]);
+    }
+    for (const [index, record] of records.entries()) {
+      if (mixed) {
+        const slot = indexedSlot(index, history, children);
+        const address = await verifyLaunch(provider, manifest.contracts.factory, slot, record, seed.accounts[1], seed.accounts[2]);
+        if (index < 2) children.set(slot.form.symbol, address);
+        if (index < showcase.baskets.length) console.log(slot.form.name, address, record.launchExposure);
+      }
       assert.equal(created.get(record.creation), record.vault, "Seed vault missing from factory history");
       assert.equal(
         present(await provider.getBlock(record.block)).hash,
