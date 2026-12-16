@@ -1,6 +1,6 @@
 # Fusion v6 strategy demonstration
 
-The v6 contracts run on disposable chain 31337. The v5 browser, manifest decoder and running demo continue to use the existing v5 ABI. The new runner is the only launch surface for the binding split. Selecting a strategy preview in the browser does not dispatch funds.
+The V6 contracts run on disposable chain 31337. Fresh indexed demos and the isolated V6 browser fixture both launch portfolios with a binding fee split. This runner exercises Avantis operator actions on a separate, pinned fork. The indexed preset can also resume an existing V5 checkpoint.
 
 ## Run locally
 
