@@ -23,6 +23,7 @@ export async function recoverReview(buyer: Buyer, fork: PresetFork, directory: s
   await buyer.reject(rejected, address);
   const alert = page.getByRole("alert").filter({ hasText: /reject|denied/i }).first();
   await expect(alert).toBeVisible();
+  await expect(page.getByText("Approve the USDC limit in your wallet.", { exact: true })).toBeHidden();
   await capture(page, directory, "rejected");
   const original = await quote(holderBudget);
   await page.getByLabel("USDC to spend", { exact: true }).fill("3");
