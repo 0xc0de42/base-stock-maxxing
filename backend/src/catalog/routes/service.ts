@@ -13,6 +13,7 @@ import { discoverRoute } from "./discovery";
 import type { RouteReads } from "./sweep";
 
 const policyAbi = [
+  "event RouteRegistered(address indexed asset,address indexed issuer,bytes32 indexed digest,uint256 positionId)",
   "function routePolicyVersion() view returns(uint256)", "function verifier() view returns(address)",
   "function routeDigest(address) view returns(bytes32)", "function assetKind(address) view returns(uint8)",
   `function registerRoute(address,address,${ROUTE_TUPLE},uint256,uint256)`,
@@ -126,6 +127,14 @@ export async function localRouteService(env: NodeJS.ProcessEnv, lookup: Lookup, 
   const reads: RouteReads = {
     forkBlock: fork.forkBlockNumber,
     busy: () => stopped || pending.size > 0,
+    async registered(tokens, block) {
+      try {
+        const topics = routes.interface.encodeFilterTopics("RouteRegistered", [tokens]);
+        const logs = await provider.getLogs({ address: executor, topics,
+          fromBlock: manifest.deploymentBlock, toBlock: block.number });
+        return ok(new Set(logs.map(log => "0x" + log.topics[1].slice(-40).toLowerCase())));
+      } catch { return err(retry); }
+    },
     head: () => checking ??= head().finally(() => { checking = undefined; }),
     probe,
   };

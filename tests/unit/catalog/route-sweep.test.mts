@@ -25,7 +25,7 @@ function fixture(t: TestContext, count: number) {
   const errors: IndexError[] = [];
   const reads: RouteReads = {
     forkBlock: indexedFork.number,
-    busy: () => false,
+    busy: () => false, registered: async () => ok(new Set<string>()),
     head: async () => ok(block),
     async probe(entry) { probes.push(entry.token); return ok(undefined); },
   };
@@ -165,4 +165,17 @@ test("cold probes complete in the background and expire even on an unchanged hea
   assert.deepEqual((await f.current()).addresses, [token(1)]);
   await f.tick(120_000);
   assert.deepEqual((await f.current()).addresses, []);
+});
+
+test("a registered ticker match beyond the first three is checked first and still needs liquidity", async t => {
+  const f = fixture(t, 37);
+  const hints = Array.from({ length: 37 }, (_, i) => token(37 - i));
+  const target = token(20);
+  f.reads.registered = async () => ok(new Set([target]));
+  const result = await f.current(hints);
+  assert.deepEqual(f.probes, [target, token(37), token(36)]);
+  assert(result.addresses.includes(target));
+  f.reads.head = async () => ok({ ...block, hash: toBeHex(2, 32) });
+  f.reads.probe = async () => err({ status: "unavailable", reason: "INSUFFICIENT_LIQUIDITY" });
+  assert.deepEqual((await f.current(hints)).addresses, []);
 });

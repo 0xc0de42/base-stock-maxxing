@@ -189,7 +189,7 @@ test("probe failures remove a verified token from fork browse, search and lookup
   let head = block;
   let rpc = v3Fixture().rpc;
   const sweep = startRouteSweep(index.reader, {
-    forkBlock: block.number, busy: () => false, head: async () => ok(head),
+    forkBlock: block.number, busy: () => false, registered: async () => ok(new Set<string>()), head: async () => ok(head),
     probe: (entry, local) => discoverRoute(rpc, entry, local),
   }, error => assert.fail(error.code));
   t.after(async () => { await sweep.stop(); index.close(); });

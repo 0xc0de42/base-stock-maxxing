@@ -11,6 +11,7 @@ type Failure = Exclude<RouteStatus, { status: "ready" }>;
 export interface RouteReads {
   forkBlock: number;
   busy(): boolean;
+  registered(tokens: readonly string[], block: BlockRef): Promise<Result<ReadonlySet<string>, Failure>>;
   head(): Promise<Result<BlockRef, Failure>>;
   probe(launch: ClankerLaunch, block: BlockRef): Promise<Result<unknown, Failure>>;
 }
@@ -186,12 +187,26 @@ export function startRouteSweep(reader: ClankerReader, reads: RouteReads, report
       const status = reader.status();
       if (status.kind === "error") { report(status.error); return empty; }
       revision = status.value.revision;
-      const matches = reader.lookup(revision, pending.slice(0, 3));
+      // A common ticker can match dozens of newer lookalikes. Reserve the
+      // first foreground checks for previously registered matches. The log
+      // is a scheduling hint only, never evidence of current liquidity.
+      let priority: string[] = [];
+      if (pending.length > 1) {
+        const known = await reads.registered(pending, block);
+        if (known.kind === "ok") priority = pending.filter(token => known.value.has(token));
+        else report({ code: "RPC_FAILURE" });
+        if (head?.hash !== block.hash || stopped) return empty;
+      }
+      const order = [...new Set([...priority, ...pending])].slice(0, 3);
+      const matches = reader.lookup(revision, order);
       if (matches.kind === "error") { report(matches.error); return empty; }
+      // SQLite IN queries do not preserve the order of the supplied keys.
+      const byToken = new Map(matches.value.map(match => [match.token, match]));
+      const ordered = order.flatMap(token => byToken.get(token) ?? []);
       let timeout: NodeJS.Timeout | undefined;
       try {
         await Promise.race([
-          probeMatches(matches.value, block, Date.now() + foregroundBudget),
+          probeMatches(ordered, block, Date.now() + foregroundBudget),
           new Promise<void>(resolve => { timeout = setTimeout(resolve, foregroundBudget); }),
         ]);
       } finally { clearTimeout(timeout); }

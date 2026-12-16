@@ -1292,6 +1292,13 @@
     },
     {
       "file": "route-sweep.test",
+      "name": "a registered ticker match beyond the first three is checked first and still needs liquidity",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "route-sweep.test",
       "name": "block replacement and an index rewind discard candidates including in-flight discoveries",
       "nesting": 0,
       "skip": false,

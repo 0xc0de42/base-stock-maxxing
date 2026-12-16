@@ -136,6 +136,12 @@ places no additional ceiling on round-trip loss. Selection uses the
 [local registration policy](CLANKER-VAULT-EXECUTION.md#on-demand-registration).
 Review still simulates the actual basket quantities before signing.
 
+When a search has several unchecked matches, the worker reads registration
+events from the local executor for those addresses through the pinned head.
+Registered matches get priority in the three foreground probes, even when
+newer tokens share a ticker. Every match still needs a fresh successful
+route check. If the log read fails, ordinary probe order applies.
+
 Each success expires after two minutes or a head change. A trade requeues
 prior matches while preserving scan progress. A stale continuation returns
 409 so clients can refresh around a surviving anchor. A rewind also
