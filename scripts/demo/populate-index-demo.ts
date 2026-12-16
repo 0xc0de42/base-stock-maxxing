@@ -28,34 +28,7 @@ import { verifyLaunch, exposure, launchReview } from "./launch-evidence";
 import type { Address } from "../../frontend/src/fusion/live/types";
 import { demoImageMetadata, loadDemoImages } from "./demo-images";
 
-/** Anvil can forward an immediate receipt lookup for an unmined local hash
- * to the archive RPC. Wait for local automining before starting receipt checks.
- * The index client still checks the actual receipt and its canonical block. */
-class PresetProvider extends JsonRpcProvider {
-  private readonly submitted = new Map<string, number>();
-
-  override async send(method: string, params: unknown[] | Record<string, unknown>): Promise<unknown> {
-    if (method !== "eth_sendTransaction") return super.send(method, params);
-    const before = await this.getBlockNumber();
-    const hash: unknown = await super.send(method, params);
-    // Let the transaction tracker journal the hash before waiting for a block.
-    if (typeof hash === "string") this.submitted.set(hash, before);
-    return hash;
-  }
-
-  override async getTransactionReceipt(hash: string) {
-    const before = this.submitted.get(hash);
-    if (before !== undefined) {
-      const until = Date.now() + 180_000;
-      while (await this.getBlockNumber() <= before) {
-        if (Date.now() >= until) throw new Error(`Anvil has not mined ${hash}. Check the receipt before resuming.`);
-        await sleep(250);
-      }
-      this.submitted.delete(hash);
-    }
-    return super.getTransactionReceipt(hash);
-  }
-}
+import { PresetProvider } from "./preset-provider";
 
 /** Uses the same reviewed, simulated index client as the selected UI. */
 export async function populateIndexDemo(

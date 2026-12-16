@@ -4,6 +4,7 @@
     "environment.test",
     "funding.test",
     "persistence.test",
+    "preset-provider.test",
     "settings.test",
     "showcase.test",
     "v6-fixture.test"
@@ -68,6 +69,20 @@
     {
       "file": "persistence.test",
       "name": "version-one funding report remains readable and verifies without any write or refill",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "preset-provider.test",
+      "name": "a confirmed contract revert stops the preset at the first estimate",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "preset-provider.test",
+      "name": "preset retries a missing gas estimate without submitting a transaction",
       "nesting": 0,
       "skip": false,
       "todo": false
