@@ -48,24 +48,18 @@ claim and investment are separate actions. The beneficiary owns the avUSDC
 and controls its exit. This fits voluntary creator investing. The beneficiary
 can also take all the cash, so this cannot enforce an advertised allocation.
 
-## Cross-chain alternatives
+## Unsupported venues
 
-| Strategy | Position and exit | Fusion implications |
-| --- | --- | --- |
-| Hyperliquid HLP | [HyperCore protocol vault](https://hyperliquid.gitbook.io/hyperliquid-docs/hypercore/vaults/protocol-vaults) with four days from the latest deposit to withdrawal. | Fund an account from Base and reconcile [signed vault transfers](https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api/exchange-endpoint) or use [HyperEVM CoreWriter](https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/hyperevm/interacting-with-hypercore). Frequent deposits can keep resetting the lock for that account. Pause deposits ahead of an exit. |
-| Lighter LLP | [Lighter pool shares](https://docs.lighter.xyz/developers/integration-guides/manage-public-pools) use L2 mint and burn actions. [LIT staking](https://docs.lighter.xyz/about-lighter/lit-utility) allows up to 10 USDC per staked LIT. [LLP cooldown](https://docs.lighter.xyz/trading/public-pools) is five minutes on Lighter. | Define who supplies and bears the risk of LIT, check unused capacity before funding, and reconcile shares and withdrawals separately from return transfers to Base. |
-
-Neither remote flow was executed. For both, distinguish funds in transit,
-confirmed position, pending exit and USDC returned to Base. A Base transfer
-receipt alone cannot prove a remote deposit. Reconcile unresolved operations
-before retrying and keep remote delays out of ordinary Fusion redemptions.
+Cross-chain liquidity venues, including Lighter LLP and Hyperliquid HLP, and
+holder programs such as Revvy are not supported. V6 has no bridge route and
+its allocator rejects weight in the two reserved strategy slots that earlier
+V6 drafts used for them.
 
 ## Recommendation
 
-Avantis is the simplest creator-owned fee investment. HLP ranks second by
-integration dependencies, with a significant withdrawal constraint. LLP adds
-a second asset and capacity management. This ranking assumes direct protocol
-access and excludes third-party wrappers.
+Avantis is the simplest creator-owned fee investment and the only supported
+strategy route. This assumes direct protocol access and excludes third-party
+wrappers.
 
 An enforceable strategy needs an explicit allocation recorded at launch,
 separate accounting for creator cash and strategy funds, a rounding rule,

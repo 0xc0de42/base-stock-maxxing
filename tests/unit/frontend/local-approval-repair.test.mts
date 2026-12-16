@@ -24,7 +24,7 @@ const input = new Interface(["function approve(address,uint256)"]).encodeFunctio
 const tx = { hash, from: sender, nonce: "0x18", value: "0x0", chainId: "0x7a69", to: fork.settlementToken,
   input, blockNumber: null, blockHash: null };
 const strategy = new Interface(STRATEGY_FACTORY_ABI);
-const routes = [sender, factory, sender, factory, sender, factory, [10, 10, 10], [100, 100, 100], [0, 0]];
+const routes = [sender, factory, sender, Array(3).fill("0x" + "00".repeat(20)), [10, 0, 0], [100, 0, 0], [0, 0]];
 
 function request(host = "localhost:3000", site = "same-origin", query: string = hash) {
   return new Request("http://" + host + "/api/local-approval-repair?hash=" + query, {

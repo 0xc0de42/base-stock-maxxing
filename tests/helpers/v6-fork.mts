@@ -17,7 +17,8 @@ export const endpoint = "http://127.0.0.1:18546";
 export const cap = 5_000_000n;
 export const rate = 2_000_000n;
 export const weights = {
-  parent: [4000n, 1000n, 2000n, 1500n, 1500n],
+  // Basket, creator, Avantis, then two reserved legacy slots that must stay zero.
+  parent: [4000n, 1000n, 5000n, 0n, 0n],
   control: [4000n, 6000n, 0n, 0n, 0n],
 } as const;
 
@@ -110,8 +111,10 @@ export async function preflight(rpc: JsonRpcProvider, app: JsonRpcProvider, pin:
   const routes = arrayValue(await factory.routeConfig(at));
   assert.equal(routes[0], operator);
   assert.equal(routes[1], guardian);
-  const thresholds = arrayValue(routes[6]).map(bigintValue);
-  assert(thresholds.every(value => value > 0n));
+  // Only Avantis is configurable. Reserved legacy route slots stay zero.
+  assert.deepEqual(arrayValue(routes[3]), [ZeroAddress, ZeroAddress, ZeroAddress]);
+  const thresholds = arrayValue(routes[4]).map(bigintValue);
+  assert(thresholds[0] > 0n && thresholds[1] === 0n && thresholds[2] === 0n);
 
   const assets = await Promise.all([stock, clanker, leaf].map(async (token, i) => {
     const erc20 = new Contract(token, INDEX_ERC20_ABI, rpc);

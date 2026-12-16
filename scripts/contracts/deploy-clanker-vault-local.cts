@@ -10,6 +10,7 @@ import { connectFork, fork, fail } from "./base-fork.cts";
 import type { DeploymentReceipt } from "./deployment-types.cts";
 import { loadHardhat } from "./hardhat-runtime.cts";
 import { deployLocalPreview } from "./deploy-local-preview.cts";
+import { routeHash, strategyFactoryArgs, strategyRoutes } from "./v6-browser-fixture.cts";
 import { ax1, legacyMarkets, stockRegistry, v3Router, v4Hook, weth } from "./vault-base-markets.cts";
 
 // Funded USOV exact-output and exact-input evidence at the Base fork pin.
@@ -22,7 +23,7 @@ const FEES = { depositRate: 2_000_000, withdrawalRate: 2_000_000, accumulationBp
 async function main() {
   const { values } = parseArgs({ options: {
     manifest: { type: "string" }, "previous-manifest": { type: "string" }, "base-markets": { type: "boolean" },
-    "indexed-markets": { type: "boolean" },
+    "indexed-markets": { type: "boolean" }, "strategy-markets": { type: "boolean" },
   } });
   if (!values.manifest) throw new Error("Supply --manifest with a new output path.");
   const destination = path.resolve(values.manifest);
@@ -37,7 +38,8 @@ async function main() {
     previousVaultDeployments.push(previous, ...(history ?? []));
     assert(previousVaultDeployments.length <= 6, "Too many previous vault deployments.");
   }
-  const indexed = values["indexed-markets"];
+  const strategy = values["strategy-markets"];
+  const indexed = strategy || values["indexed-markets"];
   const expanded = indexed || values["base-markets"];
 
   const provider = await connectFork();
@@ -79,13 +81,18 @@ async function main() {
       { asset: USOV, tickSpacing: USOV_SPACING },
       ...(expanded ? [{ asset: ax1, tickSpacing: 200 }] : []),
     ], olderMarkets]);
-    const factory = await deploy(indexed ? "LocalClankerVaultFactory" : "ClankerVaultFactory", [USDC, routes.target, treasury]);
+    const allocation = strategy
+      ? strategyRoutes((await provider.getSigner(3)).address, (await provider.getSigner(4)).address)
+      : undefined;
+    const factory = allocation
+      ? await deploy("FusionStrategyFactory", [USDC, routes.target, treasury, ...strategyFactoryArgs(allocation)])
+      : await deploy(indexed ? "LocalClankerVaultFactory" : "ClankerVaultFactory", [USDC, routes.target, treasury]);
     if (indexed) {
       assert.equal(await routes.routePolicyVersion(), 1n);
       assert.equal(await routes.verifier(), verifier.address);
       for (const stock of stockRegistry.pools) assert.equal(await routes.assetKind(stock.address), 1n);
     } else assert.equal(await routes.isAssetSupported(USOV), true);
-    assert.equal(await factory.executionVersion(), 5n);
+    assert.equal(await factory.executionVersion(), strategy ? 6n : 5n);
     assert.equal(await factory.issuanceModel(), "clanker-vault");
     const implementation = await factory.implementation();
     const vaultAbi = (await hre.artifacts.readArtifact("ClankerVault")).abi;
@@ -123,16 +130,21 @@ async function main() {
       demoVaults.push(growth, balanced, composite);
     }
 
+    const executionVersion: 5 | 6 = strategy ? 6 : 5;
+    const deploymentBlock = strategy
+      ? present(receipts.find(receipt => receipt.contract === "FusionStrategyFactory")).blockNumber
+      : receipts[0].blockNumber;
     const manifest = {
-      schemaVersion: 1, issuanceModel: "clanker-vault", executionVersion: 5, chainId: fork.chainId,
-      settlementToken: USDC, deploymentBlock: receipts[0].blockNumber,
-      contracts: { factory: factory.target, implementation, executor: routes.target },
+      schemaVersion: 1, issuanceModel: "clanker-vault", executionVersion, chainId: fork.chainId,
+      settlementToken: USDC, deploymentBlock,
+      contracts: { factory: await factory.getAddress(), implementation: asAddress(implementation), executor: await routes.getAddress() },
       assets: [{ address: USDC, label: "USDC" },
         ...(!indexed ? [{ address: USOV, label: "USOV" }] : []),
         ...(expanded && !indexed ? [{ address: ax1, label: "AX1" }] : []),
         ...olderMarkets.map(({ asset, label }) => ({ address: asset, label }))],
       receipts, demoVaults,
       ...(indexed && { routePolicyVersion: 1 }),
+      ...(allocation && { routeConfigHash: routeHash(allocation), fork: { chainId: fork.upstreamChainId, blockNumber: fork.blockNumber, blockHash: fork.blockHash } }),
       ...(previousVaultDeployments.length && { previousVaultDeployments }),
       ...(previousIndexDeployment && { previousIndexDeployment }),
     };

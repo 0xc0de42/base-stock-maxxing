@@ -16,7 +16,8 @@ import { strategyPin, verifyStrategyFork } from "./strategy-fork.cts";
 import { address, hash, instanceId, json, runStep, save, type Journal } from "./strategy-journal.mts";
 import { stockRegistry, v3Router, v4Hook, weth } from "./vault-base-markets.cts";
 import { cap, checkLeaf, checkPreview, clanker, head, leafCreation, marketDigest, marketRoute,
-  mixedPreview, routeHash, simulateCreation, stock, strategyRoutes, usdc, weights } from "./v6-browser-fixture.cts";
+  mixedPreview, routeHash, simulateCreation, stock, strategyFactoryArgs, strategyRoutes, usdc, weights }
+  from "./v6-browser-fixture.cts";
 
 const output = resolve(__dirname, "../../test-results/v6-browser");
 const manifestFile = resolve(output, "manifest.json");
@@ -47,13 +48,13 @@ async function context(provider: JsonRpcProvider) {
   const current = await instanceId(provider);
   assert(current.kind === "some", "Missing Anvil instance");
   const users = await provider.listAccounts();
-  const [deployer, buyer, protocol, operator, guardian, llp, hlp] = users;
+  const [deployer, buyer, protocol, operator, guardian] = users;
   const funder = users[15], verifier = users[16];
-  const roles = [deployer, buyer, protocol, operator, guardian, llp, hlp, funder, verifier];
+  const roles = [deployer, buyer, protocol, operator, guardian, funder, verifier];
   assert(roles.every(Boolean) && new Set(roles.map(s => s.address)).size === roles.length, "Missing distinct signers");
   for (const signer of [deployer, buyer, operator, guardian, funder, verifier])
     assert(await provider.getBalance(signer.address) > 0n, "Missing local gas");
-  const routes = strategyRoutes(operator.address, guardian.address, llp.address, hlp.address);
+  const routes = strategyRoutes(operator.address, guardian.address);
   const quote = new Contract(usdc, INDEX_ERC20_ABI, provider);
   const hre = loadHardhat();
   await hre.run("compile");
@@ -115,7 +116,7 @@ async function deploy(ctx: Context) {
   await send("register-AX1", verifier, executor, registry.encodeFunctionData("registerRoute",
     [clanker, fork.native.factory, marketRoute, 0, (await head(provider)).timestamp + 600]));
 
-  const factory = await create("FusionStrategyFactory", [usdc, executor, protocol.address, ...routes]);
+  const factory = await create("FusionStrategyFactory", [usdc, executor, protocol.address, ...strategyFactoryArgs(routes)]);
   const deploymentBlock = receipts[receipts.length - 1].blockNumber;
   const target = new Contract(factory, STRATEGY_FACTORY_ABI, provider);
   const implementation = asAddress(address.parse(await target.implementation()));

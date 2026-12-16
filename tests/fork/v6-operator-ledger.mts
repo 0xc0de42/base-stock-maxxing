@@ -48,17 +48,17 @@ async function portfolio(ctx: Context, target: string, blockTag: number) {
   assert.equal(await allocator.routeConfigHash(at), m.routeConfigHash);
   assert.equal(await allocator.operator(at), routes.operator);
   assert.equal(await allocator.guardian(at), routes.guardian);
+  // Route slots 1 and 2 are reserved legacy slots. Their configured limits are zero.
   for (const i of [0, 1, 2]) {
     assert.equal(await allocator.threshold(i, at), routes.thresholds[i]);
     assert.equal(await allocator.maxAmount(i, at), routes.maxAmounts[i]);
-    if (i > 0) assert.equal(await allocator.maxBridgeFee(i - 1, at), routes.maxBridgeFees[i - 1]);
   }
   const weights = await Promise.all([0, 1, 2, 3, 4].map(async i => z.bigint().parse(await allocator.weights(i, at))));
+  assert.deepEqual(weights.slice(3), [0n, 0n]);
   const fees = z.tuple([z.bigint(), z.bigint(), z.bigint()]).parse(await vault.fees(at));
   assert.equal(weights[0], fees[2]);
   const avantis = address.parse(await allocator.avantis(at));
-  const dispatcher = address.parse(await allocator.dispatcher(at));
-  return { target, creator, assets, vault, allocator, escrow, weights, fees, avantis, dispatcher };
+  return { target, creator, assets, vault, allocator, escrow, weights, fees, avantis };
 }
 export type Portfolio = Awaited<ReturnType<typeof portfolio>>;
 
@@ -67,12 +67,11 @@ export async function ledger(ctx: Context, p: Portfolio, blockTag = ctx.blockTag
   const { target, vault, allocator, escrow, assets } = p;
   const usdc = erc20(provider, tokens.usdc);
   const at = { blockTag };
-  const [supply, basket, closed, creator, treasury, idle, dispatched, collateral, balances, cash, claims, credit] =
+  const [supply, basket, closed, creator, treasury, idle, collateral, balances, cash, claims, credit] =
     await Promise.all([
       vault.totalSupply(at), vault.cashBalance(at), vault.closed(at),
       escrow.owed(p.creator, tokens.usdc, at), escrow.owed(protocol, tokens.usdc, at),
       Promise.all([0, 1, 2].map(async i => z.bigint().parse(await allocator.idle(i, at)))),
-      Promise.all([1, 2].map(async i => z.bigint().parse(await allocator.dispatched(i, at)))),
       Promise.all(assets.map(asset => vault.collateralBalance(asset, at))),
       Promise.all(assets.map(asset => erc20(provider, asset).balanceOf(target, at))),
       usdc.balanceOf(target, at), usdc.balanceOf(escrow.target, at), usdc.balanceOf(allocator.target, at),
@@ -81,9 +80,11 @@ export async function ledger(ctx: Context, p: Portfolio, blockTag = ctx.blockTag
   assert.equal(cash, basket + (collateral[assets.indexOf(tokens.usdc)] ?? 0n));
   assert.deepEqual(balances, assets.map((asset, i) => collateral[i] + (asset === tokens.usdc ? basket : 0n)));
   assert.equal(claims, creator + treasury);
-  assert.equal(credit, idle[0] + idle[1] + idle[2]);
+  // Only the Avantis route holds credit. Reserved route slots stay empty.
+  assert.deepEqual(idle.slice(1), [0n, 0n]);
+  assert.equal(credit, idle[0]);
   return { supply, basket: z.bigint().parse(basket), closed: z.boolean().parse(closed), collateral, balances,
-    cash, creator: z.bigint().parse(creator), protocol: z.bigint().parse(treasury), claims, idle, dispatched, credit };
+    cash, creator: z.bigint().parse(creator), protocol: z.bigint().parse(treasury), claims, idle, credit };
 }
 
 const quantities = z.array(z.bigint().positive()).min(1);
@@ -100,7 +101,7 @@ async function settlement(ctx: Context, p: Portfolio, receipt: TransactionReceip
   const zeros = assets.map(() => 0n);
   const before = launch ? {
     supply: 0n, basket: 0n, closed: false, collateral: zeros, balances: zeros, cash: 0n,
-    creator: 0n, protocol: 0n, claims: 0n, idle: [0n, 0n, 0n], dispatched: [0n, 0n], credit: 0n,
+    creator: 0n, protocol: 0n, claims: 0n, idle: [0n, 0n, 0n], credit: 0n,
   } : await ledger(ctx, p, at.blockTag);
   const direction = buy ? 1n : -1n;
   const cash = launch ? 0n : z.bigint().parse(await vault.previewCash(shares, buy, at));
@@ -108,14 +109,15 @@ async function settlement(ctx: Context, p: Portfolio, receipt: TransactionReceip
   const finalExit = !buy && before.supply === shares;
   const rate = p.fees[buy ? 0 : 1];
   const fee = feeOracle(gross, rate, weights, finalExit);
-  const credits = [fee.avantis, fee.llp, fee.hlp];
+  // The vault ABI keeps two reserved zero strategy slots after Avantis.
+  const credits = [fee.avantis, 0n, 0n];
   assert.equal(quote, buy ? gross : gross - fee.totalFee);
   const usdc = ctx.settings.tokens.usdc;
   const debit = transferred(receipt, usdc, holder, target);
   const refund = transferred(receipt, usdc, target, holder);
   assert.equal(debit - refund, direction * quote);
   assert.equal(transferred(receipt, usdc, target, await p.escrow.getAddress()), fee.creator + fee.protocol);
-  assert.equal(transferred(receipt, usdc, target, await p.allocator.getAddress()), fee.avantis + fee.llp + fee.hlp);
+  assert.equal(transferred(receipt, usdc, target, await p.allocator.getAddress()), fee.avantis);
   assert.equal(transferred(receipt, target, buy ? ZeroAddress : holder, buy ? holder : ZeroAddress), shares);
   assert.deepEqual(event(receipt, vault, "FeeCharged"),
     [holder, buy, gross, fee.totalFee, fee.protocol, fee.creator, fee.basket]);
@@ -140,7 +142,6 @@ async function settlement(ctx: Context, p: Portfolio, receipt: TransactionReceip
   assert.equal(after.basket - before.basket, direction * cash + fee.basket);
   assert.equal(after.creator - before.creator, fee.creator);
   assert.equal(after.protocol - before.protocol, fee.protocol);
-  assert.deepEqual(after.dispatched, before.dispatched);
   assert.deepEqual(after.idle.map((v, i) => v - before.idle[i]), credits);
   assert.equal(after.closed, finalExit);
   const deltas = assets.map((asset, i) => ({
@@ -222,25 +223,25 @@ export async function browser(ctx: Context) {
     assert(c.deadline >= timestamp);
     assert.deepEqual(p.weights, policy[label].map(BigInt));
     assert.deepEqual([...decoded], p.weights);
+    // The final Configured field is a reserved legacy slot and stays zero.
     assert.deepEqual(event(receipt, p.allocator, "Configured"),
-      [p.target, m.routeConfigHash, m.settlementToken, p.weights, p.avantis, p.dispatcher]);
+      [p.target, m.routeConfigHash, m.settlementToken, p.weights, p.avantis, ZeroAddress]);
     const seed = await checkTrade(ctx, ctx.stage, p, leaf, receipt, true, c.maxQuote, true);
     assert(seed.gross * 10100n <= policy.seedCap * 10000n);
     assert.deepEqual(seed.amounts, [...c.amounts]);
     assert.deepEqual(event(receipt, factory, "PortfolioCreated"), [l.creator, p.target, p.target, seed.shares, seed.gross]);
     if (label === "parent") {
       assert.deepEqual([...p.assets].sort(), [fixture.stock, fixture.clanker, fixture.leaf].sort());
-      assert(seed.after.idle.every((credit, i) => credit > 0n && credit < routes.thresholds[i]));
-      assert(p.avantis !== ZeroAddress && p.dispatcher !== ZeroAddress);
+      assert(seed.after.idle[0] > 0n && seed.after.idle[0] < routes.thresholds[0]);
+      assert.notEqual(p.avantis, ZeroAddress);
     } else {
       assert(!p.assets.includes(l.parent) && !p.assets.includes(fixture.leaf));
       assert.equal(p.avantis, ZeroAddress);
-      assert.equal(p.dispatcher, ZeroAddress);
     }
     ctx.checks[label + "-binding"] = {
       ...receiptDetails(receipt), calldataHash: keccak256(tx.data), nonce: tx.nonce, assets: p.assets,
       salt: c.salt, reviewed: policy[label], decoded: [...decoded], stored: p.weights, fees: p.fees,
-      allocator: p.allocator.target, escrow: p.escrow.target, avantis: p.avantis, dispatcher: p.dispatcher,
+      allocator: p.allocator.target, escrow: p.escrow.target, avantis: p.avantis,
     };
     return { p, salt: c.salt, initial: seed.after };
   }

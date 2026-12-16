@@ -57,8 +57,6 @@ export function VaultFeeBreakdown({ kind, fees }: { kind: keyof typeof LABELS; f
     { label: "Basket accumulation", value: fees.accumulation, level: "share" },
     ...(fees.strategy ? [
       { label: messages.en["vaultFee.mech.avantis.name"], value: fees.strategy.avantis, level: "share" as const },
-      { label: messages.en["vaultFee.mech.lighter.name"], value: fees.strategy.llp, level: "share" as const },
-      { label: messages.en["vaultFee.mech.hyperliquid.name"], value: fees.strategy.hlp, level: "share" as const },
     ] : []),
     { label: label.net, value: fees.gross - fees.total, level: "total" },
   ];

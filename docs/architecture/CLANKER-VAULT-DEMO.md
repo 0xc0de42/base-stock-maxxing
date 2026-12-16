@@ -166,7 +166,7 @@ local demo. Set `DEMO_SERIAL_RPC` to `0` on the Anvil service to run the
 direct node instead.
 
 A new fork funds the 20 public demo accounts before deploying the indexed
-factory and its local preview. Account 2 launches 96 portfolios with bundled
+V6 strategy factory and its local preview. Resuming an existing V5 checkpoint preserves its V5 vaults. A fresh run issues new V6 vaults. Account 2 launches 96 portfolios with bundled
 artwork, rotating through the 14 cStocks using the UI client's fixed 5 USDC
 first purchase and 1% slippage. Account 3 buys shares of each for a budget
 of 1–5 USDC. This preset uses actual local mint and deposit transactions.
@@ -403,4 +403,4 @@ AX1 and AAPLc routes, replace `VAULT_BROWSER_NESTED_VAULT="$parent"` with
 Leaders portfolio backed by AX1 and AAPLc on that copy.
 
 The [partner integration specification](CLANKER-VAULT-PARTNERS.md) describes
-the separate USDC receiver and what requires agreement with Clanker or Revvy.
+the separate USDC receiver and what requires agreement with Clanker.

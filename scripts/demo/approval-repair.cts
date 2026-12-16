@@ -19,7 +19,8 @@ export async function repairCli(args: string[], env: NodeJS.ProcessEnv, root = p
     if (env.DISPOSABLE_VAULT_FORK === "1" || env.DEMO_STATE_DIR === "/fixture"
       || basename(env.FUSION_DEPLOYMENT_FILE ?? "") === "manifest.json")
       return err("WRONG_BROWSER_FIXTURE");
-    return repair(args, env.DEMO_STATE_DIR ?? "/demo", env.LOCAL_BASE_RPC_URL ?? "");
+    const preset = env.DEMO_INDEXED_PRESET === "1" && env.FUSION_BASE_FORK_FILE === "/demo/fork.json";
+    return repair(args, env.DEMO_STATE_DIR ?? "/demo", env.LOCAL_BASE_RPC_URL ?? "", preset ? "indexed" : 5);
   }
   const directory = resolve(root, "test-results/v6-browser");
   if (env.DISPOSABLE_VAULT_FORK !== "1" ||
@@ -32,7 +33,7 @@ export async function repairCli(args: string[], env: NodeJS.ProcessEnv, root = p
 }
 
 export async function repair(args: string[], directory: string, rpc: string,
-  version: 5 | 6 = 5): Promise<Result<ApprovalRemoval, Failure>> {
+  version: 5 | 6 | "indexed" = 5): Promise<Result<ApprovalRemoval, Failure>> {
   const [action, hash, sender, nonce] = args;
   const identity = { hash, sender, nonce: Number(nonce) };
   if (args.length !== 4 || (action !== "--drop" && action !== "--drop-sole-queued")
@@ -47,7 +48,7 @@ export async function repair(args: string[], directory: string, rpc: string,
   } catch {
     return err("DEPLOYMENT_UNAVAILABLE");
   }
-  if (deployment.executionVersion !== version) return err("WRONG_BROWSER_FIXTURE");
+  if (version === "indexed" ? ![5, 6].includes(deployment.executionVersion) : deployment.executionVersion !== version) return err("WRONG_BROWSER_FIXTURE");
   let pin;
   try {
     pin = baseFork(v6 ? join(directory, "base-pin.json") : undefined);

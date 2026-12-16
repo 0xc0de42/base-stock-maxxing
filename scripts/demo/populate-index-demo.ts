@@ -7,11 +7,11 @@ import {
 } from "node:fs";
 import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { Contract, Interface, JsonRpcProvider, formatUnits } from "ethers";
+import { Contract, Interface, JsonRpcProvider, type JsonRpcSigner, formatUnits, parseUnits } from "ethers";
 import { baseFork } from "../../packages/fusion-read/src/baseFork";
 const fork = baseFork();
 import stocks from "../../backend/src/catalog/cstockPools.json";
-import { VAULT_FIRST_PURCHASE } from "../../frontend/src/fusion/index/vaultFees";
+import { VAULT_FEE_DEFAULTS, vaultFeeInput, VAULT_FIRST_PURCHASE } from "../../frontend/src/fusion/index/vaultFees";
 import { IndexClient } from "../../frontend/src/fusion/index/client";
 import { parseIndexDeployment } from "../../frontend/src/fusion/index/types";
 import {
@@ -68,7 +68,9 @@ export async function populateIndexDemo(
   const manifest = parseIndexDeployment(demoIndexDeployment(config));
   if (manifest.chainId !== 31337 || config.localWalletRpc !== rpcUrl.origin)
     throw new Error("Expected the configured local index fork.");
-  const indexed = manifest.executionVersion === 5;
+  const indexed = manifest.executionVersion === 5 || manifest.executionVersion === 6;
+  const fees = manifest.executionVersion === 6 ? vaultFeeInput(VAULT_FEE_DEFAULTS, 6) : undefined;
+  if (fees?.kind === "error") throw new Error(fees.error);
   const purchase = indexed ? VAULT_FIRST_PURCHASE : { budgetUsdc: "10", slippagePercent: "3" };
   function portfolio(index: number) {
     const slot = demoPortfolio(index, options.history, "");
@@ -195,6 +197,17 @@ export async function populateIndexDemo(
     )
       throw new Error("Journal does not match this fork/scenario.");
     const usdc = new Contract(manifest.settlementToken, INDEX_ERC20_ABI, rpc);
+    // Stock pools can reprice when an approval mines. Prepare the V6 review at the
+    // funded block, with the same spender and exact USDC cap as the demo purchase.
+    async function fundReview(wallet: JsonRpcSigner, spender: string, cap: bigint) {
+      if (manifest.executionVersion !== 6) return;
+      if (await usdc.allowance(wallet.address, spender) >= cap) return;
+      const payment = new Contract(manifest.settlementToken, INDEX_ERC20_ABI, wallet);
+      const transaction = await payment.approve(spender, cap);
+      const receipt = await transaction.wait();
+      if (receipt?.status !== 1 || await usdc.allowance(wallet.address, spender) !== cap)
+        throw new Error("The demo wallet approval did not establish the purchase cap.");
+    }
     let nextLive = 0;
     for (
       let i = 0;
@@ -295,6 +308,7 @@ export async function populateIndexDemo(
             );
           checkedImages.add(image.path);
         }
+        await fundReview(creator, manifest.contracts.factory, parseUnits(purchase.budgetUsdc, 6));
         const q = await client.prepareCreate(creatorAddress, {
           name: slot.form.name,
           symbol,
@@ -303,6 +317,7 @@ export async function populateIndexDemo(
             metadataURI: demoImageMetadata(slot.form.name, symbol, image),
           }),
           ...purchase,
+          ...(fees && { fees: fees.value }),
           picks: slot.form.picks.map((p) => ({
             address: p.asset,
             weight: p.weight,
@@ -342,6 +357,7 @@ export async function populateIndexDemo(
         save(name, journal);
       }
       if (!journal.deposit) {
+        await fundReview(trader, journal.vault, slot.buyUsdcRaw);
         const q = await client.prepareDeposit(
           traderAddress,
           journal.vault,

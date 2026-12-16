@@ -116,25 +116,26 @@ async function movement(fork: Fork, receipt: TransactionReceipt, p: Portfolio, h
   });
   const gross = bigintValue(event(receipt, vault, "FeeCharged")[2]);
   const fee = feeOracle(gross, buy ? p.buyRate : p.sellRate, weights);
-  const { totalFee, protocol, creator, basket, avantis, llp, hlp } = fee;
+  const { totalFee, protocol, creator, basket, avantis } = fee;
   assert.deepEqual(event(receipt, vault, "FeeCharged"), [holder, buy, gross, totalFee, protocol, creator, basket]);
+  // The last two FeeAllocated fields are reserved legacy V6 slots and stay zero.
   assert.deepEqual(event(receipt, vault, "FeeAllocated"),
-    [holder, buy, gross, totalFee, protocol, basket, creator, avantis, llp, hlp]);
+    [holder, buy, gross, totalFee, protocol, basket, creator, avantis, 0n, 0n]);
   assert.equal(paid, buy ? gross : gross - totalFee);
   const debit = transferred(receipt, usdc, holder, address);
   const credit = transferred(receipt, usdc, address, holder);
   assert.equal(debit - credit, sign * bigintValue(paid));
   assert.equal(transferred(receipt, usdc, address, await escrow.getAddress()), protocol + creator);
-  assert.equal(transferred(receipt, usdc, address, await allocator.getAddress()), avantis + llp + hlp);
+  assert.equal(transferred(receipt, usdc, address, await allocator.getAddress()), avantis);
   const cashShare = fresh ? 0n : (before.cash * shares + (buy ? before.supply - 1n : 0n)) / before.supply;
   assert.equal(after.cash - before.cash, basket + sign * cashShare);
   assert.equal(after.protocol - before.protocol, protocol);
   assert.equal(after.creator - before.creator, creator);
-  assert.deepEqual(after.idle.map((value, i) => value - before.idle[i]), [avantis, llp, hlp]);
+  assert.deepEqual(after.idle.map((value, i) => value - before.idle[i]), [avantis, 0n, 0n]);
   if (!fresh) {
     const at = { blockTag: block - 1 };
     const preview = await vault.previewAllocation(gross, buy, shares, at);
-    assert.deepEqual(preview.toArray(true), [[totalFee, protocol, creator, basket], [avantis, llp, hlp]]);
+    assert.deepEqual(preview.toArray(true), [[totalFee, protocol, creator, basket], [avantis, 0n, 0n]]);
     const expected = buy ? await vault.previewDeposit(shares, at) : await vault.previewRedeem(shares, at);
     assert.deepEqual(amounts, Array.from(expected));
   }
@@ -165,10 +166,11 @@ export async function verifySettlement(fork: Fork, { receipt, tx }: Awaited<Retu
     assert.equal(await vault.name(at), review.name);
     assert.equal(await vault.symbol(at), review.symbol);
     assert.deepEqual(event(receipt, factory, "PortfolioCreated"), [creator, address, address, review.shares, review.gross]);
-    const venues = [await allocator.avantis(at), await allocator.dispatcher(at)];
-    assert(venues.every(venue => (venue === ZeroAddress) === (review.kind === "control")));
+    const avantis = await allocator.avantis(at);
+    assert.equal(avantis === ZeroAddress, review.kind === "control");
+    // The final Configured field is a reserved legacy V6 slot and stays zero.
     assert.deepEqual(event(receipt, allocator, "Configured"),
-      [address, manifest.routeConfigHash, manifest.settlementToken, weights, ...venues]);
+      [address, manifest.routeConfigHash, manifest.settlementToken, weights, avantis, ZeroAddress]);
   }
 
   const direct = await movement(fork, receipt, p, holder, review.shares, buy, creating);
@@ -189,7 +191,9 @@ export async function verifySettlement(fork: Fork, { receipt, tx }: Awaited<Retu
   if (review.kind === "parent") {
     const limits = await Promise.all([0, 1, 2].map(i => allocator.threshold(i, at)));
     assert.deepEqual(limits, thresholds);
-    assert(direct.after.idle.every((value, i) => value > 0n && value < thresholds[i]));
+    const [avantisIdle, ...reserved] = direct.after.idle;
+    assert(avantisIdle > 0n && avantisIdle < thresholds[0]);
+    assert.deepEqual(reserved, [0n, 0n]);
   }
   const leafIndex = p.assets.findIndex(asset => asset === fixture.leaf);
   const evidence = { hash: receipt.hash, block, blockHash: receipt.blockHash, wallet: { holder, before, after }, direct };

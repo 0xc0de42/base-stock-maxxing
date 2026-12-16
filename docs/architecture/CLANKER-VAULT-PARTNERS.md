@@ -14,8 +14,6 @@ An existing project's authorized Clanker fee slot can designate a `ClankerFeeRec
 
 `claimAndForward()` measures the actual new USDC receipt before forwarding it to the immutable beneficiary. `forwardUnattributed()` forwards any USDC already at the receiver, including direct transfers and earlier permissionless claims. The two paths emit different events. The contract recognizes only its configured USDC currency and performs no currency swaps. A `VaultSavingsRecipient` holds strategy capital separately and sends savings shares to its configured beneficiary. Sending USDC to a Fusion vault address leaves that transfer outside accounted backing. Direct support for multiple projects funding backing requires a versioned, funded entry point on the vault and tests for share pricing and final redemption.
 
-## Revvy acceptance
-
-Revvy's Connect identifies Clanker-issued tokens, supported pairs, and the connected wallet's native slot authority. Fusion requires a separate acceptance path for reviewed factory identities and the vault's USDC escrow. For an initial program, agree on one authorized creator slot, approval and handover, eligible vault shareholders, the snapshot and payout rules, and the behavior if a recipient or program is unavailable. Verify the actual slot assignment, escrow credit, claim, and one delivered payout before enabling it in the app. [Revvy Connect requirements](https://revvypad.fun/docs/connect-token)
+Holder programs such as Revvy are not supported and are not offered in the app.
 
 Official pairing with vault shares is a separate decision with Clanker on quote registration and supported liquidity. The current local demo uses Fusion's factory and its own funded fee claims.

@@ -31,8 +31,7 @@ const vaultInterface = new Interface(INDEX_VAULT_ABI);
 /** The client checks a version 6 quote against the vault's allocator. The amounts shown must also add up to its fee. */
 function strategyFeesComplete(fees: VaultFeeQuote | undefined): boolean {
   if (!fees?.strategy || !validWeights(fees.strategy.weights)) return false;
-  const { avantis, llp, hlp } = fees.strategy;
-  return fees.protocol + fees.creator + fees.accumulation + avantis + llp + hlp === fees.total;
+  return fees.protocol + fees.creator + fees.accumulation + fees.strategy.avantis === fees.total;
 }
 interface ActionCopy { tab: string; amount: string; amountLabel: string; confirm: string; note: string }
 const DEPOSIT_COPY: Record<"deposit" | "redeem", ActionCopy> = {

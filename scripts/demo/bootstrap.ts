@@ -63,7 +63,7 @@ async function verify(provider: JsonRpcProvider, raw: unknown) {
   const manifest = parseIndexDeployment(raw);
   record(raw);
   if (indexed) {
-    if (manifest.executionVersion !== 5 || manifest.routePolicyVersion !== 1 ||
+    if ((manifest.executionVersion !== 5 && manifest.executionVersion !== 6) || manifest.routePolicyVersion !== 1 ||
         !manifest.preview || manifest.settlementToken.toLowerCase() !== fork.settlementToken.toLowerCase() ||
         await provider.getCode(manifest.preview) === "0x") {
       throw new Error("Expected the indexed local factory, Base USDC and a deployed preview.");
@@ -198,7 +198,7 @@ async function main() {
     save(pendingFile, { phase: "deploy", accounts, settings, initialization });
     const deploy = indexed ? "deploy-clanker-vault-local.cts" : "deploy-index-local.cts";
     await run(path.join(repo, "scripts/contracts", deploy), [
-      ...(indexed ? ["--indexed-markets"] : []),
+      ...(indexed ? ["--strategy-markets"] : []),
       "--manifest", deploymentFile,
     ]);
     const manifest = await verify(provider, read(deploymentFile));

@@ -2,7 +2,7 @@ import { err, ok, type Result } from "@fusion/catalog-contracts";
 import type { IndexFeeQuote, StrategyWeights } from "./types";
 
 /** Picker display order. Settlement order is defined by StrategyWeights. */
-export const FEE_MECHANISM_IDS = ["acc", "creator", "buyback", "revvy", "avantis", "lighter", "hyperliquid"] as const;
+export const FEE_MECHANISM_IDS = ["acc", "creator", "buyback", "avantis"] as const;
 
 export type FeeMechanismId = (typeof FEE_MECHANISM_IDS)[number];
 export type FeeMechanismStatus = "live" | "preview" | "allocation" | "unsupported";
@@ -12,20 +12,14 @@ export const FEE_MECHANISM_STATUS: Record<FeeMechanismId, "live" | "preview"> = 
   acc: "live",
   creator: "live",
   buyback: "preview",
-  revvy: "preview",
   avantis: "preview",
-  lighter: "preview",
-  hyperliquid: "preview",
 };
 
 const STRATEGY_STATUS: Record<FeeMechanismId, FeeMechanismStatus> = {
   acc: "live",
   creator: "live",
   buyback: "unsupported",
-  revvy: "unsupported",
   avantis: "allocation",
-  lighter: "allocation",
-  hyperliquid: "allocation",
 };
 
 export function feeMechanismStatus(id: FeeMechanismId, executionVersion = 5): FeeMechanismStatus {
@@ -97,7 +91,7 @@ export function feeMixSplit(mix: FeeMix, executionVersion = 5): Result<FeeMixSpl
   if (executionVersion === 6) {
     const creatorClaimBps = selected.get("creator") ?? 0;
     const weights: StrategyWeights = [accumulationBps, creatorClaimBps,
-      selected.get("avantis") ?? 0, selected.get("lighter") ?? 0, selected.get("hyperliquid") ?? 0];
+      selected.get("avantis") ?? 0, 0, 0];
     return ok({ accumulationBps, creatorClaimBps, previewBps: 0 as const, weights: Object.freeze(weights) });
   }
   const previewBps = 10_000 - accumulationBps - (selected.get("creator") ?? 0);
@@ -115,12 +109,10 @@ export function toggleFeeMechanism(mix: FeeMix, id: FeeMechanismId): FeeMix {
 export function feeMixAmounts(mix: FeeMix, amounts: Pick<IndexFeeQuote, "accumulation" | "creator" | "strategy">): Map<FeeMechanismId, bigint> {
   const result = new Map<FeeMechanismId, bigint>();
   if (amounts.strategy) {
-    const { weights, avantis, llp, hlp } = amounts.strategy;
+    const { weights, avantis } = amounts.strategy;
     if (weights[0]) result.set("acc", amounts.accumulation);
     if (weights[1] || amounts.creator > 0n) result.set("creator", amounts.creator);
     if (weights[2]) result.set("avantis", avantis);
-    if (weights[3]) result.set("lighter", llp);
-    if (weights[4]) result.set("hyperliquid", hlp);
     return result;
   }
   const claim = mix.filter(entry => entry.id !== "acc" && entry.bps > 0);

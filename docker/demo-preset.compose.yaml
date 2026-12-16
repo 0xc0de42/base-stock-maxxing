@@ -21,7 +21,9 @@ services:
       DEMO_INDEXED_PRESET: "1"
   backend:
     environment:
+      DEMO_INDEXED_PRESET: "1"
       FUSION_BASE_FORK_FILE: /demo/fork.json
   frontend:
     environment:
+      DEMO_INDEXED_PRESET: "1"
       FUSION_BASE_FORK_FILE: /demo/fork.json

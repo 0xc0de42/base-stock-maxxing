@@ -78,9 +78,9 @@ async function checkIntent(page: Page, fork: Fork, review: Review, target: strin
   assert.equal(strategy.childTotal, review.childFee);
   assert.deepEqual(strategy.weights, review.weights.map(Number));
   assert.equal(strategy.assetsHash, hashValue([review.rows.map(r => r.token.toLowerCase()), review.rows.map(r => r.amount)]));
-  const { totalFee, protocol, creator, basket, avantis, llp, hlp } = review.fee;
+  const { totalFee, protocol, creator, basket, avantis } = review.fee;
   assert.equal(strategy.feesHash, hashValue({ gross: review.gross, total: totalFee, protocol, creator, accumulation: basket,
-    strategy: { weights: strategy.weights, avantis, llp, hlp } }));
+    strategy: { weights: strategy.weights, avantis } }));
   return entry;
 }
 

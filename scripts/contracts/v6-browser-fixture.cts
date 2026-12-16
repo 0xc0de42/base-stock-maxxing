@@ -21,13 +21,22 @@ export const clanker = asAddress(ax1);
 const pool = { currency0: clanker, currency1: usdc, hooks: asAddress(fork.native.hook), fee: 0, tickSpacing: 200 };
 export const marketRoute = encodeExecutionRoute({ kind: "v4", pools: [pool] });
 export const marketDigest = keccak256(AbiCoder.defaultAbiCoder().encode([ROUTE_TUPLE], [marketRoute]));
-export const weights = [4000, 1000, 2000, 1500, 1500] as const;
+// Basket, creator, Avantis, then two reserved legacy V6 slots that must stay zero.
+export const weights = [4000, 1000, 5000, 0, 0] as const;
 const fees = { depositRate: 2_000_000, withdrawalRate: 2_000_000, accumulationBps: weights[0] };
 export const leafSalt = id("fusion:v6-browser:leaf");
+const avantisThreshold = 1_000_000n;
 
-export function strategyRoutes(operator: string, guardian: string, llp: string, hlp: string) {
-  return [operator, guardian, strategyAddresses.avUSDC, strategyAddresses.messenger, llp, hlp,
-    [1_000_000n, 1_000_000n, 1_000_000n], [cap, cap, cap], [0n, 0n]] as const;
+/** The legacy V6 route tuple returned by routeConfig(). Only Avantis is configured; reserved slots stay zero. */
+export function strategyRoutes(operator: string, guardian: string) {
+  return [operator, guardian, strategyAddresses.avUSDC, [ZeroAddress, ZeroAddress, ZeroAddress],
+    [avantisThreshold, 0n, 0n], [cap, 0n, 0n], [0n, 0n]] as const;
+}
+
+/** FusionStrategyFactory constructor arguments after the quote, executor and protocol recipient. */
+export function strategyFactoryArgs(routes: ReturnType<typeof strategyRoutes>) {
+  const [operator, guardian, avUSDC, , thresholds, maxAmounts] = routes;
+  return [operator, guardian, avUSDC, thresholds[0], maxAmounts[0]] as const;
 }
 
 export function routeHash(routes: readonly unknown[]): string {

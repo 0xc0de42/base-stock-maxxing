@@ -7,9 +7,8 @@ import { address, hash, instanceId, journalSchema, json, save } from "./strategy
 import type { Context } from "./v6-operator-config.mts";
 
 const index = z.number().int().nonnegative();
-const burn = z.object({ dispatcher: address, operationId: hash });
 const rowSchema = journalSchema.shape.entries.element.extend({
-  to: address, time: index, fingerprint: hash, burn: burn.nullable(),
+  to: address, time: index, fingerprint: hash,
 });
 const schema = journalSchema.extend({
   firstHash: hash, entries: z.array(rowSchema),
@@ -18,13 +17,11 @@ const schema = journalSchema.extend({
 export type Journal = z.infer<typeof schema>;
 export type Entry = z.infer<typeof rowSchema>;
 export type Operation = {
-  name: string; from: string; to: string; data: string; review: Record<string, unknown>;
-  burn?: z.infer<typeof burn>; expectedReturn?: string;
+  name: string; from: string; to: string; data: string; review: Record<string, unknown>; expectedReturn?: string;
 };
 export type Steps = AsyncGenerator<Operation, Result<true, string>, TransactionReceipt>;
 export type Mode = "review" | "execute" | "inspect" | "closeout";
 type RunContext = Pick<Context, "provider" | "stage" | "time" | "blockTag" | "checks">;
-const dispatched = id("Dispatched(uint8,bytes32,uint32,bytes32,uint256,uint256,uint256)");
 
 export function readOperations(path: string, instance: string, configuration: string):
     Result<Option<Journal>, "INVALID_JOURNAL" | "FORK_OR_CONFIG_CHANGED"> {
@@ -42,7 +39,7 @@ export function readOperations(path: string, instance: string, configuration: st
   }
 }
 
-type Resolution = "UNRESOLVED" | "RECEIPT_MISMATCH" | "REVERTED" | "FORK_CHANGED" | "DUPLICATE_BURN";
+type Resolution = "UNRESOLVED" | "RECEIPT_MISMATCH" | "REVERTED" | "FORK_CHANGED";
 
 // A browser transaction can mine anywhere between the intent and its receipt.
 // A missing response never grants permission to resubmit, even with an unused nonce.
@@ -52,15 +49,6 @@ export async function reconcile(provider: JsonRpcProvider, row: Entry): Promise<
   let candidate = saved.state === "unresolved" ? undefined : saved.hash;
   const head = await provider.getBlockNumber();
   if (head <= row.before) return err("UNRESOLVED");
-  if (row.burn) {
-    const logs = await provider.getLogs({
-      address: row.burn.dispatcher, topics: [dispatched, null, row.burn.operationId],
-      fromBlock: row.before + 1, toBlock: head,
-    });
-    if (logs.length > 1) return err("DUPLICATE_BURN");
-    if (candidate && logs.length && logs[0].transactionHash !== candidate) return err("RECEIPT_MISMATCH");
-    candidate ??= logs[0]?.transactionHash;
-  }
   for (let height = row.before + 1; !candidate && height <= head; height++) {
     const block = await provider.getBlock(height, true);
     if (!block) return err("UNRESOLVED");
@@ -74,8 +62,6 @@ export async function reconcile(provider: JsonRpcProvider, row: Entry): Promise<
       keccak256(tx.data) !== row.calldataHash || tx.blockHash !== receipt.blockHash || receipt.blockNumber <= row.before ||
       ("blockHash" in saved && saved.blockHash !== receipt.blockHash) ||
       (await provider.getBlock(receipt.blockNumber))?.hash !== receipt.blockHash) return err("RECEIPT_MISMATCH");
-  if (receipt.status === 1 && row.burn && receipt.logs.filter(log => log.address === row.burn?.dispatcher &&
-      log.topics[0] === dispatched && log.topics[2] === row.burn?.operationId).length !== 1) return err("RECEIPT_MISMATCH");
   row.submission = { state: receipt.status === 1 ? "confirmed" : "reverted", hash: candidate, blockHash: receipt.blockHash };
   return receipt.status === 1 ? ok(receipt) : err("REVERTED");
 }
@@ -120,7 +106,7 @@ async function prepare(ctx: RunContext, journal: Journal, path: string, mode: Mo
   const row: Entry = {
     name: step.name, from: step.from, to: step.to, nonce, calldataHash: keccak256(step.data),
     before: before.number, beforeHash: before.hash, time: ctx.time, fingerprint,
-    burn: step.burn ?? null, submission: { state: "unresolved" },
+    submission: { state: "unresolved" },
   };
   const instance = await instanceId(provider);
   if (instance.kind === "none" || instance.value !== journal.instance ||
@@ -176,8 +162,8 @@ export async function drive(ctx: RunContext, journal: Journal, path: string, mod
     let row: Entry;
     if (saved) {
       if (saved.fingerprint !== fingerprint || saved.name !== step.name || saved.before < ctx.blockTag ||
-          saved.to !== step.to || saved.from !== step.from || saved.calldataHash !== keccak256(step.data) ||
-          json(saved.burn) !== json(step.burn ?? null)) return err("REVIEW_CHANGED");
+          saved.to !== step.to || saved.from !== step.from || saved.calldataHash !== keccak256(step.data))
+        return err("REVIEW_CHANGED");
       row = saved;
     } else {
       const prepared = await prepare(ctx, journal, path, mode, step, fingerprint);
@@ -190,10 +176,10 @@ export async function drive(ctx: RunContext, journal: Journal, path: string, mod
     if (mode === "execute" || mode === "closeout") save(path, journal);
     if (result.kind === "error") return result;
     const receipt = result.value;
-    if (row.burn || step.name.endsWith("-approval")) {
+    if (step.name.endsWith("-approval")) {
       const lost = await reconcile(provider, { ...row, submission: { state: "unresolved" } });
       if (lost.kind !== "ok" || lost.value.hash !== receipt.hash) return err("RECOVERY_MISMATCH");
-      ctx.checks[step.name + "-recovery"] = { droppedResponse: "matched", hash: receipt.hash, burn: row.burn };
+      ctx.checks[step.name + "-recovery"] = { droppedResponse: "matched", hash: receipt.hash };
     }
     ctx.checks[step.name + "-receipt"] = {
       ...receiptDetails(receipt), nonce: row.nonce, calldataHash: row.calldataHash, review: step.review, pending,

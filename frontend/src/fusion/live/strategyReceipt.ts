@@ -79,16 +79,16 @@ async function checkCredits({ manifest, provider, receipt }: Context, address: A
   const token = manifest.settlementToken, usdc = new Contract(token, INDEX_ERC20_ABI, provider);
   if (purchase.kind === "create") {
     const configured = event(receipt, target, allocatorAbi, "Configured");
-    const [avantis, dispatcher] = await Promise.all([allocator.avantis(at), allocator.dispatcher(at)]);
+    const avantis = await allocator.avantis(at);
     if (!sameAddress(configured.vault, address) || !sameAddress(configured.settlement, token)
       || configured.routeConfigHash !== manifest.routeConfigHash || !sameAddress(configured.avantis, avantis)
-      || !sameAddress(configured.dispatcher, dispatcher) || (avantis !== ZeroAddress) !== (weights[2] > 0)
-      || (dispatcher !== ZeroAddress) !== (weights[3] + weights[4] > 0)
+      || !sameAddress(configured.reserved, ZeroAddress) || (avantis !== ZeroAddress) !== (weights[2] > 0)
+      || weights[3] + weights[4] !== 0
       || weights.some((weight, i) => BigInt(weight) !== purchase.weights[i] || BigInt(weight) !== configured.weights[i]))
       throw new Error("Strategy allocator does not match the signed weights or destinations.");
   }
   if (!fee.strategy) throw new Error("Missing strategy credits.");
-  const amounts = [fee.strategy.avantis, fee.strategy.llp, fee.strategy.hlp];
+  const amounts = [fee.strategy.avantis, 0n, 0n];
   const total = amounts.reduce((sum, amount) => sum + amount, 0n);
   const [balance, idle] = await Promise.all([
     delta(block, tag => usdc.balanceOf(target, tag)),
@@ -108,7 +108,7 @@ function checkFeeEvents(receipt: TransactionReceipt, address: Address, holder: A
     || charged.protocolFee !== fee.protocol || allocated.protocol !== fee.protocol
     || charged.creatorFee !== fee.creator || allocated.creatorFee !== fee.creator
     || charged.accumulationFee !== fee.accumulation || allocated.basket !== fee.accumulation
-    || allocated.avantis !== fee.strategy.avantis || allocated.llp !== fee.strategy.llp || allocated.hlp !== fee.strategy.hlp)
+    || allocated.avantis !== fee.strategy.avantis || allocated.reserved1 !== 0n || allocated.reserved2 !== 0n)
     throw new Error("Strategy fee allocation mismatch.");
 }
 

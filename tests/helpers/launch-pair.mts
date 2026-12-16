@@ -51,10 +51,11 @@ export async function configureFees(page: Page, preview: boolean) {
   await expect(page.locator("#fusion-vault-sellTax")).toHaveValue("2");
   const weight = (name: string) => page.getByLabel(`${name} %`, { exact: true });
   const cards = page.locator("#launch-fees fieldset button[aria-pressed]:not([aria-label])");
-  await expect(cards).toHaveCount(7);
+  await expect(cards).toHaveCount(4);
   await expect(weight("Basket accumulation")).toHaveValue("70");
   await expect(weight("Creator")).toHaveValue("30");
-  for (const name of ["Buyback & burn", "Revvy", "Avantis", "Lighter LLP", "Hyperliquid HLP"]) {
+  for (const name of ["Lighter LLP", "Hyperliquid HLP", "Revvy"]) await expect(cards.filter({ hasText: name })).toHaveCount(0);
+  for (const name of ["Buyback & burn", "Avantis"]) {
     const card = cards.filter({ hasText: name });
     await expect(card).toHaveAttribute("aria-pressed", "false");
     await expect(card).toBeEnabled();

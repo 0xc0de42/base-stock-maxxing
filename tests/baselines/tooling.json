@@ -237,7 +237,7 @@
     },
     {
       "file": "strategy-fork.test",
-      "name": "lost responses resolve past intervening blocks and reject altered calldata, replaced blocks and duplicate burns",
+      "name": "lost responses resolve past intervening blocks and reject altered calldata and replaced blocks",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -265,7 +265,14 @@
     },
     {
       "file": "strategy-fork.test",
-      "name": "the five-way fee oracle preserves raw amounts and assigns dust to the last active leg",
+      "name": "the fee oracle preserves raw amounts and assigns dust to the last active leg",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "strategy-fork.test",
+      "name": "the fee oracle rejects weight in the reserved legacy strategy slots",
       "nesting": 0,
       "skip": false,
       "todo": false

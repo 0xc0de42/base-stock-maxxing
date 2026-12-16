@@ -45,7 +45,7 @@ export const FEE_VAULT_ABI = [
   "event FeeCharged(address indexed holder,bool indexed isDeposit,uint256 gross,uint256 totalFee,uint256 protocolFee,uint256 creatorFee,uint256 accumulationFee)",
 ];
 
-export const STRATEGY_ROUTES = "(address operator,address guardian,address avUSDC,address messenger,address llpReceiver,address hlpReceiver,uint256[3] thresholds,uint256[3] maxAmounts,uint256[2] maxBridgeFees)";
+export const STRATEGY_ROUTES = "(address operator,address guardian,address avUSDC,address[3] reservedAddresses,uint256[3] thresholds,uint256[3] maxAmounts,uint256[2] reservedFees)";
 export const STRATEGY_FACTORY_ABI = [
   ...factoryReads,
   "function MAX_LAUNCH_USDC() view returns(uint256)",
@@ -58,7 +58,7 @@ export const STRATEGY_VAULT_ABI = [
   "function allocator() view returns(address)",
   "function protocolRecipient() view returns(address)",
   `function previewAllocation(uint256 gross,bool isDeposit,uint256 shares) view returns(${FEE_BREAKDOWN} fee,uint256[3] strategies)`,
-  "event FeeAllocated(address indexed holder,bool indexed isDeposit,uint256 gross,uint256 totalFee,uint256 protocol,uint256 basket,uint256 creatorFee,uint256 avantis,uint256 llp,uint256 hlp)",
+  "event FeeAllocated(address indexed holder,bool indexed isDeposit,uint256 gross,uint256 totalFee,uint256 protocol,uint256 basket,uint256 creatorFee,uint256 avantis,uint256 reserved1,uint256 reserved2)",
 ];
 export const ALLOCATOR_ABI = [
   "function vault() view returns(address)",
@@ -68,14 +68,11 @@ export const ALLOCATOR_ABI = [
   "function operator() view returns(address)",
   "function guardian() view returns(address)",
   "function avantis() view returns(address)",
-  "function dispatcher() view returns(address)",
   "function idle(uint256) view returns(uint256)",
-  "function dispatched(uint256) view returns(uint256)",
   "function paused(uint256) view returns(bool)",
   "function threshold(uint256) view returns(uint256)",
   "function maxAmount(uint256) view returns(uint256)",
-  "function maxBridgeFee(uint256) view returns(uint256)",
   "function partition(uint256 pool) view returns(uint256 creator,uint256[3] strategies)",
-  "event Configured(address indexed vault,bytes32 indexed routeConfigHash,address settlement,uint16[5] weights,address avantis,address dispatcher)",
+  "event Configured(address indexed vault,bytes32 indexed routeConfigHash,address settlement,uint16[5] weights,address avantis,address reserved)",
   "event RoutePaused(uint8 indexed route,bool paused)",
 ];

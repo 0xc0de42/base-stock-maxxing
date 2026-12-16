@@ -20,7 +20,7 @@ In the first terminal, start a fresh fork and wait for the funding confirmation.
 node --import ./scripts/register.mjs scripts/contracts/strategy-fork-setup.mts
 ```
 
-The fixture verifies the upstream chain and block hash, checks proxy implementations, token identities and Circle domains, then transfers 10,000 local USDC to each of two test accounts. It mines two setup blocks. Use this RPC exclusively for the demonstration. The shared preset on 8545 is rejected.
+The fixture verifies the upstream chain and block hash, checks the USDC and avUSDC proxy implementations and token identities, then transfers 10,000 local USDC to each of two test accounts. It mines two setup blocks. Use this RPC exclusively for the demonstration. The shared preset on 8545 is rejected.
 
 In the second terminal, review the fixed manifest and simulate the next unsubmitted transaction. The default mode is read-only. Run `npm --prefix contracts run validate` first if rebuilding the artifacts.
 
@@ -43,7 +43,7 @@ node --import ./scripts/register.mjs tests/fork/vault-strategies.mts inspect
 node --import ./scripts/register.mjs tests/fork/strategy-recovery.mts
 ```
 
-The journal records intent, calldata hash, sender, nonce and parent block before submission. A missing response keeps the operation unresolved. On this single-writer, automining fork, the next block must contain the matching transaction. The runner verifies its full calldata, chain, value and receipt, then replays the corresponding historical balance checks. A changed instance, altered review, unknown outcome or reverted transaction stops progress. The recovery check drops the approval and both burn responses in memory and verifies that neither the chain head nor saved journal changes. A late attestation never restores spending credit.
+The journal records intent, calldata hash, sender, nonce and parent block before submission. A missing response keeps the operation unresolved. On this single-writer, automining fork, the next block must contain the matching transaction. The runner verifies its full calldata, chain, value and receipt, then replays the corresponding historical balance checks. A changed instance, altered review, unknown outcome or reverted transaction stops progress. The recovery check drops the approval, Avantis investment and guardian pause responses in memory and verifies that neither the chain head nor saved journal changes.
 
 ## Settlement
 
@@ -53,19 +53,17 @@ The journal records intent, calldata hash, sender, nonce and parent block before
 | --- | ---: | ---: | --- |
 | Basket | 4,000 | 4,000 | Retained cash used in share pricing |
 | Creator | 1,000 | 6,000 | Escrow claim, independent of protocol escrow credit |
-| Avantis | 2,000 | 0 | Allocator cash, strategy-owned avUSDC and cost basis |
-| Lighter LLP route | 1,500 | 0 | Idle credit and cumulative gross dispatches |
-| Hyperliquid HLP route | 1,500 | 0 | Separate idle credit and cumulative gross dispatches |
+| Avantis | 5,000 | 0 | Allocator cash, strategy-owned avUSDC and cost basis |
+| Reserved slots 3 and 4 | 0 | 0 | Must be zero |
 
-`createPortfolio(creation, weights)` requires matching accumulation and a weight sum of 10,000. [The vault](../../contracts/contracts/vault/FusionStrategyVault.sol) exposes `previewAllocation(gross, isDeposit, shares)`. The last enabled non-basket leg receives rounding dust. At final exit the ordinary basket portion goes to the creator and all strategy credits survive. `FeeAllocated` reports each amount. Strategy balances never count toward NAV or redemption proceeds. Creator rotation applies only to future creator credits.
+`createPortfolio(creation, weights)` requires matching accumulation, a weight sum of 10,000 and zero reserved slots. The five-slot weight tuple, the three-slot route arrays and the `FeeAllocated` and `Configured` event fields keep their legacy V6 encoding; every reserved position is zero. [The vault](../../contracts/contracts/vault/FusionStrategyVault.sol) exposes `previewAllocation(gross, isDeposit, shares)`. The last enabled non-basket leg receives rounding dust. At final exit the ordinary basket portion goes to the creator and all strategy credits survive. `FeeAllocated` reports each amount. Strategy balances never count toward NAV or redemption proceeds. Creator rotation applies only to future creator credits.
 
-Only the operator can invest, unwind or dispatch. The guardian can pause new operations per route. Buy and sell transactions fund the local ledger without calling venues. Batch thresholds are 1 USDC with a 5 USDC per-operation ceiling for this fixture. The runner verifies that seed credits stay idle, batches fees from subsequent trades, and checks each dispatch against the pinned burn limit. The configured bridge fee budget is zero. An exact Standard Transfer simulation must succeed at that cap. These are demonstration settings, with no public fee quote or assurance of delivery.
+Only the operator can invest or unwind. The guardian can pause new Avantis investments. Buy and sell transactions fund the local ledger without calling venues. The Avantis threshold is 1 USDC with a 5 USDC per-operation ceiling for this fixture. The runner verifies that seed credits stay idle and batches fees from subsequent trades. These are demonstration settings.
 
-- Route 0 uses [AvantisStrategy](../../contracts/contracts/vault/AvantisStrategy.sol). Deposit and redemption check executable previews, current capacity, exact balance changes, 0.1% output tolerance in the runner and a separate five-minute expiry. Partial exits release proportional cost. Full unwind returns USDC only to the allocator, including after a pause or close.
-- Routes 1 and 2 use [CctpUsdcDispatcher](../../contracts/contracts/vault/CctpUsdcDispatcher.sol). The [Circle deployments](https://developers.circle.com/cctp/references/contract-addresses) and [domains](https://developers.circle.com/cctp/concepts/supported-chains-and-domains) are pinned. The source is Base domain 6. The fixture binds different receivers for Ethereum domain 0 and HyperEVM domain 19. Each operation ID binds chain, portfolio, route and sequence. A single exact approval funds a Standard Transfer with finality 2000. [Receipt validation](../../scripts/contracts/strategy-burn.mts) checks the dispatcher, TokenMessengerV2 burn and MessageTransmitterV2 message together, including the encoded recipient and amount.
+Route 0 uses [AvantisStrategy](../../contracts/contracts/vault/AvantisStrategy.sol). Deposit and redemption check executable previews, current capacity, exact balance changes, 0.1% output tolerance in the runner and a separate five-minute expiry. Partial exits release proportional cost. Full unwind returns USDC only to the allocator, including after a pause or close. Route slots 1 and 2 are reserved: they cannot be configured, credited or paused.
 
-The demonstration ends after a creator claim, partial and full Avantis exits, two source burns, an LLP pause, another purchase, redemptions and closeout. The control remains funded and isolated. Deterministic Hardhat tests separately cover venue failures and accounting boundaries.
+The demonstration ends after a creator claim, partial and full Avantis exits, an Avantis pause, another purchase, redemptions and closeout. The control remains funded and isolated. Deterministic Hardhat tests separately cover venue failures, reserved slots and accounting boundaries.
 
 ## Evidence limits
 
-Only source execution on the private fork is demonstrated for both remote routes. The test receivers are local fixtures. No destination mint, LP position, return transfer or public transaction is claimed. Organizer acceptance of fork evidence remains unconfirmed. V6 retains residual cash in the allocator after close with no beneficiary, payout or discretionary sweep. The [fixed treasury policy](./V6-TREASURY-SETTLEMENT.md) applies only to a separately approved future version.
+Only Avantis execution on the private fork is demonstrated. No public transaction is claimed. Organizer acceptance of fork evidence remains unconfirmed. V6 retains residual cash in the allocator after close with no beneficiary, payout or discretionary sweep. The [fixed treasury policy](./V6-TREASURY-SETTLEMENT.md) applies only to a separately approved future version.

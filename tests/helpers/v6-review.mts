@@ -9,7 +9,9 @@ import { cap, origin, rate, weights, type Asset, type Fork } from "./v6-fork.mts
 
 const expect = baseExpect.configure({ timeout: 90_000 });
 type Launch = keyof typeof weights;
-const labels = ["Basket accumulation", "Creator", "Avantis", "Lighter LLP", "Hyperliquid HLP"];
+// Labels for weight slots 0 to 2. Slots 3 and 4 are reserved legacy V6 slots and stay zero.
+const labels = ["Basket accumulation", "Creator", "Avantis"];
+const removedVenues = ["Lighter", "Hyperliquid", "Revvy"];
 export type Stage = (name: string) => void;
 export const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true }).first();
 
@@ -19,7 +21,7 @@ async function disclosure(page: Page) {
   await expect(note).toContainText("no beneficiary");
   await expect(note).toContainText("excluded from share backing and redemptions");
   await expect(note).toContainText("separate operator action");
-  await expect(note).toContainText("No destination delivery or LP position is verified");
+  for (const venue of removedVenues) await expect(note).not.toContainText(venue);
 }
 
 export async function selectFees(page: Page, kind: Launch) {
@@ -28,12 +30,14 @@ export async function selectFees(page: Page, kind: Launch) {
   await disclosure(page);
   const card = (name: string) => page.locator("#launch-fees fieldset button[aria-pressed]")
     .filter({ has: page.getByText(name, { exact: true }) });
-  for (const name of ["Revvy", "Buyback & burn"]) await expect(card(name)).toBeDisabled();
+  await expect(card("Buyback & burn")).toBeDisabled();
+  for (const venue of removedVenues)
+    await expect(page.locator("#launch-fees fieldset button[aria-pressed]").filter({ hasText: venue })).toHaveCount(0);
   const wanted = weights[kind];
+  assert(wanted[3] === 0n && wanted[4] === 0n);
   const field = (i: number) => page.getByLabel(labels[i] + " %", { exact: true });
-  // Each added card takes the unassigned remainder. Exercise a different
-  // selection order from the contract's fixed allocation order.
-  for (const i of [0, 1, 4, 2, 3]) {
+  // Each added card takes the unassigned remainder.
+  for (const i of [0, 1, 2]) {
     if (wanted[i] === 0n) continue;
     if (i >= 2) {
       const choice = card(labels[i]);
@@ -46,7 +50,7 @@ export async function selectFees(page: Page, kind: Launch) {
     await field(i).press("Enter");
     await expect(field(i)).toHaveValue(value);
   }
-  for (const [i, value] of wanted.entries()) {
+  for (const [i, value] of wanted.slice(0, labels.length).entries()) {
     if (value === 0n) await expect(field(i)).toHaveCount(0);
     else await expect(field(i)).toHaveValue(String(value / 100n));
   }
@@ -75,10 +79,11 @@ export async function breakdown(page: Page, kind: Launch | "buy" | "sell") {
   assert.equal(await exact(row(table, selling ? "Sell fee" : "Buy fee")), -fee.totalFee);
   assert.equal(await exact(row(table, "Protocol share")), fee.protocol);
   assert.equal(await exact(row(table, netLabel)), gross - fee.totalFee);
-  const amounts = [fee.basket, fee.creator, fee.avantis, fee.llp, fee.hlp];
+  const amounts = [fee.basket, fee.creator, fee.avantis];
   for (const [i, label] of labels.entries()) {
     assert.equal(await exact(row(table, label)), amounts[i], label);
   }
+  for (const venue of removedVenues) await expect(table).not.toContainText(venue);
   const nested = page.getByLabel("Fees including child vaults");
   if (kind === "control") {
     await expect(nested).toHaveCount(0);

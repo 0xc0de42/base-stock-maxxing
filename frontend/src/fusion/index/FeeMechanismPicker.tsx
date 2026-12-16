@@ -11,10 +11,7 @@ export const FEE_MECHANISM_SWATCH: Record<FeeMechanismId, string> = {
   acc: SPLIT_COLORS.acc,
   creator: SPLIT_COLORS.creator,
   buyback: "bg-[#FF6B4A]",
-  revvy: "bg-[#9C85FF]",
   avantis: "bg-[#4DA3FF]",
-  lighter: "bg-[#F472B6]",
-  hyperliquid: "bg-[#2EBD85]",
 };
 
 export const feeMechanismName = (ui: Ui, id: FeeMechanismId) => ui.t(`vaultFee.mech.${id}.name`);
@@ -47,7 +44,7 @@ export function FeeMechanismPicker({ ui, selected, executionVersion, onToggle }:
         const badge = feeMechanismBadge(ui, status);
         const description = status === "allocation" ? `vaultFee.v6.${id}.desc` : `vaultFee.mech.${id}.desc`;
         return (
-          <li key={id} className="min-w-0 sm:last:col-span-2">
+          <li key={id} className="min-w-0 sm:odd:last:col-span-2">
             <button type="button" aria-pressed={on} disabled={status === "unsupported"} onClick={() => onToggle(id)}
               className={cx("flex h-full w-full min-w-0 items-start gap-3 border px-3 py-2.5 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-50", R_CTRL,
                 on ? "border-[var(--fusion-accent,#D0FF00)] bg-[var(--fusion-accent,#D0FF00)] text-[#070808]" : "border-white/15 hover:border-white/30")}>

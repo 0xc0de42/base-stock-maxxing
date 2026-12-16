@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { Contract, ContractFactory, type JsonRpcProvider } from "ethers";
-import { parseIndexDeployment } from "../../packages/fusion-read/src/indexDeployment";
 import { present } from "../lib/values.cts";
 import { fork } from "./base-fork.cts";
 import type { DeploymentReceipt } from "./deployment-types.cts";
@@ -14,15 +13,17 @@ const usdcAbi = [
 ];
 
 /** Called with a pinned Anvil provider from connectFork() after compiling local contracts. */
-export async function deployLocalPreview(provider: JsonRpcProvider, input: unknown): Promise<DeploymentReceipt> {
-  const deployment = parseIndexDeployment(input);
-  assert(deployment.executionVersion === 5 && deployment.routePolicyVersion === 1 && !deployment.preview,
-    "Expected an indexed local factory without an existing preview.");
+export async function deployLocalPreview(provider: JsonRpcProvider, deployment: {
+  contracts: { factory: string; implementation: string; executor: string };
+  settlementToken: string;
+  executionVersion: 5 | 6;
+}): Promise<DeploymentReceipt> {
   assert.equal((await provider.getNetwork()).chainId, 31337n);
   assert.equal((await provider.getBlock(fork.blockNumber))?.hash, fork.blockHash);
   const hre = loadHardhat();
   const { factory, implementation, executor } = deployment.contracts;
   const target = new Contract(factory, (await hre.artifacts.readArtifact("LocalClankerVaultFactory")).abi, provider);
+  assert.equal(await target.executionVersion(), BigInt(deployment.executionVersion));
   assert.equal(await target.implementation(), implementation);
   assert.equal(await target.executor(), executor);
   assert.equal(await target.settlementToken(), deployment.settlementToken);
@@ -31,7 +32,7 @@ export async function deployLocalPreview(provider: JsonRpcProvider, input: unkno
   const signer = await provider.getSigner(15);
   const quote = new Contract(deployment.settlementToken, usdcAbi, signer);
   assert(await quote.balanceOf(signer.address) >= budget, "Fund demo account 15 with 10 USDC before deploying.");
-  const contract = "LocalVaultPreview";
+  const contract = deployment.executionVersion === 6 ? "LocalStrategyVaultPreview" : "LocalVaultPreview";
   const artifact = await hre.artifacts.readArtifact(contract);
   const result = await new ContractFactory(artifact.abi, artifact.bytecode, signer).deploy(factory);
   const receipt = present(await present(result.deploymentTransaction()).wait());

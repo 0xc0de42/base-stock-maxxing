@@ -1,4 +1,4 @@
-import { indexedFork, indexedForkBlock, matchesStrategyInstance, strategyRpc } from "./indexedFork";
+import { indexedFork, indexedForkBlock, matchesStrategyInstance, isStrategyEndpoint } from "./indexedFork";
 import { err, hashSchema, none, ok, some, type ExecutionContext, type Result } from "@fusion/catalog-contracts";
 import { createAssetCollection, REGISTRY_TTL_MS, withinDeadline, type CollectionRead } from "./collection";
 import { loadReadDeployments, type DepositDeployment, type ReadDeployment } from "./deployment";
@@ -94,7 +94,7 @@ function configuredReader(deployment: ReadDeployment, env: NodeJS.ProcessEnv, in
   strategy?: Extract<DepositDeployment, { executionVersion: 6 }>): CollectionRead {
   const manifest = deployment.manifest, deploymentId = manifest.contracts.factory.toLowerCase();
   const endpoint = env.LOCAL_BASE_RPC_URL ?? env.BASE_RPC_URL;
-  if (strategy && endpoint !== strategyRpc && endpoint !== strategyRpc + "/")
+  if (strategy && !isStrategyEndpoint(endpoint, env))
     return async () => err({ code: "UNSUPPORTED_DEPLOYMENT" });
   const images = createImageReader({ chainId: manifest.chainId, identityOrigin: env.FUSION_IDENTITY_ORIGIN, identityDirectory: env.FUSION_IDENTITY_DIRECTORY });
   const localFork = manifest.chainId === 31337;

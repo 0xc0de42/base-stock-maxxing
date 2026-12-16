@@ -42,13 +42,12 @@ token while the vault handles the underlying trades.
   and minimum net proceeds on exit. If one required trade fails, the whole
   transaction reverts. Redemption depends on liquidity in the underlying markets.
 - **Fees have a purpose.** Creators can retain USDC as share backing, earn a
-  separate claim and reserve funds for three [external strategies](#fee-strategies).
+  separate claim and reserve funds for an [Avantis strategy](#fee-strategies).
   The vault records the split from the first purchase.
 
 ### On the roadmap
 
-Holder programs through Revvy, trader-managed strategies and broader stock
-coverage are planned extensions. The [stock catalog](backend/src/catalog/cstockPools.json)
+Trader-managed strategies and broader stock coverage are planned extensions. The [stock catalog](backend/src/catalog/cstockPools.json)
 currently lists 14 cStock pools. Each deployment checks which routes it can execute.
 
 ---
@@ -200,29 +199,27 @@ See the [catalog service](docs/architecture/CATALOG-SERVER.md),
 
 ## Fee strategies
 
-The [factory](contracts/contracts/vault/FusionStrategyFactory.sol) binds five
-weights totaling 100% of the net fee before the first mint. Each index gets
-its own [allocator](contracts/contracts/vault/FusionFeeAllocator.sol). Selecting
-a strategy reserves USDC for that route. An operator executes the investment
-or transfer later, so the vault can keep trading during a venue outage.
+The [factory](contracts/contracts/vault/FusionStrategyFactory.sol) binds the
+basket, creator and Avantis weights, totaling 100% of the net fee, before the
+first mint. Each index gets its own [allocator](contracts/contracts/vault/FusionFeeAllocator.sol).
+Selecting Avantis reserves USDC for that route. An operator invests it later,
+so the vault can keep trading during a venue outage.
+
+The weight tuple keeps the five-slot V6 encoding. The last two slots are
+reserved and must be zero; the allocator rejects any other value.
 
 The operator chooses timing, amounts, deadlines and execution limits within
-the configured routes. The browser demo allows investments and dispatches of
-**1 to 5 USDC** per operation. The operator cannot redirect funds to a personal
-wallet. A guardian can pause new operations on individual routes. The operator
-can still redeem avUSDC back into the treasury during a pause or after closure.
+the configured route. The browser demo allows investments of **1 to 5 USDC**
+per operation. The operator cannot redirect funds to a personal wallet. A
+guardian can pause new Avantis investments. The operator can still redeem
+avUSDC back into the treasury during a pause or after closure.
 
 ```mermaid
 flowchart TD
     net["Net fee after protocol share"] -->|40%| basket["Basket · Holder backing"]
     net -->|10%| creator["Escrow · Creator claim"]
-    net -->|50%| allocator["Strategy treasury"]
-    allocator -->|20% of net fee| av["Avantis · USDC reserve"]
-    allocator -->|15% of net fee| llp["Lighter · USDC reserve"]
-    allocator -->|15% of net fee| hlp["Hyperliquid · USDC reserve"]
-    av <-->|Deposit and redeem| shares["avUSDC · Base fork"]
-    llp --> eth["CCTP burn toward Ethereum"]
-    hlp --> hyper["CCTP burn toward HyperEVM"]
+    net -->|50%| allocator["Strategy treasury · Avantis USDC reserve"]
+    allocator <-->|Deposit and redeem| shares["avUSDC · Base fork"]
     classDef treasury fill:#16365b,color:#fff,stroke:#518fde,stroke-width:2px
     classDef backingStyle fill:#ddf7ea,color:#124932,stroke:#40946d
     classDef feeStyle fill:#fff4dc,color:#5a3d07,stroke:#c99a2e
@@ -232,33 +229,24 @@ flowchart TD
 ```
 
 The [100 USDC purchase](#buy-and-sell-tax) generates **1.50 USDC** in net fees.
-The last column shows what happened after the operator batched fees from
-multiple trades in the mixed index on the local fork.
 
-| Destination | Net fee weight | USDC per example purchase | Recorded outcome |
+| Destination | Net fee weight | USDC per example purchase | Effect |
 | --- | ---: | ---: | --- |
-| Basket | 40% | 0.600 | Retained USDC backed the shares |
-| Creator | 10% | 0.150 | Escrow credited the creator separately |
-| Avantis | 20% | 0.300 | Deposited 1.866536 USDC into avUSDC and recovered 1.864668 USDC in two redemptions |
-| Lighter LLP route | 15% | 0.225 | Burned 1.399900 USDC on the source fork toward an Ethereum test receiver |
-| Hyperliquid HLP route | 15% | 0.225 | Burned 1.399911 USDC on the source fork toward a HyperEVM test receiver |
+| Basket | 40% | 0.600 | Retained USDC backs the shares |
+| Creator | 10% | 0.150 | Escrow credits the creator separately |
+| Avantis | 50% | 0.750 | Credited to the strategy treasury for the operator to deposit into avUSDC |
 
-The mixed index continued trading while the Lighter route was paused and
-both transfers were outstanding. The Avantis round trip realized a **0.001868
-USDC loss**. The [contract tests](contracts/test/fusion-strategy.js) cover
-nested fee allocation, venue failures and final redemption.
+The [operator run](docs/architecture/V6-BROWSER.md) batches fees from multiple
+trades in the mixed index, invests and unwinds Avantis, and keeps trading while
+the Avantis route is paused. Its report records the amounts and realized gain
+or loss. The [contract tests](contracts/test/fusion-strategy.js) cover nested
+fee allocation, venue failures, reserved slots and final redemption.
 
 > [!NOTE]
 > **Treasury ownership.** External positions and idle strategy cash are
 > excluded from share backing and redemption proceeds. The treasury has no
-> designated beneficiary or payout function. A closeout rehearsal left
-> 1.953409 USDC in the treasury after all shares were redeemed and the
-> remaining avUSDC was unwound. The test then restored the funded snapshot.
-
-> [!IMPORTANT]
-> **Bridge scope.** The two Circle CCTP burns demonstrate transfer initiation
-> on a private fork. No destination mint, LLP or HLP position, or return
-> transfer was verified.
+> designated beneficiary or payout function. Unwound avUSDC proceeds stay in
+> the treasury after all shares are redeemed.
 
 The [standalone runner](docs/architecture/VAULT-STRATEGIES-DEMO.md#run-locally)
 uses a separate USDC-only basket to isolate fee settlement. Both experiments
@@ -279,8 +267,8 @@ before following these steps.
    NVDAc index alongside its direct assets.
 3. **Set the tax.** Choose buy and sell rates independently. To follow the
    example above, set both to 2% and assign 40% to the basket, 10% to the
-   creator, 20% to Avantis and 15% each to Lighter and Hyperliquid.
-4. **Review the launch.** Check the assets, five weights, wallet, network and
+   creator and 50% to Avantis.
+4. **Review the launch.** Check the assets, fee weights, wallet, network and
    maximum USDC spend. The local launch cap is 5 USDC. The 100 USDC example
    illustrates a subsequent purchase.
 5. **Buy and redeem.** Compare the shares minted with the USDC spent. On exit,

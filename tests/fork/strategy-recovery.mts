@@ -23,7 +23,7 @@ async function verify() {
     const saved = readJournal(path, { version: 6, instance: instance.value, configuration: id(json(manifest.data)),
       firstBlock: strategyPin.blockNumber + 2, entries: [] });
     assert(saved.kind === "ok");
-    for (const name of ["strategy-launch-approval", "LLP", "HLP"]) {
+    for (const name of ["strategy-launch-approval", "invest", "pause-Avantis"]) {
       const index = saved.value.entries.findIndex(row => row.name === name);
       const entry: Journal["entries"][number] = saved.value.entries[index];
       assert(entry?.submission.state === "confirmed");

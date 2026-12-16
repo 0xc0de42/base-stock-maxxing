@@ -11,7 +11,6 @@ import { manifestSchema } from "../../../scripts/contracts/strategy-manifest.mts
 import { browserInputs, checkEnvironment, endpoint } from "../../../scripts/contracts/v6-operator-config.mts";
 import { drive, reconcile, type Entry, type Journal as OperatorJournal, type Steps } from "../../../scripts/contracts/v6-operator-journal.mts";
 import { withSnapshot } from "../../../scripts/contracts/v6-operator-snapshot.mts";
-import { operationId } from "../../fork/v6-operator-venues.mts";
 
 test("reviewed deployment rejects wrong chain, pin, shared preset and nonlocal endpoints before RPC", async t => {
   const directory = await mkdtemp(join(tmpdir(), "fusion-private-fork-"));
@@ -31,20 +30,22 @@ test("reviewed deployment rejects wrong chain, pin, shared preset and nonlocal e
   }
 });
 
-test("the five-way fee oracle preserves raw amounts and assigns dust to the last active leg", () => {
-  const weights = [4000n, 1000n, 2000n, 1500n, 1500n];
+test("the fee oracle preserves raw amounts and assigns dust to the last active leg", () => {
+  const weights = [4000n, 1000n, 5000n, 0n, 0n];
   assert.deepEqual(feeOracle(5_000_000n, 2_000_000n, weights), {
-    totalFee: 100000n, protocol: 25000n, basket: 30000n, creator: 7500n,
-    avantis: 15000n, llp: 11250n, hlp: 11250n,
+    totalFee: 100000n, protocol: 25000n, basket: 30000n, creator: 7500n, avantis: 37500n,
   });
   assert.deepEqual(feeOracle(4_999_899n, 2_000_000n, weights, true), {
-    totalFee: 99998n, protocol: 24999n, basket: 0n, creator: 37499n,
-    avantis: 14999n, llp: 11249n, hlp: 11252n,
+    totalFee: 99998n, protocol: 24999n, basket: 0n, creator: 37499n, avantis: 37500n,
   });
-  assert.deepEqual(feeOracle(4_999_899n, 2_000_000n, [4000n, 1000n, 5000n, 0n, 0n]), {
-    totalFee: 99998n, protocol: 24999n, basket: 30000n, creator: 7499n,
-    avantis: 37500n, llp: 0n, hlp: 0n,
+  assert.deepEqual(feeOracle(4_999_899n, 2_000_000n, [4000n, 6000n, 0n, 0n, 0n]), {
+    totalFee: 99998n, protocol: 24999n, basket: 30000n, creator: 44999n, avantis: 0n,
   });
+});
+
+test("the fee oracle rejects weight in the reserved legacy strategy slots", () => {
+  for (const weights of [[4000n, 1000n, 3500n, 1500n, 0n], [4000n, 1000n, 3500n, 0n, 1500n]])
+    assert.throws(() => feeOracle(5_000_000n, 2_000_000n, weights), /Reserved strategy weights/);
 });
 
 test("a strategy journal rejects another fork, changed settings and corrupted receipt state", async t => {
@@ -53,7 +54,7 @@ test("a strategy journal rejects another fork, changed settings and corrupted re
   const file = join(directory, "journal.json");
   const initial: Journal = { version: 6, configuration: id("config"), instance: id("fork"), firstBlock: 100, entries: [] };
   const pending: Journal = { ...initial, entries: [{
-    name: "LLP", from: strategyAddresses.usdc, to: strategyAddresses.messenger, calldataHash: id("burn"),
+    name: "invest", from: strategyAddresses.usdc, to: strategyAddresses.avUSDC, calldataHash: id("invest"),
     nonce: 42, before: 100, beforeHash: id("head"), submission: { state: "unresolved" },
   }] };
   save(file, pending);
@@ -66,19 +67,22 @@ test("a strategy journal rejects another fork, changed settings and corrupted re
 });
 
 test("the fixture manifest pins the settlement token, routes and launch bounds", () => {
-  const [creator, buyer, operator, protocol, guardian, llpReceiver, hlpReceiver, factory, executor] =
-    Array.from({ length: 9 }, (_, i) => "0x" + id(String(i)).slice(-40));
+  const [creator, buyer, operator, protocol, guardian, factory, executor] =
+    Array.from({ length: 7 }, (_, i) => "0x" + id(String(i)).slice(-40));
   const input = {
     executionVersion: 6, chainId: 31337, instance: id("fork"), upstream: strategyPin, tokens: strategyAddresses,
-    creator, buyer, operator, protocol, guardian, llpReceiver, hlpReceiver, factory, executor,
-    weights: [4000, 1000, 2000, 1500, 1500], control: [4000, 6000, 0, 0, 0],
-    thresholds: [1000000, 1000000, 1000000], maxAmounts: [5000000, 5000000, 5000000],
-    maxBridgeFees: [0, 0], depositRate: 2000000, withdrawalRate: 2000000, cap: 5000000,
-    slippageBps: 100, domains: [0, 19], salts: [id("first"), id("second")], artifacts: id("build"),
+    creator, buyer, operator, protocol, guardian, factory, executor,
+    weights: [4000, 1000, 5000, 0, 0], control: [4000, 6000, 0, 0, 0],
+    thresholds: [1000000, 0, 0], maxAmounts: [5000000, 0, 0],
+    depositRate: 2000000, withdrawalRate: 2000000, cap: 5000000,
+    slippageBps: 100, salts: [id("first"), id("second")], artifacts: id("build"),
   };
   assert(manifestSchema.safeParse(input).success);
-  for (const change of [{ tokens: { ...strategyAddresses, usdc: creator } }, { hlpReceiver: llpReceiver },
-    { domains: [19, 0] }, { slippageBps: 200 }, { cap: 5000001 }, { buyer: creator }, { executionVersion: 5 }]) {
+  // Reserved legacy weight and route slots, and the removed bridge settings, are rejected.
+  for (const change of [{ tokens: { ...strategyAddresses, usdc: creator } }, { weights: [4000, 1000, 3500, 1500, 0] },
+    { thresholds: [1000000, 1000000, 0] }, { maxAmounts: [5000000, 0, 5000000] }, { maxBridgeFees: [0, 0] },
+    { tokens: { ...strategyAddresses, messenger: creator } }, { slippageBps: 200 }, { cap: 5000001 },
+    { buyer: creator }, { executionVersion: 5 }]) {
     assert.equal(manifestSchema.safeParse({ ...input, ...change }).success, false);
   }
 });
@@ -116,27 +120,22 @@ test("operator inputs keep the signed V6 parent, independent control, leaf and w
 });
 
 const fixtureTx = {
-  hash: id("operator-tx"), from: strategyAddresses.usdc, to: strategyAddresses.messenger, nonce: 3,
+  hash: id("operator-tx"), from: strategyAddresses.usdc, to: strategyAddresses.avUSDC, nonce: 3,
   blockNumber: 13, blockHash: id("13"), transactionIndex: 0, chainId: 31337,
   value: 0, gas: 50000, gasPrice: 1, data: "0x01234567", v: 27, r: toBeHex(1, 32), s: toBeHex(2, 32),
 };
-const operation = operationId(strategyAddresses.avUSDC, 1, 0n);
 const claim: Entry = {
-  name: "LLP", from: fixtureTx.from, to: fixtureTx.to, nonce: fixtureTx.nonce,
+  name: "invest", from: fixtureTx.from, to: fixtureTx.to, nonce: fixtureTx.nonce,
   before: 10, beforeHash: id("10"), time: 200, fingerprint: id("review"), calldataHash: keccak256(fixtureTx.data),
-  burn: { dispatcher: strategyAddresses.transmitter, operationId: operation }, submission: { state: "unresolved" },
+  submission: { state: "unresolved" },
 };
 
-// Exercise ethers' real block, transaction, log and receipt decoding without a live fork.
+// Exercise ethers' real block, transaction and receipt decoding without a live fork.
 class Replay extends JsonRpcProvider {
   head = 13;
   reverts = 0;
   restore = true;
-  logs = [{
-    address: strategyAddresses.transmitter, blockNumber: 13, blockHash: fixtureTx.blockHash,
-    transactionHash: fixtureTx.hash, transactionIndex: 0, index: 1, data: "0x",
-    topics: [id("Dispatched(uint8,bytes32,uint32,bytes32,uint256,uint256,uint256)"), toBeHex(1, 32), operation],
-  }];
+  logs: unknown[] = [];
   constructor() {
     super(undefined, 31337, { staticNetwork: true, cacheTimeout: -1 });
   }
@@ -167,24 +166,19 @@ class Replay extends JsonRpcProvider {
   }
 }
 
-test("lost responses resolve past intervening blocks and reject altered calldata, replaced blocks and duplicate burns", async t => {
+test("lost responses resolve past intervening blocks and reject altered calldata and replaced blocks", async t => {
   const provider = new Replay();
   t.after(() => provider.destroy());
-  for (const burn of [null, claim.burn]) {
-    const entry = { ...claim, burn };
-    const result = await reconcile(provider, entry);
-    assert.equal(result.kind, "ok");
-    assert.deepEqual(entry.submission, { state: "confirmed", hash: fixtureTx.hash, blockHash: fixtureTx.blockHash });
-    assert.equal((await reconcile(provider, entry)).kind, "ok");
-  }
+  const entry = { ...claim };
+  const result = await reconcile(provider, entry);
+  assert.equal(result.kind, "ok");
+  assert.deepEqual(entry.submission, { state: "confirmed", hash: fixtureTx.hash, blockHash: fixtureTx.blockHash });
+  assert.equal((await reconcile(provider, entry)).kind, "ok");
   for (const change of [{ calldataHash: id("other") },
     { submission: { state: "confirmed" as const, hash: fixtureTx.hash, blockHash: id("replaced") } },
-    { burn: { dispatcher: strategyAddresses.transmitter, operationId: operationId(strategyAddresses.avUSDC, 2, 0n) } },
   ]) assert.deepEqual(await reconcile(provider, { ...claim, ...change }), { kind: "error", error: "RECEIPT_MISMATCH" });
-  provider.logs.push(provider.logs[0]);
-  assert.deepEqual(await reconcile(provider, { ...claim }), { kind: "error", error: "DUPLICATE_BURN" });
   provider.head = 12;
-  assert.deepEqual(await reconcile(provider, { ...claim, burn: null }), { kind: "error", error: "UNRESOLVED" });
+  assert.deepEqual(await reconcile(provider, { ...claim }), { kind: "error", error: "UNRESOLVED" });
 });
 
 test("closeout always restores a funded snapshot and exposes a failed revert even after a passing check", async t => {
@@ -242,8 +236,8 @@ test("operator polls a cold receipt for three seconds without ever repeating the
   };
   const ctx = { provider, stage: "test", time: 0, blockTag: 10, checks: {} };
   async function* steps(): Steps {
-    const receipt = yield { name: "LLP", from: fixtureTx.from, to: fixtureTx.to, data: fixtureTx.data,
-      burn: { dispatcher: strategyAddresses.transmitter, operationId: operation }, review: { operation } };
+    const receipt = yield { name: "invest", from: fixtureTx.from, to: fixtureTx.to, data: fixtureTx.data,
+      review: { amount: 1n } };
     assert.equal(receipt.hash, fixtureTx.hash);
     return { kind: "ok", value: true };
   }

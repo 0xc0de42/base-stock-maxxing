@@ -5,7 +5,7 @@ import { INDEX_FACTORY_ABI, ROUTE_TUPLE } from "../../../../packages/fusion-read
 import { encodeExecutionRoute } from "../../../../packages/fusion-read/src/executionRoutes";
 import { StrategyWiringError, verifyStrategyWiring } from "../../../../packages/fusion-read/src/strategyWiring";
 import type { BlockRef } from "../../../../packages/fusion-read/src/types";
-import { indexedFork, matchesStrategyInstance, strategyRpc } from "../../assets/indexedFork";
+import { indexedFork, matchesStrategyInstance, isStrategyEndpoint } from "../../assets/indexedFork";
 import { loadDepositDeployment } from "../../assets/deployment";
 import type { ClankerLaunch, IndexResult } from "../indexer/contract";
 import { discoverRoute } from "./discovery";
@@ -39,7 +39,7 @@ export async function localRouteService(env: NodeJS.ProcessEnv, lookup: Lookup, 
   if (!url || loaded.kind === "error" || loaded.value.issuanceModel !== "clanker-vault" || loaded.value.routePolicyVersion !== 1)
     throw new Error("Expected an indexed local vault deployment and loopback RPC.");
   const manifest = loaded.value;
-  if (manifest.executionVersion === 6 && url !== strategyRpc + "/")
+  if (manifest.executionVersion === 6 && !isStrategyEndpoint(url, env))
     throw new Error("Expected the isolated browser fork for strategy route registration.");
   const { factory, executor, implementation } = manifest.contracts;
   const provider = openProvider(url);

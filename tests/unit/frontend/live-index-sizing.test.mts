@@ -193,7 +193,7 @@ test("the reviewed net mix settles only accumulation and creator claims after pr
 
 const v6Factory = new Interface(STRATEGY_FACTORY_ABI), v6Vault = new Interface(STRATEGY_VAULT_ABI);
 const allocator = new Interface(ALLOCATOR_ABI);
-const weights = [4000, 1000, 2000, 1500, 1500] as const;
+const weights = [4000, 1000, 5000, 0, 0] as const;
 const terms = { depositPercent: "2", withdrawalPercent: "3", accumulationPercent: "40", weights };
 const draft = { ...input, draftId: "review", fees: terms };
 const strategyInput = () => fixture(() => 4_900_000n, false, 6);
@@ -243,10 +243,10 @@ test("V6 rejects shared parent and leaf liquidity on launch, buy, sale and pre-a
       case "previewAllocation":
         if (tx.to === parent) {
           assert.equal(request.args[0], 4_900_000n);
-          return abi.encodeFunctionResult(request.name, [[98_000n, 24_500n, 7350n, 29_400n], [14_700n, 11_025n, 11_025n]]);
+          return abi.encodeFunctionResult(request.name, [[98_000n, 24_500n, 7350n, 29_400n], [36_750n, 0n, 0n]]);
         }
         assert.equal(request.args[0], 2_449_950n);
-        return abi.encodeFunctionResult(request.name, [[48_999n, 12_249n, 3675n, 14_700n], [7350n, 5512n, 5513n]]);
+        return abi.encodeFunctionResult(request.name, [[48_999n, 12_249n, 3675n, 14_700n], [18375n, 0n, 0n]]);
       default: assert.fail(request.name);
     }
   };
@@ -294,12 +294,12 @@ test("V6 binds the entire allocation to the simulated bytes, draft, review and d
   assert.equal(quote.data, calls[0]);
   assert.equal(config.maxQuote, 5_000_000n);
   assert.deepEqual(quote.fees, { gross: 4_900_000n, total: 98_000n, protocol: 24_500n, creator: 7_350n,
-    accumulation: 29_400n, strategy: { weights, avantis: 14_700n, llp: 11_025n, hlp: 11_025n } });
+    accumulation: 29_400n, strategy: { weights, avantis: 36_750n } });
   assert.equal(strategyCreationMatches(quote, terms), true);
   assert.equal(strategyCreationMatches(quote, { ...terms, depositPercent: "3" }), false);
   assert.equal(strategyCreationMatches(quote, { ...terms, withdrawalPercent: "2" }), false);
   assert.equal(strategyCreationMatches(quote, { ...terms, accumulationPercent: "39" }), false);
-  assert.equal(strategyCreationMatches(quote, { ...terms, weights: [4000, 2000, 1000, 1500, 1500] }), false);
+  assert.equal(strategyCreationMatches(quote, { ...terms, weights: [4000, 5000, 1000, 0, 0] }), false);
   const signer = testDouble<Signer>({ getAddress: async () => account, provider: client.provider });
   for (const data of ["0x01", quote.data + "00", v6Factory.encodeFunctionData("createPortfolio", [
     { ...config.toObject(), fees: { ...config.fees.toObject(), withdrawalRate: 4_000_000n } }, weights,
@@ -310,7 +310,7 @@ test("V6 binds the entire allocation to the simulated bytes, draft, review and d
     await assert.rejects(client.execute(changed, signer));
   }
   assert.equal((await client.prepareCreate(account, draft)).intentId, quote.intentId);
-  const other = await client.prepareCreate(account, { ...draft, fees: { ...terms, weights: [4000, 2000, 1000, 1500, 1500] } });
+  const other = await client.prepareCreate(account, { ...draft, fees: { ...terms, weights: [4000, 5000, 1000, 0, 0] } });
   assert.notEqual(other.intentId, quote.intentId);
   assert.notEqual(other.fingerprint, quote.fingerprint);
   const swapped = { ...quote, data: v6Factory.encodeFunctionData("createPortfolio", [config, other.fees?.strategy?.weights]) };
@@ -329,7 +329,7 @@ test("V6 never signs a resized purchase or substitutes a default split, and V5 r
   const { client, calls } = fixture(attempt => attempt === 1 ? 4_950_496n : attempt === 2 ? 4_950_495n : 4_900_000n, false, 6);
   await assert.rejects(client.prepareCreate(account, input), { code: "INVALID_VAULT_FEES" });
   await assert.rejects(client.prepareCreate(account, { ...draft, fees: { ...terms, accumulationPercent: "39" } }), { code: "INVALID_VAULT_FEES" });
-  await assert.rejects(client.prepareCreate(account, { ...draft, fees: { ...terms, weights: [4000, 1000, 2000, 1500, 1499] } }),
+  await assert.rejects(client.prepareCreate(account, { ...draft, fees: { ...terms, weights: [4000, 1000, 4999, 0, 0] } }),
     { code: "INVALID_VAULT_FEES" });
   await assert.rejects(fixture(() => 0n).client.prepareCreate(account, draft), { code: "INVALID_VAULT_FEES" });
   assert.equal(calls.length, 0);
@@ -388,7 +388,7 @@ test("V6 buys, partial sales and final exits check previewAllocation at the quot
         const closing = !deposit && shares === supply;
         return abi.encodeFunctionResult(call.name, [
           [98_000n, 24_500n, closing ? 36_750n : 7_350n, closing ? 0n : 29_400n],
-          wrong ? [11_025n, 14_700n, 11_025n] : [14_700n, 11_025n, 11_025n],
+          wrong ? [11_025n, 14_700n, 11_025n] : [36_750n, 0n, 0n],
         ]);
       }
       default: assert.fail(call.name);
@@ -446,7 +446,7 @@ test("V6 creation receipts verify the exact emitters, refund, backing, escrow an
   const vault = q.predictedVault;
   assert.ok(vault);
   const target = toBeHex(112, 20), escrow = toBeHex(113, 20), protocol = toBeHex(114, 20);
-  const avantis = toBeHex(115, 20), dispatcher = toBeHex(116, 20), usdc = client.manifest.settlementToken;
+  const avantis = toBeHex(115, 20), usdc = client.manifest.settlementToken;
   const amount = q.rows[0].amount;
   const erc = new Interface([...INDEX_ERC20_ABI, "event Transfer(address indexed from,address indexed to,uint256 amount)"]);
   const claims = new Interface(["function vault() view returns(address)", "function settlement() view returns(address)",
@@ -457,10 +457,10 @@ test("V6 creation receipts verify the exact emitters, refund, backing, escrow an
     data: q.data, blockNumber: mined.number, blockHash: mined.hash };
   const log = (address: string, abi: Interface, name: string, args: unknown[]) =>
     ({ address, ...abi.encodeEventLog(name, args) });
-  const allocated = [account, true, 4_900_000n, 98_000n, 24_500n, 29_400n, 7_350n, 14_700n, 11_025n, 11_025n];
+  const allocated = [account, true, 4_900_000n, 98_000n, 24_500n, 29_400n, 7_350n, 36_750n, 0n, 0n];
   const logs = [
     log(factory, v6Factory, "PortfolioCreated", [account, vault, vault, q.shares, 4_900_000n]),
-    log(target, allocator, "Configured", [vault, routeConfigHash, usdc, weights, avantis, dispatcher]),
+    log(target, allocator, "Configured", [vault, routeConfigHash, usdc, weights, avantis, ZeroAddress]),
     log(vault, erc, "Transfer", [ZeroAddress, account, q.shares]),
     log(vault, v6Vault, "Deposited", [account, q.shares, 4_900_000n, [amount]]),
     log(vault, v6Vault, "FeeCharged", [account, true, 4_900_000n, 98_000n, 24_500n, 7_350n, 29_400n]),
@@ -469,8 +469,8 @@ test("V6 creation receipts verify the exact emitters, refund, backing, escrow an
     log(usdc, erc, "Transfer", [vault, target, 36_750n]), log(usdc, erc, "Transfer", [vault, account, 100_000n]),
   ];
   const balances = new Map<string, bigint>([[account, 100_000n], [vault, 29_400n], [escrow, 31_850n], [target, 36_750n]]);
-  let idle = [14_700n, 11_025n, 11_025n];
-  let stored = [...weights];
+  let idle = [36_750n, 0n, 0n];
+  let stored: number[] = [...weights];
   client.provider.getBlock = async () => testDouble(mined);
   client.provider.getTransaction = async () => testDouble(tx);
   client.provider.call = async request => {
@@ -486,7 +486,7 @@ test("V6 creation receipts verify the exact emitters, refund, backing, escrow an
       settlementToken: usdc, executor: client.manifest.contracts.executor, constituents: [first], totalSupply: q.shares,
       allocator: target, feeEscrow: escrow, vault, settlement: usdc, protocolRecipient: protocol, creatorRecipient: account,
       totalOwed: 31_850n, owed: arg === protocol ? 24_500n : 7_350n, collateralBalance: amount, cashBalance: 29_400n,
-      routeConfigHash, avantis, dispatcher, weights: stored[Number(arg)], idle: idle[Number(arg)],
+      routeConfigHash, avantis, weights: stored[Number(arg)], idle: idle[Number(arg)],
       balanceOf: to === vault ? q.shares : to === first ? (after ? amount : 0n)
         : after ? balances.get(arg) : arg === account ? 5_000_000n : 0n,
     };
@@ -500,12 +500,12 @@ test("V6 creation receipts verify the exact emitters, refund, backing, escrow an
   await assert.rejects(check(logs.slice(0, -1)), /refund/);
   const combined = log(vault, v6Vault, "FeeCharged", [account, true, 4_900_000n, 98_000n, 24_500n, 44_100n, 29_400n]);
   await assert.rejects(check(logs.map(row => row === logs[4] ? combined : row)), /fee allocation/);
-  stored = [4000, 2000, 1000, 1500, 1500];
+  stored = [4000, 5000, 1000, 0, 0];
   await assert.rejects(check(), /fee allocation/);
   stored = [...weights];
   idle = [11_025n, 14_700n, 11_025n];
   await assert.rejects(check(), /allocator credit/);
-  idle = [14_700n, 11_025n, 11_025n];
+  idle = [36_750n, 0n, 0n];
   balances.set(escrow, 31_849n);
   await assert.rejects(check(), /escrow funding/);
   balances.set(escrow, 31_850n);

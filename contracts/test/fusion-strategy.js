@@ -2,10 +2,13 @@ const { expect } = require('chai');
 const { ethers } = require('hardhat');
 const { feeOracle } = require('../../scripts/contracts/strategy-fork-oracle.cts');
 
-const split = [4000n, 1000n, 2000n, 1500n, 1500n];
+// Basket, creator, Avantis, then two reserved legacy V6 slots that must stay zero.
+const split = [4000n, 1000n, 5000n, 0n, 0n];
 const rate = 2_000_000n;
 const cap = 5_000_000n;
 const seedShares = 4_900_000n * 10n ** 12n;
+const threshold = 1000n;
+const maxAmount = 40000n;
 
 async function deploy(name, ...args) {
   const contract = await ethers.deployContract(name, args);
@@ -13,14 +16,13 @@ async function deploy(name, ...args) {
 }
 
 async function fixture() {
-  const [creator, buyer, protocol, operator, guardian, llp, hlp] = await ethers.getSigners();
+  const [creator, buyer, protocol, operator, guardian] = await ethers.getSigners();
   const quote = await deploy('FusionTestToken', 'USDC', 6);
   const stock = await deploy('FusionTestToken', 'STOCK', 6);
   const executor = await deploy('ClankerVaultExecutionMock', quote.target, stock.target);
   const savings = await deploy('AvantisStrategyFixture', quote.target);
-  const messenger = await deploy('CctpMessengerFixture');
   const args = [quote.target, executor.target, protocol.address, operator.address, guardian.address,
-    savings.target, messenger.target, llp.address, hlp.address, [1000, 2000, 3000], [12000, 20000, 20000], [5, 10]];
+    savings.target, threshold, maxAmount];
   const factory = await deploy('FusionStrategyFactory', ...args);
   for (const recipient of [creator.address, buyer.address, executor.target]) {
     await quote.mint(recipient, cap * 100n);
@@ -33,7 +35,7 @@ async function fixture() {
     assets: [stock.target], amounts: [4_900_000n], maxQuote: cap, deadline: timestamp + 5000,
     fees: { depositRate: rate, withdrawalRate: rate, accumulationBps: split[0] },
   };
-  return { creator, buyer, protocol, operator, guardian, quote, stock, executor, factory, creation, savings, messenger, args };
+  return { creator, buyer, protocol, operator, guardian, quote, stock, executor, factory, creation, savings, args };
 }
 
 async function launch({ creator, factory, creation }, weights = split, changes = {}) {
@@ -51,29 +53,31 @@ async function ledger(allocator) {
 }
 
 function checkPreview([fee, strategies], expected) {
-  const { totalFee, protocol, basket, creator, avantis, llp, hlp } = expected;
+  const { totalFee, protocol, basket, creator, avantis } = expected;
   expect(fee).to.deep.equal([totalFee, protocol, creator, basket]);
-  expect(strategies).to.deep.equal([avantis, llp, hlp]);
-  expect(totalFee).to.equal(protocol + basket + creator + avantis + llp + hlp);
+  expect(strategies).to.deep.equal([avantis, 0n, 0n]);
+  expect(totalFee).to.equal(protocol + basket + creator + avantis);
 }
 
 describe('Fusion strategy v6 fee settlement', function () {
   it('binds the seed allocation to the predicted shares, distinct from escrow and backing', async function () {
     const state = await fixture();
-    const { factory, creator, protocol, quote, stock } = state;
+    const { factory, creator, protocol, operator, guardian, savings, quote, stock } = state;
     const before = await quote.balanceOf(creator.address);
     const { vault, allocator, escrow, tx } = await launch(state);
     expect(await factory.executionVersion()).to.equal(6n);
     expect(await factory.vaultOf(vault.target)).to.equal(vault.target);
     expect(await factory.isVault(vault.target)).to.equal(true);
+    expect(await factory.routeConfig()).to.deep.equal([operator.address, guardian.address, savings.target,
+      [ethers.ZeroAddress, ethers.ZeroAddress, ethers.ZeroAddress], [threshold, 0n, 0n], [maxAmount, 0n, 0n], [0n, 0n]]);
     expect(await vault.creator()).to.equal(creator.address);
     expect(await allocator.vault()).to.equal(vault.target);
     expect(await allocator.settlement()).to.equal(quote.target);
     expect(await allocator.routeConfigHash()).not.to.equal(ethers.ZeroHash);
     await expect(tx).to.emit(allocator, 'Configured').withArgs(vault.target, await allocator.routeConfigHash(),
-      quote.target, split, await allocator.avantis(), await allocator.dispatcher());
+      quote.target, split, await allocator.avantis(), ethers.ZeroAddress);
     await expect(tx).to.emit(vault, 'FeeAllocated')
-      .withArgs(creator.address, true, cap, 100000n, 25000n, 30000n, 7500n, 15000n, 11250n, 11250n);
+      .withArgs(creator.address, true, cap, 100000n, 25000n, 30000n, 7500n, 37500n, 0n, 0n);
     expect(before - await quote.balanceOf(creator.address)).to.equal(cap);
     expect(await vault.balanceOf(creator.address)).to.equal(seedShares);
     expect(await vault.collateralBalance(stock.target)).to.equal(4_900_000n);
@@ -82,7 +86,7 @@ describe('Fusion strategy v6 fee settlement', function () {
     expect(await escrow.owed(protocol.address, quote.target)).to.equal(25000n);
     expect(await escrow.owed(creator.address, quote.target)).to.equal(7500n);
     expect(await quote.balanceOf(escrow.target)).to.equal(32500n);
-    expect(await ledger(allocator)).to.deep.equal([15000n, 11250n, 11250n]);
+    expect(await ledger(allocator)).to.deep.equal([37500n, 0n, 0n]);
     expect(await quote.balanceOf(allocator.target)).to.equal(37500n);
     for (const target of [escrow.target, allocator.target, state.executor.target]) {
       expect(await quote.allowance(vault.target, target)).to.equal(0n);
@@ -93,7 +97,7 @@ describe('Fusion strategy v6 fee settlement', function () {
     await quote.transfer(allocator.target, 50n);
     await expect(ethers.provider.call({ from: vault.target, to: allocator.target,
       data: allocator.interface.encodeFunctionData('credit', [[1, 0, 0]]) })).to.be.reverted;
-    expect(await ledger(allocator)).to.deep.equal([15000n, 11250n, 11250n]);
+    expect(await ledger(allocator)).to.deep.equal([37500n, 0n, 0n]);
   });
 
   it('rejects invalid launch caps, asset admission, expiry, weights and unavailable routes atomically', async function () {
@@ -105,18 +109,46 @@ describe('Fusion strategy v6 fee settlement', function () {
       { assets: [state.savings.target] }, { fees: { ...creation.fees, accumulationBps: 9999 } }]) {
       await expect(factory.createPortfolio({ ...creation, ...change }, split)).to.be.reverted;
     }
-    for (const invalid of [[4000, 999, 2000, 1500, 1500], [4000, 1000, 2000, 1501, 1500],
-      [4000, 65535, 0, 0, 0]]) {
+    // Reserved legacy slots cannot receive weight, even when the total is valid.
+    for (const invalid of [[4000, 999, 5000, 0, 0], [4000, 1000, 4999, 1, 0], [4000, 1000, 3500, 1500, 0],
+      [4000, 1000, 3500, 0, 1500], [4000, 65535, 0, 0, 0]]) {
       await expect(factory.createPortfolio(creation, invalid)).to.be.reverted;
     }
     expect(await factory.isVault(predicted)).to.equal(false);
     expect(await ethers.provider.getCode(predicted)).to.equal('0x');
     expect(await quote.balanceOf(creator.address)).to.equal(before);
-    for (const [index, bad] of [[5, ethers.ZeroAddress], [6, ethers.ZeroAddress], [9, [0, 1, 1]],
-      [10, [100, 200, 300]], [11, [2000, 10]]]) {
+    for (const [index, bad] of [[6, 0], [7, threshold - 1n]]) {
       const unsupported = await deploy('FusionStrategyFactory', ...args.with(index, bad));
       await quote.approve(unsupported.target, cap);
       await expect(unsupported.createPortfolio(creation, split)).to.be.reverted;
+    }
+    for (const index of [3, 4]) {
+      await expect(deploy('FusionStrategyFactory', ...args.with(index, ethers.ZeroAddress)))
+        .to.be.revertedWithCustomError(factory, 'InvalidCreation');
+    }
+  });
+
+  it('requires every reserved legacy route slot to be zero', async function () {
+    const { quote, operator, guardian, savings } = await fixture();
+    const Allocator = await ethers.getContractFactory('FusionFeeAllocator');
+    const routes = { operator: operator.address, guardian: guardian.address, avUSDC: savings.target,
+      reservedAddresses: [ethers.ZeroAddress, ethers.ZeroAddress, ethers.ZeroAddress],
+      thresholds: [threshold, 0n, 0n], maxAmounts: [maxAmount, 0n, 0n], reservedFees: [0n, 0n] };
+    const create = (changes, weights = split) =>
+      Allocator.deploy(quote.target, quote.target, weights, { ...routes, ...changes });
+    const allocator = await (await create({})).waitForDeployment();
+    expect(await allocator.avantis()).not.to.equal(ethers.ZeroAddress);
+    const someone = operator.address;
+    for (const changes of [
+      { reservedAddresses: [someone, ethers.ZeroAddress, ethers.ZeroAddress] },
+      { reservedAddresses: [ethers.ZeroAddress, someone, ethers.ZeroAddress] },
+      { reservedAddresses: [ethers.ZeroAddress, ethers.ZeroAddress, someone] },
+      { thresholds: [threshold, 1n, 0n] }, { thresholds: [threshold, 0n, 1n] },
+      { maxAmounts: [maxAmount, 1n, 0n] }, { maxAmounts: [maxAmount, 0n, 1n] },
+      { reservedFees: [1n, 0n] }, { reservedFees: [0n, 1n] },
+    ]) await expect(create(changes)).to.be.revertedWithCustomError(Allocator, 'InvalidConfiguration');
+    for (const weights of [[0, 9999, 0, 1, 0], [0, 9999, 0, 0, 1]]) {
+      await expect(create({}, weights)).to.be.revertedWithCustomError(Allocator, 'InvalidConfiguration');
     }
   });
 
@@ -130,7 +162,6 @@ describe('Fusion strategy v6 fee settlement', function () {
     });
     expect(before - await quote.balanceOf(creator.address)).to.equal(cap / 2n);
     expect(await control.allocator.avantis()).to.equal(ethers.ZeroAddress);
-    expect(await control.allocator.dispatcher()).to.equal(ethers.ZeroAddress);
     await escrow.setCreatorRecipient(buyer.address);
     await quote.connect(buyer).approve(vault.target, 2n * cap);
     const buy = vault.connect(buyer).depositQuote;
@@ -146,7 +177,7 @@ describe('Fusion strategy v6 fee settlement', function () {
     expect(await escrow.owed(buyer.address, quote.target)).to.equal(expected.creator);
     await escrow.claimFor(creator.address, quote.target);
     await escrow.claimFor(buyer.address, quote.target);
-    expect(await ledger(allocator)).to.deep.equal([15000n + expected.avantis, 11250n + expected.llp, 11250n + expected.hlp]);
+    expect(await ledger(allocator)).to.deep.equal([37500n + expected.avantis, 0n, 0n]);
     expect(await control.escrow.owed(creator.address, quote.target)).to.equal(37500n);
     expect(await ledger(control.allocator)).to.deep.equal([0n, 0n, 0n]);
   });
@@ -158,7 +189,7 @@ describe('Fusion strategy v6 fee settlement', function () {
       amounts: [seedShares / 2n] });
     expect(await parent.vault.nestingDepth()).to.equal(1n);
     expect(await child.vault.balanceOf(parent.vault.target)).to.equal(seedShares / 2n);
-    expect(await child.allocator.idle(0)).to.be.greaterThan(15000n);
+    expect(await child.allocator.idle(0)).to.be.greaterThan(37500n);
     expect(await parent.allocator.idle(0)).to.be.greaterThan(0n);
     await expect(state.factory.createPortfolio({ ...state.creation, salt: ethers.id('third'),
       assets: [parent.vault.target], amounts: [seedShares / 4n] }, split))
@@ -169,51 +200,35 @@ describe('Fusion strategy v6 fee settlement', function () {
     expect(await parent.vault.closed()).to.equal(true);
   });
 
-  it('enforces local limits and independent pauses, unwinds during pause and after final exit', async function () {
+  it('enforces local limits and pauses, unwinds during pause and after final exit', async function () {
     const state = await fixture();
     const { quote, savings, operator, guardian, creation: { deadline } } = state;
     const { vault, allocator, escrow } = await launch(state);
     const manager = allocator.connect(operator);
     const guard = allocator.connect(guardian);
     const strategy = await ethers.getContractAt('AvantisStrategy', await allocator.avantis());
-    const dispatcher = await ethers.getContractAt('CctpUsdcDispatcher', await allocator.dispatcher());
-    const operation = await dispatcher.nextOperationId(1);
     await expect(allocator.invest(1000, 1, deadline)).to.be.revertedWithCustomError(allocator, 'Unauthorized');
     await expect(allocator.unwind(1, 1, deadline)).to.be.revertedWithCustomError(allocator, 'Unauthorized');
-    await expect(allocator.dispatch(1, 2000, 5, 1995, deadline, operation))
-      .to.be.revertedWithCustomError(allocator, 'Unauthorized');
     await expect(manager.setPaused(0, true)).to.be.revertedWithCustomError(allocator, 'Unauthorized');
-    await expect(manager.invest(999, 1, deadline)).to.be.revertedWithCustomError(allocator, 'InvalidAmount');
-    await expect(manager.invest(12001, 1, deadline)).to.be.revertedWithCustomError(allocator, 'InvalidAmount');
-    await expect(manager.dispatch(1, 1999, 5, 1994, deadline, operation))
-      .to.be.revertedWithCustomError(allocator, 'InvalidAmount');
-    await expect(manager.dispatch(1, 2000, 6, 1994, deadline, operation))
-      .to.be.revertedWithCustomError(allocator, 'InvalidAmount');
-    await expect(manager.dispatch(0, 2000, 5, 1995, deadline, operation))
-      .to.be.revertedWithCustomError(allocator, 'InvalidRoute');
-    await guard.setPaused(1, true);
-    await expect(manager.dispatch(1, 2000, 5, 1995, deadline, operation))
-      .to.be.revertedWithCustomError(allocator, 'InactiveRoute');
-    await manager.invest(10000, 10000, deadline);
-    expect(await strategy.accountedShares()).to.equal(10000n);
+    for (const route of [1, 2, 3]) {
+      await expect(guard.setPaused(route, true)).to.be.revertedWithCustomError(allocator, 'InvalidRoute');
+    }
+    await expect(manager.invest(threshold - 1n, 1, deadline)).to.be.revertedWithCustomError(allocator, 'InvalidAmount');
+    await expect(manager.invest(maxAmount + 1n, 1, deadline)).to.be.revertedWithCustomError(allocator, 'InvalidAmount');
+    await manager.invest(30000, 30000, deadline);
+    expect(await strategy.accountedShares()).to.equal(30000n);
     expect(await quote.allowance(allocator.target, strategy.target)).to.equal(0n);
-    expect(await allocator.idle(0)).to.equal(5000n);
+    expect(await allocator.idle(0)).to.equal(7500n);
+    // A donation does not raise the spendable route budget.
     await quote.transfer(allocator.target, 10000);
-    await expect(manager.invest(5001, 1, deadline)).to.be.revertedWithCustomError(allocator, 'InvalidAmount');
+    await expect(manager.invest(7501, 1, deadline)).to.be.revertedWithCustomError(allocator, 'InvalidAmount');
     await guard.setPaused(0, true);
     await expect(manager.invest(1000, 1, deadline)).to.be.revertedWithCustomError(allocator, 'InactiveRoute');
     await savings.setExitFee(50n);
     await manager.unwind(3000, 2950, deadline);
-    expect(await allocator.idle(0)).to.equal(7950n);
+    expect(await allocator.idle(0)).to.equal(10450n);
     expect(await strategy.realizedProceeds()).to.equal(2950n);
-    expect(await strategy.costBasis()).to.equal(7000n);
-    await guard.setPaused(1, false);
-    await manager.dispatch(1, 2000, 5, 1995, deadline, operation);
-    await manager.dispatch(2, 3000, 10, 2990, deadline, await dispatcher.nextOperationId(2));
-    expect(await ledger(allocator)).to.deep.equal([7950n, 9250n, 8250n]);
-    expect(await allocator.dispatched(1)).to.equal(2000n);
-    expect(await allocator.dispatched(2)).to.equal(3000n);
-    expect(await quote.allowance(allocator.target, dispatcher.target)).to.equal(0n);
+    expect(await strategy.costBasis()).to.equal(27000n);
     expect(await vault.cashBalance()).to.equal(30000n);
     expect(await escrow.totalOwed()).to.equal(32500n);
     await vault.redeemQuote(seedShares, 1, deadline);
@@ -221,13 +236,12 @@ describe('Fusion strategy v6 fee settlement', function () {
     const remaining = await allocator.idle(0);
     await guard.setPaused(0, false);
     await expect(manager.invest(1000, 1, deadline)).to.be.revertedWithCustomError(allocator, 'InactiveRoute');
-    await expect(manager.dispatch(1, 2000, 5, 1995, deadline, await dispatcher.nextOperationId(1)))
-      .to.be.revertedWithCustomError(allocator, 'InactiveRoute');
-    const proceeds = await savings.previewRedeem(7000);
-    await manager.unwind(7000, proceeds, deadline);
+    const proceeds = await savings.previewRedeem(27000);
+    await manager.unwind(27000, proceeds, deadline);
     expect(await strategy.costBasis()).to.equal(0n);
     expect(await allocator.idle(0)).to.equal(remaining + proceeds);
-    expect(await quote.balanceOf(allocator.target)).to.equal((await ledger(allocator)).reduce((a, b) => a + b) + 10000n);
+    expect(await ledger(allocator)).to.deep.equal([remaining + proceeds, 0n, 0n]);
+    expect(await quote.balanceOf(allocator.target)).to.equal(remaining + proceeds + 10000n);
   });
 
   it('keeps buys and sells available during venue failure and route pauses', async function () {
@@ -237,9 +251,9 @@ describe('Fusion strategy v6 fee settlement', function () {
     await savings.setFault(1);
     await expect(allocator.connect(operator).invest(1000, 1, deadline))
       .to.be.revertedWithCustomError(savings, 'VenueUnavailable');
-    expect(await allocator.idle(0)).to.equal(15000n);
+    expect(await allocator.idle(0)).to.equal(37500n);
     expect(await quote.allowance(allocator.target, await allocator.avantis())).to.equal(0n);
-    for (const route of [0, 1, 2]) await allocator.connect(guardian).setPaused(route, true);
+    await allocator.connect(guardian).setPaused(0, true);
     await quote.connect(buyer).approve(vault.target, cap);
     await vault.connect(buyer).depositQuote(seedShares / 2n, cap, deadline);
     for (const [holder, shares, closing] of [[buyer, seedShares / 2n, false], [creator, seedShares, true]]) {
@@ -254,7 +268,7 @@ describe('Fusion strategy v6 fee settlement', function () {
       expect(await vault.previewExitFee(gross, shares)).to.deep.equal(preview[0]);
       const tx = vault.connect(holder).redeemQuote(shares, gross - expected.totalFee, deadline);
       await expect(tx).to.emit(vault, 'FeeAllocated').withArgs(holder.address, false, gross,
-        expected.totalFee, expected.protocol, expected.basket, expected.creator, expected.avantis, expected.llp, expected.hlp);
+        expected.totalFee, expected.protocol, expected.basket, expected.creator, expected.avantis, 0n, 0n);
       expect(await quote.balanceOf(holder.address) - previousBalance).to.equal(gross - expected.totalFee);
       expect(await escrow.owed(creator.address, quote.target)).to.equal(previousClaim + expected.creator);
       expect(await ledger(allocator)).to.deep.equal(previousIdle.map((value, i) => value + preview[1][i]));
@@ -266,33 +280,11 @@ describe('Fusion strategy v6 fee settlement', function () {
     await expect(vault.depositQuote(seedShares, cap, deadline)).to.be.revertedWithCustomError(vault, 'Inactive');
   });
 
-  it('leaves a failed bridge batch idle and spendable exactly once after recovery', async function () {
-    const state = await fixture();
-    const { operator, messenger, quote, creation: { deadline } } = state;
-    const { allocator } = await launch(state);
-    const manager = allocator.connect(operator);
-    const dispatcher = await ethers.getContractAt('CctpUsdcDispatcher', await allocator.dispatcher());
-    const operation = await dispatcher.nextOperationId(1);
-    const send = () => manager.dispatch(1, 2000, 5, 1995, deadline, operation);
-    await messenger.configure(6, false);
-    await expect(send()).to.be.revertedWithCustomError(messenger, 'InsufficientFee');
-    expect(await dispatcher.nextOperationId(1)).to.equal(operation);
-    expect(await quote.allowance(allocator.target, dispatcher.target)).to.equal(0n);
-    expect(await allocator.dispatched(1)).to.equal(0n);
-    expect(await ledger(allocator)).to.deep.equal([15000n, 11250n, 11250n]);
-    await messenger.configure(5, false);
-    await send();
-    await expect(send()).to.be.revertedWithCustomError(dispatcher, 'InvalidOperation');
-    expect(await allocator.dispatched(1)).to.equal(2000n);
-    expect(await ledger(allocator)).to.deep.equal([15000n, 9250n, 11250n]);
-    expect(await quote.balanceOf(allocator.target)).to.equal(35500n);
-  });
-
   it('matches an independent integer oracle across rates, sparse weights, dust and closeout', async function () {
     const state = await fixture();
     const schedules = [
-      [10000n, 0n, 0n, 0n, 0n], [0n, 0n, 0n, 0n, 10000n], [3456n, 2345n, 4199n, 0n, 0n],
-      [1n, 0n, 9998n, 1n, 0n], [9999n, 0n, 0n, 0n, 1n], split,
+      [10000n, 0n, 0n, 0n, 0n], [0n, 0n, 10000n, 0n, 0n], [0n, 10000n, 0n, 0n, 0n], [3456n, 2345n, 4199n, 0n, 0n],
+      [1n, 1n, 9998n, 0n, 0n], [9999n, 0n, 1n, 0n, 0n], [9999n, 1n, 0n, 0n, 0n], split,
     ];
     let seed = 42n;
     function sample(max) {
@@ -300,8 +292,8 @@ describe('Fusion strategy v6 fee settlement', function () {
       return seed % max;
     }
     for (let i = 0; i < 5; i++) {
-      const cuts = [0n, 10000n, ...Array.from({ length: 4 }, () => sample(10001n))].sort((a, b) => Number(a - b));
-      schedules.push(cuts.slice(1).map((value, index) => value - cuts[index]));
+      const cuts = [0n, 10000n, sample(10001n), sample(10001n)].sort((a, b) => Number(a - b));
+      schedules.push([...cuts.slice(1).map((value, index) => value - cuts[index]), 0n, 0n]);
     }
     for (const [i, weights] of schedules.entries()) {
       const depositRate = i === 0 ? 1_000_000n : 1_000_000n + sample(9_000_001n);
@@ -325,9 +317,7 @@ describe('Fusion strategy v6 fee settlement', function () {
       await vault.redeemQuote(supply, gross - expected.totalFee, state.creation.deadline);
       expect(await vault.cashBalance()).to.equal(0n);
       expect(await escrow.owed(state.creator.address, state.quote.target)).to.equal(before + expected.creator);
-      expect(await ledger(allocator)).to.deep.equal([
-        previousIdle[0] + expected.avantis, previousIdle[1] + expected.llp, previousIdle[2] + expected.hlp,
-      ]);
+      expect(await ledger(allocator)).to.deep.equal([previousIdle[0] + expected.avantis, 0n, 0n]);
     }
   });
 });

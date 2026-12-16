@@ -6,7 +6,7 @@ import { sameAddress } from "./readAddress";
 const launchCap = 5_000_000n;
 // keccak256(LocalStrategyVaultPreview.deployedBytecode), solc 0.8.39, Cancun, via IR, 200 runs.
 // The preview stores its bindings in storage, so the runtime is identical across factories.
-export const STRATEGY_PREVIEW_RUNTIME_HASH = "0x2aec4b33b2a66d39ae1c33461d79b836b1bea2455a6629857de860339b34ca91";
+export const STRATEGY_PREVIEW_RUNTIME_HASH = "0xf28715e9cd4915f03c76026fb2ed16a6a826db17f2b6d1721dd7a99c0e04b28a";
 const policyAbi = [
   "function settlementToken() view returns(address)",
   "function routePolicyVersion() view returns(uint256)",
@@ -34,16 +34,14 @@ function amounts(value: unknown, count: number): value is bigint[] {
 
 // Every strategy offered in the browser must be configurable by the allocator.
 function verifyRoutes(manifest: StrategyDeployment, routes: unknown) {
-  if (!Array.isArray(routes) || routes.length !== 9 ||
-      !routes.slice(0, 6).every(nonzeroAddress) || routes[4] === routes[5])
+  if (!Array.isArray(routes) || routes.length !== 7 || !routes.slice(0, 3).every(nonzeroAddress))
     throw new StrategyWiringError("Invalid strategy destinations.");
-  const [thresholds, maximums, bridgeFees]: unknown[] = routes.slice(6);
-  if (!amounts(thresholds, 3) || !amounts(maximums, 3) || !amounts(bridgeFees, 2))
-    throw new StrategyWiringError("Invalid strategy route configuration.");
-  for (let i = 0; i < 3; i++) {
-    if (thresholds[i] === 0n || maximums[i] < thresholds[i] || (i > 0 && bridgeFees[i - 1] >= thresholds[i]))
-      throw new StrategyWiringError("Invalid strategy route limits.");
-  }
+  const [reserved, thresholds, maximums, fees]: unknown[] = routes.slice(3);
+  if (!Array.isArray(reserved) || reserved.length !== 3 || !reserved.every(value => value === ZeroAddress) ||
+      !amounts(thresholds, 3) || !amounts(maximums, 3) || !amounts(fees, 2) ||
+      thresholds[0] === 0n || maximums[0] < thresholds[0] ||
+      [...thresholds.slice(1), ...maximums.slice(1), ...fees].some(value => value !== 0n))
+    throw new StrategyWiringError("Invalid Avantis limits or nonzero reserved routes.");
   const encoded = AbiCoder.defaultAbiCoder().encode(["address", STRATEGY_ROUTES], [manifest.settlementToken, routes]);
   if (keccak256(encoded) !== manifest.routeConfigHash)
     throw new StrategyWiringError("Strategy route configuration mismatch.");

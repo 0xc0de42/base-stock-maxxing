@@ -20,7 +20,7 @@ test("an immediately mined V6 approval keeps its actual nonce to recover an iden
     id: id("approval"), scope, account, review: id("review"), step: "approval", block, expiresAt: 200,
     started: 100, active: id("active"), status: "pending", hashes: [id("original")], nonceHint: 5,
     target, value: 0n, dataHash: keccak256(data),
-    strategy: { kind: "create", target: spender, maxUsdc, weights: [4000, 1000, 2000, 1500, 1500],
+    strategy: { kind: "create", target: spender, maxUsdc, weights: [4000, 1000, 5000, 0, 0],
       gross: 4_900_000n, shares: 1n, childTotal: 0n, assetsHash: id("assets"), feesHash: id("fees"), quoteBlock: block },
   };
   await saveEntry(provider, entry, "claim");

@@ -15,7 +15,7 @@ import { closeout, execute, state } from "./v6-operator-venues.mts";
 const disclosure = "Disposable fork only. Remote settlement, LP positions and returns are unknown. No beneficiary is configured.";
 function provenance() {
   const paths = ["scripts/contracts", "tests/fork"].flatMap(dir => readdirSync(dir)
-    .filter(name => /^(v6-operator|strategy-(burn|journal|manifest|fork[.-]))/.test(name)).map(name => dir + "/" + name));
+    .filter(name => /^(v6-operator|strategy-(journal|manifest|fork[.-]))/.test(name)).map(name => dir + "/" + name));
   const sourceHashes = Object.fromEntries(paths.map(path => [path, keccak256(readFileSync(path))]));
   return { revision: execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim(), sourceHashes };
 }
@@ -53,7 +53,7 @@ async function run(ctx: Context, mode: Mode, directory: string): Promise<Result<
       console.log(json({ settings, disclosure, actions: [
         "Buyer partial sale if missing, then bounded round trips until all thresholds are met",
         "Avantis investment, half redemption and full unwind",
-        "One source burn per fixture receiver, pause LLP and trade with both burns outstanding",
+        "Pause Avantis, confirm new investment is rejected, trade while paused, then resume",
         "Separate closeout command temporarily invests, redeems both holders, unwinds and restores the snapshot",
       ] }));
       const compiler = readFileSync("contracts/dist/manifest.json", "utf8");

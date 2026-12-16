@@ -486,8 +486,8 @@
     },
     "FusionStrategyFactory": {
       "source": "contracts/vault/FusionStrategyFactory.sol",
-      "creationCodeHash": "0x6600181bed73eeddf5ffa8ec111f80c8c4561ac5148e0b7e4c60df04ab4b84f8",
-      "runtimeCodeHash": "0x44f9be9d70c526045740b64ba43946d59cca4a19380d859c09ea7bd0faefe744",
+      "creationCodeHash": "0xc0ddee35b7388a3b5337b40c085f8cac7323e86bdbf27e1b4025b93b709a0e3c",
+      "runtimeCodeHash": "0xe237f862b070561950f746ab075c54ef2009ce2244a600578b5c41b5cc45d01b",
       "compilerInputs": {
         "@openzeppelin/contracts/interfaces/IERC1363.sol": "9c3a75a925a6dac9e88b03cddc58d42fe3131b0aaaad84408521f3f7af2f991b",
         "@openzeppelin/contracts/interfaces/IERC165.sol": "dfb3f56fa928a7c6cae41a7ce2c86b9210fa18d33fa26389099d66a0fa790368",
@@ -511,11 +511,10 @@
         "@openzeppelin/contracts/utils/math/SafeCast.sol": "5779bc848bde39f1ad7bc02b4f708a0040888e0083b1a33f119cd94639350134",
         "contracts/common/ExactERC20.sol": "454967dfdc2813758c0c89fbf1e4787ff7a2da31243059398f242da897cd30b6",
         "contracts/vault/AvantisStrategy.sol": "05cd21a1393dc7ed12b979392c4542ce2d76843f1b5ff4a6ec7b7d92572a549a",
-        "contracts/vault/CctpUsdcDispatcher.sol": "7ee6a5e8c8be5073f3470936b4a5bca9e8692cb4b1a83d587944b4e1098d22f0",
         "contracts/vault/ClankerVault.sol": "1cf5f2009649fadd6d4a3ed1d899b5372a867226b4bc1ba93642c46187e40cba",
-        "contracts/vault/FusionFeeAllocator.sol": "d469610412f1811941990601378f8fa15eb807347ea40b3d31fdd7b72b4983ae",
-        "contracts/vault/FusionStrategyFactory.sol": "4925b735c27ebcc7e566edf796af1ddc34997b5a3cf1896a3e5f6c9d58f0ae0e",
-        "contracts/vault/FusionStrategyVault.sol": "2117ff78aa8db283978d7c3805dc2649aa7faf751972a3d9c5c065f5acaf8f1c",
+        "contracts/vault/FusionFeeAllocator.sol": "6f96135409de6178dd763215b598cb37114a7970f0cb2257cfd2ee9f55571083",
+        "contracts/vault/FusionStrategyFactory.sol": "4df60eebc3ca4629a86b96f9c9915fe47c37c9a239aa4f6698099f49f403c7aa",
+        "contracts/vault/FusionStrategyVault.sol": "7e217dfc8a3e5722d56608316b5ec925a01f0c24544248f5dc7bafaebc92eedf",
         "contracts/vault/IClankerVaultExecution.sol": "3b2546b31b1650cfb60817ca739cdde0ddc5be9b35ed362bdabf97e704fd4ec4",
         "contracts/vault/VaultFeeEscrow.sol": "9f5de11079c0017f2b45c165244c5df146f13a508562feab9fbc91a26b7a586b",
         "contracts/vault/VaultFeePolicy.sol": "9390db352e6f8e370e1ac794f39161e99ebeab27cafc25e577894a623eb3d40d"
@@ -523,8 +522,8 @@
     },
     "FusionStrategyVault": {
       "source": "contracts/vault/FusionStrategyVault.sol",
-      "creationCodeHash": "0x1e810b69de76922dd3e0083f81cf6d88448ea3a3e9d28aae074b7d09141c2988",
-      "runtimeCodeHash": "0xe170506bd9b722fedd0bdb09248e3ef081e28fad3a36a662fed3fe59bbf7a4fd",
+      "creationCodeHash": "0xaeb8dd7c86aaadd88db41798042d29ebb6be6710aa30e083f8bf5f6991f4d783",
+      "runtimeCodeHash": "0x33a38f0736a62ef45ecfa30c7e22173f6fc8fe93c5a06c2933d4762096d9ae58",
       "compilerInputs": {
         "@openzeppelin/contracts/interfaces/IERC1363.sol": "9c3a75a925a6dac9e88b03cddc58d42fe3131b0aaaad84408521f3f7af2f991b",
         "@openzeppelin/contracts/interfaces/IERC165.sol": "dfb3f56fa928a7c6cae41a7ce2c86b9210fa18d33fa26389099d66a0fa790368",
@@ -544,10 +543,9 @@
         "@openzeppelin/contracts/utils/math/SafeCast.sol": "5779bc848bde39f1ad7bc02b4f708a0040888e0083b1a33f119cd94639350134",
         "contracts/common/ExactERC20.sol": "454967dfdc2813758c0c89fbf1e4787ff7a2da31243059398f242da897cd30b6",
         "contracts/vault/AvantisStrategy.sol": "05cd21a1393dc7ed12b979392c4542ce2d76843f1b5ff4a6ec7b7d92572a549a",
-        "contracts/vault/CctpUsdcDispatcher.sol": "7ee6a5e8c8be5073f3470936b4a5bca9e8692cb4b1a83d587944b4e1098d22f0",
         "contracts/vault/ClankerVault.sol": "1cf5f2009649fadd6d4a3ed1d899b5372a867226b4bc1ba93642c46187e40cba",
-        "contracts/vault/FusionFeeAllocator.sol": "d469610412f1811941990601378f8fa15eb807347ea40b3d31fdd7b72b4983ae",
-        "contracts/vault/FusionStrategyVault.sol": "2117ff78aa8db283978d7c3805dc2649aa7faf751972a3d9c5c065f5acaf8f1c",
+        "contracts/vault/FusionFeeAllocator.sol": "6f96135409de6178dd763215b598cb37114a7970f0cb2257cfd2ee9f55571083",
+        "contracts/vault/FusionStrategyVault.sol": "7e217dfc8a3e5722d56608316b5ec925a01f0c24544248f5dc7bafaebc92eedf",
         "contracts/vault/IClankerVaultExecution.sol": "3b2546b31b1650cfb60817ca739cdde0ddc5be9b35ed362bdabf97e704fd4ec4",
         "contracts/vault/VaultFeeEscrow.sol": "9f5de11079c0017f2b45c165244c5df146f13a508562feab9fbc91a26b7a586b",
         "contracts/vault/VaultFeePolicy.sol": "9390db352e6f8e370e1ac794f39161e99ebeab27cafc25e577894a623eb3d40d"
@@ -555,8 +553,8 @@
     },
     "FusionFeeAllocator": {
       "source": "contracts/vault/FusionFeeAllocator.sol",
-      "creationCodeHash": "0x21428a1cf830c5430c568e056ac5a6cf86ee5e49cb66deee97b0a37260315bdb",
-      "runtimeCodeHash": "0x57f690366510f9013073ec3f46191c4c80cd7cbabc1d41656d708d0d3c1a82c0",
+      "creationCodeHash": "0x493cc956d2782f4b12326ae87e458434f20d1c3e030a332658553541cd61eccc",
+      "runtimeCodeHash": "0x991823126a623c5e23d291aeab87877c4ceccd374e68e6e6466c81dfd15faf02",
       "compilerInputs": {
         "@openzeppelin/contracts/interfaces/IERC1363.sol": "9c3a75a925a6dac9e88b03cddc58d42fe3131b0aaaad84408521f3f7af2f991b",
         "@openzeppelin/contracts/interfaces/IERC165.sol": "dfb3f56fa928a7c6cae41a7ce2c86b9210fa18d33fa26389099d66a0fa790368",
@@ -573,8 +571,7 @@
         "@openzeppelin/contracts/utils/math/SafeCast.sol": "5779bc848bde39f1ad7bc02b4f708a0040888e0083b1a33f119cd94639350134",
         "contracts/common/ExactERC20.sol": "454967dfdc2813758c0c89fbf1e4787ff7a2da31243059398f242da897cd30b6",
         "contracts/vault/AvantisStrategy.sol": "05cd21a1393dc7ed12b979392c4542ce2d76843f1b5ff4a6ec7b7d92572a549a",
-        "contracts/vault/CctpUsdcDispatcher.sol": "7ee6a5e8c8be5073f3470936b4a5bca9e8692cb4b1a83d587944b4e1098d22f0",
-        "contracts/vault/FusionFeeAllocator.sol": "d469610412f1811941990601378f8fa15eb807347ea40b3d31fdd7b72b4983ae"
+        "contracts/vault/FusionFeeAllocator.sol": "6f96135409de6178dd763215b598cb37114a7970f0cb2257cfd2ee9f55571083"
       }
     },
     "AvantisStrategy": {
@@ -597,23 +594,6 @@
         "@openzeppelin/contracts/utils/math/SafeCast.sol": "5779bc848bde39f1ad7bc02b4f708a0040888e0083b1a33f119cd94639350134",
         "contracts/common/ExactERC20.sol": "454967dfdc2813758c0c89fbf1e4787ff7a2da31243059398f242da897cd30b6",
         "contracts/vault/AvantisStrategy.sol": "05cd21a1393dc7ed12b979392c4542ce2d76843f1b5ff4a6ec7b7d92572a549a"
-      }
-    },
-    "CctpUsdcDispatcher": {
-      "source": "contracts/vault/CctpUsdcDispatcher.sol",
-      "creationCodeHash": "0x8f99d3e788c0ec2b57611f33dd560e360ca42152ddb66b737438fd048433b8e2",
-      "runtimeCodeHash": "0x7017dd926ebd5bf1444e1822db339816282f26caa7147637d900e4ad3addb712",
-      "compilerInputs": {
-        "@openzeppelin/contracts/interfaces/IERC1363.sol": "9c3a75a925a6dac9e88b03cddc58d42fe3131b0aaaad84408521f3f7af2f991b",
-        "@openzeppelin/contracts/interfaces/IERC165.sol": "dfb3f56fa928a7c6cae41a7ce2c86b9210fa18d33fa26389099d66a0fa790368",
-        "@openzeppelin/contracts/interfaces/IERC20.sol": "0158e2d3e0e28bedd99eec13dcf1a8aa3a70a5b7e4bb2ad709609c95fcc740d1",
-        "@openzeppelin/contracts/token/ERC20/IERC20.sol": "01b6f5c4fa45fd38822b286ecef6daf983d27306dd6362496fa71b3e4600b72c",
-        "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol": "c2394cb2a327f234711da34884947f4aa0f6dd2791d1d6303a0c7acfaf81bca3",
-        "@openzeppelin/contracts/utils/ReentrancyGuardTransient.sol": "cff7c20aed945d939b764d876adbd42e1b7725d62d5b1f2bd303db237567b575",
-        "@openzeppelin/contracts/utils/TransientSlot.sol": "ea92f361d697ba8b1fbd322b4d84b989998862c21fbebfa4b45289dc94a9eea2",
-        "@openzeppelin/contracts/utils/introspection/IERC165.sol": "9055c2994b37dea1a41b7b7926dcb510f05dbe2540b0aafc5fbee9558fffd0ca",
-        "contracts/common/ExactERC20.sol": "454967dfdc2813758c0c89fbf1e4787ff7a2da31243059398f242da897cd30b6",
-        "contracts/vault/CctpUsdcDispatcher.sol": "7ee6a5e8c8be5073f3470936b4a5bca9e8692cb4b1a83d587944b4e1098d22f0"
       }
     },
     "ClankerFeeRecipient": {

@@ -11,10 +11,10 @@ import { address, hash, instanceId } from "./strategy-journal.mts";
 export const root = "test-results/v6-browser";
 export const endpoint = "http://127.0.0.1:18546";
 export const erc20 = (provider: JsonRpcProvider, token: string) => new Contract(token, INDEX_ERC20_ABI, provider);
+// Weights are basket, creator, Avantis, then two reserved legacy V6 slots that must stay zero.
 export const policy = {
-  parent: [4000, 1000, 2000, 1500, 1500], control: [4000, 6000, 0, 0, 0],
-  seedCap: 5_000_000n, tradeBps: 100n, maxBuy: 150_000_000n, maxBatches: 16,
-  avantisBps: 10n, bridgeFee: 0n, domains: [0, 19],
+  parent: [4000, 1000, 5000, 0, 0], control: [4000, 6000, 0, 0, 0],
+  seedCap: 5_000_000n, tradeBps: 100n, maxBuy: 150_000_000n, maxBatches: 16, avantisBps: 10n,
 } as const;
 
 const account = address.refine(value => value !== ZeroAddress);
@@ -41,12 +41,14 @@ export const browserInputs = z.object({
   return new Set(distinct).size === distinct.length && l.parentTx !== l.controlTx;
 });
 type Inputs = z.infer<typeof browserInputs>;
-const limits = z.tuple([z.bigint().positive(), z.bigint().positive(), z.bigint().positive()]);
+// Route 0 is Avantis. Route slots 1 and 2 and every other reserved field must stay zero.
+const reserved = z.literal(0n);
+const limits = z.tuple([z.bigint().positive(), reserved, reserved]);
 const routes = z.object({
   operator: account, guardian: account, avUSDC: z.literal(strategyAddresses.avUSDC),
-  messenger: z.literal(strategyAddresses.messenger), llpReceiver: account, hlpReceiver: account,
-  thresholds: limits, maxAmounts: limits, maxBridgeFees: z.tuple([z.bigint().nonnegative(), z.bigint().nonnegative()]),
-}).refine(r => r.llpReceiver !== r.hlpReceiver && r.thresholds.every((v, i) => v <= r.maxAmounts[i]));
+  reservedAddresses: z.tuple([z.literal(ZeroAddress), z.literal(ZeroAddress), z.literal(ZeroAddress)]),
+  thresholds: limits, maxAmounts: limits, reservedFees: z.tuple([reserved, reserved]),
+}).refine(r => r.thresholds[0] <= r.maxAmounts[0]);
 export type Settings = Inputs & {
   instance: string; buyer: string; protocol: string; routes: z.infer<typeof routes>;
   upstream: typeof strategyPin; tokens: typeof strategyAddresses; compilerHash: string; policy: typeof policy;
@@ -127,7 +129,6 @@ export async function attach(provider: JsonRpcProvider, inputs: Inputs): Promise
   const raw = await target.routeConfig(at);
   const parsed = routes.safeParse(raw.toObject(true));
   if (!parsed.success || parsed.data.operator !== f.operator || parsed.data.guardian !== f.guardian ||
-      parsed.data.llpReceiver !== accounts[5] || parsed.data.hlpReceiver !== accounts[6] ||
       keccak256(AbiCoder.defaultAbiCoder().encode(["address", STRATEGY_ROUTES], [m.settlementToken, raw])) !== m.routeConfigHash)
     return err("WRONG_ROUTE_BINDINGS");
   return ok({

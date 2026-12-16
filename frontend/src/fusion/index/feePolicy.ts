@@ -48,13 +48,11 @@ export function strategyFeeQuote(gross: bigint, rate: bigint, weights: StrategyW
   // FusionFeeAllocator.partition gives dust to the last enabled leg in this order.
   const creator = allocate(weights[1]);
   const avantis = allocate(weights[2]);
-  const llp = allocate(weights[3]);
-  const hlp = allocate(weights[4]);
   return {
     ...fee,
     creator: creator + (finalExit ? fee.accumulation : 0n),
     accumulation: finalExit ? 0n : fee.accumulation,
-    strategy: { weights: Object.freeze([...weights] as const), avantis, llp, hlp },
+    strategy: { weights: Object.freeze([...weights] as const), avantis },
   };
 }
 

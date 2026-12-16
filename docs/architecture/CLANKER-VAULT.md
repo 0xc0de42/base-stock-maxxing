@@ -74,7 +74,7 @@ Avantis avUSDC vault on an isolated Base fork at block 68,001,374. The funded
 fork check collected 0.454821 USDC of creator fees, delivered 0.318272 avUSDC to
 the beneficiary and left the Fusion vault's avUSDC balance at zero. This proves
 the contract path under that fork's conditions. The application does not offer
-this delegation and investment flow. Revvy requires an official integration.
+this delegation and investment flow. Holder programs such as Revvy are not supported.
 Existing Clanker markets would need operator-assigned fee slots that pay a
 designated treasury or separate strategy recipient. The [partner integration](./CLANKER-VAULT-PARTNERS.md)
 documents how a dedicated `ClankerFeeRecipient` forwards assigned USDC. Migrating that revenue

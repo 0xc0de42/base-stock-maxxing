@@ -429,6 +429,13 @@
     },
     {
       "file": "fee-mechanisms.test",
+      "name": "drafts saved with a removed venue are rejected rather than reassigned",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "fee-mechanisms.test",
       "name": "example amounts keep the contract's accumulation and divide the creator claim exactly by weight",
       "nesting": 0,
       "skip": false,

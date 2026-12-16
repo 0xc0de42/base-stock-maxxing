@@ -39,7 +39,10 @@ export async function GET(request: Request): Promise<Response> {
     if (!validRemoval(proof) || proof.hash !== hash) return jsonResponse({ code: "INVALID_EVIDENCE" }, 409);
     const deployment = await loadApplicationDeployment();
     if (!("issuanceModel" in deployment)) return jsonResponse({ code: "NOT_LOCAL" }, 403);
-    if (browserFixture !== (deployment.executionVersion === 6))
+    const indexedPreset = process.env.DEMO_INDEXED_PRESET === "1" &&
+      process.env.FUSION_BASE_FORK_FILE === "/demo/fork.json" && process.env.FUSION_DEPLOYMENT_FILE === "/demo/indexed.json";
+    if ((browserFixture && deployment.executionVersion !== 6) ||
+        (deployment.executionVersion === 6 && !browserFixture && !indexedPreset))
       return jsonResponse({ code: "WRONG_BROWSER_FIXTURE" }, 409);
     const checked = await inspectApproval(configuredRpc(), deployment, proof, { kind: "removed", proof }, baseFork());
     if (checked.kind === "error") return jsonResponse({ code: checked.error }, 409);

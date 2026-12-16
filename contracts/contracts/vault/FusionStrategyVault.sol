@@ -13,8 +13,9 @@ contract FusionStrategyVault is ClankerVault {
 
     FusionFeeAllocator public allocator;
 
+    /// @dev `reserved1` and `reserved2` are always zero. They keep the legacy V6 event signature.
     event FeeAllocated(address indexed holder, bool indexed isDeposit, uint256 gross, uint256 totalFee,
-        uint256 protocol, uint256 basket, uint256 creatorFee, uint256 avantis, uint256 llp, uint256 hlp);
+        uint256 protocol, uint256 basket, uint256 creatorFee, uint256 avantis, uint256 reserved1, uint256 reserved2);
 
     constructor(address factory_, address quote, IClankerVaultExecution execution, address protocolRecipient_)
         ClankerVault(factory_, quote, execution, protocolRecipient_) {}

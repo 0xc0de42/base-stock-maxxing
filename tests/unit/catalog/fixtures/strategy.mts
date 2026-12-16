@@ -47,7 +47,7 @@ export function strategyFixture() {
   const [factory, implementation, executor, preview, funder, verifier, child, parent, stock, pool, clanker, oldFactory, oldShare] =
     Array.from({ length: 13 }, (_, i) => account(100 + i));
   const settlementToken = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
-  const routes = [account(1), account(2), account(3), account(4), account(5), account(6), [5, 6, 7], [11, 12, 13], [3, 4]];
+  const routes = [account(1), account(2), account(3), [account(0), account(0), account(0)], [5, 0, 0], [11, 0, 0], [0, 0]];
   const output = factoryAbi.getFunction("routeConfig");
   assert.ok(output);
   const routeConfigHash = keccak256(AbiCoder.defaultAbiCoder().encode(["address", ...output.outputs], [settlementToken, routes]));

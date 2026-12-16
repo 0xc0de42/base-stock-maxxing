@@ -138,12 +138,12 @@
     {
       "contract": "FusionStrategyFactory",
       "source": "contracts/vault/FusionStrategyFactory.sol",
-      "runtimeBytes": 21119,
-      "initCodeBytes": 43491,
+      "runtimeBytes": 15875,
+      "initCodeBytes": 37795,
       "runtimeLimit": 24576,
       "initCodeLimit": 49152,
-      "runtimeHeadroom": 3457,
-      "sourceSha256": "4925b735c27ebcc7e566edf796af1ddc34997b5a3cf1896a3e5f6c9d58f0ae0e"
+      "runtimeHeadroom": 8701,
+      "sourceSha256": "4df60eebc3ca4629a86b96f9c9915fe47c37c9a239aa4f6698099f49f403c7aa"
     },
     {
       "contract": "FusionStrategyVault",
@@ -153,17 +153,17 @@
       "runtimeLimit": 24576,
       "initCodeLimit": 49152,
       "runtimeHeadroom": 4720,
-      "sourceSha256": "2117ff78aa8db283978d7c3805dc2649aa7faf751972a3d9c5c065f5acaf8f1c"
+      "sourceSha256": "7e217dfc8a3e5722d56608316b5ec925a01f0c24544248f5dc7bafaebc92eedf"
     },
     {
       "contract": "FusionFeeAllocator",
       "source": "contracts/vault/FusionFeeAllocator.sol",
-      "runtimeBytes": 5960,
-      "initCodeBytes": 16990,
+      "runtimeBytes": 4593,
+      "initCodeBytes": 11690,
       "runtimeLimit": 24576,
       "initCodeLimit": 49152,
-      "runtimeHeadroom": 18616,
-      "sourceSha256": "d469610412f1811941990601378f8fa15eb807347ea40b3d31fdd7b72b4983ae"
+      "runtimeHeadroom": 19983,
+      "sourceSha256": "6f96135409de6178dd763215b598cb37114a7970f0cb2257cfd2ee9f55571083"
     },
     {
       "contract": "AvantisStrategy",
@@ -174,16 +174,6 @@
       "initCodeLimit": 49152,
       "runtimeHeadroom": 20161,
       "sourceSha256": "05cd21a1393dc7ed12b979392c4542ce2d76843f1b5ff4a6ec7b7d92572a549a"
-    },
-    {
-      "contract": "CctpUsdcDispatcher",
-      "source": "contracts/vault/CctpUsdcDispatcher.sol",
-      "runtimeBytes": 3188,
-      "initCodeBytes": 3705,
-      "runtimeLimit": 24576,
-      "initCodeLimit": 49152,
-      "runtimeHeadroom": 21388,
-      "sourceSha256": "7ee6a5e8c8be5073f3470936b4a5bca9e8692cb4b1a83d587944b4e1098d22f0"
     },
     {
       "contract": "ClankerFeeRecipient",

@@ -12,7 +12,7 @@ const BPS = 10_000n;
 type Steps<T = void> = AsyncGenerator<Step, T, TransactionReceipt>;
 const empty = {
   supply: 0n, creatorShares: 0n, buyerShares: 0n, collateral: 0n, basket: 0n,
-  creator: 0n, protocol: 0n, avantis: 0n, llp: 0n, hlp: 0n, llpSent: 0n, hlpSent: 0n,
+  creator: 0n, protocol: 0n, avantis: 0n,
 };
 type Ledger = typeof empty;
 type Portfolio = { address: string; vault: Contract; escrow: Contract; allocator: Contract };
@@ -64,13 +64,13 @@ export async function* acceptance(ctx: Context): Steps {
       buyerShares: await vault.balanceOf(m.buyer, read), collateral: await vault.collateralBalance(token, read),
       basket: await vault.cashBalance(read), creator: await escrow.owed(m.creator, token, read),
       protocol: await escrow.owed(m.protocol, token, read), avantis: await allocator.idle(0, read),
-      llp: await allocator.idle(1, read), hlp: await allocator.idle(2, read),
-      llpSent: await allocator.dispatched(1, read), hlpSent: await allocator.dispatched(2, read),
     };
+    // Route slots 1 and 2 are reserved legacy V6 slots and never hold credit.
+    assert.deepEqual([await allocator.idle(1, read), await allocator.idle(2, read)], [0n, 0n]);
     assert.equal(l.supply, l.creatorShares + l.buyerShares);
     assert.equal(await balance(address), l.collateral + l.basket);
     assert.equal(await balance(await escrow.getAddress()), l.creator + l.protocol);
-    assert.equal(await balance(await allocator.getAddress()), l.avantis + l.llp + l.hlp);
+    assert.equal(await balance(await allocator.getAddress()), l.avantis);
     return l;
   }
 
@@ -109,12 +109,12 @@ export async function* acceptance(ctx: Context): Steps {
       supply: direction * shares, creatorShares: holder === m.creator ? direction * shares : 0n,
       buyerShares: holder === m.buyer ? direction * shares : 0n, collateral: direction * collateral,
       basket: direction * cash + fee.basket, creator: fee.creator, protocol: fee.protocol,
-      avantis: fee.avantis, llp: fee.llp, hlp: fee.hlp, llpSent: 0n, hlpSent: 0n,
+      avantis: fee.avantis,
     };
     assert.deepEqual(difference(before, after), delta, name);
     assert.equal(await p.vault.closed(at()), final);
     const feeLog = event(receipt, p.vault, "FeeAllocated", [holder, isBuy, gross, fee.totalFee,
-      fee.protocol, fee.basket, fee.creator, fee.avantis, fee.llp, fee.hlp]);
+      fee.protocol, fee.basket, fee.creator, fee.avantis, 0n, 0n]);
     evidence[name] = { vault: p.address, feeLog, gross, fee, before, after, delta,
       wallet: { holder, before: walletBefore, after: walletAfter, delta: -debit },
       refund: isBuy ? cap - gross : 0n, closed: final };
@@ -135,7 +135,7 @@ export async function* acceptance(ctx: Context): Steps {
     assert.equal(await balance(address), 0n);
     yield* approve(name + "-approval", m.creator, m.factory, cap);
     const creation = {
-      name, symbol: index === 0 ? "FIVE" : "CTRL", salt, metadataURI: "", assets: [token], amounts: [amount],
+      name, symbol: index === 0 ? "MIX" : "CTRL", salt, metadataURI: "", assets: [token], amounts: [amount],
       maxQuote: cap, deadline: await deadline(),
       fees: { depositRate: m.depositRate, withdrawalRate: m.withdrawalRate, accumulationBps: weights[0] },
     };
@@ -154,7 +154,7 @@ export async function* acceptance(ctx: Context): Steps {
     assert.equal(await allocator.vault(at()), address);
     for (const [i, weight] of weights.entries()) assert.equal(await allocator.weights(i, at()), BigInt(weight));
     const seed = await settle(p, receipt, name, empty, m.creator, wallet, shares, amount, 0n, true, gross, weights, cap);
-    assert(seed.avantis < m.thresholds[0] && seed.llp < m.thresholds[1] && seed.hlp < m.thresholds[2]);
+    assert(seed.avantis < m.thresholds[0]);
     evidence[name + "-bindings"] = { address, createdLog, allocator: allocator.target, escrow: escrow.target,
       routeConfigHash: await allocator.routeConfigHash(at()), weights, thresholds: m.thresholds };
     return p;
@@ -177,7 +177,7 @@ export async function* acceptance(ctx: Context): Steps {
     const fee = feeOracle(gross, BigInt(isBuy ? m.depositRate : m.withdrawalRate),
       m.weights.map(BigInt), !isBuy && before.supply === shares);
     assert.deepEqual([...preview], [fee.totalFee, fee.protocol, fee.creator, fee.basket]);
-    assert.deepEqual([...allocations], [fee.avantis, fee.llp, fee.hlp]);
+    assert.deepEqual([...allocations], [fee.avantis, 0n, 0n]);
     const bound = isBuy ? (gross * (BPS + slip) + BPS - 1n) / BPS : (gross - fee.totalFee) * (BPS - slip) / BPS;
     if (isBuy) yield* approve(name + "-approval", holder, p.address, bound);
     const wallet = await balance(holder);
@@ -191,7 +191,7 @@ export async function* acceptance(ctx: Context): Steps {
   yield* trade("batch-buy", true, 480n * SHARE);
   yield* trade("batch-sale", false, 30n * SHARE);
   const before = await ledger(p);
-  assert(before.avantis >= m.thresholds[0] && before.llp >= m.thresholds[1] && before.hlp >= m.thresholds[2]);
+  assert(before.avantis >= m.thresholds[0]);
   const wallet = await balance(m.creator);
   const claim = yield { name: "creator-claim", signer: await provider.getSigner(m.creator),
     to: await p.escrow.getAddress(), data: p.escrow.interface.encodeFunctionData("claimFor", [m.creator, token]),
@@ -206,9 +206,9 @@ export async function* acceptance(ctx: Context): Steps {
 
   yield* venues(ctx, p.address);
   const outstanding = await ledger(p);
-  assert.deepEqual(outstanding, { ...after, avantis: outstanding.avantis, llp: 0n, hlp: 0n,
-    llpSent: after.llp, hlpSent: after.hlp });
-  assert.equal(await p.allocator.paused(1, at()), true);
+  assert.deepEqual(outstanding, { ...after, avantis: outstanding.avantis });
+  // Buys and sells stay available while the Avantis route is paused.
+  assert.equal(await p.allocator.paused(0, at()), true);
   yield* trade("outstanding-buy", true, SHARE);
   yield* trade("outstanding-sale", false, (await ledger(p)).buyerShares);
   yield* trade("final-exit", false, (await ledger(p)).creatorShares, m.creator);

@@ -83,7 +83,6 @@ async function run(provider: JsonRpcProvider, mode: "review" | "execute" | "insp
   if (receipts.length !== saved.value.entries.length) return err("UNEXPECTED_JOURNAL_ENTRIES");
   report("verified");
   const usdc = (n: bigint) => formatUnits(n, 6) + " USDC";
-  const amount = z.object({ amount: z.bigint() });
   const seed = z.object({ gross: z.bigint(), refund: z.bigint(), vault: z.string() }).parse(ctx.evidence["strategy-launch"]);
   const av = z.object({ after: z.object({ realizedCost: z.bigint(), realizedProceeds: z.bigint() }) })
     .parse(ctx.evidence["final-unwind"]).after;
@@ -96,9 +95,7 @@ async function run(provider: JsonRpcProvider, mode: "review" | "execute" | "insp
     "| Route | Verified on the private fork |", "|---|---|",
     "| Avantis | Deposited " + usdc(av.realizedCost) + ", redeemed " + usdc(av.realizedProceeds) +
       ", net change " + usdc(av.realizedProceeds - av.realizedCost) + " |",
-    "| Lighter LLP | Burned " + usdc(amount.parse(ctx.evidence.LLP).amount) + " toward Ethereum |",
-    "| Hyperliquid HLP | Burned " + usdc(amount.parse(ctx.evidence.HLP).amount) + " toward HyperEVM |",
-    "", "Raw amounts, signed deltas and message evidence are in report.json.", "",
+    "", "Raw amounts and signed deltas are in report.json.", "",
     "| Operation | Block | Gas | Transaction |", "|---|---:|---:|---|",
     ...receipts.map(r => "| " + [r.step, r.block, r.gas, r.hash].join(" | ") + " |"),
     "",

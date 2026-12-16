@@ -562,7 +562,7 @@ test("V6 checks the compiled preview, policy, factory routes and both funded cap
     { code: "0x" }, { code: state.code + "00" }, { previewVersion: 5n }, { factoryVersion: 5n },
     { policy: 2n }, { previewFactory: address }, { previewHash: block.hash }, { chainId: 8453n },
     { allowance: 9_999_999n }, { allowance: 10_000_001n }, { balance: 9_999_999n },
-    { routes: [...state.routes.slice(0, 8), [3, 5]] },
+    { routes: [...state.routes.slice(0, 6), [0, 1]] },
   ]) {
     Object.assign(state, valid, patch);
     await assert.rejects(verifyStrategyWiring(provider, manifest, head), StrategyWiringError);

@@ -1,3 +1,4 @@
+import { isStrategyEndpoint } from "../../../backend/src/assets/indexedFork.js";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -176,6 +177,10 @@ test("V6 configuration and catalog retain the strategy identity and resolve each
 
 test("incomplete, downgraded and nonlocal V6 manifests never select the V5 fallback", async t => {
   const { main, sibling, fallback } = await files(t);
+  const indexed = { DEMO_INDEXED_PRESET: "1", FUSION_BASE_FORK_FILE: "/demo/fork.json" };
+  assert.equal(isStrategyEndpoint("http://127.0.0.1:8545", indexed), true);
+  assert.equal(isStrategyEndpoint("https://mainnet.base.org", indexed), false);
+  assert.equal(isStrategyEndpoint("http://127.0.0.1:8545", {}), false);
   await Promise.all([save(fallback, vault), save(sibling, vault)]);
   for (const patch of [
     { executionVersion: 5 }, { executionVersion: 7 }, { issuanceModel: "deposit" }, { chainId: 8453 },

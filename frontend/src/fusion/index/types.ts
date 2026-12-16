@@ -9,7 +9,7 @@ export interface IndexMarket {
   supply: bigint; userShares: bigint; holdings: IndexHolding[]; backingUsdc?: bigint; cashUsdc?: bigint; closed: boolean; block: BlockRef;
 }
 /** Basis points in the allocator's immutable settlement order. */
-export type StrategyWeights = readonly [basket: number, creator: number, avantis: number, llp: number, hlp: number];
+export type StrategyWeights = readonly [basket: number, creator: number, avantis: number, reserved1: 0, reserved2: 0];
 export interface IndexCreateInput { name: string; symbol: string; description: string; metadataURI?: string; budgetUsdc: string; slippagePercent: string; picks: Array<{ address: string; weight: string }>;
   draftId?: string;
   fees?: { depositPercent: string; withdrawalPercent: string; accumulationPercent: string; weights?: StrategyWeights } }
@@ -17,7 +17,7 @@ interface FeeAmounts { gross: bigint; total: bigint; protocol: bigint; creator: 
 /** V5 includes preview destinations in creator. V6 records each allocator credit separately, even when zero. */
 export type IndexFeeQuote = FeeAmounts & (
   | { strategy?: never }
-  | { strategy: { weights: StrategyWeights; avantis: bigint; llp: bigint; hlp: bigint } }
+  | { strategy: { weights: StrategyWeights; avantis: bigint } }
 );
 export interface NestedIndexFees { childTotal: bigint; combinedTotal: bigint; effectiveBps: bigint }
 export interface IndexBinding { chainId: number; factory: Address; account: Address; block: BlockRef; deadline: bigint;

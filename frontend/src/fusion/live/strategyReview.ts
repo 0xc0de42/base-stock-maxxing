@@ -7,7 +7,7 @@ import type { Address, BlockRef } from "./types";
 import { asAddress, hashValue, sameAddress } from "./units";
 
 export function validWeights(value: unknown): value is StrategyWeights {
-  return Array.isArray(value) && value.length === 5
+  return Array.isArray(value) && value.length === 5 && value[3] === 0 && value[4] === 0
     && Array.from(value).every(bps => Number.isInteger(bps) && bps >= 0 && bps <= 10_000)
     && value.reduce((sum, bps) => sum + bps, 0) === 10_000;
 }
@@ -64,7 +64,7 @@ export async function previewStrategyFees(provider: AbstractProvider, manifest: 
   const legs = expected.strategy;
   if (!legs || config.accumulationBps !== BigInt(weights[0]) || fee.totalFee !== expected.total
     || fee.protocolFee !== expected.protocol || fee.creatorFee !== expected.creator || fee.accumulationFee !== expected.accumulation
-    || amounts[0] !== legs.avantis || amounts[1] !== legs.llp || amounts[2] !== legs.hlp)
+    || amounts[0] !== legs.avantis || amounts[1] !== 0n || amounts[2] !== 0n)
     throw new Error("Strategy fee preview differs from the vault allocation.");
   return expected;
 }

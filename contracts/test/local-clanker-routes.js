@@ -260,7 +260,7 @@ describe('Local append-only Clanker routes', function () {
   });
 
   describe('Local strategy V6 preview', function () {
-    const weights = [4000, 1000, 2000, 1500, 1500];
+    const weights = [4000, 1000, 5000, 0, 0];
     const cap = 5_000_000n;
     let saved, strategy, preview, leaf, draft, pool;
     const encode = (changes = {}, allocation = weights) =>
@@ -271,12 +271,10 @@ describe('Local append-only Clanker routes', function () {
       saved = await network.provider.send('evm_snapshot');
       pool = await registerPosition('v3');
       await routes.registerRoute(token.target, issuers.v3, path, 0, deadline);
-      const [, , , operator, guardian, llp, hlp] = await ethers.getSigners();
+      const [, , , operator, guardian] = await ethers.getSigners();
       const savings = await deploy('AvantisStrategyFixture', usdc);
-      const messenger = await deploy('CctpMessengerFixture');
       strategy = await deploy('FusionStrategyFactory', usdc, routes.target, treasury.address, operator.address,
-        guardian.address, savings.target, messenger.target, llp.address, hlp.address,
-        [1_000_000, 1_000_000, 1_000_000], [cap, cap, cap], [0, 0]);
+        guardian.address, savings.target, 1_000_000, cap);
       preview = await deploy('LocalStrategyVaultPreview', strategy.target);
       await quote.approve(preview.target, cap * 2n);
       const seed = { name: 'Leaf', symbol: 'LEAF', metadataURI: '', salt: ethers.id('v6-leaf'),
@@ -318,7 +316,7 @@ describe('Local append-only Clanker routes', function () {
       const gas = await simulateCreation(ethers.provider, preview.connect(ethers.provider), strategy, data);
       expect(gas.previewGas).to.be.greaterThan(gas.creationGas + gas.buyGas + gas.sellGas);
       // Changing a valid split without changing the basket must invalidate the reviewed hash.
-      const swapped = encode({}, [4000, 2000, 1000, 1500, 1500]);
+      const swapped = encode({}, [4000, 2000, 4000, 0, 0]);
       expect((await run(swapped)).creationHash).to.equal(ethers.keccak256(swapped)).and.not.equal(result.creationHash);
       expect(await strategy.isVault(predicted)).to.equal(false);
       expect(await ethers.provider.getCode(predicted)).to.equal('0x');
@@ -358,8 +356,12 @@ describe('Local append-only Clanker routes', function () {
       await expect(preview.measure(data)).to.be.revertedWithCustomError(preview, 'InvalidPreview');
       for (const invalid of ['0x', '0x00000000' + data.slice(10), data + '00',
         factory.interface.encodeFunctionData('createPortfolio', [draft]), encode({ maxQuote: cap - 1n }),
-        encode({}, [4001, 999, 2000, 1500, 1500]), encode({}, [4000, 999, 2000, 1500, 1500])]) {
+        encode({}, [4001, 999, 5000, 0, 0]), encode({}, [4000, 999, 5000, 0, 0])]) {
         await expect(run(invalid)).to.be.revertedWithCustomError(preview, 'InvalidPreview');
+      }
+      // Reserved legacy weight slots fail at creation, even with a valid total.
+      for (const reserved of [[4000, 1000, 3500, 1500, 0], [4000, 1000, 3500, 0, 1500]]) {
+        await expect(run(encode({}, reserved))).to.be.revertedWithCustomError(preview, 'PurchaseFailed');
       }
       await quote.approve(factory.target, cap);
       await factory.createPortfolio({ ...draft, assets: [stock.address], amounts: [980_000] });

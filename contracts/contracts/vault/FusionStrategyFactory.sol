@@ -26,17 +26,20 @@ contract FusionStrategyFactory is ReentrancyGuardTransient {
     event PortfolioCreated(address indexed creator, address indexed vault, address indexed token,
         uint256 shares, uint256 spent);
 
+    /// @dev Only the Avantis route is configurable. The legacy V6 route tuple keeps zero reserved slots.
     constructor(address quote, IClankerVaultExecution execution, address protocolRecipient_, address operator,
-        address guardian, address avUSDC, address messenger, address llpReceiver, address hlpReceiver,
-        uint256[3] memory thresholds, uint256[3] memory maxAmounts, uint256[2] memory maxBridgeFees)
+        address guardian, address avUSDC, uint256 avantisThreshold, uint256 avantisMaxAmount)
     {
         if (block.chainid != 31337 || operator == address(0) || guardian == address(0)) revert InvalidCreation();
         settlementToken = quote;
         executor = execution;
         protocolRecipient = protocolRecipient_;
         implementation = address(new FusionStrategyVault(address(this), quote, execution, protocolRecipient_));
-        routes = FusionFeeAllocator.Routes(operator, guardian, avUSDC, messenger, llpReceiver, hlpReceiver,
-            thresholds, maxAmounts, maxBridgeFees);
+        routes.operator = operator;
+        routes.guardian = guardian;
+        routes.avUSDC = avUSDC;
+        routes.thresholds[0] = avantisThreshold;
+        routes.maxAmounts[0] = avantisMaxAmount;
     }
 
     function issuanceModel() external pure returns (string memory) { return "clanker-vault"; }

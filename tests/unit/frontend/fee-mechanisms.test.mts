@@ -25,7 +25,7 @@ const { DEFAULT_FEE_MIX, feeMechanismStatus, feeMixAmounts, feeMixSplit, parseFe
 
 test("a mix maps to the accumulation weight and a creator claim that includes every preview weight", () => {
   assert.deepEqual(feeMixSplit(DEFAULT_FEE_MIX), { kind: "ok", value: { accumulationBps: 7_000, creatorClaimBps: 3_000, previewBps: 0 } });
-  assert.deepEqual(feeMixSplit([{ id: "lighter", bps: 2_500 }, { id: "acc", bps: 6_000 }, { id: "revvy", bps: 1_500 }]),
+  assert.deepEqual(feeMixSplit([{ id: "avantis", bps: 2_500 }, { id: "acc", bps: 6_000 }, { id: "buyback", bps: 1_500 }]),
     { kind: "ok", value: { accumulationBps: 6_000, creatorClaimBps: 4_000, previewBps: 4_000 } });
   // A selected mechanism at zero is a valid choice, not a missing one.
   assert.deepEqual(feeMixSplit([{ id: "acc", bps: 0 }, { id: "creator", bps: 10_000 }]),
@@ -43,17 +43,17 @@ test("toggling adds a mechanism with the unassigned share and removing one leave
   const removed = toggleFeeMechanism(DEFAULT_FEE_MIX, "creator");
   assert.deepEqual(removed, [{ id: "acc", bps: 7_000 }]);
   assert.deepEqual(feeMixSplit(removed).kind, "error");
-  assert.deepEqual(toggleFeeMechanism(removed, "hyperliquid"), [{ id: "acc", bps: 7_000 }, { id: "hyperliquid", bps: 3_000 }]);
+  assert.deepEqual(toggleFeeMechanism(removed, "avantis"), [{ id: "acc", bps: 7_000 }, { id: "avantis", bps: 3_000 }]);
   assert.deepEqual(toggleFeeMechanism(DEFAULT_FEE_MIX, "buyback"), [...DEFAULT_FEE_MIX, { id: "buyback", bps: 0 }]);
 });
 
 test("example amounts keep the contract's accumulation and divide the creator claim exactly by weight", () => {
-  const mix = [{ id: "acc", bps: 4_000 }, { id: "creator", bps: 3_000 }, { id: "avantis", bps: 2_000 }, { id: "lighter", bps: 1_000 }] as const;
+  const mix = [{ id: "acc", bps: 4_000 }, { id: "creator", bps: 3_000 }, { id: "avantis", bps: 2_000 }, { id: "buyback", bps: 1_000 }] as const;
   const amounts = feeMixAmounts(mix, { accumulation: 720_000n, creator: 1_080_001n });
   assert.equal(amounts.get("acc"), 720_000n);
   assert.equal(amounts.get("creator"), 540_000n);
   assert.equal(amounts.get("avantis"), 360_000n);
-  assert.equal(amounts.get("lighter"), 180_001n);
+  assert.equal(amounts.get("buyback"), 180_001n);
   assert.equal([...amounts.values()].reduce((sum, value) => sum + value, 0n), 1_800_001n);
   assert.equal(feeMixAmounts([{ id: "acc", bps: 10_000 }, { id: "creator", bps: 0 }], { accumulation: 5n, creator: 0n }).has("creator"), false);
 });
@@ -65,13 +65,23 @@ test("stored drafts restore a mix still being filled but drop malformed or contr
     assert.equal(parseFeeMix(value), undefined, JSON.stringify(value));
 });
 
+test("drafts saved with a removed venue are rejected rather than reassigned", () => {
+  for (const id of ["lighter", "hyperliquid", "revvy"]) {
+    for (const version of [5, 6]) {
+      assert.equal(parseFeeMix([{ id, bps: 0 }], version), undefined, id);
+      assert.deepEqual(feeMixSplit([{ id: "acc", bps: 5_000 }, { id, bps: 5_000 }] as never, version),
+        { kind: "error", error: "FEE_MIX_INVALID" });
+    }
+  }
+});
+
 test("the selected deployment determines preview, allocation and unsupported mechanisms", () => {
   for (const id of ["acc", "creator"] as const) {
     assert.equal(feeMechanismStatus(id), "live");
     assert.equal(feeMechanismStatus(id, 6), "live");
   }
-  for (const id of ["avantis", "lighter", "hyperliquid", "buyback", "revvy"] as const) {
-    assert.equal(feeMechanismStatus(id, 6), id === "buyback" || id === "revvy" ? "unsupported" : "allocation");
+  for (const id of ["avantis", "buyback"] as const) {
+    assert.equal(feeMechanismStatus(id, 6), id === "buyback" ? "unsupported" : "allocation");
     assert.equal(feeMechanismStatus(id), "preview");
     assert.equal(feeMechanismStatus(id, 5), "preview");
     assert.equal(feeMechanismStatus(id, 2), "unsupported");
@@ -81,26 +91,26 @@ test("the selected deployment determines preview, allocation and unsupported mec
 
 test("allocator reads preserve zero credit and paused balances without inventing a missing amount", () => {
   assert.deepEqual(strategyCreditState("avantis", 5, "loading"), { status: "unsupported" });
-  assert.deepEqual(strategyCreditState("revvy", 6, "loading"), { status: "unsupported" });
-  assert.deepEqual(strategyCreditState("lighter", 6, "loading"), { status: "loading" });
-  assert.deepEqual(strategyCreditState("lighter", 6, { idle: 0n, paused: false }), { status: "available", idle: 0n });
-  assert.deepEqual(strategyCreditState("hyperliquid", 6, { idle: 32n, paused: true }), { status: "paused", idle: 32n });
+  assert.deepEqual(strategyCreditState("buyback", 6, "loading"), { status: "unsupported" });
+  assert.deepEqual(strategyCreditState("avantis", 6, "loading"), { status: "loading" });
+  assert.deepEqual(strategyCreditState("avantis", 6, { idle: 0n, paused: false }), { status: "available", idle: 0n });
+  assert.deepEqual(strategyCreditState("avantis", 6, { idle: 32n, paused: true }), { status: "paused", idle: 32n });
   for (const read of ["unavailable", { idle: undefined, paused: false }, { idle: "0", paused: true },
     { idle: -1n, paused: false }, { idle: 1n, paused: undefined }] as const)
     assert.deepEqual(strategyCreditState("avantis", 6, read), { status: "unavailable" });
 });
 
 test("V6 canonicalizes a complete mix and displays the quoted credits without dividing the creator fee again", () => {
-  const mix = [{ id: "hyperliquid", bps: 1_500 }, { id: "avantis", bps: 2_000 }, { id: "lighter", bps: 1_500 },
-    { id: "creator", bps: 1_000 }, { id: "acc", bps: 4_000 }] as const;
-  const weights = [4_000, 1_000, 2_000, 1_500, 1_500] as const;
+  const mix = [{ id: "avantis", bps: 5_000 }, { id: "creator", bps: 1_000 }, { id: "acc", bps: 4_000 }] as const;
+  // Reserved legacy V6 slots stay zero.
+  const weights = [4_000, 1_000, 5_000, 0, 0] as const;
   const quote = strategyFeeQuote(4_999_899n, 2_000_000n, weights);
   for (const selection of [mix, [...mix].reverse()]) {
     assert.deepEqual(feeMixSplit(selection, 6), {
       kind: "ok", value: { accumulationBps: 4_000, creatorClaimBps: 1_000, previewBps: 0, weights },
     });
     assert.deepEqual(Object.fromEntries(feeMixAmounts(selection, quote)), {
-      acc: 30_000n, creator: 7_499n, avantis: 14_999n, lighter: 11_249n, hyperliquid: 11_252n,
+      acc: 30_000n, creator: 7_499n, avantis: 37_500n,
     });
   }
   const exit = strategyFeeQuote(5_000_000n, 2_000_000n, [4_000, 0, 6_000, 0, 0], true);
@@ -128,7 +138,7 @@ test("the wizard's versioned storage key restores its own draft and rejects conf
   });
   const v5 = LAUNCH_DRAFT + ":test:vault-v5";
   const v6 = LAUNCH_DRAFT + ":test:vault-v6";
-  const form = { picks: [], buyTax: "2", sellTax: "3", feeMix: [{ id: "lighter", bps: 10_000 }] };
+  const form = { picks: [], buyTax: "2", sellTax: "3", feeMix: [{ id: "avantis", bps: 10_000 }] };
   const drafts = new Map([[v5, JSON.stringify({ form })], [v6, JSON.stringify({ form })]]);
   Reflect.set(globalThis, "window", { localStorage: { getItem: (key: string) => drafts.get(key) ?? null } });
   assert.deepEqual(readLaunchDraft(v5)?.form.feeMix, form.feeMix);
@@ -170,12 +180,13 @@ test("V6 draft storage pressure never substitutes a launch without its identity 
 });
 
 test("V6 preserves a work in progress but malformed draft fees cannot fall back to launch defaults", () => {
-  const partial = [{ id: "lighter", bps: 4_000 }];
+  const partial = [{ id: "avantis", bps: 4_000 }];
   const restore = (feeMix: unknown) => restoreLaunchDraft({
     executionVersion: 6, form: { picks: [], buyTax: "1", sellTax: "10", feeMix },
   }, 6)?.form;
   assert.deepEqual(restore(partial)?.feeMix, partial);
-  for (const mix of [partial, undefined, [null], [{ id: "hlp", bps: 10_000 }], [{ id: "revvy", bps: 10_000 }],
+  for (const mix of [partial, undefined, [null], [{ id: "hlp", bps: 10_000 }], [{ id: "buyback", bps: 10_000 }],
+    [{ id: "lighter", bps: 10_000 }], [{ id: "hyperliquid", bps: 10_000 }], [{ id: "revvy", bps: 10_000 }],
     [{ id: "avantis", bps: 1 }, { id: "avantis", bps: 9_999 }], [{ id: "acc", bps: 10_001 }]]) {
     assert.equal(vaultFeeInput({ ...VAULT_FEE_DEFAULTS, ...restore(mix) }, 6).kind, "error");
   }

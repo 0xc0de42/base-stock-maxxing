@@ -26,7 +26,6 @@ const NAMES = Object.freeze([
   "FusionStrategyVault",
   "FusionFeeAllocator",
   "AvantisStrategy",
-  "CctpUsdcDispatcher",
   "ClankerFeeRecipient",
   "V3TwapGuard",
   "FusionVault",
