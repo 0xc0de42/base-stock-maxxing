@@ -90,12 +90,20 @@ export function OriginalIndexDetail({ client, snapshot, market, account: wallet,
     if (!quote || feesMissing || !account || wrongNetwork || lock.current) return;
     lock.current = true; setBusy(true); setError("");
     try {
-      const active = await session();
-      if (active.account.toLowerCase() !== quote.binding.account.toLowerCase()) throw new Error("Wallet changed. Review this action again.");
-      await client.execute(quote, await signer(), setProgress, active.isCurrent);
-      setQuote(undefined); await onConfirmed();
-    } catch (e) { setError(errorMessage(e)); setQuote(undefined); }
-    finally { lock.current = false; setBusy(false); }
+      try {
+        const active = await session();
+        if (active.account.toLowerCase() !== quote.binding.account.toLowerCase()) throw new Error("Wallet changed. Review this action again.");
+        await client.execute(quote, await signer(), setProgress, active.isCurrent);
+      } catch (e) {
+        // Not confirmed: clear any stale approval or signing prompt along with the reviewed quote.
+        setProgress(""); setError(errorMessage(e)); setQuote(undefined);
+        return;
+      }
+      // Confirmed: keep the confirmed hash in progress even if the refresh below fails.
+      setQuote(undefined);
+      try { await onConfirmed(); }
+      catch (e) { setError(errorMessage(e)); }
+    } finally { lock.current = false; setBusy(false); }
   };
   const side = mode === "deposit" ? "deposit" : "redeem";
   const copy = feeVault ? FEE_VAULT_COPY : DEPOSIT_COPY;
