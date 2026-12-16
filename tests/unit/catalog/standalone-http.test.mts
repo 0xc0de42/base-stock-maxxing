@@ -60,7 +60,7 @@ test("same-origin proxy retains validated errors and bounds failures without for
   }
 });
 
-test("route checks accept local identities only and report when the verifier is disabled", async t => {
+test("route checks accept local identities only and report when the launch index is missing", async t => {
   const server = createCatalogServer();
   server.listen(0, "127.0.0.1"); await once(server, "listening");
   t.after(() => { server.closeAllConnections(); server.close(); });
@@ -76,5 +76,17 @@ test("route checks accept local identities only and report when the verifier is 
   const response = await post(request);
   assert.equal(response.status, 200);
   assert.equal(response.headers.get("cache-control"), "no-store");
-  assert.deepEqual(await response.json(), { status: "unavailable", reason: "WRONG_DEPLOYMENT" });
+  assert.deepEqual(await response.json(), { status: "unavailable", reason: "INDEX_UNAVAILABLE" });
+});
+
+
+test("an active index without a verifier reports disabled registration separately", async t => {
+  const { startIndexedCatalog } = await import("../../../backend/src/catalog/runtime.ts");
+  t.mock.method(globalThis, "fetch", async () => new Response(null, { status: 503 }));
+  const runtime = await startIndexedCatalog({ CLANKER_INDEX_FILE: ":memory:", CLANKER_BASE_RPC_URL: "http://unused.invalid" });
+  assert.ok(runtime);
+  t.after(() => runtime.stop());
+  const address = "0x" + "1".repeat(40);
+  assert.deepEqual(await runtime.check({ chainId: 31337, factory: address, executor: address, token: address }),
+    { status: "unavailable", reason: "REGISTRATION_DISABLED" });
 });

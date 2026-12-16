@@ -158,6 +158,13 @@
     },
     {
       "file": "aggregation.test",
+      "name": "provider rollback filters fresh and buffered rows, bypassing cached results after a trade",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "aggregation.test",
       "name": "registry adapter pins every contract read, isolates fork identity, and rejects replaced block",
       "nesting": 0,
       "skip": false,
@@ -1012,7 +1019,14 @@
     },
     {
       "file": "indexed-pages.test",
-      "name": "fork discovery skips incompatible hints but preserves newest, name, search and lookup",
+      "name": "fork pagination pins successful probes, rejects a stale cursor, then enumerates the new head exactly once",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "indexed-pages.test",
+      "name": "fork picker joins current probes to verified compatible launches on every listing path",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1257,6 +1271,13 @@
     },
     {
       "file": "route-discovery.test",
+      "name": "probe failures remove a verified token from fork browse, search and lookup until liquidity recovers",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "route-discovery.test",
       "name": "sale failures and zero net proceeds differ from RPC outages, post-fork assets and replaced blocks",
       "nesting": 0,
       "skip": false,
@@ -1278,6 +1299,20 @@
     },
     {
       "file": "route-sweep.test",
+      "name": "cold probes complete in the background and expire even on an unchanged head",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "route-sweep.test",
+      "name": "exact reads reach an old launch immediately and recheck liquidity after trades",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "route-sweep.test",
       "name": "one pending discovery blocks overlapping probes and drains on shutdown",
       "nesting": 0,
       "skip": false,
@@ -1292,7 +1327,7 @@
     },
     {
       "file": "route-sweep.test",
-      "name": "the sweep advances beyond the most recent launch page and bounds the candidate snapshot",
+      "name": "the sweep advances beyond the most recent launch page without dropping earlier successes",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1306,7 +1341,14 @@
     },
     {
       "file": "standalone-http.test",
-      "name": "route checks accept local identities only and report when the verifier is disabled",
+      "name": "an active index without a verifier reports disabled registration separately",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "standalone-http.test",
+      "name": "route checks accept local identities only and report when the launch index is missing",
       "nesting": 0,
       "skip": false,
       "todo": false

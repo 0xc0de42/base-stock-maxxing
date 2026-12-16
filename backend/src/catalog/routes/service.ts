@@ -8,6 +8,7 @@ import type { BlockRef } from "../../../../packages/fusion-read/src/types";
 import { indexedFork, matchesStrategyInstance, isStrategyEndpoint } from "../../assets/indexedFork";
 import { loadDepositDeployment } from "../../assets/deployment";
 import type { ClankerLaunch, IndexResult } from "../indexer/contract";
+import { contractReverted } from "./revert";
 import { discoverRoute } from "./discovery";
 import type { RouteReads } from "./sweep";
 
@@ -59,6 +60,7 @@ export async function localRouteService(env: NodeJS.ProcessEnv, lookup: Lookup, 
   async function valid(blockTag: number) {
     const at = { blockTag };
     if ((await provider.getBlock(manifest.deploymentBlock))?.hash !== pinned?.hash ||
+        (await provider.getBlock(fork.forkBlockNumber))?.hash !== indexedFork.hash ||
         !same(await routes.verifier(at), signer.address)) return false;
     if (manifest.executionVersion === 6) {
       if (!await matchesStrategyInstance(provider, manifest.instance)) return false;
@@ -75,11 +77,34 @@ export async function localRouteService(env: NodeJS.ProcessEnv, lookup: Lookup, 
   // Only share the in-flight, read-only work. The provider, deployment, policy
   // and probe amount are fixed for this service. Registration remains interactive.
   const probing = new Map<string, ReturnType<typeof discoverRoute>>();
+  async function checkedRoute(launch: ClankerLaunch, block: BlockRef): ReturnType<typeof discoverRoute> {
+    const candidate = await discoverRoute(provider, launch, block);
+    if (candidate.kind === "error") return candidate;
+    const route = encodeExecutionRoute(candidate.value.route);
+    const at = { blockTag: block.number };
+    const unsupported = { status: "unavailable", reason: "UNSUPPORTED_POOL" } as const;
+    try {
+      const kind: unknown = await routes.assetKind(launch.token, at);
+      if (kind === 0n) {
+        // Let the deployed validator check both directions without sending a transaction.
+        await routes.registerRoute.staticCall(launch.token, launch.factory, route, candidate.value.positionId,
+          block.timestamp + 300, { ...at, from: signer.address });
+      } else {
+        const digest = keccak256(AbiCoder.defaultAbiCoder().encode([ROUTE_TUPLE], [route]));
+        if (await routes.routeDigest(launch.token, at) !== digest) return err(unsupported);
+      }
+      if ((await provider.getBlock(block.number))?.hash !== block.hash)
+        return err({ status: "retry", reason: "BLOCK_REPLACED" });
+      return candidate;
+    } catch (error) {
+      return contractReverted(error) ? err(unsupported) : err(retry);
+    }
+  }
   function probe(launch: ClankerLaunch, block: BlockRef) {
     const key = [block.hash, launch.token, launch.factory, launch.blockHash, launch.logIndex].join(":");
     const active = probing.get(key);
     if (active) return active;
-    const discovery = discoverRoute(provider, launch, block).finally(() => probing.delete(key));
+    const discovery = checkedRoute(launch, block).finally(() => probing.delete(key));
     probing.set(key, discovery);
     return discovery;
   }
@@ -92,7 +117,7 @@ export async function localRouteService(env: NodeJS.ProcessEnv, lookup: Lookup, 
         return err({ status: "retry", reason: "BLOCK_REPLACED" });
       return ok({ number: current.number, hash: current.hash, timestamp: current.timestamp });
     } catch (error) {
-      if (error instanceof StrategyWiringError || isError(error, "BAD_DATA") || isError(error, "CALL_EXCEPTION"))
+      if (error instanceof StrategyWiringError || isError(error, "BAD_DATA") || contractReverted(error))
         return err(wrong);
       return err(retry);
     }
@@ -109,12 +134,14 @@ export async function localRouteService(env: NodeJS.ProcessEnv, lookup: Lookup, 
     throw new Error("Invalid local route deployment.");
   }
   async function verify(token: string, block: BlockRef): Promise<RouteStatus> {
-    if (await routes.assetKind(token, { blockTag: block.number }) !== 0n) {
+    const kind: unknown = await routes.assetKind(token, { blockTag: block.number });
+    if (kind === 1n) {
       if ((await provider.getBlock(block.number))?.hash !== block.hash) return { status: "retry", reason: "BLOCK_REPLACED" };
       return { status: "ready", block: block.number, hash: block.hash };
     }
     const result = await lookup(token);
-    if (result.kind === "error") return retry;
+    if (result.kind === "error") return result.error.code === "INDEXING"
+      ? { status: "retry", reason: "INDEXING" } : retry;
     if (result.value.kind === "none") return { status: "unavailable", reason: "NO_LAUNCH" };
     const launch = result.value.value;
     if (launch.chainId !== 8453 || !same(launch.token, token)) return wrong;
@@ -124,13 +151,19 @@ export async function localRouteService(env: NodeJS.ProcessEnv, lookup: Lookup, 
     if (candidate.kind === "error") return candidate.error;
     const route = encodeExecutionRoute(candidate.value.route);
     const digest = keccak256(AbiCoder.defaultAbiCoder().encode([ROUTE_TUPLE], [route]));
+    if (kind !== 0n) {
+      if ((await provider.getBlock("latest"))?.hash !== block.hash) return { status: "retry", reason: "BLOCK_REPLACED" };
+      return { status: "ready", block: block.number, hash: block.hash };
+    }
     const submit = writes.then(async (): Promise<RouteStatus> => {
       const latest = await reads.head();
       if (latest.kind === "error") return latest.error;
-      if (stopped || (await provider.getBlock(block.number))?.hash !== block.hash)
+      if (stopped || latest.value.hash !== block.hash)
         return { status: "retry", reason: "BLOCK_REPLACED" };
       const fresh = await lookup(token);
-      if (fresh.kind === "error" || fresh.value.kind !== "some" || fresh.value.value.blockHash !== launch.blockHash)
+      if (fresh.kind === "error" || fresh.value.kind !== "some" || fresh.value.value.blockHash !== launch.blockHash ||
+          fresh.value.value.transactionHash !== launch.transactionHash || fresh.value.value.logIndex !== launch.logIndex ||
+          (await provider.getBlock("latest"))?.hash !== block.hash)
         return { status: "retry", reason: "BLOCK_REPLACED" };
       const next = await provider.getBlock("pending");
       if (!next) return retry;
@@ -166,7 +199,7 @@ export async function localRouteService(env: NodeJS.ProcessEnv, lookup: Lookup, 
       const run = verify(token, latest.value).catch((error: unknown): RouteStatus => {
         const code = error && typeof error === "object" && "code" in error ? error.code : "UNKNOWN";
         console.warn("catalog.route.check", token, code);
-        return code === "CALL_EXCEPTION" ? { status: "unavailable", reason: "UNSUPPORTED_POOL" } : retry;
+        return contractReverted(error) ? { status: "unavailable", reason: "UNSUPPORTED_POOL" } : retry;
       }).finally(() => pending.delete(key));
       pending.set(key, run);
       const status = await run;

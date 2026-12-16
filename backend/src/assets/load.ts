@@ -5,12 +5,13 @@ import { ASSET_BUFFER_PAGES, ASSET_PAGE_SIZE, decodeAssetLoadRequest, decodeAsse
   type AssetLoadError, type AssetLoadHttpResponse, type AssetLoadQuery, type AssetLoadResponse, type AssetRow, type AssetSource } from "@fusion/catalog-contracts";
 import type { AssetCollection, CollectionRead, RegistryRequest } from "./collection";
 import { type AssetLaunchIndex, indexedView, type IndexedPages } from "./indexedPages";
+import { eligibleCollection, type CheckedCollection } from "./eligible";
 import { newestRegistration } from "./registry";
 
 export const SNAPSHOT_TTL_MS = 300_000;
 export const SNAPSHOT_LIMIT = 32;
 const sorts = ["interleaved-discovery", "newest", "name"] as const;
-export interface Snapshot { response: Omit<AssetLoadResponse, "pages" | "nextCursor" | "exhausted">; rows: AssetRow[]; cursors: string[]; }
+export interface Snapshot { stillEligible?: () => Promise<boolean>; response: Omit<AssetLoadResponse, "pages" | "nextCursor" | "exhausted">; rows: AssetRow[]; cursors: string[]; }
 const identity = (row: AssetRow) => `${row.identity.chainId}:${row.identity.address.toLowerCase()}`;
 const compare = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
 const bySymbol = (a: AssetRow, b: AssetRow) =>
@@ -24,9 +25,10 @@ export function isTrendingPickerQuery({ view, sort, filters: { sources } }: Asse
 
 function orderedRows({ rows, clankerRanking = [], registrationPositions }: AssetCollection, query: AssetLoadQuery): AssetRow[] {
   const needle = query.filters.search.trim().toLowerCase();
+  const exact = /^0x[0-9a-f]{40}$/.test(needle);
   const selected = rows.filter(row => (query.view !== "discover" || row.classification === "fusion-portfolio") &&
     row.provenance.some(source => query.filters.sources.includes(source)) &&
-    (!needle || [row.identity.address, row.metadata.name, row.metadata.symbol, ...(row.classification === "stock-token" ? ["cstocks"] : [])].some(value => value.toLowerCase().includes(needle))));
+    (exact ? row.identity.address.toLowerCase() === needle : !needle || [row.identity.address, row.metadata.name, row.metadata.symbol, ...(row.classification === "stock-token" ? ["cstocks"] : [])].some(value => value.toLowerCase().includes(needle))));
   if (query.sort === "provider-trending") {
     const byAddress = new Map(selected.filter(row => row.provenance.includes("clanker"))
       .map(row => [row.identity.address.toLowerCase(), row]));
@@ -89,6 +91,7 @@ export interface AssetView {
   sources: AssetLoadResponse["sources"];
   dataRevision: string;
   indexed?: IndexedPages;
+  stillEligible?: () => Promise<boolean>;
 }
 export function invalidData(sources: AssetView["sources"]): AssetLoadError {
   return { code: "ASSETS_UNAVAILABLE", sources: sources.map(source => ({ ...source, status: "unavailable", reason: some("invalid-data") })) };
@@ -98,21 +101,27 @@ export function invalidData(sources: AssetView["sources"]): AssetLoadError {
 export async function readAssetView(read: CollectionRead, query: AssetLoadQuery, reader?: AssetLaunchIndex, registry?: RegistryRequest): Promise<Result<AssetView, AssetLoadError>> {
   const trending = query.sort === "provider-trending";
   if (trending && !isTrendingPickerQuery(query)) return err({ code: "UNSUPPORTED_SORT" });
-  const index = query.view === "picker" && !trending && query.filters.sources.includes("clanker") ? reader : undefined;
+  const picker = query.view === "picker" && query.filters.sources.includes("clanker");
+  let index = picker && !trending ? reader : undefined;
   const collection = await read(query.scope, query.filters.sources, undefined, !!index, registry);
   if (collection.kind === "error") return collection;
-  const { execution, clankerRanking, dataRevision } = collection.value;
-  const sources = query.filters.sources.map(source => collection.value.sources.find(health => health.source === source) ??
+  let data: CheckedCollection = collection.value;
+  if (picker && (data.requiresRouteProbe || (reader && data.execution.kind === "fork"))) {
+    data = await eligibleCollection(data, reader, query.scope.deploymentId, query.filters.search);
+    index = undefined;
+  }
+  const { execution, clankerRanking, dataRevision, stillEligible } = data;
+  const sources = query.filters.sources.map(source => data.sources.find(health => health.source === source) ??
     { source, status: "unavailable" as const, reason: some("integration-missing" as const), fetchedAtMs: none<number>(), enumeration: "unknown" as const, refresh: "idle" as const });
   if (!index && sources.every(s => s.status === "unavailable")) return err({ code: "ASSETS_UNAVAILABLE", sources });
   if (trending && clankerRanking === undefined && sources.some(s => s.source === "clanker" && s.status !== "unavailable"))
     return err({ code: "UNSUPPORTED_SORT" });
   // Keep observations available even if only the canonical launch name matches.
-  const rows = orderedRows(collection.value, index ? { ...query, filters: { ...query.filters, search: "" } } : query);
+  const rows = orderedRows(data, index ? { ...query, filters: { ...query.filters, search: "" } } : query);
   if (new Set(rows.map(identity)).size !== rows.length ||
       rows.some(row => !isDeepStrictEqual(row.execution, execution) || row.identity.chainId !== query.scope.chainId ||
         row.capabilities.deploymentId !== query.scope.deploymentId)) return err(invalidData(sources));
-  const view = { query, execution, dataRevision, rows, sources };
+  const view = { query, execution, dataRevision, rows, sources, stillEligible };
   if (!index) return ok(view);
   const result = indexedView(index, view, collection.value);
   if (result.kind === "ok" || result.error.code !== "ASSETS_UNAVAILABLE" ||
@@ -121,7 +130,7 @@ export async function readAssetView(read: CollectionRead, query: AssetLoadQuery,
   // must instead retry the exact same pinned query when the store recovers.
   const surviving = query.filters.sources.filter(source => source !== "clanker");
   return ok({ ...view, sources: result.error.sources,
-    rows: orderedRows(collection.value, { ...query, filters: { ...query.filters, sources: surviving } }) });
+    rows: orderedRows(data, { ...query, filters: { ...query.filters, sources: surviving } }) });
 }
 
 export function snapshotHeader(view: AssetView, createdAtMs: number): Snapshot["response"] {
@@ -134,11 +143,11 @@ export function snapshotHeader(view: AssetView, createdAtMs: number): Snapshot["
 }
 
 function createSnapshot(view: AssetView, createdAtMs: number): Snapshot {
-  return { rows: structuredClone(view.rows), cursors: Array.from({ length: Math.max(1, Math.ceil(view.rows.length / ASSET_PAGE_SIZE)) }, () => randomUUID()),
+  return { stillEligible: view.stillEligible, rows: structuredClone(view.rows), cursors: Array.from({ length: Math.max(1, Math.ceil(view.rows.length / ASSET_PAGE_SIZE)) }, () => randomUUID()),
     response: snapshotHeader(view, createdAtMs) };
 }
 /** Snapshot membership and observations are immutable; cursors are server-owned random capabilities. */
-export function createAssetLoadService(read: CollectionRead, now: () => number = Date.now) {
+export function createAssetLoadService(read: CollectionRead, now: () => number = Date.now, reader?: AssetLaunchIndex) {
   const snapshots = new Map<string, Snapshot>();
   const pageResponse = (snapshot: Snapshot, start: number, count: number): AssetLoadHttpResponse => {
     const end = Math.min(snapshot.cursors.length, start + count);
@@ -156,9 +165,9 @@ export function createAssetLoadService(read: CollectionRead, now: () => number =
     if (request.kind === "continue") {
       const snapshot = snapshots.get(request.snapshotId);
       const index = snapshot?.cursors.indexOf(request.cursor) ?? -1;
-      return snapshot && index >= 0 ? pageResponse(snapshot, index, 1) : failure({ code: "STALE_CURSOR" });
+      return snapshot && index >= 0 && (!snapshot.stillEligible || await snapshot.stillEligible()) ? pageResponse(snapshot, index, 1) : failure({ code: "STALE_CURSOR" });
     }
-    const view = await readAssetView(scope => read(scope), request.query);
+    const view = await readAssetView(scope => read(scope), request.query, reader?.eligibleRoutes ? reader : undefined);
     if (view.kind === "error") return failure(view.error);
     const snapshot = createSnapshot(view.value, now());
     const { snapshotId, sources } = snapshot.response;

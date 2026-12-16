@@ -76,6 +76,8 @@ test("SQLite preserves explicit gaps and retry counts across restart, commits at
     assert.deepEqual(before.contiguousThrough, some(n-2));
     assert.deepEqual(before.newest, some(n));
     assert.deepEqual(before.lag, some(0));
+    assert.deepEqual(before.coveredRanges, [{ start: firstBlock, end: n - 2 }, { start: n, end: n }]);
+    assert.deepEqual(before.failures, [{ start: n - 1, end: n - 1, reason: "RPC_FAILURE", retryAt: 100 }]);
     assert.deepEqual(success(index.nextRange(1000,n,99)), none());
     assert.deepEqual(success(index.nextRange(1000,n,100)), before.oldestGap);
     success(index.record([], { from: n-1, to: n-1, hash: hash(2) }));
@@ -211,7 +213,7 @@ test("exact discovery shares in-flight hints, ignores unrelated records, respect
   try {
     const lookups = await Promise.all([hints.exact(token.token), hints.exact(token.token)]);
     assert.equal(calls, 1);
-    assert.deepEqual(lookups, [ok(none()), ok(none())]);
+    assert.deepEqual(lookups, [err({ code: "INDEXING" }), err({ code: "INDEXING" })]);
     assert.deepEqual(await hints.exact(token.token), err({ code: "THROTTLED" }));
     assert.deepEqual(await hints.exact(token.token), err({ code: "THROTTLED" }));
     success(index.record([token]));

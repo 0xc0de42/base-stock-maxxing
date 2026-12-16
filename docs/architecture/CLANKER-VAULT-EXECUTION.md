@@ -17,8 +17,20 @@ even before a wallet connects. `POST /api/v1/assets/route-check` accepts
 only `chainId`, `factory`, `executor` and `token` in a JSON body.
 The [response contract](../../packages/catalog-contracts/src/vault-route.ts)
 returns `ready` with a block and hash, `unavailable` with a reason or
-`retry` for temporary failures. Disabled registration returns
-`WRONG_DEPLOYMENT`. Invalid request data returns HTTP 400.
+`retry` for temporary failures. A missing index returns `INDEX_UNAVAILABLE`.
+An exact miss during backfill returns `INDEXING` when the receipt provider
+responds successfully. RPC failures remain retryable. Disabled local
+registration returns `REGISTRATION_DISABLED`. A mismatched deployment
+returns `WRONG_DEPLOYMENT`. Invalid request data returns HTTP 400.
+
+The verifier checks the registered route digest against the launch route
+on repeat requests. Unregistered paths must pass a read-only simulation of
+the deployed registration validator. Unsupported quote addresses return
+`UNSUPPORTED_CURRENCY`, including native ETH. A V4 locker reporting a
+consistent but unapproved hook returns `UNSUPPORTED_HOOK`. Inconsistent
+factory and locker evidence remains `UNSUPPORTED_POOL`. A transport failure
+with missing revert data can be retried. A reverted reverse quote or zero
+net sale proceeds returns `SALE_FAILED`.
 
 For an unregistered token the backend checks Base launch evidence, the
 local fork pin and token code. It derives the original V3 or V4 pool and

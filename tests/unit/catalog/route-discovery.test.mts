@@ -1,7 +1,10 @@
+import { createAssetLoadServiceV2 } from "../../../backend/src/assets/loadV2.ts";
+import { openClankerIndex } from "../../../backend/src/catalog/indexer/storage.ts";
+import { startRouteSweep } from "../../../backend/src/catalog/routes/sweep.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Interface, ZeroAddress, getAddress, solidityPacked, toBeHex, type JsonRpcProvider } from "ethers";
-import { err, none, ok, some } from "@fusion/catalog-contracts";
+import { assetDestinationQuery, decodeAssetLoadHttpResponseV2, err, none, ok, some } from "@fusion/catalog-contracts";
 import { discoverRoute } from "../../../backend/src/catalog/routes/discovery.ts";
 import { decodeClankerLaunch } from "../../../backend/src/catalog/indexer/events.ts";
 import { BASE_USDC, BASE_V3_FACTORY, BASKET_WETH, V3_BASKET_QUOTER_ABI, V4_BASKET_QUOTER_ABI } from "../../../packages/fusion-read/src/routeQuotes.ts";
@@ -38,11 +41,11 @@ const v4Abi = new Interface([
   "function extsload(bytes32[]) view returns(bytes32[])",
 ]);
 type Tx = { data: string; to: string; blockTag: number };
-function provider(call: (tx: Tx) => string, replaced = false) {
+function provider(call: (tx: Tx) => string, replaced = false, current = block) {
   let reads = 0;
   return testDouble<JsonRpcProvider>({
     getNetwork: async () => ({chainId: 31337n}),
-    getBlock: async () => replaced && ++reads > 1 ? null : block,
+    getBlock: async () => replaced && ++reads > 1 ? null : current,
     getCode: async () => "0x1234",
     call: async (tx: Tx) => {
       assert.equal(tx.blockTag, block.number);
@@ -51,7 +54,7 @@ function provider(call: (tx: Tx) => string, replaced = false) {
   });
 }
 function v3Fixture(overrides: { liquidity?: bigint; owner?: string; spacing?: bigint; sale?: bigint; buy?: bigint;
-  replaced?: boolean; fail?: "sale" | "network" } = {}) {
+  replaced?: boolean; fail?: "sale" | "network" | "upstream" } = {}, current = block) {
   const quotes: Array<{ method: string; path: string; amount: bigint }> = [];
   const rpc = provider(tx => {
     const call = v3Abi.parseTransaction(tx);
@@ -76,11 +79,14 @@ function v3Fixture(overrides: { liquidity?: bigint; owner?: string; spacing?: bi
         quotes.push({ method: call.name, path: call.args[0], amount: call.args[1] });
         if (call.name === "quoteExactOutput") return respond(overrides.buy ?? 1_010_000n, [], [], 100);
         if (overrides.fail === "sale") throw Object.assign(new Error("reverted"), {code:"CALL_EXCEPTION"});
+        if (overrides.fail === "upstream") throw Object.assign(new Error("missing revert data"), {
+          code: "CALL_EXCEPTION", data: null, info: { error: { code: -32000, message: "upstream timed out" } },
+        });
         if (overrides.fail === "network") throw Object.assign(new Error("offline"), {code:"NETWORK_ERROR"});
         return respond(overrides.sale ?? 990_000n, [], [], 100);
       default: assert.fail("unexpected call " + call.name);
     }
-  }, overrides.replaced);
+  }, overrides.replaced, current);
   return { rpc, quotes };
 }
 
@@ -117,7 +123,8 @@ test("sale failures and zero net proceeds differ from RPC outages, post-fork ass
   for (const rpc of [v3Fixture({ fail: "sale" }).rpc, v3Fixture({ sale: 0n }).rpc, v3Fixture({ sale: 2n }).rpc]) {
     assert.deepEqual(await discoverRoute(rpc, legacy, block), err({status:"unavailable",reason:"SALE_FAILED"}));
   }
-  assert.deepEqual(await discoverRoute(v3Fixture({fail:"network"}).rpc, legacy, block), err({status:"retry",reason:"RPC_FAILURE"}));
+  for (const fail of ["network", "upstream"] as const)
+    assert.deepEqual(await discoverRoute(v3Fixture({fail}).rpc, legacy, block), err({status:"retry",reason:"RPC_FAILURE"}));
   assert.deepEqual(await discoverRoute(v3Fixture({replaced:true}).rpc, legacy, block), err({status:"retry",reason:"BLOCK_REPLACED"}));
   assert.deepEqual(await discoverRoute(v3Fixture().rpc, {...legacy,blockNumber:block.number+1}, block),
     err({status:"unavailable",reason:"NOT_ON_FORK"}));
@@ -127,7 +134,9 @@ test("V4 only accepts the reviewed locker hook and inverts its WETH bridge for a
   const token = getAddress(v4.token);
   const [a,b] = [token,BASKET_WETH].sort((x,y) => BigInt(x) < BigInt(y) ? -1 : 1);
   const quotes: string[][] = [];
-  function locker(registeredHook: string, replaced = false) {
+  function locker(registeredHook: string, replaced = false, bridge = 1n, liquidity = 1n,
+    currency: string = BASKET_WETH, token = getAddress(v4.token)) {
+    const [a,b] = [token,currency].sort((x,y) => BigInt(x) < BigInt(y) ? -1 : 1);
     return provider(tx => {
       const call = v4Abi.parseTransaction(tx);
       assert.ok(call);
@@ -137,7 +146,7 @@ test("V4 only accepts the reviewed locker hook and inverts its WETH bridge for a
         case "deploymentInfoForToken": return respond(token, registeredHook, toBeHex(17,20));
         case "factory": return respond(v4.factory);
         case "tokenRewards": return respond([token, [a,b,0x800000,200,registeredHook], 12, 1, [], [], []]);
-        case "extsload": return respond([1n << 96n,1n,1n << 96n,1n].map(n => toBeHex(n,32)));
+        case "extsload": return respond([1n << 96n,bridge,1n << 96n,liquidity].map(n => toBeHex(n,32)));
         case "poolManager": return respond(BASE_POOL_MANAGER);
         case "quoteExactInput":
         case "quoteExactOutput":
@@ -149,7 +158,18 @@ test("V4 only accepts the reviewed locker hook and inverts its WETH bridge for a
       }
     }, replaced);
   }
-  assert.deepEqual(await discoverRoute(locker(toBeHex(99,20)), v4, block), unsupported);
+  for (const currency of [ZeroAddress, toBeHex(BigInt(BASE_USDC) + 1n,20)]) {
+    assert.deepEqual(await discoverRoute(locker(hook, false, 1n, 1n, currency), v4, block),
+      err({ status: "unavailable", reason: "UNSUPPORTED_CURRENCY" }));
+  }
+  // Historical REGENT launch pools had zero active liquidity despite a live bridge.
+  for (const address of ["0xc000c94ec7c2f2c4e67630d3e701dd7317a06354", "0x84b7f05eb76a86c7277278753a270ad847ad4be4",
+    "0xeff2bb8b77ee77392b37fd977be9679e6da8c09e"]) {
+    assert.deepEqual(await discoverRoute(locker(hook, false, 1n, 0n, BASKET_WETH, getAddress(address)),
+      { ...v4, token: address }, block), illiquid);
+  }
+  assert.deepEqual(await discoverRoute(locker(hook, false, 0n), v4, block), illiquid);
+  assert.deepEqual(await discoverRoute(locker(toBeHex(99,20)), v4, block), err({status:"unavailable",reason:"UNSUPPORTED_HOOK"}));
   assert.deepEqual(await discoverRoute(locker(hook, true), v4, block), err({status:"retry",reason:"BLOCK_REPLACED"}));
   assert.deepEqual(quotes, []);
   assert.deepEqual(await discoverRoute(locker(hook), v4, block), ok({ positionId:0n, route:{kind:"v4",pools:[
@@ -157,4 +177,53 @@ test("V4 only accepts the reviewed locker hook and inverts its WETH bridge for a
     {currency0:a,currency1:b,fee:0x800000,tickSpacing:200,hooks:hook},
   ]}}));
   assert.deepEqual(quotes, [[BASE_USDC,BASKET_WETH],[BASKET_WETH,BASE_USDC]]);
+});
+
+test("probe failures remove a verified token from fork browse, search and lookup until liquidity recovers", async t => {
+  const opened = openClankerIndex(":memory:");
+  assert.equal(opened.kind, "ok");
+  const index = opened.value;
+  const launch = { ...legacy, name: some("Liquidity Test"), symbol: some("LIQ") };
+  assert.equal(index.record([launch]).kind, "ok");
+  const scope = { deploymentId: "fixture", chainId: 8453 };
+  let head = block;
+  let rpc = v3Fixture().rpc;
+  const sweep = startRouteSweep(index.reader, {
+    forkBlock: block.number, busy: () => false, head: async () => ok(head),
+    probe: (entry, local) => discoverRoute(rpc, entry, local),
+  }, error => assert.fail(error.code));
+  t.after(async () => { await sweep.stop(); index.close(); });
+  const service = createAssetLoadServiceV2(async () => ok({
+    execution: { kind: "fork", chainId: 31337, sourceChainId: 8453, instanceId: "fixture",
+      forkBlock: { number: String(block.number - 1), hash: toBeHex(100, 32) } },
+    rows: [], dataRevision: "test", createdAtMs: 1,
+    sources: [{ source: "clanker", status: "healthy", enumeration: "complete", refresh: "idle",
+      fetchedAtMs: some(1), reason: none() }],
+  }), Date.now, undefined, { ...index.reader, eligibleRoutes: (_, hints) => sweep.current(hints) });
+  const query = assetDestinationQuery(scope, "clanker");
+  async function verify(expected: string[]) {
+    for (const search of [token, "LIQ", "Liquidity Test", ""]) {
+      const result = decodeAssetLoadHttpResponseV2(await service({ version: 2, kind: "query",
+        query: { ...query, filters: { ...query.filters, search } } }));
+      assert.equal(result.kind, "ok");
+      assert.equal(result.value.status, 200);
+      assert.equal(result.value.body.kind, "query");
+      assert.deepEqual(result.value.body.snapshot.total, none());
+      assert.deepEqual(result.value.body.snapshot.pages[0].rows.map(row => row.identity.address), expected);
+    }
+    const lookup = decodeAssetLoadHttpResponseV2(await service({ version: 2, kind: "lookup", scope, addresses: [token] }));
+    assert.equal(lookup.kind, "ok");
+    assert.equal(lookup.value.status, 200);
+    assert.equal(lookup.value.body.kind, "lookup");
+    assert.deepEqual(lookup.value.body.rows.map(row => row.identity.address), expected);
+  }
+  await verify([legacy.token]);
+  for (const overrides of [{ liquidity: 0n }, { buy: 4_500_000n }, { fail: "sale" }, { sale: 2n }, { fail: "network" }] as const) {
+    head = { ...block, hash: toBeHex(BigInt(head.hash) + 1n, 32) };
+    rpc = v3Fixture(overrides, head).rpc;
+    await verify([]);
+  }
+  head = block;
+  rpc = v3Fixture().rpc;
+  await verify([legacy.token]);
 });

@@ -79,21 +79,13 @@ stock rotation. Discover retains its Fusion feed. Bootstrap and hydration
 serve three 50-row pages for Discover and one for each picker tab. A
 continuation can request up to three pages.
 
-Clanker orders launches by descending block, transaction index and log index,
-then ascending address. Independently approved deployment identities can
-supplement a backfill. The provider ranking supplies market observations.
-Exact lookup can return an unverified provider candidate while the worker
-checks its receipt. An indexed token with unreadable labels displays its
-address and missing observations remain unavailable.
-
-All rotates through Fusion, Clanker and Stocks. A shared address occupies one
-slot, owned first by Fusion, then Stocks, then Clanker. The row keeps its
-source badges. Each snapshot retains the local rows, their positions and
-provider observations. The backend derives the intervening Clanker offsets
-from these positions and fetches only the requested window from SQLite.
-Queries using explicit name or newest sorting count the indexed rows before
-each local entry. Deep offsets and short substring queries can still require
-a database scan.
+Source-chain inventory queries use descending block, transaction index
+and log index, then ascending address. The backend derives the intervening
+Clanker offsets from local positions and fetches the requested window from
+SQLite. Deep offsets and short substring queries can require a database scan.
+The indexed demo instead materializes the verified subset described below.
+Provider rows supply observations. An indexed token with unreadable labels
+displays its address and missing observations remain unavailable.
 
 The server retains up to 32 snapshots for five minutes. Each pins its source
 membership and database revision. A per-snapshot HMAC authenticates the
@@ -126,12 +118,29 @@ includes the local deployment hash so a replacement deployment invalidates
 previous snapshots. The API gives exact-address searches up to five seconds
 for new receipt evidence. A slower verification can finish in the background.
 
-The route worker probes one launch at a time, waiting two seconds between
-checks. It prioritizes exact lookups and visible rows. The default picker
-places recently successful Clanker candidates first within their source,
-then launches through the Base fork block, then later launches. Explicit
-sorts and Trending keep their own ordering. Each snapshot freezes these ranks.
-The health endpoint reports the candidate count and execution block separately
-from Base history coverage. These read-only checks never register a route.
-The local verifier can send a separate registration transaction on selection.
-Review still simulates the precise basket before the wallet signs.
+The route worker waits two seconds between background probes. Exact
+lookups, provider hints and search matches can move a launch up the queue.
+A search can wait up to three seconds for up to three foreground probes.
+Slower probes finish in the background. Pending results are omitted, so
+an empty partial response can acquire matches on refresh.
+
+The fork picker joins fresh successes to compatible indexed launches before
+sorting, counting or paging. This includes Trending, approved deployment
+identities, address lookup and the provider rollback picker. The raw SQLite
+launch history remains available even for ineligible tokens. The launch
+must pair directly with canonical Base USDC or WETH. Each pool needs a valid
+price and active liquidity. Both quote directions use the same token amount
+worth 1 USDC at spot, with a maximum 10% vault fee and 1% slippage allowance.
+The buy must fit 5 USDC and the sale must yield positive net USDC. This
+places no additional ceiling on round-trip loss. Selection uses the
+[local registration policy](CLANKER-VAULT-EXECUTION.md#on-demand-registration).
+Review still simulates the actual basket quantities before signing.
+
+Each success expires after two minutes or a head change. A trade requeues
+prior matches while preserving scan progress. A stale continuation returns
+409 so clients can refresh around a surviving anchor. A rewind also
+invalidates older launch revisions. Unified picker totals stay unknown while
+probe coverage is partial, even when launch history is complete. The health
+endpoint reports successful checks and the last checked block separately
+from historical covered ranges, the oldest gap, failures and retry times.
+A zero head lag can coexist with missing history.

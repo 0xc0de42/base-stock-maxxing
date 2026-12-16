@@ -5,9 +5,10 @@ import { createProviderReader, type ProviderRead, type LaunchHint, type Candidat
 import { normalizeCatalog, mergeAssets, qualifyFreshness, markStale, expireFusionObservations } from "./normalize";
 import type { FusionRead, FusionReadError, FusionCollection } from "./fusion";
 import type { RegistrationPositions } from "./registry";
-export interface AssetCollection { approvedClankerAddresses?: string[]; launchHints?: LaunchHint[]; clankerRanking?: string[]; registrationPositions?: RegistrationPositions; dataRevision: string; rows: AssetRow[]; sources: AssetSourceHealth[]; createdAtMs: number; execution: ExecutionContext; }
+export interface AssetCollection { requiresRouteProbe?: boolean; approvedClankerAddresses?: string[]; launchHints?: LaunchHint[]; clankerRanking?: string[]; registrationPositions?: RegistrationPositions; dataRevision: string; rows: AssetRow[]; sources: AssetSourceHealth[]; createdAtMs: number; execution: ExecutionContext; }
 export interface CollectionDeployment { deploymentId: string; chainId: 8453; execution: ExecutionContext; fusion: FusionRead;
   fusionFreshnessMs?: number; validateFusion?: (collection: FusionCollection, requireHead?: boolean) => Promise<boolean>;
+  requiresRouteProbe?: boolean;
   approvedClanker?: (address?: string) => Promise<AssetRow[]>; }
 export interface RegistryRequest { requireHead?: boolean; visible?: readonly string[] }
 export type CollectionRead = (scope: AssetLoadQuery["scope"], sources?: AssetSource[], addresses?: string[], allowMissingClanker?: boolean, registry?: RegistryRequest) => Promise<Result<AssetCollection, AssetLoadError>>;
@@ -171,7 +172,7 @@ export function createAssetCollection(deployments: readonly CollectionDeployment
     // A source heartbeat advances health metadata independently of row observations.
     const health = sources.map(({ fetchedAtMs, ...state }) => state);
     const dataRevision = createHash("sha256").update(JSON.stringify({ scope, execution, rows: normalized, health, clankerRanking })).digest("hex");
-    const value: AssetCollection = { approvedClankerAddresses: parts.flatMap(s => s.approvedClankerAddresses ?? []), clankerRanking, registrationPositions, dataRevision, rows: normalized, sources, createdAtMs: now(), execution };
+    const value: AssetCollection = { requiresRouteProbe: deployment.requiresRouteProbe, approvedClankerAddresses: parts.flatMap(s => s.approvedClankerAddresses ?? []), clankerRanking, registrationPositions, dataRevision, rows: normalized, sources, createdAtMs: now(), execution };
     if (keys) {
       value.rows.sort((a, b) => keys.indexOf(a.identity.address.toLowerCase()) - keys.indexOf(b.identity.address.toLowerCase()));
       const hints = parts.flatMap(slice => slice.launchHints ?? []).filter(h => keys.includes(h.token.toLowerCase()));

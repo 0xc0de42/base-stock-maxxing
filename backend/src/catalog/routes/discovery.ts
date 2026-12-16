@@ -1,4 +1,5 @@
-import { Contract, isAddress, isCallException, ZeroAddress, type JsonRpcProvider } from "ethers";
+import { contractReverted } from "./revert";
+import { Contract, isAddress, ZeroAddress, type JsonRpcProvider } from "ethers";
 import { err, ok, uint256Schema, type Result, type RouteStatus } from "@fusion/catalog-contracts";
 import { BASE_CLANKER_DEPLOYMENTS } from "../../../../packages/catalog-domain/src/clanker-deployments";
 import {
@@ -40,7 +41,8 @@ const sorted = (a: Address, b: Address) => BigInt(a) < BigInt(b) ? [a, b] : [b, 
 function quoteCurrency(token: Address, currency0: Address, currency1: Address): Discovery<Address> {
   if (BigInt(currency0) >= BigInt(currency1)) return unsupported;
   const other = token === currency0 ? currency1 : token === currency1 ? currency0 : undefined;
-  return other === BASE_USDC || other === BASKET_WETH ? ok(other) : unsupported;
+  if (!other) return unsupported;
+  return other === BASE_USDC || other === BASKET_WETH ? ok(other) : unavailable("UNSUPPORTED_CURRENCY");
 }
 
 async function v3Leg(provider: JsonRpcProvider, input: Address, output: Address, fee: number,
@@ -108,7 +110,8 @@ async function v4Candidate(provider: JsonRpcProvider, version: "v4" | "v5", toke
     const locker = await registeredV4Pool(provider, token, block);
     if (!locker) return unsupported;
     key = await locker();
-    if (key.hooks !== V4_HOOK || key.fee !== 0x800000 || key.tickSpacing <= 0 || key.tickSpacing > 32767) return unsupported;
+    if (key.hooks !== V4_HOOK) return unavailable("UNSUPPORTED_HOOK");
+    if (key.fee !== 0x800000 || key.tickSpacing <= 0 || key.tickSpacing > 32767) return unsupported;
   }
   const quote = quoteCurrency(token, key.currency0, key.currency1);
   if (quote.kind === "error") return quote;
@@ -154,7 +157,7 @@ async function verifyQuotes(provider: JsonRpcProvider, token: Address, { route, 
     if (typeof proceeds !== "bigint" || proceeds * 90n / 100n * 99n / 100n <= 0n) return unavailable("SALE_FAILED");
     return ok({ route, positionId });
   } catch (error) {
-    if (isCallException(error)) return unavailable("SALE_FAILED");
+    if (contractReverted(error)) return unavailable("SALE_FAILED");
     throw error;
   }
 }
@@ -185,12 +188,12 @@ export async function discoverRoute(provider: JsonRpcProvider, launch: ClankerLa
           case "INVALID_QUOTE": return illiquid;
         }
       }
-      if (isCallException(error)) return illiquid;
+      if (contractReverted(error)) return illiquid;
       throw error;
     });
     return (await provider.getBlock(block.number))?.hash === block.hash ? result : replaced;
   } catch (error) {
-    if (error instanceof InvalidRegistration || isCallException(error)) return unsupported;
+    if (error instanceof InvalidRegistration || contractReverted(error)) return unsupported;
     return err({ status: "retry", reason: "RPC_FAILURE" });
   }
 }

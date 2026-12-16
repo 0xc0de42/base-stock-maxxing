@@ -227,7 +227,7 @@ test("V6 route admission checks the selected factory, instance and head before s
   assert.equal(lookups, 1);
   state.clankerKind = 2n;
   state.headHash = toBeHex(12, 32);
-  assert.deepEqual(await service.check(request), { status: "ready", block: head, hash: state.headHash });
+  assert.deepEqual(await service.check(request), { status: "unavailable", reason: "NO_LAUNCH" });
   state.factoryVersion = 5n;
   assert.deepEqual(await service.check(request), wrong);
   state.factoryVersion = 6n;

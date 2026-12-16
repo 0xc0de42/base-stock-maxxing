@@ -1,7 +1,7 @@
 import { addressSchema, err, hashSchema, none, ok, some, type Option, type Result } from "@fusion/catalog-contracts";
 import { z } from "zod";
 import { decodeClankerIdentity } from "../../../packages/catalog-domain/src/identity";
-import type { ClankerIndex, ClankerLaunch, IndexError } from "./indexer/contract";
+import type { ClankerIndex, ClankerLaunch, IndexError, IndexResult } from "./indexer/contract";
 import { ingestClankerReceipts } from "./indexer/worker";
 
 const page = z.object({
@@ -73,7 +73,14 @@ export function priorityLaunches(index: ClankerIndex, rpc: string, fetcher: type
     const active = pending.get(token);
     if (active) return active;
     if (pending.size >= 4) return err({ code: "THROTTLED" });
-    const task = ingest({ kind: "exact", token }).then(result => result.kind === "error" ? result : lookup(token))
+    const task = ingest({ kind: "exact", token }).then((result): IndexResult<Option<ClankerLaunch>> => {
+      if (result.kind === "error") return result;
+      const found = lookup(token);
+      if (found.kind === "error" || found.value.kind === "some") return found;
+      const status = index.reader.status();
+      if (status.kind === "error") return status;
+      return status.value.complete ? found : err({ code: "INDEXING" });
+    })
       .finally(() => pending.delete(token));
     pending.set(token, task);
     return task;

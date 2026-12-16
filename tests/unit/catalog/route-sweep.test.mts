@@ -78,7 +78,7 @@ test("only successful probes are promoted, transient retries back off and expire
   await f.tick(30_000);
   assert.deepEqual(f.probes, [3, 2, 1, 3, 3].map(token));
   f.reads.busy = () => true;
-  await f.tick(60_000);
+  await f.tick(120_000);
   assert.deepEqual(f.candidates().addresses, []);
   f.reads.busy = () => false;
   await f.tick(60_000);
@@ -127,10 +127,42 @@ test("one pending discovery blocks overlapping probes and drains on shutdown", a
   assert.deepEqual(f.candidates(), { block: none(), addresses: [] });
 });
 
-test("the sweep advances beyond the most recent launch page and bounds the candidate snapshot", async t => {
+test("the sweep advances beyond the most recent launch page without dropping earlier successes", async t => {
   const f = fixture(t, 52);
   success(f.index.record(Array.from({ length: 100 }, (_, i) => ({ ...launch(i + 100), blockNumber: indexedFork.number + 1 }))));
   for (let i = 0; i < 52; i++) await f.tick();
   assert.deepEqual(f.probes, Array.from({ length: 52 }, (_, i) => token(52 - i)));
-  assert.deepEqual(f.candidates().addresses, Array.from({ length: 50 }, (_, i) => token(i + 1)));
+  assert.deepEqual(f.candidates().addresses, Array.from({ length: 52 }, (_, i) => token(i + 1)));
+});
+
+
+test("exact reads reach an old launch immediately and recheck liquidity after trades", async t => {
+  const f = fixture(t, 350);
+  let current = block;
+  f.reads.head = async () => ok(current);
+  const lookup = () => f.current([token(1)]);
+  assert.deepEqual((await lookup()).addresses, [token(1)]);
+  current = { ...block, number: block.number + 1, hash: toBeHex(2, 32) };
+  f.reads.probe = async () => err({ status: "unavailable", reason: "INSUFFICIENT_LIQUIDITY" });
+  assert.deepEqual((await lookup()).addresses, []);
+  current = { ...block, number: block.number + 2, hash: toBeHex(3, 32) };
+  f.reads.probe = async () => ok(undefined);
+  assert.deepEqual((await lookup()).addresses, [token(1)]);
+});
+
+test("cold probes complete in the background and expire even on an unchanged head", async t => {
+  const f = fixture(t, 1);
+  let release = () => {};
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  f.reads.probe = async () => { await gate; return ok(undefined); };
+  const lookup = f.current([token(1)]);
+  await setImmediate();
+  f.reads.busy = () => true;
+  await f.tick(3000);
+  assert.deepEqual((await lookup).addresses, []);
+  release();
+  await setImmediate();
+  assert.deepEqual((await f.current()).addresses, [token(1)]);
+  await f.tick(120_000);
+  assert.deepEqual((await f.current()).addresses, []);
 });

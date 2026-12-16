@@ -4,6 +4,7 @@ import {
   type AssetSourceHealth, type ExecutionContext, type Result,
 } from "@fusion/catalog-contracts";
 import type { ClankerLaunch, ClankerReader, IndexError, IndexStatus, LaunchFilter } from "../catalog/indexer/contract";
+import type { RouteCandidates } from "../catalog/routes/sweep";
 import type { AssetCollection } from "./collection";
 import type { AssetView } from "./load";
 import { missing } from "./normalize";
@@ -11,6 +12,7 @@ import { missing } from "./normalize";
 type Read<T> = Result<T, AssetLoadError>;
 /** Execution hints influence default discovery only. They never confer eligibility. */
 export interface AssetLaunchIndex extends ClankerReader {
+  eligibleRoutes?(deploymentId: string, hints?: readonly string[]): Promise<RouteCandidates>;
   preferredAddresses?(deploymentId: string): readonly string[];
   prioritizeRoutes?(addresses: readonly string[], deploymentId: string): void;
 }
@@ -47,14 +49,14 @@ function withBadge(row: AssetRow): AssetRow {
 }
 
 /** The source launch can rule out fork compatibility, never prove executable code or liquidity. */
-function compatibleLaunch(launch: ClankerLaunch, execution: ExecutionContext): boolean {
+export function compatibleLaunch(launch: ClankerLaunch, execution: ExecutionContext): boolean {
   if (execution.kind !== "fork") return true;
   const fork = BigInt(execution.forkBlock.number);
   return BigInt(launch.blockNumber) < fork || (BigInt(launch.blockNumber) === fork &&
     launch.blockHash.toLowerCase() === execution.forkBlock.hash.toLowerCase());
 }
 
-function identity(launch: ClankerLaunch, execution: ExecutionContext, deploymentId: string, observation?: AssetRow): AssetRow {
+export function identity(launch: ClankerLaunch, execution: ExecutionContext, deploymentId: string, observation?: AssetRow): AssetRow {
   if (observation && observation.classification !== "token") return withBadge(observation);
   const { token, name, symbol } = launch;
   const metadata = {

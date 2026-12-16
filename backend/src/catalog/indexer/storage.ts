@@ -148,6 +148,10 @@ function repository(db: DatabaseSync): ClankerIndex {
         const gapEnd = next ? Number(next.start)-1 : target;
         return ok({ revision: Number(s?.revision), total: Number(db.prepare("SELECT count(DISTINCT token) n FROM launches").get()?.n),
           retries: Number(s?.retries), failedRanges: Number(db.prepare("SELECT count(*) n FROM failures").get()?.n),
+          coveredRanges: db.prepare("SELECT start,end FROM coverage ORDER BY start").all()
+            .map(row => ({ start: Number(row.start), end: Number(row.end) })),
+          failures: db.prepare("SELECT * FROM failures ORDER BY start").all()
+            .map(row => ({ start: Number(row.start), end: Number(row.end), reason: String(row.reason), retryAt: Number(row.retryAt) })),
           complete, target: optional(target), newest: optional(newest), contiguousThrough: optional(through),
           oldestGap: complete || gapEnd === null || gapEnd < gapStart ? none() : some({from: gapStart, to: gapEnd}),
           lag: target === null || newest === null ? none() : some(Math.max(0,target-newest)) });

@@ -1,3 +1,4 @@
+import type { RouteCandidates } from "./routes/sweep";
 import { parseCatalogQuery } from "../../../packages/catalog-domain/src/query";
 export { parseCatalogQuery } from "../../../packages/catalog-domain/src/query";
 import { createHash, randomUUID } from "node:crypto";
@@ -6,7 +7,7 @@ import { none, some, type CatalogHttpResponse, type CatalogPage, type CatalogQue
 import { createProviderReader, type Candidate, type ProviderRead } from "./providers";
 
 interface SourceState { source: CatalogSource; next: Option<string>; started: boolean; rows: Candidate[]; fetchedAtMs: number; visited: string[] }
-interface Continuation { binding: string; expires: number; sources: SourceState[]; seen: string[]; turn: number }
+interface Continuation { eligible?: RouteCandidates; binding: string; expires: number; sources: SourceState[]; seen: string[]; turn: number }
 interface CachedPage { response: Extract<CatalogHttpResponse, { status: 200 }>; storedAtMs: number }
 const identity = (row: CatalogRow) => `${row.identity.chainId}:${row.identity.address.toLowerCase()}`;
 const binding = (query: CatalogQuery) => JSON.stringify({ ...query, cursor: none() });
@@ -27,7 +28,8 @@ function merge(first: CatalogRow, second: CatalogRow): CatalogRow {
 }
 
 /** Process-local bounded checkpoints preserve overflow and deduplication across opaque pages. */
-export function createCatalogService(read: ProviderRead = createProviderReader(), now: () => number = Date.now) {
+export function createCatalogService(read: ProviderRead = createProviderReader(), now: () => number = Date.now,
+  currentRoutes?: (hints: readonly string[]) => Promise<RouteCandidates>) {
   const continuations = new Map<string, Continuation>();
   const cache = new Map<string, CachedPage>();
   const pending = new Map<string, Promise<CatalogHttpResponse>>();
@@ -83,6 +85,22 @@ export function createCatalogService(read: ProviderRead = createProviderReader()
       }
       return { status: 503, body: { code: "CATALOG_UNAVAILABLE", failedSources: failures } };
     }
+    // The rollback picker uses provider pages. Filter carried overflow as well
+    // as fresh rows and keep page membership pinned to the original checks.
+    let eligible = checkpoint?.eligible;
+    if (currentRoutes && query.sources.includes("clanker")) {
+      const hints = states.filter(s => s.source === "clanker").flatMap(s => s.rows.map(c => c.row.identity.address));
+      const current = await currentRoutes(eligible ? [] : hints);
+      const approved = new Set(current.addresses);
+      if (eligible && (eligible.block.kind === "none" || current.block.kind === "none" ||
+          current.block.value.hash !== eligible.block.value.hash || eligible.addresses.some(token => !approved.has(token))))
+        return { status: 409, body: { code: "STALE_CURSOR" } };
+      eligible ??= current;
+      const allowed = new Set(eligible.block.kind === "some" ? eligible.addresses : []);
+      for (const state of states) {
+        if (state.source === "clanker") state.rows = state.rows.filter(c => allowed.has(c.row.identity.address.toLowerCase()));
+      }
+    }
     const candidates: Candidate[] = [];
     if (query.sort === "interleaved-discovery") {
       const count = Math.max(0, ...states.map(state => state.rows.length));
@@ -110,13 +128,13 @@ export function createCatalogService(read: ProviderRead = createProviderReader()
     // Bound session traversal as well as entry count. A fresh query is required after 10k identities.
     if (hasMore) {
       const cursor = randomUUID();
-      boundedSet(continuations, cursor, { binding: bound, expires: now() + 300_000, sources: states, seen: [...seen], turn: ((checkpoint?.turn ?? 0) + rows.length) % states.length }, 64);
+      boundedSet(continuations, cursor, { eligible, binding: bound, expires: now() + 300_000, sources: states, seen: [...seen], turn: ((checkpoint?.turn ?? 0) + rows.length) % states.length }, 64);
       nextCursor = some(cursor);
     }
     const response: Extract<CatalogHttpResponse, { status: 200 }> = { status: 200, body: { version: 1, resource: "catalog",
       streamId: `catalog:${digest(key)}`, revision: String(++revision), page: { query, rows, nextCursor,
         coverage: failures.length ? "partial" : "complete", sources: coverage.sort((a, b) => a.source.localeCompare(b.source)), freshness: { status: "fresh" } } } };
-    boundedSet(cache, key, { response, storedAtMs: now() }, 128);
+    if (!eligible) boundedSet(cache, key, { response, storedAtMs: now() }, 128);
     return response;
   };
   return async (query: CatalogQuery): Promise<CatalogHttpResponse> => {

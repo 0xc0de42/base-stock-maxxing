@@ -3,6 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { none, ok, err, some, assetRowSchema, assetDestinationQuery, decodeAssetLoadHttpResponseV2, type CatalogRow } from "@fusion/catalog-contracts";
 import { decodeCandidate, type ProviderRead } from "../../../backend/src/catalog/providers.ts";
+import { createCatalogService } from "../../../backend/src/catalog/service.ts";
 import { createAssetCollection } from "../../../backend/src/assets/collection.ts";
 import { createAssetLoadServiceV2 } from "../../../backend/src/assets/loadV2.ts";
 import { normalizeCatalog, decimal, mergeAssets } from "../../../backend/src/assets/normalize.ts";
@@ -640,4 +641,21 @@ test("deposit valuation gives priority to registered visible vaults while rotati
     assert.equal(result.kind, "ok");
     assert.deepEqual(result.value.rows.map(row => row.identity.address.toLowerCase()), [...visible, provider.shares[index]]);
   }
+});
+
+test("provider rollback filters fresh and buffered rows, bypassing cached results after a trade", async () => {
+  const launch = launchCandidate(1);
+  const addresses = [1, 2, 3].map(i => "0x" + String(i).repeat(40));
+  const rows = addresses.map(token => ({ ...launch, row: { ...launch.row, identity: { ...launch.row.identity, address: token } } }));
+  let current = { block: some(block), addresses: addresses.slice(1) };
+  const service = createCatalogService(async () => ok({ rows, fetchedAtMs: 100, next: none() }), Date.now, async () => current);
+  const query = { sources: ["clanker"], search: "", sort: "newest", pageSize: 1, cursor: none<string>() } as const;
+  const first = await service({ ...query, sources: ["clanker"] });
+  assert.equal(first.status, 200);
+  assert.deepEqual(first.body.page.rows.map(row => row.identity.address), [addresses[1]]);
+  current = { block: some({ ...block, hash: "0x" + "ad".repeat(32) }), addresses: [] };
+  assert.equal((await service({ ...query, sources: ["clanker"], cursor: first.body.page.nextCursor })).status, 409);
+  const empty = await service({ ...query, sources: ["clanker"] });
+  assert.equal(empty.status, 200);
+  assert.deepEqual(empty.body.page.rows, []);
 });

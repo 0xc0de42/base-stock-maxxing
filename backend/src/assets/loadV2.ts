@@ -5,6 +5,7 @@ import {
   decodeAssetLoadWireHttpResponseV2, err, none, ok, some, type AssetDestination, type AssetLoadError, type AssetLoadQuery,
   type AssetLoadRequestV2, type AssetLoadWireHttpResponseV2, type AssetLoadWireResponseV2, type AssetRow, type AssetSource, type Result,
 } from "@fusion/catalog-contracts";
+import { eligibleCollection } from "./eligible";
 import type { CollectionRead } from "./collection";
 import { type AssetLaunchIndex, indexedLookup } from "./indexedPages";
 import { failure, readAssetView, SNAPSHOT_TTL_MS } from "./load";
@@ -104,18 +105,20 @@ export function createAssetLoadServiceV2(read: CollectionRead, now: () => number
       return failure({ code: "UNSUPPORTED_DEPLOYMENT" });
     }
     const dictionary: Record<string, AssetRow> = {};
-    const get = (name: AssetDestination): Destination => {
+    const get = async (name: AssetDestination): Promise<Destination> => {
       const result = job.results.get(name);
       if (!result) return { status: "pending" };
       if (result.kind === "error") return { status: "failed", error: result.error };
       const query = assetDestinationQuery(scope, name);
       const snapshot = snapshots.get(result.value.id, query);
-      if (!snapshot) return { status: "failed", error: stale };
+      if (!snapshot || (snapshot.stillEligible && !await snapshot.stillEligible())) return { status: "failed", error: stale };
       const batch = pages(snapshot, 0, ASSET_BOOTSTRAP_PAGES[query.view], dictionary, result.value.sources);
       return batch.kind === "ok" ? { status: "ready", snapshot: batch.value } : { status: "failed", error: batch.error };
     };
-    const destinations = { discover: get("discover"), all: get("all"), trending: get("trending"), clanker: get("clanker"),
-      stocks: get("stocks"), fusion: get("fusion"), selected: { status: "local" as const } };
+    const [discover, all, trending, clanker, stocks, fusion] = await Promise.all([
+      get("discover"), get("all"), get("trending"), get("clanker"), get("stocks"), get("fusion"),
+    ]);
+    const destinations = { discover, all, trending, clanker, stocks, fusion, selected: { status: "local" as const } };
     const pending = job.results.size < ASSET_DESTINATIONS.length;
     // Retain completed jobs only if a hydration token has actually been issued.
     if (pending) job.issued = true;
@@ -136,7 +139,9 @@ export function createAssetLoadServiceV2(read: CollectionRead, now: () => number
       // A just-mined vault can be absent from a still-canonical cached registry.
       const read = await collect(request.scope, undefined, request.addresses, !!index, { requireHead: true });
       if (read.kind === "error") return failure(read.error);
-      const collection = index ? indexedLookup(index, read.value, request.scope.deploymentId, request.addresses) : read;
+      const collection = read.value.requiresRouteProbe || (index && read.value.execution.kind === "fork")
+        ? ok(await eligibleCollection(read.value, index, request.scope.deploymentId, "", request.addresses))
+        : index ? indexedLookup(index, read.value, request.scope.deploymentId, request.addresses) : read;
       if (collection.kind === "error") return failure(collection.error);
       const { rows, sources, execution, launchHints } = collection.value;
       const requested = new Set(request.addresses.map(address => address.toLowerCase()));
@@ -149,6 +154,7 @@ export function createAssetLoadServiceV2(read: CollectionRead, now: () => number
       const snapshot = snapshots.get(request.snapshotId, query);
       if (!snapshot) return failure(stale);
       if (request.kind === "continue") {
+        if (snapshot.stillEligible && !await snapshot.stillEligible()) return failure(stale);
         const start = cursorPage(snapshot, request.cursor);
         if (start.kind === "error") return failure(start.error);
         const batch = pages(snapshot, start.value, request.count, dictionary);

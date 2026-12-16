@@ -59,6 +59,8 @@ test("indexed v2 pages pin 100,000 launches, search past 20,000 and recover a de
   t.after(() => success(db.close()));
   for (let i = 0; i < 100_000; i += 1_000)
     success(db.record(Array.from({ length: 1_000 }, (_, j) => launch(i + j + 1))));
+  const revision = success(db.reader.status()).revision;
+  assert.equal(success(db.reader.lookup(revision, Array.from({ length: 1200 }, (_, i) => address(i + 1)))).length, 1200);
   const source = collection();
   const read: CollectionRead = async () => ok(source);
   const limits: number[] = [];
@@ -219,31 +221,67 @@ test("recent route candidates lead discovery once without overriding explicit so
   assert.deepEqual(search.pages[0].rows.map(row => row.identity.address), [address(2)]);
 });
 
-test("fork discovery skips incompatible hints but preserves newest, name, search and lookup", async t => {
+test("fork picker joins current probes to verified compatible launches on every listing path", async t => {
   const db = success(openClankerIndex(":memory:"));
   t.after(() => success(db.close()));
   success(db.record([launch(1), launch(2), launch(3), launch(4)]));
-  const source = collection();
+  const source = collection([1, 2, 3, 4, 5].map(i => local(i, "clanker")));
   source.execution = { kind: "fork", instanceId: "local", chainId: 31337, sourceChainId: 8453,
     forkBlock: { number: String(launch(3).blockNumber), hash: launch(3).blockHash } };
-  const hints: string[] = [];
+  source.requiresRouteProbe = true;
+  source.rows.forEach(row => { row.execution = source.execution; });
+  source.approvedClankerAddresses = [address(2)];
+  let eligible = [1, 3, 4, 5];
   const service = createAssetLoadServiceV2(async () => ok(source), Date.now, undefined, {
-    ...db.reader, preferredAddresses: () => [address(4), address(1)], prioritizeRoutes: tokens => hints.push(...tokens),
+    ...db.reader, eligibleRoutes: async () => ({ block: some({ number: firstBlock + 10, hash: hash(10) }), addresses: eligible.map(address) }),
   });
-  const discovery = (await first(service, clanker)).pages[0].rows;
-  assert.deepEqual(discovery.map(row => row.identity.address), [1, 3, 2, 4].map(address));
-  assert.deepEqual(discovery.map(row => row.capabilities.status), ["unverified", "unverified", "unverified", "unavailable"]);
+  const trending = assetDestinationQuery(scope, "trending");
+  for (const query of [clanker, all, trending, { ...clanker, sort: "name" as const }]) {
+    const snapshot = await first(service, query);
+    assert.deepEqual(snapshot.total, none());
+    assert.deepEqual(snapshot.pages[0].rows.map(row => row.identity.address), [1, 3].map(address));
+  }
   const newest = (await first(service, { ...clanker, sort: "newest" })).pages[0].rows;
-  assert.deepEqual(newest.map(row => row.identity.address), [4, 3, 2, 1].map(address));
-  const named = (await first(service, { ...clanker, sort: "name" })).pages[0].rows;
-  assert.deepEqual(named.map(row => row.identity.address), [1, 2, 3, 4].map(address));
-  const unavailable = { status: "unavailable", deploymentId: scope.deploymentId, reason: "unsupported-deployment" };
-  assert.deepEqual((await first(service, clanker, "launch 4")).pages[0].rows[0].capabilities, unavailable);
-  const lookup = await load(service, { version: 2, kind: "lookup", scope, addresses: [address(4)] });
+  assert.deepEqual(newest.map(row => row.identity.address), [3, 1].map(address));
+  for (const search of ["launch 2", address(2), address(4), address(5)]) {
+    assert.deepEqual((await first(service, clanker, search)).pages[0].rows, []);
+  }
+  assert.deepEqual((await first(service, clanker, "DUP")).pages[0].rows.map(row => row.identity.address), [1, 3].map(address));
+  const lookup = await load(service, { version: 2, kind: "lookup", scope, addresses: [1,2,3,4,5].map(address) });
   if (lookup.kind !== "lookup") assert.fail();
-  assert.deepEqual(lookup.rows[0].capabilities, unavailable);
-  assert.ok(hints.includes(address(3)));
-  assert.ok(!hints.includes(address(4)));
+  assert.deepEqual(lookup.rows.map(row => row.identity.address), [1, 3].map(address));
+  assert.deepEqual(lookup.launchHints?.map(hint => hint.token).sort(), [1, 3].map(address));
   source.execution.forkBlock.hash = hash(99);
-  assert.deepEqual((await first(service, clanker, "launch 3")).pages[0].rows[0].capabilities, unavailable);
+  assert.deepEqual((await first(service, clanker, "launch 3")).pages[0].rows, []);
+  eligible = [2];
+  assert.deepEqual((await first(service, clanker, address(2))).pages[0].rows.map(row => row.identity.address), [address(2)]);
+  const offline = createAssetLoadServiceV2(async () => ok(source));
+  assert.equal((await offline({ version: 2, kind: "query", query: clanker })).status, 503);
+  assert.deepEqual((await first(offline, all)).pages[0].rows, []);
+});
+
+test("fork pagination pins successful probes, rejects a stale cursor, then enumerates the new head exactly once", async t => {
+  const db = success(openClankerIndex(":memory:"));
+  t.after(() => success(db.close()));
+  const launches = Array.from({ length: 240 }, (_, i) => launch(i + 1));
+  success(db.record(launches));
+  const source = collection();
+  source.execution = { kind: "fork", instanceId: "local", chainId: 31337, sourceChainId: 8453,
+    forkBlock: { number: String(firstBlock + 300), hash: hash(300) } };
+  let head = 301;
+  const addresses = () => launches.filter(l => Number(BigInt(l.token)) % 2 === head % 2).map(l => l.token);
+  const service = createAssetLoadServiceV2(async () => ok(source), Date.now, undefined, {
+    ...db.reader, eligibleRoutes: async () => ({ block: some({ number: firstBlock + head, hash: hash(head) }), addresses: addresses() }),
+  });
+  const old = await first(service, clanker);
+  if (old.nextCursor.kind !== "some") assert.fail();
+  head++;
+  assert.equal((await service({ version: 2, kind: "continue", query: clanker, snapshotId: old.snapshotId,
+    cursor: old.nextCursor.value, count: 3 })).status, 409);
+  const fresh = await first(service, clanker);
+  if (fresh.nextCursor.kind !== "some") assert.fail();
+  const next = await load(service, { version: 2, kind: "continue", query: clanker, snapshotId: fresh.snapshotId,
+    cursor: fresh.nextCursor.value, count: 3 });
+  if (next.kind !== "continue") assert.fail();
+  assert.deepEqual([...fresh.pages, ...next.snapshot.pages].flatMap(page => page.rows.map(row => row.identity.address)), addresses());
 });

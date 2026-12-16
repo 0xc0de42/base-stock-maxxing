@@ -9,7 +9,7 @@ import { FEE_VAULT_FACTORY_ABI, STRATEGY_FACTORY_ABI } from "./abi";
 import { previewBasket } from "./basketPreview";
 import type { IndexClient } from "./client";
 import { vaultFeeConfig, vaultPrincipal } from "./feePolicy";
-import { requestVaultRoute, unavailableReasons } from "./routeCheck";
+import { requestVaultRoute, retryReasons, unavailableReasons } from "./routeCheck";
 import type { IndexRoute } from "./types";
 import { VAULT_FIRST_PURCHASE } from "./vaultFees";
 
@@ -118,7 +118,7 @@ export async function checkIndexBasketEligibility(client: IndexClient, block: Bl
       if (signal.aborted) return snapshotChanged();
       const status = await requestVaultRoute({ chainId: manifest.chainId, factory: manifest.contracts.factory,
         executor: manifest.contracts.executor, token }, signal);
-      if (status.status === "retry") return retry(status.reason);
+      if (status.status === "retry") return retry(retryReasons[status.reason]);
       if (status.status === "unavailable") return unavailable(unavailableReasons[status.reason]);
       const current = await client.block();
       if (current.number < status.block || (await client.provider.getBlock(status.block))?.hash !== status.hash)

@@ -133,7 +133,9 @@ function configuredReader(deployment: ReadDeployment, env: NodeJS.ProcessEnv, in
       : createNativeFusionReader(deployment.manifest, provider, Date.now, deployment.approved, images, storage);
     const approvedClanker = deployment.kind === "deposit" && deployment.manifest.issuanceModel === "clanker-vault"
       ? approvedVaultClankerAssets(deployment.manifest, execution, provider) : undefined;
-    return createAssetCollection([{ deploymentId, chainId: 8453, execution, validateFusion, approvedClanker,
+    const requiresRouteProbe = deployment.kind === "deposit" && deployment.manifest.issuanceModel === "clanker-vault" &&
+      deployment.manifest.routePolicyVersion === 1;
+    return createAssetCollection([{ requiresRouteProbe, deploymentId, chainId: 8453, execution, validateFusion, approvedClanker,
       fusionFreshnessMs: intervalMs + 20_000, fusion: publicRegistry(reader, validateFusion, Date.now, 500, intervalMs) }]);
   };
   const read = manifest.chainId === 8453 ? create({ kind: "source-chain" }) :

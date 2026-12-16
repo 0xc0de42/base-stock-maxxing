@@ -17,7 +17,7 @@ export interface RouteReads {
 
 const batchSize = 32;
 const maxHints = 150;
-const maxCandidates = 50;
+const foregroundBudget = 3_000;
 const lifetime = 120_000;
 const retryDelays = [10_000, 30_000];
 type Observation = { until: number } & ({ kind: "candidate" | "unavailable" } | { kind: "retry"; attempts: number });
@@ -30,6 +30,7 @@ export function startRouteSweep(reader: ClankerReader, reads: RouteReads, report
   const observed = new Map<string, Observation>();
   let head: BlockRef | undefined;
   let revision = 0;
+  let checkedAt = 0;
   let offset = 0;
   let page: ClankerLaunch[] = [];
   let stopped = false;
@@ -53,20 +54,26 @@ export function startRouteSweep(reader: ClankerReader, reads: RouteReads, report
   function candidates(): RouteCandidates {
     if (stopped || !head || !canonical()) return { block: none(), addresses: [] };
     const now = Date.now();
+    if (checkedAt + lifetime <= now) return { block: none(), addresses: [] };
     const addresses = [...observed].filter(([, value]) => value.kind === "candidate" && value.until > now)
-      .slice(-maxCandidates).reverse().map(([token]) => token);
+      .reverse().map(([token]) => token);
     return { block: some({ number: head.number, hash: head.hash }), addresses };
   }
   function prioritize(addresses: readonly string[], priority: "exact" | "visible" = "visible") {
     if (stopped) return;
     const hints = priority === "exact" ? exact : visible;
+    for (const token of hints) if (observed.has(token)) hints.delete(token);
     for (const address of addresses.slice(0, maxHints)) {
       if (hints.size >= maxHints) break;
-      if (addressSchema.safeParse(address).success) hints.add(address.toLowerCase());
+      const token = address.toLowerCase();
+      if ((observed.get(token)?.until ?? 0) <= Date.now() && addressSchema.safeParse(address).success) hints.add(token);
     }
   }
 
   function next(now: number): ClankerLaunch | undefined {
+    for (const [token, value] of observed) {
+      if (value.kind !== "retry" && value.until <= now) observed.delete(token);
+    }
     const due = (token: string) => (observed.get(token)?.until ?? 0) <= now;
     const retries = [...observed].filter(([, entry]) => entry.kind === "retry" && entry.until <= now).map(([token]) => token);
     const hints = [...new Set([...exact, ...retries, ...visible])].filter(due);
@@ -98,8 +105,10 @@ export function startRouteSweep(reader: ClankerReader, reads: RouteReads, report
     }
   }
 
-  async function tick(): Promise<void> {
-    if (reads.busy()) return;
+  // A canonical head hash fixes all pool state. Retain successful checks for
+  // that hash only. Preserve history scan progress and requeue former matches
+  // when a local trade advances the chain.
+  async function refreshHead(): Promise<BlockRef | undefined> {
     const block = await reads.head();
     if (stopped) return;
     if (block.kind === "error") {
@@ -107,21 +116,31 @@ export function startRouteSweep(reader: ClankerReader, reads: RouteReads, report
       report({ code: block.error.reason === "WRONG_DEPLOYMENT" ? "WRONG_CHAIN" : "RPC_FAILURE" });
       return;
     }
-    if (head && (block.value.hash !== head.hash || block.value.number !== head.number || !canonical())) reset();
+    if (head && canonical() && (block.value.hash !== head.hash || block.value.number !== head.number)) {
+      const previous = [...candidates().addresses].reverse();
+      observed.clear();
+      prioritize(previous, "exact");
+    }
+    if (!head) {
+      const status = reader.status();
+      if (status.kind === "error") { report(status.error); return; }
+      revision = status.value.revision;
+    }
+    checkedAt = Date.now();
     head = block.value;
-    if (reads.busy()) return;
-    const launch = next(Date.now());
-    if (!launch) return;
-    const result = await reads.probe(launch, block.value);
-    if (stopped || !head || !canonical()) return;
+    return head;
+  }
+
+  async function inspect(launch: ClankerLaunch, block: BlockRef) {
+    const pinned = revision;
+    const result = await reads.probe(launch, block);
+    if (stopped || head?.hash !== block.hash) return;
+    if (reader.lookup(pinned, []).kind === "error") { canonical(); return; }
     const token = launch.token;
     const prior = observed.get(token);
     const attempts = prior?.kind === "retry" ? prior.attempts : 0;
     observed.delete(token);
-    if (observed.size >= 256) {
-      const oldest = observed.keys().next();
-      if (!oldest.done) observed.delete(oldest.value);
-    }
+
     if (result.kind === "error" && result.error.status === "retry") {
       if (result.error.reason === "BLOCK_REPLACED") { reset(); return; }
       if (attempts < retryDelays.length) {
@@ -130,6 +149,55 @@ export function startRouteSweep(reader: ClankerReader, reads: RouteReads, report
       }
     }
     observed.set(token, { kind: result.kind === "ok" ? "candidate" : "unavailable", until: Date.now() + lifetime });
+  }
+
+  async function tick() {
+    if (reads.busy()) return;
+    const block = await refreshHead();
+    if (!block || reads.busy()) return;
+    const launch = next(Date.now());
+    if (launch) await inspect(launch, block);
+  }
+
+  // Bound foreground work. Broad searches continue in the background. A
+  // concurrent request for the same token shares the service discovery.
+  const foreground = new Map<string, Promise<void>>();
+  async function probeMatches(matches: ClankerLaunch[], block: BlockRef, deadline: number) {
+    for (const launch of matches) {
+      if (Date.now() >= deadline || stopped || reads.busy() || head?.hash !== block.hash) return;
+      if (launch.chainId !== 8453 || launch.blockNumber > reads.forkBlock) continue;
+      const key = block.hash + launch.token;
+      const active = foreground.get(key);
+      if (active) { await active; continue; }
+      if (foreground.size >= 3) return;
+      const task = inspect(launch, block).finally(() => foreground.delete(key));
+      foreground.set(key, task);
+      await task;
+    }
+  }
+  async function current(hints: readonly string[] = []): Promise<RouteCandidates> {
+    const empty = { block: none<BlockRef>(), addresses: [] };
+    const block = await refreshHead();
+    if (!block) return empty;
+    const pending = hints.map(token => token.toLowerCase())
+      .filter(token => (observed.get(token)?.until ?? 0) <= Date.now());
+    if (pending.length) {
+      prioritize(pending);
+      const status = reader.status();
+      if (status.kind === "error") { report(status.error); return empty; }
+      revision = status.value.revision;
+      const matches = reader.lookup(revision, pending.slice(0, 3));
+      if (matches.kind === "error") { report(matches.error); return empty; }
+      let timeout: NodeJS.Timeout | undefined;
+      try {
+        await Promise.race([
+          probeMatches(matches.value, block, Date.now() + foregroundBudget),
+          new Promise<void>(resolve => { timeout = setTimeout(resolve, foregroundBudget); }),
+        ]);
+      } finally { clearTimeout(timeout); }
+      if (head?.hash !== block.hash || !(await refreshHead())) return empty;
+    }
+    return candidates();
   }
 
   function schedule() {
@@ -141,11 +209,11 @@ export function startRouteSweep(reader: ClankerReader, reads: RouteReads, report
   }
   schedule();
   return {
-    candidates, prioritize,
+    candidates, prioritize, current,
     async stop() {
       stopped = true;
       clearTimeout(timer);
-      await active;
+      await Promise.allSettled([active, ...foreground.values()]);
     },
   };
 }

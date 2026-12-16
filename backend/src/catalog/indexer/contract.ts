@@ -18,7 +18,7 @@ export interface ClankerLaunch {
 export type IndexError = {
   code: "STALE_REVISION" | "INVALID_QUERY" | "STORAGE" | "UNKNOWN_FACTORY" | "WRONG_TOPIC" |
     "MALFORMED_EVENT" | "INVALID_RESPONSE" | "WRONG_CHAIN" | "THROTTLED" | "RPC_FAILURE" |
-    "TIMEOUT" | "REORG" | "CONFLICTING_EVENT" | "NO_LAUNCH" | "INCOMPLETE_RECEIPTS" | "UNEXPECTED";
+    "TIMEOUT" | "REORG" | "CONFLICTING_EVENT" | "NO_LAUNCH" | "INDEXING" | "INCOMPLETE_RECEIPTS" | "UNEXPECTED";
 } | { code: "RANGE_LIMIT"; limit: Option<number> };
 export type IndexResult<T> = Result<T, IndexError>;
 export interface BlockRange { from: number; to: number }
@@ -34,6 +34,8 @@ export interface IndexStatus {
   lag: Option<number>;
   retries: number;
   failedRanges: number;
+  coveredRanges: { start: number; end: number }[];
+  failures: { start: number; end: number; reason: string; retryAt: number }[];
 }
 export interface LaunchFilter {
   revision: number;

@@ -7,6 +7,7 @@ import {
 import { snapshotHeader, invalidData, SNAPSHOT_LIMIT, type AssetView, type Snapshot } from "./load";
 
 interface Retained {
+  stillEligible?: () => Promise<boolean>;
   response: Snapshot["response"];
   rows: AssetRow[];
   indexed?: AssetView["indexed"];
@@ -131,7 +132,7 @@ export function createSnapshotStore(now: () => number) {
     const response = snapshotHeader(view, now());
     const oldest = retained.keys().next();
     if (retained.size >= SNAPSHOT_LIMIT && !oldest.done) retained.delete(oldest.value);
-    retained.set(response.snapshotId, { response, rows: structuredClone(view.rows), indexed: view.indexed,
+    retained.set(response.snapshotId, { stillEligible: view.stillEligible, response, rows: structuredClone(view.rows), indexed: view.indexed,
       cursorKey: randomBytes(32), execution: structuredClone(view.execution), orderRevision: order,
       watch: createWatchHistory(view.dataRevision) });
     return ok({ id: response.snapshotId, sources: view.sources });

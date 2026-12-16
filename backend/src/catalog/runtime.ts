@@ -8,6 +8,7 @@ export interface IndexedCatalog {
   reader: ClankerReader;
   prioritize(token: string): Promise<void>;
   check(request: RouteRequest): Promise<RouteStatus>;
+  eligibleRoutes?(deploymentId: string | undefined, hints?: readonly string[]): Promise<RouteCandidates>;
   routeCandidates?(deploymentId?: string): RouteCandidates;
   prioritizeRoutes?(addresses: readonly string[], deploymentId: string): void;
   stop(): Promise<void>;
@@ -56,6 +57,9 @@ export async function startIndexedCatalog(env: NodeJS.ProcessEnv): Promise<Index
   run();
   return {
     reader: index.reader,
+    async eligibleRoutes(deploymentId, hints) {
+      return sweep && (deploymentId === undefined || routes?.deploymentId === deploymentId) ? sweep.current(hints) : { block: none(), addresses: [] };
+    },
     routeCandidates: sweep && (deploymentId => deploymentId === undefined || deploymentId === routes?.deploymentId
       ? sweep.candidates() : { block: none(), addresses: [] }),
     prioritizeRoutes(addresses, deploymentId) {
@@ -68,7 +72,7 @@ export async function startIndexedCatalog(env: NodeJS.ProcessEnv): Promise<Index
       else if (result.value.kind === "some") sweep?.prioritize([result.value.value.token], "exact");
     },
     async check(request) {
-      if (!routes || stopped) return { status: "unavailable", reason: "WRONG_DEPLOYMENT" };
+      if (!routes || stopped) return { status: "unavailable", reason: "REGISTRATION_DISABLED" };
       return routes.check(request);
     },
     async stop() {
