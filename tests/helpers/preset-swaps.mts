@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { Interface, type TransactionReceipt } from "ethers";
+import { Interface, type Log } from "ethers";
 import { transferArgs } from "./event-args.cts";
 import { bigintValue } from "./assert-values.cts";
 
@@ -9,7 +9,7 @@ const erc20 = new Interface(["event Transfer(address indexed from,address indexe
 
 // The showcase uses direct pairs with distinct pools. A V4 Swap reports
 // caller deltas before hooks. The token transfers give the settled cost.
-export function swapFlows(receipt: TransactionReceipt, usdc: string, buy: boolean) {
+export function swapFlows(receipt: { logs: readonly Pick<Log, "address" | "topics" | "data" | "index">[] }, usdc: string, buy: boolean) {
   const transfers = receipt.logs.filter(log => log.topics[0] === erc20.getEvent("Transfer")?.topicHash)
     .map(log => ({ token: log.address, ...transferArgs(erc20, log) }));
   const legs = receipt.logs.flatMap(log => {

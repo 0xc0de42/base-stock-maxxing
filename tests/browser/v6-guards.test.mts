@@ -6,6 +6,7 @@ import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { Interface, getAddress, id, keccak256 } from "ethers";
 import { parseIndexDeployment } from "../../packages/fusion-read/src/indexDeployment.js";
+import { swapFlows } from "../helpers/preset-swaps.mts";
 import { checkConfig, endpoint as presetEndpoint } from "../helpers/preset-fork.mts";
 import { STRATEGY_FACTORY_ABI } from "../../packages/fusion-read/src/indexAbi.js";
 import { feeOracle } from "../../scripts/contracts/strategy-fork-oracle.cts";
@@ -115,4 +116,22 @@ test("the populated wallet guard rejects another deployment or RPC before approv
     assert.throws(() => checkConfig({ ...config, manifest: { ...manifest, contracts } }, manifest), /DEPLOYMENT_MISMATCH/);
   }
   assert.throws(() => checkConfig({ ...config, localWalletRpc: endpoint }, manifest));
+});
+
+test("AX1 economics use actual token transfers and reject missing or duplicate swaps", () => {
+  const abi = new Interface([
+    "event Transfer(address indexed from,address indexed to,uint256 value)",
+    "event Swap(bytes32 indexed id,address indexed sender,int128 amount0,int128 amount1,uint160 sqrtPriceX96,uint128 liquidity,int24 tick,uint24 fee)",
+  ]);
+  const pool = getAddress("0x" + "4".repeat(40));
+  const log = (address: string, index: number, name: string, values: unknown[]) =>
+    ({ address, index, ...abi.encodeEventLog(name, values) });
+  const swap = log(pool, 0, "Swap", [id("test pool"), from, 100n, -200n, 2n ** 96n, 1000n, 0, 500]);
+  const transfers = [log(asset, 1, "Transfer", [from, pool, 203n]), log(to, 2, "Transfer", [pool, from, 100n])];
+  const result = swapFlows({ logs: [swap, ...transfers] }, asset, true);
+  assert.equal(result.total, 203n);
+  assert.equal(result.legs[0].adjustment, 3n);
+  assert.throws(() => swapFlows({ logs: transfers }, asset, true));
+  assert.throws(() => swapFlows({ logs: [swap, swap, ...transfers] }, asset, true));
+  assert.throws(() => swapFlows({ logs: [swap, transfers[0]] }, asset, true));
 });

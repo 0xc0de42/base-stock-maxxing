@@ -77,3 +77,47 @@ and verify it. Preserve the claims and evidence in
 `test-results/preset-browser`, including exact wallet balances,
 screenshots, submitted hashes and receipts. Reconcile any incomplete
 operation against the wallet and canonical receipts before proceeding.
+
+### Static two-wallet proof
+
+Run after the indexed showcase verification and nested exit. Keep this as
+the only writer. The browser uses local public test wallets 18 and 17,
+then 13 and 14 for a separate acceptance recording.
+
+```sh
+node --import ./scripts/register.mjs tests/browser/preset-static.mts review
+node --import ./scripts/register.mjs tests/browser/preset-static.mts trade
+node --import ./scripts/register.mjs tests/browser/preset-static.mts trade acceptance
+```
+
+The default review is read-only. Each trade launches an equal-value AAPLc
+and AX1 portfolio (AXAPPLE or AXCHECK) with a 5 USDC ceiling and 1% entry
+and exit fees. After the protocol share, the creator receives all remaining
+fees. The holder rejects an approval, changes the spend to 3 USDC and lets
+that review expire on the local pending clock (about five minutes). The
+holder then reviews a fresh 2 USDC ceiling. A reload before the wallet
+returns the purchase hash exercises journal recovery. The test checks the
+reconnected position and activity, sells half, then sells the remainder.
+
+Keep both directories printed during the run under
+`test-results/preset-browser/`. The attempt holds the revision, environment,
+stage, result and Chromium recordings. The deployment directory holds the
+reviews, call intents, receipts, launch prices, reconnect evidence and
+settlements. Use `resume` in place of `trade` with the same role selection
+on the same running instance after an interruption. It rechecks mined
+calls before continuing. An approval without a following call or an
+unresolved intent blocks further submission. Reconcile the nonce and
+receipt and preserve the original evidence before any further testing.
+Do not remove deployment claims. Keep the local browser state file private.
+
+All settlement values are raw units. In `prices.json`, weights are ppm and
+unit prices are micro-USDC per whole token. In each settlement, rounding
+is the positive remainder over pre-trade supply for a rounded-up buy or
+rounded-down redemption. The swap adjustment is the difference between
+the pool event and the actual USDC transfer, already included in the
+settled swap amount. The holder difference in `summary.json` counts vault
+fees plus net swap costs once. Approval and execution gas are separate in
+wei. The December 16 archive at Base block 68,001,374 reports 1,980,000
+spent and 1,911,177 returned with one raw unit of each asset retained.
+Its receipt summaries lack the token transfer and Swap logs needed to
+attribute the historical 68,823 difference to individual swaps.
