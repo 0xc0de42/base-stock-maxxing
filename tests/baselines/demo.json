@@ -97,7 +97,7 @@
     },
     {
       "file": "funding.test",
-      "name": "fresh user wallets receive up to one million USDC and keep any excess",
+      "name": "fresh user wallets receive up to one million each of USDC and USDT and keep any excess",
       "nesting": 0,
       "skip": false,
       "todo": false

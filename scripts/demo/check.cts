@@ -58,8 +58,8 @@ async function main() {
     console.log(`Verified funding for ${accounts.length} wallets. ${funded.length} can fund a first purchase.`);
     const additionalWallets = await additionalBalances(provider);
     for (const wallet of additionalWallets) {
-      const { USDC, ETH, WETH } = wallet.balances;
-      console.log(`${wallet.address} · ${USDC} USDC, ${ETH} ETH, ${WETH} WETH · first purchase ${wallet.canFundFirstPurchase ? "ready" : "underfunded"}`);
+      const { USDC, USDT, ETH, WETH } = wallet.balances;
+      console.log(`${wallet.address} · ${USDC} USDC, ${USDT} USDT, ${ETH} ETH, ${WETH} WETH · first purchase ${wallet.canFundFirstPurchase ? "ready" : "underfunded"}`);
     }
     fs.writeFileSync(
       path.join(root, "balances-current.json"),

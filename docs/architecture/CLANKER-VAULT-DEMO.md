@@ -285,9 +285,9 @@ creation or deposit to avoid signing twice. Restore a matching checkpoint
 if the chain and journal disagree.
 
 Fresh presets fund each of the four additional user addresses to at least
-1,000,000 USDC, 100 ETH and 10 WETH on the local fork.
+1,000,000 USDC, 1,000,000 USDT, 100 ETH and 10 WETH on the local fork.
 Bootstrap mints only the USDC shortfall under a temporary allowance,
-then removes the minter.
+then removes the minter. The local L2 bridge mints only the USDT shortfall.
 Account 19 supplies WETH. Existing balances above the targets are preserved.
 Public demo accounts keep their original initial allocation. Resume never
 repeats the grants or replaces amounts spent on trades.
@@ -299,7 +299,7 @@ On a previously upgraded fork the active manifest must name the original
 deposit factory. The existing seed cohort remains in that factory, while
 additional user launches stay visible. Verification checks mint events,
 receipts, supply, artwork, and the shared wallet and app head. It records
-current balances in `/demo/balances-current.json` and reports USDC, ETH,
+current balances in `/demo/balances-current.json` and reports USDC, USDT, ETH,
 WETH and first-purchase readiness for each configured additional wallet.
 
 The launcher recreates the stopped node with the rebuilt image and current

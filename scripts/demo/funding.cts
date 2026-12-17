@@ -147,8 +147,8 @@ async function mintDemoUsdc(
   });
 }
 
-export function additionalUsdcDeficit(balance: bigint, amount: string): bigint {
-  const target = parseUnits(amount, assets.USDC.decimals);
+export function additionalStableDeficit(balance: bigint, amount: string, token: "USDC" | "USDT"): bigint {
+  const target = parseUnits(amount, assets[token].decimals);
   return balance < target ? target - balance : 0n;
 }
 
@@ -273,7 +273,7 @@ export async function fundAdditionalWallets(provider: JsonRpcProvider): Promise<
   const allocations = [];
   for (const { address, usdc: target } of additionalSeedWallets) {
     const before: bigint = await usdc.balanceOf(address);
-    allocations.push({ address, before, amount: additionalUsdcDeficit(before, target) });
+    allocations.push({ address, before, amount: additionalStableDeficit(before, target, "USDC") });
   }
   await mintDemoUsdc(provider, allocations, async tx => {
     const receipt = await (await tx).wait();
@@ -281,6 +281,18 @@ export async function fundAdditionalWallets(provider: JsonRpcProvider): Promise<
   });
   for (const { address, before, amount } of allocations)
     assert.equal(await usdc.balanceOf(address), before + amount);
+  const usdt = new Contract(assets.USDT.address, abi, provider);
+  await authority(provider, await usdt.l2Bridge(), async (bridge) => {
+    const mint = usdt.connect(bridge).getFunction("mint");
+    for (const { address, usdt: target } of additionalSeedWallets) {
+      const before: bigint = await usdt.balanceOf(address);
+      const amount = additionalStableDeficit(before, target, "USDT");
+      if (amount === 0n) continue;
+      const receipt = await (await mint(address, amount)).wait();
+      assert(receipt && receipt.status === 1, "Additional USDT funding failed");
+      assert.equal(await usdt.balanceOf(address), before + amount);
+    }
+  });
   for (const wallet of additionalSeedWallets) {
     const target = parseUnits(wallet.weth, assets.WETH.decimals);
     const before: bigint = await weth.balanceOf(wallet.address);
