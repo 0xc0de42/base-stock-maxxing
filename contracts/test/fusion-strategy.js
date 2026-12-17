@@ -182,6 +182,42 @@ describe('Fusion strategy v6 fee settlement', function () {
     expect(await ledger(control.allocator)).to.deep.equal([0n, 0n, 0n]);
   });
 
+  it('enforces direct and expanded limits independently and rolls back a child sale failure', async function () {
+    const state = await fixture();
+    const { factory, quote, stock, executor, creator, creation } = state;
+    const assets = [stock.target];
+    for (let i = 1; i < 10; i++) {
+      const token = await deploy('FusionTestToken', 'EXTRA' + i, 6);
+      await token.mint(executor.target, cap * 100n);
+      await executor.addAsset(token.target);
+      assets.push(token.target);
+    }
+    const launchLeaf = salt => launch(state, split, { salt: ethers.id(salt), assets, amounts: assets.map(() => 200000n) });
+    const first = await launchLeaf('firstTen');
+    const second = await launchLeaf('secondTen');
+    const pair = [first.vault.target, second.vault.target];
+    const actual = await launch(state, split, {
+      salt: ethers.id('twenty'), assets: pair, amounts: pair.map(() => 10n ** 18n),
+    });
+    expect(await actual.vault.executionLegCount()).to.equal(20n);
+    const before = await quote.balanceOf(creator.address);
+    for (const invalid of [[...assets, quote.target], [...pair, quote.target]]) {
+      const request = { ...creation, assets: invalid, amounts: invalid.map(() => 10000n) };
+      await expect(factory.createPortfolio(request, split)).to.be.revertedWithCustomError(actual.vault, 'InvalidConfiguration');
+      expect(await quote.balanceOf(creator.address)).to.equal(before);
+    }
+    const supply = await actual.vault.totalSupply();
+    const exit = () => actual.vault.redeemQuote(supply, 1, creation.deadline);
+    await executor.setSellDisabled(true);
+    await expect(exit()).to.be.revertedWithCustomError(executor, 'InvalidTrade');
+    expect(await actual.vault.balanceOf(creator.address)).to.equal(supply);
+    expect(await first.vault.balanceOf(actual.vault.target)).to.equal(10n ** 18n);
+    expect(await quote.balanceOf(creator.address)).to.equal(before);
+    await executor.setSellDisabled(false);
+    await exit();
+    expect(await actual.vault.closed()).to.equal(true);
+  });
+
   it('settles nested fee events independently, rejecting a third layer', async function () {
     const state = await fixture();
     const child = await launch(state);

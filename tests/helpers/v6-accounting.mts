@@ -7,6 +7,7 @@ import { transferArgs } from "./event-args.cts";
 import { type BrowserFork } from "./v6-fork.mts";
 import type { receiptOf } from "./v6-journal.mts";
 import type { Review } from "./v6-review.mts";
+import { executionFlows } from "./preset-swaps.mts";
 import { creation } from "./v6-wallet.mts";
 
 const transfers = new Interface(["event Transfer(address indexed from,address indexed to,uint256 value)"]);
@@ -49,7 +50,7 @@ async function portfolio(fork: BrowserFork, address: string, blockTag: number) {
     address, manifest.settlementToken, fixture.operator, fixture.guardian, manifest.routeConfigHash,
   ]);
   const assets = arrayValue(await vault.constituents(at)).map(addressValue);
-  assert(assets.length > 0 && !assets.includes(manifest.settlementToken), "Expected real underlying markets");
+  assert(assets.length > 0 && new Set(assets).size === assets.length, "Expected real underlying markets");
   const weights = await Promise.all([0, 1, 2, 3, 4].map(async i => bigintValue(await allocator.weights(i, at))));
   const [buyRate, sellRate, basket] = arrayValue(await vault.fees(at)).map(bigintValue);
   assert.equal(basket, weights[0]);
@@ -75,17 +76,18 @@ async function ledger(fork: BrowserFork, p: Portfolio, holder: string, blockTag:
       Promise.all([0, 1, 2].map(async i => fresh ? 0n : bigintValue(await allocator.idle(i, at)))),
       cash.balanceOf(address, at), cash.balanceOf(escrow.target, at), cash.balanceOf(allocator.target, at),
     ]);
-  assert.equal(vaultUSDC, basket);
+
   assert.equal(escrowUSDC, totalOwed);
   assert.equal(totalOwed, protocolClaim + creatorClaim);
   assert.equal(allocatorUSDC, idle[0] + idle[1] + idle[2]);
   const holdings = await Promise.all(p.assets.map(async token => {
     const erc20 = new Contract(token, INDEX_ERC20_ABI, rpc);
-    const balance = bigintValue(await erc20.balanceOf(address, at));
+    const balance = bigintValue(await erc20.balanceOf(address, at)) - (token === manifest.settlementToken ? bigintValue(basket) : 0n);
     const collateral = fresh ? 0n : bigintValue(await vault.collateralBalance(token, at));
     assert.equal(balance, collateral);
     return { token, collateral, balance };
   }));
+  assert.equal(vaultUSDC, bigintValue(basket) + (holdings.find(h => h.token === manifest.settlementToken)?.collateral ?? 0n));
   return { supply: bigintValue(supply), shares: bigintValue(shares), cash: bigintValue(basket),
     protocol: bigintValue(protocolClaim), creator: bigintValue(creatorClaim), idle, holdings };
 }
@@ -103,7 +105,7 @@ async function movement(fork: BrowserFork, receipt: TransactionReceipt, p: Portf
   assert.equal(quantity, shares);
   const amounts = arrayValue(raw).map(bigintValue);
   assert.equal(amounts.length, p.assets.length);
-  assert(amounts.every(amount => amount > 0n));
+  assert(amounts.every(amount => buy ? amount > 0n : amount >= 0n));
   const sign = buy ? 1n : -1n;
   assert.equal(transferred(receipt, address, buy ? ZeroAddress : holder, buy ? holder : ZeroAddress), shares);
   assert.equal(after.supply - before.supply, sign * shares);
@@ -198,27 +200,70 @@ export async function verifySettlement(fork: BrowserFork, { receipt, tx }: Await
     assert(avantisIdle > 0n && avantisIdle < thresholds[0]);
     assert.deepEqual(reserved, [0n, 0n]);
   }
-  const leafIndex = p.assets.findIndex(asset => asset === fixture.leaf);
-  const evidence = { hash: receipt.hash, block, blockHash: receipt.blockHash, wallet: { holder, before, after }, direct };
-  if (directOnly) {
-    assert.equal(leafIndex, -1);
-    assert.deepEqual(direct.after.idle, [0n, 0n, 0n]);
-    return evidence;
-  }
-  // The standalone fixture mixes one known child with direct assets. The
-  // populated showcase owns two children and no direct assets.
-  if (fixture.leaf) assert(leafIndex >= 0);
-  else assert.equal(p.assets.length, 2);
-  const indices = fixture.leaf ? [leafIndex] : p.assets.map((_, i) => i);
-  const children = await Promise.all(indices.map(async i => {
-    const leaf = await portfolio(fork, p.assets[i], block);
+  const positions = await Promise.all(p.assets.map(async (asset, i) => ({
+    asset, i, nested: await factory.isVault(asset, at) === true,
+  })));
+  const nested = positions.filter(position => position.nested);
+  assert.equal(nested.length === 0, directOnly);
+  if (fixture.leaf && !directOnly) assert.deepEqual(nested.map(item => item.asset), [fixture.leaf]);
+  const children = await Promise.all(nested.filter(({ i }) => direct.amounts[i] > 0n).map(async ({ asset, i }) => {
+    const leaf = await portfolio(fork, asset, block);
     assert.equal(await leaf.vault.nestingDepth(at), 0n);
     const child = await movement(fork, receipt, leaf, address, direct.amounts[i], buy, false);
+    assert.equal(child.before.shares, direct.before.holdings[i].balance);
     assert.equal(child.after.shares, direct.after.holdings[i].balance);
     return child;
   }));
+  const vaults = [...children, direct];
+  const traded = receipt.logs.filter(log => log.topics[0] === vault.interface.getEvent(buy ? "Deposited" : "Redeemed")?.topicHash);
+  assert.deepEqual(traded.map(log => log.address), vaults.map(item => item.address));
   assert.equal(children.reduce((sum, child) => sum + child.fee.totalFee, 0n), review.childFee);
-  return fixture.leaf ? { ...evidence, child: children[0] } : { ...evidence, children };
+  const evidence = { hash: receipt.hash, block, blockHash: receipt.blockHash, wallet: { holder, before, after }, direct,
+    children, ...(fixture.leaf && children.length === 1 && { child: children[0] }) };
+  return evidence;
+}
+
+export function verifyExecution(receipt: TransactionReceipt, result: Awaited<ReturnType<typeof verifySettlement>>,
+  manifest: BrowserFork["identity"]["manifest"], buy: boolean) {
+  const { direct, children, wallet } = result;
+  const { settlementToken, contracts } = manifest;
+  const expand = (owner: typeof direct, index: number) => ({
+    vault: owner.address, token: owner.holdings[index].token, amount: owner.amounts[index],
+  });
+  const order = direct.holdings.flatMap(({ token }, i) => {
+    const child = children.find(item => item.address === token);
+    return child ? child.holdings.map((_, j) => expand(child, j)) : [expand(direct, i)];
+  }).filter(item => item.amount > 0n);
+  const swaps = executionFlows(receipt, settlementToken, contracts.executor, buy,
+    order.filter(item => item.token !== settlementToken));
+  const deltas = new Map<string, bigint>();
+  for (const log of receipt.logs) {
+    if (log.topics[0] !== transfers.getEvent("Transfer")?.topicHash || log.topics.length !== 3) continue;
+    const { from, to, value } = transferArgs(transfers, log);
+    if (log.address !== settlementToken && log.address !== direct.address) {
+      assert(from !== wallet.holder && to !== wallet.holder, "Unexpected wallet token movement");
+    }
+    if (from === contracts.executor || to === contracts.executor) {
+      const delta = (from === contracts.executor ? -value : 0n) + (to === contracts.executor ? value : 0n);
+      deltas.set(log.address, (deltas.get(log.address) ?? 0n) + delta);
+    }
+  }
+  for (const [token, delta] of deltas) assert.equal(delta, 0n, "Executor retained " + token);
+  const vaults = [direct, ...children];
+  for (const vault of vaults) {
+    const traded = swaps.legs.filter(leg => leg.vault === vault.address).reduce((sum, leg) => sum + leg.usdc, 0n);
+    const held = order.filter(item => item.vault === vault.address && item.token === settlementToken)
+      .reduce((sum, item) => sum + item.amount, 0n);
+    const nested = vault === direct ? children.reduce((sum, child) =>
+      sum + child.gross - (buy ? 0n : child.fee.totalFee), 0n) : 0n;
+    assert.equal(traded + held + nested + vault.cashShare, vault.gross - (buy ? vault.fee.totalFee : 0n));
+  }
+  const fees = vaults.reduce((sum, item) => sum + item.fee.totalFee, 0n);
+  const cash = vaults.reduce((sum, item) => sum + item.cashShare, 0n) +
+    order.filter(item => item.token === settlementToken).reduce((sum, item) => sum + item.amount, 0n);
+  const debit = wallet.before - wallet.after;
+  assert.equal(debit, fees + (buy ? 1n : -1n) * (swaps.total + cash));
+  return { swaps, executorDeltas: Object.fromEntries(deltas), fees, cash, debit, gasWei: receipt.fee };
 }
 
 export async function verifyUnchanged(fork: BrowserFork, control: Awaited<ReturnType<typeof verifySettlement>>, block: number) {

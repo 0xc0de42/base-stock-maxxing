@@ -3,21 +3,23 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync } from "node:fs";
 import { chromium, expect as baseExpect, type Page } from "@playwright/test";
 import { Contract, JsonRpcProvider, getAddress, id, isError } from "ethers";
-import { INDEX_ERC20_ABI, STRATEGY_VAULT_ABI } from "../../packages/fusion-read/src/indexAbi.js";
+import { ALLOCATOR_ABI, INDEX_ERC20_ABI, STRATEGY_VAULT_ABI } from "../../packages/fusion-read/src/indexAbi.js";
 import { save } from "../../scripts/contracts/strategy-journal.mts";
 import { addressValue, arrayValue, bigintValue, recordValue, stringValue } from "../helpers/assert-values.cts";
 import { endpoint, origin, presetFork, type PresetFork } from "../helpers/preset-fork.mts";
-import { swapFlows } from "../helpers/preset-swaps.mts";
-import { verifySettlement } from "../helpers/v6-accounting.mts";
+import { reconnect } from "../helpers/static-recovery.mts";
+import { verifyExecution, verifySettlement } from "../helpers/v6-accounting.mts";
 import { cap } from "../helpers/v6-fork.mts";
 import { exclusive } from "../helpers/v6-journal.mts";
 import { breakdown, button, exact, reviewTrade, row } from "../helpers/v6-review.mts";
 import { wallet } from "../helpers/v6-wallet.mts";
 
 const expect = baseExpect.configure({ timeout: 90_000 });
-const [mode = "review", view = "List"] = process.argv.slice(2);
-const nested = mode === "nested";
-assert(["review", "buy", "nested"].includes(mode) && ["Grid", "List"].includes(view));
+const [mode = "review", view = "List", roles = "default", target] = process.argv.slice(2);
+assert(roles === "default" || roles === "acceptance");
+assert(!target || mode === "review" || mode === "roundtrip");
+assert(mode !== "roundtrip" || target);
+assert(["review", "buy", "nested", "roundtrip"].includes(mode) && ["Grid", "List"].includes(view));
 const root = "test-results/preset-browser";
 mkdirSync(root, { recursive: true });
 const directory = mkdtempSync(root + "/quick-" + view + "-");
@@ -25,19 +27,37 @@ const stage = (name: string) => console.log(directory, name);
 const rpc = new JsonRpcProvider(endpoint, undefined, { cacheTimeout: -1, pollingInterval: 250 });
 const app = new JsonRpcProvider(new URL("/api/rpc", origin).href, undefined, { cacheTimeout: -1 });
 const browser = await chromium.launch();
-const weights = [7000n, 3000n, 0n, 0n, 0n] as const;
 
-async function seeded(fork: PresetFork) {
+async function selectedVault(fork: PresetFork) {
   const { identity, factory } = fork;
-  const creator = addressValue(arrayValue(await rpc.send("eth_accounts", []))[2]);
+  const seeder = addressValue(arrayValue(await rpc.send("eth_accounts", []))[2]);
   const launches = await rpc.getLogs({ address: identity.manifest.contracts.factory, fromBlock: identity.manifest.deploymentBlock,
-    topics: factory.interface.encodeFilterTopics("PortfolioCreated", [creator]) });
-  const log = launches[nested ? 2 : 0];
-  const address = addressValue(factory.interface.decodeEventLog("PortfolioCreated", log.data, log.topics).vault);
+    topics: factory.interface.encodeFilterTopics("PortfolioCreated", [seeder]) });
+  const log = launches[mode === "nested" ? 2 : 0];
+  const address = target ? addressValue(target) : addressValue(factory.interface.decodeEventLog("PortfolioCreated", log.data, log.topics).vault);
   const vault = new Contract(address, STRATEGY_VAULT_ABI, rpc);
   const symbol = stringValue(await vault.symbol());
-  assert.equal(symbol, nested ? "D0003" : "D0001");
-  if (nested) {
+  assert.equal(await factory.isVault(address), true);
+  const creator = addressValue(await vault.creator());
+  const nested = bigintValue(await vault.nestingDepth()) === 1n;
+  const allocator = new Contract(addressValue(await vault.allocator()), ALLOCATOR_ABI, rpc);
+  const weights = await Promise.all([0, 1, 2, 3, 4].map(async i => bigintValue(await allocator.weights(i))));
+  const [rate, sellRate] = arrayValue(await vault.fees()).map(bigintValue);
+  assert.equal(rate, sellRate);
+  assert.notEqual(creator, identity.buyer);
+  if (!target) {
+    assert.equal(creator, seeder);
+    assert.equal(nested, mode === "nested");
+    assert.deepEqual(weights, [7000n, 3000n, 0n, 0n, 0n]);
+    assert.equal(rate, 2_000_000n);
+    assert.equal(symbol, nested ? "D0003" : "D0001");
+  }
+  if (target && mode === "roundtrip") {
+    const seeded = [launches[0], launches[2]].map(item =>
+      addressValue(factory.interface.decodeEventLog("PortfolioCreated", item.data, item.topics).vault));
+    assert(!seeded.includes(address), "Use the dedicated seeded modes");
+  }
+  if (mode === "nested") {
     assert.equal(await vault.name(), "Tech Basket of Baskets");
     const children = launches.slice(0, 2).map(item =>
       addressValue(factory.interface.decodeEventLog("PortfolioCreated", item.data, item.topics).vault));
@@ -48,7 +68,7 @@ async function seeded(fork: PresetFork) {
     const asset = new Contract(token, INDEX_ERC20_ABI, rpc);
     return { token, symbol: stringValue(await asset.symbol()), decimals: Number(bigintValue(await asset.decimals())), tab: "Stocks" };
   }));
-  return { address, symbol, fork: { ...fork, identity: { ...identity, creator, assets } } };
+  return { address, symbol, nested, weights, rate, fork: { ...fork, identity: { ...identity, creator, assets } } };
 }
 
 async function settings(page: Page) {
@@ -60,11 +80,11 @@ async function settings(page: Page) {
   await settings.click();
 }
 
-async function run() {
-  const preset = await presetFork(rpc, app, getAddress("0x0947fb7076bfa307796f8fd533055f6016c6cccc"));
-  const { address, symbol, fork } = await seeded(preset);
+async function run(roles: "default" | "acceptance") {
+  const preset = await presetFork(rpc, app, getAddress("0x0947fb7076bfa307796f8fd533055f6016c6cccc"), roles);
+  const { address, symbol, nested, weights, rate, fork } = await selectedVault(preset);
   stage(symbol);
-  save(directory + "/environment.json", { ...fork.identity, mode, view, address, symbol,
+  save(directory + "/environment.json", { ...fork.identity, mode, view, roles, address, symbol,
     revision: execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim() });
   const buyer = await wallet(browser, fork, directory, "buyer", stage, { touch: true, reloadDuringBuy: view === "Grid" });
   const { page } = buyer;
@@ -74,7 +94,7 @@ async function run() {
   url.searchParams.set("factory", fork.identity.manifest.contracts.factory.toLowerCase());
   const start = await fork.head();
   await detail.page.goto(url.href, { waitUntil: "domcontentloaded" });
-  const terms = await reviewTrade(detail.page, directory, fork.identity.assets, symbol, "buy", cap, !nested, weights);
+  const terms = await reviewTrade(detail.page, directory, fork.identity.assets, symbol, "buy", cap, !nested, weights, rate);
   save(directory + "/detail.json", terms);
   detail.healthy();
   await detail.page.close();
@@ -107,9 +127,10 @@ async function run() {
       assert.equal(await exact(row(review, "Expected shares"), symbol, 18), terms.shares);
       assert.equal(await exact(row(review, "Maximum USDC")), terms.bound);
       await expect(row(review, "Slippage protection")).toHaveText("1%");
-      const quoted = await breakdown(page, "buy", !nested, weights);
+      const quoted = await breakdown(page, "buy", !nested, weights, rate);
       assert.deepEqual(quoted.fee, terms.fee);
       assert.equal(quoted.gross, terms.gross);
+      assert.equal(quoted.childFee, terms.childFee);
       await page.screenshot({ path: directory + "/" + layout + width + "-review.png" });
       if (width === 390) await button(page, "Cancel").tap();
       else await page.keyboard.press("Escape");
@@ -129,7 +150,7 @@ async function run() {
   assert.equal(await exact(row(review, "Maximum USDC")), terms.bound);
   await expect(review.getByTitle(address)).toBeVisible();
   await page.screenshot({ path: directory + "/confirmation.png" });
-  const quoted = await breakdown(page, "buy", !nested, weights);
+  const quoted = await breakdown(page, "buy", !nested, weights, rate);
   assert.deepEqual(quoted.fee, terms.fee);
   assert.equal(quoted.gross, terms.gross);
   assert.equal(quoted.childFee, terms.childFee);
@@ -189,7 +210,12 @@ async function run() {
     assert.deepEqual(await fork.head(), start);
     return;
   }
-  exclusive(root + "/" + fork.identity.deployment.hash + (nested ? "-nested-" : "-quick-") + view + ".json", { directory });
+  const { deployment, buyer: holder, creator } = fork.identity;
+  const vault = new Contract(address, STRATEGY_VAULT_ABI, rpc);
+  const creatorShares = bigintValue(await vault.balanceOf(creator));
+  const legacy = !target && roles === "default";
+  const scope = legacy ? (nested ? "nested" : "quick") : [address, holder, mode].join("-");
+  exclusive([root + "/" + deployment.hash, scope, view].join("-") + ".json", { directory, mode, address, holder, view });
   const mined = await buyer.sign(terms, address);
   const settlement = await verifySettlement(fork, mined, terms, address);
   save(directory + "/settlement.json", settlement);
@@ -199,51 +225,58 @@ async function run() {
   assert.equal(await exact(row(page, "Your shares"), symbol, 18), settlement.direct.after.shares);
   await page.screenshot({ path: directory + "/position.png", fullPage: true });
   buyer.healthy();
-  if (!nested) return;
-
-  const shares = settlement.direct.shares;
-  const holder = fork.identity.buyer;
-  const vault = new Contract(address, STRATEGY_VAULT_ABI, rpc);
-  const head = await fork.head();
-  const call = { from: holder, blockTag: head.number };
-  const deadline = head.timestamp + 300;
-  const proceeds = bigintValue(await vault.redeemQuote.staticCall(shares, 1n, deadline, call));
-  assert(proceeds > 0n);
-  await assert.rejects(vault.redeemQuote.staticCall(shares, proceeds + 1n, deadline, call),
-    (cause: unknown) => isError(cause, "CALL_EXCEPTION") && cause.data === id("Slippage()").slice(0, 10));
-  assert.equal(await vault.balanceOf(holder), settlement.direct.after.shares);
-  for (const asset of settlement.direct.after.holdings) {
-    assert.equal(await vault.collateralBalance(asset.token), asset.collateral);
+  if (mode === "buy") return;
+  const entry = verifyExecution(mined.receipt, settlement, fork.identity.manifest, true);
+  save(directory + "/buy-economics.json", entry);
+  if (mode === "nested") {
+    assert.equal(settlement.children.length, 2);
+    assert.equal(entry.swaps.legs.length, 4);
   }
-  save(directory + "/minimum.json", { head, proceeds, rejectedMinimum: proceeds + 1n });
-  const sale = await reviewTrade(page, directory, fork.identity.assets, symbol, "sell", shares, false, weights);
-  const sold = await buyer.sign(sale, address);
-  const exit = await verifySettlement(fork, sold, sale, address);
-  save(directory + "/exit.json", exit);
-  assert.equal(exit.direct.after.shares, settlement.direct.before.shares);
-  assert.equal(exit.direct.after.supply, settlement.direct.before.supply);
-  assert.equal(exit.wallet.before, settlement.wallet.after);
-  assert.equal(exit.wallet.after - exit.wallet.before, proceeds);
-  for (const [side, result, receipt] of [
-    ["buy", settlement, mined.receipt], ["sell", exit, sold.receipt],
-  ] as const) {
-    assert("children" in result && result.children?.length === 2);
-    const vaults = [result.direct, ...result.children];
-    const fees = vaults.reduce((sum, leg) => sum + leg.fee.totalFee, 0n);
-    const cash = vaults.reduce((sum, leg) => sum + leg.cashShare, 0n);
-    const swaps = swapFlows(receipt, fork.identity.manifest.settlementToken, side === "buy");
-    assert.equal(swaps.legs.length, 4);
-    const debit = result.wallet.before - result.wallet.after;
-    const principal = swaps.total + cash;
-    assert.equal(debit, fees + (side === "buy" ? principal : -principal));
-    save(directory + "/" + side + "-economics.json", { swaps, fees, cash, debit });
+  if (target) await reconnect(buyer, directory, settlement.hash, settlement.direct.after.shares, symbol);
+  const purchased = settlement.direct.shares;
+  let previous = settlement;
+  for (const step of target ? ["half", "exit"] : ["exit"]) {
+    const dir = directory + "/" + step;
+    mkdirSync(dir);
+    const shares = step === "half" ? purchased / 2n : previous.direct.after.shares - settlement.direct.before.shares;
+    const seller = await wallet(browser, fork, dir, "buyer", stage);
+    await seller.page.goto(url.href, { waitUntil: "domcontentloaded" });
+    const head = await fork.head();
+    const call = { from: holder, blockTag: head.number };
+    const deadline = head.timestamp + 300;
+    const proceeds = bigintValue(await vault.redeemQuote.staticCall(shares, 1n, deadline, call));
+    assert(proceeds > 0n);
+    await assert.rejects(vault.redeemQuote.staticCall(shares, proceeds + 1n, deadline, call),
+      (cause: unknown) => isError(cause, "CALL_EXCEPTION") && cause.data === id("Slippage()").slice(0, 10));
+    assert.equal(await vault.balanceOf(holder), previous.direct.after.shares);
+    for (const asset of previous.direct.after.holdings) {
+      assert.equal(await vault.collateralBalance(asset.token), asset.collateral);
+    }
+    save(dir + "/minimum.json", { head, proceeds, rejectedMinimum: proceeds + 1n });
+    const sale = await reviewTrade(seller.page, dir, fork.identity.assets, symbol, "sell", shares, !nested, weights, rate);
+    const sold = await seller.sign(sale, address);
+    const exit = await verifySettlement(fork, sold, sale, address);
+    save(dir + "/settlement.json", exit);
+    const economics = verifyExecution(sold.receipt, exit, fork.identity.manifest, false);
+    save(dir + "/economics.json", economics);
+    if (mode === "nested") {
+      assert.equal(exit.children.length, 2);
+      assert.equal(economics.swaps.legs.length, 4);
+    }
+    assert.equal(exit.wallet.before, previous.wallet.after);
+    assert.equal(exit.wallet.after - exit.wallet.before, proceeds);
+    assert.equal(await vault.balanceOf(creator), creatorShares);
+    previous = exit;
+    seller.healthy();
   }
+  assert.equal(previous.direct.after.shares, settlement.direct.before.shares);
+  assert.equal(previous.direct.after.supply, settlement.direct.before.supply);
   buyer.healthy();
 }
 
 try {
   stage("preflight");
-  await run();
+  await run(roles);
   save(directory + "/result.json", { status: "passed" });
   stage("passed");
 } catch (error) {

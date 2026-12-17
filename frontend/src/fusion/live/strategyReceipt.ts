@@ -3,7 +3,7 @@ import type { StrategyDeployment } from "../../../../packages/fusion-read/src/in
 import { ALLOCATOR_ABI, INDEX_ERC20_ABI, STRATEGY_FACTORY_ABI, STRATEGY_VAULT_ABI } from "../index/abi";
 import { strategyFeeQuote } from "../index/feePolicy";
 import type { IndexFeeQuote } from "../index/types";
-import { readStrategyAllocator, type StrategyReview } from "./strategyReview";
+import { childCommitment, readStrategyAllocator, type StrategyReview } from "./strategyReview";
 import type { Address } from "./types";
 import { asAddress, hashValue, sameAddress } from "./units";
 
@@ -119,6 +119,7 @@ async function checkAssets(context: Context, address: Address, vault: Contract, 
   const registry = new Contract(manifest.contracts.factory, STRATEGY_FACTORY_ABI, provider);
   const deposit = purchase.kind !== "redeem";
   let childTotal = 0n, settlementDelta = 0n;
+  const children: string[] = [], vaults: Address[] = [address];
   for (const [i, asset] of assets.entries()) {
     const change = deposit ? amounts[i] : -amounts[i];
     const collateral = await delta(block, tag => vault.collateralBalance(asset, tag), purchase.kind === "create");
@@ -132,18 +133,26 @@ async function checkAssets(context: Context, address: Address, vault: Contract, 
       delta(block, tag => underlying.balanceOf(address, tag)), registry.isVault(asset, at),
     ]);
     if (balance !== change) throw new Error("Strategy underlying balance mismatch.");
-    if (!child || change === 0n) continue;
+    if (!child) continue;
+    if (change === 0n) {
+      if (receipt.logs.some(log => sameAddress(log.address, asset) &&
+        log.topics[0] === vaultAbi.getEvent("FeeAllocated")?.topicHash)) throw new Error("Skipped child charged a fee.");
+      continue;
+    }
     if (nested) throw new Error("Unexpected nested strategy depth.");
+    vaults.push(asset);
     const limit = deposit ? transferred(receipt, token, address, asset) : 1n;
-    childTotal += await checkStrategyFill(context, asset, address, amounts[i],
+    const result = await checkStrategyFill(context, asset, address, amounts[i],
       { kind: deposit ? "deposit" : "redeem", limit }, undefined, true);
+    childTotal += result.total;
+    children.push(result.commitment);
   }
-  return { childTotal, settlementDelta };
+  return { childTotal, settlementDelta, children, vaults };
 }
 
 /** Verify the parent and each direct leaf independently. A child emits the same fee and share events. */
 export async function checkStrategyFill(context: Context, address: Address, holder: Address, shares: bigint,
-  purchase: Purchase, review?: StrategyReview, nested = false): Promise<bigint> {
+  purchase: Purchase, review?: StrategyReview, nested = false): Promise<{ total: bigint; commitment: string }> {
   const { manifest, provider, receipt } = context;
   const block = receipt.blockNumber, at = { blockTag: block }, token = manifest.settlementToken;
   const created = purchase.kind === "create", deposit = purchase.kind !== "redeem";
@@ -193,5 +202,14 @@ export async function checkStrategyFill(context: Context, address: Address, hold
     || (review && backing.childTotal !== review.childTotal)
     || (!nested && await delta(block, tag => usdc.balanceOf(holder, tag)) !== (deposit ? -gross : net)))
     throw new Error("Strategy shares, basket cash or nested fees do not match the receipt.");
-  return fee.total;
+  if (review?.settlement) {
+    // Block deltas cannot isolate concurrent trades, even if their changes happen to cancel.
+    const logs = await provider.getLogs({ address: backing.vaults, fromBlock: block, toBlock: block });
+    if (!logs.length || logs.some(log => log.transactionHash !== receipt.hash || log.blockHash !== receipt.blockHash))
+      throw Object.assign(new Error("Unable to isolate this vault transaction in its block. Reconciliation required."),
+        { code: "INCOMPLETE_RECEIPT" });
+  }
+  if (review?.settlement && review.settlement.hash !== hashValue([principalCash, backing.children]))
+    throw new Error("Individual child vault terms or retained cash differ from the reviewed quote.");
+  return { total: fee.total, commitment: childCommitment(address, shares, principalCash, fee, tokens, Array.from(fill.amounts)) };
 }

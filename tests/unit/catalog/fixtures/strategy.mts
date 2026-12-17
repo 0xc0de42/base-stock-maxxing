@@ -6,7 +6,7 @@ import { z } from "zod";
 import artifact from "../../../../contracts/dist/FusionStrategyFactory.json" with { type: "json" };
 import { indexedFork } from "../../../../backend/src/assets/indexedFork.ts";
 import { BASE_CLANKER_DEPLOYMENTS } from "../../../../packages/catalog-domain/src/clanker-deployments.ts";
-import { INDEX_ERC20_ABI, STRATEGY_VAULT_ABI } from "../../../../packages/fusion-read/src/indexAbi.ts";
+import { ALLOCATOR_ABI, INDEX_ERC20_ABI, STRATEGY_VAULT_ABI } from "../../../../packages/fusion-read/src/indexAbi.ts";
 import { parseIndexDeployment } from "../../../../packages/fusion-read/src/indexDeployment.ts";
 import { testDouble } from "../../../helpers/test-double.cts";
 
@@ -35,7 +35,9 @@ const executionAbi = new Interface([
   "function routePolicyVersion() view returns(uint256)", "function assetKind(address) view returns(uint8)",
   "function stockPool(address) view returns(address)", "function nativeFactory() view returns(address)",
 ]);
+const allocatorAbi = new Interface(ALLOCATOR_ABI);
 const previewAbi = new Interface([
+  "function simulate(bytes creation) returns(address,bytes32,uint256,uint256,uint256,uint256)",
   "function executionVersion() view returns(uint256)", "function factory() view returns(address)",
   "function routeConfigHash() view returns(bytes32)", "function funder() view returns(address)",
 ]);
@@ -62,7 +64,7 @@ export function strategyFixture() {
   const state = {
     code: runtime ??= previewCode(), factoryVersion: 6n, priorVersion: 5n, previewVersion: 6n, policy: 1n,
     previewFactory: factory, previewHash: routeConfigHash, balance: 10_000_000n, allowance: 10_000_000n,
-    liquidity: 10n, routes, pin: indexedFork.hash, instance: toBeHex(600, 32), chainId: 31337n,
+    funded: true, received: 1n, probes: 0, liquidity: 10n, routes, pin: indexedFork.hash, instance: toBeHex(600, 32), chainId: 31337n,
     headHash: toBeHex(head, 32), clankerKind: 2n,
   };
   const hash = (n: number) => n === indexedFork.number ? state.pin : n === head ? state.headHash : toBeHex(n, 32);
@@ -99,14 +101,19 @@ export function strategyFixture() {
       assert.equal(tx.blockTag, head);
       const target = String(tx.to).toLowerCase();
       const abi = target === factory || target === oldFactory ? factoryAbi : target === preview ? previewAbi :
-        target === executor ? executionAbi : target === pool ? poolAbi :
+        target === account(200) ? allocatorAbi : target === executor ? executionAbi : target === pool ? poolAbi :
         target === child || target === parent || target === oldShare ? shareAbi : tokenAbi;
       const parsed = abi.parseTransaction({ data: String(tx.data) });
       assert.ok(parsed);
       const arg = parsed.args.length ? String(parsed.args[0]).toLowerCase() : "";
       if (parsed.name === "allowance" || parsed.name === "balanceOf") assert.equal(arg, funder);
       if (parsed.name === "allowance") assert.equal(String(parsed.args[1]).toLowerCase(), preview);
+      if (parsed.name === "simulate") {
+        state.probes++;
+        return previewAbi.encodeFunctionResult("simulate", [factory, keccak256(parsed.args[0]), 100000n, 98000n * 10n ** 12n, 50000n, state.received]);
+      }
       const values: Record<string, unknown> = {
+        allocator: account(200), funded: state.funded, closed: false, vault: child, settlement: settlementToken,
         issuanceModel: "clanker-vault", settlementToken, implementation, executor, MAX_LAUNCH_USDC: 5_000_000n,
         executionVersion: target === preview ? state.previewVersion : target === factory ? state.factoryVersion : state.priorVersion,
         routePolicyVersion: state.policy, verifier, routeConfig: state.routes, routeConfigHash: state.previewHash,
@@ -115,6 +122,7 @@ export function strategyFixture() {
         assetKind: arg === clanker ? state.clankerKind : arg === stock ? 1n : 0n, stockPool: pool, liquidity: state.liquidity, slot0: 1n << 96n,
         isVault: target === oldFactory ? arg === oldShare : arg === child || arg === parent, vaultOf: arg,
         creator: funder, name: "Portfolio", symbol: target === child ? "LEAF" : target === oldShare ? "FIVE" : "MIX",
+        nestingDepth: target === parent ? 1n : 0n, executionLegCount: target === parent ? 2n : 1n,
         metadataURI: "", totalSupply: 2n * 10n ** 18n, constituents: target === parent ? [stock, child] : [settlementToken],
         collateralBalance: arg === stock ? 3_000_000n : arg === child ? 10n ** 18n : 7_000_000n,
         cashBalance: target === parent ? 500_000n : 1_000_000n,

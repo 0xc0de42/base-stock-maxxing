@@ -13,3 +13,6 @@ export * from "./loadV2.js";
 export * from "./requestMatching.js";
 export * from "./identity-origin.js";
 export * from "./vault-route.js";
+export * from "./nestedCatalog.js";
+export * from "./nestedSimulation.js";
+export * from "./nestedResult.js";

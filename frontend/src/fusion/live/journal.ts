@@ -53,6 +53,8 @@ export function validEntry(x: unknown): x is Entry {
       && typeof x.strategy.gross === "bigint" && x.strategy.gross > 0n
       && typeof x.strategy.shares === "bigint" && x.strategy.shares > 0n
       && typeof x.strategy.childTotal === "bigint" && x.strategy.childTotal >= 0n
+      && (x.strategy.settlement === undefined || (record(x.strategy.settlement)
+        && x.strategy.settlement.version === 1 && hash(x.strategy.settlement.hash)))
       && hash(x.strategy.assetsHash) && hash(x.strategy.feesHash) && block(x.strategy.quoteBlock)))
     && (x.fill === undefined || (record(x.fill) && address(x.fill.token) && typeof x.fill.input === "bigint"
       && x.fill.input > 0n && typeof x.fill.minimum === "bigint" && x.fill.minimum > 0n));

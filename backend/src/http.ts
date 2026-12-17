@@ -6,10 +6,12 @@ import { createAssetLoadServiceV2 } from "./assets/loadV2";
 import { createAssetLoadService } from "./assets/load";
 import { createCatalogHandler, createCatalogService } from "./catalog/service";
 import { createAssetLoadHandler, LOAD_BODY_LIMIT } from "./assets/http";
+import { createNestedHandler, nestedOperation } from "./nested/http";
 
 /** One service instance owns process-local snapshots and continuation checkpoints. */
 export function createCatalogServer(handler?: ReturnType<typeof createCatalogHandler>, loadHandler?: ReturnType<typeof createAssetLoadHandler>, trendingHandler?: ReturnType<typeof createAssetLoadHandler>, index?: IndexedCatalog): Server {
   const collection = createConfiguredCollection();
+  const nested = createNestedHandler();
   const routes = index?.eligibleRoutes;
   const catalog = handler ?? createCatalogHandler(createCatalogService(undefined, Date.now,
     routes ? hints => routes(undefined, hints) : undefined));
@@ -26,7 +28,8 @@ export function createCatalogServer(handler?: ReturnType<typeof createCatalogHan
     const send = async () => {
       const url = new URL(request.url ?? "/", "http://catalog.local");
       const routeCheck = url.pathname === "/api/v1/assets/route-check";
-      if (routeCheck || url.pathname === "/api/v1/load" || url.pathname === "/api/v1/assets/trending") {
+      const nestedRoute = nestedOperation(url.pathname);
+      if (nestedRoute || routeCheck || url.pathname === "/api/v1/load" || url.pathname === "/api/v1/assets/trending") {
         if (request.method !== "POST") { response.writeHead(405, { allow: "POST" }); response.end(); return; }
         let size = 0; const chunks: Buffer[] = [];
         for await (const chunk of request) {
@@ -36,9 +39,20 @@ export function createCatalogServer(handler?: ReturnType<typeof createCatalogHan
           chunks.push(bytes);
         }
         const body = Buffer.concat(chunks);
-        if (index || routeCheck) {
+        if (index || routeCheck || nestedRoute) {
           let input: unknown;
           try { input = JSON.parse(body.toString("utf8")); } catch { input = undefined; }
+          if (nestedRoute) {
+            const controller = new AbortController();
+            response.once("close", () => controller.abort());
+            const valid = request.headers["content-type"]?.split(";")[0].trim() === "application/json"
+              && request.headers["sec-fetch-site"] !== "cross-site" && input !== undefined;
+            const result = valid ? await nested(nestedRoute, input, controller.signal)
+              : { status: 400, body: { code: "INVALID_QUERY" } };
+            response.writeHead(result.status, { "content-type": "application/json", "cache-control": "no-store" });
+            response.end(JSON.stringify(result.body));
+            return;
+          }
           if (routeCheck) {
             const decoded = routeRequestSchema.safeParse(input);
             const valid = decoded.success && request.headers["content-type"]?.startsWith("application/json") &&

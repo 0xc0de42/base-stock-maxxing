@@ -121,7 +121,9 @@ export function qualifyFreshness(row: AssetRow, now: number, fusionFreshMs = 30_
   return { ...row, valuation: { primary: qualify(row.valuation.primary), alternatives: row.valuation.alternatives.map(qualify) },
     returns: { "1h": qualify(row.returns["1h"]), "4h": qualify(row.returns["4h"]), "12h": qualify(row.returns["12h"]), "24h": qualify(row.returns["24h"]) },
     supplyValue: qualify(row.supplyValue), volume24h: qualify(row.volume24h), holders: row.holders,
-    extension: row.extension.kind === "none" ? row.extension : { ...row.extension, backing: qualify(row.extension.backing), backingChange7d: qualify(row.extension.backingChange7d) } };
+    extension: row.extension.kind === "none" ? row.extension : { ...row.extension, backing: qualify(row.extension.backing), backingChange7d: qualify(row.extension.backingChange7d),
+      ...(row.extension.history && { history: { ...row.extension.history, return7d: qualify(row.extension.history.return7d),
+        sinceLaunch: qualify(row.extension.history.sinceLaunch) } }) } };
 }
 
 /** Outage fallback preserves the actual observation context and marks its availability stale. */
@@ -130,7 +132,9 @@ export function markStale(row: AssetRow, staleSinceMs: number): AssetRow {
   return { ...row, valuation: { primary: stale(row.valuation.primary), alternatives: row.valuation.alternatives.map(stale) },
     returns: { "1h": stale(row.returns["1h"]), "4h": stale(row.returns["4h"]), "12h": stale(row.returns["12h"]), "24h": stale(row.returns["24h"]) },
     supplyValue: stale(row.supplyValue), volume24h: stale(row.volume24h), holders: stale(row.holders),
-    extension: row.extension.kind === "none" ? row.extension : { ...row.extension, backing: stale(row.extension.backing), backingChange7d: stale(row.extension.backingChange7d) } };
+    extension: row.extension.kind === "none" ? row.extension : { ...row.extension, backing: stale(row.extension.backing), backingChange7d: stale(row.extension.backingChange7d),
+      ...(row.extension.history && { history: { ...row.extension.history, return7d: stale(row.extension.history.return7d),
+        sinceLaunch: stale(row.extension.history.sinceLaunch) } }) } };
 }
 
 /** Registration timestamps cannot extend the lifetime of independently fetched marks. */
@@ -142,5 +146,7 @@ export function expireFusionObservations(row: AssetRow, now: number, retentionMs
   return { ...row, valuation: { primary: expire(row.valuation.primary), alternatives: row.valuation.alternatives.map(expire) },
     returns: { "1h": expire(row.returns["1h"]), "4h": expire(row.returns["4h"]), "12h": expire(row.returns["12h"]), "24h": expire(row.returns["24h"]) },
     supplyValue: expire(row.supplyValue), volume24h: expire(row.volume24h), holders: expire(row.holders),
-    extension: row.extension.kind === "none" ? row.extension : { ...row.extension, backing: expire(row.extension.backing), backingChange7d: expire(row.extension.backingChange7d) } };
+    extension: row.extension.kind === "none" ? row.extension : { ...row.extension, backing: expire(row.extension.backing), backingChange7d: expire(row.extension.backingChange7d),
+      ...(row.extension.history && { history: { ...row.extension.history, return7d: expire(row.extension.history.return7d),
+        sinceLaunch: expire(row.extension.history.sinceLaunch) } }) } };
 }

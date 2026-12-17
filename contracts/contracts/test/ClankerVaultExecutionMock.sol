@@ -9,6 +9,7 @@ import {IClankerVaultExecution} from "../vault/IClankerVaultExecution.sol";
 contract ClankerVaultExecutionMock is IClankerVaultExecution {
     address public immutable settlementToken;
     address public immutable constituent;
+    mapping(address => bool) private additionalAssets;
     bool public sellDisabled;
 
     error InvalidTrade();
@@ -19,12 +20,15 @@ contract ClankerVaultExecutionMock is IClankerVaultExecution {
     }
 
     function setSellDisabled(bool disabled) external { sellDisabled = disabled; }
-    function isAssetSupported(address asset) external view returns (bool) { return asset == constituent; }
+    function addAsset(address asset) external { additionalAssets[asset] = true; }
+    function isAssetSupported(address asset) public view returns (bool) {
+        return asset == constituent || additionalAssets[asset];
+    }
 
     function exactOutput(address asset, uint256 amount, uint256 maxUSDC, address recipient, uint256 deadline)
         external returns (uint256)
     {
-        if (asset != constituent || amount == 0 || amount > maxUSDC || block.timestamp > deadline)
+        if (!isAssetSupported(asset) || amount == 0 || amount > maxUSDC || block.timestamp > deadline)
             revert InvalidTrade();
         ExactERC20.transfer(IERC20(settlementToken), msg.sender, address(this), amount);
         ExactERC20.transfer(IERC20(asset), address(this), recipient, amount);
@@ -34,7 +38,7 @@ contract ClankerVaultExecutionMock is IClankerVaultExecution {
     function sell(address asset, uint256 amount, uint256 minUSDC, address recipient, uint256 deadline)
         external returns (uint256)
     {
-        if (sellDisabled || asset != constituent || amount < minUSDC || block.timestamp > deadline) revert InvalidTrade();
+        if (sellDisabled || !isAssetSupported(asset) || amount < minUSDC || block.timestamp > deadline) revert InvalidTrade();
         ExactERC20.transfer(IERC20(asset), msg.sender, address(this), amount);
         ExactERC20.transfer(IERC20(settlementToken), address(this), recipient, amount);
         return amount;

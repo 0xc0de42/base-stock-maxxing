@@ -9,8 +9,7 @@ const sharedLiquidity: LiquidityFailure = {
   message: "This basket reuses a liquidity pool. Its fees cannot be reviewed reliably.",
 };
 
-function pools({ route, amount }: Leg): string[] {
-  if (amount === 0n) return []; // Redemptions skip legs rounded down to zero.
+function pools(route: IndexRoute): string[] {
   switch (route.kind) {
     case "index": return []; // Count the child's underlying swaps instead.
     case "aerodrome": return [`aero:${route.pool.toLowerCase()}`];
@@ -22,16 +21,17 @@ function pools({ route, amount }: Leg): string[] {
   }
 }
 
-/** Only creation simulates the parent's exact debit before review. Child fees and
- * trade amounts always rely on independent quotes against the same pool state. */
+/** A successful creation preview cannot establish that independent follow-up
+ * quotes are safe. Apply the same check to the full draft before approval. */
 export function checkStrategyLiquidity(parent: readonly Leg[], children: readonly Leg[],
   kind: "create" | "deposit" | "redeem"): Result<void, LiquidityFailure> {
-  const direct = parent.flatMap(pools);
-  const seen = new Set(direct);
-  if (kind !== "create" && seen.size !== direct.length) return err(sharedLiquidity);
-  for (const pool of children.flatMap(pools)) {
-    if (seen.has(pool)) return err(sharedLiquidity);
-    seen.add(pool);
+  const seen = new Set<string>();
+  for (const { route, amount } of [...parent, ...children]) {
+    if (kind === "redeem" && amount === 0n) continue;
+    for (const pool of pools(route)) {
+      if (seen.has(pool)) return err(sharedLiquidity);
+      seen.add(pool);
+    }
   }
   return ok(undefined);
 }

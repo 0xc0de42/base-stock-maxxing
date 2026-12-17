@@ -28,6 +28,22 @@ export interface IndexQuote {
   shares: bigint; rows: Array<{ token: TokenMeta; amount: bigint; route: IndexRoute }>;
   fees?: IndexFeeQuote;
   nestedFees?: NestedIndexFees;
+  settlement?: StrategySettlement;
+  slippageBps?: bigint;
   predictedVault?: Address; fingerprint: string;
   intentId?: string;
+}
+
+/** Receipt-verifiable terms. A floor-rounded child remains visible in the parent rows. */
+export interface ChildSettlement {
+  vault: Address;
+  shares: bigint;
+  cash: bigint;
+  rows: IndexQuote["rows"];
+  fees: IndexFeeQuote;
+}
+export interface StrategySettlement {
+  cash: bigint;
+  children: ChildSettlement[];
+  ordered?: Pick<import("@fusion/catalog-contracts").NestedSimulation, "action" | "parent" | "children">;
 }

@@ -10,7 +10,7 @@ export const assetSortSchema = z.enum(["interleaved-discovery", "newest", "name"
 export const assetLoadQuerySchema = z.strictObject({ view: z.enum(["discover", "picker"]),
   // The configured deployment resolves execution/fork context server-side.
   scope: z.strictObject({ chainId: chainIdSchema, deploymentId: z.string().min(1).max(128) }),
-  filters: z.strictObject({ search: z.string().max(200), sources: z.array(assetSourceSchema).min(1).max(3).refine(v => new Set(v).size === v.length, "Duplicate sources") }),
+  filters: z.strictObject({ composition: z.enum(["all", "standard", "nested"]).optional(), search: z.string().max(200), sources: z.array(assetSourceSchema).min(1).max(3).refine(v => new Set(v).size === v.length, "Duplicate sources") }),
   sort: assetSortSchema,
 });
 const cursorSchema = z.string().min(1).max(4096);

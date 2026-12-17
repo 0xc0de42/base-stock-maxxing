@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { assetImageSchema } from "./image.js";
-import { addressSchema, assetIdentitySchema, blockSchema, executionContextSchema, intervalSchema, optionSchema, rawAmountSchema, timestampSchema } from "./primitives.js";
+import { addressSchema, assetIdentitySchema, blockSchema, executionContextSchema, intervalSchema, optionSchema, rawAmountSchema, timestampSchema, uint256Schema } from "./primitives.js";
 
 export const assetSourceSchema = z.enum(["fusion", "clanker", "stocks"]);
 /** Exact decimal notation only: callers round for display, never for transport. */
@@ -36,7 +36,9 @@ export const returnValueSchema = z.strictObject({ amount: decimalSchema, unit: z
   if (value.coverage !== "unknown" && value.interval.kind === "none") ctx.addIssue({ code: "custom", message: "Known coverage requires an interval" });
   if (value.interval.kind === "some") {
     if (value.interval.value.coverage !== value.coverage) ctx.addIssue({ code: "custom", message: "Coverage must match interval" });
-    if (value.coverage === "complete" && value.interval.value.endMs - value.interval.value.startMs !== value.windowHours * 3_600_000)
+    const extra = value.interval.value.endMs - value.interval.value.startMs - value.windowHours * 3_600_000;
+    const tolerance = value.basis === "nav-per-share" && value.valuationMethod === "stored-route-spot-backing" ? 300_000 : 0;
+    if (value.coverage === "complete" && (extra < 0 || extra > tolerance))
       ctx.addIssue({ code: "custom", message: "Complete return requires the full requested window" });
   }
 });
@@ -45,6 +47,46 @@ export const backingValueSchema = z.strictObject({ amount: nonnegativeDecimalSch
   block: blockSchema, valuationMethod: z.string().min(1).max(128),
 }).refine(v => v.valuedConstituents <= v.totalConstituents && (v.coverage !== "complete" || v.valuedConstituents === v.totalConstituents), "Invalid valuation coverage");
 const returnObservationSchema = assetObservationSchema(returnValueSchema);
+const measured = optionSchema(nonnegativeDecimalSchema);
+const position = z.strictObject({
+  address: addressSchema, kind: z.enum(["token", "child", "cash"]), quantity: optionSchema(uint256Schema),
+  valueUsdc: measured, currentPercent: measured, targetBps: optionSchema(z.number().int().min(1).max(10000)),
+});
+export const basketSnapshotSchema = z.strictObject({
+  block: blockSchema, supply: optionSchema(uint256Schema), composition: z.enum(["standard", "nested"]),
+  executionLegs: z.number().int().min(1).max(20),
+  holdings: z.array(position).min(1).max(11),
+  exposure: z.array(z.strictObject({
+    chainId: z.literal(8453), address: addressSchema, kind: z.enum(["token", "cash"]),
+    valueUsdc: measured, currentPercent: measured,
+    sources: z.array(z.strictObject({ via: optionSchema(addressSchema), valueUsdc: measured, percentagePoints: measured })).min(1).max(11),
+  })).max(21),
+  parents: z.array(z.strictObject({ address: addressSchema, name: z.string().min(1).max(256),
+    shares: uint256Schema, ownershipPercent: measured })),
+}).refine(b => {
+  const direct = b.holdings.filter(h => h.kind !== "cash");
+  return direct.length > 0 && direct.length <= 10 && new Set(direct.map(h => h.address.toLowerCase())).size === direct.length &&
+    (b.composition === "nested" ? direct.some(h => h.kind === "child") && b.executionLegs >= direct.length
+      : direct.every(h => h.kind === "token") && b.executionLegs === direct.length);
+}, "Inconsistent basket composition");
+export type BasketSnapshot = z.infer<typeof basketSnapshotSchema>;
+
+const completeInterval = intervalSchema.refine(i => i.coverage === "complete");
+export const basketHistorySchema = z.strictObject({
+  return7d: returnObservationSchema.refine(o => o.status !== "available" && o.status !== "stale" ||
+    o.value.windowHours === 168 && o.value.basis === "nav-per-share" && o.value.currency === "USDC" && o.value.coverage === "complete"),
+  sinceLaunch: assetObservationSchema(z.strictObject({
+    amount: decimalSchema, unit: z.literal("percentage-points"), interval: completeInterval,
+    currency: z.literal("USDC"), basis: z.literal("nav-per-share"), valuationMethod: z.literal("stored-route-spot-backing"),
+  })),
+  points: z.array(z.strictObject({ block: blockSchema, atMs: timestampSchema, navPerShareUsdc: nonnegativeDecimalSchema }))
+    .refine(points => points.every((p,i) => !i || p.atMs > points[i-1].atMs)),
+  volume24h: optionSchema(z.strictObject({
+    directUsdc: nonnegativeDecimalSchema, nestedUsdc: nonnegativeDecimalSchema, internalUsdc: nonnegativeDecimalSchema,
+  })),
+});
+export type BasketHistory = z.infer<typeof basketHistorySchema>;
+
 export const assetRowSchema = z.strictObject({
   identity: assetIdentitySchema, execution: executionContextSchema,
   classification: z.enum(["token", "stock-token", "fusion-portfolio"]),
@@ -65,6 +107,7 @@ export const assetRowSchema = z.strictObject({
     kind: z.literal("fusion"),
     /** The owning registry when one discovery scope includes multiple factories. */
     factory: addressSchema.optional(),
+    basket: basketSnapshotSchema.optional(), history: basketHistorySchema.optional(),
     backing: assetObservationSchema(backingValueSchema), backingChange7d: returnObservationSchema,
   })]),
 }).superRefine((row, ctx) => {

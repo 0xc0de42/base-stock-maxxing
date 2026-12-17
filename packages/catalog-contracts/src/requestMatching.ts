@@ -2,7 +2,7 @@ import type { AssetLoadQuery } from "./load.js";
 import type { AssetLoadRequestV2, AssetLoadResponseV2 } from "./loadV2.js";
 
 export function assetQueryKey({ view, scope, filters, sort }: AssetLoadQuery): string {
-  return JSON.stringify([scope.chainId, scope.deploymentId, view, filters.search, [...filters.sources].sort(), sort]);
+  return JSON.stringify([scope.chainId, scope.deploymentId, view, filters.search, filters.composition ?? "all", [...filters.sources].sort(), sort]);
 }
 
 /** Run after schema decoding, at both the proxy and browser boundaries. */

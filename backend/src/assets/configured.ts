@@ -3,7 +3,8 @@ import { err, hashSchema, none, ok, some, type ExecutionContext, type Result } f
 import { createAssetCollection, REGISTRY_TTL_MS, withinDeadline, type CollectionRead } from "./collection";
 import { loadReadDeployments, type DepositDeployment, type ReadDeployment } from "./deployment";
 import { createNativeFusionReader } from "./native";
-import { createFusionReader, rpcProvider, type FusionCollection } from "./fusion";
+import { projectBasketHistory } from "./basketHistory";
+import { createFusionReader, rpcProvider, type FusionCollection, type FusionRead } from "./fusion";
 import { createImageReader } from "./images";
 import { publicRegistry, VALUATION_INTERVAL_MS } from "./registration";
 import { approvedVaultClankerAssets } from "./approvedVaultAssets";
@@ -131,12 +132,18 @@ function configuredReader(deployment: ReadDeployment, env: NodeJS.ProcessEnv, in
     const reader = deployment.kind === "deposit"
       ? createFusionReader(deployment.manifest, provider, Date.now, images, storage)
       : createNativeFusionReader(deployment.manifest, provider, Date.now, deployment.approved, images, storage);
+    const sampled: FusionRead = async (signal,phase,priority) => {
+      const result = await reader(signal,phase,priority);
+      if (phase !== "metrics" || result.kind === "error" || deployment.kind !== "deposit" ||
+        deployment.manifest.executionVersion !== 6) return result;
+      return ok(await projectBasketHistory(result.value,deployment.manifest,provider,env));
+    };
     const approvedClanker = deployment.kind === "deposit" && deployment.manifest.issuanceModel === "clanker-vault"
       ? approvedVaultClankerAssets(deployment.manifest, execution, provider) : undefined;
     const requiresRouteProbe = deployment.kind === "deposit" && deployment.manifest.issuanceModel === "clanker-vault" &&
       deployment.manifest.routePolicyVersion === 1;
     return createAssetCollection([{ requiresRouteProbe, deploymentId, chainId: 8453, execution, validateFusion, approvedClanker,
-      fusionFreshnessMs: intervalMs + 20_000, fusion: publicRegistry(reader, validateFusion, Date.now, 500, intervalMs) }]);
+      fusionFreshnessMs: intervalMs + 20_000, fusion: publicRegistry(sampled, validateFusion, Date.now, 500, intervalMs) }]);
   };
   const read = manifest.chainId === 8453 ? create({ kind: "source-chain" }) :
     forkScopedCollection({ chainId: manifest.chainId, deploymentBlock: manifest.deploymentBlock, deploymentId }, async () => {

@@ -102,8 +102,8 @@ export async function breakdown(page: Page, kind: Launch | "buy" | "sell", direc
   return { gross, fee, rate: feeRate, weights: tuple, childFee };
 }
 
-function canonicalRows(rows: { token: string; amount: bigint }[]) {
-  assert(rows.every(item => item.amount > 0n));
+function canonicalRows(rows: { token: string; amount: bigint }[], permitZero = false) {
+  assert(rows.every(item => item.amount > 0n || (permitZero && item.amount === 0n)));
   return rows.sort((a, b) => BigInt(a.token) < BigInt(b.token) ? -1 : 1);
 }
 
@@ -207,7 +207,7 @@ export async function reviewTrade(page: Page, directory: string, assets: Asset[]
   const rows = canonicalRows(await Promise.all(assets.map(async asset => {
     const line = shareRow.locator("xpath=ancestor::dl[1]").getByText(asset.symbol, { exact: true }).locator("..");
     return { token: asset.token, amount: await exact(line, asset.symbol, asset.decimals) };
-  })));
+  })), !buy);
   await capture(page, directory, side + "-review");
   return { ...quote, kind: side, directOnly, rows, shares, bound };
 }

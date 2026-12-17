@@ -6,7 +6,7 @@ import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { Interface, getAddress, id, keccak256 } from "ethers";
 import { parseIndexDeployment } from "../../packages/fusion-read/src/indexDeployment.js";
-import { swapFlows } from "../helpers/preset-swaps.mts";
+import { executionFlows, swapFlows } from "../helpers/preset-swaps.mts";
 import { checkConfig, endpoint as presetEndpoint } from "../helpers/preset-fork.mts";
 import { STRATEGY_FACTORY_ABI } from "../../packages/fusion-read/src/indexAbi.js";
 import { feeOracle } from "../../scripts/contracts/strategy-fork-oracle.cts";
@@ -134,4 +134,32 @@ test("AX1 economics use actual token transfers and reject missing or duplicate s
   assert.throws(() => swapFlows({ logs: transfers }, asset, true));
   assert.throws(() => swapFlows({ logs: [swap, swap, ...transfers] }, asset, true));
   assert.throws(() => swapFlows({ logs: [swap, transfers[0]] }, asset, true));
+});
+
+test("a reused V4 manager nets WETH within each execution and preserves the owning vault", () => {
+  const abi = new Interface([
+    "event Transfer(address indexed from,address indexed to,uint256 value)",
+    "event Swap(bytes32 indexed id,address indexed sender,int128 amount0,int128 amount1,uint160 sqrtPriceX96,uint128 liquidity,int24 tick,uint24 fee)",
+  ]);
+  const [manager, executor, usdc] = [5, 6, 7].map(i => getAddress("0x" + String(i).repeat(40)));
+  const order = [{ vault: from, token: asset, amount: 10n }, { vault: to, token: asset, amount: 11n }];
+  const logs = order.flatMap(({ vault, amount }, i) => {
+    const event = (address: string, offset: number, name: string, values: unknown[]) =>
+      ({ address, index: i * 6 + offset, ...abi.encodeEventLog(name, values) });
+    return [
+      event(usdc, 0, "Transfer", [vault, executor, 100n]),
+      event(manager, 1, "Swap", [id("asset"), executor, amount, -20n, 2n ** 96n, 1000n, 0, 500]),
+      event(manager, 2, "Swap", [id("bridge"), executor, 20n, -30n, 2n ** 96n, 1000n, 0, 500]),
+      event(usdc, 3, "Transfer", [executor, manager, 30n]),
+      event(asset, 4, "Transfer", [manager, vault, amount]),
+      event(usdc, 5, "Transfer", [executor, vault, 70n]),
+    ];
+  });
+  const result = executionFlows({ logs }, usdc, executor, true, order);
+  assert.equal(result.total, 60n);
+  assert.deepEqual(result.legs.map(l => [l.vault, l.hops[1].index]), [[from, 2], [to, 8]]);
+  assert.throws(() => executionFlows({ logs }, usdc, executor, true, [...order].reverse()));
+  for (const missing of [1, 2, 3, 4, 5]) {
+    assert.throws(() => executionFlows({ logs: logs.filter(l => l.index !== missing) }, usdc, executor, true, order));
+  }
 });

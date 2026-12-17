@@ -1,0 +1,148 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Interface, toBeHex } from "ethers";
+import { assetRowSchema, type BasketHistory } from "@fusion/catalog-contracts";
+import { accountTrades, type TradeLog } from "../../../backend/src/assets/basketTrades.ts";
+import { collectHistory } from "../../../backend/src/assets/basketHistory.ts";
+import { projectFusion, type FusionCollection } from "../../../backend/src/assets/fusion.ts";
+import { integer, valueVault } from "../../../backend/src/assets/spotBacking.ts";
+import { INDEX_FACTORY_ABI, INDEX_VAULT_ABI } from "../../../packages/fusion-read/src/indexAbi.ts";
+
+const abi = new Interface([...INDEX_FACTORY_ABI,...INDEX_VAULT_ABI,
+  "event CashReinvested(address indexed operator,uint256 proportionalShares,uint256 spentQuote,uint256[] amounts)"]);
+const [factory,parent,child,buyer] = [1,2,3,4].map(x=>toBeHex(x,20));
+const now = 1800000000, day = 86400;
+const header = (number:number, salt=0) => ({ number, hash:toBeHex(number+salt,32),
+  timestamp:number === 1 ? now - 365*day : now + (number-2)*day });
+const shares = (n:number) => BigInt(n)*10n**18n;
+const quote = (n:number) => BigInt(n)*1000000n;
+function event(height:number,index:number,address:string,name:string,holder:string,amount:number,supply=100): TradeLog {
+  const fragment = abi.getEvent(name);
+  assert.ok(fragment);
+  const args = name === "PortfolioCreated" ? [buyer,holder,holder,shares(supply),quote(amount)]
+    : [holder,shares(supply),quote(amount),[1]];
+  return { ...abi.encodeEventLog(fragment,args),address,index,removed:false,blockNumber:height,
+    blockHash:header(height).hash,transactionHash:toBeHex(height+100,32) };
+}
+const seed = [event(1,0,child,"Deposited",buyer,2),event(1,1,factory,"PortfolioCreated",child,2)];
+const buy = [event(2,0,child,"Deposited",parent,40),event(2,1,parent,"Deposited",buyer,100),
+  event(2,2,factory,"PortfolioCreated",parent,100)];
+const sell = [event(3,0,child,"Redeemed",parent,20),event(3,1,parent,"Redeemed",buyer,60)];
+const times = new Map([[1,(now-365*day)*1000],[2,now*1000],[3,(now+1)*1000]]);
+function totals(events:TradeLog[]) {
+  const ledger = accountTrades([...seed,...events],new Set([factory]),times,(now+1)*1000);
+  assert.equal(ledger.kind,"ok");
+  return ledger.value;
+}
+test("purchases after refunds, net sales and factory seed records count once across replays",()=>{
+  const first = totals(buy);
+  assert.equal(first.platform,quote(100));
+  assert.equal(first.baskets.get(child)?.nested,quote(40));
+  const second = totals([...buy,...sell,...sell,...buy]);
+  assert.equal(second.platform,quote(160));
+  assert.equal(second.baskets.get(parent)?.direct,quote(160));
+  assert.equal(second.baskets.get(child)?.nested,quote(60));
+});
+test("separate same-transaction fills, direct trading, unrelated emitters and cash reinvestment",()=>{
+  const result = totals([...buy,event(3,0,child,"Deposited",buyer,8),event(3,1,child,"Deposited",buyer,8),
+    event(3,2,child,"Deposited",parent,5),event(3,3,parent,"CashReinvested",buyer,7),
+    event(3,4,buyer,"Deposited",buyer,50)]);
+  assert.equal(result.platform,quote(116));
+  assert.deepEqual(result.baskets.get(child),{direct:quote(16),nested:quote(40),internal:quote(5)});
+  assert.equal(accountTrades([...seed,...buy,sell[0]],new Set([factory]),times,(now+1)*1000).kind,"error");
+});
+
+function snapshot(height:number,total:number,supply:number,salt=0,priced=true):FusionCollection {
+  const block = header(height,salt), ref = { number:String(height),hash:block.hash };
+  const leaf = { address:child,name:"Child",depth:0,legs:1,supply:shares(100),
+    positions:[{ kind:"token" as const,address:buyer,quantity:1n,value:priced ? integer(quote(total-10)) : undefined }] };
+  const vault = { address:parent,name:"Parent",depth:1,legs:1,supply:shares(supply),
+    positions:[{ kind:"child" as const,address:child,quantity:shares(100) },
+      { kind:"cash" as const,address:factory,quantity:quote(10),value:integer(quote(10)) }] };
+  const valuation = valueVault(vault,new Map([[child,leaf]]),ref);
+  const execution = { kind:"source-chain" as const }, fetchedAtMs = block.timestamp*1000;
+  const row = projectFusion({...vault,symbol:"P",creator:buyer,block,execution,fetchedAtMs,deploymentId:factory,
+    backing:{precise:valuation.total,amount:quote(total),valued:valuation.valued,total:2}});
+  assert.equal(row.extension.kind,"fusion");
+  row.extension.factory = factory;
+  row.extension.basket = valuation.basket;
+  return { execution,fetchedAtMs,rows:[row],checkpoint:block,enumeration:"complete",valuations:new Map([[parent,valuation.total]]) };
+}
+function fixture(t:{after:(cb:()=>void)=>void}) {
+  const dir = mkdtempSync(join(tmpdir(),"basket-"));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const ranges:number[][] = [];
+  async function observe(snapshot:FusionCollection,instance="first",salt=0,fail=false) {
+    const data = await collectHistory(snapshot,{
+      block:async h=>header(h,h===4?salt:0),
+      logs:async (from,to)=>{
+        ranges.push([from,to]);
+        return fail ? null : [...seed,...buy,...(salt ? [] : sell.map(l=>({...l,blockNumber:4,blockHash:header(4).hash})))]
+          .filter(l=>l.blockNumber>=from && l.blockNumber<=to);
+      },
+    },join(dir,"history.sqlite"),instance,[factory],1);
+    const row = assetRowSchema.parse(data.rows[0]);
+    assert.equal(row.extension.kind,"fusion");
+    return { row, history:row.extension.history,volume:data.platformVolume24hUsdc };
+  }
+  return { observe,ranges };
+}
+function amount(o?:BasketHistory["sinceLaunch"] | BasketHistory["return7d"]) {
+  return o?.status === "available" ? o.value.amount : undefined;
+}
+test("funded launch, proportional issuance, child appreciation, withdrawal, missing price and close",async t=>{
+  const { observe } = fixture(t);
+  assert.equal(amount((await observe(snapshot(2,1000,100))).history?.sinceLaunch),undefined);
+  assert.equal(amount((await observe(snapshot(3,1500,150))).history?.sinceLaunch),"0.0");
+  const day2 = await observe(snapshot(4,1575,150));
+  assert.equal(amount(day2.row.returns["24h"]),"5.0");
+  assert.equal(amount(day2.history?.sinceLaunch),"5.0");
+  assert.equal(amount(day2.history?.return7d),undefined);
+  assert.deepEqual(day2.history?.points.map(p=>p.navPerShareUsdc),["10.0","10.0","10.5"]);
+  assert.equal(day2.history?.points[0].atMs,now*1000);
+  assert.equal(amount((await observe(snapshot(5,1050,100))).row.returns["24h"]),"0.0");
+  assert.equal(amount((await observe(snapshot(6,1050,100,0,false))).history?.sinceLaunch),undefined);
+  assert.equal(amount((await observe(snapshot(7,10,0))).history?.sinceLaunch),undefined);
+  assert.equal(amount((await observe(snapshot(9,1050,100))).history?.return7d),"5.0");
+});
+test("checkpoint resume, reorg replay, quiet versus incomplete scan and instance isolation",async t=>{
+  const { observe,ranges } = fixture(t);
+  await observe(snapshot(2,1000,100));
+  const gap = await observe(snapshot(4,1575,150));
+  assert.equal(amount(gap.row.returns["24h"]),undefined);
+  assert.equal(gap.volume,"60.0");
+  const replacement = await observe(snapshot(4,1500,150,10),"first",10);
+  assert.equal(replacement.volume,"0.0");
+  assert.equal(amount(replacement.history?.sinceLaunch),"0.0");
+  assert.deepEqual(ranges,[[1,2],[3,4],[3,4]]);
+  const fork = await observe(snapshot(4,1500,150),"second");
+  assert.equal(amount(fork.history?.sinceLaunch),undefined);
+  assert.equal((await observe(snapshot(5,1500,150),"second",0,true)).volume,undefined);
+});
+
+test("restoring a fork with a clock behind its canonical event blocks cannot produce a quiet window",()=>{
+  assert.deepEqual(accountTrades([...seed,...buy],new Set([factory]),times,now*1000-1),
+    {kind:"error",error:{code:"CLOCK_REGRESSION"}});
+});
+
+test("a slower registry refresh cannot erase a newer Markets checkpoint", async t => {
+  const { readWindows } = await import("../../../backend/src/assets/basketJournal.ts");
+  const dir = mkdtempSync(join(tmpdir(), "fusion-race-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, "history.sqlite");
+  const source = { block: async (n: number) => header(n), logs: async () => [] };
+  const slow = await readWindows(file, "scope", 1, header(2), {
+    ...source,
+    logs: async () => {
+      const fresh = await readWindows(file, "scope", 1, header(3), source, []);
+      assert.equal(fresh.kind, "ok");
+      return [];
+    },
+  }, []);
+  assert.deepEqual(slow, { kind: "error", error: { code: "HEAD_CHANGED" } });
+  const resumed = await readWindows(file, "scope", 1, header(3), { ...source, logs: async () => null }, []);
+  assert.equal(resumed.kind, "ok");
+});

@@ -31,6 +31,7 @@
     "live-index.test",
     "live-launch-readiness.test",
     "live-market-stats.test",
+    "live-nested-transport.test",
     "live-original-index-launch.test",
     "live-original-launch.test",
     "live-portfolio-images.test",
@@ -44,6 +45,7 @@
     "live-valuation.test",
     "local-approval-repair.test",
     "navigation.test",
+    "nested-interface.test",
     "v6-concurrency.test",
     "v6-receipt-nonce.test",
     "vault-fees.test"
@@ -1234,6 +1236,13 @@
     },
     {
       "file": "live-index-sizing.test",
+      "name": "MUI fails during child sizing with a direct stock or a second leaf",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index-sizing.test",
       "name": "no retry for failed simulations, invalid debits or replaced blocks, and no unlimited retries",
       "nesting": 0,
       "skip": false,
@@ -1311,7 +1320,14 @@
     },
     {
       "file": "live-index-sizing.test",
-      "name": "V6 rejects shared parent and leaf liquidity on launch, buy, sale and pre-approval recheck",
+      "name": "V6 rejects MUI's repeated bridge before approval, separately from duplicate picks",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index-sizing.test",
+      "name": "V6 requires ordered evidence for shared parent and leaf liquidity on launch, buy, sale and pre-approval recheck",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1459,6 +1475,20 @@
     {
       "file": "live-market-stats.test",
       "name": "the same snapshot can recover volume when its window's first block becomes available",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-nested-transport.test",
+      "name": "simulation errors remain distinguishable from unusable evidence",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-nested-transport.test",
+      "name": "simulation transport scopes successful responses to the exact action",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -2040,6 +2070,34 @@
     {
       "file": "navigation.test",
       "name": "malformed or ambiguous links never supply a portfolio read target",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "nested-interface.test",
+      "name": "pinned market pages and detail links retain block, deployment and partial ownership",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "nested-interface.test",
+      "name": "quoted draft combines proportional child cash and overlapping tokens at the same block",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "nested-interface.test",
+      "name": "review shows child fees, refund and calldata minimum, refusing incomplete settlements",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "nested-interface.test",
+      "name": "token tab, changed weight, search and fork cannot reuse basket results",
       "nesting": 0,
       "skip": false,
       "todo": false

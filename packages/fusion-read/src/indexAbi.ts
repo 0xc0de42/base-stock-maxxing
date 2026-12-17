@@ -41,6 +41,7 @@ export const FEE_VAULT_ABI = [
   "function feeEscrow() view returns(address)",
   `function previewFee(uint256 gross,bool isDeposit) view returns(${FEE_BREAKDOWN})`,
   `function previewExitFee(uint256 gross,uint256 shares) view returns(${FEE_BREAKDOWN})`,
+  "function executionLegCount() view returns(uint256)",
   "function nestingDepth() view returns(uint256)",
   "event FeeCharged(address indexed holder,bool indexed isDeposit,uint256 gross,uint256 totalFee,uint256 protocolFee,uint256 creatorFee,uint256 accumulationFee)",
 ];

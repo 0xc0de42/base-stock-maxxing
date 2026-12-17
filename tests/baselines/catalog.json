@@ -7,6 +7,7 @@
     "asset-load-v2.test",
     "asset-load.test",
     "backend.test",
+    "basket-history.test",
     "catalog.test",
     "clanker-index.test",
     "client.test",
@@ -16,6 +17,9 @@
     "fusion-images.test",
     "indexed-pages.test",
     "native-aggregation.test",
+    "nested-catalog.test",
+    "nested-http.test",
+    "nested-simulation.test",
     "refresh.test",
     "registry.test",
     "route-discovery.test",
@@ -612,6 +616,48 @@
       "todo": false
     },
     {
+      "file": "basket-history.test",
+      "name": "a slower registry refresh cannot erase a newer Markets checkpoint",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "basket-history.test",
+      "name": "checkpoint resume, reorg replay, quiet versus incomplete scan and instance isolation",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "basket-history.test",
+      "name": "funded launch, proportional issuance, child appreciation, withdrawal, missing price and close",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "basket-history.test",
+      "name": "purchases after refunds, net sales and factory seed records count once across replays",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "basket-history.test",
+      "name": "restoring a fork with a clock behind its canonical event blocks cannot produce a quiet window",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "basket-history.test",
+      "name": "separate same-transaction fills, direct trading, unrelated emitters and cash reinvestment",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
       "file": "catalog.test",
       "name": "all HTTP outcome fixtures validate and retain their exact JSON representation",
       "nesting": 0,
@@ -1111,6 +1157,90 @@
     {
       "file": "native-aggregation.test",
       "name": "native spot supply uses total token supply and retains distinct backing NAV",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "nested-catalog.test",
+      "name": "draft counts repeated underlying legs independently and enforces leaf depth and weights",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "nested-catalog.test",
+      "name": "fixture V6 preview admission requires funded round trip, owning factory and capacity before pagination",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "nested-catalog.test",
+      "name": "overlap groups 10 percentage points directly and 6 through the child, rejecting cycles and false leg counts",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "nested-catalog.test",
+      "name": "spot valuation includes retained cash once and excludes duplicated ownership from platform TVL",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "nested-catalog.test",
+      "name": "tracked shares determine reverse ownership and disappear at zero",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "nested-http.test",
+      "name": "nested endpoints reject raw RPC requests and cross-site POSTs",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "nested-http.test",
+      "name": "nested proxy rejects mismatched pages and sends no browser credentials",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "nested-simulation.test",
+      "name": "a mismatched head is rejected before any contract call",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "nested-simulation.test",
+      "name": "a tiny redemption distinguishes retained cash, direct USDC and a skipped child",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "nested-simulation.test",
+      "name": "cancelled and timed out simulations fail closed before reading a position",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "nested-simulation.test",
+      "name": "incomplete, reverted and ambiguous evidence cannot authorize a quote",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "nested-simulation.test",
+      "name": "simulation refuses caller-supplied RPC options and oversized creation",
       "nesting": 0,
       "skip": false,
       "todo": false

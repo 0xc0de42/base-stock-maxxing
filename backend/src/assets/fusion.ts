@@ -1,23 +1,23 @@
+import { integer, linkParents, scale, sum, usdc, valueVault, type Fraction, type VaultSpot } from "./spotBacking";
 import { withinDeadline } from "./collection";
 import { indexedFork, indexedForkBlock } from "./indexedFork";
 import { createIdentityReader, registeredRows } from "./registration";
 import { createRegistry, type RegistrationPosition, type RegistrationPositions } from "./registry";
 import type { RegistryStorage } from "./registryStore";
 import { Contract, Interface, JsonRpcProvider, FetchRequest, formatUnits, isAddress, isError } from "ethers";
-import { assetRowSchema, err, none, ok, some, type AssetRow, type AssetObservationContext, type ExecutionContext, type Result } from "@fusion/catalog-contracts";
+import { assetRowSchema, err, none, ok, some, type BasketSnapshot, type AssetRow, type AssetObservationContext, type ExecutionContext, type Result } from "@fusion/catalog-contracts";
 import {
   FEE_VAULT_ABI, FEE_VAULT_FACTORY_ABI, INDEX_FACTORY_ABI, INDEX_VAULT_ABI, STRATEGY_FACTORY_ABI, STRATEGY_VAULT_ABI,
 } from "../../../packages/fusion-read/src/indexAbi";
 import { StrategyWiringError, verifyStrategyWiring } from "../../../packages/fusion-read/src/strategyWiring";
 import { decodeExecutionRoute } from "../../../packages/fusion-read/src/executionRoutes";
-import { BASE_POOL_MANAGER, readV4SpotStates, spotRatioForRoute, storedV3Spot } from "../../../packages/fusion-read/src/spot";
 import { readVaultRoute, vaultMarketRatio } from "../../../packages/fusion-read/src/vaultRoutes";
 import type { Address, BlockRef } from "../../../packages/fusion-read/src/types";
 import { depositFactories, type DepositDeployment } from "./deployment";
 import { createImageReader, type ImageRead } from "./images";
 import { missing } from "./normalize";
 export interface FusionReadError { code: "RPC_UNAVAILABLE" | "RPC_INVALID_DATA" | "BLOCK_REPLACED" | "REGISTRY_LIMIT" | "REGISTRY_INVALID" | "REGISTRY_STORAGE"; }
-export interface FusionCollection { checkpoint?: BlockRef; registrationPositions?: RegistrationPositions; rows: AssetRow[]; execution: ExecutionContext; enumeration: "complete" | "partial"; fetchedAtMs: number; }
+export interface FusionCollection { platformVolume24hUsdc?: string; valuations?: ReadonlyMap<string, Fraction>; directBacking?: Fraction; checkpoint?: BlockRef; registrationPositions?: RegistrationPositions; rows: AssetRow[]; execution: ExecutionContext; enumeration: "complete" | "partial"; fetchedAtMs: number; }
 export type FusionRead = (signal?: AbortSignal, phase?: "registry" | "metrics", priority?: readonly string[]) => Promise<Result<FusionCollection, FusionReadError>>;
 const address = (input: unknown): Address => {
   if (typeof input !== "string" || !isAddress(input)) throw new Error("Invalid RPC address");
@@ -26,29 +26,30 @@ const address = (input: unknown): Address => {
 const uint = (input: unknown): bigint => { if (typeof input !== "bigint" || input < 0n || input >= 2n ** 256n) throw new Error("Invalid RPC quantity"); return input; };
 const text = (input: unknown, max: number): string => { if (typeof input !== "string" || !input.length || input.length > max) throw new Error("Invalid RPC text"); return input; };
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
-export interface Backing { amount: bigint; valued: number; total: number; }
+export interface Backing { precise?: Fraction; amount: bigint; valued: number; total: number; }
 /** Partial nested backing never becomes a complete NAV. Zero holdings need no price. */
 export function sumBacking(values: Array<bigint | undefined>): Backing {
   return { amount: values.reduce<bigint>((sum, value) => sum + (value ?? 0n), 0n), valued: values.filter(value => value !== undefined).length, total: values.length };
 }
-export function projectFusion(input: { address: string; name: string; symbol: string; creator: string; supply: bigint; backing: Backing; block: BlockRef; fetchedAtMs: number; execution: ExecutionContext; deploymentId: string; image?: AssetRow["metadata"]["image"] }): AssetRow {
+export function projectFusion(input: { address: string; name: string; symbol: string; creator: string; supply?: bigint; backing: Backing; block: BlockRef; fetchedAtMs: number; execution: ExecutionContext; deploymentId: string; image?: AssetRow["metadata"]["image"] }): AssetRow {
   const { backing, block, supply } = input;
   const ref = { number: String(block.number), hash: block.hash };
   const context: AssetObservationContext = { source: "fusion", fetchedAtMs: input.fetchedAtMs, measuredAtMs: some(block.timestamp * 1000), block: some(ref),
     derivation: { kind: "derived", method: "stored-route-spot-backing", inputs: [`${input.address}:collateral:${block.hash}`, `${input.address}:totalSupply:${block.hash}`] } };
+  const amount = backing.precise ? usdc(backing.precise) : formatUnits(backing.amount, 6);
   const complete = backing.valued === backing.total;
   const available = <T>(value: T) => ({ status: "available" as const, value, context });
   return assetRowSchema.parse({ identity: { chainId: 8453, address: input.address }, execution: input.execution, classification: "fusion-portfolio",
     metadata: { name: input.name, symbol: input.symbol, image: input.image ?? none(), creator: some({ address: input.creator, role: "creator" }), createdAtMs: none() }, provenance: ["fusion"],
-    valuation: { primary: complete && supply > 0n ? available({ amount: formatUnits(backing.amount * 10n ** 18n / supply, 6), currency: "USDC", basis: "nav-per-share", valuationMethod: "stored-route-spot-backing" }) : missing("incomplete-valuation"), alternatives: [] },
+    valuation: { primary: complete && supply !== undefined && supply > 0n ? available({ amount: backing.precise ? usdc(scale(backing.precise, 10n ** 18n, supply)) : formatUnits(backing.amount * 10n ** 18n / supply, 6), currency: "USDC", basis: "nav-per-share", valuationMethod: "stored-route-spot-backing" }) : missing("incomplete-valuation"), alternatives: [] },
     returns: { "1h": missing("insufficient-history"), "4h": missing("insufficient-history"), "12h": missing("insufficient-history"), "24h": missing("insufficient-history") },
-    supplyValue: complete ? available({ amount: formatUnits(backing.amount, 6), currency: "USDC", basis: "share-supply", supply: { raw: String(supply), decimals: 18, currency: { chainId: 8453, address: input.address } }, block: ref }) : missing("incomplete-valuation"),
+    supplyValue: complete && supply !== undefined ? available({ amount, currency: "USDC", basis: "share-supply", supply: { raw: String(supply), decimals: 18, currency: { chainId: 8453, address: input.address } }, block: ref }) : missing("incomplete-valuation"),
     volume24h: missing(), holders: missing(), capabilities: { status: "unverified", deploymentId: input.deploymentId },
-    extension: { kind: "fusion", backing: !backing.valued && !complete ? missing("incomplete-valuation") : available({ amount: formatUnits(backing.amount, 6), currency: "USDC", coverage: complete ? "complete" : "partial", valuedConstituents: backing.valued, totalConstituents: backing.total, block: ref, valuationMethod: "stored-route-spot-backing" }), backingChange7d: missing("insufficient-history") } });
+    extension: { kind: "fusion", backing: !backing.valued && !complete ? missing("incomplete-valuation") : available({ amount, currency: "USDC", coverage: complete ? "complete" : "partial", valuedConstituents: backing.valued, totalConstituents: backing.total, block: ref, valuationMethod: "stored-route-spot-backing" }), backingChange7d: missing("insufficient-history") } });
 }
 export function rpcProvider(url: string, timeoutMs = 10_000): JsonRpcProvider {
   const request = new FetchRequest(url); request.timeout = timeoutMs;
-  return new JsonRpcProvider(request, undefined, { batchMaxCount: 20, cacheTimeout: -1 });
+  return new JsonRpcProvider(request, undefined, { batchMaxCount: 20, batchStallTime: 1, cacheTimeout: -1 });
 }
 const abis = {
   2: { factory: INDEX_FACTORY_ABI, vault: INDEX_VAULT_ABI },
@@ -56,13 +57,17 @@ const abis = {
   6: { factory: STRATEGY_FACTORY_ABI, vault: STRATEGY_VAULT_ABI },
 } satisfies Record<DepositDeployment["executionVersion"], { factory: string[]; vault: string[] }>;
 
+type MarketSnapshot = VaultSpot & { symbol: string; creator: Address; image: AssetRow["metadata"]["image"] };
+/** Only the serialized nested reader retains completed reads across partial scans. */
+export type SpotCache = Map<string, { hash: string; rows: Map<string, MarketSnapshot> }>;
+
 /** Bounded account-independent registry scan, with all calls pinned to one confirmed block. */
 export function createFusionReader(manifest: DepositDeployment, provider: JsonRpcProvider, now: () => number = Date.now,
-  images: ImageRead = createImageReader({ chainId: manifest.chainId }), storage?: RegistryStorage): FusionRead {
+  images: ImageRead = createImageReader({ chainId: manifest.chainId }), storage?: RegistryStorage, snapshots?: SpotCache): FusionRead {
   const deploymentId = manifest.contracts.factory.toLowerCase();
   const factories = depositFactories(manifest);
   const indexed = manifest.issuanceModel === "clanker-vault" && manifest.routePolicyVersion === 1;
-  const readers = factories.map(factory => createFactoryReader(factory, provider, now, images, deploymentId, storage));
+  const readers = factories.map(factory => createFactoryReader(factory, provider, now, images, deploymentId, storage, snapshots));
   return async (signal = AbortSignal.timeout(20_000), phase, priority) => {
     try {
       if (signal.aborted) return err({ code: "RPC_UNAVAILABLE" });
@@ -86,6 +91,7 @@ export function createFusionReader(manifest: DepositDeployment, provider: JsonRp
         || (await provider.getBlock(block.number))?.hash !== block.hash) return err({ code: "BLOCK_REPLACED" });
 
       const rows: AssetRow[] = [];
+      const valuations = new Map<string, Fraction>();
       const registrationPositions = new Map<string, RegistrationPosition>();
       const seen = new Set<string>();
       let enumeration: FusionCollection["enumeration"] = "complete";
@@ -97,12 +103,15 @@ export function createFusionReader(manifest: DepositDeployment, provider: JsonRp
           if (seen.has(key) || row.extension.kind !== "fusion") return err({ code: "RPC_INVALID_DATA" });
           seen.add(key);
           rows.push({ ...row, extension: { ...row.extension, factory: factories[i].contracts.factory } });
+          const valuation = result.value.valuations?.get(key);
+          if (valuation) valuations.set(key, valuation);
           const position = result.value.registrationPositions?.get(key);
           if (position) registrationPositions.set(key, position);
         }
       }
       if (results.every(result => result.kind === "error")) return results[0];
-      return ok({ rows, registrationPositions, enumeration, execution, checkpoint: block, fetchedAtMs: now() });
+      const directBacking = sum(results.flatMap(r => r.kind === 'ok' && r.value.directBacking ? [r.value.directBacking] : []));
+      return ok({ rows, valuations, directBacking, registrationPositions, enumeration, execution, checkpoint: block, fetchedAtMs: now() });
     } catch {
       return err({ code: "RPC_UNAVAILABLE" });
     }
@@ -110,7 +119,7 @@ export function createFusionReader(manifest: DepositDeployment, provider: JsonRp
 }
 
 function createFactoryReader(manifest: DepositDeployment, provider: JsonRpcProvider, now: () => number,
-  images: ImageRead, deploymentId: string, storage?: RegistryStorage) {
+  images: ImageRead, deploymentId: string, storage?: RegistryStorage, snapshots?: SpotCache) {
   const feeVault = manifest.issuanceModel === "clanker-vault";
   const { vault: vaultAbi, factory: factoryAbi } = abis[manifest.executionVersion];
   const factoryInterface = new Interface(factoryAbi);
@@ -165,54 +174,80 @@ function createFactoryReader(manifest: DepositDeployment, provider: JsonRpcProvi
         return ok({ ...registered(result.rows), execution, enumeration: result.partial ? "partial" : enumeration, fetchedAtMs: now(), checkpoint: block });
       }
       const registry = [...new Set(scanned.value.entries.map(entry => entry.value.vault.toLowerCase()))];
-      const markets = new Map<string, { row: AssetRow; backing: Backing; supply: bigint }>();
-      const readMarket = (vaultAddress: string, ancestors: Set<string>): Promise<{ row: AssetRow; backing: Backing; supply: bigint }> => {
+      const markets = new Map<string, MarketSnapshot>();
+      const previous = snapshots?.get(manifest.contracts.factory);
+      const creators = new Map(scanned.value.entries.map(e => [e.value.vault.toLowerCase(), e.value.creator]));
+      const optionalUint = async (read: Promise<unknown>) => {
+        try { return uint(await read); }
+        catch { return undefined; } // Unknown quantities must never turn into zero collateral.
+      };
+      // Fee-vault routes belong to the executor and may recur across hundreds of vaults.
+      // Cache only within this factory and canonical head. Legacy routes are vault-specific.
+      const prices = new Map<string, Promise<Fraction | undefined>>();
+      const readPrice = async (asset: Address, vault: Contract): Promise<Fraction | undefined> => {
+        const quote = address(manifest.settlementToken);
+        const route = feeVault
+          ? await readVaultRoute(provider, manifest.contracts.factory, manifest.contracts.executor, quote, asset, block)
+          : decodeExecutionRoute(await vault.executionRoute(asset, at));
+        if (route.kind === "index" || (route.kind === "v3" &&
+          (!same(route.tokens[0], quote) || !same(route.tokens[route.tokens.length - 1], asset)))) return;
+        const ratio = await vaultMarketRatio(provider, quote, asset, route, block);
+        if (ratio && ratio.numerator > 0n && ratio.denominator > 0n)
+          return { n: ratio.denominator, d: ratio.numerator };
+      };
+      const readMarket = async (key: string) => {
         checkBudget();
-        const key = vaultAddress.toLowerCase();
-        if (ancestors.has(key) || ancestors.size >= 10) return Promise.reject(new Error("Cyclic backing"));
-        const existing = markets.get(key); if (existing) return Promise.resolve(existing);
-        const read = (async () => {
-          if (await factory.isVault(vaultAddress, at) !== true) throw new Error("Unregistered portfolio");
+        const cached = previous?.hash === block.hash ? previous.rows.get(key) : undefined;
+        if (cached && same(cached.creator, creators.get(key) ?? "")) {
+          markets.set(key, cached);
+          return;
+        }
+        const vault = new Contract(key, vaultAbi, provider);
+        const [registered, mapped, name, symbol, creator, supply, assets, ownFactory, ownExecutor, ownSettlement] = await Promise.all([
+          factory.isVault(key, at), factory.vaultOf(key, at), vault.name(at), vault.symbol(at), vault.creator(at),
+          optionalUint(vault.totalSupply(at)), vault.constituents(at), vault.factory(at), vault.executor(at), vault.settlementToken(at),
+        ]);
+        if (registered !== true || !same(address(mapped), key) || !same(address(creator), creators.get(key) ?? "") ||
+            !same(address(ownFactory), manifest.contracts.factory) || !same(address(ownExecutor), manifest.contracts.executor) ||
+            !same(address(ownSettlement), manifest.settlementToken) || !Array.isArray(assets) || !assets.length || assets.length > 10 ||
+            new Set(assets.map(a => address(a).toLowerCase())).size !== assets.length) throw new Error("Invalid portfolio wiring");
+        const positions: VaultSpot["positions"] = [];
+        for (const raw of assets) {
           checkBudget();
-          const vault = new Contract(vaultAddress, vaultAbi, provider);
-          const [name, symbol, creator, rawSupply, assets, ownFactory, ownExecutor, ownSettlement] = await Promise.all([vault.name(at), vault.symbol(at), vault.creator(at), vault.totalSupply(at), vault.constituents(at), vault.factory(at), vault.executor(at), vault.settlementToken(at)]);
-          if (!same(address(ownFactory), manifest.contracts.factory) || !same(address(ownExecutor), manifest.contracts.executor) || !same(address(ownSettlement), manifest.settlementToken) || !Array.isArray(assets) || assets.length > 10) throw new Error("Invalid portfolio wiring");
-          const supply = uint(rawSupply), values: Array<bigint | undefined> = [];
-          const nextAncestors = new Set([...ancestors, key]);
-          for (const raw of assets) {
-            checkBudget();
-            const asset = address(raw), amount = uint(await vault.collateralBalance(asset, at));
-            if (!amount || same(asset, manifest.settlementToken)) { values.push(amount); continue; }
-            try {
-              checkBudget();
-              if (await factory.isVault(asset, at) === true) {
-                const nested = await readMarket(asset, nextAncestors);
-                values.push(nested.backing.valued === nested.backing.total && nested.supply > 0n ? amount * nested.backing.amount / nested.supply : undefined);
-              } else if (!feeVault) {
-                checkBudget();
-                const route = decodeExecutionRoute(await vault.executionRoute(asset, at));
-                checkBudget();
-                // Stored routes run from settlement to the asset; never substitute a catalog USD mark.
-                const ratio = route.kind === "v3" ? (same(route.tokens[0], manifest.settlementToken) && same(route.tokens[route.tokens.length - 1], asset) ? await storedV3Spot(provider, route, block) : undefined)
-                  : spotRatioForRoute(address(manifest.settlementToken), asset, route.pools, await readV4SpotStates(provider, BASE_POOL_MANAGER, route.pools, block));
-                values.push(ratio && ratio.numerator > 0n ? amount * ratio.denominator / ratio.numerator : undefined);
-              } else {
-                const quote = address(manifest.settlementToken);
-                const route = await readVaultRoute(provider, manifest.contracts.factory, manifest.contracts.executor, quote, asset, block);
-                const ratio = route.kind === "index" ? undefined : await vaultMarketRatio(provider, quote, asset, route, block);
-                values.push(ratio && ratio.numerator > 0n ? amount * ratio.denominator / ratio.numerator : undefined);
-              }
-            } catch { values.push(undefined); }
+          const asset = address(raw);
+          const [quantity, child] = await Promise.all([optionalUint(vault.collateralBalance(asset, at)),
+            same(asset, manifest.settlementToken) ? false : factory.isVault(asset, at)]);
+          if (same(asset, manifest.settlementToken)) {
+            positions.push({ kind: "token", address: asset, quantity, value: quantity === undefined ? undefined : integer(quantity) });
+          } else if (child === true) {
+            positions.push({ kind: "child", address: asset, quantity });
+          } else {
+            let value: Fraction | undefined;
+            if (quantity === 0n) value = integer(0n);
+            else if (quantity !== undefined) {
+              try {
+                const pending = prices.get(asset) ?? readPrice(asset, vault);
+                if (feeVault) prices.set(asset, pending);
+                const price = await pending;
+                if (price) value = scale(price, quantity, 1n);
+              } catch { value = undefined; }
+            }
+            positions.push({ kind: "token", address: asset, quantity, value });
           }
-          if (feeVault) {
-            const cash = uint(await vault.cashBalance(at));
-            if (cash) values.push(cash);
-          }
-          const backing = sumBacking(values);
-          const image = await readImage(vault, at);
-          return { backing, supply, row: projectFusion({ address: vaultAddress, name: text(name, 256), symbol: text(symbol, 64), creator: address(creator), supply, backing, image, block, fetchedAtMs: now(), execution, deploymentId }) };
-        })();
-        return read.then(value => { if (markets.size < 20_000) markets.set(key, value); return value; });
+        }
+        let depth = 0, legs = positions.length;
+        if (feeVault) {
+          const [cash, level, count] = await Promise.all([
+            optionalUint(vault.cashBalance(at)), optionalUint(vault.nestingDepth(at)), optionalUint(vault.executionLegCount(at)),
+          ]);
+          depth = Number(level);
+          legs = Number(count);
+          if (cash !== 0n) positions.push({ kind: "cash", address: manifest.settlementToken, quantity: cash,
+            value: cash === undefined ? undefined : integer(cash) });
+        }
+        const image = await readImage(vault, at);
+        markets.set(key, { address: key, creator: address(creator), name: text(name, 256), symbol: text(symbol, 64),
+          image, supply, positions, depth, legs });
       };
       const rows: AssetRow[] = [];
       // New launches prepend to the registry. Resume by address so they cannot
@@ -236,7 +271,7 @@ function createFactoryReader(manifest: DepositDeployment, provider: JsonRpcProvi
         while (started < queue.length) {
           if (signal.aborted) { enumeration = "partial"; return; }
           const vault = queue[started++];
-          try { rows.push((await readMarket(vault, new Set())).row); }
+          try { await readMarket(vault); }
           catch {
             enumeration = "partial";
             if (signal.aborted) return;
@@ -244,14 +279,41 @@ function createFactoryReader(manifest: DepositDeployment, provider: JsonRpcProvi
           settled++;
         }
       }));
+      const baskets = new Map<string, { name: string; basket: BasketSnapshot }>();
+      const direct: Fraction[] = [];
+      const valuations = new Map<string, Fraction>();
+      for (const market of markets.values()) {
+        const value = valueVault(market, markets, { number: String(block.number), hash: block.hash });
+        const backing = { amount: value.total.n / value.total.d, precise: value.total,
+          total: market.positions.length, valued: value.basket ? value.valued : 0 };
+        direct.push(value.direct);
+        const row = projectFusion({ ...market, backing, block, fetchedAtMs: now(), execution, deploymentId });
+        if (row.extension.kind === "fusion" && value.basket) {
+          row.extension.basket = value.basket;
+          if (backing.valued === backing.total) valuations.set(market.address, value.total);
+          baskets.set(market.address, { name: market.name, basket: value.basket });
+        } else enumeration = "partial";
+        rows.push(row);
+      }
+      linkParents(baskets);
       rows.sort((a, b) => a.identity.address.localeCompare(b.identity.address));
       if ((await provider.getBlock(block.number))?.hash !== block.hash) return err({ code: "BLOCK_REPLACED" });
+      if (snapshots) {
+        const complete = new Map<string, MarketSnapshot>();
+        for (const [key, market] of markets) {
+          if (market.supply !== undefined && baskets.has(key) &&
+              market.positions.every(p => p.quantity !== undefined && (p.kind === "child" || p.value !== undefined))) {
+            complete.set(key, market);
+          }
+        }
+        snapshots.set(manifest.contracts.factory, { hash: block.hash, rows: complete });
+      }
       if (phase === "metrics" && started) {
         // Allow interrupted reads another turn, but advance even if the entire first wave timed out.
         const processed = queue.slice(0, settled || started);
         lastValuationVault = processed.reverse().find(key => !preferred.has(key)) ?? lastValuationVault;
       }
-      return ok({ ...registered(rows), execution, enumeration, fetchedAtMs: now(), checkpoint: block });
+      return ok({ ...registered(rows), valuations, directBacking: sum(direct), execution, enumeration, fetchedAtMs: now(), checkpoint: block });
     } catch (error) {
       const invalid = error instanceof TypeError || error instanceof SyntaxError || error instanceof StrategyWiringError ||
         isError(error, "BAD_DATA") || isError(error, "CALL_EXCEPTION");

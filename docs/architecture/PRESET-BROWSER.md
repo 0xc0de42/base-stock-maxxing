@@ -121,3 +121,50 @@ wei. The December 16 archive at Base block 68,001,374 reports 1,980,000
 spent and 1,911,177 returned with one raw unit of each asset retained.
 Its receipt summaries lack the token transfer and Swap logs needed to
 attribute the historical 68,823 difference to individual swaps.
+
+### Existing vaults and overlapping positions
+
+Use `review List default <vault-address>` with the Quick Buy runner for
+read-only review of a registered vault. Replace List with Grid or default
+with acceptance (buyer 14, reserved for independent verification). The
+runner checks the on-chain creator, assets, nesting depth and allocation
+weights. It expects matching buy and sell rates. Review attempts both
+layouts at desktop and mobile widths, starting with the detail quote.
+
+```sh
+node --import ./scripts/register.mjs tests/browser/preset-quick-buy.mts review List default 0x7d2A044cB6c90110aE2389fDaF6A53A4587f899d
+```
+
+Use the following **submitting** modes only on a verified isolated copy
+on ports 3000 and 8545, with a single writer. Match the original pin,
+deployment receipts, contracts and holdings before proceeding. Set
+`PARENT` to the checksummed address from a confirmed launch. For a mixed
+example use MUI plus GOOGLc, AMZNc, AAPLc, METAc, MSFTc, NVDAc and TSLAc.
+Record actual sorted addresses, weights and prices at launch. A test
+allocation of 30% MUI and 10% per stock expands to 17 legs. Check that
+each of the three shared stocks executes in both the parent and MUI.
+A child-only launch can use D0001 and D0002. Run the corresponding
+read-only review before buying.
+
+```sh
+node --import ./scripts/register.mjs tests/browser/preset-quick-buy.mts roundtrip List default "${PARENT:?}"
+node --import ./scripts/register.mjs tests/browser/preset-quick-buy.mts roundtrip Grid default "${PARENT:?}"
+```
+
+Roundtrip buys once, checks reconnect and confirmed history, then sells
+half the acquired shares and the remainder. It checks the holder and
+creator balances, per-vault fees, ordered swaps and net USDC. The seeded
+D0003 control keeps its dedicated `nested List` and `nested Grid` modes
+with one full sale, two children and four swaps. Each execution starts at
+the vault's transfer to the executor. Swap indices distinguish repeated
+pools. The checks support direct pairs and one WETH bridge, with separate
+V4 hook swaps and netted intermediate currency.
+
+Preserve the original default seeded claim filenames. Additional claims
+use deployment hash, vault, buyer, operation mode and view. Each claim
+points to a unique evidence directory with immutable per-operation
+intents, including separate half and exit directories. An interruption
+does not authorize replay. Inspect the original intent, nonce, calldata
+hash and canonical receipt before any further action. Quick Buy has no
+automatic resubmission or exit recovery. Keep incomplete claims intact
+and resolve holdings separately on the same copy.

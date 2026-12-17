@@ -26,7 +26,9 @@ export function isTrendingPickerQuery({ view, sort, filters: { sources } }: Asse
 function orderedRows({ rows, clankerRanking = [], registrationPositions }: AssetCollection, query: AssetLoadQuery): AssetRow[] {
   const needle = query.filters.search.trim().toLowerCase();
   const exact = /^0x[0-9a-f]{40}$/.test(needle);
-  const selected = rows.filter(row => (query.view !== "discover" || row.classification === "fusion-portfolio") &&
+  const composition = query.filters.composition ?? "all";
+  const selected = rows.filter(row =>
+    (composition === "all" || (row.extension.kind === "fusion" && row.extension.basket?.composition === composition)) && (query.view !== "discover" || row.classification === "fusion-portfolio") &&
     row.provenance.some(source => query.filters.sources.includes(source)) &&
     (exact ? row.identity.address.toLowerCase() === needle : !needle || [row.identity.address, row.metadata.name, row.metadata.symbol, ...(row.classification === "stock-token" ? ["cstocks"] : [])].some(value => value.toLowerCase().includes(needle))));
   if (query.sort === "provider-trending") {

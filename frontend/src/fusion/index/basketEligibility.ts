@@ -59,11 +59,15 @@ async function probe(client: IndexClient, block: BlockRef, token: Address, count
   const cap = vaultPrincipal(spendLimit, fees.depositRate);
   let amount = cap * ratio.numerator / ratio.denominator;
   for (let attempt = 0; attempt < 5 && amount > 0n; attempt++) {
-    const cost = await client.cost(token, route, amount, block);
-    if (cost <= 0n) break;
-    if (cost > cap) {
-      amount = amount * cap / cost;
-      continue;
+    // A V6 leaf may reuse a bridge. Let the disposable full round trip size it
+    // without asking for an independent swap estimate first.
+    if (!(manifest.executionVersion === 6 && manifest.routePolicyVersion === 1 && route.kind === "index")) {
+      const cost = await client.cost(token, route, amount, block);
+      if (cost <= 0n) break;
+      if (cost > cap) {
+        amount = amount * cap / cost;
+        continue;
+      }
     }
     if (manifest.routePolicyVersion !== 1) {
       return await client.proceeds(token, route, amount, block) > 0n ? available : unavailable(unavailableReasons.SALE_FAILED);
