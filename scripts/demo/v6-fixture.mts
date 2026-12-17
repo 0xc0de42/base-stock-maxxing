@@ -1,12 +1,12 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { Contract, JsonRpcProvider, JsonRpcSigner, parseEther, toQuantity } from "ethers";
+import { Contract, JsonRpcProvider, JsonRpcSigner, parseEther, parseUnits, toQuantity } from "ethers";
 import { z } from "zod";
 import { err, ok, type Result } from "@fusion/catalog-contracts";
 import { parseBasePin } from "../../packages/fusion-read/src/baseFork.js";
 import { strategyAddresses, strategyPin, verifyStrategyFork } from "../contracts/strategy-fork.cts";
 import { hash, instanceId, save } from "../contracts/strategy-journal.mts";
-import { additionalSeedWallets } from "./accounts.cts";
+import { additionalSeedWallets, assets } from "./accounts.cts";
 
 export const directory = resolve("test-results/v6-browser");
 export const rpc = "http://127.0.0.1:18546";
@@ -55,15 +55,18 @@ export async function fundFreshFork(provider: JsonRpcProvider) {
   ], signer);
   const accounts = await provider.listAccounts();
   if (accounts.length < 20) return err("MISSING_DEMO_ACCOUNTS");
-  const recipients = [accounts[0], accounts[1], accounts[15], ...additionalSeedWallets];
-  const amount = 10_000_000_000n;
-  if (await token.balanceOf(donor) < BigInt(recipients.length) * amount) return err("FUNDING_BALANCE_LOW");
+  const recipients = [
+    ...[accounts[0], accounts[1], accounts[15]].map(({ address }) => ({ address, usdc: assets.USDC.amount })),
+    ...additionalSeedWallets,
+  ].map(({ address, usdc }) => ({ address, amount: parseUnits(usdc, assets.USDC.decimals) }));
+  const required = recipients.reduce((total, row) => total + row.amount, 0n);
+  if (await token.balanceOf(donor) < required) return err("FUNDING_BALANCE_LOW");
   const donorGas = await provider.getBalance(donor);
   const receipts = [];
   await provider.send("anvil_impersonateAccount", [donor]);
   try {
     if (donorGas < parseEther("1")) await provider.send("anvil_setBalance", [donor, toQuantity(parseEther("1"))]);
-    for (const { address } of recipients) {
+    for (const { address, amount } of recipients) {
       const before = await token.balanceOf(address);
       if (await provider.getBalance(address) < parseEther("1"))
         await provider.send("anvil_setBalance", [address, toQuantity(parseEther("100"))]);

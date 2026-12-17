@@ -1,0 +1,146 @@
+{
+  "FCADHD": {
+    "sha256": "b2b15591d269fa507db0fdfd43bd6ed7417804bc9a016198d9496041b7719a4f",
+    "bytes": 41372
+  },
+  "FCAGENTS": {
+    "sha256": "c0b8f1ff2f3b0e68c54004e2886ca3374310e51e5b080c459cdd876712ceb953",
+    "bytes": 30907
+  },
+  "FCALL": {
+    "sha256": "925f383f28cf12d2e0891e1f01c6fb416a79ef1fd323ce928927ac05b96f83da",
+    "bytes": 34017
+  },
+  "FCARMS": {
+    "sha256": "2d2f00ce127fea7116a5d24e38457033bd9c56336517e616e22ac853691443dc",
+    "bytes": 40320
+  },
+  "FCBOOMER": {
+    "sha256": "a46a9cc4d82ac51773810f3987d857a89a0cbaddbf65a95813a5eea248bb32f5",
+    "bytes": 35540
+  },
+  "FCBRIDGE": {
+    "sha256": "259d4515e4ce5ff02f6cb4c18d30b80ad6c1bc975c82dcfc464fb8daccf06944",
+    "bytes": 27187
+  },
+  "FCBRO": {
+    "sha256": "56ea879b51839b3af9f3cf6def47ea9f2ce078b3c1f790bb7c8e3df49504bb9d",
+    "bytes": 32309
+  },
+  "FCCHAIN": {
+    "sha256": "6fca76656a021d75815a406692ebb2b1deb72c3833b82153ab7b71282f8c9fad",
+    "bytes": 38802
+  },
+  "FCCLOUD": {
+    "sha256": "38d2a8f0963b524297f86fc484542082485d93c211ca4ecca85d6e41d293ec1b",
+    "bytes": 39635
+  },
+  "FCDEGEN": {
+    "sha256": "ccda3872b9f432614434fab3f54a7011c45461353e94926d849bd30a504e9978",
+    "bytes": 38861
+  },
+  "FCELON": {
+    "sha256": "804889a443dfa8d6f3636e4b1255285df2f2bdfe61400a6212d1ca742836f18c",
+    "bytes": 41750
+  },
+  "FCFUSION": {
+    "sha256": "74101de0d9d6dbee3830b284cc279782606cd1f6f56a7d2c3cadd3144b9ea193",
+    "bytes": 43438
+  },
+  "FCGRASS": {
+    "sha256": "83b0b211ce31b1a50178948e52748ee5d29110ae0035392cea0e146090fc8d14",
+    "bytes": 33814
+  },
+  "FCMAFIA": {
+    "sha256": "bd7bcbea498989d55abeaa27c4e4fc85e840ca3d1afe99dc690e153e87c4c3d0",
+    "bytes": 35990
+  },
+  "FCMAG7": {
+    "sha256": "83e49a8269f7283a26b2cf1dcd99e6bcc0c8d8a8ad5a1665f48173efef129f71",
+    "bytes": 39705
+  },
+  "FCMARS": {
+    "sha256": "64f55225c644727186c8412148308ae4d5b7089f1498b97d63eff0325c176ad5",
+    "bytes": 37511
+  },
+  "FCMAXI": {
+    "sha256": "2aa3d188ec9ba9254a00f00f0379b7689b6d2ac290c00c72fa47258ce661bb40",
+    "bytes": 35086
+  },
+  "FCMOLTCLUB": {
+    "sha256": "421531d707cdd3d5b57717f9ff83ced7533e6d09a9f31efc70bac1b43cfc060f",
+    "bytes": 40300
+  },
+  "FCMONEY": {
+    "sha256": "47e82fb6f87a2119f9dffc45fe748d3daa2205606f428ebd2fdd3b16cff8d6ab",
+    "bytes": 35525
+  },
+  "FCMUSEUM": {
+    "sha256": "ed643a74324db2c5db3a75367317e6586ced0eddb2237901b4b6aec83b8576c5",
+    "bytes": 27918
+  },
+  "FCORIGINS": {
+    "sha256": "e2390cab68cc5ae4a63928244a5623357ff6860f63440bc13e4e7ca203063445",
+    "bytes": 35078
+  },
+  "FCOVERLORD": {
+    "sha256": "f70bc4a8fc07d2030a5ce512808148a001d2b8ce311f92e51c6dd56cf660b262",
+    "bytes": 35896
+  },
+  "FCPOSTS": {
+    "sha256": "f1bd95cea096ea5733025e9cbee09d8429a49e973346da56b361e74508b4b9a8",
+    "bytes": 27708
+  },
+  "FCRAM": {
+    "sha256": "85c0aaec15188059ae691b64af769ea52b45be070705eb692c1af9bcc0c72a3a",
+    "bytes": 30176
+  },
+  "FCROBOT": {
+    "sha256": "ef4e7e4b0e5a5f64912e0c07f419d062ac9f1b800ef5e339800e17906fb8ca6c",
+    "bytes": 35825
+  },
+  "FCSATOSHI": {
+    "sha256": "f614e528f5f6abef3b61620b17c3993ad90816df42c883b25383b74b684420fa",
+    "bytes": 31935
+  },
+  "FCSCROLL": {
+    "sha256": "54725cab1400ab2b17d32656383e5ba380c2e25335f4a6da3ca7d7b823aabc41",
+    "bytes": 32249
+  },
+  "FCSECRET": {
+    "sha256": "b5f1e3bb846c07b92d0396eefda1e6e3b51bbc0d2dc17f48a9a958271aae6451",
+    "bytes": 42268
+  },
+  "FCSING": {
+    "sha256": "02f146a8fdf1fb4c486acb1102f86ea14932a1407bc464472910f303b075cd4b",
+    "bytes": 42955
+  },
+  "FCSTACK": {
+    "sha256": "2de9320d1397452b1db546dc542ca07d848e02941f156b68c35795a0d5721341",
+    "bytes": 29657
+  },
+  "FCUSA": {
+    "sha256": "2769942c62567c690913a667f1b5e01b99d9820fd1535fd3297227891d0a5702",
+    "bytes": 32193
+  },
+  "FCWATCH": {
+    "sha256": "e519c611c7f4e605614fe9903af11dae5a939724a644fed3936c993e20344ae9",
+    "bytes": 41679
+  },
+  "FCWILD": {
+    "sha256": "cadef2acf8141b7c14ee9883fc89912689706db9898fdfd36954d1220626ae7d",
+    "bytes": 37900
+  },
+  "FCWTF": {
+    "sha256": "47c9843e5fd067e0f9ae8238ee06792549bbf93934a16e8f910d6b1dc5773adc",
+    "bytes": 40372
+  },
+  "FCYOLO": {
+    "sha256": "da5494140ca45c725f3a1aae3e38b68a3df9a791cc33cf8f7a215cd909d827a8",
+    "bytes": 31923
+  },
+  "FCZOO": {
+    "sha256": "035927e7f39d0a30c93387aceff969776e036cba7ee198a041d07dffb1e6d69b",
+    "bytes": 31470
+  }
+}

@@ -122,6 +122,36 @@ async function authority(
     await provider.send("anvil_stopImpersonatingAccount", [address]);
   }
 }
+// Only used during fresh bootstrap on the verified local fork. Bound the
+// temporary mint allowance to the exact batch and release it even on failure.
+async function mintDemoUsdc(
+  provider: JsonRpcProvider,
+  allocations: readonly { address: string; amount: bigint }[],
+  wait: (tx: Promise<ContractTransactionResponse>) => Promise<void>,
+) {
+  const total = allocations.reduce((sum, item) => sum + item.amount, 0n);
+  if (total === 0n) return;
+  assert.equal((await provider.getNetwork()).chainId, 31337n);
+  const usdc = new Contract(assets.USDC.address, abi, provider);
+  const minter = await provider.getSigner(0);
+  await authority(provider, await usdc.masterMinter(), async (master) => {
+    const manager = usdc.connect(master);
+    await wait(manager.getFunction("configureMinter")(minter.address, total));
+    try {
+      const mint = usdc.connect(minter).getFunction("mint");
+      for (const { address, amount } of allocations)
+        if (amount > 0n) await wait(mint(address, amount));
+    } finally {
+      await wait(manager.getFunction("removeMinter")(minter.address));
+    }
+  });
+}
+
+export function additionalUsdcDeficit(balance: bigint, amount: string): bigint {
+  const target = parseUnits(amount, assets.USDC.decimals);
+  return balance < target ? target - balance : 0n;
+}
+
 async function fund(provider: JsonRpcProvider): Promise<FundingReport> {
   // Caller must first use connectFork(): loopback, Anvil, chain ID and pinned hash checks.
   const wallets = await validateAccounts(provider);
@@ -155,29 +185,10 @@ async function fund(provider: JsonRpcProvider): Promise<FundingReport> {
       );
   }
   console.log("Funding 20 public accounts with USDC, USDT, WETH and ETH.");
-  const usdc = new Contract(assets.USDC.address, abi, provider);
   const usdt = new Contract(assets.USDT.address, abi, provider);
-  // Local-only privileged calls preserve ERC20 supply accounting and pool reserves.
-  await authority(provider, await usdc.masterMinter(), async (master) => {
-    const minter = await provider.getSigner(0),
-      amount = parseUnits(assets.USDC.amount, 6);
-    await wait(
-      usdc.connect(master).getFunction("configureMinter")(
-        wallets[0].address,
-        amount * 20n,
-      ),
-    );
-    try {
-      for (const wallet of wallets)
-        await wait(
-          usdc.connect(minter).getFunction("mint")(wallet.address, amount),
-        );
-    } finally {
-      await wait(
-        usdc.connect(master).getFunction("removeMinter")(wallets[0].address),
-      );
-    }
-  });
+  await mintDemoUsdc(provider, wallets.map(({ address }) => ({
+    address, amount: parseUnits(assets.USDC.amount, assets.USDC.decimals),
+  })), wait);
   await authority(provider, await usdt.l2Bridge(), async (bridge) => {
     for (const wallet of wallets)
       await wait(
@@ -257,20 +268,27 @@ export async function fundAdditionalWallets(provider: JsonRpcProvider): Promise<
     "function balanceOf(address) view returns(uint256)",
     "function transfer(address,uint256) returns(bool)",
   ];
+  const usdc = new Contract(assets.USDC.address, transferAbi, provider);
+  const weth = new Contract(assets.WETH.address, transferAbi, donor);
+  const allocations = [];
+  for (const { address, usdc: target } of additionalSeedWallets) {
+    const before: bigint = await usdc.balanceOf(address);
+    allocations.push({ address, before, amount: additionalUsdcDeficit(before, target) });
+  }
+  await mintDemoUsdc(provider, allocations, async tx => {
+    const receipt = await (await tx).wait();
+    assert(receipt && receipt.status === 1, "Additional USDC funding failed");
+  });
+  for (const { address, before, amount } of allocations)
+    assert.equal(await usdc.balanceOf(address), before + amount);
   for (const wallet of additionalSeedWallets) {
-    for (const [address, decimals, amount] of [
-      [assets.USDC.address, 6, wallet.usdc],
-      [assets.WETH.address, 18, wallet.weth],
-    ] as const) {
-      const token = new Contract(address, transferAbi, donor);
-      const target = parseUnits(amount, decimals);
-      const before: bigint = await token.balanceOf(wallet.address);
-      if (before < target) {
-        const receipt = await (await token.transfer(wallet.address, target - before)).wait();
-        assert(receipt && receipt.status === 1, "Additional wallet funding failed");
-      }
-      assert((await token.balanceOf(wallet.address)) >= target);
+    const target = parseUnits(wallet.weth, assets.WETH.decimals);
+    const before: bigint = await weth.balanceOf(wallet.address);
+    if (before < target) {
+      const receipt = await (await weth.transfer(wallet.address, target - before)).wait();
+      assert(receipt && receipt.status === 1, "Additional WETH funding failed");
     }
+    assert((await weth.balanceOf(wallet.address)) >= target);
     const targetEth = parseEther(wallet.eth);
     if ((await provider.getBalance(wallet.address)) < targetEth)
       await provider.send("anvil_setBalance", [wallet.address, toQuantity(targetEth)]);

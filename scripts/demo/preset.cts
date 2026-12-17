@@ -1,5 +1,7 @@
+import { resolve } from "node:path";
+import { buildSync } from "esbuild";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmdirSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, rmdirSync } from "node:fs";
 import { parseEnv } from "node:util";
 import { parseBasePin } from "../../packages/fusion-read/src/baseFork";
 import { prepareBaseAnvil } from "./base-anvil.cts";
@@ -10,14 +12,14 @@ const action = process.argv[2] ?? "start";
 const project = process.env.FUSION_PRESET_PROJECT ?? "fusion-demo-indexed";
 const checkpoint = process.argv[3];
 if (!/^fusion-demo-indexed(?:-[a-z0-9-]+)?$/.test(project) ||
-    !["start", "restart", "resume", "restore", "verify", "stop"].includes(action) ||
+    !["start", "restart", "resume", "restore", "verify", "stop", "curated-plan", "curated-add", "curated-verify"].includes(action) ||
     (action === "restore" ? process.argv.length !== 4 || !/^\d{13}$/.test(checkpoint) : process.argv.length > 3)) {
-  console.error("Use demo:preset [start|restart|resume|restore <checkpoint>|verify|stop] and a fusion-demo-indexed project.");
+  console.error("Use demo:preset [start|restart|resume|restore <checkpoint>|verify|stop|curated-plan|curated-add|curated-verify] and a fusion-demo-indexed project.");
   process.exit(1);
 }
 const settings = existsSync(".env") ? parseEnv(readFileSync(".env", "utf8")) : {};
 const mode = forkMode(action === "resume" || action === "restore" ? "resume" : process.env.FORK_MODE ?? settings.FORK_MODE);
-if (mode.kind === "error" && action !== "stop" && action !== "verify") {
+if (mode.kind === "error" && action !== "stop" && action !== "verify" && !action.startsWith("curated-")) {
   console.error("FORK_MODE must be fresh or resume.");
   process.exit(1);
 }
@@ -46,10 +48,27 @@ function stop() {
 function runPreset() {
   if (action === "stop") return stop();
   const run = ["run", "--rm", "--no-deps", "-T"];
+  // Run the checked-out collection tooling even when the saved app predates
+  // the collection. The app capability check must pass before any writes.
+  const curated = (command: string) => {
+    const bundle = resolve(lock, "curated.cjs");
+    buildSync({ entryPoints: ["scripts/demo/curated/runner.ts"], platform: "node",
+      bundle: true, external: ["ethers", "zod"], outfile: bundle });
+    compose(...run, "-v", bundle + ":/app/frontend/curated.cjs:ro", "populate", "node", "curated.cjs", command);
+  };
+  const check = () => compose(...run, "populate", "node", "/app/scripts/demo/check.cts");
+  if (action.startsWith("curated-")) {
+    if (action !== "curated-plan") check();
+    curated(action.slice("curated-".length));
+    return;
+  }
   if (action === "verify") {
     compose(...run, "bootstrap", "node", "node_modules/.cache/fusion-demo/bootstrap.cjs", "--verify");
   } else {
     const fresh = mode.kind === "ok" && mode.value === "fresh";
+    const selected = process.env.DEMO_CURATED ?? settings.DEMO_CURATED ?? "1";
+    if (fresh && !["0", "1"].includes(selected)) throw new Error("DEMO_CURATED must be 0 or 1.");
+    const expand = fresh && selected === "1";
     const file = process.env.FUSION_REPLAY_FORK_FILE;
     const parsed = replayPin(fresh && file !== undefined ? readFileSync(file, "utf8") : undefined);
     if (parsed.kind === "error") throw new Error("Invalid archived fork.json.");
@@ -75,7 +94,12 @@ function runPreset() {
     compose(...up, "--wait-timeout", "720", "--force-recreate", "anvil");
     compose(...run, "bootstrap");
     compose(...up, "--wait-timeout", "180", "--force-recreate", "backend", "frontend");
+    if (expand) curated("init");
     compose(...run, "populate");
+    if (expand) {
+      check();
+      curated("add");
+    }
     if (fresh) {
       console.log("Checkpointing the new preset and verifying the saved fork.");
       stop();
@@ -83,7 +107,8 @@ function runPreset() {
       compose(...up, "--wait-timeout", "180", "backend", "frontend");
     }
   }
-  compose(...run, "populate", "node", "/app/scripts/demo/check.cts");
+  check();
+  curated("optional");
   console.log(`Preset ready at http://localhost:${appPort} (Anvil 31337 on 127.0.0.1:${rpcPort}).`);
 }
 
@@ -100,4 +125,4 @@ try { runPreset(); }
 catch (error) {
   console.error(error instanceof Error ? error.message : "Unexpected preset failure.");
   process.exitCode = 1;
-} finally { rmdirSync(lock); }
+} finally { rmSync(resolve(lock, "curated.cjs"), { force: true }); rmdirSync(lock); }

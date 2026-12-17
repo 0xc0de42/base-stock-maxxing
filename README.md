@@ -286,20 +286,36 @@ the fee strategies without the UI.
 
 ```sh
 npm run setup
-npm run demo:v6 -- start
-npm run demo:v6 -- check
+npm run demo:preset -- resume
+npm run demo:preset -- curated-plan
 ```
 
-The launcher funds local test wallets and deploys the contracts on the first
-start. The read-only check verifies the fork, factory, strategy routes and
-browser configuration. The [strategy factory](contracts/contracts/vault/FusionStrategyFactory.sol)
-restricts deployment to chain 31337.
+Use `resume` for an existing saved demo. On a new installation use
+`FORK_MODE=fresh npm run demo:preset` instead. Fresh startup archives
+the previous chain and seeds 96 original portfolios followed by 36
+Fusion Curated slots. Set `DEMO_CURATED=0` to omit the curated phase
+on a fresh start.
+
+On a resumed preset, inspect the read-only plan above. To add the
+collection to that deployment and verify it, run
+
+```sh
+npm run demo:preset -- curated-add
+npm run demo:preset -- curated-verify
+```
+
+Search Markets for `FC @`, `@memelab` or `FCZOO`. If a launch is
+blocked, keep the saved journal and follow the
+[collection recovery guide](docs/architecture/CLANKER-VAULT-DEMO.md#fusion-curated).
 
 | Service | Local address |
 | --- | --- |
-| Browser | [127.0.0.1:3100](http://127.0.0.1:3100) |
-| Wallet RPC | `http://127.0.0.1:18546` on chain 31337 |
+| Indexed browser | [127.0.0.1:3000](http://127.0.0.1:3000) |
+| Wallet RPC | `http://127.0.0.1:8545` on chain 31337 |
 | Independent strategy runner | `http://127.0.0.1:18545` on chain 31337 |
+
+The [separate operator fixture](docs/architecture/V6-BROWSER.md)
+uses its own chain and ports.
 
 > [!WARNING]
 > Use test funds only. The local accounts have publicly known keys. Check the

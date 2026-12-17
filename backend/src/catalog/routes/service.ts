@@ -142,7 +142,7 @@ export async function localRouteService(env: NodeJS.ProcessEnv, lookup: Lookup, 
     provider.destroy();
     throw new Error("Invalid local route deployment.");
   }
-  async function verify(token: string, block: BlockRef): Promise<RouteStatus> {
+  async function verify(token: string, block: BlockRef, submitting: () => void): Promise<RouteStatus> {
     const kind: unknown = await routes.assetKind(token, { blockTag: block.number });
     if (kind === 1n) {
       if ((await provider.getBlock(block.number))?.hash !== block.hash) return { status: "retry", reason: "BLOCK_REPLACED" };
@@ -179,6 +179,7 @@ export async function localRouteService(env: NodeJS.ProcessEnv, lookup: Lookup, 
       const args = [token, launch.factory, route, candidate.value.positionId, next.timestamp + 300];
       const writer = new Contract(executor, policyAbi, signer);
       await writer.registerRoute.staticCall(...args, { blockTag: "pending" });
+      submitting();
       const tx = await writer.registerRoute(...args, { gasLimit: 2_000_000n });
       const mined = await tx.wait(1, 30_000);
       if (mined?.status !== 1 || (await provider.getBlock(mined.blockNumber))?.hash !== mined.blockHash ||
@@ -197,7 +198,8 @@ export async function localRouteService(env: NodeJS.ProcessEnv, lookup: Lookup, 
           !addressSchema.safeParse(request.token).success) return wrong;
       const token = request.token.toLowerCase();
       const latest = await reads.head();
-      if (latest.kind === "error") return latest.error;
+      if (latest.kind === "error") return latest.error.status === "retry"
+        ? { ...latest.error, submission: "not_attempted" } : latest.error;
       if (stopped) return wrong;
       const key = latest.value.hash + ":" + token;
       const cached = failed.get(key);
@@ -205,10 +207,16 @@ export async function localRouteService(env: NodeJS.ProcessEnv, lookup: Lookup, 
       const active = pending.get(key);
       if (active) return active;
       if (pending.size >= 6) return { status: "retry", reason: "BUSY" };
-      const run = verify(token, latest.value).catch((error: unknown): RouteStatus => {
+      let attempted = false;
+      const run = verify(token, latest.value, () => { attempted = true; }).catch((error: unknown): RouteStatus => {
         const code = error && typeof error === "object" && "code" in error ? error.code : "UNKNOWN";
         console.warn("catalog.route.check", token, code);
+        if (attempted) return retry;
         return contractReverted(error) ? { status: "unavailable", reason: "UNSUPPORTED_POOL" } : retry;
+      }).then((status): RouteStatus => {
+        // Only the request that owns the submission can attest that no
+        // transaction was attempted. Preserve this distinction on cache hits.
+        return !attempted && status.status === "retry" ? { ...status, submission: "not_attempted" } : status;
       }).finally(() => pending.delete(key));
       pending.set(key, run);
       const status = await run;

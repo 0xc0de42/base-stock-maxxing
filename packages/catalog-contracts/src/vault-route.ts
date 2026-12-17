@@ -15,6 +15,6 @@ export const routeStatusSchema = z.discriminatedUnion("status", [
     "INDEX_UNAVAILABLE", "REGISTRATION_DISABLED", "UNSUPPORTED_CURRENCY", "UNSUPPORTED_HOOK",
     "WRONG_DEPLOYMENT", "NOT_ON_FORK", "NO_LAUNCH", "UNSUPPORTED_POOL", "INSUFFICIENT_LIQUIDITY", "SALE_FAILED",
   ]) }),
-  z.strictObject({ status: z.literal("retry"), reason: z.enum(["RPC_FAILURE", "BUSY", "INDEXING", "BLOCK_REPLACED"]) }),
+  z.strictObject({ status: z.literal("retry"), submission: z.literal("not_attempted").optional(), reason: z.enum(["RPC_FAILURE", "BUSY", "INDEXING", "BLOCK_REPLACED"]) }),
 ]);
 export type RouteStatus = z.infer<typeof routeStatusSchema>;

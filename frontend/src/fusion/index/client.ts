@@ -119,7 +119,8 @@ export class IndexClient {
   private readKey(block: BlockRef, identity: unknown): string {
     return hashValue([this.manifest, block.number, block.hash, identity]);
   }
-  constructor(readonly manifest: IndexDeployment, readonly provider: JsonRpcProvider) {}
+  constructor(readonly manifest: IndexDeployment, readonly provider: JsonRpcProvider,
+    private readonly simulate: typeof requestSimulation = requestSimulation) {}
   private get feeEnabled() { return this.manifest.executionVersion !== 2; }
   private get creationInterface() {
     switch (this.manifest.executionVersion) {
@@ -284,7 +285,7 @@ export class IndexClient {
       if (proof || this.manifest.executionVersion !== 6) return;
       const checked = checkStrategyLiquidity(rows, positions.flatMap(p => p.rows), kind);
       if (checked.kind === "ok") return;
-      const response = call && this.manifest.chainId === 31337 ? await requestSimulation(call.action) : undefined;
+      const response = call && this.manifest.chainId === 31337 ? await this.simulate(call.action) : undefined;
       if (!response || response.kind === "error") {
         const cause = response?.error.code;
         throw Object.assign(new Error(cause ? simulationReasons[cause] : checked.error.message), { code: checked.error.code, simulationCode: cause });

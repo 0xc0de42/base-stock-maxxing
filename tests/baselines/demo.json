@@ -1,6 +1,7 @@
 {
   "version": 1,
   "files": [
+    "curated.test",
     "environment.test",
     "funding.test",
     "persistence.test",
@@ -10,6 +11,62 @@
     "v6-fixture.test"
   ],
   "cases": [
+    {
+      "file": "curated.test",
+      "name": "a second approval requires evidence that another purchase consumed the first",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "curated.test",
+      "name": "an interrupted intent recovers only its canonical transaction and never resends",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "curated.test",
+      "name": "curated artwork is unique, content-addressed, served under the demo prefix and fits inline",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "curated.test",
+      "name": "curated slots retain their creator, exact address references and child-first execution order",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "curated.test",
+      "name": "curated validation blocks invalid weights, collisions, excessive depth and repeated direct assets",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "curated.test",
+      "name": "failed route lookups release a verifier claim only with evidence of no submission",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "curated.test",
+      "name": "only numeric IPv4 loopback origins are accepted by the local runner",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "curated.test",
+      "name": "preview transport failures get a new read while economic failures are final",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
     {
       "file": "environment.test",
       "name": "missing environment file is optional and parsing preserves quoted values and empty shell overrides",
@@ -34,6 +91,13 @@
     {
       "file": "funding.test",
       "name": "first purchase requires the full USDC maximum and native gas even with WETH",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "funding.test",
+      "name": "fresh user wallets receive up to one million USDC and keep any excess",
       "nesting": 0,
       "skip": false,
       "todo": false

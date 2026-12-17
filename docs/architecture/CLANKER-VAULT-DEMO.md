@@ -101,6 +101,59 @@ the project name explicitly to Compose, overriding `COMPOSE_PROJECT_NAME`.
 On the first start it fetches the Linux amd64 Base Anvil
 release below if missing and verifies the archive and executable checksums.
 
+### Fusion Curated
+
+The indexed V6 preset defaults to 96 original portfolios followed by 36
+curated slots (28 standalone and eight parents). Existing user creations
+are separate. Fresh starts use the collection unless `DEMO_CURATED=0`.
+The value affects fresh creation only. To inspect or expand a running
+preset without replacing its fork use the following commands from the
+repository root.
+
+| Command | Effect |
+|---|---|
+| `npm run demo:preset -- curated-plan` | Read-only roster, registered route digests, dependencies, wallet budgets and deployed image checks. No approvals or route registration. |
+| `npm run demo:preset -- curated-add` | Check the original cohort and add missing recipes and scheduled trades. Only use on a deployment serving this build's artwork and ordered simulator. |
+| `npm run demo:preset -- curated-verify` | Check the original cohort, canonical transactions, creator identities, backing and sale evidence. An incomplete collection exits unsuccessfully. |
+| `npm run demo:preset -- resume` | Rebuild and restore the saved deployment. Verify an existing collection without launching or replenishing it. |
+
+Use resume to load this revision on a saved deployment before expanding it.
+A fresh start rotates the existing state. The curated runner is bundled
+from the checkout and mounted read-only into the populate service. An
+unavailable simulator or missing artwork prevents expansion writes.
+A preview of a registered token still needs a funded liquidity and sale
+check. Only add invokes the registration service.
+
+The display name starts with `FC @handle · ` and the stored ticker with
+`FC`. Search for `FC @`, a creator handle or a ticker such as `FCMAG7`.
+Ticker text alone does not identify an authorized child. Parent recipes
+resolve addresses from confirmed child launches and deposits. The
+four external wallets and accounts 13 and 14 are excluded from automated
+activity. Accounts 4–11 own the eight fictional creator profiles. Accounts
+12, 17 and 18 make purchases, with repeat purchases, additional holders
+and a subset of partial and final exits. The initial launch has a 5 USDC
+cap and 1% slippage. Each remaining primary purchase gets a simulated sale.
+
+The deployment, baseline creators and recipe inputs are recorded in
+`/demo/curated/v1/context.json`. Curated evidence lives in
+`/demo/curated/v1/run.json`, with a separate
+`/demo/curated-required.json` marker and `/demo/curated/v1/report.json`.
+The files rotate with the fork. The original population journal and its
+96-image digest remain independent. A partial run preserves confirmed
+receipts. Resolve outstanding operations against sender, nonce, canonical
+block and transaction data before retrying. Never delete a claim or reset
+a nonce to force progress. A registration timeout requires checking the
+verifier nonce and RouteRegistered event. A conflicting identity, missing
+proof or changed deployment requires recovery of the matching checkpoint.
+A stale runner.lock requires confirming the previous writer has stopped.
+After restoring access, use curated-add on that same deployment to finish.
+If the catalog fails before the verifier sends a request, the backend marks
+the retry response with `submission: "not_attempted"`. The runner checks the
+pending nonce before releasing the claim. A transport failure without this
+evidence leaves the claim in place. Check the verifier, mempool and canonical
+receipt before any operator recovery. A journal ahead of the saved chain
+requires restoring the matching fork and journal together.
+
 ### Starting and restoring snapshots
 
 `npm run demo:preset`, `npm run demo:preset -- start` and
@@ -189,7 +242,7 @@ local demo. Set `DEMO_SERIAL_RPC` to `0` on the Anvil service to run the
 direct node instead.
 
 A new fork funds the 20 public demo accounts before deploying the indexed
-V6 strategy factory and its local preview. Resuming an existing V5 checkpoint preserves its V5 vaults. A fresh run issues new V6 vaults. Account 2 launches 96 portfolios with bundled
+V6 strategy factory and its local preview. Resuming an existing V5 checkpoint preserves its V5 vaults. A fresh run issues new V6 vaults. Account 2 launches the original 96 portfolios with bundled
 artwork using the UI client's fixed 5 USDC
 first purchase and 1% slippage. Account 3 buys shares of each for a budget
 of 1–5 USDC. This preset uses actual local mint and deposit transactions.
@@ -230,6 +283,14 @@ files and reconcile the transaction hash and canonical receipt before
 retrying. Resume can recover a mined hash. It stops on an unresolved
 creation or deposit to avoid signing twice. Restore a matching checkpoint
 if the chain and journal disagree.
+
+Fresh presets fund each of the four additional user addresses to at least
+1,000,000 USDC, 100 ETH and 10 WETH on the local fork.
+Bootstrap mints only the USDC shortfall under a temporary allowance,
+then removes the minter.
+Account 19 supplies WETH. Existing balances above the targets are preserved.
+Public demo accounts keep their original initial allocation. Resume never
+repeats the grants or replaces amounts spent on trades.
 
 Resume validates the fork,
 deployment, accounts and funding before starting the app. Completed seed

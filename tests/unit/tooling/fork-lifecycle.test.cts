@@ -56,6 +56,9 @@ test("fresh archives an entire checkpoint, resume keeps its pin and restore retr
   assert.equal(prepareFork(root, { kind: "fresh", pin }).kind, "ok");
   checkpoint(root, "first");
   fs.writeFileSync(join(root, "approval-removal-example.json"), "previous");
+  fs.mkdirSync(join(root, "curated/v1"), { recursive: true });
+  fs.writeFileSync(join(root, "curated/v1/run.json"), "original claims");
+  fs.writeFileSync(join(root, "curated-required.json"), "started");
   const second = { ...pin, blockHash: "0x" + "ca".repeat(32), blockNumber: pin.blockNumber + 10 };
   assert.equal(prepareFork(root, { kind: "fresh", pin: second }).kind, "ok");
   assert.deepEqual(fs.readdirSync(root).sort(), ["checkpoints", "fork.json"]);
@@ -66,6 +69,8 @@ test("fresh archives an entire checkpoint, resume keeps its pin and restore retr
   assert.equal(prepareFork(root, { kind: "restore", id: "../" }).kind, "error");
   assert.deepEqual(prepareFork(root, { kind: "restore", id }), { kind: "ok", value: pin });
   assert.equal(baseFork(file).blockNumber, pin.blockNumber);
+  assert.equal(fs.readFileSync(join(root, "curated/v1/run.json"), "utf8"), "original claims");
+  assert.equal(fs.readFileSync(join(root, "curated-required.json"), "utf8"), "started");
   assert.equal(fs.readFileSync(join(root, "chain/state.json"), "utf8"), JSON.stringify({ label: "first" }));
   assert.equal(fs.readFileSync(join(root, "approval-removal-example.json"), "utf8"), "previous");
 });

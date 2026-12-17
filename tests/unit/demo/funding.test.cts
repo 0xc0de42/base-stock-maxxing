@@ -2,9 +2,10 @@ import { testDouble } from "../../helpers/test-double.cts";
 ("use strict");
 import test = require("node:test");
 import assert = require("node:assert/strict");
-import { accounts } from "../../../scripts/demo/accounts.cts";
+import { accounts, additionalSeedWallets } from "../../../scripts/demo/accounts.cts";
 import {
   canFundFirstPurchase,
+  additionalUsdcDeficit,
   validateAccounts,
   verifyFunding,
 } from "../../../scripts/demo/funding.cts";
@@ -73,4 +74,20 @@ test("account preparation clears forked delegation and refuses arbitrary contrac
   assert.equal(original.length, 20);
   assert.equal(writes.length, 20);
   assert([...codes.values()].every((code) => code === "0x"));
+});
+
+test("fresh user wallets receive up to one million USDC and keep any excess", () => {
+  const target = 1_000_000_000_000n;
+  assert.equal(additionalSeedWallets.length, 4);
+  assert.equal(new Set(additionalSeedWallets.map(wallet => wallet.address)).size, 4);
+  for (const wallet of additionalSeedWallets) {
+    assert.equal(wallet.usdc, "1000000");
+    assert.equal(wallet.eth, "100");
+    assert.equal(wallet.weth, "10");
+  }
+  assert.equal(additionalUsdcDeficit(0n, additionalSeedWallets[0].usdc), target);
+  assert.equal(additionalUsdcDeficit(10_000_000_000n, additionalSeedWallets[0].usdc), 990_000_000_000n);
+  assert.equal(additionalUsdcDeficit(target - 1n, additionalSeedWallets[0].usdc), 1n);
+  assert.equal(additionalUsdcDeficit(target, additionalSeedWallets[0].usdc), 0n);
+  assert.equal(additionalUsdcDeficit(target + 1n, additionalSeedWallets[0].usdc), 0n);
 });
