@@ -2,6 +2,7 @@
   "version": 1,
   "files": [
     "bootstrap.test",
+    "ci-fork.test",
     "fork-lifecycle.test",
     "inventory.test",
     "local-rpc.test",
@@ -35,6 +36,41 @@
     {
       "file": "bootstrap.test",
       "name": "bootstrap reserves a persistent marker before initialization and refuses a second attempt after failure",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "ci-fork.test",
+      "name": "fork failure diagnostics redact full encoded URLs credentials and authorization values",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "ci-fork.test",
+      "name": "fork lifecycle refuses a persistent staging project before setup or cleanup",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "ci-fork.test",
+      "name": "fork setup failure still removes both owned projects and preserves the failing phase",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "ci-fork.test",
+      "name": "published fork evidence keeps only statuses and valid deduplicated receipt references",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "ci-fork.test",
+      "name": "unexpected fork failure and one cleanup error do not prevent the other project cleanup",
       "nesting": 0,
       "skip": false,
       "todo": false

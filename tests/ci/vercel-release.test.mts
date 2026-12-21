@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { none, some } from "../../packages/catalog-contracts/src/result.js";
-import { existingAutomationBypass, FUSION_PROJECT_ID, validateCandidate, validateProject, vercelOrigin,
+import { existingAutomationBypass, FUSION_PROJECT_ID, FUSION_TEAM_ID, validateCandidate, validateCurrentStaging, validateProject, vercelOrigin,
   type VercelBindings } from "../../scripts/ci/vercel-api.mjs";
-import { automationHeaders, stagingChain, stagingConfiguration, stagingHealth } from "../../scripts/ci/vercel-staging-http.mjs";
+import { automationHeaders, probeStagingHttp, stagingChain, stagingConfiguration, stagingHealth } from "../../scripts/ci/vercel-staging-http.mjs";
 
 const bindings: VercelBindings = { projectId: FUSION_PROJECT_ID, orgId: "team_example", token: "test-only-api-token" };
 const sha = "a".repeat(40);
@@ -60,6 +60,41 @@ test("preview candidates cannot be mistaken for the production-target staging ca
   assert.equal(validateCandidate(preview, bindings, sha, "STAGING").kind, "error");
 });
 
+test("current staging binds the known team, exact alias deployment, project, ready state and production target", () => {
+  const currentBindings = { ...bindings, orgId: FUSION_TEAM_ID };
+  const manual = { ...deployment, meta: undefined, gitSource: undefined };
+  assert.deepEqual(validateCurrentStaging(manual, currentBindings, deployment.id), {
+    kind: "ok", value: { id: deployment.id, url: "https://fusion-stg.vercel.app", sourceSha: none() },
+  });
+  for (const changed of [
+    { id: "dpl_other" }, { projectId: "prj_other" }, { readyState: "BUILDING" }, { target: null },
+    { url: "https://unrelated.example" },
+  ]) assert.equal(validateCurrentStaging({ ...manual, ...changed }, currentBindings, deployment.id).kind, "error");
+  assert.equal(validateCurrentStaging(manual, bindings, deployment.id).kind, "error");
+  assert.equal(validateCurrentStaging(manual, currentBindings, "dpl_changedAlias").kind, "error");
+  // Observing a manual baseline must not make it a valid reviewed release candidate.
+  assert.equal(validateCandidate(manual, currentBindings, sha, "STAGING").kind, "error");
+});
+
+test("a current baseline reports only a complete API-provided source SHA and rejects conflicting metadata", () => {
+  const currentBindings = { ...bindings, orgId: FUSION_TEAM_ID };
+  const manual = { ...deployment, meta: undefined, gitSource: undefined };
+  for (const metadata of [{}, { githubCommitSha: "d1adc1a" }, { fusionCommitSha: "unsafe\nmetadata" }]) {
+    const result = validateCurrentStaging({ ...manual, meta: metadata }, currentBindings, deployment.id);
+    assert.equal(result.kind, "ok");
+    if (result.kind === "ok") assert.deepEqual(result.value.sourceSha, none());
+    assert.equal(JSON.stringify(result).includes("unsafe"), false);
+  }
+  for (const metadata of [{ meta: { githubCommitSha: sha } }, { gitSource: { sha } }]) {
+    const result = validateCurrentStaging({ ...manual, ...metadata }, currentBindings, deployment.id);
+    assert.equal(result.kind, "ok");
+    if (result.kind === "ok") assert.deepEqual(result.value.sourceSha, some(sha));
+  }
+  assert.equal(validateCurrentStaging({ ...manual,
+    meta: { fusionCommitSha: sha, githubCommitSha: "b".repeat(40) },
+  }, currentBindings, deployment.id).kind, "error");
+});
+
 test("deployment input cannot redirect or move an automation credential to another origin", () => {
   for (const url of ["http://fusion.vercel.app", "https://fusion.vercel.app.evil.example", "https://user:pass@fusion.vercel.app",
     "https://fusion.vercel.app/?secret=1", "https://fusion.vercel.app/api/config", "https://fusion.vercel.app#fragment",
@@ -70,6 +105,7 @@ test("deployment input cannot redirect or move an automation credential to anoth
   for (const destination of ["https://fusion-other.vercel.app/api/config", "https://wallet.trycloudflare.com", "http://fusion-candidate-team.vercel.app"])
     assert.deepEqual(automationHeaders(origin, destination, some(automationSecret)), {});
   assert.deepEqual(automationHeaders(origin, `${origin}/api/config`, none()), {});
+  assert.deepEqual(automationHeaders(origin, "invalid request URL", some(automationSecret)), {});
 });
 
 test("only an existing, unexpired automation credential is accepted", () => {
@@ -93,4 +129,18 @@ test("staging readiness rejects missing configuration, HTTP wallet URLs, wrong c
   assert.equal(stagingChain({ jsonrpc: "2.0", id: 1, result: "0x7a69" }).kind, "ok");
   assert.equal(stagingChain({ jsonrpc: "2.0", id: 1, result: "0x2105" }).kind, "error");
   assert.equal(stagingChain({ jsonrpc: "2.0", id: 1, error: { code: -32603 } }).kind, "error");
+});
+
+test("HTTP diagnostic failures identify the component and status without returning response bodies or credentials", async context => {
+  let calls = 0;
+  context.mock.method(globalThis, "fetch", async (): Promise<Response> => {
+    calls += 1;
+    if (calls === 1) return Response.json({ configured: true, manifest: { chainId: 31337 },
+      localWalletRpc: "https://wallet.trycloudflare.com" });
+    return new Response(`sensitive upstream response: ${automationSecret}`, { status: 403 });
+  });
+  const result = await probeStagingHttp(origin, some(automationSecret));
+  assert.deepEqual(result, { kind: "error", error: { code: "STAGING_HTTP_FAILED", status: 403, stage: "http-health" } });
+  assert.equal(calls, 2);
+  assert.equal(JSON.stringify(result).includes(automationSecret), false);
 });

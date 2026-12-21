@@ -5,7 +5,7 @@
  */
 import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { lstat, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { isIPv4 } from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -19,9 +19,12 @@ export type Options = { instance: string; region: string; stateDir: string; owne
 type Lease = Options & { cidr: string; baseline: string[]; state: "opening" | "opened" | "preexisting" | "closed" };
 type Access = { host: string; user: string; key: string; certificate: string; knownHosts: string; expiresAt: number };
 export type Api = (operation: string, parameters: JsonObject) => Promise<Result<JsonObject, Failure>>;
+export type CertificateInspector = (filename: string) => Promise<Result<string, Failure>>;
 const exec = promisify(execFile);
 const alias = "fusion-staging";
 const object = (value: unknown): value is JsonObject => typeof value === "object" && value !== null && !Array.isArray(value);
+const certificatePattern = /^(?:ssh-rsa|ssh-ed25519|ecdsa-sha2-nistp(?:256|384|521))-cert-v01@openssh\.com [A-Za-z0-9+/=]+(?: .*)?\s*$/;
+const minimumAccessLifetime = 30_000;
 
 /** AWS CLI emits its signed response only into this process, never into job logs. */
 export function awsApi(region: string): Api {
@@ -41,16 +44,63 @@ export function awsApi(region: string): Api {
   };
 }
 
-export function accessDetails(value: unknown, instance: string, now = Date.now()): Result<Access, Failure> {
+/** OpenSSH prints local wall time; the inspector always runs with TZ=UTC. */
+function certificateTimestamp(value: string): number {
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/.test(value)) return NaN;
+  const timestamp = Date.parse(value + "Z");
+  // Date.parse normalizes some impossible dates, so require an exact round trip.
+  return Number.isFinite(timestamp) && new Date(timestamp).toISOString().slice(0, 19) === value ? timestamp : NaN;
+}
+
+function apiTimestamp(value: unknown): number {
+  if (typeof value === "number") {
+    const timestamp = value * 1000;
+    return Number.isFinite(timestamp) && Number.isFinite(new Date(timestamp).getTime()) ? timestamp : NaN;
+  }
+  if (typeof value !== "string") return NaN;
+  const match = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,9}))?(Z|[+-]\d{2}:\d{2})$/.exec(value);
+  if (!match) return NaN;
+  const calendar = certificateTimestamp(match[1]);
+  if (!Number.isFinite(calendar)) return NaN;
+  const zone = match[3];
+  const hours = zone === "Z" ? 0 : Number(zone.slice(1, 3));
+  const minutes = zone === "Z" ? 0 : Number(zone.slice(4, 6));
+  if (hours > 23 || minutes > 59) return NaN;
+  const offset = (hours * 60 + minutes) * 60_000 * (zone.startsWith("-") ? -1 : 1);
+  const timestamp = calendar + Number("0." + (match[2] ?? "0")) * 1000 - offset;
+  return Number.isFinite(new Date(timestamp).getTime()) ? timestamp : NaN;
+}
+
+/** Derive a finite deadline from captured OpenSSH output; no lifetime is assumed. */
+export function certificateExpiry(output: string, apiExpiresAt: unknown, now = Date.now()): Result<number, Failure> {
+  const lines = output.split(/\r?\n/).map(line => line.trim()).filter(line => line.startsWith("Valid:"));
+  if (lines.length !== 1 || !Number.isFinite(now)) return err({ code: "INVALID_SSH_CERTIFICATE_VALIDITY" });
+  const range = /^Valid: from (\S+) to (\S+)$/.exec(lines[0]);
+  const before = /^Valid: before (\S+)$/.exec(lines[0]);
+  if (!range && !before) return err({ code: "INVALID_SSH_CERTIFICATE_VALIDITY" });
+  const start = range ? certificateTimestamp(range[1]) : 0;
+  const end = range ? certificateTimestamp(range[2]) : before ? certificateTimestamp(before[1]) : NaN;
+  if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end <= start)
+    return err({ code: "INVALID_SSH_CERTIFICATE_VALIDITY" });
+  if (start > now) return err({ code: "SSH_CERTIFICATE_NOT_YET_VALID" });
+  let expiry = end;
+  if (apiExpiresAt !== undefined) {
+    const apiExpiry = apiTimestamp(apiExpiresAt);
+    if (!Number.isFinite(apiExpiry)) return err({ code: "INVALID_SSH_ACCESS_EXPIRY" });
+    expiry = Math.min(expiry, apiExpiry);
+  }
+  return expiry - now >= minimumAccessLifetime ? ok(expiry) : err({ code: "SSH_ACCESS_EXPIRED" });
+}
+
+export function accessDetails(value: unknown, instance: string, certificateOutput: string, now = Date.now()): Result<Access, Failure> {
   if (!object(value) || value.instanceName !== instance || value.protocol !== "ssh" ||
     typeof value.ipAddress !== "string" || !isIPv4(value.ipAddress) ||
     typeof value.username !== "string" || !/^[a-z_][a-z0-9_-]*$/.test(value.username) ||
     typeof value.privateKey !== "string" || !value.privateKey.includes("PRIVATE KEY-----") ||
-    typeof value.certKey !== "string" || !/^(?:ssh-rsa|ssh-ed25519|ecdsa-sha2-nistp(?:256|384|521))-cert-v01@openssh\.com [A-Za-z0-9+/=]+(?: .*)?\s*$/.test(value.certKey) ||
+    typeof value.certKey !== "string" || !certificatePattern.test(value.certKey) ||
     !Array.isArray(value.hostKeys)) return err({ code: "INVALID_SSH_ACCESS" });
-  const expiry = typeof value.expiresAt === "number" ? value.expiresAt * 1000 :
-    typeof value.expiresAt === "string" ? Date.parse(value.expiresAt) : NaN;
-  if (!Number.isFinite(expiry) || expiry - now < 30_000) return err({ code: "SSH_ACCESS_EXPIRED" });
+  const expiry = certificateExpiry(certificateOutput, value.expiresAt, now);
+  if (expiry.kind === "error") return expiry;
   const entries: string[] = [];
   for (const host of value.hostKeys) {
     if (!object(host) || typeof host.algorithm !== "string" || typeof host.publicKey !== "string" ||
@@ -68,7 +118,47 @@ export function accessDetails(value: unknown, instance: string, now = Date.now()
   }
   if (entries.length === 0) return err({ code: "NO_TRUSTED_HOST_KEYS" });
   return ok({ host: value.ipAddress, user: value.username, key: value.privateKey,
-    certificate: value.certKey.trim() + "\n", knownHosts: entries.join("\n") + "\n", expiresAt: expiry });
+    certificate: value.certKey.trim() + "\n", knownHosts: entries.join("\n") + "\n", expiresAt: expiry.value });
+}
+
+const inspectCertificate: CertificateInspector = async filename => {
+  try {
+    const { stdout } = await exec("ssh-keygen", ["-L", "-f", filename], {
+      encoding: "utf8", timeout: 10_000, killSignal: "SIGKILL", maxBuffer: 64 * 1024,
+      env: { ...process.env, TZ: "UTC", LC_ALL: "C" },
+    });
+    return ok(stdout);
+  } catch {
+    // OpenSSH output and subprocess exceptions must never enter logs or artifacts.
+    return err({ code: "SSH_CERTIFICATE_INSPECTION_FAILED" });
+  }
+};
+
+/** Inspect the certificate privately, then remove its scratch file on every outcome. */
+export async function inspectAccessDetails(
+  value: unknown, instance: string, stateDir: string,
+  inspect: CertificateInspector = inspectCertificate, now?: number,
+): Promise<Result<Access, Failure>> {
+  if (!object(value) || typeof value.certKey !== "string" || value.certKey.length > 64 * 1024 ||
+    !certificatePattern.test(value.certKey)) return err({ code: "INVALID_SSH_ACCESS" });
+  let directory: string | undefined;
+  let result: Result<Access, Failure> = err({ code: "SSH_CERTIFICATE_INSPECTION_FAILED" });
+  try {
+    // mkdtemp creates an owned mode-0700 directory inside the private lease directory.
+    directory = await mkdtemp(path.join(stateDir, "certificate-check-"));
+    const filename = path.join(directory, "identity-cert.pub");
+    await writeFile(filename, value.certKey.trim() + "\n", { mode: 0o600, flag: "wx" });
+    const inspected = await inspect(filename);
+    result = inspected.kind === "error" ? inspected : accessDetails(value, instance, inspected.value, now);
+  } catch {
+    result = err({ code: "SSH_CERTIFICATE_INSPECTION_FAILED" });
+  } finally {
+    if (directory !== undefined) {
+      try { await rm(directory, { recursive: true, force: true }); }
+      catch { result = err({ code: "SSH_CERTIFICATE_CLEANUP_FAILED" }); }
+    }
+  }
+  return result;
 }
 
 /** Normalize permissions, including aliases and IPv6, so a delta cannot hide rule loss. */
@@ -91,7 +181,8 @@ export function ruleAtoms(value: unknown): Result<string[], Failure> {
 }
 
 const ownAtom = (cidr: string) => JSON.stringify(["tcp", 22, 22, "cidrs", cidr]);
-const portInfo = (cidr: string) => ({ fromPort: 22, toPort: 22, protocol: "tcp", cidrs: [cidr], ipv6Cidrs: [], cidrListAliases: [] });
+// Omit unrelated source fields, matching the Open/Close request shape verified in CloudTrail.
+const portInfo = (cidr: string) => ({ fromPort: 22, toPort: 22, protocol: "tcp", cidrs: [cidr] });
 const quoted = (filename: string) => '"' + filename.replaceAll("\\", "\\\\").replaceAll('"', '\\"') + '"';
 async function save(lease: Lease): Promise<void> {
   const temporary = path.join(lease.stateDir, "lease.next.json");
@@ -141,13 +232,13 @@ export async function openAccess(options: Options, api: Api = awsApi(options.reg
     if (before.kind === "error") return before;
     const response = await api("get-instance-access-details", { instanceName: options.instance, protocol: "ssh" });
     if (response.kind === "error") return response;
-    const parsed = accessDetails(response.value.accessDetails, options.instance);
+    const parsed = await inspectAccessDetails(response.value.accessDetails, options.instance, options.stateDir);
     if (parsed.kind === "error") return parsed;
     const access = parsed.value;
     const cidr = ip.value + "/32";
     const lease: Lease = { ...options, cidr, baseline: before.value,
       state: before.value.includes(ownAtom(cidr)) ? "preexisting" : "opening" };
-    // Save ownership before credentials or a firewall mutation can be created.
+    // Save ownership before creating session credential files or changing the firewall.
     await save(lease);
     console.log(`Lightsail SSH lease ${lease.owner}: instance=${lease.instance}, runner=${lease.cidr}, ownership=${lease.state}`);
     await writeFile(path.join(options.stateDir, "identity"), access.key, { mode: 0o600, flag: "wx" });
@@ -174,7 +265,7 @@ export async function openAccess(options: Options, api: Api = awsApi(options.reg
       lease.state = "opened";
       await save(lease);
     }
-    if (Date.now() > access.expiresAt - 5000) return err({ code: "SSH_ACCESS_EXPIRED" });
+    if (access.expiresAt - Date.now() < minimumAccessLifetime) return err({ code: "SSH_ACCESS_EXPIRED" });
     // Authenticate once now; subsequent SSH/SCP commands reuse this local socket.
     // That prevents a long upload/deploy sequence from needing a fresh certificate.
     const connected = await startMaster(path.join(options.stateDir, "ssh_config"));

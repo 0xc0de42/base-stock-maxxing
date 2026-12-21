@@ -31,8 +31,12 @@ export function stagingChain(value: unknown): Result<void, CheckError> {
 
 /** Origin-scoped headers only. No bypass cookie, query parameter, or redirect forwarding. */
 export function automationHeaders(origin: string, requestUrl: string, secret: Option<string>): Record<string, string> {
-  if (secret.kind === "some" && new URL(requestUrl).origin === origin)
-    return { "x-vercel-protection-bypass": secret.value };
+  try {
+    if (secret.kind === "some" && new URL(requestUrl).origin === origin)
+      return { "x-vercel-protection-bypass": secret.value };
+  } catch {
+    // Invalid/non-network browser requests receive no credential.
+  }
   return {};
 }
 
@@ -62,19 +66,20 @@ export async function requestJson(
 
 export async function probeStagingHttp(origin: string, secret: Option<string>): Promise<Result<void, CheckError>> {
   const config = await requestJson(`${origin}/api/config`, origin, secret);
-  if (config.kind === "error") return config;
+  if (config.kind === "error") return err({ ...config.error, stage: "http-config" });
   const validated = stagingConfiguration(config.value);
-  if (validated.kind === "error") return validated;
+  if (validated.kind === "error") return err({ ...validated.error, stage: "http-config" });
   const health = await requestJson(`${origin}/api/v1/health`, origin, secret);
-  if (health.kind === "error") return health;
+  if (health.kind === "error") return err({ ...health.error, stage: "http-health" });
   const healthy = stagingHealth(health.value);
-  if (healthy.kind === "error") return healthy;
+  if (healthy.kind === "error") return err({ ...healthy.error, stage: "http-health" });
   const chain = await requestJson(`${origin}/api/rpc`, origin, secret, "POST");
-  if (chain.kind === "error") return chain;
+  if (chain.kind === "error") return err({ ...chain.error, stage: "http-rpc" });
   const correctChain = stagingChain(chain.value);
-  if (correctChain.kind === "error") return correctChain;
+  if (correctChain.kind === "error") return err({ ...correctChain.error, stage: "http-rpc" });
   // Wallet RPC is a separate public endpoint. Never send the Vercel credential to it.
   const wallet = await requestJson(validated.value.walletRpcUrl, origin, none(), "POST");
-  if (wallet.kind === "error") return wallet;
-  return stagingChain(wallet.value);
+  if (wallet.kind === "error") return err({ ...wallet.error, stage: "http-wallet-rpc" });
+  const walletChain = stagingChain(wallet.value);
+  return walletChain.kind === "error" ? err({ ...walletChain.error, stage: "http-wallet-rpc" }) : walletChain;
 }

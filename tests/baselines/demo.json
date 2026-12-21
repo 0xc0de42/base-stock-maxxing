@@ -182,6 +182,13 @@
     },
     {
       "file": "funding.test",
+      "name": "personal wallet funding requires explicit DEV before any RPC or balance change",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "funding.test",
       "name": "restart refuses missing funding record instead of silently allocating again",
       "nesting": 0,
       "skip": false,

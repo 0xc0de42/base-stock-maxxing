@@ -10,6 +10,7 @@ x-app: &app
   network_mode: service:anvil
 
 x-environment: &environment
+  ENV: ${ENV:?required}
   FUSION_DEPLOYMENT_FILE: /fixture/manifest.json
   FUSION_BASE_FORK_FILE: /fixture/base-pin.json
   RPC_URL: ${RPC_URL:?required}

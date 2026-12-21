@@ -9,6 +9,7 @@ x-demo: &demo
   stop_grace_period: 2m
 
 x-scenario: &scenario
+  ENV: ${ENV:?required}
   DEMO_STATE_DIR: ${DEMO_STATE_DIR:?required}
   DEMO_REPO_ROOT: ${DEMO_REPO_ROOT:?required}
   DEMO_HISTORY: ${DEMO_HISTORY:?required}
@@ -29,6 +30,7 @@ services:
     <<: *demo
     command: ["node", "/app/scripts/demo/runtime.cts", "anvil"]
     environment:
+      ENV: ${ENV:?required}
       BASE_FORK_UPSTREAM_RPC_URL: ${BASE_FORK_UPSTREAM_RPC_URL:?Set an archive-capable Base RPC in .env; see README.md}
       RPC_URL: ${RPC_URL:?required}
       DEMO_RPC_PORT: ${DEMO_RPC_PORT:?required}
@@ -79,6 +81,7 @@ services:
     network_mode: service:anvil
     command: ["node", "/app/backend/dist/server.cjs"]
     environment:
+      ENV: ${ENV:?required}
       RPC_URL: ${RPC_URL:?required}
       DEMO_INDEXED_PRESET: ${DEMO_INDEXED_PRESET:?required}
       FUSION_BASE_FORK_FILE: ${FUSION_BASE_FORK_FILE:?required}

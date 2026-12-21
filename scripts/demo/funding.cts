@@ -10,7 +10,7 @@ import {
   JsonRpcSigner,
   ContractTransactionResponse,
 } from "ethers";
-import { accounts, assets, additionalSeedWallets, type DemoAsset } from "./accounts.cts";
+import { accounts, assets, additionalWalletsFor, type DemoAsset } from "./accounts.cts";
 import {
   parseFundingReport,
   type FundingReport,
@@ -96,9 +96,9 @@ export function canFundFirstPurchase({ balances }: { balances: Record<string, st
   return parseUnits(balances.USDC, 6) >= 5_000_000n && parseUnits(balances.ETH, 18) > 0n;
 }
 
-export async function additionalBalances(provider: JsonRpcProvider) {
+export async function additionalBalances(provider: JsonRpcProvider, env: NodeJS.ProcessEnv = process.env) {
   const result = [];
-  for (const { address } of additionalSeedWallets) {
+  for (const { address } of additionalWalletsFor(env)) {
     const balances = await walletBalances(provider, address);
     result.push({ address, balances, canFundFirstPurchase: canFundFirstPurchase({ balances }) });
   }
@@ -261,7 +261,9 @@ async function verifyFunding(provider: FundingReader, raw: unknown) {
 export { fund, balances, verifyFunding, validateAccounts, prepareAccounts };
 
 /** Called once during fresh bootstrap, after the public test wallets are funded. */
-export async function fundAdditionalWallets(provider: JsonRpcProvider): Promise<void> {
+export async function fundAdditionalWallets(provider: JsonRpcProvider, env: NodeJS.ProcessEnv = process.env): Promise<void> {
+  const additionalSeedWallets = additionalWalletsFor(env);
+  if (additionalSeedWallets.length === 0) return;
   assert.equal((await provider.getNetwork()).chainId, 31337n);
   const donor = await provider.getSigner(19);
   const transferAbi = [

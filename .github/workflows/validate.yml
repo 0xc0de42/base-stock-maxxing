@@ -75,6 +75,11 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+      - name: Require the deployed split runtime source
+        run: |
+          for file in deploy/compose.yaml deploy/compose.stage.yaml; do
+            test -f "$file" || { echo "::error::Missing $file. Integrate the source of the current split staging deployment before merging."; exit 1; }
+          done
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
       - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
@@ -83,9 +88,18 @@ jobs:
           platforms: linux/amd64
           push: false
           tags: fusion-release:${{ github.sha }}
+          labels: |
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
           outputs: type=docker,dest=${{ runner.temp }}/release-image.tar
           cache-from: type=gha
           cache-to: type=gha,mode=max
+      - name: Verify the built image is the split backend release
+        run: |
+          docker load --input "$RUNNER_TEMP/release-image.tar"
+          test "$(docker image inspect "fusion-release:$GITHUB_SHA" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')" = "$GITHUB_SHA"
+          docker run --rm --network none --entrypoint test "fusion-release:$GITHUB_SHA" -s /app/backend/dist/gateway.cjs
+          docker run --rm --network none --entrypoint test "fusion-release:$GITHUB_SHA" -s /app/backend/dist/server.cjs
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: github.event_name == 'push' && github.ref == 'refs/heads/master'
         with:
@@ -179,10 +193,103 @@ jobs:
           if (decimals !== '0x' + '6'.padStart(64, '0')) throw new Error('Archive RPC failed the pinned USDC state check');
           console.log(JSON.stringify({ check: 'base-archive', chainId: 8453, block: 73277761, status: 'passed' }));
           NODE
+  base-fork:
+    name: Base fork acceptance
+    needs: [validate, deployment-access]
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Record isolated test context
+        run: |
+          mkdir -p "$RUNNER_TEMP/fusion-fork-context"
+          printf 'revision=%s\nevent=%s\nrun=%s\nattempt=%s\n' "$GITHUB_SHA" "$GITHUB_EVENT_NAME" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > "$RUNNER_TEMP/fusion-fork-context/revision.txt"
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            frontend/package-lock.json
+            contracts/package-lock.json
+      - name: Install locked test dependencies
+        run: npm run setup
+      - name: Install the acceptance browser
+        run: npx --no-install playwright install --with-deps chromium
+      - name: Run native and V6 acceptance on disposable Base forks
+        env:
+          BASE_FORK_UPSTREAM_RPC_URL: ${{ secrets.BASE_FORK_UPSTREAM_RPC_URL }}
+        run: node --import ./scripts/register.mjs scripts/ci/base-fork.mts
+      - name: Remove remaining resources owned by this test run
+        if: always()
+        run: |
+          [[ "$GITHUB_RUN_ID" =~ ^[1-9][0-9]*$ && "$GITHUB_RUN_ATTEMPT" =~ ^[1-9][0-9]*$ ]]
+          # Last-resort cleanup also runs after cancellation or failed setup.
+          # Only exact per-run Compose labels are selected; no archive key is needed.
+          for suffix in native v6; do
+            project="fusion-ci-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$suffix"
+            containers=$(docker container ls --all --quiet --filter "label=com.docker.compose.project=$project")
+            if test -n "$containers"; then
+              mapfile -t ids <<< "$containers"
+              docker container rm --force "${ids[@]}"
+            fi
+            volumes=$(docker volume ls --quiet --filter "label=com.docker.compose.project=$project")
+            if test -n "$volumes"; then
+              mapfile -t ids <<< "$volumes"
+              docker volume rm "${ids[@]}"
+            fi
+            networks=$(docker network ls --quiet --filter "label=com.docker.compose.project=$project")
+            if test -n "$networks"; then
+              mapfile -t ids <<< "$networks"
+              docker network rm "${ids[@]}"
+            fi
+          done
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: always()
+        with:
+          name: base-fork-evidence-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/fusion-fork-context/
+            test-results/base-fork-evidence/
+          retention-days: 7
+          if-no-files-found: error
+  # Temporary, read-only baseline for this implementation PR. Remove before merge;
+  # release readiness will be established by the exact candidate's deployment smoke.
+  current-staging:
+    name: Current staging baseline
+    needs: validate
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'feat/cicd-staging'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - name: Install diagnostic dependencies
+        run: npm ci
+      - name: Install the diagnostic browser
+        run: npx --no-install playwright install --with-deps chromium
+      - name: Read current deployment and check HTTP, desktop and mobile
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ vars.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ vars.VERCEL_PROJECT_ID }}
+        run: node --import ./scripts/register.mjs scripts/ci/vercel-staging-smoke.mts current
   gate:
     name: Release checks
     if: always()
-    needs: [validate, image, infrastructure, deployment-access]
+    needs: [validate, image, infrastructure, deployment-access, base-fork]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
@@ -192,11 +299,13 @@ jobs:
           IMAGE: ${{ needs.image.result }}
           INFRASTRUCTURE: ${{ needs.infrastructure.result }}
           DEPLOYMENT_ACCESS: ${{ needs.deployment-access.result }}
+          BASE_FORK: ${{ needs.base-fork.result }}
         run: |
           test "$VALIDATION" = success
           test "$IMAGE" = success
           test "$INFRASTRUCTURE" = success
           test "$DEPLOYMENT_ACCESS" = success
+          test "$BASE_FORK" = success
   deploy:
     name: Deploy staging
     needs: gate

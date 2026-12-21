@@ -1,12 +1,18 @@
 /** Deployment transport regressions; executed on GitHub-hosted CI. */
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { promisify } from "node:util";
 import { err, ok } from "@fusion/catalog-contracts";
-import { accessDetails, closeAccess, ruleAtoms, type Api, type Options } from "../../scripts/deploy/lightsail-access.mts";
+import { accessDetails, certificateExpiry, closeAccess, inspectAccessDetails, ruleAtoms, type Api, type Options } from "../../scripts/deploy/lightsail-access.mts";
+
+const now = Date.parse("2030-01-01T00:00:00Z");
+const certificateEnd = Date.parse("2030-01-01T00:10:00Z");
+const certificateOutput = "    Valid: from 2029-12-31T23:59:00 to 2030-01-01T00:10:00\n";
 
 const fixture = () => {
   const algorithm = "ssh-ed25519";
@@ -19,15 +25,106 @@ const fixture = () => {
 };
 
 test("only API-pinned host keys and matching, unexpired instance credentials are accepted", () => {
-  const valid = accessDetails(fixture(), "fusion-staging-tokyo", 1_900_000_000_000);
+  const valid = accessDetails(fixture(), "fusion-staging-tokyo", certificateOutput, now);
   assert.equal(valid.kind, "ok");
   if (valid.kind === "ok") assert.match(valid.value.knownHosts, /^fusion-staging ssh-ed25519 /);
-  assert.equal(accessDetails(fixture(), "another-instance", 1_900_000_000_000).kind, "error");
-  assert.equal(accessDetails({ ...fixture(), expiresAt: 1_800_000_000 }, "fusion-staging-tokyo", 1_900_000_000_000).kind, "error");
-  assert.equal(accessDetails({ ...fixture(), hostKeys: [] }, "fusion-staging-tokyo", 1_900_000_000_000).kind, "error");
+  assert.equal(accessDetails(fixture(), "another-instance", certificateOutput, now).kind, "error");
+  assert.equal(accessDetails({ ...fixture(), expiresAt: 1_800_000_000 }, "fusion-staging-tokyo", certificateOutput, now).kind, "error");
+  assert.equal(accessDetails({ ...fixture(), hostKeys: [] }, "fusion-staging-tokyo", certificateOutput, now).kind, "error");
   const original = fixture();
   const mismatched = { ...original, hostKeys: original.hostKeys.map(key => ({ ...key, fingerprintSHA256: "SHA256:incorrect" })) };
-  assert.equal(accessDetails(mismatched, "fusion-staging-tokyo", 1_900_000_000_000).kind, "error");
+  assert.equal(accessDetails(mismatched, "fusion-staging-tokyo", certificateOutput, now).kind, "error");
+});
+
+test("finite certificate validity supplies the deadline when AWS omits expiresAt", () => {
+  const response: Record<string, unknown> = { ...fixture() };
+  delete response.expiresAt;
+  const access = accessDetails(response, "fusion-staging-tokyo", certificateOutput, now);
+  assert.equal(access.kind, "ok");
+  if (access.kind === "ok") assert.equal(access.value.expiresAt, certificateEnd);
+  assert.deepEqual(certificateExpiry("Valid: before 2030-01-01T00:10:00", undefined, now), ok(certificateEnd));
+});
+
+test("certificate validity rejects impossible dates, ambiguous output and infinite intervals", () => {
+  for (const output of [
+    "Valid: from 2029-02-29T00:00:00 to 2030-01-01T00:10:00",
+    "Valid: from 2029-12-31T24:00:00 to 2030-01-01T00:10:00",
+    "Valid: before 2030-02-30T00:00:00",
+    "Valid: before 2030-01-01T00:10:00Z",
+    "Valid: before UNKNOWN-TIME",
+    "Valid: forever",
+    "Valid: after 2029-12-31T23:59:00",
+    "Valid: from 2030-01-01T00:10:00 to 2029-12-31T23:59:00",
+    certificateOutput + certificateOutput,
+    "No validity information",
+  ]) {
+    assert.deepEqual(certificateExpiry(output, undefined, now), err({ code: "INVALID_SSH_CERTIFICATE_VALIDITY" }));
+  }
+});
+
+test("certificate deadlines require current validity and at least thirty seconds remaining", () => {
+  assert.deepEqual(certificateExpiry("Valid: from 2030-01-01T00:00:01 to 2030-01-01T00:10:00", undefined, now),
+    err({ code: "SSH_CERTIFICATE_NOT_YET_VALID" }));
+  for (const end of ["2029-12-31T23:59:59", "2030-01-01T00:00:00", "2030-01-01T00:00:29"]) {
+    assert.deepEqual(certificateExpiry("Valid: before " + end, undefined, now), err({ code: "SSH_ACCESS_EXPIRED" }));
+  }
+  const boundary = "Valid: before 2030-01-01T00:00:30";
+  assert.deepEqual(certificateExpiry(boundary, undefined, now), ok(now + 30_000));
+  assert.deepEqual(certificateExpiry(boundary, undefined, now + 1), err({ code: "SSH_ACCESS_EXPIRED" }));
+});
+
+test("an optional API expiry can shorten but never extend the certificate deadline", () => {
+  assert.deepEqual(certificateExpiry(certificateOutput, (now + 120_000) / 1000, now), ok(now + 120_000));
+  assert.deepEqual(certificateExpiry(certificateOutput, "2030-01-01T02:02:00+02:00", now), ok(now + 120_000));
+  assert.deepEqual(certificateExpiry(certificateOutput, "2030-01-01T00:02:00.123Z", now), ok(now + 120_123));
+  assert.deepEqual(certificateExpiry(certificateOutput, (now + 3600_000) / 1000, now), ok(certificateEnd));
+  assert.deepEqual(certificateExpiry(certificateOutput, (now + 29_000) / 1000, now), err({ code: "SSH_ACCESS_EXPIRED" }));
+  assert.deepEqual(certificateExpiry(certificateOutput, (now - 1000) / 1000, now), err({ code: "SSH_ACCESS_EXPIRED" }));
+  for (const invalid of [null, true, NaN, Infinity, "2030-02-30T00:00:00Z", "2030-01-01T00:02:00", "2030-01-01T00:02:00+24:00"]) {
+    assert.deepEqual(certificateExpiry(certificateOutput, invalid, now), err({ code: "INVALID_SSH_ACCESS_EXPIRY" }));
+  }
+});
+
+test("certificate inspection removes private scratch files after success, invalid output and exceptions", async () => {
+  const stateDir = await mkdtemp(path.join(os.tmpdir(), "fusion-certificate-inspection-"));
+  try {
+    for (const mode of ["valid", "invalid", "exception"] as const) {
+      const result = await inspectAccessDetails(fixture(), "fusion-staging-tokyo", stateDir, async filename => {
+        assert.equal((await stat(path.dirname(filename))).mode & 0o777, 0o700);
+        assert.equal((await stat(filename)).mode & 0o777, 0o600);
+        assert.equal(await readFile(filename, "utf8"), fixture().certKey + "\n");
+        if (mode === "exception") throw new Error("Sensitive subprocess response must remain private");
+        return ok(mode === "valid" ? certificateOutput : "Valid: forever");
+      }, now);
+      assert.equal(result.kind, mode === "valid" ? "ok" : "error");
+      if (mode === "exception") assert.deepEqual(result, err({ code: "SSH_CERTIFICATE_INSPECTION_FAILED" }));
+      assert.deepEqual(await readdir(stateDir), []);
+    }
+  } finally { await rm(stateDir, { recursive: true, force: true }); }
+});
+
+test("the OpenSSH inspector reads a real finite certificate with no API expiry", async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "fusion-openssh-certificate-"));
+  const exec = promisify(execFile);
+  const keygen = async (args: string[]) => {
+    try {
+      await exec("ssh-keygen", args, { encoding: "utf8", timeout: 10_000, killSignal: "SIGKILL", maxBuffer: 64 * 1024,
+        env: { ...process.env, TZ: "UTC", LC_ALL: "C" } });
+    } catch { throw new Error("OpenSSH test certificate setup failed"); }
+  };
+  try {
+    const ca = path.join(directory, "ca");
+    const identity = path.join(directory, "identity");
+    await keygen(["-q", "-t", "ecdsa", "-b", "256", "-N", "", "-f", ca]);
+    await keygen(["-q", "-t", "ecdsa", "-b", "256", "-N", "", "-f", identity]);
+    await keygen(["-q", "-s", ca, "-I", "fusion-ci-test", "-n", "ubuntu", "-V", "20291231235900:20300101001000", identity + ".pub"]);
+    const response: Record<string, unknown> = { ...fixture(), certKey: await readFile(identity + "-cert.pub", "utf8") };
+    delete response.expiresAt;
+    const result = await inspectAccessDetails(response, "fusion-staging-tokyo", directory, undefined, now);
+    assert.equal(result.kind, "ok");
+    if (result.kind === "ok") assert.equal(result.value.expiresAt, certificateEnd);
+    assert.equal((await readdir(directory)).some(name => name.startsWith("certificate-check-")), false);
+  } finally { await rm(directory, { recursive: true, force: true }); }
 });
 
 const originalRule = { protocol: "tcp", fromPort: 22, toPort: 22, state: "open", cidrs: ["1.2.3.4/32"], ipv6Cidrs: [], cidrListAliases: ["lightsail-connect"] };
@@ -48,7 +145,7 @@ async function withLease(state: "opened" | "preexisting", work: (options: Option
   } finally { await rm(stateDir, { recursive: true, force: true }); }
 }
 
-test("cleanup removes only its /32 and preserves the browser SSH alias and other source", async () => {
+test("cleanup sends only its /32 and validates the original SSH sources", async () => {
   await withLease("opened", async options => {
     const calls: Array<{ operation: string; params: Record<string, unknown> }> = [];
     const api: Api = async (operation, params) => {
@@ -59,7 +156,7 @@ test("cleanup removes only its /32 and preserves the browser SSH alias and other
     assert.equal(result.kind, "ok");
     assert.deepEqual(calls[0], { operation: "close-instance-public-ports", params: {
       instanceName: options.instance,
-      portInfo: { protocol: "tcp", fromPort: 22, toPort: 22, cidrs: ["8.8.8.8/32"], ipv6Cidrs: [], cidrListAliases: [] },
+      portInfo: { protocol: "tcp", fromPort: 22, toPort: 22, cidrs: ["8.8.8.8/32"] },
     } });
     await assert.rejects(readFile(path.join(options.stateDir, "identity")));
   });

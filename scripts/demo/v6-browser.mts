@@ -2,7 +2,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { isDeepStrictEqual } from "node:util";
+import { isDeepStrictEqual, parseArgs } from "node:util";
 import { JsonRpcProvider } from "ethers";
 import { z } from "zod";
 import { parseIndexDeployment } from "../../packages/fusion-read/src/indexDeployment.js";
@@ -18,7 +18,7 @@ function run(program: string, ...args: string[]) {
   execFileSync(program, args, { env, stdio: "inherit" });
 }
 const script = (path: string, ...args: string[]) => run(process.execPath, "--import", "./scripts/register.mjs", path, ...args);
-const compose = (...args: string[]) => run("docker", "compose", "-p", "fusion-v6-browser", "-f", "docker/v6-browser.compose.yaml", ...args);
+const compose = (project: string, ...args: string[]) => run("docker", "compose", "-p", project, "-f", "docker/v6-browser.compose.yaml", ...args);
 
 async function accept(provider: JsonRpcProvider, instance: string) {
   const operator = resolve(directory, instance, "operator");
@@ -42,8 +42,11 @@ async function accept(provider: JsonRpcProvider, instance: string) {
 }
 
 async function main() {
-  const mode = actions.safeParse(process.argv[2] ?? "start");
-  if (!mode.success || process.argv.length > 3) throw new Error("Use start, check, or accept.");
+  const args = parseArgs({ allowPositionals: true, options: { project: { type: "string" } } });
+  const mode = actions.safeParse(args.positionals[0] ?? "start");
+  const project = args.values.project ?? "fusion-v6-browser";
+  if (!mode.success || args.positionals.length > 1 || !/^[a-z0-9][a-z0-9_-]{0,62}$/.test(project))
+    throw new Error("Use start, check, or accept with an optional --project name.");
   if (checkEnvironment(env).kind === "error") throw new Error("Use the dedicated V6 browser ports and pin only.");
   const start = mode.data !== "check";
   const funding = resolve(directory, "funding.json");
@@ -52,7 +55,7 @@ async function main() {
     prepareBaseAnvil();
     mkdirSync(directory, { recursive: true });
     if (!existsSync(pinFile)) save(pinFile, strategyPin);
-    compose("up", "-d", "--wait", "--no-recreate", "anvil");
+    compose(project, "up", "-d", "--wait", "--no-recreate", "anvil");
   }
   await fetch(rpc, { signal: AbortSignal.timeout(3000) });
   const provider = new JsonRpcProvider(rpc, undefined, { batchMaxCount: 1, pollingInterval: 200, cacheTimeout: -1 });
@@ -78,8 +81,8 @@ async function main() {
     await verifyStrategyWiring(provider, expected, block.number);
     if ((await provider.getBlock(block.number))?.hash !== block.hash) throw new Error("Fork changed during validation.");
     if (start) {
-      compose("build", "backend");
-      compose("up", "-d", "--no-deps", "--no-build", "--wait", "backend", "frontend");
+      compose(project, "build", "backend");
+      compose(project, "up", "-d", "--no-deps", "--no-build", "--wait", "backend", "frontend");
     }
     const config = await fetch(origin + "/api/config", { redirect: "error", signal: AbortSignal.timeout(15000) });
     const app = z.object({

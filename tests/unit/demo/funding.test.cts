@@ -3,9 +3,10 @@ import { testDouble } from "../../helpers/test-double.cts";
 ("use strict");
 import test = require("node:test");
 import assert = require("node:assert/strict");
-import { accounts, additionalSeedWallets } from "../../../scripts/demo/accounts.cts";
+import { accounts, additionalSeedWallets, additionalWalletsFor } from "../../../scripts/demo/accounts.cts";
 import {
   canFundFirstPurchase,
+  fundAdditionalWallets,
   additionalStableDeficit,
   validateAccounts,
   verifyFunding,
@@ -103,4 +104,19 @@ test("seed wallets must cover the entire outstanding budget with gas and no pend
   assert.deepEqual(checkSeedFunds(480_000_000n, 479_999_999n, 1n, 0, 0), { kind: "error", error: "INSUFFICIENT_USDC" });
   assert.deepEqual(checkSeedFunds(1n, 1n, 0n, 0, 0), { kind: "error", error: "NO_GAS" });
   assert.deepEqual(checkSeedFunds(1n, 1n, 1n, 3, 4), { kind: "error", error: "PENDING_NONCE" });
+});
+
+test("personal wallet funding requires explicit DEV before any RPC or balance change", async () => {
+  let reads = 0;
+  const provider = testDouble<Parameters<typeof fundAdditionalWallets>[0]>({
+    getNetwork: async () => { reads++; return { chainId: 8453n }; },
+  });
+  for (const ENV of ["STAGING", "PROD", "PREVIEW", "dev", "DEV ", undefined]) {
+    assert.deepEqual(additionalWalletsFor({ ENV }), []);
+    await fundAdditionalWallets(provider, { ENV });
+  }
+  assert.equal(reads, 0, "Non-DEV allocation must not even query a provider");
+  assert.deepEqual(additionalWalletsFor({ ENV: "DEV" }), additionalSeedWallets);
+  await assert.rejects(fundAdditionalWallets(provider, { ENV: "DEV" }), assert.AssertionError);
+  assert.equal(reads, 1, "DEV still enforces the local fork chain before funding");
 });

@@ -1,162 +1,148 @@
-# CI and Lightsail release boundary
+# CI and staging release boundary
 
-## Checks
+## Events and compute
 
-GitHub Actions runs the following workflows:
+This branch uses one application validation workflow. All validation and image
+builds run on GitHub-hosted Ubuntu 24.04 with Node 22.
 
-| Workflow | Trigger | Responsibility |
+| Event | Behavior |
+| --- | --- |
+| Feature branch push without an open PR | No Actions CI run. |
+| PR targeting `master`: opened, synchronized, or reopened | One `Validate` run for the PR merge revision. |
+| Push to `master` | Validate the merged revision; call staging deployment only after all release gates pass. |
+| Manual `Validate` dispatch on `master` | Validation only; it cannot deploy staging. |
+
+Terraform validation is a reusable job in the same workflow. There is no nightly
+schedule or operating-system/Node matrix. A newer PR update cancels its older
+validation run. Master runs and staging deployment runs are serialized without
+cancelling a deployment already in progress.
+
+The `Release checks` job fails when any required validation, image,
+infrastructure, vendor-access or Base fork job fails, is cancelled or is skipped.
+Branch protection is not configured by this change. A successful check is
+evidence for its exact tested revision; it is not permission to deploy a
+different commit.
+
+## Validation evidence
+
+The full validation job installs locked dependencies and executes backend,
+catalog, tooling and frontend type checks; catalog/frontend/demo/tooling unit
+tests; contract tests; local-chain integration; repository integrity; application
+builds; fork-startup contracts; release failure tests; and Chromium/Firefox
+loader hydration. Deployment transport and Vercel safety regressions run
+explicitly from `tests/ci`.
+
+The catalog suite includes owned-deadline regressions for stalled metadata and
+late promise rejection. Test inventory baselines preserve the original cases
+and record additional coverage.
+
+Validation logs and reports are uploaded even when a job fails. The revision,
+event and run identifier accompany the evidence. These jobs have no deployment
+credentials.
+
+Two existing optional live-fork cases remain skipped in the ordinary unit
+inventory. The separate `Base fork acceptance` job explicitly executes their
+live invocations, all 33 native scenarios, and V6 browser/operator acceptance
+and replay. It needs the Base archive secret and never uses the AWS staging
+node. This job has not yet completed successfully; its results must be reported
+separately from unit tests, mocked fork-startup checks and loader hydration.
+
+The fork coordinator creates per-run Compose projects on the runner. It checks
+Base block 68001374 against the existing fixture hash, then writes only to
+loopback Anvil nodes. That disposable test pin is distinct from the persistent
+staging fork. The four personal wallets are funded only with explicit
+`ENV=DEV`; CI funds its test accounts. Both disposable projects are removed
+after failures. A final workflow cleanup selects only their exact Compose
+labels, including on cancellation. The job uploads a bounded evidence
+projection and redacted diagnostics, never the raw archive-bearing logs or
+V6 evidence directories. V6 closeout covers snapshot restoration, not staging
+state preservation across a serialized restart.
+
+The Docker job builds one Linux amd64 image. On master, it uploads that image
+as `release-image`; the publication job consumes this exact artifact rather than
+rebuilding source after validation.
+
+## Vendor access and configuration
+
+The separate `Deployment access` job checks the existing Fusion Vercel project
+through its API and checks historical Base RPC reads. It does not check out the
+application or install its dependencies. It runs only for same-repository PRs
+and non-PR validation events. Its inline workflow is still reviewed code; this
+is not a permission boundary for arbitrary untrusted workflow edits.
+
+| Binding | GitHub location | Purpose |
 | --- | --- | --- |
-| `fast.yml` | Every non-master branch push; manual | Node 22 on Ubuntu: locked dependency installation, backend/shared/tools/frontend types, all unit suites, repository checks. |
-| `validate.yml` | PRs targeting master, master pushes; manual | Full application validation, local-chain integration, startup/configuration checks, Chromium/Firefox loader hydration, and a Linux amd64 Docker build. |
-| `compatibility.yml` | Nightly on the default branch; manual | Full validation on Ubuntu/macOS and Node 22/24. |
-| `terraform.yml` | Feature/fix/refactor/master pushes, PRs targeting master; manual | Formatting, backend-free initialization, schema validation, and mocked infrastructure tests. No apply. |
-| `deploy-lightsail.yml` | Called only after successful master-push release checks | Publish the built image to GHCR, then update the existing Lightsail backend runtime over pinned SSH. |
+| `VERCEL_TOKEN` | Repository secret | Access the existing Fusion Vercel project. |
+| `VERCEL_ORG_ID` | Repository variable | Owning Vercel team. |
+| `VERCEL_PROJECT_ID` | Repository variable | `prj_6tdL8I7iKYXqXnfEOxu42k1k0SWp`. |
+| `BASE_FORK_UPSTREAM_RPC_URL` | Repository secret | Full HTTPS Base archive RPC URL. |
 
-`Release checks` is the aggregate application/infrastructure check. It fails if
-full validation, the image build, or the reusable Terraform validation fails or
-is cancelled/skipped. Require this check in the master branch rules and require
-PRs before merging. These repository settings are not applied by committing
-workflow YAML. Nightly checks do not replace the master gate.
+Only setting names and safe project metadata are logged. The Vercel API payload
+can contain protection credentials and must never be dumped or uploaded.
+Archive failures do not prevent the independent Vercel access check from running.
 
-The fast lane deliberately excludes Solidity compilation/testing, application
-builds and browser installation. Those run in the full gate. npm caches are keyed
-by all three lockfiles; dependency installation still uses `npm ci`. Superseded
-branch CI runs are cancelled. Master runs and staging rollouts are serialized
-without cancelling an active rollout. There is no configured application lint
-command yet.
+The AWS deployment identity is described in
+[Lightsail deployment access](LIGHTSAIL-DEPLOYMENT.md). It uses GitHub OIDC with
+an exact master-branch subject. The prepared transport obtains temporary
+Lightsail SSH credentials and API-pinned host keys, opens only the current
+runner's TCP 22 /32, and removes that rule afterwards. It does not need a
+persistent AWS access key or SSH private-key secret. Actual transport execution
+remains unverified until a trusted master deployment runs.
 
-Browser coverage in this workflow is specifically the self-contained loader
-hydration test, not full wallet/application end-to-end coverage. The existing
-`qa:fork` scenarios require a separately bootstrapped, funded Base fork and are
-not yet automated here. A successful `Release checks` result is not evidence that
-those scenarios or a deployed host passed. The Docker job exports a single amd64
-image; the master release publishes that artifact without rebuilding it. The
-rollout shell has isolated integration tests for successful release selection,
-retry behavior, missing configuration/state volumes, and pull/startup/health
-failures. These tests use a Docker adapter and do not access a live host.
+## Current staging integration boundary
 
-## Vercel frontend
+The live application is still the
+[manual staging deployment](MANUAL-STAGING.md). The source documented there,
+`feat/split-dev-stage@d1adc1a`, must be available and integrated before replacing
+that release. This branch's original `deploy-lightsail.yml` is not yet the
+completed coordinated deployment workflow: it still requires the split Compose
+files, gateway image, host binding and rollout integration.
 
-The user identifies the existing frontend as the [Vercel fusion project](https://vercel.com/gil7788s-projects/fusion).
-Lightsail owns only Anvil, the catalog backend and the authenticated gateway.
-The release command explicitly starts those three services and does not move
-the frontend to Lightsail or create another Vercel project.
+Do not merge an incomplete release workflow merely because unrelated unit
+tests pass. Do not substitute the older combined demo image for the running
+split backend. The existing deployment failure checks deliberately refuse
+missing split-runtime files and gateway output.
 
-The Fusion project is linked to `0xc0de42/base-stock-maxxing`, with root directory
-`frontend`, the Next.js framework, and production branch `master`. These settings
-were verified through the Vercel API. The Vercel connector could not access the
-project, but the supplied token could. Repository variables `VERCEL_ORG_ID` and
-`VERCEL_PROJECT_ID` and the `VERCEL_TOKEN` secret are configured. Automated
-deployment checks remain unverified. The separate [manual staging deployment](MANUAL-STAGING.md)
-connected the frontend to AWS through temporary HTTPS tunnels and verified the
-staging alias in desktop and mobile browsers. Vercel's platform label `production`
-does not select the backend's local `dev` runtime. The rollout selects the backend
-runtime `stage`.
+The required runtime boundary is:
 
-Vercel's production branch needs to match `master` in this repository. Its
-production deployment checks must include both `Release checks` and the actual
-Lightsail rollout check for the same commit, so a frontend build cannot go live
-ahead of a failed backend rollout. Select the emitted check names in Vercel after
-the workflows have run. YAML in this repository does not enable those Vercel
-settings. Use backward-compatible API changes because the two hosts do not switch
-atomically. Vercel functions must reach the authenticated gateway through HTTPS;
-Anvil and the backend must remain private. End-to-end gateway/authentication and
-frontend checks remain necessary before declaring the combined release healthy.
+- Vercel hosts the frontend at `fusion-stg.vercel.app`.
+- Lightsail hosts Anvil, backend and authenticated gateway together.
+- `ENV=STAGING` selects the remote environment. `APP_ENV=stage` remains an
+  explicit compatibility binding until the split runtime's resolver is integrated.
+- Existing chain, catalog and cache volumes persist through releases. A release
+  never performs initial funding, fresh bootstrap, state reset or migration.
+- Temporary HTTPS tunnels require reconciliation if their network namespace or
+  URLs change. Vercel bindings must match the resulting reachable endpoints.
+- The gateway authorizes exact Vercel deployment IDs. Keep the current ID
+  authorized while verifying a candidate, then promote only that verified
+  candidate to the stable alias.
+- A failed rollout must be surfaced. Retaining a symlink alone does not restore
+  containers already replaced by Compose; container rollback and health checks
+  need explicit implementation and evidence.
 
-## Deployment boundary
+The Vercel helper modules validate candidate project, commit, target and metadata;
+preserve and verify the current alias; and perform HTTP plus desktop/mobile
+smoke checks with origin-scoped automation access. Their existence does not
+establish that a candidate has been published or promoted. The initial
+implementation runs their regression tests; release workflow wiring and actual
+deployment remain separate verification steps. During this implementation PR,
+a temporary read-only `Current staging baseline` job checks the existing stable
+alias and its HTTP/desktop/mobile behavior. It confirms the alias did not change
+during the check and explicitly does not attest that deployment's source commit.
+It does not publish, promote or modify a deployment, and is removed before merge.
 
-CI/CD deploys staging only. `dev` is reserved for local development. The rollout
-sets `ENV=STAGING` and the existing runtime selector `APP_ENV=stage`, uses only `compose.yaml` plus `compose.stage.yaml`, and reads
-`env/stage/compose.env`; it must never fall back to `env/dev` or the dev override.
-The GitHub environment and rollout concurrency group are named `staging` and
-`lightsail-staging`. CI may use disposable local test chains for validation;
-those are not a deployed development environment.
+Preview is reserved for a frontend-only fixture build. It must not inherit the
+staging backend or RPC credentials. The existing frontend live entry does not
+yet implement that profile; ordinary Vercel Git previews are not evidence of a
+standalone mock preview.
 
-Application validation, fast checks, compatibility checks and release jobs explicitly
-set `ENV=STAGING` and `APP_ENV=stage`. The SSH host script sets both again because
-runner environment variables are not automatically forwarded over SSH. `NODE_ENV`
-remains independent of the application environment.
+## Infrastructure ownership
 
-These declarations do not implement the proposed shared profile resolver: this
-checkout does not yet consume `ENV` to resolve validated service profiles. Its
-validation uses existing isolated test fixtures, not the plan's full staging-profile
-Compose/fork suite. The release still requires the missing split runtime described
-below. Do not treat the environment declarations as evidence of end-to-end staging
-validation or of container-level `ENV` forwarding.
+Application CI validates Terraform but never runs Terraform apply, reprovisions
+the instance, changes DNS, or deletes persistent volumes. AWS role policy source
+records the bootstrapped identity; importing that role into Terraform is a
+separate ownership step. Production remains deferred.
 
-The reviewed DevOps plan also calls for PR-only validation and previews, no nightly
-schedule, AWS OIDC, and coordinated backend release followed by candidate Vercel
-testing/promotion. Those are not implemented here: branch-push fast/Terraform checks
-and nightly compatibility checks remain, and the rollout uses SSH. No Vercel Git
-deployment settings were changed as part of this environment correction.
-
-[Lightsail infrastructure](AWS-LIGHTSAIL.md) supplies host identity through
-`terraform output -json backend`: instance name, region, public IP, username and
-bundle. Terraform resource provisioning and application rollout are separate
-operations. Application CI never runs Terraform apply.
-
-This checkout does not contain the split runtime's `deploy/` directory or gateway
-build. The local `feat/split-dev-stage` branch contains that runtime with
-`SPLIT_IMAGE` selection and persistent chain/catalog volumes. The release job
-fails before publishing unless both Compose definitions are present and the
-built image contains `/app/backend/dist/gateway.cjs`. Integrate that runtime
-before expecting master deployment to succeed. The current demo image is not
-silently substituted for it.
-
-A working deployment connection also needs an actual provisioned host and a
-route permitted by its restricted SSH firewall. Standard GitHub-hosted runners
-do not have a single fixed source IP. Do not broaden SSH access or run untrusted
-branch CI on the staging machine to work around that boundary.
-
-## One-time deployment configuration
-
-Provision the intended Terraform instance separately, then read its `backend`
-output. Configure the GitHub `staging` environment to allow only master.
-Configure the following values directly in GitHub; never put private keys into
-Terraform variables or the repository:
-
-| Setting | Location | Value |
-| --- | --- | --- |
-| `LIGHTSAIL_DEPLOY_RUNNER` | Repository variable | A dedicated deployment runner label with a fixed egress IPv4 /32 included in Terraform `ssh_cidrs`. This may be a hosted runner with static IP or a separate managed runner; never the application host. |
-| `LIGHTSAIL_HOST` | Staging environment variable | Terraform `backend.public_ip`. |
-| `LIGHTSAIL_USER` | Staging environment variable | Terraform `backend.username`, or a separately provisioned deployment account. |
-| `LIGHTSAIL_SSH_KEY` | Staging environment secret | Private key authorized for that account. |
-| `LIGHTSAIL_KNOWN_HOSTS` | Staging environment secret | Host key verified independently for the static IP; no trust-on-first-use scan in CI. |
-
-The deployment runner needs Bash, OpenSSH and support for the checkout action.
-The instance needs Docker/Compose, Bash and `flock`; the deployment account must
-be able to use Docker and write `/opt/base-stock`. Authenticate the host to GHCR
-with read-only package access if the image is private. CI publishes using its
-job-scoped GitHub token; it does not send that token to the instance.
-
-The host must already contain:
-
-- `/opt/base-stock/env/stage/{compose,anvil,backend,gateway}.env`, populated with
-  the split runtime's reviewed settings and secrets. `stage` is the existing
-  runtime's remote-environment name; the GitHub release environment is
-  `staging`. Configure TLS/authenticated ingress separately.
-- `/opt/base-stock/bin/anvil`, the verified executable used by the runtime.
-- Existing, initialized `fusion-lightsail_chain` and `fusion-lightsail_catalog`
-  Docker volumes, with matching chain/deployment/catalog state. Run first-time
-  bootstrap or migration separately using the `fusion-lightsail` Compose project
-  name. CI never seeds, destroys, or migrates these volumes.
-
-Each release copies its matching Compose definitions into
-`/opt/base-stock/releases/<commit>/deploy`, links the host environment directory,
-pulls the published digest, and runs Compose with `--no-build --wait`. It then
-executes the backend readiness check before updating `/opt/base-stock/current`
-and retaining the previous healthy release at `/opt/base-stock/previous`.
-The selected digest is stored in each release's `image` file. A host lock also
-prevents concurrent rollouts outside GitHub's concurrency group.
-
-On failure, the workflow fails and retains the previous healthy release pointer.
-This does **not** automatically undo containers already updated by Compose.
-After confirming state compatibility, an operator can reapply the previous
-release's Compose definitions with `SPLIT_IMAGE` set to that release's `image`
-value and the same project name/environment file, then verify readiness. No
-automatic state rollback, volume deletion, Terraform apply or GCP teardown occurs.
-Backups and restoration must be verified independently. Backend readiness and
-Compose process checks do not yet verify public TLS, Vercel OIDC, wallet flows,
-or browser-to-backend behavior.
-
-GitHub documents the relevant [environment and concurrency controls](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/control-deployments).
+[Lightsail infrastructure](AWS-LIGHTSAIL.md) and the manual staging record
+describe the current host and runtime. The deployment access runbook describes
+the prepared transport and recovery from an interrupted runner.
