@@ -28,6 +28,7 @@ function fixture(t: test.TestContext) {
   writeFileSync(path.join(bin, "anvil"), "#!/bin/sh\nexit 0\n", { mode: 0o700 });
   writeFileSync(path.join(bin, "docker"), `#!/bin/sh
 printf '%s\\n' "$*" >> "$DOCKER_CALLS"
+printf '%s\\n' "$ENV:$APP_ENV" >> "$DOCKER_ENVIRONMENTS"
 case "$FAILURE:$*" in
   volumes:volume*) exit 1 ;;
   pull:pull*) exit 1 ;;
@@ -47,6 +48,11 @@ exit 0
         PATH: bin + path.delimiter + process.env.PATH,
         LIGHTSAIL_ROOT: root,
         DOCKER_CALLS: calls,
+        DOCKER_ENVIRONMENTS: path.join(root, "docker-environments"),
+        // A host's local defaults must never select the development runtime.
+        ENV: "DEV",
+        APP_ENV: "dev",
+        COMPOSE_FILE: "compose.dev.yaml",
         FAILURE: failure,
       },
     });
@@ -87,6 +93,32 @@ for (const failure of ["volumes", "pull", "rollout", "health"]) {
 test("missing host configuration fails before Docker changes", t => {
   const f = fixture(t);
   rmSync(path.join(f.root, "env", "stage", "compose.env"));
+  assert.notEqual(f.run().status, 0);
+  assert.equal(existsSync(f.calls), false);
+  assert.equal(readlinkSync(path.join(f.root, "current")), f.prior);
+});
+
+test("rollout selects staging even when the host defaults to development", t => {
+  const f = fixture(t);
+  const result = f.run();
+  assert.equal(result.status, 0, result.stderr);
+  const calls = readFileSync(f.calls, "utf8").trim().split("\n");
+  const composeCalls = calls.filter(call => call.startsWith("compose "));
+  assert.ok(composeCalls.length > 0);
+  for (const call of composeCalls) {
+    assert.ok(call.includes(`--env-file ${f.root}/env/stage/compose.env`));
+    assert.ok(call.includes("-f compose.yaml -f compose.stage.yaml"));
+    assert.doesNotMatch(call, /compose\.dev\.yaml|env\/dev/);
+  }
+  const environments = readFileSync(path.join(f.root, "docker-environments"), "utf8").trim().split("\n");
+  assert.ok(environments.every(environment => environment === "STAGING:stage"));
+});
+
+test("missing staging configuration never falls back to available development configuration", t => {
+  const f = fixture(t);
+  rmSync(path.join(f.root, "env", "stage", "compose.env"));
+  mkdirSync(path.join(f.root, "env", "dev"));
+  writeFileSync(path.join(f.root, "env", "dev", "compose.env"), "APP_ENV=dev\n");
   assert.notEqual(f.run().status, 0);
   assert.equal(existsSync(f.calls), false);
   assert.equal(readlinkSync(path.join(f.root, "current")), f.prior);

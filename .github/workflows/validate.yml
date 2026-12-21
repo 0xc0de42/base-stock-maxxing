@@ -7,6 +7,10 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+env:
+  # DEV is local-only; CI and releases select the staging application profile.
+  ENV: STAGING
+  APP_ENV: stage
 concurrency:
   group: validate-${{ github.workflow }}-${{ github.ref }}
   # Do not interrupt a master rollout when another commit arrives.

@@ -5,6 +5,10 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+env:
+  # DEV is local-only; CI and releases select the staging application profile.
+  ENV: STAGING
+  APP_ENV: stage
 concurrency:
   group: compatibility-${{ github.ref }}
   cancel-in-progress: true

@@ -21,7 +21,7 @@ workflow YAML. Nightly checks do not replace the master gate.
 The fast lane deliberately excludes Solidity compilation/testing, application
 builds and browser installation. Those run in the full gate. npm caches are keyed
 by all three lockfiles; dependency installation still uses `npm ci`. Superseded
-branch CI runs are cancelled. Master runs and production rollouts are serialized
+branch CI runs are cancelled. Master runs and staging rollouts are serialized
 without cancelling an active rollout. There is no configured application lint
 command yet.
 
@@ -42,10 +42,16 @@ Lightsail owns only Anvil, the catalog backend and the authenticated gateway.
 The release command explicitly starts those three services and does not move
 the frontend to Lightsail or create another Vercel project.
 
-The Vercel connection can list the `gil7788s-projects` team, but lookup of
-`fusion` returned 404 and a project-name search returned no matches during this
-change. Its repository link, production branch and release checks are therefore
-unverified. No live Vercel settings were changed.
+The Fusion project is linked to `0xc0de42/base-stock-maxxing`, with root directory
+`frontend`, the Next.js framework, and production branch `master`. These settings
+were verified through the Vercel API. The Vercel connector could not access the
+project, but the supplied token could. Repository variables `VERCEL_ORG_ID` and
+`VERCEL_PROJECT_ID` and the `VERCEL_TOKEN` secret are configured. Automated
+deployment checks remain unverified. The separate [manual staging deployment](MANUAL-STAGING.md)
+connected the frontend to AWS through temporary HTTPS tunnels and verified the
+staging alias in desktop and mobile browsers. Vercel's platform label `production`
+does not select the backend's local `dev` runtime. The rollout selects the backend
+runtime `stage`.
 
 Vercel's production branch needs to match `master` in this repository. Its
 production deployment checks must include both `Release checks` and the actual
@@ -58,6 +64,31 @@ Anvil and the backend must remain private. End-to-end gateway/authentication and
 frontend checks remain necessary before declaring the combined release healthy.
 
 ## Deployment boundary
+
+CI/CD deploys staging only. `dev` is reserved for local development. The rollout
+sets `ENV=STAGING` and the existing runtime selector `APP_ENV=stage`, uses only `compose.yaml` plus `compose.stage.yaml`, and reads
+`env/stage/compose.env`; it must never fall back to `env/dev` or the dev override.
+The GitHub environment and rollout concurrency group are named `staging` and
+`lightsail-staging`. CI may use disposable local test chains for validation;
+those are not a deployed development environment.
+
+Application validation, fast checks, compatibility checks and release jobs explicitly
+set `ENV=STAGING` and `APP_ENV=stage`. The SSH host script sets both again because
+runner environment variables are not automatically forwarded over SSH. `NODE_ENV`
+remains independent of the application environment.
+
+These declarations do not implement the proposed shared profile resolver: this
+checkout does not yet consume `ENV` to resolve validated service profiles. Its
+validation uses existing isolated test fixtures, not the plan's full staging-profile
+Compose/fork suite. The release still requires the missing split runtime described
+below. Do not treat the environment declarations as evidence of end-to-end staging
+validation or of container-level `ENV` forwarding.
+
+The reviewed DevOps plan also calls for PR-only validation and previews, no nightly
+schedule, AWS OIDC, and coordinated backend release followed by candidate Vercel
+testing/promotion. Those are not implemented here: branch-push fast/Terraform checks
+and nightly compatibility checks remain, and the rollout uses SSH. No Vercel Git
+deployment settings were changed as part of this environment correction.
 
 [Lightsail infrastructure](AWS-LIGHTSAIL.md) supplies host identity through
 `terraform output -json backend`: instance name, region, public IP, username and
@@ -75,22 +106,22 @@ silently substituted for it.
 A working deployment connection also needs an actual provisioned host and a
 route permitted by its restricted SSH firewall. Standard GitHub-hosted runners
 do not have a single fixed source IP. Do not broaden SSH access or run untrusted
-branch CI on the production machine to work around that boundary.
+branch CI on the staging machine to work around that boundary.
 
 ## One-time deployment configuration
 
 Provision the intended Terraform instance separately, then read its `backend`
-output. Configure the GitHub `production` environment to allow only master.
+output. Configure the GitHub `staging` environment to allow only master.
 Configure the following values directly in GitHub; never put private keys into
 Terraform variables or the repository:
 
 | Setting | Location | Value |
 | --- | --- | --- |
 | `LIGHTSAIL_DEPLOY_RUNNER` | Repository variable | A dedicated deployment runner label with a fixed egress IPv4 /32 included in Terraform `ssh_cidrs`. This may be a hosted runner with static IP or a separate managed runner; never the application host. |
-| `LIGHTSAIL_HOST` | Production environment variable | Terraform `backend.public_ip`. |
-| `LIGHTSAIL_USER` | Production environment variable | Terraform `backend.username`, or a separately provisioned deployment account. |
-| `LIGHTSAIL_SSH_KEY` | Production environment secret | Private key authorized for that account. |
-| `LIGHTSAIL_KNOWN_HOSTS` | Production environment secret | Host key verified independently for the static IP; no trust-on-first-use scan in CI. |
+| `LIGHTSAIL_HOST` | Staging environment variable | Terraform `backend.public_ip`. |
+| `LIGHTSAIL_USER` | Staging environment variable | Terraform `backend.username`, or a separately provisioned deployment account. |
+| `LIGHTSAIL_SSH_KEY` | Staging environment secret | Private key authorized for that account. |
+| `LIGHTSAIL_KNOWN_HOSTS` | Staging environment secret | Host key verified independently for the static IP; no trust-on-first-use scan in CI. |
 
 The deployment runner needs Bash, OpenSSH and support for the checkout action.
 The instance needs Docker/Compose, Bash and `flock`; the deployment account must
@@ -103,7 +134,7 @@ The host must already contain:
 - `/opt/base-stock/env/stage/{compose,anvil,backend,gateway}.env`, populated with
   the split runtime's reviewed settings and secrets. `stage` is the existing
   runtime's remote-environment name; the GitHub release environment is
-  `production`. Configure TLS/authenticated ingress separately.
+  `staging`. Configure TLS/authenticated ingress separately.
 - `/opt/base-stock/bin/anvil`, the verified executable used by the runtime.
 - Existing, initialized `fusion-lightsail_chain` and `fusion-lightsail_catalog`
   Docker volumes, with matching chain/deployment/catalog state. Run first-time

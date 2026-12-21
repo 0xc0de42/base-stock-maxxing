@@ -3,8 +3,12 @@ on:
   workflow_call:
 permissions:
   contents: read
+env:
+  # DEV is local-only; CI and releases select the staging application profile.
+  ENV: STAGING
+  APP_ENV: stage
 concurrency:
-  group: lightsail-production
+  group: lightsail-staging
   cancel-in-progress: false
 jobs:
   publish:
@@ -52,9 +56,9 @@ jobs:
   rollout:
     needs: publish
     # Repository variable: a runner label with a fixed source IP in ssh_cidrs.
-    # This runner must be separate from the production host.
+    # This runner must be separate from the staging host.
     runs-on: ${{ vars.LIGHTSAIL_DEPLOY_RUNNER || 'ubuntu-24.04' }}
-    environment: production
+    environment: staging
     timeout-minutes: 20
     env:
       SSH_HOST: ${{ vars.LIGHTSAIL_HOST }}
@@ -67,10 +71,10 @@ jobs:
           SSH_KEY: ${{ secrets.LIGHTSAIL_SSH_KEY }}
           KNOWN_HOSTS: ${{ secrets.LIGHTSAIL_KNOWN_HOSTS }}
         run: |
-          : "${SSH_HOST:?Set production variable LIGHTSAIL_HOST from Terraform backend.public_ip}"
-          : "${SSH_USER:?Set production variable LIGHTSAIL_USER from Terraform backend.username}"
-          : "${SSH_KEY:?Set production secret LIGHTSAIL_SSH_KEY}"
-          : "${KNOWN_HOSTS:?Set production secret LIGHTSAIL_KNOWN_HOSTS}"
+          : "${SSH_HOST:?Set staging variable LIGHTSAIL_HOST from Terraform backend.public_ip}"
+          : "${SSH_USER:?Set staging variable LIGHTSAIL_USER from Terraform backend.username}"
+          : "${SSH_KEY:?Set staging secret LIGHTSAIL_SSH_KEY}"
+          : "${KNOWN_HOSTS:?Set staging secret LIGHTSAIL_KNOWN_HOSTS}"
           [[ "$SSH_HOST" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ ]]
           [[ "$SSH_USER" =~ ^[a-z_][a-z0-9_-]*$ ]]
           test -n "$SSH_KEY" && test -n "$KNOWN_HOSTS"
@@ -106,6 +110,7 @@ jobs:
           revision=$1
           export SPLIT_IMAGE=$2
           root=${LIGHTSAIL_ROOT:-/opt/base-stock}
+          export ENV=STAGING
           export APP_ENV=stage
           release="$root/releases/$revision"
           exec 9>"$root/deployment.lock"
