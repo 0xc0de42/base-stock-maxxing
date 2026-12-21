@@ -1,0 +1,129 @@
+import { createServer } from "node:http";
+import { readFile, mkdir } from "node:fs/promises";
+import { extname, join } from "node:path";
+import { chromium, type BrowserContext } from "@playwright/test";
+import { err, ok, type Result } from "../../packages/catalog-contracts/src/result.js";
+import { PREVIEW_CSP, previewRequestAllowed, staticFilePath, type PreviewError } from "./preview-policy.mjs";
+
+const contentTypes: Record<string, string> = {
+  ".html": "text/html; charset=utf-8", ".js": "application/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
+  ".json": "application/json", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp",
+  ".svg": "image/svg+xml", ".ico": "image/x-icon", ".woff": "font/woff", ".woff2": "font/woff2",
+};
+
+async function inspectViewport(context: BrowserContext, origin: string, viewport: "desktop" | "mobile", evidence: string): Promise<Result<void, PreviewError>> {
+  const counts = { applicationRequests: 0, walletRequests: 0, pageErrors: 0, consoleErrors: 0, failedAssets: 0, fontRequests: 0 };
+  let stage = "routing";
+  await context.exposeBinding("fusionPreviewWalletAttempt", () => { counts.walletRequests += 1; });
+  await context.addInitScript(() => {
+    const request = async () => {
+      const report: unknown = Reflect.get(globalThis, "fusionPreviewWalletAttempt");
+      if (typeof report === "function") await report();
+      throw new Error("Preview must never request a wallet provider.");
+    };
+    Object.defineProperty(window, "ethereum", { configurable: false, value: Object.freeze({ request }) });
+  });
+  await context.route("**/*", async route => {
+    const request = route.request();
+    if (!previewRequestAllowed(origin, request.url(), request.method(), request.resourceType())) {
+      counts.applicationRequests += 1;
+      await route.abort("blockedbyclient");
+      return;
+    }
+    if (new URL(request.url()).origin !== origin) counts.fontRequests += 1;
+    await route.continue();
+  });
+  await context.routeWebSocket("**/*", socket => {
+    counts.applicationRequests += 1;
+    socket.close({ code: 1008, reason: "Preview has no application services" });
+  });
+  const page = await context.newPage();
+  page.on("pageerror", () => { counts.pageErrors += 1; });
+  page.on("console", message => {
+    if (message.type() !== "error") return;
+    try { if (new URL(message.location().url).pathname === "/favicon.ico") return; } catch { /* No URL for this browser diagnostic. */ }
+    counts.consoleErrors += 1;
+  });
+  page.on("response", response => {
+    const url = new URL(response.url());
+    if (url.origin === origin && url.pathname !== "/favicon.ico" && response.status() >= 400) counts.failedAssets += 1;
+  });
+  try {
+    stage = "navigation";
+    const navigation = await page.goto(origin, { waitUntil: "networkidle", timeout: 45_000 });
+    if (!navigation?.ok()) return err({ code: "PREVIEW_NAVIGATION_FAILED", stage, viewport });
+    stage = "fixture-hydration";
+    await page.locator("[data-fusion-root] nav:visible").first().waitFor({ state: "visible", timeout: 30_000 });
+    await page.getByText("Preview uses sample data. Wallet connections and transactions are disabled.", { exact: true })
+      .first().waitFor({ state: "visible", timeout: 15_000 });
+    await page.locator("#markets").getByText("GRAD7", { exact: true }).first().waitFor({ state: "visible", timeout: 15_000 });
+    stage = "readonly-wallet";
+    const wallet = page.locator("nav:visible").getByRole("button", { name: /^(?:connect wallet|wallet)$/i });
+    if (await wallet.count() < 1) return err({ code: "PREVIEW_WALLET_CONTROL_MISSING", stage, viewport });
+    for (const control of await wallet.all()) {
+      if (!await control.isDisabled()) return err({ code: "PREVIEW_WALLET_CONTROL_ENABLED", stage, viewport });
+    }
+    stage = "fixture-detail";
+    await page.locator("#markets").getByRole("button", { name: "Open GRAD7", exact: true }).click();
+    await page.waitForURL(/\/portfolio\/0x[a-fA-F0-9]{40}/, { timeout: 15_000 });
+    await page.getByRole("heading", { name: /GRAD7/ }).first().waitFor({ state: "visible", timeout: 15_000 });
+    stage = "readonly-transactions";
+    // Tab labels such as Buy/Sell are navigation, so inspect the disconnected
+    // wallet CTAs and marked submission controls rather than those tab labels.
+    const writes = page.locator('button[data-fusion-mega]').or(page.getByRole("button", { name: /^connect wallet$/i }));
+    for (const control of await writes.all()) {
+      if (await control.isVisible() && !await control.isDisabled())
+        return err({ code: "PREVIEW_TRANSACTION_CONTROL_ENABLED", stage, viewport });
+    }
+    await page.screenshot({ path: join(evidence, `${viewport}-fixture-detail.png`), fullPage: true });
+    stage = "no-application-services";
+    if (counts.applicationRequests || counts.walletRequests || counts.pageErrors || counts.consoleErrors || counts.failedAssets)
+      return err({ code: "PREVIEW_BROWSER_CONTRACT_FAILED", stage, viewport,
+        count: counts.applicationRequests + counts.walletRequests + counts.pageErrors + counts.consoleErrors + counts.failedAssets });
+    console.log(JSON.stringify({ check: "preview-browser", viewport, status: "passed", ...counts }));
+    return ok(undefined);
+  } catch {
+    return err({ code: "PREVIEW_BROWSER_PROBE_FAILED", stage, viewport });
+  } finally { await page.close(); }
+}
+
+/** Browser execution belongs to the unprivileged build job, before any vendor credential is available. */
+export async function smokePreviewStatic(directory: string, evidence: string): Promise<Result<void, PreviewError>> {
+  const server = createServer((request, response) => {
+    void (async () => {
+      response.setHeader("Content-Security-Policy", PREVIEW_CSP);
+      response.setHeader("X-Content-Type-Options", "nosniff");
+      const url = new URL(request.url ?? "/", "http://127.0.0.1");
+      const filename = /^\/(?:launch|portfolio(?:\/.*)?)?$/.test(url.pathname) ? "index.html" : decodeURIComponent(url.pathname.slice(1));
+      const path = staticFilePath(filename);
+      if (request.method !== "GET" || path.kind === "error") { response.writeHead(404).end(); return; }
+      try {
+        const bytes = await readFile(join(directory, path.value));
+        response.setHeader("Content-Type", contentTypes[extname(path.value)] ?? "application/octet-stream");
+        response.writeHead(200).end(bytes);
+      } catch { response.writeHead(404).end(); }
+    })().catch(() => { response.writeHead(500).end(); });
+  });
+  try {
+    await mkdir(evidence, { recursive: true });
+    await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", () => resolve()); });
+    const address = server.address();
+    if (!address || typeof address === "string") return err({ code: "PREVIEW_SERVER_ADDRESS_INVALID" });
+    const browser = await chromium.launch({ headless: true });
+    try {
+      for (const viewport of ["desktop", "mobile"] as const) {
+        const context = await browser.newContext({ viewport: viewport === "desktop" ? { width: 1440, height: 900 } : { width: 390, height: 844 },
+          isMobile: viewport === "mobile", hasTouch: viewport === "mobile", serviceWorkers: "block" });
+        try {
+          const result = await inspectViewport(context, `http://127.0.0.1:${address.port}`, viewport, evidence);
+          if (result.kind === "error") return result;
+        } finally { await context.close(); }
+      }
+      return ok(undefined);
+    } finally { await browser.close(); }
+  } catch { return err({ code: "PREVIEW_BROWSER_INFRASTRUCTURE_FAILED" }); }
+  finally {
+    server.closeAllConnections();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+  }
+}

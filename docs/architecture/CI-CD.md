@@ -158,6 +158,22 @@ staging backend or RPC credentials. The existing frontend live entry does not
 yet implement that profile; ordinary Vercel Git previews are not evidence of a
 standalone mock preview.
 
+The preview data adapter supplies seven curated markets at a fixed timestamp,
+including the market/valuation contract consumed by the current Discover and
+detail views. It exposes no provider, live backend, index client, or wallet
+account. Every portfolio write is rejected. Its explicit read-only portfolio
+scopes permit canonical fixture detail links without configuring an API client
+or relaxing the normal route identity checks.
+
+The static preview tooling builds on GitHub and checks desktop/mobile behavior
+before publication. It accepts only static assets and verifies the deployed
+bytes against the build manifest. The existing public Google Fonts dependency
+is retained; application API, RPC and wallet traffic is forbidden. Publication
+checks the still-open PR's tested merge revision and source head and leaves the
+staging alias alone. The reusable preview workflow is not wired until its UI
+entry and read-only controls are integrated under the project's UI ownership
+rules; no preview deployment is claimed by these tooling checks alone.
+
 ## Infrastructure ownership
 
 Application CI validates Terraform but never runs Terraform apply, reprovisions
