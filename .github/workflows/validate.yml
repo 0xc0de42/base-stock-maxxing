@@ -44,6 +44,8 @@ jobs:
             contracts/package-lock.json
       - name: Install locked dependencies
         run: npm run setup 2>&1 | tee "$RUNNER_TEMP/fusion-ci/setup.log"
+      - name: Deployment tooling regressions
+        run: node --import ./scripts/register.mjs --test tests/ci/*.test.mts 2>&1 | tee "$RUNNER_TEMP/fusion-ci/deployment-tooling.log"
       - name: Validate types, contracts, units, local-chain integration and builds
         run: npm run validate 2>&1 | tee "$RUNNER_TEMP/fusion-ci/validate.log"
       - name: Fork startup contracts
@@ -104,15 +106,14 @@ jobs:
         with:
           node-version: 22
           package-manager-cache: false
-      - name: Verify configured Vercel project and archive binding
+      - name: Verify configured Vercel project
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
           VERCEL_ORG_ID: ${{ vars.VERCEL_ORG_ID }}
           VERCEL_PROJECT_ID: ${{ vars.VERCEL_PROJECT_ID }}
-          BASE_FORK_UPSTREAM_RPC_URL: ${{ secrets.BASE_FORK_UPSTREAM_RPC_URL }}
         run: |
           node --input-type=module <<'NODE'
-          const required = ['VERCEL_TOKEN', 'VERCEL_ORG_ID', 'VERCEL_PROJECT_ID', 'BASE_FORK_UPSTREAM_RPC_URL'];
+          const required = ['VERCEL_TOKEN', 'VERCEL_ORG_ID', 'VERCEL_PROJECT_ID'];
           const missing = required.filter(name => !process.env[name]?.trim());
           if (missing.length) {
             console.error('::error::Missing GitHub deployment bindings: ' + missing.join(', '));
@@ -125,6 +126,7 @@ jobs:
           }
           const response = await fetch('https://api.vercel.com/v9/projects/' + projectId + '?teamId=' + teamId, {
             headers: { Authorization: 'Bearer ' + process.env.VERCEL_TOKEN },
+            redirect: 'error',
             signal: AbortSignal.timeout(15000)
           });
           if (!response.ok) throw new Error('Vercel project access failed: HTTP ' + response.status);
@@ -132,7 +134,50 @@ jobs:
           if (project.id !== projectId || project.name !== 'fusion' || project.rootDirectory !== 'frontend') {
             throw new Error('Vercel project does not match the reviewed Fusion deployment');
           }
-          console.log(JSON.stringify({ projectId: project.id, project: project.name, rootDirectory: project.rootDirectory, archiveBindingPresent: true }));
+          console.log(JSON.stringify({ projectId: project.id, project: project.name, rootDirectory: project.rootDirectory,
+            framework: project.framework, nodeVersion: project.nodeVersion, productionBranch: project.link?.productionBranch,
+            automationCredentialConfigured: Object.values(project.protectionBypass || {}).some(value => value?.scope === 'automation-bypass') }));
+          NODE
+      - name: Verify Base archive RPC access
+        if: ${{ !cancelled() }}
+        env:
+          BASE_FORK_UPSTREAM_RPC_URL: ${{ secrets.BASE_FORK_UPSTREAM_RPC_URL }}
+        run: |
+          node --input-type=module <<'NODE'
+          const value = process.env.BASE_FORK_UPSTREAM_RPC_URL?.trim();
+          if (!value) {
+            console.error('::error::Missing GitHub repository secret: BASE_FORK_UPSTREAM_RPC_URL');
+            process.exit(1);
+          }
+          let url;
+          try { url = new URL(value); } catch { throw new Error('Archive RPC URL is invalid'); }
+          if (url.protocol !== 'https:' || url.username || url.password || url.hash) {
+            throw new Error('Archive RPC must be an HTTPS endpoint without URL credentials or a fragment');
+          }
+          async function rpc(method, params) {
+            let response;
+            try {
+              response = await fetch(url, {
+                method: 'POST', redirect: 'error', signal: AbortSignal.timeout(15000),
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params })
+              });
+            } catch { throw new Error('Archive RPC connection failed'); }
+            if (!response.ok) throw new Error('Archive RPC returned HTTP ' + response.status);
+            let result;
+            try { result = await response.json(); } catch { throw new Error('Archive RPC response is not JSON'); }
+            if (result?.jsonrpc !== '2.0' || result.id !== 1 || result.error || typeof result.result !== 'string') {
+              throw new Error('Archive RPC request failed: ' + method);
+            }
+            return result.result;
+          }
+          if (await rpc('eth_chainId', []) !== '0x2105') throw new Error('Archive RPC must serve Base mainnet (8453)');
+          // The already-running staging fork is pinned to this Base block. Reading
+          // historical USDC state verifies archive access without mutating a chain.
+          const block = '0x' + (73277761).toString(16);
+          const decimals = await rpc('eth_call', [{ to: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913', data: '0x313ce567' }, block]);
+          if (decimals !== '0x' + '6'.padStart(64, '0')) throw new Error('Archive RPC failed the pinned USDC state check');
+          console.log(JSON.stringify({ check: 'base-archive', chainId: 8453, block: 73277761, status: 'passed' }));
           NODE
   gate:
     name: Release checks

@@ -1,0 +1,29 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "StagingTemporarySSH",
+      "Effect": "Allow",
+      "Action": [
+        "lightsail:GetInstanceAccessDetails",
+        "lightsail:OpenInstancePublicPorts",
+        "lightsail:CloseInstancePublicPorts"
+      ],
+      "Resource": "arn:aws:lightsail:ap-northeast-1:982030430321:Instance/5d4f0d28-658e-4a2b-9dae-807e84e3a57e",
+      "Condition": {
+        "StringEquals": {
+          "aws:RequestedRegion": "ap-northeast-1",
+          "aws:ResourceTag/Project": "Fusion",
+          "aws:ResourceTag/Environment": "staging"
+        }
+      }
+    },
+    {
+      "Sid": "ObserveFirewallInStagingRegion",
+      "Effect": "Allow",
+      "Action": ["lightsail:GetInstancePortStates"],
+      "Resource": "*",
+      "Condition": {"StringEquals": {"aws:RequestedRegion": "ap-northeast-1"}}
+    }
+  ]
+}
