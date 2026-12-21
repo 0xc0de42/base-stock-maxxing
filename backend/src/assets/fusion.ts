@@ -1,5 +1,5 @@
 import { integer, linkParents, scale, sum, usdc, valueVault, type Fraction, type VaultSpot } from "./spotBacking";
-import { withinDeadline } from "./collection";
+import { withinTimeout } from "./collection";
 import { indexedFork, indexedForkBlock } from "./indexedFork";
 import { createIdentityReader, registeredRows } from "./registration";
 import { createRegistry, type RegistrationPosition, type RegistrationPositions } from "./registry";
@@ -163,7 +163,7 @@ function createFactoryReader(manifest: DepositDeployment, provider: JsonRpcProvi
           const [registered, mapped, ownFactory, owner, name, symbol, ownExecutor, ownSettlement, image] = await Promise.all([
             factory.isVault(share, at), factory.vaultOf(share, at), vault.factory(at), vault.creator(at),
             vault.name(at), vault.symbol(at), vault.executor(at), vault.settlementToken(at),
-            withinDeadline(readImage(vault, at), AbortSignal.timeout(250), none<string>()),
+            withinTimeout(readImage(vault, at), 250, none<string>(), signal),
           ]);
           if (registered !== true || !same(address(mapped), share) || !same(address(ownFactory), manifest.contracts.factory)
             || !same(address(owner), creator) || !same(address(ownExecutor), manifest.contracts.executor)
@@ -245,7 +245,7 @@ function createFactoryReader(manifest: DepositDeployment, provider: JsonRpcProvi
           if (cash !== 0n) positions.push({ kind: "cash", address: manifest.settlementToken, quantity: cash,
             value: cash === undefined ? undefined : integer(cash) });
         }
-        const image = await readImage(vault, at);
+        const image = await withinTimeout(readImage(vault, at), 250, none<string>(), signal);
         markets.set(key, { address: key, creator: address(creator), name: text(name, 256), symbol: text(symbol, 64),
           image, supply, positions, depth, legs });
       };

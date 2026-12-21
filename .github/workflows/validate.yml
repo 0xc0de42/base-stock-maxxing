@@ -2,19 +2,20 @@ name: Validate
 on:
   pull_request:
     branches: [master]
+    types: [opened, synchronize, reopened]
   push:
     branches: [master]
   workflow_dispatch:
 permissions:
   contents: read
 env:
-  # DEV is local-only; CI and releases select the staging application profile.
   ENV: STAGING
+  # Compatibility with the currently deployed split runtime; remove after its
+  # configuration resolver accepts ENV as the only selector.
   APP_ENV: stage
 concurrency:
-  group: validate-${{ github.workflow }}-${{ github.ref }}
-  # Do not interrupt a master rollout when another commit arrives.
-  cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
+  group: validate-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   infrastructure:
     uses: ./.github/workflows/terraform.yml
@@ -22,9 +23,18 @@ jobs:
     name: Full validation
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - name: Prepare validation evidence
+        run: |
+          mkdir -p "$RUNNER_TEMP/fusion-ci"
+          printf 'revision=%s\nevent=%s\nrun=%s\n' "$GITHUB_SHA" "$GITHUB_EVENT_NAME" "$GITHUB_RUN_ID" > "$RUNNER_TEMP/fusion-ci/revision.txt"
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 22
           cache: npm
@@ -32,29 +42,39 @@ jobs:
             package-lock.json
             frontend/package-lock.json
             contracts/package-lock.json
-      - run: npm run setup
-      - run: npm run validate
-      - run: npm run test:fork-startup
-      - run: node --import ./scripts/register.mjs --test tests/integration/lightsail-release.test.mts
-      - run: npx --no-install playwright install --with-deps chromium firefox
-      - run: npm --prefix frontend run test:hydration
-      - uses: actions/upload-artifact@v4
-        if: failure()
+      - name: Install locked dependencies
+        run: npm run setup 2>&1 | tee "$RUNNER_TEMP/fusion-ci/setup.log"
+      - name: Validate types, contracts, units, local-chain integration and builds
+        run: npm run validate 2>&1 | tee "$RUNNER_TEMP/fusion-ci/validate.log"
+      - name: Fork startup contracts
+        run: npm run test:fork-startup 2>&1 | tee "$RUNNER_TEMP/fusion-ci/fork-startup.log"
+      - name: Release failure and recovery contracts
+        run: node --import ./scripts/register.mjs --test tests/integration/lightsail-release.test.mts 2>&1 | tee "$RUNNER_TEMP/fusion-ci/release.log"
+      - name: Install browser dependencies
+        run: npx --no-install playwright install --with-deps chromium firefox
+      - name: Browser hydration
+        run: npm --prefix frontend run test:hydration 2>&1 | tee "$RUNNER_TEMP/fusion-ci/hydration.log"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: always()
         with:
-          name: validation-results
+          name: validation-results-${{ github.run_attempt }}
           path: |
+            ${{ runner.temp }}/fusion-ci/
             test-results/
             frontend/test-results/
             contracts/test-results/
-          if-no-files-found: ignore
+          retention-days: 7
+          if-no-files-found: error
   image:
     name: Linux deployment image
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/build-push-action@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: .
           file: docker/Dockerfile
@@ -64,7 +84,7 @@ jobs:
           outputs: type=docker,dest=${{ runner.temp }}/release-image.tar
           cache-from: type=gha
           cache-to: type=gha,mode=max
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: github.event_name == 'push' && github.ref == 'refs/heads/master'
         with:
           name: release-image
@@ -72,10 +92,52 @@ jobs:
           compression-level: 0
           retention-days: 1
           if-no-files-found: error
+  deployment-access:
+    name: Deployment access
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      # No repository checkout, package installation or PR-provided code is
+      # executed in this job, which only verifies existing vendor bindings.
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - name: Verify configured Vercel project and archive binding
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ vars.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ vars.VERCEL_PROJECT_ID }}
+          BASE_FORK_UPSTREAM_RPC_URL: ${{ secrets.BASE_FORK_UPSTREAM_RPC_URL }}
+        run: |
+          node --input-type=module <<'NODE'
+          const required = ['VERCEL_TOKEN', 'VERCEL_ORG_ID', 'VERCEL_PROJECT_ID', 'BASE_FORK_UPSTREAM_RPC_URL'];
+          const missing = required.filter(name => !process.env[name]?.trim());
+          if (missing.length) {
+            console.error('::error::Missing GitHub deployment bindings: ' + missing.join(', '));
+            process.exit(1);
+          }
+          const projectId = process.env.VERCEL_PROJECT_ID;
+          const teamId = process.env.VERCEL_ORG_ID;
+          if (!/^prj_[A-Za-z0-9]+$/.test(projectId) || !/^team_[A-Za-z0-9]+$/.test(teamId)) {
+            throw new Error('Invalid Vercel project/team identifier');
+          }
+          const response = await fetch('https://api.vercel.com/v9/projects/' + projectId + '?teamId=' + teamId, {
+            headers: { Authorization: 'Bearer ' + process.env.VERCEL_TOKEN },
+            signal: AbortSignal.timeout(15000)
+          });
+          if (!response.ok) throw new Error('Vercel project access failed: HTTP ' + response.status);
+          const project = await response.json();
+          if (project.id !== projectId || project.name !== 'fusion' || project.rootDirectory !== 'frontend') {
+            throw new Error('Vercel project does not match the reviewed Fusion deployment');
+          }
+          console.log(JSON.stringify({ projectId: project.id, project: project.name, rootDirectory: project.rootDirectory, archiveBindingPresent: true }));
+          NODE
   gate:
     name: Release checks
     if: always()
-    needs: [validate, image, infrastructure]
+    needs: [validate, image, infrastructure, deployment-access]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
@@ -84,12 +146,19 @@ jobs:
           VALIDATION: ${{ needs.validate.result }}
           IMAGE: ${{ needs.image.result }}
           INFRASTRUCTURE: ${{ needs.infrastructure.result }}
-        run: test "$VALIDATION" = success && test "$IMAGE" = success && test "$INFRASTRUCTURE" = success
+          DEPLOYMENT_ACCESS: ${{ needs.deployment-access.result }}
+        run: |
+          test "$VALIDATION" = success
+          test "$IMAGE" = success
+          test "$INFRASTRUCTURE" = success
+          test "$DEPLOYMENT_ACCESS" = success
   deploy:
-    name: Deploy Lightsail
+    name: Deploy staging
     needs: gate
     if: github.event_name == 'push' && github.ref == 'refs/heads/master'
     uses: ./.github/workflows/deploy-lightsail.yml
+    secrets: inherit
     permissions:
       contents: read
       packages: write
+      id-token: write

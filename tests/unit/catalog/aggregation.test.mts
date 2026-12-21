@@ -237,10 +237,15 @@ test("bounded deposit valuation reaches older vaults while registration continue
   const provider = new RegistryProvider();
   t.after(() => provider.destroy());
   provider.shares = Array.from({ length: 12 }, (_, i) => toBeHex(i + 1, 20));
-  let gate = Promise.withResolvers<void>(), started = Promise.withResolvers<void>();
+  let gate = Promise.withResolvers<void>(), started = Promise.withResolvers<void>(), pendingImages = 4;
+  t.after(() => gate.resolve());
   const read = createFusionReader(manifest, provider, () => 200_000, async () => {
-    started.resolve();
-    await gate.promise;
+    // Hold exactly the four valuation workers; registry metadata stays independent.
+    // Deadline behavior is covered separately and is not this test's clock.
+    if (pendingImages > 0) {
+      if (--pendingImages === 0) started.resolve();
+      await gate.promise;
+    }
     return none();
   });
   const valued = new Set<string>();
@@ -269,8 +274,24 @@ test("bounded deposit valuation reaches older vaults while registration continue
     if (pass === 2) assert.deepEqual(valued, new Set(provider.shares.slice(0, 12)));
     gate = Promise.withResolvers<void>();
     started = Promise.withResolvers<void>();
+    pendingImages = 4;
   }
   assert.deepEqual(valued, new Set(provider.shares));
+});
+
+test("stalled metadata does not hold registry identities or completed valuations", async t => {
+  const provider = new RegistryProvider();
+  t.after(() => provider.destroy());
+  provider.shares = [toBeHex(1, 20)];
+  const read = createFusionReader(manifest, provider, () => 200_000, () => new Promise(() => undefined));
+  for (const phase of ["registry", "metrics"] as const) {
+    const result = await read(undefined, phase);
+    assert.equal(result.kind, "ok");
+    assert.equal(result.value.enumeration, "complete");
+    assert.equal(result.value.rows.length, 1);
+    assert.deepEqual(result.value.rows[0].metadata.image, none());
+    assert.equal(result.value.rows[0].valuation.primary.status, phase === "metrics" ? "available" : "unavailable");
+  }
 });
 
 test("a final wave interrupted mid-read gets a fresh deposit valuation budget", async t => {

@@ -12,6 +12,7 @@
     "clanker-index.test",
     "client.test",
     "cstocks.test",
+    "deadline.test",
     "deployment-selection.test",
     "exhaustive.test",
     "fusion-images.test",
@@ -184,6 +185,13 @@
     {
       "file": "aggregation.test",
       "name": "schema-normalized fork execution survives collection and load equality checks",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "aggregation.test",
+      "name": "stalled metadata does not hold registry identities or completed valuations",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -968,6 +976,34 @@
     {
       "file": "cstocks.test",
       "name": "wrong chain and invalid block timestamps cannot supply token valuation",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "deadline.test",
+      "name": "already aborted deadline still consumes the operation rejection",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "deadline.test",
+      "name": "deadline consumes late rejection and removes its abort listener",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "deadline.test",
+      "name": "owned timeout preserves early values and propagates operation errors",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "deadline.test",
+      "name": "owned timeout settles an otherwise idle pending operation",
       "nesting": 0,
       "skip": false,
       "todo": false

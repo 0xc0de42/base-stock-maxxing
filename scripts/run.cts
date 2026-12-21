@@ -50,6 +50,7 @@ function test() {
   run("frontend", ["run", "typecheck"]);
   run("frontend", ["test"]);
   run(".", ["run", "test:tooling"]);
+  run(".", ["run", "build:backend"]);
   run(".", ["run", "repo:check"]);
   run("frontend", ["run", "test:chain"]);
   run("frontend", ["run", "test:native-chain"]);
@@ -79,7 +80,6 @@ switch (process.argv[2]) {
     break;
   case "validate":
     test();
-    run(".", ["run", "build:backend"]);
     run("frontend", ["run", "build"]);
     break;
   default:
