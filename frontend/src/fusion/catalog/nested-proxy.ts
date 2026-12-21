@@ -1,3 +1,4 @@
+import { serviceOrigin, serviceFetch } from "./service";
 import { nestedActionSchema, nestedCatalogRequestSchema, nestedCatalogResponseSchema,
   decodeNestedResult } from "@fusion/catalog-contracts";
 import { readJson } from "./load-proxy";
@@ -19,8 +20,8 @@ export async function proxyNested(request: Request, operation: string, fetcher: 
   const parsed = schema.safeParse(input);
   if (!parsed.success) return invalid();
   try {
-    const base = process.env.CATALOG_BACKEND_URL;
-    const upstream = await fetcher(new URL("/api/v1/nested/" + operation, base), {
+    const base = serviceOrigin();
+    const upstream = await serviceFetch(fetcher, new URL("/api/v1/nested/" + operation, base), {
       method: "POST", body: JSON.stringify(parsed.data), headers: { "content-type": "application/json" },
       credentials: "omit", redirect: "error", cache: "no-store",
       signal: AbortSignal.any([request.signal, AbortSignal.timeout(45_000)]),

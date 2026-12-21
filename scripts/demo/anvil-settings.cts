@@ -34,6 +34,13 @@ const schema = z.object({
 });
 
 export function anvilSettings(env: NodeJS.ProcessEnv) {
+  if (env.APP_ENV !== undefined) {
+    if (env.APP_ENV !== "dev" && env.APP_ENV !== "stage") return err("INVALID_SETTING APP_ENV");
+    if (env.DEMO_ANVIL_HOST !== "127.0.0.1") return err("INVALID_SETTING DEMO_ANVIL_HOST");
+    const archive = URL.parse(env.BASE_FORK_UPSTREAM_RPC_URL ?? "");
+    if (!archive || (archive.protocol !== "https:" && !(env.APP_ENV === "dev" && archive.protocol === "http:")))
+      return err("INVALID_SETTING BASE_FORK_UPSTREAM_RPC_URL");
+  }
   const parsed = schema.safeParse(env);
   if (!parsed.success) return err("INVALID_SETTING " + String(parsed.error.issues[0]?.path[0]));
   const settings = parsed.data;

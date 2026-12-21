@@ -5,7 +5,7 @@ import { existingAutomationBypass, FUSION_PROJECT_ID, FUSION_TEAM_ID, validateCa
   type VercelBindings } from "../../scripts/ci/vercel-api.mjs";
 import { automationHeaders, probeStagingHttp, stagingChain, stagingConfiguration, stagingHealth } from "../../scripts/ci/vercel-staging-http.mjs";
 
-const bindings: VercelBindings = { projectId: FUSION_PROJECT_ID, orgId: "team_example", token: "test-only-api-token" };
+const bindings: VercelBindings = { projectId: FUSION_PROJECT_ID, orgId: FUSION_TEAM_ID, token: "test-only-api-token" };
 const sha = "a".repeat(40);
 const origin = "https://fusion-candidate-team.vercel.app";
 const automationSecret = "test-only-existing-automation-credential";
@@ -17,7 +17,7 @@ const project = {
   protectionBypass: { [automationSecret]: { scope: "automation-bypass", createdAt: 1 } },
 };
 const deployment = {
-  id: "dpl_example", projectId: bindings.projectId, readyState: "READY", target: "production",
+  id: "dpl_example", projectId: bindings.projectId, readyState: "READY", target: null,
   url: "fusion-candidate-team.vercel.app", gitSource: { sha },
   meta: { fusionCommitSha: sha, fusionEnvironment: "STAGING", githubCommitSha: sha },
 };
@@ -47,33 +47,49 @@ test("manual project settings are reported without assuming unverified Node or G
 test("candidate identity binds the exact project, successful build, target and reviewed SHA", () => {
   assert.equal(validateCandidate(deployment, bindings, sha, "STAGING").kind, "ok");
   for (const changed of [
-    { projectId: "prj_other" }, { readyState: "ERROR" }, { target: null },
+    { projectId: "prj_other" }, { readyState: "ERROR" }, { target: "production" },
     { meta: { fusionCommitSha: "b".repeat(40), fusionEnvironment: "STAGING" } },
     { meta: { fusionCommitSha: sha, fusionEnvironment: "PREVIEW" } },
     { gitSource: { sha: "b".repeat(40) } }, { url: "fusion-stg.vercel.app" },
   ]) assert.equal(validateCandidate({ ...deployment, ...changed }, bindings, sha, "STAGING").kind, "error");
+  assert.equal(validateCandidate(deployment, { ...bindings, orgId: "team_other" }, sha, "STAGING").kind, "error");
 });
 
-test("preview candidates cannot be mistaken for the production-target staging candidate", () => {
+test("application Preview and staging use Vercel Preview while remaining distinct by exact environment metadata", () => {
   const preview = { ...deployment, target: null, meta: { fusionCommitSha: sha, fusionEnvironment: "PREVIEW" } };
   assert.equal(validateCandidate(preview, bindings, sha, "PREVIEW").kind, "ok");
   assert.equal(validateCandidate(preview, bindings, sha, "STAGING").kind, "error");
+  assert.equal(validateCandidate(deployment, bindings, sha, "PREVIEW").kind, "error");
+  assert.equal(validateCandidate({ ...preview, target: "production" }, bindings, sha, "PREVIEW").kind, "error");
 });
 
-test("current staging binds the known team, exact alias deployment, project, ready state and production target", () => {
+test("current staging binds the known team, exact alias deployment, project, ready state and supported target", () => {
   const currentBindings = { ...bindings, orgId: FUSION_TEAM_ID };
-  const manual = { ...deployment, meta: undefined, gitSource: undefined };
+  const manual = { ...deployment, target: "production", meta: undefined, gitSource: undefined };
   assert.deepEqual(validateCurrentStaging(manual, currentBindings, deployment.id), {
-    kind: "ok", value: { id: deployment.id, url: "https://fusion-stg.vercel.app", sourceSha: none() },
+    kind: "ok", value: { id: deployment.id, url: "https://fusion-stg.vercel.app", target: "production", sourceSha: none() },
   });
   for (const changed of [
-    { id: "dpl_other" }, { projectId: "prj_other" }, { readyState: "BUILDING" }, { target: null },
+    { id: "dpl_other" }, { projectId: "prj_other" }, { readyState: "BUILDING" }, { target: "other-environment" },
     { url: "https://unrelated.example" },
   ]) assert.equal(validateCurrentStaging({ ...manual, ...changed }, currentBindings, deployment.id).kind, "error");
-  assert.equal(validateCurrentStaging(manual, bindings, deployment.id).kind, "error");
+  assert.equal(validateCurrentStaging(manual, { ...bindings, orgId: "team_other" }, deployment.id).kind, "error");
   assert.equal(validateCurrentStaging(manual, currentBindings, "dpl_changedAlias").kind, "error");
   // Observing a manual baseline must not make it a valid reviewed release candidate.
   assert.equal(validateCandidate(manual, currentBindings, sha, "STAGING").kind, "error");
+});
+
+test("current staging observes production or Preview while new releases require Preview gateway credentials", () => {
+  const currentBindings = { ...bindings, orgId: FUSION_TEAM_ID };
+  for (const target of [null, undefined, "preview"]) {
+    const preview = { ...deployment, target };
+    const result = validateCurrentStaging(preview, currentBindings, deployment.id);
+    assert.equal(result.kind, "ok");
+    if (result.kind === "ok") assert.equal(result.value.target, "preview");
+    assert.equal(validateCandidate(preview, currentBindings, sha, "STAGING").kind, "ok");
+  }
+  assert.equal(validateCurrentStaging({ ...deployment, target: "production" }, currentBindings, deployment.id).kind, "ok");
+  assert.equal(validateCandidate({ ...deployment, target: "production" }, currentBindings, sha, "STAGING").kind, "error");
 });
 
 test("a current baseline reports only a complete API-provided source SHA and rejects conflicting metadata", () => {

@@ -24,3 +24,5 @@ tests/archive/
 
 # Infrastructure and its local credentials/state are not application build inputs.
 infra/
+deploy/env/**/*.env
+backend/dist

@@ -19,8 +19,8 @@ export type CheckError = {
   viewport?: "desktop" | "mobile"; counts?: BrowserCounts;
 };
 export type VercelBindings = { token: string; orgId: string; projectId: string };
-export type Candidate = { id: string; url: string; sha: string; environment: ReleaseEnvironment };
-export type CurrentStaging = { id: string; url: string; sourceSha: Option<string> };
+export type Candidate = { id: string; url: string; sha: string; environment: ReleaseEnvironment; target: "preview" };
+export type CurrentStaging = { id: string; url: string; target: "production" | "preview"; sourceSha: Option<string> };
 export type SafeProject = {
   id: string;
   name: "fusion";
@@ -104,6 +104,8 @@ export function validateProject(value: unknown, bindings: VercelBindings): Resul
 export function validateCandidate(
   value: unknown, bindings: VercelBindings, expectedSha: string, environment: ReleaseEnvironment,
 ): Result<Candidate, CheckError> {
+  if (bindings.projectId !== FUSION_PROJECT_ID || bindings.orgId !== FUSION_TEAM_ID)
+    return err({ code: "VERCEL_STAGING_IDENTITY_MISMATCH" });
   if (!/^[a-f0-9]{40}$/.test(expectedSha)) return err({ code: "EXPECTED_COMMIT_INVALID" });
   if (!isRecord(value) || typeof value.id !== "string" || !/^dpl_[A-Za-z0-9]+$/.test(value.id))
     return err({ code: "VERCEL_DEPLOYMENT_RESPONSE_INVALID" });
@@ -111,8 +113,9 @@ export function validateCandidate(
     : isRecord(value.project) ? value.project.id : undefined;
   if (projectId !== bindings.projectId) return err({ code: "VERCEL_DEPLOYMENT_PROJECT_MISMATCH" });
   if (value.readyState !== "READY") return err({ code: "VERCEL_DEPLOYMENT_NOT_READY" });
-  const expectedTarget = environment === "STAGING" ? "production" : null;
-  if ((value.target ?? null) !== expectedTarget) return err({ code: "VERCEL_DEPLOYMENT_TARGET_MISMATCH" });
+  // Both application modes use Vercel Preview. The staging gateway explicitly checks this OIDC claim.
+  if (value.target !== null && value.target !== undefined && value.target !== "preview")
+    return err({ code: "VERCEL_DEPLOYMENT_TARGET_MISMATCH" });
   const meta = value.meta;
   if (!isRecord(meta) || meta.fusionCommitSha !== expectedSha || meta.fusionEnvironment !== environment)
     return err({ code: "VERCEL_DEPLOYMENT_METADATA_MISMATCH" });
@@ -125,7 +128,7 @@ export function validateCandidate(
   const origin = vercelOrigin(value.url);
   if (origin.kind === "error") return origin;
   if (new URL(origin.value).hostname === STAGING_ALIAS) return err({ code: "MUTABLE_ALIAS_IS_NOT_CANDIDATE" });
-  return ok({ id: value.id, url: origin.value, sha: expectedSha, environment });
+  return ok({ id: value.id, url: origin.value, sha: expectedSha, environment, target: "preview" });
 }
 
 /** Baseline observation only: this does not attest that a reviewed release commit was deployed. */
@@ -141,7 +144,11 @@ export function validateCurrentStaging(
   if (projectId !== bindings.projectId) return err({ code: "VERCEL_DEPLOYMENT_PROJECT_MISMATCH" });
   // Team ownership is established by validateProject and the team-scoped alias/deployment reads.
   if (value.readyState !== "READY") return err({ code: "VERCEL_DEPLOYMENT_NOT_READY" });
-  if (value.target !== "production") return err({ code: "VERCEL_DEPLOYMENT_TARGET_MISMATCH" });
+  // A manually assigned staging alias may point to a Preview deployment. Observing it is not a release gate.
+  let target: CurrentStaging["target"];
+  if (value.target === "production") target = "production";
+  else if (value.target === null || value.target === undefined || value.target === "preview") target = "preview";
+  else return err({ code: "VERCEL_DEPLOYMENT_TARGET_MISMATCH" });
   const origin = vercelOrigin(value.url);
   if (origin.kind === "error") return origin;
   const reported: unknown[] = [];
@@ -151,7 +158,7 @@ export function validateCurrentStaging(
   const sourceSha = sourceShas[0];
   if (sourceSha !== undefined && sourceShas.some(sha => sha !== sourceSha))
     return err({ code: "VERCEL_DEPLOYMENT_COMMIT_METADATA_CONFLICT" });
-  return ok({ id: aliasDeploymentId, url: `https://${STAGING_ALIAS}`,
+  return ok({ id: aliasDeploymentId, url: `https://${STAGING_ALIAS}`, target,
     sourceSha: sourceSha === undefined ? none() : some(sourceSha) });
 }
 

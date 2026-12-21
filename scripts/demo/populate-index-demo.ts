@@ -50,7 +50,9 @@ export async function populateIndexDemo(
     : undefined;
   const checkedImages = new Set<string>();
   const manifest = parseIndexDeployment(demoIndexDeployment(config));
-  if (manifest.chainId !== 31337 || config.localWalletRpc !== rpcUrl.origin)
+  const expectedWallet = process.env.APP_ENV === "dev" && origin.origin === "http://frontend:3000"
+    ? "http://127.0.0.1:8546" : rpcUrl.origin;
+  if (manifest.chainId !== 31337 || config.localWalletRpc !== expectedWallet)
     throw new Error("Expected the configured local index fork.");
   const indexed = manifest.executionVersion === 5 || manifest.executionVersion === 6;
   const fees = manifest.executionVersion === 6 ? vaultFeeInput(VAULT_FEE_DEFAULTS, 6) : undefined;

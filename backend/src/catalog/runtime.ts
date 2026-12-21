@@ -1,3 +1,4 @@
+import type { StageMaintenance } from "./maintenance";
 import {localRpc} from "../../../packages/fusion-read/src/runtimeConfig";
 import {indexedFork} from "../assets/indexedFork";
 import { none, type Option, type RouteRequest, type RouteStatus } from "@fusion/catalog-contracts";
@@ -17,7 +18,7 @@ export interface IndexedCatalog {
 }
 
 /** Source-chain evidence is scoped to the verified fork pin. */
-export async function startIndexedCatalog(env: NodeJS.ProcessEnv): Promise<IndexedCatalog | undefined> {
+export async function startIndexedCatalog(env: NodeJS.ProcessEnv, maintenance?: StageMaintenance): Promise<IndexedCatalog | undefined> {
   const path = env.CLANKER_INDEX_FILE;
   if (!path) return;
   const rpc = env.RPC_URL;
@@ -28,14 +29,15 @@ export async function startIndexedCatalog(env: NodeJS.ProcessEnv): Promise<Index
   const priority = priorityLaunches(index, rpc);
   const routes = await localRouteService(env, priority.exact);
   const errors = new Map<string, number>();
-  function report(error: IndexError) {
+  function report(error: IndexError, source = "priority") {
+    const key = source + ":" + error.code;
     const now = Date.now();
-    if ((errors.get(error.code) ?? 0) > now) return;
-    errors.set(error.code, now + 60_000);
-    console.warn("catalog.index.retry", error.code);
+    if ((errors.get(key) ?? 0) > now) return;
+    errors.set(key, now + 60_000);
+    console.warn("catalog.index.retry", error.code, source);
   }
-  const worker = startClankerWorker(index, rpc, report);
-  const sweep = routes && startRouteSweep(index.reader, routes.reads, report);
+  const worker = startClankerWorker(index, rpc, error => report(error, "history"), indexedFork.number, maintenance);
+  const sweep = routes && startRouteSweep(index.reader, routes.reads, error => report(error, "routes"), maintenance);
   let stopped = false;
   let timer: NodeJS.Timeout | undefined;
   let active: Promise<void> = Promise.resolve();
@@ -50,13 +52,19 @@ export async function startIndexedCatalog(env: NodeJS.ProcessEnv): Promise<Index
       report(page.error);
       if (kind !== "trending" && page.error.code === "INVALID_RESPONSE") cursors.delete(kind);
     } else if (kind !== "trending") cursors.set(kind, page.value);
-    timer = setTimeout(run, page.kind === "error" ? 30_000 : 10_000);
+    schedule(maintenance ? 90_000 : page.kind === "error" ? 30_000 : 10_000);
+  }
+  function schedule(delay: number) {
+    if (stopped) return;
+    timer = setTimeout(run, delay);
     timer.unref();
   }
   function run() {
-    active = refresh().catch(() => report({ code: "UNEXPECTED" }));
+    active = (maintenance ? maintenance.tryRun(refresh).then(ran => { if (!ran) schedule(5_000); }) : refresh())
+      .catch(() => { report({ code: "UNEXPECTED" }); schedule(30_000); });
   }
-  run();
+  if (maintenance) schedule(25_000);
+  else run();
   return {
     reader: index.reader,
     async eligibleRoutes(deploymentId, hints) {

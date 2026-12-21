@@ -51,6 +51,7 @@ function test() {
   run("frontend", ["test"]);
   run(".", ["run", "test:tooling"]);
   run(".", ["run", "build:backend"]);
+  run(".", ["run", "build:gateway"]);
   run(".", ["run", "repo:check"]);
   run("frontend", ["run", "test:chain"]);
   run("frontend", ["run", "test:native-chain"]);
@@ -70,6 +71,7 @@ switch (process.argv[2]) {
     break;
   case "build":
     run(".", ["run", "build:backend"]);
+    run(".", ["run", "build:gateway"]);
     run("frontend", ["run", "build"]);
     break;
   case "start":

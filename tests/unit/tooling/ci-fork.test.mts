@@ -3,6 +3,7 @@ import test from "node:test";
 import { err, ok } from "@fusion/catalog-contracts";
 import { withDisposableForks } from "../../../scripts/ci/base-fork.mts";
 import { publicEvidence, redactedDiagnostic } from "../../../scripts/ci/fork-evidence.mts";
+import { nativeReadiness } from "../../../scripts/ci/native-readiness.mts";
 
 const projects = ["fusion-ci-42-1-native", "fusion-ci-42-1-v6"];
 
@@ -88,4 +89,62 @@ test("fork failure diagnostics redact full encoded URLs credentials and authoriz
     assert(!safe.includes(secret) && !safe.includes(encodeURIComponent(secret)));
   assert(!safe.includes("https://"));
   assert(safe.includes("AssertionError: expected exact fill"));
+});
+
+const nativeConfig = {
+  configured: true, venue: "clanker", localWalletRpc: "http://127.0.0.1:18545",
+  manifest: { schemaVersion: 1, venue: "clanker", chainId: 31337, deploymentBlock: 68001375 },
+};
+const nativeHead = { number: "0x40da4df", hash: "0x" + "11".repeat(32) };
+const rpcReply = (result: unknown) => Response.json({ jsonrpc: "2.0", id: 1, result });
+function readinessFetcher(responses: Response[], calls: { target: string; body?: string }[] = []): typeof fetch {
+  return async (target, options) => {
+    assert.equal(options?.redirect, "error");
+    assert(options?.signal);
+    calls.push({ target: String(target), ...(typeof options?.body === "string" ? { body: options.body } : {}) });
+    const response = responses.shift();
+    assert(response, "Unexpected readiness request");
+    return response;
+  };
+}
+
+test("native fixture readiness accepts a native manifest and checks canonical app reads", async () => {
+  const calls: { target: string; body?: string }[] = [];
+  const result = await nativeReadiness(readinessFetcher([
+    Response.json(nativeConfig), rpcReply("0x7a69"), rpcReply(nativeHead), rpcReply(nativeHead),
+  ], calls));
+  assert.deepEqual(result, ok(true));
+  assert.deepEqual(calls.map(call => call.target), [
+    "http://127.0.0.1:3102/api/config", "http://127.0.0.1:18545",
+    "http://127.0.0.1:18545", "http://127.0.0.1:3102/api/rpc",
+  ]);
+  assert.deepEqual(calls.slice(1).map(call => JSON.parse(call.body ?? "null")), [
+    { jsonrpc: "2.0", id: 1, method: "eth_chainId", params: [] },
+    { jsonrpc: "2.0", id: 1, method: "eth_getBlockByNumber", params: ["latest", false] },
+    { jsonrpc: "2.0", id: 1, method: "eth_getBlockByNumber", params: [nativeHead.number, false] },
+  ]);
+});
+
+test("native fixture readiness rejects unconfigured index and different wallet selections before RPC", async () => {
+  for (const config of [
+    { ...nativeConfig, configured: false },
+    { ...nativeConfig, venue: "index", manifest: { issuanceModel: "clanker-vault", chainId: 31337 } },
+    { ...nativeConfig, localWalletRpc: "http://127.0.0.1:18546" },
+  ]) {
+    const calls: { target: string; body?: string }[] = [];
+    assert.deepEqual(await nativeReadiness(readinessFetcher([Response.json(config)], calls)), err("NATIVE_CONFIG_INVALID"));
+    assert.equal(calls.length, 1);
+  }
+});
+
+test("native fixture readiness rejects wrong chains mismatched blocks and unavailable transports", async () => {
+  assert.deepEqual(await nativeReadiness(readinessFetcher([
+    Response.json(nativeConfig), rpcReply("0x2105"),
+  ])), err("LOCAL_CHAIN_MISMATCH"));
+  assert.deepEqual(await nativeReadiness(readinessFetcher([
+    Response.json(nativeConfig), rpcReply("0x7a69"), rpcReply(nativeHead),
+    rpcReply({ ...nativeHead, hash: "0x" + "22".repeat(32) }),
+  ])), err("APP_BLOCK_MISMATCH"));
+  const unavailable: typeof fetch = async () => { throw new Error("private transport details"); };
+  assert.deepEqual(await nativeReadiness(unavailable), err("READINESS_UNAVAILABLE"));
 });

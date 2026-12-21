@@ -1,0 +1,39 @@
+# Split development runtime
+
+The isolated dev project is `fusion-demo-indexed-split`. All commands below run from the worktree root. Keep existing local and cloud volumes separate. Use Node 22, Docker Compose v2 or later and Linux amd64 for the pinned Base binary.
+
+The operator selector is `ENV=DEV` locally and `ENV=STAGING` for automated staging releases. Compose forwards it to every application container. The local launcher derives the existing internal `APP_ENV=dev` compatibility value and refuses other `ENV` values; the release controller derives `APP_ENV=stage`. These internal aliases are not separate operator choices. Only explicit DEV allows the optional personal-wallet funding path.
+
+## Setup
+
+1. Run `npm run setup` on the clean worktree. Copy each `deploy/env/dev/*.env.example` to the corresponding filename without `.example` with mode 0600. Do not overwrite existing settings.
+2. Set the same randomly generated 32-byte hex `BACKEND_SERVICE_TOKEN` in frontend.env and gateway.env. Supply an archive-capable Base upstream only in anvil.env. Keep credentials out of logs and build contexts. The compose example uses three historical slots for a smoke run.
+3. Run `docker build -f docker/Dockerfile -t fusion-split:dev .`. The current dev overlay uses a single image with different service commands. Set SPLIT_IMAGE in compose.env to the tag built.
+4. Run `npm run demo:split -- init` once on an empty project. The launcher verifies the pinned Base executable and selects the fork before starting bootstrap. If initialization is interrupted inspect the existing volumes, pin, bootstrap and funding files before any retry.
+5. Run `npm run demo:split -- status`. Check the app at http://127.0.0.1:34177 and the disposable wallet endpoint at http://127.0.0.1:8546. Confirm chain 31337 and pin before signing. Do not use real keys or funds. The wallet listener is intended for a trusted development machine only.
+6. Run `npm run demo:split -- populate` for the original smoke scenario. Confirm on-chain receipts and journal state before resuming interrupted jobs. This command does not add the curated cohort.
+7. Use `npm run demo:split -- stop` for a graceful checkpoint and `npm run demo:split -- resume` to verify and reopen the same generation. Avoid deleting volumes.
+
+## Boundaries
+
+The frontend has no mounts and calls gateway:8080 with a service credential. The gateway shares the Anvil network namespace with the backend. The catalog and both RPC listeners bind only to loopback inside that namespace. Wallet traffic on 8546 accepts restricted reads and individually signed chain-31337 raw transactions. Read batches reject unknown or write methods. The service RPC path rejects writes.
+
+GET /api/v1/runtime rechecks fork and deployment evidence. Its version 1 payload contains the pin, parsed manifest and a generation digest. A backend restart is required after a generation change. Identity documents live under /var/lib/fusion/metadata. POST /api/v1/identity requires the canonical origin. GET /api/v1/identity/{hash} verifies the stored digest. This fork-only service uses content addressing. External signed metadata publishing remains disabled.
+
+## Checks and limits
+
+Run `npm run test:split` and `npm run test:fork-startup`. Keep the original Compose launcher for other scenarios. APP_ENV is absent on that launcher. The split role templates under deploy/env/stage describe an isolated Preview with OIDC. The stage overlay does not configure TLS or create a tunnel. Do not expose the dev listeners externally. Stage ingress, protected Preview authorization, recovery and real wallet flows require independent verification before rollout.
+
+## Stage background processing
+
+Only one catalog backend should share the VM's Anvil instance. In stage the backend starts at most one background operation at a time across the historical scanner, provider hints and route sweep. A tick that finds an HTTP request in progress or another background task running defers until a later tick. A new HTTP request can start immediately. Previously issued RPCs still run to completion, and the gateway and Anvil have separate request queues.
+
+Historical scans wait at least 15 seconds between completed scans. Route sweeps check every 12 seconds and provider hints refresh 90 seconds after a completed attempt. Backoff and persisted checkpoints still apply. The local demo retains its normal intervals. Check the source suffix on catalog.index.retry (history, priority or routes) before diagnosing an upstream error. A successful HTTP response from /api/v1/load can contain failed destinations. Check each destination and follow hydration tokens until no view is pending.
+
+Stage uses `ANVIL_STATE_INTERVAL_SECONDS=3600`. Anvil also saves state on graceful shutdown. A crash can lose changes since the last completed save. Keep the instance running until the final write has completed before copying or restoring a checkpoint. Verify the fork pin, head, balances and deployment receipts before enabling the gateway after a restore.
+
+## Recovering a removed stage approval
+
+Set `NEXT_PUBLIC_STAGE_RECOVERY_ORIGIN` at preview build time to the same HTTPS origin as `PUBLIC_APP_ORIGIN`. Leave it unset outside stage. Recovery requires the original browser profile and origin because the wallet journal lives in IndexedDB.
+
+The gateway accepts a single operator record in `STAGE_APPROVAL_REMOVAL` only for a witnessed removal of the sole queued approval. Keep the record outside source control. A missing receipt alone cannot establish removal. The authenticated gateway rechecks the deployment, fork, approval, transaction pool and sender nonce before returning evidence. The browser independently checks the matching journal entry and chain state before marking it cancelled. A signing attempt that triggers recovery stops for a fresh review. Remove the operator record after recovery or before replacing the fork.

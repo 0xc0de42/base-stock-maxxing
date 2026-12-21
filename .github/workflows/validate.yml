@@ -10,9 +10,6 @@ permissions:
   contents: read
 env:
   ENV: STAGING
-  # Compatibility with the currently deployed split runtime; remove after its
-  # configuration resolver accepts ENV as the only selector.
-  APP_ENV: stage
 concurrency:
   group: validate-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -48,6 +45,8 @@ jobs:
         run: node --import ./scripts/register.mjs --test tests/ci/*.test.mts 2>&1 | tee "$RUNNER_TEMP/fusion-ci/deployment-tooling.log"
       - name: Validate types, contracts, units, local-chain integration and builds
         run: npm run validate 2>&1 | tee "$RUNNER_TEMP/fusion-ci/validate.log"
+      - name: Split runtime, gateway and frontend contracts
+        run: npm run test:split 2>&1 | tee "$RUNNER_TEMP/fusion-ci/split-runtime.log"
       - name: Fork startup contracts
         run: npm run test:fork-startup 2>&1 | tee "$RUNNER_TEMP/fusion-ci/fork-startup.log"
       - name: Release failure and recovery contracts

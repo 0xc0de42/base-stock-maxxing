@@ -1,12 +1,13 @@
 import { chromium, type Browser, type BrowserContext } from "@playwright/test";
 import { err, ok, some, type Option, type Result } from "../../packages/catalog-contracts/src/result.js";
-import { existingAutomationBypass, readBindings, validateCandidate, validateCurrentStaging, validateProject, VercelReader,
+import { existingAutomationBypass, readBindings, STAGING_ALIAS, validateCandidate, validateCurrentStaging, validateProject, VercelReader,
   type BrowserCounts, type Candidate, type CheckError, type CheckStage, type CurrentStaging, type VercelBindings } from "./vercel-api.mjs";
 import { automationHeaders, probeStagingHttp, stagingConfiguration } from "./vercel-staging-http.mjs";
 
 type Viewport = { name: "desktop" | "mobile"; width: number; height: number };
-type SmokeInput = { mode: "current" } | { mode: "candidate"; idOrUrl: string; sha: string };
-type SmokeTarget = { mode: "current"; deployment: CurrentStaging } | { mode: "candidate"; deployment: Candidate };
+type CandidateMode = "candidate" | "candidate-http" | "release-alias";
+type SmokeInput = { mode: "current" } | { mode: CandidateMode; idOrUrl: string; sha: string };
+type SmokeTarget = { mode: "current"; deployment: CurrentStaging } | { mode: CandidateMode; deployment: Candidate };
 
 function atStage(error: CheckError, stage: CheckStage): Result<never, CheckError> {
   return err({ ...error, stage });
@@ -33,7 +34,13 @@ async function resolveTarget(
   // Candidate mode retains its exact reviewed-SHA and custom metadata requirements.
   const candidate = validateCandidate(deployment.value, bindings, input.sha, "STAGING");
   if (candidate.kind === "error") return atStage(candidate.error, "deployment-identity");
-  return ok({ mode: "candidate", deployment: candidate.value });
+  if (input.mode === "release-alias") {
+    const alias = await reader.stagingAlias();
+    if (alias.kind === "error") return atStage(alias.error, "alias-before");
+    if (alias.value.deploymentId !== candidate.value.id)
+      return atStage({ code: "STAGING_ALIAS_DEPLOYMENT_MISMATCH" }, "alias-before");
+  }
+  return ok({ mode: input.mode, deployment: candidate.value });
 }
 
 async function probeBrowser(
@@ -151,9 +158,11 @@ async function probeApplication(origin: string, secret: Option<string>): Promise
 
 async function main(): Promise<Result<void, CheckError>> {
   const args = process.argv.slice(2);
-  const [idOrUrl, sha] = args;
+  const [idOrUrl, sha, explicitSha] = args;
   let input: SmokeInput;
   if (idOrUrl === "current" && args.length === 1) input = { mode: "current" };
+  else if ((idOrUrl === "candidate-http" || idOrUrl === "release-alias") && sha && explicitSha && args.length === 3)
+    input = { mode: idOrUrl, idOrUrl: sha, sha: explicitSha };
   else if (idOrUrl && idOrUrl !== "current" && sha && args.length === 2) input = { mode: "candidate", idOrUrl, sha };
   else return atStage({ code: "STAGING_SMOKE_ARGUMENTS_INVALID" }, "arguments");
   const bindings = readBindings(process.env);
@@ -167,9 +176,11 @@ async function main(): Promise<Result<void, CheckError>> {
   if (target.kind === "error") return target;
   const identity = target.value.mode === "current"
     ? { mode: "current", deploymentId: target.value.deployment.id,
+      vercelTarget: target.value.deployment.target,
       sourceSha: target.value.deployment.sourceSha.kind === "some" ? target.value.deployment.sourceSha.value : "unknown",
       releaseCommitVerified: false }
-    : { mode: "candidate", deploymentId: target.value.deployment.id, sourceSha: target.value.deployment.sha,
+    : { mode: target.value.mode, deploymentId: target.value.deployment.id, sourceSha: target.value.deployment.sha,
+      vercelTarget: target.value.deployment.target,
       candidateCommitMetadataVerified: true };
   console.log(JSON.stringify({ check: "staging-identity", ...identity, status: "passed" }));
   let secret = existingAutomationBypass(project.value);
@@ -179,8 +190,10 @@ async function main(): Promise<Result<void, CheckError>> {
     secret = some(provided);
   }
   // No new credential is created. Without an approved credential, public access must pass unchanged protection.
-  const result = await probeApplication(target.value.deployment.url, secret);
-  if (target.value.mode === "current") {
+  const result = target.value.mode === "candidate-http"
+    ? await probeStagingHttp(target.value.deployment.url, secret)
+    : await probeApplication(target.value.mode === "release-alias" ? `https://${STAGING_ALIAS}` : target.value.deployment.url, secret);
+  if (target.value.mode === "current" || target.value.mode === "release-alias") {
     // Recheck failed probes too, so a concurrent handover cannot be mistaken for a stable baseline.
     const after = await reader.stagingAlias();
     if (after.kind === "error") return atStage(after.error, "alias-after");
@@ -189,7 +202,8 @@ async function main(): Promise<Result<void, CheckError>> {
   }
   if (result.kind === "error") return result;
   console.log(JSON.stringify({ check: "staging-smoke", ...identity, status: "passed",
-    ...(target.value.mode === "current" ? { aliasUnchanged: true } : {}) }));
+    browserVerified: target.value.mode !== "candidate-http",
+    ...(target.value.mode === "current" || target.value.mode === "release-alias" ? { aliasUnchanged: true } : {}) }));
   return ok(undefined);
 }
 

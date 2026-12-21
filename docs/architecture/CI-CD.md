@@ -92,16 +92,24 @@ remains unverified until a trusted master deployment runs.
 ## Current staging integration boundary
 
 The live application is still the
-[manual staging deployment](MANUAL-STAGING.md). The source documented there,
-`feat/split-dev-stage@d1adc1a`, must be available and integrated before replacing
-that release. This branch's original `deploy-lightsail.yml` is not yet the
-completed coordinated deployment workflow: it still requires the split Compose
-files, gateway image, host binding and rollout integration.
+[manual staging deployment](MANUAL-STAGING.md). Its source,
+`feat/split-dev-stage@d1adc1a`, is now integrated with the CI changes, preserving
+the refactor's renamed modules and both branches' regression tests. This branch's
+original `deploy-lightsail.yml` is not yet the completed coordinated deployment
+workflow: host binding, candidate handover and container rollback are being
+integrated before it can replace the manual release.
 
 Do not merge an incomplete release workflow merely because unrelated unit
 tests pass. Do not substitute the older combined demo image for the running
 split backend. The existing deployment failure checks deliberately refuse
 missing split-runtime files and gateway output.
+
+The gateway's OIDC policy requires Vercel's Preview identity. Both application
+profiles (`ENV=PREVIEW` and `ENV=STAGING`) therefore use Vercel's Preview target;
+they remain distinct through exact Fusion environment and commit metadata.
+Staging handover assigns the verified deployment to the stable custom alias;
+it does not promote to Vercel Production. Real desktop/mobile checks run at the
+stable origin because the frontend intentionally accepts that origin only.
 
 The required runtime boundary is:
 

@@ -1,7 +1,7 @@
 import { BrowserProvider, JsonRpcSigner, isError, isHexString, keccak256, type Signer, type TransactionReceipt, type TransactionResponse } from "ethers";
 import { activityKey, readActivity, upsertActivity } from "./activity";
 import { journalScope, readEntries, saveEntry, type Entry, type Reader, type ReviewedStep } from "./journal";
-import { repairApproval } from "./localApprovalRepair";
+import { repairApproval, stageRecoveryEnabled } from "./localApprovalRepair";
 import { locateReceipt, nonceGap, retryRead } from "./receiptLookup";
 import { publishLaunchEvidence, type LaunchEvidence } from "./launchReceipt";
 import { verifyOutcome, type MinedOutcome } from "./receiptChecks";
@@ -93,6 +93,7 @@ async function reconcileLocked(reader: Reader, entry: Entry): Promise<LaunchEvid
   }
   const receipt = await retryRead(() => locateReceipt(reader, entry));
   if (receipt) return (await settle(reader, entry, receipt)).evidence;
+  if (stageRecoveryEnabled() && await repairApproval(reader, entry)) activity(entry);
 }
 
 /** Only the view that initiated this launch gets a read-only retry for its exact operation. */
@@ -163,6 +164,13 @@ export async function trackedTransaction(...args: Parameters<typeof trackedOutco
   return (await trackedOutcome(...args)).receipt;
 }
 
+async function repairBeforeSigning(reader: Reader, entry: Entry): Promise<boolean> {
+  if (!await repairApproval(reader, entry)) return false;
+  activity(entry);
+  if (stageRecoveryEnabled()) throw new Error("The previous approval was cancelled. Prepare a fresh review before signing.");
+  return true;
+}
+
 /** A lost approval response may have established an allowance. Verify it before even a funded retry. */
 async function resolveStrategySteps(reader: Reader, rows: Entry[], next: Entry, signer: Signer) {
   for (const row of rows) {
@@ -171,11 +179,7 @@ async function resolveStrategySteps(reader: Reader, rows: Entry[], next: Entry, 
       throw new Error("The saved transaction does not match this wallet.");
     const resolved = await withLock(row.active, async () => {
       const receipt = await retryRead(() => locateReceipt(reader, row, signer.provider ?? undefined));
-      if (!receipt) {
-        if (!await repairApproval(reader, row)) return false;
-        activity(row);
-        return true;
-      }
+      if (!receipt) return repairBeforeSigning(reader, row);
       const { status } = await settle(reader, row, receipt);
       return row.step === "approval" && row.review === next.review && status === "confirmed"
         && hashValue(row.strategy) === hashValue(next.strategy);
@@ -236,8 +240,7 @@ export async function trackedOutcome(
           }
           if (creation || existing.id === entry.id || result.status === "confirmed")
             throw new Error("Previous transaction " + result.status + ". Prepare a fresh review.");
-        } else if (await repairApproval(reader, existing)) activity(existing);
-        else {
+        } else if (!await repairBeforeSigning(reader, existing)) {
           const hash = lastHash(existing);
           const gap = await nonceGap(reader, existing, signer.provider ?? undefined);
           const message = `This step was submitted or is still unresolved. Account ${review.account}, step ${review.step}.` +

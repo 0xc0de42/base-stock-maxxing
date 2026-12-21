@@ -63,6 +63,27 @@
     },
     {
       "file": "ci-fork.test",
+      "name": "native fixture readiness accepts a native manifest and checks canonical app reads",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "ci-fork.test",
+      "name": "native fixture readiness rejects unconfigured index and different wallet selections before RPC",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "ci-fork.test",
+      "name": "native fixture readiness rejects wrong chains mismatched blocks and unavailable transports",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "ci-fork.test",
       "name": "published fork evidence keeps only statuses and valid deduplicated receipt references",
       "nesting": 0,
       "skip": false,

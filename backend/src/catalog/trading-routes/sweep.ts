@@ -1,3 +1,4 @@
+import type { StageMaintenance } from "../maintenance";
 import { addressSchema, none, some, type Option, type Result, type RouteStatus } from "@fusion/catalog-contracts";
 import type { BlockRef } from "../../../../packages/fusion-read/src/types";
 import type { ClankerLaunch, ClankerReader, IndexError } from "../indexer/contract";
@@ -25,7 +26,7 @@ type Observation = { until: number } & ({ kind: "candidate" | "unavailable" } | 
 
 /** A single read-only worker. Hints only influence priority. Every probe needs
  * a canonical indexed launch and runs under the same fixed demo policy. */
-export function startRouteSweep(reader: ClankerReader, reads: RouteReads, report: (error: IndexError) => void) {
+export function startRouteSweep(reader: ClankerReader, reads: RouteReads, report: (error: IndexError) => void, maintenance?: StageMaintenance) {
   const exact = new Set<string>();
   const visible = new Set<string>();
   const observed = new Map<string, Observation>();
@@ -218,8 +219,8 @@ export function startRouteSweep(reader: ClankerReader, reads: RouteReads, report
   function schedule() {
     if (stopped) return;
     timer = setTimeout(() => {
-      active = tick().catch(() => { reset(); report({ code: "UNEXPECTED" }); }).finally(schedule);
-    }, 2_000);
+      active = (maintenance ? maintenance.tryRun(tick).then(() => undefined) : tick()).catch(() => { reset(); report({ code: "UNEXPECTED" }); }).finally(schedule);
+    }, maintenance ? 12_000 : 2_000);
     timer.unref();
   }
   schedule();

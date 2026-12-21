@@ -116,7 +116,8 @@ async function main() {
   if (!values.state) throw new Error("--run requires --state.");
   const dir = resolve(values.state);
   if (!process.env.FRONTEND_URL || !process.env.RPC_URL) throw new Error("Missing demo URLs");
-  const origin = loopback(process.env.FRONTEND_URL);
+  const split = process.env.APP_ENV === "dev" && process.env.FRONTEND_URL === "http://frontend:3000";
+  const origin = split ? new URL("http://frontend:3000") : loopback(process.env.FRONTEND_URL);
   const rpcUrl = loopback(process.env.RPC_URL);
   const response = await fetch(new URL("/api/config", origin), {
     redirect: "error",
@@ -129,6 +130,15 @@ async function main() {
     config.configured === true &&
     demoIndexDeployment(config)
   ) {
+    if (split) {
+      const file = process.env.FUSION_DEPLOYMENT_FILE;
+      if (!file || config.localWalletRpc !== "http://127.0.0.1:8546")
+        throw new Error("Unexpected split wallet configuration.");
+      const { parseIndexDeployment } = await import("../../packages/fusion-read/src/indexDeployment.js");
+      const local = parseIndexDeployment(readRecord(file));
+      const remote = parseIndexDeployment(demoIndexDeployment(config));
+      if (hashValue(local) !== hashValue(remote)) throw new Error("Split deployment mismatch.");
+    }
     await populateIndexDemo(config, origin, rpcUrl, {
       workflow: values.seed ? "seed" : "e2e",
       readConcurrency: setting(process.env.DEMO_RPC_READ_CONCURRENCY, "DEMO_RPC_READ_CONCURRENCY", 1, 16),

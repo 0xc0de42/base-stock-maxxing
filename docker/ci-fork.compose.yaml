@@ -135,7 +135,7 @@ services:
       backend:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "node", "/app/scripts/demo/runtime.cts", "health-frontend"]
+      test: ["CMD", "node", "/app/scripts/ci/native-readiness.mts"]
       interval: 5s
       timeout: 30s
       retries: 24

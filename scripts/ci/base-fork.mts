@@ -164,6 +164,9 @@ async function main() {
     ALTERNATE_WALLET_RPC_URL: "http://127.0.0.1:18548",
     QA_PREPARE_ISSUANCE_INVENTORY: "1",
   };
+  // The native/V6 fixtures exercise the original local runtime. Split deployment
+  // selection is tested separately and must not leak in from a staging job.
+  delete env.APP_ENV;
   delete env.QUICK_BUY_TEST_FORK_PORT;
   delete env.USDT_TEST_FORK_PORT;
   const localEnv = { ...env };

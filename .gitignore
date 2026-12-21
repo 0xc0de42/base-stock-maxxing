@@ -32,3 +32,4 @@ backend/dist/
 **/backend.hcl
 crash.log
 crash.*.log
+deploy/env/**/*.env

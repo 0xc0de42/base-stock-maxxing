@@ -13,7 +13,9 @@ declare global {
   }
 }
 
+const stage = "https://stage.example.test";
 const bundle = await build({
+  define: { "process.env.NEXT_PUBLIC_STAGE_RECOVERY_ORIGIN": JSON.stringify(stage) },
   stdin: { resolveDir: new URL("../../frontend/src/fusion/live/", import.meta.url).pathname,
     contents: 'export * from "./journal"; export * from "./recovery"; export * from "./units";' },
   bundle: true, platform: "browser", format: "iife", globalName: "recoveryTest", write: false,
@@ -30,16 +32,19 @@ const proof = { status: "removed", chainId: 31337, hash, sender: account, target
   blockNumber: block.number, blockHash: block.hash };
 const browser = await chromium.launch();
 try {
-  for (const scenario of ["dropped", "wrong-drop", "no-gap", "wrong-data", "remote", "pending", "mined", "public-chain", "no-proof", "wrong-nonce", "wrong-fork", "wrong-sender"]) {
+  for (const scenario of ["stage-removed", "stage-local-proof", "stage-other-hash", "stage-pool-conflict", "dropped", "wrong-drop", "no-gap", "wrong-data", "remote", "pending", "mined", "public-chain", "no-proof", "wrong-nonce", "wrong-fork", "wrong-sender"]) {
     const page = await browser.newPage();
     await page.addInitScript({ content: "globalThis.__name = (fn) => fn;" });
-    const site = scenario === "remote" ? "https://example.test" : origin;
+    const site = scenario.startsWith("stage-") ? stage : scenario === "remote" ? "https://example.test" : origin;
     await page.route(site + "/**", route => route.fulfill({ contentType: "text/html", body: "<html></html>" }));
     await page.route(url => url.pathname === "/api/local-approval-repair", async route => {
       assert.equal(route.request().method(), "GET");
-      assert.equal(route.request().url(), origin + "/api/local-approval-repair?hash=" + hash);
+      assert.equal(route.request().url(), site + "/api/local-approval-repair?hash=" + hash);
       await route.fulfill({
         status: scenario === "no-proof" ? 404 : 200, json: { ...proof,
+          ...(site === stage && scenario !== "stage-local-proof" && { mode: "operator", droppedHash: undefined,
+            poolBefore: 1, poolAfter: scenario === "stage-pool-conflict" ? 1 : 0 }),
+          ...(scenario === "stage-other-hash" && { hash: id("other") }),
           ...(scenario === "wrong-drop" && { droppedHash: id("other") }),
           ...(scenario === "no-gap" && { nextNonce: 24 }),
           ...(scenario === "wrong-data" && { dataHash: id("wrong approval") }),
@@ -85,8 +90,8 @@ try {
       return { before: before[0]?.active === active, prompts, count: rows.length, locked: rows[0]?.active === active,
         status: rows[0]?.status, hashes: rows[0]?.hashes, stale: stale.kind };
     }, { scenario, account, token, factory, data, hash, block, proof } as const);
-    const dropped = scenario === "dropped";
-    assert.deepEqual(result, { before: true, prompts: dropped ? 1 : 0, count: 1, locked: !dropped,
+    const dropped = scenario === "dropped" || scenario === "stage-removed";
+    assert.deepEqual(result, { before: true, prompts: scenario === "dropped" ? 1 : 0, count: 1, locked: !dropped,
       status: dropped ? "cancelled" : "pending", hashes: [hash], stale: "error" }, scenario);
     await page.close();
   }

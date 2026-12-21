@@ -1,3 +1,4 @@
+import type { StageMaintenance } from "../maintenance";
 import { indexedFork } from "../../assets/indexedFork";
 import { err, hashSchema, ok } from "@fusion/catalog-contracts";
 import type { BlockRange, ClankerIndex, ClankerLaunch, IndexError, IndexResult } from "./contract";
@@ -99,7 +100,7 @@ export function createClankerScanner(index: ClankerIndex,rpc: BaseRpc,now: () =>
 /** Only one scan can be in flight. Alternate the head, fork vicinity and historical
  * coverage. A forward tail cannot starve historical reads on range-capped providers. */
 export function startClankerWorker(index: ClankerIndex,url: string,onError: (error: IndexError) => void,
-  priorityBlock = indexedFork.number): { stop(): Promise<void> } {
+  priorityBlock = indexedFork.number, maintenance?: StageMaintenance): { stop(): Promise<void> } {
   const scan = createClankerScanner(index,baseRpc(url));
   let stopped = false, iteration = 0, delay = 1000;
   let timer: NodeJS.Timeout | undefined;
@@ -116,12 +117,18 @@ export function startClankerWorker(index: ClankerIndex,url: string,onError: (err
     } else {
       delay = result.value.advanced ? 1_000 : 10_000;
     }
-    timer = setTimeout(run,delay);
+    schedule(maintenance ? Math.max(delay, 15_000) : delay);
+  }
+  function schedule(ms: number) {
+    if (stopped) return;
+    timer = setTimeout(run,ms);
     timer.unref();
   }
   function run() {
-    active = tick().catch(() => { onError({ code:"UNEXPECTED" }); });
+    active = (maintenance ? maintenance.tryRun(tick).then(ran => { if (!ran) schedule(3_000); }) : tick())
+      .catch(() => { onError({ code:"UNEXPECTED" }); schedule(30_000); });
   }
-  run();
+  if (maintenance) schedule(10_000);
+  else run();
   return { async stop() { stopped = true; clearTimeout(timer); await active; } };
 }

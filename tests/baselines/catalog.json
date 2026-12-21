@@ -296,6 +296,13 @@
     },
     {
       "file": "asset-load-v2.test",
+      "name": "a destination completing during eligibility checks retains a usable hydration token",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "asset-load-v2.test",
       "name": "real Node listener and Next proxy preserve both versions, bounded continuation and endpoint isolation",
       "nesting": 0,
       "skip": false,
@@ -1494,6 +1501,13 @@
     {
       "file": "route-sweep.test",
       "name": "only successful probes are promoted, transient retries back off and expire",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "route-sweep.test",
+      "name": "stage defers background scans during concurrent reads and releases the slot on failure",
       "nesting": 0,
       "skip": false,
       "todo": false
