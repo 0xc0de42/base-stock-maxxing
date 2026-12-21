@@ -1,3 +1,4 @@
+import { presetIdentity } from "./checkpoint.cts";
 import { resolve } from "node:path";
 import { buildSync } from "esbuild";
 import { spawnSync } from "node:child_process";
@@ -5,6 +6,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, rmdirSync } from "node:fs"
 import { parseEnv } from "node:util";
 import { parseBasePin } from "../../packages/fusion-read/src/baseFork";
 import { prepareBaseAnvil } from "./base-anvil.cts";
+import { presetIntervals } from "./anvil-settings.cts";
 import { forkMode, replayPin } from "./fork-lifecycle.cts";
 import { integer } from "./settings.cts";
 
@@ -13,12 +15,12 @@ const settings = existsSync(".env") ? parseEnv(readFileSync(".env", "utf8")) : {
 const project = process.env.FUSION_PRESET_PROJECT ?? settings.FUSION_PRESET_PROJECT ?? "";
 const checkpoint = process.argv[3];
 if (!project || !/^fusion-demo-indexed(?:-[a-z0-9-]+)?$/.test(project) ||
-    !["start", "smoke", "restart", "resume", "restore", "verify", "stop", "curated-plan", "curated-add", "curated-verify"].includes(action) ||
+    !["start", "smoke", "restart", "resume", "snapshot", "restore", "verify", "stop", "curated-plan", "curated-add", "curated-verify"].includes(action) ||
     (action === "restore" ? process.argv.length !== 4 || !/^\d{13}$/.test(checkpoint) : process.argv.length > 3)) {
-  console.error("Use demo:preset [start|smoke|restart|resume|restore <checkpoint>|verify|stop|curated-plan|curated-add|curated-verify] and a fusion-demo-indexed project.");
+  console.error("Use demo:preset [start|smoke|restart|resume|snapshot|restore <checkpoint>|verify|stop|curated-plan|curated-add|curated-verify] and a fusion-demo-indexed project.");
   process.exit(1);
 }
-const mode = forkMode(action === "resume" || action === "restore" ? "resume" : process.env.FORK_MODE ?? settings.FORK_MODE);
+const mode = forkMode(action === "resume" || action === "snapshot" || action === "restore" ? "resume" : process.env.FORK_MODE ?? settings.FORK_MODE);
 if (mode.kind === "error" && action !== "stop" && action !== "verify" && !action.startsWith("curated-")) {
   console.error("FORK_MODE must be fresh or resume.");
   process.exit(1);
@@ -41,10 +43,13 @@ if (action === "smoke" && (!project.endsWith("-smoke") || input.FORK_MODE !== "f
 const files = ["compose.yaml", "docker/demo-vault.compose.yaml", "docker/demo-base.compose.yaml",
   "docker/demo-indexed.compose.yaml", "docker/demo-preset.compose.yaml"];
 function compose(...args: string[]) {
+  return runCompose({}, args);
+}
+function runCompose(overrides: NodeJS.ProcessEnv, args: string[], configuration = files) {
   const capture = args.includes("select-fork");
-  const result = spawnSync("docker", ["compose", "-p", project, ...files.flatMap(file => ["-f", file]), ...args], {
+  const result = spawnSync("docker", ["compose", "-p", project, ...configuration.flatMap(file => ["-f", file]), ...args], {
     stdio: capture ? ["ignore", "pipe", "inherit"] : "inherit", encoding: "utf8",
-    env: { ...process.env, DEMO_APP_PORT: String(appPort), DEMO_RPC_PORT: String(rpcPort),
+    env: { ...process.env, ...overrides, DEMO_APP_PORT: String(appPort), DEMO_RPC_PORT: String(rpcPort),
       DEMO_VAULT_MANIFEST: "/demo/indexed.json" },
   });
   if (result.error) throw result.error;
@@ -78,6 +83,12 @@ function runPreset() {
     compose(...run, "bootstrap", "node", "node_modules/.cache/fusion-demo/bootstrap.cjs", "--verify");
   } else {
     const fresh = mode.kind === "ok" && mode.value === "fresh";
+    const intervals = presetIntervals.safeParse(input);
+    if (!intervals.success) {
+      console.error("Expected positive integer seconds for " + intervals.error.issues.map(issue => issue.path[0]).join(", "));
+      process.exitCode = 1;
+      return;
+    }
     const selected = process.env.DEMO_CURATED ?? settings.DEMO_CURATED;
     if (fresh && selected !== "0" && selected !== "1") throw new Error("DEMO_CURATED must be 0 or 1.");
     const expand = fresh && selected === "1";
@@ -86,9 +97,11 @@ function runPreset() {
     if (parsed.kind === "error") throw new Error("Invalid archived fork.json.");
     const replay = parsed.value;
     prepareBaseAnvil();
+    const profile = presetIdentity(input);
+    if (profile.kind === "error") throw new Error(profile.error);
     compose("build", "bootstrap");
     const runtime = [...run, "anvil", "node", "/app/scripts/demo/runtime.cts"];
-    const prepare = [...runtime, "prepare-fork"];
+    const prepare: string[] = [];
     if (fresh) {
       // Do not interrupt the existing stack if the upstream is unavailable.
       const select = [...runtime, "select-fork"];
@@ -98,25 +111,50 @@ function runPreset() {
       if (replay.kind === "some" && (pin.value.blockNumber !== replay.value.blockNumber ||
           pin.value.blockHash !== replay.value.blockHash)) throw new Error("Replay pin mismatch.");
       prepare.push("fresh", JSON.stringify(pin.value));
+    } else if (action === "snapshot") {
+      check();
+      curated("optional");
+      prepare.push("snapshot");
     } else if (action === "restore") prepare.push("restore", checkpoint);
     else prepare.push("resume");
+    if (action === "restore") compose(...runtime, "prepare-fork", "check-restore", profile.value, checkpoint);
     stop();
-    compose(...prepare);
+    compose(...runtime, "prepare-fork", prepare[0], profile.value, ...prepare.slice(1));
     const up = ["up", "-d", "--no-build", "--no-deps", "--wait"];
-    compose(...up, "--wait-timeout", "720", "--force-recreate", "anvil");
+    function startAnvil(seconds: number) {
+      console.log(`Starting Anvil with a ${seconds}s state save interval.`);
+      runCompose({ ANVIL_STATE_INTERVAL_SECONDS: String(seconds) },
+        [...up, "--wait-timeout", "720", "--force-recreate", "anvil"]);
+    }
+    const serving = intervals.data.ANVIL_STATE_INTERVAL_SECONDS;
+    startAnvil(fresh ? intervals.data.ANVIL_POPULATION_STATE_INTERVAL_SECONDS : serving);
     compose(...run, "bootstrap");
-    compose(...up, "--wait-timeout", "180", "--force-recreate", "backend", "frontend");
+    const services = [...up, "--wait-timeout", "180", "--force-recreate", "backend", "frontend"];
+    const fast = fresh && action !== "smoke";
+    const populate = action !== "snapshot" && action !== "restore";
+    // Registration needs the live index. Once routes are proven, suspend the
+    // scanner during the write-heavy stages and restore it on the serving boot.
+    if (!fast || expand) compose(...services);
     if (expand) curated("init");
-    compose(...run, "populate");
+    if (populate && (expand || !fresh)) curated("preflight");
+    if (fast) {
+      const populationFiles = files.filter(file => file !== "docker/demo-indexed.compose.yaml");
+      runCompose({ CLANKER_INDEX_ENABLED: "0", FUSION_LOCAL_ROUTE_REGISTRATION: "0" }, services, populationFiles);
+    }
+    const workflow = action === "smoke" ? "populate" : "seed";
+    if (populate) compose(...run, "populate", "node", "/app/scripts/demo/runtime.cts", workflow);
     if (expand) {
       check();
-      curated("add");
-    }
+      curated("seed");
+    } else if (fresh && action !== "smoke") check();
     if (fresh) {
       console.log("Checkpointing the new preset and verifying the saved fork.");
       stop();
-      compose(...up, "--wait-timeout", "720", "--no-recreate", "anvil");
-      compose(...up, "--wait-timeout", "180", "backend", "frontend");
+      if (action !== "smoke") compose(...runtime, "prepare-fork", "snapshot", profile.value);
+      // Compose restart retains the old environment. Replace Anvil and its
+      // network namespace dependents while preserving the named volumes.
+      startAnvil(serving);
+      compose(...services);
     }
   }
   check();

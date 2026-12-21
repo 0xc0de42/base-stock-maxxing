@@ -198,8 +198,8 @@ The launcher stops web services, then Anvil so the node writes its checkpoint.
 It moves the previous contents of the state volume into
 `/demo/checkpoints/<id>` and prints the recovery command. Use
 `npm run demo:preset -- restore <id>` with the original project and scenario
-settings to switch back. This archives the current state before moving the
-selected checkpoint back into place. The shared artwork volume and canonical
+settings to switch back. This verifies a staged copy, archives the current state and activates the
+copy. The sealed source checkpoint stays available for another restore. The shared artwork volume and canonical
 Base index remain in place. Local factory checkpoints are revalidated on read.
 Backups remain on disk in the same volume and can be large. Keep an independent
 backup of important volumes. Never commit or share the funding files.
@@ -259,8 +259,8 @@ first purchase and 1% slippage. Account 3 buys shares of each for a budget
 of 1–5 USDC. This preset uses actual local mint and deposit transactions.
 On the first start, wait for the preset-ready message before using the
 app. The launcher stops and restores the new fork once after population to
-save and verify a complete checkpoint. The indexed preset uses Anvil's
-default checkpoint cadence and writes the final state on graceful shutdown.
+save and verify a complete checkpoint. The indexed preset uses separate configured
+population and serving intervals and writes the final state on graceful shutdown.
 To save later trades, stop with `npm run demo:preset -- stop` and wait for Anvil to exit.
 A crash or forced stop can lose transactions since the last checkpoint.
 The Clanker index can continue filling while portfolios are visible.
@@ -276,8 +276,9 @@ manual AX1 registration for this scenario.
 | D0002 | Base and Big Tech | 70% AAPLc, 30% AX1 |
 | D0003 | Tech Basket of Baskets | 50% D0001, 50% D0002 |
 
-Both children must have confirmed creation and purchase receipts before
-the parent can use their share addresses. The parent targets 30% NVDAc,
+The smoke workflow verifies both purchases before creating the parent.
+Fast population verifies both child creations and their initial share mints
+before creating the parent. Secondary purchases follow the creation stage. The parent targets 30% NVDAc,
 20% AMDc, 35% AAPLc and 15% AX1 before costs and retained cash.
 `/demo/population/run.json` records the scenario and fee settings.
 Each symbol journal stores the review block and exact price ratios for

@@ -58,3 +58,26 @@ export function verifyGeneration(root: string): Result<void, "INVALID_CHECKPOINT
     return err("INVALID_CHECKPOINT");
   }
 }
+
+// Only deterministic, non-secret inputs belong here. The generation seal also
+// covers the selected fork pin, deployed contracts, balances and journals.
+export function presetIdentity(env: NodeJS.ProcessEnv): Result<string, "INVALID_PRESET_INPUT" | "CHECKPOINT_IO"> {
+  const names = ["DEMO_HISTORY", "DEMO_CURATED", "DEMO_IMAGES", "DEMO_LIVE_COUNT",
+    "DEMO_LIVE_BUDGET", "ANVIL_ACCOUNTS", "FUSION_IDENTITY_ORIGIN"];
+  if (names.some(name => !env[name]?.trim()) || !["0", "1"].includes(String(env.DEMO_CURATED)))
+    return err("INVALID_PRESET_INPUT");
+  const files = [
+    ".demo-local/base-foundry/anvil", "contracts/config/base-fork.json", "backend/src/catalog/cstockPools.json",
+    "scripts/demo/accounts.cts", "scripts/demo/bootstrap.ts", "scripts/demo/funding.cts", "scripts/demo/settings.cts",
+    "scripts/demo/showcase.ts", "frontend/src/fusion/live/demoPopulation.ts", "frontend/src/fusion/index/vaultFees.ts",
+    "frontend/config/demo-images.json", "scripts/demo/curated/collection.ts", "scripts/demo/curated/recipes.ts",
+    "scripts/demo/curated/artwork.json",
+  ];
+  try {
+    const inputs = names.map(name => [name, env[name]]);
+    const sources = files.map(file => [file, digest(file)]);
+    return ok(createHash("sha256").update(JSON.stringify({ version: 1, inputs, sources })).digest("hex"));
+  } catch {
+    return err("CHECKPOINT_IO");
+  }
+}

@@ -136,16 +136,33 @@ test("indexed preset retains historical state and uses explicit checkpoint caden
     const args = process.argv.slice(2);
     const flag = args.indexOf("--state");
     if (flag < 0 || !args[flag+1].endsWith("/chain/state.json")) process.exit(2);
-    if (args[args.indexOf("--state-interval")+1] !== "30" || args.includes("--no-storage-caching") || !args.includes("--preserve-historical-states")) process.exit(3);
+    const expected = require("node:fs").existsSync(args[flag+1]) ? "300" : "3600";
+    if (args[args.indexOf("--state-interval")+1] !== expected || args.includes("--no-storage-caching") || !args.includes("--preserve-historical-states")) process.exit(3);
   `);
   fs.writeFileSync(path.join(directory, "anvil"),
     `#!/bin/sh\n[ "$1" = --version ] && exit 0\nexec "${process.execPath}" "${fixture}" "$@"\n`, { mode: 0o755 });
   const env = { DEMO_STATE_DIR: directory, BASE_FORK_UPSTREAM_RPC_URL: url, DEMO_INDEXED_PRESET: "1", PATH: directory };
-  const start = () => child(t, "scripts/demo/runtime.cts", ["anvil"], env).done;
-  assert.equal((await start()).code, 0);
+  const start = (seconds: string) => child(t, "scripts/demo/runtime.cts", ["anvil"],
+    { ...env, ANVIL_STATE_INTERVAL_SECONDS: seconds }).done;
+  assert.equal((await start("3600")).code, 0);
   fs.writeFileSync(path.join(directory, "chain", "state.json"), "{}");
   fs.writeFileSync(path.join(directory, "bootstrap.json"), "{}");
-  assert.equal((await start()).code, 0);
+  assert.equal((await start("300")).code, 0);
+});
+test("indexed preset rejects missing or invalid save intervals before touching Docker", async t => {
+  for (const [name, value] of [
+    ["ANVIL_POPULATION_STATE_INTERVAL_SECONDS", ""],
+    ["ANVIL_POPULATION_STATE_INTERVAL_SECONDS", "-1"],
+    ["ANVIL_STATE_INTERVAL_SECONDS", "0"],
+    ["ANVIL_STATE_INTERVAL_SECONDS", "1.5"],
+  ] as const) {
+    const result = await child(t, "scripts/demo/preset.cts", ["start"], {
+      FUSION_PRESET_PROJECT: "fusion-demo-indexed-invalid-" + process.pid,
+      FORK_MODE: "fresh", PATH: temp(t), [name]: value,
+    }).done;
+    assert.equal(result.code, 1, result.output);
+    assert.match(result.output, new RegExp("Expected positive integer seconds for " + name));
+  }
 });
 test("Anvil runtime forwards SIGTERM and waits for its child to exit", async (t) => {
   const directory = temp(t),

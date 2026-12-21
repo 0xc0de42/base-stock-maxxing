@@ -53,8 +53,8 @@ function child(command: string, args: readonly string[], env = process.env) {
   return processChild;
 }
 async function main() {
-  if (!["anvil","select-fork","prepare-fork","health-anvil","health-backend","health-frontend","populate"].includes(process.argv[2]))
-    throw new Error("Use anvil, select-fork, prepare-fork, health-anvil, health-backend, health-frontend or populate.");
+  if (!["anvil","select-fork","prepare-fork","health-anvil","health-backend","health-frontend","populate","seed"].includes(process.argv[2]))
+    throw new Error("Use anvil, select-fork, prepare-fork, health-anvil, health-backend, health-frontend, populate or seed.");
   const root = process.env.DEMO_STATE_DIR;
   if (!root || !path.isAbsolute(root)) throw new Error("INVALID_SETTING DEMO_STATE_DIR");
   switch (process.argv[2]) {
@@ -69,12 +69,13 @@ async function main() {
       return;
     }
     case "prepare-fork": {
-      const [mode, argument] = process.argv.slice(3);
-      if (mode !== "resume" && mode !== "restore" && mode !== "fresh") throw new Error("Invalid fork mode.");
+      const [mode, profile, argument] = process.argv.slice(3);
+      if (mode !== "resume" && mode !== "restore" && mode !== "check-restore" && mode !== "snapshot" && mode !== "fresh") throw new Error("Invalid fork mode.");
       const parsed = mode === "fresh" ? parseBasePin(JSON.parse(argument)) : undefined;
       if (parsed?.kind === "error") throw new Error("Invalid fork pin.");
       const result = prepareFork(root, parsed ? { kind: "fresh", pin: parsed.value }
-        : mode === "restore" ? { kind: "restore", id: argument } : { kind: "resume" });
+        : mode === "restore" || mode === "check-restore" ? { kind: mode, id: argument }
+          : mode === "snapshot" ? { kind: "snapshot" } : { kind: "resume" }, profile);
       if (result.kind === "error") throw new Error("Cannot prepare preset: " + result.error);
       console.log("Base snapshot", result.value.blockNumber, result.value.blockHash);
       return;
@@ -247,7 +248,10 @@ async function main() {
         throw new Error("Frontend and wallet RPC disagree.");
       break;
     }
+    case "seed":
     case "populate": {
+      const seed = process.argv[2] === "seed";
+      if (seed && process.env.DEMO_INDEXED_PRESET !== "1") throw new Error("Seed requires the indexed preset.");
       if (process.env.DEMO_INDEXED_PRESET === "1") {
         const checkpoint = JSON.parse(fs.readFileSync(path.join(root, "bootstrap.json"), "utf8"));
         const manifest = JSON.parse(fs.readFileSync(path.join(root, "indexed.json"), "utf8"));
@@ -263,6 +267,7 @@ async function main() {
       child(process.execPath, [
         "node_modules/.cache/fusion-demo/bot.cjs",
         "--run",
+        ...(seed ? ["--seed"] : []),
         "--state",
         path.join(root, "population"),
         "--history",

@@ -122,7 +122,7 @@ async function fixture(t: test.TestContext, changedHead = false) {
         },
         new URL("http://127.0.0.1:13001"),
         new URL("http://127.0.0.1:18546"),
-        { state, history: 2, live: 0, readConcurrency: 2, batchStallMs: 1 },
+        { state, workflow: "e2e", history: 2, live: 0, readConcurrency: 2, batchStallMs: 1 },
       ),
   };
 }

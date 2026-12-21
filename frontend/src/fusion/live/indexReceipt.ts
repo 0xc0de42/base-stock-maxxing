@@ -1,3 +1,4 @@
+import type { SeedBatch } from "./strategyReceipt";
 import { Contract, Interface, ZeroAddress, type AbstractProvider, type TransactionReceipt, type TransactionResponse } from "ethers";
 import { vaultFeeQuote } from "../index/feePolicy";
 import type { IndexDeployment } from "../index/types";
@@ -20,7 +21,7 @@ const shareToken = new Interface(["event Transfer(address indexed from,address i
 
 /** Match the initial funding event, since a later deposit in this block may already have changed the holdings. */
 export async function checkIndexLaunchReceipt(
-  reader: { provider: AbstractProvider; manifest: IndexDeployment },
+  reader: { provider: AbstractProvider; manifest: IndexDeployment; seedBatch?: SeedBatch },
   receipt: TransactionReceipt, account: Address, predictedVault: Address, supplied?: TransactionResponse,
   review?: StrategyReview,
 ): Promise<LaunchEvidence> {
@@ -80,7 +81,7 @@ export async function checkIndexLaunchReceipt(
     if (manifest.executionVersion === 6) {
       if (strategyRegistry.encodeFunctionData("createPortfolio", call.args) !== tx.data)
         throw new Error("Invalid strategy launch calldata.");
-      await checkStrategyFill({ provider, manifest, receipt }, predictedVault, account, created.shares,
+      await checkStrategyFill({ provider, manifest, receipt, seedBatch: reader.seedBatch }, predictedVault, account, created.shares,
         { kind: "create", weights: call.args[1], limit: config.maxQuote }, review);
     }
   } else {

@@ -4,7 +4,12 @@ import fs = require("node:fs");
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { baseFork, parseBasePin, type BasePin } from "../../../packages/fusion-read/src/baseFork";
-import { finalizedPin, forkMode, prepareFork, replayPin } from "../../../scripts/demo/fork-lifecycle.cts";
+import { finalizedPin, forkMode, prepareFork as prepare, replayPin } from "../../../scripts/demo/fork-lifecycle.cts";
+
+const profile = "a".repeat(64);
+function prepareFork(root: string, operation: Parameters<typeof prepare>[1]) {
+  return prepare(root, operation, profile);
+}
 
 const pin: BasePin = { chainId: 8453, blockNumber: 71_000_000, blockHash: "0x" + "ab".repeat(32) };
 const block = { number: "0x" + pin.blockNumber.toString(16), hash: pin.blockHash };
@@ -61,7 +66,7 @@ test("fresh archives an entire checkpoint, resume keeps its pin and restore retr
   fs.writeFileSync(join(root, "curated-required.json"), "started");
   const second = { ...pin, blockHash: "0x" + "ca".repeat(32), blockNumber: pin.blockNumber + 10 };
   assert.equal(prepareFork(root, { kind: "fresh", pin: second }).kind, "ok");
-  assert.deepEqual(fs.readdirSync(root).sort(), ["checkpoints", "fork.json"]);
+  assert.deepEqual(fs.readdirSync(root).sort(), ["checkpoints", "fork.json", "preset-v1.sha256"]);
   const [id] = fs.readdirSync(join(root, "checkpoints"));
   checkpoint(root, "second");
   assert.deepEqual(prepareFork(root, { kind: "resume" }), { kind: "ok", value: second });
@@ -143,4 +148,41 @@ test("a corrupt archived generation cannot displace the active fork", t=>{
   assert.deepEqual(prepareFork(root,{kind:"restore",id}),{kind:"error",error:"INVALID_CHECKPOINT"});
   assert.deepEqual(prepareFork(root,{kind:"resume"}),{kind:"ok",value:next});
   assert.equal(fs.readFileSync(join(root,"chain/state.json"),"utf8"),JSON.stringify({label:"active"}));
+});
+
+test("reusable snapshots preserve the verified source across repeated restores and reject active writers", t => {
+  const root = fixture(t);
+  assert.equal(prepareFork(root, { kind: "fresh", pin }).kind, "ok");
+  checkpoint(root, "verified");
+  const state = join(root, "chain/state.json");
+  const original = fs.readFileSync(state, "utf8");
+  fs.mkdirSync(join(root, "population"));
+  const lock = join(root, "population/runner.lock");
+  fs.writeFileSync(lock, "busy");
+  assert.deepEqual(prepareFork(root, { kind: "snapshot" }), { kind: "error", error: "INVALID_CHECKPOINT" });
+  fs.unlinkSync(lock);
+  assert.deepEqual(prepareFork(root, { kind: "snapshot" }), { kind: "ok", value: pin });
+  const [id] = fs.readdirSync(join(root, "checkpoints"));
+  for (const label of ["first demo", "second demo"]) {
+    fs.writeFileSync(state, label);
+    assert.deepEqual(prepareFork(root, { kind: "restore", id }), { kind: "ok", value: pin });
+    assert.equal(fs.readFileSync(state, "utf8"), original);
+    assert.equal(fs.readFileSync(join(root, "checkpoints", id, "chain/state.json"), "utf8"), original);
+  }
+});
+
+test("restore checks intended preset inputs before rotating the active generation", t => {
+  const root = fixture(t);
+  assert.equal(prepareFork(root, { kind: "fresh", pin }).kind, "ok");
+  checkpoint(root, "original");
+  assert.equal(prepareFork(root, { kind: "snapshot" }).kind, "ok");
+  const [id] = fs.readdirSync(join(root, "checkpoints"));
+  const state = join(root, "chain/state.json");
+  fs.writeFileSync(state, "new active state");
+  for (const kind of ["check-restore", "restore"] as const) {
+    assert.deepEqual(prepare(root, { kind, id }, "b".repeat(64)), { kind: "error", error: "PRESET_MISMATCH" });
+  }
+  assert.deepEqual(prepareFork(root, { kind: "check-restore", id }), { kind: "ok", value: pin });
+  assert.equal(fs.readFileSync(state, "utf8"), "new active state");
+  assert.deepEqual(fs.readdirSync(join(root, "checkpoints")), [id]);
 });

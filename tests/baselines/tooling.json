@@ -76,7 +76,21 @@
     },
     {
       "file": "fork-lifecycle.test",
+      "name": "restore checks intended preset inputs before rotating the active generation",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "fork-lifecycle.test",
       "name": "resume rejects missing and corrupt pins without a static fallback",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "fork-lifecycle.test",
+      "name": "reusable snapshots preserve the verified source across repeated restores and reject active writers",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -287,6 +301,13 @@
     {
       "file": "runtime.test",
       "name": "archive preflight rejects an RPC serving block headers and code without historical USDC state",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "runtime.test",
+      "name": "indexed preset rejects missing or invalid save intervals before touching Docker",
       "nesting": 0,
       "skip": false,
       "todo": false

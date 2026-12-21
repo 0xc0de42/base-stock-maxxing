@@ -1236,6 +1236,34 @@
     },
     {
       "file": "live-index-sizing.test",
+      "name": "direct seeding stops before signing on a reorg or an outstanding wallet transaction",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index-sizing.test",
+      "name": "funded creation uses exact-output pricing without the round-trip preview and rejects edited authorizations",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index-sizing.test",
+      "name": "funded resizing leaves room for rounding without loosening the cap",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index-sizing.test",
+      "name": "funded review returns the simulated call and gas bound without sending a transaction",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index-sizing.test",
       "name": "MUI fails during child sizing with a direct stock or a second leaf",
       "nesting": 0,
       "skip": false,

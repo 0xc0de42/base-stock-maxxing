@@ -31,6 +31,7 @@ import type { VenueAdapter } from "../../frontend/src/fusion/live/types";
 const { values } = parseArgs({
   options: {
     run: { type: "boolean" },
+    seed: { type: "boolean" },
     history: { type: "string" },
     "live-count": { type: "string" },
     "metadata-uri": { type: "string" },
@@ -129,6 +130,7 @@ async function main() {
     demoIndexDeployment(config)
   ) {
     await populateIndexDemo(config, origin, rpcUrl, {
+      workflow: values.seed ? "seed" : "e2e",
       readConcurrency: setting(process.env.DEMO_RPC_READ_CONCURRENCY, "DEMO_RPC_READ_CONCURRENCY", 1, 16),
       batchStallMs: setting(process.env.RPC_BATCH_STALL_MS, "RPC_BATCH_STALL_MS", 0, 120000),
       state: values.state,
@@ -138,6 +140,7 @@ async function main() {
     });
     return;
   }
+  if (values.seed) throw new Error("Fast population requires the local V6 deployment.");
   if (!/^(ipfs|https):\/\/[^\s]+$/.test(uri) || uri.length > 2040)
     throw new Error("Native demo requires a finalized --metadata-uri.");
   const manifest = await loadDeployment();

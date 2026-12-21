@@ -1,6 +1,7 @@
 {
   "version": 1,
   "files": [
+    "batches.test",
     "curated.test",
     "environment.test",
     "funding.test",
@@ -11,6 +12,76 @@
     "v6-fixture.test"
   ],
   "cases": [
+    {
+      "file": "batches.test",
+      "name": "a failed read drains running work and blocks later stages",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "batches.test",
+      "name": "a gas split reuses the fitting prefix and re-prices the suffix at the next head",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "batches.test",
+      "name": "a transaction larger than the block limit never reaches the wallet",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "batches.test",
+      "name": "all curated parents use the underlying pools of their children as dependencies",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "batches.test",
+      "name": "exact stock quotes share one amount at one hash and clear on replacement",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "batches.test",
+      "name": "lost submission response restores automining without repeating or advancing the wallet",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "batches.test",
+      "name": "trade blocks keep the reviewed timestamp and reconcile the entire wallet debit",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "batches.test",
+      "name": "two same-sender writes reserve ordered nonces and persist both hashes before a single mine",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "batches.test",
+      "name": "waves fill available capacity and isolate conflicting pools without serializing independent trades",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "batches.test",
+      "name": "wrong network, changed head and pending wallet block all submissions",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
     {
       "file": "curated.test",
       "name": "a second approval requires evidence that another purchase consumed the first",
@@ -117,6 +188,13 @@
       "todo": false
     },
     {
+      "file": "funding.test",
+      "name": "seed wallets must cover the entire outstanding budget with gas and no pending nonce",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
       "file": "persistence.test",
       "name": "funding verification rejects unsupported reports, changed assets, accounts and initial allocations",
       "nesting": 0,
@@ -140,6 +218,13 @@
     {
       "file": "preset-provider.test",
       "name": "a confirmed contract revert stops the preset at the first estimate",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "preset-provider.test",
+      "name": "pinned RPCs share in-flight work, refill slots immediately and evict failures",
       "nesting": 0,
       "skip": false,
       "todo": false

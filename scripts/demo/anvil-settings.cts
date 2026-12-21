@@ -7,6 +7,10 @@ import { err, ok } from "@fusion/catalog-contracts";
 const count = z.string().regex(/^\d+$/).transform(Number).pipe(z.int().positive());
 const port = count.pipe(z.int().min(1024).max(65535));
 const flag = z.enum(["0", "1"]);
+export const presetIntervals = z.object({
+  ANVIL_POPULATION_STATE_INTERVAL_SECONDS: count,
+  ANVIL_STATE_INTERVAL_SECONDS: count,
+});
 const schema = z.object({
   ANVIL_CACHE_ROOT: z.string().refine(isAbsolute),
   ANVIL_ORIGIN_ID: z.string().regex(/^[a-zA-Z0-9_-]+$/),

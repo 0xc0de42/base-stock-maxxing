@@ -203,7 +203,7 @@ test("ten readers respect the configured bound with block-hash references", { ti
   const calls = Array.from({ length: 10 }, (_, id) =>
     JSON.stringify({ jsonrpc: "2.0", id, method: "eth_getBalance",
       params: ["0x" + "1".repeat(40), { blockHash: "0x" + "a".repeat(64), requireCanonical: true }] }));
-  for (const readConcurrency of [1, 2, 4]) {
+  for (const readConcurrency of [1, 2, 4, 8]) {
     let active = 0, peak = 0;
     const { post, received } = await fixture(t, (response, body) => {
       active++;

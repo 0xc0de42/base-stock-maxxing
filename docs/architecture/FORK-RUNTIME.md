@@ -20,6 +20,10 @@ Anvil stores local mutations in the chain state file. Remote fork storage is sep
 
 Set all ANVIL_* settings in the example explicitly. ANVIL_STATE_INTERVAL_SECONDS controls periodic dumps, ANVIL_MAX_PERSISTED_STATES sets historical retention and ANVIL_COMPUTE_UNITS_PER_SECOND configures Anvil's own provider limiter. Tune these values to the host and provider. Indexed operation may pause during large dumps.
 
+The indexed preset validates both save intervals before starting, resuming or restoring a fork. Each must be a positive integer in seconds. The example uses `ANVIL_POPULATION_STATE_INTERVAL_SECONDS=3600` for fresh bootstrap and minting, including curated launches. After population the preset stops the services gracefully, recreates Anvil with `ANVIL_STATE_INTERVAL_SECONDS=300` on the same volumes, recreates the services sharing its network and verifies the saved chain. Resume and restore use the serving interval from startup. A plain container restart retains the previous interval.
+
+Longer intervals increase the amount of recent state at risk if Anvil dies before its next successful save. If minting fails, the population interval stays active until shutdown. Stop gracefully and reconcile the journal against the saved chain before attempting more transactions.
+
 The preset stops the servers and Anvil before archiving. It hashes the stopped generation in chunks and publishes its directory by renaming the pending directory. Restore verifies file membership and hashes before moving the current generation. Keep the private directory out of logs and CI artifacts. A pending directory indicates interrupted archival. Preserve it and inspect the source and destination before recovering. Archives created before integrity metadata was introduced cannot be restored by this command. Resume of an active volume requires a pin and the chain, account, funding, deployment and bootstrap files. It does not validate a sealed archive. The catalog volume is independent.
 
 ## Verification
@@ -45,16 +49,58 @@ The example values are explicit inputs. The application does not copy them into 
 | Launcher | BASE_FORK_UPSTREAM_RPC_URL, ANVIL_ORIGIN_ID, ANVIL_CACHE_ROOT | Archive access, provider partition name and absolute cache root |
 | Launcher | DEMO_RPC_PORT, DEMO_ANVIL_HOST, DEMO_SERIAL_RPC, DEMO_BASE_PRECOMPILES, ANVIL_INTERNAL_PORT, ANVIL_ACCOUNTS | Match the external RPC port and use distinct ports in serialized mode. Provide at least 20 accounts |
 | Launcher | ANVIL_TIMEOUT_MS, ANVIL_RETRIES, ANVIL_RETRY_BACKOFF_MS, ANVIL_STATE_INTERVAL_SECONDS, ANVIL_MAX_PERSISTED_STATES, ANVIL_COMPUTE_UNITS_PER_SECOND | Positive limits and intervals. Zero retries is valid |
+| Indexed preset | ANVIL_POPULATION_STATE_INTERVAL_SECONDS | Required positive integer for the fresh population interval |
 
 Startup reports RPC_URL_MISSING, RPC_URL_INVALID, LEGACY_RPC_VARIABLE or INVALID_SETTING with the offending key. RPC_UNREACHABLE indicates a transport, redirect or response failure. FORK_IDENTITY_MISMATCH means chain, fork or deployment evidence failed verification. INDEX_HISTORY_UNAVAILABLE means the indexed process could not read logs at the pin. The health probe repeats the backend preflight. It cannot guarantee that a running writer has stopped if the node changes.
 
 Some policies remain fixed in code. These include collection cache and retention times, scan budgets, nested operation deadlines, worker refresh cadence and Compose probe schedules. The role schemas do not currently configure those policies.
 
+## Demo population workflows
+
+| Command | Scope | Submission and verification |
+|---|---|---|
+| `npm run demo:smoke` | Three end-to-end scenarios in an isolated fresh project | Runs the normal transaction client through approval, creation, purchase and receipt tracking. Checks the saved fork after restart. |
+| `FORK_MODE=fresh npm run demo:preset` | Full demo with `DEMO_HISTORY=96`, `DEMO_LIVE_COUNT=0` and `DEMO_CURATED=1` | Seeds all 96 originals and 36 curated portfolios through local V6 contract calls. Checks the original cohort before adding curated portfolios, then verifies both cohorts after restart. |
+
+The smoke scenarios are Chipmakers (NVDAc and AMDc), Base and Big Tech (AAPLc and AX1) and Tech Basket of Baskets (shares of both confirmed portfolios). This exercises the client programmatically. It does not drive a browser wallet. The full run includes these same three portfolios in the 96 original slots, so it needs no prior smoke data.
+
+The direct runner requires the local Anvil fork on chain 31337. Bootstrap funds the demo accounts before deployment. Before each cohort starts, the runner checks that each participating wallet has enough USDC for its remaining spending caps, a positive ETH balance for gas and no pending nonce. A failed check stops that cohort.
+
+Fast V6 creation uses exact-output prices and skips the separate basket purchase, deposit and exit preview. Wallet launches and smoke tests retain the preview. Nested and shared-liquidity trades retain child settlement and ordered execution checks. The runner checks the account, allowance and spending cap, estimates gas and simulates the actual transaction calldata. It submits only at the reviewed head and records the transaction hash before checking its receipt. Curated launches keep their existing creators, artwork, purchases and sales.
+
+### Fast seed stages
+
+1. For a fresh curated preset, verify artwork, identities, wallets, nested simulation support and all 11 Clanker routes before minting originals. Route registration uses one verifier wallet and its own journal in `curated/preflight`. Registration can write to the fork. An unavailable route stops the run before portfolio creation.
+2. Use Multicall3 at a pinned head for stock metadata and the deployed executor's stock mappings. Match each pool to the fixed catalog. Only these static values are shared for the lifetime of a seed client. Reprice trades at each new head.
+3. Within each cohort, approve the sum of outstanding creation caps for each creator. Create leaves before parents. The default cohorts contain 95 original leaves and one parent, then 28 curated leaves and eight parents. Each cohort has a separate verification boundary.
+4. Confirm each creation, clear residual factory allowances, approve individual vaults, then run purchases in order per vault. Curated sales run after purchases, with partial sales before full exits. Remaining curated positions keep their sale previews.
+5. Verify receipts, holder balances, collateral, metadata and historical blocks. The first two showcase addresses are verified before checking their parent. Fresh fast runs pause background indexing and route registration after preflight. The serving restart brings both back. Smoke and resume keep the normal indexed services.
+
+During fast population, artwork, funding and fixed catalog checks can overlap. The runner validates existing route evidence concurrently, then rechecks each digest before calling the write-capable registration endpoint in sequence. Only independent basket legs run concurrently. The seed provider limits outstanding pinned contract calls with `DEMO_RPC_READ_CONCURRENCY`, shares identical in-flight requests and separates pinned calls from known unpinned reads before sending HTTP batches. Wallet review and ordered child simulations retain their existing sequencing.
+
+The seed client reuses complete market reads for the same head, vault, account and nesting mode. Exact-output stock quotes also require the same pool and raw amount. A changed head requires fresh pricing. Results return in basket order even when calls complete out of order.
+
+Each stage fills blocks up to `DEMO_RPC_READ_CONCURRENCY`. Disjoint stock routes can share a block. Nested recipes reserve all their child pools. Clanker paths share a conservative lock because intermediate liquidity may overlap. If the sum of gas limits exceeds the block limit, submit the longest reviewed prefix that fits and reprice the suffix at the next head. An individually oversized call stops the group before submission.
+
+The runner requires an idle, automining Anvil fork with no other writers. It prepares calls concurrently, checks the head again, pauses automining and submits per-wallet nonce sequences concurrently across wallets. Each intent and returned hash goes to disk before the next submission from that wallet. Trade blocks retain the reviewed timestamp because fees can change with time. Approval blocks advance by one second. After mining one block the runner restores automining, checks the block membership and reconciles the aggregate wallet change and each receipt's transfers. Immediate verification reuses the parent block, mined transactions and settlement transfer logs within one batch. Recovery and post-restart verification fetch fresh evidence. Any discrepancy stops population. No submission is automatically retried.
+
+### Reusable snapshots
+
+Fresh presets write `preset-v1.sha256` before bootstrap. The digest covers the Base Anvil binary, scenario settings, wallet and funding definitions, stock catalog, deployment inputs, recipe sources and artwork manifests. The generation seal covers this digest alongside the fork pin, deployment, balances and transaction journals. Keep the same checkout and identity origin when reusing a snapshot. A change to the hashed source files, even formatting, can require a new generation.
+
+Restore checks compatibility before stopping the active stack. A missing or different digest raises `PRESET_MISMATCH`. Legacy active volumes can still resume. To recover an older sealed backup without this digest, use its original launcher in an isolated project. Preserve a copy before upgrading.
+
+A successful fresh fast run saves a sealed generation in `/demo/checkpoints/<id>` while Anvil and both web services are stopped. It then starts the serving configuration and repeats verification. Use `npm run demo:preset -- snapshot` to check and save a running demo. Keep the project, fork settings and scenario unchanged. Allow disk space for the state dump and an additional copy. The fork cache stays in its own volume. A snapshot still needs the configured archive provider for uncached state.
+
+`npm run demo:preset -- restore <id>` checks the seal, stages a copy, archives the current state, activates the copy and verifies the deployment without running population. It leaves the source snapshot intact. If restoring a partial checkpoint, verification can fail. Inspect its journal before explicitly resuming.
+
+If interrupted, preserve the volume and journal. Reconcile pending writes against the canonical transaction and saved review before proceeding. A fresh run archives the old generation. Use `npm run demo:preset -- resume` for a saved generation and `npm run demo:preset -- curated-add` for incomplete curated activity after resolving pending operations.
+
 ## Performance checks
 
 Start from the explicit indexed preset environment. Set `DEMO_RPC_POST_WRITE_DELAY_MS` and `DEMO_RPC_READ_CONCURRENCY` even when the direct Anvil profile is selected. The [queue policy](CLANKER-VAULT-DEMO.md) defines the bounds and ordering rules. The population runner uses `RPC_BATCH_STALL_MS` for local provider batching. Initial route validation checks each distinct address at one pinned head in bounded groups and rechecks the block hash before continuing. All trading checks still run.
 
-The example environment retains the previous 400 ms hold and one reader. The smoke command below tests zero delay and two readers on an isolated fork. These settings have yet to demonstrate a faster full launch.
+The example environment allows eight concurrent pinned read requests and retains the 400 ms hold. The smoke command below tests zero delay on an isolated fork. The limit applies to eligible HTTP requests. A JSON-RPC batch consumes one slot and a batch containing an unpinned method such as `eth_chainId` runs exclusively.
 
 Use a dedicated project ending in `-smoke` and unused ports. This example assumes all other inputs, including the archive provider, are already set. Fresh startup archives the prior state in that project. Keep the same exported settings for verification and shutdown.
 
@@ -64,7 +110,7 @@ export FORK_MODE=fresh DEMO_HISTORY=3 DEMO_LIVE_COUNT=0 DEMO_CURATED=0
 export DEMO_RPC_PORT=18765 DEMO_APP_PORT=3175 PORT=3175
 export RPC_URL=http://127.0.0.1:18765 FRONTEND_URL=http://127.0.0.1:3175
 export PUBLIC_APP_ORIGIN="$FRONTEND_URL" FUSION_IDENTITY_ORIGIN="$FRONTEND_URL"
-export DEMO_RPC_POST_WRITE_DELAY_MS=0 DEMO_RPC_READ_CONCURRENCY=2
+export DEMO_RPC_POST_WRITE_DELAY_MS=0 DEMO_RPC_READ_CONCURRENCY=8
 time npm run demo:smoke
 npm run demo:preset -- verify
 npm run demo:preset -- stop

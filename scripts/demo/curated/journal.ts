@@ -87,36 +87,24 @@ const outgoing = z.tuple([z.object({ from: addressSchema, to: addressSchema, dat
 // Persist an intent at the actual RPC boundary. A rejected estimate or stale
 // quote before this point has never reached eth_sendTransaction.
 export class CollectionProvider extends PresetProvider {
-  private armed?: { terms: Terms; record: (op: Operation) => void; instance: string };
+  private readonly claims = new Map<string, Operation>();
 
-  async authorize<T>(terms: Terms, instance: string, record: (op: Operation) => void, action: () => Promise<T>) {
-    if (this.armed) throw new Error("Concurrent demo write");
-    this.armed = { terms, record, instance };
-    try { return await action(); } finally { this.armed = undefined; }
+  arm(op: Operation) {
+    if (op.state !== "intent" || this.claims.has(op.account)) throw new Error("Concurrent demo wallet claim");
+    this.claims.set(op.account, op);
   }
 
-  // The client also performs read-only checks immediately before signing
-  // and after settlement. Never wrap execute() itself in the retry policy.
   override call(tx: TransactionRequest) {
     return reviewRead(() => super.call(tx));
   }
 
   override async send(method: string, params: unknown[] | Record<string, unknown>): Promise<unknown> {
     if (method !== "eth_sendTransaction") return super.send(method, params);
-    const claim = this.armed;
-    this.armed = undefined;
-    if (!claim) throw new Error("Unclaimed demo transaction");
     const [tx] = outgoing.parse(params);
-    if (!matchCall(claim.terms, { ...tx, value: BigInt(tx.value) })) throw new Error("Changed transaction");
-    const [block, nonce, pending, meta] = await Promise.all([this.getBlock("latest"),
-      this.getTransactionCount(tx.from), this.getTransactionCount(tx.from, "pending"), this.send("anvil_metadata", [])]);
-    if (!block?.hash || nonce !== pending || (tx.nonce && BigInt(tx.nonce) !== BigInt(nonce)) ||
-        z.object({ instanceId: hashSchema }).parse(meta).instanceId !== claim.instance)
-      throw new Error("Wallet busy or deployment changed");
-    const entry = { ...claim.terms, nonce, start: { number: block.number, hash: block.hash } };
-    claim.record({ ...entry, state: "intent" });
-    const hash = hashSchema.parse(await super.send(method, [{ ...tx, nonce: "0x" + nonce.toString(16) }]));
-    claim.record({ ...entry, state: "sent", hash });
-    return hash;
+    const op = this.claims.get(tx.from);
+    this.claims.delete(tx.from);
+    if (!op || !tx.nonce || BigInt(tx.nonce) !== BigInt(op.nonce) ||
+        !matchCall(op, { ...tx, value: BigInt(tx.value) })) throw new Error("Unclaimed or changed demo transaction");
+    return super.send(method, params);
   }
 }

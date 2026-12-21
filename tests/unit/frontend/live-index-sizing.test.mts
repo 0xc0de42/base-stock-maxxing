@@ -3,7 +3,8 @@ import test from "node:test";
 import { nestedActionSchema } from "@fusion/catalog-contracts";
 import { BASE_POOL_MANAGER } from "../../../frontend/src/fusion/live/valuation.ts";
 import { muiHoldings, muiLaunch } from "../../fixtures/frontend/mui.mts";
-import { Interface, ZeroAddress, keccak256, toBeHex, type JsonRpcProvider, type Signer, type TransactionReceipt } from "ethers";
+import { Interface, ZeroAddress, keccak256, toBeHex, type JsonRpcProvider, type JsonRpcSigner, type Signer, type TransactionReceipt } from "ethers";
+import { SeedClient } from "../../../scripts/demo/seed-client.ts";
 import { testDouble } from "../../helpers/test-double.cts";
 import { FEE_VAULT_ABI, FEE_VAULT_FACTORY_ABI, STRATEGY_VAULT_ABI, STRATEGY_FACTORY_ABI,
   ALLOCATOR_ABI, INDEX_ERC20_ABI } from "../../../frontend/src/fusion/index/abi.ts";
@@ -33,7 +34,7 @@ const simulation = new Interface([
 ]);
 
 const routeConfigHash = keccak256("0x0102");
-function fixture(debit: (attempt: number) => bigint, reorgAfterPreview = false, version: 5 | 6 = 5) {
+function fixture(debit: (attempt: number) => bigint, reorgAfterPreview = false, version: 5 | 6 = 5, Client: typeof IndexClient = IndexClient) {
   const calls: string[] = [];
   const costs: bigint[] = [];
   const provider = testDouble<JsonRpcProvider>({
@@ -67,7 +68,7 @@ function fixture(debit: (attempt: number) => bigint, reorgAfterPreview = false, 
       ]);
     },
   });
-  const client = new IndexClient({
+  const client = new Client({
     schemaVersion: 1, chainId: 31337, issuanceModel: "clanker-vault",
     ...(version === 6 ? { executionVersion: 6 as const, routeConfigHash } : { executionVersion: 5 as const }),
     routePolicyVersion: 1, preview, deploymentBlock: 1,
@@ -631,4 +632,79 @@ test("V6 creation receipts verify the exact emitters, refund, backing, escrow an
   balances.set(escrow, 31_850n);
   client.provider.getBlock = async () => testDouble({ ...mined, hash: block.hash });
   await assert.rejects(check(), /receipt block changed/);
+});
+
+test("funded creation uses exact-output pricing without the round-trip preview and rejects edited authorizations", async () => {
+  const { client, calls, costs } = fixture(() => assert.fail("Unexpected basket simulation"), false, 6, SeedClient);
+  assert(client instanceof SeedClient);
+  const quote = await client.prepareCreate(account, draft);
+  assert.deepEqual(costs, [4_851_485n]);
+  assert.deepEqual(calls, []);
+  assert.equal(quote.maxUsdc, 5_000_000n);
+  assert.equal(quote.fees?.gross, 4_950_495n);
+  assert(strategyCreationMatches(quote, terms));
+  const signer = testDouble<JsonRpcSigner>({
+    provider: client.provider, getAddress: async () => account, getNonce: async () => 1,
+    sendUncheckedTransaction: () => assert.fail("Edited quote reached signer"),
+  });
+  const changed = { ...quote, data: quote.data + "00" };
+  changed.fingerprint = quoteFingerprint(changed);
+  await assert.rejects(client.reviewSeed(changed, signer), /unmodified local strategy quote/);
+});
+
+test("direct seeding stops before signing on a reorg or an outstanding wallet transaction", async () => {
+  const stale = fixture(() => 4_900_000n, true, 6, SeedClient);
+  stale.client.cost = async (_token, _route, amount) => {
+    stale.client.provider.getBlock = async () => testDouble({ ...block, hash: keccak256("0xff") });
+    return amount;
+  };
+  await assert.rejects(stale.client.prepareCreate(account, draft), /changed|reorg|replaced/i);
+  const { client } = fixture(() => 4_900_000n, false, 6, SeedClient);
+  assert(client instanceof SeedClient);
+  const quote = await client.prepareCreate(account, draft);
+  const signer = testDouble<JsonRpcSigner>({
+    provider: client.provider, getNonce: async (tag?: string) => tag === "pending" ? 2 : 1,
+    sendUncheckedTransaction: () => assert.fail("Busy wallet reached signer"),
+  });
+  await assert.rejects(client.reviewSeed(quote, signer), /requires reconciliation/);
+});
+
+test("funded resizing leaves room for rounding without loosening the cap", async () => {
+  const { client, calls } = fixture(() => assert.fail("Unexpected basket simulation"), false, 6, SeedClient);
+  const amounts: bigint[] = [];
+  client.cost = async (_token, _route, amount) => {
+    amounts.push(amount);
+    return amount + 1n;
+  };
+  client.route = async address => ({ route: { kind: "aerodrome", pool: address }, ratio: { numerator: 1n, denominator: 1n } });
+  const quote = await client.prepareCreate(account, { ...draft, picks: [
+    { address: first, weight: "50" }, { address: second, weight: "50" },
+  ] });
+  assert.equal(calls.length, 0);
+  assert.equal(amounts.length, 4);
+  const [after] = v6Factory.decodeFunctionData("createPortfolio", quote.data);
+  assert.equal(after.maxQuote, 5_000_000n);
+  assert(after.amounts[0] * 10_000n <= amounts[0] * 9_999n);
+  assert.equal(after.amounts[0], after.amounts[1]);
+  assert.equal(after.amounts[0], amounts[2]);
+});
+
+test("funded review returns the simulated call and gas bound without sending a transaction", async () => {
+  const { client } = strategyInput();
+  const seed = new SeedClient(client.manifest, client.provider);
+  seed.validate = client.validate;
+  seed.route = client.route;
+  seed.cost = client.cost;
+  seed.token = client.token;
+  const q = await seed.prepareCreate(account, draft);
+  const signer = testDouble<JsonRpcSigner>({
+    provider: seed.provider, getNonce: async () => 2, getAddress: async () => account,
+    call: async () => toBeHex(5_000_000, 32),
+    sendUncheckedTransaction: () => assert.fail("Review must not send a transaction"),
+  });
+  seed.provider.call = async () => v6Factory.encodeFunctionResult("createPortfolio", [q.predictedVault]);
+  seed.provider.estimateGas = async () => 500_000n;
+  assert.deepEqual(await seed.reviewSeed(q, signer), {
+    from: account, to: factory, data: q.data, gasLimit: 600_000n, value: 0n,
+  });
 });

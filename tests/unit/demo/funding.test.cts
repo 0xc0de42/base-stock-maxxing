@@ -1,3 +1,4 @@
+import { checkSeedFunds } from "../../../scripts/demo/seed-client";
 import { testDouble } from "../../helpers/test-double.cts";
 ("use strict");
 import test = require("node:test");
@@ -95,4 +96,11 @@ test("fresh user wallets receive up to one million each of USDC and USDT and kee
     assert.equal(deficit(target), 0n);
     assert.equal(deficit(target + 1n), 0n);
   }
+});
+
+test("seed wallets must cover the entire outstanding budget with gas and no pending nonce", () => {
+  assert.equal(checkSeedFunds(480_000_000n, 480_000_000n, 1n, 0, 0).kind, "ok");
+  assert.deepEqual(checkSeedFunds(480_000_000n, 479_999_999n, 1n, 0, 0), { kind: "error", error: "INSUFFICIENT_USDC" });
+  assert.deepEqual(checkSeedFunds(1n, 1n, 0n, 0, 0), { kind: "error", error: "NO_GAS" });
+  assert.deepEqual(checkSeedFunds(1n, 1n, 1n, 3, 4), { kind: "error", error: "PENDING_NONCE" });
 });

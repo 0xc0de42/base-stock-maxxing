@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, renameSync, writeFileSync } from "node:fs";
+import { cpSync, readFileSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import {sealGeneration,verifyGeneration,sealFile} from "./checkpoint.cts";
 import { join } from "node:path";
 import { err, none, ok, some, type Option, type Result } from "@fusion/catalog-contracts";
@@ -60,7 +60,7 @@ function archive(root: string) {
   const files = entries(root);
   if (!files.length) return;
   let id = Date.now();
-  while (existsSync(join(root, backups, String(id)))) id++;
+  while (existsSync(join(root, backups, String(id))) || existsSync(join(root, backups, id + ".pending"))) id++;
   const directory = join(root, backups, String(id));
   mkdirSync(join(root, backups), { recursive: true });
   const pending=directory+".pending";
@@ -73,9 +73,31 @@ function archive(root: string) {
   console.log("Recover with npm run demo:preset -- restore " + id);
 }
 
-export function prepareFork(root: string, operation: { kind: "fresh"; pin: BasePin } | { kind: "resume" }
-    | { kind: "restore"; id: string }): Result<BasePin, "MISSING_CHECKPOINT" | "INVALID_CHECKPOINT" | "INVALID_BASE_PIN" | "CHECKPOINT_IO"> {
+// Copy before rotating the active generation. A failed copy (e.g. disk full)
+// leaves both the original checkpoint and the active chain untouched.
+function stageCopy(root: string, source: string) {
+  const directory = join(root, backups);
+  mkdirSync(directory, { recursive: true });
+  let id = Date.now();
+  while (existsSync(join(directory, String(id)))) id++;
+  const pending = join(directory, id + ".pending");
+  mkdirSync(pending);
   try {
+    for (const name of entries(source)) cpSync(join(source, name), join(pending, name), { recursive: true });
+    const checked = source === root ? sealGeneration(pending) : verifyGeneration(pending);
+    if (checked.kind === "error") throw new Error(checked.error);
+    return { pending, id };
+  } catch (cause) {
+    rmSync(pending, { recursive: true, force: true });
+    throw cause;
+  }
+}
+
+export function prepareFork(root: string, operation: { kind: "fresh"; pin: BasePin } | { kind: "resume" } | { kind: "snapshot" }
+    | { kind: "restore" | "check-restore"; id: string }, profile: string): Result<BasePin, "PRESET_MISMATCH" | "MISSING_CHECKPOINT" | "INVALID_CHECKPOINT" | "INVALID_BASE_PIN" | "CHECKPOINT_IO"> {
+  try {
+    if (typeof profile !== "string" || !/^[a-f0-9]{64}$/.test(profile)) return err("PRESET_MISMATCH");
+    const identity = "preset-v1.sha256";
     const file = join(root, pinFile);
     const directory = join(root, backups);
     if (existsSync(directory) && readdirSync(directory).some(name=>name.endsWith(".pending")))
@@ -84,21 +106,33 @@ export function prepareFork(root: string, operation: { kind: "fresh"; pin: BaseP
       const parsed = parseBasePin(operation.pin);
       if (parsed.kind === "error") return parsed;
       archive(root);
+      writeFileSync(join(root, identity), profile, { flag: "wx", flush: true });
       writeFileSync(file, JSON.stringify(parsed.value) + "\n", { flag: "wx", flush: true });
       return parsed;
     }
-    if (operation.kind === "restore" && !/^\d{13}$/.test(operation.id)) return err("MISSING_CHECKPOINT");
-    const source = operation.kind === "restore" ? join(root, backups, operation.id) : root;
+    const restoring = operation.kind === "restore" || operation.kind === "check-restore";
+    if (restoring && !/^\d{13}$/.test(operation.id)) return err("MISSING_CHECKPOINT");
+    const source = restoring ? join(root, backups, operation.id) : root;
     if (!["chain/state.json", "chain/mnemonic", "bootstrap.json", "indexed.json", "funding.json"].every(
       name => existsSync(join(source, name)))) return err("MISSING_CHECKPOINT");
     const stored = join(source, pinFile);
     if (!existsSync(stored)) return err("INVALID_BASE_PIN");
-    if (operation.kind === "restore" && verifyGeneration(source).kind === "error") return err("INVALID_CHECKPOINT");
+    if (restoring && verifyGeneration(source).kind === "error") return err("INVALID_CHECKPOINT");
     const fork = baseFork(stored);
     const pin: BasePin = { chainId: 8453, blockNumber: fork.blockNumber, blockHash: fork.blockHash };
+    if (operation.kind !== "resume" && (!existsSync(join(source, identity)) ||
+        readFileSync(join(source, identity), "utf8") !== profile)) return err("PRESET_MISMATCH");
     if (operation.kind === "restore") {
+      const { pending } = stageCopy(root, source);
       archive(root);
-      for (const name of entries(source)) if (name !== sealFile) renameSync(join(source, name), join(root, name));
+      for (const name of entries(pending)) if (name !== sealFile) renameSync(join(pending, name), join(root, name));
+      rmSync(pending, { recursive: true });
+    } else if (operation.kind === "snapshot") {
+      if (existsSync(join(root, "population/runner.lock")) || existsSync(join(root, "bootstrap.pending.json")))
+        return err("INVALID_CHECKPOINT");
+      const { pending, id } = stageCopy(root, root);
+      renameSync(pending, join(directory, String(id)));
+      console.log("Reusable snapshot saved. Run npm run demo:preset -- restore " + id);
     }
     return ok(pin);
   } catch { return err("CHECKPOINT_IO"); }
