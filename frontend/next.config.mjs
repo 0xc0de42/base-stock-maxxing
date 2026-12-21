@@ -3,7 +3,9 @@ import { fileURLToPath } from "node:url";
 // Supported launchers perform fork preflight before Next can bind a socket.
 export default function config(phase) {
   const serving = phase === "phase-development-server" || phase === "phase-production-server";
-  if (serving && (!process.env.RPC_URL || process.env.FUSION_PREFLIGHT_COMPLETE !== "1")) {
+  // Split requests verify the remote runtime. Vercel does not run the local launcher.
+  const split = process.env.APP_ENV === "dev" || process.env.APP_ENV === "stage";
+  if (serving && !split && (!process.env.RPC_URL || process.env.FUSION_PREFLIGHT_COMPLETE !== "1")) {
     throw new Error("Run the validated frontend launcher with RPC_URL configured.");
   }
   return settings;

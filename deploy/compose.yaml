@@ -1,0 +1,65 @@
+name: fusion-demo-indexed-split
+
+x-app: &app
+  image: ${SPLIT_IMAGE:?select a tested image}
+  init: true
+  stop_grace_period: 2m
+
+services:
+  anvil:
+    <<: *app
+    command: ["node", "/app/scripts/demo/runtime.cts", "anvil"]
+    env_file: ./env/${APP_ENV:?}/anvil.env
+    volumes:
+      - chain:/demo
+      - cache:/cache
+      - ${BASE_ANVIL_PATH:?verified binary}:/usr/local/bin/anvil:ro
+      - /etc/ssl/certs/ca-certificates.crt:/etc/ssl/certs/ca-certificates.crt:ro
+    healthcheck:
+      test: ["CMD", "node", "/app/scripts/demo/runtime.cts", "health-anvil"]
+      interval: 10s
+      start_period: 60s
+      timeout: 30s
+      retries: 10
+  bootstrap:
+    <<: *app
+    profiles: [jobs]
+    network_mode: service:anvil
+    env_file: ./env/${APP_ENV:?}/backend.env
+    environment:
+      DEMO_REPO_ROOT: /app
+      DEMO_HISTORY: ${DEMO_HISTORY:?}
+      DEMO_LIVE_COUNT: "0"
+      DEMO_LIVE_BUDGET: "100"
+    command: ["node", "node_modules/.cache/fusion-demo/bootstrap.cjs"]
+    volumes:
+      - chain:/demo
+      - catalog:/var/lib/fusion
+  backend:
+    <<: *app
+    network_mode: service:anvil
+    depends_on:
+      anvil:
+        condition: service_healthy
+    env_file: ./env/${APP_ENV:?}/backend.env
+    command: ["node", "/app/backend/dist/server.cjs"]
+    volumes:
+      - chain:/demo:ro
+      - catalog:/var/lib/fusion
+    healthcheck:
+      test: ["CMD", "node", "/app/scripts/demo/runtime.cts", "health-backend"]
+      interval: 10s
+      timeout: 15s
+      retries: 10
+  gateway:
+    <<: *app
+    network_mode: service:anvil
+    depends_on:
+      backend:
+        condition: service_healthy
+    env_file: ./env/${APP_ENV:?}/gateway.env
+    command: ["node", "/app/backend/dist/gateway.cjs"]
+volumes:
+  chain:
+  cache:
+  catalog:

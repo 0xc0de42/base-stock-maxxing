@@ -1,3 +1,4 @@
+import { splitFrontend } from "../packages/fusion-read/src/splitConfig";
 "use strict";
 import { spawn } from "node:child_process";
 import path = require("node:path");
@@ -9,7 +10,15 @@ if (!["dev", "build", "start"].includes(action)) throw new Error("Expected dev, 
 const frontend = path.join(root, "frontend");
 async function main() {
   const args = process.argv.slice(3);
-  if (action !== "build") {
+  if (action !== "build" && process.env.APP_ENV !== undefined) {
+    const split = splitFrontend(process.env);
+    if (split.kind === "error" || split.value.APP_ENV !== "dev" || args.length) {
+      console.error("frontend.start.failed INVALID_SPLIT_CONFIG");
+      process.exitCode = 1;
+      return;
+    }
+    args.push("--hostname",split.value.APP_HOST,"--port",split.value.PORT);
+  } else if (action !== "build") {
     const checked = await preflight("frontend", process.env);
     if (checked.kind === "error" || !("PORT" in checked.value)) {
       console.error("frontend.start.failed", checked.kind === "error" ? checked.error : "INVALID_ROLE");

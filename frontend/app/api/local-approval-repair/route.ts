@@ -1,8 +1,9 @@
+import { serviceFetch, serviceOrigin } from "../../../src/fusion/catalog/service";
 import { baseFork } from "../../../../packages/fusion-read/src/baseFork";
 import { readFile } from "node:fs/promises";
 import { basename, isAbsolute, join } from "node:path";
 import { isHexString } from "ethers";
-import { evidenceName, inspectApproval, validRemoval } from "../../../src/fusion/live/approvalProof";
+import { evidenceName, inspectApproval, validRemoval, validStageRemoval } from "../../../src/fusion/live/approvalProof";
 import { configuredRpc, loadApplicationDeployment } from "../../../src/fusion/live/server/config";
 import { jsonResponse } from "../../../src/fusion/live/server/http";
 
@@ -21,6 +22,25 @@ function localRequest(request: Request): boolean {
 }
 
 export async function GET(request: Request): Promise<Response> {
+  if (process.env.APP_ENV === "stage") {
+    const url = new URL(request.url);
+    const origin = process.env.PUBLIC_APP_ORIGIN;
+    const hash = url.searchParams.get("hash");
+    if (!origin || url.origin !== origin || request.headers.get("sec-fetch-site") !== "same-origin" ||
+        (request.headers.has("origin") && request.headers.get("origin") !== origin)) return new Response(null, { status: 403 });
+    if (url.searchParams.size !== 1 || !isHexString(hash, 32)) return new Response(null, { status: 400 });
+    try {
+      const target = new URL("/api/v1/approval-removal/" + hash, serviceOrigin());
+      const response = await serviceFetch(fetch, target, { method: "GET", signal: AbortSignal.timeout(14000) });
+      if (!response.ok) return new Response(null, { status: response.status === 404 ? 404 : 409 });
+      const proof: unknown = await response.json();
+      if (!validStageRemoval(proof) || proof.hash !== hash) return new Response(null, { status: 409 });
+      return jsonResponse(proof);
+    } catch {
+      return new Response(null, { status: 503 });
+    }
+  }
+  if (process.env.APP_ENV !== undefined) return new Response(null,{status:404});
   const params = new URL(request.url).searchParams;
   const hash = params.get("hash");
   if (!localRequest(request)) return jsonResponse({ code: "LOCAL_ONLY" }, 403);

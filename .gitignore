@@ -21,3 +21,4 @@ local-test-deployment.json
 .demo-local/
 
 backend/dist/
+deploy/env/**/*.env

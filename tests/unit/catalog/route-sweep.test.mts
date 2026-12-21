@@ -1,3 +1,6 @@
+import { IncomingMessage, ServerResponse } from "node:http";
+import { Socket } from "node:net";
+import { stageMaintenance } from "../../../backend/src/catalog/maintenance.ts";
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { setImmediate } from "node:timers/promises";
@@ -178,4 +181,24 @@ test("a registered ticker match beyond the first three is checked first and stil
   f.reads.head = async () => ok({ ...block, hash: toBeHex(2, 32) });
   f.reads.probe = async () => err({ status: "unavailable", reason: "INSUFFICIENT_LIQUIDITY" });
   assert.deepEqual((await f.current(hints)).addresses, []);
+});
+
+test("stage defers background scans during concurrent reads and releases the slot on failure", async () => {
+  const gate = stageMaintenance();
+  const first = new ServerResponse(new IncomingMessage(new Socket()));
+  const second = new ServerResponse(new IncomingMessage(new Socket()));
+  const calls: string[] = [];
+  const scan = async () => { calls.push("scan"); };
+  gate.track(first);
+  gate.track(second);
+  first.emit("close");
+  assert.equal(await gate.tryRun(scan), false);
+  second.emit("close");
+  const work = Promise.withResolvers<void>();
+  const pending = gate.tryRun(() => work.promise);
+  assert.equal(await gate.tryRun(scan), false);
+  work.reject(new Error("provider disconnected"));
+  await assert.rejects(pending, /provider disconnected/);
+  assert.equal(await gate.tryRun(scan), true);
+  assert.deepEqual(calls, ["scan"]);
 });

@@ -1,0 +1,22 @@
+import { err, ok, type Result } from "@fusion/catalog-contracts";
+import { inspectApproval, validStageRemoval, type StageRemoval } from "../../../packages/fusion-read/src/approvalProof";
+import { decodeRuntime } from "../../../packages/fusion-read/src/publicRuntime";
+
+/** The operator supplies evidence outside the request. No pool controls are exposed. */
+export async function stageApproval(hash: string, evidence: string | undefined, runtime: unknown):
+  Promise<Result<StageRemoval, "NO_EVIDENCE" | "UNVERIFIED">> {
+  if (!evidence) return err("NO_EVIDENCE");
+  let proof: unknown;
+  try {
+    proof = JSON.parse(evidence);
+  } catch {
+    return err("UNVERIFIED");
+  }
+  if (!validStageRemoval(proof) || proof.hash !== hash) return err("NO_EVIDENCE");
+  const parsed = decodeRuntime(runtime);
+  if (parsed.kind === "error" || parsed.value.manifest.executionVersion !== 6) return err("UNVERIFIED");
+  const { manifest, pin } = parsed.value;
+  const checked = await inspectApproval("http://127.0.0.1:8545", manifest, proof, { kind: "removed", proof }, pin);
+  if (checked.kind === "error") return err("UNVERIFIED");
+  return ok({ ...checked.value, status: "removed", mode: "operator", poolBefore: 1, poolAfter: 0 });
+}

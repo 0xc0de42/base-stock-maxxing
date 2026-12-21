@@ -591,3 +591,25 @@ test("real Node listener and Next proxy preserve both versions, bounded continua
     await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
   }
 });
+
+test("a destination completing during eligibility checks retains a usable hydration token", async () => {
+  const delayed = Promise.withResolvers<Awaited<ReturnType<CollectionRead>>>();
+  const service = createAssetLoadServiceV2(async (_scope, sources) => {
+    if (sources?.includes("clanker")) return delayed.promise;
+    return ok({
+      ...data([row(1, "fusion")]),
+      async stillEligible() {
+        delayed.resolve(ok(data([row(2)])));
+        await new Promise<void>(resolve => setImmediate(resolve));
+        return true;
+      },
+    });
+  }, Date.now, { readinessMs: 10, deadlineMs: 2_000 });
+  const initial = await load(service, bootstrap);
+  if (initial.kind !== "bootstrap" || initial.hydration.kind !== "some") assert.fail();
+  assert.equal(initial.destinations.clanker.status, "pending");
+  const completed = await load(service, { version: 2, kind: "hydrate", scope, token: initial.hydration.value.token });
+  if (completed.kind !== "hydrate") assert.fail();
+  assert.equal(completed.destinations.clanker.status, "ready");
+  assert.deepEqual(completed.hydration, none());
+});

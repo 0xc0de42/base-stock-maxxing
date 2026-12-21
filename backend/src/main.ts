@@ -1,4 +1,6 @@
-import { preflight } from "./startup";
+import { stageMaintenance } from "./catalog/maintenance";
+import { identityHandler } from "./identity";
+import { preflight, verifiedRuntime } from "./startup";
 
 async function start() {
   const checked = await preflight("backend", process.env);
@@ -7,17 +9,45 @@ async function start() {
     process.exitCode = 1;
     return;
   }
-  const { CATALOG_PORT: port, CATALOG_HOST: host, CATALOG_SHUTDOWN_TIMEOUT_MS: shutdownTimeout } = checked.value;
+  const {
+    CATALOG_PORT: port,
+    CATALOG_HOST: host,
+    CATALOG_SHUTDOWN_TIMEOUT_MS: shutdownTimeout,
+  } = checked.value;
+  const initial = process.env.APP_ENV === undefined ? undefined : await verifiedRuntime(process.env);
+  if (initial?.kind === "error") {
+    console.error("catalog.start.failed", initial.error);
+    process.exitCode = 1;
+    return;
+  }
+  const current =
+    initial &&
+    (async () => {
+      const observed = await verifiedRuntime(process.env);
+      if (observed.kind === "error") {
+        console.warn("catalog.runtime.failed", observed.error);
+        return undefined;
+      }
+      if (observed.value.generation !== initial.value.generation) {
+        console.warn("catalog.runtime.failed", "GENERATION_CHANGED");
+        return undefined;
+      }
+      return observed.value;
+    });
   const { createCatalogServer } = await import("./http.js");
   const { startIndexedCatalog } = await import("./catalog/runtime.js");
-  const index = await startIndexedCatalog(process.env);
+  const maintenance = process.env.APP_ENV === "stage" ? stageMaintenance() : undefined;
+  const index = await startIndexedCatalog(process.env, maintenance);
   const server = createCatalogServer(
     undefined,
     undefined,
     undefined,
     index,
-    async () => (await preflight("backend", process.env)).kind === "ok",
+    async () => (current ? !!(await current()) : (await preflight("backend", process.env)).kind === "ok"),
+    current,
+    current && identityHandler(checked.value.FUSION_IDENTITY_DIRECTORY, checked.value.FUSION_IDENTITY_ORIGIN),
   );
+  if (maintenance) server.prependListener("request", (_request, response) => maintenance.track(response));
   server.on("error", (error: Error) => {
     console.error("catalog.listen.failed", error.message);
     process.exitCode = 1;
@@ -29,13 +59,10 @@ async function start() {
     if (closing) return;
     closing = true;
     // Drain outstanding requests and checkpoint the index before closing the database.
-    const deadline = setTimeout(
-      () => {
-        server.closeAllConnections();
-        process.exit(process.exitCode ?? 0);
-      },
-      shutdownTimeout,
-    );
+    const deadline = setTimeout(() => {
+      server.closeAllConnections();
+      process.exit(process.exitCode ?? 0);
+    }, shutdownTimeout);
     server.close(async (error) => {
       await index?.stop();
       clearTimeout(deadline);

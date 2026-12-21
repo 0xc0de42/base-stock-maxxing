@@ -119,7 +119,8 @@ export function createAssetLoadServiceV2(read: CollectionRead, now: () => number
       get("discover"), get("all"), get("trending"), get("clanker"), get("stocks"), get("fusion"),
     ]);
     const destinations = { discover, all, trending, clanker, stocks, fusion, selected: { status: "local" as const } };
-    const pending = job.results.size < ASSET_DESTINATIONS.length;
+    // A source may finish while another snapshot awaits its eligibility check.
+    const pending = ASSET_DESTINATIONS.some(name => destinations[name].status === "pending");
     // Retain completed jobs only if a hydration token has actually been issued.
     if (pending) job.issued = true;
     if (!job.issued) jobs.delete(job.token);

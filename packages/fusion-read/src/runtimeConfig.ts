@@ -67,6 +67,15 @@ export function runtimeConfig(
   role: "frontend" | "backend",
   env: NodeJS.ProcessEnv,
 ): Result<RuntimeConfig, ConfigError> {
+  if (role === "backend" && env.APP_ENV !== undefined) {
+    if (env.APP_ENV !== "dev" && env.APP_ENV !== "stage")
+      return err({code: "INVALID_SETTING", field: "APP_ENV"});
+    if (env.CATALOG_HOST !== "127.0.0.1")
+      return err({code: "INVALID_SETTING", field: "CATALOG_HOST"});
+    const identity = URL.parse(env.FUSION_IDENTITY_ORIGIN ?? "");
+    if (env.APP_ENV === "stage" ? identity?.protocol !== "https:" : identity?.hostname !== "127.0.0.1")
+      return err({code: "INVALID_SETTING", field: "FUSION_IDENTITY_ORIGIN"});
+  }
   if (!env.RPC_URL?.trim()) return err({ code: "RPC_URL_MISSING", field: "RPC_URL" });
   if (!localRpc(env.RPC_URL)) return err({ code: "RPC_URL_INVALID", field: "RPC_URL" });
   for (const field of [

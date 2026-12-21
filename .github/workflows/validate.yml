@@ -31,6 +31,7 @@ jobs:
             contracts/package-lock.json
       - run: npm run setup
       - run: npm run validate
+      - run: npm run test:split
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
@@ -40,3 +41,19 @@ jobs:
             frontend/test-results/
             contracts/test-results/
           if-no-files-found: ignore
+
+  frontend-build:
+    name: Clean frontend build / Node 24
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      # The launcher in ../scripts imports tsx from the root package.
+      - run: npm ci --prefix .. --include=dev && npm ci --include=dev
+      - run: npm run build

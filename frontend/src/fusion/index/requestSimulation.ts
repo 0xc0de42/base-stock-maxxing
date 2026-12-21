@@ -10,7 +10,7 @@ export async function requestSimulation(action: NestedAction, signal?: AbortSign
   try {
     const response = await fetcher("/api/v1/nested/simulate", {
       method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(parsed.data),
-      credentials: "omit", redirect: "error", cache: "no-store",
+      credentials: "same-origin", redirect: "error", cache: "no-store",
       signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     });
     if (!response.ok) return err({ code: response.status === 400 ? "INVALID_ACTION" : "RPC_UNAVAILABLE" });

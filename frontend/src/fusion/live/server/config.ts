@@ -76,6 +76,10 @@ export function validateConfiguration(value: DeploymentConfiguration | Deploymen
 
 /** The existing active file can select an index, a single native venue, or a native bundle. */
 export async function loadApplicationConfiguration(): Promise<DeploymentConfiguration | IndexDeployment> {
+  if (process.env.APP_ENV !== undefined) {
+    const { remoteRuntime } = await import("../../catalog/service.js");
+    return (await remoteRuntime()).manifest;
+  }
   const loaded = await readDeploymentFiles(process.env.FUSION_DEPLOYMENT_FILE, process.env.FUSION_INDEX_DEPLOYMENT_FILE);
   if (loaded.kind === "error") throw new Error(loaded.error.message);
   const value = loaded.value;

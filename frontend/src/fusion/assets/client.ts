@@ -11,7 +11,7 @@ export interface AssetClient {
 
 export { assetQueryKey, matchesAssetRequest } from "@fusion/catalog-contracts";
 
-/** Public same-origin reads never require credentials or a wallet. */
+/** Protected Previews need the browser session on this same-origin route. */
 export function createAssetClient(fetcher: typeof fetch = fetch): AssetClient {
   return { async read(request, signal) {
     const input = decodeAssetLoadRequestV2(request);
@@ -21,7 +21,7 @@ export function createAssetClient(fetcher: typeof fetch = fetch): AssetClient {
     try {
       response = await fetcher("/api/v1/load", {
         method: "POST", headers: { accept: "application/json", "content-type": "application/json" },
-        body: JSON.stringify(input.value), signal: AbortSignal.any([signal, AbortSignal.timeout(46_000)]), cache: "no-store", credentials: "omit", redirect: "error",
+        body: JSON.stringify(input.value), signal: AbortSignal.any([signal, AbortSignal.timeout(46_000)]), cache: "no-store", credentials: "same-origin", redirect: "error",
       });
     } catch { return err({ code: signal.aborted ? "CANCELLED" : "NETWORK_ERROR" }); }
     let body: unknown;

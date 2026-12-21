@@ -45,6 +45,19 @@ const settle = () => new Promise<void>(resolve => setImmediate(resolve));
 function page(view: AssetDataValue) { assert.equal(view.page.kind, "some"); return view.page.value; }
 function metadata(view: AssetDataValue) { assert.equal(view.snapshot.kind, "some"); return view.snapshot.value; }
 
+test("asset reads keep the signed-in Preview session on the same origin", async () => {
+  const requests: Request[] = [];
+  const client = createAssetClient(async (url, init) => {
+    requests.push(new Request(new URL(String(url), "https://preview.example"), init));
+    return Response.json({ code: "STALE_CURSOR" }, { status: 409 });
+  });
+  await client.read({ version: 2, kind: "query", query }, new AbortController().signal);
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0]?.url, "https://preview.example/api/v1/load");
+  assert.equal(requests[0]?.credentials, "same-origin");
+  assert.equal(requests[0]?.redirect, "error");
+});
+
 test("asset client rejects malformed responses, oversized lookups, cancellation and source outages", async () => {
   const signal = new AbortController().signal;
   const request = { version: 2, kind: "query", query } as const;

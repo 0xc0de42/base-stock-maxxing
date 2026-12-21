@@ -1,3 +1,4 @@
+import { publicRuntime } from "../../packages/fusion-read/src/publicRuntime";
 import { readFile, access } from "node:fs/promises";
 import { constants } from "node:fs";
 import { dirname } from "node:path";
@@ -14,10 +15,7 @@ const evidence = z.object({
   instance: hashSchema.optional(),
 });
 
-export async function preflight(
-  role: "backend" | "frontend",
-  env: NodeJS.ProcessEnv,
-): Promise<Result<RuntimeConfig, string>> {
+async function inspectRuntime(role: "backend" | "frontend", env: NodeJS.ProcessEnv) {
   const settings = runtimeConfig(role, env);
   if (settings.kind === "error") return err(settings.error.code + " " + settings.error.field);
   const config = settings.value;
@@ -40,7 +38,10 @@ export async function preflight(
         (saved.data.block?.number === manifest.deploymentBlock ? saved.data.block.hash : undefined);
       return { ...manifest, deploymentHash, instance: saved.data.instance };
     });
-    await access(config.FUSION_IDENTITY_DIRECTORY, role === "frontend" ? constants.W_OK : constants.R_OK);
+    await access(
+      config.FUSION_IDENTITY_DIRECTORY,
+      role === "frontend" || env.APP_ENV !== undefined ? constants.R_OK | constants.W_OK : constants.R_OK,
+    );
     if ("FUSION_HISTORY_FILE" in config) await access(dirname(config.FUSION_HISTORY_FILE), constants.W_OK);
     const verified = await verifyFork(
       config.RPC_URL,
@@ -49,7 +50,8 @@ export async function preflight(
       targets,
       "CLANKER_INDEX_ENABLED" in config && config.CLANKER_INDEX_ENABLED === "1",
     );
-    return verified.kind === "error" ? verified : ok(config);
+    if (verified.kind === "error") return verified;
+    return ok({ config, pin: pin.value, raw });
   } catch (error) {
     if (error instanceof SyntaxError) return err("INVALID_CONFIGURATION_JSON");
     if (
@@ -60,4 +62,18 @@ export async function preflight(
       return err("CONFIGURATION_PATH_UNAVAILABLE");
     throw error;
   }
+}
+
+export async function preflight(
+  role: "backend" | "frontend",
+  env: NodeJS.ProcessEnv,
+): Promise<Result<RuntimeConfig, string>> {
+  const result = await inspectRuntime(role, env);
+  return result.kind === "error" ? result : ok(result.value.config);
+}
+
+export async function verifiedRuntime(env: NodeJS.ProcessEnv) {
+  const result = await inspectRuntime("backend", env);
+  if (result.kind === "error") return result;
+  return publicRuntime(result.value.pin, result.value.raw);
 }

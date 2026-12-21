@@ -109,6 +109,13 @@
     },
     {
       "file": "asset-data.test",
+      "name": "asset reads keep the signed-in Preview session on the same origin",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "asset-data.test",
       "name": "catalog rejects a different execution chain before publishing rows",
       "nesting": 0,
       "skip": false,
@@ -1356,6 +1363,13 @@
     {
       "file": "live-index.test",
       "name": "execution rejects a changed wallet session before any provider or signer action",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index.test",
+      "name": "fee deposit sizing reuses one market snapshot while repricing smaller share amounts",
       "nesting": 0,
       "skip": false,
       "todo": false
