@@ -21,3 +21,14 @@ local-test-deployment.json
 .demo-local/
 
 backend/dist/
+
+# Terraform local state, downloaded providers, inputs and saved plans.
+**/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+*.tfvars.json
+*.tfplan
+**/backend.hcl
+crash.log
+crash.*.log

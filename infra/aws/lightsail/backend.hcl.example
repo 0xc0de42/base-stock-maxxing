@@ -1,0 +1,7 @@
+# Existing dedicated state bucket: versioning, encryption and public access blocking required.
+# Use a unique key per environment. Authenticate with your AWS profile or CI OIDC.
+bucket       = "REPLACE_WITH_FUSION_STATE_BUCKET"
+key          = "fusion/stage/lightsail.tfstate"
+region       = "eu-central-1"
+encrypt      = true
+use_lockfile = true

@@ -1,0 +1,40 @@
+name: Fast checks
+on:
+  push:
+    branches-ignore: [master]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: fast-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  checks:
+    name: Types and unit tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            frontend/package-lock.json
+            contracts/package-lock.json
+      - run: npm run setup
+      - run: npm run typecheck:backend
+      - run: npm run typecheck:catalog
+      - run: npm run typecheck:tools
+      - run: npm --prefix frontend run typecheck
+      - run: npm run test:unit
+      - run: npm run repo:check
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: fast-check-results
+          path: |
+            test-results/
+            frontend/test-results/
+          if-no-files-found: ignore

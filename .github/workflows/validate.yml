@@ -1,29 +1,28 @@
 name: Validate
 on:
   pull_request:
+    branches: [master]
   push:
-    branches: [master, refactor/test_suite]
+    branches: [master]
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
   group: validate-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # Do not interrupt a master rollout when another commit arrives.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
 jobs:
+  infrastructure:
+    uses: ./.github/workflows/terraform.yml
   validate:
-    name: ${{ matrix.os }} / Node ${{ matrix.node }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, macos-14]
-        node: [22, 24]
-    runs-on: ${{ matrix.os }}
+    name: Full validation
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: ${{ matrix.node }}
+          node-version: 22
           cache: npm
           cache-dependency-path: |
             package-lock.json
@@ -31,12 +30,62 @@ jobs:
             contracts/package-lock.json
       - run: npm run setup
       - run: npm run validate
+      - run: npm run test:fork-startup
+      - run: node --import ./scripts/register.mjs --test tests/integration/lightsail-release.test.mts
+      - run: npx --no-install playwright install --with-deps chromium firefox
+      - run: npm --prefix frontend run test:hydration
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
-          name: test-results-${{ matrix.os }}-node-${{ matrix.node }}
+          name: validation-results
           path: |
             test-results/
             frontend/test-results/
             contracts/test-results/
           if-no-files-found: ignore
+  image:
+    name: Linux deployment image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/Dockerfile
+          platforms: linux/amd64
+          push: false
+          tags: fusion-release:${{ github.sha }}
+          outputs: type=docker,dest=${{ runner.temp }}/release-image.tar
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+        with:
+          name: release-image
+          path: ${{ runner.temp }}/release-image.tar
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+  gate:
+    name: Release checks
+    if: always()
+    needs: [validate, image, infrastructure]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Require every release check
+        env:
+          VALIDATION: ${{ needs.validate.result }}
+          IMAGE: ${{ needs.image.result }}
+          INFRASTRUCTURE: ${{ needs.infrastructure.result }}
+        run: test "$VALIDATION" = success && test "$IMAGE" = success && test "$INFRASTRUCTURE" = success
+  deploy:
+    name: Deploy Lightsail
+    needs: gate
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    uses: ./.github/workflows/deploy-lightsail.yml
+    permissions:
+      contents: read
+      packages: write

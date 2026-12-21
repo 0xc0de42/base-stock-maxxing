@@ -1,0 +1,135 @@
+name: Deploy Lightsail
+on:
+  workflow_call:
+permissions:
+  contents: read
+concurrency:
+  group: lightsail-production
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image: ${{ steps.publish.outputs.image }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Require the integrated split runtime and deployment runner
+        env:
+          DEPLOY_RUNNER: ${{ vars.LIGHTSAIL_DEPLOY_RUNNER }}
+        run: |
+          test -n "$DEPLOY_RUNNER" || { echo 'Set LIGHTSAIL_DEPLOY_RUNNER to a runner with an allowed fixed SSH source IP.'; exit 1; }
+          for file in deploy/compose.yaml deploy/compose.stage.yaml; do
+            test -f "$file" || { echo "Missing $file: integrate the split runtime before deploying."; exit 1; }
+          done
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-image
+          path: ${{ runner.temp }}
+      - name: Verify the exact built image includes the gateway
+        run: |
+          docker load --input "$RUNNER_TEMP/release-image.tar"
+          docker run --rm --entrypoint test "fusion-release:$GITHUB_SHA" -f /app/backend/dist/gateway.cjs
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish by commit and resolve immutable digest
+        id: publish
+        run: |
+          repository="ghcr.io/${GITHUB_REPOSITORY,,}"
+          image="$repository:$GITHUB_SHA"
+          docker tag "fusion-release:$GITHUB_SHA" "$image"
+          docker push "$image"
+          digest=$(docker image inspect "$image" --format '{{index .RepoDigests 0}}')
+          [[ "$digest" == "$repository"@sha256:* ]]
+          echo "image=$digest" >> "$GITHUB_OUTPUT"
+  rollout:
+    needs: publish
+    # Repository variable: a runner label with a fixed source IP in ssh_cidrs.
+    # This runner must be separate from the production host.
+    runs-on: ${{ vars.LIGHTSAIL_DEPLOY_RUNNER || 'ubuntu-24.04' }}
+    environment: production
+    timeout-minutes: 20
+    env:
+      SSH_HOST: ${{ vars.LIGHTSAIL_HOST }}
+      SSH_USER: ${{ vars.LIGHTSAIL_USER }}
+      RELEASE_IMAGE: ${{ needs.publish.outputs.image }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare pinned SSH identity
+        env:
+          SSH_KEY: ${{ secrets.LIGHTSAIL_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.LIGHTSAIL_KNOWN_HOSTS }}
+        run: |
+          : "${SSH_HOST:?Set production variable LIGHTSAIL_HOST from Terraform backend.public_ip}"
+          : "${SSH_USER:?Set production variable LIGHTSAIL_USER from Terraform backend.username}"
+          : "${SSH_KEY:?Set production secret LIGHTSAIL_SSH_KEY}"
+          : "${KNOWN_HOSTS:?Set production secret LIGHTSAIL_KNOWN_HOSTS}"
+          [[ "$SSH_HOST" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ ]]
+          [[ "$SSH_USER" =~ ^[a-z_][a-z0-9_-]*$ ]]
+          test -n "$SSH_KEY" && test -n "$KNOWN_HOSTS"
+          install -m 700 -d "$RUNNER_TEMP/lightsail-ssh"
+          printf '%s\n' "$SSH_KEY" > "$RUNNER_TEMP/lightsail-ssh/key"
+          printf '%s\n' "$KNOWN_HOSTS" > "$RUNNER_TEMP/lightsail-ssh/known_hosts"
+          chmod 600 "$RUNNER_TEMP/lightsail-ssh/"*
+          cat > "$RUNNER_TEMP/lightsail-ssh/config" <<EOF
+          Host lightsail-release
+            HostName $SSH_HOST
+            User $SSH_USER
+            IdentityFile $RUNNER_TEMP/lightsail-ssh/key
+            UserKnownHostsFile $RUNNER_TEMP/lightsail-ssh/known_hosts
+            StrictHostKeyChecking yes
+            IdentitiesOnly yes
+            BatchMode yes
+            ConnectTimeout 15
+          EOF
+      - name: Transfer the matching Compose definitions
+        run: |
+          [[ "$GITHUB_SHA" =~ ^[a-f0-9]{40}$ ]]
+          ssh -F "$RUNNER_TEMP/lightsail-ssh/config" lightsail-release \
+            "mkdir -p /opt/base-stock/releases/$GITHUB_SHA/deploy"
+          scp -F "$RUNNER_TEMP/lightsail-ssh/config" \
+            deploy/compose.yaml deploy/compose.stage.yaml \
+            "lightsail-release:/opt/base-stock/releases/$GITHUB_SHA/deploy/"
+      - name: Roll out the immutable image and verify backend readiness
+        run: |
+          [[ "$RELEASE_IMAGE" =~ ^ghcr.io/[a-z0-9._/-]+@sha256:[a-f0-9]{64}$ ]]
+          ssh -F "$RUNNER_TEMP/lightsail-ssh/config" lightsail-release \
+            "bash -s -- '$GITHUB_SHA' '$RELEASE_IMAGE'" <<'REMOTE'
+          set -euo pipefail
+          revision=$1
+          export SPLIT_IMAGE=$2
+          root=${LIGHTSAIL_ROOT:-/opt/base-stock}
+          export APP_ENV=stage
+          release="$root/releases/$revision"
+          exec 9>"$root/deployment.lock"
+          flock -n 9 || { echo 'Another host deployment is in progress.'; exit 1; }
+          test -f "$root/env/stage/compose.env"
+          test -x "$root/bin/anvil"
+          # First-time funding, bootstrap and state migration are separate operations.
+          docker volume inspect fusion-lightsail_chain fusion-lightsail_catalog >/dev/null
+          ln -sfn "$root/env" "$release/deploy/env"
+          cd "$release/deploy"
+          compose=(docker compose --project-name fusion-lightsail --env-file "$root/env/stage/compose.env" -f compose.yaml -f compose.stage.yaml)
+          "${compose[@]}" config --quiet
+          docker pull "$SPLIT_IMAGE"
+          printf '%s\n' "$SPLIT_IMAGE" > "$release/image"
+          "${compose[@]}" up -d --no-build --wait --wait-timeout 600 anvil backend gateway
+          "${compose[@]}" exec -T backend node /app/scripts/demo/runtime.cts health-backend
+          if test -L "$root/current"; then
+            previous=$(readlink "$root/current")
+            if test "$previous" != "$release"; then
+              ln -sfn "$previous" "$root/previous"
+            fi
+          fi
+          ln -sfn "$release" "$root/current"
+          REMOTE
+      - name: Remove temporary SSH credentials
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/lightsail-ssh"

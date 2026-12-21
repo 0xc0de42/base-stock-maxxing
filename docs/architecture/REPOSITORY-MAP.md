@@ -54,7 +54,7 @@ and [load compatibility](LOAD-V2-COMPATIBILITY.md) for behavior and policy.
 | `scripts/maintenance/` | Repository checks and maintained data refreshes |
 | `scripts/testing/` | Test discovery and inventory enforcement |
 | `docker/` and root `compose.yaml` | Container image and local Compose scenarios |
-| `.github/workflows/validate.yml` | Existing CI validation workflow |
+| `.github/workflows/` | Branch checks, release validation, compatibility checks, and Lightsail deployment wiring |
 | `tests/unit/`, `tests/integration/`, `tests/browser/`, `tests/fork/` | Verification grouped by execution scope |
 | `docs/architecture/` | Runtime boundaries, contracts, and architecture |
 
@@ -70,6 +70,14 @@ templates, and additional CI checks. Those files are not yet integrated here.
 Its `deploy/` directory owns runtime deployment configuration, whereas
 `scripts/deploy/` contains deployment-record import commands.
 
-The workflow in this checkout runs validation; it does not establish an AWS
-deployment pipeline. Cloud migration and deployment automation are separate
-architecture concerns from source-file organization.
+This checkout includes validation and master-triggered Lightsail deployment
+wiring. Deployment fails until the split runtime and host prerequisites are
+available. See [CI/CD boundaries and configuration](CI-CD.md); cloud provisioning
+and migration remain separate operations.
+
+## AWS infrastructure
+
+[Lightsail Terraform](../../infra/aws/lightsail/README.md) lives in
+`infra/aws/lightsail/`. It owns the host, static IP and public firewall; application
+release configuration remains separate. See [AWS boundaries](AWS-LIGHTSAIL.md)
+for the Jitter Labs reference, state ownership and validation workflow.
