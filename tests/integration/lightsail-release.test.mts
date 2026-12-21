@@ -1,125 +1,127 @@
-import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, symlinkSync, readlinkSync, rmSync, existsSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import { spawnSync } from "node:child_process";
+import test from "node:test";
+import { err, ok } from "../../packages/catalog-contracts/src/result.js";
+import { fixture } from "../ci/staging-fixture.mjs";
+import { COMPOSE_PROJECT, VERCEL_PROJECT, VERCEL_TEAM, coordinateRelease, type Container, type ReleaseStep } from "../../scripts/deploy/staging-policy.mjs";
+import { applyApplication, restoreApplications, type Host } from "../../scripts/deploy/staging-release.mjs";
 
-// Execute the workflow's actual host script with a disposable filesystem and
-// Docker adapter. No SSH connection, cloud access or production Docker is used.
-const workflow = readFileSync(new URL("../../.github/workflows/deploy-lightsail.yml", import.meta.url), "utf8");
-const match = workflow.match(/<<'REMOTE'\n([\s\S]*?)\n {10}REMOTE/);
-assert.ok(match, "The deployment workflow must contain its host rollout script");
-const script = match[1].replace(/^ {10}/gm, "");
-const revision = "a".repeat(40);
-const image = "ghcr.io/example/fusion@sha256:" + "b".repeat(64);
+const successSteps: ReleaseStep[] = ["prepare", "apply", "activate", "finalize", "verify", "commit"];
 
-function fixture(t: test.TestContext) {
-  const root = mkdtempSync(path.join(tmpdir(), "lightsail-release-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  const release = path.join(root, "releases", revision);
-  const prior = path.join(root, "releases", "previous-revision");
-  const bin = path.join(root, "bin");
-  mkdirSync(path.join(release, "deploy"), { recursive: true });
-  mkdirSync(prior, { recursive: true });
-  mkdirSync(path.join(root, "env", "stage"), { recursive: true });
-  mkdirSync(bin);
-  writeFileSync(path.join(root, "env", "stage", "compose.env"), "APP_ENV=stage\n");
-  writeFileSync(path.join(bin, "anvil"), "#!/bin/sh\nexit 0\n", { mode: 0o700 });
-  writeFileSync(path.join(bin, "docker"), `#!/bin/sh
-printf '%s\\n' "$*" >> "$DOCKER_CALLS"
-printf '%s\\n' "$ENV:$APP_ENV" >> "$DOCKER_ENVIRONMENTS"
-case "$FAILURE:$*" in
-  volumes:volume*) exit 1 ;;
-  pull:pull*) exit 1 ;;
-  rollout:*' up '*) exit 1 ;;
-  health:*' exec '*) exit 1 ;;
-esac
-exit 0
-`, { mode: 0o700 });
-  symlinkSync(prior, path.join(root, "current"));
-  const calls = path.join(root, "docker-calls");
-  function run(failure = "") {
-    return spawnSync("bash", ["-s", "--", revision, image], {
-      input: script,
-      encoding: "utf8",
-      timeout: 5000,
-      env: {
-        PATH: bin + path.delimiter + process.env.PATH,
-        LIGHTSAIL_ROOT: root,
-        DOCKER_CALLS: calls,
-        DOCKER_ENVIRONMENTS: path.join(root, "docker-environments"),
-        // A host's local defaults must never select the development runtime.
-        ENV: "DEV",
-        APP_ENV: "dev",
-        COMPOSE_FILE: "compose.dev.yaml",
-        FAILURE: failure,
-      },
-    });
-  }
-  return { root, release, prior, calls, run };
-}
-
-test("successful rollout uses the immutable image and preserves a rollback reference", t => {
-  const f = fixture(t);
-  const result = f.run();
-  assert.equal(result.status, 0, result.stderr);
-  assert.equal(readlinkSync(path.join(f.root, "current")), f.release);
-  assert.equal(readlinkSync(path.join(f.root, "previous")), f.prior);
-  assert.equal(readFileSync(path.join(f.release, "image"), "utf8").trim(), image);
-  const calls = readFileSync(f.calls, "utf8");
-  assert.ok(calls.includes("pull " + image));
-  assert.match(calls, /up -d --no-build --wait --wait-timeout 600 anvil backend gateway/);
-  assert.match(calls, /exec -T backend node \/app\/scripts\/demo\/runtime.cts health-backend/);
-  assert.doesNotMatch(calls, /down|bootstrap|populate/);
-
-  // Retrying the same release must not erase the earlier rollback reference.
-  assert.equal(f.run().status, 0);
-  assert.equal(readlinkSync(path.join(f.root, "previous")), f.prior);
+test("release commits only after both candidate-only authorization and final alias verification", async () => {
+  const calls: ReleaseStep[] = [];
+  const result = await coordinateRelease(async step => { calls.push(step); return ok(undefined); });
+  assert.equal(result.kind, "ok");
+  assert.deepEqual(calls, successSteps);
 });
 
-for (const failure of ["volumes", "pull", "rollout", "health"]) {
-  test(`${failure} failure leaves the last healthy release selected`, t => {
-    const f = fixture(t);
-    assert.notEqual(f.run(failure).status, 0);
-    assert.equal(readlinkSync(path.join(f.root, "current")), f.prior);
-    assert.equal(existsSync(path.join(f.root, "previous")), false);
-    if (failure === "volumes" || failure === "pull") {
-      assert.doesNotMatch(readFileSync(f.calls, "utf8"), / up /);
-    }
+for (const failed of successSteps) {
+  test(`${failed} failure restores the frontend before restoring application containers`, async () => {
+    const calls: ReleaseStep[] = [];
+    const result = await coordinateRelease(async step => {
+      calls.push(step);
+      return step === failed ? err({ code: "INJECTED_FAILURE", operation: step }) : ok(undefined);
+    });
+    assert.equal(result.kind, "error");
+    assert.deepEqual(calls, [...successSteps.slice(0, successSteps.indexOf(failed) + 1), "frontend-rollback", "host-rollback"]);
+    if (failed !== "commit") assert.equal(calls.includes("commit"), false);
   });
 }
 
-test("missing host configuration fails before Docker changes", t => {
-  const f = fixture(t);
-  rmSync(path.join(f.root, "env", "stage", "compose.env"));
-  assert.notEqual(f.run().status, 0);
-  assert.equal(existsSync(f.calls), false);
-  assert.equal(readlinkSync(path.join(f.root, "current")), f.prior);
+test("an exception or failed alias restoration cannot silently skip host rollback", async () => {
+  const calls: ReleaseStep[] = [];
+  const result = await coordinateRelease(async step => {
+    calls.push(step);
+    if (step === "activate") throw new Error("private provider response");
+    if (step === "frontend-rollback") return err({ code: "ALIAS_OWNERSHIP_CHANGED" });
+    return ok(undefined);
+  });
+  assert.deepEqual(calls.slice(-2), ["frontend-rollback", "host-rollback"]);
+  assert.deepEqual(result, err({ code: "RELEASE_ROLLBACK_FAILED", operation: "ALIAS_OWNERSHIP_CHANGED" }));
+  assert.doesNotMatch(JSON.stringify(result), /private provider response/);
 });
 
-test("rollout selects staging even when the host defaults to development", t => {
-  const f = fixture(t);
-  const result = f.run();
-  assert.equal(result.status, 0, result.stderr);
-  const calls = readFileSync(f.calls, "utf8").trim().split("\n");
-  const composeCalls = calls.filter(call => call.startsWith("compose "));
-  assert.ok(composeCalls.length > 0);
-  for (const call of composeCalls) {
-    assert.ok(call.includes(`--env-file ${f.root}/env/stage/compose.env`));
-    assert.ok(call.includes("-f compose.yaml -f compose.stage.yaml"));
-    assert.doesNotMatch(call, /compose\.dev\.yaml|env\/dev/);
-  }
-  const environments = readFileSync(path.join(f.root, "docker-environments"), "utf8").trim().split("\n");
-  assert.ok(environments.every(environment => environment === "STAGING:stage"));
+function adapter(t: test.TestContext, initialPhase: string) {
+  const plan = fixture();
+  const candidateImage = "sha256:" + "9".repeat(64);
+  const commands: Array<{ operation: string; body: string }> = [];
+  let phase = initialPhase;
+  let replacement = initialPhase === "applied";
+  const inspect = (container: Container) => ({ ...container, project: COMPOSE_PROJECT,
+    configFiles: container.configFiles.join(","),
+    mounts: container.mounts.map(mount => ({ Type: mount.type, Name: mount.name, Destination: mount.destination, RW: mount.writable })) });
+  const host: Host = async (body, operation) => {
+    commands.push({ body, operation });
+    // Parse the actual generated remote program on CI, without executing Docker or SSH.
+    const syntax = spawnSync("bash", ["-n"], { input: "set -euo pipefail\n" + body, encoding: "utf8", timeout: 5000 });
+    assert.equal(syntax.status, 0, `Invalid shell syntax in ${operation}`);
+    if (operation === "apply-application-containers") { replacement = true; phase = "applied"; return ok(""); }
+    if (operation === "restore-previous-containers") { replacement = false; phase = "rolling-back"; return ok(""); }
+    if (operation === "record-rollback" || operation === "retire-unapplied-release") { phase = "rolled-back"; return ok(""); }
+    if (operation === "release-phase") return ok(phase + "\n");
+    if (operation === "candidate-image-identity" || operation === "rollback-image-identity") return ok(candidateImage + "\n");
+    if (operation === "inspect-containers") return ok([plan.before.containers.anvil, plan.before.containers.backend,
+      plan.before.containers.gateway, ...plan.before.containers.tunnels].map(container => {
+      const app = ["backend", "gateway"].includes(container.service);
+      return JSON.stringify(inspect(replacement && app ? { ...container, imageId: candidateImage } : container));
+    }).join("\n"));
+    if (operation === "frontend-bindings") return ok(`BACKEND_URL=${plan.before.origins.backend}\nWALLET_RPC_URL=${plan.before.origins.wallet}\nPUBLIC_APP_ORIGIN=${plan.before.origins.app}\n`);
+    if (operation === "gateway-bindings") return ok(`VERCEL_OWNER_ID=${VERCEL_TEAM}\nVERCEL_PROJECT_ID=${VERCEL_PROJECT}\nPUBLIC_APP_ORIGIN=${plan.before.origins.app}\nAPP_ENV=stage\nSTAGE_DEPLOYMENT_IDS=${replacement ? "dpl_Previous,dpl_Candidate" : "dpl_Previous"}\n`);
+    if (operation === "host-release-identity") return ok(`${plan.before.current}\n${plan.before.binarySha256}  /opt/base-stock/bin/anvil\n`);
+    if (operation === "runtime-proof") return ok(JSON.stringify({ runtime: plan.before.runtime,
+      health: { status: "ok", catalogProtocolVersion: 1 }, chainId: "0x7a69", walletChainId: "0x7a69", gatewayStatus: 401,
+      head: plan.before.head, checkpointHash: plan.before.head.hash }));
+    return err({ code: "UNEXPECTED_TEST_OPERATION", operation });
+  };
+  const transport: typeof fetch = async (input, init) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    if (url === plan.before.origins.backend + "/api/v1/health") return new Response("", { status: 401 });
+    assert.equal(url, plan.before.origins.wallet);
+    assert.equal(typeof init?.body, "string");
+    if (typeof init?.body !== "string") return new Response("", { status: 400 });
+    const body: unknown = JSON.parse(init.body);
+    assert.ok(body && typeof body === "object" && "method" in body);
+    assert.ok(body.method === "eth_chainId" || body.method === "eth_getBlockByNumber");
+    return Response.json({ jsonrpc: "2.0", id: 1, result: body.method === "eth_chainId" ? "0x7a69" : plan.before.head });
+  };
+  t.mock.method(globalThis, "fetch", transport);
+  return { host, plan, commands, state: () => phase };
+}
+
+test("actual rollout commands stop the old writers and replace only backend/gateway", async t => {
+  const fake = adapter(t, "prepared");
+  const result = await applyApplication(fake.host, fake.plan, "dpl_Candidate", "dpl_Previous");
+  assert.equal(result.kind, "ok");
+  const command = fake.commands.find(entry => entry.operation === "apply-application-containers");
+  assert.ok(command);
+  assert.match(command.body, /stop --timeout 90 gateway backend/);
+  assert.match(command.body, /up -d --no-deps --no-build --pull never --force-recreate --wait --wait-timeout 300 backend/);
+  assert.match(command.body, /up -d --no-deps --no-build --pull never --force-recreate gateway/);
+  assert.doesNotMatch(command.body, /(?:up|stop)[^\n]* anvil| down |bootstrap|populate|docker build|volume rm/);
+  assert.ok(command.body.indexOf("stop --timeout") < command.body.indexOf("up -d"));
+  assert.match(command.body, /ENV=STAGING APP_ENV=stage/);
+  assert.match(command.body, /dpl_Previous,dpl_Candidate/);
 });
 
-test("missing staging configuration never falls back to available development configuration", t => {
-  const f = fixture(t);
-  rmSync(path.join(f.root, "env", "stage", "compose.env"));
-  mkdirSync(path.join(f.root, "env", "dev"));
-  writeFileSync(path.join(f.root, "env", "dev", "compose.env"), "APP_ENV=dev\n");
-  assert.notEqual(f.run().status, 0);
-  assert.equal(existsSync(f.calls), false);
-  assert.equal(readlinkSync(path.join(f.root, "current")), f.prior);
+test("actual rollback restores pinned previous containers before marking rollback complete", async t => {
+  const fake = adapter(t, "applied");
+  const result = await restoreApplications(fake.host, fake.plan);
+  assert.equal(result.kind, "ok");
+  assert.equal(fake.state(), "rolled-back");
+  const command = fake.commands.find(entry => entry.operation === "restore-previous-containers");
+  assert.ok(command);
+  assert.match(command.body, /previous\.compose\.json/);
+  assert.match(command.body, /previous\.gateway\.env/);
+  assert.match(command.body, /up -d --no-deps --no-build --pull never --force-recreate --wait --wait-timeout 300 backend/);
+  assert.ok(command.body.indexOf('test "$current"') < command.body.indexOf("stop --timeout"));
+  assert.ok(command.body.indexOf("up -d") < command.body.indexOf("current.rollback-"));
+  assert.doesNotMatch(command.body, /(?:up|stop)[^\n]* anvil| down |bootstrap|populate|volume rm/);
+  assert.equal(fake.commands.at(-1)?.operation, "record-rollback");
+});
+
+test("a failure before application replacement retires the lease without touching containers", async t => {
+  const fake = adapter(t, "preparing");
+  assert.equal((await restoreApplications(fake.host, fake.plan)).kind, "ok");
+  assert.equal(fake.state(), "rolled-back");
+  assert.deepEqual(fake.commands.map(entry => entry.operation), ["release-phase", "retire-unapplied-release"]);
 });

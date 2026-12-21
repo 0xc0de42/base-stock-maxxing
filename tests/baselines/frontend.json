@@ -46,11 +46,19 @@
     "local-approval-repair.test",
     "navigation.test",
     "nested-interface.test",
+    "preview-runtime.test",
     "v6-concurrency.test",
     "v6-receipt-nonce.test",
     "vault-fees.test"
   ],
   "cases": [
+    {
+      "file": "asset-data.test",
+      "name": "Discover ticker survives eviction, follows price reversals and only reranks on an accepted anchored refresh",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
     {
       "file": "asset-data.test",
       "name": "a failed continuation after launch retries still requires explicit refresh",
@@ -117,13 +125,6 @@
     {
       "file": "asset-data.test",
       "name": "catalog rejects a different execution chain before publishing rows",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "asset-data.test",
-      "name": "Discover ticker survives eviction, follows price reversals and only reranks on an accepted anchored refresh",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -417,6 +418,27 @@
     },
     {
       "file": "fee-mechanisms.test",
+      "name": "V6 canonicalizes a complete mix and displays the quoted credits without dividing the creator fee again",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "fee-mechanisms.test",
+      "name": "V6 draft storage pressure never substitutes a launch without its identity image",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "fee-mechanisms.test",
+      "name": "V6 preserves a work in progress but malformed draft fees cannot fall back to launch defaults",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "fee-mechanisms.test",
       "name": "a mix maps to the accumulation weight and a creator claim that includes every preview weight",
       "nesting": 0,
       "skip": false,
@@ -486,27 +508,6 @@
       "todo": false
     },
     {
-      "file": "fee-mechanisms.test",
-      "name": "V6 canonicalizes a complete mix and displays the quoted credits without dividing the creator fee again",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "fee-mechanisms.test",
-      "name": "V6 draft storage pressure never substitutes a launch without its identity image",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "fee-mechanisms.test",
-      "name": "V6 preserves a work in progress but malformed draft fees cannot fall back to launch defaults",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
       "file": "index-basket-eligibility.test",
       "name": "an over-limit simulated debit must pass another full round trip at the reduced size",
       "nesting": 0,
@@ -543,6 +544,20 @@
     },
     {
       "file": "live-basket-eligibility.test",
+      "name": "RPC errors are retriable at the same snapshot and explicit refresh invalidates cached results",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-basket-eligibility.test",
+      "name": "V2 requires both a discovered candidate and executor acceptance",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-basket-eligibility.test",
       "name": "cache separates backend and block hash, deduplicates tokens, and limits assessment concurrency",
       "nesting": 0,
       "skip": false,
@@ -563,15 +578,8 @@
       "todo": false
     },
     {
-      "file": "live-basket-eligibility.test",
-      "name": "RPC errors are retriable at the same snapshot and explicit refresh invalidates cached results",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-basket-eligibility.test",
-      "name": "V2 requires both a discovered candidate and executor acceptance",
+      "file": "live-basket-routes.test",
+      "name": "V3 exact-output path reverses both token and fee order",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -612,8 +620,15 @@
       "todo": false
     },
     {
-      "file": "live-basket-routes.test",
-      "name": "V3 exact-output path reverses both token and fee order",
+      "file": "live-catalog.test",
+      "name": "Fusion discovery excludes every external catalog row and retains verified timestamp and venue",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-catalog.test",
+      "name": "Trending includes stock/operator candidates and registry-only Fusion portfolios with identity dedup",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -642,13 +657,6 @@
     {
       "file": "live-catalog.test",
       "name": "expired catalog refresh replaces rankings and refuses repeated cursors",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-catalog.test",
-      "name": "Fusion discovery excludes every external catalog row and retains verified timestamp and venue",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -703,29 +711,8 @@
       "todo": false
     },
     {
-      "file": "live-catalog.test",
-      "name": "Trending includes stock/operator candidates and registry-only Fusion portfolios with identity dedup",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
       "file": "live-clanker-v4.test",
       "name": "Base fork V4 registry and locker identify a WETH-paired constituent",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-clanker-v4.test",
-      "name": "configured V4 paths require executor approval and active liquidity, explicit empty paths stay in-kind",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-clanker-v4.test",
-      "name": "ten legacy picks share bounded browser lookups, reuse discovery hints, and retry failed lookups",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -745,15 +732,22 @@
       "todo": false
     },
     {
-      "file": "live-clanker.test",
-      "name": "An initial suffix-search retry uses a fresh random range; explicit salt and nonce remain fixed",
+      "file": "live-clanker-v4.test",
+      "name": "configured V4 paths require executor approval and active liquidity, explicit empty paths stay in-kind",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-clanker-v4.test",
+      "name": "ten legacy picks share bounded browser lookups, reuse discovery hints, and retry failed lookups",
       "nesting": 0,
       "skip": false,
       "todo": false
     },
     {
       "file": "live-clanker.test",
-      "name": "automatic salt exhaustion gets three distinct ranges and fixed drafts get one attempt",
+      "name": "An initial suffix-search retry uses a fresh random range; explicit salt and nonce remain fixed",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -878,6 +872,13 @@
       "todo": false
     },
     {
+      "file": "live-clanker.test",
+      "name": "automatic salt exhaustion gets three distinct ranges and fixed drafts get one attempt",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
       "file": "live-common.test",
       "name": "a mined revert is terminal while an uncertain receipt remains pending",
       "nesting": 0,
@@ -963,6 +964,13 @@
     },
     {
       "file": "live-constituent-availability.test",
+      "name": "RPC outage never proves absence and same snapshot recovers",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-constituent-availability.test",
       "name": "confirmed absence includes exact address and snapshot; deployed code progresses",
       "nesting": 0,
       "skip": false,
@@ -971,13 +979,6 @@
     {
       "file": "live-constituent-availability.test",
       "name": "mismatched network and hash are distinct; reorg during empty-code read does not prove absence",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-constituent-availability.test",
-      "name": "RPC outage never proves absence and same snapshot recovers",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1033,13 +1034,6 @@
     },
     {
       "file": "live-dual-runtime.test",
-      "name": "a failed native registry cannot produce an empty successful snapshot",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-dual-runtime.test",
       "name": "Base execution requires explicit readiness while imported read-only deployments remain usable",
       "nesting": 0,
       "skip": false,
@@ -1048,6 +1042,13 @@
     {
       "file": "live-dual-runtime.test",
       "name": "Clanker bundles and standalone native manifests share the same validated config",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-dual-runtime.test",
+      "name": "a failed native registry cannot produce an empty successful snapshot",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1187,6 +1188,13 @@
     },
     {
       "file": "live-index-quick-buy.test",
+      "name": "V6 review binds fees, owning deployment, wallet and exact quote before requesting a signer",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index-quick-buy.test",
       "name": "fee vaults require an explicit review before a wallet prompt",
       "nesting": 0,
       "skip": false,
@@ -1214,62 +1222,6 @@
       "todo": false
     },
     {
-      "file": "live-index-quick-buy.test",
-      "name": "V6 review binds fees, owning deployment, wallet and exact quote before requesting a signer",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-index-sizing.test",
-      "name": "a reduction cannot erase a leg or skew a coarse token beyond one basis point",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-index-sizing.test",
-      "name": "a rejected V6 prompt releases the review and a lost approval response blocks every subsequent write",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-index-sizing.test",
-      "name": "creation cannot loosen the cap or reduce the allowance to fit the basket",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-index-sizing.test",
-      "name": "direct seeding stops before signing on a reorg or an outstanding wallet transaction",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-index-sizing.test",
-      "name": "funded creation uses exact-output pricing without the round-trip preview and rejects edited authorizations",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-index-sizing.test",
-      "name": "funded resizing leaves room for rounding without loosening the cap",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-index-sizing.test",
-      "name": "funded review returns the simulated call and gas bound without sending a transaction",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
       "file": "live-index-sizing.test",
       "name": "MUI fails during child sizing with a direct stock or a second leaf",
       "nesting": 0,
@@ -1278,35 +1230,7 @@
     },
     {
       "file": "live-index-sizing.test",
-      "name": "no retry for failed simulations, invalid debits or replaced blocks, and no unlimited retries",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-index-sizing.test",
-      "name": "one micro-USDC over the limit reduces all ten quantities and retries the entire preview",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-index-sizing.test",
-      "name": "the reviewed net mix settles only accumulation and creator claims after protocol fees",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-index-sizing.test",
       "name": "TST spends three micro-USDC too much, then fits exactly with the final fees and calldata",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-index-sizing.test",
-      "name": "two equal leaves are requoted after sizing and only final child fees enter review",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1363,6 +1287,83 @@
     {
       "file": "live-index-sizing.test",
       "name": "V6 requires ordered evidence for shared parent and leaf liquidity on launch, buy, sale and pre-approval recheck",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index-sizing.test",
+      "name": "a reduction cannot erase a leg or skew a coarse token beyond one basis point",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index-sizing.test",
+      "name": "a rejected V6 prompt releases the review and a lost approval response blocks every subsequent write",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index-sizing.test",
+      "name": "creation cannot loosen the cap or reduce the allowance to fit the basket",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index-sizing.test",
+      "name": "direct seeding stops before signing on a reorg or an outstanding wallet transaction",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index-sizing.test",
+      "name": "funded creation uses exact-output pricing without the round-trip preview and rejects edited authorizations",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index-sizing.test",
+      "name": "funded resizing leaves room for rounding without loosening the cap",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index-sizing.test",
+      "name": "funded review returns the simulated call and gas bound without sending a transaction",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index-sizing.test",
+      "name": "no retry for failed simulations, invalid debits or replaced blocks, and no unlimited retries",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index-sizing.test",
+      "name": "one micro-USDC over the limit reduces all ten quantities and retries the entire preview",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index-sizing.test",
+      "name": "the reviewed net mix settles only accumulation and creator claims after protocol fees",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index-sizing.test",
+      "name": "two equal leaves are requoted after sizing and only final child fees enter review",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1600,6 +1601,13 @@
     },
     {
       "file": "live-portfolio-images.test",
+      "name": "H0 carries registered images to both portfolios without cross-chain or same-symbol leakage",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-portfolio-images.test",
       "name": "bundled demo artwork resolves on the viewing origin only for local-fork metadata",
       "nesting": 0,
       "skip": false,
@@ -1641,8 +1649,8 @@
       "todo": false
     },
     {
-      "file": "live-portfolio-images.test",
-      "name": "H0 carries registered images to both portfolios without cross-chain or same-symbol leakage",
+      "file": "live-quick-buy-routes.test",
+      "name": "Quick Buy rejects unexpected router code before resolving a route or asking for an approval",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1650,13 +1658,6 @@
     {
       "file": "live-quick-buy-routes.test",
       "name": "an unavailable registered issuance cannot silently fall back to selling pool shares",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-quick-buy-routes.test",
-      "name": "Quick Buy rejects unexpected router code before resolving a route or asking for an approval",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1964,14 +1965,14 @@
     },
     {
       "file": "live-rpc-proxy.test",
-      "name": "invalid input, writes and mixed batches never reach the node",
+      "name": "invalid JSON, malformed envelopes and mismatched batch members fail as 502",
       "nesting": 0,
       "skip": false,
       "todo": false
     },
     {
       "file": "live-rpc-proxy.test",
-      "name": "invalid JSON, malformed envelopes and mismatched batch members fail as 502",
+      "name": "invalid input, writes and mixed batches never reach the node",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -2034,13 +2035,6 @@
     },
     {
       "file": "live-valuation.test",
-      "name": "registered spot prices value in-kind backing and isolate missing constituent marks",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-valuation.test",
       "name": "Spot valuation respects 6/18 decimals, outstanding supply, and only treasury cash belonging to holders",
       "nesting": 0,
       "skip": false,
@@ -2056,6 +2050,20 @@
     {
       "file": "live-valuation.test",
       "name": "Zero outstanding supply has no per-share NAV; reorgs and wrong-chain reads invalidate marks",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-valuation.test",
+      "name": "registered spot prices value in-kind backing and isolate missing constituent marks",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "local-approval-repair.test",
+      "name": "V6 local approval repair checks the factory version and exact route hash before releasing the operation",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -2084,13 +2092,6 @@
     {
       "file": "local-approval-repair.test",
       "name": "sender-wide success requires a null result, empty pool, absent lookups and unchanged nonce and head",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "local-approval-repair.test",
-      "name": "V6 local approval repair checks the factory version and exact route hash before releasing the operation",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -2145,6 +2146,27 @@
       "todo": false
     },
     {
+      "file": "preview-runtime.test",
+      "name": "preview loads fixed populated data without fetching or exposing a wallet provider",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "preview-runtime.test",
+      "name": "preview refuses every portfolio mutation and wallet switch before executing a step",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "preview-runtime.test",
+      "name": "preview snapshots isolate caller mutations and honour an aborted load",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
       "file": "v6-concurrency.test",
       "name": "V6 locks the wallet across steps and destinations before reading the pending nonce",
       "nesting": 0,
@@ -2161,6 +2183,27 @@
     {
       "file": "v6-receipt-nonce.test",
       "name": "an immediately mined V6 approval keeps its actual nonce to recover an identical replacement after a reorg",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "vault-fees.test",
+      "name": "V6 fills omitted legs with zero and derives the exact accumulation percentage from the basket leg",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "vault-fees.test",
+      "name": "V6 refuses unsupported allocations, duplicate legs, incomplete totals and non-integral or invalid weights",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "vault-fees.test",
+      "name": "V6 uses canonical tuple bytes and launch identity across click orders and binds every non-basket change",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -2210,27 +2253,6 @@
     {
       "file": "vault-fees.test",
       "name": "the same selection credits V5 previews to the creator and matches the V6 FeeAllocated seed event",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "vault-fees.test",
-      "name": "V6 fills omitted legs with zero and derives the exact accumulation percentage from the basket leg",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "vault-fees.test",
-      "name": "V6 refuses unsupported allocations, duplicate legs, incomplete totals and non-integral or invalid weights",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "vault-fees.test",
-      "name": "V6 uses canonical tuple bytes and launch identity across click orders and binds every non-basket change",
       "nesting": 0,
       "skip": false,
       "todo": false

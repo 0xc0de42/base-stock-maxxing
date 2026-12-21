@@ -63,6 +63,13 @@
     },
     {
       "file": "ci-fork.test",
+      "name": "native fixture pin uses the runtime schema without changing the execution chain or reviewed block",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "ci-fork.test",
       "name": "native fixture readiness accepts a native manifest and checks canonical app reads",
       "nesting": 0,
       "skip": false,

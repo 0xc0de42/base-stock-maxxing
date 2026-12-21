@@ -20,7 +20,11 @@ export type CheckError = {
 };
 export type VercelBindings = { token: string; orgId: string; projectId: string };
 export type Candidate = { id: string; url: string; sha: string; environment: ReleaseEnvironment; target: "preview" };
-export type CurrentStaging = { id: string; url: string; target: "production" | "preview"; sourceSha: Option<string> };
+export type CurrentStaging = { id: string; url: string; target: "production" | "preview" | "staging"; sourceSha: Option<string> };
+export type DeploymentTargetObservation = {
+  targetType: "missing" | "null" | "string" | "other";
+  targetLabel: "unspecified" | "null" | "production" | "preview" | "staging" | "string-null" | "other";
+};
 export type SafeProject = {
   id: string;
   name: "fusion";
@@ -39,6 +43,17 @@ export type SafeProject = {
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** Emit only an allowlisted provider target label; never echo an unexpected API value. */
+export function deploymentTargetObservation(value: unknown): DeploymentTargetObservation {
+  const target = isRecord(value) ? value.target : undefined;
+  if (target === undefined) return { targetType: "missing", targetLabel: "unspecified" };
+  if (target === null) return { targetType: "null", targetLabel: "null" };
+  if (target === "production" || target === "preview" || target === "staging")
+    return { targetType: "string", targetLabel: target };
+  if (target === "null") return { targetType: "string", targetLabel: "string-null" };
+  return { targetType: typeof target === "string" ? "string" : "other", targetLabel: "other" };
 }
 
 export function readBindings(env: NodeJS.ProcessEnv): Result<VercelBindings, CheckError> {
@@ -144,9 +159,11 @@ export function validateCurrentStaging(
   if (projectId !== bindings.projectId) return err({ code: "VERCEL_DEPLOYMENT_PROJECT_MISMATCH" });
   // Team ownership is established by validateProject and the team-scoped alias/deployment reads.
   if (value.readyState !== "READY") return err({ code: "VERCEL_DEPLOYMENT_NOT_READY" });
-  // A manually assigned staging alias may point to a Preview deployment. Observing it is not a release gate.
+  // The deployment API also documents legacy "staging" targets. Observe that exact
+  // label without claiming that it proves the Preview OIDC contract of new releases.
   let target: CurrentStaging["target"];
   if (value.target === "production") target = "production";
+  else if (value.target === "staging") target = "staging";
   else if (value.target === null || value.target === undefined || value.target === "preview") target = "preview";
   else return err({ code: "VERCEL_DEPLOYMENT_TARGET_MISMATCH" });
   const origin = vercelOrigin(value.url);
@@ -168,6 +185,10 @@ export class VercelReader {
 
   project(): Promise<Result<unknown, CheckError>> {
     return this.get(`/v9/projects/${this.bindings.projectId}`);
+  }
+
+  previewDomains(): Promise<Result<unknown, CheckError>> {
+    return this.get(`/v9/projects/${this.bindings.projectId}/domains`, { target: "preview", limit: "100" });
   }
 
   deployment(idOrUrl: string): Promise<Result<unknown, CheckError>> {

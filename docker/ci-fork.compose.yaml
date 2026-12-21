@@ -21,7 +21,7 @@ x-environment: &environment
   ENV: ${ENV:?required}
   RPC_URL: http://127.0.0.1:18545
   FUSION_DEPLOYMENT_FILE: /fixture/manifest.json
-  FUSION_BASE_FORK_FILE: /app/contracts/config/base-fork.json
+  FUSION_BASE_FORK_FILE: /fixture/base-pin.json
   DEMO_INDEXED_PRESET: "0"
   DEMO_STATE_DIR: /fixture
   FUSION_IDENTITY_DIRECTORY: /app/frontend/.fusion-metadata

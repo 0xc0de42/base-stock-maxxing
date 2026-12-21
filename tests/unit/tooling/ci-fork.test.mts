@@ -1,11 +1,31 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { err, ok } from "@fusion/catalog-contracts";
-import { withDisposableForks } from "../../../scripts/ci/base-fork.mts";
+import { withDisposableForks, writeNativePin } from "../../../scripts/ci/base-fork.mts";
+import { baseFork, parseBasePin } from "../../../packages/fusion-read/src/baseFork.js";
+import pin from "../../../contracts/config/base-fork.json" with { type: "json" };
 import { publicEvidence, redactedDiagnostic } from "../../../scripts/ci/fork-evidence.mts";
 import { nativeReadiness } from "../../../scripts/ci/native-readiness.mts";
 
 const projects = ["fusion-ci-42-1-native", "fusion-ci-42-1-v6"];
+
+test("native fixture pin uses the runtime schema without changing the execution chain or reviewed block", t => {
+  const directory = mkdtempSync(join(tmpdir(), "fusion-ci-native-pin-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const file = join(directory, "base-pin.json");
+  writeNativePin(file);
+  const saved: unknown = JSON.parse(readFileSync(file, "utf8"));
+  assert.deepEqual(parseBasePin(saved), ok({
+    chainId: pin.upstreamChainId, blockNumber: pin.blockNumber, blockHash: pin.blockHash,
+  }));
+  const execution = baseFork(file);
+  assert.equal(execution.chainId, 31337);
+  assert.deepEqual(execution, pin);
+  assert.throws(() => writeNativePin(file), { code: "EEXIST" });
+});
 
 test("fork setup failure still removes both owned projects and preserves the failing phase", async () => {
   const removed: string[] = [];

@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { none, some } from "../../packages/catalog-contracts/src/result.js";
-import { existingAutomationBypass, FUSION_PROJECT_ID, FUSION_TEAM_ID, validateCandidate, validateCurrentStaging, validateProject, vercelOrigin,
+import { deploymentTargetObservation, existingAutomationBypass, FUSION_PROJECT_ID, FUSION_TEAM_ID, validateCandidate, validateCurrentStaging, validateProject, vercelOrigin,
   type VercelBindings } from "../../scripts/ci/vercel-api.mjs";
 import { automationHeaders, probeStagingHttp, stagingChain, stagingConfiguration, stagingHealth } from "../../scripts/ci/vercel-staging-http.mjs";
+import { deploymentReference, githubReleaseContext, rollbackAction, stagingEnvironment, validateFunctionRuntime,
+  validatePreviewDomains, validatePreviewEnvironment } from "../../scripts/ci/vercel-deployment-policy.mjs";
 
 const bindings: VercelBindings = { projectId: FUSION_PROJECT_ID, orgId: FUSION_TEAM_ID, token: "test-only-api-token" };
 const sha = "a".repeat(40);
@@ -92,6 +94,26 @@ test("current staging observes production or Preview while new releases require 
   assert.equal(validateCandidate({ ...deployment, target: "production" }, currentBindings, sha, "STAGING").kind, "error");
 });
 
+test("legacy staging targets can be observed without making them valid Preview release candidates", () => {
+  const legacy = { ...deployment, target: "staging" };
+  const result = validateCurrentStaging(legacy, bindings, deployment.id);
+  assert.equal(result.kind, "ok");
+  if (result.kind === "ok") assert.equal(result.value.target, "staging");
+  assert.equal(validateCandidate(legacy, bindings, sha, "STAGING").kind, "error");
+  assert.equal(validateCandidate(legacy, bindings, sha, "PREVIEW").kind, "error");
+});
+
+test("target diagnostics distinguish JSON null from strings without exposing unknown provider data", () => {
+  assert.deepEqual(deploymentTargetObservation({ target: null }), { targetType: "null", targetLabel: "null" });
+  assert.deepEqual(deploymentTargetObservation({ target: "null" }), { targetType: "string", targetLabel: "string-null" });
+  assert.deepEqual(deploymentTargetObservation({ target: "staging" }), { targetType: "string", targetLabel: "staging" });
+  assert.deepEqual(deploymentTargetObservation({}), { targetType: "missing", targetLabel: "unspecified" });
+  const unexpected = { target: "do-not-echo-provider-data" };
+  assert.deepEqual(deploymentTargetObservation(unexpected), { targetType: "string", targetLabel: "other" });
+  assert.equal(JSON.stringify(deploymentTargetObservation(unexpected)).includes("do-not-echo"), false);
+  assert.equal(validateCurrentStaging({ ...deployment, target: "null" }, bindings, deployment.id).kind, "error");
+});
+
 test("a current baseline reports only a complete API-provided source SHA and rejects conflicting metadata", () => {
   const currentBindings = { ...bindings, orgId: FUSION_TEAM_ID };
   const manual = { ...deployment, meta: undefined, gitSource: undefined };
@@ -159,4 +181,62 @@ test("HTTP diagnostic failures identify the component and status without returni
   assert.deepEqual(result, { kind: "error", error: { code: "STAGING_HTTP_FAILED", status: 403, stage: "http-health" } });
   assert.equal(calls, 2);
   assert.equal(JSON.stringify(result).includes(automationSecret), false);
+});
+
+test("staging frontend bindings accept only three distinct HTTPS origins and contain no upstream credential", () => {
+  const result = stagingEnvironment("https://backend.trycloudflare.com", "https://wallet.trycloudflare.com");
+  assert.equal(result.kind, "ok");
+  if (result.kind === "ok") {
+    assert.equal(result.value.APP_ENV, "stage");
+    assert.equal(result.value.ENV, "STAGING");
+    assert.equal(result.value.PUBLIC_APP_ORIGIN, "https://fusion-stg.vercel.app");
+    assert.equal(result.value.BACKEND_AUTH_MODE, "oidc");
+    assert.equal(result.value.RPC_URL, undefined);
+    assert.equal(result.value.BACKEND_SERVICE_TOKEN, undefined);
+  }
+  for (const backend of ["http://backend.example", "https://127.0.0.1", "https://backend.example/?key=sensitive",
+    "https://user:password@backend.example", "https://wallet.trycloudflare.com", "https://fusion-stg.vercel.app"])
+    assert.equal(stagingEnvironment(backend, "https://wallet.trycloudflare.com").kind, "error");
+});
+
+test("legacy Preview variables fail without exposing their values; Production-only variables are not used", () => {
+  const forbidden = { key: "RPC_URL", value: "https://private.example/?key=do-not-log", target: ["preview"] };
+  const result = validatePreviewEnvironment({ env: [forbidden] });
+  assert.equal(result.kind, "error");
+  assert.equal(JSON.stringify(result).includes("do-not-log"), false);
+  assert.equal(validatePreviewEnvironment({ env: [{ ...forbidden, target: ["production"] }] }).kind, "ok");
+  assert.equal(validatePreviewEnvironment({ env: [{ key: "EXPECTED_CHAIN_ID", value: "31337", target: ["preview"] }] }).kind, "ok");
+});
+
+test("staging mutation requires the exact master push context and repository", () => {
+  const context = { GITHUB_ACTIONS: "true", GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/heads/master",
+    GITHUB_SHA: sha, GITHUB_REPOSITORY: "0xc0de42/base-stock-maxxing" };
+  assert.equal(githubReleaseContext(context, sha).kind, "ok");
+  for (const changed of [{ GITHUB_EVENT_NAME: "pull_request" }, { GITHUB_REF: "refs/heads/feat/example" },
+    { GITHUB_SHA: "b".repeat(40) }, { GITHUB_REPOSITORY: "other/base-stock-maxxing" }, { GITHUB_ACTIONS: undefined }])
+    assert.equal(githubReleaseContext({ ...context, ...changed }, sha).kind, "error");
+});
+
+test("candidate output parsing accepts CLI URL and JSON formats without trusting arbitrary origins", () => {
+  assert.deepEqual(deploymentReference(`${origin}\n`), { kind: "ok", value: origin });
+  assert.deepEqual(deploymentReference(JSON.stringify({ id: "dpl_example", url: origin })), { kind: "ok", value: "dpl_example" });
+  assert.deepEqual(deploymentReference(JSON.stringify({ deployment: { url: origin } })), { kind: "ok", value: origin });
+  for (const output of ["https://unrelated.example", JSON.stringify({ url: `${origin}/?token=secret` }), "provider diagnostic\n" + origin])
+    assert.equal(deploymentReference(output).kind, "error");
+});
+
+test("rollback restores only this candidate and never overwrites a third-party alias handover", () => {
+  assert.deepEqual(rollbackAction("dpl_candidate", "dpl_candidate", "dpl_previous"), { kind: "ok", value: "restore" });
+  assert.deepEqual(rollbackAction("dpl_previous", "dpl_candidate", "dpl_previous"), { kind: "ok", value: "already-previous" });
+  assert.equal(rollbackAction("dpl_other", "dpl_candidate", "dpl_previous").kind, "error");
+  assert.equal(rollbackAction("dpl_candidate", "dpl_candidate", "dpl_candidate").kind, "error");
+});
+
+test("prebuilt runtime and automatic domain checks prevent incompatible or prematurely activated candidates", () => {
+  assert.equal(validateFunctionRuntime({ runtime: "nodejs22.x" }).kind, "ok");
+  for (const runtime of ["nodejs26.x", "edge", undefined])
+    assert.equal(validateFunctionRuntime({ runtime }).kind, "error");
+  assert.equal(validatePreviewDomains({ domains: [], pagination: { next: null } }).kind, "ok");
+  assert.equal(validatePreviewDomains({ domains: [{ name: "fusion-stg.vercel.app", projectId: FUSION_PROJECT_ID }], pagination: { next: null } }).kind, "error");
+  assert.equal(validatePreviewDomains({ domains: [], pagination: { next: 123 } }).kind, "error");
 });

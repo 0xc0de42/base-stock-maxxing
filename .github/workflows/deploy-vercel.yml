@@ -1,0 +1,83 @@
+name: Build Vercel staging candidate
+
+on:
+  workflow_call:
+    inputs:
+      source_sha:
+        description: Exact validated master commit
+        required: true
+        type: string
+      backend_origin:
+        description: Authenticated HTTPS gateway origin from the AWS handoff
+        required: true
+        type: string
+      wallet_rpc_origin:
+        description: HTTPS restricted wallet RPC origin from the AWS handoff
+        required: true
+        type: string
+    secrets:
+      VERCEL_TOKEN:
+        required: true
+    outputs:
+      candidate_id:
+        value: ${{ jobs.candidate.outputs.candidate_id }}
+      candidate_url:
+        value: ${{ jobs.candidate.outputs.candidate_url }}
+      previous_id:
+        value: ${{ jobs.candidate.outputs.previous_id }}
+      source_sha:
+        value: ${{ jobs.candidate.outputs.source_sha }}
+
+permissions:
+  contents: read
+
+jobs:
+  candidate:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    environment: staging
+    outputs:
+      candidate_id: ${{ steps.candidate.outputs.candidate_id }}
+      candidate_url: ${{ steps.candidate.outputs.candidate_url }}
+      previous_id: ${{ steps.candidate.outputs.previous_id }}
+      source_sha: ${{ steps.candidate.outputs.source_sha }}
+    steps:
+      - name: Require the validated master revision
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+        run: |
+          [[ "$SOURCE_SHA" =~ ^[a-f0-9]{40}$ ]]
+          test "$SOURCE_SHA" = "$GITHUB_SHA"
+          test "$GITHUB_REPOSITORY" = "0xc0de42/base-stock-maxxing"
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ inputs.source_sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            frontend/package-lock.json
+      - name: Install tooling before exposing deployment credentials
+        run: |
+          npm ci
+          npm install --global --no-audit --no-fund vercel@69.6.0
+      - name: Build and upload the immutable staging candidate on GitHub
+        id: candidate
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          FUSION_BACKEND_ORIGIN: ${{ inputs.backend_origin }}
+          FUSION_WALLET_RPC_ORIGIN: ${{ inputs.wallet_rpc_origin }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: team_zlrJWICwg8sZmHkIMwlk5hKt
+          VERCEL_PROJECT_ID: prj_6tdL8I7iKYXqXnfEOxu42k1k0SWp
+          VERCEL_TELEMETRY_DISABLED: '1'
+        run: |
+          set +x
+          unset DEBUG VERCEL_TELEMETRY_DEBUG
+          node --import ./scripts/register.mjs scripts/ci/vercel-deploy.mts candidate "$SOURCE_SHA"
+      # The AWS coordinator authorizes [previous,candidate] before invoking the
+      # activate helper in its rollout job. No stable alias is assigned here.

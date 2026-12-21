@@ -93,11 +93,12 @@ remains unverified until a trusted master deployment runs.
 
 The live application is still the
 [manual staging deployment](MANUAL-STAGING.md). Its source,
-`feat/split-dev-stage@d1adc1a`, is now integrated with the CI changes, preserving
-the refactor's renamed modules and both branches' regression tests. This branch's
-original `deploy-lightsail.yml` is not yet the completed coordinated deployment
-workflow: host binding, candidate handover and container rollback are being
-integrated before it can replace the manual release.
+`feat/split-dev-stage@d1adc1a`, is integrated with the CI changes, preserving
+the refactor's renamed modules and both branches' regression tests. The staging
+workflow publishes the validated image artifact, captures the current host
+contract, builds a matching Vercel candidate, and coordinates container and
+frontend handover. The first actual master-triggered release is still pending;
+the presence of deployment code is not evidence that it has run successfully.
 
 Do not merge an incomplete release workflow merely because unrelated unit
 tests pass. Do not substitute the older combined demo image for the running
@@ -115,25 +116,38 @@ The required runtime boundary is:
 
 - Vercel hosts the frontend at `fusion-stg.vercel.app`.
 - Lightsail hosts Anvil, backend and authenticated gateway together.
-- `ENV=STAGING` selects the remote environment. `APP_ENV=stage` remains an
-  explicit compatibility binding until the split runtime's resolver is integrated.
+- `ENV=STAGING` selects the remote environment. Deployment tooling derives the
+  internal `APP_ENV=stage` compatibility binding; the operator does not choose a
+  second environment. Preflight also recognizes the existing manual containers
+  that predate `ENV` forwarding. New application containers must receive it.
 - Existing chain, catalog and cache volumes persist through releases. A release
   never performs initial funding, fresh bootstrap, state reset or migration.
-- Temporary HTTPS tunnels require reconciliation if their network namespace or
-  URLs change. Vercel bindings must match the resulting reachable endpoints.
+- Normal application releases retain the running Anvil and tunnel containers,
+  including their process identity and network namespace. Preflight verifies the
+  saved HTTPS origins against the local chain before any application mutation.
+  Temporary tunnel URL changes remain a separate ingress recovery operation.
 - The gateway authorizes exact Vercel deployment IDs. Keep the current ID
   authorized while verifying a candidate, then promote only that verified
   candidate to the stable alias.
-- A failed rollout must be surfaced. Retaining a symlink alone does not restore
-  containers already replaced by Compose; container rollback and health checks
-  need explicit implementation and evidence.
+- A failed rollout restores the prior frontend alias and actual application
+  containers from their recorded immutable images and rendered configuration.
+  Host phase records support recovery after an interrupted runner. Anvil and
+  its volumes are never restored, reset, or upgraded by an application release.
+
+The coordinator checks that the fork generation and pin are unchanged, the
+previous canonical block is still present, and the head has not gone backwards.
+It records Anvil's binary and image identity and verifies that Anvil and both
+tunnels retained their container IDs, start times and restart counters. Backend
+and gateway are the only services recreated. The old Vercel deployment remains
+authorized during handover; finalization authorizes only the verified candidate.
+The release pointer advances only after final stable-alias verification.
 
 The Vercel helper modules validate candidate project, commit, target and metadata;
 preserve and verify the current alias; and perform HTTP plus desktop/mobile
 smoke checks with origin-scoped automation access. Their existence does not
-establish that a candidate has been published or promoted. The initial
-implementation runs their regression tests; release workflow wiring and actual
-deployment remain separate verification steps. During this implementation PR,
+establish that a candidate has been published or assigned to the stable alias.
+Regression checks and actual deployment remain separate verification steps.
+During this implementation PR,
 a temporary read-only `Current staging baseline` job checks the existing stable
 alias and its HTTP/desktop/mobile behavior. It confirms the alias did not change
 during the check and explicitly does not attest that deployment's source commit.

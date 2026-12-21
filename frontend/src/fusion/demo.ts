@@ -569,8 +569,7 @@ export interface DemoIndexSpec {
   vaultGrowth: number;
 }
 
-export function buildDemoChain(): DemoChain {
-  const now = nowSeconds();
+export function buildDemoChain(now = nowSeconds()): DemoChain {
   const usd = demoAddr(0x55d3);
   const maxSupply = wei(10_000_000);
   const assets: Record<string, AssetInfo> = {};
@@ -1580,3 +1579,4 @@ export async function demoImageUpload(file: File): Promise<string> {
     reader.readAsDataURL(file);
   });
 }
+

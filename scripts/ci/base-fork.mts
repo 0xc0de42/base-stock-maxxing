@@ -8,6 +8,7 @@ import { FetchRequest, JsonRpcProvider } from "ethers";
 import { z } from "zod";
 import { err, ok, type Result } from "@fusion/catalog-contracts";
 import pin from "../../contracts/config/base-fork.json" with { type: "json" };
+import { parseBasePin } from "../../packages/fusion-read/src/baseFork.js";
 import { prepareBaseAnvil } from "../demo/base-anvil.cts";
 import { publicEvidence, redactedDiagnostic, type PublicEvidence } from "./fork-evidence.mts";
 
@@ -17,6 +18,13 @@ const ids = "W1 T1 M1 W2 W3 T2 T3 M2 M3 L1 L2 L3 L4 I1 I2 I3 N1 N2 N3 R1 R2 R3 S
 const hash = z.string().regex(/^0x[0-9a-f]{64}$/i);
 const address = z.string().regex(/^0x[0-9a-f]{40}$/i);
 const fail = (phase: string, code: string): Check => err({ phase, code });
+
+/** Runtime pin files identify upstream Base, while the execution config stays chain 31337. */
+export function writeNativePin(file: string): void {
+  const runtime = parseBasePin({ chainId: pin.upstreamChainId, blockNumber: pin.blockNumber, blockHash: pin.blockHash });
+  if (runtime.kind === "error") throw new Error("INVALID_CI_BASE_PIN");
+  writeFileSync(file, JSON.stringify(runtime.value, null, 2) + "\n", { flag: "wx", mode: 0o600 });
+}
 
 /** Attempt both project removals after any setup, test, or cleanup failure. */
 export async function withDisposableForks(
@@ -143,6 +151,7 @@ async function main() {
   const caseDir = resolve(privateDir, "cases");
   const safeDir = resolve("test-results/base-fork-evidence");
   const manifest = resolve(nativeDir, "manifest.json");
+  const nativePin = resolve(nativeDir, "base-pin.json");
   const v6Dir = resolve("test-results/v6-browser");
   if (existsSync(privateDir) || existsSync(safeDir) || existsSync(v6Dir)) {
     console.error("FRESH_RUNNER_CHECKOUT_REQUIRED");
@@ -152,12 +161,13 @@ async function main() {
   mkdirSync(nativeDir, { recursive: true, mode: 0o700 });
   mkdirSync(caseDir, { recursive: true, mode: 0o700 });
   mkdirSync(safeDir, { recursive: true, mode: 0o700 });
+  writeNativePin(nativePin);
   const env: NodeJS.ProcessEnv = {
     ...parseEnv(readFileSync(".env.example", "utf8")), ...process.env,
     ENV: "STAGING", BASE_FORK_UPSTREAM_RPC_URL: upstream,
     COMPOSE_PROJECT_NAME: nativeProject, FUSION_CI_FIXTURE_DIR: nativeDir,
     RPC_URL: "http://127.0.0.1:18545", FRONTEND_URL: "http://127.0.0.1:3102",
-    FUSION_BASE_FORK_FILE: resolve("contracts/config/base-fork.json"),
+    FUSION_BASE_FORK_FILE: nativePin,
     FUSION_DEPLOYMENT_FILE: manifest,
     PATH: resolve(".demo-local/base-foundry") + ":" + (process.env.PATH ?? ""),
     QA_EVIDENCE_DIR: caseDir, QA_CASE_TIMEOUT_MS: "600000",

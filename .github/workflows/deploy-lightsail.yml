@@ -1,17 +1,23 @@
-name: Deploy Lightsail
+name: Deploy staging
+
 on:
   workflow_call:
+
 permissions:
   contents: read
+
 env:
-  # DEV is local-only; CI and releases select the staging application profile.
   ENV: STAGING
+  # Internal split-runtime compatibility; ENV is the operator selector.
   APP_ENV: stage
+
 concurrency:
-  group: lightsail-staging
+  group: fusion-staging-release
   cancel-in-progress: false
+
 jobs:
   publish:
+    name: Publish validated image
     if: github.event_name == 'push' && github.ref == 'refs/heads/master'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -21,120 +27,192 @@ jobs:
     outputs:
       image: ${{ steps.publish.outputs.image }}
     steps:
-      - uses: actions/checkout@v4
-      - name: Require the integrated split runtime and deployment runner
-        env:
-          DEPLOY_RUNNER: ${{ vars.LIGHTSAIL_DEPLOY_RUNNER }}
-        run: |
-          test -n "$DEPLOY_RUNNER" || { echo 'Set LIGHTSAIL_DEPLOY_RUNNER to a runner with an allowed fixed SSH source IP.'; exit 1; }
-          for file in deploy/compose.yaml deploy/compose.stage.yaml; do
-            test -f "$file" || { echo "Missing $file: integrate the split runtime before deploying."; exit 1; }
-          done
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
         with:
           name: release-image
-          path: ${{ runner.temp }}
-      - name: Verify the exact built image includes the gateway
+          path: ${{ runner.temp }}/release-image
+      - name: Load the image already built by the release gate
         run: |
-          docker load --input "$RUNNER_TEMP/release-image.tar"
-          docker run --rm --entrypoint test "fusion-release:$GITHUB_SHA" -f /app/backend/dist/gateway.cjs
-      - uses: docker/login-action@v3
+          test "$GITHUB_REPOSITORY" = 0xc0de42/base-stock-maxxing
+          [[ "$GITHUB_SHA" =~ ^[a-f0-9]{40}$ ]]
+          docker load --input "$RUNNER_TEMP/release-image/release-image.tar"
+          test "$(docker image inspect "fusion-release:$GITHUB_SHA" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')" = "$GITHUB_SHA"
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Publish by commit and resolve immutable digest
+      - name: Push by commit and select the immutable registry digest
         id: publish
         run: |
-          repository="ghcr.io/${GITHUB_REPOSITORY,,}"
-          image="$repository:$GITHUB_SHA"
-          docker tag "fusion-release:$GITHUB_SHA" "$image"
-          docker push "$image"
-          digest=$(docker image inspect "$image" --format '{{index .RepoDigests 0}}')
-          [[ "$digest" == "$repository"@sha256:* ]]
-          echo "image=$digest" >> "$GITHUB_OUTPUT"
-  rollout:
+          repository=ghcr.io/0xc0de42/base-stock-maxxing
+          docker tag "fusion-release:$GITHUB_SHA" "$repository:$GITHUB_SHA"
+          docker push "$repository:$GITHUB_SHA"
+          digest=$(docker image inspect "$repository:$GITHUB_SHA" --format '{{index .RepoDigests 0}}')
+          [[ "$digest" =~ ^ghcr\.io/0xc0de42/base-stock-maxxing@sha256:[a-f0-9]{64}$ ]]
+          printf 'image=%s\n' "$digest" >> "$GITHUB_OUTPUT"
+
+  preflight:
+    name: Capture the running staging contract
     needs: publish
-    # Repository variable: a runner label with a fixed source IP in ssh_cidrs.
-    # This runner must be separate from the staging host.
-    runs-on: ${{ vars.LIGHTSAIL_DEPLOY_RUNNER || 'ubuntu-24.04' }}
-    environment: staging
-    timeout-minutes: 20
-    env:
-      SSH_HOST: ${{ vars.LIGHTSAIL_HOST }}
-      SSH_USER: ${{ vars.LIGHTSAIL_USER }}
-      RELEASE_IMAGE: ${{ needs.publish.outputs.image }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    # No GitHub environment: the AWS trust accepts the master ref subject.
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      backend_origin: ${{ steps.handoff.outputs.backend_origin }}
+      wallet_rpc_origin: ${{ steps.handoff.outputs.wallet_rpc_origin }}
+      source_sha: ${{ steps.handoff.outputs.source_sha }}
     steps:
-      - uses: actions/checkout@v4
-      - name: Prepare pinned SSH identity
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - name: Install locked tooling before obtaining deployment credentials
+        run: npm ci
+      - uses: aws-actions/configure-aws-credentials@61815dcd50bd041e203e49132bacad1fd04d2708 # v5
+        with:
+          role-to-assume: arn:aws:iam::982030430321:role/fusion-staging-github-deploy
+          role-session-name: fusion-preflight-${{ github.run_id }}-${{ github.run_attempt }}
+          aws-region: ap-northeast-1
+          allowed-account-ids: 982030430321
+          role-duration-seconds: 900
+          unset-current-credentials: true
+      - name: Open temporary runner-only SSH access
+        id: access
+        run: |
+          node --import ./scripts/register.mjs scripts/deploy/lightsail-access.mts open \
+            --region ap-northeast-1 --instance fusion-staging-tokyo \
+            --state-dir "$RUNNER_TEMP/fusion-access-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+      - name: Inspect fork state, existing tunnel bindings and rollback prerequisites
+        id: handoff
         env:
-          SSH_KEY: ${{ secrets.LIGHTSAIL_SSH_KEY }}
-          KNOWN_HOSTS: ${{ secrets.LIGHTSAIL_KNOWN_HOSTS }}
+          RELEASE_IMAGE: ${{ needs.publish.outputs.image }}
         run: |
-          : "${SSH_HOST:?Set staging variable LIGHTSAIL_HOST from Terraform backend.public_ip}"
-          : "${SSH_USER:?Set staging variable LIGHTSAIL_USER from Terraform backend.username}"
-          : "${SSH_KEY:?Set staging secret LIGHTSAIL_SSH_KEY}"
-          : "${KNOWN_HOSTS:?Set staging secret LIGHTSAIL_KNOWN_HOSTS}"
-          [[ "$SSH_HOST" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ ]]
-          [[ "$SSH_USER" =~ ^[a-z_][a-z0-9_-]*$ ]]
-          test -n "$SSH_KEY" && test -n "$KNOWN_HOSTS"
-          install -m 700 -d "$RUNNER_TEMP/lightsail-ssh"
-          printf '%s\n' "$SSH_KEY" > "$RUNNER_TEMP/lightsail-ssh/key"
-          printf '%s\n' "$KNOWN_HOSTS" > "$RUNNER_TEMP/lightsail-ssh/known_hosts"
-          chmod 600 "$RUNNER_TEMP/lightsail-ssh/"*
-          cat > "$RUNNER_TEMP/lightsail-ssh/config" <<EOF
-          Host lightsail-release
-            HostName $SSH_HOST
-            User $SSH_USER
-            IdentityFile $RUNNER_TEMP/lightsail-ssh/key
-            UserKnownHostsFile $RUNNER_TEMP/lightsail-ssh/known_hosts
-            StrictHostKeyChecking yes
-            IdentitiesOnly yes
-            BatchMode yes
-            ConnectTimeout 15
-          EOF
-      - name: Transfer the matching Compose definitions
+          FUSION_SSH_CONFIG="$RUNNER_TEMP/fusion-access-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT/ssh_config" \
+            node --import ./scripts/register.mjs scripts/deploy/staging-release.mts preflight \
+            "$RUNNER_TEMP/fusion-handoff/handoff.json"
+      - name: Close temporary SSH access
+        if: always() && (steps.access.outcome == 'success' || steps.access.outcome == 'failure' || steps.access.outcome == 'cancelled')
         run: |
-          [[ "$GITHUB_SHA" =~ ^[a-f0-9]{40}$ ]]
-          ssh -F "$RUNNER_TEMP/lightsail-ssh/config" lightsail-release \
-            "mkdir -p /opt/base-stock/releases/$GITHUB_SHA/deploy"
-          scp -F "$RUNNER_TEMP/lightsail-ssh/config" \
-            deploy/compose.yaml deploy/compose.stage.yaml \
-            "lightsail-release:/opt/base-stock/releases/$GITHUB_SHA/deploy/"
-      - name: Roll out the immutable image and verify backend readiness
+          node --import ./scripts/register.mjs scripts/deploy/lightsail-access.mts close \
+            --region ap-northeast-1 --instance fusion-staging-tokyo \
+            --state-dir "$RUNNER_TEMP/fusion-access-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: staging-handoff-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/fusion-handoff/handoff.json
+          retention-days: 7
+          if-no-files-found: error
+
+  frontend:
+    name: Build the matching Vercel candidate
+    needs: preflight
+    uses: ./.github/workflows/deploy-vercel.yml
+    with:
+      source_sha: ${{ needs.preflight.outputs.source_sha }}
+      backend_origin: ${{ needs.preflight.outputs.backend_origin }}
+      wallet_rpc_origin: ${{ needs.preflight.outputs.wallet_rpc_origin }}
+    secrets: inherit
+
+  rollout:
+    name: Activate and verify staging
+    needs: [publish, preflight, frontend]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    # Master-only OIDC trust requires no GitHub environment on this job.
+    permissions:
+      contents: read
+      packages: read
+      id-token: write
+    env:
+      RELEASE_IMAGE: ${{ needs.publish.outputs.image }}
+      CANDIDATE_ID: ${{ needs.frontend.outputs.candidate_id }}
+      PREVIOUS_ID: ${{ needs.frontend.outputs.previous_id }}
+      VERCEL_ORG_ID: team_zlrJWICwg8sZmHkIMwlk5hKt
+      VERCEL_PROJECT_ID: prj_6tdL8I7iKYXqXnfEOxu42k1k0SWp
+      VERCEL_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - name: Install rollout and browser tooling before obtaining vendor credentials
         run: |
-          [[ "$RELEASE_IMAGE" =~ ^ghcr.io/[a-z0-9._/-]+@sha256:[a-f0-9]{64}$ ]]
-          ssh -F "$RUNNER_TEMP/lightsail-ssh/config" lightsail-release \
-            "bash -s -- '$GITHUB_SHA' '$RELEASE_IMAGE'" <<'REMOTE'
+          npm ci
+          npm install --global --no-audit --no-fund vercel@69.6.0
+          npx --no-install playwright install --with-deps chromium
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
+        with:
+          name: staging-handoff-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/fusion-handoff
+      - uses: aws-actions/configure-aws-credentials@61815dcd50bd041e203e49132bacad1fd04d2708 # v5
+        with:
+          role-to-assume: arn:aws:iam::982030430321:role/fusion-staging-github-deploy
+          role-session-name: fusion-release-${{ github.run_id }}-${{ github.run_attempt }}
+          aws-region: ap-northeast-1
+          allowed-account-ids: 982030430321
+          role-duration-seconds: 3600
+          unset-current-credentials: true
+      - name: Open temporary runner-only SSH access
+        id: access
+        run: |
+          node --import ./scripts/register.mjs scripts/deploy/lightsail-access.mts open \
+            --region ap-northeast-1 --instance fusion-staging-tokyo \
+            --state-dir "$RUNNER_TEMP/fusion-access-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+      - name: Replace application containers, activate frontend and verify the release
+        id: release
+        timeout-minutes: 35
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: |
           set -euo pipefail
-          revision=$1
-          export SPLIT_IMAGE=$2
-          root=${LIGHTSAIL_ROOT:-/opt/base-stock}
-          export ENV=STAGING
-          export APP_ENV=stage
-          release="$root/releases/$revision"
-          exec 9>"$root/deployment.lock"
-          flock -n 9 || { echo 'Another host deployment is in progress.'; exit 1; }
-          test -f "$root/env/stage/compose.env"
-          test -x "$root/bin/anvil"
-          # First-time funding, bootstrap and state migration are separate operations.
-          docker volume inspect fusion-lightsail_chain fusion-lightsail_catalog >/dev/null
-          ln -sfn "$root/env" "$release/deploy/env"
-          cd "$release/deploy"
-          compose=(docker compose --project-name fusion-lightsail --env-file "$root/env/stage/compose.env" -f compose.yaml -f compose.stage.yaml)
-          "${compose[@]}" config --quiet
-          docker pull "$SPLIT_IMAGE"
-          printf '%s\n' "$SPLIT_IMAGE" > "$release/image"
-          "${compose[@]}" up -d --no-build --wait --wait-timeout 600 anvil backend gateway
-          "${compose[@]}" exec -T backend node /app/scripts/demo/runtime.cts health-backend
-          if test -L "$root/current"; then
-            previous=$(readlink "$root/current")
-            if test "$previous" != "$release"; then
-              ln -sfn "$previous" "$root/previous"
-            fi
-          fi
-          ln -sfn "$release" "$root/current"
-          REMOTE
-      - name: Remove temporary SSH credentials
-        if: always()
-        run: rm -rf "$RUNNER_TEMP/lightsail-ssh"
+          set +x
+          unset DEBUG VERCEL_TELEMETRY_DEBUG
+          mkdir -p "$RUNNER_TEMP/fusion-release-evidence"
+          FUSION_SSH_CONFIG="$RUNNER_TEMP/fusion-access-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT/ssh_config" \
+            node --import ./scripts/register.mjs scripts/deploy/staging-release.mts release \
+            "$RUNNER_TEMP/fusion-handoff/handoff.json" "$CANDIDATE_ID" "$PREVIOUS_ID" \
+            2>&1 | tee "$RUNNER_TEMP/fusion-release-evidence/release.log"
+      - name: Recover any uncommitted frontend and container transaction
+        if: always() && (steps.release.outcome == 'success' || steps.release.outcome == 'failure' || steps.release.outcome == 'cancelled')
+        timeout-minutes: 18
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: |
+          set -euo pipefail
+          set +x
+          unset DEBUG VERCEL_TELEMETRY_DEBUG
+          mkdir -p "$RUNNER_TEMP/fusion-release-evidence"
+          FUSION_SSH_CONFIG="$RUNNER_TEMP/fusion-access-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT/ssh_config" \
+            node --import ./scripts/register.mjs scripts/deploy/staging-release.mts recover \
+            "$RUNNER_TEMP/fusion-handoff/handoff.json" "$CANDIDATE_ID" "$PREVIOUS_ID" \
+            2>&1 | tee "$RUNNER_TEMP/fusion-release-evidence/recovery.log"
+      - name: Close temporary SSH access and remove credentials
+        if: always() && (steps.access.outcome == 'success' || steps.access.outcome == 'failure' || steps.access.outcome == 'cancelled')
+        timeout-minutes: 3
+        run: |
+          node --import ./scripts/register.mjs scripts/deploy/lightsail-access.mts close \
+            --region ap-northeast-1 --instance fusion-staging-tokyo \
+            --state-dir "$RUNNER_TEMP/fusion-access-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+      - name: Preserve the sanitized release and recovery evidence
+        if: always() && (steps.release.outcome == 'success' || steps.release.outcome == 'failure' || steps.release.outcome == 'cancelled')
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: staging-release-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/fusion-release-evidence/
+            ${{ runner.temp }}/fusion-handoff/handoff.json
+          retention-days: 7
+          if-no-files-found: error

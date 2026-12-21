@@ -1,11 +1,123 @@
 # Lightsail staging deployment access
 
-This runbook describes the prepared transport for deploying Fusion staging from
-GitHub-hosted Ubuntu 24.04 runners. As of 21 December 2026, the running AWS release
-was deployed manually; workflow integration and a successful master deployment
-still require verification. The intended pipeline performs container builds,
-validation and browser tests on the runners, then has the Lightsail host pull
-the reviewed release and run its backend, gateway and persistent Anvil fork.
+This runbook describes the staging coordinator and transport implemented in
+`deploy-lightsail.yml`, `staging-release.mts` and `lightsail-access.mts`. All jobs
+use GitHub-hosted Ubuntu 24.04 and Node 22. As of the implementation review on
+21 December 2026, the AWS release is still the manually deployed `d1adc1a`;
+the new workflow's first successful master rollout remains to be demonstrated.
+Container builds, validation, frontend prebuilds and browser checks execute on
+GitHub. The host pulls an immutable image and replaces its application services.
+
+## Coordinated release sequence
+
+The reusable staging workflow runs only after the master push's release gate.
+It has one non-cancelling concurrency group for the entire vendor handover.
+
+1. Download the already-validated `release-image` artifact, verify its OCI commit
+   label, and publish it to GHCR. Every subsequent host command selects the
+   immutable `ghcr.io/0xc0de42/base-stock-maxxing@sha256:...` digest.
+2. Open a short SSH session for read-only preflight. Capture the running Compose
+   project, application images, Anvil and tunnel identities, binary hash, named
+   volumes, runtime generation, fork pin and canonical chain checkpoint. Read
+   only selected non-secret settings from the existing frontend/gateway env
+   files. Check both HTTPS ingress paths and close SSH before the frontend build.
+3. Build and upload a Vercel Preview-target staging candidate on GitHub using
+   those exact service and wallet origins. Its source SHA and Fusion environment
+   metadata must match the release. This job does not move the stable alias.
+4. Open the rollout SSH session and recheck that preflight state is unchanged.
+   Acquire the host transaction lease. Save the previous fully rendered Compose
+   configuration and gateway env privately on the host; pin the actual previous
+   Docker image IDs for rollback. Pull the new digest with the job's short-lived
+   registry credential, verify its OCI SHA, and remove the registry credential.
+5. Stop the old backend and gateway gracefully, authorize exactly the previous
+   and candidate Vercel deployment IDs, then recreate only backend and gateway.
+   Compose uses `--no-deps --no-build --pull never`. Verify the new image IDs,
+   strict staging selectors, preserved runtime and reachable ingress.
+6. Run candidate HTTP/config/read-RPC checks, move `fusion-stg.vercel.app` to the
+   candidate, and run genuine desktop/mobile browser checks at the stable origin.
+7. Restrict the gateway allowlist to the candidate, recreate only gateway, and
+   repeat the exact-alias HTTP/browser checks. Only then update the host release
+   pointer and mark the transaction committed.
+
+The gateway requires Vercel's Preview OIDC identity for staging. This pipeline
+never uses `--prod`, Vercel Production promotion, wildcard deployment IDs, or
+browser-Origin spoofing. The two application profiles remain distinguished by
+Fusion metadata and runtime bindings.
+
+## Persistent runtime and configuration
+
+The project is always `fusion-lightsail`, with existing volumes
+`fusion-lightsail_chain`, `fusion-lightsail_catalog`, and `fusion-lightsail_cache`
+declared external in the release override. A missing or remapped volume is an
+error. No release invokes bootstrap, populate, funding, fork reset, `compose
+down`, image build, or volume deletion on the instance.
+
+Anvil keeps its existing container, image ID and mounted binary. Both tunnel
+containers keep their existing IDs, process start times and shared Anvil network
+namespace. These checks prevent an incidental Anvil upgrade or checkpoint-format
+change. The safe handoff and host ledger explicitly retain the preserved Anvil
+image reference, image ID and binary SHA-256, independently of the new backend
+image. Backend and gateway may be recreated; a restarted Anvil/tunnel or changed
+fork generation causes failure. New blocks are allowed only when the previous
+checkpoint remains canonical.
+
+`ENV=STAGING` is the operator selector. All Compose commands explicitly select
+it and derive the internal compatibility binding `APP_ENV=stage`. A historical
+manual container may have only `APP_ENV=stage`; preflight and rollback accept
+that exact legacy case, while rejecting DEV/PROD or conflicting selectors. The
+new backend and gateway must expose both `ENV=STAGING` and `APP_ENV=stage`.
+
+The coordinator copies the existing release's `deploy/compose.tunnels.yaml`
+into the new release and keeps the actual tunnel containers running. It reads
+the canonical HTTPS origins from `/opt/base-stock/env/stage/frontend.env` and
+verifies the wallet endpoint serves the same checkpoint as the local fork.
+There are no DNS changes. Quick Tunnel addresses are still temporary: if an
+operator or host restart changes them and the stored bindings are stale,
+preflight stops before application mutation. Recover the connector URLs and
+frontend bindings deliberately; this workflow does not guess new ingress or
+restart healthy connectors.
+
+Only one backend writes the catalog at a time. The single-host replacement has
+a bounded service interruption while the backend and gateway restart. Catalog
+and cache contents stay on their existing volumes; application rollback does
+not rewind SQLite files or chain state. Schema-changing releases require an
+explicit compatible migration/rollback design before entering this path.
+
+## Transaction and rollback evidence
+
+Each run/attempt owns `/opt/base-stock/deployment.active` and a unique
+`/opt/base-stock/releases/<full-sha>-<run>-<attempt>` directory. Mutating phases
+also take `deployment.lock`. The durable phase file distinguishes preparation,
+application replacement, gateway finalization, commit and rollback. An active
+lease from another run is never overwritten.
+
+Ordinary failures restore the previous frontend alias, then recreate the actual
+previous backend and gateway images from the private rendered Compose snapshot
+and restore the exact previous allowlist. Rollback checks ownership, the current
+release pointer and preserved container identities before mutation, and verifies
+old image IDs and runtime readiness before marking completion. Keeping a
+symlink alone is not considered rollback. A frontend alias changed by a third
+party is not overwritten silently; recovery reports that conflict.
+
+An `always()` recovery step rechecks the durable phase after a failed, cancelled
+or interrupted coordinator. A committed transaction is not automatically rolled
+back because of a lost final SSH response. Recovery failures remain job failures.
+The job leaves a separate budget for recovery and SSH cleanup; forced runner
+loss can still require the operator recovery described below.
+
+The uploaded handoff contains only explicitly parsed public/runtime metadata:
+commit, image digest, container IDs, selected selectors, mount names, HTTPS
+origins, authorized deployment IDs, public contract manifest, generation and
+checkpoint. Raw Docker inspect output, complete env files, registry login data,
+SSH credentials and rendered Compose documents are never uploaded. The latter
+remain mode-`0600` files inside the private host release directory. Child output
+and caught exceptions are captured privately and reduced to stable error codes.
+
+The meaningful release regressions run on GitHub: state/identity boundary cases,
+failure injection at every coordinator phase, alias-before-container rollback
+ordering, actual host-command generation, and shell syntax checks without live
+vendor access. Passing these tests does not substitute for the first real master
+deployment and its Vercel/SSH/registry evidence.
 
 ## AWS identity
 
@@ -64,10 +176,11 @@ No persistent AWS access key or SSH private-key secret is required.
    `ssh-keyscan` trust, `StrictHostKeyChecking=no` or trust-on-first-use fallback
    is used. Subsequent SSH/SCP commands reuse the local control socket.
 
-Only run this transport after validation and image/frontend artifact creation
-have succeeded. Keep the ingress interval short. The deployment itself uses the
-existing host release script and persistent volumes; the transport does not
-reset the fork, change its state generation or restart its tunnels.
+The first transport session follows validation and image publication and only
+captures the preflight handoff. The second session follows frontend candidate
+creation and carries the coordinated rollout. Each session closes its own
+temporary ingress. The transport does not reset the fork, change its generation
+or restart its tunnels.
 
 ## Certificate validity
 
@@ -112,7 +225,8 @@ before/after checks that every original source remains present.
 
 Use one serialized staging deployment group with `cancel-in-progress: false`.
 An `if: always()` step calls `lightsail-access.mts close` with the same instance,
-region, state directory and run/attempt identity.
+region, state directory and run/attempt identity, including when opening access
+was cancelled after a partial lease creation.
 
 The close command removes only the exact `/32` that this run added. A matching
 rule present before the run is never claimed or removed. It verifies the

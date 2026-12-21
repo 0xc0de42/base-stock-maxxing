@@ -1,6 +1,6 @@
 import { chromium, type Browser, type BrowserContext } from "@playwright/test";
 import { err, ok, some, type Option, type Result } from "../../packages/catalog-contracts/src/result.js";
-import { existingAutomationBypass, readBindings, STAGING_ALIAS, validateCandidate, validateCurrentStaging, validateProject, VercelReader,
+import { deploymentTargetObservation, existingAutomationBypass, readBindings, STAGING_ALIAS, validateCandidate, validateCurrentStaging, validateProject, VercelReader,
   type BrowserCounts, type Candidate, type CheckError, type CheckStage, type CurrentStaging, type VercelBindings } from "./vercel-api.mjs";
 import { automationHeaders, probeStagingHttp, stagingConfiguration } from "./vercel-staging-http.mjs";
 
@@ -25,6 +25,7 @@ async function resolveTarget(
     if (alias.kind === "error") return atStage(alias.error, "alias-before");
     const deployment = await reader.deployment(alias.value.deploymentId);
     if (deployment.kind === "error") return atStage(deployment.error, "deployment-read");
+    console.log(JSON.stringify({ check: "current-staging-target", ...deploymentTargetObservation(deployment.value) }));
     const current = validateCurrentStaging(deployment.value, bindings, alias.value.deploymentId);
     if (current.kind === "error") return atStage(current.error, "deployment-identity");
     return ok({ mode: "current", deployment: current.value });
