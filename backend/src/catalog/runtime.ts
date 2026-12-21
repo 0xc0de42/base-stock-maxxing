@@ -3,8 +3,8 @@ import {indexedFork} from "../assets/indexedFork";
 import { none, type Option, type RouteRequest, type RouteStatus } from "@fusion/catalog-contracts";
 import { openClankerIndex, startClankerWorker, type ClankerReader, type IndexError } from "./indexer";
 import { priorityLaunches } from "./priorityLaunches";
-import { localRouteService } from "./routes/service";
-import { startRouteSweep, type RouteCandidates } from "./routes/sweep";
+import { localRouteService } from "./trading-routes/service";
+import { startRouteSweep, type RouteCandidates } from "./trading-routes/sweep";
 
 export interface IndexedCatalog {
   reader: ClankerReader;

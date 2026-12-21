@@ -1,4 +1,4 @@
-import type { RouteCandidates } from "./routes/sweep";
+import type { RouteCandidates } from "./trading-routes/sweep";
 import { parseCatalogQuery } from "../../../packages/catalog-domain/src/query";
 export { parseCatalogQuery } from "../../../packages/catalog-domain/src/query";
 import { createHash, randomUUID } from "node:crypto";

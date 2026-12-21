@@ -4,7 +4,7 @@ import { setImmediate } from "node:timers/promises";
 import { toBeHex } from "ethers";
 import { err, none, ok, some } from "@fusion/catalog-contracts";
 import { decodeClankerLaunch, openClankerIndex, type IndexError, type IndexResult } from "../../../backend/src/catalog/indexer/index.ts";
-import { startRouteSweep, type RouteReads } from "../../../backend/src/catalog/routes/sweep.ts";
+import { startRouteSweep, type RouteReads } from "../../../backend/src/catalog/trading-routes/sweep.ts";
 import { indexedFork } from "../../../backend/src/assets/indexedFork.ts";
 import receipts from "./fixtures/clanker-logs.json" with { type: "json" };
 

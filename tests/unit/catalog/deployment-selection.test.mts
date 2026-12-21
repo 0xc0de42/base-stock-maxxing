@@ -9,7 +9,7 @@ import { none, ok } from "@fusion/catalog-contracts";
 import { decodeDepositDeployment, loadDepositDeployment, loadReadDeployments } from "../../../backend/src/assets/deployment.ts";
 import { createConfiguredCollection } from "../../../backend/src/assets/configured.ts";
 import { indexedFork } from "../../../backend/src/assets/indexedFork.ts";
-import { localRouteService } from "../../../backend/src/catalog/routes/service.ts";
+import { localRouteService } from "../../../backend/src/catalog/trading-routes/service.ts";
 import { parseIndexDeployment } from "../../../packages/fusion-read/src/indexDeployment.ts";
 import { strategyFixture } from "./fixtures/strategy.mts";
 import { loadApplicationConfiguration } from "../../../frontend/src/fusion/live/server/config.ts";

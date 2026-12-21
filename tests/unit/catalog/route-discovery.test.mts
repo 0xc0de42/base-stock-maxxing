@@ -1,11 +1,11 @@
 import { createAssetLoadServiceV2 } from "../../../backend/src/assets/loadV2.ts";
 import { openClankerIndex } from "../../../backend/src/catalog/indexer/storage.ts";
-import { startRouteSweep } from "../../../backend/src/catalog/routes/sweep.ts";
+import { startRouteSweep } from "../../../backend/src/catalog/trading-routes/sweep.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Interface, ZeroAddress, getAddress, solidityPacked, toBeHex, type JsonRpcProvider } from "ethers";
 import { assetDestinationQuery, decodeAssetLoadHttpResponseV2, err, none, ok, some } from "@fusion/catalog-contracts";
-import { discoverRoute } from "../../../backend/src/catalog/routes/discovery.ts";
+import { discoverRoute } from "../../../backend/src/catalog/trading-routes/discovery.ts";
 import { decodeClankerLaunch } from "../../../backend/src/catalog/indexer/events.ts";
 import { BASE_USDC, BASE_V3_FACTORY, BASKET_WETH, V3_BASKET_QUOTER_ABI, V4_BASKET_QUOTER_ABI } from "../../../packages/fusion-read/src/routeQuotes.ts";
 import { BASE_POOL_MANAGER } from "../../../packages/fusion-read/src/spot.ts";

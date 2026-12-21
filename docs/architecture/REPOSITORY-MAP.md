@@ -1,0 +1,75 @@
+# Repository map
+
+## Runtime ownership
+
+| Location | Responsibility |
+| --- | --- |
+| `backend/src/main.ts` | Dedicated Node service lifecycle and shutdown |
+| `backend/src/startup.ts` | Configuration, deployment, and fork checks |
+| `backend/src/http.ts` | Service construction and HTTP dispatch |
+| `backend/src/assets/` | Asset collection, normalization, loading, snapshots, registry, and history |
+| `backend/src/catalog/` | External catalog providers and catalog queries |
+| `backend/src/catalog/indexer/` | Blockchain event discovery and persistent indexing |
+| `backend/src/catalog/trading-routes/` | Trading path discovery, verification, and background sweeps; these are not HTTP routes |
+| `backend/src/nested/` | Nested basket reads and simulation |
+| `frontend/app/api/` | Next.js server endpoints, including proxies to the dedicated backend |
+| `frontend/src/fusion/live/server/` | Remaining Next.js server configuration, RPC proxy, and transaction adapters |
+| `frontend/src/fusion/index/server/` | Index server operations, including identity persistence |
+| `packages/catalog-contracts/` | Shared wire contracts, runtime validation, `Option`, and `Result` |
+| `packages/catalog-domain/` | Shared domain logic |
+| `packages/fusion-read/` | Chain readers, ABIs, deployment files, and runtime configuration; this package includes runtime-specific code |
+
+The directory named `frontend` contains both browser and server code. Moving a
+module across that boundary requires checking its callers and runtime dependencies;
+the directory name alone does not establish browser safety.
+
+## Following an asset request
+
+The Next.js `/api/v1/load` endpoint proxies to the dedicated service. The backend
+HTTP dispatcher calls the asset HTTP handler, which selects the load protocol.
+The load service uses the configured collection to combine providers and chain
+readers, normalize rows, and expose source availability. Index information also
+supports discovery and trading-route checks.
+
+Useful entry points, in reading order:
+
+1. [Service lifecycle](../../backend/src/main.ts)
+2. [HTTP dispatch](../../backend/src/http.ts)
+3. [Asset HTTP contract handling](../../backend/src/assets/http.ts)
+4. [Load v2 service](../../backend/src/assets/loadV2.ts)
+5. [Collection construction](../../backend/src/assets/configured.ts)
+6. [Aggregation and source caching](../../backend/src/assets/collection.ts)
+
+See [catalog serving](CATALOG-SERVER.md), [source refresh](SOURCE-REFRESH.md),
+and [load compatibility](LOAD-V2-COMPATIBILITY.md) for behavior and policy.
+
+## Tooling and deployment files
+
+| Location | Responsibility |
+| --- | --- |
+| `scripts/run.cts` and `scripts/run.cjs` | Root command orchestration and its launcher |
+| `scripts/demo/` | Local fork lifecycle, checkpoints, funding, and population |
+| `scripts/contracts/` | Contract deployment and fork tooling |
+| `scripts/deploy/` | Deployment record imports |
+| `scripts/maintenance/` | Repository checks and maintained data refreshes |
+| `scripts/testing/` | Test discovery and inventory enforcement |
+| `docker/` and root `compose.yaml` | Container image and local Compose scenarios |
+| `.github/workflows/validate.yml` | Existing CI validation workflow |
+| `tests/unit/`, `tests/integration/`, `tests/browser/`, `tests/fork/` | Verification grouped by execution scope |
+| `docs/architecture/` | Runtime boundaries, contracts, and architecture |
+
+Source directories are distinct from generated output and local runtime state.
+Examples include `backend/dist/`, `frontend/.next/`, `test-results/`, and
+`.demo-local/`; these are not locations for application modules.
+
+## Branch scope
+
+This map describes the demo-seed branch layout. The separate split-runtime work
+at `d1adc1a` adds `backend/src/gateway/`, `deploy/` Compose and environment
+templates, and additional CI checks. Those files are not yet integrated here.
+Its `deploy/` directory owns runtime deployment configuration, whereas
+`scripts/deploy/` contains deployment-record import commands.
+
+The workflow in this checkout runs validation; it does not establish an AWS
+deployment pipeline. Cloud migration and deployment automation are separate
+architecture concerns from source-file organization.
