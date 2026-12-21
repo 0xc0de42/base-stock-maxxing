@@ -52,7 +52,7 @@ The per-instance directory under `test-results/v6-browser/` contains the followi
 After a completed run, repeating `npm run demo:v6 -- accept` verifies the existing browser transactions, operator receipts and restoration block without submitting new transactions. A partial browser journal requires inspection. Keep its original transaction claims intact. For a read-only browser rehearsal, run the first command above, then run the following from the repository root.
 
 ```sh
-export DISPOSABLE_VAULT_FORK=1 LOCAL_BASE_RPC_URL=http://127.0.0.1:18546
+export DISPOSABLE_VAULT_FORK=1 RPC_URL=http://127.0.0.1:18546
 export FUSION_BASE_FORK_FILE="$PWD/test-results/v6-browser/base-pin.json"
 export FRONTEND_URL=http://127.0.0.1:3100
 node --import ./scripts/register.mjs tests/browser/v6-browser.mts --review-only

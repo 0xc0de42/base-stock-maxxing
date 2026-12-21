@@ -1,6 +1,7 @@
 import { Interface } from "ethers";
 import { z } from "zod";
 import { err, hashSchema, none, ok, type BlockReference, type Result, type SourceWarning } from "@fusion/catalog-contracts";
+import {localRpc} from "../../../packages/fusion-read/src/runtimeConfig";
 import markets from "./cstockPools.json";
 
 const multicall = "0xcA11bde05977b3631167028862bE2a173976CA11";
@@ -15,10 +16,11 @@ const envelope = z.object({ jsonrpc: z.literal("2.0"), id: z.literal(1), result:
 const failure = (code: SourceWarning["code"]) => err({ source: "stocks" as const, code, retryAtMs: none<number>() });
 type Supplies = { block: BlockReference; measuredAtMs: number; fetchedAtMs: number; raw: Map<string, string> };
 
-/** Read against Base even in local demos. No dependency on the wallet network or fork balances. */
 async function rpc(fetcher: typeof fetch, signal: AbortSignal, method: string, params: unknown[]): Promise<Result<unknown, SourceWarning>> {
   try {
-    const response = await fetcher(process.env.CSTOCKS_BASE_RPC_URL ?? "https://mainnet.base.org", {
+    const endpoint = process.env.RPC_URL;
+    if (!localRpc(endpoint)) return failure("SOURCE_UNAVAILABLE");
+    const response = await fetcher(endpoint, {
       method: "POST", credentials: "omit", redirect: "error", headers: { "content-type": "application/json" },
       signal, body: JSON.stringify({ id: 1, jsonrpc: "2.0", method, params }),
     });
@@ -44,20 +46,20 @@ async function rpc(fetcher: typeof fetch, signal: AbortSignal, method: string, p
 }
 
 export async function readStockSupply(fetcher: typeof fetch, now: () => number): Promise<Result<Supplies, SourceWarning>> {
-  const signal = AbortSignal.timeout(8_000);
+  const signal = AbortSignal.timeout(Number(process.env.RPC_REQUEST_TIMEOUT_MS));
   const head = await rpc(fetcher, signal, "eth_getBlockByNumber", ["latest", false]);
   if (head.kind === "error") return head;
   const parsed = header.safeParse(head.value);
   if (!parsed.success) return failure("SOURCE_INVALID_DATA");
   const { number, hash, timestamp } = parsed.data;
   const measuredAtMs = Number(BigInt(timestamp)) * 1000;
-  if (!Number.isSafeInteger(measuredAtMs) || Math.abs(now() - measuredAtMs) > 60_000) return failure("SOURCE_INVALID_DATA");
+  if (!Number.isSafeInteger(measuredAtMs) || measuredAtMs <= 0) return failure("SOURCE_INVALID_DATA");
   const response = await rpc(fetcher, signal, "eth_call", [{ to: multicall, data: payload }, { blockHash: hash, requireCanonical: true }]);
   if (response.kind === "error") return response;
   try {
     if (typeof response.value !== "string") return failure("SOURCE_INVALID_DATA");
     const [entries] = abi.decodeFunctionResult("aggregate3", response.value);
-    if (entries.length !== markets.pools.length + 1 || !entries[0][0] || BigInt(entries[0][1]) !== 8453n)
+    if (entries.length !== markets.pools.length + 1 || !entries[0][0] || BigInt(entries[0][1]) !== 31337n)
       return failure("SOURCE_INVALID_DATA");
     const raw = new Map<string, string>();
     for (const [i, pool] of markets.pools.entries()) {

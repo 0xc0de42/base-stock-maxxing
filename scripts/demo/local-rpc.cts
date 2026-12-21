@@ -6,17 +6,65 @@ const maxBodyBytes = 1024 * 1024;
 const queueTimeoutMs = 30_000;
 const upstreamTimeoutMs = 60_000;
 
-function submitsTransaction(body: Buffer): boolean {
-  let payload: unknown;
-  try {
-    payload = JSON.parse(body.toString("utf8"));
-  } catch {
-    // Leave malformed JSON and its parse error to Anvil.
-    return false;
+export interface QueuePolicy {
+  postWriteDelayMs: number;
+  readConcurrency: number;
+}
+
+type Access = "pinned" | "exclusive" | "submission";
+const height = (v: unknown) => typeof v === "string" && /^0x(?:0|[1-9a-f][0-9a-f]*)$/i.test(v);
+const hash = (v: unknown) => typeof v === "string" && /^0x[0-9a-f]{64}$/i.test(v);
+function blockReference(v: unknown): boolean {
+  if (height(v)) return true;
+  if (!v || typeof v !== "object") return false;
+  if ("blockHash" in v) return hash(v.blockHash) && !("blockNumber" in v);
+  return "blockNumber" in v && height(v.blockNumber);
+}
+
+function access(call: unknown): Access {
+  if (!call || typeof call !== "object" || !("method" in call)) return "exclusive";
+  if (call.method === "eth_sendTransaction" || call.method === "eth_sendRawTransaction") return "submission";
+  if (!("params" in call) || !Array.isArray(call.params)) return "exclusive";
+  const args: unknown[] = call.params;
+  switch (call.method) {
+    case "eth_call":
+    case "eth_getCode":
+    case "eth_getBalance":
+    case "eth_getTransactionCount":
+      return blockReference(args[1]) ? "pinned" : "exclusive";
+    case "eth_getStorageAt":
+    case "eth_getProof":
+      return blockReference(args[2]) ? "pinned" : "exclusive";
+    case "eth_getLogs": {
+      const filter = args[0];
+      if (!filter || typeof filter !== "object") return "exclusive";
+      if ("blockHash" in filter) {
+        return hash(filter.blockHash) && !("fromBlock" in filter) && !("toBlock" in filter) ? "pinned" : "exclusive";
+      }
+      return "fromBlock" in filter && "toBlock" in filter && height(filter.fromBlock) && height(filter.toBlock)
+        ? "pinned" : "exclusive";
+    }
+    case "eth_getBlockByNumber":
+      return height(args[0]) ? "pinned" : "exclusive";
+    case "eth_getBlockByHash":
+      return hash(args[0]) ? "pinned" : "exclusive";
+    default:
+      return "exclusive";
   }
-  const calls: unknown[] = Array.isArray(payload) ? payload : [payload];
-  return calls.some(call => typeof call === "object" && call !== null && "method" in call
-    && (call.method === "eth_sendTransaction" || call.method === "eth_sendRawTransaction"));
+}
+
+// Never split a batch. Any submission applies one hold to the entire POST.
+function classify(body: Buffer): Access {
+  try {
+    const payload: unknown = JSON.parse(body.toString("utf8"));
+    if (!Array.isArray(payload)) return access(payload);
+    const modes = payload.map(access);
+    if (modes.includes("submission")) return "submission";
+    return modes.length && modes.every(mode => mode === "pinned") ? "pinned" : "exclusive";
+  } catch {
+    // Anvil owns JSON-RPC errors, including malformed inputs.
+    return "exclusive";
+  }
 }
 
 function fail(response: http.ServerResponse, status: number, message: string): void {
@@ -68,29 +116,36 @@ function forward(port: number, body: Buffer, response: http.ServerResponse): Pro
 interface Pending {
   response: http.ServerResponse;
   timer: NodeJS.Timeout;
-  body?: Buffer;
+  request?: { body: Buffer; mode: Access };
 }
 
-export function createLocalRpcServer(internalPort: number): http.Server {
+export function createLocalRpcServer(internalPort: number, policy: QueuePolicy): http.Server {
   const queue: Pending[] = [];
-  let busy = false;
+  let active = 0;
+  let exclusive = false;
 
-  async function drain(): Promise<void> {
-    if (busy) return;
-    busy = true;
+  async function dispatch(response: http.ServerResponse, body: Buffer, mode: Access) {
+    active++;
+    exclusive = mode !== "pinned";
     try {
-      while (queue.length) {
-        const next = queue[0];
-        if (!next.body) return;
-        queue.shift();
-        clearTimeout(next.timer);
-        if (next.response.destroyed || next.response.socket?.destroyed) continue;
-        const write = submitsTransaction(next.body);
-        await forward(internalPort, next.body, next.response);
-        if (write) await delay(400);
-      }
+      await forward(internalPort, body, response);
+      if (mode === "submission" && policy.postWriteDelayMs > 0) await delay(policy.postWriteDelayMs);
     } finally {
-      busy = false;
+      active--;
+      exclusive = false;
+      drain();
+    }
+  }
+
+  function drain(): void {
+    while (!exclusive && active < policy.readConcurrency && queue.length) {
+      const next = queue[0];
+      // The head is a barrier even while its body is still uploading.
+      if (!next.request || (active && next.request.mode !== "pinned")) return;
+      queue.shift();
+      clearTimeout(next.timer);
+      if (next.response.destroyed || next.response.socket?.destroyed) continue;
+      void dispatch(next.response, next.request.body, next.request.mode);
     }
   }
 
@@ -120,7 +175,7 @@ export function createLocalRpcServer(internalPort: number): http.Server {
     const pending: Pending = {
       response,
       timer: setTimeout(() => {
-        if (pending.body) fail(response, 503, "Local RPC queue timed out");
+        if (pending.request) fail(response, 503, "Local RPC queue timed out");
         else fail(response, 408, "Local RPC upload timed out");
         remove();
       }, queueTimeoutMs),
@@ -148,7 +203,8 @@ export function createLocalRpcServer(internalPort: number): http.Server {
     });
     request.once("end", () => {
       if (response.writableEnded || response.destroyed) return;
-      pending.body = Buffer.concat(chunks);
+      const body = Buffer.concat(chunks);
+      pending.request = { body, mode: classify(body) };
       chunks.length = 0;
       void drain();
     });

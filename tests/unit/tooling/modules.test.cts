@@ -23,7 +23,7 @@ test("demo helpers load through CJS and ESM from a working directory containing 
   const cwd = directory(t);
   const settings = path.join(root, "scripts/demo/settings.cts");
   const accounts = path.join(root, "scripts/demo/accounts.cts");
-  const probe = `const a = require(${JSON.stringify(accounts)}); const s = require(${JSON.stringify(settings)}); console.log(JSON.stringify({count:a.accounts().length,usdc:a.assets.USDC.address,scenario:s.scenario({})}));`;
+  const probe = `const a = require(${JSON.stringify(accounts)}); const s = require(${JSON.stringify(settings)}); console.log(JSON.stringify({count:a.accounts().length,usdc:a.assets.USDC.address,scenario:s.scenario({DEMO_HISTORY:"96", DEMO_LIVE_COUNT:"0"})}));`;
   const cjs = JSON.parse(
     execFileSync(process.execPath, ["-e", probe], { cwd, encoding: "utf8" }),
   );
@@ -33,7 +33,7 @@ test("demo helpers load through CJS and ESM from a working directory containing 
       [
         "--input-type=module",
         "-e",
-        `import a from ${JSON.stringify(pathToFileURL(accounts).href)}; import s from ${JSON.stringify(pathToFileURL(settings).href)}; console.log(JSON.stringify({count:a.accounts().length,usdc:a.assets.USDC.address,scenario:s.scenario({})}));`,
+        `import a from ${JSON.stringify(pathToFileURL(accounts).href)}; import s from ${JSON.stringify(pathToFileURL(settings).href)}; console.log(JSON.stringify({count:a.accounts().length,usdc:a.assets.USDC.address,scenario:s.scenario({DEMO_HISTORY:"96", DEMO_LIVE_COUNT:"0"})}));`,
       ],
       { cwd, encoding: "utf8" },
     ),

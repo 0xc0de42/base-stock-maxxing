@@ -36,7 +36,7 @@ import {
 // The alternate RPC is a separate loopback Anvil with a different chain ID.
 // Both variants start at the same fixture and restore it when finished.
 const origin = new URL(present(process.env.FRONTEND_URL));
-const local = new URL(present(process.env.LOCAL_BASE_RPC_URL));
+const local = new URL(present(process.env.RPC_URL));
 const alternate = new URL(present(process.env.ALTERNATE_WALLET_RPC_URL));
 for (const url of [origin, local, alternate])
   assert.equal(url.href, `http://127.0.0.1:${url.port}/`);

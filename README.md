@@ -290,7 +290,7 @@ npm run demo:preset -- resume
 npm run demo:preset -- curated-plan
 ```
 
-Use `resume` for an existing saved demo. On a new installation use
+Configure the [explicit fork settings](docs/architecture/FORK-RUNTIME.md) before launching. Use `resume` for an existing saved demo. On a new installation use
 `FORK_MODE=fresh npm run demo:preset` instead. Fresh startup archives
 the previous chain and seeds 96 original portfolios followed by 36
 Fusion Curated slots. Set `DEMO_CURATED=0` to omit the curated phase
@@ -325,10 +325,7 @@ uses its own chain and ports.
 
 ## Development and checks
 
-For an existing deployment, configure `BASE_RPC_URL` and optionally
-`FUSION_DEPLOYMENT_FILE` in the root `.env`. Run `npm run dev` to start Next.js
-and the catalog service. The frontend proxies catalog requests to the backend,
-which defaults to port 3001.
+For a local deployment use the [fork runtime guide](docs/architecture/FORK-RUNTIME.md). Set `RPC_URL` and all required settings explicitly. Run `npm run dev` to start both servers. Run `npm run test:fork-startup` to check the startup contract.
 
 | Command | Coverage |
 | --- | --- |

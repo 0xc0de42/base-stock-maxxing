@@ -63,7 +63,7 @@ function read(path: string): unknown {
 }
 
 export function checkEnvironment(env: NodeJS.ProcessEnv): Result<true, "DISPOSABLE_BROWSER_FORK_REQUIRED" | "WRONG_PIN"> {
-  if (env.DISPOSABLE_VAULT_FORK !== "1" || env.LOCAL_BASE_RPC_URL !== endpoint || !env.FUSION_BASE_FORK_FILE)
+  if (env.DISPOSABLE_VAULT_FORK !== "1" || env.RPC_URL !== endpoint || !env.FUSION_BASE_FORK_FILE)
     return err("DISPOSABLE_BROWSER_FORK_REQUIRED");
   try {
     const pin = parseBasePin(read(env.FUSION_BASE_FORK_FILE));

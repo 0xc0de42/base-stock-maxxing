@@ -10,7 +10,7 @@ Clanker deployment metadata shared with legacy venue adapters; it does not impor
 frontend code. Shared response contracts remain in `packages/catalog-contracts`.
 
 The browser still requests same-origin `/api/v1/assets`. Next routes forward to
-`CATALOG_BACKEND_URL` (default `http://127.0.0.1:3001`, or `CATALOG_PORT` locally).
+the required `CATALOG_BACKEND_URL`.
 The proxy forwards only the query and an Accept header, rejects redirects, enforces
 a 45-second deadline and two-megabyte response limit, validates catalog responses,
 and translates unavailable/malformed backend responses to 503 `CATALOG_UNAVAILABLE`.
@@ -20,7 +20,7 @@ Legacy API routes, wallet flows, the read-only RPC proxy and metadata remain in 
 and Next; `npm run start` supervises both production processes. Backend-only commands
 are `dev:backend`, `build:backend`, `start:backend`, and `typecheck:backend`. Dependencies
 are installed through the existing root setup, with no separate backend install.
-`CATALOG_PORT` defaults to 3001 and `CATALOG_HOST` to loopback. Ports must differ from
+Set `CATALOG_PORT` and `CATALOG_HOST` explicitly as described in the [fork runtime guide](FORK-RUNTIME.md). Ports must differ from
 the frontend and fork ports. Standalone backend commands receive exported environment
 variables; the root workflow also loads the root `.env`.
 
@@ -32,8 +32,7 @@ that namespace. Rebuild/recreate backend and frontend without replacing Anvil or
 rerunning bootstrap/populate to retain the current seeded state. The backend can be
 restarted independently, though its process-local cursors become stale.
 
-`GET /api/v1/health` reports process readiness and catalog protocol version 1 without
-contacting providers. With indexing enabled, `clankerIndex` reports local
+`GET /api/v1/health` rechecks the local fork and reports catalog protocol version 1. Failed preflight returns HTTP 503. With indexing enabled, `clankerIndex` reports local
 [coverage and gaps](CLANKER-INDEX.md#canonical-coverage) or an index error.
 Readiness alone cannot establish full coverage. Next proxies this response. Both endpoints
 disable downstream HTTP caches. Unsupported methods return 405; unknown backend
@@ -54,14 +53,14 @@ an address or nonempty address list and explicit hex block numbers with
 
 The frontend server applies `RPC_REQUEST_TIMEOUT_MS` to each upstream HTTP
 request through body consumption. It accepts integer milliseconds from 1 to
-120,000 and defaults to 25,000 for missing or invalid values. Client cancellation
+120,000. Missing or invalid values prevent startup. Client cancellation
 also aborts the fetch. This setting is independent of the catalog deadline,
 [Anvil startup](CLANKER-VAULT-DEMO.md#repeatable-indexed-preset) and wallet confirmation.
 
 | HTTP status | Code | Cause |
 | --- | --- | --- |
 | 400 | `INVALID_REQUEST` | Invalid origin, body, method or batch |
-| 429 | `RPC_CAPACITY` | 12 requests already in flight, per-process read budget exceeded (24,000 calls/minute by default via `RPC_READS_PER_MINUTE`), or upstream 429 |
+| 429 | `RPC_CAPACITY` | 12 requests already in flight, per-process read budget exceeded (configured via `RPC_READS_PER_MINUTE`), or upstream 429 |
 | 502 | `RPC_UNAVAILABLE` | Configuration failure, connection loss, redirect, other upstream HTTP failure or invalid reply |
 | 504 | `RPC_TIMEOUT` | Proxy deadline, transport timeout or upstream HTTP 408/504 |
 
@@ -160,13 +159,7 @@ issuer’s UI multiplier only affects the display of share equivalents. The supp
 value describes the cStock issuance on Base and differs from the public company's
 market capitalization, pool liquidity and provider circulating supply estimates.
 
-The supply reader uses `CSTOCKS_BASE_RPC_URL` or `https://mainnet.base.org`.
-This backend-only endpoint must support B20 reads and canonical block-hash
-selectors. Even a local demo reads stock statistics from Base mainnet. An
-`eth_getBlockByNumber` header and a Multicall3 `eth_call` at its hash give
-the chain ID and all 14 raw supplies in two requests. The supply read has an
-eight-second deadline and rejects headers more than 60 seconds from local time.
-A failed supply read leaves the other three metrics available.
+The supply reader uses `RPC_URL`. It selects the local head, then queries Multicall3 at its canonical hash for chain 31337 and raw token supplies. Historical timestamps are preserved independently of the wall clock and live price observations. A failed supply read leaves the other three metrics available.
 
 The stock reader coalesces requests and caches successful windows for 30 seconds.
 The unified load collection can reuse qualified stale fields for up to five

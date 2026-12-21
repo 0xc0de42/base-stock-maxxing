@@ -9,23 +9,35 @@ import { forkMode, replayPin } from "./fork-lifecycle.cts";
 import { integer } from "./settings.cts";
 
 const action = process.argv[2] ?? "start";
-const project = process.env.FUSION_PRESET_PROJECT ?? "fusion-demo-indexed";
+const settings = existsSync(".env") ? parseEnv(readFileSync(".env", "utf8")) : {};
+const project = process.env.FUSION_PRESET_PROJECT ?? settings.FUSION_PRESET_PROJECT ?? "";
 const checkpoint = process.argv[3];
-if (!/^fusion-demo-indexed(?:-[a-z0-9-]+)?$/.test(project) ||
-    !["start", "restart", "resume", "restore", "verify", "stop", "curated-plan", "curated-add", "curated-verify"].includes(action) ||
+if (!project || !/^fusion-demo-indexed(?:-[a-z0-9-]+)?$/.test(project) ||
+    !["start", "smoke", "restart", "resume", "restore", "verify", "stop", "curated-plan", "curated-add", "curated-verify"].includes(action) ||
     (action === "restore" ? process.argv.length !== 4 || !/^\d{13}$/.test(checkpoint) : process.argv.length > 3)) {
-  console.error("Use demo:preset [start|restart|resume|restore <checkpoint>|verify|stop|curated-plan|curated-add|curated-verify] and a fusion-demo-indexed project.");
+  console.error("Use demo:preset [start|smoke|restart|resume|restore <checkpoint>|verify|stop|curated-plan|curated-add|curated-verify] and a fusion-demo-indexed project.");
   process.exit(1);
 }
-const settings = existsSync(".env") ? parseEnv(readFileSync(".env", "utf8")) : {};
 const mode = forkMode(action === "resume" || action === "restore" ? "resume" : process.env.FORK_MODE ?? settings.FORK_MODE);
 if (mode.kind === "error" && action !== "stop" && action !== "verify" && !action.startsWith("curated-")) {
   console.error("FORK_MODE must be fresh or resume.");
   process.exit(1);
 }
-const appPort = integer(process.env.DEMO_APP_PORT ?? settings.DEMO_APP_PORT ?? "3000", "DEMO_APP_PORT", 1024, 65535);
-const rpcPort = integer(process.env.DEMO_RPC_PORT ?? settings.DEMO_RPC_PORT ?? "8545", "DEMO_RPC_PORT", 1024, 65535);
+const appPort = integer(process.env.DEMO_APP_PORT ?? settings.DEMO_APP_PORT, "DEMO_APP_PORT", 1024, 65535);
+const rpcPort = integer(process.env.DEMO_RPC_PORT ?? settings.DEMO_RPC_PORT, "DEMO_RPC_PORT", 1024, 65535);
 const origin = `http://127.0.0.1:${appPort}`;
+const input = {...settings,...process.env};
+if (action !== "stop" && (input.RPC_URL !== "http://127.0.0.1:"+rpcPort || input.FRONTEND_URL !== origin ||
+    input.PORT !== String(appPort) || !input.FUSION_IDENTITY_ORIGIN || input.DEMO_LIVE_COUNT !== "0")) {
+  console.error("Set matching RPC_URL, FRONTEND_URL, PORT, FUSION_IDENTITY_ORIGIN and DEMO_LIVE_COUNT=0 for the indexed preset.");
+  process.exit(1);
+}
+// Smoke uses the complete fresh lifecycle and a separate project namespace.
+if (action === "smoke" && (!project.endsWith("-smoke") || input.FORK_MODE !== "fresh" ||
+    input.DEMO_HISTORY !== "3" || input.DEMO_CURATED !== "0")) {
+  console.error("Smoke requires a separate -smoke project, FORK_MODE=fresh, DEMO_HISTORY=3 and DEMO_CURATED=0.");
+  process.exit(1);
+}
 const files = ["compose.yaml", "docker/demo-vault.compose.yaml", "docker/demo-base.compose.yaml",
   "docker/demo-indexed.compose.yaml", "docker/demo-preset.compose.yaml"];
 function compose(...args: string[]) {
@@ -33,7 +45,7 @@ function compose(...args: string[]) {
   const result = spawnSync("docker", ["compose", "-p", project, ...files.flatMap(file => ["-f", file]), ...args], {
     stdio: capture ? ["ignore", "pipe", "inherit"] : "inherit", encoding: "utf8",
     env: { ...process.env, DEMO_APP_PORT: String(appPort), DEMO_RPC_PORT: String(rpcPort),
-      DEMO_LIVE_COUNT: "0", DEMO_VAULT_MANIFEST: "/demo/indexed.json", FUSION_IDENTITY_ORIGIN: origin },
+      DEMO_VAULT_MANIFEST: "/demo/indexed.json" },
   });
   if (result.error) throw result.error;
   if (result.status !== 0) throw new Error("Compose " + args[0] + " failed.");
@@ -66,8 +78,8 @@ function runPreset() {
     compose(...run, "bootstrap", "node", "node_modules/.cache/fusion-demo/bootstrap.cjs", "--verify");
   } else {
     const fresh = mode.kind === "ok" && mode.value === "fresh";
-    const selected = process.env.DEMO_CURATED ?? settings.DEMO_CURATED ?? "1";
-    if (fresh && !["0", "1"].includes(selected)) throw new Error("DEMO_CURATED must be 0 or 1.");
+    const selected = process.env.DEMO_CURATED ?? settings.DEMO_CURATED;
+    if (fresh && selected !== "0" && selected !== "1") throw new Error("DEMO_CURATED must be 0 or 1.");
     const expand = fresh && selected === "1";
     const file = process.env.FUSION_REPLAY_FORK_FILE;
     const parsed = replayPin(fresh && file !== undefined ? readFileSync(file, "utf8") : undefined);

@@ -41,6 +41,13 @@
     },
     {
       "file": "fork-lifecycle.test",
+      "name": "a corrupt archived generation cannot displace the active fork",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "fork-lifecycle.test",
       "name": "archived replay checks state at the recorded height and resumes without advancing the pin",
       "nesting": 0,
       "skip": false,
@@ -69,14 +76,14 @@
     },
     {
       "file": "fork-lifecycle.test",
-      "name": "legacy checkpoints retain their static pin and corrupt pins never silently downgrade",
+      "name": "resume rejects missing and corrupt pins without a static fallback",
       "nesting": 0,
       "skip": false,
       "todo": false
     },
     {
       "file": "fork-lifecycle.test",
-      "name": "only fresh and resume modes are accepted, with fresh as the startup default",
+      "name": "startup requires an explicit fresh or resume mode",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -111,6 +118,20 @@
     },
     {
       "file": "local-rpc.test",
+      "name": "backpressure rejects overflow and preserves all queued requests exactly once",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "local-rpc.test",
+      "name": "disconnect during a submitted write never releases the barrier early",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "local-rpc.test",
       "name": "gives automining 400 ms after each direct or batched submission without polling",
       "nesting": 0,
       "skip": false,
@@ -118,7 +139,28 @@
     },
     {
       "file": "local-rpc.test",
+      "name": "mutable reads, mixed batches and mutations are exclusive barriers",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "local-rpc.test",
+      "name": "only fully pinned log ranges may overlap a pinned call",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "local-rpc.test",
       "name": "preflight stays local and batch responses retain RPC errors, status and exact bytes",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "local-rpc.test",
+      "name": "queue policy requires explicit bounded settings and accepts zero hold",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -133,6 +175,27 @@
     {
       "file": "local-rpc.test",
       "name": "serializes through response end and skips a disconnected queued write",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "local-rpc.test",
+      "name": "ten readers respect the configured bound with block-hash references",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "local-rpc.test",
+      "name": "two pinned reads may finish in reverse order but never cross a write",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "local-rpc.test",
+      "name": "zero hold releases a pending receipt lookup without retrying the submission",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -168,6 +231,13 @@
     {
       "file": "population.test",
       "name": "corrupt population JSON and changed checkpoint hashes reject and release the runner lock",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "population.test",
+      "name": "fresh route checks use distinct assets and reject a changed head before journaling or signing",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -223,7 +293,7 @@
     },
     {
       "file": "runtime.test",
-      "name": "indexed preset retains historical state and uses Anvil's default checkpoint cadence",
+      "name": "indexed preset retains historical state and uses explicit checkpoint cadence and disk caching",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -231,6 +301,13 @@
     {
       "file": "runtime.test",
       "name": "native demo refuses an occupied port without touching another running service",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "runtime.test",
+      "name": "smoke command refuses to rotate the normal demo project",
       "nesting": 0,
       "skip": false,
       "todo": false

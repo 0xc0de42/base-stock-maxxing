@@ -26,13 +26,13 @@ const requested = args;
 if (!requested.length || requested.includes("--HELP")) {
   console.log(
     "npm run qa:fork -- ALL | W1 T1 M1 | MX1 ...\n" +
-      "Set FRONTEND_URL, LOCAL_BASE_RPC_URL and TEST_MARKET_TOKEN. " +
+      "Set FRONTEND_URL, RPC_URL and TEST_MARKET_TOKEN. " +
       "M3 can use M3_FRONTEND_URL and M3_LOCAL_BASE_RPC_URL. W3 needs ALTERNATE_WALLET_RPC_URL.",
   );
 } else {
   const ids =
     requested.join() === "ALL"
-      ? nativeIds
+      ? [...nativeIds,...mixedIds]
       : requested;
   assert(
     ids.every((id) => nativeIds.includes(id) || mixedIds.includes(id)) &&
@@ -71,7 +71,7 @@ if (!requested.length || requested.includes("--HELP")) {
   }
   const primary = await fixture(
     process.env.FRONTEND_URL,
-    process.env.LOCAL_BASE_RPC_URL,
+    process.env.RPC_URL,
   );
   const primaryConfig = primary.config;
   const cases = ids.map(id => ({ venue: primaryConfig.manifest.venue, id, key: id }));
@@ -111,7 +111,7 @@ if (!requested.length || requested.includes("--HELP")) {
       const env: NodeJS.ProcessEnv = {
         ...process.env,
         FRONTEND_URL: frontend,
-        LOCAL_BASE_RPC_URL: endpoint,
+        RPC_URL: endpoint,
         QA_VENUE: venue,
         EVIDENCE_DIR: out,
         QA_EVIDENCE_DIR: out,

@@ -5,7 +5,7 @@ Run 28 Clanker scenarios across nine hot paths and five mixed-basket scenarios o
 ## Prepare the run
 
 1. Use Node 22–24, Anvil and a temporary checkout of the revision under test. Run `npm run setup` there. Follow the [fork setup and deployment instructions](../DEVELOPMENT.md#local-base-fork). Pin upstream Base block 68,001,374 and use chain ID 31337 locally. Keep the upstream credential in the ignored environment file. Record the upstream block hash and the seeded local head hash separately.
-2. Give the QA frontend and Anvil their own loopback ports. Either clone a known seeded local head with its matching manifest, or deploy fresh on the pinned fork and seed the fixtures below. In the QA checkout, verify the manifest with `node --import ./scripts/register.mjs scripts/contracts/deploy-local.cts --verify` using `LOCAL_BASE_RPC_URL` set to the QA fork. Include the USDT and Quick Buy routers. Set the QA frontend’s `BASE_RPC_URL` to the same fork. Check the manifest and `localWalletRpc` returned by its `/api/config`. Compare a common local deployment block hash through the app and wallet RPCs before enabling writes.
+2. Give the QA frontend and Anvil their own loopback ports. Either clone a known seeded local head with its matching manifest, or deploy fresh on the pinned fork and seed the fixtures below. In the QA checkout, verify the manifest with `node --import ./scripts/register.mjs scripts/contracts/deploy-local.cts --verify` using `RPC_URL` set to the QA fork. Include the USDT and Quick Buy routers. Set the QA frontend’s `RPC_URL` to the same fork. Check the manifest and `localWalletRpc` returned by its `/api/config`. Compare a common local deployment block hash through the app and wallet RPCs before enabling writes.
 3. Fund distinct creator, trader and holder accounts with gas and the tokens their scenarios spend. Seed a liquid registered market, a routed multi-asset basket, a nested pair, and a taxed market with enabled dividends and nonzero strategy weights. For treasury success, seed a liquid canonical V3 reference for the relevant pair, build its observation history and verify the executable trade fits its cap. The [treasury evidence](../archive/milestones/MILESTONE-8-FORK-EVIDENCE.md) describes working and failing fixtures.
 4. Snapshot each fixture after setup. Restore it before independent cases, reset browser storage and reconnect the intended account. Keep both legs of a round trip in one case. Control mining and time only on the disposable node. Give recovery cases a fresh browser context but retain that context across the reload under test.
 5. Capture wallet RPC method, account, chain, nonce, destination and submitted hash through the injected provider. Read balances, allowances, pool state and logs through a separate read-only connection to the same node. Decode logs by emitting address and pool ID. Keep raw integer amounts and token decimals. Capture the UI state and its snapshot block alongside the receipt. For blocked actions, check both the wallet request count and the chain.
@@ -94,7 +94,7 @@ Run the demo on its own pinned Anvil fork. The regression cases still start from
 
 ```bash
 export FRONTEND_URL=http://127.0.0.1:3000
-export LOCAL_BASE_RPC_URL=http://127.0.0.1:8545
+export RPC_URL=http://127.0.0.1:8545
 npm run demo:populate -- --run --state "$PWD/../fusion-demo-state" \
   --metadata-uri "$DEMO_METADATA_URI"
 ```
@@ -105,7 +105,7 @@ The [TypeScript scenario](../../frontend/src/fusion/live/demoPopulation.ts) supp
 
 Implement each case in a fresh context with its ID, fixture, pass condition and evidence directory. Run the case, use its first failing assertion to correct the driver or application, then restore the fixture and repeat. After the individual cases pass, replay them against the same frontend sources.
 
-Use the QA checkout and an exclusive disposable fork. Export `FRONTEND_URL`, `LOCAL_BASE_RPC_URL` and `TEST_MARKET_TOKEN` for that instance. Set the token to the registered LGTEST address or its funded replacement. For M3, `TEST_TRADED_MARKET` and `TEST_EMPTY_MARKET` select registered pools with a recent swap and an empty 24-hour window. The demo journal identifies both by address and block. For W3, set `ALTERNATE_WALLET_RPC_URL` to a separate loopback Anvil running a different chain ID. W2 creates its own same-ID mismatch.
+Use the QA checkout and an exclusive disposable fork. Export `FRONTEND_URL`, `RPC_URL` and `TEST_MARKET_TOKEN` for that instance. Set the token to the registered LGTEST address or its funded replacement. For M3, `TEST_TRADED_MARKET` and `TEST_EMPTY_MARKET` select registered pools with a recent swap and an empty 24-hour window. The demo journal identifies both by address and block. For W3, set `ALTERNATE_WALLET_RPC_URL` to a separate loopback Anvil running a different chain ID. W2 creates its own same-ID mismatch.
 
 Run `npm run qa:fork -- W1 T1 M1` for the first regression group. Pass individual IDs to repeat a failure, or `ALL` for the 28 native cases. Run `npm run qa:fork -- MX1 MX2 MX3 MX4 MX5` for the mixed-basket cases. The runner snapshots the fixture before each case, restores it afterward and writes a summary plus a directory per ID under `test-results/`. Set `QA_EVIDENCE_DIR` to choose another parent directory. Each invocation creates a fresh run directory.
 
@@ -135,7 +135,7 @@ symbols. The original five-asset, six-weight-profile scenario and three-year
 local-clock schedule are retained; these dates are simulated fork history.
 
 ```bash
-FRONTEND_URL=http://127.0.0.1:3000 LOCAL_BASE_RPC_URL=http://127.0.0.1:8545 \
+FRONTEND_URL=http://127.0.0.1:3000 RPC_URL=http://127.0.0.1:8545 \
   npm --prefix frontend run demo:populate -- --run --history 96 --live-count 2 \
   --state /absolute/path/index-demo-journal
 ```

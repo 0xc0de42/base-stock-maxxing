@@ -1,3 +1,4 @@
+import {indexedFork} from "../../assets/indexedFork";
 import { AbiCoder } from "ethers";
 import { z } from "zod";
 import { addressSchema, err, hashSchema, none, ok, some } from "@fusion/catalog-contracts";
@@ -41,7 +42,7 @@ export function baseRpc(url: string, fetcher: typeof fetch = fetch) {
     const requests = calls.map(({method,params},i) => ({ jsonrpc: "2.0", id:i+1, method, params }));
     try {
       const response = await fetcher(url,{ method:"POST", headers: { "content-type":"application/json" },
-        body: JSON.stringify(requests.length === 1 ? requests[0] : requests), redirect:"error", signal: AbortSignal.timeout(12_000) });
+        body: JSON.stringify(requests.length === 1 ? requests[0] : requests), redirect:"error", signal: AbortSignal.timeout(Number(process.env.RPC_REQUEST_TIMEOUT_MS)) });
       if (response.status === 429) return err({code:"THROTTLED"});
       if (response.status === 413 && !response.headers.get("content-type")?.includes("json"))
         return err({code:"RANGE_LIMIT",limit:none()});
@@ -73,7 +74,7 @@ export function baseRpc(url: string, fetcher: typeof fetch = fetch) {
   }
   function receiptEvents(value: unknown,txHash: string): IndexResult<ClankerLaunch[]> {
     const item = receipt.safeParse(value);
-    if (!item.success || item.data.transactionHash !== txHash) return failure;
+    if (!item.success || item.data.blockNumber > indexedFork.number || item.data.transactionHash !== txHash) return failure;
     const launches: ClankerLaunch[] = [];
     for (const raw of item.data.logs) {
       const source = emitter.safeParse(raw);
@@ -93,7 +94,7 @@ export function baseRpc(url: string, fetcher: typeof fetch = fetch) {
     async checkChain(): Promise<IndexResult<void>> {
       const value = await one("eth_chainId",[]);
       if (value.kind === "error") return value;
-      return value.value === "0x2105" ? ok(undefined) : err({ code:"WRONG_CHAIN" });
+      return value.value === "0x7a69" ? ok(undefined) : err({ code:"WRONG_CHAIN" });
     },
     async receiptBatch(hashes: string[]): Promise<IndexResult<ClankerLaunch[]>> {
       const txs = await send(hashes.map(hash => ({ method:"eth_getTransactionReceipt", params:[hash] })));
@@ -119,6 +120,7 @@ export function baseRpc(url: string, fetcher: typeof fetch = fetch) {
       return ok(launches);
     },
     async logs(range: BlockRange): Promise<IndexResult<ClankerLaunch[]>> {
+      if (range.to > indexedFork.number) return failure;
       const active = deployments.filter(d => d.firstBlock <= range.to);
       const raw = await one("eth_getLogs",[{ fromBlock: hex(range.from), toBlock: hex(range.to),
         address: active.map(d => d.factory), topics: [[...new Set(active.map(d => d.tokenCreatedTopic))]] }]);

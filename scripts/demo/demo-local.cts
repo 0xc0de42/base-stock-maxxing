@@ -8,25 +8,20 @@ const repo = path.resolve(__dirname, "../.."),
   frontend = path.join(repo, "frontend");
 if (fs.existsSync(path.join(repo, ".env")))
   process.loadEnvFile(path.join(repo, ".env"));
-const state = path.resolve(
-  process.env.DEMO_STATE_DIR || path.join(repo, ".demo-local"),
-);
-const appPort = process.env.DEMO_APP_PORT || "3000",
-  rpcPort = process.env.DEMO_RPC_PORT || "8545",
-  catalogPort = process.env.CATALOG_PORT || "3001";
-Object.assign(process.env, {
-  CATALOG_BACKEND_URL: `http://127.0.0.1:${catalogPort}`,
-  DEMO_REPO_ROOT: repo,
-  DEMO_STATE_DIR: state,
-  DEMO_ANVIL_HOST: "127.0.0.1",
-  LOCAL_BASE_RPC_URL: `http://127.0.0.1:${rpcPort}`,
-  BASE_RPC_URL: `http://127.0.0.1:${rpcPort}`,
-  FRONTEND_URL: `http://127.0.0.1:${appPort}`,
-  FUSION_DEPLOYMENT_FILE: path.join(state, "deployment.json"),
-  FUSION_IDENTITY_ORIGIN: process.env.FUSION_IDENTITY_ORIGIN || `http://127.0.0.1:${appPort}`,
-  FUSION_IDENTITY_DIRECTORY: path.join(frontend, ".fusion-metadata"),
-  NEXT_TELEMETRY_DISABLED: "1",
-});
+const action = process.argv[2] || "start";
+if (!["start", "verify"].includes(action)) throw new Error("Usage: npm run demo:local -- [start|verify]");
+function required(name:string) {
+  const value = process.env[name];
+  if (!value?.trim()) throw new Error("Missing "+name);
+  return value;
+}
+const state = required("DEMO_STATE_DIR");
+const appPort = required("DEMO_APP_PORT"), rpcPort = required("DEMO_RPC_PORT"), catalogPort = required("CATALOG_PORT");
+if (required("RPC_URL") !== "http://127.0.0.1:"+rpcPort || required("PORT") !== appPort ||
+    required("FRONTEND_URL") !== "http://127.0.0.1:"+appPort || !path.isAbsolute(state))
+  throw new Error("Inconsistent demo settings");
+const {BASE_FORK_UPSTREAM_RPC_URL, ...application} = process.env;
+if(!BASE_FORK_UPSTREAM_RPC_URL) throw new Error("Missing BASE_FORK_UPSTREAM_RPC_URL");
 type Service = ChildProcess & { done: Promise<void> };
 const children = new Set<Service>();
 let stopping = false;
@@ -34,7 +29,7 @@ function launch(args: readonly string[], command = process.execPath) {
   if (stopping) throw new Error("Demo startup was stopped.");
   const child = spawn(command, args, {
     cwd: frontend,
-    env: process.env,
+    env: args[1] === "anvil" ? process.env : application,
     stdio: "inherit",
   }) as Service;
   children.add(child);
@@ -71,7 +66,7 @@ async function healthy(kind: string, service: ChildProcess) {
     const child = spawn(
       process.execPath,
       [path.join(repo, "scripts/demo/runtime.cts"), `health-${kind}`],
-      { cwd: frontend, env: process.env, stdio: "ignore" },
+      { cwd: frontend, env: application, stdio: "ignore" },
     );
     const code = await new Promise((resolve) => {
       child.on("exit", resolve);
@@ -101,10 +96,9 @@ async function verify() {
   await run([path.join(repo, "scripts/demo/check.cts")]);
 }
 async function main() {
-  const action = process.argv[2] || "start";
-  if (!["start", "verify"].includes(action))
-    throw new Error("Usage: npm run demo:local -- [start|verify]");
+
   fs.mkdirSync(state, { recursive: true });
+  fs.mkdirSync(required("FUSION_IDENTITY_DIRECTORY"), {recursive:true});
   await bundle();
   if (action === "verify") return verify();
   // Reject occupied ports rather than accidentally attaching to another demo.
@@ -124,14 +118,7 @@ async function main() {
   await run(["node_modules/.cache/fusion-demo/bootstrap.cjs"]);
   const backend = launch([path.join(repo, "backend/src/main.ts")]);
   await healthy("backend", backend);
-  const app = launch([
-    "node_modules/next/dist/bin/next",
-    "start",
-    "--hostname",
-    "127.0.0.1",
-    "--port",
-    appPort,
-  ]);
+  const app = launch([path.join(repo,"scripts/frontend.cts"),"start"]);
   await healthy("frontend", app);
   await run([path.join(repo, "scripts/demo/runtime.cts"), "populate"]);
   await verify();

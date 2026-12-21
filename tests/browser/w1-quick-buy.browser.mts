@@ -22,7 +22,7 @@ import { Block, Contract, JsonRpcProvider, getAddress } from "ethers";
 // Run against a dedicated, funded QA Anvil and matching frontend. The snapshot is
 // restored after evidence capture. TEST_MARKET_TOKEN must name a registered market.
 const origin = new URL(present(process.env.FRONTEND_URL));
-const walletUrl = new URL(present(process.env.LOCAL_BASE_RPC_URL));
+const walletUrl = new URL(present(process.env.RPC_URL));
 for (const url of [origin, walletUrl]) {
   assert.equal(
     url.href,

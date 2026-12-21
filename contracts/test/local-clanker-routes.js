@@ -338,13 +338,13 @@ describe('Local append-only Clanker routes', function () {
     });
 
     it('restricts deployment and read-only verification to the disposable browser endpoint', function () {
-      const env = { DISPOSABLE_VAULT_FORK: '1', LOCAL_BASE_RPC_URL: 'http://127.0.0.1:18546', FUSION_BASE_FORK_FILE: 'pin.json' };
+      const env = { DISPOSABLE_VAULT_FORK: '1', RPC_URL: 'http://127.0.0.1:18546', FUSION_BASE_FORK_FILE: 'pin.json' };
       expect(deploymentMode(env, [])).to.deep.equal({ kind: 'ok', value: 'deploy' });
       expect(deploymentMode(env, ['--verify'])).to.deep.equal({ kind: 'ok', value: 'verify' });
       expect(deploymentMode(env, ['--force']).kind).to.equal('error');
       for (const change of [{ DISPOSABLE_VAULT_FORK: '0' }, { FUSION_BASE_FORK_FILE: '' },
-        { LOCAL_BASE_RPC_URL: 'http://127.0.0.1:8545' }, { LOCAL_BASE_RPC_URL: 'http://127.0.0.1:18545' },
-        { LOCAL_BASE_RPC_URL: 'https://example.org' }]) {
+        { RPC_URL: 'http://127.0.0.1:8545' }, { RPC_URL: 'http://127.0.0.1:18545' },
+        { RPC_URL: 'https://example.org' }]) {
         expect(deploymentMode({ ...env, ...change }, []).kind).to.equal('error');
       }
     });

@@ -15,6 +15,8 @@ import { markets, stockFixture } from "../../helpers/cstock-market.mjs";
 import { selectCStocks } from "../../../backend/src/catalog/cstockPools.js";
 import { fetchCStocks } from "../../../scripts/maintenance/refresh-cstocks.cts";
 
+process.env.RPC_URL = "http://127.0.0.1:8545/";
+process.env.RPC_REQUEST_TIMEOUT_MS = "8000";
 const manifest = cStockManifestSchema.parse(JSON.parse(readFileSync(new URL("../../../backend/src/catalog/cstocks.json", import.meta.url), "utf8")));
 const apple = "0xb200000000000000000000C2e324d24d7eEcd1fb";
 const nvidia = "0xb20000000000000000000078ee7ce2fE4908108C";
@@ -179,6 +181,7 @@ const request = { search: "", sources: ["stocks" as const], pageSize: 50, cursor
 test("one verified pair batch and one Base multicall fill all L2 metrics across concurrent stock views", async () => {
   const now = () => 1_800_000_000_000;
   const fixture = stockFixture(now);
+  fixture.options.ageSeconds=86400;
   const read = createProviderReader(fixture.fetcher, now, () => {});
   const pages = await Promise.all([read("stocks", request, none()), read("stocks", request, none())]);
   const page = pages[0];
@@ -235,9 +238,10 @@ test("foreign pools, reversed assets, duplicate pairs and missing fields never r
   assert.equal(rows[10].supplyValueUsd.status, "available");
 });
 
-test("wrong chain and stale block headers cannot supply token valuation", async () => {
-  for (const patch of [{chain: 1}, {ageSeconds: 120}]) {
-    const fixture = stockFixture();
+test("wrong chain and invalid block timestamps cannot supply token valuation", async () => {
+  const now = () => 1800000000000;
+  for (const patch of [{chain: 1}, {chain:8453}, {ageSeconds: now()/1000}]) {
+    const fixture = stockFixture(now);
     Object.assign(fixture.options, patch);
     const page = await createProviderReader(fixture.fetcher, Date.now, () => {})("stocks", request, none());
     assert.equal(page.kind, "ok");

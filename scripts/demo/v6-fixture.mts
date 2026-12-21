@@ -15,7 +15,7 @@ export const pinFile = resolve(directory, "base-pin.json");
 const donor = "0x4e65fE4DbA92790696d040ac24Aa414708F5c0AB";
 
 export function checkEnvironment(env: NodeJS.ProcessEnv): Result<true, "WRONG_BROWSER_FIXTURE"> {
-  return env.DISPOSABLE_VAULT_FORK === "1" && env.LOCAL_BASE_RPC_URL === rpc &&
+  return env.DISPOSABLE_VAULT_FORK === "1" && env.RPC_URL === rpc &&
     env.FRONTEND_URL === origin && resolve(env.FUSION_BASE_FORK_FILE ?? "") === pinFile
     ? ok(true) : err("WRONG_BROWSER_FIXTURE");
 }

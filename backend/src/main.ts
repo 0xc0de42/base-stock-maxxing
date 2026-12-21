@@ -1,38 +1,52 @@
-import { createCatalogServer } from "./http";
-
-import { startIndexedCatalog } from "./catalog/runtime";
+import { preflight } from "./startup";
 
 async function start() {
-  const port = Number(process.env.CATALOG_PORT ?? "3001");
-  if (!Number.isInteger(port) || port < 1 || port > 65535) {
-    console.error("CATALOG_PORT must be an integer from 1 to 65535.");
+  const checked = await preflight("backend", process.env);
+  if (checked.kind === "error" || !("CATALOG_PORT" in checked.value)) {
+    console.error("catalog.start.failed", checked.kind === "error" ? checked.error : "INVALID_ROLE");
     process.exitCode = 1;
-  } else {
-    const index = await startIndexedCatalog(process.env);
-    const server = createCatalogServer(undefined, undefined, undefined, index);
-    server.on("error", (error: Error) => { console.error("catalog.listen.failed", error.message); process.exitCode = 1; });
-    server.listen(port, process.env.CATALOG_HOST ?? "127.0.0.1", () => console.info(`Catalog backend listening on port ${port}`));
-    let closing = false;
-    function shutdown() {
-      if (closing) return;
-      closing = true;
-      // Drain outstanding requests and checkpoint the index before closing the database.
-      const deadline = setTimeout(() => {
+    return;
+  }
+  const { CATALOG_PORT: port, CATALOG_HOST: host, CATALOG_SHUTDOWN_TIMEOUT_MS: shutdownTimeout } = checked.value;
+  const { createCatalogServer } = await import("./http.js");
+  const { startIndexedCatalog } = await import("./catalog/runtime.js");
+  const index = await startIndexedCatalog(process.env);
+  const server = createCatalogServer(
+    undefined,
+    undefined,
+    undefined,
+    index,
+    async () => (await preflight("backend", process.env)).kind === "ok",
+  );
+  server.on("error", (error: Error) => {
+    console.error("catalog.listen.failed", error.message);
+    process.exitCode = 1;
+    void index?.stop();
+  });
+  server.listen(port, host, () => console.info(`Catalog backend listening on port ${port}`));
+  let closing = false;
+  function shutdown() {
+    if (closing) return;
+    closing = true;
+    // Drain outstanding requests and checkpoint the index before closing the database.
+    const deadline = setTimeout(
+      () => {
         server.closeAllConnections();
         process.exit(process.exitCode ?? 0);
-      }, index ? 50_000 : 5_000);
-      server.close(async error => {
-        await index?.stop();
-        clearTimeout(deadline);
-        if (error) console.error("catalog.shutdown.failed", error.message);
-        process.exit(error ? 1 : process.exitCode ?? 0);
-      });
-    }
-    process.once("SIGINT", shutdown);
-    process.once("SIGTERM", shutdown);
+      },
+      shutdownTimeout,
+    );
+    server.close(async (error) => {
+      await index?.stop();
+      clearTimeout(deadline);
+      if (error) console.error("catalog.shutdown.failed", error.message);
+      process.exit(error ? 1 : (process.exitCode ?? 0));
+    });
   }
+  process.once("SIGINT", shutdown);
+  process.once("SIGTERM", shutdown);
 }
-void start().catch(error => {
-  console.error("catalog.start.failed", error instanceof Error ? error.message : "Unexpected startup failure");
+void start().catch((error) => {
+  console.error("catalog.start.failed", error instanceof Error ? error.name : "Unexpected startup failure");
   process.exitCode = 1;
 });

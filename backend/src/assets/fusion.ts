@@ -47,9 +47,9 @@ export function projectFusion(input: { address: string; name: string; symbol: st
     volume24h: missing(), holders: missing(), capabilities: { status: "unverified", deploymentId: input.deploymentId },
     extension: { kind: "fusion", backing: !backing.valued && !complete ? missing("incomplete-valuation") : available({ amount, currency: "USDC", coverage: complete ? "complete" : "partial", valuedConstituents: backing.valued, totalConstituents: backing.total, block: ref, valuationMethod: "stored-route-spot-backing" }), backingChange7d: missing("insufficient-history") } });
 }
-export function rpcProvider(url: string, timeoutMs = 10_000): JsonRpcProvider {
+export function rpcProvider(url: string, timeoutMs: number): JsonRpcProvider {
   const request = new FetchRequest(url); request.timeout = timeoutMs;
-  return new JsonRpcProvider(request, undefined, { batchMaxCount: 20, batchStallTime: 1, cacheTimeout: -1 });
+  return new JsonRpcProvider(request, undefined, { batchMaxCount: Number(process.env.RPC_BATCH_MAX_COUNT), batchStallTime: Number(process.env.RPC_BATCH_STALL_MS), cacheTimeout: -1 });
 }
 const abis = {
   2: { factory: INDEX_FACTORY_ABI, vault: INDEX_VAULT_ABI },

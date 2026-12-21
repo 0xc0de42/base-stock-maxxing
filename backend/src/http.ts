@@ -9,7 +9,7 @@ import { createAssetLoadHandler, LOAD_BODY_LIMIT } from "./assets/http";
 import { createNestedHandler, nestedOperation } from "./nested/http";
 
 /** One service instance owns process-local snapshots and continuation checkpoints. */
-export function createCatalogServer(handler?: ReturnType<typeof createCatalogHandler>, loadHandler?: ReturnType<typeof createAssetLoadHandler>, trendingHandler?: ReturnType<typeof createAssetLoadHandler>, index?: IndexedCatalog): Server {
+export function createCatalogServer(handler?: ReturnType<typeof createCatalogHandler>, loadHandler?: ReturnType<typeof createAssetLoadHandler>, trendingHandler?: ReturnType<typeof createAssetLoadHandler>, index?: IndexedCatalog, ready?: () => Promise<boolean>): Server {
   const collection = createConfiguredCollection();
   const nested = createNestedHandler();
   const routes = index?.eligibleRoutes;
@@ -90,6 +90,11 @@ export function createCatalogServer(handler?: ReturnType<typeof createCatalogHan
       }
       let result: Response;
       if (url.pathname === "/api/v1/health") {
+        if (ready && !await ready()) {
+          response.writeHead(503, {"content-type":"application/json","cache-control":"no-store"});
+          response.end(JSON.stringify({status:"unavailable",code:"FORK_UNAVAILABLE"}));
+          return;
+        }
         const coverage = index?.reader.status();
         const routes = index?.routeCandidates?.();
         result = Response.json({ status: "ok", catalogProtocolVersion: 1,

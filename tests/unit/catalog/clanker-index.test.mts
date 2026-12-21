@@ -134,7 +134,7 @@ test("Worker learns the Base RPC cap, keeps a gap during an outage, and rewinds 
   const rpc = baseRpc("https://unused.invalid", async (_input,init) => {
     const request = JSON.parse(String(init?.body));
     const reply = (result: unknown) => Response.json({ jsonrpc: "2.0",id:request.id,result });
-    if (request.method === "eth_chainId") return reply("0x2105");
+    if (request.method === "eth_chainId") return reply("0x7a69");
     if (request.method === "eth_getBlockByNumber") {
       const number = request.params[0] === "latest" ? log.blockNumber : request.params[0];
       return reply({ number, hash: replaced ? hash(99) : log.blockHash, transactions: [] });
@@ -172,7 +172,7 @@ test("Worker learns the Base RPC cap, keeps a gap during an outage, and rewinds 
 test("Base RPC rejects noncanonical receipts, wrong chains, and inconclusive block reconciliation", async () => {
   const rpc = baseRpc("https://unused.invalid",async (_input,init) => {
     const request = JSON.parse(String(init?.body));
-    const result = request.method === "eth_chainId" ? "0x7a69" :
+    const result = request.method === "eth_chainId" ? "0x2105" :
       request.method === "eth_getBlockReceipts" ? [] :
       request.method === "eth_getTransactionReceipt" ? { ...log, logs:[log], status:"0x1" } :
       { number:log.blockNumber,hash:hash(7),transactions:[log.transactionHash] };

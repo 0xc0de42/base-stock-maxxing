@@ -6,6 +6,7 @@ import os = require("node:os");
 import path = require("node:path");
 import http = require("node:http");
 import net = require("node:net");
+import {parseEnv} from "node:util";
 import { spawn } from "node:child_process";
 function portOf(server: net.Server): number {
   const address = server.address();
@@ -28,7 +29,8 @@ function child(
   const processChild = spawn(
     process.execPath,
     [path.join(root, file), ...args],
-    { env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "pipe"] },
+    { env: { ...process.env, ...parseEnv(fs.readFileSync(path.join(root,".env.example"),"utf8")),
+      FUSION_BASE_FORK_FILE:path.join(root,"contracts/config/demo-pin.json"), ANVIL_CACHE_ROOT:temp(t), FUSION_IDENTITY_DIRECTORY:temp(t), ...env }, stdio: ["ignore", "pipe", "pipe"] },
   );
   let output = "";
   for (const stream of [processChild.stdout, processChild.stderr])
@@ -119,25 +121,25 @@ test("Anvil launch reports missing executable and propagates a failed child exit
   const absent = await child(t, "scripts/demo/runtime.cts", ["anvil"], env)
     .done;
   assert.equal(absent.code, 1);
-  assert.match(absent.output, /Could not start anvil/);
-  fs.writeFileSync(path.join(directory, "anvil"), "#!/bin/sh\nexit 7\n", {
+  assert.match(absent.output, /ANVIL_VERSION_UNAVAILABLE/);
+  fs.writeFileSync(path.join(directory, "anvil"), "#!/bin/sh\n[ \"$1\" = --version ] && exit 0\nexit 7\n", {
     mode: 0o755,
   });
   const failed = await child(t, "scripts/demo/runtime.cts", ["anvil"], env)
     .done;
   assert.equal(failed.code, 7);
 });
-test("indexed preset retains historical state and uses Anvil's default checkpoint cadence", async t => {
+test("indexed preset retains historical state and uses explicit checkpoint cadence and disk caching", async t => {
   const directory = temp(t), url = await upstream(t);
   const fixture = path.join(directory, "flags.cjs");
   fs.writeFileSync(fixture, `
     const args = process.argv.slice(2);
     const flag = args.indexOf("--state");
     if (flag < 0 || !args[flag+1].endsWith("/chain/state.json")) process.exit(2);
-    if (args.includes("--state-interval") || !args.includes("--preserve-historical-states")) process.exit(3);
+    if (args[args.indexOf("--state-interval")+1] !== "30" || args.includes("--no-storage-caching") || !args.includes("--preserve-historical-states")) process.exit(3);
   `);
   fs.writeFileSync(path.join(directory, "anvil"),
-    `#!/bin/sh\nexec "${process.execPath}" "${fixture}" "$@"\n`, { mode: 0o755 });
+    `#!/bin/sh\n[ "$1" = --version ] && exit 0\nexec "${process.execPath}" "${fixture}" "$@"\n`, { mode: 0o755 });
   const env = { DEMO_STATE_DIR: directory, BASE_FORK_UPSTREAM_RPC_URL: url, DEMO_INDEXED_PRESET: "1", PATH: directory };
   const start = () => child(t, "scripts/demo/runtime.cts", ["anvil"], env).done;
   assert.equal((await start()).code, 0);
@@ -157,7 +159,7 @@ test("Anvil runtime forwards SIGTERM and waits for its child to exit", async (t)
   );
   fs.writeFileSync(
     path.join(directory, "anvil"),
-    `#!/bin/sh\nexec "${process.execPath}" "${entry}"\n`,
+    `#!/bin/sh\n[ "$1" = --version ] && exit 0\nexec "${process.execPath}" "${entry}"\n`,
     { mode: 0o755 },
   );
   const running = child(t, "scripts/demo/runtime.cts", ["anvil"], {
@@ -188,6 +190,7 @@ test("native demo refuses an occupied port without touching another running serv
   const port = String(portOf(server));
   const result = await child(t, "scripts/demo/demo-local.cts", ["start"], {
     DEMO_STATE_DIR: state,
+    RPC_URL:"http://127.0.0.1:"+port, FRONTEND_URL:"http://127.0.0.1:"+port, PORT:port,
     DEMO_RPC_PORT: port,
     DEMO_APP_PORT: port,
   }).done;
@@ -195,4 +198,13 @@ test("native demo refuses an occupied port without touching another running serv
   assert.match(result.output, /EADDRINUSE/);
   assert(server.listening);
   assert.deepEqual(fs.readdirSync(state), []);
+});
+
+test("smoke command refuses to rotate the normal demo project", async t => {
+  const result = await child(t, "scripts/demo/preset.cts", ["smoke"], {
+    FUSION_PRESET_PROJECT: "fusion-demo-indexed", FORK_MODE: "fresh",
+    DEMO_HISTORY: "3", DEMO_CURATED: "0",
+  }).done;
+  assert.equal(result.code, 1);
+  assert.match(result.output, /Smoke requires a separate -smoke project/);
 });

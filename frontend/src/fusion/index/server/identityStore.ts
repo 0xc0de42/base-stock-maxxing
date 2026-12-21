@@ -3,7 +3,11 @@ import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 export const MAX_IDENTITY_BYTES = 5 * 1024 * 1024;
-const directory = () => path.join(process.cwd(), ".fusion-metadata");
+function directory() {
+  const dir = process.env.FUSION_IDENTITY_DIRECTORY;
+  if (!dir || !path.isAbsolute(dir)) throw new Error("Invalid identity directory.");
+  return dir;
+}
 export function serializeIdentity(value: unknown): string {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid identity metadata.");
   const record = value as Record<string, unknown>;

@@ -12,6 +12,7 @@ import { VAULT_FEE_DEFAULTS } from "../../../frontend/src/fusion/index/vaultFees
 import { IndexClient } from "../../../frontend/src/fusion/index/client";
 import type { Address } from "../../../frontend/src/fusion/live/types";
 import { asAddress, hashValue } from "../../../frontend/src/fusion/live/units";
+import { integer } from "../settings.cts";
 import { validateAccounts } from "../funding.cts";
 import { activity, asset, collection, identity, resolvePicks } from "./collection";
 import { recipes, creators, clanker, type Recipe } from "./recipes";
@@ -85,7 +86,7 @@ async function execute(mode: "plan" | "add" | "verify", origin: URL, rpc: Collec
   const response = await fetch(new URL("/api/config", origin), { redirect: "error", signal: AbortSignal.timeout(12_000) });
   const active = config.parse(await response.json());
   const manifest = parseIndexDeployment(active.manifest);
-  assert(active.localWalletRpc === process.env.LOCAL_BASE_RPC_URL && manifest.executionVersion === 6 &&
+  assert(active.localWalletRpc === process.env.RPC_URL && manifest.executionVersion === 6 &&
     manifest.chainId === 31337 && manifest.routePolicyVersion === 1, "Expected the local V6 preset");
   assert.deepEqual(manifest, parseIndexDeployment(json(join(root, "indexed.json"))));
   const info = z.object({ instanceId: hashSchema, chainId: z.literal(31337),
@@ -222,12 +223,13 @@ async function main() {
     return;
   }
   if (mode === "optional" && !existsSync(required) && !existsSync(file)) return;
-  const origin = localOrigin(process.env.FRONTEND_URL), url = localOrigin(process.env.LOCAL_BASE_RPC_URL);
+  const origin = localOrigin(process.env.FRONTEND_URL), url = localOrigin(process.env.RPC_URL);
   assert(origin && url, "Expected loopback demo ports");
   const lock = join(root, "population/runner.lock");
   if (mode === "add") writeFileSync(lock, String(process.pid), { flag: "wx", flush: true });
-  const rpc = new CollectionProvider(url.href, undefined, { cacheTimeout: -1, pollingInterval: 150, batchStallTime: 1 });
-  const app = new JsonRpcProvider(new URL("/api/rpc", origin).href, undefined, { cacheTimeout: -1 });
+  const batchStallTime = integer(process.env.RPC_BATCH_STALL_MS, "RPC_BATCH_STALL_MS", 0, 120000);
+  const rpc = new CollectionProvider(url.href, undefined, { cacheTimeout: -1, pollingInterval: 150, batchStallTime });
+  const app = new JsonRpcProvider(new URL("/api/rpc", origin).href, undefined, { cacheTimeout: -1, batchStallTime });
   try { await execute(mode === "optional" ? "verify" : mode, origin, rpc, app); }
   finally {
     rpc.destroy();

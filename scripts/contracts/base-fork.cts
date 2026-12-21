@@ -23,9 +23,8 @@ function expect(label: string, actual: unknown, expected: unknown) {
 }
 
 async function connectFork() {
-  const url = new URL(
-    process.env.LOCAL_BASE_RPC_URL ?? "http://127.0.0.1:8545",
-  );
+  if (!process.env.RPC_URL) throw new Error("RPC_URL_MISSING");
+  const url = new URL(process.env.RPC_URL);
   if (
     url.protocol !== "http:" ||
     url.hostname !== "127.0.0.1" ||
@@ -36,7 +35,7 @@ async function connectFork() {
     url.hash
   ) {
     throw new Error(
-      "LOCAL_BASE_RPC_URL must point directly to an HTTP Anvil RPC on 127.0.0.1.",
+      "RPC_URL must point directly to an HTTP Anvil RPC on 127.0.0.1.",
     );
   }
   const provider = new JsonRpcProvider(url.href, undefined, {

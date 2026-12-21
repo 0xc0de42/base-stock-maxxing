@@ -35,10 +35,10 @@ import {
 import { ChildProcessByStdio } from "child_process";
 import { Readable } from "stream";
 
-// Use W1's dedicated FRONTEND_URL, LOCAL_BASE_RPC_URL and TEST_MARKET_TOKEN inputs.
+// Use W1's dedicated FRONTEND_URL, RPC_URL and TEST_MARKET_TOKEN inputs.
 // The driver starts and stops the second Anvil, and restores the funded fixture.
 const origin = new URL(present(process.env.FRONTEND_URL));
-const correctUrl = new URL(present(process.env.LOCAL_BASE_RPC_URL));
+const correctUrl = new URL(present(process.env.RPC_URL));
 for (const url of [origin, correctUrl]) {
   assert.equal(
     url.href,

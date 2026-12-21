@@ -30,7 +30,7 @@ const erc20 = [
 ];
 
 async function main() {
-  const url = new URL(present(process.env.LOCAL_BASE_RPC_URL));
+  const url = new URL(present(process.env.RPC_URL));
   assert.match(url.href, /^http:\/\/127\.0\.0\.1:\d+\/$/);
   assert.notEqual(url.origin, source);
   const p = new ethers.JsonRpcProvider(url.href, undefined, {

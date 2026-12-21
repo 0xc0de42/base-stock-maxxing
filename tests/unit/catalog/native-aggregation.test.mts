@@ -188,9 +188,9 @@ test("configured native and deposit factories keep distinct scopes with an embed
   const file = path.join(directory, "deployment.json");
   const sidecar = path.join(directory, "index-deployment.json");
   await Promise.all([writeFile(file, JSON.stringify(bundle)), writeFile(sidecar, JSON.stringify(indexDeployment))]);
-  assert.deepEqual(await loadReadDeployments({ FUSION_DEPLOYMENT_FILE: file }), result);
+  assert.deepEqual(await loadReadDeployments({ FUSION_DEPLOYMENT_FILE: file, FUSION_INDEX_DEPLOYMENT_FILE: path.join(directory,"index-deployment.json") }), result);
   await writeFile(sidecar, "invalid JSON");
-  assert.equal((await loadReadDeployments({ FUSION_DEPLOYMENT_FILE: file })).kind, "error");
+  assert.equal((await loadReadDeployments({ FUSION_DEPLOYMENT_FILE: file, FUSION_INDEX_DEPLOYMENT_FILE: path.join(directory,"index-deployment.json") })).kind, "error");
   assert.equal(decodeReadDeployments({ ...bundle, indexDeployment: { ...indexDeployment, chainId: 8453 } }).kind, "error");
   assert.equal(decodeReadDeployments({ ...bundle, indexDeployment: { ...indexDeployment, contracts: manifest.contracts } }).kind, "error");
   assert.equal(decodeReadDeployments({ ...bundle, deployments: { clanker: bankr } }).kind, "error");
@@ -211,5 +211,5 @@ test("bundle default factory ordering stays explicit and an embedded index canno
   const file = path.join(directory, "deployment.json");
   await writeFile(file, JSON.stringify({ ...bundle, indexDeployment }));
   await writeFile(path.join(directory, "index-deployment.json"), "unrelated malformed sibling");
-  assert.deepEqual(await loadReadDeployments({ FUSION_DEPLOYMENT_FILE: file }), { kind: "error", error: { code: "DEPLOYMENT_INVALID" } });
+  assert.deepEqual(await loadReadDeployments({ FUSION_DEPLOYMENT_FILE: file, FUSION_INDEX_DEPLOYMENT_FILE: path.join(directory,"index-deployment.json") }), { kind: "error", error: { code: "DEPLOYMENT_INVALID" } });
 });

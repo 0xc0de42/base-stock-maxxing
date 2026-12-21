@@ -7,11 +7,12 @@ import { createLocalRpcServer } from "./local-rpc.cts";
 import { baseFork, parseBasePin } from "../../packages/fusion-read/src/baseFork";
 import { finalizedPin, prepareFork, replayPin } from "./fork-lifecycle.cts";
 import { integer, scenario } from "./settings.cts";
-const root = process.env.DEMO_STATE_DIR || "/demo";
-const rpcPort = () =>
-  integer(process.env.DEMO_RPC_PORT ?? "8545", "DEMO_RPC_PORT", 1024, 65535);
-const rpcUrl = () =>
-  process.env.LOCAL_BASE_RPC_URL ?? `http://127.0.0.1:${rpcPort()}`;
+import {anvilSettings,cacheHome} from "./anvil-settings.cts";
+import {localRpc} from "../../packages/fusion-read/src/runtimeConfig";
+function rpcUrl() {
+  if (!localRpc(process.env.RPC_URL)) throw new Error("RPC_URL_INVALID");
+  return process.env.RPC_URL;
+}
 
 async function rpc(
   url: string | URL | Request,
@@ -19,7 +20,7 @@ async function rpc(
   params: unknown[] = [],
 ) {
   const response = await fetch(url, {
-    method: "POST",
+    method: "POST", redirect: "error",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
     signal: AbortSignal.timeout(25000),
@@ -32,8 +33,8 @@ async function rpc(
     );
   return body.result;
 }
-function child(command: string, args: readonly string[]) {
-  const processChild = spawn(command, args, { stdio: "inherit" });
+function child(command: string, args: readonly string[], env = process.env) {
+  const processChild = spawn(command, args, { stdio: "inherit", env });
   const stop = (signal: NodeJS.Signals | number | undefined) =>
     processChild.kill(signal);
   const term = () => stop("SIGTERM"),
@@ -52,6 +53,10 @@ function child(command: string, args: readonly string[]) {
   return processChild;
 }
 async function main() {
+  if (!["anvil","select-fork","prepare-fork","health-anvil","health-backend","health-frontend","populate"].includes(process.argv[2]))
+    throw new Error("Use anvil, select-fork, prepare-fork, health-anvil, health-backend, health-frontend or populate.");
+  const root = process.env.DEMO_STATE_DIR;
+  if (!root || !path.isAbsolute(root)) throw new Error("INVALID_SETTING DEMO_STATE_DIR");
   switch (process.argv[2]) {
     case "select-fork": {
       const upstream = process.env.BASE_FORK_UPSTREAM_RPC_URL;
@@ -75,6 +80,9 @@ async function main() {
       return;
     }
     case "anvil": {
+      const parsed = anvilSettings(process.env);
+      if (parsed.kind === "error") throw new Error(parsed.error);
+      const settings = parsed.value;
       const fork = baseFork();
       const upstream = process.env.BASE_FORK_UPSTREAM_RPC_URL;
       if (
@@ -109,6 +117,9 @@ async function main() {
           "Base archive preflight failed. Check provider access, chain 8453 and state at the pinned block.",
         );
       }
+      const home = cacheHome(settings,fork);
+      if (home.kind==="error") throw new Error(home.error);
+      fs.mkdirSync(home.value,{recursive:true});
       const directory = path.join(root, "chain");
       fs.mkdirSync(directory, { recursive: true });
       const state = path.join(directory, "state.json"),
@@ -131,21 +142,18 @@ async function main() {
           "Existing random-account demo: use a new project/directory for the public-account preset.",
         );
       console.log(
-        `Starting local chain ${fork.chainId} from Base block ${fork.blockNumber}; RPC port ${rpcPort()}.`,
+        `Starting local chain ${fork.chainId} from Base block ${fork.blockNumber}; RPC port ${settings.DEMO_RPC_PORT}.`,
       );
-      // Use the Base node's default checkpoint cadence for large indexed
-      // histories. --state also writes a final checkpoint on clean shutdown.
-      const indexedPreset = process.env.DEMO_INDEXED_PRESET === "1";
-      const serialized = indexedPreset && process.env.DEMO_SERIAL_RPC === "1";
-      const port = rpcPort();
-      const internalPort = serialized ? (port === 18567 ? 18568 : 18567) : port;
+      const serialized = settings.DEMO_SERIAL_RPC === "1";
+      const port = settings.DEMO_RPC_PORT;
+      const internalPort = serialized ? settings.ANVIL_INTERNAL_PORT : port;
       const node = child("anvil", [
         ...(process.env.DEMO_BASE_PRECOMPILES === "1" ? ["--base"] : []),
         "--silent",
         "--host",
-        serialized ? "127.0.0.1" : process.env.DEMO_ANVIL_HOST || "0.0.0.0",
+        serialized ? "127.0.0.1" : settings.DEMO_ANVIL_HOST,
         "--accounts",
-        "20",
+        String(settings.ANVIL_ACCOUNTS),
         "--port",
         String(internalPort),
         "--chain-id",
@@ -156,27 +164,30 @@ async function main() {
         String(fork.blockNumber),
         // A cold storage read can hold up local mining and receipt queries.
         // Allow burst limits during snapshot restoration to clear between retries.
-        "--timeout", "4500",
-        "--retries", "4",
-        "--fork-retry-backoff", "1000",
+        "--timeout", String(settings.ANVIL_TIMEOUT_MS),
+        "--retries", String(settings.ANVIL_RETRIES),
+        "--fork-retry-backoff", String(settings.ANVIL_RETRY_BACKOFF_MS),
+        "--compute-units-per-second", String(settings.ANVIL_COMPUTE_UNITS_PER_SECOND),
         "--mnemonic",
         fs.readFileSync(mnemonic, "utf8").trim(),
         "--state",
         state,
-        ...(indexedPreset ? [] : ["--state-interval", "30"]),
+        "--state-interval", String(settings.ANVIL_STATE_INTERVAL_SECONDS),
         "--preserve-historical-states",
         "--max-persisted-states",
-        "20000",
-        "--no-storage-caching",
-      ]);
+        String(settings.ANVIL_MAX_PERSISTED_STATES),
+      ], {...process.env, HOME:home.value});
       if (serialized) {
-        const server = createLocalRpcServer(internalPort);
+        const server = createLocalRpcServer(internalPort, {
+          postWriteDelayMs: settings.DEMO_RPC_POST_WRITE_DELAY_MS,
+          readConcurrency: settings.DEMO_RPC_READ_CONCURRENCY,
+        });
         server.once("error", () => {
           console.error("Cannot start the indexed demo RPC listener.");
           node.kill("SIGTERM");
         });
         node.once("close", () => server.close());
-        server.listen(port, process.env.DEMO_ANVIL_HOST || "0.0.0.0");
+        server.listen(port, settings.DEMO_ANVIL_HOST);
       }
       break;
     }
@@ -196,7 +207,7 @@ async function main() {
       break;
     }
     case "health-backend": {
-      const response = await fetch(`http://127.0.0.1:${process.env.CATALOG_PORT || "3001"}/api/v1/health`, {
+      const response = await fetch(`http://127.0.0.1:${integer(process.env.CATALOG_PORT,"CATALOG_PORT",1,65535)}/api/v1/health`, {
         signal: AbortSignal.timeout(5000),
       });
       const body: unknown = await response.json();

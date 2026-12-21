@@ -86,7 +86,7 @@ function matchesResponse(request: RpcRequest, body: unknown): boolean {
 
 function timeoutMs(): number {
   const value = Number(process.env.RPC_REQUEST_TIMEOUT_MS);
-  return Number.isSafeInteger(value) && value > 0 && value <= 120_000 ? value : 25_000;
+  return value;
 }
 
 function transportTimeout(error: unknown): boolean {

@@ -20,11 +20,12 @@ export async function repairCli(args: string[], env: NodeJS.ProcessEnv, root = p
       || basename(env.FUSION_DEPLOYMENT_FILE ?? "") === "manifest.json")
       return err("WRONG_BROWSER_FIXTURE");
     const preset = env.DEMO_INDEXED_PRESET === "1" && env.FUSION_BASE_FORK_FILE === "/demo/fork.json";
-    return repair(args, env.DEMO_STATE_DIR ?? "/demo", env.LOCAL_BASE_RPC_URL ?? "", preset ? "indexed" : 5);
+    if (!env.DEMO_STATE_DIR || !env.RPC_URL) return err("INVALID_ARGUMENTS");
+    return repair(args, env.DEMO_STATE_DIR, env.RPC_URL, preset ? "indexed" : 5);
   }
   const directory = resolve(root, "test-results/v6-browser");
   if (env.DISPOSABLE_VAULT_FORK !== "1" ||
-      (env.LOCAL_BASE_RPC_URL !== undefined && env.LOCAL_BASE_RPC_URL !== browserRpc) ||
+      env.RPC_URL !== browserRpc ||
       (env.DEMO_STATE_DIR !== undefined && resolve(env.DEMO_STATE_DIR) !== directory) ||
       (env.FUSION_DEPLOYMENT_FILE !== undefined && resolve(env.FUSION_DEPLOYMENT_FILE) !== join(directory, "manifest.json")) ||
       (env.FUSION_BASE_FORK_FILE !== undefined && resolve(env.FUSION_BASE_FORK_FILE) !== join(directory, "base-pin.json")))

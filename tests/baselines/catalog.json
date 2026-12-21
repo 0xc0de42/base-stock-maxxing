@@ -967,14 +967,14 @@
     },
     {
       "file": "cstocks.test",
-      "name": "wrong chain and stale block headers cannot supply token valuation",
+      "name": "wrong chain and invalid block timestamps cannot supply token valuation",
       "nesting": 0,
       "skip": false,
       "todo": false
     },
     {
       "file": "deployment-selection.test",
-      "name": "both default paths load deployments.json and preserve the explicit default venue and native factories",
+      "name": "both servers require explicit paths to load deployments.json and preserve the explicit default venue and native factories",
       "nesting": 0,
       "skip": false,
       "todo": false

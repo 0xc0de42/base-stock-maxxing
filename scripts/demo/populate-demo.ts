@@ -11,6 +11,7 @@ import { parseArgs } from "node:util";
 import { JsonRpcProvider, type JsonRpcSigner } from "ethers";
 import { baseFork } from "../../packages/fusion-read/src/baseFork";
 const fork = baseFork();
+import { integer as setting } from "./settings.cts";
 import { populateIndexDemo } from "./populate-index-demo";
 import { demoIndexDeployment } from "../../frontend/src/fusion/live/demoConfiguration";
 import { LiveBackend } from "../../frontend/src/fusion/live/backend";
@@ -84,7 +85,7 @@ async function main() {
         "Run: add --run --state ABSOLUTE_DIR (native-only deployments also require --metadata-uri HTTPS_OR_IPFS_URI)\n" +
         "--live-count N stops after N total live launches (0 for history only). Default: continuous.\n" +
         "--images PATH adds the downloaded 96-image catalog to deposit-index metadata.\n" +
-        "Set FRONTEND_URL and LOCAL_BASE_RPC_URL to your disposable demo instance.",
+        "Set FRONTEND_URL and RPC_URL to your disposable demo instance.",
     );
     return;
   }
@@ -113,10 +114,9 @@ async function main() {
   }
   if (!values.state) throw new Error("--run requires --state.");
   const dir = resolve(values.state);
-  const origin = loopback(process.env.FRONTEND_URL ?? "http://127.0.0.1:3000");
-  const rpcUrl = loopback(
-    process.env.LOCAL_BASE_RPC_URL ?? "http://127.0.0.1:8545",
-  );
+  if (!process.env.FRONTEND_URL || !process.env.RPC_URL) throw new Error("Missing demo URLs");
+  const origin = loopback(process.env.FRONTEND_URL);
+  const rpcUrl = loopback(process.env.RPC_URL);
   const response = await fetch(new URL("/api/config", origin), {
     redirect: "error",
     signal: AbortSignal.timeout(15000),
@@ -129,6 +129,8 @@ async function main() {
     demoIndexDeployment(config)
   ) {
     await populateIndexDemo(config, origin, rpcUrl, {
+      readConcurrency: setting(process.env.DEMO_RPC_READ_CONCURRENCY, "DEMO_RPC_READ_CONCURRENCY", 1, 16),
+      batchStallMs: setting(process.env.RPC_BATCH_STALL_MS, "RPC_BATCH_STALL_MS", 0, 120000),
       state: values.state,
       history,
       live,

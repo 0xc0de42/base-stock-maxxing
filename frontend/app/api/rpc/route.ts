@@ -20,10 +20,6 @@ let inFlight = 0;
 let windowStart = 0;
 let reads = 0;
 
-function readBudget(): number {
-  const value = Number(process.env.RPC_READS_PER_MINUTE ?? 24000);
-  return Number.isSafeInteger(value) && value >= 1000 && value <= 1_000_000 ? value : 24000;
-}
 
 export async function POST(request: Request): Promise<Response> {
   const parsed = await readRpcRequest(request);
@@ -32,7 +28,7 @@ export async function POST(request: Request): Promise<Response> {
   const now = Date.now();
   if (now - windowStart >= 60_000) { windowStart = now; reads = 0; }
   const count = parsed.value.ids.size;
-  if (inFlight >= 12 || reads + count > readBudget()) return failure("RPC_CAPACITY");
+  if (inFlight >= Number(process.env.RPC_MAX_IN_FLIGHT) || reads + count > Number(process.env.RPC_READS_PER_MINUTE)) return failure("RPC_CAPACITY");
 
   reads += count;
   inFlight++;

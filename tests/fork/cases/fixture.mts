@@ -135,7 +135,7 @@ export async function forkCase(
   run: (qa: ForkContext) => Promise<unknown>,
 ) {
   const origin = local(process.env.FRONTEND_URL);
-  const walletUrl = local(process.env.LOCAL_BASE_RPC_URL);
+  const walletUrl = local(process.env.RPC_URL);
   const dir = path.resolve(
     process.env.EVIDENCE_DIR || path.join("test-results", id),
   );

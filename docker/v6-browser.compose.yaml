@@ -12,7 +12,10 @@ x-app: &app
 x-environment: &environment
   FUSION_DEPLOYMENT_FILE: /fixture/manifest.json
   FUSION_BASE_FORK_FILE: /fixture/base-pin.json
-  LOCAL_BASE_RPC_URL: http://127.0.0.1:18546
+  RPC_URL: ${RPC_URL:?required}
+  DEMO_INDEXED_PRESET: "0"
+  FUSION_IDENTITY_DIRECTORY: /app/frontend/.fusion-metadata
+  RPC_REQUEST_TIMEOUT_MS: ${RPC_REQUEST_TIMEOUT_MS:?required}
   FUSION_IDENTITY_ORIGIN: http://127.0.0.1:3100
   CATALOG_PORT: "3101"
 
@@ -27,7 +30,7 @@ services:
       - --port=18546
       - --chain-id=31337
       - --accounts=20
-      - --fork-url=https://mainnet.base.org
+      - --fork-url=${BASE_FORK_UPSTREAM_RPC_URL:?required}
       - --fork-block-number=68001374
       - --retries=5
       - --fork-retry-backoff=1000
@@ -49,7 +52,16 @@ services:
     command: ["node", "/app/backend/dist/server.cjs"]
     environment:
       <<: *environment
-      FUSION_IDENTITY_DIRECTORY: /app/frontend/.fusion-metadata
+      DEMO_STATE_DIR: /fixture
+      RPC_BATCH_MAX_COUNT: ${RPC_BATCH_MAX_COUNT:?required}
+      RPC_BATCH_STALL_MS: ${RPC_BATCH_STALL_MS:?required}
+      ROUTE_POLL_INTERVAL_MS: ${ROUTE_POLL_INTERVAL_MS:?required}
+      CATALOG_SHUTDOWN_TIMEOUT_MS: ${CATALOG_SHUTDOWN_TIMEOUT_MS:?required}
+      CATALOG_HOST: 127.0.0.1
+      CLANKER_INDEX_ENABLED: "0"
+      FUSION_LOCAL_ROUTE_REGISTRATION: "0"
+      FUSION_HISTORY_FILE: /tmp/history.sqlite
+      FUSION_VALUATION_INTERVAL_MS: ${FUSION_VALUATION_INTERVAL_MS:?required}
     volumes:
       - ../test-results/v6-browser:/fixture:ro
       - metadata:/app/frontend/.fusion-metadata:ro
@@ -67,11 +79,16 @@ services:
     environment:
       <<: *environment
       DEMO_STATE_DIR: /fixture
-      BASE_RPC_URL: http://127.0.0.1:18546
+      RPC_MAX_IN_FLIGHT: ${RPC_MAX_IN_FLIGHT:?required}
+      CLANKER_BATCH_MAX_COUNT: ${CLANKER_BATCH_MAX_COUNT:?required}
+      CLANKER_PREPARE_TIMEOUT_MS: ${CLANKER_PREPARE_TIMEOUT_MS:?required}
+      APP_HOST: 0.0.0.0
+      METADATA_PUBLISHING: "0"
+      PUBLIC_APP_ORIGIN: http://127.0.0.1:3100
+      RPC_READS_PER_MINUTE: ${RPC_READS_PER_MINUTE:?required}
       CATALOG_BACKEND_URL: http://127.0.0.1:3101
       FRONTEND_URL: http://127.0.0.1:3100
       PORT: "3100"
-      RPC_REQUEST_TIMEOUT_MS: "25000"
     volumes:
       - ../test-results/v6-browser:/fixture:ro
       - metadata:/app/frontend/.fusion-metadata

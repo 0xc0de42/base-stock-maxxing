@@ -70,10 +70,10 @@ export function createNestedCatalogService(env: NodeJS.ProcessEnv = process.env,
     const parsed = nestedCatalogRequestSchema.safeParse(input);
     if (!parsed.success) return { status: 400, body: { code: "INVALID_QUERY" } };
     const q = parsed.data;
-    const endpoint = env.LOCAL_BASE_RPC_URL ?? env.BASE_RPC_URL;
+    const endpoint = env.RPC_URL;
     if (busy || !endpoint || !isStrategyEndpoint(endpoint, env)) return unavailable;
     busy = true;
-    const provider = rpcProvider(endpoint, 10000);
+    const provider = rpcProvider(endpoint, Number(process.env.RPC_REQUEST_TIMEOUT_MS));
     try {
       const loaded = await loadDepositDeployment(env);
       if (loaded.kind === "error" || loaded.value.executionVersion !== 6 ||

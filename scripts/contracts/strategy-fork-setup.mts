@@ -8,11 +8,11 @@ import { Contract, JsonRpcProvider, JsonRpcSigner, parseEther, toQuantity } from
 import { err, ok, type Result } from "@fusion/catalog-contracts";
 import { connectStrategyFork, strategyAddresses, strategyPin, strategyRpc } from "./strategy-fork.cts";
 
-const publicBase = "https://mainnet.base.org";
+const archive = process.env.BASE_FORK_UPSTREAM_RPC_URL;
 const output = resolve("test-results/vault-strategies");
 const pinFile = resolve(output, "base-pin.json");
 
-async function confirmUpstream() {
+async function confirmUpstream(publicBase:string) {
   const provider = new JsonRpcProvider(publicBase, undefined, { batchMaxCount: 1 });
   try {
     return await provider.send("eth_chainId", []) === "0x2105" &&
@@ -80,18 +80,18 @@ async function prepare() {
 }
 
 async function start(): Promise<Result<true, string>> {
-  if (process.env.DISPOSABLE_VAULT_FORK !== "1" || process.env.LOCAL_BASE_RPC_URL !== strategyRpc ||
+  if (process.env.DISPOSABLE_VAULT_FORK !== "1" || process.env.RPC_URL !== strategyRpc ||
       resolve(process.env.FUSION_BASE_FORK_FILE ?? "") !== pinFile) return err("DISPOSABLE_FORK_REQUIRED");
   if (await reachable()) return err("PRIVATE_PORT_IN_USE");
   prepareBaseAnvil();
-  if (!await confirmUpstream()) return err("BASE_PIN_UNAVAILABLE");
+  if (!archive || !await confirmUpstream(archive)) return err("BASE_PIN_UNAVAILABLE");
   const home = resolve(".demo-local/vault-strategies");
   await mkdir(home, { recursive: true });
   await mkdir(output, { recursive: true });
   await writeFile(pinFile, JSON.stringify(strategyPin, null, 2) + "\n");
   const anvil = spawn(resolve(".demo-local/base-foundry/anvil"), [
     "--base", "--host", "127.0.0.1", "--port", "18545", "--chain-id", "31337",
-    "--fork-url", publicBase, "--fork-block-number", String(strategyPin.blockNumber),
+    "--fork-url", archive, "--fork-block-number", String(strategyPin.blockNumber),
     "--cache-path", resolve(home, "cache"), "--quiet",
   ], { cwd: home, env: { HOME: home }, stdio: "ignore" });
   let stopped = false;

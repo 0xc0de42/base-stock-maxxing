@@ -23,8 +23,8 @@ export async function POST(request: Request): Promise<Response> {
     const manifest = await loadDeployment("clanker");
     const parsed = parseClankerPrepareRequest(body, manifest);
     const rpc = new FetchRequest(configuredRpc());
-    rpc.timeout = 8_000;
-    provider = new JsonRpcProvider(rpc, undefined, { batchMaxCount: 25 });
+    rpc.timeout = Number(process.env.RPC_REQUEST_TIMEOUT_MS);
+    provider = new JsonRpcProvider(rpc, undefined, { batchMaxCount: Number(process.env.CLANKER_BATCH_MAX_COUNT) });
     let cancelled = false;
     let rejectAbort: (reason: Error) => void = () => undefined;
     const abortPromise = new Promise<never>((_, reject) => { rejectAbort = reject; });
@@ -34,7 +34,7 @@ export async function POST(request: Request): Promise<Response> {
       provider?.destroy();
     };
     request.signal.addEventListener("abort", listener, { once: true });
-    timer = setTimeout(listener, 45_000);
+    timer = setTimeout(listener, Number(process.env.CLANKER_PREPARE_TIMEOUT_MS));
     if (request.signal.aborted) listener();
     task = buildPlan({
       provider, config: parsed.config, manifest,
@@ -63,7 +63,7 @@ export async function POST(request: Request): Promise<Response> {
     const message = error instanceof Error ? error.message : "";
     if (/^No cccc salt found in/.test(message)) return jsonResponse({ error: { code: "SALT_SEARCH_EXHAUSTED",
       message: "No valid native address was found within the bounded search. Increase venueOptions.miningStartNonce by the attempts used and retry." } }, 422);
-    if (/^(Deployment is not configured\.|Deployment venue does not match this package\.$|Deployment contains placeholder addresses\.$|A confirmed deploymentBlock is required for factory discovery\.$|BASE_RPC_URL is not configured on the server\.$|Unsupported RPC protocol\.$)/.test(message))
+    if (/^(Deployment is not configured\.|Deployment venue does not match this package\.$|Deployment contains placeholder addresses\.$|A confirmed deploymentBlock is required for factory discovery\.$|RPC_URL is not configured on the server\.$|Unsupported RPC protocol\.$)/.test(message))
       return jsonResponse({ error: { code: "DEPLOYMENT_NOT_CONFIGURED", message } }, 503);
     if (/^(Ordinary fee is below the native positive protocol floor|Native protocol charge exceeds the ordinary total fee|maxQuote must cover the launch quoteBudget plus basket acquisition)/.test(message))
       return jsonResponse({ error: { code: "CLANKER_POLICY", message } }, 400);

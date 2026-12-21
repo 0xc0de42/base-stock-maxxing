@@ -13,7 +13,7 @@ import pin from "../../contracts/config/base-fork.json" with { type: "json" };
 
 // Seed the two distinct registered markets the wallet and trading cases target.
 const origin = new URL(present(process.env.FRONTEND_URL));
-const endpoint = new URL(present(process.env.LOCAL_BASE_RPC_URL));
+const endpoint = new URL(present(process.env.RPC_URL));
 for (const url of [origin, endpoint])
   assert.equal(url.href, "http://127.0.0.1:" + url.port + "/");
 const output = process.argv[2];

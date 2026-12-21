@@ -11,7 +11,7 @@ const call = { jsonrpc: "2.0", id: 0, method: "eth_chainId", params: [] };
 const success = { jsonrpc: "2.0", id: 0, result: "0x7a69" };
 const origin = "http://localhost:3000";
 const previous = {
-  BASE_RPC_URL: process.env.BASE_RPC_URL,
+  RPC_URL: process.env.RPC_URL,
   FUSION_DEPLOYMENT_FILE: process.env.FUSION_DEPLOYMENT_FILE,
   PUBLIC_APP_ORIGIN: process.env.PUBLIC_APP_ORIGIN,
   RPC_READS_PER_MINUTE: process.env.RPC_READS_PER_MINUTE,
@@ -50,7 +50,7 @@ async function upstream(t: TestContext, respond: RequestListener) {
   });
   const address = server.address();
   assert(address && typeof address === "object");
-  process.env.BASE_RPC_URL = `http://127.0.0.1:${address.port}/private-key`;
+  process.env.RPC_URL = `http://127.0.0.1:${address.port}`;
 }
 
 function post(body: unknown, requestOrigin = origin) {
@@ -153,12 +153,12 @@ test("connection loss, upstream HTTP errors, throttling and timeouts retain dist
   process.env.FUSION_DEPLOYMENT_FILE = path.join(directory, "missing.json");
   await expectFailure(await post(call), 502, "RPC_UNAVAILABLE");
   process.env.FUSION_DEPLOYMENT_FILE = file;
-  delete process.env.BASE_RPC_URL;
+  delete process.env.RPC_URL;
   await expectFailure(await post(call), 502, "RPC_UNAVAILABLE");
 });
 
 test("a transport timeout before the proxy deadline also returns 504", async t => {
-  process.env.BASE_RPC_URL = "http://127.0.0.1:1/private-key";
+  process.env.RPC_URL = "http://127.0.0.1:1";
   t.mock.method(globalThis, "fetch", async () => {
     throw new TypeError("fetch failed", { cause: { code: "UND_ERR_CONNECT_TIMEOUT" } });
   });

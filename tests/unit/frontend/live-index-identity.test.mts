@@ -80,7 +80,7 @@ test("identity uploads issue the canonical origin across browser host aliases an
   const previousPublicOrigin = process.env.PUBLIC_APP_ORIGIN;
   try {
     process.chdir(directory);
-    delete process.env.PUBLIC_APP_ORIGIN;
+    process.env.PUBLIC_APP_ORIGIN="http://localhost:13000";
     await mkdir("config");
     const deployment = path.join(directory, "config/deployment.json");
     process.env.FUSION_DEPLOYMENT_FILE = deployment;
@@ -114,9 +114,7 @@ test("identity uploads issue the canonical origin across browser host aliases an
       assert.equal(validStoredIdentity(invalid, local, 31337), false);
     assert.equal((await mod.exports.POST(request("http://other.example"))).status, 400);
     delete process.env.FUSION_IDENTITY_ORIGIN;
-    const fallback = await mod.exports.POST(request());
-    assert.equal(fallback.status, 200);
-    assert.match((await fallback.json()).uri, /^http:\/\/localhost:13000\/api\/identity\//);
+    assert.equal((await mod.exports.POST(request())).status,500);
     for (const invalid of ["", "invalid", "ftp://localhost", "http://user:pass@localhost", "http://localhost/path", "http://localhost/?x=1", "http://localhost/#x"]) {
       process.env.FUSION_IDENTITY_ORIGIN = invalid;
       const response = await mod.exports.POST(request());

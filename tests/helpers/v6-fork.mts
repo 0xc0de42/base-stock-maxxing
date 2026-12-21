@@ -26,7 +26,7 @@ const fixtureSchema = z.object({ leaf: address, stock: address, clanker: address
   instance: hash.optional(), instanceId: hash.optional() });
 
 export function environment(env: NodeJS.ProcessEnv): Result<BasePin, "DISPOSABLE_V6_REQUIRED" | "INVALID_BASE_PIN"> {
-  if (env.DISPOSABLE_VAULT_FORK !== "1" || env.LOCAL_BASE_RPC_URL !== endpoint || !env.FUSION_BASE_FORK_FILE ||
+  if (env.DISPOSABLE_VAULT_FORK !== "1" || env.RPC_URL !== endpoint || !env.FUSION_BASE_FORK_FILE ||
     (env.FRONTEND_URL !== undefined && ![origin.origin, origin.href].includes(env.FRONTEND_URL)))
     return err("DISPOSABLE_V6_REQUIRED");
   try {

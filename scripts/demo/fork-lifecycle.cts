@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, readdirSync, renameSync, writeFileSync } from "node:fs";
+import {sealGeneration,verifyGeneration,sealFile} from "./checkpoint.cts";
 import { join } from "node:path";
 import { err, none, ok, some, type Option, type Result } from "@fusion/catalog-contracts";
 import { baseFork, parseBasePin, type BasePin } from "../../packages/fusion-read/src/baseFork";
@@ -6,7 +7,7 @@ import defaults from "../../contracts/config/base-fork.json";
 
 export type ForkMode = "fresh" | "resume";
 export function forkMode(input: unknown): Result<ForkMode, "INVALID_FORK_MODE"> {
-  if (input === undefined || input === "fresh") return ok("fresh");
+  if (input === "fresh") return ok("fresh");
   if (input === "resume") return ok("resume");
   return err("INVALID_FORK_MODE");
 }
@@ -62,16 +63,23 @@ function archive(root: string) {
   while (existsSync(join(root, backups, String(id)))) id++;
   const directory = join(root, backups, String(id));
   mkdirSync(join(root, backups), { recursive: true });
-  mkdirSync(directory);
+  const pending=directory+".pending";
+  mkdirSync(pending);
   console.log("Saving previous demo in /demo/checkpoints/" + id);
-  for (const name of files) renameSync(join(root, name), join(directory, name));
+  for (const name of files) renameSync(join(root, name), join(pending, name));
+  const sealed=sealGeneration(pending);
+  if (sealed.kind==="error") throw new Error(sealed.error);
+  renameSync(pending,directory);
   console.log("Recover with npm run demo:preset -- restore " + id);
 }
 
 export function prepareFork(root: string, operation: { kind: "fresh"; pin: BasePin } | { kind: "resume" }
-    | { kind: "restore"; id: string }): Result<BasePin, "MISSING_CHECKPOINT" | "INVALID_BASE_PIN" | "CHECKPOINT_IO"> {
+    | { kind: "restore"; id: string }): Result<BasePin, "MISSING_CHECKPOINT" | "INVALID_CHECKPOINT" | "INVALID_BASE_PIN" | "CHECKPOINT_IO"> {
   try {
     const file = join(root, pinFile);
+    const directory = join(root, backups);
+    if (existsSync(directory) && readdirSync(directory).some(name=>name.endsWith(".pending")))
+      return err("INVALID_CHECKPOINT");
     if (operation.kind === "fresh") {
       const parsed = parseBasePin(operation.pin);
       if (parsed.kind === "error") return parsed;
@@ -84,14 +92,14 @@ export function prepareFork(root: string, operation: { kind: "fresh"; pin: BaseP
     if (!["chain/state.json", "chain/mnemonic", "bootstrap.json", "indexed.json", "funding.json"].every(
       name => existsSync(join(source, name)))) return err("MISSING_CHECKPOINT");
     const stored = join(source, pinFile);
-    // Original indexed volumes used a fixed block and predate the pin file.
-    const fork = existsSync(stored) ? baseFork(stored) : defaults;
+    if (!existsSync(stored)) return err("INVALID_BASE_PIN");
+    if (operation.kind === "restore" && verifyGeneration(source).kind === "error") return err("INVALID_CHECKPOINT");
+    const fork = baseFork(stored);
     const pin: BasePin = { chainId: 8453, blockNumber: fork.blockNumber, blockHash: fork.blockHash };
     if (operation.kind === "restore") {
       archive(root);
-      for (const name of entries(source)) renameSync(join(source, name), join(root, name));
+      for (const name of entries(source)) if (name !== sealFile) renameSync(join(source, name), join(root, name));
     }
-    if (!existsSync(file)) writeFileSync(file, JSON.stringify(pin) + "\n", { flag: "wx", flush: true });
     return ok(pin);
   } catch { return err("CHECKPOINT_IO"); }
 }

@@ -28,7 +28,7 @@ export function createAssetLoadProxy(fetcher: typeof fetch = fetch, endpoint: "/
       source, status: "unavailable", reason: some("upstream-failure"), fetchedAtMs: none(), enumeration: "unknown", refresh: "idle",
     })) }, 503);
     try {
-      const target = new URL(endpoint, process.env.CATALOG_BACKEND_URL ?? `http://127.0.0.1:${process.env.CATALOG_PORT ?? "3001"}`);
+      const target = new URL(endpoint, process.env.CATALOG_BACKEND_URL);
       const upstream = await fetcher(target, {
         method: "POST", body: JSON.stringify(accepted), headers: { "content-type": "application/json", accept: "application/json" },
         redirect: "error", credentials: "omit", cache: "no-store", signal: AbortSignal.any([request.signal, AbortSignal.timeout(45_000)]),

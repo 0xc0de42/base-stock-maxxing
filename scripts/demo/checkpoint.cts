@@ -1,0 +1,60 @@
+import { createHash } from "node:crypto";
+import { closeSync, openSync, readSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
+import { err, ok, type Result } from "@fusion/catalog-contracts";
+
+// The launcher stops all writers before sealing a generation. Stream large
+// state dumps in bounded chunks instead of parsing the entire chain in memory.
+function digest(file: string): string {
+  const hash = createHash("sha256");
+  const fd = openSync(file, "r");
+  try {
+    const buffer = Buffer.allocUnsafe(1024 * 1024);
+    for (;;) {
+      const count = readSync(fd, buffer, 0, buffer.length, null);
+      if (!count) return hash.digest("hex");
+      hash.update(buffer.subarray(0, count));
+    }
+  } finally {
+    closeSync(fd);
+  }
+}
+
+export const sealFile = "generation.sha256.json";
+function inventory(root: string, relative = ""): Array<[string, string]> {
+  const rows: Array<[string, string]> = [];
+  for (const item of readdirSync(join(root, relative), { withFileTypes: true })) {
+    if (!relative && item.name === sealFile) continue;
+    const name = join(relative, item.name);
+    if (item.isDirectory()) rows.push(...inventory(root, name));
+    else if (item.isFile()) rows.push([name, digest(join(root, name))]);
+    else throw new Error("Unsupported checkpoint entry");
+  }
+  return rows.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+}
+
+export function sealGeneration(root: string): Result<void, "CHECKPOINT_IO"> {
+  try {
+    const files = inventory(root);
+    writeFileSync(join(root, sealFile), JSON.stringify({ version: 1, files }), {
+      flush: true,
+      flag: "wx",
+      mode: 0o600,
+    });
+    return ok(undefined);
+  } catch {
+    return err("CHECKPOINT_IO");
+  }
+}
+
+export function verifyGeneration(root: string): Result<void, "INVALID_CHECKPOINT"> {
+  try {
+    const expected: unknown = JSON.parse(readFileSync(join(root, sealFile), "utf8"));
+    return isDeepStrictEqual(expected, { version: 1, files: inventory(root) })
+      ? ok(undefined)
+      : err("INVALID_CHECKPOINT");
+  } catch {
+    return err("INVALID_CHECKPOINT");
+  }
+}

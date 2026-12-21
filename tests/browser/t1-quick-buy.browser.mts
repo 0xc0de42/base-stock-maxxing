@@ -31,10 +31,10 @@ import path from "node:path";
 import { chromium, expect } from "@playwright/test";
 import { Contract, getAddress, Interface, JsonRpcProvider } from "ethers";
 
-// FRONTEND_URL and LOCAL_BASE_RPC_URL must point to the same disposable fork.
+// FRONTEND_URL and RPC_URL must point to the same disposable fork.
 // Account #2 needs at least 200 USDC and zero Quick Buy allowance at the start.
 const origin = new URL(present(process.env.FRONTEND_URL));
-const walletUrl = new URL(present(process.env.LOCAL_BASE_RPC_URL));
+const walletUrl = new URL(present(process.env.RPC_URL));
 for (const url of [origin, walletUrl]) {
   assert.equal(url.hostname, "127.0.0.1");
   assert.equal(url.protocol, "http:");
@@ -459,6 +459,10 @@ try {
       .getAttribute("data-market-block");
     await page.screenshot({ path: path.join(dir, `buy-${n}.png`) });
     assert.equal(report.submissions.length, start + 2);
+    if (n === 1) {
+      const dismiss = page.getByRole("button", { name: "Dismiss transaction alert", exact: true });
+      for (let remaining = await dismiss.count(); remaining > 0; remaining--) await dismiss.first().click();
+    }
   }
   report.status = "passed";
 } catch (error) {

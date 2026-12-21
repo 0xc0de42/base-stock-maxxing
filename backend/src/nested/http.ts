@@ -23,7 +23,7 @@ export function createNestedHandler(env: NodeJS.ProcessEnv = process.env) {
     if (operation === "catalog") return catalog(input);
     const request = nestedActionSchema.safeParse(input);
     if (!request.success) return { status: 400, body: { code: "INVALID_QUERY" } };
-    const rpcUrl = env.LOCAL_BASE_RPC_URL ?? env.BASE_RPC_URL;
+    const rpcUrl = env.RPC_URL;
     if (!rpcUrl || !isStrategyEndpoint(rpcUrl, env) || env.DEMO_INDEXED_PRESET !== "1") return unavailable;
     const deployments = await loadReadDeployments(env);
     if (deployments.kind === "error") return unavailable;

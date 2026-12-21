@@ -31,13 +31,18 @@ const vault = { ...index, issuanceModel: "clanker-vault", executionVersion: 5,
 const strategy = { ...vault, executionVersion: 6, routePolicyVersion: 1, preview: address("7"),
   contracts: { ...vault.contracts, factory: address("6") }, routeConfigHash: "0x" + "ab".repeat(32),
   deploymentBlock: indexedFork.number + 1 };
-const save = (file: string, data: unknown) => writeFile(file, JSON.stringify(data));
+function save(file:string,data:unknown) {
+  if(path.basename(file)==="index-deployment.json") process.env.FUSION_INDEX_DEPLOYMENT_FILE=file;
+  return writeFile(file,JSON.stringify(data));
+}
 
 async function files(t: TestContext) {
   const root = await mkdtemp(path.join(tmpdir(), "fusion-selection-"));
   const config = path.join(root, "frontend", "config");
   const main = path.join(config, "deployment.json");
   const previous = process.env.FUSION_DEPLOYMENT_FILE;
+  const companion=process.env.FUSION_INDEX_DEPLOYMENT_FILE;
+  t.after(()=>{if(companion===undefined) delete process.env.FUSION_INDEX_DEPLOYMENT_FILE; else process.env.FUSION_INDEX_DEPLOYMENT_FILE=companion;});
   const cwd = process.cwd();
   t.after(async () => {
     process.chdir(cwd);
@@ -100,6 +105,7 @@ test("Next and catalog accept the embedded index, an equivalent sibling and a si
 test("malformed duplicates and duplicate factory scopes cannot be hidden by another valid file", async t => {
   const { main, sibling } = await files(t);
   await save(main, { ...clanker, indexDeployment: index });
+  process.env.FUSION_INDEX_DEPLOYMENT_FILE=sibling;
   await writeFile(sibling, "malformed");
   await rejected("DEPLOYMENT_INVALID", /index-deployment.json/);
   await save(sibling, { ...index, executionVersion: 1 });
@@ -126,11 +132,13 @@ test("standalone index selection ignores unrelated siblings and missing explicit
   await rejected("DEPLOYMENT_INVALID", /must be absolute/);
 });
 
-test("both default paths load deployments.json and preserve the explicit default venue and native factories", async t => {
+test("both servers require explicit paths to load deployments.json and preserve the explicit default venue and native factories", async t => {
   const { root, fallback, sibling } = await files(t);
   await save(fallback, { schemaVersion: 2, defaultVenue: "clanker", deployments: { clanker } });
   await save(sibling, index);
   delete process.env.FUSION_DEPLOYMENT_FILE;
+  await rejected("DEPLOYMENT_INVALID", /must be absolute/);
+  process.env.FUSION_DEPLOYMENT_FILE=fallback;
   process.chdir(root);
   const catalog = await loadReadDeployments();
   process.chdir(path.join(root, "frontend"));
@@ -196,7 +204,7 @@ test("incomplete, downgraded and nonlocal V6 manifests never select the V5 fallb
   }
   await save(main, { ...strategy, previousVaultDeployment: vault });
   for (const endpoint of [undefined, "http://127.0.0.1:8545", "http://127.0.0.1:18545", "https://example.invalid"]) {
-    const env = { FUSION_DEPLOYMENT_FILE: main, LOCAL_BASE_RPC_URL: endpoint, FUSION_LOCAL_ROUTE_REGISTRATION: "1" };
+    const env = { FUSION_VALUATION_INTERVAL_MS: "60000", FUSION_DEPLOYMENT_FILE: main, RPC_URL: endpoint, FUSION_LOCAL_ROUTE_REGISTRATION: "1" };
     const read = createConfiguredCollection(env);
     for (const { contracts } of [strategy, vault]) {
       assert.deepEqual(await read({ chainId: 8453, deploymentId: contracts.factory }, ["fusion"]), {
@@ -211,7 +219,7 @@ test("V6 route admission checks the selected factory, instance and head before s
   const { main } = await files(t);
   const { provider, manifest, state, head, clanker, oldFactory } = strategyFixture();
   await save(main, { ...manifest, instance: state.instance });
-  const env = { FUSION_DEPLOYMENT_FILE: main, LOCAL_BASE_RPC_URL: "http://127.0.0.1:18546", FUSION_LOCAL_ROUTE_REGISTRATION: "1" };
+  const env = { FUSION_VALUATION_INTERVAL_MS: "60000", FUSION_DEPLOYMENT_FILE: main, RPC_URL: "http://127.0.0.1:18546", FUSION_LOCAL_ROUTE_REGISTRATION: "1" };
   let lookups = 0;
   const service = await localRouteService(env, async () => { lookups++; return ok(none()); }, () => provider);
   assert.ok(service);

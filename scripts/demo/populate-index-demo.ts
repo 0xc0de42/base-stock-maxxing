@@ -35,7 +35,7 @@ export async function populateIndexDemo(
   config: Record<string, unknown>,
   origin: URL,
   rpcUrl: URL,
-  options: { state: string; history: number; live: number; images?: string },
+  options: { state: string; history: number; live: number; images?: string; readConcurrency: number; batchStallMs: number },
 ) {
   const artwork = options.images
     ? loadDemoImages(resolve(options.images))
@@ -71,10 +71,12 @@ export async function populateIndexDemo(
   const ForkProvider = indexed ? PresetProvider : JsonRpcProvider;
   const rpc = new ForkProvider(rpcUrl.href, undefined, {
     cacheTimeout: -1,
+    batchStallTime: options.batchStallMs,
     pollingInterval: 100,
   });
   const app = new JsonRpcProvider(new URL("/api/rpc", origin).href, undefined, {
     cacheTimeout: -1,
+    batchStallTime: options.batchStallMs,
   });
   const client = new IndexClient(manifest, rpc);
   const json = (v: unknown) =>
@@ -147,30 +149,40 @@ export async function populateIndexDemo(
         }
       }
     }
-    async function preflight(asset: string, example: string) {
-      try {
-        await client.route(asAddress(asset), await client.block());
-      } catch (cause) {
-        throw new Error(`${example} blocked: asset ${asset} unavailable.`, { cause });
+    // Preflight each distinct route at a single head. Signed quotes still
+    // revalidate the current state before each submission.
+    async function checkRoutes(assets: Map<string, string>, block: typeof head) {
+      const entries = [...assets];
+      for (let i = 0; i < entries.length; i += options.readConcurrency) {
+        await Promise.all(entries.slice(i, i + options.readConcurrency).map(async ([asset, example]) => {
+          try {
+            await client.route(asAddress(asset), block);
+          } catch (cause) {
+            throw new Error(`${example} blocked: asset ${asset} unavailable.`, { cause });
+          }
+        }));
+      }
+      if (entries.length) await client.unchanged(block);
+    }
+    const routes = new Map<string, string>();
+    if (!existing) {
+      if (mixed) {
+        for (const pool of stocks.pools) routes.set(pool.address.toLowerCase(), pool.symbol);
+      } else {
+        for (let i = 0; i < (indexed ? stocks.pools.length : 6); i++) {
+          const form = portfolio(i).form;
+          for (const pick of form.picks) routes.set(pick.asset.toLowerCase(), form.name);
+        }
       }
     }
     if (mixed) {
       for (const index of [0, 1]) {
-        const { name, picks } = portfolio(index).form;
-        for (const pick of picks) await preflight(pick.asset, name);
+        const form = portfolio(index).form;
+        for (const pick of form.picks) routes.set(pick.asset.toLowerCase(), form.name);
       }
     }
+    await checkRoutes(routes, head);
     if (!existing) {
-      // Check every constituent before advancing the local clock or sending transactions.
-      const assets = new Set(
-        mixed ? stocks.pools.map(pool => pool.address) : Array.from(
-          { length: indexed ? stocks.pools.length : 6 },
-          (_, i) => portfolio(i).form.picks,
-        )
-          .flat()
-          .map((p) => p.asset),
-      );
-      for (const asset of assets) await client.route(asAddress(asset), head);
       save("run.json", {
         identity,
         ...(mixed && fees && { scenario: showcase, fees: fees.value, purchase }),
@@ -210,7 +222,7 @@ export async function populateIndexDemo(
         symbol = slot.form.symbol,
         name = symbol + ".json";
       if (mixed && i === 2) {
-        for (const pick of slot.form.picks) await preflight(pick.asset, slot.form.name);
+        await checkRoutes(new Map(slot.form.picks.map(pick => [pick.asset, slot.form.name])), await client.block());
       }
       async function confirmChild() {
         if (mixed && i < 2) {

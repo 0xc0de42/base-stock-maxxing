@@ -10,7 +10,7 @@ From the repository root, export these values in both terminals.
 
 ```sh
 export DISPOSABLE_VAULT_FORK=1
-export LOCAL_BASE_RPC_URL=http://127.0.0.1:18545
+export RPC_URL=http://127.0.0.1:18545
 export FUSION_BASE_FORK_FILE="$PWD/test-results/vault-strategies/base-pin.json"
 ```
 

@@ -54,7 +54,7 @@ approves it for 10 demo USDC. Account 16 verifies routes and needs local gas.
 ```sh
 mkdir -p .demo-local/catalog
 indexed_demo_compose cp anvil:/demo/base-markets.json .demo-local/catalog/previous.json
-LOCAL_BASE_RPC_URL="http://127.0.0.1:$DEMO_RPC_PORT" \
+RPC_URL="http://127.0.0.1:$DEMO_RPC_PORT" \
   node --import ./scripts/register.mjs scripts/contracts/deploy-clanker-vault-local.cts \
   --indexed-markets --previous-manifest .demo-local/catalog/previous.json \
   --manifest .demo-local/catalog/indexed.json
@@ -66,8 +66,7 @@ indexed_demo_compose exec -T anvil test ! -e "$DEMO_VAULT_MANIFEST" && \
 and skips new demo seeds. The manifest carries the v2 registry and up to six
 previous v5 factories. Keep the staged file for restarts. The indexed override
 sets `CLANKER_INDEX_FILE=/var/lib/fusion/clanker.sqlite` on the separate
-`demo-catalog` volume. `CLANKER_BASE_RPC_URL` defaults to
-`BASE_FORK_UPSTREAM_RPC_URL` and must point to Base chain 8453.
+`demo-catalog` volume. The scanner uses the verified local `RPC_URL` and caps history at the Base pin.
 `FUSION_LOCAL_ROUTE_REGISTRATION=1` enables
 [verifier transactions](CLANKER-VAULT-EXECUTION.md#on-demand-registration)
 on local chain 31337 only.
@@ -80,7 +79,7 @@ route policy 1 and a preview address. Inspect `clankerIndex` in health for
 ```sh
 indexed_demo_compose up -d --no-deps --no-build --wait backend frontend
 export FRONTEND_URL="http://127.0.0.1:$DEMO_APP_PORT"
-export LOCAL_BASE_RPC_URL="http://127.0.0.1:$DEMO_RPC_PORT"
+export RPC_URL="http://127.0.0.1:$DEMO_RPC_PORT"
 curl --fail "$FRONTEND_URL/api/config"
 curl --fail "$FRONTEND_URL/api/v1/health"
 ```
@@ -229,17 +228,29 @@ each start. Backend and frontend have a separate 180-second wait together.
 These limits exclude the build and population jobs. A healthy node can proceed
 immediately.
 
-The indexed preset puts a local HTTP queue in front of Base Anvil. The
-published wallet port stays on the host loopback interface. Inside the
-container Anvil listens on loopback port 18567 (18568 if the wallet port
-is 18567). The queue forwards one POST at a time, including JSON-RPC batches.
-It waits 400 ms after submissions for local mining and never retries a
-submission. The queue accepts up to 128 waiting requests of at most 1 MiB
-each. Upload and queue time is capped at 30 seconds and forwarding at 60
-seconds. Cold fork reads can still exceed the app deadline. The public
-`/api/rpc` route remains read-only. Use the wallet endpoint only with the
-local demo. Set `DEMO_SERIAL_RPC` to `0` on the Anvil service to run the
-direct node instead.
+The indexed preset puts a bounded HTTP queue in front of Base Anvil.
+The host wallet port stays on loopback. In queued mode Anvil listens on
+container loopback at ANVIL_INTERNAL_PORT, which must differ from DEMO_RPC_PORT.
+
+Set DEMO_RPC_READ_CONCURRENCY explicitly from 1 through 16. Only requests
+composed entirely of known reads with an explicit block number, hash or
+closed log range can overlap. Writes, mixed batches, mutable block tags,
+unknown methods and mining commands are ordered barriers. A slow upload
+keeps its position. Each POST is forwarded intact at most once.
+
+DEMO_RPC_POST_WRITE_DELAY_MS is required from 0 through 10000. Zero removes
+the fixed pause after forwarding a transaction. The demo still tracks the
+submitted hash, checks the mined receipt and verifies canonical blocks. A
+batch containing submissions incurs one hold. Use 1 reader and 400 ms to
+reproduce the previous queue policy. Do not retry a transaction after a
+timeout without reconciling its hash and nonce.
+
+The queue accepts 128 waiting requests of at most 1 MiB each. Upload and
+queue time together are capped at 30 seconds and forwarding at 60 seconds.
+Cold fork reads can still exceed the app deadline. The public /api/rpc
+route remains read-only. Use the wallet endpoint only with the local demo.
+DEMO_SERIAL_RPC=0 selects the direct node in profiles that permit it.
+The indexed preset forces queued mode.
 
 A new fork funds the 20 public demo accounts before deploying the indexed
 V6 strategy factory and its local preview. Resuming an existing V5 checkpoint preserves its V5 vaults. A fresh run issues new V6 vaults. Account 2 launches the original 96 portfolios with bundled
@@ -331,7 +342,7 @@ The subshell keeps the test settings separate from the regular demo.
   export FUSION_PRESET_PROJECT="fusion-demo-indexed-pair-$(date -u +%Y%m%d%H%M%S)"
   export DEMO_APP_PORT=13004 DEMO_RPC_PORT=18549 DEMO_HISTORY=6
   export FRONTEND_URL="http://127.0.0.1:$DEMO_APP_PORT"
-  export LOCAL_BASE_RPC_URL="http://127.0.0.1:$DEMO_RPC_PORT"
+  export RPC_URL="http://127.0.0.1:$DEMO_RPC_PORT"
   export EVIDENCE_DIR="test-results/$FUSION_PRESET_PROJECT"
   echo "$FUSION_PRESET_PROJECT"
   npm run demo:preset
@@ -377,7 +388,7 @@ output in a new file for every run.
 (
   set -eu
   export FRONTEND_URL=http://127.0.0.1:13021
-  export LOCAL_BASE_RPC_URL=http://127.0.0.1:18566
+  export RPC_URL=http://127.0.0.1:18566
   mkdir -p test-results
   evidence=$(mktemp -d test-results/launch-matrix-XXXXXX)
   echo "$evidence"
@@ -427,7 +438,7 @@ To reproduce the initial USVB, USVR and USVC seeds, copy the v2 manifest to
 against its isolated funded fork. Choose a fresh manifest path per deployment.
 
 ```sh
-LOCAL_BASE_RPC_URL=http://127.0.0.1:18548 \
+RPC_URL=http://127.0.0.1:18548 \
   node --import ./scripts/register.mjs scripts/contracts/deploy-clanker-vault-local.cts \
   --previous-manifest .demo-local/vault-rollout/previous-deployment.json \
   --manifest .demo-local/vault-rollout/clanker-vault-final.json
@@ -438,7 +449,7 @@ preserves earlier v5 and v2 portfolios and skips duplicate demo seeds.
 Run this example only against the corresponding isolated Base project.
 
 ```sh
-LOCAL_BASE_RPC_URL=http://127.0.0.1:18548 \
+RPC_URL=http://127.0.0.1:18548 \
   node --import ./scripts/register.mjs scripts/contracts/deploy-clanker-vault-local.cts \
   --base-markets --previous-manifest .demo-local/vault-rollout/clanker-vault-final.json \
   --manifest .demo-local/vault-rollout/base-markets.json
@@ -451,7 +462,7 @@ and omit the indexed override. Use matching app and RPC ports for browser checks
 
 ## Using the demo
 
-Set `FRONTEND_URL` and `LOCAL_BASE_RPC_URL` explicitly for the intended
+Set `FRONTEND_URL` and `RPC_URL` explicitly for the intended
 project. On the fixed deployment, to verify
 the 14 stocks and six Clanker tokens without a wallet, run
 `node --import ./scripts/register.mjs tests/browser/vault-base-markets.browser.mts`.
@@ -461,7 +472,7 @@ Once each configured registry has at least one portfolio, run the read-only
 combined list check against the seeded demo. For the default preset ports use
 
 ```sh
-FRONTEND_URL=http://127.0.0.1:3000 LOCAL_BASE_RPC_URL=http://127.0.0.1:8545 \
+FRONTEND_URL=http://127.0.0.1:3000 RPC_URL=http://127.0.0.1:8545 \
   node --import ./scripts/register.mjs tests/browser/unified-vaults.browser.mts
 ```
 
@@ -505,7 +516,7 @@ USVC factory is active. Omit `VAULT_BROWSER_NESTED_VAULT` after upgrading.
 ```sh
 manifest=.demo-local/vault-rollout/clanker-vault-final.json
 parent=$(node -p 'require("./" + process.argv[1]).demoVaults.find(v => v.symbol === "USVC").address' "$manifest")
-FRONTEND_URL=http://127.0.0.1:13003 LOCAL_BASE_RPC_URL=http://127.0.0.1:18548 \
+FRONTEND_URL=http://127.0.0.1:13003 RPC_URL=http://127.0.0.1:18548 \
 CLAIM_LOCAL_VAULT_BROWSER_WRITES=1 VAULT_BROWSER_LIVE_CATALOG=1 \
   VAULT_BROWSER_NESTED_VAULT="$parent" EVIDENCE_DIR=test-results/clanker-vault/browser-live \
   node --import ./scripts/register.mjs tests/browser/clanker-vault.browser.mts

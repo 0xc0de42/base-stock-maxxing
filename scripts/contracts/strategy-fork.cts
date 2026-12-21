@@ -30,7 +30,7 @@ type ForkIssue = "DISPOSABLE_FORK_REQUIRED" | "WRONG_PIN" | "WRONG_FORK"
   | "WRONG_USDC" | "AVANTIS_BLOCKED" | "SIGNERS_UNAVAILABLE";
 
 export async function validateStrategyEnvironment(env: NodeJS.ProcessEnv): Promise<Result<true, ForkIssue>> {
-  if (env.DISPOSABLE_VAULT_FORK !== "1" || env.LOCAL_BASE_RPC_URL !== strategyRpc ||
+  if (env.DISPOSABLE_VAULT_FORK !== "1" || env.RPC_URL !== strategyRpc ||
       !env.FUSION_BASE_FORK_FILE) return err("DISPOSABLE_FORK_REQUIRED");
   try {
     const pin = parseBasePin(JSON.parse(await readFile(env.FUSION_BASE_FORK_FILE, "utf8")));

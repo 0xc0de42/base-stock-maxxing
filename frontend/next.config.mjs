@@ -1,6 +1,15 @@
 import { fileURLToPath } from "node:url";
 
-export default {
+// Supported launchers perform fork preflight before Next can bind a socket.
+export default function config(phase) {
+  const serving = phase === "phase-development-server" || phase === "phase-production-server";
+  if (serving && (!process.env.RPC_URL || process.env.FUSION_PREFLIGHT_COMPLETE !== "1")) {
+    throw new Error("Run the validated frontend launcher with RPC_URL configured.");
+  }
+  return settings;
+}
+
+const settings = {
   reactStrictMode: true,
   // All three routes share one shell and its wallet, catalog and transaction subscriptions.
   async rewrites() {

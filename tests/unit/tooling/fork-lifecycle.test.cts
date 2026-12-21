@@ -21,10 +21,10 @@ function checkpoint(root: string, label: string) {
   }
 }
 
-test("only fresh and resume modes are accepted, with fresh as the startup default", () => {
-  for (const value of ["fresh", undefined]) assert.deepEqual(forkMode(value), { kind: "ok", value: "fresh" });
+test("startup requires an explicit fresh or resume mode", () => {
+  assert.deepEqual(forkMode("fresh"), { kind: "ok", value: "fresh" });
   assert.deepEqual(forkMode("resume"), { kind: "ok", value: "resume" });
-  for (const value of ["", "resum", "latest", false]) assert.equal(forkMode(value).kind, "error");
+  for (const value of [undefined, "", "resum", "latest", false]) assert.equal(forkMode(value).kind, "error");
 });
 
 test("fresh resolves one finalized Base snapshot and preflights USDC at that exact number", async () => {
@@ -75,12 +75,12 @@ test("fresh archives an entire checkpoint, resume keeps its pin and restore retr
   assert.equal(fs.readFileSync(join(root, "approval-removal-example.json"), "utf8"), "previous");
 });
 
-test("legacy checkpoints retain their static pin and corrupt pins never silently downgrade", t => {
+test("resume rejects missing and corrupt pins without a static fallback", t => {
   const root = fixture(t);
   checkpoint(root, "legacy");
   const file = join(root, "fork.json");
-  assert.equal(prepareFork(root, { kind: "resume" }).kind, "ok");
-  assert.deepEqual(baseFork(file), baseFork());
+  assert.deepEqual(prepareFork(root, {kind:"resume"}), {kind:"error",error:"INVALID_BASE_PIN"});
+  assert.equal(fs.existsSync(file),false);
   for (const invalid of [{ ...pin, chainId: 31337 }, { ...pin, blockNumber: -1 }, { ...pin, blockHash: "0x" + "00".repeat(32) }]) {
     assert.equal(parseBasePin(invalid).kind, "error");
     fs.writeFileSync(file, JSON.stringify(invalid));
@@ -129,4 +129,18 @@ test("invalid, unfinalized or unavailable archived pins never fall back to a new
   const replies = ["0x2105", block, block, "0x6000", "0x"];
   assert.deepEqual(await finalizedPin(async () => replies.shift(), replay.value),
     { kind: "error", error: "FORK_STATE_UNAVAILABLE" });
+});
+
+test("a corrupt archived generation cannot displace the active fork", t=>{
+  const root=fixture(t);
+  assert.equal(prepareFork(root,{kind:"fresh",pin}).kind,"ok");
+  checkpoint(root,"old");
+  const next={...pin,blockNumber:pin.blockNumber+1};
+  assert.equal(prepareFork(root,{kind:"fresh",pin:next}).kind,"ok");
+  checkpoint(root,"active");
+  const [id]=fs.readdirSync(join(root,"checkpoints"));
+  fs.writeFileSync(join(root,"checkpoints",id,"chain/state.json"),"{}");
+  assert.deepEqual(prepareFork(root,{kind:"restore",id}),{kind:"error",error:"INVALID_CHECKPOINT"});
+  assert.deepEqual(prepareFork(root,{kind:"resume"}),{kind:"ok",value:next});
+  assert.equal(fs.readFileSync(join(root,"chain/state.json"),"utf8"),JSON.stringify({label:"active"}));
 });

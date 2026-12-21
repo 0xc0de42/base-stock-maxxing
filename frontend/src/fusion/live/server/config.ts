@@ -1,5 +1,5 @@
 import { readDeploymentFiles } from "../../../../../packages/fusion-read/src/deploymentFiles";
-import path from "node:path";
+import {localRpc} from "../../../../../packages/fusion-read/src/runtimeConfig";
 import { parseIndexDeployment, type IndexDeployment } from "../../index/types";
 import { getAddress, ZeroAddress } from "ethers";
 import type { Address, DeploymentConfiguration, DeploymentManifest, Venue } from "../types";
@@ -76,7 +76,7 @@ export function validateConfiguration(value: DeploymentConfiguration | Deploymen
 
 /** The existing active file can select an index, a single native venue, or a native bundle. */
 export async function loadApplicationConfiguration(): Promise<DeploymentConfiguration | IndexDeployment> {
-  const loaded = await readDeploymentFiles(process.env.FUSION_DEPLOYMENT_FILE, path.resolve("config"));
+  const loaded = await readDeploymentFiles(process.env.FUSION_DEPLOYMENT_FILE, process.env.FUSION_INDEX_DEPLOYMENT_FILE);
   if (loaded.kind === "error") throw new Error(loaded.error.message);
   const value = loaded.value;
   if ("issuanceModel" in value) {
@@ -104,9 +104,8 @@ export async function loadDeployment(venue?: Venue): Promise<DeploymentManifest>
 export const getDeployment = loadDeployment;
 export async function getDeployments() { return (await loadDeploymentConfiguration()).deployments; }
 export function configuredRpc(): string {
-  const rpc = process.env.BASE_RPC_URL;
-  if (!rpc) throw new Error("BASE_RPC_URL is not configured on the server.");
-  const parsed = new URL(rpc);
-  if (!["http:", "https:"].includes(parsed.protocol)) throw new Error("Unsupported RPC protocol.");
+  const rpc = process.env.RPC_URL;
+  if (!rpc) throw new Error("RPC_URL is not configured on the server.");
+  if (!localRpc(rpc)) throw new Error("Unsupported RPC protocol.");
   return rpc;
 }

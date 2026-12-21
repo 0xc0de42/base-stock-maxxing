@@ -31,7 +31,7 @@ import { erc20, marketReference } from "../fork/cases/market-reference.mts";
 // M1. Point both variables at the same disposable Anvil fork and its frontend.
 // TEST_MARKET_TOKEN must be a registered token paired with the settlement token.
 const origin = new URL(present(process.env.FRONTEND_URL));
-const endpoint = new URL(present(process.env.LOCAL_BASE_RPC_URL));
+const endpoint = new URL(present(process.env.RPC_URL));
 for (const url of [origin, endpoint]) assert.equal(url.hostname, "127.0.0.1");
 const token = getAddress(present(process.env.TEST_MARKET_TOKEN));
 const output = process.env.EVIDENCE_DIR;

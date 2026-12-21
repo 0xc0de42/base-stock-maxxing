@@ -12,7 +12,7 @@ export async function POST(request: Request) {
   const input = routeRequestSchema.safeParse(await readJson(request, 1024).catch(() => undefined));
   if (!input.success) return Response.json({ code: "INVALID_QUERY" }, { status: 400 });
   try {
-    const base = process.env.CATALOG_BACKEND_URL ?? `http://127.0.0.1:${process.env.CATALOG_PORT ?? "3001"}`;
+    const base = process.env.CATALOG_BACKEND_URL;
     const upstream = await fetch(new URL("/api/v1/assets/route-check", base), {
       method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(input.data),
       redirect: "error", credentials: "omit", cache: "no-store",

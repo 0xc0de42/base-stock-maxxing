@@ -27,4 +27,4 @@ RUN cd frontend \
     && node_modules/.bin/esbuild ../scripts/demo/bootstrap.ts --bundle --platform=node --packages=external --outfile=node_modules/.cache/fusion-demo/bootstrap.cjs \
     && npm run build
 WORKDIR /app/frontend
-CMD ["node", "node_modules/next/dist/bin/next", "start", "--hostname", "0.0.0.0"]
+CMD ["node", "/app/scripts/frontend.cts", "start"]

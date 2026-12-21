@@ -32,9 +32,10 @@ export async function GET(request: Request): Promise<Response> {
     if (browserFixture && (!directory || !isAbsolute(directory)
       || process.env.FUSION_DEPLOYMENT_FILE !== join(directory, "manifest.json")
       || process.env.FUSION_BASE_FORK_FILE !== join(directory, "base-pin.json")
-      || process.env.BASE_RPC_URL !== "http://127.0.0.1:18546"))
+      || process.env.RPC_URL !== "http://127.0.0.1:18546"))
       return jsonResponse({ code: "WRONG_BROWSER_FIXTURE" }, 409);
-    const file = join(directory ?? "/demo", evidenceName(hash));
+    if (!directory || !isAbsolute(directory)) return jsonResponse({code:"WRONG_BROWSER_FIXTURE"},409);
+    const file = join(directory, evidenceName(hash));
     const proof: unknown = JSON.parse(await readFile(file, "utf8"));
     if (!validRemoval(proof) || proof.hash !== hash) return jsonResponse({ code: "INVALID_EVIDENCE" }, 409);
     const deployment = await loadApplicationDeployment();

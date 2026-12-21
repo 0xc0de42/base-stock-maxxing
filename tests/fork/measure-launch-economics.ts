@@ -1,3 +1,4 @@
+import { requiredEnv } from "../../scripts/lib/values.cts";
 import { mkdir, writeFile } from "node:fs/promises";
 import { JsonRpcProvider, formatUnits, parseUnits } from "ethers";
 import { LiveBackend } from "../../frontend/src/fusion/live/backend";
@@ -28,7 +29,7 @@ interface Measurement {
 async function main() {
   const origin = new URL(process.env.FRONTEND_URL ?? "http://127.0.0.1:3276");
   const endpoint = new URL(
-    process.env.LOCAL_BASE_RPC_URL ?? "http://127.0.0.1:21876",
+    requiredEnv("RPC_URL"),
   );
   for (const u of [origin, endpoint])
     if (u.protocol !== "http:" || u.hostname !== "127.0.0.1")

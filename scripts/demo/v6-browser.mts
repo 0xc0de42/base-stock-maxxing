@@ -13,12 +13,7 @@ import { prepareBaseAnvil } from "./base-anvil.cts";
 import { checkedInstance, checkEnvironment, directory, fundFreshFork, origin, pinFile, restoredBlock, rpc } from "./v6-fixture.mts";
 
 const actions = z.enum(["start", "check", "accept"]);
-const env = {
-  ...process.env, DISPOSABLE_VAULT_FORK: process.env.DISPOSABLE_VAULT_FORK ?? "1",
-  LOCAL_BASE_RPC_URL: process.env.LOCAL_BASE_RPC_URL ?? rpc,
-  FRONTEND_URL: process.env.FRONTEND_URL ?? origin,
-  FUSION_BASE_FORK_FILE: process.env.FUSION_BASE_FORK_FILE ?? pinFile,
-};
+const env = process.env;
 function run(program: string, ...args: string[]) {
   execFileSync(program, args, { env, stdio: "inherit" });
 }

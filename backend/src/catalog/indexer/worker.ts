@@ -35,7 +35,7 @@ export function createClankerScanner(index: ClankerIndex,rpc: BaseRpc,now: () =>
     if (checked.kind === "error") return checked;
     const head = await rpc.readBlock("latest");
     if (head.kind === "error") return head;
-    target = head.value.number;
+    target = Math.min(head.value.number,indexedFork.number);
     for (;;) {
       const last = index.latest();
       if (last.kind === "error") return last;
@@ -43,7 +43,7 @@ export function createClankerScanner(index: ClankerIndex,rpc: BaseRpc,now: () =>
       const checkpoint = last.value.value;
       // A lagging node is insufficient evidence for deleting a previously indexed range.
       if (checkpoint.to > target) return err({code:"RPC_FAILURE"});
-      const canonical = checkpoint.to === target ? head : await rpc.readBlock(checkpoint.to);
+      const canonical = checkpoint.to === head.value.number ? head : await rpc.readBlock(checkpoint.to);
       if (canonical.kind === "error") return canonical;
       if (canonical.value.hash === checkpoint.hash) break;
       const removed = index.rewind(checkpoint.from);

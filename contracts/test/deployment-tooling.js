@@ -50,7 +50,7 @@ describe('Combined deployment planning and manifest boundaries', function () {
   it('rejects the retired local deployment CLI before contacting RPC', function () {
     const root = path.resolve(__dirname, '../..');
     const result = spawnSync(process.execPath, ['--import', './scripts/register.mjs', 'scripts/contracts/deploy-local.cts', '--venue', 'bankr'], {
-      cwd: root, encoding: 'utf8', env: { ...process.env, LOCAL_BASE_RPC_URL: 'http://invalid.local' }, timeout: 10000,
+      cwd: root, encoding: 'utf8', env: { ...process.env, RPC_URL: 'http://invalid.local' }, timeout: 10000,
     });
     expect(result.status).eq(1);
     expect(result.stderr).include('UNSUPPORTED_LAUNCH_VENUE');

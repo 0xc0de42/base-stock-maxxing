@@ -38,7 +38,7 @@ type Fixture = z.infer<typeof fixtureSchema>;
 
 export function deploymentMode(env: NodeJS.ProcessEnv, args: string[]): Result<"deploy" | "verify",
   "DISPOSABLE_BROWSER_FORK_REQUIRED" | "INVALID_ARGUMENTS"> {
-  if (env.DISPOSABLE_VAULT_FORK !== "1" || env.LOCAL_BASE_RPC_URL !== "http://127.0.0.1:18546" ||
+  if (env.DISPOSABLE_VAULT_FORK !== "1" || env.RPC_URL !== "http://127.0.0.1:18546" ||
       !env.FUSION_BASE_FORK_FILE) return err("DISPOSABLE_BROWSER_FORK_REQUIRED");
   if (args.length === 0) return ok("deploy");
   return args.length === 1 && args[0] === "--verify" ? ok("verify") : err("INVALID_ARGUMENTS");

@@ -3,7 +3,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import path = require("node:path");
 const root = path.resolve(__dirname, "..");
-require("./environment.cts").loadEnvironment();
+if (["dev", "start"].includes(process.argv[2])) require("./environment.cts").loadEnvironment();
 const npm = process.platform === "win32" ? "npm.cmd" : "npm";
 function run(directory: string, args: readonly string[], env = {}) {
   const result = spawnSync(npm, args, {
@@ -14,7 +14,16 @@ function run(directory: string, args: readonly string[], env = {}) {
   if (result.error) throw result.error;
   if (result.status !== 0) process.exit(result.status || 1);
 }
-function serve(action: "dev" | "start") {
+async function serve(action: "dev" | "start") {
+  const {preflight}=await import("../backend/src/startup.js");
+  for (const role of ["backend","frontend"] as const) {
+    const checked=await preflight(role,process.env);
+    if (checked.kind==="error") {
+      console.error(role+".start.failed", checked.error);
+      process.exitCode=1;
+      return;
+    }
+  }
   const backend = spawn(process.execPath, action === "dev"
     ? ["--import", path.join(root, "scripts/register.mjs"), path.join(root, "backend/src/main.ts")]
     : [path.join(root, "backend/dist/server.cjs")], { cwd: root, stdio: "inherit", env: process.env });
@@ -27,6 +36,10 @@ function serve(action: "dev" | "start") {
     child.once("error", (error: Error) => { console.error(error.message); process.exitCode = 1; stop(); });
     child.once("exit", code => { if (!stopping) { process.exitCode = code ?? 1; stop(); } });
   }
+}
+function startFailure(error:unknown) {
+  console.error("startup.failed",error instanceof Error ? error.name : "Unexpected failure");
+  process.exitCode=1;
 }
 function test() {
   run(".", ["run", "typecheck:backend"]);
@@ -52,14 +65,14 @@ switch (process.argv[2]) {
     run("contracts", ["run", "compile"]);
     break;
   case "dev":
-    serve("dev");
+    void serve("dev").catch(startFailure);
     break;
   case "build":
     run(".", ["run", "build:backend"]);
     run("frontend", ["run", "build"]);
     break;
   case "start":
-    serve("start");
+    void serve("start").catch(startFailure);
     break;
   case "test":
     test();

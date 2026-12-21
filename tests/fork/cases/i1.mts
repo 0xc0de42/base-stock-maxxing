@@ -240,7 +240,7 @@ await forkCase(
           : vault.previewRedeem(quantity, at),
         vault.previewStrategyCash(quantity, deposit, at),
         review
-          .locator("li span[title]")
+          .locator("li > span[title]")
           .evaluateAll((nodes) =>
             nodes.map((span) => (span as HTMLElement).title),
           ),

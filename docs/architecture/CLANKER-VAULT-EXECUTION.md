@@ -71,7 +71,7 @@ USDC. The test restores its snapshot after each case, so use a disposable
 fork with no other writers.
 
 ```sh
-DISPOSABLE_VAULT_FORK=1 LOCAL_BASE_RPC_URL=http://127.0.0.1:18548 \
+DISPOSABLE_VAULT_FORK=1 RPC_URL=http://127.0.0.1:18548 \
   VAULT_MANIFEST=.demo-local/vault-rollout/base-markets.json \
   node --import ./scripts/register.mjs tests/fork/vault-base-markets.mts
 ```

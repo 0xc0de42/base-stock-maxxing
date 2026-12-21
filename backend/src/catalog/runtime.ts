@@ -1,3 +1,5 @@
+import {localRpc} from "../../../packages/fusion-read/src/runtimeConfig";
+import {indexedFork} from "../assets/indexedFork";
 import { none, type Option, type RouteRequest, type RouteStatus } from "@fusion/catalog-contracts";
 import { openClankerIndex, startClankerWorker, type ClankerReader, type IndexError } from "./indexer";
 import { priorityLaunches } from "./priorityLaunches";
@@ -14,13 +16,13 @@ export interface IndexedCatalog {
   stop(): Promise<void>;
 }
 
-/** A deployed catalog is opt-in. The historical provider is never used for local execution. */
+/** Source-chain evidence is scoped to the verified fork pin. */
 export async function startIndexedCatalog(env: NodeJS.ProcessEnv): Promise<IndexedCatalog | undefined> {
   const path = env.CLANKER_INDEX_FILE;
   if (!path) return;
-  const rpc = env.CLANKER_BASE_RPC_URL;
-  if (!rpc) throw new Error("CLANKER_BASE_RPC_URL is required for launch indexing.");
-  const result = openClankerIndex(path);
+  const rpc = env.RPC_URL;
+  if (!localRpc(rpc)) throw new Error("RPC_URL is required for launch indexing.");
+  const result = openClankerIndex(path === ":memory:" ? path : path+"."+indexedFork.hash);
   if (result.kind === "error") throw new Error("Could not open the Clanker launch index.");
   const index = result.value;
   const priority = priorityLaunches(index, rpc);
