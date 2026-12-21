@@ -1,0 +1,59 @@
+name: GHCR connectivity smoke
+on:
+  push:
+    branches: [ops/ghcr-smoke-check]
+permissions:
+  contents: read
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      digest: ${{ steps.push.outputs.digest }}
+    steps:
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: push
+        shell: bash
+        run: |
+          set -euo pipefail
+          dir=$(mktemp -d)
+          printf 'fusion registry smoke %s\n' "$GITHUB_SHA" > "$dir/probe"
+          printf 'FROM scratch\nCOPY probe /probe\n' > "$dir/Dockerfile"
+          image="ghcr.io/${GITHUB_REPOSITORY,,}:connectivity-check-${GITHUB_RUN_ID}"
+          docker build --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" -t "$image" "$dir"
+          docker push "$image"
+          digest=$(docker image inspect "$image" --format '{{index .RepoDigests 0}}')
+          [[ "$digest" == ghcr.io/*@sha256:* ]]
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+  pull:
+    needs: publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - env:
+          IMAGE: ${{ needs.publish.outputs.digest }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$IMAGE" == ghcr.io/*@sha256:* ]]
+          docker pull "$IMAGE"
+          cid=$(docker create "$IMAGE" /probe)
+          trap 'docker rm "$cid" >/dev/null' EXIT
+          docker cp "$cid:/probe" "$RUNNER_TEMP/probe"
+          grep -Fx "fusion registry smoke $GITHUB_SHA" "$RUNNER_TEMP/probe"
+          echo "GHCR push and clean-runner pull verified."
