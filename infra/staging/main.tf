@@ -13,6 +13,7 @@ resource "aws_lightsail_instance" "staging" {
   blueprint_id      = "ubuntu_24_04"
   bundle_id         = "medium_3_0"
   ip_address_type   = "ipv4"
+  key_pair_name     = "LightsailDefaultKeyPair"
   user_data         = "bash -c 'printf %s ${base64encode(file("${path.module}/bootstrap.sh"))} | base64 -d | bash'"
   tags              = local.tags
 
