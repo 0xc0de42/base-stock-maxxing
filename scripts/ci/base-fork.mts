@@ -8,9 +8,10 @@ import { FetchRequest, JsonRpcProvider } from "ethers";
 import { z } from "zod";
 import { err, ok, type Result } from "@fusion/catalog-contracts";
 import pin from "../../contracts/config/base-fork.json" with { type: "json" };
+import frontendInventory from "../../tests/baselines/frontend.json" with { type: "json" };
 import { parseBasePin } from "../../packages/fusion-read/src/baseFork.js";
 import { prepareBaseAnvil } from "../demo/base-anvil.cts";
-import { publicEvidence, redactedDiagnostic, type PublicEvidence } from "./fork-evidence.mts";
+import { liveTapEvidence, publicEvidence, redactedDiagnostic, type LiveTapEvidence, type PublicEvidence } from "./fork-evidence.mts";
 
 export interface ForkFailure { phase: string; code: string; }
 type Check = Result<true, ForkFailure>;
@@ -185,6 +186,7 @@ async function main() {
   if (!/^[0-9a-f]{40}$/.test(revision)) throw new Error("INVALID_REVISION");
   const cases: Record<string, PublicEvidence> = Object.fromEntries(ids.map(id => [id, { status: "pending", receipts: [] }]));
   const checks: Record<string, PublicEvidence> = {};
+  const liveTests: Record<string, LiveTapEvidence> = {};
   const diagnostics: { phase: string; lines: string[] }[] = [];
   const phases: { phase: string; status: "passed" | "failed" }[] = [];
   let sequence = 0;
@@ -343,8 +345,9 @@ async function main() {
       ["--import", "./scripts/register.mjs", "--test", "--test-reporter=tap", "tests/unit/frontend/live-quick-buy-routes.test.mts"],
       { ...scenarioEnv, QUICK_BUY_TEST_FORK_PORT: "18545", QUICK_BUY_TEST_MANIFEST: manifest });
     if (result.kind === "error") return result;
-    const quickBuy = readFileSync(lastLog, "utf8");
-    if (!/^# tests 2$/m.test(quickBuy) || !/^# pass 2$/m.test(quickBuy) || !/^# skipped 0$/m.test(quickBuy))
+    const quickBuyNames = frontendInventory.cases.filter(item => item.file === "live-quick-buy-routes.test").map(item => item.name);
+    liveTests.quickBuy = liveTapEvidence(readFileSync(lastLog, "utf8"), quickBuyNames);
+    if (liveTests.quickBuy.status !== "passed")
       return fail("quick-buy-live", "LIVE_TEST_DID_NOT_EXECUTE");
     checks.quickBuy = { status: "passed", receipts: [] };
     result = await command("native-cases", "npm", ["run", "qa:fork", "--", "ALL"], scenarioEnv, 75 * 60000);
@@ -388,7 +391,7 @@ async function main() {
   writeFileSync(resolve(safeDir, "summary.json"), JSON.stringify({
     version: 1, revision, runId, attempt, environment: "STAGING", runner: "ubuntu-24.04", node: 22,
     pin: { chainId: pin.chainId, upstreamChainId: pin.upstreamChainId, blockNumber: pin.blockNumber, blockHash: pin.blockHash },
-    status: passed ? "passed" : "failed", cancelled, phases, checks, cases,
+    status: passed ? "passed" : "failed", cancelled, phases, checks, liveTests, cases,
     ...(outcome.work.kind === "error" ? { failure: outcome.work.error } : {}), cleanup: outcome.cleanup,
     disclosure: "Disposable local forks only; V6 closeout tests snapshot restoration, not serialized staging restart.",
   }, null, 2) + "\n", { mode: 0o600 });

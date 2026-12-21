@@ -3,6 +3,7 @@ import { err, ok, some, type Option, type Result } from "../../packages/catalog-
 import { deploymentTargetObservation, existingAutomationBypass, readBindings, STAGING_ALIAS, validateCandidate, validateCurrentStaging, validateProject, VercelReader,
   type BrowserCounts, type Candidate, type CheckError, type CheckStage, type CurrentStaging, type VercelBindings } from "./vercel-api.mjs";
 import { automationHeaders, probeStagingHttp, stagingConfiguration } from "./vercel-staging-http.mjs";
+import { observePreviewDomains, observePreviewEnvironment } from "./vercel-deployment-policy.mjs";
 
 type Viewport = { name: "desktop" | "mobile"; width: number; height: number };
 type CandidateMode = "candidate" | "candidate-http" | "release-alias";
@@ -15,6 +16,24 @@ function atStage(error: CheckError, stage: CheckStage): Result<never, CheckError
 
 function sameOrigin(input: string, origin: string): boolean {
   try { return new URL(input).origin === origin; } catch { return false; }
+}
+
+/** These observations concern the next upload; they do not change the served-app health verdict. */
+async function observeCandidateConfiguration(reader: VercelReader, project: unknown): Promise<void> {
+  const environment = observePreviewEnvironment(project);
+  console.log(JSON.stringify({ check: "candidate-configuration", mode: "current", component: "preview-environment",
+    ...(environment.kind === "ok"
+      ? { status: environment.value.guardPassed ? "passed" : "blocked", ...environment.value }
+      : { status: "unavailable", code: environment.error.code }),
+    mutationPerformed: false, servedAppHealthIndependent: true }));
+  const domains = await reader.previewDomains();
+  const observedDomains = domains.kind === "error" ? domains : observePreviewDomains(domains.value);
+  console.log(JSON.stringify({ check: "candidate-configuration", mode: "current", component: "preview-domains",
+    ...(observedDomains.kind === "ok"
+      ? { status: observedDomains.value.guardPassed ? "passed" : "blocked", ...observedDomains.value }
+      : { status: "unavailable", code: observedDomains.error.code,
+        ...(observedDomains.error.status === undefined ? {} : { statusCode: observedDomains.error.status }) }),
+    mutationPerformed: false, servedAppHealthIndependent: true }));
 }
 
 async function resolveTarget(
@@ -173,6 +192,7 @@ async function main(): Promise<Result<void, CheckError>> {
   if (project.kind === "error") return atStage(project.error, "project-read");
   const safeProject = validateProject(project.value, bindings.value);
   if (safeProject.kind === "error") return atStage(safeProject.error, "project-identity");
+  if (input.mode === "current") await observeCandidateConfiguration(reader, project.value);
   const target = await resolveTarget(reader, bindings.value, input);
   if (target.kind === "error") return target;
   const identity = target.value.mode === "current"

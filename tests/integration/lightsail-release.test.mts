@@ -4,7 +4,8 @@ import test from "node:test";
 import { err, ok } from "../../packages/catalog-contracts/src/result.js";
 import { fixture } from "../ci/staging-fixture.mjs";
 import { COMPOSE_PROJECT, VERCEL_PROJECT, VERCEL_TEAM, coordinateRelease, type Container, type ReleaseStep } from "../../scripts/deploy/staging-policy.mjs";
-import { applyApplication, restoreApplications, type Host } from "../../scripts/deploy/staging-release.mjs";
+import { applyApplication, recoverRelease, restoreApplications, type Host } from "../../scripts/deploy/staging-release.mjs";
+import { rollbackAction } from "../../scripts/ci/vercel-deployment-policy.mjs";
 
 const successSteps: ReleaseStep[] = ["prepare", "apply", "activate", "finalize", "verify", "commit"];
 
@@ -58,6 +59,7 @@ function adapter(t: test.TestContext, initialPhase: string) {
     if (operation === "apply-application-containers") { replacement = true; phase = "applied"; return ok(""); }
     if (operation === "restore-previous-containers") { replacement = false; phase = "rolling-back"; return ok(""); }
     if (operation === "record-rollback" || operation === "retire-unapplied-release") { phase = "rolled-back"; return ok(""); }
+    if (operation === "verify-recovery-ownership" || operation === "retire-completed-lease") return ok("");
     if (operation === "release-phase") return ok(phase + "\n");
     if (operation === "candidate-image-identity" || operation === "rollback-image-identity") return ok(candidateImage + "\n");
     if (operation === "inspect-containers") return ok([plan.before.containers.anvil, plan.before.containers.backend,
@@ -124,4 +126,74 @@ test("a failure before application replacement retires the lease without touchin
   assert.equal((await restoreApplications(fake.host, fake.plan)).kind, "ok");
   assert.equal(fake.state(), "rolled-back");
   assert.deepEqual(fake.commands.map(entry => entry.operation), ["release-phase", "retire-unapplied-release"]);
+});
+
+test("always recovery retries failed alias restoration after successful host rollback", async t => {
+  const fake = adapter(t, "applied");
+  let alias = "dpl_Candidate";
+  let aliasAttempts = 0;
+  const restoreAlias = async () => {
+    aliasAttempts++;
+    if (aliasAttempts === 1) return err({ code: "VERCEL_TEMPORARILY_UNAVAILABLE" });
+    const action = rollbackAction(alias, "dpl_Candidate", "dpl_Previous");
+    if (action.kind === "error") return action;
+    if (action.value === "restore") alias = "dpl_Previous";
+    return ok(undefined);
+  };
+  const release = await coordinateRelease(async step => {
+    if (step === "finalize") return err({ code: "FINALIZATION_FAILED" });
+    if (step === "frontend-rollback") return await restoreAlias();
+    if (step === "host-rollback") return await restoreApplications(fake.host, fake.plan);
+    return ok(undefined);
+  });
+  assert.deepEqual(release, err({ code: "RELEASE_ROLLBACK_FAILED", operation: "VERCEL_TEMPORARILY_UNAVAILABLE" }));
+  assert.equal(fake.state(), "rolled-back");
+  assert.equal(alias, "dpl_Candidate");
+  assert.equal((await recoverRelease(fake.host, fake.plan, "dpl_Candidate", "dpl_Previous", restoreAlias)).kind, "ok");
+  assert.equal(alias, "dpl_Previous");
+  assert.equal(aliasAttempts, 2);
+  // A later recovery verifies an already-restored alias without recreating apps again.
+  assert.equal((await recoverRelease(fake.host, fake.plan, "dpl_Candidate", "dpl_Previous", restoreAlias)).kind, "ok");
+  assert.equal(aliasAttempts, 3);
+  assert.equal(fake.commands.filter(command => command.operation === "restore-previous-containers").length, 1);
+  assert.equal(fake.commands.at(-1)?.operation, "retire-completed-lease");
+});
+
+test("rolled-back recovery refuses an unrelated frontend alias handover", async t => {
+  const fake = adapter(t, "rolled-back");
+  const alias = "dpl_AnotherRelease";
+  let attempted = false;
+  const result = await recoverRelease(fake.host, fake.plan, "dpl_Candidate", "dpl_Previous", async () => {
+    attempted = true;
+    const action = rollbackAction(alias, "dpl_Candidate", "dpl_Previous");
+    return action.kind === "error" ? action : ok(undefined);
+  });
+  assert.equal(attempted, true);
+  assert.deepEqual(result, err({ code: "STAGING_ALIAS_THIRD_PARTY_HANDOVER" }));
+  assert.equal(alias, "dpl_AnotherRelease");
+  assert.equal(fake.state(), "rolled-back");
+  assert.equal(fake.commands.some(command => command.operation === "retire-completed-lease"), false);
+  assert.equal(fake.commands.some(command => command.operation === "restore-previous-containers"), false);
+});
+
+test("rolled-back recovery checks host ownership before attempting an alias change", async t => {
+  const fake = adapter(t, "rolled-back");
+  let aliasAttempted = false;
+  const host: Host = async (body, operation, input, timeout) => operation === "verify-recovery-ownership"
+    ? err({ code: "HOST_RECOVERY_OWNERSHIP_CHANGED" }) : await fake.host(body, operation, input, timeout);
+  const result = await recoverRelease(host, fake.plan, "dpl_Candidate", "dpl_Previous", async () => {
+    aliasAttempted = true;
+    return ok(undefined);
+  });
+  assert.deepEqual(result, err({ code: "HOST_RECOVERY_OWNERSHIP_CHANGED" }));
+  assert.equal(aliasAttempted, false);
+});
+
+test("committed recovery retains the active candidate and only retires credentials", async t => {
+  const fake = adapter(t, "committed");
+  const result = await recoverRelease(fake.host, fake.plan, "dpl_Candidate", "dpl_Previous", async () => {
+    assert.fail("A committed release must not restore the previous alias");
+  });
+  assert.equal(result.kind, "ok");
+  assert.deepEqual(fake.commands.map(command => command.operation), ["release-phase", "retire-completed-lease"]);
 });

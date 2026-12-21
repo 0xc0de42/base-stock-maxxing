@@ -63,6 +63,13 @@
     },
     {
       "file": "ci-fork.test",
+      "name": "live fork TAP evidence follows the reviewed inventory and rejects skipped cancelled or incomplete execution",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "ci-fork.test",
       "name": "native fixture pin uses the runtime schema without changing the execution chain or reviewed block",
       "nesting": 0,
       "skip": false,

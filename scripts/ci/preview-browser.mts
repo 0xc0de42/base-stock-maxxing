@@ -76,6 +76,14 @@ async function inspectViewport(context: BrowserContext, origin: string, viewport
         return err({ code: "PREVIEW_TRANSACTION_CONTROL_ENABLED", stage, viewport });
     }
     await page.screenshot({ path: join(evidence, `${viewport}-fixture-detail.png`), fullPage: true });
+    stage = "readonly-launch-deep-link";
+    const launch = await page.goto(new URL("/launch", origin).href, { waitUntil: "networkidle", timeout: 30_000 });
+    if (!launch?.ok()) return err({ code: "PREVIEW_LAUNCH_NOTICE_UNAVAILABLE", stage, viewport });
+    await page.getByText("Preview uses sample data. Wallet connections and transactions are disabled.", { exact: true })
+      .first().waitFor({ state: "visible", timeout: 15_000 });
+    if (await page.locator("#fusion-create-name").count() > 0)
+      return err({ code: "PREVIEW_SERVICE_DEPENDENT_LAUNCH_MOUNTED", stage, viewport });
+    await page.screenshot({ path: join(evidence, `${viewport}-readonly-launch.png`), fullPage: true });
     stage = "no-application-services";
     if (counts.applicationRequests || counts.walletRequests || counts.pageErrors || counts.consoleErrors || counts.failedAssets)
       return err({ code: "PREVIEW_BROWSER_CONTRACT_FAILED", stage, viewport,

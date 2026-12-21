@@ -128,8 +128,10 @@ export function validateCandidate(
     : isRecord(value.project) ? value.project.id : undefined;
   if (projectId !== bindings.projectId) return err({ code: "VERCEL_DEPLOYMENT_PROJECT_MISMATCH" });
   if (value.readyState !== "READY") return err({ code: "VERCEL_DEPLOYMENT_NOT_READY" });
-  // Both application modes use Vercel Preview. The staging gateway explicitly checks this OIDC claim.
-  if (value.target !== null && value.target !== undefined && value.target !== "preview")
+  // The deployment API's legacy "staging" label also represents Preview. The
+  // running alias and its gateway-verified Preview OIDC identity confirmed this
+  // representation; this does not authorize Production or a custom target.
+  if (value.target !== null && value.target !== undefined && value.target !== "preview" && value.target !== "staging")
     return err({ code: "VERCEL_DEPLOYMENT_TARGET_MISMATCH" });
   const meta = value.meta;
   if (!isRecord(meta) || meta.fusionCommitSha !== expectedSha || meta.fusionEnvironment !== environment)

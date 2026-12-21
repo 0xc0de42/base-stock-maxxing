@@ -422,16 +422,32 @@ async function frontend(operation: "activate" | "rollback" | "verify", plan: Han
   return result.kind === "error" ? result : ok(undefined);
 }
 
-async function recover(host: Host, plan: Handoff, candidate: string, previous: string): Promise<Result<void, DeployError>> {
+async function recover(
+  host: Host, plan: Handoff, candidate: string, previous: string,
+  restoreAlias: () => Promise<Result<void, DeployError>> = () => frontend("rollback", plan, candidate, previous),
+): Promise<Result<void, DeployError>> {
   const current = await phase(host, plan);
   if (current.kind === "error") return current;
   if (current.value === "absent") return ok(undefined);
+  if (current.value === "rolled-back") {
+    // Host rollback can succeed after Vercel rollback failed. Its durable phase
+    // proves only that the containers were restored, not that the alias was.
+    const owned = await host(lock(`if test -e ${q(ACTIVE)}; then ${ownerGuard(plan)}fi\n` +
+      `test "$(cat ${q(releaseDirectory(plan) + "/phase")})" = rolled-back\n` +
+      `test "$(readlink -e ${q(HOST_ROOT + "/current")})" = ${q(plan.before.current)}`), "verify-recovery-ownership");
+    if (owned.kind === "error") return owned;
+    // The existing helper restores only candidate -> previous, accepts an
+    // already-restored alias, and refuses an unrelated deployment's handover.
+    const alias = await restoreAlias();
+    if (alias.kind === "error") return alias;
+    console.log(JSON.stringify({ check: "staging-recovery", phase: "rolled-back", deploymentId: previous, status: "alias-verified" }));
+  }
   if (current.value === "committed" || current.value === "rolled-back") {
     const cleaned = await host(lock(`if test -e ${q(ACTIVE)}; then ${ownerGuard(plan)}rm -f ${q(ACTIVE)}; fi\n` +
       `rm -rf -- ${q(releaseDirectory(plan) + "/registry")}`), "retire-completed-lease");
     return cleaned.kind === "error" ? cleaned : ok(undefined);
   }
-  const alias = await frontend("rollback", plan, candidate, previous);
+  const alias = await restoreAlias();
   const runtime = await rollbackHost(host, plan);
   return runtime.kind === "error" ? runtime : alias;
 }
@@ -488,7 +504,7 @@ async function main(): Promise<Result<void, DeployError>> {
 }
 
 // Adapters allow CI to exercise real command generation and recovery without a host.
-export { apply as applyApplication, rollbackHost as restoreApplications };
+export { apply as applyApplication, rollbackHost as restoreApplications, recover as recoverRelease };
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
   process.on("SIGINT", cancelRelease);

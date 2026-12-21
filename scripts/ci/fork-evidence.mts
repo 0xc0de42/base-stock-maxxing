@@ -10,6 +10,35 @@ export interface PublicEvidence {
   code?: string;
   receipts: PublicReceipt[];
 }
+export interface LiveTapEvidence {
+  status: "passed" | "failed";
+  expected: number;
+  reported: number;
+  matched: number;
+  summary: Record<"tests" | "pass" | "fail" | "cancelled" | "skipped" | "todo", number> | null;
+}
+
+/** Require every reviewed top-level test to execute; publish counts, never raw test output. */
+export function liveTapEvidence(text: string, expectedNames: readonly string[]): LiveTapEvidence {
+  const clean = text.replace(/\u001b\[[0-9;]*[A-Za-z]/g, "");
+  const names = [...clean.matchAll(/^ok \d+ - ([^\r\n]+)$/gm)].map(match => match[1]);
+  const counts: LiveTapEvidence["summary"] = { tests: 0, pass: 0, fail: 0, cancelled: 0, skipped: 0, todo: 0 };
+  let valid = true;
+  for (const key of ["tests", "pass", "fail", "cancelled", "skipped", "todo"] as const) {
+    const values = [...clean.matchAll(new RegExp("^# " + key + " (\\d+)$", "gm"))];
+    const value = values.length === 1 ? Number(values[0][1]) : NaN;
+    if (!Number.isSafeInteger(value) || value < 0) valid = false;
+    else counts[key] = value;
+  }
+  const expected = expectedNames.length;
+  const matched = expectedNames.filter(name => names.includes(name)).length;
+  const passed = valid && expected > 0 && new Set(expectedNames).size === expected
+    && names.length === expected && new Set(names).size === expected && matched === expected
+    && counts.tests === expected && counts.pass === expected
+    && counts.fail === 0 && counts.cancelled === 0 && counts.skipped === 0 && counts.todo === 0;
+  return { status: passed ? "passed" : "failed", expected, reported: names.length, matched, summary: valid ? counts : null };
+}
+
 const hash = /^0x[0-9a-f]{64}$/i;
 function object(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === "object" && !Array.isArray(value);

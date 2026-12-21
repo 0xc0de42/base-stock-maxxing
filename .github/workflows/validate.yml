@@ -308,7 +308,7 @@ jobs:
   deploy:
     name: Deploy staging
     needs: gate
-    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    if: ${{ !cancelled() && needs.gate.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/master' }}
     uses: ./.github/workflows/deploy-lightsail.yml
     secrets: inherit
     permissions:

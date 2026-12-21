@@ -10,6 +10,11 @@ const FORBIDDEN_FRONTEND_KEYS = [
   "FUSION_IDENTITY_DIRECTORY", "DEMO_STATE_DIR", "PINATA_JWT", "CATALOG_BACKEND_URL", "BACKEND_SERVICE_TOKEN",
 ] as const;
 
+function appliesToPreview(entry: Record<string, unknown>): boolean {
+  return entry.target === undefined || entry.target === "preview"
+    || (Array.isArray(entry.target) && entry.target.includes("preview"));
+}
+
 /** Public runtime settings only. Upstream credentials and host file paths never enter this map. */
 export function stagingEnvironment(backend: unknown, wallet: unknown): Result<Record<string, string>, CheckError> {
   if (typeof backend !== "string" || typeof wallet !== "string") return err({ code: "STAGING_ORIGINS_REQUIRED" });
@@ -29,9 +34,7 @@ export function validatePreviewEnvironment(project: unknown): Result<void, Check
     return err({ code: "VERCEL_ENVIRONMENT_RESPONSE_INVALID" });
   for (const entry of project.env ?? []) {
     if (!isRecord(entry) || typeof entry.key !== "string") return err({ code: "VERCEL_ENVIRONMENT_RESPONSE_INVALID" });
-    const preview = entry.target === undefined || entry.target === "preview"
-      || (Array.isArray(entry.target) && entry.target.includes("preview"));
-    if (preview && FORBIDDEN_FRONTEND_KEYS.some(key => key === entry.key))
+    if (appliesToPreview(entry) && FORBIDDEN_FRONTEND_KEYS.some(key => key === entry.key))
       return err({ code: "VERCEL_PREVIEW_ENVIRONMENT_CONFLICT" });
   }
   return ok(undefined);
@@ -48,6 +51,39 @@ export function validatePreviewDomains(value: unknown): Result<void, CheckError>
     if (domain.name === STAGING_ALIAS) return err({ code: "STAGING_ALIAS_AUTOMATIC_PREVIEW_ASSIGNMENT" });
   }
   return ok(undefined);
+}
+
+/** Read-only upload diagnostics. Known key names are safe; values and arbitrary keys are never returned. */
+export function observePreviewEnvironment(project: unknown): Result<{
+  projectVariableCount: number; previewVariableCount: number; forbiddenKeyNames: readonly string[]; guardPassed: boolean;
+}, CheckError> {
+  // The project API documents this field as optional. Omission does not prove
+  // there are no inherited variables, so only an explicit array is observable.
+  if (!isRecord(project) || !Array.isArray(project.env))
+    return err({ code: "VERCEL_ENVIRONMENT_RESPONSE_INVALID" });
+  const entries: unknown[] = project.env;
+  if (entries.length > 1000) return err({ code: "VERCEL_ENVIRONMENT_DIAGNOSTIC_LIMIT" });
+  if (entries.some(entry => !isRecord(entry) || typeof entry.key !== "string"))
+    return err({ code: "VERCEL_ENVIRONMENT_RESPONSE_INVALID" });
+  const guard = validatePreviewEnvironment(project);
+  if (guard.kind === "error" && guard.error.code !== "VERCEL_PREVIEW_ENVIRONMENT_CONFLICT") return guard;
+  const preview = entries.filter(entry => isRecord(entry) && appliesToPreview(entry));
+  const forbiddenKeyNames = FORBIDDEN_FRONTEND_KEYS.filter(key => preview.some(entry => isRecord(entry) && entry.key === key));
+  return ok({ projectVariableCount: entries.length, previewVariableCount: preview.length,
+    forbiddenKeyNames, guardPassed: guard.kind === "ok" });
+}
+
+/** A bounded first page is useful only when complete; never infer absence from a truncated domain list. */
+export function observePreviewDomains(value: unknown): Result<{
+  previewDomainCount: number; stableAliasAutomaticAssignment: boolean; guardPassed: boolean;
+}, CheckError> {
+  if (!isRecord(value) || !Array.isArray(value.domains)) return err({ code: "VERCEL_PREVIEW_DOMAINS_INCOMPLETE" });
+  if (value.domains.length > 100) return err({ code: "VERCEL_PREVIEW_DOMAIN_DIAGNOSTIC_LIMIT" });
+  const guard = validatePreviewDomains(value);
+  if (guard.kind === "error" && guard.error.code !== "STAGING_ALIAS_AUTOMATIC_PREVIEW_ASSIGNMENT") return guard;
+  return ok({ previewDomainCount: value.domains.length,
+    stableAliasAutomaticAssignment: value.domains.some(domain => isRecord(domain) && domain.name === STAGING_ALIAS),
+    guardPassed: guard.kind === "ok" });
 }
 
 export function githubReleaseContext(env: NodeJS.ProcessEnv, sha: string): Result<void, CheckError> {

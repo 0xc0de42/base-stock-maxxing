@@ -7,10 +7,36 @@ import { err, ok } from "@fusion/catalog-contracts";
 import { withDisposableForks, writeNativePin } from "../../../scripts/ci/base-fork.mts";
 import { baseFork, parseBasePin } from "../../../packages/fusion-read/src/baseFork.js";
 import pin from "../../../contracts/config/base-fork.json" with { type: "json" };
-import { publicEvidence, redactedDiagnostic } from "../../../scripts/ci/fork-evidence.mts";
+import { liveTapEvidence, publicEvidence, redactedDiagnostic } from "../../../scripts/ci/fork-evidence.mts";
 import { nativeReadiness } from "../../../scripts/ci/native-readiness.mts";
 
 const projects = ["fusion-ci-42-1-native", "fusion-ci-42-1-v6"];
+
+test("live fork TAP evidence follows the reviewed inventory and rejects skipped cancelled or incomplete execution", () => {
+  const names = ["router guard", "live fork routes", "vault issuance", "unavailable issuance"];
+  const tap = ["TAP version 13", ...names.map((name, index) => `ok ${index + 1} - ${name}`), "1..4",
+    "# tests 4", "# suites 0", "# pass 4", "# fail 0", "# cancelled 0", "# skipped 0", "# todo 0"].join("\n");
+  assert.deepEqual(liveTapEvidence(tap, names), {
+    status: "passed", expected: 4, reported: 4, matched: 4,
+    summary: { tests: 4, pass: 4, fail: 0, cancelled: 0, skipped: 0, todo: 0 },
+  });
+  for (const changed of [
+    tap.replace("ok 2 - live fork routes", "ok 2 - live fork routes # SKIP").replace("# pass 4", "# pass 3").replace("# skipped 0", "# skipped 1"),
+    tap.replace("# pass 4", "# pass 3").replace("# cancelled 0", "# cancelled 1"),
+    tap.replace("# pass 4", "# pass 3").replace("# fail 0", "# fail 1"),
+    tap.replace("# todo 0", "# todo 1"),
+    tap.replace("# tests 4", "# tests 2").replace("# pass 4", "# pass 2"),
+    tap.replace("ok 2 - live fork routes", "ok 2 - private-provider-sentinel"),
+    tap.replace("ok 2 - live fork routes", "ok 2 - router guard"),
+    tap.replace("# skipped 0", ""), tap + "\n# tests 4",
+  ]) {
+    const evidence = liveTapEvidence(changed, names);
+    assert.equal(evidence.status, "failed");
+    assert(!JSON.stringify(evidence).includes("private-provider-sentinel"));
+  }
+  assert.equal(liveTapEvidence(tap, names.slice(0, 2)).status, "failed");
+  assert.equal(liveTapEvidence(tap, []).status, "failed");
+});
 
 test("native fixture pin uses the runtime schema without changing the execution chain or reviewed block", t => {
   const directory = mkdtempSync(join(tmpdir(), "fusion-ci-native-pin-"));

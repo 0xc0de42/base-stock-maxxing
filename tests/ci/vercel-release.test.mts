@@ -4,7 +4,7 @@ import { none, some } from "../../packages/catalog-contracts/src/result.js";
 import { deploymentTargetObservation, existingAutomationBypass, FUSION_PROJECT_ID, FUSION_TEAM_ID, validateCandidate, validateCurrentStaging, validateProject, vercelOrigin,
   type VercelBindings } from "../../scripts/ci/vercel-api.mjs";
 import { automationHeaders, probeStagingHttp, stagingChain, stagingConfiguration, stagingHealth } from "../../scripts/ci/vercel-staging-http.mjs";
-import { deploymentReference, githubReleaseContext, rollbackAction, stagingEnvironment, validateFunctionRuntime,
+import { deploymentReference, githubReleaseContext, observePreviewDomains, observePreviewEnvironment, rollbackAction, stagingEnvironment, validateFunctionRuntime,
   validatePreviewDomains, validatePreviewEnvironment } from "../../scripts/ci/vercel-deployment-policy.mjs";
 
 const bindings: VercelBindings = { projectId: FUSION_PROJECT_ID, orgId: FUSION_TEAM_ID, token: "test-only-api-token" };
@@ -49,7 +49,7 @@ test("manual project settings are reported without assuming unverified Node or G
 test("candidate identity binds the exact project, successful build, target and reviewed SHA", () => {
   assert.equal(validateCandidate(deployment, bindings, sha, "STAGING").kind, "ok");
   for (const changed of [
-    { projectId: "prj_other" }, { readyState: "ERROR" }, { target: "production" },
+    { projectId: "prj_other" }, { readyState: "ERROR" }, { target: "production" }, { target: "other-environment" }, { target: "null" },
     { meta: { fusionCommitSha: "b".repeat(40), fusionEnvironment: "STAGING" } },
     { meta: { fusionCommitSha: sha, fusionEnvironment: "PREVIEW" } },
     { gitSource: { sha: "b".repeat(40) } }, { url: "fusion-stg.vercel.app" },
@@ -94,13 +94,22 @@ test("current staging observes production or Preview while new releases require 
   assert.equal(validateCandidate({ ...deployment, target: "production" }, currentBindings, sha, "STAGING").kind, "error");
 });
 
-test("legacy staging targets can be observed without making them valid Preview release candidates", () => {
+test("legacy staging targets normalize to Preview while each Fusion profile still requires exact release metadata", () => {
   const legacy = { ...deployment, target: "staging" };
   const result = validateCurrentStaging(legacy, bindings, deployment.id);
   assert.equal(result.kind, "ok");
   if (result.kind === "ok") assert.equal(result.value.target, "staging");
-  assert.equal(validateCandidate(legacy, bindings, sha, "STAGING").kind, "error");
-  assert.equal(validateCandidate(legacy, bindings, sha, "PREVIEW").kind, "error");
+  for (const environment of ["STAGING", "PREVIEW"] as const) {
+    const reviewed = { ...legacy, meta: { fusionCommitSha: sha, fusionEnvironment: environment } };
+    const candidate = validateCandidate(reviewed, bindings, sha, environment);
+    assert.equal(candidate.kind, "ok");
+    if (candidate.kind === "ok") assert.equal(candidate.value.target, "preview");
+    for (const target of ["production", "other-environment", "null", true])
+      assert.equal(validateCandidate({ ...reviewed, target }, bindings, sha, environment).kind, "error");
+    assert.equal(validateCandidate({ ...reviewed, meta: undefined }, bindings, sha, environment).kind, "error");
+    assert.equal(validateCandidate(reviewed, bindings, "b".repeat(40), environment).kind, "error");
+    assert.equal(validateCandidate(reviewed, bindings, sha, environment === "STAGING" ? "PREVIEW" : "STAGING").kind, "error");
+  }
 });
 
 test("target diagnostics distinguish JSON null from strings without exposing unknown provider data", () => {
@@ -206,6 +215,45 @@ test("legacy Preview variables fail without exposing their values; Production-on
   assert.equal(JSON.stringify(result).includes("do-not-log"), false);
   assert.equal(validatePreviewEnvironment({ env: [{ ...forbidden, target: ["production"] }] }).kind, "ok");
   assert.equal(validatePreviewEnvironment({ env: [{ key: "EXPECTED_CHAIN_ID", value: "31337", target: ["preview"] }] }).kind, "ok");
+});
+
+test("candidate environment diagnostics disclose only allowlisted conflicting key names, with bounded input", () => {
+  const data = { env: [
+    { key: "RPC_URL", value: "https://private.example/key-do-not-log", target: ["preview"] },
+    { key: "PINATA_JWT", value: "credential-do-not-log" },
+    { key: "BACKEND_SERVICE_TOKEN", value: "production-credential", target: ["production"] },
+    { key: "CUSTOM_PRIVATE_NAME_DO_NOT_LOG", value: "unrelated-value", target: ["preview"] },
+  ] };
+  const observation = observePreviewEnvironment(data);
+  assert.deepEqual(observation, { kind: "ok", value: { projectVariableCount: 4, previewVariableCount: 3,
+    forbiddenKeyNames: ["RPC_URL", "PINATA_JWT"], guardPassed: false } });
+  for (const sensitive of ["private.example", "credential-do-not-log", "production-credential", "CUSTOM_PRIVATE_NAME_DO_NOT_LOG", "unrelated-value"])
+    assert.equal(JSON.stringify(observation).includes(sensitive), false);
+  assert.equal(validatePreviewEnvironment(data).kind, "error");
+  assert.deepEqual(observePreviewEnvironment({ env: [] }), { kind: "ok", value: {
+    projectVariableCount: 0, previewVariableCount: 0, forbiddenKeyNames: [], guardPassed: true } });
+  for (const incomplete of [{}, { env: undefined }, { env: null }])
+    assert.equal(observePreviewEnvironment(incomplete).kind, "error");
+  assert.equal(observePreviewEnvironment({ env: Array.from({ length: 1001 }, () => ({ key: "EXPECTED_CHAIN_ID" })) }).kind, "error");
+  assert.equal(observePreviewEnvironment({ env: [null] }).kind, "error");
+  assert.equal(observePreviewEnvironment({ env: [...data.env, null] }).kind, "error");
+});
+
+test("candidate domain diagnostics distinguish a complete observation from an unavailable page without emitting domains", () => {
+  const domains = { domains: [
+    { name: "fusion-stg.vercel.app", projectId: FUSION_PROJECT_ID, gitBranch: "do-not-log-this-branch" },
+    { name: "do-not-log-other-domain.example", projectId: FUSION_PROJECT_ID },
+  ], pagination: { next: null } };
+  const observation = observePreviewDomains(domains);
+  assert.deepEqual(observation, { kind: "ok", value: {
+    previewDomainCount: 2, stableAliasAutomaticAssignment: true, guardPassed: false } });
+  assert.equal(JSON.stringify(observation).includes("do-not-log"), false);
+  assert.equal(validatePreviewDomains(domains).kind, "error");
+  assert.deepEqual(observePreviewDomains({ domains: [], pagination: { next: null } }), { kind: "ok", value: {
+    previewDomainCount: 0, stableAliasAutomaticAssignment: false, guardPassed: true } });
+  assert.deepEqual(observePreviewDomains({ domains: [], pagination: { next: 123 } }), {
+    kind: "error", error: { code: "VERCEL_PREVIEW_DOMAINS_INCOMPLETE" } });
+  assert.equal(observePreviewDomains({ domains: Array.from({ length: 101 }, () => domains.domains[0]), pagination: { next: null } }).kind, "error");
 });
 
 test("staging mutation requires the exact master push context and repository", () => {
