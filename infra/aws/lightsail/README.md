@@ -49,3 +49,14 @@ instead of creating a duplicate. No existing instance is assumed by this root.
 `prevent_destroy` blocks Terraform instance replacement and static-IP deletion
 while these resource definitions remain present. It is not a backup and does not
 prevent deletion through AWS or removal of the resource configuration.
+
+## Staging adoption
+
+The live staging host (`fusion-staging-tokyo`, account 982030430321, ap-northeast-1)
+was provisioned before this root and is adopted under its existing names through
+`instance_name` and `static_ip_name`. SSH stays on browser SSH only
+(`ssh_cidr_list_aliases = ["lightsail-connect"]`, no operator CIDRs); release and
+restart workflows add a temporary runner /32 lease on top. State lives in the
+versioned, encrypted bucket `fusion-tfstate-982030430321` (ap-northeast-1) under
+`fusion/stage/lightsail.tfstate`. Do not apply while a release or restart holds an
+SSH lease: the public-ports resource owns the whole firewall and would drop it.

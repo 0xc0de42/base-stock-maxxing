@@ -1,5 +1,5 @@
 resource "aws_lightsail_static_ip" "backend" {
-  name = "${local.name}-public"
+  name = local.static_ip_name
   lifecycle {
     prevent_destroy = true
   }
@@ -14,10 +14,11 @@ resource "aws_lightsail_static_ip_attachment" "backend" {
 resource "aws_lightsail_instance_public_ports" "backend" {
   instance_name = aws_lightsail_instance.backend.name
   port_info {
-    protocol  = "tcp"
-    from_port = 22
-    to_port   = 22
-    cidrs     = var.ssh_cidrs
+    protocol          = "tcp"
+    from_port         = 22
+    to_port           = 22
+    cidrs             = var.ssh_cidrs
+    cidr_list_aliases = var.ssh_cidr_list_aliases
   }
   port_info {
     protocol  = "tcp"

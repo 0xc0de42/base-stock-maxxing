@@ -43,10 +43,33 @@ variable "ssh_key_pair_name" {
 variable "ssh_cidrs" {
   description = "Explicit operator IPv4 addresses allowed to access SSH."
   type        = set(string)
+  default     = []
   validation {
-    condition = length(var.ssh_cidrs) > 0 && alltrue([
+    condition = alltrue([
       for cidr in var.ssh_cidrs : can(cidrnetmask(cidr)) && endswith(cidr, "/32")
     ])
-    error_message = "Supply at least one operator IPv4 /32; public SSH ranges are not allowed."
+    error_message = "SSH CIDRs must be operator IPv4 /32 addresses; public SSH ranges are not allowed."
   }
+}
+
+variable "ssh_cidr_list_aliases" {
+  description = "Lightsail SSH aliases; only lightsail-connect (browser SSH) is allowed."
+  type        = set(string)
+  default     = []
+  validation {
+    condition     = alltrue([for alias in var.ssh_cidr_list_aliases : alias == "lightsail-connect"])
+    error_message = "Only the lightsail-connect alias may reach SSH."
+  }
+}
+
+variable "instance_name" {
+  description = "Adopt an existing instance under its current name; defaults to fusion-<environment>."
+  type        = string
+  default     = null
+}
+
+variable "static_ip_name" {
+  description = "Adopt an existing static IP under its current name; defaults to <instance>-public."
+  type        = string
+  default     = null
 }
