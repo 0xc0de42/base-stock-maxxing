@@ -11,6 +11,9 @@ import path from "node:path";
 import { expect } from "@playwright/test";
 import { Contract, getAddress, parseUnits } from "ethers";
 import { exactAmount } from "../../helpers/browser-amount.mts";
+import { browserJournal } from "../../helpers/browser-journal.mts";
+import { journalScope } from "../../../frontend/src/fusion/live/journal.ts";
+import { asAddress } from "../../../frontend/src/fusion/live/units.ts";
 import { installWallet } from "./browser-wallet.mts";
 import { forkCase } from "./fixture.mts";
 import { erc20 } from "./market-reference.mts";
@@ -29,6 +32,7 @@ await forkCase(
     const vault = await issuanceVault(manifest, app, token);
     const spender = vault.target;
     const { account, calls } = await installWallet(tab, qa, 2, [spender]);
+    const scope = await journalScope({ manifest, provider: rpc }, asAddress(account));
     const trader = await qa.signer(2);
     const shares = new Contract(token, erc20, app);
     const cash = new Contract(
@@ -153,9 +157,18 @@ await forkCase(
       await tab.reload({ waitUntil: "domcontentloaded" });
       await table.getByRole("button", { name: /My holdings/i }).click();
       const activity = table.locator("p").filter({ hasText: hash });
-      const pending = `depositQuote · ${hash} · pending`;
+      // The live callback presents the intent as Quick Buy. After the reload, only
+      // journal recovery can settle it, using the verified depositQuote step.
+      const pending = `quickBuy · ${hash} · pending`;
       const confirmed = `depositQuote · ${hash} · confirmed`;
       await expect(activity).toHaveText([pending], { timeout: 60000 });
+      const pendingJournal = await browserJournal(tab, scope);
+      assert.equal(pendingJournal.length, 1, "The pending issuance must have one durable operation.");
+      assert.deepEqual(pendingJournal.map(entry => ({ step: entry.step, hashes: entry.hashes, status: entry.status })),
+        [{ step: "depositQuote", hashes: [hash], status: "pending" }]);
+      assert.equal(pendingJournal[0].account, account);
+      assert.equal(pendingJournal[0].target, spender);
+      result.pendingJournal = pendingJournal;
       const snapshotBlock = () =>
         activity.evaluate((p) =>
           Number(
@@ -228,6 +241,14 @@ await forkCase(
         evidenceBefore.allowanceRaw - input,
       );
       await expect(activity).toHaveText([confirmed], { timeout: 60000 });
+      const confirmedJournal = await browserJournal(tab, scope);
+      assert.equal(confirmedJournal.length, 1, "Receipt recovery must retain the original operation without duplication.");
+      assert.deepEqual(confirmedJournal.map(entry => ({ id: entry.id, step: entry.step, hashes: entry.hashes, status: entry.status })),
+        [{ id: pendingJournal[0].id, step: "depositQuote", hashes: [hash], status: "confirmed" }]);
+      assert.deepEqual(confirmedJournal[0].mined, {
+        number: receipt.blockNumber, hash: receipt.blockHash, timestamp: (await rpc.getBlock(receipt.blockNumber))!.timestamp,
+      });
+      result.confirmedJournal = confirmedJournal;
       const block = await snapshotBlock();
       assert(block >= receipt.blockNumber);
       const visibleBalance = await shares.balanceOf(account, {

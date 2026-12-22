@@ -40,15 +40,20 @@ export function backingObservation(row: AssetRow) {
 export function observeAssetRows(page: Page) {
   const rows = new Map<string, AssetRow>();
   const failures: string[] = [];
+  const httpStatuses = new Map<number, number>();
+  const responseKinds = new Map<string, number>();
   let responses = 0;
   page.on("response", async response => {
-    if (new URL(response.url()).pathname !== "/api/v1/load" || response.status() !== 200) return;
+    if (new URL(response.url()).pathname !== "/api/v1/load") return;
+    httpStatuses.set(response.status(), (httpStatuses.get(response.status()) ?? 0) + 1);
+    if (response.status() !== 200) return;
     try {
       const decoded = decodeAssetLoadHttpResponseV2({ status: response.status(), body: await response.json() });
       assert(decoded.kind === "ok", "Browser received an invalid /api/v1/load contract");
       assert.equal(decoded.value.status, 200);
       if (decoded.value.status !== 200) return;
       for (const row of deliveredRows(decoded.value.body)) rows.set(row.identity.address.toLowerCase(), row);
+      responseKinds.set(decoded.value.body.kind, (responseKinds.get(decoded.value.body.kind) ?? 0) + 1);
       responses++;
     } catch (error) {
       // An aborted page response is irrelevant; a decoded contract error remains a test failure.
@@ -60,21 +65,40 @@ export function observeAssetRows(page: Page) {
     responses: () => responses,
     async market(visible: Locator, token: string, minimumBlock: number, rpc: JsonRpcProvider, timeout = 60000) {
       let observed: { row: AssetRow; block: { number: number; hash: string }; titles: string[] } | undefined;
-      await expect.poll(async () => {
-        assert.deepEqual(failures, []);
-        const row = rows.get(token.toLowerCase());
-        if (!row) return false;
-        if (row.extension.kind !== "fusion" || row.extension.backing.status !== "available") return false;
-        const backing = backingObservation(row);
-        const block = { number: Number(backing.value.block.number), hash: backing.value.block.hash };
-        assert(Number.isSafeInteger(block.number) && block.number > 0);
-        if (block.number < minimumBlock) return false;
-        const titles = await visible.locator("[title]:visible").evaluateAll(elements => elements.map(element => element.getAttribute("title") ?? ""));
-        const exact = `Exact value ${backing.value.amount} ${backing.value.currency}.`;
-        if (!titles.some(title => title.includes(exact) && title.includes(`Block ${block.number}.`))) return false;
-        observed = { row, block, titles };
-        return true;
-      }, { timeout, intervals: [100, 250, 500] }).toBe(true);
+      const diagnostic = { stage: "pending", observedBlock: null as number | null, titleCount: 0,
+        valueMatched: false, blockMatched: false, renderedBlocks: [] as string[] };
+      try {
+        await expect.poll(async () => {
+          Object.assign(diagnostic, { stage: "contract-failure", observedBlock: null, titleCount: 0,
+            valueMatched: false, blockMatched: false, renderedBlocks: [] });
+          assert.deepEqual(failures, []);
+          const row = rows.get(token.toLowerCase());
+          diagnostic.stage = "row-missing";
+          if (!row) return false;
+          diagnostic.stage = "backing-unavailable";
+          if (row.extension.kind !== "fusion" || row.extension.backing.status !== "available") return false;
+          const backing = backingObservation(row);
+          const block = { number: Number(backing.value.block.number), hash: backing.value.block.hash };
+          assert(Number.isSafeInteger(block.number) && block.number > 0);
+          diagnostic.observedBlock = block.number;
+          diagnostic.stage = "behind-receipt";
+          if (block.number < minimumBlock) return false;
+          const titles = await visible.locator("[title]:visible").evaluateAll(elements => elements.map(element => element.getAttribute("title") ?? ""));
+          const exact = `Exact value ${backing.value.amount} ${backing.value.currency}.`;
+          diagnostic.stage = "rendered-observation-mismatch";
+          diagnostic.titleCount = titles.length;
+          diagnostic.valueMatched = titles.some(title => title.includes(exact));
+          diagnostic.blockMatched = titles.some(title => title.includes(`Block ${block.number}.`));
+          diagnostic.renderedBlocks = [...new Set(titles.flatMap(title => [...title.matchAll(/\bBlock (\d+)\./g)].map(match => match[1])))].slice(0, 6);
+          if (!titles.some(title => title.includes(exact) && title.includes(`Block ${block.number}.`))) return false;
+          observed = { row, block, titles };
+          return true;
+        }, { timeout, intervals: [100, 250, 500] }).toBe(true);
+      } catch (error) {
+        // Keep failure evidence useful without publishing titles, bodies, endpoints or request credentials.
+        const detail = { minimumBlock, ...diagnostic, responses, http: [...httpStatuses], kinds: [...responseKinds], failures: failures.length };
+        throw new Error(`${error instanceof Error ? error.message : "ASSET_OBSERVATION_FAILED"}\nASSET_OBSERVATION_DIAGNOSTIC ${JSON.stringify(detail)}`, { cause: error });
+      }
       assert(observed);
       assert.equal((await rpc.getBlock(observed.block.number))?.hash, observed.block.hash,
         "Displayed backing must refer to the canonical fork block");

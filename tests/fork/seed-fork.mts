@@ -189,8 +189,17 @@ try {
       pools.push({ market, buy, reference });
     }
     // Age launch and activation swaps out before creating the only in-window trades.
-    await rpc.send("evm_increaseTime", [86401]);
+    const beforeHistory = await rpc.getBlock("latest");
+    assert(beforeHistory?.hash);
+    // The pinned fork can be much older than the runner. Age the quiet pool, then
+    // keep the only in-window trade current when later cases align their clocks.
+    const historyTimestamp = Math.max(beforeHistory.timestamp + 86401, Math.floor(Date.now() / 1000));
+    await rpc.send("evm_setNextBlockTimestamp", [historyTimestamp]);
     await rpc.send("evm_mine", []);
+    const historyStart = await rpc.getBlock("latest");
+    assert(historyStart?.hash);
+    assert.equal(historyStart.timestamp, historyTimestamp);
+    assert(historyStart.timestamp - beforeHistory.timestamp > 86400);
     for (const { market, buy } of pools)
       recordValue(market).tradeHash = (
         await buy(stringValue(recordValue(market).tradedToken))
@@ -221,6 +230,9 @@ try {
       recordValue(market).history = {
         block: head!.number,
         blockHash: head!.hash,
+        timestamp: head!.timestamp,
+        cutoffTimestamp: traded.cutoffTimestamp,
+        quietAgedThrough: { number: beforeHistory.number, hash: beforeHistory.hash, timestamp: beforeHistory.timestamp },
         quietLiquidity: quiet.liquidity.toString(),
         tradedLiquidity: traded.liquidity.toString(),
         quietTurnover: quiet.turnover.toString(),

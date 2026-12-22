@@ -10,6 +10,9 @@ import { existingAutomationBypass, FUSION_TEAM_ID, isRecord, readBindings, valid
   VercelReader, type Candidate, type VercelBindings } from "./vercel-api.mjs";
 import { automationHeaders } from "./vercel-staging-http.mjs";
 
+// GRAD7 is the stable token in the fusion-preview-1 sample data. Do not import application code into this publisher.
+const PREVIEW_ENTRY_ROUTES = ["/", "/launch", "/portfolio/0x000000000000000000000000000000007007a55e"] as const;
+
 async function currentPullRequest(context: PreviewContext): Promise<Result<void, PreviewError>> {
   const token = process.env.GITHUB_TOKEN;
   if (!token || /[\r\n]/.test(token)) return err({ code: "PREVIEW_GITHUB_READ_TOKEN_MISSING" });
@@ -37,7 +40,9 @@ async function upload(directory: string, bindings: VercelBindings, context: Prev
     "--meta", `fusionCommitSha=${context.sourceSha}`, "--meta", "fusionEnvironment=PREVIEW",
     "--meta", `fusionHeadSha=${context.headSha}`, "--meta", `fusionPullRequest=${context.pullRequest}`,
     "--meta", `githubCommitSha=${context.sourceSha}`, "--env", "ENV=PREVIEW",
-    "--env", "VERCEL_PREVIEW_FEEDBACK_ENABLED=0"];
+    // Send the toolbar override in both deployment scopes; prebuilt uploads still carry build.env.
+    // Ordinary-response verification below rejects any remaining injection.
+    "--env", "VERCEL_PREVIEW_FEEDBACK_ENABLED=0", "--build-env", "VERCEL_PREVIEW_FEEDBACK_ENABLED=0"];
   return new Promise(resolveResult => {
     const child = spawn("vercel", args, { cwd: directory, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
     const chunks: Buffer[] = [];
@@ -82,25 +87,28 @@ async function upload(directory: string, bindings: VercelBindings, context: Prev
   });
 }
 
-async function verifyFile(origin: string, file: PreviewFile, secret: Option<string>, root = false): Promise<Result<void, PreviewError>> {
-  const url = new URL(root ? "/" : `/${file.path}`, origin);
+async function verifyFile(origin: string, file: PreviewFile, secret: Option<string>, pathname = `/${file.path}`): Promise<Result<void, PreviewError>> {
+  const url = new URL(pathname, origin);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 20_000);
   try {
     const response = await fetch(url, { redirect: "error", cache: "no-store", signal: controller.signal,
       headers: automationHeaders(origin, url.href, secret) });
-    if (!response.ok || response.headers.get("content-security-policy") !== PREVIEW_CSP)
+    if (!response.ok || response.headers.get("content-security-policy") !== PREVIEW_CSP) {
+      console.error(JSON.stringify({ check: "preview-published-response", path: url.pathname, status: response.status,
+        cspMatches: response.headers.get("content-security-policy") === PREVIEW_CSP }));
       return err({ code: "PREVIEW_PUBLISHED_RESPONSE_INVALID", status: response.status });
+    }
     const reader = response.body?.getReader();
     if (!reader) return err({ code: "PREVIEW_PUBLISHED_CONTENT_EMPTY" });
     const chunks: Uint8Array[] = [];
     let size = 0;
     const mismatch = () => {
       const bytes = Buffer.concat(chunks);
-      console.error(JSON.stringify({ check: "preview-published-content", path: root ? "/" : file.path,
+      console.error(JSON.stringify({ check: "preview-published-content", path: url.pathname,
         expectedBytes: file.size, observedBytes: size, expectedSha256: file.sha256, observedSha256: fileDigest(bytes),
         bodyComplete: size <= file.size,
-        toolbarMarker: (root || file.path.endsWith(".html")) && /vercel\.live|vercel-toolbar|_vercel\/(?:feedback|toolbar)/i.test(bytes.toString("utf8")),
+        toolbarMarker: file.path.endsWith(".html") && /vercel\.live|vercel-toolbar|_vercel\/(?:feedback|toolbar)/i.test(bytes.toString("utf8")),
       }));
       return err({ code: "PREVIEW_PUBLISHED_CONTENT_MISMATCH" });
     };
@@ -114,15 +122,22 @@ async function verifyFile(origin: string, file: PreviewFile, secret: Option<stri
     if (size !== file.size || fileDigest(Buffer.concat(chunks)) !== file.sha256)
       return mismatch();
     return ok(undefined);
-  } catch { return err({ code: "PREVIEW_PUBLISHED_CONTENT_UNREADABLE" }); }
+  } catch {
+    console.error(JSON.stringify({ check: "preview-published-content", path: url.pathname,
+      code: "PREVIEW_PUBLISHED_CONTENT_UNREADABLE" }));
+    return err({ code: "PREVIEW_PUBLISHED_CONTENT_UNREADABLE" });
+  }
   finally { clearTimeout(timer); }
 }
 
 async function verifyPublished(candidate: Candidate, manifest: PreviewManifest, secret: Option<string>): Promise<Result<void, PreviewError>> {
   const index = manifest.files.find(file => file.path === "index.html");
   if (!index) return err({ code: "PREVIEW_ENTRY_MISSING" });
-  const root = await verifyFile(candidate.url, index, secret, true);
-  if (root.kind === "error") return root;
+  // Test provider routing with ordinary HTTP, comparing each direct route to the tested index and CSP.
+  for (const pathname of PREVIEW_ENTRY_ROUTES) {
+    const route = await verifyFile(candidate.url, index, secret, pathname);
+    if (route.kind === "error") return route;
+  }
   // Bounded parallel reads compare exact tested bytes. No browser/PR JavaScript runs with credentials.
   for (let offset = 0; offset < manifest.files.length; offset += 6) {
     const results = await Promise.all(manifest.files.slice(offset, offset + 6).map(file => verifyFile(candidate.url, file, secret)));
@@ -195,10 +210,11 @@ async function main(): Promise<Result<void, PreviewError>> {
       `## Fusion PR preview\n\n[Open the tested frontend preview](${candidate.value.url})\n\n` +
       `PR #${context.value.pullRequest}; tested merge commit \`${context.value.sourceSha}\`; feature head \`${context.value.headSha}\`.\n\n` +
       `Fixed sample data; wallet and transactions disabled; no backend, fork or RPC. Existing Google Fonts remain a public styling dependency.\n\n` +
-      `Desktop/mobile fixture and read-only checks passed on the runner. All ${manifest.value.files.length} published static files match the tested bytes. Vercel project access protection remains unchanged.\n`);
+      `Desktop/mobile fixture and read-only checks passed on the runner. All ${manifest.value.files.length} published static files match the tested bytes. Direct root, launch and GRAD7 detail routes serve the tested entry with the required CSP. Vercel project access protection remains unchanged.\n`);
     console.log(JSON.stringify({ check: "preview-publication", status: "passed", sourceSha: context.value.sourceSha,
       headSha: context.value.headSha, pullRequest: context.value.pullRequest, deploymentId: candidate.value.id,
-      url: candidate.value.url, staticFilesVerified: manifest.value.files.length, stagingAliasUnchanged: true }));
+      url: candidate.value.url, staticFilesVerified: manifest.value.files.length, entryRoutesVerified: PREVIEW_ENTRY_ROUTES,
+      stagingAliasUnchanged: true }));
     return ok(undefined);
   } finally { await rm(directory, { recursive: true, force: true }); }
 }

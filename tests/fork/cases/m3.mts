@@ -26,10 +26,14 @@ await forkCase(
       assert(reference.liquidity > 0n && reference.spot > 0, `${symbol} needs a liquid canonical pricing pool`);
       return { token, symbol: String(symbol), reference };
     }));
-    assert(markets[0].reference.turnover > 0n);
-    assert.equal(markets[1].reference.turnover, 0n);
     result.reference = { block: head.number, blockHash: head.hash, timestamp: head.timestamp,
       tradedMarket: markets[0], emptyMarket: markets[1] };
+    const historyDescription = (market: typeof markets[number]) => `${market.symbol} at block ${head.number}, `
+      + `timestamp ${head.timestamp}, cutoff ${market.reference.cutoffTimestamp}, first block ${market.reference.firstBlock}, `
+      + `swaps ${market.reference.swaps.length}, raw share turnover ${market.reference.turnover}`;
+    assert(markets[0].reference.turnover > 0n, "M3 needs a positive in-window trade: " + historyDescription(markets[0]));
+    assert.equal(markets[1].reference.turnover, 0n, "M3 needs a zero-turnover window: " + historyDescription(markets[1]));
+    assert.equal(markets[1].reference.swaps.length, 0, "The quiet pool must have no in-window Swap events.");
     result.contractChange = "Discover now displays typed unit value, supply value and backing from the unified load API. Native unit value is pool spot; NAV is separately labelled. The removed Volume column and browser-RPC history injection are replaced by current source-failure/retained-data recovery; independent pool price and positive/zero turnover assertions remain.";
 
     const tab = await page();

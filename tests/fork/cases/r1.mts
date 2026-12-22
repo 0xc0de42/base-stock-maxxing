@@ -178,6 +178,9 @@ await forkCase(
         exact: true,
       }),
     });
+    const vaultDetail = tab.locator("section").filter({
+      has: tab.getByText(present(address), { exact: true }),
+    });
     const collect = tab
       .locator("summary")
       .filter({ hasText: /^Collect venue revenue$/ })
@@ -186,11 +189,12 @@ await forkCase(
       state: Awaited<ReturnType<typeof readVault>>,
       label: string,
     ) {
-      await expect(tab.locator("[data-live-block]")).toHaveAttribute(
-        "data-live-block",
-        String(state.block),
-        { timeout: 60000 },
-      );
+      // The shell and token detail refresh independently. Wait for the detail
+      // that owns the treasury amounts, not the shell's data-live-block marker.
+      const detailBlock = vaultDetail.getByText(`Snapshot block ${state.block}`, {
+        exact: true,
+      });
+      await expect(detailBlock).toBeVisible({ timeout: 60000 });
       const displayed: Record<string, string> = {};
       const exactDisplayed: Record<string, string> = {};
       for (const [key, name] of Object.entries({
@@ -207,8 +211,10 @@ await forkCase(
         assert.equal(
           amount.raw,
           state[key as "creator" | "accumulation" | "retirement" | "venueDebt"],
+          `R1 ${label}: displayed ${key} must match the vault at block ${state.block}`,
         );
       }
+      await expect(detailBlock).toBeVisible();
       Object.assign(state, { displayed, exactDisplayed });
       await treasury.screenshot({
         path: path.join(dir, label + "-treasury.png"),
@@ -314,9 +320,11 @@ await forkCase(
         await status.innerText());
       const after = (result.after = await readVault(receipt!.blockNumber));
       assert.equal(after.hash, receipt!.blockHash);
-      assert.equal(after.venueDebt, 0n);
-      assert.equal(after.balance - before.balance, before.venueDebt);
-      assert.equal(after.collateral, before.collateral);
+      assert.equal(after.venueDebt, 0n, "R1: collection must clear the venue debt");
+      assert.equal(after.balance - before.balance, before.venueDebt,
+        "R1: the vault must receive exactly the collected debt");
+      assert.equal(after.collateral, before.collateral,
+        "R1: revenue collection must preserve collateral");
       const transfers = receipt!.logs
         .filter(
           (log: { address: string | Addressable; topics: readonly string[] }) =>
@@ -344,12 +352,14 @@ await forkCase(
         expected.creator,
         expected.accumulation,
         expected.retirement,
-      ]);
+      ], "R1: RevenueSynced must contain the independently rounded allocations");
       for (const key of Object.keys(expected) as (keyof typeof expected)[])
-        assert.equal(after[key] - before[key], expected[key]);
+        assert.equal(after[key] - before[key], expected[key],
+          `R1: on-chain ${key} credit must increase by its allocation`);
       assert.equal(
         actual.reduce((sum, amount) => sum + amount, 0n),
         before.venueDebt,
+        "R1: all revenue allocations must sum to the collected debt",
       );
       const evidenceReceiptEvents = (result.receiptEvents = {
         transfer: {

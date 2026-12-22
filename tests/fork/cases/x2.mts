@@ -12,6 +12,7 @@ import {
 import { emptyCatalogPage } from "./catalog-fixture.cts";
 import assert from "node:assert/strict";
 import { parseDisplayedAmount } from "../../helpers/browser-amount.mts";
+import { browserJournal } from "../../helpers/browser-journal.mts";
 import path from "node:path";
 import { expect, Page } from "@playwright/test";
 import {
@@ -73,7 +74,8 @@ await forkCase(
       cash.decimals(),
     ]);
     const amountIn = parseUnits("10", cashDecimals);
-    const key = activityKey(await journalScope({ manifest, provider: rpc }, asAddress(account)));
+    const scope = await journalScope({ manifest, provider: rpc }, asAddress(account));
+    const key = activityKey(scope);
     const activity = (tab: Page) =>
       tab.evaluate(
         (key: string) =>
@@ -144,6 +146,8 @@ await forkCase(
           maxPriorityFeePerGas: bigint | null;
         };
         pendingActivity?: unknown;
+        pendingJournal?: unknown;
+        confirmedJournal?: unknown;
         replacement?: {
           hash: string;
           nonce: number;
@@ -221,11 +225,19 @@ await forkCase(
         leg.pendingActivity = await activity(tab);
         assert.deepEqual(
           arrayValue(leg.pendingActivity).map((tx) => [
+            recordValue(tx).kind,
             recordValue(tx).hash,
             recordValue(tx).status,
           ]),
-          [[hash, "pending"]],
+          [["quickBuy", hash, "pending"]],
         );
+        const pendingJournal = await browserJournal(tab, scope);
+        assert.equal(pendingJournal.length, 1, "The pending buy must have one durable operation.");
+        assert.deepEqual(pendingJournal.map(entry => ({ step: entry.step, hashes: entry.hashes, status: entry.status })),
+          [{ step: "depositQuote", hashes: [hash], status: "pending" }]);
+        assert.equal(pendingJournal[0].account, account);
+        assert.equal(pendingJournal[0].target, spender);
+        leg.pendingJournal = pendingJournal;
 
         // The replacement is a separate action in the wallet, independent of the app.
         const bump = (price: bigint) => toQuantity(price * 2n + 1n);
@@ -359,6 +371,8 @@ await forkCase(
         await tab.reload({ waitUntil: "domcontentloaded" });
         await table.getByRole("button", { name: /My holdings/i }).click();
         leg.activity = await activity(tab);
+        // This document's successful live callback already presented the terminal
+        // Quick Buy. Reload preserves that label; the durable journal records calldata.
         assert.deepEqual(
           arrayValue(leg.activity).map((tx) => [
             recordValue(tx).kind,
@@ -366,8 +380,16 @@ await forkCase(
             recordValue(tx).replacedHash,
             recordValue(tx).status,
           ]),
-          [["depositQuote", replacementHash, hash, status]],
+          [["quickBuy", replacementHash, hash, status]],
         );
+        const confirmedJournal = await browserJournal(tab, scope);
+        assert.equal(confirmedJournal.length, 1, "Replacement must update one operation without duplicating it.");
+        assert.deepEqual(confirmedJournal.map(entry => ({ id: entry.id, step: entry.step, hashes: entry.hashes, status: entry.status })),
+          [{ id: pendingJournal[0].id, step: "depositQuote", hashes: [hash, replacementHash], status }]);
+        assert.deepEqual(confirmedJournal[0].mined, {
+          number: receipt.blockNumber, hash: receipt.blockHash, timestamp: (await rpc.getBlock(receipt.blockNumber))!.timestamp,
+        });
+        leg.confirmedJournal = confirmedJournal;
         const entry = table.locator("p").filter({ hasText: replacementHash });
         await expect(entry).toHaveCount(1);
         await expect(entry).toContainText(hash);
