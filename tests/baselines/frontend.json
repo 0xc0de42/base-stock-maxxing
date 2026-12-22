@@ -530,6 +530,20 @@
       "todo": false
     },
     {
+      "file": "fork-observation.test",
+      "name": "fork observation preserves rendered receipt evidence across late immutable snapshot replies",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "fork-observation.test",
+      "name": "fork observation rejects stale, removed and noncanonical Discover evidence",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
       "file": "index-basket-eligibility.test",
       "name": "an over-limit simulated debit must pass another full round trip at the reduced size",
       "nesting": 0,

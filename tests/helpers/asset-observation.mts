@@ -4,6 +4,8 @@ import { Contract, parseUnits, type JsonRpcProvider } from "ethers";
 import type { marketReference } from "../fork/cases/market-reference.mts";
 import {
   ASSET_DESTINATIONS,
+  assetDestinationQuery,
+  assetQueryKey,
   decodeAssetLoadHttpResponseV2,
   type AssetLoadResponseV2,
   type AssetRow,
@@ -35,10 +37,51 @@ export function backingObservation(row: AssetRow) {
   return backing;
 }
 
+/** These fork cases observe one default Discover query. Immutable page replies may fill
+ * missing identities, but only a check or an accepted query/refresh may replace its metrics. */
+function discoverObservations() {
+  const rows = new Map<string, AssetRow>();
+  let accepted: { identity: string; snapshotId: string; sequence: number } | undefined;
+  return {
+    rows,
+    accept(body: AssetLoadResponseV2) {
+      const snapshot = "snapshot" in body ? body.snapshot : "destinations" in body && body.destinations.discover.status === "ready"
+        ? body.destinations.discover.snapshot : undefined;
+      const query = body.kind === "check" ? body.query : snapshot?.query;
+      if (!query || assetQueryKey(query) !== assetQueryKey(assetDestinationQuery(query.scope, "discover"))) return;
+      const snapshotId = body.kind === "check" ? body.snapshotId : snapshot!.snapshotId;
+      const execution = body.kind === "check" ? body.execution : snapshot!.execution;
+      const identity = JSON.stringify([assetQueryKey(query), execution, body.epoch]);
+      if (accepted && accepted.identity !== identity) {
+        rows.clear();
+        throw new Error("Observed Discover deployment, execution or server epoch changed during the case.");
+      }
+      const immutable = body.kind === "bootstrap" || body.kind === "hydrate" || body.kind === "continue";
+      if (accepted) {
+        if ((immutable || body.kind === "check") && snapshotId !== accepted.snapshotId) return;
+        if (!immutable && body.sequence < accepted.sequence) return;
+      }
+      if (!accepted || body.kind === "query" || body.kind === "refresh") {
+        rows.clear();
+        accepted = { identity, snapshotId, sequence: immutable ? 0 : body.sequence };
+      }
+      // A late immutable reply may have a higher request sequence and older metrics.
+      // It must not prevent an already-sent mutable check from being observed.
+      if (!immutable) accepted.sequence = body.sequence;
+      const delivered = body.kind === "check" ? body.rows : snapshot!.pages.flatMap(page => page.rows);
+      for (const row of delivered) {
+        const token = row.identity.address.toLowerCase();
+        if (!immutable || !rows.has(token)) rows.set(token, row);
+      }
+    },
+  };
+}
+
 /** Observe the same validated load contract the browser consumes. No RPC head is substituted for
  * a missing UI observation: the rendered exact-value/provenance title must match that response. */
 export function observeAssetRows(page: Page) {
   const rows = new Map<string, AssetRow>();
+  const discover = discoverObservations();
   const failures: string[] = [];
   const httpStatuses = new Map<number, number>();
   const responseKinds = new Map<string, number>();
@@ -53,6 +96,7 @@ export function observeAssetRows(page: Page) {
       assert.equal(decoded.value.status, 200);
       if (decoded.value.status !== 200) return;
       for (const row of deliveredRows(decoded.value.body)) rows.set(row.identity.address.toLowerCase(), row);
+      discover.accept(decoded.value.body);
       responseKinds.set(decoded.value.body.kind, (responseKinds.get(decoded.value.body.kind) ?? 0) + 1);
       responses++;
     } catch (error) {
@@ -71,8 +115,11 @@ export function observeAssetRows(page: Page) {
         await expect.poll(async () => {
           Object.assign(diagnostic, { stage: "contract-failure", observedBlock: null, titleCount: 0,
             valueMatched: false, blockMatched: false, renderedBlocks: [] });
+          const titles = await visible.locator("[title]:visible").evaluateAll(elements => elements.map(element => element.getAttribute("title") ?? ""));
+          diagnostic.titleCount = titles.length;
+          diagnostic.renderedBlocks = [...new Set(titles.flatMap(title => [...title.matchAll(/\bBlock (\d+)\./g)].map(match => match[1])))].slice(0, 6);
           assert.deepEqual(failures, []);
-          const row = rows.get(token.toLowerCase());
+          const row = discover.rows.get(token.toLowerCase());
           diagnostic.stage = "row-missing";
           if (!row) return false;
           diagnostic.stage = "backing-unavailable";
@@ -83,13 +130,10 @@ export function observeAssetRows(page: Page) {
           diagnostic.observedBlock = block.number;
           diagnostic.stage = "behind-receipt";
           if (block.number < minimumBlock) return false;
-          const titles = await visible.locator("[title]:visible").evaluateAll(elements => elements.map(element => element.getAttribute("title") ?? ""));
           const exact = `Exact value ${backing.value.amount} ${backing.value.currency}.`;
           diagnostic.stage = "rendered-observation-mismatch";
-          diagnostic.titleCount = titles.length;
           diagnostic.valueMatched = titles.some(title => title.includes(exact));
           diagnostic.blockMatched = titles.some(title => title.includes(`Block ${block.number}.`));
-          diagnostic.renderedBlocks = [...new Set(titles.flatMap(title => [...title.matchAll(/\bBlock (\d+)\./g)].map(match => match[1])))].slice(0, 6);
           if (!titles.some(title => title.includes(exact) && title.includes(`Block ${block.number}.`))) return false;
           observed = { row, block, titles };
           return true;
