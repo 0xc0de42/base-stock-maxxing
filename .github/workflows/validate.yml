@@ -75,7 +75,7 @@ jobs:
         run: npm run test:fork-startup 2>&1 | tee "$RUNNER_TEMP/fusion-ci/fork-startup.log"
       - name: Release failure and recovery contracts
         id: release-recovery
-        run: node --import ./scripts/register.mjs --test tests/integration/lightsail-release.test.mts 2>&1 | tee "$RUNNER_TEMP/fusion-ci/release.log"
+        run: node --import ./scripts/register.mjs --test tests/integration/lightsail-release.test.mts tests/integration/staging-anvil.test.mts 2>&1 | tee "$RUNNER_TEMP/fusion-ci/release.log"
       - name: Install browser dependencies
         run: npx --no-install playwright install --with-deps chromium firefox
       - name: Browser hydration

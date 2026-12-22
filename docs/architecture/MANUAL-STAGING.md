@@ -47,7 +47,10 @@ host `frontend.env` and `compose.env` updated, tunnel connectors removed and the
 frontend rebuilt), the live host still runs the tunnel topology, and automated
 releases stop at preflight because Caddy is missing and the connectors are
 unreviewed containers. [LIGHTSAIL-DEPLOYMENT.md](LIGHTSAIL-DEPLOYMENT.md)
-describes the fixed-ingress checks.
+describes the fixed-ingress checks. The cutover's runtime step is the manual
+[Anvil restart](LIGHTSAIL-DEPLOYMENT.md#manual-anvil-restart) workflow with reason
+`upstream`. Run it after the DNS records and host env files are in place. It
+removes the tunnel connectors and starts Caddy.
 
 The existing frontend alias is `https://fusion-stg.vercel.app` in Vercel project
 `fusion` (`prj_6tdL8I7iKYXqXnfEOxu42k1k0SWp`). It now points to deployment

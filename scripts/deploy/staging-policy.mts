@@ -255,8 +255,13 @@ export function composeOverride(before: Snapshot, image: string): JsonObject {
       backend: { image, pull_policy: "never", environment: { ENV: "STAGING", APP_ENV: "stage" } },
       gateway: { image, pull_policy: "never", environment: { ENV: "STAGING", APP_ENV: "stage" } },
     },
-    volumes: Object.fromEntries([["chain", VOLUMES[0]], ["catalog", VOLUMES[1]], ["cache", VOLUMES[2]], ["caddy_data", VOLUMES[3]]].map(([key, name]) => [key, { external: true, name }])),
+    volumes: externalVolumes(),
   };
+}
+
+/** Compose volume keys bound to the existing named volumes; Compose never creates or removes them. */
+export function externalVolumes(): JsonObject {
+  return Object.fromEntries([["chain", VOLUMES[0]], ["catalog", VOLUMES[1]], ["cache", VOLUMES[2]], ["caddy_data", VOLUMES[3]]].map(([key, name]) => [key, { external: true, name }]));
 }
 
 export type ReleaseStep = "prepare" | "apply" | "activate" | "finalize" | "verify" | "commit" | "frontend-rollback" | "host-rollback";

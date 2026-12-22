@@ -11,6 +11,7 @@ builds run on GitHub-hosted Ubuntu 24.04 with Node 22.
 | PR targeting `master`: opened, synchronized, or reopened | One `Validate` run for the PR merge revision, including the frontend fixture preview. Base fork acceptance does not run. A report comment is posted on the PR. |
 | Push to `master` | Validate the merged revision, including Base fork acceptance; call staging deployment only after all release gates pass. |
 | Weekly schedule (Monday 00:00 UTC, `master`) | Full validation including Base fork acceptance; opens a weekly report issue. It cannot deploy staging. |
+| Manual `Restart staging Anvil` dispatch on `master` | Backs up, reconfigures and restarts the staging fork and its ingress for an `upstream`, `config` or `version` reason ([Lightsail deployment](LIGHTSAIL-DEPLOYMENT.md#manual-anvil-restart)). Refused from any other ref. Shares the release concurrency group. |
 | Manual `Validate` dispatch on `master` | Full validation including Base fork acceptance; it cannot deploy staging. With `weekly_report`, it also opens a weekly report issue (for a missed or repeated weekly run). |
 
 Terraform validation is a reusable job in the same workflow. There is no
@@ -170,6 +171,7 @@ The required runtime boundary is:
   containers from their recorded immutable images and rendered configuration.
   Host phase records support recovery after an interrupted runner. Anvil and
   its volumes are never restored, reset, or upgraded by an application release.
+  Anvil and Caddy restart only through the manual `staging-anvil.yml` workflow.
 
 The coordinator checks that the fork generation and pin are unchanged, the
 previous canonical block is still present, and the head has not gone backwards.

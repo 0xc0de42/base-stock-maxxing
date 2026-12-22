@@ -94,14 +94,78 @@ and a Caddy image other than the reviewed digest (`INGRESS_IMAGE` in
 `staging-policy.mts`, checked against the Compose file in CI). Every release
 renders the same Compose files, including `compose.ingress.yaml`, and uploads
 the commit's `Caddyfile`, but only backend and gateway are recreated. A changed
-Caddyfile or Caddy image therefore takes effect only when the runtime is
-restarted deliberately, never during an application release.
+Caddyfile or Caddy image therefore takes effect only through the
+[manual Anvil restart](#manual-anvil-restart), never during an application release.
 
 Only one backend writes the catalog at a time. The single-host replacement has
 a bounded service interruption while the backend and gateway restart. Catalog
 and cache contents stay on their existing volumes; application rollback does
 not rewind SQLite files or chain state. Schema-changing releases require an
 explicit compatible migration/rollback design before entering this path.
+
+## Manual Anvil restart
+
+`staging-anvil.yml` is the only path that restarts Anvil or Caddy, and the only
+writer of the host's `anvil.env`. It runs by manual dispatch from `master` only,
+with a required reason, and shares the `fusion-staging-release` concurrency
+group with releases, so a release and a restart never overlap. It uses the same
+role, OIDC subject (no GitHub `environment:`), SSH transport and fixed origins as
+releases. Only the restart step receives `STAGING_BASE_FORK_UPSTREAM_RPC_URL`.
+`staging-anvil.mts` performs host I/O, and `staging-anvil-policy.mts` holds its
+decisions.
+
+| Reason | Accepted when | Anvil image |
+| --- | --- | --- |
+| `upstream` | The rendered `anvil.env` differs from the host's, and the Anvil binary is unchanged. | The running one. |
+| `config` | The Anvil binary is unchanged. Use it for Compose, Caddyfile or Caddy image changes. | The running one. |
+| `version` | The current application image or `/opt/base-stock/bin/anvil` differs from what Anvil runs. Install a new binary on the host first. | The current backend image. |
+
+The sequence runs as follows:
+
+1. Read-only checks: no active lease, existing volumes and env files, the current
+   release pointer, host and running Anvil binary hashes. The topology must have
+   exactly one healthy Anvil and backend and one gateway. Before cutover it may
+   still contain Quick Tunnel connectors on the retired `cloudflared` image; any
+   other running container is refused. The host `frontend.env`/`compose.env`
+   must already name the configured origins. The backend runtime proof and the
+   Anvil probe (chain 31337, pin block hash, factory code, funded test accounts)
+   must pass, and the free disk space must cover the backup with a margin.
+2. Prepare: take the `deployment.active` lease (releases then stop at
+   preflight). Create `/opt/base-stock/releases/<sha>-anvil-<run>-<attempt>`,
+   upload the commit's Compose files and `Caddyfile`, and add a
+   `release.override.json` that pins the local image IDs and the external
+   volumes. Create `fusion-lightsail_caddy_data` if it is missing, pull the
+   digest-pinned Caddy image and validate the configuration.
+3. Quiesce: stop Caddy and any tunnel connector (30 s), then the gateway and
+   the backend (90 s). Probe Anvil again while nothing can write to it.
+4. Stop Anvil with a 120 s grace period, so it writes its state file. Only exit
+   code 0 or 143 without an OOM kill counts as a graceful stop.
+5. Back up `/demo/chain` (state file and mnemonic), the whole fork cache volume
+   and the previous `anvil.env` to `/opt/base-stock/backups/anvil-<run>-<attempt>/`
+   (mode 0700, with `SHA256SUMS`).
+6. Render `anvil.env` from the committed stage example and install it from SSH
+   stdin with mode 0600. Its hash is checked on the host.
+7. Remove the stopped old containers, including tunnel connectors. Recreate
+   Anvil alone and require the same pin, the same factory code, the previous
+   head still canonical and not ahead of the new head, and identical balances
+   for all 20 test accounts. Then start the backend, the gateway and Caddy, in
+   that order.
+8. Verify for up to 10 minutes, to allow for certificate issuance: the full
+   release topology (`verifyTopology`), host bindings, an unchanged runtime
+   generation and pin, a canonical checkpoint, and HTTPS on both hostnames.
+9. Commit: `current` points to the restart directory, `previous` to the old
+   release, and the lease is released.
+
+A failure before new containers exist (phases `stopping` to `configured`)
+restores the previous `anvil.env` if it was replaced, starts the stopped
+originals in reverse stop order and releases the lease. The job still fails. A
+failure after that point marks the phase `failed` and keeps the lease, which
+blocks releases. Then an operator inspects the runtime, restores from the backup
+directory if needed, and removes `deployment.active`. Cancelling the job also
+leaves the lease. Backups are not pruned automatically. A backup holds the
+previous `anvil.env`, and a release's rendered `*.compose.json` files include
+the `anvil.env` contents. Both contain an upstream key, so these directories
+stay mode 0700 and are never uploaded.
 
 ## Transaction and rollback evidence
 
