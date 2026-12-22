@@ -13,7 +13,7 @@ GitHub. The host pulls an immutable image and replaces its application services.
 The reusable staging workflow runs only after the master push's release gate.
 It has one non-cancelling concurrency group for the entire vendor handover.
 
-1. Download the already-validated `release-image` artifact, verify its OCI commit
+1. Download the current attempt's validated `release-image-<attempt>` artifact, verify its OCI commit
    label, and publish it to GHCR. Every subsequent host command selects the
    immutable `ghcr.io/0xc0de42/base-stock-maxxing@sha256:...` digest.
 2. Open a short SSH session for read-only preflight. Capture the running Compose

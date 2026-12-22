@@ -8,7 +8,7 @@ builds run on GitHub-hosted Ubuntu 24.04 with Node 22.
 | Event | Behavior |
 | --- | --- |
 | Feature branch push without an open PR | No Actions CI run. |
-| PR targeting `master`: opened, synchronized, or reopened | One `Validate` run for the PR merge revision. |
+| PR targeting `master`: opened, synchronized, or reopened | One `Validate` run for the PR merge revision, including the frontend fixture preview. |
 | Push to `master` | Validate the merged revision; call staging deployment only after all release gates pass. |
 | Manual `Validate` dispatch on `master` | Validation only; it cannot deploy staging. |
 
@@ -19,6 +19,9 @@ cancelling a deployment already in progress.
 
 The `Release checks` job fails when any required validation, image,
 infrastructure, vendor-access or Base fork job fails, is cancelled or is skipped.
+Same-repository PRs also require the fixture preview to pass. The preview job is
+intentionally skipped for master pushes and manual validation; the release gate
+checks that distinction explicitly.
 Branch protection is not configured by this change. A successful check is
 evidence for its exact tested revision; it is not permission to deploy a
 different commit.
@@ -59,8 +62,15 @@ V6 evidence directories. V6 closeout covers snapshot restoration, not staging
 state preservation across a serialized restart.
 
 The Docker job builds one Linux amd64 image. On master, it uploads that image
-as `release-image`; the publication job consumes this exact artifact rather than
-rebuilding source after validation.
+as `release-image-${{ github.run_attempt }}`; the publication job consumes the
+artifact from that same attempt rather than rebuilding source after validation.
+
+To retry a staging release, use **Re-run all jobs** on the master `Validate`
+run. This rebuilds and validates the image and captures a fresh staging handoff
+for the new attempt. Do not re-run only the deployment/failed jobs or rename
+an earlier image or handoff to satisfy an attempt-specific download. A missing
+current-attempt artifact must stop the release; complete any recorded recovery
+before starting another rollout.
 
 ## Vendor access and configuration
 
@@ -147,16 +157,21 @@ preserve and verify the current alias; and perform HTTP plus desktop/mobile
 smoke checks with origin-scoped automation access. Their existence does not
 establish that a candidate has been published or assigned to the stable alias.
 Regression checks and actual deployment remain separate verification steps.
-During this implementation PR,
-a temporary read-only `Current staging baseline` job checks the existing stable
-alias and its HTTP/desktop/mobile behavior. It confirms the alias did not change
-during the check and explicitly does not attest that deployment's source commit.
-It does not publish, promote or modify a deployment, and is removed before merge.
+The temporary read-only `Current staging baseline` diagnostic completed in
+[run 50819509287](https://github.com/0xc0de42/base-stock-maxxing/actions/runs/50819509287/job/156838198293)
+and has been removed from the workflow. It verified HTTP, chain 31337 and
+desktop/mobile behavior with zero recorded errors and an unchanged alias;
+the inherited Preview variable and domain observations were empty. This
+observation did not publish or modify a deployment and does not attest its
+source commit. Exact candidate identity and release smoke checks remain required.
 
-Preview is reserved for a frontend-only fixture build. It must not inherit the
-staging backend or RPC credentials. The existing frontend live entry does not
-yet implement that profile; ordinary Vercel Git previews are not evidence of a
-standalone mock preview.
+## Frontend fixture preview
+
+`ENV=PREVIEW` selects a separate static entry that mounts the existing Fusion
+view with deterministic sample data. The reusable preview workflow runs for
+same-repository PRs and must pass before that PR's release gate succeeds. It
+does not inherit staging backend or RPC credentials. Ordinary Vercel Git
+previews are not evidence of this frontend-only profile.
 
 The preview data adapter supplies seven curated markets at a fixed timestamp,
 including the market/valuation contract consumed by the current Discover and
@@ -170,9 +185,14 @@ before publication. It accepts only static assets and verifies the deployed
 bytes against the build manifest. The existing public Google Fonts dependency
 is retained; application API, RPC and wallet traffic is forbidden. Publication
 checks the still-open PR's tested merge revision and source head and leaves the
-staging alias alone. The reusable preview workflow is not wired until its UI
-entry and read-only controls are integrated under the project's UI ownership
-rules; no preview deployment is claimed by these tooling checks alone.
+staging alias alone. The user-approved, bounded UI integration displays a
+sample-data notice and disables wallet, network, launch and transaction
+controls. A direct `/launch` visit displays the notice without mounting the
+live creation flow. Favorites and Holdings retain their guest views with
+connection controls disabled. Preview browser evidence includes desktop and
+mobile market, detail and direct-launch screenshots. The first successful
+preview publication still requires actual runner evidence; source integration
+alone does not establish a deployed URL.
 
 ## Infrastructure ownership
 

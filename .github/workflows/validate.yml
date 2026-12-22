@@ -16,6 +16,16 @@ concurrency:
 jobs:
   infrastructure:
     uses: ./.github/workflows/terraform.yml
+  preview:
+    name: PR frontend preview
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    uses: ./.github/workflows/build-preview.yml
+    secrets:
+      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
   validate:
     name: Full validation
     runs-on: ubuntu-24.04
@@ -102,7 +112,7 @@ jobs:
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: github.event_name == 'push' && github.ref == 'refs/heads/master'
         with:
-          name: release-image
+          name: release-image-${{ github.run_attempt }}
           path: ${{ runner.temp }}/release-image.tar
           compression-level: 0
           retention-days: 1
@@ -258,37 +268,10 @@ jobs:
             test-results/base-fork-evidence/
           retention-days: 7
           if-no-files-found: error
-  # Temporary, read-only baseline for this implementation PR. Remove before merge;
-  # release readiness will be established by the exact candidate's deployment smoke.
-  current-staging:
-    name: Current staging baseline
-    needs: deployment-access
-    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'feat/cicd-staging'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: package-lock.json
-      - name: Install diagnostic dependencies
-        run: npm ci
-      - name: Install the diagnostic browser
-        run: npx --no-install playwright install --with-deps chromium
-      - name: Read current deployment and check HTTP, desktop and mobile
-        env:
-          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-          VERCEL_ORG_ID: ${{ vars.VERCEL_ORG_ID }}
-          VERCEL_PROJECT_ID: ${{ vars.VERCEL_PROJECT_ID }}
-        run: node --import ./scripts/register.mjs scripts/ci/vercel-staging-smoke.mts current
   gate:
     name: Release checks
     if: always()
-    needs: [validate, image, infrastructure, deployment-access, base-fork]
+    needs: [validate, image, infrastructure, deployment-access, base-fork, preview]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
@@ -299,12 +282,19 @@ jobs:
           INFRASTRUCTURE: ${{ needs.infrastructure.result }}
           DEPLOYMENT_ACCESS: ${{ needs.deployment-access.result }}
           BASE_FORK: ${{ needs.base-fork.result }}
+          PREVIEW: ${{ needs.preview.result }}
         run: |
           test "$VALIDATION" = success
           test "$IMAGE" = success
           test "$INFRASTRUCTURE" = success
           test "$DEPLOYMENT_ACCESS" = success
           test "$BASE_FORK" = success
+          if test "$GITHUB_EVENT_NAME" = pull_request; then
+            test "$PREVIEW" = success
+          else
+            # Staging releases and manual validation do not publish a PR preview.
+            test "$PREVIEW" = skipped
+          fi
   deploy:
     name: Deploy staging
     needs: gate

@@ -63,6 +63,21 @@ async function inspectViewport(context: BrowserContext, origin: string, viewport
     for (const control of await wallet.all()) {
       if (!await control.isDisabled()) return err({ code: "PREVIEW_WALLET_CONTROL_ENABLED", stage, viewport });
     }
+    await page.screenshot({ path: join(evidence, `${viewport}-fixture-markets.png`), fullPage: true });
+    stage = "readonly-wallet-scopes";
+    const scopes = page.locator("#markets").getByRole("group", { name: "Show", exact: true });
+    for (const scope of [
+      { tab: "Favorites", heading: "Your favorites follow your wallet", action: "Connect wallet to see favorites" },
+      { tab: "My holdings", heading: "Connect to see your holdings", action: "Connect wallet to see holdings" },
+    ]) {
+      await scopes.getByRole("button", { name: scope.tab, exact: true }).click();
+      await page.locator("#markets").getByRole("heading", { name: scope.heading, exact: true })
+        .waitFor({ state: "visible", timeout: 15_000 });
+      const connect = page.locator("#markets").getByRole("button", { name: scope.action, exact: true });
+      if (!await connect.isDisabled()) return err({ code: "PREVIEW_GUEST_WALLET_CONTROL_ENABLED", stage, viewport });
+    }
+    await scopes.getByRole("button", { name: "All", exact: true }).click();
+    await page.locator("#markets").getByText("GRAD7", { exact: true }).first().waitFor({ state: "visible", timeout: 15_000 });
     stage = "fixture-detail";
     await page.locator("#markets").getByRole("button", { name: "Open GRAD7", exact: true }).click();
     await page.waitForURL(/\/portfolio\/0x[a-fA-F0-9]{40}/, { timeout: 15_000 });

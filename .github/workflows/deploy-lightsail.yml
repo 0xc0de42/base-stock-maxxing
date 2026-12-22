@@ -29,7 +29,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
         with:
-          name: release-image
+          name: release-image-${{ github.run_attempt }}
           path: ${{ runner.temp }}/release-image
       - name: Load the image already built by the release gate
         run: |
