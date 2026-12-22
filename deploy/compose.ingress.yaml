@@ -1,0 +1,28 @@
+# Stable HTTPS ingress for staging, merged after compose.yaml and compose.stage.yaml.
+# Caddy shares Anvil's network namespace, like the backend and gateway, so both
+# gateway listeners stay bound to 127.0.0.1. Only 80 (ACME HTTP-01 and redirect)
+# and 443 are published; they belong to the namespace owner, the anvil service.
+# Hostnames come from the host's compose.env; the archive upstream never reaches Caddy.
+services:
+  anvil:
+    ports:
+      - "80:80"
+      - "443:443"
+  caddy:
+    # Caddy 2.11.9, multi-arch index digest. Update deliberately, never by tag.
+    image: caddy@sha256:ba5419d52b77fc3e52d78418342ed27f009d9d36dbae790d12a5dfbbde1b4ab7
+    network_mode: service:anvil
+    restart: unless-stopped
+    stop_grace_period: 30s
+    depends_on:
+      anvil:
+        condition: service_healthy
+    environment:
+      FUSION_API_HOST: ${STAGING_API_HOST:?set the public backend API hostname}
+      FUSION_RPC_HOST: ${STAGING_RPC_HOST:?set the public wallet RPC hostname}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+volumes:
+  # ACME account and certificates; keep across restarts to avoid Let's Encrypt rate limits.
+  caddy_data:

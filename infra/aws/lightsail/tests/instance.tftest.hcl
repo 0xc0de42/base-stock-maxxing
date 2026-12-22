@@ -29,6 +29,18 @@ run "host_contract" {
     condition     = alltrue([for rule in aws_lightsail_instance_public_ports.backend.port_info : rule.cidrs == var.ssh_cidrs if rule.from_port == 22])
     error_message = "SSH must be restricted to operator addresses."
   }
+  assert {
+    condition = alltrue([
+      for rule in aws_lightsail_instance_public_ports.backend.port_info :
+      rule.protocol == "tcp" && rule.to_port == rule.from_port && rule.cidrs == toset(["0.0.0.0/0"])
+      if rule.from_port != 22
+    ])
+    error_message = "Caddy's ingress needs TCP 80 (ACME HTTP-01) and 443 open to all IPv4 clients."
+  }
+  assert {
+    condition     = aws_lightsail_static_ip_attachment.backend.static_ip_name == aws_lightsail_static_ip.backend.name && aws_lightsail_static_ip_attachment.backend.instance_name == aws_lightsail_instance.backend.name
+    error_message = "The HTTPS hostnames' A records need the static IP attached to this instance."
+  }
 }
 
 run "reject_public_ssh" {
