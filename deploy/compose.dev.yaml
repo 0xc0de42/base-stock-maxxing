@@ -1,0 +1,40 @@
+services:
+  anvil:
+    networks:
+      default:
+        aliases: [gateway]
+    ports:
+      - "127.0.0.1:8546:8546"
+  frontend:
+    image: ${SPLIT_IMAGE:?}
+    init: true
+    env_file: ./env/dev/frontend.env
+    environment:
+      ENV: ${ENV:?select DEV}
+    ports:
+      - "127.0.0.1:34177:3000"
+    depends_on:
+      gateway:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/config').then(async r => process.exit(r.ok && (await r.json()).configured ? 0 : 1))"]
+      interval: 15s
+      timeout: 30s
+      retries: 6
+  populate:
+    profiles: [jobs]
+    image: ${SPLIT_IMAGE:?}
+    init: true
+    network_mode: service:anvil
+    env_file: ./env/dev/backend.env
+    environment:
+      ENV: ${ENV:?select DEV}
+      FRONTEND_URL: http://frontend:3000
+      DEMO_REPO_ROOT: /app
+      DEMO_HISTORY: ${DEMO_HISTORY:?}
+      DEMO_LIVE_COUNT: "0"
+      DEMO_IMAGES: pump-fun
+      DEMO_RPC_READ_CONCURRENCY: "1"
+    volumes:
+      - chain:/demo
+    command: ["node", "/app/scripts/demo/runtime.cts", "populate"]

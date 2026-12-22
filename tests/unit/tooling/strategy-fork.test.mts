@@ -16,15 +16,15 @@ test("reviewed deployment rejects wrong chain, pin, shared preset and nonlocal e
   const directory = await mkdtemp(join(tmpdir(), "fusion-private-fork-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const file = join(directory, "pin.json");
-  const env = { DISPOSABLE_VAULT_FORK: "1", LOCAL_BASE_RPC_URL: strategyRpc, FUSION_BASE_FORK_FILE: file };
+  const env = { DISPOSABLE_VAULT_FORK: "1", RPC_URL: strategyRpc, FUSION_BASE_FORK_FILE: file };
   for (const overrides of [{ chainId: 31337 }, { blockNumber: 1 }, { blockHash: "0x" + "f".repeat(64) }]) {
     await writeFile(file, JSON.stringify({ ...strategyPin, ...overrides }));
     assert.deepEqual(await validateStrategyEnvironment(env), { kind: "error", error: "WRONG_PIN" });
   }
   await writeFile(file, JSON.stringify(strategyPin));
   assert.deepEqual(await validateStrategyEnvironment(env), { kind: "ok", value: true });
-  for (const overrides of [{ DISPOSABLE_VAULT_FORK: "0" }, { LOCAL_BASE_RPC_URL: "http://127.0.0.1:8545" },
-    { LOCAL_BASE_RPC_URL: "https://mainnet.base.org" }]) {
+  for (const overrides of [{ DISPOSABLE_VAULT_FORK: "0" }, { RPC_URL: "http://127.0.0.1:8545" },
+    { RPC_URL: "https://mainnet.base.org" }]) {
     assert.deepEqual(await validateStrategyEnvironment({ ...env, ...overrides }),
       { kind: "error", error: "DISPOSABLE_FORK_REQUIRED" });
   }
@@ -91,11 +91,11 @@ test("V6 browser operator accepts only its dedicated local endpoint and reviewed
   const directory = await mkdtemp(join(tmpdir(), "v6-operator-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const file = join(directory, "pin.json");
-  const env = { DISPOSABLE_VAULT_FORK: "1", LOCAL_BASE_RPC_URL: endpoint, FUSION_BASE_FORK_FILE: file };
+  const env = { DISPOSABLE_VAULT_FORK: "1", RPC_URL: endpoint, FUSION_BASE_FORK_FILE: file };
   await writeFile(file, JSON.stringify(strategyPin));
   assert.deepEqual(checkEnvironment(env), { kind: "ok", value: true });
   for (const url of ["http://127.0.0.1:8545", strategyRpc, endpoint + "/other", "https://mainnet.base.org"])
-    assert.equal(checkEnvironment({ ...env, LOCAL_BASE_RPC_URL: url }).kind, "error");
+    assert.equal(checkEnvironment({ ...env, RPC_URL: url }).kind, "error");
   assert.equal(checkEnvironment({ ...env, DISPOSABLE_VAULT_FORK: "0" }).kind, "error");
   await writeFile(file, JSON.stringify({ ...strategyPin, blockHash: id("different") }));
   assert.deepEqual(checkEnvironment(env), { kind: "error", error: "WRONG_PIN" });

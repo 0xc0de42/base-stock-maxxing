@@ -46,7 +46,8 @@ function main() {
         `--test-reporter-destination=${report}`,
         ...files.map((file: string) => path.join(directory, file)),
       ],
-      { cwd: path.join(root, suite.cwd), stdio: "inherit" },
+      { cwd: path.join(root, suite.cwd), stdio: "inherit",
+        env: {...process.env, RPC_REQUEST_TIMEOUT_MS:"15000", RPC_BATCH_MAX_COUNT:"20", RPC_BATCH_STALL_MS:"1", ROUTE_POLL_INTERVAL_MS:"150", RPC_MAX_IN_FLIGHT:"12", PUBLIC_APP_ORIGIN:"http://localhost:3000", FUSION_IDENTITY_DIRECTORY:path.join(temporary,"identities"), CATALOG_BACKEND_URL:"http://127.0.0.1:3001"} },
     );
     if (child.error) throw child.error;
     if (child.status !== 0) {

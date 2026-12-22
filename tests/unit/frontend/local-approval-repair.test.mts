@@ -40,7 +40,7 @@ async function fixture(t: TestContext, endpoint = rpc) {
   const file = join(directory, "approval-removal-" + hash + ".json");
   await writeFile(deployment, JSON.stringify(manifest));
   const previous = process.env;
-  process.env = { ...previous, DEMO_STATE_DIR: directory, FUSION_DEPLOYMENT_FILE: deployment, BASE_RPC_URL: endpoint };
+  process.env = { ...previous, DEMO_STATE_DIR: directory, FUSION_DEPLOYMENT_FILE: deployment, RPC_URL: endpoint };
   delete process.env.FUSION_BASE_FORK_FILE;
   t.after(async () => {
     process.env = previous;
@@ -97,14 +97,14 @@ test("V6 local approval repair checks the factory version and exact route hash b
   const path = join(directory, "manifest.json");
   const pinPath = join(directory, "base-pin.json");
   const pin = { chainId: 8453, blockNumber: fork.blockNumber, blockHash: fork.blockHash };
-  const env = { DISPOSABLE_VAULT_FORK: "1" };
+  const env = { DISPOSABLE_VAULT_FORK: "1", RPC_URL:browserRpc };
   const run = (overrides: NodeJS.ProcessEnv = {}) => repairCli(["--v6", ...args], { ...env, ...overrides }, root);
   process.env.FUSION_DEPLOYMENT_FILE = path;
   process.env.FUSION_BASE_FORK_FILE = pinPath;
   const routeConfigHash = keccak256(AbiCoder.defaultAbiCoder().encode(["address", STRATEGY_ROUTES], [fork.settlementToken, routes]));
   const deployment = { ...manifest, executionVersion: 6, routePolicyVersion: 1, preview: sender, routeConfigHash };
   // A valid indexed.json is deliberately present. No V6 failure may select it.
-  assert.deepEqual(await repairCli(args, { ...env, DEMO_STATE_DIR: directory, LOCAL_BASE_RPC_URL: browserRpc }, root),
+  assert.deepEqual(await repairCli(args, { ...env, DEMO_STATE_DIR: directory, RPC_URL: browserRpc }, root),
     { kind: "error", error: "WRONG_BROWSER_FIXTURE" });
   assert.deepEqual(await run(), { kind: "error", error: "DEPLOYMENT_UNAVAILABLE" });
   await writeFile(path, JSON.stringify(manifest));
@@ -115,8 +115,8 @@ test("V6 local approval repair checks the factory version and exact route hash b
   assert.deepEqual(await run(), { kind: "error", error: "WRONG_PIN" });
   await writeFile(pinPath, JSON.stringify(pin));
   for (const override of [
-    { DISPOSABLE_VAULT_FORK: "0" }, { LOCAL_BASE_RPC_URL: "http://127.0.0.1:8545" },
-    { LOCAL_BASE_RPC_URL: "http://127.0.0.1:18545" }, { DEMO_STATE_DIR: "/demo" },
+    { DISPOSABLE_VAULT_FORK: "0" }, { RPC_URL: "http://127.0.0.1:8545" },
+    { RPC_URL: "http://127.0.0.1:18545" }, { DEMO_STATE_DIR: "/demo" },
     { FUSION_DEPLOYMENT_FILE: join(directory, "indexed.json") }, { FUSION_BASE_FORK_FILE: "/demo/fork.json" },
   ]) assert.deepEqual(await run(override), { kind: "error", error: "WRONG_BROWSER_FIXTURE" });
   assert.equal(state.inspections, 0);
@@ -167,7 +167,7 @@ test("only exact queued removals produce evidence and each same-origin GET indep
   assert.deepEqual(drops, []);
 
   const result = await repairCli(args, {
-    DEMO_STATE_DIR: directory, LOCAL_BASE_RPC_URL: rpc, FUSION_DEPLOYMENT_FILE: join(directory, "deployment.json"),
+    DEMO_STATE_DIR: directory, RPC_URL: rpc, FUSION_DEPLOYMENT_FILE: join(directory, "deployment.json"),
   });
   assert.equal(result.kind, "ok");
   assert.deepEqual(JSON.parse(await readFile(file, "utf8")), result.value);

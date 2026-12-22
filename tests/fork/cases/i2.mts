@@ -225,8 +225,11 @@ await forkCase(
       pattern: RegExp,
       decimals: string | Numeric | undefined,
     ) => {
-      const line = await review.getByText(pattern).innerText();
-      return parseUnits(line.match(/· ([\d.]+) /)![1], decimals);
+      const exact = await review.getByText(pattern).locator("span[title]").getAttribute("title");
+      assert.ok(exact, "Review must expose the exact amount");
+      const amount = /^(\d+(?:\.\d+)?) .+$/.exec(exact);
+      assert.ok(amount, "Review must include a numeric amount and token symbol");
+      return parseUnits(amount[1], decimals);
     };
     const errors: unknown = [];
     tab.on("pageerror", (e) => arrayValue(errors).push(e.message));

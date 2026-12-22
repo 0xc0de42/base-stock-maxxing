@@ -1,3 +1,4 @@
+import { observeAssetRows } from "../../helpers/asset-observation.mts";
 import { present } from "../../../scripts/lib/values.cts";
 import {
   recordValue,
@@ -94,6 +95,7 @@ await forkCase(
     assert(evidenceBefore.settlementRaw >= spend);
 
     const tab = await page();
+    const observedAssets = observeAssetRows(tab);
     const buy = tab
       .locator("#markets")
       .getByRole("button", { name: `Buy ${symbol} · 10`, exact: true });
@@ -223,17 +225,13 @@ await forkCase(
       await expect(feedback).toContainText(
         `Confirmed in block ${receipt.blockNumber}`,
       );
-      await expect
-        .poll(async () => Number(await row.getAttribute("data-market-block")), {
-          timeout: 60000,
-        })
-        .toBeGreaterThanOrEqual(receipt.blockNumber);
+      const visibleMarket = await observedAssets.market(row, token, receipt.blockNumber, rpc);
       const evidenceActual = (result.actual = {
         signing,
         spentRaw: spent,
         receivedRaw: received,
         fillIndex: fills[0].index,
-        rowBlock: Number(await row.getAttribute("data-market-block")),
+        rowBlock: visibleMarket.block.number,
         feedback: await feedback.innerText(),
       });
       await row.screenshot({ path: path.join(dir, "confirmed.png") });

@@ -15,7 +15,7 @@ export function stockFixture(now = Date.now) {
     marketCap: 9999, fdv: 8888,
   }));
   const requests: string[] = [];
-  const options = { chain: 8453, missingSupply: -1, ageSeconds: 0 };
+  const options = { chain: 31337, missingSupply: -1, zeroSupply: -1, ageSeconds: 0 };
   const fetcher: typeof fetch = async (input, init) => {
     const url = new URL(input instanceof Request ? input.url : input);
     if (url.hostname === "api.dexscreener.com") {
@@ -23,7 +23,7 @@ export function stockFixture(now = Date.now) {
       assert.equal(url.href, "https://api.dexscreener.com/latest/dex/pairs/base/" + markets.pools.map(p => p.pool).join(","));
       return Response.json({ pairs: [...pairs].reverse() });
     }
-    assert.equal(url.href, new URL(process.env.CSTOCKS_BASE_RPC_URL ?? "https://mainnet.base.org").href);
+    assert.equal(url.origin, process.env.RPC_URL?.replace(/\/$/,""));
     const { method, params } = JSON.parse(String(init?.body));
     requests.push(method);
     const result = (value: unknown) => Response.json({ id: 1, jsonrpc: "2.0", result: value });
@@ -36,7 +36,7 @@ export function stockFixture(now = Date.now) {
     assert.deepEqual(calls.slice(1).map((c: string[]) => [c[0], c[2]]),
       markets.pools.map(m => [m.address, "0x18160ddd"]));
     return result(abi.encodeFunctionResult("aggregate3", [[[true, toBeHex(options.chain, 32)],
-      ...markets.pools.map((_, i) => i === options.missingSupply ? [false, "0x"] : [true, toBeHex(20000000000n, 32)])]]));
+      ...markets.pools.map((_, i) => i === options.missingSupply ? [false, "0x"] : [true, toBeHex(i === options.zeroSupply ? 0n : 20000000000n, 32)])]]));
   };
   return { pairs, fetcher, requests, options };
 }

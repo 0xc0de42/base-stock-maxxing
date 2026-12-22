@@ -1,42 +1,373 @@
 name: Validate
 on:
   pull_request:
+    branches: [master]
+    types: [opened, synchronize, reopened]
   push:
-    branches: [master, refactor/test_suite]
+    branches: [master]
+  schedule:
+    # Weekly report: Monday 00:00 UTC on master. GitHub may start it late.
+    - cron: '0 0 * * 1'
   workflow_dispatch:
+    inputs:
+      weekly_report:
+        description: Publish a weekly report issue (for a missed or repeated weekly run)
+        type: boolean
+        default: false
 permissions:
   contents: read
+env:
+  ENV: STAGING
 concurrency:
-  group: validate-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: validate-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
+  infrastructure:
+    uses: ./.github/workflows/terraform.yml
+  preview:
+    name: PR frontend preview
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    uses: ./.github/workflows/build-preview.yml
+    secrets:
+      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
   validate:
-    name: ${{ matrix.os }} / Node ${{ matrix.node }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, macos-14]
-        node: [22, 24]
-    runs-on: ${{ matrix.os }}
+    name: Full validation
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - name: Prepare validation evidence
+        run: |
+          mkdir -p "$RUNNER_TEMP/fusion-ci"
+          printf 'revision=%s\nevent=%s\nrun=%s\n' "$GITHUB_SHA" "$GITHUB_EVENT_NAME" "$GITHUB_RUN_ID" > "$RUNNER_TEMP/fusion-ci/revision.txt"
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          node-version: ${{ matrix.node }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22
           cache: npm
           cache-dependency-path: |
             package-lock.json
             frontend/package-lock.json
             contracts/package-lock.json
-      - run: npm run setup
-      - run: npm run validate
-      - uses: actions/upload-artifact@v4
-        if: failure()
+      - name: Install locked dependencies
+        run: npm run setup 2>&1 | tee "$RUNNER_TEMP/fusion-ci/setup.log"
+      - name: Deployment tooling regressions
+        id: deployment-tooling
+        run: node --import ./scripts/register.mjs --test tests/ci/*.test.mts 2>&1 | tee "$RUNNER_TEMP/fusion-ci/deployment-tooling.log"
+      - name: Validate types, contracts, units, local-chain integration and builds
+        id: validate
+        env:
+          FUSION_SUITE_REPORT: ${{ runner.temp }}/fusion-ci/suites.jsonl
+        run: npm run validate 2>&1 | tee "$RUNNER_TEMP/fusion-ci/validate.log"
+      - name: Split runtime, gateway and frontend contracts
+        id: split-runtime
+        run: npm run test:split 2>&1 | tee "$RUNNER_TEMP/fusion-ci/split-runtime.log"
+      - name: Fork startup contracts
+        id: fork-startup
+        run: npm run test:fork-startup 2>&1 | tee "$RUNNER_TEMP/fusion-ci/fork-startup.log"
+      - name: Release failure and recovery contracts
+        id: release-recovery
+        run: node --import ./scripts/register.mjs --test tests/integration/lightsail-release.test.mts 2>&1 | tee "$RUNNER_TEMP/fusion-ci/release.log"
+      - name: Install browser dependencies
+        run: npx --no-install playwright install --with-deps chromium firefox
+      - name: Browser hydration
+        id: hydration
+        run: npm --prefix frontend run test:hydration 2>&1 | tee "$RUNNER_TEMP/fusion-ci/hydration.log"
+      - name: Record step outcomes for the CI report
+        if: always()
+        env:
+          STEPS: ${{ toJSON(steps) }}
+        run: printf '%s\n' "$STEPS" > "$RUNNER_TEMP/fusion-ci/steps.json"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: always()
         with:
-          name: test-results-${{ matrix.os }}-node-${{ matrix.node }}
+          name: validation-results-${{ github.run_attempt }}
           path: |
+            ${{ runner.temp }}/fusion-ci/
             test-results/
             frontend/test-results/
             contracts/test-results/
-          if-no-files-found: ignore
+          retention-days: 7
+          if-no-files-found: error
+  image:
+    name: Linux deployment image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Require the deployed split runtime source
+        run: |
+          for file in deploy/compose.yaml deploy/compose.stage.yaml; do
+            test -f "$file" || { echo "::error::Missing $file. Integrate the source of the current split staging deployment before merging."; exit 1; }
+          done
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          file: docker/Dockerfile
+          platforms: linux/amd64
+          push: false
+          tags: fusion-release:${{ github.sha }}
+          labels: |
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+          outputs: type=docker,dest=${{ runner.temp }}/release-image.tar
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Verify the built image is the split backend release
+        run: |
+          docker load --input "$RUNNER_TEMP/release-image.tar"
+          test "$(docker image inspect "fusion-release:$GITHUB_SHA" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')" = "$GITHUB_SHA"
+          docker run --rm --network none --entrypoint test "fusion-release:$GITHUB_SHA" -s /app/backend/dist/gateway.cjs
+          docker run --rm --network none --entrypoint test "fusion-release:$GITHUB_SHA" -s /app/backend/dist/server.cjs
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+        with:
+          name: release-image-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/release-image.tar
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+  deployment-access:
+    name: Deployment access
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      # No repository checkout, package installation or PR-provided code is
+      # executed in this job, which only verifies existing vendor bindings.
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - name: Verify configured Vercel project
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ vars.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ vars.VERCEL_PROJECT_ID }}
+        run: |
+          node --input-type=module <<'NODE'
+          const required = ['VERCEL_TOKEN', 'VERCEL_ORG_ID', 'VERCEL_PROJECT_ID'];
+          const missing = required.filter(name => !process.env[name]?.trim());
+          if (missing.length) {
+            console.error('::error::Missing GitHub deployment bindings: ' + missing.join(', '));
+            process.exit(1);
+          }
+          const projectId = process.env.VERCEL_PROJECT_ID;
+          const teamId = process.env.VERCEL_ORG_ID;
+          if (!/^prj_[A-Za-z0-9]+$/.test(projectId) || !/^team_[A-Za-z0-9]+$/.test(teamId)) {
+            throw new Error('Invalid Vercel project/team identifier');
+          }
+          const response = await fetch('https://api.vercel.com/v9/projects/' + projectId + '?teamId=' + teamId, {
+            headers: { Authorization: 'Bearer ' + process.env.VERCEL_TOKEN },
+            redirect: 'error',
+            signal: AbortSignal.timeout(15000)
+          });
+          if (!response.ok) throw new Error('Vercel project access failed: HTTP ' + response.status);
+          const project = await response.json();
+          if (project.id !== projectId || project.name !== 'fusion' || project.rootDirectory !== 'frontend') {
+            throw new Error('Vercel project does not match the reviewed Fusion deployment');
+          }
+          console.log(JSON.stringify({ projectId: project.id, project: project.name, rootDirectory: project.rootDirectory,
+            framework: project.framework, nodeVersion: project.nodeVersion, productionBranch: project.link?.productionBranch,
+            automationCredentialConfigured: Object.values(project.protectionBypass || {}).some(value => value?.scope === 'automation-bypass') }));
+          NODE
+      - name: Verify Base archive RPC access
+        if: ${{ !cancelled() }}
+        env:
+          BASE_FORK_UPSTREAM_RPC_URL: ${{ secrets.BASE_FORK_UPSTREAM_RPC_URL }}
+        run: |
+          node --input-type=module <<'NODE'
+          const value = process.env.BASE_FORK_UPSTREAM_RPC_URL?.trim();
+          if (!value) {
+            console.error('::error::Missing GitHub repository secret: BASE_FORK_UPSTREAM_RPC_URL');
+            process.exit(1);
+          }
+          let url;
+          try { url = new URL(value); } catch { throw new Error('Archive RPC URL is invalid'); }
+          if (url.protocol !== 'https:' || url.username || url.password || url.hash) {
+            throw new Error('Archive RPC must be an HTTPS endpoint without URL credentials or a fragment');
+          }
+          async function rpc(method, params) {
+            let response;
+            try {
+              response = await fetch(url, {
+                method: 'POST', redirect: 'error', signal: AbortSignal.timeout(15000),
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params })
+              });
+            } catch { throw new Error('Archive RPC connection failed'); }
+            if (!response.ok) throw new Error('Archive RPC returned HTTP ' + response.status);
+            let result;
+            try { result = await response.json(); } catch { throw new Error('Archive RPC response is not JSON'); }
+            if (result?.jsonrpc !== '2.0' || result.id !== 1 || result.error || typeof result.result !== 'string') {
+              throw new Error('Archive RPC request failed: ' + method);
+            }
+            return result.result;
+          }
+          if (await rpc('eth_chainId', []) !== '0x2105') throw new Error('Archive RPC must serve Base mainnet (8453)');
+          // The already-running staging fork is pinned to this Base block. Reading
+          // historical USDC state verifies archive access without mutating a chain.
+          const block = '0x' + (73277761).toString(16);
+          const decimals = await rpc('eth_call', [{ to: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913', data: '0x313ce567' }, block]);
+          if (decimals !== '0x' + '6'.padStart(64, '0')) throw new Error('Archive RPC failed the pinned USDC state check');
+          console.log(JSON.stringify({ check: 'base-archive', chainId: 8453, block: 73277761, status: 'passed' }));
+          NODE
+  base-fork:
+    name: Base fork acceptance
+    needs: [validate, deployment-access]
+    # Master merges, the weekly schedule and manual master runs; PRs do not run the fork suite.
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Record isolated test context
+        run: |
+          mkdir -p "$RUNNER_TEMP/fusion-fork-context"
+          printf 'revision=%s\nevent=%s\nrun=%s\nattempt=%s\n' "$GITHUB_SHA" "$GITHUB_EVENT_NAME" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > "$RUNNER_TEMP/fusion-fork-context/revision.txt"
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            frontend/package-lock.json
+            contracts/package-lock.json
+      - name: Install locked test dependencies
+        run: npm run setup
+      - name: Install the acceptance browser
+        run: npx --no-install playwright install --with-deps chromium
+      - name: Run native and V6 acceptance on disposable Base forks
+        env:
+          BASE_FORK_UPSTREAM_RPC_URL: ${{ secrets.BASE_FORK_UPSTREAM_RPC_URL }}
+        run: node --import ./scripts/register.mjs scripts/ci/base-fork.mts
+      - name: Remove remaining resources owned by this test run
+        if: always()
+        run: |
+          [[ "$GITHUB_RUN_ID" =~ ^[1-9][0-9]*$ && "$GITHUB_RUN_ATTEMPT" =~ ^[1-9][0-9]*$ ]]
+          # Last-resort cleanup also runs after cancellation or failed setup.
+          # Only exact per-run Compose labels are selected; no archive key is needed.
+          for suffix in native v6; do
+            project="fusion-ci-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$suffix"
+            containers=$(docker container ls --all --quiet --filter "label=com.docker.compose.project=$project")
+            if test -n "$containers"; then
+              mapfile -t ids <<< "$containers"
+              docker container rm --force "${ids[@]}"
+            fi
+            volumes=$(docker volume ls --quiet --filter "label=com.docker.compose.project=$project")
+            if test -n "$volumes"; then
+              mapfile -t ids <<< "$volumes"
+              docker volume rm "${ids[@]}"
+            fi
+            networks=$(docker network ls --quiet --filter "label=com.docker.compose.project=$project")
+            if test -n "$networks"; then
+              mapfile -t ids <<< "$networks"
+              docker network rm "${ids[@]}"
+            fi
+          done
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: always()
+        with:
+          name: base-fork-evidence-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/fusion-fork-context/
+            test-results/base-fork-evidence/
+          retention-days: 7
+          if-no-files-found: error
+  gate:
+    name: Release checks
+    if: always()
+    needs: [validate, image, infrastructure, deployment-access, base-fork, preview]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Require every release check
+        env:
+          VALIDATION: ${{ needs.validate.result }}
+          IMAGE: ${{ needs.image.result }}
+          INFRASTRUCTURE: ${{ needs.infrastructure.result }}
+          DEPLOYMENT_ACCESS: ${{ needs.deployment-access.result }}
+          BASE_FORK: ${{ needs.base-fork.result }}
+          PREVIEW: ${{ needs.preview.result }}
+        run: |
+          test "$VALIDATION" = success
+          test "$IMAGE" = success
+          test "$INFRASTRUCTURE" = success
+          test "$DEPLOYMENT_ACCESS" = success
+          if test "$GITHUB_EVENT_NAME" = pull_request; then
+            # Base fork acceptance runs after merge and weekly, never on PRs.
+            test "$BASE_FORK" = skipped
+            test "$PREVIEW" = success
+          else
+            test "$BASE_FORK" = success
+            # Staging releases, weekly and manual validation do not publish a PR preview.
+            test "$PREVIEW" = skipped
+          fi
+  report:
+    name: CI report
+    needs: [validate, image, infrastructure, deployment-access, base-fork, preview, gate]
+    # Reports every outcome. Fork PRs receive no write token, so they get no comment.
+    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          # The weekly report summarizes the last week of master commits.
+          fetch-depth: ${{ (github.event_name == 'schedule' || inputs.weekly_report) && '0' || '1' }}
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - name: Install report tooling before obtaining the write token
+        run: npm ci
+      - name: Download validation evidence
+        if: needs.validate.result == 'success' || needs.validate.result == 'failure'
+        uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
+        with:
+          pattern: validation-results-*
+          path: ${{ runner.temp }}/fusion-report/validation
+      - name: Download Base fork evidence
+        if: needs.base-fork.result == 'success' || needs.base-fork.result == 'failure'
+        uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
+        with:
+          pattern: base-fork-evidence-*
+          path: ${{ runner.temp }}/fusion-report/fork
+      - name: Publish the BE, FE and SC report
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPORT_NEEDS: ${{ toJSON(needs) }}
+          REPORT_ARTIFACTS: ${{ runner.temp }}/fusion-report
+        run: node --import ./scripts/register.mjs scripts/ci/report.mts
+  deploy:
+    name: Deploy staging
+    needs: gate
+    if: ${{ !cancelled() && needs.gate.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/master' }}
+    uses: ./.github/workflows/deploy-lightsail.yml
+    secrets: inherit
+    permissions:
+      contents: read
+      packages: write
+      id-token: write

@@ -25,12 +25,12 @@ const temp = (t: TestContext) => {
 test("browser writes require disposable mode and the dedicated loopback pair", t => {
   const file = temp(t) + "/pin.json";
   exclusive(file, strategyPin);
-  const env = { DISPOSABLE_VAULT_FORK: "1", LOCAL_BASE_RPC_URL: endpoint, FUSION_BASE_FORK_FILE: file };
+  const env = { DISPOSABLE_VAULT_FORK: "1", RPC_URL: endpoint, FUSION_BASE_FORK_FILE: file };
   assert.deepEqual(environment(env), { kind: "ok", value: strategyPin });
   for (const change of [
     { DISPOSABLE_VAULT_FORK: "0" }, { FUSION_BASE_FORK_FILE: "" }, { FRONTEND_URL: "http://127.0.0.1:3000" },
-    { LOCAL_BASE_RPC_URL: "http://127.0.0.1:8545" }, { LOCAL_BASE_RPC_URL: "http://127.0.0.1:18545" },
-    { LOCAL_BASE_RPC_URL: "https://example.org" }, { LOCAL_BASE_RPC_URL: endpoint + "/rpc" },
+    { RPC_URL: "http://127.0.0.1:8545" }, { RPC_URL: "http://127.0.0.1:18545" },
+    { RPC_URL: "https://example.org" }, { RPC_URL: endpoint + "/rpc" },
   ]) assert.equal(environment({ ...env, ...change }).kind, "error");
 });
 

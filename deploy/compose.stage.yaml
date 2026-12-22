@@ -1,0 +1,8 @@
+name: fusion-demo-indexed-stage
+services:
+  anvil:
+    restart: unless-stopped
+  backend:
+    restart: unless-stopped
+  gateway:
+    restart: unless-stopped

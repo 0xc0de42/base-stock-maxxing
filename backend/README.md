@@ -1,5 +1,9 @@
 # Fusion backend and tooling
 
+Start with the [repository map](../docs/architecture/REPOSITORY-MAP.md) for
+runtime ownership, request flow, and the distinction between HTTP endpoints and
+`src/catalog/trading-routes/`.
+
 The dedicated catalog service lives under `src/` and runs separately from Next.js.
 It owns versioned catalog provider fetching, aggregation, caching and HTTP serving.
 The frontend proxies same-origin `/api/v1/load`, `/api/v1/assets`,

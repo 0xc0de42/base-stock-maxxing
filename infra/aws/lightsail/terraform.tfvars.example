@@ -1,0 +1,7 @@
+# Illustrative values only; confirm the target account, region, AZ, and key before planning.
+aws_account_id    = "000000000000"
+region            = "eu-central-1"
+availability_zone = "eu-central-1a"
+environment       = "stage"
+ssh_key_pair_name = "REPLACE_WITH_EXISTING_LIGHTSAIL_KEY"
+ssh_cidrs         = ["192.0.2.1/32"]

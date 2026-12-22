@@ -17,7 +17,8 @@ import { demoPortfolio } from "../../frontend/src/fusion/live/demoPopulation";
 import { asAddress } from "../../frontend/src/fusion/live/units";
 import { baseFork } from "../../packages/fusion-read/src/baseFork";
 const fork = baseFork();
-const repo = process.env.DEMO_REPO_ROOT || path.resolve(process.cwd(), "..");
+import {present} from "../lib/values.cts";
+const repo = present(process.env.DEMO_REPO_ROOT);
 const { scenario } = require(path.join(repo, "scripts/demo/settings.cts"));
 const { connectFork } = require(
   path.join(repo, "scripts/contracts/base-fork.cts"),
@@ -27,7 +28,7 @@ const { fund, fundAdditionalWallets, verifyFunding, validateAccounts, prepareAcc
 );
 
 const indexed = process.env.DEMO_INDEXED_PRESET === "1";
-const directory = process.env.DEMO_STATE_DIR || "/demo",
+const directory = present(process.env.DEMO_STATE_DIR),
   deploymentFile = path.join(directory, indexed ? "indexed.json" : "deployment.json");
 const readyFile = directory + "/bootstrap.json",
   pendingFile = directory + "/bootstrap.pending.json";

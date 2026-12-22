@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { isCallException } from "ethers";
-import { PresetProvider } from "../../../scripts/demo/preset-provider";
+import { PresetProvider, SeedReads } from "../../../scripts/demo/preset-provider";
 
 class SimulatedFork extends PresetProvider {
   readonly calls: string[] = [];
@@ -34,4 +34,23 @@ test("a confirmed contract revert stops the preset at the first estimate", async
     await assert.rejects(rpc.estimateGas({}), isCallException);
     assert.deepEqual(rpc.calls, ["eth_estimateGas"]);
   } finally { rpc.destroy(); }
+});
+
+test("pinned RPCs share in-flight work, refill slots immediately and evict failures", async () => {
+  const queue = new SeedReads(2);
+  const slow = Promise.withResolvers<string>();
+  const started: number[] = [];
+  const first = queue.run("head:a", () => { started.push(1); return slow.promise; });
+  const same = queue.run("head:a", async () => assert.fail("duplicate"));
+  const failed = queue.run("head:b", async () => { started.push(2); throw new Error("retry"); });
+  const third = queue.run("other:a", async () => { started.push(3); return 3; });
+  await Promise.resolve();
+  assert.deepEqual(started, [1, 2]);
+  await assert.rejects(failed, /retry/);
+  assert.equal(await third, 3);
+  assert.deepEqual(started, [1, 2, 3]);
+  assert.equal(await queue.run("head:b", async () => 4), 4);
+  slow.resolve("ok");
+  assert.deepEqual(await Promise.all([first, same]), ["ok", "ok"]);
+  assert.equal(await queue.run("head:a", async () => 5), 5);
 });

@@ -9,10 +9,10 @@ Native Clanker, deposit-index and Clanker Vault deployments share the market lis
 For a new isolated fork deployment, from `contracts/` run:
 
 ```bash
-LOCAL_BASE_RPC_URL=http://127.0.0.1:21886 node --import ../scripts/register.mjs ../scripts/contracts/deploy-index-local.cts --manifest /absolute/path/to/index-deployment.json
+RPC_URL=http://127.0.0.1:21886 node --import ../scripts/register.mjs ../scripts/contracts/deploy-index-local.cts --manifest /absolute/path/to/index-deployment.json
 ```
 
-For an existing native application, copy the confirmed index manifest to `frontend/config/index-deployment.json` in the running frontend. Keep its native `deployment.json` unchanged. The app defaults new creation to deposit-index shares and discovers both models; manifests must use the same chain and USDC. Set `BASE_RPC_URL` to the fork where both deployments exist and restart. For an index-only application, `npm run import:index-deployment -- /absolute/path/to/index-deployment.json --replace` selects the standalone model. See [deposit-index architecture](architecture/DEPOSIT-INDEX.md) for accounting and integration boundaries. Full redemption permanently closes a portfolio; donations outside its deposit methods are excluded from backing accounting.
+For an existing native application, copy the confirmed index manifest to `frontend/config/index-deployment.json` in the running frontend. Keep its native `deployment.json` unchanged. The app defaults new creation to deposit-index shares and discovers both models; manifests must use the same chain and USDC. Set `RPC_URL` to the fork where both deployments exist and restart. For an index-only application, `npm run import:index-deployment -- /absolute/path/to/index-deployment.json --replace` selects the standalone model. See [deposit-index architecture](architecture/DEPOSIT-INDEX.md) for accounting and integration boundaries. Full redemption permanently closes a portfolio; donations outside its deposit methods are excluded from backing accounting.
 
 Native Fusion deployment and launch support Clanker only. See the
 [deployment policy](architecture/clanker-only-launches.md). The
@@ -23,14 +23,14 @@ registries through `--previous-manifest`.
 ### Run the Clanker fork suite
 
 Use a fresh QA checkout and the pinned fork described below. Set
-`LOCAL_BASE_RPC_URL` to its loopback origin.
+`RPC_URL` to its loopback origin.
 
 ```bash
 node --import ./scripts/register.mjs scripts/contracts/deploy-local.cts --venue clanker --typed-routes --manifest /tmp/qa-clanker.json
 npm run import:deployment -- /tmp/qa-clanker.json
 ```
 
-Set the QA frontend’s `BASE_RPC_URL` to the same fork, start it and export its loopback origin as `FRONTEND_URL`. Fund creator account 2 and buyer account 3 with USDC using the funding instructions below. Run `node --import ./scripts/register.mjs tests/fork/seed-fork.mts /tmp/qa-markets.json` and export `CLANKER_TEST_MARKET_TOKEN` from `clanker.token` in the new file. Use a separate local node with another chain ID for `ALTERNATE_WALLET_RPC_URL`.
+Set the QA frontend’s `RPC_URL` to the same fork, start it and export its loopback origin as `FRONTEND_URL`. Fund creator account 2 and buyer account 3 with USDC using the funding instructions below. Run `node --import ./scripts/register.mjs tests/fork/seed-fork.mts /tmp/qa-markets.json` and export `CLANKER_TEST_MARKET_TOKEN` from `clanker.token` in the new file. Use a separate local node with another chain ID for `ALTERNATE_WALLET_RPC_URL`.
 
 Registered-row Quick Buy cases verify vault issuance and refunds. Reward, liquidity and history fixtures use explicit secondary pool trades. If a legacy seed has insufficient issuance inventory, set `QA_PREPARE_ISSUANCE_INVENTORY=1`: the runner performs a normal 90% creator in-kind redemption only inside each affected case’s snapshot, records its receipts, and restores afterward. This fixture does not establish 100% initial creator ownership. `QA_CASE_TIMEOUT_MS` bounds each case (default ten minutes).
 
@@ -42,7 +42,7 @@ npm run qa:fork -- MX1
 npm run qa:fork -- ALL
 ```
 
-For M3, point `FRONTEND_URL` and `LOCAL_BASE_RPC_URL` at a disposable copy of
+For M3, point `FRONTEND_URL` and `RPC_URL` at a disposable copy of
 the seeded head in a separate shell and run
 
 ```bash
@@ -54,8 +54,7 @@ one second, trades the original pool and verifies both windows. In the
 original shell, export `M3_FRONTEND_URL` and `M3_LOCAL_BASE_RPC_URL` for the
 copy. Use the history file's `clanker.token` for `CLANKER_TEST_EMPTY_MARKET`
 and `clanker.tradedToken` for `CLANKER_TEST_TRADED_MARKET`. The runner restores
-its snapshot after each case. `ALL` runs the 28 native cases. Pass MX1–MX5
-as separate IDs for mixed baskets. See the [scenario matrix](testing/FORK-SCENARIOS.md).
+its snapshot after each case. `ALL` runs all 28 native and five mixed cases. See the [scenario matrix](testing/FORK-SCENARIOS.md).
 
 ### Local Base fork
 
@@ -71,13 +70,13 @@ at block `68001374`, with hash
 `0xe59d9b04b4044d250b012a37c1dced71be412a66dd88cffae37cea3e5636d9a4`.
 The local fork uses chain ID `31337`. The upstream RPC must serve state at the
 pinned block. Set `BASE_FORK_UPSTREAM_RPC_URL` to an archive-capable Base RPC
-if the public endpoint rate-limits the fork. You can keep this variable in the
+for the Anvil launcher. You can keep this variable in the
 repository root’s Git-ignored `.env` file. From the repository root, run
 
 ```bash
 if [ -f .env ]; then . ./.env; fi
 anvil --silent --mnemonic-random --host 127.0.0.1 --port 8545 --chain-id 31337 \
-  --fork-url "${BASE_FORK_UPSTREAM_RPC_URL:-https://mainnet.base.org}" \
+  --fork-url "${BASE_FORK_UPSTREAM_RPC_URL:?required}" \
   --fork-block-number 68001374
 ```
 
@@ -97,11 +96,10 @@ refuses to overwrite it. Run `--verify` to check whether a manifest matches the
 current fork, including receipts for manifests created by the current script.
 Verification checks code and wiring on legacy manifests. The registry starts
 empty after a fresh deployment. To test a second instance without touching the
-active manifest, set `LOCAL_BASE_RPC_URL` to its loopback Anvil URL and pass
+active manifest, set `RPC_URL` to its loopback Anvil URL and pass
 `--manifest /absolute/path/to/deployment.json` to both deployment commands.
 
-Set `BASE_RPC_URL=http://127.0.0.1:8545` in `frontend/.env.local`, then start
-the frontend.
+Configure the [fork runtime](architecture/FORK-RUNTIME.md), including `RPC_URL`, before starting both servers.
 
 ```bash
 npm run dev
@@ -113,12 +111,12 @@ The deploy script reports Anvil account #1, which starts with local ETH and is
 separate from the deployer. A fresh Anvil mnemonic provides new local accounts
 on each start. To test browser signing with your own dedicated
 development account, connect the wallet to the **same RPC as the frontend's
-`BASE_RPC_URL`**, chain ID `31337`, currency ETH, and fund its public address.
+`RPC_URL`**, chain ID `31337`, currency ETH, and fund its public address.
 The deposit-index example uses `http://127.0.0.1:21886`; the Anvil example above
 uses `http://127.0.0.1:8545`. These are different nodes, even with the same chain ID.
 Use the app's local-network setup action to add the configured endpoint. If your
 wallet already has chain `31337`, edit its RPC URL manually if the wallet keeps
-the old URL. Restart the frontend after changing `BASE_RPC_URL`, then refresh the
+the old URL. Restart the frontend after changing `RPC_URL`, then refresh the
 launch quote. A missing wallet block means its RPC may be behind; differing
 hashes at the same height mean the providers disagree and submission is blocked.
 

@@ -67,6 +67,7 @@ test("application config dispatches deposit manifests and prevents native launch
   try {
     await mkdir(path.join(directory, "config"));
     process.chdir(directory);
+    process.env.FUSION_DEPLOYMENT_FILE=path.join(directory,"config/deployment.json");
     const save = (data: {
       schemaVersion: number;
       issuanceModel?: string;
@@ -138,6 +139,7 @@ test("application config dispatches deposit manifests and prevents native launch
       ...fixture,
       contracts: { ...fixture.contracts, factory: addr(20) },
     };
+    process.env.FUSION_INDEX_DEPLOYMENT_FILE=path.join(directory,"config/index-deployment.json");
     await writeFile(
       path.join(directory, "config/index-deployment.json"),
       JSON.stringify(additive),
@@ -165,6 +167,8 @@ test("application config dispatches deposit manifests and prevents native launch
       /share a chain/,
     );
   } finally {
+    delete process.env.FUSION_DEPLOYMENT_FILE;
+    delete process.env.FUSION_INDEX_DEPLOYMENT_FILE;
     process.chdir(previous);
     await rm(directory, { recursive: true, force: true });
   }

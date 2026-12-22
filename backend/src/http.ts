@@ -1,3 +1,4 @@
+import type { PublicRuntime } from "../../packages/fusion-read/src/publicRuntime";
 import { addressSchema, decodeAssetLoadRequest, decodeAssetLoadRequestV2, routeRequestSchema } from "@fusion/catalog-contracts";
 import type { IndexedCatalog } from "./catalog/runtime";
 import { createServer, type Server } from "node:http";
@@ -9,7 +10,8 @@ import { createAssetLoadHandler, LOAD_BODY_LIMIT } from "./assets/http";
 import { createNestedHandler, nestedOperation } from "./nested/http";
 
 /** One service instance owns process-local snapshots and continuation checkpoints. */
-export function createCatalogServer(handler?: ReturnType<typeof createCatalogHandler>, loadHandler?: ReturnType<typeof createAssetLoadHandler>, trendingHandler?: ReturnType<typeof createAssetLoadHandler>, index?: IndexedCatalog): Server {
+export function createCatalogServer(handler?: ReturnType<typeof createCatalogHandler>, loadHandler?: ReturnType<typeof createAssetLoadHandler>, trendingHandler?: ReturnType<typeof createAssetLoadHandler>, index?: IndexedCatalog, ready?: () => Promise<boolean>, runtime?: () => Promise<PublicRuntime | undefined>,
+  identity?: ReturnType<typeof import("./identity").identityHandler>): Server {
   const collection = createConfiguredCollection();
   const nested = createNestedHandler();
   const routes = index?.eligibleRoutes;
@@ -27,6 +29,13 @@ export function createCatalogServer(handler?: ReturnType<typeof createCatalogHan
   const server = createServer({ maxHeaderSize: 16_384 }, (request, response) => {
     const send = async () => {
       const url = new URL(request.url ?? "/", "http://catalog.local");
+      if (runtime && identity && (url.pathname === "/api/v1/identity" || url.pathname.startsWith("/api/v1/identity/"))) {
+        const result = await runtime() ? await identity(request, url.pathname)
+          : Response.json({code:"FORK_UNAVAILABLE"}, {status:503});
+        response.writeHead(result.status, {"content-type":"application/json","cache-control":"no-store","x-content-type-options":"nosniff"});
+        response.end(await result.text());
+        return;
+      }
       const routeCheck = url.pathname === "/api/v1/assets/route-check";
       const nestedRoute = nestedOperation(url.pathname);
       if (nestedRoute || routeCheck || url.pathname === "/api/v1/load" || url.pathname === "/api/v1/assets/trending") {
@@ -89,7 +98,15 @@ export function createCatalogServer(handler?: ReturnType<typeof createCatalogHan
         response.writeHead(405, { allow: "GET", "cache-control": "no-store" }); response.end(); return;
       }
       let result: Response;
-      if (url.pathname === "/api/v1/health") {
+      if (url.pathname === "/api/v1/runtime" && runtime) {
+        const verified = await runtime();
+        result = verified ? Response.json(verified) : Response.json({code: "FORK_UNAVAILABLE"}, {status: 503});
+      } else if (url.pathname === "/api/v1/health") {
+        if (ready && !await ready()) {
+          response.writeHead(503, {"content-type":"application/json","cache-control":"no-store"});
+          response.end(JSON.stringify({status:"unavailable",code:"FORK_UNAVAILABLE"}));
+          return;
+        }
         const coverage = index?.reader.status();
         const routes = index?.routeCandidates?.();
         result = Response.json({ status: "ok", catalogProtocolVersion: 1,

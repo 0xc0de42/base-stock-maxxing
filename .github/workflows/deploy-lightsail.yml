@@ -1,0 +1,218 @@
+name: Deploy staging
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  ENV: STAGING
+  # Internal split-runtime compatibility; ENV is the operator selector.
+  APP_ENV: stage
+
+concurrency:
+  group: fusion-staging-release
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Publish validated image
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image: ${{ steps.publish.outputs.image }}
+    steps:
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
+        with:
+          name: release-image-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/release-image
+      - name: Load the image already built by the release gate
+        run: |
+          test "$GITHUB_REPOSITORY" = 0xc0de42/base-stock-maxxing
+          [[ "$GITHUB_SHA" =~ ^[a-f0-9]{40}$ ]]
+          docker load --input "$RUNNER_TEMP/release-image/release-image.tar"
+          test "$(docker image inspect "fusion-release:$GITHUB_SHA" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')" = "$GITHUB_SHA"
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Push by commit and select the immutable registry digest
+        id: publish
+        run: |
+          repository=ghcr.io/0xc0de42/base-stock-maxxing
+          docker tag "fusion-release:$GITHUB_SHA" "$repository:$GITHUB_SHA"
+          docker push "$repository:$GITHUB_SHA"
+          digest=$(docker image inspect "$repository:$GITHUB_SHA" --format '{{index .RepoDigests 0}}')
+          [[ "$digest" =~ ^ghcr\.io/0xc0de42/base-stock-maxxing@sha256:[a-f0-9]{64}$ ]]
+          printf 'image=%s\n' "$digest" >> "$GITHUB_OUTPUT"
+
+  preflight:
+    name: Capture the running staging contract
+    needs: publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    # No GitHub environment: the AWS trust accepts the master ref subject.
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      backend_origin: ${{ steps.handoff.outputs.backend_origin }}
+      wallet_rpc_origin: ${{ steps.handoff.outputs.wallet_rpc_origin }}
+      source_sha: ${{ steps.handoff.outputs.source_sha }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - name: Install locked tooling before obtaining deployment credentials
+        run: npm ci
+      - uses: aws-actions/configure-aws-credentials@61815dcd50bd041e203e49132bacad1fd04d2708 # v5
+        with:
+          role-to-assume: arn:aws:iam::982030430321:role/fusion-staging-github-deploy
+          role-session-name: fusion-preflight-${{ github.run_id }}-${{ github.run_attempt }}
+          aws-region: ap-northeast-1
+          allowed-account-ids: 982030430321
+          role-duration-seconds: 900
+          unset-current-credentials: true
+      - name: Open temporary runner-only SSH access
+        id: access
+        run: |
+          node --import ./scripts/register.mjs scripts/deploy/lightsail-access.mts open \
+            --region ap-northeast-1 --instance fusion-staging-tokyo \
+            --state-dir "$RUNNER_TEMP/fusion-access-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+      - name: Inspect fork state, existing tunnel bindings and rollback prerequisites
+        id: handoff
+        env:
+          RELEASE_IMAGE: ${{ needs.publish.outputs.image }}
+        run: |
+          FUSION_SSH_CONFIG="$RUNNER_TEMP/fusion-access-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT/ssh_config" \
+            node --import ./scripts/register.mjs scripts/deploy/staging-release.mts preflight \
+            "$RUNNER_TEMP/fusion-handoff/handoff.json"
+      - name: Close temporary SSH access
+        if: always() && (steps.access.outcome == 'success' || steps.access.outcome == 'failure' || steps.access.outcome == 'cancelled')
+        run: |
+          node --import ./scripts/register.mjs scripts/deploy/lightsail-access.mts close \
+            --region ap-northeast-1 --instance fusion-staging-tokyo \
+            --state-dir "$RUNNER_TEMP/fusion-access-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: staging-handoff-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/fusion-handoff/handoff.json
+          retention-days: 7
+          if-no-files-found: error
+
+  frontend:
+    name: Build the matching Vercel candidate
+    needs: preflight
+    uses: ./.github/workflows/deploy-vercel.yml
+    with:
+      source_sha: ${{ needs.preflight.outputs.source_sha }}
+      backend_origin: ${{ needs.preflight.outputs.backend_origin }}
+      wallet_rpc_origin: ${{ needs.preflight.outputs.wallet_rpc_origin }}
+    secrets: inherit
+
+  rollout:
+    name: Activate and verify staging
+    needs: [publish, preflight, frontend]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    # Master-only OIDC trust requires no GitHub environment on this job.
+    permissions:
+      contents: read
+      packages: read
+      id-token: write
+    env:
+      RELEASE_IMAGE: ${{ needs.publish.outputs.image }}
+      CANDIDATE_ID: ${{ needs.frontend.outputs.candidate_id }}
+      PREVIOUS_ID: ${{ needs.frontend.outputs.previous_id }}
+      VERCEL_ORG_ID: team_zlrJWICwg8sZmHkIMwlk5hKt
+      VERCEL_PROJECT_ID: prj_6tdL8I7iKYXqXnfEOxu42k1k0SWp
+      VERCEL_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - name: Install rollout and browser tooling before obtaining vendor credentials
+        run: |
+          npm ci
+          npm install --global --no-audit --no-fund vercel@69.6.0
+          npx --no-install playwright install --with-deps chromium
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
+        with:
+          name: staging-handoff-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/fusion-handoff
+      - uses: aws-actions/configure-aws-credentials@61815dcd50bd041e203e49132bacad1fd04d2708 # v5
+        with:
+          role-to-assume: arn:aws:iam::982030430321:role/fusion-staging-github-deploy
+          role-session-name: fusion-release-${{ github.run_id }}-${{ github.run_attempt }}
+          aws-region: ap-northeast-1
+          allowed-account-ids: 982030430321
+          role-duration-seconds: 3600
+          unset-current-credentials: true
+      - name: Open temporary runner-only SSH access
+        id: access
+        run: |
+          node --import ./scripts/register.mjs scripts/deploy/lightsail-access.mts open \
+            --region ap-northeast-1 --instance fusion-staging-tokyo \
+            --state-dir "$RUNNER_TEMP/fusion-access-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+      - name: Replace application containers, activate frontend and verify the release
+        id: release
+        timeout-minutes: 35
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: |
+          set -euo pipefail
+          set +x
+          unset DEBUG VERCEL_TELEMETRY_DEBUG
+          mkdir -p "$RUNNER_TEMP/fusion-release-evidence"
+          FUSION_SSH_CONFIG="$RUNNER_TEMP/fusion-access-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT/ssh_config" \
+            node --import ./scripts/register.mjs scripts/deploy/staging-release.mts release \
+            "$RUNNER_TEMP/fusion-handoff/handoff.json" "$CANDIDATE_ID" "$PREVIOUS_ID" \
+            2>&1 | tee "$RUNNER_TEMP/fusion-release-evidence/release.log"
+      - name: Recover any uncommitted frontend and container transaction
+        if: always() && (steps.release.outcome == 'success' || steps.release.outcome == 'failure' || steps.release.outcome == 'cancelled')
+        timeout-minutes: 18
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: |
+          set -euo pipefail
+          set +x
+          unset DEBUG VERCEL_TELEMETRY_DEBUG
+          mkdir -p "$RUNNER_TEMP/fusion-release-evidence"
+          FUSION_SSH_CONFIG="$RUNNER_TEMP/fusion-access-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT/ssh_config" \
+            node --import ./scripts/register.mjs scripts/deploy/staging-release.mts recover \
+            "$RUNNER_TEMP/fusion-handoff/handoff.json" "$CANDIDATE_ID" "$PREVIOUS_ID" \
+            2>&1 | tee "$RUNNER_TEMP/fusion-release-evidence/recovery.log"
+      - name: Close temporary SSH access and remove credentials
+        if: always() && (steps.access.outcome == 'success' || steps.access.outcome == 'failure' || steps.access.outcome == 'cancelled')
+        timeout-minutes: 3
+        run: |
+          node --import ./scripts/register.mjs scripts/deploy/lightsail-access.mts close \
+            --region ap-northeast-1 --instance fusion-staging-tokyo \
+            --state-dir "$RUNNER_TEMP/fusion-access-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+      - name: Preserve the sanitized release and recovery evidence
+        if: always() && (steps.release.outcome == 'success' || steps.release.outcome == 'failure' || steps.release.outcome == 'cancelled')
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: staging-release-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/fusion-release-evidence/
+            ${{ runner.temp }}/fusion-handoff/handoff.json
+          retention-days: 7
+          if-no-files-found: error

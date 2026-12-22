@@ -2,6 +2,7 @@ import type { WalletRequest } from "../../helpers/browser-globals.js";
 import { present } from "../../../scripts/lib/values.cts";
 import { arrayValue, stringValue } from "../../helpers/assert-values.cts";
 import assert from "node:assert/strict";
+import { exactAmount } from "../../helpers/browser-amount.mts";
 import path from "node:path";
 import { expect } from "@playwright/test";
 import {
@@ -9,7 +10,6 @@ import {
   BrowserProvider,
   Contract,
   Interface,
-  parseUnits,
 } from "ethers";
 import factoryAbi from "../../../frontend/src/fusion/live/abis/FusionFactory.json" with { type: "json" };
 import vaultAbi from "../../../frontend/src/fusion/live/abis/FusionVault.json" with { type: "json" };
@@ -223,10 +223,9 @@ await forkCase(
       await expect(row).toHaveCount(1);
       await expect(row).toBeVisible();
       assert.equal((await row.innerText()).split("\n")[0].trim(), name);
-      const amount = await row.locator("p").innerText();
-      const [displayed, unit] = amount.split(" ");
-      assert.equal(unit, symbol);
-      assert.equal(parseUnits(displayed, Number(decimals)), actualRaw);
+      const quantity = await exactAmount(row.locator("p"), symbol, Number(decimals));
+      const amount = quantity.text;
+      assert.equal(quantity.raw, actualRaw);
       await expect(
         panel.getByText("Snapshot block " + at.blockTag, { exact: true }),
       ).toBeVisible();

@@ -2,7 +2,6 @@ import { readDeploymentFiles, type DeploymentFileError } from "../../../packages
 import { parseIndexDeployment, type IndexDeployment, type StrategyDeployment } from "../../../packages/fusion-read/src/indexDeployment";
 import { parseBasePin } from "../../../packages/fusion-read/src/baseFork";
 import { indexedFork } from "./indexedFork";
-import path from "node:path";
 import { z } from "zod";
 import { addressSchema, err, hashSchema, ok, type Result } from "@fusion/catalog-contracts";
 import { ZeroAddress, ZeroHash } from "ethers";
@@ -128,6 +127,6 @@ export function decodeReadDeployments(value: unknown): Result<ReadDeployment[], 
 }
 
 export async function loadReadDeployments(env: NodeJS.ProcessEnv = process.env): Promise<Result<ReadDeployment[], DeploymentError>> {
-  const loaded = await readDeploymentFiles(env.FUSION_DEPLOYMENT_FILE, path.resolve("frontend/config"));
+  const loaded = await readDeploymentFiles(env.FUSION_DEPLOYMENT_FILE, env.FUSION_INDEX_DEPLOYMENT_FILE);
   return loaded.kind === "error" ? err({ code: loaded.error.code }) : decodeReadDeployments(loaded.value);
 }

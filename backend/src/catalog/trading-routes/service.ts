@@ -23,7 +23,7 @@ const wrong = { status: "unavailable", reason: "WRONG_DEPLOYMENT" } as const;
 const retry = { status: "retry", reason: "RPC_FAILURE" } as const;
 const same = (a: string,b: string) => a.toLowerCase() === b.toLowerCase();
 type Lookup = (address: string) => Promise<IndexResult<Option<ClankerLaunch>>>;
-const connect = (url: string) => new JsonRpcProvider(url, undefined, { cacheTimeout: -1, pollingInterval: 150 });
+const connect = (url: string) => new JsonRpcProvider(url, undefined, { cacheTimeout: -1, pollingInterval: Number(process.env.ROUTE_POLL_INTERVAL_MS) });
 
 export function localRpcEndpoint(input: string): string | undefined {
   try {
@@ -36,7 +36,7 @@ export function localRpcEndpoint(input: string): string | undefined {
  * No transaction bytes, pool choices or account identifiers come from the HTTP request. */
 export async function localRouteService(env: NodeJS.ProcessEnv, lookup: Lookup, openProvider = connect) {
   if (env.FUSION_LOCAL_ROUTE_REGISTRATION !== "1") return;
-  const url = localRpcEndpoint(env.LOCAL_BASE_RPC_URL ?? "");
+  const url = localRpcEndpoint(env.RPC_URL ?? "");
   const loaded = await loadDepositDeployment(env);
   if (!url || loaded.kind === "error" || loaded.value.issuanceModel !== "clanker-vault" || loaded.value.routePolicyVersion !== 1)
     throw new Error("Expected an indexed local vault deployment and loopback RPC.");

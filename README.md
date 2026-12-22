@@ -290,11 +290,29 @@ npm run demo:preset -- resume
 npm run demo:preset -- curated-plan
 ```
 
-Use `resume` for an existing saved demo. On a new installation use
+Configure the [explicit fork settings](docs/architecture/FORK-RUNTIME.md) before launching. Use `resume` for an existing saved demo. On a new installation use
 `FORK_MODE=fresh npm run demo:preset` instead. Fresh startup archives
 the previous chain and seeds 96 original portfolios followed by 36
-Fusion Curated slots. Set `DEMO_CURATED=0` to omit the curated phase
+Fusion Curated slots through direct V6 contract calls. For the three end-to-end
+cases, use `npm run demo:smoke` in a separate project with the
+[smoke configuration](docs/architecture/FORK-RUNTIME.md#performance-checks). Set `DEMO_CURATED=0` to omit the curated phase
 on a fresh start.
+
+Fast population checks the selected routes before the first portfolio mint.
+It groups independent transactions into local Anvil blocks. Keep other writers
+off the fork until the preset reports ready. Fresh runs print a reusable
+snapshot ID after verification. To capture a later verified demo or restore
+a saved one with the same project and scenario, use
+
+```sh
+npm run demo:preset -- snapshot
+npm run demo:preset -- restore <id>
+```
+
+Restore archives the active generation and verifies the saved portfolios
+without minting again. The original snapshot remains available. Restore requires
+a [matching preset fingerprint](docs/architecture/FORK-RUNTIME.md#reusable-snapshots).
+Older snapshots without a fingerprint require their original launcher.
 
 On a resumed preset, inspect the read-only plan above. To add the
 collection to that deployment and verify it, run
@@ -325,10 +343,7 @@ uses its own chain and ports.
 
 ## Development and checks
 
-For an existing deployment, configure `BASE_RPC_URL` and optionally
-`FUSION_DEPLOYMENT_FILE` in the root `.env`. Run `npm run dev` to start Next.js
-and the catalog service. The frontend proxies catalog requests to the backend,
-which defaults to port 3001.
+For a local deployment use the [fork runtime guide](docs/architecture/FORK-RUNTIME.md). Set `RPC_URL` and all required settings explicitly. Run `npm run dev` to start both servers. Run `npm run test:fork-startup` to check the startup contract.
 
 | Command | Coverage |
 | --- | --- |

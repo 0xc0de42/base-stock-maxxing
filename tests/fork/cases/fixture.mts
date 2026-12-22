@@ -135,7 +135,7 @@ export async function forkCase(
   run: (qa: ForkContext) => Promise<unknown>,
 ) {
   const origin = local(process.env.FRONTEND_URL);
-  const walletUrl = local(process.env.LOCAL_BASE_RPC_URL);
+  const walletUrl = local(process.env.RPC_URL);
   const dir = path.resolve(
     process.env.EVIDENCE_DIR || path.join("test-results", id),
   );
@@ -190,7 +190,7 @@ export async function forkCase(
       deploymentHash: anchor.hash,
     });
     snapshot = await rpc.send("evm_snapshot", []);
-    await rpc.send("evm_setNextBlockTimestamp", [tip.timestamp + 1]);
+    await rpc.send("evm_setNextBlockTimestamp", [Math.max(tip.timestamp + 1, Math.floor(Date.now() / 1000))]);
     await rpc.send("evm_mine", []);
     const lib = await loadLiveLibrary();
     const signer = (i?: string | number) => rpc.getSigner(i);

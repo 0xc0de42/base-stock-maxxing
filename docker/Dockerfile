@@ -21,10 +21,10 @@ COPY docker ./docker
 COPY scripts ./scripts
 ENV NODE_OPTIONS="--import=/app/scripts/register.mjs"
 COPY tests ./tests
-RUN npm run build:backend
+RUN npm run build:backend && npm run build:gateway
 RUN cd frontend \
     && node_modules/.bin/esbuild ../scripts/demo/populate-demo.ts --bundle --platform=node --packages=external --outfile=node_modules/.cache/fusion-demo/bot.cjs \
     && node_modules/.bin/esbuild ../scripts/demo/bootstrap.ts --bundle --platform=node --packages=external --outfile=node_modules/.cache/fusion-demo/bootstrap.cjs \
     && npm run build
 WORKDIR /app/frontend
-CMD ["node", "node_modules/next/dist/bin/next", "start", "--hostname", "0.0.0.0"]
+CMD ["node", "/app/scripts/frontend.cts", "start"]

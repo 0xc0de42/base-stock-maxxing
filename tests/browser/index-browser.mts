@@ -1,3 +1,4 @@
+import { requiredEnv } from "../../scripts/lib/values.cts";
 import { browserPage } from "../helpers/browser-runtime.cts";
 import type { WalletRequest } from "../helpers/browser-globals.js";
 import { transactionEnvelope } from "../helpers/wallet-request.cts";
@@ -12,7 +13,7 @@ import { WalletListener } from "../helpers/browser-globals.js";
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const origin = new URL(process.env.FRONTEND_URL || "http://127.0.0.1:3277");
 const endpoint = new URL(
-  process.env.LOCAL_BASE_RPC_URL || "http://127.0.0.1:21886",
+  requiredEnv("RPC_URL"),
 );
 for (const u of [origin, endpoint])
   assert.equal(u.href, `http://127.0.0.1:${u.port}/`);

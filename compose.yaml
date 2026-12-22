@@ -1,4 +1,4 @@
-name: fusion-demo
+name: ${COMPOSE_PROJECT_NAME:?required}
 
 x-demo: &demo
   image: fusion-demo:local
@@ -9,26 +9,55 @@ x-demo: &demo
   stop_grace_period: 2m
 
 x-scenario: &scenario
-  DEMO_HISTORY: ${DEMO_HISTORY:-96}
-  DEMO_LIVE_COUNT: ${DEMO_LIVE_COUNT:-0}
-  DEMO_LIVE_BUDGET: ${DEMO_LIVE_BUDGET:-100}
-  DEMO_IMAGES: ${DEMO_IMAGES:-pump-fun}
-  LOCAL_BASE_RPC_URL: http://127.0.0.1:${DEMO_RPC_PORT:-8545}
-  FRONTEND_URL: http://127.0.0.1:${DEMO_APP_PORT:-3000}
-  FUSION_DEPLOYMENT_FILE: /demo/deployment.json
+  ENV: ${ENV:?required}
+  DEMO_STATE_DIR: ${DEMO_STATE_DIR:?required}
+  DEMO_REPO_ROOT: ${DEMO_REPO_ROOT:?required}
+  DEMO_HISTORY: ${DEMO_HISTORY:?required}
+  DEMO_LIVE_COUNT: ${DEMO_LIVE_COUNT:?required}
+  DEMO_LIVE_BUDGET: ${DEMO_LIVE_BUDGET:?required}
+  DEMO_IMAGES: ${DEMO_IMAGES:?required}
+  FRONTEND_URL: ${FRONTEND_URL:?required}
+  RPC_URL: ${RPC_URL:?required}
+  DEMO_INDEXED_PRESET: ${DEMO_INDEXED_PRESET:?required}
+  FUSION_BASE_FORK_FILE: ${FUSION_BASE_FORK_FILE:?required}
+  FUSION_DEPLOYMENT_FILE: ${FUSION_DEPLOYMENT_FILE:?required}
+  FUSION_IDENTITY_ORIGIN: ${FUSION_IDENTITY_ORIGIN:?required}
+  FUSION_IDENTITY_DIRECTORY: ${FUSION_IDENTITY_DIRECTORY:?required}
+  RPC_REQUEST_TIMEOUT_MS: ${RPC_REQUEST_TIMEOUT_MS:?required}
 
 services:
   anvil:
     <<: *demo
     command: ["node", "/app/scripts/demo/runtime.cts", "anvil"]
     environment:
+      ENV: ${ENV:?required}
       BASE_FORK_UPSTREAM_RPC_URL: ${BASE_FORK_UPSTREAM_RPC_URL:?Set an archive-capable Base RPC in .env; see README.md}
-      DEMO_RPC_PORT: ${DEMO_RPC_PORT:-8545}
+      RPC_URL: ${RPC_URL:?required}
+      DEMO_RPC_PORT: ${DEMO_RPC_PORT:?required}
+      DEMO_STATE_DIR: ${DEMO_STATE_DIR:?required}
+      DEMO_ANVIL_HOST: ${DEMO_ANVIL_HOST:?required}
+      DEMO_INDEXED_PRESET: ${DEMO_INDEXED_PRESET:?required}
+      DEMO_BASE_PRECOMPILES: ${DEMO_BASE_PRECOMPILES:?required}
+      DEMO_RPC_POST_WRITE_DELAY_MS: ${DEMO_RPC_POST_WRITE_DELAY_MS:?required}
+      DEMO_RPC_READ_CONCURRENCY: ${DEMO_RPC_READ_CONCURRENCY:?required}
+      DEMO_SERIAL_RPC: ${DEMO_SERIAL_RPC:?required}
+      FUSION_BASE_FORK_FILE: ${FUSION_BASE_FORK_FILE:?required}
+      ANVIL_CACHE_ROOT: ${ANVIL_CACHE_ROOT:?required}
+      ANVIL_ORIGIN_ID: ${ANVIL_ORIGIN_ID:?required}
+      ANVIL_INTERNAL_PORT: ${ANVIL_INTERNAL_PORT:?required}
+      ANVIL_ACCOUNTS: ${ANVIL_ACCOUNTS:?required}
+      ANVIL_TIMEOUT_MS: ${ANVIL_TIMEOUT_MS:?required}
+      ANVIL_RETRIES: ${ANVIL_RETRIES:?required}
+      ANVIL_RETRY_BACKOFF_MS: ${ANVIL_RETRY_BACKOFF_MS:?required}
+      ANVIL_STATE_INTERVAL_SECONDS: ${ANVIL_STATE_INTERVAL_SECONDS:?required}
+      ANVIL_MAX_PERSISTED_STATES: ${ANVIL_MAX_PERSISTED_STATES:?required}
+      ANVIL_COMPUTE_UNITS_PER_SECOND: ${ANVIL_COMPUTE_UNITS_PER_SECOND:?required}
     ports:
-      - "127.0.0.1:${DEMO_RPC_PORT:-8545}:${DEMO_RPC_PORT:-8545}"
-      - "127.0.0.1:${DEMO_APP_PORT:-3000}:${DEMO_APP_PORT:-3000}"
+      - "127.0.0.1:${DEMO_RPC_PORT:?required}:${DEMO_RPC_PORT:?required}"
+      - "127.0.0.1:${DEMO_APP_PORT:?required}:${DEMO_APP_PORT:?required}"
     volumes:
       - demo-state:/demo
+      - fork-cache:/cache
     healthcheck:
       test: ["CMD", "node", "/app/scripts/demo/runtime.cts", "health-anvil"]
       interval: 5s
@@ -52,35 +81,54 @@ services:
     network_mode: service:anvil
     command: ["node", "/app/backend/dist/server.cjs"]
     environment:
-      FUSION_DEPLOYMENT_FILE: /demo/deployment.json
-      LOCAL_BASE_RPC_URL: http://127.0.0.1:${DEMO_RPC_PORT:-8545}
-      CATALOG_PORT: ${CATALOG_PORT:-3001}
-      FUSION_VALUATION_INTERVAL_MS: ${FUSION_VALUATION_INTERVAL_MS:-60000}
-      FUSION_IDENTITY_ORIGIN: ${FUSION_IDENTITY_ORIGIN:-http://127.0.0.1:${DEMO_APP_PORT:-3000}}
-      FUSION_IDENTITY_DIRECTORY: /app/frontend/.fusion-metadata
+      ENV: ${ENV:?required}
+      RPC_URL: ${RPC_URL:?required}
+      DEMO_INDEXED_PRESET: ${DEMO_INDEXED_PRESET:?required}
+      FUSION_BASE_FORK_FILE: ${FUSION_BASE_FORK_FILE:?required}
+      FUSION_DEPLOYMENT_FILE: ${FUSION_DEPLOYMENT_FILE:?required}
+      FUSION_IDENTITY_ORIGIN: ${FUSION_IDENTITY_ORIGIN:?required}
+      FUSION_IDENTITY_DIRECTORY: ${FUSION_IDENTITY_DIRECTORY:?required}
+      RPC_REQUEST_TIMEOUT_MS: ${RPC_REQUEST_TIMEOUT_MS:?required}
+      DEMO_STATE_DIR: ${DEMO_STATE_DIR:?required}
+      CATALOG_HOST: ${CATALOG_HOST:?required}
+      RPC_BATCH_MAX_COUNT: ${RPC_BATCH_MAX_COUNT:?required}
+      RPC_BATCH_STALL_MS: ${RPC_BATCH_STALL_MS:?required}
+      ROUTE_POLL_INTERVAL_MS: ${ROUTE_POLL_INTERVAL_MS:?required}
+      CATALOG_SHUTDOWN_TIMEOUT_MS: ${CATALOG_SHUTDOWN_TIMEOUT_MS:?required}
+      CATALOG_PORT: ${CATALOG_PORT:?required}
+      FUSION_VALUATION_INTERVAL_MS: ${FUSION_VALUATION_INTERVAL_MS:?required}
+      CLANKER_INDEX_ENABLED: ${CLANKER_INDEX_ENABLED:?required}
+      FUSION_LOCAL_ROUTE_REGISTRATION: ${FUSION_LOCAL_ROUTE_REGISTRATION:?required}
+      FUSION_HISTORY_FILE: ${FUSION_HISTORY_FILE:?required}
     volumes:
+      - demo-catalog:/var/lib/fusion
       - demo-state:/demo:ro
       - demo-metadata:/app/frontend/.fusion-metadata:ro
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:'+(process.env.CATALOG_PORT||'3001')+'/api/v1/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:'+process.env.CATALOG_PORT+'/api/v1/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 10s
       timeout: 5s
       retries: 6
       start_period: 5s
     depends_on:
-      anvil:
-        condition: service_healthy
+      bootstrap:
+        condition: service_completed_successfully
 
   frontend:
     <<: *demo
     network_mode: service:anvil
     environment:
       <<: *scenario
-      BASE_RPC_URL: http://127.0.0.1:${DEMO_RPC_PORT:-8545}
-      RPC_REQUEST_TIMEOUT_MS: ${RPC_REQUEST_TIMEOUT_MS:-25000}
-      PORT: ${DEMO_APP_PORT:-3000}
-      FUSION_IDENTITY_ORIGIN: ${FUSION_IDENTITY_ORIGIN:-http://127.0.0.1:${DEMO_APP_PORT:-3000}}
-      CATALOG_BACKEND_URL: http://127.0.0.1:${CATALOG_PORT:-3001}
+      APP_HOST: ${APP_HOST:?required}
+      PORT: ${PORT:?required}
+      PUBLIC_APP_ORIGIN: ${PUBLIC_APP_ORIGIN:?required}
+      CATALOG_BACKEND_URL: ${CATALOG_BACKEND_URL:?required}
+      RPC_MAX_IN_FLIGHT: ${RPC_MAX_IN_FLIGHT:?required}
+      CLANKER_BATCH_MAX_COUNT: ${CLANKER_BATCH_MAX_COUNT:?required}
+      CLANKER_PREPARE_TIMEOUT_MS: ${CLANKER_PREPARE_TIMEOUT_MS:?required}
+      RPC_READS_PER_MINUTE: ${RPC_READS_PER_MINUTE:?required}
+      METADATA_PUBLISHING: ${METADATA_PUBLISHING:?required}
+      PINATA_JWT: ${PINATA_JWT-}
     volumes:
       - demo-state:/demo:ro
       - demo-metadata:/app/frontend/.fusion-metadata
@@ -100,7 +148,10 @@ services:
     <<: *demo
     network_mode: service:anvil
     command: ["node", "/app/scripts/demo/runtime.cts", "populate"]
-    environment: *scenario
+    environment:
+      <<: *scenario
+      DEMO_RPC_READ_CONCURRENCY: ${DEMO_RPC_READ_CONCURRENCY:?required}
+      RPC_BATCH_STALL_MS: ${RPC_BATCH_STALL_MS:?required}
     volumes:
       - demo-state:/demo
     depends_on:
@@ -108,5 +159,7 @@ services:
         condition: service_healthy
 
 volumes:
+  fork-cache:
+  demo-catalog:
   demo-state:
   demo-metadata:

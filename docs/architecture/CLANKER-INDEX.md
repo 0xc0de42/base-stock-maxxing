@@ -1,10 +1,6 @@
 # Base launch evidence
 
-The backend enables the local catalog with `CLANKER_INDEX_FILE` and
-`CLANKER_BASE_RPC_URL`. Use a persistent writable directory for the SQLite file
-and its WAL and SHM companions. Use a Base RPC independent of the execution
-fork. The worker checks chain 8453 before each head refresh. The index preserves
-launch evidence even when a token is unavailable for execution on the fork.
+Set `CLANKER_INDEX_ENABLED=1` and an absolute `CLANKER_INDEX_FILE` prefix. The backend uses the [verified Anvil endpoint](FORK-RUNTIME.md) and separates SQLite files by pin hash. The worker checks local chain 31337 and limits historical coverage to the selected Base fork height. Launch provenance retains source chain 8453.
 
 ## Factory reconciliations
 

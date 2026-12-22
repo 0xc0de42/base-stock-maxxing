@@ -13,7 +13,8 @@ const fork = baseFork();
 import stocks from "../../backend/src/catalog/cstockPools.json";
 import { VAULT_FEE_DEFAULTS, vaultFeeInput, VAULT_FIRST_PURCHASE } from "../../frontend/src/fusion/index/vaultFees";
 import { IndexClient } from "../../frontend/src/fusion/index/client";
-import { parseIndexDeployment } from "../../frontend/src/fusion/index/types";
+import { SeedClient, seedForkMetadata, seedWallet, verifySeedReceipt } from "./seed-client";
+import { parseIndexDeployment, type IndexQuote } from "../../frontend/src/fusion/index/types";
 import {
   INDEX_ERC20_ABI,
   INDEX_FACTORY_ABI,
@@ -29,26 +30,39 @@ import type { Address } from "../../frontend/src/fusion/live/types";
 import { demoImageMetadata, loadDemoImages } from "./demo-images";
 
 import { PresetProvider } from "./preset-provider";
+import { parallel } from "./seed/batches";
+import { checkSeedImages, seedOriginals } from "./seed/originals";
 
-/** Uses the same reviewed, simulated index client as the selected UI. */
+async function submit(client: IndexClient, q: IndexQuote, signer: JsonRpcSigner, onHash: (hash: string) => void) {
+  return client.execute(q, signer, () => {}, () => true, event => {
+    if (event.kind === "swap" && event.hash) onHash(event.hash);
+  });
+}
+
 export async function populateIndexDemo(
   config: Record<string, unknown>,
   origin: URL,
   rpcUrl: URL,
-  options: { state: string; history: number; live: number; images?: string },
+  options: { workflow: "seed" | "e2e"; state: string; history: number; live: number; images?: string; readConcurrency: number; batchStallMs: number },
 ) {
   const artwork = options.images
     ? loadDemoImages(resolve(options.images))
     : undefined;
   const checkedImages = new Set<string>();
   const manifest = parseIndexDeployment(demoIndexDeployment(config));
-  if (manifest.chainId !== 31337 || config.localWalletRpc !== rpcUrl.origin)
+  const expectedWallet = process.env.APP_ENV === "dev" && origin.origin === "http://frontend:3000"
+    ? "http://127.0.0.1:8546" : rpcUrl.origin;
+  if (manifest.chainId !== 31337 || config.localWalletRpc !== expectedWallet)
     throw new Error("Expected the configured local index fork.");
   const indexed = manifest.executionVersion === 5 || manifest.executionVersion === 6;
   const fees = manifest.executionVersion === 6 ? vaultFeeInput(VAULT_FEE_DEFAULTS, 6) : undefined;
   if (fees?.kind === "error") throw new Error(fees.error);
   const purchase = indexed ? VAULT_FIRST_PURCHASE : { budgetUsdc: "10", slippagePercent: "3" };
   const mixed = manifest.executionVersion === 6;
+  const seed = options.workflow === "seed";
+  if (seed && (!mixed || manifest.routePolicyVersion !== 1 || options.live !== 0))
+    throw new Error("Direct population requires historical V6 portfolios on the indexed fork.");
+  console.log(seed ? "Direct V6 contract population" : "End-to-end portfolio population");
   const children = new Map<string, Address>();
   function portfolio(index: number) {
     return indexed ? indexedSlot(index, options.history, mixed ? children : undefined)
@@ -71,12 +85,16 @@ export async function populateIndexDemo(
   const ForkProvider = indexed ? PresetProvider : JsonRpcProvider;
   const rpc = new ForkProvider(rpcUrl.href, undefined, {
     cacheTimeout: -1,
+    batchStallTime: options.batchStallMs,
     pollingInterval: 100,
+    ...(seed && { staticNetwork: true }),
   });
   const app = new JsonRpcProvider(new URL("/api/rpc", origin).href, undefined, {
     cacheTimeout: -1,
+    batchStallTime: options.batchStallMs,
   });
-  const client = new IndexClient(manifest, rpc);
+  if (seed && rpc instanceof PresetProvider) rpc.scheduleSeedReads(options.readConcurrency);
+  const client = seed ? new SeedClient(manifest, rpc) : new IndexClient(manifest, rpc);
   const json = (v: unknown) =>
     JSON.stringify(v, (_, v) => (typeof v === "bigint" ? String(v) : v), 2);
   const read = (name: string): any => {
@@ -103,6 +121,7 @@ export async function populateIndexDemo(
       (await rpc.getNetwork()).chainId !== 31337n
     )
       throw new Error("Wrong pinned local fork.");
+    const seedFork = seed ? seedForkMetadata(fork.blockNumber).parse(await rpc.send("anvil_metadata", [])) : undefined;
     const creator = await rpc.getSigner(2),
       trader = await rpc.getSigner(3);
     const creatorAddress = asAddress(creator.address),
@@ -137,6 +156,27 @@ export async function populateIndexDemo(
       // Salts are random. Losing a journal file must never silently mint a second copy.
       const slots = Array.from({ length: options.history }, (_, i) =>
         read(demoPortfolio(i, options.history, "").form.symbol + ".json"));
+      if (seed) {
+        // Count only outstanding purchases. Submitted hashes must be reconciled,
+        // never funded a second time or silently replaced.
+        const cap = parseUnits(purchase.budgetUsdc, 6);
+        let creationBudget = 0n, depositBudget = 0n;
+        for (const [i, slot] of slots.entries()) {
+          if (!slot) creationBudget += cap;
+          if (!slot?.deposit && !slot?.depositHash)
+            depositBudget += demoPortfolio(i, options.history, "").buyUsdcRaw;
+        }
+        const checks = [() => checkSeedImages(artwork?.images ?? [], origin, options.history, options.readConcurrency)];
+        if (client instanceof SeedClient && !existing) checks.push(() => client.warmStocks(head, options.readConcurrency));
+        for (const [wallet, budget] of [[creatorAddress, creationBudget], [traderAddress, depositBudget]] as const) {
+          if (!budget) continue;
+          checks.push(async () => {
+            const ready = await seedWallet(rpc, manifest.settlementToken, wallet, budget);
+            if (ready.kind === "error") throw new Error("Seed funding check failed " + ready.error);
+          });
+        }
+        await parallel(checks, options.readConcurrency, check => check());
+      }
       if (slots.some(slot => !slot)) {
         const known = new Set(slots.map(slot => slot?.creation ?? slot?.creationHash));
         const factory = new Contract(manifest.contracts.factory, INDEX_FACTORY_ABI, rpc);
@@ -147,30 +187,41 @@ export async function populateIndexDemo(
         }
       }
     }
-    async function preflight(asset: string, example: string) {
-      try {
-        await client.route(asAddress(asset), await client.block());
-      } catch (cause) {
-        throw new Error(`${example} blocked: asset ${asset} unavailable.`, { cause });
+    // Preflight each distinct route at a single head. Signed quotes still
+    // revalidate the current state before each submission.
+    async function checkRoutes(assets: Map<string, string>, block: typeof head) {
+      const entries = [...assets];
+      const review = async ([asset, example]: [string, string]) => {
+        try {
+          await client.route(asAddress(asset), block);
+        } catch (cause) {
+          throw new Error(`${example} blocked: asset ${asset} unavailable.`, { cause });
+        }
+      };
+      if (seed) await parallel(entries, options.readConcurrency, review);
+      else for (let i = 0; i < entries.length; i += options.readConcurrency)
+        await Promise.all(entries.slice(i, i + options.readConcurrency).map(review));
+      if (entries.length) await client.unchanged(block);
+    }
+    const routes = new Map<string, string>();
+    if (!existing) {
+      if (mixed) {
+        for (const pool of stocks.pools) routes.set(pool.address.toLowerCase(), pool.symbol);
+      } else {
+        for (let i = 0; i < (indexed ? stocks.pools.length : 6); i++) {
+          const form = portfolio(i).form;
+          for (const pick of form.picks) routes.set(pick.asset.toLowerCase(), form.name);
+        }
       }
     }
     if (mixed) {
       for (const index of [0, 1]) {
-        const { name, picks } = portfolio(index).form;
-        for (const pick of picks) await preflight(pick.asset, name);
+        const form = portfolio(index).form;
+        for (const pick of form.picks) routes.set(pick.asset.toLowerCase(), form.name);
       }
     }
+    await checkRoutes(routes, head);
     if (!existing) {
-      // Check every constituent before advancing the local clock or sending transactions.
-      const assets = new Set(
-        mixed ? stocks.pools.map(pool => pool.address) : Array.from(
-          { length: indexed ? stocks.pools.length : 6 },
-          (_, i) => portfolio(i).form.picks,
-        )
-          .flat()
-          .map((p) => p.asset),
-      );
-      for (const asset of assets) await client.route(asAddress(asset), head);
       save("run.json", {
         identity,
         ...(mixed && fees && { scenario: showcase, fees: fees.value, purchase }),
@@ -188,6 +239,11 @@ export async function populateIndexDemo(
       (await rpc.getBlock(run.block))?.hash !== run.hash
     )
       throw new Error(recovery);
+    if (client instanceof SeedClient) {
+      if (!seedFork) throw new Error("Missing verified seed fork.");
+      return await seedOriginals({ instance: seedFork.instanceId, client, creator, trader, app, read, save,
+        count: options.history, width: options.readConcurrency, signal: stop.signal, images: artwork?.images ?? [] });
+    }
     const usdc = new Contract(manifest.settlementToken, INDEX_ERC20_ABI, rpc);
     // Stock pools can reprice when an approval mines. Prepare the V6 review at the
     // funded block, with the same spender and exact USDC cap as the demo purchase.
@@ -210,7 +266,7 @@ export async function populateIndexDemo(
         symbol = slot.form.symbol,
         name = symbol + ".json";
       if (mixed && i === 2) {
-        for (const pick of slot.form.picks) await preflight(pick.asset, slot.form.name);
+        await checkRoutes(new Map(slot.form.picks.map(pick => [pick.asset, slot.form.name])), await client.block());
       }
       async function confirmChild() {
         if (mixed && i < 2) {
@@ -233,6 +289,7 @@ export async function populateIndexDemo(
       if (journal?.creationHash && !journal.creation) {
         const receipt = await rpc.getTransactionReceipt(journal.creationHash);
         if (receipt?.status === 1) {
+          if (journal.creationEvidence) await verifySeedReceipt(client, receipt, journal.creationEvidence);
           await client.market(journal.vault, creatorAddress);
           journal.creation = receipt.hash;
           journal.creatorSpent =
@@ -246,6 +303,7 @@ export async function populateIndexDemo(
       if (journal?.depositHash && !journal.deposit) {
         const receipt = await rpc.getTransactionReceipt(journal.depositHash);
         if (receipt?.status === 1) {
+          if (journal.depositEvidence) await verifySeedReceipt(client, receipt, journal.depositEvidence);
           journal.deposit = receipt.hash;
           journal.depositBlock = receipt.blockNumber;
           save(name, journal);
@@ -342,18 +400,10 @@ export async function populateIndexDemo(
           }),
         };
         save(name, journal);
-        const receipt = await client.execute(
-          q,
-          creator,
-          () => {},
-          () => true,
-          (event) => {
-            if (event.kind === "swap" && event.hash) {
-              journal.creationHash = event.hash;
-              save(name, journal);
-            }
-          },
-        );
+        const receipt = await submit(client, q, creator, hash => {
+          journal.creationHash = hash;
+          save(name, journal);
+        });
         journal.creation = receipt.hash;
         journal.creatorSpent =
           journal.creatorBefore - (await usdc.balanceOf(creatorAddress));
@@ -378,18 +428,10 @@ export async function populateIndexDemo(
         );
         journal.depositPending = true;
         save(name, journal);
-        const receipt = await client.execute(
-          q,
-          trader,
-          () => {},
-          () => true,
-          (event) => {
-            if (event.kind === "swap" && event.hash) {
-              journal.depositHash = event.hash;
-              save(name, journal);
-            }
-          },
-        );
+        const receipt = await submit(client, q, trader, hash => {
+          journal.depositHash = hash;
+          save(name, journal);
+        });
         journal.deposit = receipt.hash;
         journal.depositBlock = receipt.blockNumber;
         save(name, journal);

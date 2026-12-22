@@ -5,7 +5,7 @@ export async function requestVaultRoute(request: RouteRequest, signal: AbortSign
   try {
     const response = await fetch("/api/v1/assets/route-check", {
       method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(request),
-      signal: AbortSignal.any([signal, AbortSignal.timeout(47_000)]), credentials: "omit", redirect: "error", cache: "no-store",
+      signal: AbortSignal.any([signal, AbortSignal.timeout(47_000)]), credentials: "same-origin", redirect: "error", cache: "no-store",
     });
     if (response.ok) {
       const status = routeStatusSchema.safeParse(await response.json());

@@ -1,3 +1,4 @@
+import { observeAssetRows } from "../helpers/asset-observation.mts";
 import { emptyCatalogSnapshot } from "../helpers/catalog-snapshot.mts";
 import { browserPage } from "../helpers/browser-runtime.cts";
 import { transactionEnvelope } from "../helpers/wallet-request.cts";
@@ -35,10 +36,10 @@ import {
 import { ChildProcessByStdio } from "child_process";
 import { Readable } from "stream";
 
-// Use W1's dedicated FRONTEND_URL, LOCAL_BASE_RPC_URL and TEST_MARKET_TOKEN inputs.
+// Use W1's dedicated FRONTEND_URL, RPC_URL and TEST_MARKET_TOKEN inputs.
 // The driver starts and stops the second Anvil, and restores the funded fixture.
 const origin = new URL(present(process.env.FRONTEND_URL));
-const correctUrl = new URL(present(process.env.LOCAL_BASE_RPC_URL));
+const correctUrl = new URL(present(process.env.RPC_URL));
 for (const url of [origin, correctUrl]) {
   assert.equal(
     url.href,
@@ -297,6 +298,7 @@ try {
   await context.tracing.start({ screenshots: true, snapshots: true });
   page = await browserPage(context.newPage());
   page.setDefaultTimeout(60000);
+  const observedAssets = observeAssetRows(page);
   await page.route("**/api/assets?**", emptyCatalogPage);
   await page.route("**/api/v1/assets?*", emptyCatalogSnapshot);
   await page.exposeFunction(
@@ -367,7 +369,7 @@ try {
   );
   report.mismatchUI = {
     message: await alert.innerText(),
-    rowBlock: await row.getAttribute("data-market-block"),
+    rowBlock: String((await observedAssets.market(row, token.target.toString(), fixture!.number, read)).block.number),
   };
   assert(
     report.requests.some(
@@ -443,14 +445,10 @@ try {
   assert(report.after.tokenRaw > before.tokenRaw);
   assert.deepEqual(await chainState(wrong), report.beforeBlocked.wallet);
   await expect(status).toContainText(`Confirmed in block ${swap.block}`);
-  await expect
-    .poll(async () => Number(await row.getAttribute("data-market-block")), {
-      timeout: 60000,
-    })
-    .toBeGreaterThanOrEqual(swap.block);
+  const visibleMarket = await observedAssets.market(row, token.target.toString(), swap.block, read);
   report.retryUI = {
     message: await status.innerText(),
-    rowBlock: await row.getAttribute("data-market-block"),
+    rowBlock: String(visibleMarket.block.number),
   };
   await page.screenshot({ path: path.join(evidence, "retry.png") });
   report.status = "passed";

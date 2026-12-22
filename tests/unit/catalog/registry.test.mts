@@ -297,7 +297,7 @@ test("configured valuation cadence gives twenty seconds refresh allowance before
   const { publicRegistry } = await import("../../../backend/src/assets/registration.js");
   const { projectFusion } = await import("../../../backend/src/assets/fusion.js");
   const { valuationInterval } = await import("../../../backend/src/assets/configured.js");
-  assert.deepEqual(valuationInterval(undefined), ok(60_000));
+  assert.equal(valuationInterval(undefined).kind, "error");
   assert.deepEqual(valuationInterval("15000"), ok(15_000));
   for (const invalid of ["14999", "120001", "1e5", "", 60_000]) assert.equal(valuationInterval(invalid).kind, "error");
   let time = 1_000, passes = 0;

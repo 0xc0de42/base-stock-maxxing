@@ -3,8 +3,8 @@ services:
   backend:
     image: fusion-demo:clanker-vault
     environment:
-      FUSION_DEPLOYMENT_FILE: ${DEMO_VAULT_MANIFEST:-/demo/clanker-vault-deployment.json}
+      FUSION_DEPLOYMENT_FILE: ${DEMO_VAULT_MANIFEST:?required}
   frontend:
     image: fusion-demo:clanker-vault
     environment:
-      FUSION_DEPLOYMENT_FILE: ${DEMO_VAULT_MANIFEST:-/demo/clanker-vault-deployment.json}
+      FUSION_DEPLOYMENT_FILE: ${DEMO_VAULT_MANIFEST:?required}

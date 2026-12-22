@@ -7,12 +7,13 @@ import { createHash } from "node:crypto";
 import { parseIndexDeployment } from "../../packages/fusion-read/src/indexDeployment";
 import { JsonRpcProvider, Contract, EventLog } from "ethers";
 import path = require("node:path");
-const root = process.env.DEMO_STATE_DIR || "/demo";
+const root = present(process.env.DEMO_STATE_DIR);
 import { additionalBalances, balances, canFundFirstPurchase, verifyFunding } from "./funding.cts";
 import { indexedSlot, recovery, showcase } from "./showcase";
+import { parallel } from "./seed/batches";
 import { verifyLaunch } from "./launch-evidence";
 import type { Address } from "../../frontend/src/fusion/live/types";
-import { scenario } from "./settings.cts";
+import { integer, scenario } from "./settings.cts";
 async function main() {
   const { history, live } = scenario();
   const response = await fetch(
@@ -35,10 +36,11 @@ async function main() {
   const manifest = active.executionVersion === 5 && seed.factory !== active.contracts.factory
     ? active.previousIndexDeployment : active;
   assert(manifest && manifest.contracts.factory === seed.factory, "Missing preset factory");
-  assert.equal(config.localWalletRpc, process.env.LOCAL_BASE_RPC_URL);
-  const provider = new JsonRpcProvider(process.env.LOCAL_BASE_RPC_URL);
+  assert.equal(config.localWalletRpc, process.env.RPC_URL);
+  const batchStallTime = integer(process.env.RPC_BATCH_STALL_MS, "RPC_BATCH_STALL_MS", 0, 120000);
+  const provider = new JsonRpcProvider(process.env.RPC_URL, undefined, { batchStallTime });
   const app = new JsonRpcProvider(
-    new URL("/api/rpc", process.env.FRONTEND_URL).href,
+    new URL("/api/rpc", process.env.FRONTEND_URL).href, undefined, { batchStallTime },
   );
   try {
     if (indexed) {
@@ -121,7 +123,9 @@ async function main() {
       assert.equal(run.creatorAddress, seed.accounts[1]);
       assert.equal(run.traderAddress, seed.accounts[2]);
     }
-    for (const [index, record] of records.entries()) {
+    const width = integer(process.env.DEMO_RPC_READ_CONCURRENCY, "DEMO_RPC_READ_CONCURRENCY", 1, 16);
+    const verify = async (index: number) => {
+      const record = records[index];
       if (mixed) {
         const slot = indexedSlot(index, history, children);
         const address = await verifyLaunch(provider, manifest.contracts.factory, slot, record, seed.accounts[1], seed.accounts[2]);
@@ -188,6 +192,10 @@ async function main() {
         );
       }
     }
+    const indices = records.map((_, i) => i);
+    // The showcase parent needs the first two verified addresses.
+    await parallel(indices.slice(0, 2), width, verify);
+    await parallel(indices.slice(2), width, verify);
     const metadataFile = path.join(root, "metadata-check.json");
     if (fs.existsSync(metadataFile)) {
       const saved = JSON.parse(fs.readFileSync(metadataFile, "utf8"));

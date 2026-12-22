@@ -43,6 +43,8 @@ test("browser-origin requests survive Next's localhost normalization without tru
       params: [],
     }),
   });
+  assert.throws(()=>externalRequestOrigin(request), /Missing PUBLIC_APP_ORIGIN/);
+  environment.PUBLIC_APP_ORIGIN="http://127.0.0.1:3097";
   assert.equal(externalRequestOrigin(request), "http://127.0.0.1:3097");
   assert.doesNotThrow(() => checkOrigin(request));
   assert.equal(recordValue(await limitedJson(request)).method, "eth_chainId");

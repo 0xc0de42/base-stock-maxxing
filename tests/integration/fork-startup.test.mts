@@ -1,0 +1,239 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { readStockSupply } from "../../backend/src/catalog/cstockSupply.js";
+
+for (const args of [["backend/src/main.ts"], ["scripts/frontend.cts", "start"]]) {
+  for (const [endpoint, expected] of [
+    ["", "RPC_URL_MISSING"],
+    ["https://archive.invalid/private-path", "RPC_URL_INVALID"],
+  ] as const) {
+    test(args[0] + " exits before listening with " + expected, () => {
+      const child = spawnSync(process.execPath, ["--import", "./scripts/register.mjs", ...args], {
+        env: {
+          PATH: process.env.PATH,
+          RPC_URL: endpoint,
+          CATALOG_PORT: "39461",
+          PORT: "39462",
+          NEXT_TELEMETRY_DISABLED: "1",
+        },
+        encoding: "utf8",
+        timeout: 4000,
+      });
+      assert.doesNotMatch(child.stdout, /listening|Ready/i);
+      assert.equal(child.status, 1);
+      assert.ok(child.stderr.includes(expected));
+      assert.doesNotMatch(child.stderr, /private-path/);
+    });
+  }
+}
+
+test("supply reads use the local fork", async () => {
+  process.env.RPC_URL = "http://127.0.0.1:39463";
+  process.env.RPC_REQUEST_TIMEOUT_MS = "8000";
+  const calls: string[] = [];
+  await readStockSupply(async (url) => {
+    calls.push(String(url));
+    return new Response(null, { status: 503 });
+  }, Date.now);
+  assert.deepEqual(calls, [process.env.RPC_URL]);
+});
+
+test("indexed compose keeps archive access out of both servers", () => {
+  const files = [
+    "compose.yaml",
+    ...["vault", "base", "indexed", "preset"].map((n) => "docker/demo-" + n + ".compose.yaml"),
+  ];
+  const result = spawnSync(
+    "docker",
+    [
+      "compose",
+      "--env-file",
+      ".env.example",
+      ...files.flatMap((f) => ["-f", f]),
+      "config",
+      "--format",
+      "json",
+    ],
+    {
+      env: {
+        PATH: process.env.PATH,
+        HOME: process.env.HOME,
+        BASE_FORK_UPSTREAM_RPC_URL: "https://archive.invalid",
+      },
+      encoding: "utf8",
+    },
+  );
+  assert.equal(result.status, 0, result.stderr);
+  const config = JSON.parse(result.stdout);
+  for (const service of ["backend", "frontend"]) {
+    assert.doesNotMatch(JSON.stringify(config.services[service].environment), /archive.invalid/);
+  }
+});
+
+import { parseEnv } from "node:util";
+import { readFileSync } from "node:fs";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { createServer } from "node:http";
+import { runtimeConfig } from "../../packages/fusion-read/src/runtimeConfig.js";
+import { preflight } from "../../backend/src/startup.js";
+
+const { BASE_FORK_UPSTREAM_RPC_URL: archive, ...fixture } = parseEnv(readFileSync(".env.example", "utf8"));
+
+for (const role of ["backend", "frontend"] as const) {
+  test(role + " rejects missing fields, malformed values and competing endpoints", () => {
+    const good = runtimeConfig(role, fixture);
+    assert.equal(good.kind, "ok");
+    for (const field of Object.keys(good.value)) {
+      for (const invalid of [undefined, "", " "]) {
+        assert.equal(runtimeConfig(role, { ...fixture, [field]: invalid }).kind, "error", field);
+      }
+    }
+    for (const RPC_URL of [
+      "https://mainnet.base.org",
+      "http://127.0.0.1",
+      "http://user@127.0.0.1:8545",
+      "http://127.0.0.1:8545/api",
+      "http://127.0.0.1:8545?secret",
+      "http://localhost:8545",
+      "http://127.0.0.1:0",
+    ])
+      assert.equal(runtimeConfig(role, { ...fixture, RPC_URL }).kind, "error");
+    for (const key of [
+      "BASE_RPC_URL",
+      "LOCAL_BASE_RPC_URL",
+      "CSTOCKS_BASE_RPC_URL",
+      "CLANKER_BASE_RPC_URL",
+      "BASE_FORK_UPSTREAM_RPC_URL",
+    ])
+      assert.equal(runtimeConfig(role, { ...fixture, [key]: archive }).kind, "error");
+  });
+}
+
+test("both roles verify the local chain, pin, deployment and instance before serving", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "fork-check-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const hash = "0x" + "ab".repeat(32),
+    other = "0x" + "cd".repeat(32);
+  const env = {
+    ...fixture,
+    FUSION_BASE_FORK_FILE: join(root, "pin.json"),
+    FUSION_DEPLOYMENT_FILE: join(root, "manifest.json"),
+    FUSION_IDENTITY_DIRECTORY: root,
+    FUSION_HISTORY_FILE: join(root, "history.sqlite"),
+    RPC_URL: "",
+  };
+  await writeFile(
+    env.FUSION_BASE_FORK_FILE,
+    JSON.stringify({ chainId: 8453, blockHash: hash, blockNumber: 1 }),
+  );
+  await writeFile(
+    env.FUSION_DEPLOYMENT_FILE,
+    JSON.stringify({
+      schemaVersion: 1,
+      issuanceModel: "deposit",
+      executionVersion: 2,
+      chainId: 31337,
+      instance: hash,
+      receipts: [{ blockNumber: 2, blockHash: hash }],
+      deploymentBlock: 2,
+      settlementToken: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+      contracts: {
+        factory: "0x" + "1".repeat(40),
+        implementation: "0x" + "2".repeat(40),
+        executor: "0x" + "3".repeat(40),
+      },
+    }),
+  );
+  let fault = "";
+  const server = createServer(async (req, res) => {
+    let data = "";
+    for await (const chunk of req) data += chunk;
+    if (fault === "timeout") return;
+    if (fault === "redirect") {
+      assert.equal(req.url, "/");
+      res.writeHead(307, { location: "/forbidden" }).end();
+      return;
+    }
+    const { method, id, params } = JSON.parse(data);
+    const result =
+      method === "eth_chainId"
+        ? fault === "chain"
+          ? "0x2105"
+          : "0x7a69"
+        : method === "anvil_nodeInfo"
+          ? { forkConfig: { forkBlockNumber: 1 } }
+          : method === "eth_getBlockByNumber"
+            ? { number: params[0], hash: fault === params[0] ? other : hash }
+            : method === "anvil_metadata"
+              ? { instanceId: fault === "instance" ? other : hash }
+              : fault === "code"
+                ? "0x"
+                : "0x6000";
+    res.end(JSON.stringify({ jsonrpc: "2.0", id, result }));
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => {
+    server.close();
+    server.closeAllConnections();
+  });
+  const address = server.address();
+  assert(address && typeof address !== "string");
+  env.RPC_URL = "http://127.0.0.1:" + address.port;
+  for (const role of ["backend", "frontend"] as const) {
+    fault = "";
+    assert.equal((await preflight(role, env)).kind, "ok");
+    for (fault of ["redirect", "timeout"]) {
+      assert.deepEqual(await preflight(role, { ...env, RPC_REQUEST_TIMEOUT_MS: "100" }), {
+        kind: "error",
+        error: "RPC_UNREACHABLE",
+      });
+    }
+    for (fault of ["chain", "0x1", "0x2", "code", "instance"])
+      assert.deepEqual(await preflight(role, env), { kind: "error", error: "FORK_IDENTITY_MISMATCH" });
+  }
+});
+
+import { markets, stockFixture } from "../helpers/cstock-market.mjs";
+
+test("historical fork supply preserves zero and omits failed subcalls", async () => {
+  process.env.RPC_URL = "http://127.0.0.1:39463";
+  process.env.RPC_REQUEST_TIMEOUT_MS = "8000";
+  const stock = stockFixture();
+  stock.options.ageSeconds = 86_400;
+  stock.options.zeroSupply = 0;
+  stock.options.missingSupply = 1;
+  const result = await readStockSupply(stock.fetcher, Date.now);
+  assert.equal(result.kind, "ok");
+  assert.equal(result.value.raw.get(markets.pools[0].address.toLowerCase()), "0");
+  assert.equal(result.value.raw.has(markets.pools[1].address.toLowerCase()), false);
+  stock.options.chain = 8453;
+  assert.equal((await readStockSupply(stock.fetcher, Date.now)).kind, "error");
+});
+
+test("enabled modes require their inputs and disabled modes reject conflicting settings", () => {
+  for (const [role, overrides] of [
+    ["frontend", { PUBLIC_APP_ORIGIN: "http://localhost:3100" }],
+    ["frontend", { METADATA_PUBLISHING: "1" }],
+    ["frontend", { PINATA_JWT: "disabled" }],
+    ["frontend", { RPC_MAX_IN_FLIGHT: "0" }],
+    ["frontend", { PORT: "65536" }],
+    ["backend", { CLANKER_INDEX_ENABLED: "1" }],
+    ["backend", { FUSION_LOCAL_ROUTE_REGISTRATION: "1" }],
+    ["backend", { RPC_BATCH_STALL_MS: "-1" }],
+  ] as const) {
+    assert.equal(runtimeConfig(role, { ...fixture, ...overrides }).kind, "error");
+  }
+  assert.equal(runtimeConfig("backend", { ...fixture, RPC_BATCH_STALL_MS: "0" }).kind, "ok");
+  assert.equal(
+    runtimeConfig("backend", { ...fixture, CLANKER_INDEX_ENABLED: "1", CLANKER_INDEX_FILE: "/tmp/index" })
+      .kind,
+    "ok",
+  );
+  assert.equal(
+    runtimeConfig("frontend", { ...fixture, METADATA_PUBLISHING: "1", PINATA_JWT: "test" }).kind,
+    "ok",
+  );
+});

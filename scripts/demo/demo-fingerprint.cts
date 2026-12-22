@@ -7,9 +7,8 @@ import { balances } from "./funding.cts";
 (async () => {
   const root =
     process.env.DEMO_STATE_DIR || path.resolve(__dirname, "../../.demo-local");
-  const rpc = new JsonRpcProvider(
-    process.env.LOCAL_BASE_RPC_URL || "http://127.0.0.1:8545",
-  );
+  if (!process.env.RPC_URL) throw new Error("RPC_URL_MISSING");
+  const rpc = new JsonRpcProvider(process.env.RPC_URL);
   try {
     const hash = createHash("sha256");
     for (const file of [

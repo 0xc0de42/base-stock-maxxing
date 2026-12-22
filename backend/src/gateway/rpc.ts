@@ -1,0 +1,24 @@
+import { Transaction } from "ethers";
+import { err, ok, type Result } from "@fusion/catalog-contracts";
+import { parseReads, type RpcRequest } from "../../../packages/fusion-read/src/readRpc";
+import { z } from "zod";
+
+const signed = z.strictObject({
+  jsonrpc: z.literal("2.0"),
+  id: z.union([z.int(), z.string()]),
+  method: z.literal("eth_sendRawTransaction"),
+  params: z.tuple([z.string().regex(/^0x(?:[a-fA-F0-9]{2})+$/)]),
+});
+
+// Writes are single requests. Reject the entire batch if any member is not a read.
+export function gatewayCall(input: unknown, wallet: boolean): Result<RpcRequest, "INVALID_REQUEST"> {
+  const write = wallet && signed.safeParse(input);
+  if (!write || !write.success) return parseReads(input);
+  try {
+    const tx = Transaction.from(write.data.params[0]);
+    if (tx.chainId !== 31337n || !tx.isSigned() || !tx.from) return err("INVALID_REQUEST");
+    return ok({ body: JSON.stringify(write.data), ids: new Set([write.data.id]), batch: false });
+  } catch {
+    return err("INVALID_REQUEST");
+  }
+}

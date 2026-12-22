@@ -187,7 +187,7 @@ await forkCase(
       const displayed = review
         .locator("li")
         .filter({ hasText: child.review.draft.symbol })
-        .locator("span[title]");
+        .getByTitle(String(preview), { exact: true });
       await expect(displayed).toHaveAttribute("title", String(preview));
       await review.getByText("Contract call details", { exact: true }).click();
       const details = JSON.parse(await review.locator("pre").innerText());

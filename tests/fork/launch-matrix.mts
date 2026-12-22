@@ -1,3 +1,4 @@
+import { requiredEnv } from "../../scripts/lib/values.cts";
 /**
  * node --import ./scripts/register.mjs tests/fork/launch-matrix.mts [--execute [QATST QAPAIR QASTOCK QATEN]]
  * Read-only by default. --execute buys four new portfolios using QA wallet #11.
@@ -23,7 +24,7 @@ import { addressValue, arrayValue, bigintValue, recordValue, stringValue } from 
 const project = "fusion-demo-indexed-launchqa";
 const endpoint = "http://127.0.0.1:18566";
 const origin = "http://127.0.0.1:13021";
-assert.equal(new URL(process.env.LOCAL_BASE_RPC_URL ?? endpoint).href, endpoint + "/");
+assert.equal(new URL(requiredEnv("RPC_URL")).href, endpoint + "/");
 assert.equal(new URL(process.env.FRONTEND_URL ?? origin).href, origin + "/");
 const account = addressValue("0x71bE63f3384f5fb98995898A86B02Fb2426c5788");
 const execute = process.argv[2] === "--execute";

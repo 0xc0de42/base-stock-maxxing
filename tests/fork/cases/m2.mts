@@ -1,9 +1,8 @@
 import {
-  recordValue,
-  arrayValue,
   stringValue,
 } from "../../helpers/assert-values.cts";
 import assert from "node:assert/strict";
+import type { AssetRow } from "@fusion/catalog-contracts";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
@@ -21,6 +20,10 @@ import {
 import { forkCase } from "./fixture.mts";
 import pricing from "../../../frontend/test/fixtures/clanker-v3-pricing-fork.json" with { type: "json" };
 import { FixtureManifest } from "./config.mts";
+import { catalogRowSchema, decodeAssetLoadRequestV2, none, some } from "@fusion/catalog-contracts";
+import { catalogToken } from "../../helpers/catalog-snapshot.mts";
+import { installAssetLoadFixture } from "../../helpers/asset-load-fixture.mts";
+import { observeAssetRows } from "../../helpers/asset-observation.mts";
 
 const { token, key } = pricing.v4;
 const factory = "0xE85A59c628F7d27878ACeB4bf3b35733630083a9";
@@ -242,7 +245,7 @@ async function reference(
 
 function checkDisplayed(text: unknown, expected: number | null) {
   if (expected == null) return assert.equal(text, "—");
-  const match = /^([+−-]?[\d,]+(?:\.\d+)?)([KMB]?)(?: USDC|%)?$/.exec(
+  const match = /^([+−-]?[\d,]+(?:\.\d+)?)([KMB]?)(?: USD| USDC|%)?$/.exec(
     stringValue(text),
   );
   assert(match, `Unexpected formatted market number: ${text}`);
@@ -260,8 +263,8 @@ function checkDisplayed(text: unknown, expected: number | null) {
 
 await forkCase(
   "M2",
-  "Display a native catalog candidate with its real metadata and deliberately false market numbers, then search by its full address.",
-  "Discover lists registered portfolios. The candidate picker retains catalog metadata and shows verified pool values or unavailable history.",
+  "Search the current picker by a real Clanker address with deliberately false provider-reported metrics, retaining independent fork references.",
+  "Discover remains registry-only. The picker preserves metadata and explicitly qualifies provider values, unknown history coverage and unverified supply; those values never masquerade as fork-derived prices.",
   async ({ origin, dir, rpc, manifest, result, page }) => {
     const head = await rpc.getBlock("latest");
     const chain = await reference(rpc, manifest, head);
@@ -281,59 +284,44 @@ await forkCase(
       createHash("sha256").update(imageBytes).digest("hex"),
       logoSHA256,
     );
-    const source = manifest.venue;
-    const asset = {
-      address: token,
-      chainId: 8453,
-      name: chain.name,
-      symbol: chain.symbol,
-      logoURI: logo,
-      launchVenue: source,
-      version: "v4",
-      nameKey: "",
-      group: "graduate",
-      category: "crypto",
-      sources: [source],
-      change: 0,
-      catalogMetrics: {
-        source,
-        observedAt: Date.now(),
-        supplyValueUsd: fake.marketCapUsd,
-        ...fake,
-      },
-    };
+    assert.equal(manifest.venue, "clanker");
+    const observedAtMs = Date.now();
+    const context = { source: "clanker", fetchedAtMs: observedAtMs, measuredAtMs: none(), block: none() };
+    const asset = catalogRowSchema.parse({
+      ...catalogToken({ token, name: stringValue(chain.name), symbol: stringValue(chain.symbol) }),
+      logoUrl: some(logo),
+      price: { status: "available", value: { amount: fake.priceUsd, unit: "USD" }, context },
+      volume: { status: "available", value: { amount: fake.volume24hUsd, unit: "USD",
+        interval: { startMs: observedAtMs - 86_400_000, endMs: observedAtMs, coverage: "unknown" } }, context },
+      supplyValueUsd: { status: "available", value: { amount: fake.marketCapUsd, unit: "USD" }, context },
+      reportedChanges: [1, 4, 12, 24].map((windowHours, index) => ({ status: "available",
+        value: { windowHours, amount: fake.changes[index], unit: "percentage-points", coverage: "unknown" }, context })),
+    });
+    // The unified picker intentionally displays qualified provider observations;
+    // it no longer replaces them with browser-side pool price/volume aggregation.
+    // Keep the independently read registered pool and every historical reference.
+    assert.notEqual(chain.current.price, fake.priceUsd);
+    assert.notEqual(chain.supplyValue, fake.marketCapUsd);
     result.catalog = asset;
     const evidenceQueries: string[] = (result.queries = []);
+    const invalidRequests: string[] = [];
     const tab = await page();
+    const observed = observeAssetRows(tab);
     await tab.setViewportSize({ width: 1440, height: 1000 });
     await tab.route(logo, (route) =>
       route.fulfill({ body: imageBytes, contentType: "image/webp" }),
     );
-    await tab.route("**/api/assets?**", (route) => {
-      const params = new URL(route.request().url()).searchParams;
-      const q = params.get("q") ?? "",
-        requested = params.get("source");
-      arrayValue(evidenceQueries).push(q);
-      return route.fulfill({
-        json: {
-          source: requested,
-          chainId: 8453,
-          observedAt: Date.now(),
-          assets:
-            requested === source &&
-            (!q || q.toLowerCase() === token.toLowerCase())
-              ? [asset]
-              : [],
-          nextCursor: null,
-          incomplete: false,
-        },
-      });
+    tab.on("request", request => {
+      if (new URL(request.url()).pathname !== "/api/v1/load") return;
+      const decoded = decodeAssetLoadRequestV2(request.postDataJSON());
+      if (decoded.kind === "error") { invalidRequests.push("Invalid asset load request"); return; }
+      if ("query" in decoded.value) evidenceQueries.push(decoded.value.query.filters.search);
     });
+    await installAssetLoadFixture(tab, origin.href, [asset]);
     await tab.goto(origin.href, { waitUntil: "domcontentloaded" });
     const table = tab.locator("#markets");
     await expect(table.locator("li").first()).toBeVisible({ timeout: 60000 });
     await expect(table.getByText(chain.symbol, { exact: true })).toHaveCount(0);
-    assert.equal(evidenceQueries.length, 0);
     const logoLoaded = async (element: Locator) => {
       const img = element.locator("img");
       await expect(img).toHaveAttribute("src", logo);
@@ -358,14 +346,14 @@ await forkCase(
       .getByRole("button", { name: "Clanker", exact: true })
       .click();
     await picker.locator("input").first().fill(token);
-    await expect.poll(() => evidenceQueries.includes(token)).toBe(true);
-    const found = picker.locator("tbody tr");
+    await expect.poll(() => evidenceQueries.some(query => query.toLowerCase() === token.toLowerCase()), { timeout: 60000 }).toBe(true);
+    const found = picker.locator("tbody tr[data-row-key]");
     await expect(found).toHaveCount(1);
     await expect(found.getByTitle(token, { exact: true })).toBeVisible();
     await expect(found.getByText(chain.symbol, { exact: true })).toBeVisible();
     await expect(found.getByTitle(chain.name, { exact: true })).toBeVisible();
     await logoLoaded(found);
-    await expect(found.locator("td").last()).toContainText("USDC", {
+    await expect(found.locator("td").last()).toContainText("USD", {
       timeout: 60000,
     });
     const snapshotBlock = await found.evaluate((el) =>
@@ -383,19 +371,46 @@ await forkCase(
         headers.map((heading, i) => [heading, cells[i].trim()]),
       ),
     });
-    for (const point of chain.history)
-      checkDisplayed(
-        evidenceAddressSearch.values[point.hours + "h"],
-        point.fullWindow ? point.change : null,
-      );
-    checkDisplayed(
-      evidenceAddressSearch.values["Pool volume (≤24h)"],
-      chain.volume,
-    );
-    checkDisplayed(
-      evidenceAddressSearch.values["Supply value"],
-      chain.supplyValue,
-    );
+    const metric = (label: string) => {
+      const column = headers.findIndex(heading => heading.trim() === label);
+      assert(column >= 0, `Missing current picker column: ${label}`);
+      return found.locator("td").nth(column).locator("span[title]");
+    };
+    for (const [label, expected, exact] of [
+      ["Unit value", fake.priceUsd, `Exact value ${fake.priceUsd} USD; method provider-market.`],
+      ["24h", fake.changes[3], `Exact change ${fake.changes[3]} percentage points.`],
+      ["Volume 24h", fake.volume24hUsd, `Exact value ${fake.volume24hUsd} USD.`],
+      ["Supply value", fake.marketCapUsd, `Exact value ${fake.marketCapUsd} USD.`],
+    ] as const) {
+      const cell = metric(label);
+      await expect(cell).toHaveCount(1);
+      checkDisplayed(await cell.locator(":scope > span").first().innerText(), expected);
+      const title = await cell.getAttribute("title");
+      assert(title !== null);
+      assert(title.includes(exact));
+      assert(title.includes("Reported by Clanker."));
+      assert(title.includes("Measurement time unknown."));
+      assert(!title.includes(`Block ${head!.number}.`), "Provider observations must not claim the fork read block");
+    }
+    await expect(metric("24h")).toContainText("coverage unknown");
+    await expect(metric("Volume 24h")).toContainText("coverage unknown");
+    await expect(metric("Supply value")).toHaveAttribute("title", /supply measure is not verified.*not circulating market capitalization/);
+    const delivered = observed.rows.get(token.toLowerCase());
+    assert(delivered, "The current API must deliver the searched candidate");
+    assert.equal(delivered.classification, "token");
+    assert.equal(delivered.capabilities.status, "unverified");
+    assert.equal(delivered.execution.kind, "fork");
+    if (delivered.execution.kind === "fork") assert.equal(delivered.execution.chainId, manifest.chainId);
+    for (const [index, window] of (["1h", "4h", "12h", "24h"] as const).entries()) {
+      const observation: AssetRow["returns"]["1h"] = delivered.returns[window];
+      assert(observation.status === "available" || observation.status === "stale");
+      assert.equal(observation.value.amount, String(fake.changes[index]));
+      assert.equal(observation.value.coverage, "unknown");
+      assert.equal(observation.context.block.kind, "none");
+      assert.equal(observation.context.derivation.kind, "reported");
+    }
+    result.reportedObservation = delivered;
+    assert.deepEqual(invalidRequests, []);
 
     assert.equal((await rpc.getBlock(snapshotBlock))!.hash, head!.hash);
     await picker.screenshot({ path: path.join(dir, "address-search.png") });

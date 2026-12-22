@@ -21,3 +21,8 @@ local-test-deployment.json
 
 # Historical investigations are not runtime inputs.
 tests/archive/
+
+# Infrastructure and its local credentials/state are not application build inputs.
+infra/
+deploy/env/**/*.env
+backend/dist

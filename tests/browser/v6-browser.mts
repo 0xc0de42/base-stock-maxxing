@@ -1,5 +1,5 @@
 /**
- * DISPOSABLE_VAULT_FORK=1 LOCAL_BASE_RPC_URL=http://127.0.0.1:18546 \
+ * DISPOSABLE_VAULT_FORK=1 RPC_URL=http://127.0.0.1:18546 \
  * FUSION_BASE_FORK_FILE=test-results/v6-browser/base-pin.json \
  * node --import ./scripts/register.mjs tests/browser/v6-browser.mts [--review-only]
  *

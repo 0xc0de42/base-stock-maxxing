@@ -5,12 +5,12 @@ import { poolPurchase } from "./pool-purchase.mts";
 import assert from "node:assert/strict";
 import path from "node:path";
 import { expect } from "@playwright/test";
+import { exactAmount } from "../../helpers/browser-amount.mts";
 import {
   Addressable,
   Contract,
   formatUnits,
   getAddress,
-  parseUnits,
 } from "ethers";
 import vaultAbi from "../../../frontend/src/fusion/live/abis/FusionVault.json" with { type: "json" };
 import { installWallet } from "./browser-wallet.mts";
@@ -211,16 +211,13 @@ await forkCase(
         name: "Confirm transaction",
       });
       await expect(confirm).toBeEnabled({ timeout: 60000 });
-      const [amount, symbol] = (
-        await action
-          .getByText("Expected settlement amount", { exact: true })
-          .locator("..")
-          .locator("p")
-          .last()
-          .innerText()
-      ).split(" ");
-      assert.equal(symbol, "USDC");
-      assert.equal(parseUnits(amount.replaceAll(",", ""), 6), simulated);
+      const settlement = await exactAmount(
+        action.getByText("Expected settlement amount", { exact: true }).locator(".."),
+        "USDC",
+        6,
+      );
+      assert.equal(settlement.raw, simulated);
+      result.reviewSettlement = settlement;
       await action.getByText("Contract call details", { exact: true }).click();
       const review = (result.review = JSON.parse(
         await action.locator("pre").innerText(),

@@ -1,3 +1,4 @@
+import { requiredEnv } from "../../scripts/lib/values.cts";
 import { registeredMarket } from "../helpers/registered-market.mts";
 import { installAssetLoadFixture } from "../helpers/asset-load-fixture.mts";
 import { catalogQuery, catalogToken, fulfillCatalog } from "../helpers/catalog-snapshot.mts";
@@ -18,7 +19,7 @@ import { WalletListener } from "../helpers/browser-globals.js";
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const origin = new URL(process.env.FRONTEND_URL || "http://127.0.0.1:3228");
 const endpoint = new URL(
-  process.env.LOCAL_BASE_RPC_URL || "http://127.0.0.1:21886",
+  requiredEnv("RPC_URL"),
 );
 for (const u of [origin, endpoint])
   assert.equal(u.href, `http://127.0.0.1:${u.port}/`);

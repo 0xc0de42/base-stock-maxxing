@@ -8,6 +8,7 @@
     "core.test",
     "deployment-choice.test",
     "fee-mechanisms.test",
+    "fork-observation.test",
     "index-basket-eligibility.test",
     "live-basket-eligibility.test",
     "live-basket-routes.test",
@@ -46,6 +47,7 @@
     "local-approval-repair.test",
     "navigation.test",
     "nested-interface.test",
+    "preview-runtime.test",
     "v6-concurrency.test",
     "v6-receipt-nonce.test",
     "vault-fees.test"
@@ -103,6 +105,13 @@
     {
       "file": "asset-data.test",
       "name": "asset client rejects malformed responses, oversized lookups, cancellation and source outages",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "asset-data.test",
+      "name": "asset reads keep the signed-in Preview session on the same origin",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -495,6 +504,41 @@
     {
       "file": "fee-mechanisms.test",
       "name": "V6 preserves a work in progress but malformed draft fees cannot fall back to launch defaults",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "fork-observation.test",
+      "name": "fork amount evidence rejects false zero and invalid sub-unit bounds",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "fork-observation.test",
+      "name": "fork amount evidence rejects mismatched units and unsupported precision",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "fork-observation.test",
+      "name": "fork amount evidence retains raw precision without accepting display overstatement",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "fork-observation.test",
+      "name": "fork observation preserves rendered receipt evidence across late immutable snapshot replies",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "fork-observation.test",
+      "name": "fork observation rejects stale, removed and noncanonical Discover evidence",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -914,6 +958,13 @@
     },
     {
       "file": "live-common.test",
+      "name": "receipt recovery notifies the submitting tab and restores only scoped journal-verified terminal activity",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-common.test",
       "name": "registry queues overlapping snapshots, bounds ranges and filters future events",
       "nesting": 0,
       "skip": false,
@@ -1236,6 +1287,34 @@
     },
     {
       "file": "live-index-sizing.test",
+      "name": "direct seeding stops before signing on a reorg or an outstanding wallet transaction",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index-sizing.test",
+      "name": "funded creation uses exact-output pricing without the round-trip preview and rejects edited authorizations",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index-sizing.test",
+      "name": "funded resizing leaves room for rounding without loosening the cap",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index-sizing.test",
+      "name": "funded review returns the simulated call and gas bound without sending a transaction",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index-sizing.test",
       "name": "MUI fails during child sizing with a direct stock or a second leaf",
       "nesting": 0,
       "skip": false,
@@ -1356,6 +1435,13 @@
     {
       "file": "live-index.test",
       "name": "execution rejects a changed wallet session before any provider or signer action",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index.test",
+      "name": "fee deposit sizing reuses one market snapshot while repricing smaller share amounts",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -2098,6 +2184,34 @@
     {
       "file": "nested-interface.test",
       "name": "token tab, changed weight, search and fork cannot reuse basket results",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "preview-runtime.test",
+      "name": "preview detail links accept only the explicit sample portfolio scope",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "preview-runtime.test",
+      "name": "preview loads fixed populated data without fetching or exposing a wallet provider",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "preview-runtime.test",
+      "name": "preview refuses every portfolio mutation and wallet switch before executing a step",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "preview-runtime.test",
+      "name": "preview snapshots isolate caller mutations and honour an aborted load",
       "nesting": 0,
       "skip": false,
       "todo": false

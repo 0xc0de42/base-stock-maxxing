@@ -516,6 +516,55 @@ test("original entry reload reconciles only scoped pending hashes, preserving un
   );
 });
 
+test("receipt recovery notifies the submitting tab and restores only scoped journal-verified terminal activity", t => {
+  const { activityKey, upsertActivity, recoveredActivity, subscribeActivity } = bundled("activity");
+  const data = new Map<string, string>();
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: {
+    getItem: (key: string) => data.get(key) ?? null,
+    setItem: (key: string, value: string) => data.set(key, value),
+  } });
+  t.after(() => previous ? Object.defineProperty(globalThis, "localStorage", previous) : Reflect.deleteProperty(globalThis, "localStorage"));
+  const scope = activityKey("original-wallet-and-fork"), other = activityKey("different-wallet-or-fork");
+  const hash = id("interrupted-quick-buy"), replacement = id("replaced-quick-buy"), marketToken = address(4);
+  const pending = { hash, kind: "depositQuote", status: "pending" as const, at: 1, marketToken };
+  const observed: Array<[string, string | undefined]> = [];
+  const unsubscribe = subscribeActivity(key => observed.push([key, recoveredActivity(key, hash)?.status]));
+  t.after(unsubscribe);
+  upsertActivity(scope, pending);
+  assert.equal(recoveredActivity(scope, hash), undefined);
+  upsertActivity(scope, { ...pending, status: "confirmed", block: 102 });
+  assert.equal(recoveredActivity(scope, hash), undefined, "Untracked presentation history is not canonical receipt evidence");
+  upsertActivity(other, { ...pending, status: "confirmed", block: 102, tracked: true });
+  assert.equal(recoveredActivity(scope, hash), undefined, "A different wallet or fork cannot resolve the original alert");
+  upsertActivity(scope, { ...pending, status: "confirmed", block: 102, tracked: true });
+  const recovered = recoveredActivity(scope, hash);
+  assert.equal(recovered?.status, "confirmed");
+  assert.equal(recovered?.hash, hash);
+  assert.equal(recovered?.block, 102);
+  assert.equal(recovered?.marketToken, marketToken);
+  assert.deepEqual(observed.at(-1), [scope, "confirmed"], "Subscribers observe the persisted receipt in the same tab");
+  const count = observed.length;
+  upsertActivity(scope, pending);
+  assert.equal(observed.length, count, "A stale callback cannot replace or repeat the canonical result");
+  assert.equal(recoveredActivity(scope, hash)?.status, "confirmed");
+  for (const status of ["pending", "mined", "reorged"] as const) {
+    upsertActivity(scope, { ...pending, status, block: 102, tracked: true });
+    assert.equal(recoveredActivity(scope, hash), undefined, "Unresolved or reorganized receipts cannot restore success");
+  }
+  upsertActivity(scope, { ...pending, status: "confirmed", tracked: true });
+  assert.equal(recoveredActivity(scope, hash), undefined, "A terminal label without a verified block is insufficient");
+  for (const status of ["reverted", "replaced", "cancelled", "confirmed"] as const) {
+    upsertActivity(scope, { ...pending, hash: replacement, status, block: 103, tracked: true }, hash);
+    assert.equal(recoveredActivity(scope, hash)?.hash, replacement);
+    assert.equal(recoveredActivity(scope, hash)?.status, status, "Recovery preserves the actual terminal outcome");
+  }
+  unsubscribe();
+  const stopped = observed.length;
+  upsertActivity(scope, { ...pending, status: "confirmed", block: 104, tracked: true });
+  assert.equal(observed.length, stopped);
+});
+
 test("wallet activity imports only provable legacy hashes and renews pending guards across local fork resets", async t => {
   const { activityKey, legacyActivityKey, readActivity, loadActivityKeys, quickBuyScope, upsertActivity } = bundled("activity");
   const { asAddress } = bundled("units");

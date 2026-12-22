@@ -56,3 +56,8 @@ export const additionalSeedWallets = [
   "0xe716a4894a5558140c3E3FdE2772AE71A69aAB9e",
   "0x0cdf9fa9934aC2F8615d2ccD2b65A9968a275C1b",
 ].map(address => ({ address, usdc: assets.USDC.amount, usdt: assets.USDT.amount, eth: "100", weth: "10" } as const));
+
+/** Personal wallet allocation is a local DEV convenience, never a staging fixture. */
+export function additionalWalletsFor(env: NodeJS.ProcessEnv = process.env) {
+  return env.ENV === "DEV" ? additionalSeedWallets : [];
+}

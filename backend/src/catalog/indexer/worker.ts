@@ -1,3 +1,4 @@
+import type { StageMaintenance } from "../maintenance";
 import { indexedFork } from "../../assets/indexedFork";
 import { err, hashSchema, ok } from "@fusion/catalog-contracts";
 import type { BlockRange, ClankerIndex, ClankerLaunch, IndexError, IndexResult } from "./contract";
@@ -35,7 +36,7 @@ export function createClankerScanner(index: ClankerIndex,rpc: BaseRpc,now: () =>
     if (checked.kind === "error") return checked;
     const head = await rpc.readBlock("latest");
     if (head.kind === "error") return head;
-    target = head.value.number;
+    target = Math.min(head.value.number,indexedFork.number);
     for (;;) {
       const last = index.latest();
       if (last.kind === "error") return last;
@@ -43,7 +44,7 @@ export function createClankerScanner(index: ClankerIndex,rpc: BaseRpc,now: () =>
       const checkpoint = last.value.value;
       // A lagging node is insufficient evidence for deleting a previously indexed range.
       if (checkpoint.to > target) return err({code:"RPC_FAILURE"});
-      const canonical = checkpoint.to === target ? head : await rpc.readBlock(checkpoint.to);
+      const canonical = checkpoint.to === head.value.number ? head : await rpc.readBlock(checkpoint.to);
       if (canonical.kind === "error") return canonical;
       if (canonical.value.hash === checkpoint.hash) break;
       const removed = index.rewind(checkpoint.from);
@@ -99,7 +100,7 @@ export function createClankerScanner(index: ClankerIndex,rpc: BaseRpc,now: () =>
 /** Only one scan can be in flight. Alternate the head, fork vicinity and historical
  * coverage. A forward tail cannot starve historical reads on range-capped providers. */
 export function startClankerWorker(index: ClankerIndex,url: string,onError: (error: IndexError) => void,
-  priorityBlock = indexedFork.number): { stop(): Promise<void> } {
+  priorityBlock = indexedFork.number, maintenance?: StageMaintenance): { stop(): Promise<void> } {
   const scan = createClankerScanner(index,baseRpc(url));
   let stopped = false, iteration = 0, delay = 1000;
   let timer: NodeJS.Timeout | undefined;
@@ -116,12 +117,18 @@ export function startClankerWorker(index: ClankerIndex,url: string,onError: (err
     } else {
       delay = result.value.advanced ? 1_000 : 10_000;
     }
-    timer = setTimeout(run,delay);
+    schedule(maintenance ? Math.max(delay, 15_000) : delay);
+  }
+  function schedule(ms: number) {
+    if (stopped) return;
+    timer = setTimeout(run,ms);
     timer.unref();
   }
   function run() {
-    active = tick().catch(() => { onError({ code:"UNEXPECTED" }); });
+    active = (maintenance ? maintenance.tryRun(tick).then(ran => { if (!ran) schedule(3_000); }) : tick())
+      .catch(() => { onError({ code:"UNEXPECTED" }); schedule(30_000); });
   }
-  run();
+  if (maintenance) schedule(10_000);
+  else run();
   return { async stop() { stopped = true; clearTimeout(timer); await active; } };
 }

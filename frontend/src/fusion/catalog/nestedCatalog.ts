@@ -42,7 +42,7 @@ export async function requestCatalogPage(page: CatalogPage, signal: AbortSignal,
   try {
     const response = await fetcher("/api/v1/nested/catalog", {
       method: "POST", headers: { "content-type": "application/json" }, body,
-      cache: "no-store", redirect: "error", credentials: "omit", signal: AbortSignal.any([signal, timeout]),
+      cache: "no-store", redirect: "error", credentials: "same-origin", signal: AbortSignal.any([signal, timeout]),
     });
     if (!response.ok) return err({ code: response.status === 409 ? "STALE_DRAFT" :
       response.status === 400 ? "INVALID_QUERY" : "UNAVAILABLE" });

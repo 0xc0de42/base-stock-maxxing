@@ -1,0 +1,111 @@
+name: PR frontend preview
+
+on:
+  workflow_call:
+    secrets:
+      VERCEL_TOKEN:
+        required: true
+    outputs:
+      preview_url:
+        description: Immutable URL of the verified frontend-only PR preview
+        value: ${{ jobs.publish.outputs.preview_url }}
+      preview_id:
+        description: Verified Vercel deployment identifier
+        value: ${{ jobs.publish.outputs.preview_id }}
+      source_sha:
+        description: Tested PR merge commit
+        value: ${{ jobs.publish.outputs.source_sha }}
+
+permissions:
+  contents: read
+
+env:
+  ENV: PREVIEW
+
+jobs:
+  build:
+    name: Build and verify fixture frontend
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            frontend/package-lock.json
+      - name: Install locked frontend tooling
+        run: |
+          npm ci
+          npm --prefix frontend ci
+          npx --no-install playwright install --with-deps chromium
+      - name: Build the tested merge commit and check desktop and mobile without application services
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          node --import ./scripts/register.mjs scripts/ci/preview-build.mts \
+            "$RUNNER_TEMP/fusion-preview-artifact" "$RUNNER_TEMP/fusion-preview-evidence"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: preview-static-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/fusion-preview-artifact/
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: always()
+        with:
+          name: preview-browser-evidence-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/fusion-preview-evidence/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  publish:
+    name: Publish verified fixture frontend
+    needs: build
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
+    outputs:
+      preview_url: ${{ steps.publish.outputs.preview_url }}
+      preview_id: ${{ steps.publish.outputs.preview_id }}
+      source_sha: ${{ steps.publish.outputs.source_sha }}
+    steps:
+      # This direct path is limited to reviewed same-repository PRs. External forks
+      # never receive vendor credentials. Artifact JavaScript is not executed here.
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - name: Install publication tooling before obtaining vendor credentials
+        run: |
+          npm ci
+          npm install --global --no-audit --no-fund vercel@69.6.0
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
+        with:
+          name: preview-static-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/fusion-preview-artifact
+      - name: Validate, publish and compare the exact tested static files
+        id: publish
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: team_zlrJWICwg8sZmHkIMwlk5hKt
+          VERCEL_PROJECT_ID: prj_6tdL8I7iKYXqXnfEOxu42k1k0SWp
+        run: |
+          set +x
+          unset DEBUG VERCEL_TELEMETRY_DEBUG
+          node --import ./scripts/register.mjs scripts/ci/preview-publish.mts "$RUNNER_TEMP/fusion-preview-artifact"

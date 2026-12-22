@@ -9,32 +9,21 @@ export type DeploymentFileError = {
   message: string;
 };
 
-function missing(error: unknown): boolean {
-  return error instanceof Error && "code" in error && error.code === "ENOENT";
-}
-
 /** Node-only file selection for both services. A standalone index is complete.
  * For native files, compare the runtime fields of both indexes after validation
  * and checksum normalization. Keep the original input for each service's decoder. */
 export async function readDeploymentFiles(
   explicit: string | undefined,
-  defaultDirectory: string,
+  companion: string | undefined,
 ): Promise<Result<object, DeploymentFileError>> {
-  if (explicit !== undefined && !path.isAbsolute(explicit)) {
-    return err({ code: "DEPLOYMENT_INVALID", message: "FUSION_DEPLOYMENT_FILE must be absolute." });
+  if (!explicit || !path.isAbsolute(explicit) || (companion !== undefined && !path.isAbsolute(companion))) {
+    return err({code:"DEPLOYMENT_INVALID",message:"Deployment file paths must be absolute."});
   }
-  const file = explicit ?? path.join(defaultDirectory, "deployment.json");
   let raw: string;
   try {
-    raw = await readFile(file, "utf8");
-  } catch (error) {
-    if (explicit) return err({ code: "DEPLOYMENT_UNAVAILABLE", message: "Configured deployment file is unavailable." });
-    if (!missing(error)) return err({ code: "DEPLOYMENT_UNAVAILABLE", message: "Deployment configuration is unreadable." });
-    try {
-      raw = await readFile(path.join(defaultDirectory, "deployments.json"), "utf8");
-    } catch {
-      return err({ code: "DEPLOYMENT_UNAVAILABLE", message: "Deployment is not configured. Import a confirmed deployment." });
-    }
+    raw = await readFile(explicit,"utf8");
+  } catch {
+    return err({code:"DEPLOYMENT_UNAVAILABLE",message:"Configured deployment file is unavailable."});
   }
   let active: unknown;
   try {
@@ -48,10 +37,12 @@ export async function readDeploymentFiles(
   if ("issuanceModel" in active) return ok(active);
 
   let sibling: unknown;
-  try {
-    sibling = JSON.parse(await readFile(path.join(path.dirname(file), "index-deployment.json"), "utf8"));
-  } catch (error) {
-    if (!missing(error)) return err({ code: "DEPLOYMENT_INVALID", message: "Cannot read a valid index-deployment.json." });
+  if (companion !== undefined) {
+    try {
+      sibling = JSON.parse(await readFile(companion,"utf8"));
+    } catch {
+      return err({code:"DEPLOYMENT_INVALID",message:"Cannot read a valid index-deployment.json."});
+    }
   }
   try {
     const embedded = "indexDeployment" in active ? parseIndexDeployment(active.indexDeployment) : undefined;

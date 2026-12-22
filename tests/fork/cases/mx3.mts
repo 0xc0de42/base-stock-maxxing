@@ -4,7 +4,7 @@ import { present } from "../../../scripts/lib/values.cts";
 import assert from "node:assert/strict";
 import path from "node:path";
 import { expect } from "@playwright/test";
-import { parseUnits } from "ethers";
+import { exactAmount } from "../../helpers/browser-amount.mts";
 import { forkCase } from "./fixture.mts";
 import { launchFixture } from "./launch.mts";
 import {
@@ -70,10 +70,8 @@ await forkCase(
     const childRow = vaultPanel
       .getByRole("listitem")
       .filter({ hasText: await backed.symbol() });
-    const displayed = (await childRow.locator("span").innerText())
-      .replaceAll(",", "")
-      .split(" ");
-    assert.equal(parseUnits(displayed[0], 6), expectedQuote);
+    const displayed = await exactAmount(childRow, "USDC", 6);
+    assert.equal(displayed.raw, expectedQuote);
     await vaultPanel.screenshot({
       path: path.join(qa.dir, "recursive-backing.png"),
     });

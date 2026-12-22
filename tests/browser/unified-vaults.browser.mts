@@ -1,3 +1,4 @@
+import { requiredEnv } from "../../scripts/lib/values.cts";
 /** Read-only check for the local seeded v5 demo and its earlier deposit registry. */
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
@@ -13,7 +14,7 @@ import { browserPage } from "../helpers/browser-runtime.cts";
 import { recordValue, stringValue } from "../helpers/assert-values.cts";
 
 const origin = new URL(process.env.FRONTEND_URL ?? "http://127.0.0.1:3000");
-const endpoint = new URL(process.env.LOCAL_BASE_RPC_URL ?? "http://127.0.0.1:8545");
+const endpoint = new URL(requiredEnv("RPC_URL"));
 for (const url of [origin, endpoint]) assert.equal(url.href, `http://127.0.0.1:${url.port}/`);
 const app = origin.origin;
 const directory = process.env.EVIDENCE_DIR ?? "test-results/clanker-vault/unified";

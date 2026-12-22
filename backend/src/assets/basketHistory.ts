@@ -1,5 +1,3 @@
-import { homedir } from "node:os";
-import { join } from "node:path";
 import { formatUnits, type JsonRpcProvider } from "ethers";
 import { z } from "zod";
 import { hashSchema, none, some, type AssetRow, type BasketHistory } from "@fusion/catalog-contracts";
@@ -111,8 +109,8 @@ export async function projectBasketHistory(collection: FusionCollection, manifes
   provider: JsonRpcProvider, env: NodeJS.ProcessEnv): Promise<FusionCollection> {
   if (manifest.executionVersion !== 6 || manifest.chainId !== 31337) return collection;
   const deployments = depositFactories(manifest);
-  const file = env.FUSION_HISTORY_FILE ?? (env.CLANKER_INDEX_FILE && env.CLANKER_INDEX_FILE !== ":memory:"
-    ? env.CLANKER_INDEX_FILE + ".history.sqlite" : join(homedir(),".fusion-history.sqlite"));
+  const file = env.FUSION_HISTORY_FILE;
+  if (!file) return collection;
   const identity = z.object({ chainId:z.literal(31337),instanceId:hashSchema });
   try {
     const before = identity.safeParse(await provider.send("anvil_metadata",[]));

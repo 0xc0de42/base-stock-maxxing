@@ -31,7 +31,7 @@ const compilation = build({
     },
   ],
 });
-async function fixture(t: test.TestContext) {
+async function fixture(t: test.TestContext, changedHead = false) {
   const state = fs.mkdtempSync(path.join(os.tmpdir(), "fusion journal "));
   t.after(() => fs.rmSync(state, { recursive: true, force: true }));
   const data = structuredClone(frozen);
@@ -68,12 +68,20 @@ async function fixture(t: test.TestContext) {
       calls.push("destroy");
     }
   }
+  const routes: string[] = [];
   class IndexClient {
     async block() {
       return data.head;
     }
     async validate() {}
-    async route() {}
+    async route(asset: string, block: unknown) {
+      assert.deepEqual(block, data.head);
+      routes.push(asset.toLowerCase());
+    }
+    async unchanged(block: unknown) {
+      assert.deepEqual(block, data.head);
+      if (changedHead) throw new Error("Preflight block changed");
+    }
     async prepareCreate() {
       calls.push("create");
       throw new Error("Unexpected creation");
@@ -103,6 +111,7 @@ async function fixture(t: test.TestContext) {
   );
   return {
     state,
+    routes,
     calls,
     blocks,
     run: () =>
@@ -113,7 +122,7 @@ async function fixture(t: test.TestContext) {
         },
         new URL("http://127.0.0.1:13001"),
         new URL("http://127.0.0.1:18546"),
-        { state, history: 2, live: 0 },
+        { state, workflow: "e2e", history: 2, live: 0, readConcurrency: 2, batchStallMs: 1 },
       ),
   };
 }
@@ -125,6 +134,16 @@ function snapshot(state: string) {
       .map((name) => [name, fs.readFileSync(path.join(state, name), "utf8")]),
   );
 }
+test("fresh route checks use distinct assets and reject a changed head before journaling or signing", async (t) => {
+  const f = await fixture(t, true);
+  for (const name of fs.readdirSync(f.state))
+    fs.unlinkSync(path.join(f.state, name));
+  await assert.rejects(f.run(), /Preflight block changed/);
+  assert(f.routes.length > 1);
+  assert.equal(new Set(f.routes).size, f.routes.length);
+  assert.deepEqual(snapshot(f.state), {});
+  assert(!f.calls.some((call) => ["write", "create", "deposit"].includes(call)));
+});
 test("version-one completed population journals resume without transactions or changing stored decimal strings", async (t) => {
   const f = await fixture(t),
     before = snapshot(f.state);

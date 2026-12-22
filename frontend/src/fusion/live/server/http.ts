@@ -6,15 +6,7 @@ export function externalRequestOrigin(request: Request): string {
     if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.pathname !== "/" || url.search || url.hash) throw new Error("Invalid PUBLIC_APP_ORIGIN configuration.");
     return url.origin;
   }
-  // Next may normalize request.url to localhost. Host retains the requested authority.
-  // A reverse proxy that rewrites Host should set PUBLIC_APP_ORIGIN explicitly.
-  const internal = new URL(request.url);
-  const host = request.headers.get("host") || internal.host;
-  if (!/^(?:\[[0-9a-f:]+\]|[a-z0-9.-]+)(?::[0-9]{1,5})?$/i.test(host)) throw new Error("Invalid request host.");
-  const forwardedProtocol = request.headers.get("x-forwarded-proto");
-  const protocol = forwardedProtocol === "https" ? "https:" : forwardedProtocol === "http" ? "http:" : internal.protocol;
-  if (!["http:", "https:"].includes(protocol)) throw new Error("Unsupported request protocol.");
-  return new URL(`${protocol}//${host}`).origin;
+  throw new Error("Missing PUBLIC_APP_ORIGIN configuration.");
 }
 
 export function checkOrigin(request: Request): void {

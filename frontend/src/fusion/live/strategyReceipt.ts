@@ -1,4 +1,4 @@
-import { Contract, Interface, ZeroAddress, type AbstractProvider, type TransactionReceipt } from "ethers";
+import { Contract, Interface, ZeroAddress, type AbstractProvider, type Log, type TransactionReceipt } from "ethers";
 import type { StrategyDeployment } from "../../../../packages/fusion-read/src/indexDeployment";
 import { ALLOCATOR_ABI, INDEX_ERC20_ABI, STRATEGY_FACTORY_ABI, STRATEGY_VAULT_ABI } from "../index/abi";
 import { strategyFeeQuote } from "../index/feePolicy";
@@ -16,10 +16,13 @@ const escrowAbi = [
   "function owed(address,address) view returns(uint256)", "function totalOwed() view returns(uint256)",
 ];
 
+export type SeedBatch = true | ((token: string, topic: string) => Promise<Log[]>);
+
 interface Context {
   provider: AbstractProvider;
   manifest: StrategyDeployment;
   receipt: TransactionReceipt;
+  seedBatch?: SeedBatch;
 }
 type Purchase = { kind: "create"; weights: readonly bigint[]; limit: bigint }
   | { kind: "deposit" | "redeem"; limit: bigint };
@@ -47,6 +50,31 @@ function transferred(receipt: TransactionReceipt, token: Address, from: string, 
 async function delta(block: number, read: (at: { blockTag: number }) => Promise<bigint>, created = false): Promise<bigint> {
   const [before, after] = await Promise.all([created ? 0n : read({ blockTag: block - 1 }), read({ blockTag: block })]);
   return after - before;
+}
+
+// The seed runner can include multiple disjoint vaults for one holder in a
+// block. Reconcile the entire holder balance and isolate this receipt by hash.
+async function holderChangeAtBlock(context: Context, holder: Address, usdc: Contract) {
+  const { receipt, provider, manifest } = context;
+  const block = receipt.blockNumber;
+  const change = await delta(block, tag => usdc.balanceOf(holder, tag));
+  if (!context.seedBatch || manifest.chainId !== 31337) return change;
+  const topic = transfers.getEvent("Transfer")?.topicHash;
+  if (!topic) throw new Error("Missing settlement transfer ABI.");
+  const logs = context.seedBatch === true
+    ? await provider.getLogs({ address: manifest.settlementToken, blockHash: receipt.blockHash, topics: [topic] })
+    : await context.seedBatch(manifest.settlementToken, topic);
+  let total = 0n, own = 0n;
+  for (const log of logs) {
+    if (log.blockHash !== receipt.blockHash || log.removed) throw new Error("Unstable seed block.");
+    const args = transfers.decodeEventLog("Transfer", log.data, log.topics);
+    const value = (sameAddress(args.to, holder) ? BigInt(args.amount) : 0n) -
+      (sameAddress(args.from, holder) ? BigInt(args.amount) : 0n);
+    total += value;
+    if (log.transactionHash === receipt.hash) own += value;
+  }
+  if (total !== change) throw new Error("Unexplained seed wallet balance change.");
+  return own;
 }
 
 async function checkEscrow({ manifest, provider, receipt }: Context, address: Address, vault: Contract,
@@ -200,7 +228,7 @@ export async function checkStrategyFill(context: Context, address: Address, hold
   if (supplyChange !== shareChange || holderChange !== shareChange || funding !== backing.settlementDelta + cash
     || cash !== fee.accumulation + (deposit ? principalCash : -principalCash)
     || (review && backing.childTotal !== review.childTotal)
-    || (!nested && await delta(block, tag => usdc.balanceOf(holder, tag)) !== (deposit ? -gross : net)))
+    || (!nested && await holderChangeAtBlock(context, holder, usdc) !== (deposit ? -gross : net)))
     throw new Error("Strategy shares, basket cash or nested fees do not match the receipt.");
   if (review?.settlement) {
     // Block deltas cannot isolate concurrent trades, even if their changes happen to cancel.

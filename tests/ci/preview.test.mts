@@ -1,0 +1,90 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileDigest, preparePreviewOutput, previewFiles, readPreviewArtifact } from "../../scripts/ci/preview-artifact.mjs";
+import { PREVIEW_CSP, PREVIEW_REPOSITORY, previewContext, previewOutputConfiguration, previewRequestAllowed,
+  staticFilePath, validateCurrentPullRequest, validatePreviewManifest, type PreviewContext } from "../../scripts/ci/preview-policy.mjs";
+
+const sha = "a".repeat(40), head = "b".repeat(40);
+const context: PreviewContext = { sourceSha: sha, headSha: head, pullRequest: 2, runId: "12345", runAttempt: "1" };
+const environment = { GITHUB_ACTIONS: "true", GITHUB_REPOSITORY: PREVIEW_REPOSITORY, GITHUB_EVENT_NAME: "pull_request",
+  GITHUB_REF: "refs/pull/2/merge", GITHUB_SHA: sha, GITHUB_RUN_ID: context.runId, GITHUB_RUN_ATTEMPT: "1" };
+const pullRequest = { number: 2, state: "open", merge_commit_sha: sha,
+  head: { sha: head, repo: { full_name: PREVIEW_REPOSITORY } }, base: { ref: "master", repo: { full_name: PREVIEW_REPOSITORY } } };
+
+test("PR preview identity binds the tested merge, feature head, same repository and current open PR", () => {
+  assert.deepEqual(previewContext(environment, { number: 2, pull_request: pullRequest }), { kind: "ok", value: context });
+  assert.equal(validateCurrentPullRequest(pullRequest, context).kind, "ok");
+  for (const changed of [{ state: "closed" }, { merge_commit_sha: "c".repeat(40) },
+    { head: { ...pullRequest.head, sha: "c".repeat(40) } },
+    { head: { ...pullRequest.head, repo: { full_name: "fork/base-stock-maxxing" } } },
+    { base: { ...pullRequest.base, ref: "other" } }]) {
+    assert.equal(validateCurrentPullRequest({ ...pullRequest, ...changed }, context).kind, "error");
+  }
+  for (const changed of [{ GITHUB_EVENT_NAME: "push" }, { GITHUB_REF: "refs/heads/master" }, { GITHUB_ACTIONS: undefined },
+    { GITHUB_SHA: "abc" }, { GITHUB_REPOSITORY: "fork/base-stock-maxxing" }])
+    assert.equal(previewContext({ ...environment, ...changed }, { number: 2, pull_request: pullRequest }).kind, "error");
+  assert.equal(previewContext(environment, { number: 2, pull_request: { ...pullRequest,
+    head: { ...pullRequest.head, repo: { full_name: "fork/base-stock-maxxing" } } } }).kind, "error");
+});
+
+test("preview network policy keeps public design fonts while rejecting application services and wallet endpoints", () => {
+  const origin = "http://127.0.0.1:12345";
+  assert.equal(previewRequestAllowed(origin, `${origin}/preview.js`, "GET", "script"), true);
+  assert.equal(previewRequestAllowed(origin, `${origin}/cstocks/icon.png`, "GET", "image"), true);
+  assert.equal(previewRequestAllowed(origin, "https://fonts.googleapis.com/css2?family=Archivo", "GET", "stylesheet"), true);
+  assert.equal(previewRequestAllowed(origin, "https://fonts.gstatic.com/s/archivo/v20/example.woff2", "GET", "font"), true);
+  for (const [url, method, type] of [
+    [`${origin}/api/config`, "GET", "fetch"], [`${origin}/rpc`, "POST", "fetch"], [`${origin}/data`, "GET", "xhr"],
+    ["https://base-mainnet.g.alchemy.com/v2/key", "POST", "fetch"], ["https://wallet.trycloudflare.com", "POST", "fetch"],
+    ["https://fonts.googleapis.com.evil.example/css2", "GET", "stylesheet"],
+    ["https://fonts.googleapis.com/css2", "POST", "fetch"], ["https://fonts.gstatic.com/s/archivo/v20/example.woff2?data=private", "GET", "font"],
+    ["wss://example.test/stream", "GET", "websocket"], ["https://other.example/icon.png", "GET", "image"],
+  ]) assert.equal(previewRequestAllowed(origin, url, method, type), false);
+});
+
+test("static preview paths and routing cannot introduce functions, secrets, external rewrites or traversal", () => {
+  for (const name of ["index.html", "preview.js", "cstocks/image.png", "fonts/archivo.woff2"])
+    assert.equal(staticFilePath(name).kind, "ok");
+  for (const name of ["../secret.json", "/etc/passwd", "nested/../../config.json", "a\\b.js", ".env", "api/config.json",
+    "functions/index.func/handler.js", "node_modules/a.js", ".vercel/output/config.json", "x/../y.js", "a/b?.js"])
+    assert.equal(staticFilePath(name).kind, "error");
+  assert.match(PREVIEW_CSP, /connect-src 'none'/);
+  const config = JSON.stringify(previewOutputConfiguration());
+  assert.equal(config.includes('"version":3'), true);
+  assert.equal(config.includes('"dest":"https:'), false);
+  assert.equal(config.includes("middlewarePath"), false);
+});
+
+test("preview artifact validation detects tampering and symlinks before publication, preserving only verified bytes", async t => {
+  const directory = await mkdtemp(join(tmpdir(), "fusion-preview-test-"));
+  t.after(async () => { await rm(directory, { recursive: true, force: true }); });
+  const artifact = join(directory, "artifact"), staticDirectory = join(artifact, "static");
+  await mkdir(staticDirectory, { recursive: true });
+  const files = [
+    { path: "index.html", content: "<!doctype html><title>Fixture</title>" },
+    { path: "preview.js", content: "globalThis.__fixture = true;" },
+    { path: "preview.css", content: "body { color: white; }" },
+  ];
+  for (const file of files) await writeFile(join(staticDirectory, file.path), file.content);
+  const entries = files.map(file => ({ path: file.path, size: Buffer.byteLength(file.content), sha256: fileDigest(Buffer.from(file.content)) }));
+  const manifest = { ...context, version: 1, environment: "PREVIEW", fixtureVersion: "fusion-preview-1", files: entries,
+    browser: { desktop: "passed", mobile: "passed", applicationRequests: 0, walletRequests: 0 } };
+  await writeFile(join(artifact, "preview-manifest.json"), JSON.stringify(manifest));
+  const verified = await readPreviewArtifact(artifact, context);
+  assert.equal(verified.kind, "ok");
+  if (verified.kind === "ok") {
+    const output = join(directory, "publication");
+    assert.equal((await preparePreviewOutput(artifact, output, verified.value)).kind, "ok");
+    assert.equal(await readFile(join(output, ".vercel/output/static/preview.js"), "utf8"), files[1].content);
+    assert.deepEqual(JSON.parse(await readFile(join(output, ".vercel/output/config.json"), "utf8")), previewOutputConfiguration());
+  }
+  assert.equal(validatePreviewManifest({ ...manifest, headSha: sha }, context).kind, "error");
+  assert.equal(validatePreviewManifest({ ...manifest, browser: { ...manifest.browser, walletRequests: 1 } }, context).kind, "error");
+  await writeFile(join(staticDirectory, "preview.js"), "changed");
+  assert.equal((await readPreviewArtifact(artifact, context)).kind, "error");
+  await symlink(join(staticDirectory, "preview.css"), join(staticDirectory, "linked.css"));
+  assert.equal((await previewFiles(staticDirectory)).kind, "error");
+});

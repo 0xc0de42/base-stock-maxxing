@@ -4,6 +4,7 @@ import { addressSchema, hashSchema, routeStatusSchema } from "@fusion/catalog-co
 import { z } from "zod";
 import { requestSimulation } from "../../../frontend/src/fusion/index/requestSimulation";
 import { clanker } from "./recipes";
+import { parallel } from "../seed/batches";
 import type { Runtime } from "./trades";
 
 export function localOrigin(value: string | undefined) {
@@ -47,7 +48,7 @@ export function safeToRelease(status: z.infer<typeof routeStatusSchema>) {
     (status.submission === "not_attempted" || status.reason === "BUSY" || status.reason === "INDEXING"));
 }
 
-export async function routes(ctx: Runtime, origin: URL, mode: "plan" | "add" | "verify") {
+export async function routes(ctx: Runtime, origin: URL, width: number, mode: "plan" | "add" | "verify") {
   const { rpc, run, client } = ctx;
   const { executor, factory } = client.manifest.contracts;
   const contract = new Contract(executor, abi, rpc);
@@ -65,8 +66,10 @@ export async function routes(ctx: Runtime, origin: URL, mode: "plan" | "add" | "
     record.receipt = receipt;
     ctx.save();
   }
-  for (const [key, token] of Object.entries(clanker)) {
-    let digest = hashSchema.parse(await contract.routeDigest(token));
+  const entries = Object.entries(clanker);
+  const digests = new Map<string, string>();
+  await parallel(entries, width, async ([key, token]) => {
+    const digest = hashSchema.parse(await contract.routeDigest(token));
     const previous = run.registrations[key];
     if (previous) {
       assert(previous.asset === token && digest !== ZeroHash, "Unresolved route registration for " + key);
@@ -79,6 +82,12 @@ export async function routes(ctx: Runtime, origin: URL, mode: "plan" | "add" | "
     } else if (mode === "verify") {
       issues.set(key, "MISSING_ROUTE_REVIEW");
     }
+    digests.set(key, digest);
+  });
+  // Registrations share one verifier nonce. Refresh each digest before a write.
+  for (const [key, token] of entries) {
+    let digest = mode === "add" ? hashSchema.parse(await contract.routeDigest(token)) : digests.get(key);
+    assert(digest && digest === digests.get(key), "Route changed during preflight");
     if (mode !== "add") {
       if (digest === ZeroHash) issues.set(key, "REGISTRATION_REQUIRED");
       console.log(key, token, digest === ZeroHash ? "registration required" : "registered", digest);

@@ -13,7 +13,7 @@ import {
 
 // Explicit local-only companion to the reverting acceptance test: leave one portfolio visible.
 const origin = new URL(present(process.env.FRONTEND_URL));
-const rpcUrl = new URL(present(process.env.LOCAL_BASE_RPC_URL));
+const rpcUrl = new URL(present(process.env.RPC_URL));
 for (const url of [origin, rpcUrl])
   assert(
     url.protocol === "http:" &&

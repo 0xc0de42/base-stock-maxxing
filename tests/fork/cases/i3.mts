@@ -257,13 +257,13 @@ await forkCase(
           .match(/Block ([\d,]+) ·/)![1]
           .replaceAll(",", ""),
       );
-      const showRaw = async (label: RegExp) =>
-        parseUnits(
-          (await review.getByText(label).innerText())
-            .match(/· ([\d.,]+) USDT/)![1]
-            .replaceAll(",", ""),
-          6,
-        );
+      const showRaw = async (label: RegExp) => {
+        const exact = await review.getByText(label).locator("span[title]").getAttribute("title");
+        assert.ok(exact, "Review must expose the exact amount");
+        const amount = /^(\d+(?:\.\d+)?) USDT$/.exec(exact);
+        assert.ok(amount, "Review must include a numeric USDT amount");
+        return parseUnits(amount[1], 6);
+      };
       const expected = await showRaw(/^Simulated proceeds ·/);
       assert.equal(await showRaw(/^Minimum received ·/), floor);
       assert.equal(floor, (expected * 9990n) / 10000n);

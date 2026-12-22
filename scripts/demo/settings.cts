@@ -23,10 +23,10 @@ export function integer(
   return Number(value);
 }
 export function scenario(env: DemoEnvironment = process.env): DemoScenario {
-  const history = integer(env.DEMO_HISTORY ?? "96", "DEMO_HISTORY", 2, 1000);
+  const history = integer(env.DEMO_HISTORY, "DEMO_HISTORY", 2, 1000);
   const continuous = env.DEMO_LIVE_COUNT === "continuous";
   const live = integer(
-    continuous ? (env.DEMO_LIVE_BUDGET ?? "100") : (env.DEMO_LIVE_COUNT ?? "0"),
+    continuous ? env.DEMO_LIVE_BUDGET : env.DEMO_LIVE_COUNT,
     continuous ? "DEMO_LIVE_BUDGET" : "DEMO_LIVE_COUNT",
     0,
     1000000,

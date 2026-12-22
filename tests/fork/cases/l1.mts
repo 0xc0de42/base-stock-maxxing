@@ -1,3 +1,4 @@
+import { observeAssetRows } from "../../helpers/asset-observation.mts";
 import { getAddress } from "ethers";
 import { present } from "../../../scripts/lib/values.cts";
 import {
@@ -280,19 +281,17 @@ await forkCase(
     );
 
     const tab = await page();
+    const observedAssets = observeAssetRows(tab);
     await tab.route("**/api/assets?**", emptyCatalogPage);
     await tab.goto(origin.href, { waitUntil: "domcontentloaded" });
     const row = tab
       .locator("#markets")
       .getByText(symbol, { exact: true })
       .locator("xpath=ancestor::li");
-    await expect(row).toHaveAttribute(
-      "data-market-block",
-      String(receipt!.blockNumber),
-      { timeout: 60000 },
-    );
+    const visibleMarket = await observedAssets.market(row, stringValue(token), receipt!.blockNumber, rpc);
+    assert.equal(visibleMarket.block.number, receipt!.blockNumber);
     const evidenceMarket = (result.market = {
-      block: Number(await row.getAttribute("data-market-block")),
+      block: visibleMarket.block.number,
       text: await row.innerText(),
     });
     await row.screenshot({ path: path.join(dir, "market.png") });

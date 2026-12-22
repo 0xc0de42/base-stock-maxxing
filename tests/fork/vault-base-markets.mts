@@ -13,7 +13,7 @@ import { ax1, legacyMarkets, stockRegistry } from "../../scripts/contracts/vault
 
 assert.equal(process.env.DISPOSABLE_VAULT_FORK, "1", "This test reverts its snapshots. Use a private fork only.");
 const file = process.env.VAULT_MANIFEST;
-assert(file && process.env.LOCAL_BASE_RPC_URL);
+assert(file && process.env.RPC_URL);
 const manifest = parseIndexDeployment(JSON.parse(await readFile(file, "utf8")));
 assert.equal(manifest.executionVersion, 5);
 const provider = await connectFork();

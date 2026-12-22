@@ -123,11 +123,11 @@ export function useWallet(chainId = 8453, localWalletRpc?: string): WalletPort {
   const switchChain = useCallback(async (addFirst = false) => {
     const ethereum = injected.current;
     if (!ethereum) throw new Error("Connect an Ethereum wallet first.");
+    if (chainId !== 31337) throw new Error("Expected the local Base fork.");
     const id = `0x${chainId.toString(16)}`;
     const switchNetwork = () => ethereum.request({ method: "wallet_switchEthereumChain", params: [{ chainId: id }] });
     const addNetwork = async () => {
-      const network = chainId === 8453 ? { chainName: "Base", rpcUrls: ["https://mainnet.base.org"], blockExplorerUrls: ["https://basescan.org"] }
-        : chainId === 31337 && localWalletRpc ? { chainName: "Local Base fork", rpcUrls: [localWalletRpc] } : undefined;
+      const network = localWalletRpc ? { chainName: "Local Base fork", rpcUrls: [localWalletRpc] } : undefined;
       if (!network) throw new Error(`Add chain ${chainId} to your wallet with your local node's RPC URL, then switch network.`);
       await ethereum.request({ method: "wallet_addEthereumChain", params: [{ chainId: id, ...network, nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 } }] });
     };

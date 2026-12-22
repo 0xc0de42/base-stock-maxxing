@@ -1,3 +1,4 @@
+import { observeAssetRows } from "../helpers/asset-observation.mts";
 import { emptyCatalogSnapshot } from "../helpers/catalog-snapshot.mts";
 import { browserPage } from "../helpers/browser-runtime.cts";
 import { stringValue } from "../helpers/assert-values.cts";
@@ -22,7 +23,7 @@ import { Block, Contract, JsonRpcProvider, getAddress } from "ethers";
 // Run against a dedicated, funded QA Anvil and matching frontend. The snapshot is
 // restored after evidence capture. TEST_MARKET_TOKEN must name a registered market.
 const origin = new URL(present(process.env.FRONTEND_URL));
-const walletUrl = new URL(present(process.env.LOCAL_BASE_RPC_URL));
+const walletUrl = new URL(present(process.env.RPC_URL));
 for (const url of [origin, walletUrl]) {
   assert.equal(
     url.href,
@@ -273,6 +274,7 @@ try {
     window.ethereum = { request: (args) => window.requestLocalWallet(args) };
   });
   const start = Date.now();
+  const observedAssets = observeAssetRows(page);
   await page.goto(origin.href, { waitUntil: "domcontentloaded" });
   const markets = page.locator("#markets");
   const buy = markets.getByRole("button", {
@@ -411,11 +413,7 @@ try {
   await expect(row.getByRole("status")).toContainText(
     `Confirmed in block ${swap.block}`,
   );
-  await expect
-    .poll(async () => Number(await row.getAttribute("data-market-block")), {
-      timeout: 60000,
-    })
-    .toBeGreaterThanOrEqual(swap.block);
+  await observedAssets.market(row, token.target.toString(), swap.block, read);
   result.ui = await page.evaluate(() => window.w1Observation());
   result.feedback = await row.getByRole("status").innerText();
   assert.equal(result.ui.clicks, 1);

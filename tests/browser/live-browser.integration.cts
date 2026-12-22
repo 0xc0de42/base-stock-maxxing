@@ -98,9 +98,9 @@ async function ended(child: ChildProcess) {
 }
 async function main() {
   assert.equal(
-    process.env.BASE_RPC_URL,
+    process.env.RPC_URL,
     undefined,
-    "Unset BASE_RPC_URL: browser tests start their own local node",
+    "Unset RPC_URL: browser tests start their own local node",
   );
   const executable =
     process.env.CHROMIUM_EXECUTABLE || chromium.executablePath();
@@ -220,7 +220,7 @@ async function main() {
     ],
     frontend,
     {
-      BASE_RPC_URL: RPC,
+      RPC_URL: RPC,
       PUBLIC_APP_ORIGIN: ORIGIN,
       PINATA_JWT: "",
       NEXT_TELEMETRY_DISABLED: "1",
@@ -232,7 +232,7 @@ async function main() {
   const config = await response.json();
   assert.equal(config.configured, true);
   assert.equal(config.manifest.chainId, 31337);
-  assert.equal(JSON.stringify(config).includes("BASE_RPC_URL"), false);
+  assert.equal(JSON.stringify(config).includes("RPC_URL"), false);
   const allowed = await fetch(`${ORIGIN}/api/rpc`, {
     method: "POST",
     headers: { "content-type": "application/json", Origin: ORIGIN },

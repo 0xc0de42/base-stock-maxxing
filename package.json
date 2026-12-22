@@ -19,8 +19,13 @@
     "import:deployment": "node --import ./scripts/register.mjs scripts/deploy/import-deployment.cts",
     "import:index-deployment": "node --import ./scripts/register.mjs scripts/deploy/import-index-deployment.cts",
     "demo:populate": "npm --prefix frontend run demo:populate --",
+    "test:fork-startup": "node --import ./scripts/register.mjs --test tests/integration/fork-startup.test.mts",
+    "test:split": "node --import ./scripts/register.mjs --test tests/integration/split-*.test.mts",
+    "test:split:live": "node --import ./scripts/register.mjs tests/integration/split-dev.mts",
+    "demo:split": "node --import ./scripts/register.mjs scripts/demo/split.cts",
     "qa:fork": "node --import ./scripts/register.mjs tests/fork/run-fork-cases.mts",
     "demo:local": "node --import ./scripts/register.mjs scripts/demo/demo-local.cts",
+    "demo:smoke": "node --import ./scripts/register.mjs scripts/demo/preset.cts smoke",
     "demo:preset": "node --import ./scripts/register.mjs scripts/demo/preset.cts",
     "demo:v6": "node --import ./scripts/register.mjs scripts/demo/v6-browser.mts",
     "demo:docs": "node --import ./scripts/register.mjs scripts/demo/demo-docs.cts",
@@ -36,6 +41,7 @@
     "test:catalog": "node --import ./scripts/register.mjs scripts/testing/run-unit.cts catalog",
     "dev:backend": "node --import ./scripts/register.mjs backend/src/main.ts",
     "build:backend": "esbuild backend/src/main.ts --bundle --platform=node --target=node22 --outfile=backend/dist/server.cjs",
+    "build:gateway": "esbuild backend/src/gateway/main.ts --bundle --platform=node --target=node22 --outfile=backend/dist/gateway.cjs",
     "start:backend": "node backend/dist/server.cjs",
     "typecheck:backend": "tsc -p backend/tsconfig.json",
     "test:recovery": "node --import ./scripts/register.mjs tests/browser/transaction-recovery.browser.mts",
@@ -54,5 +60,8 @@
   },
   "workspaces": [
     "packages/*"
-  ]
+  ],
+  "dependencies": {
+    "jose": "6.3.1"
+  }
 }

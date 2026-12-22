@@ -30,7 +30,7 @@ const asset = "0xf002d2E7b0b85b741F8beF97844e9Af019f6CccC";
 const share = ethers.parseEther("1");
 
 async function main() {
-  const url = new URL(present(process.env.LOCAL_BASE_RPC_URL));
+  const url = new URL(present(process.env.RPC_URL));
   assert.ok(url.port && url.port !== "8545", "Use an isolated Anvil port");
   const manifest = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
   const provider = await connectFork();

@@ -1,5 +1,5 @@
 import { integer, linkParents, scale, sum, usdc, valueVault, type Fraction, type VaultSpot } from "./spotBacking";
-import { withinDeadline } from "./collection";
+import { withinTimeout } from "./collection";
 import { indexedFork, indexedForkBlock } from "./indexedFork";
 import { createIdentityReader, registeredRows } from "./registration";
 import { createRegistry, type RegistrationPosition, type RegistrationPositions } from "./registry";
@@ -47,9 +47,9 @@ export function projectFusion(input: { address: string; name: string; symbol: st
     volume24h: missing(), holders: missing(), capabilities: { status: "unverified", deploymentId: input.deploymentId },
     extension: { kind: "fusion", backing: !backing.valued && !complete ? missing("incomplete-valuation") : available({ amount, currency: "USDC", coverage: complete ? "complete" : "partial", valuedConstituents: backing.valued, totalConstituents: backing.total, block: ref, valuationMethod: "stored-route-spot-backing" }), backingChange7d: missing("insufficient-history") } });
 }
-export function rpcProvider(url: string, timeoutMs = 10_000): JsonRpcProvider {
+export function rpcProvider(url: string, timeoutMs: number): JsonRpcProvider {
   const request = new FetchRequest(url); request.timeout = timeoutMs;
-  return new JsonRpcProvider(request, undefined, { batchMaxCount: 20, batchStallTime: 1, cacheTimeout: -1 });
+  return new JsonRpcProvider(request, undefined, { batchMaxCount: Number(process.env.RPC_BATCH_MAX_COUNT), batchStallTime: Number(process.env.RPC_BATCH_STALL_MS), cacheTimeout: -1 });
 }
 const abis = {
   2: { factory: INDEX_FACTORY_ABI, vault: INDEX_VAULT_ABI },
@@ -163,7 +163,7 @@ function createFactoryReader(manifest: DepositDeployment, provider: JsonRpcProvi
           const [registered, mapped, ownFactory, owner, name, symbol, ownExecutor, ownSettlement, image] = await Promise.all([
             factory.isVault(share, at), factory.vaultOf(share, at), vault.factory(at), vault.creator(at),
             vault.name(at), vault.symbol(at), vault.executor(at), vault.settlementToken(at),
-            withinDeadline(readImage(vault, at), AbortSignal.timeout(250), none<string>()),
+            withinTimeout(readImage(vault, at), 250, none<string>(), signal),
           ]);
           if (registered !== true || !same(address(mapped), share) || !same(address(ownFactory), manifest.contracts.factory)
             || !same(address(owner), creator) || !same(address(ownExecutor), manifest.contracts.executor)
@@ -245,7 +245,7 @@ function createFactoryReader(manifest: DepositDeployment, provider: JsonRpcProvi
           if (cash !== 0n) positions.push({ kind: "cash", address: manifest.settlementToken, quantity: cash,
             value: cash === undefined ? undefined : integer(cash) });
         }
-        const image = await readImage(vault, at);
+        const image = await withinTimeout(readImage(vault, at), 250, none<string>(), signal);
         markets.set(key, { address: key, creator: address(creator), name: text(name, 256), symbol: text(symbol, 64),
           image, supply, positions, depth, legs });
       };

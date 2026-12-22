@@ -129,10 +129,10 @@ for USDC backing. This is a spot valuation, not a transaction quote. Execution
 capabilities remain unverified until transaction review validates current routes.
 
 Backend Docker configuration mounts the same read-only `/demo` manifest volume
-and passes `FUSION_DEPLOYMENT_FILE` and `LOCAL_BASE_RPC_URL` used by the frontend.
+and passes `FUSION_DEPLOYMENT_FILE` and `RPC_URL` used by the frontend.
 For direct startup, the default manifest is `frontend/config/deployment.json`;
 set an absolute `FUSION_DEPLOYMENT_FILE` to override. RPC precedence is
-`LOCAL_BASE_RPC_URL`, `BASE_RPC_URL`, then the public Base endpoint. Runtime fork
+`RPC_URL`, `BASE_RPC_URL`, then the public Base endpoint. Runtime fork
 chain 31337 retains canonical Base identity 8453 and a separate execution context
 bound to the configured deployment block hash. There are no wallet-dependent
 public reads. The deployment ID is the lowercase configured factory address.

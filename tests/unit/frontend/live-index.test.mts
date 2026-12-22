@@ -1,4 +1,4 @@
-import { INDEX_ERC20_ABI, INDEX_FACTORY_ABI, INDEX_VAULT_ABI } from "../../../frontend/src/fusion/index/abi.ts";
+import { FEE_VAULT_ABI, INDEX_ERC20_ABI, INDEX_FACTORY_ABI, INDEX_VAULT_ABI } from "../../../frontend/src/fusion/index/abi.ts";
 import { defaultForm, type CreateForm, type Snapshot } from "../../../frontend/src/fusion/core.ts";
 import { restoreLaunchDraft } from "../../../frontend/src/fusion/create/launchDraft.ts";
 import { indexInputFromOriginalForm } from "../../../frontend/src/fusion/index/originalIndexLaunch.ts";
@@ -560,4 +560,45 @@ test("a restored launch recovers only its original purchase before expiry, fundi
   for (const fresh of [another, edited]) await assert.rejects(client.execute(fresh, signer), /Insufficient USDC/);
   assert.ok(calls.funding > initial.funding);
   assert.equal(calls.sends, 1);
+});
+
+test("fee deposit sizing reuses one market snapshot while repricing smaller share amounts", async () => {
+  const abi = new Interface(FEE_VAULT_ABI);
+  const previews: bigint[] = [];
+  const provider = testDouble<JsonRpcProvider>({
+    getBlock: async () => block,
+    call: async (tx: { data: string }) => {
+      const call = abi.parseTransaction(tx);
+      assert.ok(call);
+      switch (call.name) {
+        case "previewDeposit":
+          previews.push(call.args[0]);
+          return abi.encodeFunctionResult(call.name, [[call.args[0]]]);
+        case "previewCash": return abi.encodeFunctionResult(call.name, [0n]);
+        case "fees": return abi.encodeFunctionResult(call.name, [2_000_000n, 2_000_000n, 7000n]);
+        case "previewFee": {
+          const total = (BigInt(call.args[0]) + 49n) / 50n;
+          return abi.encodeFunctionResult(call.name, [[total, total, 0n, 0n]]);
+        }
+        default: assert.fail(call.name);
+      }
+    },
+  });
+  const client = new IndexClient({ ...manifest, chainId: 31337, issuanceModel: "clanker-vault", executionVersion: 5 }, provider);
+  let snapshots = 0;
+  client.market = async () => {
+    snapshots++;
+    return {
+      address: B, name: "Fixture", symbol: "F", metadataURI: "", creator: A, userShares: 0n,
+      block, closed: false, backingUsdc: 10_000_000n, supply: 10_000_000n,
+      holdings: [{ token: { address: USDC, name: "USD Coin", symbol: "USDC", decimals: 6 },
+        amount: 10_000_000n, route: { kind: "v4", pools: [] } }],
+    };
+  };
+  const result = await client.prepareDeposit(A, B, "10000", "1");
+  assert.equal(snapshots, 1);
+  assert.ok(previews.length > 1 && previews[0] > result.shares);
+  assert.equal(previews.at(-1), result.shares);
+  assert.equal(result.rows[0].amount, result.shares);
+  assert.ok(result.estimatedUsdc * 101n <= result.maxUsdc * 100n);
 });

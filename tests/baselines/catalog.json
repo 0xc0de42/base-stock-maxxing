@@ -12,6 +12,7 @@
     "clanker-index.test",
     "client.test",
     "cstocks.test",
+    "deadline.test",
     "deployment-selection.test",
     "exhaustive.test",
     "fusion-images.test",
@@ -190,6 +191,13 @@
     },
     {
       "file": "aggregation.test",
+      "name": "stalled metadata does not hold registry identities or completed valuations",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "aggregation.test",
       "name": "stock market metrics keep the paired market, measured supply, and returns together across merged sources",
       "nesting": 0,
       "skip": false,
@@ -282,6 +290,13 @@
     {
       "file": "asset-contracts.test",
       "name": "unified row fixtures preserve every observation state and all classifications",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "asset-load-v2.test",
+      "name": "a destination completing during eligibility checks retains a usable hydration token",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -967,14 +982,42 @@
     },
     {
       "file": "cstocks.test",
-      "name": "wrong chain and stale block headers cannot supply token valuation",
+      "name": "wrong chain and invalid block timestamps cannot supply token valuation",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "deadline.test",
+      "name": "already aborted deadline still consumes the operation rejection",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "deadline.test",
+      "name": "deadline consumes late rejection and removes its abort listener",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "deadline.test",
+      "name": "owned timeout preserves early values and propagates operation errors",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "deadline.test",
+      "name": "owned timeout settles an otherwise idle pending operation",
       "nesting": 0,
       "skip": false,
       "todo": false
     },
     {
       "file": "deployment-selection.test",
-      "name": "both default paths load deployments.json and preserve the explicit default venue and native factories",
+      "name": "both servers require explicit paths to load deployments.json and preserve the explicit default venue and native factories",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1121,6 +1164,13 @@
     },
     {
       "file": "native-aggregation.test",
+      "name": "native fractional USDC spot and backing NAV remain positive before large supply valuation",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "native-aggregation.test",
       "name": "native manifest accepts supported and legacy read scopes, rejects invalid deposit models",
       "nesting": 0,
       "skip": false,
@@ -1136,6 +1186,13 @@
     {
       "file": "native-aggregation.test",
       "name": "native public reader preserves cash split, separate NAV, block and legacy read boundary",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "native-aggregation.test",
+      "name": "native reader carries exact pool ratio through unit and total supply transport formatting",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1458,6 +1515,13 @@
     {
       "file": "route-sweep.test",
       "name": "only successful probes are promoted, transient retries back off and expire",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "route-sweep.test",
+      "name": "stage defers background scans during concurrent reads and releases the slot on failure",
       "nesting": 0,
       "skip": false,
       "todo": false

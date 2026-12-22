@@ -4,7 +4,7 @@ import {
   type AssetSourceHealth, type ExecutionContext, type Result,
 } from "@fusion/catalog-contracts";
 import type { ClankerLaunch, ClankerReader, IndexError, IndexStatus, LaunchFilter } from "../catalog/indexer/contract";
-import type { RouteCandidates } from "../catalog/routes/sweep";
+import type { RouteCandidates } from "../catalog/trading-routes/sweep";
 import type { AssetCollection } from "./collection";
 import type { AssetView } from "./load";
 import { missing } from "./normalize";
