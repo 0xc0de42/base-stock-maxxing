@@ -1,5 +1,5 @@
 import { createServer } from "node:http";
-import { readFile, mkdir } from "node:fs/promises";
+import { readFile, mkdir, writeFile } from "node:fs/promises";
 import { extname, join } from "node:path";
 import { chromium, type BrowserContext } from "@playwright/test";
 import { err, ok, type Result } from "../../packages/catalog-contracts/src/result.js";
@@ -13,6 +13,11 @@ const contentTypes: Record<string, string> = {
 
 async function inspectViewport(context: BrowserContext, origin: string, viewport: "desktop" | "mobile", evidence: string): Promise<Result<void, PreviewError>> {
   const counts = { applicationRequests: 0, walletRequests: 0, pageErrors: 0, consoleErrors: 0, failedAssets: 0, fontRequests: 0 };
+  const diagnostics: Array<{ kind: string; message: string }> = [];
+  const record = (kind: string, message: string) => {
+    if (diagnostics.length < 10) diagnostics.push({ kind, message: message.replace(/https?:\/\/\S+/g, "[url]").replace(/[\r\n\t]+/g, " ").slice(0, 500) });
+  };
+  let passed = false;
   let stage = "routing";
   await context.exposeBinding("fusionPreviewWalletAttempt", () => { counts.walletRequests += 1; });
   await context.addInitScript(() => {
@@ -27,6 +32,7 @@ async function inspectViewport(context: BrowserContext, origin: string, viewport
     const request = route.request();
     if (!previewRequestAllowed(origin, request.url(), request.method(), request.resourceType())) {
       counts.applicationRequests += 1;
+      record("blocked-request", `${request.method()} ${request.resourceType()}`);
       await route.abort("blockedbyclient");
       return;
     }
@@ -38,11 +44,12 @@ async function inspectViewport(context: BrowserContext, origin: string, viewport
     socket.close({ code: 1008, reason: "Preview has no application services" });
   });
   const page = await context.newPage();
-  page.on("pageerror", () => { counts.pageErrors += 1; });
+  page.on("pageerror", error => { counts.pageErrors += 1; record("pageerror", error.message); });
   page.on("console", message => {
     if (message.type() !== "error") return;
     try { if (new URL(message.location().url).pathname === "/favicon.ico") return; } catch { /* No URL for this browser diagnostic. */ }
     counts.consoleErrors += 1;
+    record("console-error", message.text());
   });
   page.on("response", response => {
     const url = new URL(response.url());
@@ -52,10 +59,12 @@ async function inspectViewport(context: BrowserContext, origin: string, viewport
     stage = "navigation";
     const navigation = await page.goto(origin, { waitUntil: "networkidle", timeout: 45_000 });
     if (!navigation?.ok()) return err({ code: "PREVIEW_NAVIGATION_FAILED", stage, viewport });
-    stage = "fixture-hydration";
+    stage = "fixture-shell";
     await page.locator("[data-fusion-root] nav:visible").first().waitFor({ state: "visible", timeout: 30_000 });
+    stage = "fixture-readonly-notice";
     await page.getByText("Preview uses sample data. Wallet connections and transactions are disabled.", { exact: true })
       .first().waitFor({ state: "visible", timeout: 15_000 });
+    stage = "fixture-markets";
     await page.locator("#markets").getByText("GRAD7", { exact: true }).first().waitFor({ state: "visible", timeout: 15_000 });
     stage = "readonly-wallet";
     const wallet = page.locator("nav:visible").getByRole("button", { name: /^(?:connect wallet|wallet)$/i });
@@ -104,10 +113,22 @@ async function inspectViewport(context: BrowserContext, origin: string, viewport
       return err({ code: "PREVIEW_BROWSER_CONTRACT_FAILED", stage, viewport,
         count: counts.applicationRequests + counts.walletRequests + counts.pageErrors + counts.consoleErrors + counts.failedAssets });
     console.log(JSON.stringify({ check: "preview-browser", viewport, status: "passed", ...counts }));
+    passed = true;
     return ok(undefined);
-  } catch {
+  } catch (error) {
+    record("probe", error instanceof Error ? error.message : "Unknown browser probe failure");
     return err({ code: "PREVIEW_BROWSER_PROBE_FAILED", stage, viewport });
-  } finally { await page.close(); }
+  } finally {
+    if (!passed) {
+      const failure = { check: "preview-browser", viewport, status: "failed", stage, ...counts, diagnostics };
+      console.error(JSON.stringify(failure));
+      try {
+        await writeFile(join(evidence, `${viewport}-failure.json`), JSON.stringify(failure, null, 2) + "\n");
+        await page.screenshot({ path: join(evidence, `${viewport}-failure.png`), fullPage: true, timeout: 5_000 });
+      } catch { console.error(JSON.stringify({ check: "preview-browser-evidence", code: "PREVIEW_FAILURE_EVIDENCE_INCOMPLETE", viewport })); }
+    }
+    await page.close();
+  }
 }
 
 /** Browser execution belongs to the unprivileged build job, before any vendor credential is available. */

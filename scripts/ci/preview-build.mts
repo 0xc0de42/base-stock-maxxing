@@ -47,7 +47,11 @@ async function main(): Promise<Result<void, PreviewError>> {
     await build({ absWorkingDir: frontend, entryPoints: [entry], outfile: join(staticDirectory, "preview.js"),
       tsconfig: join(frontend, "tsconfig.json"), bundle: true, platform: "browser", format: "iife",
       target: "es2022", jsx: "automatic", minify: true, sourcemap: false, legalComments: "eof", logLevel: "silent",
-      define: { "process.env.NODE_ENV": '"production"', "process.env.ENV": '"PREVIEW"' } });
+      // Static previews do not have Next's public-environment replacement. Keep
+      // these browser constants explicit; never copy the runner environment.
+      define: { "process.env.NODE_ENV": '"production"', "process.env.ENV": '"PREVIEW"',
+        "process.env.NEXT_PUBLIC_FUSION_ENV": '"PREVIEW"', "process.env.NEXT_PUBLIC_UNIFIED_ASSET_DATA": '"true"',
+        "process.env.NEXT_PUBLIC_STAGE_RECOVERY_ORIGIN": '""' } });
   } catch { return err({ code: "PREVIEW_BROWSER_BUNDLE_FAILED" }); }
   const styles = await compileStyles(frontend, join(staticDirectory, "preview.css"));
   if (styles.kind === "error") return styles;

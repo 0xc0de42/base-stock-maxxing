@@ -8,6 +8,7 @@
     "core.test",
     "deployment-choice.test",
     "fee-mechanisms.test",
+    "fork-observation.test",
     "index-basket-eligibility.test",
     "live-basket-eligibility.test",
     "live-basket-routes.test",
@@ -508,6 +509,27 @@
       "todo": false
     },
     {
+      "file": "fork-observation.test",
+      "name": "fork amount evidence rejects false zero and invalid sub-unit bounds",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "fork-observation.test",
+      "name": "fork amount evidence rejects mismatched units and unsupported precision",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "fork-observation.test",
+      "name": "fork amount evidence retains raw precision without accepting display overstatement",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
       "file": "index-basket-eligibility.test",
       "name": "an over-limit simulated debit must pass another full round trip at the reduced size",
       "nesting": 0,
@@ -916,6 +938,13 @@
     {
       "file": "live-common.test",
       "name": "original entry reload reconciles only scoped pending hashes, preserving uncertain and superseded outcomes",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-common.test",
+      "name": "receipt recovery notifies the submitting tab and restores only scoped journal-verified terminal activity",
       "nesting": 0,
       "skip": false,
       "todo": false

@@ -13,6 +13,8 @@ import {
 import { emptyCatalogPage } from "../fork/cases/catalog-fixture.cts";
 import { readFixtureConfig } from "../fork/cases/config.mts";
 import assert from "node:assert/strict";
+import { observeAssetRows, assertNativeMarketMetrics } from "../helpers/asset-observation.mts";
+import { exactAmount } from "../helpers/browser-amount.mts";
 import { execFileSync } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -22,7 +24,6 @@ import {
   Contract,
   JsonRpcProvider,
   TransactionReceipt,
-  formatUnits,
   getAddress,
   parseUnits,
 } from "ethers";
@@ -115,9 +116,9 @@ const result: {
       cwd: new URL("../../frontend", import.meta.url),
     }).trim(),
   action:
-    "Buy a visible registered portfolio for 10 USDC and open My holdings after confirmation.",
+    "Buy a visible registered portfolio for 10 USDC, reconcile current Discover native spot/supply/backing, and open its wallet position after confirmation.",
   expected:
-    "The row reaches the receipt block within 60 seconds. Spot, supply value, volume and holdings reconcile at that block.",
+    "The row reaches the receipt block within 60 seconds. Schema-validated native price, supply value, backing NAV and canonical supply reconcile with independent pool state; turnover and exact holdings remain checked at that block.",
 };
 let browser, page;
 try {
@@ -240,6 +241,7 @@ try {
   await page.addInitScript(() => {
     window.ethereum = { request: (args) => window.m1Wallet(args) };
   });
+  const observedAssets = observeAssetRows(page);
   await page.goto(origin.href, { waitUntil: "domcontentloaded" });
   const table = page.locator("#markets");
   const buy = table.getByRole("button", {
@@ -247,42 +249,18 @@ try {
     exact: true,
   });
   const row = buy.locator("xpath=ancestor::li");
-  await expect(row).toHaveAttribute("data-market-block", /\d+/, {
-    timeout: 60000,
-  });
+  const initialMarket = await observedAssets.market(row, token, fixture!.number, rpc);
   await buy.scrollIntoViewIfNeeded();
   await expect(buy).toBeInViewport();
-  result.before!.rowBlock = Number(await row.getAttribute("data-market-block"));
+  result.before!.rowBlock = initialMarket.block.number;
   const originalDocument = await page.evaluateHandle(() => document);
-  const header = table
-    .getByRole("button", { name: "Price", exact: true })
-    .locator("..");
-  const labels = await header.locator(":scope > *").allTextContents();
   await buy.click();
   await expect.poll(() => swapReceipt?.status, { timeout: 60000 }).toBe(1);
   const deadline = receiptSeen! + 60000;
-  await expect
-    .poll(async () => Number(await row.getAttribute("data-market-block")), {
-      timeout: Math.max(1, deadline - Date.now()),
-    })
-    .toBeGreaterThanOrEqual(present(swapReceipt).blockNumber);
+  const currentMarket = await observedAssets.market(row, token, present(swapReceipt).blockNumber, rpc,
+    Math.max(1, deadline - Date.now()));
   assert(swapReceipt);
-  const capture = await row.evaluate((li, headings) => {
-    const cells = [...li.children].filter(
-      (el) => el.tagName === "SPAN" && el.getClientRects().length,
-    );
-    if (cells.length !== headings.length)
-      throw new Error("Row cells differ from visible column headers");
-    return {
-      block: Number(li.dataset.marketBlock),
-      values: Object.fromEntries(
-        headings.map((name, i) => [
-          name,
-          (cells[i] as HTMLElement).innerText.trim(),
-        ]),
-      ),
-    };
-  }, labels);
+  const capture = { block: currentMarket.block.number, values: {} as Record<string, string> };
   result.elapsedMs = Date.now() - receiptSeen!;
   assert(
     result.elapsedMs <= 60000,
@@ -303,6 +281,8 @@ try {
     account,
   );
   result.reference = chain;
+  const metrics = await assertNativeMarketMetrics(row, currentMarket.row, rpc, chain);
+  capture.values = metrics.values;
   assert(
     !chain.swaps.some((s) => s.hash === swapReceipt!.hash),
     "Vault issuance must not invent share-pool turnover",
@@ -328,23 +308,16 @@ try {
     fill.shares,
   );
   assert(chain.balance! > before);
-  for (const [label, expected] of Object.entries(chain.expected))
-    assert.equal(capture.values[label], expected, label);
-
-  await table.getByRole("button", { name: /My holdings/i }).click();
-  const holdings = table.getByRole("button", {
-    name: `${formatUnits(present(chain.balance), chain.decimals).replace(/\.0$/, "")} ${symbol}`,
-    exact: true,
-  });
-  await expect(holdings).toBeVisible();
-  result.holdings = await holdings.evaluate((button) => ({
-    text: (button as HTMLElement).innerText,
-    block: Number(
-      button
-        .closest<HTMLElement>("[data-live-block]")!
-        .getAttribute("data-live-block"),
-    ),
-  }));
+  assert(chain.spot > 0 && chain.supplyValue > 0 && chain.volume >= 0);
+  // Native price is now the typed Unit value; Volume is no longer a column and holdings are read
+  // per market. That position must still equal the independently measured raw chain balance.
+  await table.getByRole("button", { name: "Open " + symbol, exact: true }).click();
+  const holdings = page.locator("dt").filter({ hasText: /^Your shares$/ }).locator("../dd");
+  const held = await exactAmount(holdings, symbol, Number(chain.decimals));
+  assert.equal(held.raw, chain.balance);
+  const detailBlock = page.locator("[data-live-block]");
+  await expect(detailBlock).toHaveAttribute("data-live-block", String(capture.block));
+  result.holdings = { text: held.text, block: Number(await detailBlock.getAttribute("data-live-block")) };
   assert.equal(
     result.holdings.block,
     capture.block,
@@ -359,7 +332,7 @@ try {
     "Reconciliation must happen without reloading the document",
   );
   if (output)
-    await table.screenshot({ path: path.join(output, "holdings.png") });
+    await page.screenshot({ path: path.join(output, "holdings.png") });
   result.status = "passed";
 } catch (error) {
   result.error = error instanceof Error ? error.message : String(error);

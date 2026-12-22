@@ -11,10 +11,10 @@ import { emptyCatalogPage } from "./catalog-fixture.cts";
 import assert from "node:assert/strict";
 import path from "node:path";
 import { expect } from "@playwright/test";
+import { exactAmount } from "../../helpers/browser-amount.mts";
 import {
   BlockTag,
   Contract,
-  formatUnits,
   getAddress,
   parseUnits,
 } from "ethers";
@@ -283,14 +283,15 @@ await forkCase(
         .getByRole("button", { name: /My holdings/i })
         .click({ timeout: timeLeft() });
       const activity = table.locator("p").filter({ hasText: hash });
-      await expect(activity).toHaveText([`quickBuy · ${hash} · confirmed`], {
+      await expect(activity).toHaveText([`depositQuote · ${hash} · confirmed`], {
         timeout: timeLeft(),
       });
+      const activityText = await activity.innerText();
+      await table.getByRole("button", { name: "All", exact: true }).click({ timeout: timeLeft() });
+      await table.getByRole("button", { name: "Open " + symbol, exact: true }).click({ timeout: timeLeft() });
       const liveBlock = () =>
-        table.evaluate((el) =>
-          Number(
-            el.closest<HTMLElement>("[data-live-block]")!.dataset.liveBlock,
-          ),
+        tab.locator("[data-live-block]").evaluate((el) =>
+          Number((el as HTMLElement).dataset.liveBlock),
         );
       await expect
         .poll(liveBlock, { timeout: timeLeft() })
@@ -299,11 +300,9 @@ await forkCase(
       const balance = await shares.balanceOf(account, {
         blockTag: displayedBlock,
       });
-      const holdings = table.getByRole("button", {
-        name: formatUnits(balance, decimals).replace(/\.0$/, "") + " " + symbol,
-        exact: true,
-      });
-      await expect(holdings).toBeVisible({ timeout: timeLeft() });
+      const holdings = tab.locator("dt").filter({ hasText: /^Your shares$/ }).locator("../dd");
+      const displayedBalance = await exactAmount(holdings, symbol, Number(decimals));
+      assert.equal(displayedBalance.raw, balance);
       const resolved = Date.now();
       assert(
         firstMinedRead! >= restored &&
@@ -352,12 +351,12 @@ await forkCase(
         displayedBlock,
         displayBalanceRaw: balance,
         holdings: await holdings.innerText(),
-        activity: await activity.innerText(),
+        activity: activityText,
         fillLogIndex: logs[0].index,
         receivedRaw: fill.shares,
         walletSubmissions: signed().length,
       });
-      await table.screenshot({
+      await tab.screenshot({
         path: path.join(dir, "recovered-holdings.png"),
       });
     } catch (error) {

@@ -27,6 +27,21 @@ export function activityKey(scope: string) {
   return `fusion.live.v2:${scope}` as const;
 }
 
+const activityListeners = new Set<(key: ReturnType<typeof activityKey>) => void>();
+
+/** localStorage does not emit a storage event in the tab that confirmed the receipt. */
+export function subscribeActivity(listener: (key: ReturnType<typeof activityKey>) => void): () => void {
+  activityListeners.add(listener);
+  return () => { activityListeners.delete(listener); };
+}
+
+function activityChanged(key: ReturnType<typeof activityKey>) {
+  for (const listener of activityListeners) {
+    try { listener(key); }
+    catch { console.warn("Transaction activity subscriber failed."); }
+  }
+}
+
 export function legacyActivityKey(chainId: number, factory: string, account: string) {
   return `fusion.live.v1:${chainId}:${factory.toLowerCase()}:${account.toLowerCase()}`;
 }
@@ -41,6 +56,16 @@ function savedState(key: string): Record<string, unknown> {
 
 export function readActivity(key: string): SavedTransaction[] {
   return validTransactions(savedState(key).transactions);
+}
+
+/** Restore a failed presentation only from a terminal, journal-verified receipt in its original execution scope. */
+export function recoveredActivity(key: ReturnType<typeof activityKey>, hash: string): (SavedTransaction & { status: TransactionStatus; block: number }) | undefined {
+  const original = hash.toLowerCase();
+  const row = readActivity(key).find(item => item.tracked &&
+    (item.hash.toLowerCase() === original || item.replacedHash?.toLowerCase() === original));
+  if (!row || (row.status !== "confirmed" && row.status !== "reverted" && row.status !== "replaced" && row.status !== "cancelled")
+    || row.block === undefined || !Number.isSafeInteger(row.block) || row.block < 0) return;
+  return { ...row, status: row.status, block: row.block };
 }
 
 /** Persist under the execution captured before signing, even if the RPC or wallet has since changed. */
@@ -59,6 +84,7 @@ export function upsertActivity(key: ReturnType<typeof activityKey>, transaction:
       ...(original && { replacedHash: original }), ...(existing?.tracked && { tracked: true }) };
     const transactions = [entry, ...previous.filter(row => !superseded.has(row.hash.toLowerCase()))].slice(0, 50);
     localStorage.setItem(key, JSON.stringify({ ...saved, transactions }));
+    activityChanged(key);
   } catch { /* Browser storage is optional. */ }
 }
 
@@ -131,6 +157,7 @@ export async function reconcileActivity(reader: Reader, account: Address, scope:
   }
   try {
     localStorage.setItem(key, JSON.stringify({ ...saved, transactions: transactions.sort((a, b) => b.at - a.at).slice(0, 50) }));
+    activityChanged(key);
   } catch { /* Browser storage is optional. */ }
 }
 

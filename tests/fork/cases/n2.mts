@@ -2,6 +2,7 @@ import type { JsonRpcProvider } from "ethers";
 import { stringValue } from "../../helpers/assert-values.cts";
 import { present } from "../../../scripts/lib/values.cts";
 import assert from "node:assert/strict";
+import { exactAmount } from "../../helpers/browser-amount.mts";
 import path from "node:path";
 import { expect } from "@playwright/test";
 import {
@@ -9,7 +10,6 @@ import {
   Addressable,
   Contract,
   keccak256,
-  Numeric,
   parseUnits,
 } from "ethers";
 import vaultAbi from "../../../frontend/src/fusion/live/abis/FusionVault.json" with { type: "json" };
@@ -53,16 +53,6 @@ async function poolMark(
   const quoteRaw =
     token0 === token ? (amount * square) / q192 : (amount * q192) / square;
   return { id, sqrtPriceX96, quoteRaw };
-}
-
-function displayedAmount(
-  text: string,
-  symbol: string,
-  decimals: string | Numeric | undefined,
-) {
-  const [value, unit] = text.split(" ");
-  assert.equal(unit, symbol);
-  return parseUnits(value, decimals);
 }
 
 await forkCase(
@@ -199,24 +189,17 @@ await forkCase(
       await expect(
         tab.getByText(present(parent.launch.createdToken), { exact: true }),
       ).toBeVisible();
-      const quantity = await row.locator("p").innerText();
-      const positionValue = await row.locator("span").innerText();
-      const vaultValue = await tab
+      const held = await exactAmount(row.locator("p"), symbol, Number(decimals));
+      const claim = await exactAmount(row, quoteSymbol, Number(quoteDecimals));
+      const total = await exactAmount(tab
         .locator("dt")
         .filter({ hasText: /^Vault value$/ })
-        .locator("../dd")
-        .innerText();
-      const displayedPositionRaw = displayedAmount(quantity, symbol, decimals);
-      const displayedParentRaw = displayedAmount(
-        vaultValue,
-        quoteSymbol,
-        quoteDecimals,
-      );
+        .locator("../dd"), quoteSymbol, Number(quoteDecimals));
+      const quantity = held.text, positionValue = claim.text, vaultValue = total.text;
+      const displayedPositionRaw = held.raw;
+      const displayedParentRaw = total.raw;
       assert.equal(displayedPositionRaw, positionRaw);
-      assert.equal(
-        displayedAmount(positionValue, quoteSymbol, quoteDecimals),
-        claimRaw,
-      );
+      assert.equal(claim.raw, claimRaw);
       assert.equal(displayedParentRaw, claimRaw);
       await vaultPanel.screenshot({
         path: path.join(dir, label + "-position.png"),

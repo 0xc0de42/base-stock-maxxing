@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import assert from "node:assert/strict";
-import { Block, Interface, JsonRpcProvider, Log, Network, encodeBytes32String, id, toBeHex, ZeroAddress, type BlockTag, type TransactionRequest } from "ethers";
+import { Block, Interface, JsonRpcProvider, Log, Network, encodeBytes32String, formatUnits, id, toBeHex, ZeroAddress, type BlockTag, type TransactionRequest } from "ethers";
 import { NATIVE_FACTORY_ABI, NATIVE_VAULT_ABI, EXECUTOR_ABI } from "../../../packages/fusion-read/src/nativeAbi.ts";
 import { decodeReadDeployments, loadReadDeployments, type NativeDeployment } from "../../../backend/src/assets/deployment.ts";
 import { createNativeFusionReader, projectNative } from "../../../backend/src/assets/native.ts";
@@ -20,6 +20,8 @@ const extra = ["function contractURI() view returns(string)", "function metadata
 class NativeProvider extends JsonRpcProvider {
   launches = [{ token, vault, transactionIndex: 0, index: 0 }];
   headers = 0;
+  supplyCap = BigInt(manifest.maxSupply);
+  spotSqrtPriceX96: bigint | undefined;
   calls: unknown[] = []; replaced = false; wrongVault = false; partial = false; cycle = false; stock = false;
   iface = new Interface([...NATIVE_FACTORY_ABI, ...NATIVE_VAULT_ABI, ...EXECUTOR_ABI, ...extra, "function extsload(bytes32[]) view returns(bytes32[])"]);
   constructor() { super("http://unused.invalid"); }
@@ -40,15 +42,16 @@ class NativeProvider extends JsonRpcProvider {
   override async call(tx: TransactionRequest) {
     this.calls.push(tx.blockTag);
     const parsed = this.iface.parseTransaction({ data: String(tx.data) }); assert.ok(parsed);
-    const values: Record<string, unknown> = { contractURI: "data:application/json," + encodeURIComponent(JSON.stringify({ image: "https://images.example.com/native.png" })), metadataUri: "", implementation: impl, launchAdapter: adapter, executor, settlementToken: quote, maxSupply: BigInt(manifest.maxSupply),
+    const values: Record<string, unknown> = { contractURI: "data:application/json," + encodeURIComponent(JSON.stringify({ image: "https://images.example.com/native.png" })), metadataUri: "", implementation: impl, launchAdapter: adapter, executor, settlementToken: quote, maxSupply: this.supplyCap,
       priceGuard: guard, inventoryCustody: custody, manager: this.stock ? "0x498581fF718922c3f8e6A244956aF099B2652b2b" : manager, poolManager: this.stock ? "0x498581fF718922c3f8e6A244956aF099B2652b2b" : manager, venue: encodeBytes32String("CLANKER_V5"),
       isVault: true, vaultOf: this.wrongVault || parsed.name !== "vaultOf" ? ZeroAddress : this.launches.find(l => l.token === String(parsed.args[0]).toLowerCase())?.vault ?? ZeroAddress,
       token: this.launches.find(l => l.vault === String(tx.to).toLowerCase())?.token, factory, funded: true, creator: token,
-      constituents: this.cycle ? [token] : (this.partial || this.stock) ? [quote, a("a")] : [quote], outstandingSupply: 2n * 10n ** 18n, inventory: 98n * 10n ** 18n,
-      accumulationCash: 5_000_000n, retirementCash: 2_000_000n, name: "Native", symbol: "N", decimals: 18n, totalSupply: 100n * 10n ** 18n, collateralBalance: 100_000_000n };
+      constituents: this.cycle ? [token] : (this.partial || this.stock) ? [quote, a("a")] : [quote], outstandingSupply: 2n * 10n ** 18n, inventory: this.supplyCap - 2n * 10n ** 18n,
+      accumulationCash: 5_000_000n, retirementCash: 2_000_000n, name: "Native", symbol: "N", decimals: 18n, totalSupply: this.supplyCap, collateralBalance: 100_000_000n };
     if (parsed.name === "route") return this.iface.encodeFunctionResult(parsed.name, [[]]);
     if (parsed.name === "validateRoute") return this.iface.encodeFunctionResult(parsed.name, []);
-    if (parsed.name === "extsload" && this.stock) return this.iface.encodeFunctionResult(parsed.name, [Array.from(parsed.args[0], (_, i) => toBeHex(i % 2 === 0 ? 2n ** 96n : 1n, 32))]);
+    if (parsed.name === "extsload" && (this.stock || this.spotSqrtPriceX96 !== undefined))
+      return this.iface.encodeFunctionResult(parsed.name, [Array.from(parsed.args[0], (_, i) => toBeHex(i % 2 === 0 ? this.spotSqrtPriceX96 ?? 2n ** 96n : 1n, 32))]);
     if (parsed.name === "pendingRevenue") return this.iface.encodeFunctionResult(parsed.name, [99n, 1_000_000n, 2_000_000n]);
     if (parsed.name === "pool") return this.iface.encodeFunctionResult(parsed.name, [token, quote, 3000n, 60n, ZeroAddress]);
     if (!(parsed.name in values)) throw new Error("fixture missing call " + parsed.name);
@@ -105,6 +108,52 @@ test("native spot supply uses total token supply and retains distinct backing NA
   if (row.valuation.primary.status === "available") assert.equal(row.valuation.primary.value.amount, "3.0");
   if (row.supplyValue.status === "available") { assert.equal(row.supplyValue.value.basis, "total-supply"); assert.equal(row.supplyValue.value.amount, "300.0"); }
   const nav = row.valuation.alternatives[0]; if (nav.status === "available") assert.equal(nav.value.amount, "50.0");
+});
+
+test("native fractional USDC spot and backing NAV remain positive before large supply valuation", () => {
+  const totalSupply = 100_000_000_000n * 10n ** 18n;
+  const row = projectNative({ address: token, creator: token, name: "N", symbol: "N",
+    supply: 100_000_000n * 10n ** 18n, totalSupply, spot: { n: 1n, d: 1000n },
+    backing: { amount: 100_000n, valued: 1, total: 1 }, block: { number: 25, hash, timestamp: 100 },
+    fetchedAtMs: 100_000, execution: { kind: "source-chain" }, deploymentId: factory });
+  const primary = row.valuation.primary, supply = row.supplyValue, nav = row.valuation.alternatives[0];
+  assert(primary.status === "available" && supply.status === "available" && nav.status === "available");
+  assert.equal(primary.value.amount, "0.000000001");
+  assert.equal(primary.value.basis, "market-price");
+  assert.equal(supply.value.amount, "100.0");
+  assert.equal(supply.value.basis, "total-supply");
+  assert(supply.value.basis === "total-supply");
+  assert.equal(supply.value.supply.raw, String(totalSupply));
+  assert.equal(nav.value.amount, "0.000000001");
+  assert.equal(nav.value.basis, "nav-per-share");
+});
+
+test("native reader carries exact pool ratio through unit and total supply transport formatting", async t => {
+  const provider = new NativeProvider();
+  t.after(() => provider.destroy());
+  const sqrtPriceX96 = 2n ** 64n;
+  provider.spotSqrtPriceX96 = sqrtPriceX96;
+  provider.supplyCap = 100_000_000_000n * 10n ** 18n;
+  const result = await createNativeFusionReader({ ...manifest, maxSupply: String(provider.supplyCap) }, provider, () => 100_000)();
+  assert.equal(result.kind, "ok");
+  if (result.kind !== "ok") return;
+  assert.equal(result.value.rows.length, 1);
+  const row = result.value.rows[0], primary = row.valuation.primary, supply = row.supplyValue;
+  assert(primary.status === "available" && supply.status === "available");
+  // The fixture orders share as currency0 and six-decimal USDC as currency1.
+  // Independently project the raw square-price ratio at the transport boundary.
+  const square = sqrtPriceX96 ** 2n, denominator = 2n ** 192n;
+  const priceUnits18 = square * 10n ** 30n / denominator;
+  const supplyUnits18 = square * provider.supplyCap * 10n ** 12n / denominator;
+  assert(priceUnits18 > 0n && priceUnits18 < 10n ** 12n, "The positive share price is below one micro-USDC");
+  assert(supplyUnits18 > priceUnits18 * provider.supplyCap / 10n ** 18n,
+    "Supply valuation must retain precision beyond the displayed unit price");
+  assert.equal(primary.value.amount, formatUnits(priceUnits18, 18));
+  assert.equal(supply.value.amount, formatUnits(supplyUnits18, 18));
+  assert.equal(primary.value.basis, "market-price");
+  assert.equal(supply.value.basis, "total-supply");
+  assert.deepEqual(primary.context.block, some({ number: "25", hash }));
+  assert.ok(provider.calls.every(tag => tag === 25));
 });
 
 test("native route-less reviewed constituent retains registered pool valuation", async () => {

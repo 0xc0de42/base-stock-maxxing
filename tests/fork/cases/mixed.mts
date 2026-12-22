@@ -20,13 +20,16 @@ import path from "node:path";
 import {
   Contract,
   Interface,
-  formatUnits,
   getAddress,
   parseUnits,
   ContractRunner,
   Addressable,
 } from "ethers";
 import { expect } from "@playwright/test";
+import { exactAmount } from "../../helpers/browser-amount.mts";
+import { observeAssetRows } from "../../helpers/asset-observation.mts";
+import { installAssetLoadFixture } from "../../helpers/asset-load-fixture.mts";
+import { catalogToken } from "../../helpers/catalog-snapshot.mts";
 import factoryAbi from "../../../frontend/src/fusion/live/abis/FusionFactory.json" with { type: "json" };
 import vaultAbi from "../../../frontend/src/fusion/live/abis/FusionVault.json" with { type: "json" };
 import { reviewWizard, wizardForm } from "./launch-wizard.mts";
@@ -39,6 +42,7 @@ export const NOICE = "0x9Cb41FD9dC6891BAe8187029461bfAADF6CC0C69";
 const tokenAbi = [
   "function balanceOf(address) view returns(uint256)",
   "function symbol() view returns(string)",
+  "function name() view returns(string)",
   "function decimals() view returns(uint8)",
   "function allowance(address,address) view returns(uint256)",
   "function transfer(address,uint256) returns(bool)",
@@ -180,6 +184,17 @@ export async function wizardLaunch(
     symbol: id + qa.manifest.venue[0].toUpperCase(),
   };
   const wizardTab = await casePage(qa);
+  if (id === "MX1") {
+    // External discovery is a controlled metadata fixture. Registry, route
+    // validation, launch transactions and custody still use the actual fork.
+    const candidates = await Promise.all(form.picks.map(async ({ asset }) => {
+      const contract = tokenAt(qa, asset);
+      const [name, symbol] = await Promise.all([contract.name(), contract.symbol()]);
+      return catalogToken({ token: asset, name: stringValue(name), symbol: stringValue(symbol) });
+    }));
+    await installAssetLoadFixture(wizardTab, qa.origin.href, candidates);
+    qa.result.discoveryFixture = { kind: "onchain-metadata", addresses: candidates.map(row => row.identity.address) };
+  }
   const { tab, account, calls, submit } = await reviewWizard(
     { ...qa, page: () => Promise.resolve(wizardTab) },
     {
@@ -304,6 +319,7 @@ export async function buyRow(
   token: unknown,
 ) {
   const tab = await casePage(qa);
+  const observed = observeAssetRows(tab);
   const issueVault = await issuanceVault(owner, qa.rpc, stringValue(token));
   const { account, calls } = await installWallet(
     tab,
@@ -406,26 +422,15 @@ export async function buyRow(
     (await share.balanceOf(account, at)) - before.shares,
     fill.shares,
   );
-  await expect
-    .poll(async () => Number(await row.getAttribute("data-market-block")), {
-      timeout: 60000,
-    })
-    .toBeGreaterThanOrEqual(rc!.blockNumber);
+  const refreshed = await observed.market(row, stringValue(token), rc!.blockNumber, qa.rpc);
   assert(await row.evaluate((el: HTMLElement) => window.__mxRow === el));
   await row.screenshot({ path: path.join(qa.dir, "quick-buy.png") });
   const balance = await share.balanceOf(account, at);
-  await tab
-    .locator("#markets")
-    .getByRole("button", { name: /My holdings/i })
-    .click();
-  const held = tab.locator("#markets").getByRole("button", {
-    name:
-      formatUnits(balance, await share.decimals()).replace(/\.0$/, "") +
-      " " +
-      symbol,
-    exact: true,
-  });
+  await row.getByRole("button", { name: "Open " + symbol, exact: true }).click();
+  const held = tab.getByText("Your shares", { exact: true }).locator("../dd");
   await expect(held).toBeVisible({ timeout: 60000 });
+  await expect.poll(async () => (await exactAmount(held, symbol, Number(await share.decimals()))).raw,
+    { timeout: 60000 }).toBe(balance);
   await held.screenshot({ path: path.join(qa.dir, "buyer-holdings.png") });
   if (qa.result.id === "MX1")
     await tab
@@ -440,6 +445,8 @@ export async function buyRow(
     hash: rc!.hash,
     block: rc!.blockNumber,
     blockHash: rc!.blockHash,
+    refreshedMarketBlock: refreshed.block,
+    displayedShares: (await exactAmount(held, symbol, Number(await share.decimals()))).exact,
     spent: fill.spent,
     received: fill.shares,
     prompts: writes,
@@ -469,3 +476,4 @@ export async function registeredMarket(
   assert.equal(await registry.vaultOf(token), vault);
   return { token, vault };
 }
+

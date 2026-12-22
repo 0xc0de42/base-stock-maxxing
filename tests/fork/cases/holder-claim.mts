@@ -5,7 +5,8 @@ import { emptyCatalogPage } from "./catalog-fixture.cts";
 import assert from "node:assert/strict";
 import path from "node:path";
 import { expect } from "@playwright/test";
-import { Contract, getAddress, parseUnits } from "ethers";
+import { Contract, getAddress } from "ethers";
+import { exactAmount } from "../../helpers/browser-amount.mts";
 import { trackerFor } from "./native-reads.mts";
 import { installWallet } from "./browser-wallet.mts";
 import { launchRewardFixture } from "./launch.mts";
@@ -116,12 +117,9 @@ export async function runHolderClaim(qa: ForkContext) {
       { timeout: 60000 },
     );
     const uiClaimable = await claimLine.innerText();
-    Object.assign(claim.before, { uiClaimable });
-    const [, amountText, displayedSymbol] = /^Claimable · ([\d.]+) (\S+)$/.exec(
-      uiClaimable,
-    )!;
-    assert.equal(displayedSymbol, symbol);
-    assert.equal(parseUnits(amountText, decimals), claimable);
+    const displayedClaimable = await exactAmount(claimLine, symbol, Number(decimals));
+    Object.assign(claim.before, { uiClaimable, exactClaimable: displayedClaimable.exact });
+    assert.equal(displayedClaimable.raw, claimable);
 
     await panel
       .getByRole("button", { name: "Prepare review", exact: true })
@@ -203,6 +201,8 @@ export async function runHolderClaim(qa: ForkContext) {
     await expect(claimLine).toHaveText("Claimable · 0 " + symbol, {
       timeout: 60000,
     });
+    const displayedRemaining = await exactAmount(claimLine, symbol, Number(decimals));
+    assert.equal(displayedRemaining.raw, 0n);
     const uiBlock = Number(await snapshot.getAttribute("data-live-block"));
     assert.equal(await earned(holder, { blockTag: uiBlock }), 0n);
     Object.assign(claim, {
@@ -224,6 +224,7 @@ export async function runHolderClaim(qa: ForkContext) {
         beneficiaryBalanceRaw: finalBalance,
         uiBlock,
         uiClaimable: await claimLine.allInnerTexts(),
+        exactClaimable: displayedRemaining.exact,
         uiStatus: await status.innerText(),
       },
     });
@@ -249,3 +250,4 @@ export async function runHolderClaim(qa: ForkContext) {
     throw error;
   }
 }
+

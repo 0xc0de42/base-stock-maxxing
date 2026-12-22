@@ -9,7 +9,8 @@ import { emptyCatalogPage } from "./catalog-fixture.cts";
 import assert from "node:assert/strict";
 import path from "node:path";
 import { expect } from "@playwright/test";
-import { Contract, formatUnits, getAddress, parseUnits } from "ethers";
+import { Contract, getAddress, parseUnits } from "ethers";
+import { exactAmount } from "../../helpers/browser-amount.mts";
 import { installWallet } from "./browser-wallet.mts";
 import { forkCase } from "./fixture.mts";
 import { erc20 } from "./market-reference.mts";
@@ -152,8 +153,8 @@ await forkCase(
       await tab.reload({ waitUntil: "domcontentloaded" });
       await table.getByRole("button", { name: /My holdings/i }).click();
       const activity = table.locator("p").filter({ hasText: hash });
-      const pending = `quickBuy · ${hash} · pending`;
-      const confirmed = `quickBuy · ${hash} · confirmed`;
+      const pending = `depositQuote · ${hash} · pending`;
+      const confirmed = `depositQuote · ${hash} · confirmed`;
       await expect(activity).toHaveText([pending], { timeout: 60000 });
       const snapshotBlock = () =>
         activity.evaluate((p) =>
@@ -232,16 +233,17 @@ await forkCase(
       const visibleBalance = await shares.balanceOf(account, {
         blockTag: block,
       });
-      const holdings = table.getByRole("button", {
-        name:
-          formatUnits(visibleBalance, decimals).replace(/\.0$/, "") +
-          " " +
-          symbol,
-        exact: true,
-      });
-      await expect(holdings).toBeVisible();
+      // Unified discovery deliberately reads positions per market. Keep the exact balance check
+      // on that current detail surface after verifying the pending→confirmed journal transition.
+      const activityStates = await tab.evaluate(() => window.x1ActivityStates);
+      await table.getByRole("button", { name: "All", exact: true }).click();
+      await table.getByRole("button", { name: "Open " + symbol, exact: true }).click();
+      const holdings = tab.locator("dt").filter({ hasText: /^Your shares$/ }).locator("../dd");
+      const displayedBalance = await exactAmount(holdings, symbol, Number(decimals));
+      assert.equal(displayedBalance.raw, visibleBalance);
+      await expect(tab.locator("[data-live-block]")).toHaveAttribute("data-live-block", String(block));
       const evidenceActual = (result.actual = {
-        states: await tab.evaluate(() => window.x1ActivityStates),
+        states: activityStates,
         block,
         holdings: await holdings.innerText(),
         visibleBalance,
@@ -255,7 +257,7 @@ await forkCase(
           .map((call) => call.hash),
         [hash],
       );
-      await table.screenshot({
+      await tab.screenshot({
         path: path.join(dir, "recovered-holdings.png"),
       });
     } catch (error) {

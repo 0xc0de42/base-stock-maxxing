@@ -186,7 +186,9 @@ if (!requested.length || requested.includes("--HELP")) {
           );
         }
         const head = await rpc.getBlock("latest");
-        await rpc.send("evm_setNextBlockTimestamp", [head!.timestamp + 1]);
+        // Restoring the shared snapshot also restores its clock. A later case must start with
+        // a fresh chain observation, while remaining strictly after the seeded history.
+        await rpc.send("evm_setNextBlockTimestamp", [Math.max(head!.timestamp + 1, Math.floor(Date.now() / 1000))]);
         await rpc.send("evm_mine", []);
         const file = named[id]
           ? "../browser/" + named[id]

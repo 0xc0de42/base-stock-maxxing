@@ -190,7 +190,7 @@ export async function forkCase(
       deploymentHash: anchor.hash,
     });
     snapshot = await rpc.send("evm_snapshot", []);
-    await rpc.send("evm_setNextBlockTimestamp", [tip.timestamp + 1]);
+    await rpc.send("evm_setNextBlockTimestamp", [Math.max(tip.timestamp + 1, Math.floor(Date.now() / 1000))]);
     await rpc.send("evm_mine", []);
     const lib = await loadLiveLibrary();
     const signer = (i?: string | number) => rpc.getSigner(i);

@@ -1,13 +1,14 @@
 import { createIdentityReader, registeredRows } from "./registration";
 import { createRegistry } from "./registry";
 import type { RegistryStorage } from "./registryStore";
-import { Contract, Interface, encodeBytes32String, formatUnits, isAddress, type AbstractProvider } from "ethers";
+import { Contract, Interface, encodeBytes32String, isAddress, type AbstractProvider } from "ethers";
 import { assetRowSchema, err, ok, some, none, type AssetRow, type ExecutionContext } from "@fusion/catalog-contracts";
 import { NATIVE_FACTORY_ABI, NATIVE_VAULT_ABI } from "../../../packages/fusion-read/src/nativeAbi";
 import { decodeExecutionRoute } from "../../../packages/fusion-read/src/executionRoutes";
 import { BASE_POOL_MANAGER, readV4SpotStates, spotRatioForRoute, storedV3Spot, validKey } from "../../../packages/fusion-read/src/spot";
 import type { Address, PoolKey, BlockRef } from "../../../packages/fusion-read/src/types";
 import { projectFusion, sumBacking, type Backing, type FusionRead } from "./fusion";
+import { integer, scale, usdc, type Fraction } from "./spotBacking";
 import { assessConstituent } from "../../../packages/fusion-read/src/constituent";
 import { registeredLaunchSpot } from "../../../packages/fusion-read/src/registeredSpot";
 import type { DeploymentManifest } from "../../../packages/fusion-read/src/types";
@@ -30,8 +31,12 @@ const pool = (value: { currency0: unknown; currency1: unknown; fee: unknown; tic
 const ERC20 = ["function name() view returns(string)", "function symbol() view returns(string)", "function decimals() view returns(uint8)", "function totalSupply() view returns(uint256)"];
 interface Market { token: Address; vault: Address; creator: Address; supply: bigint; totalSupply: bigint; name: string; symbol: string; assets: Address[]; amounts: bigint[]; cash: bigint; pool: PoolKey; }
 /** Native primary value is traded spot; backing NAV remains an explicitly different observation. */
-export function projectNative(input: Parameters<typeof projectFusion>[0] & { spot: bigint | undefined; totalSupply: bigint }): AssetRow {
-  const row = projectFusion(input), nav = row.valuation.primary;
+export function projectNative(input: Parameters<typeof projectFusion>[0] & { spot: bigint | Fraction | undefined; totalSupply: bigint }): AssetRow {
+  // Spot is raw USDC per whole share. Retain a fractional base unit until transport
+  // formatting; total supply must never multiply an already-rounded token price.
+  const spot = typeof input.spot === "bigint" ? integer(input.spot) : input.spot;
+  const row = projectFusion({ ...input, backing: { ...input.backing,
+    precise: input.backing.precise ?? integer(input.backing.amount) } }), nav = row.valuation.primary;
   const backingMethod = "native-registered-and-stored-route-backing";
   if (nav.status === "available" || nav.status === "stale") {
     nav.value.valuationMethod = backingMethod;
@@ -43,10 +48,10 @@ export function projectNative(input: Parameters<typeof projectFusion>[0] & { spo
   }
   const context = { source: "fusion" as const, fetchedAtMs: input.fetchedAtMs, measuredAtMs: some(input.block.timestamp * 1000),
     block: some({ number: String(input.block.number), hash: input.block.hash }), derivation: { kind: "derived" as const, method: "native-pool-spot", inputs: [`${input.address}:pool:${input.block.hash}`] } };
-  row.valuation = { primary: input.spot === undefined ? missing("not-reported") : { status: "available", context,
-    value: { amount: formatUnits(input.spot, 6), currency: "USDC", basis: "market-price", valuationMethod: "native-pool-spot" } }, alternatives: [nav] };
-  row.supplyValue = input.spot === undefined ? missing("not-reported") : { status: "available", context,
-    value: { amount: formatUnits(input.spot * input.totalSupply / 10n ** 18n, 6), currency: "USDC", basis: "total-supply",
+  row.valuation = { primary: spot === undefined ? missing("not-reported") : { status: "available", context,
+    value: { amount: usdc(spot), currency: "USDC", basis: "market-price", valuationMethod: "native-pool-spot" } }, alternatives: [nav] };
+  row.supplyValue = spot === undefined ? missing("not-reported") : { status: "available", context,
+    value: { amount: usdc(scale(spot, input.totalSupply, 10n ** 18n)), currency: "USDC", basis: "total-supply",
       supply: { raw: String(input.totalSupply), decimals: 18, currency: { chainId: 8453, address: input.address } }, block: { number: String(input.block.number), hash: input.block.hash } } };
   return assetRowSchema.parse(row);
 }
@@ -186,11 +191,12 @@ export function createNativeFusionReader(manifest: NativeDeployment, provider: A
       await Promise.all(Array.from({ length: 4 }, async () => {
         for (const market of toPrice) {
           if (signal.aborted) { enumeration = "partial"; break; }
-          let spot: bigint | undefined;
+          let spot: Fraction | undefined;
           try {
             const states = await readV4SpotStates(provider, address(expectedManager), [market.pool], block);
             const ratio = spotRatioForRoute(market.token, address(manifest.settlementToken), [market.pool], states);
-            spot = ratio ? 10n ** 18n * ratio.numerator / ratio.denominator : undefined;
+            spot = ratio && ratio.numerator > 0n && ratio.denominator > 0n
+              ? scale({ n: ratio.numerator, d: ratio.denominator }, 10n ** 18n, 1n) : undefined;
           } catch { /* Missing market mark does not discard independently verified backing. */ }
           const getter = "contractURI";
           const image = await new Contract(market.token, [`function ${getter}() view returns(string)`], provider)[getter](at).then((uri: unknown) => images(uri), () => none<string>());

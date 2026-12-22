@@ -10,7 +10,7 @@ import type { QuickBuyIntent, QuickBuyPort } from "../ports";
 import { formatUnits } from "../core";
 import { amountText } from "../ui/Amount";
 import { ERC20_ABI } from "./abi";
-import { activityKey, quickBuyScope, upsertActivity } from "./activity";
+import { activityKey, quickBuyScope, recoveredActivity, subscribeActivity, upsertActivity } from "./activity";
 import { LiveBackend } from "./backend";
 import { runQuickBuy, type QuickBuyProgress } from "./quickBuy";
 import { executionEnabled, requireExecution } from "./deployment";
@@ -56,9 +56,53 @@ export function useListQuickBuy(manifest: DeploymentManifest | IndexDeployment, 
   const [confirmations, setConfirmations] = useState(0);
   const [lastFill, setLastFill] = useState<QuickBuyPort["lastFill"]>();
   const [alerts, setAlerts] = useState<SubmittedTransaction[]>([]);
+  const activityBindings = useRef(new Map<string, {
+    key: ReturnType<typeof activityKey>; token: Address;
+    manifest: DeploymentManifest | IndexDeployment; indexClient: IndexClient | undefined;
+  }>());
+  const recovered = useRef(new Set<string>());
+  const [activityRevision, setActivityRevision] = useState(0);
+  useEffect(() => subscribeActivity(key => {
+    if ([...activityBindings.current.values()].some(binding => binding.key === key)) setActivityRevision(n => n + 1);
+  }), []);
+  useEffect(() => {
+    // The send promise may have ended during a receipt outage. Its original
+    // journal continues read-only recovery and is the authority for this alert.
+    const updates = alerts.flatMap(alert => {
+      if (alert.status !== "unknown") return [];
+      const binding = activityBindings.current.get(alert.id);
+      if (!binding) return [];
+      const transaction = recoveredActivity(binding.key, alert.hash);
+      if (!transaction) return [];
+      const key = `${alert.id}:${transaction.hash}:${transaction.status}`;
+      if (recovered.current.has(key)) return [];
+      recovered.current.add(key);
+      return [{ alert, binding, transaction }];
+    });
+    if (!updates.length) return;
+    setAlerts(rows => rows.map(row => {
+      const update = updates.find(item => item.alert.id === row.id && item.alert.hash === row.hash);
+      return update && row.status === "unknown" ? { ...row, hash: update.transaction.hash,
+        replacedHash: update.transaction.replacedHash ?? row.replacedHash, status: update.transaction.status } : row;
+    }));
+    const fills = updates.filter(({ alert, binding, transaction }) => transaction.status === "confirmed"
+      && (transaction.kind === "quickBuy" || transaction.kind === "depositQuote")
+      && wallet.account && sameAddress(wallet.account, alert.account)
+      && wallet.chainId === binding.manifest.chainId
+      && binding.manifest === currentManifest.current && binding.indexClient === currentIndex.current);
+    const latest = fills.sort((a, b) => b.transaction.block - a.transaction.block)[0];
+    if (latest) {
+      setLastFill({ token: latest.binding.token, block: latest.transaction.block });
+      setConfirmations(n => n + fills.length);
+      setFeedback(current => current?.error && current.account && sameAddress(current.account, latest.alert.account)
+        && sameAddress(current.token, latest.binding.token)
+        ? { ...current, error: false, message: `Purchase receipt recovered · Confirmed in block ${latest.transaction.block}` } : current);
+    }
+  }, [alerts, activityRevision, wallet.account, wallet.chainId]);
   const dismissed = useRef(new Set<string>());
   const dismiss = (id: string) => {
     dismissed.current.add(id);
+    activityBindings.current.delete(id);
     setAlerts(rows => rows.filter(row => row.id !== id));
   };
 
@@ -100,6 +144,7 @@ export function useListQuickBuy(manifest: DeploymentManifest | IndexDeployment, 
             spend: settlement ? "Network gas only · no USDC spend" : amount + " USDC", account: binding.account, hash: p.hash, replacedHash: p.replacedHash ?? previous?.replacedHash,
             status: p.transactionStatus ?? (p.stage === "failed" ? "unverified" : previous?.status ?? "submitted") };
           pending = alert;
+          activityBindings.current.set(alert.id, { key: activityKey(scope), token, manifest, indexClient });
           upsertActivity(activityKey(scope), {
             marketToken: token, hash: p.hash, kind: settlement ? "claimRevenue" : approval ? "approval" : "quickBuy", status: p.transactionStatus ?? "pending", at: Date.now(),
           }, p.replacedHash);

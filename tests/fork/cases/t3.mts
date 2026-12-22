@@ -8,6 +8,7 @@ import {
 } from "../../helpers/assert-values.cts";
 import type { WalletRequest } from "../../helpers/browser-globals.js";
 import assert from "node:assert/strict";
+import { exactAmount } from "../../helpers/browser-amount.mts";
 import path from "node:path";
 import { expect } from "@playwright/test";
 import {
@@ -173,7 +174,7 @@ await forkCase(
         visibleRaw: bigint;
         expectedRaw: bigint;
         minimumRaw: bigint;
-        displayUnit: bigint;
+        exactMinimum: string;
         slippageBps: number;
       };
       ui?: { receipt: string; snapshotBlock: number };
@@ -322,28 +323,19 @@ await forkCase(
         simulated,
       );
       assert.equal(args.minOut, (expectedRaw * 99n) / 100n);
-      const visible = await reviewPanel
-        .getByText(/^Minimum received:/)
-        .innerText();
-      assert(visible.endsWith(" " + output.symbol), visible);
-      const visibleRaw = parseUnits(
-        visible.match(/Minimum received: ([\d,.]+)/)![1].replaceAll(",", ""),
-        output.decimals,
-      );
-      const displayUnit = 10n ** BigInt(Math.max(0, output.decimals - 6));
-      assert.equal(
-        visibleRaw,
-        (args.minOut / displayUnit) * displayUnit,
-        visible,
-      );
+      const minimum = reviewPanel.getByText(/^Minimum received:/);
+      const visible = await minimum.innerText();
+      const displayed = await exactAmount(minimum, output.symbol, output.decimals);
+      // The rounded label is checked separately from the exact reviewed calldata minimum.
+      assert.equal(displayed.raw, args.minOut);
       leg.review = {
         block,
         data: details.data,
         text: visible,
-        visibleRaw,
+        visibleRaw: displayed.raw,
         expectedRaw,
         minimumRaw: args.minOut,
-        displayUnit,
+        exactMinimum: displayed.exact,
         slippageBps: 100,
       };
       await reviewPanel.screenshot({

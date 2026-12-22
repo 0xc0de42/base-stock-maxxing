@@ -11,6 +11,7 @@ import {
 } from "./native-issuance.mts";
 import { emptyCatalogPage } from "./catalog-fixture.cts";
 import assert from "node:assert/strict";
+import { parseDisplayedAmount } from "../../helpers/browser-amount.mts";
 import path from "node:path";
 import { expect, Page } from "@playwright/test";
 import {
@@ -340,15 +341,18 @@ await forkCase(
         await expect(alert).toContainText("Original hash " + hash);
         const row = buy.locator("xpath=ancestor::li");
         const feedback = row.getByRole(equivalent ? "status" : "alert");
-        const amount = formatUnits(received, decimals).replace(/\.0$/, "");
         await expect(feedback).toContainText(
           equivalent
-            ? new RegExp(
-                `Issued ${amount} ${symbol} .*Confirmed in block ${receipt.blockNumber}`,
-              )
+            ? `Confirmed in block ${receipt.blockNumber}`
             : /cancelled/i,
         );
         leg.feedback = await feedback.innerText();
+        if (equivalent) {
+          const visible = /^Issued (.+?) · /.exec(leg.feedback);
+          assert(visible, leg.feedback);
+          assert.equal(parseDisplayedAmount(`${formatUnits(received, decimals)} ${symbol}`,
+            visible[1], symbol, Number(decimals)), received);
+        }
         await alert.screenshot({
           path: path.join(dir, variant + "-alert.png"),
         });
@@ -362,7 +366,7 @@ await forkCase(
             recordValue(tx).replacedHash,
             recordValue(tx).status,
           ]),
-          [["quickBuy", replacementHash, hash, status]],
+          [["depositQuote", replacementHash, hash, status]],
         );
         const entry = table.locator("p").filter({ hasText: replacementHash });
         await expect(entry).toHaveCount(1);

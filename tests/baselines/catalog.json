@@ -1164,6 +1164,13 @@
     },
     {
       "file": "native-aggregation.test",
+      "name": "native fractional USDC spot and backing NAV remain positive before large supply valuation",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "native-aggregation.test",
       "name": "native manifest accepts supported and legacy read scopes, rejects invalid deposit models",
       "nesting": 0,
       "skip": false,
@@ -1179,6 +1186,13 @@
     {
       "file": "native-aggregation.test",
       "name": "native public reader preserves cash split, separate NAV, block and legacy read boundary",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "native-aggregation.test",
+      "name": "native reader carries exact pool ratio through unit and total supply transport formatting",
       "nesting": 0,
       "skip": false,
       "todo": false

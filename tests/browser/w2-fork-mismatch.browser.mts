@@ -1,3 +1,4 @@
+import { observeAssetRows } from "../helpers/asset-observation.mts";
 import { emptyCatalogSnapshot } from "../helpers/catalog-snapshot.mts";
 import { browserPage } from "../helpers/browser-runtime.cts";
 import { transactionEnvelope } from "../helpers/wallet-request.cts";
@@ -297,6 +298,7 @@ try {
   await context.tracing.start({ screenshots: true, snapshots: true });
   page = await browserPage(context.newPage());
   page.setDefaultTimeout(60000);
+  const observedAssets = observeAssetRows(page);
   await page.route("**/api/assets?**", emptyCatalogPage);
   await page.route("**/api/v1/assets?*", emptyCatalogSnapshot);
   await page.exposeFunction(
@@ -367,7 +369,7 @@ try {
   );
   report.mismatchUI = {
     message: await alert.innerText(),
-    rowBlock: await row.getAttribute("data-market-block"),
+    rowBlock: String((await observedAssets.market(row, token.target.toString(), fixture!.number, read)).block.number),
   };
   assert(
     report.requests.some(
@@ -443,14 +445,10 @@ try {
   assert(report.after.tokenRaw > before.tokenRaw);
   assert.deepEqual(await chainState(wrong), report.beforeBlocked.wallet);
   await expect(status).toContainText(`Confirmed in block ${swap.block}`);
-  await expect
-    .poll(async () => Number(await row.getAttribute("data-market-block")), {
-      timeout: 60000,
-    })
-    .toBeGreaterThanOrEqual(swap.block);
+  const visibleMarket = await observedAssets.market(row, token.target.toString(), swap.block, read);
   report.retryUI = {
     message: await status.innerText(),
-    rowBlock: await row.getAttribute("data-market-block"),
+    rowBlock: String(visibleMarket.block.number),
   };
   await page.screenshot({ path: path.join(evidence, "retry.png") });
   report.status = "passed";

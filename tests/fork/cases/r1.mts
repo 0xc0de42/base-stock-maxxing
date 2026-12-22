@@ -4,12 +4,12 @@ import { poolPurchase } from "./pool-purchase.mts";
 import assert from "node:assert/strict";
 import path from "node:path";
 import { expect } from "@playwright/test";
+import { exactAmount } from "../../helpers/browser-amount.mts";
 import {
   Addressable,
   BlockTag,
   Contract,
   getAddress,
-  parseUnits,
 } from "ethers";
 import vaultAbi from "../../../frontend/src/fusion/live/abis/FusionVault.json" with { type: "json" };
 import { ledgerFor, trackerFor, tradingTerms } from "./native-reads.mts";
@@ -192,6 +192,7 @@ await forkCase(
         { timeout: 60000 },
       );
       const displayed: Record<string, string> = {};
+      const exactDisplayed: Record<string, string> = {};
       for (const [key, name] of Object.entries({
         creator: "Creator revenue",
         accumulation: "Cash to buy assets",
@@ -200,15 +201,15 @@ await forkCase(
       })) {
         const cell = treasury.getByText(name, { exact: true }).locator("../dd");
         await expect(cell).toBeVisible();
-        displayed[key] = await cell.innerText();
-        const [value, unit] = displayed[key].split(" ");
-        assert.equal(unit, "USDC");
+        const amount = await exactAmount(cell, "USDC", Number(decimals));
+        displayed[key] = amount.text;
+        exactDisplayed[key] = amount.exact;
         assert.equal(
-          parseUnits(value, decimals),
+          amount.raw,
           state[key as "creator" | "accumulation" | "retirement" | "venueDebt"],
         );
       }
-      Object.assign(state, { displayed });
+      Object.assign(state, { displayed, exactDisplayed });
       await treasury.screenshot({
         path: path.join(dir, label + "-treasury.png"),
       });
