@@ -2,6 +2,7 @@ import {
   stringValue,
 } from "../../helpers/assert-values.cts";
 import assert from "node:assert/strict";
+import type { AssetRow } from "@fusion/catalog-contracts";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
@@ -385,7 +386,8 @@ await forkCase(
       await expect(cell).toHaveCount(1);
       checkDisplayed(await cell.locator(":scope > span").first().innerText(), expected);
       const title = await cell.getAttribute("title");
-      assert(title?.includes(exact));
+      assert(title !== null);
+      assert(title.includes(exact));
       assert(title.includes("Reported by Clanker."));
       assert(title.includes("Measurement time unknown."));
       assert(!title.includes(`Block ${head!.number}.`), "Provider observations must not claim the fork read block");
@@ -400,7 +402,7 @@ await forkCase(
     assert.equal(delivered.execution.kind, "fork");
     if (delivered.execution.kind === "fork") assert.equal(delivered.execution.chainId, manifest.chainId);
     for (const [index, window] of (["1h", "4h", "12h", "24h"] as const).entries()) {
-      const observation = delivered.returns[window];
+      const observation: AssetRow["returns"]["1h"] = delivered.returns[window];
       assert(observation.status === "available" || observation.status === "stale");
       assert.equal(observation.value.amount, String(fake.changes[index]));
       assert.equal(observation.value.coverage, "unknown");

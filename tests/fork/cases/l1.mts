@@ -288,7 +288,7 @@ await forkCase(
       .locator("#markets")
       .getByText(symbol, { exact: true })
       .locator("xpath=ancestor::li");
-    const visibleMarket = await observedAssets.market(row, token, receipt!.blockNumber, rpc);
+    const visibleMarket = await observedAssets.market(row, stringValue(token), receipt!.blockNumber, rpc);
     assert.equal(visibleMarket.block.number, receipt!.blockNumber);
     const evidenceMarket = (result.market = {
       block: visibleMarket.block.number,
