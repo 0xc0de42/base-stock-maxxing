@@ -43,7 +43,7 @@ test("a failed or missing check fails the report instead of reading as passed", 
   assert.equal(missing.find(result => result.label === "Frontend production build")?.status, "not-run");
 });
 
-test("master runs report the fork suite with scenario detail and no preview", () => {
+test("weekly runs report the fork suite with scenario detail and no preview; master runs omit it", () => {
   const fork = parseForkSummary({
     status: "failed", failure: { phase: "native-cases", code: "COMMAND_FAILED" },
     cases: { W1: { status: "failed" }, T1: { status: "passed" }, I1: { status: "pending" } },
@@ -52,8 +52,12 @@ test("master runs report the fork suite with scenario detail and no preview", ()
   assert.equal(fork.kind, "ok");
   if (fork.kind !== "ok") return;
   assert.deepEqual([fork.value.passed, fork.value.failed, fork.value.notRun, fork.value.v6], [["T1"], ["W1"], ["I1"], "not-run"]);
-  const body = renderReport({ ...pr, run: "master", pullRequest: none(), previewUrl: none(),
-    jobs: { ...prJobs, preview: "skipped", "base-fork": "failed" }, fork: some(fork.value) });
+  const body = renderReport({ ...pr, run: "weekly", pullRequest: none(), previewUrl: none(),
+    jobs: { ...prJobs, preview: "skipped", "base-fork": "failed" }, fork: some(fork.value),
+    changes: some({ since: "2026-12-15", until: "2026-12-22", commits: [] }) });
+  const master = renderReport({ ...pr, run: "master", pullRequest: none(), previewUrl: none(),
+    jobs: { ...prJobs, preview: "skipped" } });
+  assert.ok(!master.includes("Base fork acceptance (33"));
   assert.match(body, /❌ Base fork acceptance \(33 scenarios and V6\) · 1\/3 scenarios passed · failed: W1 · 1 not run · V6 not run · stopped at `native-cases` \(COMMAND_FAILED\)/);
   assert.ok(!body.includes("Test preview") && !body.includes("Fixture preview"));
 });
