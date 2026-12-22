@@ -111,6 +111,7 @@ is not a permission boundary for arbitrary untrusted workflow edits.
 | `VERCEL_ORG_ID` | Repository variable | Owning Vercel team. |
 | `VERCEL_PROJECT_ID` | Repository variable | `prj_6tdL8I7iKYXqXnfEOxu42k1k0SWp`. |
 | `BASE_FORK_UPSTREAM_RPC_URL` | Repository secret | Full HTTPS Base archive RPC URL. |
+| `STAGING_BASE_FORK_UPSTREAM_RPC_URL` | Repository secret | Staging Alchemy archive URL. Only the manual Anvil restart workflow reads it, to render the host's `anvil.env` ([fork runtime](FORK-RUNTIME.md#staging-archive-provider-exception)). |
 
 Only setting names and safe project metadata are logged. The Vercel API payload
 can contain protection credentials and must never be dumped or uploaded.
