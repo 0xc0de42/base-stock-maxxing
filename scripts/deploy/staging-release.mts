@@ -1,141 +1,34 @@
 #!/usr/bin/env node
 /** Runner-side staging coordinator. Host commands only pull/run containers and
  * inspect the persistent runtime; they never build, test or initialize a fork. */
-import { spawn } from "node:child_process";
 import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import { err, ok, type Result } from "../../packages/catalog-contracts/src/result.js";
 import { APP_ORIGIN, COMPOSE_PROJECT, HOST_ROOT, VOLUMES,
-  candidateAllowlist, composeOverride, coordinateRelease, envLines, imageDigest, imageId,
-  parseContainer, parseHandoff, preservedRuntime, record, releasePath, revision, runtimeProof,
-  shellQuote as q, stageBindings, transactionId, verifyTopology,
-  type Container, type DeployError, type Handoff, type RuntimeProof, type Snapshot } from "./staging-policy.mjs";
+  candidateAllowlist, composeOverride, configuredOrigins, coordinateRelease, imageDigest, imageId,
+  parseHandoff, preservedRuntime, record, releasePath, revision,
+  shellQuote as q, transactionId, verifyTopology,
+  type DeployError, type Handoff, type Snapshot, type StagingOrigins } from "./staging-policy.mjs";
+import { ACTIVE, DEPLOY_SOURCES, ROOT_ENV, bindings, cancelOperations, cancellation, command, compose, containers, deployComposeFiles, hostAdapter, lock, proof,
+  publicIngress, writeRemote, type Host } from "./staging-host.mjs";
+import { POPULATE_TIMEOUT_SECONDS, parsePopulateOutput, populateBody, populateEvidence, stopBatchJob,
+  type BatchOutcome } from "./staging-populate.mjs";
 
-type CommandResult = Result<string, DeployError>;
-export type Host = (body: string, operation: string, input?: string, timeout?: number) => Promise<CommandResult>;
-const ROOT_ENV = `${HOST_ROOT}/env/stage`;
-const ACTIVE = `${HOST_ROOT}/deployment.active`;
-const cancellation = new AbortController();
-const activeChildren = new Set<() => void>();
-const cancelRelease = () => { cancellation.abort(); for (const terminate of activeChildren) terminate(); };
-const inspectFormat = '{"id":{{json .Id}},"imageId":{{json .Image}},"imageRef":{{json .Config.Image}},' +
-  '"project":{{json (index .Config.Labels "com.docker.compose.project")}},"service":{{json (index .Config.Labels "com.docker.compose.service")}},' +
-  '"running":{{json .State.Running}},"health":{{if .State.Health}}{{json .State.Health.Status}}{{else}}null{{end}},' +
-  '"startedAt":{{json .State.StartedAt}},"restarts":{{json .RestartCount}},"networkMode":{{json .HostConfig.NetworkMode}},' +
-  '"publishedPorts":{{len .HostConfig.PortBindings}},"configFiles":{{json (index .Config.Labels "com.docker.compose.project.config_files")}},' +
-  '"environment":[{{range .Config.Env}}{{if or (eq . "ENV=STAGING") (eq . "ENV=DEV") (eq . "ENV=PROD") (eq . "APP_ENV=stage") (eq . "APP_ENV=dev") (eq . "APP_ENV=prod")}}{{json .}},{{end}}{{end}}null],' +
-  '"mounts":{{json .Mounts}}}';
+export type { Host } from "./staging-host.mjs";
 
-/** Capture privately: subprocess exceptions and stderr can contain credentials. */
-async function command(program: string, args: string[], operation: string, input?: string, timeout = 45_000,
-  environment: NodeJS.ProcessEnv = process.env): Promise<CommandResult> {
-  if (cancellation.signal.aborted) return err({ code: "RELEASE_CANCELLED", operation });
-  return new Promise(resolve => {
-    let finished = false, output = "", size = 0, failed = false;
-    const child = spawn(program, args, { env: environment, detached: true, stdio: ["pipe", "pipe", "pipe"] });
-    const stop = (signal: NodeJS.Signals = "SIGKILL") => { if (child.pid) { try { process.kill(-child.pid, signal); } catch { /* Already exited. */ } } };
-    let forced: ReturnType<typeof setTimeout> | undefined;
-    const terminate = () => {
-      if (finished || forced !== undefined) return;
-      failed = true;
-      // Give nested provider helpers time to terminate their own detached groups.
-      stop("SIGTERM");
-      forced = setTimeout(() => stop(), 2000);
-    };
-    activeChildren.add(terminate);
-    const finish = (result: CommandResult) => {
-      if (finished) return; finished = true; clearTimeout(timer); if (forced) clearTimeout(forced);
-      activeChildren.delete(terminate); stop(); resolve(result);
-    };
-    const timer = setTimeout(terminate, timeout);
-    child.stdout.setEncoding("utf8");
-    child.stdout.on("data", (chunk: string) => { size += Buffer.byteLength(chunk); if (size > 8 * 1024 * 1024) terminate(); else output += chunk; });
-    child.stderr.on("data", (chunk: Buffer) => { size += chunk.length; if (size > 8 * 1024 * 1024) terminate(); });
-    child.once("error", () => finish(err({ code: "DEPLOY_COMMAND_FAILED", operation })));
-    child.once("close", code => finish(!failed && code === 0 ? ok(output) : err({ code: "DEPLOY_COMMAND_FAILED", operation })));
-    child.stdin.on("error", () => { /* The exit status handles an early remote exit. */ });
-    child.stdin.end(input);
-  });
-}
-
-function hostAdapter(config: string): Host {
-  return (body, operation, input, timeout = 90_000) => command("ssh", ["-F", config, "fusion-staging",
-    "sudo -n bash -c " + q("set -euo pipefail\numask 077\nexport ENV=STAGING APP_ENV=stage\nunset COMPOSE_FILE COMPOSE_PROFILES\n" + body)], operation, input, timeout);
-}
-const lock = (body: string) => `exec 9>${q(HOST_ROOT + "/deployment.lock")}\nflock -w 660 9\n${body}`;
 const ownerGuard = (plan: Handoff) => `test "$(cat ${q(ACTIVE)})" = ${q(plan.transaction)}\n`;
 const releaseDirectory = (plan: Handoff) => `${HOST_ROOT}/releases/${plan.sourceSha}-${plan.transaction}`;
-const compose = (files: string[], image: string) => `env ENV=STAGING APP_ENV=stage SPLIT_IMAGE=${q(image)} docker compose --project-name ${q(COMPOSE_PROJECT)} --env-file ${q(ROOT_ENV + "/compose.env")} ${files.map(file => "-f " + q(file)).join(" ")}`;
-const sourceFiles = (plan: Handoff) => ["compose.yaml", "compose.stage.yaml", "compose.tunnels.yaml", "release.override.json"].map(file => `${releaseDirectory(plan)}/deploy/${file}`);
+const sourceFiles = (plan: Handoff) => deployComposeFiles(releaseDirectory(plan));
 const deployedCompose = (plan: Handoff) => compose([releaseDirectory(plan) + "/candidate.compose.json"], plan.image);
 
-async function jsonCommand(host: Host, body: string, operation: string): Promise<Result<unknown, DeployError>> {
-  const result = await host(body, operation);
-  if (result.kind === "error") return result;
-  try { const value: unknown = JSON.parse(result.value); return ok(value); }
-  catch { return err({ code: "HOST_RESPONSE_INVALID", operation }); }
-}
-
-async function containers(host: Host): Promise<Result<Container[], DeployError>> {
-  const result = await host(`ids=$(docker container ls --all --quiet --no-trunc --filter ${q("label=com.docker.compose.project=" + COMPOSE_PROJECT)})\n` +
-    `test -n "$ids"\nwhile IFS= read -r id; do docker inspect --format ${q(inspectFormat)} "$id"; done <<< "$ids"`, "inspect-containers");
-  if (result.kind === "error") return result;
-  const parsed: Container[] = [];
-  try {
-    for (const line of result.value.trim().split("\n")) {
-      const raw: unknown = JSON.parse(line);
-      if (record(raw) && !raw.running && (raw.service === "bootstrap" || raw.service === "populate")) continue;
-      const current = parseContainer(raw);
-      if (current.kind === "error") return current;
-      parsed.push(current.value);
-    }
-    return ok(parsed);
-  } catch { return err({ code: "CONTAINER_INSPECTION_INVALID" }); }
-}
-
-/** Only read-only RPC methods and local readiness endpoints occur here. */
-function probeSource(checkpoint?: string): string {
-  return `const get = async (url, init) => { const r = await fetch(url, { ...init, redirect: 'error', signal: AbortSignal.timeout(15000) }); if (!r.ok) throw new Error('probe'); return r.json(); };
-const rpc = async (port, method, params) => { const x = await get('http://127.0.0.1:' + port, { method: 'POST', headers: {'content-type':'application/json'}, body: JSON.stringify({jsonrpc:'2.0',id:1,method,params}) }); if (x.error || x.id !== 1) throw new Error('probe'); return x.result; };
-(async () => { try {
- const runtime = await get('http://127.0.0.1:3001/api/v1/runtime');
- const health = await get('http://127.0.0.1:3001/api/v1/health');
- const chainId = await rpc(8545,'eth_chainId',[]);
- const walletChainId = await rpc(8546,'eth_chainId',[]);
- const head = await rpc(8545,'eth_getBlockByNumber',['latest',false]);
- const checkpoint = await rpc(8545,'eth_getBlockByNumber',[${JSON.stringify(checkpoint ?? "latest")},false]);
- const gateway = await fetch('http://127.0.0.1:8080/api/v1/health',{redirect:'error',signal:AbortSignal.timeout(15000)});
- console.log(JSON.stringify({runtime,health,chainId,walletChainId,head:{number:head.number,hash:head.hash},checkpointHash:checkpoint.hash,gatewayStatus:gateway.status}));
-} catch { process.exitCode = 1; } })();`;
-}
-
-async function proof(host: Host, anvil: string, checkpoint?: string): Promise<Result<RuntimeProof, DeployError>> {
-  const raw = await jsonCommand(host, `docker exec ${q(anvil)} node --input-type=commonjs -e ${q(probeSource(checkpoint))}`, "runtime-proof");
-  return raw.kind === "error" ? raw : runtimeProof(raw.value);
-}
-
-async function bindings(host: Host): Promise<Result<Pick<Snapshot, "origins" | "authorizedDeployments">, DeployError>> {
-  const frontendKeys = ["BACKEND_URL", "WALLET_RPC_URL", "PUBLIC_APP_ORIGIN"];
-  const gatewayKeys = ["VERCEL_OWNER_ID", "VERCEL_PROJECT_ID", "STAGE_DEPLOYMENT_IDS", "PUBLIC_APP_ORIGIN", "APP_ENV"];
-  const selected = (keys: string[]) => keys.map(key => `$1==${JSON.stringify(key)}`).join(" || ");
-  const frontend = await host(`awk -F= ${q(selected(frontendKeys) + " {print}")} ${q(ROOT_ENV + "/frontend.env")}`, "frontend-bindings");
-  if (frontend.kind === "error") return frontend;
-  const gateway = await host(`awk -F= ${q(selected(gatewayKeys) + " {print}")} ${q(ROOT_ENV + "/gateway.env")}`, "gateway-bindings");
-  if (gateway.kind === "error") return gateway;
-  const first = envLines(frontend.value, frontendKeys), second = envLines(gateway.value, gatewayKeys);
-  if (first.kind === "error") return first;
-  if (second.kind === "error") return second;
-  return stageBindings(first.value, second.value);
-}
-
-async function snapshot(host: Host, checkpoint?: string, requireEnvironment = false): Promise<Result<{ snapshot: Snapshot; checkpointHash: string }, DeployError>> {
+async function snapshot(host: Host, expected: StagingOrigins, checkpoint?: string, requireEnvironment = false): Promise<Result<{ snapshot: Snapshot; checkpointHash: string }, DeployError>> {
   const inspected = await containers(host);
   if (inspected.kind === "error") return inspected;
   const topology = verifyTopology(inspected.value, requireEnvironment);
   if (topology.kind === "error") return topology;
-  const config = await bindings(host);
+  const config = await bindings(host, expected);
   if (config.kind === "error") return config;
   const current = await host(`test -L ${q(HOST_ROOT + "/current")}\nreadlink -e ${q(HOST_ROOT + "/current")}\nsha256sum ${q(HOST_ROOT + "/bin/anvil")}`, "host-release-identity");
   if (current.kind === "error") return current;
@@ -148,38 +41,13 @@ async function snapshot(host: Host, checkpoint?: string, requireEnvironment = fa
     runtime: runtime.value.runtime, head: runtime.value.head }, checkpointHash: runtime.value.checkpointHash });
 }
 
-async function publicRpc(origin: string, method: "eth_chainId" | "eth_getBlockByNumber", params: unknown[]): Promise<Result<unknown, DeployError>> {
-  try {
-    const response = await fetch(origin, { method: "POST", redirect: "error", signal: AbortSignal.any([cancellation.signal, AbortSignal.timeout(20_000)]),
-      headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) });
-    if (!response.ok) return err({ code: "PUBLIC_WALLET_RPC_UNAVAILABLE" });
-    const raw: unknown = await response.json();
-    return record(raw) && raw.id === 1 && raw.jsonrpc === "2.0" && !raw.error && "result" in raw
-      ? ok(raw.result) : err({ code: "PUBLIC_WALLET_RPC_INVALID" });
-  } catch { return err({ code: "PUBLIC_WALLET_RPC_UNAVAILABLE" }); }
-}
-
-async function publicIngress(before: Snapshot): Promise<Result<void, DeployError>> {
-  const chain = await publicRpc(before.origins.wallet, "eth_chainId", []);
-  if (chain.kind === "error") return chain;
-  if (chain.value !== "0x7a69") return err({ code: "PUBLIC_WALLET_CHAIN_MISMATCH" });
-  const block = await publicRpc(before.origins.wallet, "eth_getBlockByNumber", [before.head.number, false]);
-  if (block.kind === "error") return block;
-  if (!record(block.value) || typeof block.value.hash !== "string" || block.value.hash.toLowerCase() !== before.head.hash)
-    return err({ code: "PUBLIC_TUNNEL_FORK_MISMATCH" });
-  try {
-    const response = await fetch(before.origins.backend + "/api/v1/health", { redirect: "error", signal: AbortSignal.any([cancellation.signal, AbortSignal.timeout(20_000)]) });
-    return response.status === 401 ? ok(undefined) : err({ code: "SERVICE_GATEWAY_AUTH_REQUIRED" });
-  } catch { return err({ code: "SERVICE_GATEWAY_UNREACHABLE" }); }
-}
-
-async function preflight(host: Host, sha: string, image: string, transaction: string, output: string): Promise<Result<void, DeployError>> {
+async function preflight(host: Host, origins: StagingOrigins, sha: string, image: string, transaction: string, output: string): Promise<Result<void, DeployError>> {
   const idle = await host(`test ! -e ${q(ACTIVE)}\ndocker volume inspect ${VOLUMES.map(q).join(" ")} >/dev/null\n` +
     `test -f ${q(ROOT_ENV + "/compose.env")}\ntest -x ${q(HOST_ROOT + "/bin/anvil")}`, "host-preflight");
   if (idle.kind === "error") return idle;
-  const current = await snapshot(host);
+  const current = await snapshot(host, origins);
   if (current.kind === "error") return current;
-  const accessible = await publicIngress(current.value.snapshot);
+  const accessible = await publicIngress(current.value.snapshot.origins, current.value.snapshot.head);
   if (accessible.kind === "error") return accessible;
   const handoff: Handoff = { version: 1, sourceSha: sha, image, transaction, project: COMPOSE_PROJECT, before: current.value.snapshot };
   const parsed = parseHandoff(handoff);
@@ -195,13 +63,8 @@ async function preflight(host: Host, sha: string, image: string, transaction: st
   } catch { return err({ code: "HANDOFF_WRITE_FAILED" }); }
 }
 
-async function writeRemote(host: Host, file: string, content: string, operation: string): Promise<Result<void, DeployError>> {
-  const result = await host(`set -C\ncat > ${q(file)}\nchmod 600 ${q(file)}`, operation, content);
-  return result.kind === "error" ? result : ok(undefined);
-}
-
 function preservedGuard(plan: Handoff): string {
-  return [plan.before.containers.anvil, ...plan.before.containers.tunnels].map(container =>
+  return [plan.before.containers.anvil, plan.before.containers.ingress].map(container =>
     `test "$(docker inspect --format '{{.Id}} {{.Image}} {{.State.StartedAt}} {{.RestartCount}} {{.State.Running}}' ${q(container.id)})" = ` +
     q(`${container.id} ${container.imageId} ${container.startedAt} ${container.restarts} true`)).join("\n") + "\n";
 }
@@ -209,7 +72,7 @@ function preservedGuard(plan: Handoff): string {
 async function prepare(host: Host, plan: Handoff, candidate: string, previous: string): Promise<Result<void, DeployError>> {
   const allowed = candidateAllowlist(plan.before, candidate, previous);
   if (allowed.kind === "error") return allowed;
-  const current = await snapshot(host, plan.before.head.number);
+  const current = await snapshot(host, plan.before.origins, plan.before.head.number);
   if (current.kind === "error") return current;
   const unchanged = preservedRuntime(plan.before, current.value.snapshot, current.value.checkpointHash);
   if (unchanged.kind === "error") return unchanged;
@@ -219,16 +82,16 @@ async function prepare(host: Host, plan: Handoff, candidate: string, previous: s
   const directory = releaseDirectory(plan);
   const begin = await host(lock(`test ! -e ${q(ACTIVE)}\n${preservedGuard(plan)}` +
     `test "$(readlink -e ${q(HOST_ROOT + "/current")})" = ${q(plan.before.current)}\n` +
-    `test -f ${q(plan.before.current + "/deploy/compose.tunnels.yaml")}\n` +
     `mkdir -m 700 ${q(directory)}\nmkdir -m 700 ${q(directory + "/deploy")}\n` +
     `printf '%s\\n' preparing > ${q(directory + "/phase")}\n` +
     `printf '%s\\n' ${q(plan.transaction)} > ${q(ACTIVE)}\n` +
     `cp -p ${q(ROOT_ENV + "/gateway.env")} ${q(directory + "/previous.gateway.env")}\n` +
     `if test -e ${q(HOST_ROOT + "/previous")}; then test -L ${q(HOST_ROOT + "/previous")}; readlink -e ${q(HOST_ROOT + "/previous")} > ${q(directory + "/previous-pointer")}; else : > ${q(directory + "/previous-pointer")}; fi\n` +
-    `cp ${q(plan.before.current + "/deploy/compose.tunnels.yaml")} ${q(directory + "/deploy/compose.tunnels.yaml")}\n` +
     `ln -s ${q(HOST_ROOT + "/env")} ${q(directory + "/deploy/env")}`), "begin-release");
   if (begin.kind === "error") return begin;
-  for (const filename of ["compose.yaml", "compose.stage.yaml"]) {
+  // Caddy keeps running from the file it was started with; a changed Caddyfile or
+  // ingress image takes effect only through the manual runtime restart.
+  for (const filename of DEPLOY_SOURCES) {
     let contents: string;
     try { contents = await readFile(path.join("deploy", filename), "utf8"); }
     catch { return err({ code: "RELEASE_SOURCE_MISSING" }); }
@@ -302,7 +165,7 @@ async function verify(host: Host, plan: Handoff, expectedIds: string[]): Promise
   const deadline = Date.now() + 5 * 60_000;
   for (let attempt = 0; attempt < 18 && Date.now() < deadline; attempt++) {
     if (cancellation.signal.aborted) return err({ code: "RELEASE_CANCELLED" });
-    const current = await snapshot(host, plan.before.head.number, true);
+    const current = await snapshot(host, plan.before.origins, plan.before.head.number, true);
     if (current.kind === "ok") {
       const preserved = preservedRuntime(plan.before, current.value.snapshot, current.value.checkpointHash);
       if (preserved.kind === "error") return preserved;
@@ -310,7 +173,7 @@ async function verify(host: Host, plan: Handoff, expectedIds: string[]): Promise
       if (running.containers.backend.imageId !== expectedImage || running.containers.gateway.imageId !== expectedImage)
         return err({ code: "CANDIDATE_CONTAINER_IMAGE_MISMATCH" });
       if (JSON.stringify(running.authorizedDeployments) !== JSON.stringify(expectedIds)) return err({ code: "CANDIDATE_ALLOWLIST_MISMATCH" });
-      const ingress = await publicIngress(running);
+      const ingress = await publicIngress(running.origins, running.head);
       if (ingress.kind === "ok") return ingress;
       last = ingress.error;
     } else last = current.error;
@@ -342,6 +205,24 @@ async function commit(host: Host, plan: Handoff): Promise<Result<void, DeployErr
     `mv -Tf ${q(HOST_ROOT + "/current.next-" + plan.transaction)} ${q(HOST_ROOT + "/current")}\n` +
     `printf '%s\\n' committed > ${q(directory + "/phase")}\nrm -f ${q(ACTIVE)}`), "commit-release");
   return result.kind === "error" ? result : ok(undefined);
+}
+
+/** After commit: append this commit's demo batch under its own lease. A failure leaves the committed
+ * application in place; the lease is released (stopping the job) on every path. */
+async function populate(host: Host, plan: Handoff): Promise<Result<BatchOutcome, DeployError>> {
+  const directory = releaseDirectory(plan);
+  const lease = await host(lock(`test ! -e ${q(ACTIVE)}\n${preservedGuard(plan)}` +
+    `test "$(cat ${q(directory + "/phase")})" = committed\n` +
+    `test "$(readlink -e ${q(HOST_ROOT + "/current")})" = ${q(directory)}\n` +
+    `printf '%s\\n' ${q(plan.transaction)} > ${q(ACTIVE)}`), "lease-demo-batch");
+  if (lease.kind === "error") return lease;
+  const job = await host(ownerGuard(plan) + preservedGuard(plan) +
+    populateBody(compose(sourceFiles(plan), plan.image), directory, plan.sourceSha, plan.before.origins.wallet),
+    "populate-demo-batch", undefined, (POPULATE_TIMEOUT_SECONDS + 180) * 1000);
+  const released = await host(lock(ownerGuard(plan) + stopBatchJob(plan.sourceSha) + `rm -f ${q(ACTIVE)}`), "release-demo-batch-lease");
+  if (job.kind === "error") return job;
+  if (released.kind === "error") return released;
+  return parsePopulateOutput(job.value, plan.sourceSha);
 }
 
 async function phase(host: Host, plan: Handoff): Promise<Result<string, DeployError>> {
@@ -397,7 +278,7 @@ async function rollbackHost(host: Host, plan: Handoff): Promise<Result<void, Dep
   const deadline = Date.now() + 5 * 60_000;
   for (let attempt = 0; attempt < 18 && Date.now() < deadline; attempt++) {
     if (cancellation.signal.aborted) return err({ code: "RELEASE_CANCELLED" });
-    const current = await snapshot(host, plan.before.head.number);
+    const current = await snapshot(host, plan.before.origins, plan.before.head.number);
     if (current.kind === "ok") {
       const preserved = preservedRuntime(plan.before, current.value.snapshot, current.value.checkpointHash);
       if (preserved.kind === "error") return preserved;
@@ -443,7 +324,8 @@ async function recover(
     console.log(JSON.stringify({ check: "staging-recovery", phase: "rolled-back", deploymentId: previous, status: "alias-verified" }));
   }
   if (current.value === "committed" || current.value === "rolled-back") {
-    const cleaned = await host(lock(`if test -e ${q(ACTIVE)}; then ${ownerGuard(plan)}rm -f ${q(ACTIVE)}; fi\n` +
+    // A committed release may still own the lease of its interrupted demo batch.
+    const cleaned = await host(lock(`if test -e ${q(ACTIVE)}; then ${ownerGuard(plan)}${stopBatchJob(plan.sourceSha)}rm -f ${q(ACTIVE)}; fi\n` +
       `rm -rf -- ${q(releaseDirectory(plan) + "/registry")}`), "retire-completed-lease");
     return cleaned.kind === "error" ? cleaned : ok(undefined);
   }
@@ -466,9 +348,11 @@ async function main(): Promise<Result<void, DeployError>> {
   if (head.kind === "error") return head;
   if (head.value.trim() !== sha) return err({ code: "RELEASE_SOURCE_SHA_MISMATCH" });
   const host = hostAdapter(config);
+  const origins = configuredOrigins(process.env.STAGING_BACKEND_ORIGIN, process.env.STAGING_WALLET_RPC_ORIGIN);
   if (operation === "preflight") {
     if (candidate || previous || !imageDigest(image)) return err({ code: "INVALID_PREFLIGHT_ARGUMENTS" });
-    return await preflight(host, sha, image, transaction, path.resolve(filename));
+    if (origins.kind === "error") return origins;
+    return await preflight(host, origins.value, sha, image, transaction, path.resolve(filename));
   }
   if (!candidate || !previous || !["release", "recover"].includes(operation ?? "")) return err({ code: "INVALID_RELEASE_ARGUMENTS" });
   let raw: unknown;
@@ -480,7 +364,11 @@ async function main(): Promise<Result<void, DeployError>> {
   if (plan.sourceSha !== sha || plan.transaction !== transaction || (image !== undefined && image !== plan.image)) return err({ code: "STAGING_HANDOFF_CONTEXT_MISMATCH" });
   const allowlist = candidateAllowlist(plan.before, candidate, previous);
   if (allowlist.kind === "error") return allowlist;
+  // Recovery only restores what the handoff recorded, so it must not depend on release configuration.
   if (operation === "recover") return await recover(host, plan, candidate, previous);
+  if (origins.kind === "error") return origins;
+  if (origins.value.backend !== plan.before.origins.backend || origins.value.wallet !== plan.before.origins.wallet)
+    return err({ code: "STAGING_HANDOFF_CONTEXT_MISMATCH" });
   const result = await coordinateRelease(async step => {
     console.log(JSON.stringify({ check: "staging-release", operation: step, status: "running", sourceSha: sha }));
     switch (step) {
@@ -498,20 +386,28 @@ async function main(): Promise<Result<void, DeployError>> {
       case "host-rollback": return await rollbackHost(host, plan);
     }
   });
-  if (result.kind === "ok") console.log(JSON.stringify({ check: "staging-release", status: "committed", sourceSha: sha, image: plan.image,
+  if (result.kind === "error") return result;
+  console.log(JSON.stringify({ check: "staging-release", status: "committed", sourceSha: sha, image: plan.image,
     preservedAnvilImage: plan.before.containers.anvil.imageId, generation: plan.before.runtime.generation, frontend: APP_ORIGIN, deploymentId: candidate }));
+  // The batch is reported, never a reason to roll back the committed application.
+  console.log(JSON.stringify({ check: "staging-release", operation: "populate", status: "running", sourceSha: sha }));
+  let batch: Result<BatchOutcome, DeployError>;
+  try { batch = await populate(host, plan); } catch { batch = err({ code: "POPULATE_EXCEPTION" }); }
+  const evidence = populateEvidence(sha, batch);
+  console.log(JSON.stringify(evidence));
+  if (evidence.status === "failed") console.log(`::warning title=Demo batch incomplete::${evidence.code} (phase ${evidence.phase})`);
   return result;
 }
 
 // Adapters allow CI to exercise real command generation and recovery without a host.
-export { apply as applyApplication, rollbackHost as restoreApplications, recover as recoverRelease };
+export { apply as applyApplication, rollbackHost as restoreApplications, recover as recoverRelease, populate as populateBatch };
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
-  process.on("SIGINT", cancelRelease);
-  process.on("SIGTERM", cancelRelease);
+  process.on("SIGINT", cancelOperations);
+  process.on("SIGTERM", cancelOperations);
   try {
     const result = await main();
     if (result.kind === "error") { console.error(JSON.stringify(result.error)); process.exitCode = 1; }
   } catch { console.error(JSON.stringify({ code: cancellation.signal.aborted ? "RELEASE_CANCELLED" : "STAGING_RELEASE_UNEXPECTED_FAILURE" })); process.exitCode = 1; }
-  finally { process.removeListener("SIGINT", cancelRelease); process.removeListener("SIGTERM", cancelRelease); }
+  finally { process.removeListener("SIGINT", cancelOperations); process.removeListener("SIGTERM", cancelOperations); }
 }

@@ -12,6 +12,8 @@ import { demoImageMetadata, type DemoImage } from "../demo-images";
 import { exposure, launchReview, verifyLaunch } from "../launch-evidence";
 import { SeedClient, seedEvidence, verifySeedReceipt } from "../seed-client";
 import { indexedSlot } from "../showcase";
+import type { Naming } from "../batch/naming";
+import { namedSlot } from "../batch/slots";
 import { approval, mineBatch, parallel, waves, type Prepared } from "./batches";
 
 const record = z.looseObject({
@@ -24,7 +26,7 @@ const record = z.looseObject({
 type Entry = z.infer<typeof record>;
 type Seed = {
   instance: string; client: SeedClient; creator: JsonRpcSigner; trader: JsonRpcSigner; app: JsonRpcProvider;
-  count: number; width: number; signal: AbortSignal; images: DemoImage[];
+  count: number; width: number; signal: AbortSignal; images: DemoImage[]; naming: Naming;
   read(name: string): unknown; save(name: string, value: unknown): void;
 };
 
@@ -48,8 +50,14 @@ export async function seedOriginals(input: Seed) {
   const cap = parseUnits(purchase.budgetUsdc, 6);
   const children = new Map<string, Address>();
   const indices = Array.from({ length: count }, (_, i) => i);
-  const slot = (i: number) => indexedSlot(i, count, children);
-  const file = (i: number) => demoPortfolio(i, count, "").form.symbol + ".json";
+  // Showcase parents reference their children by fresh symbol; batch naming changes only the minted identity.
+  const named = <T extends { form: { name: string; symbol: string } }>(i: number, planned: T) => {
+    const result = namedSlot(input.naming, i, planned);
+    assert(result.kind === "ok", "Invalid batch slot " + i);
+    return result.value;
+  };
+  const slot = (i: number) => named(i, indexedSlot(i, count, children));
+  const file = (i: number) => named(i, demoPortfolio(i, count, "")).form.symbol + ".json";
   const records = new Map<number, Entry>();
   function entry(i: number) {
     const row = records.get(i);
@@ -173,7 +181,7 @@ export async function seedOriginals(input: Seed) {
   for (const i of leaves.slice(0, 2)) {
     const row = entry(i);
     assert(row.creation);
-    children.set(row.symbol, row.vault);
+    children.set(demoPortfolio(i, count, "").form.symbol, row.vault);
     await capture(i);
   }
   await trade(parents, true);

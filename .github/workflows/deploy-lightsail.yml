@@ -10,6 +10,10 @@ env:
   ENV: STAGING
   # Internal split-runtime compatibility; ENV is the operator selector.
   APP_ENV: stage
+  # Fixed public origins served by Caddy on the instance. Preflight requires the
+  # host's frontend.env and compose.env to match them; the frontend build uses them.
+  STAGING_BACKEND_ORIGIN: https://api-stg.jitterlabs.xyz
+  STAGING_WALLET_RPC_ORIGIN: https://rpc-stg.jitterlabs.xyz
 
 concurrency:
   group: fusion-staging-release
@@ -90,7 +94,7 @@ jobs:
           node --import ./scripts/register.mjs scripts/deploy/lightsail-access.mts open \
             --region ap-northeast-1 --instance fusion-staging-tokyo \
             --state-dir "$RUNNER_TEMP/fusion-access-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-      - name: Inspect fork state, existing tunnel bindings and rollback prerequisites
+      - name: Inspect fork state, fixed ingress bindings and rollback prerequisites
         id: handoff
         env:
           RELEASE_IMAGE: ${{ needs.publish.outputs.image }}
@@ -125,7 +129,7 @@ jobs:
     name: Activate and verify staging
     needs: [publish, preflight, frontend]
     runs-on: ubuntu-24.04
-    timeout-minutes: 75
+    timeout-minutes: 125
     # Master-only OIDC trust requires no GitHub environment on this job.
     permissions:
       contents: read
@@ -170,9 +174,9 @@ jobs:
           node --import ./scripts/register.mjs scripts/deploy/lightsail-access.mts open \
             --region ap-northeast-1 --instance fusion-staging-tokyo \
             --state-dir "$RUNNER_TEMP/fusion-access-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-      - name: Replace application containers, activate frontend and verify the release
+      - name: Replace application containers, activate frontend, verify the release and append the demo batch
         id: release
-        timeout-minutes: 35
+        timeout-minutes: 85
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
@@ -199,6 +203,17 @@ jobs:
             node --import ./scripts/register.mjs scripts/deploy/staging-release.mts recover \
             "$RUNNER_TEMP/fusion-handoff/handoff.json" "$CANDIDATE_ID" "$PREVIOUS_ID" \
             2>&1 | tee "$RUNNER_TEMP/fusion-release-evidence/recovery.log"
+      # The release plus its demo batch can outlast the first one-hour role session.
+      - name: Refresh the deployment role session before closing SSH access
+        if: always() && (steps.access.outcome == 'success' || steps.access.outcome == 'failure' || steps.access.outcome == 'cancelled')
+        uses: aws-actions/configure-aws-credentials@61815dcd50bd041e203e49132bacad1fd04d2708 # v5
+        with:
+          role-to-assume: arn:aws:iam::982030430321:role/fusion-staging-github-deploy
+          role-session-name: fusion-release-close-${{ github.run_id }}-${{ github.run_attempt }}
+          aws-region: ap-northeast-1
+          allowed-account-ids: 982030430321
+          role-duration-seconds: 900
+          unset-current-credentials: true
       - name: Close temporary SSH access and remove credentials
         if: always() && (steps.access.outcome == 'success' || steps.access.outcome == 'failure' || steps.access.outcome == 'cancelled')
         timeout-minutes: 3

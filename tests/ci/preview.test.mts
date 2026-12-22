@@ -38,7 +38,7 @@ test("preview network policy keeps public design fonts while rejecting applicati
   assert.equal(previewRequestAllowed(origin, "https://fonts.gstatic.com/s/archivo/v20/example.woff2", "GET", "font"), true);
   for (const [url, method, type] of [
     [`${origin}/api/config`, "GET", "fetch"], [`${origin}/rpc`, "POST", "fetch"], [`${origin}/data`, "GET", "xhr"],
-    ["https://base-mainnet.g.alchemy.com/v2/key", "POST", "fetch"], ["https://wallet.trycloudflare.com", "POST", "fetch"],
+    ["https://base-mainnet.g.alchemy.com/v2/key", "POST", "fetch"], ["https://rpc-stage.example.com", "POST", "fetch"],
     ["https://fonts.googleapis.com.evil.example/css2", "GET", "stylesheet"],
     ["https://fonts.googleapis.com/css2", "POST", "fetch"], ["https://fonts.gstatic.com/s/archivo/v20/example.woff2?data=private", "GET", "font"],
     ["wss://example.test/stream", "GET", "websocket"], ["https://other.example/icon.png", "GET", "image"],

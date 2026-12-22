@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { Contract, Interface, JsonRpcProvider, ZeroHash } from "ethers";
 import { z } from "zod";
 import { baseFork } from "../../../packages/fusion-read/src/baseFork";
@@ -21,11 +21,17 @@ import { artwork, verifyImage } from "./artwork";
 import { CollectionProvider, readRun, save, type Run } from "./journal";
 import { confirm, processRecipe, type Runtime } from "./trades";
 import { localOrigin, routes, simulationTransport } from "./routes";
+import { releaseNaming, type Naming } from "../batch/naming";
+import { batchPaths } from "../batch/journal";
+import { batchEndpoint } from "../batch/endpoints";
 
 const root = "/demo";
-const dir = join(root, "curated/v1");
-const required = join(root, "curated-required.json");
-const file = join(dir, "run.json");
+/** Fresh presets keep `/demo/curated/v1`; a release batch writes under `/demo/batches/<sha>/curated/`. */
+interface Scope {
+  dir: string; preparation: string; required?: string; lock: string; naming: Naming; wallet: string;
+}
+const freshScope = (wallet: string): Scope => ({ dir: join(root, "curated/v1"), preparation: join(root, "curated/preflight"),
+  required: join(root, "curated-required.json"), lock: join(root, "population/runner.lock"), naming: { kind: "fresh" }, wallet });
 const config = z.object({ configured: z.literal(true), localWalletRpc: z.string(), manifest: z.unknown() });
 const actions = z.enum(["plan", "add", "verify", "optional", "init", "preflight", "seed"]);
 const json = (path: string): unknown => JSON.parse(readFileSync(path, "utf8"));
@@ -73,7 +79,10 @@ async function budget(ctx: Runtime, wallets: Address[], rows: Recipe[], write: b
   });
 }
 
-async function execute(mode: "plan" | "add" | "verify" | "preflight" | "seed", origin: URL, rpc: CollectionProvider, app: JsonRpcProvider) {
+async function execute(mode: "plan" | "add" | "verify" | "preflight" | "seed", origin: URL, rpc: CollectionProvider, app: JsonRpcProvider,
+  scope: Scope) {
+  const { dir, required, naming } = scope;
+  const file = join(dir, "run.json");
   const preflight = mode === "preflight";
   const write = mode === "add" || mode === "seed" || preflight;
   const width = integer(process.env.DEMO_RPC_READ_CONCURRENCY, "DEMO_RPC_READ_CONCURRENCY", 1, 16);
@@ -81,7 +90,7 @@ async function execute(mode: "plan" | "add" | "verify" | "preflight" | "seed", o
   const response = await fetch(new URL("/api/config", origin), { redirect: "error", signal: AbortSignal.timeout(12_000) });
   const active = config.parse(await response.json());
   const manifest = parseIndexDeployment(active.manifest);
-  assert(active.localWalletRpc === process.env.RPC_URL && manifest.executionVersion === 6 &&
+  assert(active.localWalletRpc === scope.wallet && manifest.executionVersion === 6 &&
     manifest.chainId === 31337 && manifest.routePolicyVersion === 1, "Expected the local V6 preset");
   assert.deepEqual(manifest, parseIndexDeployment(json(join(root, "indexed.json"))));
   const info = seedForkMetadata(pin.blockNumber).parse(await rpc.send("anvil_metadata", []));
@@ -100,10 +109,11 @@ async function execute(mode: "plan" | "add" | "verify" | "preflight" | "seed", o
   const deployment = await rpc.getBlock(manifest.deploymentBlock);
   assert(deployment?.hash);
   const definition = { pin, manifest, deployment: deployment.hash, wallets, creators, clanker, stocks: stocks.pools,
-    recipes, artwork: rows.map(artwork), activity: rows.map(row => activity(row.id)), fees: VAULT_FEE_DEFAULTS };
+    recipes, artwork: rows.map(row => artwork(row, naming)), activity: rows.map(row => activity(row.id)), fees: VAULT_FEE_DEFAULTS,
+    ...(naming.kind === "release" && { batch: naming.tag.sha, originals: naming.originals }) };
   const digest = hashValue(definition);
   console.log("Reviewed fee defaults", VAULT_FEE_DEFAULTS);
-  const preparation = join(root, "curated/preflight");
+  const preparation = scope.preparation;
   const prior = readRun(preparation);
   const saved = readRun(dir);
   if (preflight && saved) return;
@@ -116,7 +126,7 @@ async function execute(mode: "plan" | "add" | "verify" | "preflight" | "seed", o
     assert(prior.identity === digest && Object.keys(prior.operations).length === 0 &&
       (await rpc.getBlock(prior.start.number))?.hash === prior.start.hash, "Preflight fork changed");
   }
-  if (!saved && existsSync(required)) {
+  if (!saved && required && existsSync(required)) {
     const marker = z.object({ status: z.enum(["planned", "started"]) }).parse(json(required));
     assert(marker.status === "planned", "Missing curated journal. Restore matching evidence.");
   }
@@ -131,7 +141,7 @@ async function execute(mode: "plan" | "add" | "verify" | "preflight" | "seed", o
   if (existsSync(context)) assert.equal(hashValue(json(context)), hashValue(snapshot), "Saved collection changed");
   if (run.instance !== info.instanceId) console.log("Anvil restarted. Rechecking canonical receipts.");
   if (head.timestamp < start.timestamp) console.warn("History unavailable. Fork timestamps decreased.");
-  const ctx: Runtime = { rpc, client, run, instance: info.instanceId,
+  const ctx: Runtime = { rpc, client, run, instance: info.instanceId, naming,
     save() { assert(write); save(preflight ? join(preparation, "run.json") : file, run); } };
   const confirmed = Object.keys(run.operations).filter(key => run.operations[key].state === "confirmed");
   await parallel(confirmed, width, key => confirm(ctx, key, false));
@@ -142,14 +152,14 @@ async function execute(mode: "plan" | "add" | "verify" | "preflight" | "seed", o
   const issues = new Map<string, string>();
   const images = new Map<string, string>();
   await parallel(rows, width, async row => {
-    const { name, symbol } = identity(row);
+    const { name, symbol } = identity(row, naming);
     const known = run.operations[row.key + "-create"]?.vault;
     for (const label of [name, symbol]) {
       const matches = roster.names.get(label.normalize("NFKC").toLowerCase()) ?? [];
       if (known ? matches.length !== 1 || matches[0] !== known : matches.length > 0)
         issues.set(row.key, "IDENTITY_CONFLICT");
     }
-    const art = await verifyImage(origin, row);
+    const art = await verifyImage(origin, row, naming);
     if (art.kind === "ok") images.set(row.key, art.value.metadataURI);
     else if (!issues.has(row.key)) issues.set(row.key, art.error);
   });
@@ -165,7 +175,7 @@ async function execute(mode: "plan" | "add" | "verify" | "preflight" | "seed", o
     mkdirSync(preflight ? preparation : dir, { recursive: true });
     if (!preflight && !existsSync(context)) save(context, snapshot);
     ctx.save();
-    if (!preflight) save(required, { status: "started", identity: digest });
+    if (!preflight && required) save(required, { status: "started", identity: digest });
   }
   const routeIssues = await routes(ctx, origin, width, mode === "seed" ? "verify" : mode === "preflight" ? "add" : mode);
   if (write) {
@@ -181,7 +191,7 @@ async function execute(mode: "plan" | "add" | "verify" | "preflight" | "seed", o
   const children = new Map<string, Address>();
   const report = new Map<string, unknown>();
   async function verifyRecipe(row: Recipe) {
-    const { name, symbol } = identity(row);
+    const { name, symbol } = identity(row, naming);
     const uri = images.get(row.key);
     let reason = issues.get(row.key);
     for (const pick of row.picks) {
@@ -234,25 +244,46 @@ function failureCode(error: unknown) {
   return "EXECUTION_FAILED";
 }
 
+/** `runner <mode>` or, for a release batch, `runner <mode> --batch <sha> --originals <count>`. */
+function selectScope(args: string[]): { scope: Scope; origin: URL } | undefined {
+  if (args.length === 0) {
+    const origin = localOrigin(process.env.FRONTEND_URL);
+    return origin && process.env.RPC_URL ? { scope: freshScope(process.env.RPC_URL), origin } : undefined;
+  }
+  if (args.length !== 4 || args[0] !== "--batch" || args[2] !== "--originals" || !/^\d{1,4}$/.test(args[3])) return undefined;
+  const naming = releaseNaming(args[1], Number(args[3]));
+  const endpoint = batchEndpoint(process.env);
+  if (naming.kind === "error" || naming.value.kind !== "release" || endpoint.kind === "error") return undefined;
+  const paths = batchPaths(root, naming.value.tag.sha);
+  return { origin: endpoint.value.origin, scope: { dir: paths.curatedRun, preparation: paths.curatedPreflight,
+    lock: join(paths.dir, "runner.lock"), naming: naming.value, wallet: endpoint.value.wallet } };
+}
+
 async function main() {
   const mode = actions.parse(process.argv[2]);
   assert(process.env.DEMO_INDEXED_PRESET === "1" && process.env.FUSION_BASE_FORK_FILE === "/demo/fork.json");
+  const selected = selectScope(process.argv.slice(3));
+  assert(selected, "Expected loopback demo ports or a valid release batch");
+  const { scope } = selected;
+  const required = scope.required;
+  const file = join(scope.dir, "run.json");
   if (mode === "init") {
+    assert(required, "Release batches have no curated marker");
     writeFileSync(required, JSON.stringify({ status: "planned" }), { flag: "wx", flush: true });
     return;
   }
-  if (mode === "optional" && !existsSync(required) && !existsSync(file)) return;
-  if (mode === "preflight" && !existsSync(required)) return;
-  const origin = localOrigin(process.env.FRONTEND_URL), url = localOrigin(process.env.RPC_URL);
-  assert(origin && url, "Expected loopback demo ports");
-  const lock = join(root, "population/runner.lock");
+  if (mode === "optional" && (!required || !existsSync(required)) && !existsSync(file)) return;
+  if (mode === "preflight" && required && !existsSync(required)) return;
+  const origin = selected.origin, url = localOrigin(process.env.RPC_URL);
+  assert(url, "Expected loopback demo ports");
+  const lock = scope.lock;
   const writing = mode === "add" || mode === "preflight" || mode === "seed";
-  if (writing) mkdirSync(join(root, "population"), { recursive: true });
+  if (writing) mkdirSync(dirname(lock), { recursive: true });
   if (writing) writeFileSync(lock, String(process.pid), { flag: "wx", flush: true });
   const batchStallTime = integer(process.env.RPC_BATCH_STALL_MS, "RPC_BATCH_STALL_MS", 0, 120000);
   const rpc = new CollectionProvider(url.href, undefined, { cacheTimeout: -1, pollingInterval: 150, batchStallTime });
   const app = new JsonRpcProvider(new URL("/api/rpc", origin).href, undefined, { cacheTimeout: -1, batchStallTime });
-  try { await execute(mode === "optional" ? "verify" : mode, origin, rpc, app); }
+  try { await execute(mode === "optional" ? "verify" : mode, origin, rpc, app, scope); }
   finally {
     rpc.destroy();
     app.destroy();

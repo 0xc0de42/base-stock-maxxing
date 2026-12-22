@@ -62,7 +62,7 @@ export async function stageCurated(ctx: Runtime, rows: Recipe[], wallets: Addres
       const metadataURI = images.get(row.key);
       assert(picks.kind === "ok" && metadataURI);
       const q = await reviewRead(() => client.prepareCreate(wallets[row.creator], {
-        ...identity(row), metadataURI, picks: picks.value, fees: fees.value, ...VAULT_FIRST_PURCHASE,
+        ...identity(row, ctx.naming), metadataURI, picks: picks.value, fees: fees.value, ...VAULT_FIRST_PURCHASE,
         draftId: hashValue([run.identity, row.id]),
       }));
       return prepareTrade(ctx, row.key + "-create", q);

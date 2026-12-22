@@ -7,8 +7,11 @@ export const APP_ORIGIN = "https://fusion-stg.vercel.app";
 export const IMAGE_REPOSITORY = "ghcr.io/0xc0de42/base-stock-maxxing";
 export const VERCEL_TEAM = "team_zlrJWICwg8sZmHkIMwlk5hKt";
 export const VERCEL_PROJECT = "prj_6tdL8I7iKYXqXnfEOxu42k1k0SWp";
-export const TUNNEL_IMAGE = "cloudflare/cloudflared@sha256:1984c699f48667554b8249e4f4953bf3d217ec20a9f6974a3770fb79712087e4";
-export const VOLUMES = ["fusion-lightsail_chain", "fusion-lightsail_catalog", "fusion-lightsail_cache"] as const;
+/** Must equal the caddy image in deploy/compose.ingress.yaml; tests/ci/ingress.test.mts enforces it. */
+export const INGRESS_IMAGE = "caddy@sha256:ba5419d52b77fc3e52d78418342ed27f009d9d36dbae790d12a5dfbbde1b4ab7";
+/** The only public listeners: Caddy's, published by the namespace owner (anvil). */
+export const INGRESS_PORTS = [{ port: "443/tcp", hostIp: "", hostPort: "443" }, { port: "80/tcp", hostIp: "", hostPort: "80" }] as const;
+export const VOLUMES = ["fusion-lightsail_chain", "fusion-lightsail_catalog", "fusion-lightsail_cache", "fusion-lightsail_caddy_data"] as const;
 export type DeployError = { code: string; operation?: string };
 export type JsonObject = Record<string, unknown>;
 export const record = (value: unknown): value is JsonObject => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -34,6 +37,17 @@ export function publicOrigin(value: unknown): Result<string, DeployError> {
   } catch { return err({ code: "INVALID_STAGING_ORIGIN" }); }
 }
 
+export type StagingOrigins = { backend: string; wallet: string };
+
+/** The fixed public origins come from release configuration, never from whatever the host happens to hold. */
+export function configuredOrigins(backend: unknown, wallet: unknown): Result<StagingOrigins, DeployError> {
+  const api = publicOrigin(backend), rpc = publicOrigin(wallet);
+  if (api.kind === "error" || rpc.kind === "error" || new Set([APP_ORIGIN, api.value, rpc.value]).size !== 3)
+    return err({ code: "STAGING_ORIGINS_NOT_CONFIGURED" });
+  return ok({ backend: api.value, wallet: rpc.value });
+}
+
+export type PortBinding = { port: string; hostIp: string; hostPort: string };
 export interface Container {
   id: string;
   imageId: string;
@@ -44,7 +58,7 @@ export interface Container {
   startedAt: string;
   restarts: number;
   networkMode: string;
-  publishedPorts: number;
+  ports: PortBinding[];
   configFiles: string[];
   environment: string[];
   mounts: Array<{ type: string; name: string; destination: string; writable: boolean }>;
@@ -57,7 +71,7 @@ export function parseContainer(input: unknown): Result<Container, DeployError> {
     typeof input.running !== "boolean" || (input.health !== null && typeof input.health !== "string") ||
     typeof input.startedAt !== "string" || !Number.isFinite(Date.parse(input.startedAt)) ||
     typeof input.restarts !== "number" || !Number.isSafeInteger(input.restarts) || input.restarts < 0 ||
-    typeof input.networkMode !== "string" || typeof input.publishedPorts !== "number" || !Number.isSafeInteger(input.publishedPorts) || input.publishedPorts < 0 ||
+    typeof input.networkMode !== "string" || !Array.isArray(input.ports) ||
     typeof input.configFiles !== "string" || !Array.isArray(input.environment) || !Array.isArray(input.mounts))
     return err({ code: "INVALID_CONTAINER_INSPECTION" });
   const environment = input.environment.filter((item): item is string => typeof item === "string");
@@ -70,9 +84,18 @@ export function parseContainer(input: unknown): Result<Container, DeployError> {
       return err({ code: "INVALID_CONTAINER_MOUNTS" });
     mounts.push({ type: mount.Type, name: typeof mount.Name === "string" ? mount.Name : "", destination: mount.Destination, writable: mount.RW });
   }
+  const ports: PortBinding[] = [];
+  for (const entry of input.ports) {
+    // The inspect template terminates its list with null.
+    if (entry === null) continue;
+    if (!record(entry) || typeof entry.port !== "string" || !record(entry.binding) ||
+      typeof entry.binding.HostIp !== "string" || typeof entry.binding.HostPort !== "string") return err({ code: "INVALID_CONTAINER_PORTS" });
+    // Docker reports an unspecified address as "" or "0.0.0.0"; both listen on every interface.
+    ports.push({ port: entry.port, hostIp: entry.binding.HostIp === "0.0.0.0" ? "" : entry.binding.HostIp, hostPort: entry.binding.HostPort });
+  }
   return ok({ id: input.id, imageId: input.imageId, imageRef: input.imageRef, service: input.service,
     running: input.running, health: input.health, startedAt: input.startedAt, restarts: input.restarts,
-    networkMode: input.networkMode, publishedPorts: input.publishedPorts,
+    networkMode: input.networkMode, ports: ports.sort((left, right) => left.port.localeCompare(right.port) || left.hostIp.localeCompare(right.hostIp)),
     configFiles: input.configFiles.split(",").filter(Boolean), environment, mounts });
 }
 
@@ -88,7 +111,7 @@ export function runtimeProof(input: unknown): Result<RuntimeProof, DeployError> 
 }
 
 export function configPath(value: string): boolean {
-  return /^\/opt\/base-stock\/(?:releases\/[a-zA-Z0-9][a-zA-Z0-9._-]*|current)\/(?:deploy\/(?:compose(?:\.stage|\.tunnels)?\.yaml|release\.override\.json)|(?:previous|candidate)\.compose\.json)$/.test(value);
+  return /^\/opt\/base-stock\/(?:releases\/[a-zA-Z0-9][a-zA-Z0-9._-]*|current)\/(?:deploy\/(?:compose(?:\.stage|\.ingress)?\.yaml|release\.override\.json)|(?:previous|candidate)\.compose\.json)$/.test(value);
 }
 export function releasePath(value: unknown): value is string {
   return typeof value === "string" && /^\/opt\/base-stock\/releases\/[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(value);
@@ -96,7 +119,7 @@ export function releasePath(value: unknown): value is string {
 
 export interface Snapshot {
   current: string;
-  containers: { anvil: Container; backend: Container; gateway: Container; tunnels: Container[] };
+  containers: { anvil: Container; backend: Container; gateway: Container; ingress: Container };
   binarySha256: string;
   origins: { app: typeof APP_ORIGIN; backend: string; wallet: string };
   authorizedDeployments: string[];
@@ -106,16 +129,19 @@ export interface Snapshot {
 export interface Handoff { version: 1; sourceSha: string; image: string; transaction: string; project: typeof COMPOSE_PROJECT; before: Snapshot }
 
 export function verifyTopology(containers: Container[], requireEnvironment = true): Result<Snapshot["containers"], DeployError> {
+  const services = ["anvil", "backend", "gateway", "caddy"];
   const one = (service: string) => containers.filter(container => container.service === service);
-  if (["anvil", "backend", "gateway"].some(service => one(service).length !== 1)) return err({ code: "AMBIGUOUS_STAGING_CONTAINERS" });
-  const [anvil] = one("anvil"); const [backend] = one("backend"); const [gateway] = one("gateway");
-  if (!anvil || !backend || !gateway) return err({ code: "STAGING_CONTAINERS_MISSING" });
-  if (!anvil.running || anvil.health !== "healthy" || !backend.running || backend.health !== "healthy" || !gateway.running)
+  if (services.some(service => one(service).length !== 1)) return err({ code: "AMBIGUOUS_STAGING_CONTAINERS" });
+  const [anvil] = one("anvil"); const [backend] = one("backend"); const [gateway] = one("gateway"); const [ingress] = one("caddy");
+  if (!anvil || !backend || !gateway || !ingress) return err({ code: "STAGING_CONTAINERS_MISSING" });
+  if (!anvil.running || anvil.health !== "healthy" || !backend.running || backend.health !== "healthy" || !gateway.running || !ingress.running)
     return err({ code: "STAGING_CONTAINERS_UNHEALTHY" });
-  const tunnels = containers.filter(container => !["anvil", "backend", "gateway"].includes(container.service) && container.running);
-  if (tunnels.length !== 2 || tunnels.some(container => container.imageRef !== TUNNEL_IMAGE)) return err({ code: "UNREVIEWED_STAGING_TUNNELS" });
-  if (containers.some(container => container.publishedPorts !== 0)) return err({ code: "UNEXPECTED_PUBLIC_CONTAINER_PORT" });
-  for (const container of [backend, gateway, ...tunnels]) {
+  // Retired Quick Tunnel connectors or any other running sidecar would be unreviewed ingress.
+  if (containers.some(container => !services.includes(container.service) && container.running)) return err({ code: "UNREVIEWED_STAGING_CONTAINER" });
+  if (ingress.imageRef !== INGRESS_IMAGE) return err({ code: "UNREVIEWED_STAGING_INGRESS" });
+  if (JSON.stringify(anvil.ports) !== JSON.stringify(INGRESS_PORTS) || containers.some(container => container !== anvil && container.ports.length !== 0))
+    return err({ code: "UNEXPECTED_PUBLIC_CONTAINER_PORT" });
+  for (const container of [backend, gateway, ingress]) {
     if (container.networkMode !== "container:" + anvil.id) return err({ code: "SHARED_ANVIL_NAMESPACE_REQUIRED" });
   }
   for (const container of [backend, gateway]) {
@@ -128,11 +154,11 @@ export function verifyTopology(containers: Container[], requireEnvironment = tru
   const has = (container: Container, name: string, destination: string, writable: boolean) =>
     container.mounts.some(mount => mount.type === "volume" && mount.name === name && mount.destination === destination && mount.writable === writable);
   if (!has(anvil, VOLUMES[0], "/demo", true) || !has(anvil, VOLUMES[2], "/cache", true) ||
-    !has(backend, VOLUMES[0], "/demo", false) || !has(backend, VOLUMES[1], "/var/lib/fusion", true))
+    !has(backend, VOLUMES[0], "/demo", false) || !has(backend, VOLUMES[1], "/var/lib/fusion", true) || !has(ingress, VOLUMES[3], "/data", true))
     return err({ code: "PERSISTENT_VOLUME_MAPPING_CHANGED" });
-  if ([anvil, backend, gateway].some(container => container.configFiles.length === 0 || container.configFiles.some(file => !configPath(file))))
+  if ([anvil, backend, gateway, ingress].some(container => container.configFiles.length === 0 || container.configFiles.some(file => !configPath(file))))
     return err({ code: "UNREVIEWED_COMPOSE_CONFIGURATION" });
-  return ok({ anvil, backend, gateway, tunnels });
+  return ok({ anvil, backend, gateway, ingress });
 }
 
 /** Only explicitly requested, non-secret bindings are read from host env files. */
@@ -151,10 +177,15 @@ export function envLines(text: string, allowed: readonly string[]): Result<Recor
   return ok(result);
 }
 
-export function stageBindings(frontend: Record<string, string>, gateway: Record<string, string>): Result<Pick<Snapshot, "origins" | "authorizedDeployments">, DeployError> {
+/** Host env files must agree with the configured origins: the frontend's, and the hostnames Caddy serves. */
+export function stageBindings(frontend: Record<string, string>, gateway: Record<string, string>, ingress: Record<string, string>,
+  expected: StagingOrigins): Result<Pick<Snapshot, "origins" | "authorizedDeployments">, DeployError> {
   const backend = publicOrigin(frontend.BACKEND_URL), wallet = publicOrigin(frontend.WALLET_RPC_URL);
   if (backend.kind === "error") return backend;
   if (wallet.kind === "error") return wallet;
+  if (backend.value !== expected.backend || wallet.value !== expected.wallet ||
+    "https://" + ingress.STAGING_API_HOST !== expected.backend || "https://" + ingress.STAGING_RPC_HOST !== expected.wallet)
+    return err({ code: "STAGING_INGRESS_BINDINGS_MISMATCH" });
   if (frontend.PUBLIC_APP_ORIGIN !== APP_ORIGIN || gateway.PUBLIC_APP_ORIGIN !== APP_ORIGIN ||
     gateway.VERCEL_OWNER_ID !== VERCEL_TEAM || gateway.VERCEL_PROJECT_ID !== VERCEL_PROJECT || gateway.APP_ENV !== "stage" ||
     new Set([APP_ORIGIN, backend.value, wallet.value]).size !== 3) return err({ code: "STAGING_BINDINGS_MISMATCH" });
@@ -169,15 +200,17 @@ export function parseHandoff(input: unknown): Result<Handoff, DeployError> {
   if (!record(input) || input.version !== 1 || !revision(input.sourceSha) || !imageDigest(input.image) ||
     !transactionId(input.transaction) || input.project !== COMPOSE_PROJECT || !record(input.before)) return err({ code: "INVALID_STAGING_HANDOFF" });
   const before = input.before;
-  if (!releasePath(before.current) || !record(before.containers) || !Array.isArray(before.containers.tunnels) ||
+  if (!releasePath(before.current) || !record(before.containers) ||
     typeof before.binarySha256 !== "string" || !/^[a-f0-9]{64}$/.test(before.binarySha256) || !record(before.origins) ||
     !strings(before.authorizedDeployments) || !before.authorizedDeployments.length || before.authorizedDeployments.some(id => !deploymentId(id)) ||
     !record(before.head) || !hex(before.head.number) || !hash(before.head.hash)) return err({ code: "INVALID_STAGING_HANDOFF" });
   const decoded: Container[] = [];
-  for (const item of [before.containers.anvil, before.containers.backend, before.containers.gateway, ...before.containers.tunnels]) {
-    if (!record(item) || !Array.isArray(item.mounts) || !strings(item.configFiles) || !strings(item.environment)) return err({ code: "INVALID_STAGING_HANDOFF" });
+  for (const item of [before.containers.anvil, before.containers.backend, before.containers.gateway, before.containers.ingress]) {
+    if (!record(item) || !Array.isArray(item.mounts) || !Array.isArray(item.ports) || !strings(item.configFiles) || !strings(item.environment))
+      return err({ code: "INVALID_STAGING_HANDOFF" });
     const parsed = parseContainer({ ...item, project: COMPOSE_PROJECT, configFiles: item.configFiles.join(","),
-      mounts: item.mounts.map(mount => record(mount) ? { Type: mount.type, Name: mount.name, Destination: mount.destination, RW: mount.writable } : null) });
+      mounts: item.mounts.map(mount => record(mount) ? { Type: mount.type, Name: mount.name, Destination: mount.destination, RW: mount.writable } : null),
+      ports: item.ports.map(binding => record(binding) ? { port: binding.port, binding: { HostIp: binding.hostIp, HostPort: binding.hostPort } } : false) });
     if (parsed.kind === "error") return parsed;
     decoded.push(parsed.value);
   }
@@ -199,8 +232,8 @@ export function preservedRuntime(before: Snapshot, after: Snapshot, checkpointHa
   if (before.binarySha256 !== after.binarySha256 || before.runtime.generation !== after.runtime.generation ||
     JSON.stringify(before.runtime.pin) !== JSON.stringify(after.runtime.pin) || before.head.hash !== checkpointHash.toLowerCase() ||
     BigInt(after.head.number) < BigInt(before.head.number)) return err({ code: "FORK_STATE_CHANGED_DURING_RELEASE" });
-  for (const previous of [before.containers.anvil, ...before.containers.tunnels]) {
-    const current = [after.containers.anvil, ...after.containers.tunnels].find(container => container.id === previous.id);
+  for (const previous of [before.containers.anvil, before.containers.ingress]) {
+    const current = [after.containers.anvil, after.containers.ingress].find(container => container.id === previous.id);
     if (!current || current.imageId !== previous.imageId || current.startedAt !== previous.startedAt || current.restarts !== previous.restarts)
       return err({ code: "PRESERVED_CONTAINER_CHANGED" });
   }
@@ -222,8 +255,13 @@ export function composeOverride(before: Snapshot, image: string): JsonObject {
       backend: { image, pull_policy: "never", environment: { ENV: "STAGING", APP_ENV: "stage" } },
       gateway: { image, pull_policy: "never", environment: { ENV: "STAGING", APP_ENV: "stage" } },
     },
-    volumes: Object.fromEntries([["chain", VOLUMES[0]], ["catalog", VOLUMES[1]], ["cache", VOLUMES[2]]].map(([key, name]) => [key, { external: true, name }])),
+    volumes: externalVolumes(),
   };
+}
+
+/** Compose volume keys bound to the existing named volumes; Compose never creates or removes them. */
+export function externalVolumes(): JsonObject {
+  return Object.fromEntries([["chain", VOLUMES[0]], ["catalog", VOLUMES[1]], ["cache", VOLUMES[2]], ["caddy_data", VOLUMES[3]]].map(([key, name]) => [key, { external: true, name }]));
 }
 
 export type ReleaseStep = "prepare" | "apply" | "activate" | "finalize" | "verify" | "commit" | "frontend-rollback" | "host-rollback";

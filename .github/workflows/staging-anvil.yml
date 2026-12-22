@@ -1,0 +1,103 @@
+name: Restart staging Anvil
+
+# Manual only: restarts the persistent staging fork for an upstream, configuration or Anvil
+# version change. Application releases never restart Anvil; this workflow never deploys an image.
+on:
+  workflow_dispatch:
+    inputs:
+      reason:
+        description: Why Anvil must restart (upstream = archive URL/provider, config = compose/Caddy/anvil.env settings, version = Anvil image or binary)
+        required: true
+        type: choice
+        options:
+          - upstream
+          - config
+          - version
+
+permissions:
+  contents: read
+
+env:
+  ENV: STAGING
+  APP_ENV: stage
+  # Must equal deploy-lightsail.yml (tests/ci/staging-anvil.test.mts enforces it). The host's
+  # frontend.env and compose.env must already name these origins before a restart.
+  STAGING_BACKEND_ORIGIN: https://api-stg.jitterlabs.xyz
+  STAGING_WALLET_RPC_ORIGIN: https://rpc-stg.jitterlabs.xyz
+
+# Shared with deploy-lightsail.yml: a release and a restart never overlap.
+concurrency:
+  group: fusion-staging-release
+  cancel-in-progress: false
+
+jobs:
+  restart:
+    name: Restart Anvil and verify staging
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    # No GitHub environment: the AWS trust accepts only the master ref subject.
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Refuse anything but a master dispatch
+        env:
+          RESTART_REASON: ${{ inputs.reason }}
+        run: |
+          test "$GITHUB_EVENT_NAME" = workflow_dispatch
+          test "$GITHUB_REF" = refs/heads/master || { echo "::error::Anvil restarts run only from master."; exit 1; }
+          test "$GITHUB_REPOSITORY" = 0xc0de42/base-stock-maxxing
+          case "$RESTART_REASON" in upstream|config|version) ;; *) echo "::error::Invalid restart reason."; exit 1;; esac
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - name: Install locked tooling before obtaining deployment credentials
+        run: npm ci
+      - uses: aws-actions/configure-aws-credentials@61815dcd50bd041e203e49132bacad1fd04d2708 # v5
+        with:
+          role-to-assume: arn:aws:iam::982030430321:role/fusion-staging-github-deploy
+          role-session-name: fusion-anvil-${{ github.run_id }}-${{ github.run_attempt }}
+          aws-region: ap-northeast-1
+          allowed-account-ids: 982030430321
+          role-duration-seconds: 3600
+          unset-current-credentials: true
+      - name: Open temporary runner-only SSH access
+        id: access
+        run: |
+          node --import ./scripts/register.mjs scripts/deploy/lightsail-access.mts open \
+            --region ap-northeast-1 --instance fusion-staging-tokyo \
+            --state-dir "$RUNNER_TEMP/fusion-access-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+      - name: Back up, reconfigure, restart and verify Anvil
+        id: restart
+        timeout-minutes: 70
+        env:
+          RESTART_REASON: ${{ inputs.reason }}
+          # Only this step receives the archive key; the script reads it once and passes it on SSH stdin.
+          STAGING_BASE_FORK_UPSTREAM_RPC_URL: ${{ secrets.STAGING_BASE_FORK_UPSTREAM_RPC_URL }}
+        run: |
+          set -euo pipefail
+          set +x
+          mkdir -p "$RUNNER_TEMP/fusion-restart-evidence"
+          FUSION_SSH_CONFIG="$RUNNER_TEMP/fusion-access-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT/ssh_config" \
+            node --import ./scripts/register.mjs scripts/deploy/staging-anvil.mts \
+            2>&1 | tee "$RUNNER_TEMP/fusion-restart-evidence/restart.log"
+      - name: Close temporary SSH access and remove credentials
+        if: always() && (steps.access.outcome == 'success' || steps.access.outcome == 'failure' || steps.access.outcome == 'cancelled')
+        timeout-minutes: 3
+        run: |
+          node --import ./scripts/register.mjs scripts/deploy/lightsail-access.mts close \
+            --region ap-northeast-1 --instance fusion-staging-tokyo \
+            --state-dir "$RUNNER_TEMP/fusion-access-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+      - name: Preserve the sanitized restart evidence
+        if: always() && (steps.restart.outcome == 'success' || steps.restart.outcome == 'failure' || steps.restart.outcome == 'cancelled')
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: staging-anvil-restart-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/fusion-restart-evidence/
+          retention-days: 7
+          if-no-files-found: error

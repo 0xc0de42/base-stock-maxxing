@@ -29,12 +29,57 @@ run "host_contract" {
     condition     = alltrue([for rule in aws_lightsail_instance_public_ports.backend.port_info : rule.cidrs == var.ssh_cidrs if rule.from_port == 22])
     error_message = "SSH must be restricted to operator addresses."
   }
+  assert {
+    condition = alltrue([
+      for rule in aws_lightsail_instance_public_ports.backend.port_info :
+      rule.protocol == "tcp" && rule.to_port == rule.from_port && rule.cidrs == toset(["0.0.0.0/0"])
+      if rule.from_port != 22
+    ])
+    error_message = "Caddy's ingress needs TCP 80 (ACME HTTP-01) and 443 open to all IPv4 clients."
+  }
+  assert {
+    condition     = aws_lightsail_static_ip_attachment.backend.static_ip_name == aws_lightsail_static_ip.backend.name && aws_lightsail_static_ip_attachment.backend.instance_name == aws_lightsail_instance.backend.name
+    error_message = "The HTTPS hostnames' A records need the static IP attached to this instance."
+  }
 }
 
 run "reject_public_ssh" {
   command = plan
   variables { ssh_cidrs = ["0.0.0.0/0"] }
   expect_failures = [var.ssh_cidrs]
+}
+
+run "adopt_existing_host" {
+  command = plan
+  variables {
+    instance_name         = "fusion-staging-tokyo"
+    static_ip_name        = "fusion-staging-tokyo-ip"
+    ssh_cidrs             = []
+    ssh_cidr_list_aliases = ["lightsail-connect"]
+  }
+  assert {
+    condition     = aws_lightsail_instance.backend.name == "fusion-staging-tokyo" && aws_lightsail_static_ip.backend.name == "fusion-staging-tokyo-ip"
+    error_message = "An adopted host keeps its existing resource names."
+  }
+  assert {
+    condition = alltrue([
+      for rule in aws_lightsail_instance_public_ports.backend.port_info :
+      rule.cidr_list_aliases == toset(["lightsail-connect"]) && length(rule.cidrs) == 0 if rule.from_port == 22
+    ])
+    error_message = "Browser SSH only when no operator address is given."
+  }
+}
+
+run "reject_other_ssh_alias" {
+  command = plan
+  variables { ssh_cidr_list_aliases = ["cloudfront"] }
+  expect_failures = [var.ssh_cidr_list_aliases]
+}
+
+run "reject_no_ssh_source" {
+  command = plan
+  variables { ssh_cidrs = [] }
+  expect_failures = [aws_lightsail_instance.backend]
 }
 
 run "reject_wrong_zone" {

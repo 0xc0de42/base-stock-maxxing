@@ -25,6 +25,7 @@ RUN npm run build:backend && npm run build:gateway
 RUN cd frontend \
     && node_modules/.bin/esbuild ../scripts/demo/populate-demo.ts --bundle --platform=node --packages=external --outfile=node_modules/.cache/fusion-demo/bot.cjs \
     && node_modules/.bin/esbuild ../scripts/demo/bootstrap.ts --bundle --platform=node --packages=external --outfile=node_modules/.cache/fusion-demo/bootstrap.cjs \
+    && node_modules/.bin/esbuild ../scripts/demo/curated/runner.ts --bundle --platform=node --packages=external --outfile=node_modules/.cache/fusion-demo/curated.cjs \
     && npm run build
 WORKDIR /app/frontend
 CMD ["node", "/app/scripts/frontend.cts", "start"]

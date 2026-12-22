@@ -11,6 +11,7 @@ import {
   ContractTransactionResponse,
 } from "ethers";
 import { accounts, assets, additionalWalletsFor, type DemoAsset } from "./accounts.cts";
+import { topUpPlan } from "./batch/top-up";
 import {
   parseFundingReport,
   type FundingReport,
@@ -259,6 +260,39 @@ async function verifyFunding(provider: FundingReader, raw: unknown) {
   }
 }
 export { fund, balances, verifyFunding, validateAccounts, prepareAccounts };
+
+/** Before each release batch: refill USDC and gas on the public demo wallets to their initial allocation. */
+export async function topUpDemoWallets(provider: JsonRpcProvider) {
+  assert.equal((await provider.getNetwork()).chainId, 31337n);
+  const wallets = await validateAccounts(provider);
+  const usdc = new Contract(assets.USDC.address, abi, provider);
+  const current = await Promise.all(wallets.map(async ({ index, address }) => ({
+    index, address, usdc: BigInt(await usdc.balanceOf(address)), eth: await provider.getBalance(address),
+  })));
+  const plan = topUpPlan(current, {
+    usdc: parseUnits(assets.USDC.amount, assets.USDC.decimals), eth: parseEther(assets.ETH.amount),
+  });
+  const receipts: SavedReceipt[] = [];
+  await mintDemoUsdc(provider, plan.map(item => ({ address: item.address, amount: item.usdcMint })), async tx => {
+    const receipt = await (await tx).wait();
+    assert(receipt && receipt.status === 1, "Demo wallet USDC top-up failed");
+    receipts.push({ hash: receipt.hash, blockNumber: receipt.blockNumber, blockHash: receipt.blockHash });
+  });
+  for (const item of plan)
+    if (item.ethSet !== null) await provider.send("anvil_setBalance", [item.address, toQuantity(item.ethSet)]);
+  await provider.send("evm_mine", []);
+  for (const [i, item] of plan.entries()) {
+    assert.equal(BigInt(await usdc.balanceOf(item.address)), current[i].usdc + item.usdcMint, "Demo wallet USDC top-up mismatch");
+    assert(await provider.getBalance(item.address) >= (item.ethSet ?? current[i].eth), "Demo wallet gas top-up mismatch");
+  }
+  const head = await provider.getBlock("latest");
+  assert(head?.hash, "No confirmed top-up block");
+  return {
+    block: { number: head.number, hash: head.hash }, receipts,
+    wallets: plan.map(item => ({ index: item.index, address: item.address, usdcMinted: String(item.usdcMint),
+      ethSet: item.ethSet === null ? null : String(item.ethSet) })),
+  };
+}
 
 /** Called once during fresh bootstrap, after the public test wallets are funded. */
 export async function fundAdditionalWallets(provider: JsonRpcProvider, env: NodeJS.ProcessEnv = process.env): Promise<void> {

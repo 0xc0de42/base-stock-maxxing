@@ -27,6 +27,8 @@ import {
   clankerVenue,
 } from "../../frontend/src/fusion/live/venues/clanker";
 import type { VenueAdapter } from "../../frontend/src/fusion/live/types";
+import { batchEndpoint } from "./batch/endpoints";
+import { releaseNaming } from "./batch/naming";
 
 const { values } = parseArgs({
   options: {
@@ -37,6 +39,8 @@ const { values } = parseArgs({
     "metadata-uri": { type: "string" },
     images: { type: "string" },
     state: { type: "string" },
+    batch: { type: "string" },
+    since: { type: "string" },
     help: { type: "boolean" },
   },
 });
@@ -116,8 +120,15 @@ async function main() {
   if (!values.state) throw new Error("--run requires --state.");
   const dir = resolve(values.state);
   if (!process.env.FRONTEND_URL || !process.env.RPC_URL) throw new Error("Missing demo URLs");
+  // A release batch appends tagged launches to an existing fork through a validated app endpoint.
+  const endpoint = values.batch === undefined ? undefined : batchEndpoint(process.env);
+  if (endpoint?.kind === "error") throw new Error(endpoint.error);
+  const batch = values.batch === undefined ? undefined : releaseNaming(values.batch, history);
+  if (batch?.kind === "error") throw new Error(batch.error);
+  if ((values.batch === undefined) !== (values.since === undefined) || (batch && !values.seed))
+    throw new Error("A batch requires --seed, --batch SHA and --since BLOCK.");
   const split = process.env.APP_ENV === "dev" && process.env.FRONTEND_URL === "http://frontend:3000";
-  const origin = split ? new URL("http://frontend:3000") : loopback(process.env.FRONTEND_URL);
+  const origin = endpoint ? endpoint.value.origin : split ? new URL("http://frontend:3000") : loopback(process.env.FRONTEND_URL);
   const rpcUrl = loopback(process.env.RPC_URL);
   const response = await fetch(new URL("/api/config", origin), {
     redirect: "error",
@@ -130,9 +141,9 @@ async function main() {
     config.configured === true &&
     demoIndexDeployment(config)
   ) {
-    if (split) {
+    if (split || endpoint) {
       const file = process.env.FUSION_DEPLOYMENT_FILE;
-      if (!file || config.localWalletRpc !== "http://127.0.0.1:8546")
+      if (!file || config.localWalletRpc !== (endpoint ? endpoint.value.wallet : "http://127.0.0.1:8546"))
         throw new Error("Unexpected split wallet configuration.");
       const { parseIndexDeployment } = await import("../../packages/fusion-read/src/indexDeployment.js");
       const local = parseIndexDeployment(readRecord(file));
@@ -147,6 +158,8 @@ async function main() {
       history,
       live,
       images: values.images,
+      ...(batch && endpoint && { batch: { naming: batch.value, since: integer(values.since ?? "", 0, Number.MAX_SAFE_INTEGER),
+        walletRpc: endpoint.value.wallet } }),
     });
     return;
   }

@@ -11,6 +11,7 @@ builds run on GitHub-hosted Ubuntu 24.04 with Node 22.
 | PR targeting `master`: opened, synchronized, or reopened | One `Validate` run for the PR merge revision, including the frontend fixture preview. Base fork acceptance does not run. A report comment is posted on the PR. |
 | Push to `master` | Validate the merged revision, including Base fork acceptance; call staging deployment only after all release gates pass. |
 | Weekly schedule (Monday 00:00 UTC, `master`) | Full validation including Base fork acceptance; opens a weekly report issue. It cannot deploy staging. |
+| Manual `Restart staging Anvil` dispatch on `master` | Backs up, reconfigures and restarts the staging fork and its ingress for an `upstream`, `config` or `version` reason ([Lightsail deployment](LIGHTSAIL-DEPLOYMENT.md#manual-anvil-restart)). Refused from any other ref. Shares the release concurrency group. |
 | Manual `Validate` dispatch on `master` | Full validation including Base fork acceptance; it cannot deploy staging. With `weekly_report`, it also opens a weekly report issue (for a missed or repeated weekly run). |
 
 Terraform validation is a reusable job in the same workflow. There is no
@@ -111,6 +112,7 @@ is not a permission boundary for arbitrary untrusted workflow edits.
 | `VERCEL_ORG_ID` | Repository variable | Owning Vercel team. |
 | `VERCEL_PROJECT_ID` | Repository variable | `prj_6tdL8I7iKYXqXnfEOxu42k1k0SWp`. |
 | `BASE_FORK_UPSTREAM_RPC_URL` | Repository secret | Full HTTPS Base archive RPC URL. |
+| `STAGING_BASE_FORK_UPSTREAM_RPC_URL` | Repository secret | Staging Alchemy archive URL. Only the manual Anvil restart workflow reads it, to render the host's `anvil.env` ([fork runtime](FORK-RUNTIME.md#staging-archive-provider-exception)). |
 
 Only setting names and safe project metadata are logged. The Vercel API payload
 can contain protection credentials and must never be dumped or uploaded.
@@ -150,17 +152,19 @@ stable origin because the frontend intentionally accepts that origin only.
 The required runtime boundary is:
 
 - Vercel hosts the frontend at `fusion-stg.vercel.app`.
-- Lightsail hosts Anvil, backend and authenticated gateway together.
+- Lightsail hosts Anvil, backend, authenticated gateway and the Caddy TLS
+  ingress together.
 - `ENV=STAGING` selects the remote environment. Deployment tooling derives the
   internal `APP_ENV=stage` compatibility binding; the operator does not choose a
   second environment. Preflight also recognizes the existing manual containers
   that predate `ENV` forwarding. New application containers must receive it.
 - Existing chain, catalog and cache volumes persist through releases. A release
   never performs initial funding, fresh bootstrap, state reset or migration.
-- Normal application releases retain the running Anvil and tunnel containers,
-  including their process identity and network namespace. Preflight verifies the
-  saved HTTPS origins against the local chain before any application mutation.
-  Temporary tunnel URL changes remain a separate ingress recovery operation.
+- Normal application releases retain the running Anvil and Caddy containers,
+  including their process identity and network namespace. Preflight requires the
+  host bindings to match the fixed origins `https://api-stg.jitterlabs.xyz` and
+  `https://rpc-stg.jitterlabs.xyz`, and verifies them against the local chain
+  before any application mutation. Ingress changes are never part of a release.
 - The gateway authorizes exact Vercel deployment IDs. Keep the current ID
   authorized while verifying a candidate, then promote only that verified
   candidate to the stable alias.
@@ -168,11 +172,15 @@ The required runtime boundary is:
   containers from their recorded immutable images and rendered configuration.
   Host phase records support recovery after an interrupted runner. Anvil and
   its volumes are never restored, reset, or upgraded by an application release.
+  Anvil and Caddy restart only through the manual `staging-anvil.yml` workflow.
+- After commit, each release appends one tagged demo batch to the same fork
+  and records its manifest. A failed batch is a workflow warning and never
+  rolls back the release.
 
 The coordinator checks that the fork generation and pin are unchanged, the
 previous canonical block is still present, and the head has not gone backwards.
-It records Anvil's binary and image identity and verifies that Anvil and both
-tunnels retained their container IDs, start times and restart counters. Backend
+It records Anvil's binary and image identity and verifies that Anvil and Caddy
+retained their container IDs, start times and restart counters. Backend
 and gateway are the only services recreated. The old Vercel deployment remains
 authorized during handover; finalization authorizes only the verified candidate.
 The release pointer advances only after final stable-alias verification.

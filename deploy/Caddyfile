@@ -1,0 +1,19 @@
+{
+	# The admin API would be reachable from every process in Anvil's namespace.
+	# Configuration changes restart the container instead of reloading.
+	admin off
+	servers {
+		# The Lightsail firewall opens TCP only, so HTTP/3 is not offered.
+		protocols h1 h2
+	}
+}
+
+# Backend API: the service gateway, which requires Vercel OIDC.
+{$FUSION_API_HOST} {
+	reverse_proxy 127.0.0.1:8080
+}
+
+# Wallet RPC: the wallet gateway, which restricts methods and checks writes.
+{$FUSION_RPC_HOST} {
+	reverse_proxy 127.0.0.1:8546
+}
