@@ -1,5 +1,6 @@
 /** GitHub adapter for the CI report: reads run artifacts, renders the report and posts it. */
 import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { appendFile, readdir, readFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { z } from "zod";
@@ -40,17 +41,22 @@ function runKind(event: Environment["GITHUB_EVENT_NAME"], payload: unknown): Run
   }
 }
 
-/** Files of the newest attempt's artifact, downloaded one directory per artifact name. */
-async function artifactFile(root: string, prefix: string, file: string): Promise<Result<Option<string>, ReportError>> {
-  const names = await attempt("REPORT_ARTIFACTS_UNREADABLE", () => readdir(root));
+/**
+ * A file from one downloaded artifact family. download-artifact extracts a single matching
+ * artifact directly into its path, and several (after re-runs) into one directory per name;
+ * the newest attempt wins. A missing directory means nothing was downloaded.
+ */
+async function artifactFile(directory: string, prefix: string, file: string): Promise<Result<Option<string>, ReportError>> {
+  if (!existsSync(directory)) return ok(none());
+  const names = await attempt("REPORT_ARTIFACTS_UNREADABLE", () => readdir(directory));
   if (names.kind === "error") return names;
   const chosen = latestAttempt(names.value, prefix);
-  if (chosen.kind === "none") return ok(none());
-  const entries = await attempt("REPORT_ARTIFACTS_UNREADABLE", () => readdir(join(root, chosen.value), { recursive: true }));
+  const root = chosen.kind === "some" ? join(directory, chosen.value) : directory;
+  const entries = await attempt("REPORT_ARTIFACTS_UNREADABLE", () => readdir(root, { recursive: true }));
   if (entries.kind === "error") return entries;
   const match = entries.value.find(entry => basename(entry) === file);
   if (!match) return ok(none());
-  const text = await attempt("REPORT_ARTIFACTS_UNREADABLE", () => readFile(join(root, chosen.value, match), "utf8"));
+  const text = await attempt("REPORT_ARTIFACTS_UNREADABLE", () => readFile(join(root, match), "utf8"));
   return text.kind === "error" ? text : ok(some(text.value));
 }
 
@@ -58,12 +64,14 @@ function json(text: string): Result<unknown, ReportError> {
   try { return ok(JSON.parse(text)); } catch { return err({ code: "REPORT_JSON_INVALID" }); }
 }
 
-async function readValidation(root: string) {
-  const steps = await artifactFile(root, "validation-results", "steps.json");
+async function readValidation(root: string, ran: boolean) {
+  const directory = join(root, "validation");
+  const steps = await artifactFile(directory, "validation-results", "steps.json");
   if (steps.kind === "error") return steps;
-  const suites = await artifactFile(root, "validation-results", "suites.jsonl");
+  const suites = await artifactFile(directory, "validation-results", "suites.jsonl");
   if (suites.kind === "error") return suites;
-  // A missing artifact means the validate job did not get that far: its checks render as not run.
+  // A validate job that ran always records its steps; their absence is a report defect, not "not run".
+  if (ran && steps.value.kind === "none") return err({ code: "REPORT_VALIDATION_EVIDENCE_MISSING" });
   const parsedSteps = steps.value.kind === "some"
     ? (() => { const value = json(steps.value.value); return value.kind === "error" ? value : parseSteps(value.value); })()
     : ok({});
@@ -74,7 +82,7 @@ async function readValidation(root: string) {
 }
 
 async function readFork(root: string): Promise<Result<Option<ForkEvidence>, ReportError>> {
-  const summary = await artifactFile(root, "base-fork-evidence", "summary.json");
+  const summary = await artifactFile(join(root, "fork"), "base-fork-evidence", "summary.json");
   if (summary.kind === "error" || summary.value.kind === "none") return summary.kind === "error" ? summary : ok(none());
   const value = json(summary.value.value);
   if (value.kind === "error") return value;
@@ -138,7 +146,8 @@ async function main(): Promise<Result<void, ReportError>> {
   if (needsValue.kind === "error") return needsValue;
   const needs = parseNeeds(needsValue.value);
   if (needs.kind === "error") return needs;
-  const validation = await readValidation(env.REPORT_ARTIFACTS);
+  const validateJob = needs.value.jobs.validate;
+  const validation = await readValidation(env.REPORT_ARTIFACTS, validateJob === "passed" || validateJob === "failed");
   if (validation.kind === "error") return validation;
   const fork = await readFork(env.REPORT_ARTIFACTS);
   if (fork.kind === "error") return fork;

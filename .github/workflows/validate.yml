@@ -343,10 +343,18 @@ jobs:
           cache-dependency-path: package-lock.json
       - name: Install report tooling before obtaining the write token
         run: npm ci
-      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
+      - name: Download validation evidence
+        if: needs.validate.result == 'success' || needs.validate.result == 'failure'
+        uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
         with:
-          pattern: '{validation-results,base-fork-evidence}-*'
-          path: ${{ runner.temp }}/fusion-report
+          pattern: validation-results-*
+          path: ${{ runner.temp }}/fusion-report/validation
+      - name: Download Base fork evidence
+        if: needs.base-fork.result == 'success' || needs.base-fork.result == 'failure'
+        uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
+        with:
+          pattern: base-fork-evidence-*
+          path: ${{ runner.temp }}/fusion-report/fork
       - name: Publish the BE, FE and SC report
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
