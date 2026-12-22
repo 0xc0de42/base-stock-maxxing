@@ -2,7 +2,8 @@ import { err, ok, type Result } from "@fusion/catalog-contracts";
 import stocks from "../../../backend/src/catalog/cstockPools.json";
 import { asAddress } from "../../../frontend/src/fusion/live/units";
 import type { Address } from "../../../frontend/src/fusion/live/types";
-import { clanker, creators, type Pick, type Recipe } from "./recipes";
+import { clanker, creators, recipes, type Pick, type Recipe } from "./recipes";
+import { curatedIdentity, type Naming } from "../batch/naming";
 
 export function asset(pick: Pick, children: ReadonlyMap<string, Address>) {
   switch (pick.kind) {
@@ -12,11 +13,21 @@ export function asset(pick: Pick, children: ReadonlyMap<string, Address>) {
   }
 }
 
-export function identity(recipe: Recipe) {
-  const name = "FC " + creators[recipe.creator] + " · " + recipe.title;
-  const symbol = "FC" + recipe.key;
-  const weights = recipe.picks.map(p => (p.kind === "child" ? "FC" : "") + p.key + " " + p.bps / 100 + "%");
-  return { name, symbol, description: "Fusion Curated · Static launch weights · " + weights.join(", ") };
+const fresh: Naming = { kind: "fresh" };
+
+/** Fresh presets mint `FC<key>`; a release batch mints `D<sha4><serial>` named `… · r<sha7>`. */
+export function identity(recipe: Recipe, naming: Naming = fresh): { name: string; symbol: string; description: string } {
+  const named = curatedIdentity(naming, recipe.id,
+    { name: "FC " + creators[recipe.creator] + " · " + recipe.title, symbol: "FC" + recipe.key });
+  // releaseNaming bounds the serial range for the 36 recipe ids.
+  if (named.kind === "error") throw new Error(named.error);
+  const label = (pick: Pick): string => {
+    if (pick.kind !== "child") return pick.key;
+    const child = naming.kind === "release" ? recipes.find(row => row.key === pick.key) : undefined;
+    return child ? identity(child, naming).symbol : "FC" + pick.key;
+  };
+  const weights = recipe.picks.map(p => label(p) + " " + p.bps / 100 + "%");
+  return { ...named.value, description: "Fusion Curated · Static launch weights · " + weights.join(", ") };
 }
 
 export function activity(id: number) {

@@ -67,6 +67,7 @@ Some policies remain fixed in code. These include collection cache and retention
 |---|---|---|
 | `npm run demo:smoke` | Three end-to-end scenarios in an isolated fresh project | Runs the normal transaction client through approval, creation, purchase and receipt tracking. Checks the saved fork after restart. |
 | `FORK_MODE=fresh npm run demo:preset` | Full demo with `DEMO_HISTORY=96`, `DEMO_LIVE_COUNT=0` and `DEMO_CURATED=1` | Seeds all 96 originals and 36 curated portfolios through local V6 contract calls. Checks the original cohort before adding curated portfolios, then verifies both cohorts after restart. |
+| `npm run demo:preset -- batch` | One release-tagged batch appended to the running preset, tagged with the checked-out commit (clean tree required) | No reset and no Anvil restart. Verifies the existing deployment, tops up the demo wallets, then seeds 96 originals and 36 curated portfolios as `D<sha4><serial>` named `… · r<sha7>`. Journal in `/demo/batches/<sha>/`; a rerun resumes. Staging runs the same job after each master release. |
 
 The smoke scenarios are Chipmakers (NVDAc and AMDc), Base and Big Tech (AAPLc and AX1) and Tech Basket of Baskets (shares of both confirmed portfolios). This exercises the client programmatically. It does not drive a browser wallet. The full run includes these same three portfolios in the 96 original slots, so it needs no prior smoke data.
 

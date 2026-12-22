@@ -39,6 +39,8 @@ It has one non-cancelling concurrency group for the entire vendor handover.
 7. Restrict the gateway allowlist to the candidate, recreate only gateway, and
    repeat the exact-alias HTTP/browser checks. Only then update the host release
    pointer and mark the transaction committed.
+8. Append this commit's [demo batch](#demo-batch-per-release). A failed batch
+   is reported in the release evidence and never rolls back the release.
 
 The gateway requires Vercel's Preview OIDC identity for staging. This pipeline
 never uses `--prod`, Vercel Production promotion, wildcard deployment IDs, or
@@ -50,8 +52,31 @@ Fusion metadata and runtime bindings.
 The project is always `fusion-lightsail`, with existing volumes
 `fusion-lightsail_chain`, `fusion-lightsail_catalog`, `fusion-lightsail_cache` and
 `fusion-lightsail_caddy_data` declared external in the release override. A missing or remapped volume is an
-error. No release invokes bootstrap, populate, funding, fork reset, `compose
-down`, image build, or volume deletion on the instance.
+error. No release invokes fresh bootstrap, initial funding, fork reset, `compose
+down`, image build, or volume deletion on the instance. After commit, a release
+appends its demo batch (below) through the one-shot bootstrap job.
+
+### Demo batch per release
+
+After the release is committed, `staging-release.mts` runs a `populate` phase:
+it takes the host lease again, rechecks the preserved Anvil and Caddy
+containers, and runs `bootstrap.cjs --batch <sha>` from the candidate image in
+Anvil's network namespace (`--profile jobs run --rm --no-deps`, at most 45
+minutes). The job verifies the existing deployment, tops up the public demo
+wallets to their initial USDC and gas allocation, then appends 96 originals
+and 36 curated portfolios named `D<sha4><serial>` / `… · r<sha7>`. It reads
+configuration, artwork and simulations through the stable frontend alias and
+requires that alias to advertise the configured wallet origin. Its journal is
+`/demo/batches/<sha>/batch.json` on the chain volume, so a rerun for the same
+commit resumes and never mints a second batch. A commit whose first four hex
+digits match an earlier batch is refused (`BATCH_SYMBOL_COLLISION`).
+
+The job log stays in the release directory (`populate.log`, 0600). Only its
+final outcome line leaves the host, as a `staging-populate` evidence record in
+the release log. A failed or interrupted batch never rolls back the committed
+application; it is reported with a stable code and a workflow warning, and the
+lease is released (stopping a leftover job) by the populate phase or by the
+recovery step.
 
 Anvil keeps its existing container, image ID and mounted binary. The Caddy
 container keeps its existing ID, process start time and shared Anvil network

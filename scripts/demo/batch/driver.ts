@@ -1,0 +1,129 @@
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import type { JsonRpcProvider } from "ethers";
+import { none, some, type Option } from "@fusion/catalog-contracts";
+import { batchEndpoint } from "./endpoints";
+import {
+  batchPaths, failureCode, recordComplete, recordOriginals, recordTopUp, reserveBatch, resumeBatch,
+  type BatchJournal, type BatchOutcome, type ChainPoint, type TopUpEvidence,
+} from "./journal";
+import { CURATED_SLOTS, prefixCollision, releaseNaming } from "./naming";
+
+/** Host effects of one batch. Bootstrap supplies the real adapters. */
+export interface BatchDependencies {
+  provider: JsonRpcProvider;
+  root: string;
+  sha: string;
+  originals: number;
+  images: string | undefined;
+  curatedBundle: string;
+  run(file: string, args: string[]): Promise<void>;
+  topUp(provider: JsonRpcProvider): Promise<TopUpEvidence>;
+  now(): Date;
+}
+
+class BatchFailure extends Error {
+  constructor(readonly code: string) { super(code); }
+}
+
+/** Child runners report their own details on stderr; the batch keeps a stable code per step. */
+async function guarded<T>(code: string, action: () => Promise<T>): Promise<T> {
+  try { return await action(); }
+  catch (cause) { throw cause instanceof BatchFailure ? cause : new BatchFailure(code); }
+}
+
+function readJournal(file: string): Option<unknown> {
+  if (!existsSync(file)) return none();
+  return some(JSON.parse(readFileSync(file, "utf8")));
+}
+
+function save(file: string, value: BatchJournal, exclusive = false) {
+  const text = JSON.stringify(value, null, 2) + "\n";
+  if (exclusive) { writeFileSync(file, text, { flag: "wx", flush: true, mode: 0o600 }); return; }
+  writeFileSync(file + ".tmp", text, { flush: true, mode: 0o600 });
+  renameSync(file + ".tmp", file);
+}
+
+async function head(provider: JsonRpcProvider): Promise<ChainPoint> {
+  const block = await provider.getBlock("latest");
+  if (!block?.hash) throw new BatchFailure("BATCH_HEAD_UNAVAILABLE");
+  return { number: block.number, hash: block.hash };
+}
+
+/**
+ * Append one release batch to the existing fork: reserve, top up the demo wallets,
+ * seed the tagged originals, then the tagged curated collection. Each phase is
+ * journaled before the next starts; a rerun for the same SHA resumes.
+ */
+export async function runBatch(deps: BatchDependencies): Promise<BatchOutcome> {
+  const { provider, root, sha } = deps;
+  let phase: BatchJournal["phase"] | "unreserved" = "unreserved";
+  const fail = (error: unknown): BatchOutcome => ({ check: "demo-batch", status: "failed", sha, phase, code: failureCode(error) });
+  const naming = releaseNaming(sha, deps.originals);
+  if (naming.kind === "error") return fail(naming.error);
+  if (naming.value.kind !== "release") return fail("INVALID_RELEASE_SHA");
+  const endpoint = batchEndpoint(process.env);
+  if (endpoint.kind === "error") return fail(endpoint.error);
+  const tag = naming.value.tag;
+  const paths = batchPaths(root, tag.sha);
+  mkdirSync(join(root, "batches"), { recursive: true });
+  try { writeFileSync(paths.lock, String(process.pid), { flag: "wx", flush: true }); }
+  catch { return fail("BATCH_ALREADY_ACTIVE"); }
+  try {
+    const recorded = readdirSync(join(root, "batches")).filter(name => /^[0-9a-f]{40}$/.test(name));
+    const collision = prefixCollision(tag, recorded);
+    if (collision.kind === "error") return fail(collision.error);
+    let step = resumeBatch(readJournal(paths.journal), { tag, originals: deps.originals, curated: CURATED_SLOTS });
+    if (step.kind === "error") return fail(step.error);
+    const resumed = step.value.kind !== "reserve";
+    for (;;) {
+      const current = step.value;
+      if (current.kind === "reserve") {
+        mkdirSync(paths.dir, { recursive: true, mode: 0o700 });
+        const journal = reserveBatch({ tag, originals: deps.originals, curated: CURATED_SLOTS }, await head(provider), deps.now());
+        save(paths.journal, journal, true);
+        step = { kind: "ok", value: { kind: "top-up", journal } };
+        continue;
+      }
+      phase = current.journal.phase;
+      // Everything this batch wrote sits above its start block.
+      if ((await provider.getBlock(current.journal.start.number))?.hash !== current.journal.start.hash)
+        return fail("BATCH_FORK_CHANGED");
+      switch (current.kind) {
+        case "top-up": {
+          const journal = recordTopUp(current.journal, await guarded("BATCH_TOP_UP_FAILED", () => deps.topUp(provider)));
+          save(paths.journal, journal);
+          step = { kind: "ok", value: { kind: "originals", journal } };
+          break;
+        }
+        case "originals": {
+          await guarded("BATCH_ORIGINALS_FAILED", () => deps.run("node_modules/.cache/fusion-demo/bot.cjs", ["--run", "--seed", "--batch", tag.sha,
+            "--since", String(current.journal.start.number), "--state", paths.population,
+            "--history", String(deps.originals), ...(deps.images ? ["--images", deps.images] : [])]));
+          const journal = recordOriginals(current.journal, await head(provider));
+          save(paths.journal, journal);
+          step = { kind: "ok", value: { kind: "curated", journal } };
+          break;
+        }
+        case "curated": {
+          const scope = ["--batch", tag.sha, "--originals", String(deps.originals)];
+          await guarded("BATCH_CURATED_FAILED", async () => {
+            await deps.run(deps.curatedBundle, ["preflight", ...scope]);
+            await deps.run(deps.curatedBundle, [existsSync(join(paths.curatedRun, "run.json")) ? "add" : "seed", ...scope]);
+          });
+          const journal = recordComplete(current.journal, await head(provider), deps.now());
+          save(paths.journal, journal);
+          step = { kind: "ok", value: { kind: "done", journal } };
+          break;
+        }
+        case "done":
+          return { check: "demo-batch", status: "complete", sha, resumed,
+            start: current.journal.start.number, end: current.journal.end.number };
+      }
+    }
+  } catch (error) {
+    return fail(error);
+  } finally {
+    unlinkSync(paths.lock);
+  }
+}

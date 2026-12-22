@@ -32,6 +32,8 @@ import { demoImageMetadata, loadDemoImages } from "./demo-images";
 import { PresetProvider } from "./preset-provider";
 import { parallel } from "./seed/batches";
 import { checkSeedImages, seedOriginals } from "./seed/originals";
+import type { Naming } from "./batch/naming";
+import { namedSlot } from "./batch/slots";
 
 async function submit(client: IndexClient, q: IndexQuote, signer: JsonRpcSigner, onHash: (hash: string) => void) {
   return client.execute(q, signer, () => {}, () => true, event => {
@@ -43,15 +45,17 @@ export async function populateIndexDemo(
   config: Record<string, unknown>,
   origin: URL,
   rpcUrl: URL,
-  options: { workflow: "seed" | "e2e"; state: string; history: number; live: number; images?: string; readConcurrency: number; batchStallMs: number },
+  options: { workflow: "seed" | "e2e"; state: string; history: number; live: number; images?: string; readConcurrency: number; batchStallMs: number;
+    /** Release batch: tagged identities, and only launches after `since` belong to this journal. */
+    batch?: { naming: Naming; since: number; walletRpc: string } },
 ) {
   const artwork = options.images
     ? loadDemoImages(resolve(options.images))
     : undefined;
   const checkedImages = new Set<string>();
   const manifest = parseIndexDeployment(demoIndexDeployment(config));
-  const expectedWallet = process.env.APP_ENV === "dev" && origin.origin === "http://frontend:3000"
-    ? "http://127.0.0.1:8546" : rpcUrl.origin;
+  const expectedWallet = options.batch ? options.batch.walletRpc
+    : process.env.APP_ENV === "dev" && origin.origin === "http://frontend:3000" ? "http://127.0.0.1:8546" : rpcUrl.origin;
   if (manifest.chainId !== 31337 || config.localWalletRpc !== expectedWallet)
     throw new Error("Expected the configured local index fork.");
   const indexed = manifest.executionVersion === 5 || manifest.executionVersion === 6;
@@ -60,6 +64,13 @@ export async function populateIndexDemo(
   const purchase = indexed ? VAULT_FIRST_PURCHASE : { budgetUsdc: "10", slippagePercent: "3" };
   const mixed = manifest.executionVersion === 6;
   const seed = options.workflow === "seed";
+  const naming: Naming = options.batch?.naming ?? { kind: "fresh" };
+  if (options.batch && !seed) throw new Error("Release batches use the direct V6 population.");
+  const journalSymbol = (i: number) => {
+    const named = namedSlot(naming, i, demoPortfolio(i, options.history, ""));
+    if (named.kind === "error") throw new Error("Invalid batch slot " + i);
+    return named.value.form.symbol;
+  };
   if (seed && (!mixed || manifest.routePolicyVersion !== 1 || options.live !== 0))
     throw new Error("Direct population requires historical V6 portfolios on the indexed fork.");
   console.log(seed ? "Direct V6 contract population" : "End-to-end portfolio population");
@@ -147,6 +158,7 @@ export async function populateIndexDemo(
       creatorAddress,
       traderAddress,
       ...(artwork && { imageCatalog: artwork.digest }),
+      ...(naming.kind === "release" && { batch: naming.tag.sha, since: options.batch?.since }),
     });
     const existing = read("run.json");
     if (existing && (existing.identity !== identity || (mixed && fees &&
@@ -155,7 +167,7 @@ export async function populateIndexDemo(
     if (indexed) {
       // Salts are random. Losing a journal file must never silently mint a second copy.
       const slots = Array.from({ length: options.history }, (_, i) =>
-        read(demoPortfolio(i, options.history, "").form.symbol + ".json"));
+        read(journalSymbol(i) + ".json"));
       if (seed) {
         // Count only outstanding purchases. Submitted hashes must be reconciled,
         // never funded a second time or silently replaced.
@@ -181,7 +193,7 @@ export async function populateIndexDemo(
         const known = new Set(slots.map(slot => slot?.creation ?? slot?.creationHash));
         const factory = new Contract(manifest.contracts.factory, INDEX_FACTORY_ABI, rpc);
         const minted = await factory.queryFilter(factory.filters.PortfolioCreated(creatorAddress),
-          manifest.deploymentBlock, head.number);
+          options.batch ? options.batch.since + 1 : manifest.deploymentBlock, head.number);
         if (minted.some(event => !known.has(event.transactionHash))) {
           throw new Error("The creator already has unjournaled launches. Restore the matching population journal.");
         }
@@ -242,7 +254,7 @@ export async function populateIndexDemo(
     if (client instanceof SeedClient) {
       if (!seedFork) throw new Error("Missing verified seed fork.");
       return await seedOriginals({ instance: seedFork.instanceId, client, creator, trader, app, read, save,
-        count: options.history, width: options.readConcurrency, signal: stop.signal, images: artwork?.images ?? [] });
+        count: options.history, width: options.readConcurrency, signal: stop.signal, images: artwork?.images ?? [], naming });
     }
     const usdc = new Contract(manifest.settlementToken, INDEX_ERC20_ABI, rpc);
     // Stock pools can reprice when an approval mines. Prepare the V6 review at the

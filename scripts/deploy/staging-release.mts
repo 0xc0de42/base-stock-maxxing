@@ -13,6 +13,8 @@ import { APP_ORIGIN, COMPOSE_PROJECT, HOST_ROOT, VOLUMES,
   type DeployError, type Handoff, type Snapshot, type StagingOrigins } from "./staging-policy.mjs";
 import { ACTIVE, ROOT_ENV, bindings, cancelOperations, cancellation, command, compose, containers, hostAdapter, lock, proof,
   publicIngress, writeRemote, type Host } from "./staging-host.mjs";
+import { POPULATE_TIMEOUT_SECONDS, parsePopulateOutput, populateBody, populateEvidence, stopBatchJob,
+  type BatchOutcome } from "./staging-populate.mjs";
 
 export type { Host } from "./staging-host.mjs";
 
@@ -206,6 +208,24 @@ async function commit(host: Host, plan: Handoff): Promise<Result<void, DeployErr
   return result.kind === "error" ? result : ok(undefined);
 }
 
+/** After commit: append this commit's demo batch under its own lease. A failure leaves the committed
+ * application in place; the lease is released (stopping the job) on every path. */
+async function populate(host: Host, plan: Handoff): Promise<Result<BatchOutcome, DeployError>> {
+  const directory = releaseDirectory(plan);
+  const lease = await host(lock(`test ! -e ${q(ACTIVE)}\n${preservedGuard(plan)}` +
+    `test "$(cat ${q(directory + "/phase")})" = committed\n` +
+    `test "$(readlink -e ${q(HOST_ROOT + "/current")})" = ${q(directory)}\n` +
+    `printf '%s\\n' ${q(plan.transaction)} > ${q(ACTIVE)}`), "lease-demo-batch");
+  if (lease.kind === "error") return lease;
+  const job = await host(ownerGuard(plan) + preservedGuard(plan) +
+    populateBody(compose(sourceFiles(plan), plan.image), directory, plan.sourceSha, plan.before.origins.wallet),
+    "populate-demo-batch", undefined, (POPULATE_TIMEOUT_SECONDS + 180) * 1000);
+  const released = await host(lock(ownerGuard(plan) + stopBatchJob(plan.sourceSha) + `rm -f ${q(ACTIVE)}`), "release-demo-batch-lease");
+  if (job.kind === "error") return job;
+  if (released.kind === "error") return released;
+  return parsePopulateOutput(job.value, plan.sourceSha);
+}
+
 async function phase(host: Host, plan: Handoff): Promise<Result<string, DeployError>> {
   const result = await host(`if test -f ${q(releaseDirectory(plan) + "/phase")}; then cat ${q(releaseDirectory(plan) + "/phase")}; else printf '%s\\n' absent; fi`, "release-phase");
   if (result.kind === "error") return result;
@@ -305,7 +325,8 @@ async function recover(
     console.log(JSON.stringify({ check: "staging-recovery", phase: "rolled-back", deploymentId: previous, status: "alias-verified" }));
   }
   if (current.value === "committed" || current.value === "rolled-back") {
-    const cleaned = await host(lock(`if test -e ${q(ACTIVE)}; then ${ownerGuard(plan)}rm -f ${q(ACTIVE)}; fi\n` +
+    // A committed release may still own the lease of its interrupted demo batch.
+    const cleaned = await host(lock(`if test -e ${q(ACTIVE)}; then ${ownerGuard(plan)}${stopBatchJob(plan.sourceSha)}rm -f ${q(ACTIVE)}; fi\n` +
       `rm -rf -- ${q(releaseDirectory(plan) + "/registry")}`), "retire-completed-lease");
     return cleaned.kind === "error" ? cleaned : ok(undefined);
   }
@@ -366,13 +387,21 @@ async function main(): Promise<Result<void, DeployError>> {
       case "host-rollback": return await rollbackHost(host, plan);
     }
   });
-  if (result.kind === "ok") console.log(JSON.stringify({ check: "staging-release", status: "committed", sourceSha: sha, image: plan.image,
+  if (result.kind === "error") return result;
+  console.log(JSON.stringify({ check: "staging-release", status: "committed", sourceSha: sha, image: plan.image,
     preservedAnvilImage: plan.before.containers.anvil.imageId, generation: plan.before.runtime.generation, frontend: APP_ORIGIN, deploymentId: candidate }));
+  // The batch is reported, never a reason to roll back the committed application.
+  console.log(JSON.stringify({ check: "staging-release", operation: "populate", status: "running", sourceSha: sha }));
+  let batch: Result<BatchOutcome, DeployError>;
+  try { batch = await populate(host, plan); } catch { batch = err({ code: "POPULATE_EXCEPTION" }); }
+  const evidence = populateEvidence(sha, batch);
+  console.log(JSON.stringify(evidence));
+  if (evidence.status === "failed") console.log(`::warning title=Demo batch incomplete::${evidence.code} (phase ${evidence.phase})`);
   return result;
 }
 
 // Adapters allow CI to exercise real command generation and recovery without a host.
-export { apply as applyApplication, rollbackHost as restoreApplications, recover as recoverRelease };
+export { apply as applyApplication, rollbackHost as restoreApplications, recover as recoverRelease, populate as populateBatch };
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
   process.on("SIGINT", cancelOperations);

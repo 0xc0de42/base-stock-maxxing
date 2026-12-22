@@ -3,15 +3,17 @@ import { z } from "zod";
 import { err, ok } from "@fusion/catalog-contracts";
 import { identity } from "./collection";
 import type { Recipe } from "./recipes";
+import type { Naming } from "../batch/naming";
 import catalog from "./artwork.json";
 
 const images = z.record(z.string(), z.object({
   sha256: z.string().regex(/^[0-9a-f]{64}$/), bytes: z.int().positive().max(512_000),
 })).parse(catalog);
 
-export function artwork(row: Recipe) {
-  const profile = identity(row);
-  const entry = images[profile.symbol];
+export function artwork(row: Recipe, naming: Naming = { kind: "fresh" }) {
+  // Artwork is keyed by the recipe's fresh symbol; the metadata carries the minted identity.
+  const profile = identity(row, naming);
+  const entry = images[identity(row).symbol];
   if (!entry) return err("MISSING_ARTWORK");
   const image = "/demo-images/" + entry.sha256 + ".png";
   const metadataURI = "data:application/json," + encodeURIComponent(JSON.stringify({ ...profile, image }));
@@ -19,8 +21,8 @@ export function artwork(row: Recipe) {
   return ok({ image, metadataURI, ...entry });
 }
 
-export async function verifyImage(origin: URL, row: Recipe) {
-  const result = artwork(row);
+export async function verifyImage(origin: URL, row: Recipe, naming: Naming = { kind: "fresh" }) {
+  const result = artwork(row, naming);
   if (result.kind === "error") return result;
   const { image, bytes, sha256 } = result.value;
   try {

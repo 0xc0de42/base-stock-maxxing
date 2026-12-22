@@ -7,6 +7,7 @@
     "funding.test",
     "persistence.test",
     "preset-provider.test",
+    "release-batch.test",
     "settings.test",
     "showcase.test",
     "v6-fixture.test"
@@ -239,6 +240,90 @@
     {
       "file": "preset-provider.test",
       "name": "preset retries a missing gas estimate without submitting a transaction",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "release-batch.test",
+      "name": "a batch runs each phase once per SHA and a rerun resumes without duplicating launches",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "release-batch.test",
+      "name": "a batch stops when its start block is no longer canonical",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "release-batch.test",
+      "name": "batch endpoints accept loopback presets and only the configured staging alias",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "release-batch.test",
+      "name": "batch identities keep showcase and curated child references to the same batch",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "release-batch.test",
+      "name": "batch names carry the release suffix and stay within the factory name limit",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "release-batch.test",
+      "name": "batch symbols are D<sha4><serial>, seven characters and distinct from fresh symbols",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "release-batch.test",
+      "name": "commits sharing four leading hex digits are rejected before any batch write",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "release-batch.test",
+      "name": "failure codes never carry raw messages",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "release-batch.test",
+      "name": "fresh naming leaves the original and curated identities unchanged",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "release-batch.test",
+      "name": "journal phases resume in order and reject another commit or scenario",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "release-batch.test",
+      "name": "release tags accept only full lowercase commit SHAs",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "release-batch.test",
+      "name": "top-up restores only deficits and never withdraws",
       "nesting": 0,
       "skip": false,
       "todo": false

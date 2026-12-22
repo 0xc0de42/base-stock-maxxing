@@ -16,6 +16,7 @@ import { reviewRead } from "./read";
 import { activity, identity } from "./collection";
 import { CollectionProvider, reconcile, type Run, type Terms, type Operation } from "./journal";
 import type { Recipe } from "./recipes";
+import type { Naming } from "../batch/naming";
 
 const token = new Interface([...INDEX_ERC20_ABI, "event Transfer(address indexed from,address indexed to,uint256 value)",
   "event Approval(address indexed owner,address indexed spender,uint256 value)"]);
@@ -66,6 +67,7 @@ export interface Runtime {
   client: SeedClient;
   run: Run;
   instance: string;
+  naming: Naming;
   save: () => void;
 }
 
@@ -171,7 +173,7 @@ export async function processRecipe(ctx: Runtime, row: Recipe, picks: { address:
   metadataURI: string, wallets: Address[], write: boolean) {
   const { client, rpc, run } = ctx;
   const creator = wallets[row.creator], factory = client.manifest.contracts.factory;
-  const { name, symbol } = identity(row);
+  const { name, symbol } = identity(row, ctx.naming);
   const key = row.key + "-create";
   const creation = done(run.operations[key]);
   assert(creation.kind === "create" && creation.account === creator && creation.to === factory);
