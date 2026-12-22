@@ -14,13 +14,16 @@ const action = process.argv[2] ?? "start";
 const settings = existsSync(".env") ? parseEnv(readFileSync(".env", "utf8")) : {};
 const project = process.env.FUSION_PRESET_PROJECT ?? settings.FUSION_PRESET_PROJECT ?? "";
 const checkpoint = process.argv[3];
+const compared = process.argv.slice(3);
 if (!project || !/^fusion-demo-indexed(?:-[a-z0-9-]+)?$/.test(project) ||
-    !["start", "smoke", "restart", "resume", "snapshot", "restore", "verify", "stop", "batch", "curated-plan", "curated-add", "curated-verify"].includes(action) ||
-    (action === "restore" ? process.argv.length !== 4 || !/^\d{13}$/.test(checkpoint) : process.argv.length > 3)) {
-  console.error("Use demo:preset [start|smoke|restart|resume|snapshot|restore <checkpoint>|verify|stop|batch|curated-plan|curated-add|curated-verify] and a fusion-demo-indexed project.");
+    !["start", "smoke", "restart", "resume", "snapshot", "restore", "verify", "stop", "batch", "batches", "curated-plan", "curated-add", "curated-verify"].includes(action) ||
+    (action === "restore" ? process.argv.length !== 4 || !/^\d{13}$/.test(checkpoint)
+      : action === "batches" ? ![0, 2].includes(compared.length) || compared.some(sha => !/^[0-9a-f]{7,40}$/.test(sha))
+      : process.argv.length > 3)) {
+  console.error("Use demo:preset [start|smoke|restart|resume|snapshot|restore <checkpoint>|verify|stop|batch|batches [<sha> <sha>]|curated-plan|curated-add|curated-verify] and a fusion-demo-indexed project.");
   process.exit(1);
 }
-const mode = forkMode(["resume", "snapshot", "restore", "batch"].includes(action) ? "resume" : process.env.FORK_MODE ?? settings.FORK_MODE);
+const mode = forkMode(["resume", "snapshot", "restore", "batch", "batches"].includes(action) ? "resume" : process.env.FORK_MODE ?? settings.FORK_MODE);
 if (mode.kind === "error" && action !== "stop" && action !== "verify" && !action.startsWith("curated-")) {
   console.error("FORK_MODE must be fresh or resume.");
   process.exit(1);
@@ -77,6 +80,14 @@ function runPreset() {
     compose(...run, "-v", curatedBundle() + ":/app/frontend/curated.cjs:ro", "populate", "node", "curated.cjs", command);
   };
   const check = () => compose(...run, "populate", "node", "/app/scripts/demo/check.cts");
+  if (action === "batches") {
+    // Read-only: list or compare the batch manifests under /demo/batches.
+    const bundle = resolve(lock, "batches.cjs");
+    buildSync({ entryPoints: ["scripts/demo/batch/report.ts"], platform: "node",
+      bundle: true, external: ["ethers", "zod"], outfile: bundle });
+    compose(...run, "-v", bundle + ":/app/frontend/batches.cjs:ro", "populate", "node", "batches.cjs", ...compared);
+    return;
+  }
   if (action.startsWith("curated-")) {
     if (action !== "curated-plan") check();
     curated(action.slice("curated-".length));
@@ -198,4 +209,7 @@ try { runPreset(); }
 catch (error) {
   console.error(error instanceof Error ? error.message : "Unexpected preset failure.");
   process.exitCode = 1;
-} finally { rmSync(resolve(lock, "curated.cjs"), { force: true }); rmdirSync(lock); }
+} finally {
+  for (const bundle of ["curated.cjs", "batches.cjs"]) rmSync(resolve(lock, bundle), { force: true });
+  rmdirSync(lock);
+}

@@ -1,6 +1,7 @@
 {
   "version": 1,
   "files": [
+    "batch-manifest.test",
     "batches.test",
     "curated.test",
     "environment.test",
@@ -13,6 +14,48 @@
     "v6-fixture.test"
   ],
   "cases": [
+    {
+      "file": "batch-manifest.test",
+      "name": "a complete batch manifest is built from the journal, launch records and receipts and written privately",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "batch-manifest.test",
+      "name": "a manifest from another directory is not accepted for this batch",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "batch-manifest.test",
+      "name": "a partial manifest marks unlaunched slots missing and leaves unknown values absent",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "batch-manifest.test",
+      "name": "an RPC failure while reading receipts writes no manifest",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "batch-manifest.test",
+      "name": "batches are listed and compared slot by slot",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "batch-manifest.test",
+      "name": "manifests are versioned and absence must be explicit",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
     {
       "file": "batches.test",
       "name": "a failed read drains running work and blocks later stages",

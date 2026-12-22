@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import type { JsonRpcProvider } from "ethers";
-import { none, some } from "@fusion/catalog-contracts";
+import { none, some, type Option } from "@fusion/catalog-contracts";
 import {
   NAME_LIMIT, SYMBOL_LIMIT, batchName, batchSymbol, curatedIdentity, originalIdentity, prefixCollision, releaseNaming, releaseTag,
   type Naming,
@@ -205,10 +205,17 @@ test("a batch runs each phase once per SHA and a rerun resumes without duplicati
     const calls: string[] = [];
     let failCurated = true;
     let topUps = 0;
+    const stops: string[] = [];
+    const report = { status: "unavailable", code: "BATCH_RECEIPTS_UNAVAILABLE" } as const;
     const deps = {
       provider: chain.provider, root, sha, originals: 96, images: "/app/frontend/config/demo-images.json",
       curatedBundle: "curated.cjs", now: () => new Date("2026-12-22T00:00:00.000Z"),
       async topUp() { topUps++; chain.mine(1); return evidence; },
+      async manifest(stop: Option<string>) {
+        assert(existsSync(batchPaths(root, sha).lock), "the manifest is recorded while the batch lock is held");
+        stops.push(stop.kind === "some" ? stop.value : "none");
+        return report;
+      },
       async run(file: string, args: string[]) {
         calls.push([file, ...args].join(" "));
         chain.mine(10);
@@ -221,7 +228,8 @@ test("a batch runs each phase once per SHA and a rerun resumes without duplicati
       },
     };
     const first = await runBatch(deps);
-    assert.deepEqual(first, { check: "demo-batch", status: "failed", sha, phase: "originals", code: "BATCH_CURATED_FAILED" });
+    assert.deepEqual(first, { check: "demo-batch", status: "failed", sha, phase: "originals", code: "BATCH_CURATED_FAILED", manifest: report });
+    assert.deepEqual(stops, ["BATCH_CURATED_FAILED"], "a batch that stops early records a partial manifest with its code");
     assert.equal(topUps, 1);
     assert.equal(calls.length, 3);
     assert.match(calls[0], new RegExp("^node_modules/.cache/fusion-demo/bot.cjs --run --seed --batch " + sha +
@@ -232,7 +240,8 @@ test("a batch runs each phase once per SHA and a rerun resumes without duplicati
 
     failCurated = false;
     const second = await runBatch(deps);
-    assert.deepEqual(second, { check: "demo-batch", status: "complete", sha, resumed: true, start: 100, end: 151 });
+    assert.deepEqual(second, { check: "demo-batch", status: "complete", sha, resumed: true, start: 100, end: 151, manifest: report });
+    assert.deepEqual(stops.slice(1), ["none"]);
     assert.equal(topUps, 1, "a resumed batch does not top up again after funding was journaled");
     assert.deepEqual(calls.slice(3), ["curated.cjs preflight --batch " + sha + " --originals 96",
       "curated.cjs add --batch " + sha + " --originals 96"], "originals are not rerun; curated resumes its journal");
@@ -245,7 +254,9 @@ test("a batch runs each phase once per SHA and a rerun resumes without duplicati
 
     // A different commit with the same symbol prefix is refused before reservation.
     const collision = await runBatch({ ...deps, sha: other });
-    assert.deepEqual(collision, { check: "demo-batch", status: "failed", sha: other, phase: "unreserved", code: "BATCH_SYMBOL_COLLISION" });
+    assert.deepEqual(collision, { check: "demo-batch", status: "failed", sha: other, phase: "unreserved", code: "BATCH_SYMBOL_COLLISION",
+      manifest: { status: "unavailable", code: "BATCH_NOT_RESERVED" } });
+    assert.equal(stops.length, 3, "an unreserved batch has no manifest");
     assert.equal(existsSync(join(root, "batches", other)), false);
   } finally {
     process.env = saved;
@@ -265,8 +276,10 @@ test("a batch stops when its start block is no longer canonical", async () => {
     writeFileSync(paths.journal, JSON.stringify(reserveBatch({ tag, originals: 96, curated: 36 }, { number: 100, hash: hash(999) }, new Date())));
     let writes = 0;
     const outcome = await runBatch({ provider: fakeChain().provider, root, sha, originals: 96, images: undefined, curatedBundle: "curated.cjs",
-      now: () => new Date(), async topUp() { writes++; return evidence; }, async run() { writes++; } });
-    assert.deepEqual(outcome, { check: "demo-batch", status: "failed", sha, phase: "reserved", code: "BATCH_FORK_CHANGED" });
+      now: () => new Date(), async topUp() { writes++; return evidence; }, async run() { writes++; },
+      async manifest() { writes++; return { status: "unavailable", code: "UNEXPECTED_CALL" }; } });
+    assert.deepEqual(outcome, { check: "demo-batch", status: "failed", sha, phase: "reserved", code: "BATCH_FORK_CHANGED",
+      manifest: { status: "unavailable", code: "BATCH_FORK_CHANGED" } }, "receipts on a changed fork do not describe the batch");
     assert.equal(writes, 0);
   } finally {
     process.env = saved;

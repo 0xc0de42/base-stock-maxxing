@@ -3,6 +3,7 @@
 import { z } from "zod";
 import { err, ok, type Result } from "../../packages/catalog-contracts/src/result.js";
 import { APP_ORIGIN, COMPOSE_PROJECT, revision, shellQuote as q, type DeployError } from "./staging-policy.mjs";
+import { manifestReportSchema, type ManifestReport } from "../demo/batch/summary.ts";
 
 /** Bounded below the workflow step timeout; the journal resumes an interrupted batch on the next release of this SHA. */
 export const POPULATE_TIMEOUT_SECONDS = 45 * 60;
@@ -30,16 +31,21 @@ export const stopBatchJob = (sha: string) =>
 const phase = z.enum(["unreserved", "reserved", "funded", "originals", "complete"]);
 const outcome = z.discriminatedUnion("status", [
   z.object({ check: z.literal("demo-batch"), status: z.literal("complete"), sha: z.string(), resumed: z.boolean(),
-    start: z.int().nonnegative(), end: z.int().nonnegative() }).strict(),
+    start: z.int().nonnegative(), end: z.int().nonnegative(), manifest: manifestReportSchema }).strict(),
   z.object({ check: z.literal("demo-batch"), status: z.literal("failed"), sha: z.string(), phase,
-    code: z.string().regex(/^[A-Z][A-Z0-9_]{2,63}$/) }).strict(),
+    code: z.string().regex(/^[A-Z][A-Z0-9_]{2,63}$/), manifest: manifestReportSchema }).strict(),
 ]);
 export type BatchOutcome = z.infer<typeof outcome>;
 
-/** Release evidence for the batch: either the job's own outcome or a stable runner-side code. */
+/**
+ * Release evidence for the batch: either the job's own outcome or a stable runner-side code, with the
+ * summary of `/demo/batches/<sha>/manifest.json` (partial when the batch stopped early) when one was written.
+ */
 export type PopulateEvidence =
-  | { check: "staging-populate"; status: "complete"; sourceSha: string; resumed: boolean; startBlock: number; endBlock: number }
-  | { check: "staging-populate"; status: "failed"; sourceSha: string; phase: z.infer<typeof phase> | "unknown"; code: string };
+  | { check: "staging-populate"; status: "complete"; sourceSha: string; resumed: boolean; startBlock: number; endBlock: number;
+      manifest: ManifestReport }
+  | { check: "staging-populate"; status: "failed"; sourceSha: string; phase: z.infer<typeof phase> | "unknown"; code: string;
+      manifest: ManifestReport };
 
 export function parsePopulateOutput(text: string, sha: string): Result<BatchOutcome, DeployError> {
   const lines = text.trim().split("\n");
@@ -54,12 +60,16 @@ export function parsePopulateOutput(text: string, sha: string): Result<BatchOutc
 }
 
 export function populateEvidence(sha: string, result: Result<BatchOutcome, DeployError>): PopulateEvidence {
-  if (!revision(sha)) return { check: "staging-populate", status: "failed", sourceSha: "invalid", phase: "unknown", code: "INVALID_SOURCE_SHA" };
-  if (result.kind === "error") return { check: "staging-populate", status: "failed", sourceSha: sha, phase: "unknown", code: result.error.code };
+  if (!revision(sha)) return { check: "staging-populate", status: "failed", sourceSha: "invalid", phase: "unknown", code: "INVALID_SOURCE_SHA",
+    manifest: { status: "unavailable", code: "INVALID_SOURCE_SHA" } };
+  // Without a readable outcome line the job's manifest summary is unknown, not absent.
+  if (result.kind === "error") return { check: "staging-populate", status: "failed", sourceSha: sha, phase: "unknown", code: result.error.code,
+    manifest: { status: "unavailable", code: result.error.code } };
   const value = result.value;
   switch (value.status) {
     case "complete": return { check: "staging-populate", status: "complete", sourceSha: sha, resumed: value.resumed,
-      startBlock: value.start, endBlock: value.end };
-    case "failed": return { check: "staging-populate", status: "failed", sourceSha: sha, phase: value.phase, code: value.code };
+      startBlock: value.start, endBlock: value.end, manifest: value.manifest };
+    case "failed": return { check: "staging-populate", status: "failed", sourceSha: sha, phase: value.phase, code: value.code,
+      manifest: value.manifest };
   }
 }

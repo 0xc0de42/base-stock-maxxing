@@ -2,10 +2,11 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, unlinkSyn
 import { join } from "node:path";
 import type { JsonRpcProvider } from "ethers";
 import { none, some, type Option } from "@fusion/catalog-contracts";
+import type { ManifestReport } from "./summary";
 import { batchEndpoint } from "./endpoints";
 import {
   batchPaths, failureCode, recordComplete, recordOriginals, recordTopUp, reserveBatch, resumeBatch,
-  type BatchJournal, type BatchOutcome, type ChainPoint, type TopUpEvidence,
+  type BatchJournal, type BatchOutcome, type BatchRun, type ChainPoint, type TopUpEvidence,
 } from "./journal";
 import { CURATED_SLOTS, prefixCollision, releaseNaming } from "./naming";
 
@@ -19,6 +20,8 @@ export interface BatchDependencies {
   curatedBundle: string;
   run(file: string, args: string[]): Promise<void>;
   topUp(provider: JsonRpcProvider): Promise<TopUpEvidence>;
+  /** Write `/demo/batches/<sha>/manifest.json` (partial when `stop` is set) and summarize it. */
+  manifest(stop: Option<string>): Promise<ManifestReport>;
   now(): Date;
 }
 
@@ -55,21 +58,35 @@ async function head(provider: JsonRpcProvider): Promise<ChainPoint> {
  * seed the tagged originals, then the tagged curated collection. Each phase is
  * journaled before the next starts; a rerun for the same SHA resumes.
  */
+/**
+ * Every run that reached its journal records a manifest, partial when the run stopped early.
+ * Without a journal there is nothing to describe; on a changed fork the receipts no longer belong to the batch.
+ */
+async function batchManifest(deps: BatchDependencies, run: BatchRun): Promise<ManifestReport> {
+  if (run.status === "failed" && (run.phase === "unreserved" || run.code === "BATCH_FORK_CHANGED"))
+    return { status: "unavailable", code: run.phase === "unreserved" ? "BATCH_NOT_RESERVED" : run.code };
+  try { return await deps.manifest(run.status === "failed" ? some(run.code) : none()); }
+  catch { return { status: "unavailable", code: "BATCH_MANIFEST_FAILED" }; }
+}
+
 export async function runBatch(deps: BatchDependencies): Promise<BatchOutcome> {
   const { provider, root, sha } = deps;
   let phase: BatchJournal["phase"] | "unreserved" = "unreserved";
-  const fail = (error: unknown): BatchOutcome => ({ check: "demo-batch", status: "failed", sha, phase, code: failureCode(error) });
+  const fail = (error: unknown): BatchRun => ({ check: "demo-batch", status: "failed", sha, phase, code: failureCode(error) });
+  const unlocked = (error: unknown): BatchOutcome =>
+    ({ ...fail(error), manifest: { status: "unavailable", code: "BATCH_NOT_RESERVED" } });
   const naming = releaseNaming(sha, deps.originals);
-  if (naming.kind === "error") return fail(naming.error);
-  if (naming.value.kind !== "release") return fail("INVALID_RELEASE_SHA");
+  if (naming.kind === "error") return unlocked(naming.error);
+  if (naming.value.kind !== "release") return unlocked("INVALID_RELEASE_SHA");
   const endpoint = batchEndpoint(process.env);
-  if (endpoint.kind === "error") return fail(endpoint.error);
+  if (endpoint.kind === "error") return unlocked(endpoint.error);
   const tag = naming.value.tag;
   const paths = batchPaths(root, tag.sha);
   mkdirSync(join(root, "batches"), { recursive: true });
   try { writeFileSync(paths.lock, String(process.pid), { flag: "wx", flush: true }); }
-  catch { return fail("BATCH_ALREADY_ACTIVE"); }
-  try {
+  catch { return unlocked("BATCH_ALREADY_ACTIVE"); }
+  // The manifest is written while the lock is still held.
+  const advance = async (): Promise<BatchRun> => { try {
     const recorded = readdirSync(join(root, "batches")).filter(name => /^[0-9a-f]{40}$/.test(name));
     const collision = prefixCollision(tag, recorded);
     if (collision.kind === "error") return fail(collision.error);
@@ -123,6 +140,10 @@ export async function runBatch(deps: BatchDependencies): Promise<BatchOutcome> {
     }
   } catch (error) {
     return fail(error);
+  } };
+  try {
+    const run = await advance();
+    return { ...run, manifest: await batchManifest(deps, run) };
   } finally {
     unlinkSync(paths.lock);
   }

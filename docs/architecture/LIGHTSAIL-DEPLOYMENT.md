@@ -71,9 +71,19 @@ requires that alias to advertise the configured wallet origin. Its journal is
 commit resumes and never mints a second batch. A commit whose first four hex
 digits match an earlier batch is refused (`BATCH_SYMBOL_COLLISION`).
 
+Each run that reached its journal then writes `/demo/batches/<sha>/manifest.json`
+(versioned, 0600): start/end time, block range and, per token, symbol, name,
+vault, creator, constituents, check status, gas, fees and verified USDC spend.
+It is derived only from the journal, the launch records and the receipts of
+the journaled transactions; values the evidence lacks are explicit `none`. A
+batch that stopped early gets a `partial` manifest with its phase and stop code.
+No manifest is written when the start block is no longer canonical.
+
 The job log stays in the release directory (`populate.log`, 0600). Only its
 final outcome line leaves the host, as a `staging-populate` evidence record in
-the release log. A failed or interrupted batch never rolls back the committed
+the release log, including the manifest summary (launch counts by status, gas,
+fee and spend totals with the number of unknown values, block range) or the
+code for why no manifest was written. A failed or interrupted batch never rolls back the committed
 application; it is reported with a stable code and a workflow warning, and the
 lease is released (stopping a leftover job) by the populate phase or by the
 recovery step.

@@ -27,6 +27,7 @@ const { fund, fundAdditionalWallets, verifyFunding, validateAccounts, prepareAcc
   path.join(repo, "scripts/demo/funding.cts"),
 );
 import { runBatch } from "./batch/driver";
+import { recordManifest } from "./batch/manifest-io";
 
 // `--batch <sha>` appends a release batch to this verified, already bootstrapped fork.
 const batchArgument = process.argv.indexOf("--batch");
@@ -190,7 +191,8 @@ async function main() {
           throw new Error("Unexpected curated bundle.");
         const outcome = await runBatch({ provider, root: directory, sha: batchSha, originals: settings.history,
           images: process.env.DEMO_IMAGES === "none" ? undefined : path.join(repo, "frontend/config/demo-images.json"),
-          curatedBundle: curated, run, topUp: topUpDemoWallets, now: () => new Date() });
+          curatedBundle: curated, run, topUp: topUpDemoWallets, now: () => new Date(),
+          manifest: stop => recordManifest(provider, directory, batchSha, stop, new Date()) });
         // The release coordinator reads only this final line.
         console.log(JSON.stringify(outcome));
         if (outcome.status !== "complete") process.exitCode = 1;
@@ -254,6 +256,7 @@ async function main() {
 main().catch((error) => {
   console.error(error.message);
   if (batchSha !== undefined)
-    console.log(JSON.stringify({ check: "demo-batch", status: "failed", sha: batchSha, phase: "unreserved", code: "BATCH_PRECONDITION_FAILED" }));
+    console.log(JSON.stringify({ check: "demo-batch", status: "failed", sha: batchSha, phase: "unreserved", code: "BATCH_PRECONDITION_FAILED",
+      manifest: { status: "unavailable", code: "BATCH_NOT_RESERVED" } }));
   process.exitCode = 1;
 });

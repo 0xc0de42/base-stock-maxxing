@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { addressSchema, err, hashSchema, ok, type Option, type Result } from "@fusion/catalog-contracts";
 import type { ReleaseTag } from "./naming";
+import type { ManifestReport } from "./summary";
 
 /**
  * One directory per master commit under `/demo/batches/<sha>/`:
@@ -99,10 +100,13 @@ export const recordOriginals = (journal: Phase<"funded">, end: ChainPoint): Phas
 export const recordComplete = (journal: Phase<"originals">, end: ChainPoint, now: Date): Phase<"complete"> =>
   ({ ...journal, phase: "complete", end, completedAt: now.toISOString() });
 
-/** Final stdout line of the batch driver. The release coordinator parses only this line. */
-export type BatchOutcome =
+/** Result of one batch run, before its manifest is recorded. */
+export type BatchRun =
   | { check: "demo-batch"; status: "complete"; sha: string; resumed: boolean; start: number; end: number }
   | { check: "demo-batch"; status: "failed"; sha: string; phase: BatchJournal["phase"] | "unreserved"; code: string };
+
+/** Final stdout line of the batch driver. The release coordinator parses only this line. */
+export type BatchOutcome = BatchRun & { manifest: ManifestReport };
 
 /** Stable, secret-free failure codes only: never an RPC URL or a raw message. */
 export function failureCode(error: unknown): string {

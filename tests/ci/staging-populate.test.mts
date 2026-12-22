@@ -7,11 +7,19 @@ import { STAGING_APP_ORIGIN } from "../../scripts/demo/batch/endpoints.js";
 import type { BatchOutcome } from "../../scripts/demo/batch/journal.js";
 
 const sha = "4".repeat(40);
+const zero = { verified: 0, failed: 0, pending: 0, blocked: 0, planned: 0, unverified: 0, invalid: 0, missing: 0 };
+const written = { status: "written", summary: { status: "complete", launches: 132, byStatus: { ...zero, verified: 132 },
+  gasUsed: { value: "123456", missing: 0 }, feeWei: { value: "789", missing: 0 }, spentUsdc: { value: "1000000", missing: 0 },
+  blocks: { first: 6, last: { kind: "some", value: 9 } } } } as const;
+const unavailable = { status: "unavailable", code: "BATCH_NOT_RESERVED" } as const;
 
 test("the batch driver outcome is the contract the release parser accepts", () => {
   const outcomes: BatchOutcome[] = [
-    { check: "demo-batch", status: "complete", sha, resumed: true, start: 5, end: 9 },
-    { check: "demo-batch", status: "failed", sha, phase: "unreserved", code: "BATCH_PRECONDITION_FAILED" },
+    { check: "demo-batch", status: "complete", sha, resumed: true, start: 5, end: 9, manifest: written },
+    { check: "demo-batch", status: "failed", sha, phase: "unreserved", code: "BATCH_PRECONDITION_FAILED", manifest: unavailable },
+    { check: "demo-batch", status: "failed", sha, phase: "originals", code: "BATCH_CURATED_FAILED",
+      manifest: { status: "written", summary: { ...written.summary, status: "partial", byStatus: { ...zero, verified: 96, missing: 36 },
+        blocks: { first: 6, last: { kind: "none" } } } } },
   ];
   for (const outcome of outcomes) {
     const parsed = parsePopulateOutput(JSON.stringify(outcome) + "\n" + (outcome.status === "complete" ? "0" : "1") + "\n", sha);
@@ -20,23 +28,33 @@ test("the batch driver outcome is the contract the release parser accepts", () =
 });
 
 test("only a well-formed final line for this commit with a consistent exit status is accepted", () => {
-  const complete = JSON.stringify({ check: "demo-batch", status: "complete", sha, resumed: false, start: 1, end: 2 });
+  const outcome = { check: "demo-batch", status: "complete", sha, resumed: false, start: 1, end: 2, manifest: written };
+  const complete = JSON.stringify(outcome);
   for (const [text, code] of [
     [complete + "\n1", "BATCH_OUTCOME_INCONSISTENT"],
-    [JSON.stringify({ check: "demo-batch", status: "failed", sha, phase: "funded", code: "X_Y_Z" }) + "\n0", "BATCH_OUTCOME_INCONSISTENT"],
+    [JSON.stringify({ check: "demo-batch", status: "failed", sha, phase: "funded", code: "X_Y_Z", manifest: unavailable }) + "\n0", "BATCH_OUTCOME_INCONSISTENT"],
     [complete.replace(sha, "5".repeat(40)) + "\n0", "BATCH_OUTCOME_UNREADABLE"],
     [JSON.stringify({ check: "demo-batch", status: "failed", sha, phase: "funded", code: "fetch https://key failed" }) + "\n1", "BATCH_OUTCOME_UNREADABLE"],
     ["Error: boom\n1", "BATCH_OUTCOME_UNREADABLE"],
     [complete, "BATCH_OUTCOME_UNREADABLE"],
     [JSON.stringify({ ...JSON.parse(complete), extra: "x" }) + "\n0", "BATCH_OUTCOME_UNREADABLE"],
+    // The manifest report is part of the contract: required, strict, and never a raw message.
+    [JSON.stringify({ ...outcome, manifest: undefined }) + "\n0", "BATCH_OUTCOME_UNREADABLE"],
+    [JSON.stringify({ ...outcome, manifest: { status: "unavailable", code: "ENOENT: /demo/x" } }) + "\n0", "BATCH_OUTCOME_UNREADABLE"],
+    [JSON.stringify({ ...outcome, manifest: { ...written, summary: { ...written.summary, gasUsed: { value: "-1", missing: 0 } } } }) + "\n0",
+      "BATCH_OUTCOME_UNREADABLE"],
+    [JSON.stringify({ ...outcome, manifest: { ...written, summary: { ...written.summary, blocks: { first: 6, last: null } } } }) + "\n0",
+      "BATCH_OUTCOME_UNREADABLE"],
   ] as const) assert.deepEqual(parsePopulateOutput(text, sha), { kind: "error", error: { code } });
 });
 
-test("release evidence reports a batch failure without a rollback signal", () => {
+test("release evidence reports a batch failure without a rollback signal and carries the manifest summary", () => {
   assert.deepEqual(populateEvidence(sha, { kind: "error", error: { code: "DEPLOY_COMMAND_FAILED", operation: "populate-demo-batch" } }),
-    { check: "staging-populate", status: "failed", sourceSha: sha, phase: "unknown", code: "DEPLOY_COMMAND_FAILED" });
-  assert.deepEqual(populateEvidence(sha, { kind: "ok", value: { check: "demo-batch", status: "complete", sha, resumed: false, start: 1, end: 7 } }),
-    { check: "staging-populate", status: "complete", sourceSha: sha, resumed: false, startBlock: 1, endBlock: 7 });
+    { check: "staging-populate", status: "failed", sourceSha: sha, phase: "unknown", code: "DEPLOY_COMMAND_FAILED",
+      manifest: { status: "unavailable", code: "DEPLOY_COMMAND_FAILED" } });
+  assert.deepEqual(populateEvidence(sha, { kind: "ok", value: { check: "demo-batch", status: "complete", sha, resumed: false, start: 1, end: 7,
+    manifest: written } }),
+    { check: "staging-populate", status: "complete", sourceSha: sha, resumed: false, startBlock: 1, endBlock: 7, manifest: written });
 });
 
 test("the batch reads the stable staging alias and the configured wallet origin", () => {

@@ -19,7 +19,8 @@ function recorder(job: (body: string) => ReturnType<Host>) {
 }
 
 const plan = fixture();
-const complete = JSON.stringify({ check: "demo-batch", status: "complete", sha: plan.sourceSha, resumed: false, start: 10, end: 90 });
+const complete = JSON.stringify({ check: "demo-batch", status: "complete", sha: plan.sourceSha, resumed: false, start: 10, end: 90,
+  manifest: { status: "unavailable", code: "BATCH_RECEIPTS_UNAVAILABLE" } });
 
 test("populate leases the committed release, runs one batch job and always releases the lease", async () => {
   const { host, operations } = recorder(async () => ok(complete + "\n0\n"));
@@ -42,7 +43,8 @@ test("populate leases the committed release, runs one batch job and always relea
 
 test("a failed or unreachable batch job still releases the lease and returns a stable code", async () => {
   for (const job of [
-    async () => ok(JSON.stringify({ check: "demo-batch", status: "failed", sha: plan.sourceSha, phase: "funded", code: "BATCH_ORIGINALS_FAILED" }) + "\n1\n"),
+    async () => ok(JSON.stringify({ check: "demo-batch", status: "failed", sha: plan.sourceSha, phase: "funded", code: "BATCH_ORIGINALS_FAILED",
+      manifest: { status: "unavailable", code: "BATCH_RECEIPTS_UNAVAILABLE" } }) + "\n1\n"),
     async () => err({ code: "DEPLOY_COMMAND_FAILED", operation: "populate-demo-batch" }),
     async () => ok("Error: https://secret@example.invalid exploded\n1\n"),
   ]) {
