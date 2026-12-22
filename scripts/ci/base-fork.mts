@@ -83,8 +83,9 @@ function request(env: NodeJS.ProcessEnv, event: unknown): Result<{ run: string; 
   const trustedPr = env.GITHUB_EVENT_NAME === "pull_request" && pr.success &&
     pr.data.pull_request.head.repo.full_name === inputs.data.GITHUB_REPOSITORY &&
     pr.data.pull_request.base.repo.full_name === inputs.data.GITHUB_REPOSITORY;
-  const master = (env.GITHUB_EVENT_NAME === "push" || env.GITHUB_EVENT_NAME === "workflow_dispatch") &&
-    env.GITHUB_REF === "refs/heads/master";
+  // Base fork acceptance runs on master merges, the weekly schedule and manual master runs, not on PRs.
+  const master = (env.GITHUB_EVENT_NAME === "push" || env.GITHUB_EVENT_NAME === "workflow_dispatch" ||
+    env.GITHUB_EVENT_NAME === "schedule") && env.GITHUB_REF === "refs/heads/master";
   if (!trustedPr && !master)
     return err({ phase: "preflight", code: "TRUSTED_OPEN_PR_OR_MASTER_REQUIRED" });
   return ok({ run: inputs.data.GITHUB_RUN_ID, attempt: inputs.data.GITHUB_RUN_ATTEMPT, upstream: upstream.href });

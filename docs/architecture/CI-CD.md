@@ -8,18 +8,21 @@ builds run on GitHub-hosted Ubuntu 24.04 with Node 22.
 | Event | Behavior |
 | --- | --- |
 | Feature branch push without an open PR | No Actions CI run. |
-| PR targeting `master`: opened, synchronized, or reopened | One `Validate` run for the PR merge revision, including the frontend fixture preview. |
-| Push to `master` | Validate the merged revision; call staging deployment only after all release gates pass. |
-| Manual `Validate` dispatch on `master` | Validation only; it cannot deploy staging. |
+| PR targeting `master`: opened, synchronized, or reopened | One `Validate` run for the PR merge revision, including the frontend fixture preview. Base fork acceptance does not run. A report comment is posted on the PR. |
+| Push to `master` | Validate the merged revision, including Base fork acceptance; call staging deployment only after all release gates pass. |
+| Weekly schedule (Monday 00:00 UTC, `master`) | Full validation including Base fork acceptance; opens a weekly report issue. It cannot deploy staging. |
+| Manual `Validate` dispatch on `master` | Full validation including Base fork acceptance; it cannot deploy staging. With `weekly_report`, it also opens a weekly report issue (for a missed or repeated weekly run). |
 
-Terraform validation is a reusable job in the same workflow. There is no nightly
-schedule or operating-system/Node matrix. A newer PR update cancels its older
+Terraform validation is a reusable job in the same workflow. There is no
+operating-system/Node matrix. Scheduled runs use the workflow on `master` and
+may start late. A newer PR update cancels its older
 validation run. Master runs and staging deployment runs are serialized without
 cancelling a deployment already in progress.
 
 The `Release checks` job fails when any required validation, image,
 infrastructure, vendor-access or Base fork job fails, is cancelled or is skipped.
-Same-repository PRs also require the fixture preview to pass. The preview job is
+On PRs, Base fork acceptance must be skipped instead. Same-repository PRs also
+require the fixture preview to pass. The preview job is
 intentionally skipped for master pushes and manual validation; the release gate
 checks that distinction explicitly.
 Branch protection is not configured by this change. A successful check is
@@ -39,7 +42,9 @@ The catalog suite includes owned-deadline regressions for stalled metadata and
 late promise rejection. Test inventory baselines preserve the original cases
 and record additional coverage.
 
-Validation logs and reports are uploaded even when a job fails. The revision,
+Validation logs and reports are uploaded even when a job fails. With
+`FUSION_SUITE_REPORT` set, `npm run validate` appends one JSON line per suite;
+the validate job also records its step outcomes in `steps.json`. The revision,
 event and run identifier accompany the evidence. These jobs have no deployment
 credentials.
 
@@ -71,6 +76,26 @@ for the new attempt. Do not re-run only the deployment/failed jobs or rename
 an earlier image or handoff to satisfy an attempt-specific download. A missing
 current-attempt artifact must stop the release; complete any recorded recovery
 before starting another rollout.
+
+## CI report
+
+The `CI report` job runs after every other job, whatever their outcome, and
+lists each check under BE (backend, tooling, image, infrastructure), FE
+(frontend) or SC (smart contracts). `scripts/ci/report-model.mts` owns that
+categorization; a check without a recorded result is shown as not run, never
+as passed. The report links the PR fixture preview, when one was published, and
+`fusion-stg.vercel.app`, which serves the latest master staging release rather
+than the PR.
+
+- PRs: one comment per PR, marked `<!-- fusion-ci-report -->` and updated in
+  place on each push. PRs from forks get no comment.
+- Weekly: a new issue with the same report plus the last seven days of
+  non-merge commits on `master`, tagged by the areas they touch.
+- Master and plain manual runs: the job summary only.
+
+The job installs dependencies before it receives the token, and holds only
+`issues: write` and `pull-requests: write`. Commit subjects and author names
+are escaped and their `@` mentions disabled.
 
 ## Vendor access and configuration
 

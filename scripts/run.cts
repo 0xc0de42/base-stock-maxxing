@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 "use strict";
 import { spawn, spawnSync } from "node:child_process";
+import { appendFileSync } from "node:fs";
 import path = require("node:path");
 const root = path.resolve(__dirname, "..");
 if (["dev", "start"].includes(process.argv[2])) require("./environment.cts").loadEnvironment();
@@ -41,21 +42,47 @@ function startFailure(error:unknown) {
   console.error("startup.failed",error instanceof Error ? error.name : "Unexpected failure");
   process.exitCode=1;
 }
+/** Each suite id is reported to CI; scripts/ci/report-model.mts names and categorizes it. */
+interface Suite { id: string; directory: string; args: readonly string[] }
+const testSuites: readonly Suite[] = [
+  { id: "typecheck:backend", directory: ".", args: ["run", "typecheck:backend"] },
+  { id: "typecheck:catalog", directory: ".", args: ["run", "typecheck:catalog"] },
+  { id: "test:catalog", directory: ".", args: ["run", "test:catalog"] },
+  { id: "typecheck:tools", directory: ".", args: ["run", "typecheck:tools"] },
+  // The contracts package's validate script, one reported step at a time.
+  { id: "contracts:export", directory: "contracts", args: ["run", "export"] },
+  { id: "contracts:test", directory: "contracts", args: ["test"] },
+  { id: "contracts:check:size", directory: "contracts", args: ["run", "check:size"] },
+  { id: "frontend:typecheck", directory: "frontend", args: ["run", "typecheck"] },
+  { id: "frontend:test", directory: "frontend", args: ["test"] },
+  { id: "test:tooling", directory: ".", args: ["run", "test:tooling"] },
+  { id: "build:backend", directory: ".", args: ["run", "build:backend"] },
+  { id: "build:gateway", directory: ".", args: ["run", "build:gateway"] },
+  { id: "repo:check", directory: ".", args: ["run", "repo:check"] },
+  { id: "frontend:test:chain", directory: "frontend", args: ["run", "test:chain"] },
+  { id: "frontend:test:native-chain", directory: "frontend", args: ["run", "test:native-chain"] },
+  { id: "test:index-chain", directory: ".", args: ["run", "test:index-chain"] },
+];
+const frontendBuild: Suite = { id: "frontend:build", directory: "frontend", args: ["run", "build"] };
+/** With FUSION_SUITE_REPORT set, append one JSON line per finished suite. */
+function record(id: string, status: "passed" | "failed") {
+  const file = process.env.FUSION_SUITE_REPORT;
+  if (file) appendFileSync(file, JSON.stringify({ id, status }) + "\n");
+}
+function runSuite(suite: Suite) {
+  const result = spawnSync(npm, suite.args, { cwd: path.join(root, suite.directory), stdio: "inherit", env: process.env });
+  if (result.error) {
+    record(suite.id, "failed");
+    throw result.error;
+  }
+  if (result.status !== 0) {
+    record(suite.id, "failed");
+    process.exit(result.status || 1);
+  }
+  record(suite.id, "passed");
+}
 function test() {
-  run(".", ["run", "typecheck:backend"]);
-  run(".", ["run", "typecheck:catalog"]);
-  run(".", ["run", "test:catalog"]);
-  run(".", ["run", "typecheck:tools"]);
-  run("contracts", ["run", "validate"]);
-  run("frontend", ["run", "typecheck"]);
-  run("frontend", ["test"]);
-  run(".", ["run", "test:tooling"]);
-  run(".", ["run", "build:backend"]);
-  run(".", ["run", "build:gateway"]);
-  run(".", ["run", "repo:check"]);
-  run("frontend", ["run", "test:chain"]);
-  run("frontend", ["run", "test:native-chain"]);
-  run(".", ["run", "test:index-chain"]);
+  for (const suite of testSuites) runSuite(suite);
 }
 switch (process.argv[2]) {
   case "setup":
@@ -82,7 +109,7 @@ switch (process.argv[2]) {
     break;
   case "validate":
     test();
-    run("frontend", ["run", "build"]);
+    runSuite(frontendBuild);
     break;
   default:
     throw new Error("Use setup, compile, dev, build, start, test or validate.");

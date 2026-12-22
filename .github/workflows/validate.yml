@@ -5,7 +5,15 @@ on:
     types: [opened, synchronize, reopened]
   push:
     branches: [master]
+  schedule:
+    # Weekly report: Monday 00:00 UTC on master. GitHub may start it late.
+    - cron: '0 0 * * 1'
   workflow_dispatch:
+    inputs:
+      weekly_report:
+        description: Publish a weekly report issue (for a missed or repeated weekly run)
+        type: boolean
+        default: false
 permissions:
   contents: read
 env:
@@ -52,19 +60,32 @@ jobs:
       - name: Install locked dependencies
         run: npm run setup 2>&1 | tee "$RUNNER_TEMP/fusion-ci/setup.log"
       - name: Deployment tooling regressions
+        id: deployment-tooling
         run: node --import ./scripts/register.mjs --test tests/ci/*.test.mts 2>&1 | tee "$RUNNER_TEMP/fusion-ci/deployment-tooling.log"
       - name: Validate types, contracts, units, local-chain integration and builds
+        id: validate
+        env:
+          FUSION_SUITE_REPORT: ${{ runner.temp }}/fusion-ci/suites.jsonl
         run: npm run validate 2>&1 | tee "$RUNNER_TEMP/fusion-ci/validate.log"
       - name: Split runtime, gateway and frontend contracts
+        id: split-runtime
         run: npm run test:split 2>&1 | tee "$RUNNER_TEMP/fusion-ci/split-runtime.log"
       - name: Fork startup contracts
+        id: fork-startup
         run: npm run test:fork-startup 2>&1 | tee "$RUNNER_TEMP/fusion-ci/fork-startup.log"
       - name: Release failure and recovery contracts
+        id: release-recovery
         run: node --import ./scripts/register.mjs --test tests/integration/lightsail-release.test.mts 2>&1 | tee "$RUNNER_TEMP/fusion-ci/release.log"
       - name: Install browser dependencies
         run: npx --no-install playwright install --with-deps chromium firefox
       - name: Browser hydration
+        id: hydration
         run: npm --prefix frontend run test:hydration 2>&1 | tee "$RUNNER_TEMP/fusion-ci/hydration.log"
+      - name: Record step outcomes for the CI report
+        if: always()
+        env:
+          STEPS: ${{ toJSON(steps) }}
+        run: printf '%s\n' "$STEPS" > "$RUNNER_TEMP/fusion-ci/steps.json"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: always()
         with:
@@ -205,7 +226,8 @@ jobs:
   base-fork:
     name: Base fork acceptance
     needs: [validate, deployment-access]
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    # Master merges, the weekly schedule and manual master runs; PRs do not run the fork suite.
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     defaults:
@@ -288,13 +310,49 @@ jobs:
           test "$IMAGE" = success
           test "$INFRASTRUCTURE" = success
           test "$DEPLOYMENT_ACCESS" = success
-          test "$BASE_FORK" = success
           if test "$GITHUB_EVENT_NAME" = pull_request; then
+            # Base fork acceptance runs after merge and weekly, never on PRs.
+            test "$BASE_FORK" = skipped
             test "$PREVIEW" = success
           else
-            # Staging releases and manual validation do not publish a PR preview.
+            test "$BASE_FORK" = success
+            # Staging releases, weekly and manual validation do not publish a PR preview.
             test "$PREVIEW" = skipped
           fi
+  report:
+    name: CI report
+    needs: [validate, image, infrastructure, deployment-access, base-fork, preview, gate]
+    # Reports every outcome. Fork PRs receive no write token, so they get no comment.
+    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          # The weekly report summarizes the last week of master commits.
+          fetch-depth: ${{ (github.event_name == 'schedule' || inputs.weekly_report) && '0' || '1' }}
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - name: Install report tooling before obtaining the write token
+        run: npm ci
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
+        with:
+          pattern: '{validation-results,base-fork-evidence}-*'
+          path: ${{ runner.temp }}/fusion-report
+      - name: Publish the BE, FE and SC report
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPORT_NEEDS: ${{ toJSON(needs) }}
+          REPORT_ARTIFACTS: ${{ runner.temp }}/fusion-report
+        run: node --import ./scripts/register.mjs scripts/ci/report.mts
   deploy:
     name: Deploy staging
     needs: gate

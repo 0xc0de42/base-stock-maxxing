@@ -1,0 +1,181 @@
+/** GitHub adapter for the CI report: reads run artifacts, renders the report and posts it. */
+import { execFileSync } from "node:child_process";
+import { appendFile, readdir, readFile } from "node:fs/promises";
+import { basename, join } from "node:path";
+import { z } from "zod";
+import { err, none, ok, some, type Option, type Result } from "@fusion/catalog-contracts";
+import {
+  COMMIT_LOG_FORMAT, REPORT_MARKER, latestAttempt, parseCommits, parseForkSummary, parseNeeds, parseSteps, parseSuites,
+  renderReport, type ForkEvidence, type ReportError, type RunKind, type WeeklyChanges,
+} from "./report-model.mts";
+
+const environment = z.object({
+  GITHUB_REPOSITORY: z.string().regex(/^[\w.-]+\/[\w.-]+$/),
+  GITHUB_SERVER_URL: z.string().url(),
+  GITHUB_API_URL: z.string().url(),
+  GITHUB_RUN_ID: z.string().regex(/^[1-9]\d*$/),
+  GITHUB_SHA: z.string().regex(/^[0-9a-f]{40}$/),
+  GITHUB_EVENT_NAME: z.enum(["pull_request", "push", "schedule", "workflow_dispatch"]),
+  GITHUB_EVENT_PATH: z.string().min(1),
+  GITHUB_STEP_SUMMARY: z.string().min(1),
+  GITHUB_TOKEN: z.string().min(1),
+  REPORT_NEEDS: z.string().min(1),
+  REPORT_ARTIFACTS: z.string().min(1),
+});
+type Environment = z.infer<typeof environment>;
+
+async function attempt<T>(code: string, action: () => Promise<T>): Promise<Result<T, ReportError>> {
+  try { return ok(await action()); } catch { return err({ code }); }
+}
+
+function runKind(event: Environment["GITHUB_EVENT_NAME"], payload: unknown): RunKind {
+  switch (event) {
+    case "pull_request": return "pull_request";
+    case "push": return "master";
+    case "schedule": return "weekly";
+    case "workflow_dispatch": {
+      const inputs = z.object({ inputs: z.object({ weekly_report: z.union([z.boolean(), z.string()]) }) }).safeParse(payload);
+      return inputs.success && String(inputs.data.inputs.weekly_report) === "true" ? "weekly" : "manual";
+    }
+  }
+}
+
+/** Files of the newest attempt's artifact, downloaded one directory per artifact name. */
+async function artifactFile(root: string, prefix: string, file: string): Promise<Result<Option<string>, ReportError>> {
+  const names = await attempt("REPORT_ARTIFACTS_UNREADABLE", () => readdir(root));
+  if (names.kind === "error") return names;
+  const chosen = latestAttempt(names.value, prefix);
+  if (chosen.kind === "none") return ok(none());
+  const entries = await attempt("REPORT_ARTIFACTS_UNREADABLE", () => readdir(join(root, chosen.value), { recursive: true }));
+  if (entries.kind === "error") return entries;
+  const match = entries.value.find(entry => basename(entry) === file);
+  if (!match) return ok(none());
+  const text = await attempt("REPORT_ARTIFACTS_UNREADABLE", () => readFile(join(root, chosen.value, match), "utf8"));
+  return text.kind === "error" ? text : ok(some(text.value));
+}
+
+function json(text: string): Result<unknown, ReportError> {
+  try { return ok(JSON.parse(text)); } catch { return err({ code: "REPORT_JSON_INVALID" }); }
+}
+
+async function readValidation(root: string) {
+  const steps = await artifactFile(root, "validation-results", "steps.json");
+  if (steps.kind === "error") return steps;
+  const suites = await artifactFile(root, "validation-results", "suites.jsonl");
+  if (suites.kind === "error") return suites;
+  // A missing artifact means the validate job did not get that far: its checks render as not run.
+  const parsedSteps = steps.value.kind === "some"
+    ? (() => { const value = json(steps.value.value); return value.kind === "error" ? value : parseSteps(value.value); })()
+    : ok({});
+  if (parsedSteps.kind === "error") return parsedSteps;
+  const parsedSuites = suites.value.kind === "some" ? parseSuites(suites.value.value) : ok({});
+  if (parsedSuites.kind === "error") return parsedSuites;
+  return ok({ steps: parsedSteps.value, suites: parsedSuites.value });
+}
+
+async function readFork(root: string): Promise<Result<Option<ForkEvidence>, ReportError>> {
+  const summary = await artifactFile(root, "base-fork-evidence", "summary.json");
+  if (summary.kind === "error" || summary.value.kind === "none") return summary.kind === "error" ? summary : ok(none());
+  const value = json(summary.value.value);
+  if (value.kind === "error") return value;
+  const fork = parseForkSummary(value.value);
+  return fork.kind === "error" ? fork : ok(some(fork.value));
+}
+
+const day = (date: Date) => date.toISOString().slice(0, 10);
+function weeklyChanges(now: Date): Result<WeeklyChanges, ReportError> {
+  const since = new Date(now.getTime() - 7 * 24 * 3600 * 1000);
+  let text: string;
+  try {
+    text = execFileSync("git", ["log", "--no-merges", `--since=${since.toISOString()}`, `--format=${COMMIT_LOG_FORMAT}`,
+      "--name-only", "HEAD"], { encoding: "utf8", maxBuffer: 32 * 1024 * 1024 });
+  } catch { return err({ code: "REPORT_GIT_LOG_FAILED" }); }
+  const commits = parseCommits(text);
+  return commits.kind === "error" ? commits : ok({ since: day(since), until: day(now), commits: commits.value });
+}
+
+async function github(env: Environment, method: "GET" | "POST" | "PATCH", path: string, body?: unknown):
+  Promise<Result<unknown, ReportError>> {
+  const response = await attempt("REPORT_GITHUB_UNREACHABLE", () => fetch(new URL(path, env.GITHUB_API_URL + "/"), {
+    method, redirect: "error", signal: AbortSignal.timeout(30000),
+    headers: { authorization: `Bearer ${env.GITHUB_TOKEN}`, accept: "application/vnd.github+json",
+      "x-github-api-version": "2022-11-28", ...(body ? { "content-type": "application/json" } : {}) },
+    ...(body ? { body: JSON.stringify(body) } : {}),
+  }));
+  if (response.kind === "error") return response;
+  if (!response.value.ok) return err({ code: `REPORT_GITHUB_HTTP_${response.value.status}` });
+  return attempt("REPORT_GITHUB_RESPONSE_INVALID", () => response.value.json());
+}
+
+/** One report comment per PR, updated in place on every push. */
+async function upsertComment(env: Environment, pullRequest: number, body: string): Promise<Result<void, ReportError>> {
+  const comments = z.array(z.object({ id: z.number().int(), body: z.string().optional(), user: z.object({ login: z.string() }).nullable() }));
+  for (let page = 1; page <= 10; page++) {
+    const listed = await github(env, "GET", `repos/${env.GITHUB_REPOSITORY}/issues/${pullRequest}/comments?per_page=100&page=${page}`);
+    if (listed.kind === "error") return listed;
+    const parsed = comments.safeParse(listed.value);
+    if (!parsed.success) return err({ code: "REPORT_GITHUB_RESPONSE_INVALID" });
+    const existing = parsed.data.find(comment => comment.user?.login === "github-actions[bot]" && comment.body?.startsWith(REPORT_MARKER));
+    if (existing) {
+      const updated = await github(env, "PATCH", `repos/${env.GITHUB_REPOSITORY}/issues/comments/${existing.id}`, { body });
+      return updated.kind === "error" ? updated : ok(undefined);
+    }
+    if (parsed.data.length < 100) break;
+  }
+  const created = await github(env, "POST", `repos/${env.GITHUB_REPOSITORY}/issues/${pullRequest}/comments`, { body });
+  return created.kind === "error" ? created : ok(undefined);
+}
+
+async function main(): Promise<Result<void, ReportError>> {
+  const parsed = environment.safeParse(process.env);
+  if (!parsed.success) return err({ code: "REPORT_ENVIRONMENT_INVALID" });
+  const env = parsed.data;
+  const payloadText = await attempt("REPORT_EVENT_UNREADABLE", () => readFile(env.GITHUB_EVENT_PATH, "utf8"));
+  if (payloadText.kind === "error") return payloadText;
+  const payload = json(payloadText.value);
+  if (payload.kind === "error") return payload;
+  const needsValue = json(env.REPORT_NEEDS);
+  if (needsValue.kind === "error") return needsValue;
+  const needs = parseNeeds(needsValue.value);
+  if (needs.kind === "error") return needs;
+  const validation = await readValidation(env.REPORT_ARTIFACTS);
+  if (validation.kind === "error") return validation;
+  const fork = await readFork(env.REPORT_ARTIFACTS);
+  if (fork.kind === "error") return fork;
+  const run = runKind(env.GITHUB_EVENT_NAME, payload.value);
+  const pr = z.object({ pull_request: z.object({ number: z.number().int().positive() }) }).safeParse(payload.value);
+  if (run === "pull_request" && !pr.success) return err({ code: "REPORT_PULL_REQUEST_MISSING" });
+  const now = new Date();
+  const weekly = run === "weekly" ? weeklyChanges(now) : ok(undefined);
+  if (weekly.kind === "error") return weekly;
+  const body = renderReport({
+    run, repository: env.GITHUB_REPOSITORY, serverUrl: env.GITHUB_SERVER_URL, runId: env.GITHUB_RUN_ID, sha: env.GITHUB_SHA,
+    pullRequest: pr.success ? some(pr.data.pull_request.number) : none(),
+    previewUrl: needs.value.previewUrl, jobs: needs.value.jobs, ...validation.value, fork: fork.value,
+    changes: weekly.value ? some(weekly.value) : none(),
+  });
+  const summary = await attempt("REPORT_SUMMARY_UNWRITABLE", () => appendFile(env.GITHUB_STEP_SUMMARY, body));
+  if (summary.kind === "error") return summary;
+  switch (run) {
+    case "pull_request":
+      return pr.success ? upsertComment(env, pr.data.pull_request.number, body) : err({ code: "REPORT_PULL_REQUEST_MISSING" });
+    case "weekly": {
+      const created = await github(env, "POST", `repos/${env.GITHUB_REPOSITORY}/issues`,
+        { title: `Fusion weekly report: week of ${day(now)}`, body });
+      return created.kind === "error" ? created : ok(undefined);
+    }
+    case "master":
+    case "manual":
+      return ok(undefined);
+  }
+}
+
+void main().then(result => {
+  if (result.kind === "error") {
+    console.error(JSON.stringify({ check: "ci-report", ...result.error }));
+    process.exitCode = 1;
+  } else console.log(JSON.stringify({ check: "ci-report", status: "published" }));
+}).catch(() => {
+  console.error(JSON.stringify({ check: "ci-report", code: "REPORT_UNEXPECTED_FAILURE" }));
+  process.exitCode = 1;
+});
