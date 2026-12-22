@@ -19,7 +19,9 @@ const activeChildren = new Set<() => void>();
 export const cancelOperations = () => { cancellation.abort(); for (const terminate of activeChildren) terminate(); };
 const inspectFormat = '{"id":{{json .Id}},"imageId":{{json .Image}},"imageRef":{{json .Config.Image}},' +
   '"project":{{json (index .Config.Labels "com.docker.compose.project")}},"service":{{json (index .Config.Labels "com.docker.compose.service")}},' +
-  '"running":{{json .State.Running}},"health":{{if .State.Health}}{{json .State.Health.Status}}{{else}}null{{end}},' +
+  '"running":{{json .State.Running}},' +
+  // The whole State: Docker 29.1 fails the template on `.State.Health` for containers without a healthcheck.
+  '"state":{{json .State}},' +
   '"startedAt":{{json .State.StartedAt}},"restarts":{{json .RestartCount}},"networkMode":{{json .HostConfig.NetworkMode}},' +
   // Binding objects, not their fields: newer Docker renders an unset HostIP field as "invalid IP".
   '"ports":[{{range $p, $b := .HostConfig.PortBindings}}{{range $b}}{"port":{{json $p}},"binding":{{json .}}},{{end}}{{end}}null],' +
@@ -75,6 +77,14 @@ export async function jsonCommand(host: Host, body: string, operation: string): 
   catch { return err({ code: "HOST_RESPONSE_INVALID", operation }); }
 }
 
+/** Replaces the inspected State with its health status (null without a healthcheck). */
+export function withHealth(raw: unknown): unknown {
+  if (!record(raw) || !("state" in raw)) return raw;
+  const { state, ...rest } = raw;
+  const health = record(state) && record(state.Health) ? state.Health.Status : null;
+  return { ...rest, health };
+}
+
 /** Project containers, minus finished one-shot jobs. Only the formatter's selected fields leave the host. */
 export async function containers(host: Host): Promise<Result<Container[], DeployError>> {
   const result = await host(`ids=$(docker container ls --all --quiet --no-trunc --filter ${q("label=com.docker.compose.project=" + COMPOSE_PROJECT)})\n` +
@@ -83,7 +93,7 @@ export async function containers(host: Host): Promise<Result<Container[], Deploy
   const parsed: Container[] = [];
   try {
     for (const line of result.value.trim().split("\n")) {
-      const raw: unknown = JSON.parse(line);
+      const raw = withHealth(JSON.parse(line));
       if (record(raw) && !raw.running && (raw.service === "bootstrap" || raw.service === "populate")) continue;
       const current = parseContainer(raw);
       if (current.kind === "error") return current;

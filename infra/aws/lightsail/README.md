@@ -60,3 +60,6 @@ restart workflows add a temporary runner /32 lease on top. State lives in the
 versioned, encrypted bucket `fusion-tfstate-982030430321` (ap-northeast-1) under
 `fusion/stage/lightsail.tfstate`. Do not apply while a release or restart holds an
 SSH lease: the public-ports resource owns the whole firewall and would drop it.
+Keep the adopted host's tags (`Project=Fusion`, `Environment=staging`) through
+the `tags` variable: the GitHub deploy role's policy
+(`github-deploy/policy.json`) only allows instances carrying them.

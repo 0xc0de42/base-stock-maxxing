@@ -253,7 +253,8 @@ deployment and its Vercel/SSH/registry evidence.
 - Inline policy: `FusionStagingLightsailDeploy`
 - OpenID Connect provider: `token.actions.githubusercontent.com`
 - Audience: `sts.amazonaws.com`
-- Subject: `repo:0xc0de42/base-stock-maxxing:ref:refs/heads/master`
+- Subject: `repo:0xc0de42@6010142/base-stock-maxxing@1488484666:ref:refs/heads/master`
+  (the repository uses GitHub's immutable OIDC subject: owner and repository IDs are part of it)
 
 The role trust accepts the exact master branch subject. Do not add a GitHub
 `environment:` to the AWS deployment job: GitHub's default subject then changes

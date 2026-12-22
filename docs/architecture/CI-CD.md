@@ -9,10 +9,10 @@ builds run on GitHub-hosted Ubuntu 24.04 with Node 22.
 | --- | --- |
 | Feature branch push without an open PR | No Actions CI run. |
 | PR targeting `master`: opened, synchronized, or reopened | One `Validate` run for the PR merge revision, including the frontend fixture preview. Base fork acceptance does not run. A report comment is posted on the PR. |
-| Push to `master` | Validate the merged revision, including Base fork acceptance; call staging deployment only after all release gates pass. |
+| Push to `master` | Validate the merged revision; call staging deployment only after all release gates pass. Base fork acceptance does not run until staging is stable. |
 | Weekly schedule (Monday 00:00 UTC, `master`) | Full validation including Base fork acceptance; opens a weekly report issue. It cannot deploy staging. |
 | Manual `Restart staging Anvil` dispatch on `master` | Backs up, reconfigures and restarts the staging fork and its ingress for an `upstream`, `config` or `version` reason ([Lightsail deployment](LIGHTSAIL-DEPLOYMENT.md#manual-anvil-restart)). Refused from any other ref. Shares the release concurrency group. |
-| Manual `Validate` dispatch on `master` | Full validation including Base fork acceptance; it cannot deploy staging. With `weekly_report`, it also opens a weekly report issue (for a missed or repeated weekly run). |
+| Manual `Validate` dispatch on `master` | Full validation without Base fork acceptance; it cannot deploy staging. With `weekly_report`, it runs Base fork acceptance and opens a weekly report issue (for a missed or repeated weekly run). |
 
 Terraform validation is a reusable job in the same workflow. There is no
 operating-system/Node matrix. Scheduled runs use the workflow on `master` and
@@ -21,8 +21,8 @@ validation run. Master runs and staging deployment runs are serialized without
 cancelling a deployment already in progress.
 
 The `Release checks` job fails when any required validation, image,
-infrastructure, vendor-access or Base fork job fails, is cancelled or is skipped.
-On PRs, Base fork acceptance must be skipped instead. Same-repository PRs also
+infrastructure or vendor-access job fails, is cancelled or is skipped. Base fork
+acceptance must pass in weekly runs and be skipped in every other run. Same-repository PRs also
 require the fixture preview to pass. The preview job is
 intentionally skipped for master pushes and manual validation; the release gate
 checks that distinction explicitly.

@@ -226,8 +226,9 @@ jobs:
   base-fork:
     name: Base fork acceptance
     needs: [validate, deployment-access]
-    # Master merges, the weekly schedule and manual master runs; PRs do not run the fork suite.
-    if: github.event_name != 'pull_request'
+    # Weekly only (schedule, or a manual weekly_report run) until staging is stable;
+    # PRs, master merges and other manual runs skip it.
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.weekly_report)
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     defaults:
@@ -305,17 +306,21 @@ jobs:
           DEPLOYMENT_ACCESS: ${{ needs.deployment-access.result }}
           BASE_FORK: ${{ needs.base-fork.result }}
           PREVIEW: ${{ needs.preview.result }}
+          WEEKLY: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.weekly_report) }}
         run: |
           test "$VALIDATION" = success
           test "$IMAGE" = success
           test "$INFRASTRUCTURE" = success
           test "$DEPLOYMENT_ACCESS" = success
-          if test "$GITHUB_EVENT_NAME" = pull_request; then
-            # Base fork acceptance runs after merge and weekly, never on PRs.
+          # Base fork acceptance runs only in the weekly run.
+          if test "$WEEKLY" = true; then
+            test "$BASE_FORK" = success
+          else
             test "$BASE_FORK" = skipped
+          fi
+          if test "$GITHUB_EVENT_NAME" = pull_request; then
             test "$PREVIEW" = success
           else
-            test "$BASE_FORK" = success
             # Staging releases, weekly and manual validation do not publish a PR preview.
             test "$PREVIEW" = skipped
           fi

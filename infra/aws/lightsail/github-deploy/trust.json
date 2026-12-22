@@ -9,7 +9,7 @@
     "Condition": {
       "StringEquals": {
         "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
-        "token.actions.githubusercontent.com:sub": "repo:0xc0de42/base-stock-maxxing:ref:refs/heads/master"
+        "token.actions.githubusercontent.com:sub": "repo:0xc0de42@6010142/base-stock-maxxing@1488484666:ref:refs/heads/master"
       }
     }
   }]

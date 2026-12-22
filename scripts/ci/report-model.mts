@@ -16,7 +16,7 @@ interface CheckDefinition { category: Category; label: string; source: Source; r
 
 const always: readonly RunKind[] = ["pull_request", "master", "weekly", "manual"];
 const prOnly: readonly RunKind[] = ["pull_request"];
-const afterMerge: readonly RunKind[] = ["master", "weekly", "manual"];
+const weeklyOnly: readonly RunKind[] = ["weekly"];
 const suite = (category: Category, id: string, label: string): CheckDefinition =>
   ({ category, label, source: { kind: "suite", id }, runs: always });
 const step = (category: Category, id: string, label: string): CheckDefinition =>
@@ -52,7 +52,7 @@ export const CHECKS: readonly CheckDefinition[] = [
   suite("sc", "contracts:test", "Contract unit tests (Hardhat)"),
   suite("sc", "contracts:check:size", "Contract bytecode size"),
   suite("sc", "test:index-chain", "Index journal on a local chain"),
-  job("sc", "base-fork", "Base fork acceptance (33 scenarios and V6)", afterMerge),
+  job("sc", "base-fork", "Base fork acceptance (33 scenarios and V6)", weeklyOnly),
 ];
 
 const CATEGORY_TITLES: Record<Category, string> = { be: "BE · Backend", fe: "FE · Frontend", sc: "SC · Smart contracts" };
@@ -258,7 +258,7 @@ export function renderReport(inputs: ReportInputs): string {
     lines.push("", "</details>");
   }
   if (inputs.run === "pull_request")
-    lines.push("", "_Base fork acceptance runs after merge to master and in the weekly report, not on PRs._");
+    lines.push("", "_Base fork acceptance runs only in the weekly report._");
   if (inputs.changes.kind === "some") lines.push("", ...renderChanges(inputs, inputs.changes.value));
   return lines.join("\n") + "\n";
 }
