@@ -5,7 +5,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseEnv } from "node:util";
-import { publicOrigin } from "../../scripts/deploy/staging-policy.mjs";
+import { INGRESS_IMAGE, INGRESS_PORTS, VOLUMES, publicOrigin } from "../../scripts/deploy/staging-policy.mjs";
 
 const ARCHIVE_SENTINEL = "https://archive.invalid/secret-sentinel";
 const composeEnv = parseEnv(readFileSync("deploy/env/stage/compose.env.example", "utf8"));
@@ -36,11 +36,14 @@ test("Caddy is digest-pinned, shares Anvil's namespace and is the only new publi
   assert.equal(status, 0, stderr);
   const { anvil, backend, gateway, caddy } = config.services;
   assert.match(caddy.image, /^caddy@sha256:[a-f0-9]{64}$/, "pin Caddy by a real image digest, not a tag or placeholder");
+  assert.equal(caddy.image, INGRESS_IMAGE, "the release topology check must expect the image Compose runs");
   assert.equal(caddy.network_mode, "service:anvil");
   assert.equal(caddy.restart, "unless-stopped");
   assert.equal(caddy.ports, undefined);
   assert.deepEqual(anvil.ports.map((port: { target: number; published: string; protocol: string; host_ip?: string }) =>
     [port.target, port.published, port.protocol, port.host_ip ?? ""]), [[80, "80", "tcp", ""], [443, "443", "tcp", ""]]);
+  assert.deepEqual(anvil.ports.map((port: { target: number; published: string; protocol: string; host_ip?: string }) =>
+    ({ port: port.target + "/" + port.protocol, hostIp: port.host_ip ?? "", hostPort: port.published })).sort((left: { port: string }, right: { port: string }) => left.port.localeCompare(right.port)), INGRESS_PORTS);
   for (const service of [backend, gateway]) {
     assert.equal(service.network_mode, "service:anvil");
     assert.equal(service.ports, undefined);
@@ -49,7 +52,7 @@ test("Caddy is digest-pinned, shares Anvil's namespace and is the only new publi
   assert.deepEqual(caddy.volumes.map((volume: { type: string; source: string; target: string; read_only?: boolean }) =>
     [volume.type, volume.type === "volume" ? volume.source : "", volume.target, volume.read_only === true]),
   [["bind", "", "/etc/caddy/Caddyfile", true], ["volume", "caddy_data", "/data", false]]);
-  assert.equal(config.volumes.caddy_data.name, "fusion-lightsail_caddy_data");
+  assert.equal(config.volumes.caddy_data.name, VOLUMES[3]);
   assert.doesNotMatch(JSON.stringify(caddy), /secret-sentinel|archive\.invalid/);
 });
 

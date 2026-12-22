@@ -157,10 +157,11 @@ The required runtime boundary is:
   that predate `ENV` forwarding. New application containers must receive it.
 - Existing chain, catalog and cache volumes persist through releases. A release
   never performs initial funding, fresh bootstrap, state reset or migration.
-- Normal application releases retain the running Anvil and tunnel containers,
-  including their process identity and network namespace. Preflight verifies the
-  saved HTTPS origins against the local chain before any application mutation.
-  Temporary tunnel URL changes remain a separate ingress recovery operation.
+- Normal application releases retain the running Anvil and Caddy containers,
+  including their process identity and network namespace. Preflight requires the
+  host bindings to match the fixed origins `https://api-stg.jitterlabs.xyz` and
+  `https://rpc-stg.jitterlabs.xyz`, and verifies them against the local chain
+  before any application mutation. Ingress changes are never part of a release.
 - The gateway authorizes exact Vercel deployment IDs. Keep the current ID
   authorized while verifying a candidate, then promote only that verified
   candidate to the stable alias.
@@ -171,8 +172,8 @@ The required runtime boundary is:
 
 The coordinator checks that the fork generation and pin are unchanged, the
 previous canonical block is still present, and the head has not gone backwards.
-It records Anvil's binary and image identity and verifies that Anvil and both
-tunnels retained their container IDs, start times and restart counters. Backend
+It records Anvil's binary and image identity and verifies that Anvil and Caddy
+retained their container IDs, start times and restart counters. Backend
 and gateway are the only services recreated. The old Vercel deployment remains
 authorized during handover; finalization authorizes only the verified candidate.
 The release pointer advances only after final stable-alias verification.

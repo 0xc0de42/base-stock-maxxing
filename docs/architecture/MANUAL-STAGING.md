@@ -14,8 +14,9 @@ No GitHub Actions workflow was triggered for this deployment.
 - Release directory: `/opt/base-stock/releases/d1adc1a`.
 - Current release pointer: `/opt/base-stock/current`.
 - Compose project: `fusion-lightsail`.
-- Services: Anvil, backend, gateway and two Cloudflare tunnel connectors;
-  no frontend container.
+- Services: Anvil, backend, gateway and, at the time, two Cloudflare Quick
+  Tunnel connectors (since retired in the repository; see Reachability); no
+  frontend container.
 - Selectors: `ENV=STAGING`, `APP_ENV=stage`.
 - Configuration: `/opt/base-stock/env/stage/{compose,anvil,backend,gateway}.env`.
 - Persistent volumes: `fusion-lightsail_chain`, `fusion-lightsail_catalog`,
@@ -29,19 +30,24 @@ Do not repeat fresh initialization or delete these volumes during a release.
 
 ## Reachability
 
-The services have no published host ports. Both gateway listeners are private
-to the shared Anvil network namespace. Two Cloudflare Quick Tunnel containers
-share that namespace and provide HTTPS ingress:
+The manual deployment had no published host ports. Both gateway listeners are
+private to the shared Anvil network namespace; two Cloudflare Quick Tunnel
+containers in that namespace provided temporary `trycloudflare.com` HTTPS
+addresses for port 8080 (Vercel OIDC) and port 8546 (restricted wallet RPC).
 
-- Service: `https://boulevard-reprint-consultants-assured.trycloudflare.com`
-  forwards to port 8080, which requires Vercel OIDC.
-- Wallet: `https://cal-powerpoint-english-increases.trycloudflare.com`
-  forwards to port 8546, which restricts RPC methods and checks wallet writes.
+The repository has retired the Quick Tunnels. The fixed ingress is Caddy in the
+same namespace, defined in `deploy/compose.ingress.yaml` and `deploy/Caddyfile`,
+publishing TCP 80/443 on the anvil service:
 
-The connectors are defined in the host release's `deploy/compose.tunnels.yaml`,
-using `cloudflare/cloudflared` pinned to digest
-`sha256:1984c699f48667554b8249e4f4953bf3d217ec20a9f6974a3770fb79712087e4`.
-No inbound HTTP or raw RPC firewall ports were opened.
+- Service: `https://api-stg.jitterlabs.xyz` forwards to port 8080.
+- Wallet: `https://rpc-stg.jitterlabs.xyz` forwards to port 8546.
+
+Until the host is cut over (DNS-only A records for both names, Caddy started,
+host `frontend.env` and `compose.env` updated, tunnel connectors removed and the
+frontend rebuilt), the live host still runs the tunnel topology, and automated
+releases stop at preflight because Caddy is missing and the connectors are
+unreviewed containers. [LIGHTSAIL-DEPLOYMENT.md](LIGHTSAIL-DEPLOYMENT.md)
+describes the fixed-ingress checks.
 
 The existing frontend alias is `https://fusion-stg.vercel.app` in Vercel project
 `fusion` (`prj_6tdL8I7iKYXqXnfEOxu42k1k0SWp`). It now points to deployment
@@ -57,14 +63,9 @@ The frontend bindings are recorded on the host in
 `/opt/base-stock/current/frontend.json`.
 
 Cloudflare access was restored and the account's `jitterlabs.xyz` zone was
-inspected. No custom DNS records or named account tunnels were created.
-Bare-IP HTTP is rejected by the current staging configuration contract.
-
-Quick Tunnel addresses are temporary and change when a connector restarts.
-After a restart, obtain its new URL from the connector logs, rebuild a candidate
-frontend with updated build/runtime bindings, authorize its deployment ID at the
-gateway, verify it, then move the alias. Do not claim this setup provides stable
-ingress or automatic recovery. A named tunnel with stable DNS remains a follow-up.
+inspected. At the time of the manual deployment no custom DNS records or named
+account tunnels existed. Bare-IP HTTP is rejected by the staging configuration
+contract.
 
 ## Verification
 
@@ -91,14 +92,15 @@ were started again and backend readiness passed. Temporary operator SSH firewall
 rules and local short-lived SSH credentials were removed after verification;
 the host retains only the Lightsail browser-connect SSH rule.
 
-Use the base and stage Compose files together when inspecting this runtime:
+After the cutover, use the base, stage and ingress Compose files together when
+inspecting this runtime:
 
 ```sh
 cd /opt/base-stock/current/deploy
 sudo env ENV=STAGING APP_ENV=stage docker compose \
   -p fusion-lightsail \
   --env-file /opt/base-stock/env/stage/compose.env \
-  -f compose.yaml -f compose.stage.yaml -f compose.tunnels.yaml ps
+  -f compose.yaml -f compose.stage.yaml -f compose.ingress.yaml ps
 ```
 
 The `demo:split` launcher on this source branch is hardcoded to local dev.

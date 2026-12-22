@@ -50,6 +50,7 @@ function adapter(t: test.TestContext, initialPhase: string) {
   let replacement = initialPhase === "applied";
   const inspect = (container: Container) => ({ ...container, project: COMPOSE_PROJECT,
     configFiles: container.configFiles.join(","),
+    ports: container.ports.map(binding => ({ port: binding.port, binding: { HostIp: binding.hostIp, HostPort: binding.hostPort } })),
     mounts: container.mounts.map(mount => ({ Type: mount.type, Name: mount.name, Destination: mount.destination, RW: mount.writable })) });
   const host: Host = async (body, operation) => {
     commands.push({ body, operation });
@@ -63,12 +64,13 @@ function adapter(t: test.TestContext, initialPhase: string) {
     if (operation === "release-phase") return ok(phase + "\n");
     if (operation === "candidate-image-identity" || operation === "rollback-image-identity") return ok(candidateImage + "\n");
     if (operation === "inspect-containers") return ok([plan.before.containers.anvil, plan.before.containers.backend,
-      plan.before.containers.gateway, ...plan.before.containers.tunnels].map(container => {
+      plan.before.containers.gateway, plan.before.containers.ingress].map(container => {
       const app = ["backend", "gateway"].includes(container.service);
       return JSON.stringify(inspect(replacement && app ? { ...container, imageId: candidateImage } : container));
     }).join("\n"));
     if (operation === "frontend-bindings") return ok(`BACKEND_URL=${plan.before.origins.backend}\nWALLET_RPC_URL=${plan.before.origins.wallet}\nPUBLIC_APP_ORIGIN=${plan.before.origins.app}\n`);
     if (operation === "gateway-bindings") return ok(`VERCEL_OWNER_ID=${VERCEL_TEAM}\nVERCEL_PROJECT_ID=${VERCEL_PROJECT}\nPUBLIC_APP_ORIGIN=${plan.before.origins.app}\nAPP_ENV=stage\nSTAGE_DEPLOYMENT_IDS=${replacement ? "dpl_Previous,dpl_Candidate" : "dpl_Previous"}\n`);
+    if (operation === "ingress-bindings") return ok(`STAGING_API_HOST=${new URL(plan.before.origins.backend).hostname}\nSTAGING_RPC_HOST=${new URL(plan.before.origins.wallet).hostname}\n`);
     if (operation === "host-release-identity") return ok(`${plan.before.current}\n${plan.before.binarySha256}  /opt/base-stock/bin/anvil\n`);
     if (operation === "runtime-proof") return ok(JSON.stringify({ runtime: plan.before.runtime,
       health: { status: "ok", catalogProtocolVersion: 1 }, chainId: "0x7a69", walletChainId: "0x7a69", gatewayStatus: 401,
@@ -90,7 +92,7 @@ function adapter(t: test.TestContext, initialPhase: string) {
   return { host, plan, commands, state: () => phase };
 }
 
-test("actual rollout commands stop the old writers and replace only backend/gateway", async t => {
+test("actual rollout commands stop the old writers and replace only backend/gateway, never Anvil or Caddy", async t => {
   const fake = adapter(t, "prepared");
   const result = await applyApplication(fake.host, fake.plan, "dpl_Candidate", "dpl_Previous");
   assert.equal(result.kind, "ok");
@@ -99,7 +101,7 @@ test("actual rollout commands stop the old writers and replace only backend/gate
   assert.match(command.body, /stop --timeout 90 gateway backend/);
   assert.match(command.body, /up -d --no-deps --no-build --pull never --force-recreate --wait --wait-timeout 300 backend/);
   assert.match(command.body, /up -d --no-deps --no-build --pull never --force-recreate gateway/);
-  assert.doesNotMatch(command.body, /(?:up|stop)[^\n]* anvil| down |bootstrap|populate|docker build|volume rm/);
+  assert.doesNotMatch(command.body, /(?:up|stop|restart|rm)[^\n]* (?:anvil|caddy)| down |bootstrap|populate|docker build|volume rm/);
   assert.ok(command.body.indexOf("stop --timeout") < command.body.indexOf("up -d"));
   assert.match(command.body, /ENV=STAGING APP_ENV=stage/);
   assert.match(command.body, /dpl_Previous,dpl_Candidate/);
@@ -117,7 +119,7 @@ test("actual rollback restores pinned previous containers before marking rollbac
   assert.match(command.body, /up -d --no-deps --no-build --pull never --force-recreate --wait --wait-timeout 300 backend/);
   assert.ok(command.body.indexOf('test "$current"') < command.body.indexOf("stop --timeout"));
   assert.ok(command.body.indexOf("up -d") < command.body.indexOf("current.rollback-"));
-  assert.doesNotMatch(command.body, /(?:up|stop)[^\n]* anvil| down |bootstrap|populate|volume rm/);
+  assert.doesNotMatch(command.body, /(?:up|stop|restart|rm)[^\n]* (?:anvil|caddy)| down |bootstrap|populate|volume rm/);
   assert.equal(fake.commands.at(-1)?.operation, "record-rollback");
 });
 

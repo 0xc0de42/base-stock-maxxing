@@ -17,10 +17,11 @@ It has one non-cancelling concurrency group for the entire vendor handover.
    label, and publish it to GHCR. Every subsequent host command selects the
    immutable `ghcr.io/0xc0de42/base-stock-maxxing@sha256:...` digest.
 2. Open a short SSH session for read-only preflight. Capture the running Compose
-   project, application images, Anvil and tunnel identities, binary hash, named
+   project, application images, Anvil and Caddy identities, binary hash, named
    volumes, runtime generation, fork pin and canonical chain checkpoint. Read
-   only selected non-secret settings from the existing frontend/gateway env
-   files. Check both HTTPS ingress paths and close SSH before the frontend build.
+   only selected non-secret settings from the existing frontend/gateway/compose
+   env files and require them to match the workflow's fixed origins. Check both
+   HTTPS ingress paths and close SSH before the frontend build.
 3. Build and upload a Vercel Preview-target staging candidate on GitHub using
    those exact service and wallet origins. Its source SHA and Fusion environment
    metadata must match the release. This job does not move the stable alias.
@@ -47,17 +48,17 @@ Fusion metadata and runtime bindings.
 ## Persistent runtime and configuration
 
 The project is always `fusion-lightsail`, with existing volumes
-`fusion-lightsail_chain`, `fusion-lightsail_catalog`, and `fusion-lightsail_cache`
-declared external in the release override. A missing or remapped volume is an
+`fusion-lightsail_chain`, `fusion-lightsail_catalog`, `fusion-lightsail_cache` and
+`fusion-lightsail_caddy_data` declared external in the release override. A missing or remapped volume is an
 error. No release invokes bootstrap, populate, funding, fork reset, `compose
 down`, image build, or volume deletion on the instance.
 
-Anvil keeps its existing container, image ID and mounted binary. Both tunnel
-containers keep their existing IDs, process start times and shared Anvil network
+Anvil keeps its existing container, image ID and mounted binary. The Caddy
+container keeps its existing ID, process start time and shared Anvil network
 namespace. These checks prevent an incidental Anvil upgrade or checkpoint-format
 change. The safe handoff and host ledger explicitly retain the preserved Anvil
 image reference, image ID and binary SHA-256, independently of the new backend
-image. Backend and gateway may be recreated; a restarted Anvil/tunnel or changed
+image. Backend and gateway may be recreated; a restarted Anvil/Caddy or changed
 fork generation causes failure. New blocks are allowed only when the previous
 checkpoint remains canonical.
 
@@ -67,15 +68,34 @@ manual container may have only `APP_ENV=stage`; preflight and rollback accept
 that exact legacy case, while rejecting DEV/PROD or conflicting selectors. The
 new backend and gateway must expose both `ENV=STAGING` and `APP_ENV=stage`.
 
-The coordinator copies the existing release's `deploy/compose.tunnels.yaml`
-into the new release and keeps the actual tunnel containers running. It reads
-the canonical HTTPS origins from `/opt/base-stock/env/stage/frontend.env` and
-verifies the wallet endpoint serves the same checkpoint as the local fork.
-There are no DNS changes. Quick Tunnel addresses are still temporary: if an
-operator or host restart changes them and the stored bindings are stale,
-preflight stops before application mutation. Recover the connector URLs and
-frontend bindings deliberately; this workflow does not guess new ingress or
-restart healthy connectors.
+### Fixed HTTPS ingress
+
+Caddy (`deploy/compose.ingress.yaml`, `deploy/Caddyfile`) terminates TLS on the
+instance with Let's Encrypt certificates kept in `fusion-lightsail_caddy_data`.
+It shares the Anvil network namespace, so the anvil service publishes the only
+host ports, TCP 80 and 443; the gateway listeners stay on loopback.
+
+| Origin | Caddy upstream | Gateway |
+| --- | --- | --- |
+| `https://api-stg.jitterlabs.xyz` | `127.0.0.1:8080` | service gateway, Vercel OIDC |
+| `https://rpc-stg.jitterlabs.xyz` | `127.0.0.1:8546` | wallet gateway, restricted RPC methods |
+
+The fixed origins are configured once, as `STAGING_BACKEND_ORIGIN` and
+`STAGING_WALLET_RPC_ORIGIN` in `deploy-lightsail.yml`. Preflight requires the
+host's `frontend.env` (`BACKEND_URL`, `WALLET_RPC_URL`) and `compose.env`
+(`STAGING_API_HOST`, `STAGING_RPC_HOST`, the hostnames Caddy serves) to match
+them, verifies that the wallet origin serves the local fork's checkpoint, and
+passes the validated origins to the frontend build. A mismatch stops the release
+before any mutation; the workflow never rewrites ingress settings.
+
+Preflight rejects any other running container in the project, including a
+leftover Quick Tunnel connector, any published port other than Anvil's 80/443,
+and a Caddy image other than the reviewed digest (`INGRESS_IMAGE` in
+`staging-policy.mts`, checked against the Compose file in CI). Every release
+renders the same Compose files, including `compose.ingress.yaml`, and uploads
+the commit's `Caddyfile`, but only backend and gateway are recreated. A changed
+Caddyfile or Caddy image therefore takes effect only when the runtime is
+restarted deliberately, never during an application release.
 
 Only one backend writes the catalog at a time. The single-host replacement has
 a bounded service interruption while the backend and gateway restart. Catalog
@@ -180,7 +200,7 @@ The first transport session follows validation and image publication and only
 captures the preflight handoff. The second session follows frontend candidate
 creation and carries the coordinated rollout. Each session closes its own
 temporary ingress. The transport does not reset the fork, change its generation
-or restart its tunnels.
+or restart Caddy.
 
 ## Certificate validity
 

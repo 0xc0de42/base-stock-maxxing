@@ -149,7 +149,7 @@ test("deployment input cannot redirect or move an automation credential to anoth
   assert.equal(vercelOrigin(origin).kind, "ok");
   assert.deepEqual(automationHeaders(origin, `${origin}/api/config`, some(automationSecret)),
     { "x-vercel-protection-bypass": automationSecret });
-  for (const destination of ["https://fusion-other.vercel.app/api/config", "https://wallet.trycloudflare.com", "http://fusion-candidate-team.vercel.app"])
+  for (const destination of ["https://fusion-other.vercel.app/api/config", "https://rpc-stage.example.com", "http://fusion-candidate-team.vercel.app"])
     assert.deepEqual(automationHeaders(origin, destination, some(automationSecret)), {});
   assert.deepEqual(automationHeaders(origin, `${origin}/api/config`, none()), {});
   assert.deepEqual(automationHeaders(origin, "invalid request URL", some(automationSecret)), {});
@@ -166,7 +166,7 @@ test("only an existing, unexpired automation credential is accepted", () => {
 });
 
 test("staging readiness rejects missing configuration, HTTP wallet URLs, wrong chains, and JSON-RPC errors", () => {
-  const configured = { configured: true, manifest: { chainId: 31337 }, localWalletRpc: "https://wallet.trycloudflare.com" };
+  const configured = { configured: true, manifest: { chainId: 31337 }, localWalletRpc: "https://rpc-stage.example.com" };
   assert.equal(stagingConfiguration(configured).kind, "ok");
   for (const changed of [{ configured: false }, { manifest: { chainId: 8453 } }, { localWalletRpc: undefined },
     { localWalletRpc: "http://52.194.117.1:8545" }])
@@ -183,7 +183,7 @@ test("HTTP diagnostic failures identify the component and status without returni
   context.mock.method(globalThis, "fetch", async (): Promise<Response> => {
     calls += 1;
     if (calls === 1) return Response.json({ configured: true, manifest: { chainId: 31337 },
-      localWalletRpc: "https://wallet.trycloudflare.com" });
+      localWalletRpc: "https://rpc-stage.example.com" });
     return new Response(`sensitive upstream response: ${automationSecret}`, { status: 403 });
   });
   const result = await probeStagingHttp(origin, some(automationSecret));
@@ -193,7 +193,7 @@ test("HTTP diagnostic failures identify the component and status without returni
 });
 
 test("staging frontend bindings accept only three distinct HTTPS origins and contain no upstream credential", () => {
-  const result = stagingEnvironment("https://backend.trycloudflare.com", "https://wallet.trycloudflare.com");
+  const result = stagingEnvironment("https://api-stage.example.com", "https://rpc-stage.example.com");
   assert.equal(result.kind, "ok");
   if (result.kind === "ok") {
     assert.equal(result.value.APP_ENV, "stage");
@@ -204,8 +204,8 @@ test("staging frontend bindings accept only three distinct HTTPS origins and con
     assert.equal(result.value.BACKEND_SERVICE_TOKEN, undefined);
   }
   for (const backend of ["http://backend.example", "https://127.0.0.1", "https://backend.example/?key=sensitive",
-    "https://user:password@backend.example", "https://wallet.trycloudflare.com", "https://fusion-stg.vercel.app"])
-    assert.equal(stagingEnvironment(backend, "https://wallet.trycloudflare.com").kind, "error");
+    "https://user:password@backend.example", "https://rpc-stage.example.com", "https://fusion-stg.vercel.app"])
+    assert.equal(stagingEnvironment(backend, "https://rpc-stage.example.com").kind, "error");
 });
 
 test("legacy Preview variables fail without exposing their values; Production-only variables are not used", () => {

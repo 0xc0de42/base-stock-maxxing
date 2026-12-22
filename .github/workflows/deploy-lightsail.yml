@@ -10,6 +10,10 @@ env:
   ENV: STAGING
   # Internal split-runtime compatibility; ENV is the operator selector.
   APP_ENV: stage
+  # Fixed public origins served by Caddy on the instance. Preflight requires the
+  # host's frontend.env and compose.env to match them; the frontend build uses them.
+  STAGING_BACKEND_ORIGIN: https://api-stg.jitterlabs.xyz
+  STAGING_WALLET_RPC_ORIGIN: https://rpc-stg.jitterlabs.xyz
 
 concurrency:
   group: fusion-staging-release
@@ -90,7 +94,7 @@ jobs:
           node --import ./scripts/register.mjs scripts/deploy/lightsail-access.mts open \
             --region ap-northeast-1 --instance fusion-staging-tokyo \
             --state-dir "$RUNNER_TEMP/fusion-access-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-      - name: Inspect fork state, existing tunnel bindings and rollback prerequisites
+      - name: Inspect fork state, fixed ingress bindings and rollback prerequisites
         id: handoff
         env:
           RELEASE_IMAGE: ${{ needs.publish.outputs.image }}

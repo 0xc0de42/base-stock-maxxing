@@ -8,10 +8,10 @@ import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import { err, ok, type Result } from "../../packages/catalog-contracts/src/result.js";
 import { APP_ORIGIN, COMPOSE_PROJECT, HOST_ROOT, VOLUMES,
-  candidateAllowlist, composeOverride, coordinateRelease, envLines, imageDigest, imageId,
+  candidateAllowlist, composeOverride, configuredOrigins, coordinateRelease, envLines, imageDigest, imageId,
   parseContainer, parseHandoff, preservedRuntime, record, releasePath, revision, runtimeProof,
   shellQuote as q, stageBindings, transactionId, verifyTopology,
-  type Container, type DeployError, type Handoff, type RuntimeProof, type Snapshot } from "./staging-policy.mjs";
+  type Container, type DeployError, type Handoff, type RuntimeProof, type Snapshot, type StagingOrigins } from "./staging-policy.mjs";
 
 type CommandResult = Result<string, DeployError>;
 export type Host = (body: string, operation: string, input?: string, timeout?: number) => Promise<CommandResult>;
@@ -24,7 +24,9 @@ const inspectFormat = '{"id":{{json .Id}},"imageId":{{json .Image}},"imageRef":{
   '"project":{{json (index .Config.Labels "com.docker.compose.project")}},"service":{{json (index .Config.Labels "com.docker.compose.service")}},' +
   '"running":{{json .State.Running}},"health":{{if .State.Health}}{{json .State.Health.Status}}{{else}}null{{end}},' +
   '"startedAt":{{json .State.StartedAt}},"restarts":{{json .RestartCount}},"networkMode":{{json .HostConfig.NetworkMode}},' +
-  '"publishedPorts":{{len .HostConfig.PortBindings}},"configFiles":{{json (index .Config.Labels "com.docker.compose.project.config_files")}},' +
+  // Binding objects, not their fields: newer Docker renders an unset HostIP field as "invalid IP".
+  '"ports":[{{range $p, $b := .HostConfig.PortBindings}}{{range $b}}{"port":{{json $p}},"binding":{{json .}}},{{end}}{{end}}null],' +
+  '"configFiles":{{json (index .Config.Labels "com.docker.compose.project.config_files")}},' +
   '"environment":[{{range .Config.Env}}{{if or (eq . "ENV=STAGING") (eq . "ENV=DEV") (eq . "ENV=PROD") (eq . "APP_ENV=stage") (eq . "APP_ENV=dev") (eq . "APP_ENV=prod")}}{{json .}},{{end}}{{end}}null],' +
   '"mounts":{{json .Mounts}}}';
 
@@ -68,7 +70,8 @@ const lock = (body: string) => `exec 9>${q(HOST_ROOT + "/deployment.lock")}\nflo
 const ownerGuard = (plan: Handoff) => `test "$(cat ${q(ACTIVE)})" = ${q(plan.transaction)}\n`;
 const releaseDirectory = (plan: Handoff) => `${HOST_ROOT}/releases/${plan.sourceSha}-${plan.transaction}`;
 const compose = (files: string[], image: string) => `env ENV=STAGING APP_ENV=stage SPLIT_IMAGE=${q(image)} docker compose --project-name ${q(COMPOSE_PROJECT)} --env-file ${q(ROOT_ENV + "/compose.env")} ${files.map(file => "-f " + q(file)).join(" ")}`;
-const sourceFiles = (plan: Handoff) => ["compose.yaml", "compose.stage.yaml", "compose.tunnels.yaml", "release.override.json"].map(file => `${releaseDirectory(plan)}/deploy/${file}`);
+/** Every release renders the same file set, so Anvil's and Caddy's Compose configuration hash stays stable. */
+const sourceFiles = (plan: Handoff) => ["compose.yaml", "compose.stage.yaml", "compose.ingress.yaml", "release.override.json"].map(file => `${releaseDirectory(plan)}/deploy/${file}`);
 const deployedCompose = (plan: Handoff) => compose([releaseDirectory(plan) + "/candidate.compose.json"], plan.image);
 
 async function jsonCommand(host: Host, body: string, operation: string): Promise<Result<unknown, DeployError>> {
@@ -116,26 +119,30 @@ async function proof(host: Host, anvil: string, checkpoint?: string): Promise<Re
   return raw.kind === "error" ? raw : runtimeProof(raw.value);
 }
 
-async function bindings(host: Host): Promise<Result<Pick<Snapshot, "origins" | "authorizedDeployments">, DeployError>> {
+async function bindings(host: Host, expected: StagingOrigins): Promise<Result<Pick<Snapshot, "origins" | "authorizedDeployments">, DeployError>> {
   const frontendKeys = ["BACKEND_URL", "WALLET_RPC_URL", "PUBLIC_APP_ORIGIN"];
   const gatewayKeys = ["VERCEL_OWNER_ID", "VERCEL_PROJECT_ID", "STAGE_DEPLOYMENT_IDS", "PUBLIC_APP_ORIGIN", "APP_ENV"];
+  const ingressKeys = ["STAGING_API_HOST", "STAGING_RPC_HOST"];
   const selected = (keys: string[]) => keys.map(key => `$1==${JSON.stringify(key)}`).join(" || ");
   const frontend = await host(`awk -F= ${q(selected(frontendKeys) + " {print}")} ${q(ROOT_ENV + "/frontend.env")}`, "frontend-bindings");
   if (frontend.kind === "error") return frontend;
   const gateway = await host(`awk -F= ${q(selected(gatewayKeys) + " {print}")} ${q(ROOT_ENV + "/gateway.env")}`, "gateway-bindings");
   if (gateway.kind === "error") return gateway;
-  const first = envLines(frontend.value, frontendKeys), second = envLines(gateway.value, gatewayKeys);
+  const ingress = await host(`awk -F= ${q(selected(ingressKeys) + " {print}")} ${q(ROOT_ENV + "/compose.env")}`, "ingress-bindings");
+  if (ingress.kind === "error") return ingress;
+  const first = envLines(frontend.value, frontendKeys), second = envLines(gateway.value, gatewayKeys), third = envLines(ingress.value, ingressKeys);
   if (first.kind === "error") return first;
   if (second.kind === "error") return second;
-  return stageBindings(first.value, second.value);
+  if (third.kind === "error") return third;
+  return stageBindings(first.value, second.value, third.value, expected);
 }
 
-async function snapshot(host: Host, checkpoint?: string, requireEnvironment = false): Promise<Result<{ snapshot: Snapshot; checkpointHash: string }, DeployError>> {
+async function snapshot(host: Host, expected: StagingOrigins, checkpoint?: string, requireEnvironment = false): Promise<Result<{ snapshot: Snapshot; checkpointHash: string }, DeployError>> {
   const inspected = await containers(host);
   if (inspected.kind === "error") return inspected;
   const topology = verifyTopology(inspected.value, requireEnvironment);
   if (topology.kind === "error") return topology;
-  const config = await bindings(host);
+  const config = await bindings(host, expected);
   if (config.kind === "error") return config;
   const current = await host(`test -L ${q(HOST_ROOT + "/current")}\nreadlink -e ${q(HOST_ROOT + "/current")}\nsha256sum ${q(HOST_ROOT + "/bin/anvil")}`, "host-release-identity");
   if (current.kind === "error") return current;
@@ -166,18 +173,18 @@ async function publicIngress(before: Snapshot): Promise<Result<void, DeployError
   const block = await publicRpc(before.origins.wallet, "eth_getBlockByNumber", [before.head.number, false]);
   if (block.kind === "error") return block;
   if (!record(block.value) || typeof block.value.hash !== "string" || block.value.hash.toLowerCase() !== before.head.hash)
-    return err({ code: "PUBLIC_TUNNEL_FORK_MISMATCH" });
+    return err({ code: "PUBLIC_WALLET_FORK_MISMATCH" });
   try {
     const response = await fetch(before.origins.backend + "/api/v1/health", { redirect: "error", signal: AbortSignal.any([cancellation.signal, AbortSignal.timeout(20_000)]) });
     return response.status === 401 ? ok(undefined) : err({ code: "SERVICE_GATEWAY_AUTH_REQUIRED" });
   } catch { return err({ code: "SERVICE_GATEWAY_UNREACHABLE" }); }
 }
 
-async function preflight(host: Host, sha: string, image: string, transaction: string, output: string): Promise<Result<void, DeployError>> {
+async function preflight(host: Host, origins: StagingOrigins, sha: string, image: string, transaction: string, output: string): Promise<Result<void, DeployError>> {
   const idle = await host(`test ! -e ${q(ACTIVE)}\ndocker volume inspect ${VOLUMES.map(q).join(" ")} >/dev/null\n` +
     `test -f ${q(ROOT_ENV + "/compose.env")}\ntest -x ${q(HOST_ROOT + "/bin/anvil")}`, "host-preflight");
   if (idle.kind === "error") return idle;
-  const current = await snapshot(host);
+  const current = await snapshot(host, origins);
   if (current.kind === "error") return current;
   const accessible = await publicIngress(current.value.snapshot);
   if (accessible.kind === "error") return accessible;
@@ -201,7 +208,7 @@ async function writeRemote(host: Host, file: string, content: string, operation:
 }
 
 function preservedGuard(plan: Handoff): string {
-  return [plan.before.containers.anvil, ...plan.before.containers.tunnels].map(container =>
+  return [plan.before.containers.anvil, plan.before.containers.ingress].map(container =>
     `test "$(docker inspect --format '{{.Id}} {{.Image}} {{.State.StartedAt}} {{.RestartCount}} {{.State.Running}}' ${q(container.id)})" = ` +
     q(`${container.id} ${container.imageId} ${container.startedAt} ${container.restarts} true`)).join("\n") + "\n";
 }
@@ -209,7 +216,7 @@ function preservedGuard(plan: Handoff): string {
 async function prepare(host: Host, plan: Handoff, candidate: string, previous: string): Promise<Result<void, DeployError>> {
   const allowed = candidateAllowlist(plan.before, candidate, previous);
   if (allowed.kind === "error") return allowed;
-  const current = await snapshot(host, plan.before.head.number);
+  const current = await snapshot(host, plan.before.origins, plan.before.head.number);
   if (current.kind === "error") return current;
   const unchanged = preservedRuntime(plan.before, current.value.snapshot, current.value.checkpointHash);
   if (unchanged.kind === "error") return unchanged;
@@ -219,16 +226,16 @@ async function prepare(host: Host, plan: Handoff, candidate: string, previous: s
   const directory = releaseDirectory(plan);
   const begin = await host(lock(`test ! -e ${q(ACTIVE)}\n${preservedGuard(plan)}` +
     `test "$(readlink -e ${q(HOST_ROOT + "/current")})" = ${q(plan.before.current)}\n` +
-    `test -f ${q(plan.before.current + "/deploy/compose.tunnels.yaml")}\n` +
     `mkdir -m 700 ${q(directory)}\nmkdir -m 700 ${q(directory + "/deploy")}\n` +
     `printf '%s\\n' preparing > ${q(directory + "/phase")}\n` +
     `printf '%s\\n' ${q(plan.transaction)} > ${q(ACTIVE)}\n` +
     `cp -p ${q(ROOT_ENV + "/gateway.env")} ${q(directory + "/previous.gateway.env")}\n` +
     `if test -e ${q(HOST_ROOT + "/previous")}; then test -L ${q(HOST_ROOT + "/previous")}; readlink -e ${q(HOST_ROOT + "/previous")} > ${q(directory + "/previous-pointer")}; else : > ${q(directory + "/previous-pointer")}; fi\n` +
-    `cp ${q(plan.before.current + "/deploy/compose.tunnels.yaml")} ${q(directory + "/deploy/compose.tunnels.yaml")}\n` +
     `ln -s ${q(HOST_ROOT + "/env")} ${q(directory + "/deploy/env")}`), "begin-release");
   if (begin.kind === "error") return begin;
-  for (const filename of ["compose.yaml", "compose.stage.yaml"]) {
+  // Caddy keeps running from the file it was started with; a changed Caddyfile or
+  // ingress image takes effect only through the manual runtime restart.
+  for (const filename of ["compose.yaml", "compose.stage.yaml", "compose.ingress.yaml", "Caddyfile"]) {
     let contents: string;
     try { contents = await readFile(path.join("deploy", filename), "utf8"); }
     catch { return err({ code: "RELEASE_SOURCE_MISSING" }); }
@@ -302,7 +309,7 @@ async function verify(host: Host, plan: Handoff, expectedIds: string[]): Promise
   const deadline = Date.now() + 5 * 60_000;
   for (let attempt = 0; attempt < 18 && Date.now() < deadline; attempt++) {
     if (cancellation.signal.aborted) return err({ code: "RELEASE_CANCELLED" });
-    const current = await snapshot(host, plan.before.head.number, true);
+    const current = await snapshot(host, plan.before.origins, plan.before.head.number, true);
     if (current.kind === "ok") {
       const preserved = preservedRuntime(plan.before, current.value.snapshot, current.value.checkpointHash);
       if (preserved.kind === "error") return preserved;
@@ -397,7 +404,7 @@ async function rollbackHost(host: Host, plan: Handoff): Promise<Result<void, Dep
   const deadline = Date.now() + 5 * 60_000;
   for (let attempt = 0; attempt < 18 && Date.now() < deadline; attempt++) {
     if (cancellation.signal.aborted) return err({ code: "RELEASE_CANCELLED" });
-    const current = await snapshot(host, plan.before.head.number);
+    const current = await snapshot(host, plan.before.origins, plan.before.head.number);
     if (current.kind === "ok") {
       const preserved = preservedRuntime(plan.before, current.value.snapshot, current.value.checkpointHash);
       if (preserved.kind === "error") return preserved;
@@ -466,9 +473,11 @@ async function main(): Promise<Result<void, DeployError>> {
   if (head.kind === "error") return head;
   if (head.value.trim() !== sha) return err({ code: "RELEASE_SOURCE_SHA_MISMATCH" });
   const host = hostAdapter(config);
+  const origins = configuredOrigins(process.env.STAGING_BACKEND_ORIGIN, process.env.STAGING_WALLET_RPC_ORIGIN);
   if (operation === "preflight") {
     if (candidate || previous || !imageDigest(image)) return err({ code: "INVALID_PREFLIGHT_ARGUMENTS" });
-    return await preflight(host, sha, image, transaction, path.resolve(filename));
+    if (origins.kind === "error") return origins;
+    return await preflight(host, origins.value, sha, image, transaction, path.resolve(filename));
   }
   if (!candidate || !previous || !["release", "recover"].includes(operation ?? "")) return err({ code: "INVALID_RELEASE_ARGUMENTS" });
   let raw: unknown;
@@ -480,7 +489,11 @@ async function main(): Promise<Result<void, DeployError>> {
   if (plan.sourceSha !== sha || plan.transaction !== transaction || (image !== undefined && image !== plan.image)) return err({ code: "STAGING_HANDOFF_CONTEXT_MISMATCH" });
   const allowlist = candidateAllowlist(plan.before, candidate, previous);
   if (allowlist.kind === "error") return allowlist;
+  // Recovery only restores what the handoff recorded, so it must not depend on release configuration.
   if (operation === "recover") return await recover(host, plan, candidate, previous);
+  if (origins.kind === "error") return origins;
+  if (origins.value.backend !== plan.before.origins.backend || origins.value.wallet !== plan.before.origins.wallet)
+    return err({ code: "STAGING_HANDOFF_CONTEXT_MISMATCH" });
   const result = await coordinateRelease(async step => {
     console.log(JSON.stringify({ check: "staging-release", operation: step, status: "running", sourceSha: sha }));
     switch (step) {

@@ -22,7 +22,7 @@ GET /api/v1/runtime rechecks fork and deployment evidence. Its version 1 payload
 
 ## Checks and limits
 
-Run `npm run test:split` and `npm run test:fork-startup`. Keep the original Compose launcher for other scenarios. APP_ENV is absent on that launcher. The split role templates under deploy/env/stage describe an isolated Preview with OIDC. The stage overlay does not configure TLS or create a tunnel. Do not expose the dev listeners externally. Stage ingress, protected Preview authorization, recovery and real wallet flows require independent verification before rollout.
+Run `npm run test:split` and `npm run test:fork-startup`. Keep the original Compose launcher for other scenarios. APP_ENV is absent on that launcher. The split role templates under deploy/env/stage describe an isolated Preview with OIDC. The stage overlay does not configure TLS; on Lightsail, the separate `compose.ingress.yaml` overlay adds Caddy for the fixed HTTPS origins (see LIGHTSAIL-DEPLOYMENT.md). Do not expose the dev listeners externally. Stage ingress, protected Preview authorization, recovery and real wallet flows require independent verification before rollout.
 
 ## Stage background processing
 
