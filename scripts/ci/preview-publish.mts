@@ -36,7 +36,8 @@ async function upload(directory: string, bindings: VercelBindings, context: Prev
   const args = ["deploy", "--prebuilt", "--environment=preview", "--yes", "--scope", bindings.orgId,
     "--meta", `fusionCommitSha=${context.sourceSha}`, "--meta", "fusionEnvironment=PREVIEW",
     "--meta", `fusionHeadSha=${context.headSha}`, "--meta", `fusionPullRequest=${context.pullRequest}`,
-    "--meta", `githubCommitSha=${context.sourceSha}`, "--env", "ENV=PREVIEW"];
+    "--meta", `githubCommitSha=${context.sourceSha}`, "--env", "ENV=PREVIEW",
+    "--env", "VERCEL_PREVIEW_FEEDBACK_ENABLED=0"];
   return new Promise(resolveResult => {
     const child = spawn("vercel", args, { cwd: directory, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
     const chunks: Buffer[] = [];
@@ -94,15 +95,24 @@ async function verifyFile(origin: string, file: PreviewFile, secret: Option<stri
     if (!reader) return err({ code: "PREVIEW_PUBLISHED_CONTENT_EMPTY" });
     const chunks: Uint8Array[] = [];
     let size = 0;
+    const mismatch = () => {
+      const bytes = Buffer.concat(chunks);
+      console.error(JSON.stringify({ check: "preview-published-content", path: root ? "/" : file.path,
+        expectedBytes: file.size, observedBytes: size, expectedSha256: file.sha256, observedSha256: fileDigest(bytes),
+        bodyComplete: size <= file.size,
+        toolbarMarker: (root || file.path.endsWith(".html")) && /vercel\.live|vercel-toolbar|_vercel\/(?:feedback|toolbar)/i.test(bytes.toString("utf8")),
+      }));
+      return err({ code: "PREVIEW_PUBLISHED_CONTENT_MISMATCH" });
+    };
     for (;;) {
       const part = await reader.read();
       if (part.done) break;
       size += part.value.length;
-      if (size > file.size) { await reader.cancel(); return err({ code: "PREVIEW_PUBLISHED_CONTENT_MISMATCH" }); }
       chunks.push(part.value);
+      if (size > file.size) { await reader.cancel(); return mismatch(); }
     }
     if (size !== file.size || fileDigest(Buffer.concat(chunks)) !== file.sha256)
-      return err({ code: "PREVIEW_PUBLISHED_CONTENT_MISMATCH" });
+      return mismatch();
     return ok(undefined);
   } catch { return err({ code: "PREVIEW_PUBLISHED_CONTENT_UNREADABLE" }); }
   finally { clearTimeout(timer); }
@@ -173,6 +183,8 @@ async function main(): Promise<Result<void, PreviewError>> {
     const after = await reader.stagingAlias();
     if (after.kind === "error") return after;
     if (after.value.deploymentId !== before.value.deploymentId) return err({ code: "PREVIEW_STAGING_ALIAS_CHANGED" });
+    console.log(JSON.stringify({ check: "preview-candidate", deploymentId: candidate.value.id, url: candidate.value.url,
+      sourceSha: context.value.sourceSha, headSha: context.value.headSha, stagingAliasUnchanged: true }));
     const verified = await verifyPublished(candidate.value, manifest.value, existingAutomationBypass(project.value));
     if (verified.kind === "error") return verified;
     const latest = await currentPullRequest(context.value);
