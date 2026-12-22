@@ -20,14 +20,15 @@ async function inspectViewport(context: BrowserContext, origin: string, viewport
   let passed = false;
   let stage = "routing";
   await context.exposeBinding("fusionPreviewWalletAttempt", () => { counts.walletRequests += 1; });
-  await context.addInitScript(() => {
+  // Literal browser source avoids capturing tsx's Node-side function-name helper.
+  await context.addInitScript({ content: `(() => {
     const request = async () => {
-      const report: unknown = Reflect.get(globalThis, "fusionPreviewWalletAttempt");
+      const report = Reflect.get(globalThis, "fusionPreviewWalletAttempt");
       if (typeof report === "function") await report();
       throw new Error("Preview must never request a wallet provider.");
     };
     Object.defineProperty(window, "ethereum", { configurable: false, value: Object.freeze({ request }) });
-  });
+  })();` });
   await context.route("**/*", async route => {
     const request = route.request();
     if (!previewRequestAllowed(origin, request.url(), request.method(), request.resourceType())) {
