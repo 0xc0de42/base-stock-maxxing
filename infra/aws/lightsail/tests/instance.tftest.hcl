@@ -56,6 +56,11 @@ run "adopt_existing_host" {
     static_ip_name        = "fusion-staging-tokyo-ip"
     ssh_cidrs             = []
     ssh_cidr_list_aliases = ["lightsail-connect"]
+    tags                  = { Project = "Fusion", Environment = "staging", ManagedBy = "terraform" }
+  }
+  assert {
+    condition     = aws_lightsail_instance.backend.tags["Project"] == "Fusion" && aws_lightsail_instance.backend.tags["Environment"] == "staging"
+    error_message = "An adopted host keeps the tags the deploy role's policy matches."
   }
   assert {
     condition     = aws_lightsail_instance.backend.name == "fusion-staging-tokyo" && aws_lightsail_static_ip.backend.name == "fusion-staging-tokyo-ip"

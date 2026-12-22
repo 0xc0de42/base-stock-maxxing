@@ -10,11 +10,11 @@ resource "aws_lightsail_instance" "backend" {
   bundle_id         = "medium_3_0"
   ip_address_type   = "ipv4"
   key_pair_name     = var.ssh_key_pair_name
-  tags = {
+  tags = coalesce(var.tags, {
     Project     = "base-stock-maxxing"
     Environment = var.environment
     ManagedBy   = "terraform"
-  }
+  })
 
   lifecycle {
     prevent_destroy = true

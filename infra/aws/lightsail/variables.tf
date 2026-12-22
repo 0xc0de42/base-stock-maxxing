@@ -73,3 +73,9 @@ variable "static_ip_name" {
   type        = string
   default     = null
 }
+
+variable "tags" {
+  description = "Instance tags. An adopted host keeps its own: the GitHub deploy role's policy matches them."
+  type        = map(string)
+  default     = null
+}
