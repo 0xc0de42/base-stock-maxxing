@@ -152,7 +152,8 @@ stable origin because the frontend intentionally accepts that origin only.
 The required runtime boundary is:
 
 - Vercel hosts the frontend at `fusion-stg.vercel.app`.
-- Lightsail hosts Anvil, backend and authenticated gateway together.
+- Lightsail hosts Anvil, backend, authenticated gateway and the Caddy TLS
+  ingress together.
 - `ENV=STAGING` selects the remote environment. Deployment tooling derives the
   internal `APP_ENV=stage` compatibility binding; the operator does not choose a
   second environment. Preflight also recognizes the existing manual containers
@@ -172,6 +173,9 @@ The required runtime boundary is:
   Host phase records support recovery after an interrupted runner. Anvil and
   its volumes are never restored, reset, or upgraded by an application release.
   Anvil and Caddy restart only through the manual `staging-anvil.yml` workflow.
+- After commit, each release appends one tagged demo batch to the same fork
+  and records its manifest. A failed batch is a workflow warning and never
+  rolls back the release.
 
 The coordinator checks that the fork generation and pin are unchanged, the
 previous canonical block is still present, and the head has not gone backwards.

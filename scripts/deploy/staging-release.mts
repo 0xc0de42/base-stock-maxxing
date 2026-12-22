@@ -11,7 +11,7 @@ import { APP_ORIGIN, COMPOSE_PROJECT, HOST_ROOT, VOLUMES,
   parseHandoff, preservedRuntime, record, releasePath, revision,
   shellQuote as q, transactionId, verifyTopology,
   type DeployError, type Handoff, type Snapshot, type StagingOrigins } from "./staging-policy.mjs";
-import { ACTIVE, ROOT_ENV, bindings, cancelOperations, cancellation, command, compose, containers, hostAdapter, lock, proof,
+import { ACTIVE, DEPLOY_SOURCES, ROOT_ENV, bindings, cancelOperations, cancellation, command, compose, containers, deployComposeFiles, hostAdapter, lock, proof,
   publicIngress, writeRemote, type Host } from "./staging-host.mjs";
 import { POPULATE_TIMEOUT_SECONDS, parsePopulateOutput, populateBody, populateEvidence, stopBatchJob,
   type BatchOutcome } from "./staging-populate.mjs";
@@ -20,8 +20,7 @@ export type { Host } from "./staging-host.mjs";
 
 const ownerGuard = (plan: Handoff) => `test "$(cat ${q(ACTIVE)})" = ${q(plan.transaction)}\n`;
 const releaseDirectory = (plan: Handoff) => `${HOST_ROOT}/releases/${plan.sourceSha}-${plan.transaction}`;
-/** Every release renders the same file set, so Anvil's and Caddy's Compose configuration hash stays stable. */
-const sourceFiles = (plan: Handoff) => ["compose.yaml", "compose.stage.yaml", "compose.ingress.yaml", "release.override.json"].map(file => `${releaseDirectory(plan)}/deploy/${file}`);
+const sourceFiles = (plan: Handoff) => deployComposeFiles(releaseDirectory(plan));
 const deployedCompose = (plan: Handoff) => compose([releaseDirectory(plan) + "/candidate.compose.json"], plan.image);
 
 async function snapshot(host: Host, expected: StagingOrigins, checkpoint?: string, requireEnvironment = false): Promise<Result<{ snapshot: Snapshot; checkpointHash: string }, DeployError>> {
@@ -92,7 +91,7 @@ async function prepare(host: Host, plan: Handoff, candidate: string, previous: s
   if (begin.kind === "error") return begin;
   // Caddy keeps running from the file it was started with; a changed Caddyfile or
   // ingress image takes effect only through the manual runtime restart.
-  for (const filename of ["compose.yaml", "compose.stage.yaml", "compose.ingress.yaml", "Caddyfile"]) {
+  for (const filename of DEPLOY_SOURCES) {
     let contents: string;
     try { contents = await readFile(path.join("deploy", filename), "utf8"); }
     catch { return err({ code: "RELEASE_SOURCE_MISSING" }); }

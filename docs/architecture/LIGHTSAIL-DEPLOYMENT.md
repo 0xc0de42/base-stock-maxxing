@@ -83,7 +83,8 @@ The job log stays in the release directory (`populate.log`, 0600). Only its
 final outcome line leaves the host, as a `staging-populate` evidence record in
 the release log, including the manifest summary (launch counts by status, gas,
 fee and spend totals with the number of unknown values, block range) or the
-code for why no manifest was written. A failed or interrupted batch never rolls back the committed
+code for why no manifest was written. [MANUAL-STAGING.md](MANUAL-STAGING.md#demo-batches)
+shows how to read the manifests on the host. A failed or interrupted batch never rolls back the committed
 application; it is reported with a stable code and a workflow warning, and the
 lease is released (stopping a leftover job) by the populate phase or by the
 recovery step.
@@ -131,6 +132,11 @@ renders the same Compose files, including `compose.ingress.yaml`, and uploads
 the commit's `Caddyfile`, but only backend and gateway are recreated. A changed
 Caddyfile or Caddy image therefore takes effect only through the
 [manual Anvil restart](#manual-anvil-restart), never during an application release.
+Releases and restarts render one shared file set (`deployComposeFiles` and
+`DEPLOY_SOURCES` in `staging-host.mts`), so Anvil's and Caddy's Compose
+configuration hash does not change between them. The move from Quick Tunnels to
+this ingress is a one-time
+[operator cutover](MANUAL-STAGING.md#cutover-to-the-fixed-origins).
 
 Only one backend writes the catalog at a time. The single-host replacement has
 a bounded service interruption while the backend and gateway restart. Catalog

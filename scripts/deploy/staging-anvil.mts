@@ -12,14 +12,14 @@ import type { PublicRuntime } from "../../packages/fusion-read/src/publicRuntime
 import { ANVIL_ENV_PATH, UPSTREAM_SECRET, anvilEnvInstallCommand, parseUpstream, renderAnvilEnv, type AnvilEnv } from "./staging-anvil-env.mjs";
 import { INGRESS_IMAGE, HOST_ROOT, VOLUMES, configuredOrigins, releasePath, shellQuote as q, verifyTopology,
   type DeployError, type StagingOrigins } from "./staging-policy.mjs";
-import { ACTIVE, ROOT_ENV, bindings, cancelOperations, cancellation, command, compose, containers, hostAdapter, jsonCommand, lock,
+import { ACTIVE, DEPLOY_SOURCES, ROOT_ENV, bindings, cancelOperations, cancellation, command, compose, containers, deployComposeFiles, hostAdapter, jsonCommand, lock,
   proof, publicIngress, writeRemote, type Host } from "./staging-host.mjs";
 import { START_ORDER, anvilState, backupDirectory, backupFits, chainContinues, chainPreserved, chainReady, parsePhase, planRestart, recoveryFor,
   restartContext, restartDirectory, restartOverride, restartTopology, resumeOrder, runtimePreserved, stopOutcome,
   type AnvilState, type RestartContext, type RestartPlan } from "./staging-anvil-policy.mjs";
 
 /** Committed files uploaded into the restart directory; the Caddyfile is bind-mounted relative to it. */
-export const SOURCE_FILES = ["compose.yaml", "compose.stage.yaml", "compose.ingress.yaml", "Caddyfile"] as const;
+export const SOURCE_FILES = DEPLOY_SOURCES;
 export interface RestartRequest {
   context: RestartContext;
   origins: StagingOrigins;
@@ -33,9 +33,7 @@ const report = (step: string, status: string, extra: Record<string, unknown> = {
   console.log(JSON.stringify({ check: "staging-anvil-restart", step, status, ...extra }));
 const ownerGuard = (context: RestartContext) => `test "$(cat ${q(ACTIVE)})" = ${q(context.transaction)}\n`;
 const setPhase = (context: RestartContext, phase: string) => `printf '%s\\n' ${q(phase)} > ${q(restartDirectory(context) + "/phase")}\n`;
-const restartFiles = (context: RestartContext) =>
-  ["compose.yaml", "compose.stage.yaml", "compose.ingress.yaml", "release.override.json"].map(file => `${restartDirectory(context)}/deploy/${file}`);
-const restartCompose = (context: RestartContext, plan: RestartPlan) => compose(restartFiles(context), plan.images.backend);
+const restartCompose = (context: RestartContext, plan: RestartPlan) => compose(deployComposeFiles(restartDirectory(context)), plan.images.backend);
 const volumePath = (name: string) => `$(docker volume inspect --format ${q("{{.Mountpoint}}")} ${q(name)})`;
 
 /** Read-only: chain, head, pin block, factory code and the 20 public test accounts, from Anvil's own port. */

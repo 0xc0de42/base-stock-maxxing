@@ -237,3 +237,54 @@ test("enabled modes require their inputs and disabled modes reject conflicting s
     "ok",
   );
 });
+
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { DEPLOY_SOURCES } from "../../scripts/deploy/staging-host.mjs";
+import { INGRESS_IMAGE } from "../../scripts/deploy/staging-policy.mjs";
+
+test("staging ingress keeps archive access in Anvil and Caddy accepts its configuration", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "fork-ingress-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(root, "env/stage"), { recursive: true });
+  for (const file of DEPLOY_SOURCES) copyFileSync(join("deploy", file), join(root, file));
+  for (const role of ["backend", "gateway"]) copyFileSync(`deploy/env/stage/${role}.env.example`, join(root, `env/stage/${role}.env`));
+  writeFileSync(join(root, "env/stage/anvil.env"), readFileSync("deploy/env/stage/anvil.env.example", "utf8")
+    .replace(/^BASE_FORK_UPSTREAM_RPC_URL=.*$/m, "BASE_FORK_UPSTREAM_RPC_URL=https://archive.invalid/private-path"));
+  const composeEnv = parseEnv(readFileSync("deploy/env/stage/compose.env.example", "utf8"));
+  writeFileSync(join(root, "compose.env"), readFileSync("deploy/env/stage/compose.env.example", "utf8").replace(/^SPLIT_IMAGE=.*$/m, "SPLIT_IMAGE=fusion-release:test"));
+  const result = spawnSync(
+    "docker",
+    [
+      "compose",
+      "--env-file",
+      join(root, "compose.env"),
+      ...DEPLOY_SOURCES.filter((file) => file.endsWith(".yaml")).flatMap((file) => ["-f", join(root, file)]),
+      "config",
+      "--format",
+      "json",
+    ],
+    { env: { PATH: process.env.PATH, HOME: process.env.HOME, APP_ENV: "stage" }, encoding: "utf8" },
+  );
+  assert.equal(result.status, 0, result.stderr);
+  const config = JSON.parse(result.stdout);
+  assert.match(JSON.stringify(config.services.anvil.environment), /archive\.invalid/);
+  for (const service of ["backend", "gateway", "caddy"]) {
+    assert.doesNotMatch(JSON.stringify(config.services[service]), /archive\.invalid|private-path/, service);
+    assert.equal(config.services[service].network_mode, "service:anvil", service);
+  }
+  // Syntax and adapter errors surface only in Caddy itself; run the pinned image offline.
+  const caddy = spawnSync(
+    "docker",
+    [
+      "run", "--rm", "--network", "none",
+      "-e", "FUSION_API_HOST=" + composeEnv.STAGING_API_HOST,
+      "-e", "FUSION_RPC_HOST=" + composeEnv.STAGING_RPC_HOST,
+      "-v", join(root, "Caddyfile") + ":/etc/caddy/Caddyfile:ro",
+      INGRESS_IMAGE,
+      "caddy", "validate", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile",
+    ],
+    { env: { PATH: process.env.PATH, HOME: process.env.HOME }, encoding: "utf8", timeout: 120_000 },
+  );
+  assert.equal(caddy.status, 0, caddy.stderr);
+  assert.match(caddy.stdout + caddy.stderr, /Valid configuration/);
+});

@@ -34,7 +34,7 @@ The full URL, including the API key in its path, exists only in the GitHub secre
 
 ## Verification
 
-Run `npm run test:fork-startup` with Docker Compose available. It exercises the startup contract and renders Compose with a synthetic archive URL. Run `npm run validate` for the repository checks. Follow the [fork scenarios](../testing/FORK-SCENARIOS.md) only on isolated QA state. Verify the fork header and actual receipts, logs, balances and historical reads after replacing the container. Test archive denial separately and record failed requests.
+Run `npm run test:fork-startup` with Docker Compose available. It exercises the startup contract and renders Compose with a synthetic archive URL. It also renders the staging stack with the Caddy ingress overlay, checks that the archive URL reaches only Anvil, and validates `deploy/Caddyfile` offline with the digest-pinned Caddy image. Run `npm run validate` for the repository checks. Follow the [fork scenarios](../testing/FORK-SCENARIOS.md) only on isolated QA state. Verify the fork header and actual receipts, logs, balances and historical reads after replacing the container. Test archive denial separately and record failed requests.
 
 ## Startup configuration by owner
 

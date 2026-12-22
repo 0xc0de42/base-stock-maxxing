@@ -9,6 +9,11 @@ export type CommandResult = Result<string, DeployError>;
 export type Host = (body: string, operation: string, input?: string, timeout?: number) => Promise<CommandResult>;
 export const ROOT_ENV = `${HOST_ROOT}/env/stage`;
 export const ACTIVE = `${HOST_ROOT}/deployment.active`;
+/** Committed deploy files every release and Anvil restart uploads; the Caddyfile is bind-mounted relative to them. */
+export const DEPLOY_SOURCES = ["compose.yaml", "compose.stage.yaml", "compose.ingress.yaml", "Caddyfile"] as const;
+/** Releases and restarts render this one file set, so Anvil's and Caddy's Compose configuration hash stays stable. */
+export const deployComposeFiles = (directory: string) =>
+  ["compose.yaml", "compose.stage.yaml", "compose.ingress.yaml", "release.override.json"].map(file => `${directory}/deploy/${file}`);
 export const cancellation = new AbortController();
 const activeChildren = new Set<() => void>();
 export const cancelOperations = () => { cancellation.abort(); for (const terminate of activeChildren) terminate(); };
