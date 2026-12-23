@@ -62,6 +62,19 @@ test("checks of jobs skipped by change selection read as skipped and do not fail
   assert.match(renderReport({ ...inputs, suites: withoutCatalog }), /^## ❌ Fusion CI: 19 of 20 checks passed, 5 skipped$/m);
 });
 
+test("a selected job skipped after a failed dependency reads as not run, not as an intended skip", () => {
+  const needs = parseNeeds({
+    changes: { result: "success", outputs: { integration: "true", frontend: "false" } },
+    contracts: { result: "failure" }, integration: { result: "skipped" }, frontend: { result: "skipped" },
+  });
+  assert.equal(needs.kind, "ok");
+  if (needs.kind !== "ok") return;
+  assert.deepEqual(needs.value.jobs, { changes: "passed", contracts: "failed", integration: "not-run", frontend: "skipped" });
+  const { "test:index-chain": _, ...withoutIndex } = passedSuites;
+  const results = checkResults({ ...pr, suites: withoutIndex, jobs: { ...prJobs, integration: "not-run" } });
+  assert.equal(results.find(result => result.label === "Index journal on a local chain")?.status, "not-run");
+});
+
 test("vendor access is reported only for master merges", () => {
   const labels = (run: ReportInputs["run"]) => checkResults({ ...pr, run }).map(result => result.label);
   assert.ok(labels("master").includes("Vercel and Base archive access"));

@@ -92,9 +92,10 @@ jobs:
           cache: npm
           cache-dependency-path: |
             package-lock.json
+            frontend/package-lock.json
+            contracts/package-lock.json
       - name: Install locked dependencies
-        run: |
-          npm ci 2>&1 | tee -a "$RUNNER_TEMP/fusion-ci/setup.log"
+        run: npm run setup 2>&1 | tee "$RUNNER_TEMP/fusion-ci/setup.log"
       - name: Run the backend suites
         id: suites
         env:
@@ -139,11 +140,10 @@ jobs:
           cache: npm
           cache-dependency-path: |
             package-lock.json
+            frontend/package-lock.json
             contracts/package-lock.json
       - name: Install locked dependencies
-        run: |
-          npm ci 2>&1 | tee -a "$RUNNER_TEMP/fusion-ci/setup.log"
-          npm --prefix contracts ci 2>&1 | tee -a "$RUNNER_TEMP/fusion-ci/setup.log"
+        run: npm run setup 2>&1 | tee "$RUNNER_TEMP/fusion-ci/setup.log"
       - name: Run the contracts suites
         id: suites
         env:
@@ -189,10 +189,9 @@ jobs:
           cache-dependency-path: |
             package-lock.json
             frontend/package-lock.json
+            contracts/package-lock.json
       - name: Install locked dependencies
-        run: |
-          npm ci 2>&1 | tee -a "$RUNNER_TEMP/fusion-ci/setup.log"
-          npm --prefix frontend ci 2>&1 | tee -a "$RUNNER_TEMP/fusion-ci/setup.log"
+        run: npm run setup 2>&1 | tee "$RUNNER_TEMP/fusion-ci/setup.log"
       - name: Run the frontend suites
         id: suites
         env:
@@ -245,10 +244,10 @@ jobs:
             frontend/package-lock.json
             contracts/package-lock.json
       - name: Install locked dependencies
-        run: |
-          npm ci 2>&1 | tee -a "$RUNNER_TEMP/fusion-ci/setup.log"
-          npm --prefix contracts ci 2>&1 | tee -a "$RUNNER_TEMP/fusion-ci/setup.log"
-          npm --prefix frontend ci 2>&1 | tee -a "$RUNNER_TEMP/fusion-ci/setup.log"
+        run: npm run setup 2>&1 | tee "$RUNNER_TEMP/fusion-ci/setup.log"
+      # The repository layout check verifies the start command's bundles; the backend job reports these builds.
+      - name: Build the backend and gateway bundles
+        run: npm run build:backend && npm run build:gateway
       - name: Run the tooling suites
         id: suites
         env:
@@ -276,8 +275,9 @@ jobs:
           if-no-files-found: error
   integration:
     name: Integration
-    needs: [changes, contracts]
-    if: ${{ !cancelled() && needs.changes.outputs.integration == 'true' && needs.contracts.result != 'failure' }}
+    # Runs only when no test job it depends on failed or was cancelled; a job skipped by selection does not block it.
+    needs: [changes, backend, frontend, contracts, tooling]
+    if: ${{ !cancelled() && needs.changes.outputs.integration == 'true' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     defaults:
@@ -300,10 +300,7 @@ jobs:
             frontend/package-lock.json
             contracts/package-lock.json
       - name: Install locked dependencies
-        run: |
-          npm ci 2>&1 | tee -a "$RUNNER_TEMP/fusion-ci/setup.log"
-          npm --prefix contracts ci 2>&1 | tee -a "$RUNNER_TEMP/fusion-ci/setup.log"
-          npm --prefix frontend ci 2>&1 | tee -a "$RUNNER_TEMP/fusion-ci/setup.log"
+        run: npm run setup 2>&1 | tee "$RUNNER_TEMP/fusion-ci/setup.log"
       - name: Run the integration suites
         id: suites
         env:

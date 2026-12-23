@@ -56,7 +56,8 @@ copies them.
 ## Validation evidence
 
 The backend, contracts, frontend, tooling and integration jobs run in parallel
-on separate runners, each installing only the locked packages it needs:
+on separate runners, each installing every locked package tree (catalog and
+frontend tests import contract tooling such as `solc`):
 
 | Job | Checks |
 | --- | --- |
@@ -66,8 +67,10 @@ on separate runners, each installing only the locked packages it needs:
 | Tooling | Tooling type check, demo/tooling unit tests, repository layout, deployment transport and Vercel safety regressions from `tests/ci` |
 | Integration | Frontend local- and native-chain integration, index journal, split runtime, fork startup, release failure and recovery |
 
-Integration waits for the contracts job and is skipped when contracts fail;
-it compiles its own contracts, so it also runs when contracts are not selected.
+Integration waits for the backend, contracts, frontend and tooling jobs and is
+skipped when any of them fails or is cancelled. A job that change selection
+skipped does not block it; integration compiles its own contracts and bundles.
+Base fork acceptance requires all five jobs to succeed.
 `npm run validate -- <job>` runs one job's suites; `npm run validate` still runs
 them all locally.
 

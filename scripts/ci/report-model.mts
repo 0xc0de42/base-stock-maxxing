@@ -105,12 +105,19 @@ function fromActions(value: z.infer<typeof actionsResult>): CheckStatus {
   }
 }
 
-/** The workflow's toJSON(needs). Outputs are kept only for the preview URL. */
+/**
+ * The workflow's toJSON(needs). Outputs are kept for the preview URL and the changes job's selection:
+ * a job that was selected but skipped (after a failed prerequisite) did not run, so it reads as not run.
+ */
 export function parseNeeds(value: unknown): Result<{ jobs: Record<string, CheckStatus>; previewUrl: Option<string> }, ReportError> {
   const parsed = z.record(z.string(), z.object({ result: actionsResult, outputs: z.record(z.string(), z.string()).optional() }))
     .safeParse(value);
   if (!parsed.success) return err({ code: "REPORT_NEEDS_INVALID" });
-  const jobs = Object.fromEntries(Object.entries(parsed.data).map(([id, need]) => [id, fromActions(need.result)]));
+  const selection = parsed.data.changes?.outputs ?? {};
+  const jobs = Object.fromEntries(Object.entries(parsed.data).map(([id, need]) => {
+    const status = fromActions(need.result);
+    return [id, status === "skipped" && selection[id] === "true" ? "not-run" : status];
+  }));
   const url = parsed.data.preview?.outputs?.preview_url;
   return ok({ jobs, previewUrl: url && previewUrlAllowed(url) ? some(url) : none() });
 }
