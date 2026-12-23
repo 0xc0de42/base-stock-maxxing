@@ -6,123 +6,91 @@ authorized by this document. Replace it with architecture notes
 
 ## Goal
 
-Staging Anvil stops growing and never restarts on its own. It starts only when
-an operator runs the manual restart workflow. If it stops for any other reason,
-it stays stopped with its exit evidence intact, so the failure can be
-debugged. No instance upgrade; the fault is in software, not capacity.
+Staging Anvil stops growing and never restarts on its own; it starts only
+when an operator runs the manual restart workflow. If it stops for any other
+reason, it stays stopped with its exit evidence intact. Staging lists only
+tokens launched from block 66,837,943 up to the fork pin; production keeps the
+full history. No new services, no instance upgrade.
 
 ## What failed (2026-12-23)
 
 | # | Problem | Cause |
 |---|---|---|
-| 1 | Anvil OOM-killed at 3.2 GiB | Anvil keeps every upstream block and receipt it fetches in memory (~100–280 KiB per historical block, measured). The backend's Clanker history worker scans pre-pin history through it. |
+| 1 | Anvil OOM-killed at 3.2 GiB | The backend's Clanker indexer backfills history toward block 19,598,626 through Anvil, and Anvil keeps every upstream block and receipt it fetches in memory (~100–280 KiB per block, measured). |
 | 2 | Docker restarted Anvil automatically | `restart: unless-stopped` on the `anvil` service. |
 | 3 | Full outage after that restart | Backend, gateway and Caddy join Anvil's network namespace and kept the dead one. |
 
-## What can restart Anvil today
+## Current staging catalog (read 2026-12-23)
 
-| # | Trigger | Automatic | Plan |
-|---|---|---|---|
-| 1 | Docker `restart: unless-stopped`, after a crash, OOM kill or host reboot | Yes | `restart: "no"` for Anvil (change 3) |
-| 2 | Docker daemon restart by an automatic `docker.io` update (`live-restore=false`) | Yes | Enable `live-restore`, hold `docker.io` (change 4) |
-| 3 | Out-of-memory kill | Yes (a stop) | Cause removed by routing (change 1); damage confined by a memory limit (change 3) |
-| 4 | Manual restart workflow `staging-anvil.yml` | No | Kept as the only way to start Anvil (change 5) |
-
-Releases (`staging-release.mts`) and the populate phase never touch Anvil;
-`lightsail-release.test.mts` and `staging-populate.test.mts` assert it.
+| # | Item | Value |
+|---|---|---|
+| 1 | File | `clanker.sqlite.<pin hash>` on the `catalog` volume (SQLite, survives restarts) |
+| 2 | Launches | 14,095 |
+| 3 | Coverage | One range, blocks 66,837,943 → 73,277,761 (the pin) |
+| 4 | Remaining backfill today | 19,598,626 → 66,837,942 (~47 M blocks), all through Anvil |
 
 ## Changes
 
-### 1. Route pre-pin history in Anvil's RPC proxy
+### 1. Catalog start block
 
-The RPC proxy `scripts/demo/local-rpc.cts` runs in the Anvil container on
-`127.0.0.1:8545` and forwards to Anvil on `127.0.0.1:18567`. Backend and
-gateway already call it. It sends reads at or before the fork pin straight to
-the archive, so Anvil never fetches or keeps them. The archive URL stays in the
-Anvil container, as `fork-startup.test.mts` requires.
+The indexer's lower bound becomes a setting, `CATALOG_INDEX_FROM_BLOCK`:
 
-PR #7 implements the routing (`472a248`). It ships with these corrections:
+1. Unset: the earliest Clanker deployment block (production behaviour, unchanged).
+2. Set: an integer between the earliest deployment block and the fork pin;
+   anything else is a startup error with a stable code.
+3. Coverage, gaps, `complete`, checkpoints and range selection use this bound
+   instead of the global earliest block; deployments that start after a range
+   are still filtered as today.
+4. Staging sets `66837943`. The existing database already covers it to the pin,
+   so the indexer reports complete and makes no historical requests.
 
-| # | Request | Route |
-|---|---|---|
-| 1 | `eth_getBlockByNumber`, `eth_getBlockReceipts`, `eth_getBlockTransactionCountByNumber`, `eth_getTransactionByBlockNumberAndIndex` at height ≤ pin (PR #7: `<`) | Archive |
-| 2 | `eth_getLogs` with numeric `fromBlock` and `toBlock` ≤ pin (PR #7: `<`) | Archive |
-| 3 | `eth_getTransactionReceipt`, `eth_getTransactionByHash`, `eth_getBlockByHash` (PR #7: not routed) | Archive first; used only when the result is at or before the pin, otherwise Anvil |
-| 4 | Everything else (tags, heights > pin, calls, submissions, `anvil_*`, chain ID) | Anvil |
+Deployed by a normal release (backend only); Anvil is untouched.
 
-Rules:
+### 2. Remove the archive routing
 
-1. A batch whose historical calls go to the archive is forwarded as one batch
-   (PR #7: one call at a time).
-2. Archive errors are mapped to messages the indexer classifies (range limit,
-   throttled, timeout); a 429 stays a 429. PR #7 masks every archive error as
-   `-32000` and turns a 429 into a 502, so the indexer retries the same range
-   forever instead of splitting or backing off.
-3. A pre-pin read never falls back to Anvil.
-4. At startup the proxy checks the archive is Base (8453) with the pin's block
-   hash; on mismatch it does not route and logs a stable code.
-5. One Alchemy allowance (300 CU/s): Anvil 200 through
-   `ANVIL_COMPUTE_UNITS_PER_SECOND`, the proxy 100 through a token bucket and
-   `ARCHIVE_COMPUTE_UNITS_PER_SECOND`; the stage policy rejects a sum above 300.
+PR #7's routing in `scripts/demo/local-rpc.cts` (`ArchiveRoute`,
+`routeHistorical`, wired in `runtime.cts`) is removed: with change 1 nothing
+needs it. It was never deployed (Anvil was not restarted since PR #7). The
+characterization test from PR #7 stays only if it still describes real
+behaviour.
 
-### 2. One manual restart deploys it
+### 3. No automatic Anvil restart
 
-The proxy runs inside the Anvil container, so the new code reaches staging
-through one run of the manual restart workflow. That run also applies changes
-3 and 5, and recreates backend, gateway and Caddy, which restores staging.
-Later routing changes need another manual restart.
-
-### 3. No automatic restart; failure confined to Anvil
-
-1. `deploy/compose.stage.yaml`: `anvil` gets `restart: "no"` and
-   `mem_limit: 2g`. Backend, gateway and Caddy keep `unless-stopped`.
-2. Until the restart, the running container gets the policy in place with
-   `docker update --restart=no <anvil>`, which does not stop it.
+1. Done on the host: `docker update --restart=no` on the running Anvil,
+   Docker `live-restore` on, `docker.io` held.
+2. `deploy/compose.stage.yaml`: `anvil` gets `restart: "no"`. Backend, gateway
+   and Caddy keep `unless-stopped`.
 3. A repository test fails if the `anvil` service has another restart policy,
    or if any workflow or script other than the manual restart stops, starts,
    restarts or recreates it.
 
-After a crash, a memory-limit kill or a reboot, Anvil stays stopped;
-`docker inspect` keeps its exit code, `OOMKilled` flag and finish time.
+### 4. Manual restart starts a stopped Anvil
 
-### 4. Docker updates never restart containers
-
-1. `"live-restore": true` in `/etc/docker/daemon.json`, applied with
-   `systemctl reload docker`, which does not stop containers.
-2. `apt-mark hold docker.io`, so unattended upgrades skip it.
-
-### 5. Manual restart starts a stopped Anvil
-
-`staging-anvil-policy.mts` refuses to run unless Anvil is running and healthy,
-and reads the binary hash from the running container. So:
-
-1. Add reason `recover`: accepted only when Anvil is stopped; records its exit
-   code, `OOMKilled` flag, finish time and last log lines before anything else.
-2. Read the binary hash from the image when the container is stopped.
-3. After starting Anvil, verify its restart policy is `no` and its memory
-   limit is set.
+`staging-anvil-policy.mts` refuses to run unless Anvil and backend are running
+and healthy. Add reason `recover`, accepted only when Anvil is stopped or the
+dependents are detached from its namespace; it records Anvil's exit code,
+`OOMKilled` flag, finish time and last log lines before anything else, and
+reads the binary hash from the image when the container is stopped.
 
 ## Tasks
 
-| # | Task | Files | Done when |
-|---|---|---|---|
-| 1 | Fix the split CI setup: contracts dependencies in BE and FE jobs; `repo:check` ignores build outputs | `.github/workflows/validate.yml`, `scripts/maintenance/check-layout.cts` | PR #7 checks green |
-| 2 | Host: `docker update --restart=no` on Anvil; `live-restore`; `docker.io` hold | Host via SSM | `docker inspect` shows `no`; `docker info` shows live-restore true; Anvil container ID and start time unchanged |
-| 3 | Routing corrections: rows 1–3, rules 1–4 | `scripts/demo/local-rpc.cts`, `scripts/demo/runtime.cts`, `tests/unit/tooling/local-rpc-history-baseline.test.cts` | A unit test per row and rule |
-| 4 | Shared CU budget (rule 5) | `scripts/demo/local-rpc.cts`, `scripts/demo/anvil-settings.cts`, `scripts/deploy/staging-anvil-env.mts`, `deploy/env/stage/anvil.env.example` | Budget and policy tests pass |
-| 5 | Integration test: fake archive and fake Anvil, indexer call shapes | `tests/unit/tooling/` | No pre-pin read reaches Anvil |
-| 6 | `restart: "no"`, `mem_limit: 2g`, and the repository test (change 3) | `deploy/compose.stage.yaml`, `tests/ci/` | Test passes; fails when the policy or a script changes |
-| 7 | Manual restart: `recover`, binary hash from the image, policy and limit check (change 5); confirm which reason covers a new runtime image with the same Anvil binary | `scripts/deploy/staging-anvil.mts`, `scripts/deploy/staging-anvil-policy.mts`, `.github/workflows/staging-anvil.yml`, their tests | Tests cover stopped, OOM-killed and running Anvil |
-| 8 | CI report: `deployment-access` is not a PR check | `scripts/ci/report-model.mts`, `tests/ci/report.test.mts` | A green PR reports all checks passed |
-| 9 | Deploy: merge PR #7, then run the manual restart once | Restart workflow | Both hostnames answer; Anvil at the pin with policy `no` and limit 2g |
-| 10 | Observe 24 h of indexing | Host via SSM | Anvil RSS stays under 512 MiB |
-| 11 | Replace this plan with architecture notes | `docs/architecture/FORK-RUNTIME.md`, `docs/architecture/LIGHTSAIL-DEPLOYMENT.md`, `docs/architecture/MANUAL-STAGING.md` | This file removed |
+| # | Task | Done when |
+|---|---|---|
+| 1 | CI split fix | Done on master (PR #7) |
+| 2 | Host: restart policy `no`, live-restore, `docker.io` hold | Done 2026-12-23; Anvil container and start time unchanged |
+| 3 | Remove the archive routing (change 2) | Tooling and fork-startup tests pass; `local-rpc.cts` matches pre-PR #7 behaviour |
+| 4 | Catalog start block (change 1): backend setting, validation, indexer, `backend.env.example` for stage | Tests for unset, set, invalid, complete coverage and no historical reads |
+| 5 | Anvil `restart: "no"` and the repository guard test (change 3) | Test passes; fails when the policy or a script changes |
+| 6 | Manual restart `recover` (change 4) | Policy and integration tests cover stopped, OOM-killed, detached and healthy cases |
+| 7 | CI report: `deployment-access` is not a PR check (verify on master first) | A green PR reports all checks passed |
+| 8 | Restore and deploy: recreate caddy, backend, gateway against the running Anvil; add the setting to host `backend.env`; run the master release | Both hostnames answer; catalog complete; Anvil start time unchanged |
+| 9 | Observe 24 h | Anvil RSS flat; no historical requests in backend logs |
+| 10 | Replace this plan with architecture notes | This file removed |
 
-Order: 2 now; 1 and 3–8 on PR #7; 9–10 after it merges; 11 with or after it.
-Staging stays down until task 9, unless backend, gateway and Caddy are
-recreated earlier against the running Anvil.
+Order: 3–7 in one PR; 8–9 after it merges, with approval; 10 last.
 
-## Separate follow-ups
+## Later
 
-1. Release populate failed with `BATCH_OUTCOME_UNREADABLE` on 2026-12-22.
-2. `state.json` grew from 21.8 MB to 139 MB after the 2026-12-22 restart.
+1. Production: full history, possibly as a prebuilt SQLite index per pin.
+2. Anvil memory limit and a namespace holder, only if a new cause appears.
+3. Release populate failure `BATCH_OUTCOME_UNREADABLE` (2026-12-22).
