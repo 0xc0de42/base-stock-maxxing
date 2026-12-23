@@ -116,7 +116,7 @@ export async function runBatch(deps: BatchDependencies): Promise<BatchOutcome> {
         case "originals": {
           await guarded("BATCH_ORIGINALS_FAILED", () => deps.run("node_modules/.cache/fusion-demo/bot.cjs", ["--run", "--seed", "--batch", tag.sha,
             "--since", String(current.journal.start.number), "--state", paths.population,
-            "--history", String(deps.originals), ...(deps.images ? ["--images", deps.images] : [])]));
+            "--history", String(deps.originals), "--live-count", "0", ...(deps.images ? ["--images", deps.images] : [])]));
           const journal = recordOriginals(current.journal, await head(provider));
           save(paths.journal, journal);
           step = { kind: "ok", value: { kind: "curated", journal } };
