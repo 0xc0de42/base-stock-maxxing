@@ -182,7 +182,7 @@ async function main() {
         const server = createLocalRpcServer(internalPort, {
           postWriteDelayMs: settings.DEMO_RPC_POST_WRITE_DELAY_MS,
           readConcurrency: settings.DEMO_RPC_READ_CONCURRENCY,
-        }, { url: upstream, pin: fork.blockNumber });
+        });
         server.once("error", () => {
           console.error("Cannot start the indexed demo RPC listener.");
           node.kill("SIGTERM");

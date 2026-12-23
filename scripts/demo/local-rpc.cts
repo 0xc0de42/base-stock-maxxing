@@ -113,76 +113,13 @@ function forward(port: number, body: Buffer, response: http.ServerResponse): Pro
   });
 }
 
-export interface ArchiveRoute {
-  url: string;
-  pin: number;
-}
-
-type RpcCall = { jsonrpc: "2.0"; id: string | number | null; method: string; params: unknown[] };
-function validCall(value: unknown): value is RpcCall {
-  if (!value || typeof value !== "object") return false;
-  const v = value as Partial<RpcCall>;
-  return v.jsonrpc === "2.0" && typeof v.method === "string" && Array.isArray(v.params)
-    && (typeof v.id === "string" || typeof v.id === "number" || v.id === null);
-}
-function historical(call: RpcCall, pin: number): boolean {
-  const before = (v: unknown) => height(v) && BigInt(v as string) < BigInt(pin);
-  switch (call.method) {
-    case "eth_getBlockByNumber":
-    case "eth_getBlockReceipts":
-    case "eth_getBlockTransactionCountByNumber":
-    case "eth_getTransactionByBlockNumberAndIndex":
-      return before(call.params[0]);
-    case "eth_getLogs": {
-      const f = call.params[0];
-      return !!f && typeof f === "object" && !("blockHash" in f)
-        && "fromBlock" in f && "toBlock" in f && before(f.fromBlock) && before(f.toBlock);
-    }
-    default: return false;
-  }
-}
-async function routeHistorical(port: number, body: Buffer, response: http.ServerResponse, archive: ArchiveRoute): Promise<boolean> {
-  let payload: unknown;
-  try { payload = JSON.parse(body.toString("utf8")); } catch { return false; }
-  const batch = Array.isArray(payload);
-  const calls: unknown[] = batch ? payload as unknown[] : [payload];
-  if (!calls.length || !calls.every(validCall)) return false;
-  // Keep batches containing writes or unknown methods on the original transport.
-  if (calls.some(c => !historical(c, archive.pin) && access(c) !== "pinned")) return false;
-  if (!calls.some(c => historical(c, archive.pin))) return false;
-  const ids = new Set(calls.map(c => c.id));
-  if (ids.size !== calls.length) return false;
-  try {
-    const replies = [];
-    for (const call of calls) {
-      const target = historical(call, archive.pin) ? archive.url : "http://127.0.0.1:" + port;
-      const reply = await fetch(target, { method: "POST", redirect: "error",
-        signal: AbortSignal.timeout(upstreamTimeoutMs),
-        headers: { "content-type": "application/json" }, body: JSON.stringify(call) });
-      if (!reply.ok) throw new Error("RPC transport failure");
-      const value = await reply.json();
-      if (!value || value.jsonrpc !== "2.0" || value.id !== call.id
-        || (("result" in value) === ("error" in value))) throw new Error("Invalid RPC response");
-      // Never expose provider error text or data, which may contain credentials.
-      replies.push(historical(call, archive.pin) && "error" in value
-        ? { jsonrpc: "2.0", id: call.id, error: { code: -32000, message: "Historical RPC request failed" } }
-        : value);
-    }
-    if (!response.destroyed && !response.writableEnded)
-      response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(batch ? replies : replies[0]));
-  } catch {
-    fail(response, 502, "Historical RPC request failed");
-  }
-  return true;
-}
-
 interface Pending {
   response: http.ServerResponse;
   timer: NodeJS.Timeout;
   request?: { body: Buffer; mode: Access };
 }
 
-export function createLocalRpcServer(internalPort: number, policy: QueuePolicy, archive?: ArchiveRoute): http.Server {
+export function createLocalRpcServer(internalPort: number, policy: QueuePolicy): http.Server {
   const queue: Pending[] = [];
   let active = 0;
   let exclusive = false;
@@ -191,8 +128,7 @@ export function createLocalRpcServer(internalPort: number, policy: QueuePolicy, 
     active++;
     exclusive = mode !== "pinned";
     try {
-      if (!archive || !await routeHistorical(internalPort, body, response, archive))
-        await forward(internalPort, body, response);
+      await forward(internalPort, body, response);
       if (mode === "submission" && policy.postWriteDelayMs > 0) await delay(policy.postWriteDelayMs);
     } finally {
       active--;
