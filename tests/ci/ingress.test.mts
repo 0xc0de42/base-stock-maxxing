@@ -85,3 +85,10 @@ test("example ingress hostnames agree with the frontend's public origins", () =>
   }
   assert.notEqual(composeEnv.STAGING_API_HOST, composeEnv.STAGING_RPC_HOST);
 });
+
+test("staging's catalog start block is versioned in Compose, not in the host's backend env", () => {
+  const rendered = stageConfig(stageCompose);
+  assert.equal(rendered.status, 0, rendered.stderr);
+  assert.equal(rendered.config.services.backend.environment.CATALOG_INDEX_FROM_BLOCK, "66837943");
+  assert.equal(parseEnv(readFileSync("deploy/env/stage/backend.env.example", "utf8")).CATALOG_INDEX_FROM_BLOCK, undefined);
+});
