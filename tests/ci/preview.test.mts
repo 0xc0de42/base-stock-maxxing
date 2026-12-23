@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileDigest, preparePreviewOutput, previewFiles, readPreviewArtifact } from "../../scripts/ci/preview-artifact.mjs";
-import { PREVIEW_CSP, PREVIEW_REPOSITORY, previewContext, previewOutputConfiguration, previewRequestAllowed,
+import { PREVIEW_CSP, PREVIEW_REPOSITORY, previewContext, previewFontStylesheet, previewOutputConfiguration, previewRequestAllowed,
   staticFilePath, validateCurrentPullRequest, validatePreviewManifest, type PreviewContext } from "../../scripts/ci/preview-policy.mjs";
 
 const sha = "a".repeat(40), head = "b".repeat(40);
@@ -30,12 +30,12 @@ test("PR preview identity binds the tested merge, feature head, same repository 
     head: { ...pullRequest.head, repo: { full_name: "fork/base-stock-maxxing" } } } }).kind, "error");
 });
 
-test("preview network policy keeps public design fonts while rejecting application services and wallet endpoints", () => {
+test("preview network policy serves only static assets and rejects every external host, application service and wallet endpoint", () => {
   const origin = "http://127.0.0.1:12345";
   assert.equal(previewRequestAllowed(origin, `${origin}/preview.js`, "GET", "script"), true);
   assert.equal(previewRequestAllowed(origin, `${origin}/cstocks/icon.png`, "GET", "image"), true);
-  assert.equal(previewRequestAllowed(origin, "https://fonts.googleapis.com/css2?family=Archivo", "GET", "stylesheet"), true);
-  assert.equal(previewRequestAllowed(origin, "https://fonts.gstatic.com/s/archivo/v20/example.woff2", "GET", "font"), true);
+  assert.equal(previewRequestAllowed(origin, "https://fonts.googleapis.com/css2?family=Archivo", "GET", "stylesheet"), false);
+  assert.equal(previewRequestAllowed(origin, "https://fonts.gstatic.com/s/archivo/v20/example.woff2", "GET", "font"), false);
   for (const [url, method, type] of [
     [`${origin}/api/config`, "GET", "fetch"], [`${origin}/rpc`, "POST", "fetch"], [`${origin}/data`, "GET", "xhr"],
     ["https://base-mainnet.g.alchemy.com/v2/key", "POST", "fetch"], ["https://rpc-stage.example.com", "POST", "fetch"],
@@ -43,6 +43,16 @@ test("preview network policy keeps public design fonts while rejecting applicati
     ["https://fonts.googleapis.com/css2", "POST", "fetch"], ["https://fonts.gstatic.com/s/archivo/v20/example.woff2?data=private", "GET", "font"],
     ["wss://example.test/stream", "GET", "websocket"], ["https://other.example/icon.png", "GET", "image"],
   ]) assert.equal(previewRequestAllowed(origin, url, method, type), false);
+});
+
+test("only the Google Fonts stylesheet is stubbed, so the check never depends on Google", () => {
+  assert.equal(previewFontStylesheet("https://fonts.googleapis.com/css2?family=Archivo&display=swap", "GET", "stylesheet"), true);
+  for (const [url, method, type] of [
+    ["https://fonts.googleapis.com/css2", "POST", "stylesheet"], ["https://fonts.googleapis.com/css2", "GET", "fetch"],
+    ["https://fonts.googleapis.com/css", "GET", "stylesheet"], ["http://fonts.googleapis.com/css2", "GET", "stylesheet"],
+    ["https://fonts.googleapis.com.evil.example/css2", "GET", "stylesheet"], ["https://fonts.gstatic.com/s/archivo/v20/a.woff2", "GET", "font"],
+    ["not a url", "GET", "stylesheet"],
+  ]) assert.equal(previewFontStylesheet(url, method, type), false);
 });
 
 test("static preview paths and routing cannot introduce functions, secrets, external rewrites or traversal", () => {

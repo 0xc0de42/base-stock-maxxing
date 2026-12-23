@@ -3,7 +3,7 @@ import { readFile, mkdir, writeFile } from "node:fs/promises";
 import { extname, join } from "node:path";
 import { chromium, type BrowserContext } from "@playwright/test";
 import { err, ok, type Result } from "../../packages/catalog-contracts/src/result.js";
-import { PREVIEW_CSP, previewRequestAllowed, staticFilePath, type PreviewError } from "./preview-policy.mjs";
+import { PREVIEW_CSP, previewFontStylesheet, previewRequestAllowed, staticFilePath, type PreviewError } from "./preview-policy.mjs";
 
 const contentTypes: Record<string, string> = {
   ".html": "text/html; charset=utf-8", ".js": "application/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
@@ -12,7 +12,7 @@ const contentTypes: Record<string, string> = {
 };
 
 async function inspectViewport(context: BrowserContext, origin: string, viewport: "desktop" | "mobile", evidence: string): Promise<Result<void, PreviewError>> {
-  const counts = { applicationRequests: 0, walletRequests: 0, pageErrors: 0, consoleErrors: 0, failedAssets: 0, fontRequests: 0 };
+  const counts = { applicationRequests: 0, walletRequests: 0, pageErrors: 0, consoleErrors: 0, failedAssets: 0, stubbedFontStylesheets: 0 };
   const diagnostics: Array<{ kind: string; message: string }> = [];
   const record = (kind: string, message: string) => {
     if (diagnostics.length < 10) diagnostics.push({ kind, message: message.replace(/https?:\/\/\S+/g, "[url]").replace(/[\r\n\t]+/g, " ").slice(0, 500) });
@@ -31,13 +31,17 @@ async function inspectViewport(context: BrowserContext, origin: string, viewport
   })();` });
   await context.route("**/*", async route => {
     const request = route.request();
+    if (previewFontStylesheet(request.url(), request.method(), request.resourceType())) {
+      counts.stubbedFontStylesheets += 1;
+      await route.fulfill({ status: 200, contentType: "text/css; charset=utf-8", body: "" });
+      return;
+    }
     if (!previewRequestAllowed(origin, request.url(), request.method(), request.resourceType())) {
       counts.applicationRequests += 1;
       record("blocked-request", `${request.method()} ${request.resourceType()}`);
       await route.abort("blockedbyclient");
       return;
     }
-    if (new URL(request.url()).origin !== origin) counts.fontRequests += 1;
     await route.continue();
   });
   await context.routeWebSocket("**/*", socket => {

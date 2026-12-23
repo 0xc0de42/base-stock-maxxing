@@ -79,18 +79,24 @@ export function validatePreviewManifest(value: unknown, context: PreviewContext)
     browser: { desktop: "passed", mobile: "passed", applicationRequests: 0, walletRequests: 0 } });
 }
 
-/** Public font assets are the only external dependency of the existing design. */
+/** The browser check serves only the preview's own static assets; every external host is blocked. */
 export function previewRequestAllowed(origin: string, input: string, method: string, resourceType: string): boolean {
   if (method !== "GET") return false;
   try {
     const url = new URL(input);
-    if (url.username || url.password) return false;
-    if (url.origin === origin) return !/^\/(?:api|rpc)(?:\/|$)/i.test(url.pathname)
+    if (url.username || url.password || url.origin !== origin) return false;
+    return !/^\/(?:api|rpc)(?:\/|$)/i.test(url.pathname)
       && !["fetch", "xhr", "websocket", "eventsource"].includes(resourceType);
-    if (url.protocol !== "https:" || url.port || url.hash) return false;
-    if (url.hostname === "fonts.googleapis.com") return resourceType === "stylesheet" && url.pathname === "/css2";
-    return url.hostname === "fonts.gstatic.com" && resourceType === "font"
-      && /^\/s\/(?:archivo|jetbrainsmono)\/[A-Za-z0-9_./-]+\.(?:woff2?|ttf)$/.test(url.pathname) && !url.search;
+  } catch { return false; }
+}
+
+/** The design's Google Fonts stylesheet. The browser check answers it with an empty stylesheet, so the check
+ * never depends on Google: the font URLs Google returns vary between runners. The page renders fallback fonts. */
+export function previewFontStylesheet(input: string, method: string, resourceType: string): boolean {
+  try {
+    const url = new URL(input);
+    return method === "GET" && resourceType === "stylesheet" && url.protocol === "https:" && url.hostname === "fonts.googleapis.com"
+      && !url.port && !url.username && !url.password && url.pathname === "/css2";
   } catch { return false; }
 }
 
