@@ -2,7 +2,7 @@ import {indexedFork} from "../../assets/indexedFork";
 import { AbiCoder } from "ethers";
 import { z } from "zod";
 import { addressSchema, err, hashSchema, none, ok, some } from "@fusion/catalog-contracts";
-import type { BlockRange, ClankerLaunch, IndexError, IndexResult } from "./contract";
+import type { BlockRange, ClankerLaunch, IndexError, IndexResult, ReceiptBatch } from "./contract";
 import { decodeClankerLaunch, deployments, label, quantity } from "./events";
 
 const hex = (n: number) => "0x" + n.toString(16);
@@ -72,7 +72,7 @@ export function baseRpc(url: string, fetcher: typeof fetch = fetch) {
     if (!parsed.success || (height !== "latest" && parsed.data.number !== height)) return failure;
     return ok(parsed.data);
   }
-  function receiptEvents(value: unknown,txHash: string): IndexResult<ClankerLaunch[]> {
+  function receiptEvents(value: unknown,txHash: string): IndexResult<{ blockNumber: number; launches: ClankerLaunch[] }> {
     const item = receipt.safeParse(value);
     if (!item.success || item.data.blockNumber > indexedFork.number || item.data.transactionHash !== txHash) return failure;
     const launches: ClankerLaunch[] = [];
@@ -87,7 +87,7 @@ export function baseRpc(url: string, fetcher: typeof fetch = fetch) {
         launch.transactionHash !== txHash || launch.transactionIndex !== item.data.transactionIndex) return failure;
       launches.push(launch);
     }
-    return ok(launches);
+    return ok({ blockNumber: item.data.blockNumber, launches });
   }
   return {
     readBlock,
@@ -96,18 +96,22 @@ export function baseRpc(url: string, fetcher: typeof fetch = fetch) {
       if (value.kind === "error") return value;
       return value.value === "0x7a69" ? ok(undefined) : err({ code:"WRONG_CHAIN" });
     },
-    /** Launches before `fromBlock` are dropped before their block headers are requested. */
-    async receiptBatch(hashes: string[], fromBlock: number): Promise<IndexResult<ClankerLaunch[]>> {
+    /** Receipts without a launch, or with launches before `fromBlock`, are excluded before
+     * their block headers are requested. A missing receipt (not on the fork) fails the batch. */
+    async receiptBatch(hashes: string[], fromBlock: number): Promise<IndexResult<ReceiptBatch>> {
       const txs = await send(hashes.map(hash => ({ method:"eth_getTransactionReceipt", params:[hash] })));
       if (txs.kind === "error") return txs;
-      const launches: ClankerLaunch[] = [];
+      const batch: ReceiptBatch = { launches: [], excluded: [] };
       for (const [i,tx] of txs.value.entries()) {
         const decoded = receiptEvents(tx,hashes[i]);
         if (decoded.kind === "error") return decoded;
-        if (!decoded.value.length) return err({ code:"NO_LAUNCH" });
-        launches.push(...decoded.value.filter(launch => launch.blockNumber >= fromBlock));
+        const { blockNumber, launches } = decoded.value;
+        if (!launches.length) batch.excluded.push({ transactionHash: hashes[i], blockNumber, reason: "NO_LAUNCH" });
+        else if (blockNumber < fromBlock) batch.excluded.push({ transactionHash: hashes[i], blockNumber, reason: "BELOW_START" });
+        else batch.launches.push(...launches);
       }
-      if (!launches.length) return ok([]);
+      const { launches } = batch;
+      if (!launches.length) return ok(batch);
       const heights = [...new Set(launches.map(l => l.blockNumber))];
       const headers = await send(heights.map(n => ({method:"eth_getBlockByNumber",params:[hex(n),false]})));
       if (headers.kind === "error") return headers;
@@ -119,7 +123,7 @@ export function baseRpc(url: string, fetcher: typeof fetch = fetch) {
             return err({code:"REORG"});
         }
       }
-      return ok(launches);
+      return ok(batch);
     },
     async logs(range: BlockRange): Promise<IndexResult<ClankerLaunch[]>> {
       if (range.to > indexedFork.number) return failure;
@@ -151,7 +155,7 @@ export function baseRpc(url: string, fetcher: typeof fetch = fetch) {
           tx.data.blockNumber !== header.number) return err({code:"INCOMPLETE_RECEIPTS"});
         const decoded = receiptEvents(value,header.transactions[i].toLowerCase());
         if (decoded.kind === "error") return decoded;
-        launches.push(...decoded.value);
+        launches.push(...decoded.value.launches);
       }
       return ok(launches);
     },

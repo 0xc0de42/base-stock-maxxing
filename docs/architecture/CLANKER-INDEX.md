@@ -71,11 +71,25 @@ The [validated bound](../../backend/src/catalog/indexer/startBlock.ts) is passed
    counted or rescanned. A launch or checkpoint below the bound is rejected.
 4. Provider hints carry a transaction hash but no block. A hinted receipt is
    still read, and its launches below the bound are dropped before their block
-   header is requested. They are never stored, so a later hint reads the same
-   receipt again. Exact lookups of such a token report no launch once
+   header is requested. Exact lookups of such a token report no launch once
    history is complete. With a raised bound the background rotation omits the
    ascending provider pages, which would otherwise walk the history from the
    earliest launch upward.
+5. A hinted receipt that is out of scope for the pin is recorded in the
+   `exclusions` table of the per-pin file: `BELOW_START` for a launch below the
+   bound, `NO_LAUNCH` for a receipt without a Clanker launch. Neither fails the
+   other receipts of its batch, and an exact lookup of either reports no launch
+   once history is complete. Later hints for that hash, also after a restart,
+   read nothing from the RPC. Each row is a receipt at or before the fixed pin
+   that a provider row pointed to, so the table is bounded by the provider's
+   tokens in that fixed history. A `BELOW_START` row only applies while its block
+   is below the current bound, so lowering the bound reads it again, and a rewind
+   removes rows from its block upward. Throttling, timeouts, RPC failures,
+   malformed receipts and reorgs are not recorded and are retried. A hash with no
+   receipt on the fork, such as a launch after the pin, still fails its batch with
+   `INVALID_RESPONSE` and is not recorded. Recording it would grow the table with
+   every new launch, and would let the newest-first provider pages, which reset on
+   that error, walk every launch after the pin.
 
 ## Local measurement on 12 December 2026
 

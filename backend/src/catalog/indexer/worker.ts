@@ -5,23 +5,30 @@ import type { BlockRange, ClankerIndex, ClankerLaunch, IndexError, IndexResult }
 import { baseRpc, type BaseRpc } from "./rpc";
 
 /** Prioritized receipts add evidence but never advance the range watermark. Launches below the
- * index start block are not recorded. */
+ * index start block are not recorded. Receipts found out of scope for the pin (no launch, or a
+ * launch below the start block) are remembered and never requested again; failed reads are not. */
 export async function ingestClankerReceipts(index: ClankerIndex,url: string,hashes: readonly string[]): Promise<IndexResult<ClankerLaunch[]>> {
   if (!hashes.every(h => hashSchema.safeParse(h).success)) return err({code:"INVALID_QUERY"});
+  const requested = [...new Set(hashes.map(h => h.toLowerCase()))];
+  const excluded = index.excluded(requested);
+  if (excluded.kind === "error") return excluded;
+  const unique = requested.filter(hash => !excluded.value.has(hash));
+  if (!unique.length) return ok([]);
   const rpc = baseRpc(url);
   const checked = await rpc.checkChain();
   if (checked.kind === "error") return checked;
-  const unique = [...new Set(hashes.map(h => h.toLowerCase()))];
   const launches: ClankerLaunch[] = [];
   for (let i=0; i<unique.length; i+=3) {
     // Leave capacity for live route checks on rate-limited archive nodes.
     if (i > 0) await new Promise(resolve => setTimeout(resolve, 1000));
     const decoded = await rpc.receiptBatch(unique.slice(i,i+3),index.fromBlock);
     if (decoded.kind === "error") return decoded;
-    await rpc.enrich(decoded.value);
-    const saved = index.record(decoded.value);
+    await rpc.enrich(decoded.value.launches);
+    const saved = index.record(decoded.value.launches);
     if (saved.kind === "error") return saved;
-    launches.push(...decoded.value);
+    const remembered = index.exclude(decoded.value.excluded);
+    if (remembered.kind === "error") return remembered;
+    launches.push(...decoded.value.launches);
   }
   return ok(launches);
 }

@@ -3,7 +3,7 @@ import { dirname } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { addressSchema, err, hashSchema, none, ok, some, uint256Schema } from "@fusion/catalog-contracts";
 import { z } from "zod";
-import type { BlockRange, Checkpoint, ClankerIndex, ClankerLaunch, IndexResult, LaunchFilter } from "./contract";
+import type { BlockRange, Checkpoint, ClankerIndex, ExcludedReceipt, ClankerLaunch, IndexResult, LaunchFilter } from "./contract";
 import { deployments, earliestDeploymentBlock } from "./events";
 
 const schema = `
@@ -39,6 +39,8 @@ const schema = `
   CREATE TABLE IF NOT EXISTS checkpoints(start INTEGER NOT NULL, end INTEGER PRIMARY KEY, hash TEXT NOT NULL) STRICT;
   CREATE TABLE IF NOT EXISTS coverage(start INTEGER PRIMARY KEY, end INTEGER NOT NULL UNIQUE) STRICT;
   CREATE TABLE IF NOT EXISTS failures(start INTEGER PRIMARY KEY, end INTEGER NOT NULL, reason TEXT NOT NULL, retryAt INTEGER NOT NULL) STRICT;
+  CREATE TABLE IF NOT EXISTS exclusions(transactionHash TEXT PRIMARY KEY, blockNumber INTEGER NOT NULL,
+    reason TEXT NOT NULL CHECK(reason IN ('NO_LAUNCH','BELOW_START'))) STRICT;
 `;
 
 const height = z.number().int().nonnegative();
@@ -56,6 +58,11 @@ function readLaunch(input: unknown): IndexResult<ClankerLaunch> {
   if (!deployment) return err({ code: "STORAGE" });
   return ok({ ...row, version: deployment.version, name: optional(row.name), symbol: optional(row.symbol),
     positionId: optional(row.positionId) });
+}
+
+function validExclusion({ transactionHash, blockNumber, reason }: ExcludedReceipt, fromBlock: number): boolean {
+  return hashSchema.safeParse(transactionHash).success && Number.isSafeInteger(blockNumber) && blockNumber >= 0 &&
+    (reason === "NO_LAUNCH" || blockNumber < fromBlock);
 }
 
 /** Rows below `fromBlock` (from an index opened with an earlier start block) stay in the file
@@ -235,6 +242,19 @@ function repository(db: DatabaseSync, fromBlock: number): ClankerIndex {
       if (checkpoint) cover(checkpoint);
       return ok(undefined);
     }),
+    exclude: receipts => write(() => {
+      const upsert = db.prepare(`INSERT INTO exclusions VALUES(?,?,?)
+        ON CONFLICT(transactionHash) DO UPDATE SET blockNumber=excluded.blockNumber,reason=excluded.reason`);
+      for (const receipt of receipts) {
+        if (!validExclusion(receipt, fromBlock)) return err({ code: "INVALID_QUERY" });
+        upsert.run(receipt.transactionHash.toLowerCase(), receipt.blockNumber, receipt.reason);
+      }
+      return ok(undefined);
+    }),
+    // A lowered start block brings BELOW_START receipts at or above it back into scope.
+    excluded: hashes => read(() => ok(new Set(db.prepare(`SELECT transactionHash FROM exclusions
+      WHERE transactionHash IN (SELECT value FROM json_each(?)) AND (reason='NO_LAUNCH' OR blockNumber<?)`)
+      .all(JSON.stringify(hashes.map(hash => hash.toLowerCase())), fromBlock).map(row => String(row.transactionHash))))),
     latest: () => read(() => {
       const last = db.prepare(`SELECT start,end,hash FROM (
         SELECT start,end,hash FROM checkpoints UNION ALL
@@ -248,6 +268,7 @@ function repository(db: DatabaseSync, fromBlock: number): ClankerIndex {
       db.prepare("DELETE FROM coverage WHERE start>=?").run(from);
       db.prepare("UPDATE coverage SET end=? WHERE end>=?").run(from-1,from);
       db.prepare("DELETE FROM failures WHERE end>=?").run(from);
+      db.prepare("DELETE FROM exclusions WHERE blockNumber>=?").run(from);
       db.exec("UPDATE state SET revision=revision+1,floor=revision+1");
       return ok(undefined);
     }),

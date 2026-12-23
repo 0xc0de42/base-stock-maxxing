@@ -152,7 +152,8 @@ test("receipts below the start block are dropped before their block headers are 
   const receipt = { ...log, logs: [log], status: "0x1" };
   const calls: Call[] = [];
   const rpc = baseRpc("http://127.0.0.1:1", recordingRpc(calls, receipt));
-  assert.deepEqual(await rpc.receiptBatch([token.transactionHash], token.blockNumber + 1), ok([]));
+  assert.deepEqual(await rpc.receiptBatch([token.transactionHash], token.blockNumber + 1), ok({ launches: [],
+    excluded: [{ transactionHash: token.transactionHash, blockNumber: token.blockNumber, reason: "BELOW_START" }] }));
   assert.deepEqual(calls.map(call => call.method), ["eth_getTransactionReceipt"]);
   calls.length = 0;
   // At or above the bound the batch reads the header and checks the launch against it.

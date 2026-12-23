@@ -22,6 +22,7 @@
     "nested-catalog.test",
     "nested-http.test",
     "nested-simulation.test",
+    "receipt-exclusions.test",
     "refresh.test",
     "registry.test",
     "route-discovery.test",
@@ -1341,6 +1342,27 @@
     {
       "file": "nested-simulation.test",
       "name": "simulation refuses caller-supplied RPC options and oversized creation",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "receipt-exclusions.test",
+      "name": "a hinted receipt below the start block is read once across cycles and reopening the catalog",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "receipt-exclusions.test",
+      "name": "in-scope launches still index beside a receipt without a launch, which is read once",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "receipt-exclusions.test",
+      "name": "transient receipt failures and receipts missing from the fork are retried on every hint",
       "nesting": 0,
       "skip": false,
       "todo": false
