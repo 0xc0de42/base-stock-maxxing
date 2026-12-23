@@ -1,7 +1,10 @@
 name: fusion-demo-indexed-stage
 services:
+  # Anvil never restarts on its own: after a crash or reboot it stays stopped with its
+  # exit evidence until an operator runs the manual staging-anvil.yml workflow.
+  # tests/ci/anvil-restart-guard.test.mts enforces this policy.
   anvil:
-    restart: unless-stopped
+    restart: "no"
   backend:
     restart: unless-stopped
     environment:

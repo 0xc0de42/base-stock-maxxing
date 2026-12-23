@@ -223,6 +223,35 @@ previous `anvil.env`, and a release's rendered `*.compose.json` files include
 the `anvil.env` contents. Both contain an upstream key, so these directories
 stay mode 0700 and are never uploaded.
 
+### No automatic Anvil restart
+
+Anvil never restarts automatically. `deploy/compose.stage.yaml` gives the anvil
+service `restart: "no"`; the backend, gateway and Caddy keep `unless-stopped`.
+After a crash, an OOM kill or a host reboot, Anvil stays stopped with its exit
+evidence (exit code, `OOMKilled` flag, finish time and logs) until an operator
+runs `staging-anvil.yml`. Staging is unavailable until then, because the backend,
+gateway and Caddy share Anvil's network namespace. The workflow's preflight
+still requires a running, healthy Anvil, so a stopped one needs the `recover`
+reason, which is not implemented yet.
+
+These host settings were applied on 23 December 2026, without restarting
+Anvil. The running Anvil container's policy was set to `no`
+(`docker update --restart=no`). Docker `live-restore` is on, so a daemon
+restart leaves containers running. The `docker.io` package is held, so a
+package upgrade cannot restart the daemon.
+
+`tests/ci/anvil-restart-guard.test.mts` fails if the rendered staging Compose
+configuration, with or without a release or restart override, gives Anvil any
+other policy. It also fails if a workflow, a `scripts/deploy` script or the
+Lightsail Terraform contains a command that stops, starts, restarts, recreates,
+removes or `up`s Anvil. The manual restart path (`staging-anvil.yml`,
+`staging-anvil.mts`, `staging-anvil-policy.mts`) is exempt. The test also
+catches a Compose command that names no service, and an `up` or `run` without
+`--no-deps`, which would start Anvil as a dependency. It also catches a stop of
+the Docker daemon or a reboot of the host or instance. The check is lexical, so
+it cannot resolve a target held in a variable. For those commands, the release
+and populate integration tests check the generated commands.
+
 ## Transaction and rollback evidence
 
 Each run/attempt owns `/opt/base-stock/deployment.active` and a unique
