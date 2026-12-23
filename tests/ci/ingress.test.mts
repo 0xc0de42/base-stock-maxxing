@@ -1,32 +1,17 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { readFileSync } from "node:fs";
 import { parseEnv } from "node:util";
 import { INGRESS_IMAGE, INGRESS_PORTS, VOLUMES, publicOrigin } from "../../scripts/deploy/staging-policy.mjs";
+import { renderStageCompose } from "./stage-compose.mjs";
 
 const ARCHIVE_SENTINEL = "https://archive.invalid/secret-sentinel";
 const composeEnv = parseEnv(readFileSync("deploy/env/stage/compose.env.example", "utf8"));
 const frontendEnv = parseEnv(readFileSync("deploy/env/stage/frontend.env.example", "utf8"));
 
-/** Renders the staging stack from a scratch copy, because the real env files live only on the host. */
 function stageConfig(environment: Record<string, string>) {
-  const root = mkdtempSync(join(tmpdir(), "fusion-ingress-"));
-  try {
-    mkdirSync(join(root, "env/stage"), { recursive: true });
-    for (const file of ["compose.yaml", "compose.stage.yaml", "compose.ingress.yaml", "Caddyfile"]) copyFileSync(join("deploy", file), join(root, file));
-    for (const role of ["backend", "gateway"]) copyFileSync(`deploy/env/stage/${role}.env.example`, join(root, `env/stage/${role}.env`));
-    writeFileSync(join(root, "env/stage/anvil.env"), readFileSync("deploy/env/stage/anvil.env.example", "utf8")
-      .replace(/^BASE_FORK_UPSTREAM_RPC_URL=.*$/m, "BASE_FORK_UPSTREAM_RPC_URL=" + ARCHIVE_SENTINEL));
-    const env = Object.entries(environment).map(([key, value]) => key + "=" + value).join("\n") + "\n";
-    writeFileSync(join(root, "compose.env"), env);
-    const result = spawnSync("docker", ["compose", "--project-name", "fusion-lightsail", "--env-file", join(root, "compose.env"),
-      ...["compose.yaml", "compose.stage.yaml", "compose.ingress.yaml"].flatMap(file => ["-f", join(root, file)]), "config", "--format", "json"],
-    { env: { PATH: process.env.PATH, HOME: process.env.HOME, APP_ENV: "stage" }, encoding: "utf8" });
-    return { status: result.status, stderr: result.stderr, config: result.status === 0 ? JSON.parse(result.stdout) : undefined };
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  const { status, stderr, stdout } = renderStageCompose(environment, { anvilUpstream: ARCHIVE_SENTINEL });
+  return { status, stderr, config: status === 0 ? JSON.parse(stdout) : undefined };
 }
 
 const stageCompose = { ...composeEnv, SPLIT_IMAGE: "fusion-release:test" } as Record<string, string>;
