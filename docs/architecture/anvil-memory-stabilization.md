@@ -8,28 +8,40 @@ Lightsail Tokyo: 2 vCPU, 4 GB nominal RAM (3.74 GiB usable), 80 GB SSD. CPU typi
 
 ## Proposed configuration
 
-| Setting | Observed current | Candidate |
-|---|---|---|
-| Anvil hard memory cap | Unlimited | 2 GiB |
-| Soft reservation | Not verified | 1.5 GiB |
-| Swap | Host disabled | Container memory+swap limit 2 GiB |
-| CPU | No bottleneck observed | No new limit |
-| Mining | Unknown | On-demand if indexing/time semantics permit |
-| Historical states | Unknown | 128 blocks initially |
-| Transaction block keeper | Unknown | 256 initially, subject to indexer catch-up needs |
-| Fork block | Unknown | Pin and retain same upstream fork |
-| RPC CU/s | Unknown | 330 if consistent with shared Alchemy budget |
-| Tracing | Unknown | Off unless required |
-| Checkpoint interval | Unknown | 900 seconds, subject to dump memory cost |
-| Checkpoint retention | Unknown | 24h rolling recovery copies, retain known-good deployment baseline |
-| RPC cache | Cache volume exists; purpose unverified | Persist upstream cache on SSD |
-| Recycling | One observed restart | Only if needed after profiling |
+Repository baseline verified on master at aeeee0a76c2fb1ec4b811676826440326d5a8481: deploy/env/stage/anvil.env.example, deploy/compose.yaml, deploy/compose.stage.yaml, scripts/demo/runtime.cts, scripts/demo/anvil-settings.cts, scripts/demo/base-anvil.cts and scripts/deploy/staging-anvil-env.mts. These establish intended configuration, not the effective environment of the running host.
 
-Compose candidate: mem_limit: 2g; mem_reservation: 1536m; memswap_limit: 2g; restart: unless-stopped (verify existing policy). Soft reservation is not a hard threshold. A hard cap protects the host but may cause container OOM. Validate installed Anvil CLI semantics, including pruning, state dumps and historical RPC compatibility; do not assume pruning bounds all caches or that disk dumps preserve full history.
+| Setting | Repository baseline / host evidence | Candidate |
+|---|---|---|
+| Anvil hard memory cap | Unlimited (host confirmed) | 2 GiB |
+| Soft reservation | Not configured in Compose | 1.5 GiB |
+| Swap | Host disabled | Container memory+swap limit 2 GiB |
+| CPU | No Compose limit; no bottleneck observed | Unchanged |
+| Binary | Base Anvil v1.5.1, checksum pinned | Unchanged |
+| Mining | No interval/no-mining flags; default automine | Unchanged |
+| Historical persistence | --preserve-historical-states enabled | Evaluate disabling only if restart/indexer requirements permit |
+| Max persisted states | 20000 | 128 candidate; validate semantics and history requirements |
+| Transaction block keeper | Not explicitly configured | 256 candidate if supported and compatible |
+| Fork block | Pinned from /demo/fork.json; actual number not inspected | Preserve existing pin |
+| RPC CU/s | 300; deployment policy enforces ceiling of 300 | 300 |
+| Tracing | No explicit tracing flags | Unchanged |
+| State path | /demo/chain/state.json | Unchanged |
+| Checkpoint interval | 3600 seconds | Keep 3600 initially; evaluate shorter interval only if dump peaks and recovery justify it |
+| Checkpoint retention | No rolling TTL in launcher | Evaluate 24h recovery copies; retain known-good baseline |
+| RPC cache | /cache, keyed by pin, origin and binary | Unchanged |
+| RPC serialization | Enabled; read concurrency 1, post-write delay 400 ms | Unchanged |
+| RPC timeout / retries / backoff | 4500 ms / 4 / 1000 ms | Unchanged |
+| Accounts | 20 | Unchanged |
+| RPC bind | Loopback, proxy 8545, internal 18567 | Unchanged |
+| Restart policy | unless-stopped in stage Compose; one host restart observed | Unchanged |
+| Stop grace | 120 seconds | Unchanged |
+
+Compose candidate: mem_limit: 2g; mem_reservation: 1536m; memswap_limit: 2g. The existing launcher already uses on-demand mining by default; do not add redundant flags. The 20,000 persisted-state setting is a real configured history limit, not a time budget. It is a primary suspect, not proof of the internal memory-growth mechanism. Distinguish disk-persisted history from in-memory history; verify Base Anvil v1.5.1 behavior before introducing --prune-history, which may conflict with existing historical persistence. Keep the current hourly dump cadence initially to avoid increasing serialization overhead. A hard cap protects the host but may cause container OOM.
+
+Backend, gateway and ingress share Anvil's network namespace. Recreating Anvil requires coordinated service recreation, not just backend RPC retries. Existing manual restart policy requires healthy backend preflight and verifies canonical checkpoint continuity; investigate unhealthy backend and ensure reduced retention remains compatible with that policy before deployment.
 
 ## Investigation before implementation
 
-- Capture installed version, effective arguments (redact RPC secrets), Compose source, mounts, restart policy and health checks.
+- Confirm live installed version, effective arguments (redact RPC secrets), Compose source, mounts, restart policy and health checks.
 - Measure process RSS, cgroup memory.stat/current/events, block height growth, RPC method rates, snapshot use, state/cache file sizes and dump-time peaks.
 - Inspect backend health output and logs; determine whether failure is caused by Anvil restart, indexer cursor mismatch or another issue.
 - Verify fork pin, persisted deployment addresses, chain ID and SQLite cursor consistency. Preserve known-good state and database before any restart.
