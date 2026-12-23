@@ -90,11 +90,12 @@ export function sanitizedLog(text: string, secrets: readonly string[]): string[]
 export interface ReattachTopology { anvil: Container; backend: Container; gateway: Container; ingress: Container }
 
 /**
- * Backend and gateway were created by the current release (or restart), so their Compose files are its files;
- * Caddy may come from an earlier restart. Everything is checked except the dependents' health, which is what
- * a detached namespace breaks.
+ * Backend and gateway were created by the current release or restart, so their Compose files are one of its
+ * accepted file sets: a release creates them from its rendered `candidate.compose.json`, a restart from its
+ * `deploy/` files. Caddy may come from an earlier restart. Everything is checked except the dependents' health,
+ * which is what a detached namespace breaks.
  */
-export function reattachTopology(containers: Container[], composeFiles: readonly string[]): Result<ReattachTopology, DeployError> {
+export function reattachTopology(containers: Container[], accepted: readonly (readonly string[])[]): Result<ReattachTopology, DeployError> {
   const one = (service: string) => containers.filter(container => container.service === service);
   const [anvil, ...extraAnvil] = one("anvil"), [backend, ...extraBackend] = one("backend"), [gateway, ...extraGateway] = one("gateway");
   const [ingress, ...extraIngress] = one("caddy");
@@ -115,7 +116,8 @@ export function reattachTopology(containers: Container[], composeFiles: readonly
     !has(backend, VOLUMES[1], "/var/lib/fusion", true) || !has(ingress, VOLUMES[3], "/data", true))
     return err({ code: "PERSISTENT_VOLUME_MAPPING_CHANGED" });
   if (![backend, gateway, ingress].every(container => imageId(container.imageId))) return err({ code: "INVALID_CONTAINER_INSPECTION" });
-  if ([backend, gateway].some(container => JSON.stringify(container.configFiles) !== JSON.stringify(composeFiles)) ||
+  const fromCurrent = (container: Container) => accepted.some(files => JSON.stringify(container.configFiles) === JSON.stringify(files));
+  if ([backend, gateway].some(container => !fromCurrent(container)) ||
     ingress.configFiles.length === 0 || ingress.configFiles.some(file => !configPath(file)))
     return err({ code: "RECOVER_CONFIGURATION_MISMATCH" });
   return ok({ anvil, backend, gateway, ingress });

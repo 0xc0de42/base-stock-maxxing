@@ -10,6 +10,7 @@ import type { Container } from "../../scripts/deploy/staging-policy.mjs";
 const code = (result: { kind: string; error?: { code: string } }) => result.kind === "error" ? result.error?.code : "ok";
 const CURRENT = fixture().before.current;
 const FILES = deployComposeFiles(CURRENT);
+const ACCEPTED = [FILES, [CURRENT + "/candidate.compose.json"]];
 
 /** Today's staging: fixed ingress, backend and gateway from the current release, all joined to Anvil by ID. */
 function serving(): Container[] {
@@ -17,7 +18,7 @@ function serving(): Container[] {
   return [anvil, { ...backend, configFiles: FILES }, { ...gateway, configFiles: FILES }, ingress];
 }
 function topology(containers = serving()): ReattachTopology {
-  const parsed = reattachTopology(containers, FILES);
+  const parsed = reattachTopology(containers, ACCEPTED);
   assert.equal(parsed.kind, "ok", code(parsed));
   if (parsed.kind !== "ok") throw new Error("unreachable");
   return parsed.value;
@@ -92,7 +93,7 @@ test("exit logs never carry the archive URL or key, in any encoding, and keep th
 });
 
 test("re-attachment needs a serving Anvil and the current release's fixed-ingress dependents", () => {
-  assert.equal(code(reattachTopology(serving(), FILES)), "ok");
+  assert.equal(code(reattachTopology(serving(), ACCEPTED)), "ok");
   const [anvil, backend, gateway, ingress] = serving();
   assert.ok(anvil && backend && gateway && ingress);
   const cases: Array<[Container[], string]> = [
@@ -106,9 +107,14 @@ test("re-attachment needs a serving Anvil and the current release's fixed-ingres
     [[anvil, backend, { ...gateway, configFiles: deployComposeFiles(CURRENT + "-older") }, ingress], "RECOVER_CONFIGURATION_MISMATCH"],
     [[anvil, backend, gateway, { ...ingress, configFiles: ["/tmp/compose.yaml"] }], "RECOVER_CONFIGURATION_MISMATCH"],
   ];
-  for (const [containers, expected] of cases) assert.equal(code(reattachTopology(containers, FILES)), expected, expected);
+  for (const [containers, expected] of cases) assert.equal(code(reattachTopology(containers, ACCEPTED)), expected, expected);
   // Caddy may come from an earlier restart; unhealthy dependents are what recover repairs.
-  assert.equal(code(reattachTopology([anvil, { ...backend, health: "unhealthy" }, gateway, { ...ingress, running: false }], FILES)), "ok");
+  assert.equal(code(reattachTopology([anvil, { ...backend, health: "unhealthy" }, gateway, { ...ingress, running: false }], ACCEPTED)), "ok");
+  // A release creates backend and gateway from its rendered candidate file (the live staging state).
+  const rendered = [CURRENT + "/candidate.compose.json"];
+  assert.equal(code(reattachTopology([anvil, { ...backend, configFiles: rendered }, { ...gateway, configFiles: rendered }, ingress], ACCEPTED)), "ok");
+  assert.equal(code(reattachTopology([anvil, { ...backend, configFiles: [CURRENT + "-older/candidate.compose.json"] }, gateway, ingress], ACCEPTED)),
+    "RECOVER_CONFIGURATION_MISMATCH");
 });
 
 test("namespace inodes tell detached dependents apart although all show container:<anvil id>", () => {
