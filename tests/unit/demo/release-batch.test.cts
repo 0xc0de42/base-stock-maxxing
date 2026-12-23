@@ -233,7 +233,7 @@ test("a batch runs each phase once per SHA and a rerun resumes without duplicati
     assert.equal(topUps, 1);
     assert.equal(calls.length, 3);
     assert.match(calls[0], new RegExp("^node_modules/.cache/fusion-demo/bot.cjs --run --seed --batch " + sha +
-      " --since 100 --state " + join(root, "batches", sha, "population") + " --history 96 --images "));
+      " --since 100 --state " + join(root, "batches", sha, "population") + " --history 96 --live-count 0 --images "));
     assert.equal(calls[1], "curated.cjs preflight --batch " + sha + " --originals 96");
     assert.equal(calls[2], "curated.cjs seed --batch " + sha + " --originals 96");
     assert.equal(existsSync(batchPaths(root, sha).lock), false, "the lock is released after a failure");
