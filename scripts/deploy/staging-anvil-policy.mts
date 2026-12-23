@@ -7,7 +7,8 @@ import type { PublicRuntime } from "../../packages/fusion-read/src/publicRuntime
 import { HOST_ROOT, VOLUMES, externalVolumes, imageId, revision, transactionId,
   type Container, type DeployError, type JsonObject } from "./staging-policy.mjs";
 
-export const RESTART_REASONS = ["upstream", "config", "version"] as const;
+/** `recover` starts a stopped Anvil or re-attaches detached dependents; staging-anvil-recover-policy.mts decides which. */
+export const RESTART_REASONS = ["upstream", "config", "version", "recover"] as const;
 export type RestartReason = typeof RESTART_REASONS[number];
 /** Matches stop_grace_period in deploy/compose.yaml: Anvil writes its state file on SIGTERM. */
 export const ANVIL_STOP_GRACE_SECONDS = 120;
@@ -48,13 +49,29 @@ export interface RestartTopology { anvil: Container; backend: Container; gateway
  * Quick Tunnel connectors, no published ports), because the restart is what installs the fixed ingress.
  */
 export function restartTopology(containers: Container[]): Result<RestartTopology, DeployError> {
+  return topologyOf(containers, "serving");
+}
+
+/** The same shape with Anvil stopped (reason `recover`): its dependents may be in any state, they are replaced. */
+export function stoppedTopology(containers: Container[]): Result<RestartTopology, DeployError> {
+  return topologyOf(containers, "anvil-stopped");
+}
+
+function topologyOf(containers: Container[], origin: RestartOrigin): Result<RestartTopology, DeployError> {
   const one = (service: string) => containers.filter(container => container.service === service);
   const [anvil, ...extraAnvil] = one("anvil"), [backend, ...extraBackend] = one("backend"), [gateway, ...extraGateway] = one("gateway");
   const caddies = one("caddy");
   if (!anvil || !backend || !gateway || extraAnvil.length || extraBackend.length || extraGateway.length || caddies.length > 1)
     return err({ code: "AMBIGUOUS_STAGING_CONTAINERS" });
-  if (!anvil.running || anvil.health !== "healthy" || !backend.running || backend.health !== "healthy" || !gateway.running)
-    return err({ code: "STAGING_CONTAINERS_UNHEALTHY" });
+  switch (origin) {
+    case "serving":
+      if (!anvil.running || anvil.health !== "healthy" || !backend.running || backend.health !== "healthy" || !gateway.running)
+        return err({ code: "STAGING_CONTAINERS_UNHEALTHY" });
+      break;
+    case "anvil-stopped":
+      if (anvil.running) return err({ code: "ANVIL_NOT_STOPPED" });
+      break;
+  }
   const others = containers.filter(container => !["anvil", "backend", "gateway", "caddy"].includes(container.service));
   const retired = others.filter(container => container.imageRef === RETIRED_TUNNEL_IMAGE);
   if (others.some(container => container.running && container.imageRef !== RETIRED_TUNNEL_IMAGE)) return err({ code: "UNREVIEWED_STAGING_CONTAINER" });
@@ -72,8 +89,11 @@ export function restartTopology(containers: Container[]): Result<RestartTopology
 }
 
 export type StopStep = { service: string; id: string; graceSeconds: number };
+/** Whether the restart begins from a serving runtime or from a stopped Anvil (reason `recover`). */
+export type RestartOrigin = "serving" | "anvil-stopped";
 export interface RestartPlan {
   reason: RestartReason;
+  origin: RestartOrigin;
   /** Image IDs the restarted services run; application images never change in a restart. */
   images: { anvil: string; backend: string; gateway: string };
   /** In order: public ingress, then the applications, so the chain is quiet before Anvil stops. */
@@ -87,24 +107,38 @@ export interface RestartPlan {
   changes: { anvilImage: boolean; anvilBinary: boolean; anvilEnv: boolean };
 }
 
+/**
+ * What Anvil runs. A running Anvil is hashed inside its container. A stopped one has no observable binary
+ * (it is a bind mount of the host file, re-resolved on start), so only "the host file is unchanged since
+ * that container last started" can be established (staging-anvil-recover-policy.mts, stoppedBinary).
+ */
+export type AnvilBinary = { kind: "running"; sha256: string } | { kind: "stopped"; unchangedSinceStart: boolean };
+
 export interface PlanInput {
   reason: RestartReason;
   topology: RestartTopology;
   hostBinarySha256: string;
-  runningBinarySha256: string;
+  anvilBinary: AnvilBinary;
   currentEnvSha256: string;
   nextEnvSha256: string;
 }
 
-/** Each reason must explain the restart: an Anvil version change is never a side effect of an upstream or config restart. */
+/** Each reason must explain the restart: an Anvil version change is never a side effect of an upstream, config or recover restart. */
 export function planRestart(input: PlanInput): Result<RestartPlan, DeployError> {
-  const { topology } = input;
-  if (![input.hostBinarySha256, input.runningBinarySha256, input.currentEnvSha256, input.nextEnvSha256].every(value => /^[a-f0-9]{64}$/.test(value)))
+  const { topology, anvilBinary: binary } = input;
+  if (![input.hostBinarySha256, input.currentEnvSha256, input.nextEnvSha256, ...(binary.kind === "running" ? [binary.sha256] : [])]
+    .every(value => /^[a-f0-9]{64}$/.test(value)))
     return err({ code: "INVALID_RESTART_IDENTITY" });
   const anvilImage = input.reason === "version" ? topology.backend.imageId : topology.anvil.imageId;
-  const changes = { anvilImage: anvilImage !== topology.anvil.imageId, anvilBinary: input.hostBinarySha256 !== input.runningBinarySha256,
+  const changes = { anvilImage: anvilImage !== topology.anvil.imageId,
+    anvilBinary: binary.kind === "running" ? input.hostBinarySha256 !== binary.sha256 : !binary.unchangedSinceStart,
     anvilEnv: input.currentEnvSha256 !== input.nextEnvSha256 };
+  // Only `recover` starts from a stopped Anvil; the other reasons need the serving runtime they compare against.
+  if ((input.reason === "recover") !== (binary.kind === "stopped")) return err({ code: "RESTART_REASON_NOT_APPLICABLE" });
   switch (input.reason) {
+    case "recover":
+      if (changes.anvilBinary) return err({ code: "UNREVIEWED_ANVIL_VERSION_CHANGE" });
+      break;
     case "version":
       if (!changes.anvilImage && !changes.anvilBinary) return err({ code: "RESTART_REASON_NOT_APPLICABLE" });
       break;
@@ -123,6 +157,7 @@ export function planRestart(input: PlanInput): Result<RestartPlan, DeployError> 
   const retired = topology.retired.map(container => container.id);
   return ok({
     reason: input.reason,
+    origin: binary.kind === "running" ? "serving" : "anvil-stopped",
     images: { anvil: anvilImage, backend: topology.backend.imageId, gateway: topology.gateway.imageId },
     quiesce,
     anvil: step(topology.anvil, ANVIL_STOP_GRACE_SECONDS),
@@ -224,18 +259,21 @@ export type Recovery =
   | { kind: "none" }
   | { kind: "retire" }
   | { kind: "resume-previous"; restoreEnv: boolean }
+  | { kind: "leave-stopped"; restoreEnv: boolean }
   | { kind: "manual" };
 
 /**
  * What a failed restart may undo automatically. Until the new containers are created, the stopped originals
  * still exist and can be started again (with the previous anvil.env). After that, an operator decides.
+ * From a stopped Anvil there is nothing serving to resume: the originals stay stopped, as they were found.
  */
-export function recoveryFor(phase: RestartPhase): Recovery {
+export function recoveryFor(phase: RestartPhase, origin: RestartOrigin): Recovery {
+  const undo = (restoreEnv: boolean): Recovery => origin === "serving" ? { kind: "resume-previous", restoreEnv } : { kind: "leave-stopped", restoreEnv };
   switch (phase) {
     case "committed": case "restored": return { kind: "none" };
     case "preparing": case "prepared": return { kind: "retire" };
-    case "stopping": case "stopped": case "backed-up": return { kind: "resume-previous", restoreEnv: false };
-    case "configured": return { kind: "resume-previous", restoreEnv: true };
+    case "stopping": case "stopped": case "backed-up": return undo(false);
+    case "configured": return undo(true);
     case "starting": case "started": case "failed": return { kind: "manual" };
   }
 }

@@ -8,7 +8,7 @@ import { ORIGINS, fixture } from "../ci/staging-fixture.mjs";
 import { parseUpstream, renderAnvilEnv } from "../../scripts/deploy/staging-anvil-env.mjs";
 import { RETIRED_TUNNEL_IMAGE, restartDirectory, type RestartReason } from "../../scripts/deploy/staging-anvil-policy.mjs";
 import { SOURCE_FILES, restartAnvil, type RestartRequest } from "../../scripts/deploy/staging-anvil.mjs";
-import type { Host } from "../../scripts/deploy/staging-host.mjs";
+import { deployComposeFiles, type Host } from "../../scripts/deploy/staging-host.mjs";
 import { COMPOSE_PROJECT, INGRESS_IMAGE, INGRESS_PORTS, VERCEL_PROJECT, VERCEL_TEAM, type Container } from "../../scripts/deploy/staging-policy.mjs";
 
 /** Synthetic key: shaped like an Alchemy key, never a real one. */
@@ -27,22 +27,35 @@ function request(reason: RestartReason = "upstream"): RestartRequest {
 
 type Overrides = Partial<Record<string, (body: string) => ReturnType<Host> | undefined>>;
 type Command = { operation: string; body: string; input?: string };
+/** serving: the pre-cutover runtime of the existing reasons. stopped: Anvil OOM-killed, fixed ingress. detached:
+ * Anvil serving again, backend, gateway and Caddy left in the namespace of its previous process. */
+type Scenario = "serving" | "stopped" | "detached";
+const ANVIL = "a".repeat(64);
+const EXIT_LOGS = `Starting local chain 31337 from Base block 1; RPC port 8545.\nError: fork https://base-mainnet.g.alchemy.com/v2/${KEY} timed out\n` +
+  `retrying ${KEY}\nKilled\n`;
 
-function fakeHost(t: test.TestContext, overrides: Overrides = {}) {
+function fakeHost(t: test.TestContext, overrides: Overrides = {}, scenario: Scenario = "serving") {
   const plan = fixture();
   const directory = restartDirectory({ sha: "4".repeat(40), transaction: "77-1" });
   const commands: Command[] = [];
   const output: string[] = [];
-  let phase = "absent", stage: "old" | "anvil" | "all" = "old";
-  const { anvil, backend, gateway } = plan.before.containers;
+  let phase = "absent", stage: "old" | "anvil" | "all" | "reattached" = "old";
+  const { anvil, backend, gateway, ingress } = plan.before.containers;
   const tunnel = (digit: string): Container => ({ ...gateway, id: digit.repeat(64), service: "tunnel-" + digit, imageRef: RETIRED_TUNNEL_IMAGE, environment: [] });
-  const oldContainers: Container[] = [{ ...anvil, ports: [] }, backend, gateway, tunnel("e"), tunnel("9")];
+  const currentFiles = deployComposeFiles(plan.before.current);
+  const oldContainers: Container[] = scenario === "serving" ? [{ ...anvil, ports: [] }, backend, gateway, tunnel("e"), tunnel("9")]
+    : [scenario === "stopped" ? { ...anvil, running: false, health: "unhealthy" } : anvil,
+      { ...backend, configFiles: currentFiles }, { ...gateway, configFiles: currentFiles }, ingress];
   const files = ["compose.yaml", "compose.stage.yaml", "compose.ingress.yaml", "release.override.json"].map(file => `${directory}/deploy/${file}`);
   const fresh = (container: Container, id: string): Container => ({ ...container, id, configFiles: files, startedAt: "2026-12-22T00:00:00.000000000Z",
     networkMode: container.service === "anvil" ? container.networkMode : "container:" + "1".repeat(64) });
   const newAnvil = { ...fresh(anvil, "1".repeat(64)), ports: INGRESS_PORTS.map(binding => ({ ...binding })) };
-  const newContainers = (): Container[] => stage === "anvil" ? [newAnvil] :
-    [newAnvil, fresh(backend, "2".repeat(64)), fresh(gateway, "3".repeat(64)), fresh({ ...plan.before.containers.ingress }, "5".repeat(64))];
+  // Re-attached dependents: new containers from the current release's files, joined to the unchanged Anvil.
+  const reattached = (container: Container, id: string): Container => ({ ...container, id, configFiles: container.service === "caddy" ? container.configFiles : currentFiles,
+    startedAt: "2026-12-23T00:00:00.000000000Z" });
+  const newContainers = (): Container[] => stage === "anvil" ? [newAnvil] : stage === "reattached"
+    ? [anvil, reattached(backend, "2".repeat(64)), reattached(gateway, "3".repeat(64)), reattached(ingress, "5".repeat(64))]
+    : [newAnvil, fresh(backend, "2".repeat(64)), fresh(gateway, "3".repeat(64)), fresh({ ...plan.before.containers.ingress }, "5".repeat(64))];
   const inspect = (container: Container) => JSON.stringify({ ...container, project: COMPOSE_PROJECT, configFiles: container.configFiles.join(","),
     ports: container.ports.map(binding => ({ port: binding.port, binding: { HostIp: binding.hostIp, HostPort: binding.hostPort } })),
     mounts: container.mounts.map(mount => ({ Type: mount.type, Name: mount.name, Destination: mount.destination, RW: mount.writable })) });
@@ -71,10 +84,22 @@ function fakeHost(t: test.TestContext, overrides: Overrides = {}) {
       case "stop-anvil": return ok("false 0 false\n");
       case "install-anvil-env": return ok(sha256(input ?? "") + "\n");
       case "start-anvil": stage = "anvil"; return ok("");
-      case "start-services": stage = "all"; return ok("");
+      case "start-services": case "start-ingress": stage = "all"; return ok("");
       case "restart-phase": return ok(phase + "\n");
+      case "anvil-exit-state": return ok(JSON.stringify({ status: "exited", running: false, exitCode: 137, oomKilled: true, error: "",
+        startedAt: anvil.startedAt, finishedAt: "2026-12-23T03:04:05.123456789Z", restartCount: 0, binarySources: ["/opt/base-stock/bin/anvil", null] }) + "\n");
+      case "anvil-exit-logs": return ok(EXIT_LOGS);
+      // A day before the stopped Anvil last started.
+      case "stopped-anvil-binary": return ok(String(Math.floor(Date.parse(anvil.startedAt) / 1000) - 86_400) + "\n");
+      case "reattach-identity": return ok(plan.before.current + "\n");
+      case "dependent-namespaces": {
+        const ids = [...body.matchAll(/'([a-f0-9]{64})'/g)].map(match => match[1]);
+        return ok(ids.map(id => `${id} net:[${id === ANVIL || stage === "reattached" ? "4026532001" : "4026531840"}]`).join("\n") + "\n");
+      }
+      case "reattach-dependents": stage = "reattached"; return ok("");
       case "begin-restart": case "upload-compose": case "prepare-restart": case "quiesce-runtime": case "backup-anvil-state":
-      case "commit-restart": case "resume-previous-runtime": case "retire-restart": case "mark-restart-failed": return ok("");
+      case "commit-restart": case "resume-previous-runtime": case "retire-restart": case "mark-restart-failed":
+      case "confirm-anvil-stopped": case "start-applications": case "leave-runtime-stopped": case "begin-reattach": case "commit-reattach": return ok("");
       default: return err({ code: "UNEXPECTED_TEST_OPERATION", operation });
     }
   };
@@ -202,4 +227,140 @@ test("an unreviewed container or a reason that explains nothing stops the restar
   for (const operations of [fake.operations(), config.operations()])
     assert.deepEqual(operations.filter(operation => !["host-identity", "inspect-containers", "running-anvil-binary", "frontend-bindings",
       "gateway-bindings", "ingress-bindings", "runtime-proof", "anvil-state", "backup-space"].includes(operation)), []);
+});
+
+const READ_ONLY = ["host-identity", "inspect-containers", "running-anvil-binary", "frontend-bindings", "gateway-bindings", "ingress-bindings",
+  "runtime-proof", "anvil-state", "backup-space", "anvil-exit-state", "anvil-exit-logs", "stopped-anvil-binary", "reattach-identity", "dependent-namespaces"];
+const anvilLifecycle = new RegExp(`docker (?:stop|start|restart|kill|rm|update)[^\\n]*'${ANVIL}'|up -d[^\\n]* anvil\\n`);
+const evidence = (output: string[]) => output.map(line => JSON.parse(line) as Record<string, unknown>).find(line => line.step === "anvil-exit");
+
+test("recover from an OOM-killed Anvil records sanitized exit evidence first, then restarts it without stopping it", async t => {
+  const fake = fakeHost(t, {}, "stopped");
+  const result = await restartAnvil(fake.host, request("recover"));
+  assert.deepEqual(result, ok(undefined));
+  assert.equal(fake.phase(), "committed");
+  const operations = fake.operations();
+  // The evidence is read right after the container list, before any other check or mutation.
+  assert.deepEqual(operations.slice(0, 3), ["inspect-containers", "anvil-exit-state", "anvil-exit-logs"]);
+  const recorded = evidence(fake.output);
+  assert.ok(recorded, fake.output.join("\n"));
+  assert.deepEqual({ ...recorded, logs: undefined }, { check: "staging-anvil-restart", step: "anvil-exit", status: "recorded", anvil: ANVIL,
+    containerStatus: "exited", exitCode: 137, oomKilled: true, startedAt: fixture().before.containers.anvil.startedAt,
+    finishedAt: "2026-12-23T03:04:05.123456789Z", restartCount: 0, error: "", logs: undefined });
+  assert.deepEqual(recorded.logs, ["Starting local chain 31337 from Base block 1; RPC port 8545.", "Error: fork [REDACTED] timed out",
+    "retrying [REDACTED]", "Killed"]);
+  for (const line of fake.output) assert.doesNotMatch(line, new RegExp(KEY + "|alchemy\\.com/v2/[^<]"));
+  assert.match(fake.body("anvil-exit-logs"), /docker logs --tail 200 'a{64}' 2>&1 \| sed -E/);
+  const order = ["begin-restart", "prepare-restart", "quiesce-runtime", "confirm-anvil-stopped", "backup-anvil-state", "install-anvil-env",
+    "start-anvil", "start-applications", "start-ingress", "commit-restart"];
+  assert.deepEqual(operations.filter(operation => order.includes(operation) || operation === "stop-anvil" || operation === "start-services"), order);
+  // The stopped Anvil is never stopped, probed or hashed through docker exec; its binary age is read on the host.
+  assert.equal(operations.includes("running-anvil-binary"), false);
+  assert.ok(operations.indexOf("stopped-anvil-binary") < operations.indexOf("begin-restart"));
+  assert.ok(operations.indexOf("anvil-state") > operations.indexOf("start-applications"));
+  assert.ok(operations.indexOf("anvil-state") < operations.indexOf("start-ingress"));
+  assert.doesNotMatch(fake.body("quiesce-runtime"), new RegExp(ANVIL));
+  assert.match(fake.body("quiesce-runtime"), new RegExp(`--time 30 '${"d".repeat(64)}'[\\s\\S]*--time 90 '${"c".repeat(64)}'[\\s\\S]*--time 90 '${"b".repeat(64)}'`));
+  assert.match(fake.body("confirm-anvil-stopped"), new RegExp(`\\{\\{\\.State\\.Running\\}\\}' '${ANVIL}'\\)" = false`));
+  const anvil = fake.body("start-anvil");
+  for (const id of ["b", "c", "d"].map(digit => digit.repeat(64))) assert.ok(anvil.indexOf(`docker rm '${id}'`) < anvil.indexOf(" up -d "), anvil);
+  assert.doesNotMatch(anvil, new RegExp(`docker rm '${ANVIL}'`));
+  assert.match(anvil, /--force-recreate --wait --wait-timeout 600 anvil\n/);
+  const applications = fake.body("start-applications");
+  assert.ok(applications.search(/up -d [^\n]* backend\n/) < applications.search(/up -d [^\n]* gateway\n/));
+  assert.doesNotMatch(applications, /up -d [^\n]* (?:anvil|caddy)\n/);
+  assert.match(fake.body("start-ingress"), /up -d [^\n]* caddy\n/);
+  assert.doesNotMatch(fake.body("start-ingress"), /up -d [^\n]* (?:anvil|backend|gateway)\n/);
+  assert.match(fake.body("begin-restart"), /printf '%s\\n' 'recover' > '[^']*\/reason'/);
+  for (const command of fake.commands) assert.doesNotMatch(command.body, / down\b|volume rm|bootstrap|populate|docker build|docker stop[^\n]*'a{64}'/, command.operation);
+});
+
+test("recover from a crashed Anvil whose binary was replaced after its start is refused after the evidence, before any mutation", async t => {
+  const fake = fakeHost(t, {
+    "anvil-exit-state": () => Promise.resolve(ok(JSON.stringify({ status: "exited", running: false, exitCode: 1, oomKilled: false, error: "",
+      startedAt: "2026-12-21T00:00:00.000000000Z", finishedAt: "2026-12-23T03:04:05Z", restartCount: 0, binarySources: ["/opt/base-stock/bin/anvil", null] }))),
+    "stopped-anvil-binary": () => Promise.resolve(ok(String(Math.floor(Date.parse("2026-12-22T00:00:00Z") / 1000)))),
+  }, "stopped");
+  assert.deepEqual(await restartAnvil(fake.host, request("recover")), err({ code: "UNREVIEWED_ANVIL_VERSION_CHANGE" }));
+  const recorded = evidence(fake.output);
+  assert.equal(recorded?.exitCode, 1);
+  assert.equal(recorded?.oomKilled, false);
+  assert.deepEqual(fake.operations().filter(operation => !READ_ONLY.includes(operation)), []);
+});
+
+test("a recover restart that fails before new containers exist leaves the runtime stopped and restores anvil.env", async t => {
+  const fake = fakeHost(t, { "install-anvil-env": () => Promise.resolve(ok("0".repeat(64) + "\n")) }, "stopped");
+  assert.deepEqual(await restartAnvil(fake.host, request("recover")), err({ code: "ANVIL_ENV_INSTALL_MISMATCH" }));
+  const left = fake.body("leave-runtime-stopped");
+  assert.match(left, /cp -p '\/opt\/base-stock\/backups\/anvil-77-1\/anvil\.env'/);
+  assert.match(left, /rm -f '\/opt\/base-stock\/deployment\.active'/);
+  assert.doesNotMatch(left, /docker start/);
+  assert.equal(fake.operations().includes("resume-previous-runtime"), false);
+  assert.equal(fake.phase(), "restored");
+});
+
+test("recover re-attaches detached dependents from the current release and never stops, starts or recreates Anvil", async t => {
+  const fake = fakeHost(t, {}, "detached");
+  assert.deepEqual(await restartAnvil(fake.host, request("recover")), ok(undefined));
+  assert.equal(fake.phase(), "committed");
+  const operations = fake.operations();
+  const order = ["begin-reattach", "reattach-dependents", "commit-reattach"];
+  assert.deepEqual(operations.filter(operation => !READ_ONLY.includes(operation)), order);
+  assert.ok(operations.indexOf("dependent-namespaces") < operations.indexOf("begin-reattach"));
+  assert.ok(operations.lastIndexOf("dependent-namespaces") > operations.indexOf("reattach-dependents"));
+  for (const command of fake.commands) assert.doesNotMatch(command.body, anvilLifecycle, command.operation);
+  for (const command of fake.commands) assert.doesNotMatch(command.body, /docker (?:stop|rm|start|restart|kill)\b| down\b|anvil\.env/, command.operation);
+  assert.match(fake.body("dependent-namespaces"), /readlink "\/proc\/\$pid\/ns\/net"/);
+  const reattach = fake.body("reattach-dependents");
+  const current = fixture().before.current;
+  const ups = [...reattach.matchAll(/up -d --no-deps --no-build --pull never --force-recreate (?:--wait --wait-timeout 600 )?(\w+)\n/g)].map(match => match[1]);
+  assert.deepEqual(ups, ["backend", "gateway", "caddy"]);
+  for (const file of deployComposeFiles(current)) assert.ok(reattach.includes(`-f '${file}'`), file);
+  const guard = `= '${ANVIL} ${fixture().before.containers.anvil.startedAt} 0 true'`;
+  assert.ok(reattach.indexOf(guard) < reattach.indexOf(" up -d ") && reattach.lastIndexOf(guard) > reattach.lastIndexOf(" up -d "), reattach);
+  assert.ok(fake.body("begin-reattach").includes(guard) && fake.body("commit-reattach").includes(guard));
+  // No new configuration: the release pointer stays, the lease is released.
+  assert.doesNotMatch(fake.body("commit-reattach"), /ln -s|mv -Tf/);
+  assert.match(fake.body("commit-reattach"), /rm -f '\/opt\/base-stock\/deployment\.active'/);
+  assert.deepEqual(fake.commands.filter(command => command.input?.includes(KEY)), []);
+  const planned = fake.output.map(line => JSON.parse(line) as Record<string, unknown>).find(line => line.step === "plan");
+  assert.deepEqual(planned?.detached, ["backend", "gateway", "caddy"].map((service, index) => ({ service, id: "bcd"[index]?.repeat(64), cause: "other-namespace" })));
+});
+
+test("a re-attachment that finds Anvil restarted fails loudly and keeps the lease for an operator", async t => {
+  let reattached = false;
+  const fake = fakeHost(t, {
+    "reattach-dependents": () => { reattached = true; return undefined; },
+    "inspect-containers": () => {
+      if (!reattached) return undefined;
+      const { anvil, backend, gateway, ingress } = fixture().before.containers;
+      const files = deployComposeFiles(fixture().before.current);
+      const inspect = (container: Container) => JSON.stringify({ ...container, project: COMPOSE_PROJECT, configFiles: container.configFiles.join(","),
+        ports: container.ports.map(binding => ({ port: binding.port, binding: { HostIp: binding.hostIp, HostPort: binding.hostPort } })),
+        mounts: container.mounts.map(mount => ({ Type: mount.type, Name: mount.name, Destination: mount.destination, RW: mount.writable })) });
+      return Promise.resolve(ok([{ ...anvil, startedAt: "2026-12-23T01:00:00.000000000Z" }, { ...backend, id: "2".repeat(64), configFiles: files },
+        { ...gateway, id: "3".repeat(64), configFiles: files }, { ...ingress, id: "5".repeat(64) }].map(inspect).join("\n")));
+    },
+  }, "detached");
+  assert.deepEqual(await restartAnvil(fake.host, request("recover")), err({ code: "ANVIL_CHANGED_DURING_RECOVERY" }));
+  assert.equal(fake.phase(), "failed");
+  assert.equal(fake.operations().includes("commit-reattach"), false);
+  assert.doesNotMatch(fake.body("mark-restart-failed"), /rm -f/);
+  assert.ok(fake.output.some(line => line.includes("ANVIL_CHANGED_DURING_RECOVERY")));
+  assert.ok(fake.output.some(line => line.includes("manual-recovery-required")));
+});
+
+test("recover refuses a healthy attached runtime and a running unhealthy Anvil before any mutation", async t => {
+  const healthy = fakeHost(t, { "dependent-namespaces": body => Promise.resolve(ok([...body.matchAll(/'([a-f0-9]{64})'/g)]
+    .map(match => `${match[1]} net:[4026532001]`).join("\n"))) }, "detached");
+  assert.deepEqual(await restartAnvil(healthy.host, request("recover")), err({ code: "RECOVER_NOT_NEEDED" }));
+  const plan = fixture();
+  const unhealthy = fakeHost(t, { "inspect-containers": () => Promise.resolve(ok(JSON.stringify({ ...plan.before.containers.anvil, health: "unhealthy",
+    project: COMPOSE_PROJECT, configFiles: plan.before.containers.anvil.configFiles.join(","),
+    ports: [], mounts: [] }))) }, "detached");
+  assert.deepEqual(await restartAnvil(unhealthy.host, request("recover")), err({ code: "RECOVER_ANVIL_UNHEALTHY" }));
+  for (const fake of [healthy, unhealthy]) {
+    assert.deepEqual(fake.operations().filter(operation => !READ_ONLY.includes(operation)), []);
+    for (const command of fake.commands) assert.doesNotMatch(command.body, anvilLifecycle, command.operation);
+  }
 });

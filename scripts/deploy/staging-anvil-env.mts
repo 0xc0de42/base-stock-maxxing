@@ -83,6 +83,14 @@ export function renderAnvilEnv(template: string, upstream: UpstreamUrl): Result<
   return ok({ secretContents: render(upstream.reveal()), redacted: render(upstream.display) });
 }
 
+/** The upstream URL and its key inside a rendered anvil.env: values that must never reach logs or evidence. */
+export function upstreamSecrets(env: AnvilEnv): string[] {
+  const line = env.secretContents.split("\n").find(item => item.startsWith(UPSTREAM_KEY + "="));
+  const url = line?.slice(UPSTREAM_KEY.length + 1) ?? "";
+  const key = URL.parse(url)?.pathname.split("/")[2] ?? "";
+  return [url, key].filter(Boolean);
+}
+
 /**
  * Host command that installs anvil.env from stdin: the secret never appears in argv, the file is created
  * 0600 next to its destination and atomically replaces it. Run it only from the manual Anvil restart workflow.
