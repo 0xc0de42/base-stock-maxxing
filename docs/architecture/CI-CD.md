@@ -251,8 +251,11 @@ or relaxing the normal route identity checks.
 
 The static preview tooling builds on GitHub and checks desktop/mobile behavior
 before publication. It accepts only static assets and verifies the deployed
-bytes against the build manifest. The existing public Google Fonts dependency
-is retained; application API, RPC and wallet traffic is forbidden. Publication
+bytes against the build manifest. The published preview keeps the public Google
+Fonts dependency. The browser check answers the Google Fonts stylesheet with an
+empty one and blocks every other external request, so it never depends on
+Google and its screenshots use fallback fonts. Application API, RPC and wallet
+traffic is forbidden. Publication
 checks the still-open PR's tested merge revision and source head and leaves the
 staging alias alone. The user-approved, bounded UI integration displays a
 sample-data notice and disables wallet, network, launch and transaction
