@@ -6,95 +6,88 @@ authorized by this document. Replace it with architecture notes
 
 ## Goal
 
-Keep the staging fork available on the existing Lightsail host: `rpc-stg` and
-`api-stg` should survive an Anvil crash or restart and recover without an
-operator. No instance upgrade; the fault is in software, not capacity.
+Keep the staging fork running on the existing Lightsail host without
+restarting Anvil: remove what makes it grow, and deploy every change through
+normal releases. No instance upgrade; the fault is in software, not capacity.
 
 ## What failed (2026-12-23)
 
 | # | Problem | Cause |
 |---|---|---|
-| 1 | Anvil OOM-killed at 3.2 GiB | Anvil keeps every upstream block and receipt it fetches in memory (~100–280 KiB per historical block, measured). The Clanker history worker scans pre-pin history through it. |
+| 1 | Anvil OOM-killed at 3.2 GiB | Anvil keeps every upstream block and receipt it fetches in memory (~100–280 KiB per historical block, measured). The backend's Clanker history worker scans pre-pin history through it. |
 | 2 | Full outage after Docker restarted Anvil | Backend, gateway and Caddy join Anvil's network namespace and kept the dead one. |
 
-## Components
+Removing cause 1 removes the reason Anvil restarted, so cause 2 is not
+addressed structurally (see "Accepted risk").
 
-| # | Component | Where | Role |
+## Design: a history proxy beside Anvil
+
+| # | Component | Where | Change |
 |---|---|---|---|
-| 1 | Anvil | Anvil container, `127.0.0.1:18567` | The fork. Fetches missing upstream data from the archive, limited by `--compute-units-per-second`. |
-| 2 | RPC proxy | `scripts/demo/local-rpc.cts`, same container, `127.0.0.1:8545` | Front door for backend and gateway. Today it only serializes requests to Anvil; this plan teaches it to answer pre-pin history from the archive. |
-| 3 | Archive | Alchemy Base mainnet, URL from `STAGING_BASE_FORK_UPSTREAM_RPC_URL` | Upstream history. The URL is only present in the Anvil container. |
-| 4 | Backend, gateway, Caddy | Their own containers, sharing one network namespace | Clients of the proxy on 127.0.0.1. |
+| 1 | Anvil and its RPC proxy | Anvil container; Anvil `127.0.0.1:18567`, proxy `127.0.0.1:8545` | None. Keeps running. |
+| 2 | History proxy | New `history` container, joins Anvil's namespace, `127.0.0.1:8547` | New. Answers pre-pin history from the archive; forwards everything else to `127.0.0.1:8545`. |
+| 3 | Backend | Backend container | `RPC_URL` → `http://127.0.0.1:8547`. |
+| 4 | Gateway, Caddy | Their containers | None. Wallet traffic stays on `127.0.0.1:8545`. |
+| 5 | Archive | Alchemy Base mainnet | Reached by Anvil and the history proxy only. |
 
-## Changes
+Why a separate container: the existing RPC proxy (`scripts/demo/local-rpc.cts`)
+runs inside the Anvil process tree, so changing it means restarting Anvil. A new
+container that joins Anvil's existing namespace is created by a normal release
+(`up --no-deps`) while Anvil keeps running.
 
-### 1. Route pre-pin history around Anvil
-
-The proxy sends reads pinned to blocks at or before the fork pin straight to
-the archive, so Anvil never fetches or caches them. The archive URL stays
-inside the Anvil container, as `fork-startup.test.mts` requires. PR #7 started
-this.
+### Routing
 
 | # | Request | Route |
 |---|---|---|
 | 1 | `eth_getBlockByNumber`, `eth_getBlockReceipts` at height ≤ pin | Archive |
 | 2 | `eth_getLogs` with numeric `fromBlock` and `toBlock` ≤ pin | Archive |
-| 3 | `eth_getTransactionReceipt`, `eth_getTransactionByHash`, `eth_getBlockByHash` | Archive first; used only when the result is at or before the pin, otherwise Anvil |
-| 4 | Ranges spanning the pin, block tags (`latest`, `pending`, …), heights > pin | Anvil |
-| 5 | Calls, submissions, `anvil_*`, `evm_*`, chain ID, anything else | Anvil |
+| 3 | `eth_getTransactionReceipt`, `eth_getTransactionByHash`, `eth_getBlockByHash` | Archive first; used only when the result is at or before the pin, otherwise `8545` |
+| 4 | Everything else (tags, heights > pin, calls, submissions, `anvil_*`, chain ID) | `8545` |
 
 Rules:
 
-1. A batch whose historical calls go to the archive is forwarded as one batch,
-   not call by call.
+1. A batch whose historical calls go to the archive is forwarded as one batch.
 2. Archive errors are mapped to messages the indexer classifies (range limit,
-   throttled, timeout); a 429 stays a 429. Range splitting and backoff keep
-   working.
-3. A pre-pin read never falls back to Anvil on archive failure.
-4. On startup the proxy checks that the archive is Base (8453) and serves the
-   pin's block hash; on mismatch it does not route and logs a stable code.
-5. One Alchemy allowance (300 CU/s) is shared: Anvil 200 through
-   `ANVIL_COMPUTE_UNITS_PER_SECOND`, the proxy 100 through a token bucket and a
-   new `ARCHIVE_COMPUTE_UNITS_PER_SECOND`; the stage policy rejects a sum
-   above 300.
-
-### 2. Stable namespace holder
-
-A minimal, never-restarted `netns` container (pinned `pause` image) owns the
-network namespace and publishes 80/443. Anvil, backend, gateway and Caddy join
-`service:netns` instead of `service:anvil`. When Docker restarts Anvil, the
-others stay attached and reachable on 127.0.0.1; only Anvil's port is briefly
-down.
-
-### 3. Memory limit (after 1 ships)
-
-`mem_limit: 2g` on Anvil. With 1 and 2 in place, a limit hit is a short Anvil
-restart instead of a host OOM and an outage.
+   throttled, timeout); a 429 stays a 429.
+3. A pre-pin read never falls back to Anvil.
+4. At startup the proxy checks the archive is Base (8453) with the pin's block
+   hash; on mismatch it forwards everything to `8545` and logs a stable code.
+5. Throughput: the history proxy is limited to 100 CU/s by a token bucket.
+   Anvil keeps its running limit of 300 CU/s; once history bypasses it, its
+   upstream traffic is small. Lower Anvil to 200 only at a restart that happens
+   for another reason.
 
 ## Tasks
 
 | # | Task | Files | Done when |
 |---|---|---|---|
-| 1 | Restore staging: recreate caddy, backend and gateway against the running Anvil; Anvil untouched | Host, via SSM | Both hostnames answer; backend healthy |
-| 2 | Fix the split CI setup: contracts dependencies in BE and FE jobs; `repo:check` ignores build outputs | `.github/workflows/validate.yml`, `scripts/maintenance/check-layout.cts` | PR #7 checks green |
-| 3 | Proxy routing table 1–5 and rules 1–4 | `scripts/demo/local-rpc.cts`, `scripts/demo/runtime.cts` | Unit tests per row and rule pass |
-| 4 | Shared CU budget (rule 5) | `scripts/demo/local-rpc.cts`, `scripts/demo/anvil-settings.cts`, `scripts/deploy/staging-anvil-env.mts`, `deploy/env/stage/anvil.env.example` | Budget and policy tests pass |
-| 5 | Routing integration test: fake archive and fake Anvil, indexer call shapes | `tests/unit/tooling/` | No pre-pin read reaches Anvil |
-| 6 | Deploy routing: `version` restart through the restart workflow | Restart workflow | Anvil RSS stays under 512 MiB over 24 h of indexing |
-| 7 | Namespace holder service; Anvil, backend, gateway, Caddy join it | `deploy/compose.yaml`, `deploy/compose.stage.yaml`, `deploy/compose.ingress.yaml` | `test:fork-startup` renders the topology |
-| 8 | Topology policies accept only the holder layout; releases never recreate the holder | `scripts/deploy/staging-policy.mts`, `scripts/deploy/staging-anvil-policy.mts`, `scripts/deploy/staging-release.mts` | Policy and integration tests pass |
-| 9 | Anvil memory limit | `deploy/compose.stage.yaml` | Compose config test passes |
-| 10 | Deploy holder and limit: `config` restart through the restart workflow | Restart workflow | `kill -9` Anvil on staging: other containers stay up, RPC returns without an operator |
-| 11 | Docs: replace this plan with architecture notes | `docs/architecture/FORK-RUNTIME.md`, `docs/architecture/LIGHTSAIL-DEPLOYMENT.md` | This file removed |
+| 1 | Fix the split CI setup: contracts dependencies in BE and FE jobs; `repo:check` ignores build outputs | `.github/workflows/validate.yml`, `scripts/maintenance/check-layout.cts` | PR #7 checks green |
+| 2 | History proxy: routing table and rules 1–5, reusing the classification in `local-rpc.cts` | `scripts/demo/history-proxy.cts` (new), `scripts/demo/local-rpc.cts` | Unit tests per row and rule pass |
+| 3 | `history` service: same image, `network_mode: service:anvil`, `env_file` anvil.env, health check | `deploy/compose.yaml`, `deploy/compose.stage.yaml` | `test:fork-startup` renders it; archive URL only in Anvil and history |
+| 4 | Backend points at the history proxy | `deploy/env/stage/backend.env.example`, host `backend.env` | Release preflight checks `RPC_URL` |
+| 5 | Release creates or updates `history` with backend and gateway; topology checks accept it; Anvil and Caddy untouched | `scripts/deploy/staging-policy.mts`, `scripts/deploy/staging-release.mts` | Policy and release integration tests pass |
+| 6 | Integration test: fake archive and fake Anvil, indexer call shapes | `tests/unit/tooling/` | No pre-pin read reaches `8545` |
+| 7 | Restore staging and deploy: update host `backend.env`, run the master release (recreates backend, gateway, creates history), recreate Caddy | Host via SSM, release workflow | Both hostnames answer; backend healthy; Anvil not restarted |
+| 8 | Observe 24 h of indexing | Host via SSM | Anvil RSS stays under 512 MiB |
+| 9 | Recovery command for the accepted risk, documented and tested on a copy | `docs/architecture/LIGHTSAIL-DEPLOYMENT.md` | One command recreates caddy, backend, gateway and history |
+| 10 | Replace this plan with architecture notes | `docs/architecture/FORK-RUNTIME.md`, `docs/architecture/LIGHTSAIL-DEPLOYMENT.md` | This file removed |
 
-Order: 1 and 2 now; 3–6 in one PR; 7–10 in one PR; 11 with the last PR.
+Order: 1; 2–6 in one PR; 7–8 after it merges; 9–10 with or after it. PR #7's
+routing inside `local-rpc.cts` (wired in `runtime.cts`) is dropped, because
+deploying it needs an Anvil restart.
+
+## Accepted risk
+
+If Anvil restarts anyway (host reboot, crash), the containers that share its
+namespace lose it. Recovery is task 9's single command, run through SSM. A
+namespace holder container would remove this risk, but introducing it requires
+an Anvil restart, so it is deferred.
 
 ## Later, if needed
 
-1. Host supervisor for a hung but running Anvil.
-2. Shorter checkpoint interval and rotated checkpoints.
-3. Off-host backups and Lightsail snapshots.
-4. External uptime probe.
+1. Namespace holder, at the next restart that happens for another reason.
+2. Anvil memory limit, at the same restart.
+3. Host supervisor, checkpoint rotation, off-host backups, external probe.
 
 Separate follow-ups:
 
