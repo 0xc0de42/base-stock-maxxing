@@ -168,13 +168,17 @@ group with releases, so a release and a restart never overlap. It uses the same
 role, OIDC subject (no GitHub `environment:`), SSH transport and fixed origins as
 releases. Only the restart step receives `STAGING_BASE_FORK_UPSTREAM_RPC_URL`.
 `staging-anvil.mts` performs host I/O, and `staging-anvil-policy.mts` holds its
-decisions.
+decisions. Reason `recover` adds `staging-anvil-recover.mts` (host I/O) and
+`staging-anvil-recover-policy.mts` (decisions); see [Reason `recover`](#reason-recover).
 
 | Reason | Accepted when | Anvil image |
 | --- | --- | --- |
 | `upstream` | The rendered `anvil.env` differs from the host's, and the Anvil binary is unchanged. | The running one. |
 | `config` | The Anvil binary is unchanged. Use it for Compose, Caddyfile or Caddy image changes. | The running one. |
 | `version` | The current application image or `/opt/base-stock/bin/anvil` differs from what Anvil runs. Install a new binary on the host first. | The current backend image. |
+| `recover` | Anvil is stopped, or Anvil is healthy but the backend, gateway or Caddy is outside its current network namespace. | The stopped one; Anvil is not touched when it is healthy. |
+
+The first three reasons require a healthy Anvil and backend.
 
 The sequence runs as follows:
 
@@ -231,8 +235,8 @@ After a crash, an OOM kill or a host reboot, Anvil stays stopped with its exit
 evidence (exit code, `OOMKilled` flag, finish time and logs) until an operator
 runs `staging-anvil.yml`. Staging is unavailable until then, because the backend,
 gateway and Caddy share Anvil's network namespace. The workflow's preflight
-still requires a running, healthy Anvil, so a stopped one needs the `recover`
-reason, which is not implemented yet.
+still requires a running, healthy Anvil, so a stopped one needs the
+[`recover`](#reason-recover) reason.
 
 These host settings were applied on 23 December 2026, without restarting
 Anvil. The running Anvil container's policy was set to `no`
@@ -251,6 +255,63 @@ catches a Compose command that names no service, and an `up` or `run` without
 the Docker daemon or a reboot of the host or instance. The check is lexical, so
 it cannot resolve a target held in a variable. For those commands, the release
 and populate integration tests check the generated commands.
+
+### Reason `recover`
+
+Anvil's restart policy is `no`, so nothing starts it again after an OOM kill, a
+crash or a host reboot. The backend, gateway and Caddy join Anvil's network
+namespace (`network_mode: service:anvil`, stored as `container:<anvil id>`). If
+Anvil's process restarts in the same container, they still show that mode but
+keep the old namespace, and both hostnames stop serving. Use `recover` for these
+two states, and only for them:
+
+1. **Anvil stopped.** The first steps after the container list are read-only.
+   They record into the run evidence (`restart.log`) the exit code, `OOMKilled`,
+   `StartedAt`, `FinishedAt`, the restart count, the container state error and
+   the last 200 log lines. The host replaces URLs in the log lines before
+   sending them. The runner then redacts the archive URL and key in any
+   encoding, any other URL and any key-shaped token. This record stays even if
+   a later check refuses the run. The binary that a stopped container ran
+   cannot be read anymore, because `/usr/local/bin/anvil` is a bind mount of
+   `/opt/base-stock/bin/anvil`, resolved again when the container starts. So the
+   container's mount must still point at that path, and the file's change time
+   (`stat -c %Z`) must not be later than the container's last start. Otherwise
+   the run stops with `UNREVIEWED_ANVIL_VERSION_CHANGE`. The installed binary's
+   hash is reported in the plan. Then the restart sequence above runs, with
+   these differences. The ingress and applications are stopped if they still
+   run. Anvil is not stopped again, only confirmed stopped. There is no quiet
+   pre-restart probe. Anvil is recreated alone (its healthcheck checks the
+   pinned block). The backend and gateway start next, and the runtime proof
+   then supplies the pin, factory and settlement token. The Anvil probe must
+   pass `chainReady` before Caddy starts. Verification compares later reads
+   against that first probe. Blocks mined after Anvil's last state save
+   (`ANVIL_STATE_INTERVAL_SECONDS`) are lost in a crash, and nothing can
+   detect it. If the run fails before new containers exist, the previous
+   `anvil.env` is restored, the stopped originals stay stopped and the lease is
+   released.
+2. **Dependents detached.** Anvil must be running and healthy, with the fixed
+   ingress topology. The backend and gateway must come from the current
+   release's Compose files. For each container's main process, the host reads
+   the inode of `/proc/<pid>/ns/net`. A dependent whose inode differs from
+   Anvil's, or that has no process, is detached. The run takes the lease, then
+   recreates only the backend (waiting for health), the gateway and Caddy, each
+   with `up -d --no-deps --no-build --pull never --force-recreate`. It uses
+   `deploy/` of the release that `current` points to. Anvil is never stopped,
+   started or recreated. Every mutating step first checks that Anvil's
+   container ID, `StartedAt` and restart count are unchanged, and checks it
+   again after the last `up`. Verification requires the release topology, the
+   same container images, new dependent containers in Anvil's namespace, the
+   runtime proof including backend health, and HTTPS on both hostnames. If
+   Anvil changed, the run fails with `ANVIL_CHANGED_DURING_RECOVERY`. The
+   commit releases the lease and leaves `current` and `previous` unchanged. The
+   run directory records the phase and `reason`. A failure after the first
+   `up` marks the phase `failed` and keeps the lease.
+
+`recover` refuses everything else before taking the lease:
+`RECOVER_NOT_NEEDED` when every dependent is in Anvil's namespace,
+`RECOVER_ANVIL_UNHEALTHY` when Anvil runs but is not healthy, and the topology
+codes above for unexpected containers or mounts. For a configuration, upstream
+or version change, use the matching reason once the runtime is healthy again.
 
 ## Transaction and rollback evidence
 

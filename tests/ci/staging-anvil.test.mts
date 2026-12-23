@@ -4,7 +4,7 @@ import test from "node:test";
 import { fixture } from "./staging-fixture.mjs";
 import { ANVIL_STOP_GRACE_SECONDS, RESTART_PHASES, RETIRED_TUNNEL_IMAGE, START_ORDER, anvilState, backupFits, chainContinues,
   chainPreserved, chainReady, fundedAccounts, planRestart, recoveryFor, restartContext, restartDirectory, restartOverride,
-  restartTopology, resumeOrder, runtimePreserved, stopOutcome, type AnvilState, type PlanInput, type RestartTopology } from "../../scripts/deploy/staging-anvil-policy.mjs";
+  restartTopology, resumeOrder, runtimePreserved, stopOutcome, stoppedTopology, type AnvilState, type PlanInput, type RestartTopology } from "../../scripts/deploy/staging-anvil-policy.mjs";
 import { INGRESS_IMAGE, VOLUMES, releasePath, type Container } from "../../scripts/deploy/staging-policy.mjs";
 
 const code = (result: { kind: string; error?: { code: string } }) => result.kind === "error" ? result.error?.code : "ok";
@@ -57,6 +57,7 @@ test("only a master workflow dispatch with a reviewed reason may restart Anvil",
     [{ RESTART_REASON: undefined }, "INVALID_RESTART_REASON"],
     [{ RESTART_REASON: "reset" }, "INVALID_RESTART_REASON"],
     [{ RESTART_REASON: "Upstream" }, "INVALID_RESTART_REASON"],
+    [{ RESTART_REASON: "recover" }, "ok"],
     [{ GITHUB_SHA: "main" }, "INVALID_RESTART_CONTEXT"],
     [{ GITHUB_RUN_ATTEMPT: "0" }, "INVALID_RESTART_CONTEXT"],
     [{ FUSION_SSH_CONFIG: "/home/runner/.ssh/config" }, "INVALID_RESTART_CONTEXT"],
@@ -100,8 +101,16 @@ test("an unexpected or unhealthy runtime is refused before any mutation", () => 
 });
 
 function input(overrides: Partial<PlanInput> = {}): PlanInput {
-  return { reason: "upstream", topology: topology(), hostBinarySha256: "a".repeat(64), runningBinarySha256: "a".repeat(64),
+  return { reason: "upstream", topology: topology(), hostBinarySha256: "a".repeat(64), anvilBinary: { kind: "running", sha256: "a".repeat(64) },
     currentEnvSha256: "b".repeat(64), nextEnvSha256: "c".repeat(64), ...overrides };
+}
+
+/** The pre-cutover topology after an OOM kill: Anvil exited, its dependents still running in the dead namespace. */
+function stopped(): RestartTopology {
+  const parsed = stoppedTopology(preCutover().map(container => container.service === "anvil" ? { ...container, running: false, health: "unhealthy" } : container));
+  assert.equal(parsed.kind, "ok", code(parsed));
+  if (parsed.kind !== "ok") throw new Error("unreachable");
+  return parsed.value;
 }
 
 test("each reason must explain the restart; an Anvil version change needs reason version", () => {
@@ -117,6 +126,13 @@ test("each reason must explain the restart; an Anvil version change needs reason
     [{ reason: "version", ...sameEnv, ...newBinary }, "ok"],
     [{ reason: "version", ...sameEnv, topology: newerApp }, "ok"],
     [{ currentEnvSha256: "not-a-hash" }, "INVALID_RESTART_IDENTITY"],
+    [{ anvilBinary: { kind: "running", sha256: "not-a-hash" } }, "INVALID_RESTART_IDENTITY"],
+    // `recover` starts only a stopped Anvil whose host binary is unchanged since its last start.
+    [{ reason: "recover", topology: stopped(), anvilBinary: { kind: "stopped", unchangedSinceStart: true } }, "ok"],
+    [{ reason: "recover", topology: stopped(), anvilBinary: { kind: "stopped", unchangedSinceStart: true }, ...sameEnv }, "ok"],
+    [{ reason: "recover", topology: stopped(), anvilBinary: { kind: "stopped", unchangedSinceStart: false } }, "UNREVIEWED_ANVIL_VERSION_CHANGE"],
+    [{ reason: "recover" }, "RESTART_REASON_NOT_APPLICABLE"],
+    [{ reason: "config", topology: stopped(), anvilBinary: { kind: "stopped", unchangedSinceStart: true } }, "RESTART_REASON_NOT_APPLICABLE"],
   ];
   for (const [overrides, expected] of cases) assert.equal(code(planRestart(input(overrides))), expected, JSON.stringify(overrides));
   const upgrade = planRestart(input({ reason: "version", topology: newerApp }));
@@ -128,6 +144,28 @@ test("each reason must explain the restart; an Anvil version change needs reason
   // Upstream and config restarts keep the running Anvil image even when a newer application image exists.
   const kept = planRestart(input({ topology: newerApp }));
   if (kept.kind === "ok") assert.equal(kept.value.images.anvil, "sha256:" + "0".repeat(64));
+  // A recover restart keeps the stopped Anvil's image and stops the dependents found in the dead namespace.
+  const recovered = planRestart(input({ reason: "recover", topology: stopped(), anvilBinary: { kind: "stopped", unchangedSinceStart: true } }));
+  assert.equal(recovered.kind, "ok");
+  if (recovered.kind === "ok") {
+    assert.equal(recovered.value.origin, "anvil-stopped");
+    assert.equal(recovered.value.images.anvil, preCutover()[0]?.imageId);
+    assert.deepEqual(recovered.value.quiesce.map(step => step.service), ["tunnel-e", "tunnel-9", "gateway", "backend"]);
+    assert.equal(recovered.value.remove.includes(recovered.value.anvil.id), false);
+  }
+});
+
+test("a stopped Anvil is accepted only by the stopped-topology check, with the same shape rules", () => {
+  const [anvil, backend, gateway] = preCutover();
+  assert.ok(anvil && backend && gateway);
+  const down = { ...anvil, running: false, health: "unhealthy" };
+  assert.equal(code(restartTopology([down, backend, gateway])), "STAGING_CONTAINERS_UNHEALTHY");
+  assert.equal(code(stoppedTopology([anvil, backend, gateway])), "ANVIL_NOT_STOPPED");
+  // Dependents may be stopped or still running in the dead namespace; both are replaced.
+  assert.equal(code(stoppedTopology([down, { ...backend, running: false, health: null }, gateway])), "ok");
+  assert.equal(code(stoppedTopology([down, backend, { ...gateway, networkMode: "bridge" }])), "SHARED_ANVIL_NAMESPACE_REQUIRED");
+  assert.equal(code(stoppedTopology([{ ...down, mounts: down.mounts.slice(0, 1) }, backend, gateway])), "PERSISTENT_VOLUME_MAPPING_CHANGED");
+  assert.equal(code(stoppedTopology([down, backend, gateway, { ...gateway, id: "8".repeat(64), service: "sidecar", imageRef: "busybox" }])), "UNREVIEWED_STAGING_CONTAINER");
 });
 
 test("the plan closes ingress first, then the applications, gives Anvil its 2 minute grace and starts in dependency order", () => {
@@ -225,13 +263,20 @@ test("the backup needs room for the chain and cache plus a margin", () => {
 });
 
 test("automatic recovery restarts the stopped originals only until new containers are created", () => {
-  const kinds = Object.fromEntries(RESTART_PHASES.map(phase => [phase, recoveryFor(phase)]));
+  const kinds = Object.fromEntries(RESTART_PHASES.map(phase => [phase, recoveryFor(phase, "serving")]));
   assert.deepEqual(kinds, {
     preparing: { kind: "retire" }, prepared: { kind: "retire" },
     stopping: { kind: "resume-previous", restoreEnv: false }, stopped: { kind: "resume-previous", restoreEnv: false },
     "backed-up": { kind: "resume-previous", restoreEnv: false }, configured: { kind: "resume-previous", restoreEnv: true },
     starting: { kind: "manual" }, started: { kind: "manual" }, failed: { kind: "manual" },
     committed: { kind: "none" }, restored: { kind: "none" },
+  });
+  // From a stopped Anvil nothing was serving: the originals stay stopped, the previous anvil.env comes back.
+  const fromStopped = Object.fromEntries(RESTART_PHASES.map(phase => [phase, recoveryFor(phase, "anvil-stopped")]));
+  assert.deepEqual(fromStopped, {
+    ...kinds,
+    stopping: { kind: "leave-stopped", restoreEnv: false }, stopped: { kind: "leave-stopped", restoreEnv: false },
+    "backed-up": { kind: "leave-stopped", restoreEnv: false }, configured: { kind: "leave-stopped", restoreEnv: true },
   });
 });
 
@@ -246,7 +291,7 @@ test("the restart workflow is a manual master dispatch serialized with releases"
   const triggers = section(workflow, "\non:\n", "\npermissions:");
   assert.match(triggers, /^ {2}workflow_dispatch:$/m);
   assert.doesNotMatch(triggers, /push|pull_request|schedule|workflow_call|workflow_run/);
-  assert.match(triggers, /reason:\n\s+description: .+\n\s+required: true\n\s+type: choice\n\s+options:\n\s+- upstream\n\s+- config\n\s+- version\n/);
+  assert.match(triggers, /reason:\n\s+description: .+\n\s+required: true\n\s+type: choice\n\s+options:\n\s+- upstream\n\s+- config\n\s+- version\n\s+- recover\n/);
   const group = (text: string) => /\nconcurrency:\n {2}group: (\S+)\n {2}cancel-in-progress: false\n/.exec(text)?.[1];
   assert.equal(group(workflow), "fusion-staging-release");
   assert.equal(group(workflow), group(release));
