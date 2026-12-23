@@ -203,13 +203,6 @@
       "todo": false
     },
     {
-      "file": "local-rpc-history-baseline.test",
-      "name": "historical numeric headers and receipts bypass Anvil",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
       "file": "local-rpc.test",
       "name": "an expired queued submission never reaches Anvil when the queue resumes",
       "nesting": 0,

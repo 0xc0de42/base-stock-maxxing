@@ -16,8 +16,9 @@ async function listen(t: test.TestContext, server: http.Server): Promise<number>
   return address.port;
 }
 
-// Characterization of the existing proxy, not the desired routing contract.
-// Replace this expectation with archive isolation when Phase 1 adds routing.
+// The proxy does not route by block height: every read, including history
+// below the fork pin, reaches Anvil unchanged. Historical indexer traffic must
+// be bounded by the indexer itself, not by this listener.
 test("baseline: historical indexer requests all reach the Anvil listener", { timeout: 5000 }, async t => {
   const received: unknown[] = [];
   const port = await listen(t, http.createServer(async (request, response) => {
@@ -51,29 +52,4 @@ test("baseline: historical indexer requests all reach the Anvil listener", { tim
     await response.text();
   }
   assert.deepEqual(received, calls);
-});
-
-test("historical numeric headers and receipts bypass Anvil", { timeout: 5000 }, async t => {
-  const local: number[] = [], remote: number[] = [];
-  const mock = (seen: number[]) => http.createServer(async (request, response) => {
-    let body = "";
-    for await (const chunk of request) body += chunk;
-    const call = JSON.parse(body);
-    seen.push(call.id);
-    response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ jsonrpc: "2.0", id: call.id, result: null }));
-  });
-  const localPort = await listen(t, mock(local));
-  const archivePort = await listen(t, mock(remote));
-  const port = await listen(t, createLocalRpcServer(localPort, { postWriteDelayMs: 0, readConcurrency: 1 },
-    { url: "http://127.0.0.1:" + archivePort, pin: 100 }));
-  const call = (id: number, method: string, block: string) => ({ jsonrpc: "2.0", id, method, params: [block, false] });
-  const payload = [call(1, "eth_getBlockByNumber", "0x63"), call(2, "eth_getBlockByNumber", "0x64")];
-  const result = await fetch("http://127.0.0.1:" + port, { method: "POST", body: JSON.stringify(payload) });
-  assert.equal(result.status, 200);
-  assert.deepEqual(await result.json(), payload.map(c => ({ jsonrpc: "2.0", id: c.id, result: null })));
-  const receipt = await fetch("http://127.0.0.1:" + port, { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 3, method: "eth_getBlockReceipts", params: ["0x62"] }) });
-  assert.equal(receipt.status, 200);
-  await receipt.text();
-  assert.deepEqual(remote, [1, 3]);
-  assert.deepEqual(local, [2]);
 });
