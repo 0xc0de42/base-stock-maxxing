@@ -1,4 +1,4 @@
-import { err, ok, type Result } from "../../packages/catalog-contracts/src/result.js";
+import { err, none, ok, some, type Option, type Result } from "../../packages/catalog-contracts/src/result.js";
 import { decodeRuntime, type PublicRuntime } from "../../packages/fusion-read/src/publicRuntime.js";
 
 export const HOST_ROOT = "/opt/base-stock";
@@ -159,6 +159,17 @@ export function verifyTopology(containers: Container[], requireEnvironment = tru
   if ([anvil, backend, gateway, ingress].some(container => container.configFiles.length === 0 || container.configFiles.some(file => !configPath(file))))
     return err({ code: "UNREVIEWED_COMPOSE_CONFIGURATION" });
   return ok({ anvil, backend, gateway, ingress });
+}
+
+/**
+ * Operator guidance for a refused release. An unhealthy stack is usually a stopped Anvil or dependents
+ * left in its old network namespace, which only the manual restart's `recover` reason repairs.
+ */
+export function refusalHint(error: DeployError): Option<string> {
+  if (error.code !== "STAGING_CONTAINERS_UNHEALTHY") return none();
+  return some("Staging is unhealthy, so the release did not change it. Run the \"Restart staging Anvil\" workflow from master " +
+    "with reason recover; it repairs a stopped Anvil or detached backend, gateway and Caddy, and refuses any other state. " +
+    "See docs/architecture/LIGHTSAIL-DEPLOYMENT.md#reason-recover.");
 }
 
 /** Only explicitly requested, non-secret bindings are read from host env files. */

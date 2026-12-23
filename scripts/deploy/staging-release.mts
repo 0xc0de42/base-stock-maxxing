@@ -8,7 +8,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { err, ok, type Result } from "../../packages/catalog-contracts/src/result.js";
 import { APP_ORIGIN, COMPOSE_PROJECT, HOST_ROOT, VOLUMES,
   candidateAllowlist, composeOverride, configuredOrigins, coordinateRelease, imageDigest, imageId,
-  parseHandoff, preservedRuntime, record, releasePath, revision,
+  parseHandoff, preservedRuntime, record, refusalHint, releasePath, revision,
   shellQuote as q, transactionId, verifyTopology,
   type DeployError, type Handoff, type Snapshot, type StagingOrigins } from "./staging-policy.mjs";
 import { ACTIVE, DEPLOY_SOURCES, ROOT_ENV, bindings, cancelOperations, cancellation, command, compose, containers, deployComposeFiles, hostAdapter, lock, proof,
@@ -407,7 +407,12 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
   process.on("SIGTERM", cancelOperations);
   try {
     const result = await main();
-    if (result.kind === "error") { console.error(JSON.stringify(result.error)); process.exitCode = 1; }
+    if (result.kind === "error") {
+      console.error(JSON.stringify(result.error));
+      const hint = refusalHint(result.error);
+      if (hint.kind === "some") console.error("::error::" + hint.value);
+      process.exitCode = 1;
+    }
   } catch { console.error(JSON.stringify({ code: cancellation.signal.aborted ? "RELEASE_CANCELLED" : "STAGING_RELEASE_UNEXPECTED_FAILURE" })); process.exitCode = 1; }
   finally { process.removeListener("SIGINT", cancelOperations); process.removeListener("SIGTERM", cancelOperations); }
 }

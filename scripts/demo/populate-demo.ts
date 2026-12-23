@@ -28,6 +28,7 @@ import {
 } from "../../frontend/src/fusion/live/venues/clanker";
 import type { VenueAdapter } from "../../frontend/src/fusion/live/types";
 import { batchEndpoint } from "./batch/endpoints";
+import { describeAppConfigError, networkCause, readAppConfig } from "./batch/app-config";
 import { releaseNaming } from "./batch/naming";
 
 const { values } = parseArgs({
@@ -130,11 +131,10 @@ async function main() {
   const split = process.env.APP_ENV === "dev" && process.env.FRONTEND_URL === "http://frontend:3000";
   const origin = endpoint ? endpoint.value.origin : split ? new URL("http://frontend:3000") : loopback(process.env.FRONTEND_URL);
   const rpcUrl = loopback(process.env.RPC_URL);
-  const response = await fetch(new URL("/api/config", origin), {
-    redirect: "error",
-    signal: AbortSignal.timeout(15000),
-  });
-  const config: unknown = await response.json();
+  const read = await readAppConfig(origin);
+  if (read.kind === "error") throw new Error(describeAppConfigError(origin, read.error));
+  const response = read.value;
+  const config = response.body;
   if (
     response.ok &&
     record(config) &&
@@ -393,6 +393,7 @@ async function main() {
   }
 }
 main().catch((error: unknown) => {
-  console.error(error instanceof Error ? error.message : error);
+  // A bare "fetch failed" hides its cause; add a stable label without the request URL.
+  console.error(error instanceof Error ? `${error.message} (${networkCause(error)})` : error);
   process.exitCode = 1;
 });

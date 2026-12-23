@@ -1,6 +1,7 @@
 {
   "version": 1,
   "files": [
+    "app-config.test",
     "batch-manifest.test",
     "batches.test",
     "curated.test",
@@ -14,6 +15,34 @@
     "v6-fixture.test"
   ],
   "cases": [
+    {
+      "file": "app-config.test",
+      "name": "a JSON answer is returned with its status, also when it is not OK",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "app-config.test",
+      "name": "a redirect to the Vercel login is reported as deployment protection, without the redirect URL",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "app-config.test",
+      "name": "network failures name their innermost cause code",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "app-config.test",
+      "name": "other redirects and non-JSON answers keep their status",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
     {
       "file": "batch-manifest.test",
       "name": "a complete batch manifest is built from the journal, launch records and receipts and written privately",
