@@ -21,6 +21,18 @@ export type IndexError = {
     "TIMEOUT" | "REORG" | "CONFLICTING_EVENT" | "NO_LAUNCH" | "INDEXING" | "INCOMPLETE_RECEIPTS" | "UNEXPECTED";
 } | { code: "RANGE_LIMIT"; limit: Option<number> };
 export type IndexResult<T> = Result<T, IndexError>;
+/** A hinted receipt at or before the pin that can never yield an indexed launch: it emits no
+ * Clanker launch, or its launch lies below the index start block. */
+export interface ExcludedReceipt {
+  transactionHash: string;
+  blockNumber: number;
+  reason: "NO_LAUNCH" | "BELOW_START";
+}
+/** Receipts of one batch, split into indexable launches and permanently excluded hashes. */
+export interface ReceiptBatch {
+  launches: ClankerLaunch[];
+  excluded: ExcludedReceipt[];
+}
 export interface BlockRange { from: number; to: number }
 export interface Checkpoint extends BlockRange { hash: string }
 export interface IndexStatus {
@@ -64,6 +76,10 @@ export interface ClankerIndex {
   reader: ClankerReader;
   close(): IndexResult<void>;
   record(launches: readonly ClankerLaunch[], checkpoint?: Checkpoint): IndexResult<void>;
+  /** Remembers hinted receipts that are out of scope for this pin, so they are not read again. */
+  exclude(receipts: readonly ExcludedReceipt[]): IndexResult<void>;
+  /** The given hashes that are remembered as out of scope under the current start block. */
+  excluded(hashes: readonly string[]): IndexResult<Set<string>>;
   latest(): IndexResult<Option<Checkpoint>>;
   rewind(from: number): IndexResult<void>;
   observeHead(target: number): IndexResult<void>;
