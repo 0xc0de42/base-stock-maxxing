@@ -61,7 +61,7 @@ async function inspectReattach(host: Host, request: RestartRequest): Promise<Res
   if (!releasePath(current)) return err({ code: "HOST_RELEASE_IDENTITY_INVALID" });
   const inspected = await containers(host);
   if (inspected.kind === "error") return inspected;
-  const topology = reattachTopology(inspected.value, deployComposeFiles(current));
+  const topology = reattachTopology(inspected.value, [deployComposeFiles(current), [current + "/candidate.compose.json"]]);
   if (topology.kind === "error") return topology;
   const found = await namespaces(host, idsOf(topology.value));
   if (found.kind === "error") return found;
