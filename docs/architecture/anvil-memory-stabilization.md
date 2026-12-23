@@ -1,184 +1,198 @@
-# Anvil staging memory stabilization — implementation plan
+# Resilient staging fork — implementation plan
 
 Status: explicitly requested planning artifact for review. No runtime change is
-authorized by this document. Replace it with the resulting architecture notes
+authorized by this document. Replace it with architecture notes
 (FORK-RUNTIME.md, LIGHTSAIL-DEPLOYMENT.md) once the work lands.
 
-## Evidence (2026-12-23 UTC)
+## Goal
 
-- At 02:41 the kernel's global OOM killer terminated Anvil (anonymous RSS
-  3,223,736 KiB) on the 4 GB Lightsail host (3.74 GiB usable, no swap). No
-  container has a memory limit.
-- Docker restarted Anvil (restart count 1). Backend, gateway and Caddy run with
-  `network_mode: service:anvil` and stayed attached to the dead container's
-  network namespace: ports 80/443 refuse connections, the backend reports
-  unhealthy and cannot reach Anvil. This is the whole outage; the backend has
-  no separate fault.
-- Anvil was started 2026-12-22 13:16 by the `upstream` restart (PublicNode →
-  Alchemy). Between then and the kill the local chain advanced by one block
-  (73277846 → 73277847). Local chain history cannot account for 3 GiB.
-- Isolated since its restart, Anvil idles at 268 MiB RSS.
+The staging fork is always available on the existing Lightsail host
+(`fusion-staging-tokyo`, 2 vCPU, 4 GB, ap-northeast-1):
+`https://rpc-stg.jitterlabs.xyz` answers chain 31337 on the pinned fork and
+`https://api-stg.jitterlabs.xyz` serves the backend.
 
-## Root cause (measured)
-
-The same Base Anvil binary (1.6.0-v1.5.1, staging flags, forked from Alchemy at
-73277761) was driven with the backend indexer's call shapes at distinct
-historical blocks:
-
-| Call | Retained per distinct historical block | Growth |
-|---|---|---|
-| `eth_getBlockByNumber` | ~135–280 KiB | Linear, never released |
-| `eth_getBlockReceipts` | ~90–110 KiB | Linear, never released |
-| `eth_getLogs` | ~50 KiB | Small |
-| `eth_call` at a historical block | ~0 | Flat |
-
-Anvil keeps every upstream block and receipt it fetches in memory with no
-bound. The Clanker history worker (`backend/src/catalog/indexer`) scans Base
-history up to the fork pin through Anvil: `eth_getLogs`, then
-`eth_getBlockByNumber` and `eth_getBlockReceipts` per block with launches.
-About 13,000 such blocks reach 3.2 GiB. Before the Alchemy switch PublicNode
-refused these archive reads, so the cache never grew.
-
-No Anvil flag bounds this cache: `--memory-limit` caps one EVM execution;
-`--prune-history`, `--max-persisted-states` and `--transaction-block-keeper`
-govern the local chain's own states and blocks.
-
-## Design: route pre-pin history around Anvil
-
-Route in the Anvil-side RPC proxy, not in the backend.
-
-```
-backend / gateway ──► 127.0.0.1:8545  local-rpc proxy (scripts/demo/local-rpc.cts)
-                               │
-               ┌───────────────┴────────────────┐
-     historical read ≤ pin              everything else
-               │                                │
-   archive upstream (no cache)        Anvil 127.0.0.1:18567
-```
-
-Why the proxy:
-
-- The archive URL already lives only in the Anvil container. The backend
-  runtime config rejects `BASE_FORK_UPSTREAM_RPC_URL`, and
-  `tests/integration/fork-startup.test.mts` asserts archive access stays out of
-  the servers. Routing in the backend would break that security boundary.
-- The proxy already classifies every call by its block reference (pinned vs
-  exclusive vs submission). Routing extends that classification.
-- No backend change: every client of port 8545 is protected, including
-  gateway reads and future readers, not only the indexer.
-
-### Routing rules
-
-Blocks at or before the fork pin are identical upstream and on the fork, so
-reads pinned to them are answered upstream. Everything else goes to Anvil.
-
-| Request | Route |
+| Objective | Target (proposed) |
 |---|---|
-| `eth_getBlockByNumber`, `eth_getBlockReceipts` with height ≤ pin | Archive |
-| `eth_getLogs` with numeric `toBlock` ≤ pin | Archive |
-| `eth_call`, `eth_getCode`, `eth_getBalance`, `eth_getStorageAt`, `eth_getTransactionCount` at height ≤ pin | Archive |
-| `eth_getTransactionReceipt`, `eth_getTransactionByHash`, `eth_getBlockByHash` | Archive first; return it only if its block number ≤ pin, otherwise ask Anvil |
-| `eth_getLogs` spanning the pin, or with `fromBlock`/`toBlock` tags | Anvil (unchanged) |
-| `latest`, `pending`, `safe`, `finalized`, any height > pin | Anvil |
-| `eth_chainId`, `net_version`, `anvil_*`, `evm_*`, submissions, unknown methods | Anvil |
+| Availability of both hostnames | 99.5% per 30 days (≤ 3.6 h downtime) |
+| Recovery after an Anvil crash or kill (RTO) | ≤ 5 min, without an operator |
+| Chain state lost by a non-graceful stop (RPO) | ≤ 5 min of local blocks |
+| Recovery after host loss | ≤ 2 h, from runbook, to the last checkpoint ≤ 24 h old |
+| Detection of an outage | ≤ 15 min, alert to the team |
 
-- A JSON-RPC batch goes to the archive only when every call in it routes
-  there; otherwise the whole batch goes to Anvil. The proxy never splits a
-  batch, as today. The indexer's batches are homogeneous.
-- Responses from the archive pass through unchanged. The proxy checks that
-  the chain behind the archive is Base (8453) and that the pin hash matches at
-  startup; it refuses to route on mismatch and logs a stable code.
-- Archive failures surface to the caller as JSON-RPC errors. The proxy never
-  silently falls back to Anvil for a pre-pin read, because that would
-  reintroduce the growth.
-- Upstream URL and key are never logged; errors use the existing redaction.
+No instance upgrade: the evidence shows a software fault, not undersizing.
 
-### Throughput budget
+## What failed on 2026-12-23
 
-Anvil (`--compute-units-per-second 300`) and the proxy share one Alchemy
-allowance (Free plan: 300 CU/s). Split it: start with Anvil 200 CU/s and the
-proxy 100 CU/s through a token bucket in the proxy, configured as
-`ANVIL_COMPUTE_UNITS_PER_SECOND` and a new `ARCHIVE_COMPUTE_UNITS_PER_SECOND`
-with a policy check that their sum is ≤ 300. The proxy answers 429 when its
-bucket is empty; the indexer already treats 429 as `THROTTLED` and backs off.
+1. **Leak:** Anvil keeps every upstream block and receipt it fetches in memory.
+   The Clanker history worker scanned pre-pin history through it; Anvil reached
+   3.2 GiB and the kernel's global OOM killer stopped it at 02:41 UTC.
+   Measured with the same binary: ~100–280 KiB retained per historical block
+   for `eth_getBlockByNumber` and `eth_getBlockReceipts`; `eth_call` flat. The
+   local chain advanced one block, so local history is not the cause.
+2. **Cascade:** backend, gateway and Caddy join Anvil's network namespace
+   (`network_mode: service:anvil`). Docker restarted Anvil, but the others kept
+   the dead namespace: ports 80/443 refused, the backend lost Anvil. One kill
+   became a full outage.
+3. **No detection:** the outage was found hours later by hand.
+4. **Data at risk:** a non-graceful stop loses up to one hour of local blocks
+   (hourly `--state-interval`) and the whole upstream cache (written only on a
+   graceful exit).
 
-## Coordinated recovery of the shared namespace
+## Failure modes and defences
 
-Docker restarts Anvil in place, but containers joined with
-`network_mode: service:anvil` keep the old namespace. Compose's
-`depends_on.restart` only applies to Compose operations, not daemon restarts.
+| Failure | Prevent | Contain / recover automatically | Detect |
+|---|---|---|---|
+| Memory growth from upstream history | Route pre-pin historical reads around Anvil (proxy) | Container memory limit + host swap; supervisor restarts gracefully before the limit | RSS sampled every minute; warning 512 MiB, critical 1 GiB |
+| Anvil crash, OOM or kill | — | Docker restarts Anvil; dependents keep a stable namespace (holder) | Supervisor journal event; external probe |
+| Anvil alive but unresponsive | — | Supervisor: 3 failed RPC probes → graceful restart (state dump first) | Supervisor; external probe |
+| Dependent crash (backend, gateway, Caddy) | — | Docker restart policy, unaffected by Anvil | Health checks; external probe |
+| Archive upstream throttling or outage | Shared CU budget; warm persistent cache | Proxy maps 429 to 429, indexer backs off; pinned reads served from cache | Proxy error counters in the journal |
+| Corrupt or truncated state file | Rotated, checksummed checkpoints | Supervisor restores the newest valid checkpoint | Checksum failure logged |
+| Disk filling | Checkpoint and backup pruning | Disk check before dumps and restarts | Free-space sample; warning below 20% |
+| Host reboot | `restart: unless-stopped`, holder first | Stack comes up in order | External probe |
+| Host loss | Daily off-host checkpoint, Lightsail snapshots | Runbook: Terraform host, restore checkpoint and cache | External probe |
+| Release or restart workflow fault | Existing lock, lease, preflight and recovery | Existing recovery phases | Workflow failure |
 
-Add a host guard, installed and verified by the restart workflow:
+## Architecture changes
 
-- A systemd service (`fusion-netns-guard`) runs a small script that compares the
-  network namespace of caddy, backend and gateway with Anvil's current one
-  (`/proc/<pid>/ns/net`) every 30 seconds, and reacts to `docker events` for
-  Anvil `start`.
-- On mismatch it takes `/opt/base-stock/deployment.lock`, skips while
-  `deployment.active` exists (a release or restart owns the host), and runs
-  `docker compose … up --no-deps --force-recreate --wait backend gateway caddy`
-  with the current release's compose files.
-- Every action is logged to the journal with a stable code. Releases and
-  restarts verify the guard unit is active.
+### 1. Stable namespace holder
 
-## Memory safeguards
+Introduce a minimal, never-restarted `netns` service (pinned `pause` image,
+no process work) that owns the network namespace and publishes 80/443. Anvil,
+backend, gateway and Caddy all join `service:netns` instead of `service:anvil`.
 
-After the routing fix lands, not before (a cap alone turns host OOM into
-periodic outages):
+- An Anvil restart, crash or OOM then leaves every other container attached
+  and reachable on 127.0.0.1; only Anvil's own port is briefly closed.
+- Ports stay on 127.0.0.1 inside the namespace, so the existing security model
+  (only Caddy listens publicly) is unchanged.
+- Release and restart topology checks (`staging-policy.mts`,
+  `staging-anvil-policy.mts`) change from "joined to Anvil" to "joined to the
+  holder"; the holder must be running, pinned and never recreated by releases.
+- Migration needs one supervised restart through the restart workflow
+  (reason `config`), which already backs up state and cache.
 
-- `mem_limit: 2g`, `mem_reservation: 1536m` on `anvil` in `compose.stage.yaml`.
-- A 2 GiB swapfile on the host (cheap, Lightsail disk is 9% used), so a spike
-  slows Anvil instead of killing it; `memswap_limit: 3g`.
-- A container OOM is still a non-graceful stop: state since the last hourly
-  dump is lost. The guard recovers the dependents; the restart evidence records
-  the head.
+This removes the cascade structurally, so no watcher has to repair namespaces.
 
-Observability without a new stack: the guard also samples Anvil RSS each
-minute and logs `ANVIL_MEMORY_WARNING` above 512 MiB and
-`ANVIL_MEMORY_CRITICAL` above 1 GiB (idle is 270–300 MiB). Release and restart
-evidence include Anvil RSS.
+### 2. Stop the leak in the Anvil-side proxy
 
-## Restoring staging now
+Route reads pinned to blocks at or before the fork pin to the archive in
+`scripts/demo/local-rpc.cts`, keeping the archive URL inside the Anvil
+container (the backend may not hold it; `fork-startup.test.mts` enforces this).
+PR #7 started this. Before it ships:
 
-Independent of the fixes, and without restarting Anvil: recreate caddy,
-backend and gateway against the running Anvil, then verify the head, HTTPS on
-both hostnames and backend health. Until the routing fix is deployed the
-indexer will grow Anvil again within hours.
+- Route heights **≤ pin** (the pin block is identical upstream), including
+  `eth_getLogs` ranges ending at the pin, which the worker always produces.
+- Hash lookups (`eth_getTransactionReceipt`, `eth_getTransactionByHash`,
+  `eth_getBlockByHash`): archive first, used only when its block number is
+  ≤ pin, otherwise Anvil.
+- Forward the historical part of a batch as one batch, not call by call.
+- Preserve the indexer's error semantics: map archive errors to sanitized
+  messages it classifies (range limit, throttled, timeout); pass 429 through.
+  A generic error turns `RANGE_LIMIT` into `RPC_FAILURE` and stalls the scan.
+- Check chain 8453 and the pin hash on the archive at startup; refuse to route
+  on mismatch with a stable code.
+- No fallback to Anvil for pre-pin reads on archive failure.
+- Shared Alchemy budget (Free plan 300 CU/s): Anvil 200, proxy 100 through a
+  token bucket; policy check that the sum is ≤ 300.
 
-## Implementation slices
+### 3. Fork supervisor on the host
 
-| PR | Scope | Tests |
+A systemd service (`fusion-fork-supervisor`) installed and verified by the
+restart workflow. It works only through Compose and the existing lock:
+
+- Every 30 s: `eth_chainId` and `eth_blockNumber` through 127.0.0.1:8545 with a
+  10 s timeout; Anvil RSS from its cgroup; free disk.
+- 3 consecutive probe failures, or RSS above 85% of the memory limit:
+  take `/opt/base-stock/deployment.lock`, skip while `deployment.active` exists,
+  then `docker compose stop -t 120 anvil && up -d --wait anvil` (graceful, so
+  state and cache flush), verify chain, pin and head ≥ previous, release the
+  lock. At most 3 restarts per hour, then stop acting and raise
+  `FORK_SUPERVISOR_GAVE_UP`.
+- Logs stable codes to the journal: `ANVIL_MEMORY_WARNING`,
+  `ANVIL_MEMORY_CRITICAL`, `ANVIL_UNRESPONSIVE`, `ANVIL_RESTARTED`,
+  `CHECKPOINT_*`, `DISK_LOW`.
+
+### 4. Bounded resources
+
+Only after the leak fix ships, so a limit is a safety net, not a crash loop:
+
+- `anvil`: `mem_limit: 2g`, `mem_reservation: 1536m`, `memswap_limit: 3g`.
+- Host: 2 GiB swapfile (disk is 9% used), `vm.swappiness=10`.
+- `bootstrap` and `populate` jobs: `mem_limit: 768m`, so a demo batch cannot
+  starve Anvil.
+- Backend, gateway, Caddy: limits from measured peaks plus 50%.
+
+### 5. Checkpoints, cache and backups
+
+- `ANVIL_STATE_INTERVAL_SECONDS` 3600 → 300 (RPO ≤ 5 min), after measuring
+  dump time and peak memory on the current 139 MB state; keep 3600 if a dump
+  pauses the RPC for more than 2 s.
+- After each dump the supervisor copies `state.json` to
+  `/opt/base-stock/checkpoints/` with a SHA-256 and the head block; keep 12
+  five-minute and 24 hourly copies. On a start whose state fails to load, the
+  supervisor restores the newest valid copy.
+- Upstream cache: written only on a graceful exit. Graceful supervisor
+  restarts keep it warm; no scheduled restarts are added for this.
+- Off-host: daily encrypted upload of the newest checkpoint, cache and
+  `anvil.env` checksum (not the key) to `fusion-tfstate-982030430321`'s
+  sibling bucket `fusion-staging-backups-982030430321`, 14-day lifecycle.
+  Lightsail automatic daily snapshots enabled through Terraform.
+
+### 6. Detection outside the host
+
+- A scheduled GitHub workflow every 10 minutes probes `rpc-stg` (chain ID and
+  head) and `api-stg` (health) over HTTPS. Two consecutive failures open or
+  update a single "Staging down" issue; recovery closes it. No new monitoring
+  stack.
+- SSM (registered 2026-12-23 as `mi-04069bdf83db5ef0c`) gives operators and
+  workflows a shell without opening SSH; diagnostics use Run Command.
+
+## Verification
+
+Each item is a test or a drill with a recorded result.
+
+| Check | Where | Pass |
 |---|---|---|
-| 1 | Proxy routing in `local-rpc.cts`, archive client with token bucket, budget policy in `staging-anvil-env.mts` and `anvil-settings.cts`, docs in FORK-RUNTIME.md | Unit: routing table above incl. batches, hash lookups on both sides of the pin, tags, spanning ranges, 429 budget, no fallback on archive error. Integration: fake archive and fake Anvil assert no pre-pin read reaches Anvil |
-| 2 | `fusion-netns-guard` unit and script, install/verify in the restart workflow, memory limits and swap, RSS sampling | Integration with the fake host: guard recreates dependents after an Anvil restart, respects the lease and lock; compose config renders the limits |
-| 3 (optional) | `--max-persisted-states` and state file size (21.8 MB → 139 MB since the restart, cause not yet known) | Restart from checkpoint keeps deployed contracts, balances and index cursors |
+| Routing table, batches, hash lookups, error mapping, 429, budget | Unit (proxy) | All rules covered |
+| No pre-pin read reaches Anvil | Integration, fake archive and fake Anvil | Zero Anvil calls ≤ pin |
+| Indexer memory | Manual, real archive, 500 blocks | Anvil RSS +< 50 MiB |
+| Holder topology, limits, jobs | `test:fork-startup`, policy tests | Renders and passes policy |
+| Supervisor decisions (probe, RSS, rate limit, lease, lock) | Unit, fake host | All branches |
+| Drill: `kill -9` Anvil | Staging | Other containers stay up; RPC back ≤ 5 min; head ≥ last checkpoint |
+| Drill: Anvil over its memory limit | Staging (memory hog via a test-only RPC load) | Graceful supervisor restart before the cgroup kill |
+| Drill: `docker restart` of each dependent | Staging | Anvil untouched; service back ≤ 1 min |
+| Drill: host reboot | Staging | Stack up in order; probe green ≤ 5 min |
+| Drill: restore from checkpoint and from off-host backup | Staging | Contracts, balances and index cursors match |
+| External probe | Staging | Issue opened ≤ 15 min after a forced outage, closed after recovery |
+| Soak | Staging, 72 h with indexer and a demo batch | No OOM; RSS < 512 MiB; availability 100% |
 
-Manual measurement (not in CI, costs Alchemy CUs): drive 500 distinct
-historical blocks through the proxy against a local Anvil and assert Anvil RSS
-grows by less than 50 MiB. The same run straight against Anvil reproduces the
-growth.
+## Delivery
 
-## Rollout and rollback
+| Step | Scope | Change to live staging |
+|---|---|---|
+| 0 | Restore now: recreate caddy, backend, gateway against the running Anvil | Recreate 3 containers; Anvil untouched |
+| 1 | PR: proxy routing with the fixes in section 2 (supersedes PR #7's routing commit) | `version` restart through the workflow |
+| 2 | PR: namespace holder, topology policies, migration | `config` restart through the workflow |
+| 3 | PR: fork supervisor, limits, swap, job limits | Restart workflow installs and verifies |
+| 4 | PR: checkpoints and rotation, off-host backups, Lightsail snapshots (Terraform) | Terraform plan reviewed before apply |
+| 5 | PR: external probe workflow | None |
+| 6 | Drills and 72 h soak; record results | Planned disruptions, announced |
 
-1. Restore staging (above).
-2. Merge PR 1; the next master release deploys the proxy (it runs in the Anvil
-   container image, so it needs a `version` restart through the restart
-   workflow, which backs up state and cache first).
-3. Observe 24–48 h: Anvil RSS stays under 512 MiB while the indexer runs;
-   indexer progress continues; no OOM in the journal.
-4. Merge PR 2; install the guard and limits through the restart workflow.
-5. Rollback: restart with the previous image through the same workflow; its
-   backup holds the matching state and cache.
+Each PR carries its own tests and updates FORK-RUNTIME.md and
+LIGHTSAIL-DEPLOYMENT.md. PR #7's `deployment-access` change goes into its own
+PR together with the CI report fix (`report-model.mts` still lists it for PRs,
+so every PR comment would read "25 of 26").
 
-## Open questions
+## Decisions needed
 
-- The release populate phase failed with `BATCH_OUTCOME_UNREADABLE` on
-  2026-12-22; investigate separately.
-- clanker.world priority pages can name launches after the pin. Receipts after
-  the pin are already rejected by the indexer (`receiptEvents`); with routing
-  they go to Anvil and are rejected the same way. Confirm in PR 1 tests.
+- Confirm the targets in "Goal".
+- Alert channel for the external probe: GitHub issue (proposed) or another.
+- Cost: Lightsail snapshots (~$0.05/GB-month) and a small S3 bucket.
+- Whether a second archive provider is wanted as a fallback for the proxy
+  (changes the cache partition question: `ANVIL_ORIGIN_ID`).
 
-## Non-goals
+## Separate follow-ups
 
-No instance upgrade, EC2 migration or new monitoring stack. Lightsail size,
-gateway, Caddy and firewall stay as they are.
+- Release populate failed with `BATCH_OUTCOME_UNREADABLE` on 2026-12-22.
+- `state.json` grew from 21.8 MB to 139 MB after the restart; explain before
+  tuning `--max-persisted-states`.
