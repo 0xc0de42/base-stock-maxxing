@@ -1,96 +1,83 @@
-# Resilient staging fork — implementation plan
+# Staging recovery and full demo showcase — implementation plan
 
-Status: explicitly requested planning artifact for review. No runtime change is
-authorized by this document. Replace it with architecture notes
-(FORK-RUNTIME.md, LIGHTSAIL-DEPLOYMENT.md) once the work lands.
+Status: explicitly requested planning artifact for review. Replace it with
+architecture notes (LIGHTSAIL-DEPLOYMENT.md, MANUAL-STAGING.md) once the work
+lands, and close this PR.
 
-## Goal
+## 1. Goal
 
-Staging Anvil stops growing and never restarts on its own; it starts only
-when an operator runs the manual restart workflow. If it stops for any other
-reason, it stays stopped with its exit evidence intact. Staging lists only
-tokens launched from block 66,837,943 up to the fork pin; production keeps the
-full history. No new services, no instance upgrade.
+Staging serves the full demo showcase, and every later master merge keeps it
+that way without manual host edits:
 
-## What failed (2026-12-23)
+| # | Done when |
+|---|---|
+| 1 | `https://api-stg.jitterlabs.xyz` and `https://rpc-stg.jitterlabs.xyz` answer over HTTPS; the backend is healthy |
+| 2 | `https://fusion-stg.vercel.app` shows the catalog from block 66,837,943 to the pin (14,095 indexed launches today) |
+| 3 | The master release's demo batch completes: 96 originals and 36 curated portfolios, all `verified` in its manifest |
+| 4 | A wallet can read and trade through `rpc-stg` on chain 31337 at the pin |
+| 5 | A master merge runs validate → deploy → populate green, with no host file edited by hand |
+| 6 | Anvil is never restarted automatically; RSS stays flat over 24 h of indexing |
 
-| # | Problem | Cause |
+## 2. Current state (2026-12-23)
+
+| # | Item | State |
 |---|---|---|
-| 1 | Anvil OOM-killed at 3.2 GiB | The backend's Clanker indexer backfills history toward block 19,598,626 through Anvil, and Anvil keeps every upstream block and receipt it fetches in memory (~100–280 KiB per block, measured). |
-| 2 | Docker restarted Anvil automatically | `restart: unless-stopped` on the `anvil` service. |
-| 3 | Full outage after that restart | Backend, gateway and Caddy join Anvil's network namespace and kept the dead one. |
+| 1 | Anvil | Running and healthy since 02:41 UTC, 273 MiB, restart policy `no`, live-restore on, `docker.io` held |
+| 2 | Backend, gateway, Caddy | Attached to Anvil's dead namespace since the OOM; both hostnames down |
+| 3 | Master releases | `1d8f84f` and `3019bb0` publish the image, then fail at "Capture the running staging contract" (`STAGING_CONTAINERS_UNHEALTHY`) |
+| 4 | Manual restart `recover` | First run refused (`RECOVER_CONFIGURATION_MISMATCH`, nothing changed); fixed in #10; second run in progress |
+| 5 | Catalog start block | Merged (#9), versioned in `compose.stage.yaml`; not deployed yet |
+| 6 | Last demo batch (`aeeee0a`, 2026-12-22) | Failed in phase `funded` with `BATCH_ORIGINALS_FAILED` after `fetch failed`; 0 of 132 launches; journal kept on the chain volume |
+| 7 | Release evidence for that batch | `BATCH_OUTCOME_UNREADABLE`: `populate.log` ends with an empty line and the release reads `tail -n 1`; the outcome JSON is the line before it (verified on the host) |
+| 8 | PR preview check | Flaky Google Fonts dependency removed (#11) |
+| 9 | Host-only configuration | `frontend.env` (`BACKEND_URL`, `WALLET_RPC_URL`) and `compose.env` (`STAGING_API_HOST`, `STAGING_RPC_HOST`) were edited by hand on 2026-12-22 and are not in version control |
 
-## Current staging catalog (read 2026-12-23)
+## 3. Tasks
 
-| # | Item | Value |
-|---|---|---|
-| 1 | File | `clanker.sqlite.<pin hash>` on the `catalog` volume (SQLite, survives restarts) |
-| 2 | Launches | 14,095 |
-| 3 | Coverage | One range, blocks 66,837,943 → 73,277,761 (the pin) |
-| 4 | Remaining backfill today | 19,598,626 → 66,837,942 (~47 M blocks), all through Anvil |
-
-## Changes
-
-### 1. Catalog start block
-
-The indexer's lower bound becomes a setting, `CATALOG_INDEX_FROM_BLOCK`:
-
-1. Unset: the earliest Clanker deployment block (production behaviour, unchanged).
-2. Set: an integer between the earliest deployment block and the fork pin;
-   anything else is a startup error with a stable code.
-3. Coverage, gaps, `complete`, checkpoints and range selection use this bound
-   instead of the global earliest block; deployments that start after a range
-   are still filtered as today.
-4. Staging sets `66837943`. The existing database already covers it to the pin,
-   so the indexer reports complete and makes no historical requests.
-
-Deployed by a normal release (backend only); Anvil is untouched.
-
-### 2. Remove the archive routing
-
-PR #7's routing in `scripts/demo/local-rpc.cts` (`ArchiveRoute`,
-`routeHistorical`, wired in `runtime.cts`) is removed: with change 1 nothing
-needs it. It was never deployed (Anvil was not restarted since PR #7). The
-characterization test from PR #7 stays only if it still describes real
-behaviour.
-
-### 3. No automatic Anvil restart
-
-1. Done on the host: `docker update --restart=no` on the running Anvil,
-   Docker `live-restore` on, `docker.io` held.
-2. `deploy/compose.stage.yaml`: `anvil` gets `restart: "no"`. Backend, gateway
-   and Caddy keep `unless-stopped`.
-3. A repository test fails if the `anvil` service has another restart policy,
-   or if any workflow or script other than the manual restart stops, starts,
-   restarts or recreates it.
-
-### 4. Manual restart starts a stopped Anvil
-
-`staging-anvil-policy.mts` refuses to run unless Anvil and backend are running
-and healthy. Add reason `recover`, accepted only when Anvil is stopped or the
-dependents are detached from its namespace; it records Anvil's exit code,
-`OOMKilled` flag, finish time and last log lines before anything else, and
-reads the binary hash from the image when the container is stopped.
-
-## Tasks
+### A. Restore staging
 
 | # | Task | Done when |
 |---|---|---|
-| 1 | CI split fix | Done on master (PR #7) |
-| 2 | Host: restart policy `no`, live-restore, `docker.io` hold | Done 2026-12-23; Anvil container and start time unchanged |
-| 3 | Remove the archive routing (change 2) | Tooling and fork-startup tests pass; `local-rpc.cts` matches pre-PR #7 behaviour |
-| 4 | Catalog start block (change 1): backend setting, validation, indexer, `backend.env.example` for stage | Tests for unset, set, invalid, complete coverage and no historical reads |
-| 5 | Anvil `restart: "no"` and the repository guard test (change 3) | Test passes; fails when the policy or a script changes |
-| 6 | Manual restart `recover` (change 4) | Policy and integration tests cover stopped, OOM-killed, detached and healthy cases |
-| 7 | CI report: `deployment-access` is not a PR check (verify on master first) | A green PR reports all checks passed |
-| 8 | Restore and deploy: recreate caddy, backend, gateway against the running Anvil; add the setting to host `backend.env`; run the master release | Both hostnames answer; catalog complete; Anvil start time unchanged |
-| 9 | Observe 24 h | Anvil RSS flat; no historical requests in backend logs |
-| 10 | Replace this plan with architecture notes | This file removed |
+| A1 | Run **Restart staging Anvil** with `recover` (state B: recreate caddy, backend, gateway; Anvil untouched) | Both hostnames answer; Anvil container ID and `StartedAt` unchanged |
+| A2 | Re-run the latest master release | Deploy and activation pass; backend runs with `CATALOG_INDEX_FROM_BLOCK=66837943` and reports the catalog complete |
+| A3 | If A1 refuses again, fix the refusal in a PR with a regression test from the live inspection; no manual host commands | A1 passes |
 
-Order: 3–7 in one PR; 8–9 after it merges, with approval; 10 last.
+### B. CI/CD fixes
 
-## Later
+| # | Task | Files | Done when |
+|---|---|---|---|
+| B1 | Populate outcome: read the last non-empty line of `populate.log`, not `tail -n 1` | `scripts/deploy/staging-populate.mts`, `tests/integration/staging-populate.test.mts` | Regression test with a trailing empty line parses the outcome |
+| B2 | Find why the batch's originals step failed with `fetch failed`: record the failing request's target class (frontend alias, wallet origin, RPC) and the error cause code in the job log and outcome, without URLs or secrets | `scripts/demo/batch/driver.ts`, `bot.cjs` source, tests | The next failure names its cause; fix the cause in the same PR once known |
+| B3 | Release refusal on an unhealthy stack names the next step (`recover`) in the workflow summary | `scripts/deploy/staging-release.mts`, `deploy-lightsail.yml` | Test asserts the message for `STAGING_CONTAINERS_UNHEALTHY` |
+| B4 | Version the non-secret host configuration: frontend `BACKEND_URL`, `WALLET_RPC_URL` and the Caddy hostnames move into the repository (stage Compose or a committed stage env file the release uploads); only secrets stay outside, as GitHub secrets written by workflows | `deploy/`, `scripts/deploy/staging-release.mts`, `staging-policy.mts`, docs | Release renders them from the commit; host files hold no hand-edited values |
+| B5 | Base fork acceptance: keep weekly-only; re-enable on master after D-tasks are green | `validate.yml` | Unchanged until then |
 
-1. Production: full history, possibly as a prebuilt SQLite index per pin.
-2. Anvil memory limit and a namespace holder, only if a new cause appears.
-3. Release populate failure `BATCH_OUTCOME_UNREADABLE` (2026-12-22).
+### C. Manual restart
+
+| # | Task | Done when |
+|---|---|---|
+| C1 | Record A1's evidence (states, IDs, timings) in MANUAL-STAGING.md as the reference run for state B | Runbook updated |
+| C2 | State A (stopped Anvil) is covered by integration tests only; no deliberate stop of the live Anvil | Tests in place (done in #9) |
+| C3 | Restart and release share the `fusion-staging-release` concurrency group and the host lock (already true); document that a release must wait for a running `recover` | Docs |
+
+### D. Full demo showcase
+
+| # | Task | Done when |
+|---|---|---|
+| D1 | After B1 and B2 merge, the master release's populate completes for its SHA (a rerun for the same SHA resumes the journal) | Manifest `complete`, 132 `verified` |
+| D2 | Decide what happens to the failed `aeeee0a` batch: leave it as a recorded failure (proposed) or resume it once | Decision recorded |
+| D3 | Staging frontend check: catalog list and detail, a batch token, a curated portfolio, wallet connect on chain 31337 | Desktop and mobile screenshots attached to the PR |
+| D4 | Scripted smoke after every release: `api-stg` health, `rpc-stg` chain ID and pin block, one catalog query | Added to the release verification |
+| D5 | Observe 24 h | Anvil RSS flat; no historical reads in backend logs; no restarts |
+
+## 4. Order and approvals
+
+1. A1 (running) → A2.
+2. B1, B2, B3 in one PR; B4 in its own PR (touches release and host configuration).
+3. D1 runs with the first master release after those merge; then D3–D5.
+4. Approvals needed: each master merge; any manual workflow run; B4's host migration (one release run that replaces hand-edited values).
+
+## 5. Out of scope
+
+1. Production with full history (prebuilt SQLite index per pin).
+2. Anvil memory limit and a namespace holder, unless a new failure appears.
