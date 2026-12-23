@@ -96,7 +96,8 @@ export function baseRpc(url: string, fetcher: typeof fetch = fetch) {
       if (value.kind === "error") return value;
       return value.value === "0x7a69" ? ok(undefined) : err({ code:"WRONG_CHAIN" });
     },
-    async receiptBatch(hashes: string[]): Promise<IndexResult<ClankerLaunch[]>> {
+    /** Launches before `fromBlock` are dropped before their block headers are requested. */
+    async receiptBatch(hashes: string[], fromBlock: number): Promise<IndexResult<ClankerLaunch[]>> {
       const txs = await send(hashes.map(hash => ({ method:"eth_getTransactionReceipt", params:[hash] })));
       if (txs.kind === "error") return txs;
       const launches: ClankerLaunch[] = [];
@@ -104,8 +105,9 @@ export function baseRpc(url: string, fetcher: typeof fetch = fetch) {
         const decoded = receiptEvents(tx,hashes[i]);
         if (decoded.kind === "error") return decoded;
         if (!decoded.value.length) return err({ code:"NO_LAUNCH" });
-        launches.push(...decoded.value);
+        launches.push(...decoded.value.filter(launch => launch.blockNumber >= fromBlock));
       }
+      if (!launches.length) return ok([]);
       const heights = [...new Set(launches.map(l => l.blockNumber))];
       const headers = await send(heights.map(n => ({method:"eth_getBlockByNumber",params:[hex(n),false]})));
       if (headers.kind === "error") return headers;

@@ -2,6 +2,7 @@ import { addressSchema, err, hashSchema, none, ok, some, type Option, type Resul
 import { z } from "zod";
 import { decodeClankerIdentity } from "../../../packages/catalog-domain/src/identity";
 import type { ClankerIndex, ClankerLaunch, IndexError, IndexResult } from "./indexer/contract";
+import { earliestDeploymentBlock } from "./indexer/events";
 import { ingestClankerReceipts } from "./indexer/worker";
 
 const page = z.object({
@@ -9,7 +10,17 @@ const page = z.object({
   partial: z.literal(false).optional(), incomplete: z.literal(false).optional(),
 });
 const launch = z.object({ tx_hash: hashSchema });
-type PageQuery = { kind: "recent" | "trending" | "oldest"; cursor: Option<string> } | { kind: "exact"; token: string };
+type PageKind = "recent" | "trending" | "oldest";
+type PageQuery = { kind: PageKind; cursor: Option<string> } | { kind: "exact"; token: string };
+
+/** Background provider pages, in turn order. Ascending pages walk launches from the earliest
+ * deployment upward, so a raised index start block omits them: they would only request receipts
+ * below the bound. */
+export function providerPageRotation(indexFrom: number): readonly PageKind[] {
+  return indexFrom > earliestDeploymentBlock
+    ? ["trending", "recent", "recent"]
+    : ["trending", "recent", "oldest", "recent", "oldest"];
+}
 
 /** Provider pages are scheduling hints only. Successful receipts never advance the historical scan watermark. */
 export function priorityLaunches(index: ClankerIndex, rpc: string, fetcher: typeof fetch = fetch) {

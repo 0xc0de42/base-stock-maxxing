@@ -83,7 +83,7 @@ test("route checks accept local identities only and report when the launch index
 test("an active index without a verifier reports disabled registration separately", async t => {
   const { startIndexedCatalog } = await import("../../../backend/src/catalog/runtime.ts");
   t.mock.method(globalThis, "fetch", async () => new Response(null, { status: 503 }));
-  const runtime = await startIndexedCatalog({ CLANKER_INDEX_FILE: ":memory:", RPC_URL: "http://127.0.0.1:12345" });
+  const runtime = await startIndexedCatalog({ CLANKER_INDEX_FILE: ":memory:", RPC_URL: "http://127.0.0.1:12345" }, none());
   assert.ok(runtime);
   t.after(() => runtime.stop());
   const address = "0x" + "1".repeat(40);

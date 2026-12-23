@@ -3,7 +3,7 @@ import { readFile, access } from "node:fs/promises";
 import { constants } from "node:fs";
 import { dirname } from "node:path";
 import { z } from "zod";
-import { err, ok, hashSchema, type Result } from "@fusion/catalog-contracts";
+import { err, none, ok, some, hashSchema, type Option, type Result } from "@fusion/catalog-contracts";
 import { runtimeConfig, type RuntimeConfig } from "../../packages/fusion-read/src/runtimeConfig";
 import { verifyFork } from "../../packages/fusion-read/src/forkProbe";
 import { readDeploymentFiles } from "../../packages/fusion-read/src/deploymentFiles";
@@ -15,6 +15,11 @@ const evidence = z.object({
   instance: hashSchema.optional(),
 });
 
+/** The configured catalog index start block; absent means the earliest Clanker deployment. */
+export function configuredIndexStart(config: { CATALOG_INDEX_FROM_BLOCK?: number }): Option<number> {
+  return config.CATALOG_INDEX_FROM_BLOCK === undefined ? none() : some(config.CATALOG_INDEX_FROM_BLOCK);
+}
+
 async function inspectRuntime(role: "backend" | "frontend", env: NodeJS.ProcessEnv) {
   const settings = runtimeConfig(role, env);
   if (settings.kind === "error") return err(settings.error.code + " " + settings.error.field);
@@ -22,6 +27,12 @@ async function inspectRuntime(role: "backend" | "frontend", env: NodeJS.ProcessE
   try {
     const pin = parseBasePin(JSON.parse(await readFile(config.FUSION_BASE_FORK_FILE, "utf8")));
     if (pin.kind === "error") return pin;
+    if ("CATALOG_PORT" in config) {
+      // Loaded on the backend path only: the launch ABIs are not part of the frontend's startup.
+      const { indexStartBlock } = await import("./catalog/indexer/startBlock.js");
+      const start = indexStartBlock(configuredIndexStart(config), pin.value.blockNumber);
+      if (start.kind === "error") return err(start.error.code + " CATALOG_INDEX_FROM_BLOCK");
+    }
     const files = await readDeploymentFiles(config.FUSION_DEPLOYMENT_FILE, env.FUSION_INDEX_DEPLOYMENT_FILE);
     if (files.kind === "error") return err(files.error.code);
     const raw = files.value;

@@ -8,6 +8,7 @@ import { toBeHex } from "ethers";
 import { err, none, ok, some } from "@fusion/catalog-contracts";
 import { decodeClankerLaunch, openClankerIndex, type IndexError, type IndexResult } from "../../../backend/src/catalog/indexer/index.ts";
 import { startRouteSweep, type RouteReads } from "../../../backend/src/catalog/trading-routes/sweep.ts";
+import { earliestDeploymentBlock } from "../../../backend/src/catalog/indexer/events.ts";
 import { indexedFork } from "../../../backend/src/assets/indexedFork.ts";
 import receipts from "./fixtures/clanker-logs.json" with { type: "json" };
 
@@ -22,7 +23,7 @@ const launch = (n: number) => ({ ...source, token: token(n), logIndex: n });
 
 function fixture(t: TestContext, count: number) {
   t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 1000 });
-  const index = success(openClankerIndex(":memory:"));
+  const index = success(openClankerIndex(":memory:", earliestDeploymentBlock));
   success(index.record(Array.from({ length: count }, (_, i) => launch(i + 1))));
   const probes: string[] = [];
   const errors: IndexError[] = [];

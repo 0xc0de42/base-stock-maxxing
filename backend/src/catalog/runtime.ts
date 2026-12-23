@@ -3,7 +3,8 @@ import {localRpc} from "../../../packages/fusion-read/src/runtimeConfig";
 import {indexedFork} from "../assets/indexedFork";
 import { none, type Option, type RouteRequest, type RouteStatus } from "@fusion/catalog-contracts";
 import { openClankerIndex, startClankerWorker, type ClankerReader, type IndexError } from "./indexer";
-import { priorityLaunches } from "./priorityLaunches";
+import { indexStartBlock } from "./indexer/startBlock";
+import { priorityLaunches, providerPageRotation } from "./priorityLaunches";
 import { localRouteService } from "./trading-routes/service";
 import { startRouteSweep, type RouteCandidates } from "./trading-routes/sweep";
 
@@ -18,12 +19,16 @@ export interface IndexedCatalog {
 }
 
 /** Source-chain evidence is scoped to the verified fork pin. */
-export async function startIndexedCatalog(env: NodeJS.ProcessEnv, maintenance?: StageMaintenance): Promise<IndexedCatalog | undefined> {
+export async function startIndexedCatalog(env: NodeJS.ProcessEnv, indexFrom: Option<number>,
+  maintenance?: StageMaintenance): Promise<IndexedCatalog | undefined> {
   const path = env.CLANKER_INDEX_FILE;
   if (!path) return;
   const rpc = env.RPC_URL;
   if (!localRpc(rpc)) throw new Error("RPC_URL is required for launch indexing.");
-  const result = openClankerIndex(path === ":memory:" ? path : path+"."+indexedFork.hash);
+  // Preflight reports a stable code for an out-of-range setting before this point.
+  const start = indexStartBlock(indexFrom, indexedFork.number);
+  if (start.kind === "error") throw new Error("CATALOG_INDEX_FROM_BLOCK is outside the indexed range.");
+  const result = openClankerIndex(path === ":memory:" ? path : path+"."+indexedFork.hash, start.value);
   if (result.kind === "error") throw new Error("Could not open the Clanker launch index.");
   const index = result.value;
   const priority = priorityLaunches(index, rpc);
@@ -42,9 +47,10 @@ export async function startIndexedCatalog(env: NodeJS.ProcessEnv, maintenance?: 
   let timer: NodeJS.Timeout | undefined;
   let active: Promise<void> = Promise.resolve();
   const cursors = new Map<"recent" | "oldest", Option<string>>();
+  const rotation = providerPageRotation(start.value);
   let turn = 0;
   async function refresh() {
-    const kind = (["trending", "recent", "oldest", "recent", "oldest"] as const)[turn++ % 5];
+    const kind = rotation[turn++ % rotation.length];
     const cursor = kind === "trending" ? none<string>() : cursors.get(kind) ?? none<string>();
     const page = await priority.ingest({ kind, cursor });
     if (stopped) return;

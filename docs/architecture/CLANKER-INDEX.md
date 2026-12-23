@@ -35,7 +35,7 @@ labels separately. Failed or unreadable labels leave address lookup intact.
 
 A single SQLite transaction stores each range, ending block hash and all decoded
 events. Adjacent successful ranges form a contiguous segment. The reader reports
-the segment beginning at 19,598,626 separately from the most recent covered block,
+the segment containing the [index start block](#index-start-block) separately from the most recent covered block,
 retry count, failed ranges and oldest gap. Zero head lag can coexist with incomplete
 history. Priority receipts from the provider feed require a successful transaction
 and a matching block hash and transaction position. They never mark ranges complete.
@@ -48,6 +48,34 @@ The index trusts the configured RPC to return matching logs. It subdivides
 timeouts, explicit range limits and suspiciously round result counts. An
 ambiguous single block requires reconciliation against every transaction receipt.
 Silent omissions at other sizes remain a provider trust assumption.
+
+## Index start block
+
+`CATALOG_INDEX_FROM_BLOCK` sets the lowest block the index lists, scans and
+fetches. Unset, it is the earliest deployment block above (19,598,626), so
+production indexes the full history. Set, it must be an integer from that
+block through the fork pin. A non-integer stops the backend with
+`INVALID_SETTING CATALOG_INDEX_FROM_BLOCK`. A block before the earliest
+deployment stops it with `INDEX_START_BELOW_DEPLOYMENTS CATALOG_INDEX_FROM_BLOCK`,
+and a block after the pin stops it with `INDEX_START_ABOVE_PIN CATALOG_INDEX_FROM_BLOCK`.
+The [validated bound](../../backend/src/catalog/indexer/startBlock.ts) is passed to
+`openClankerIndex`:
+
+1. Coverage, the contiguous segment, gaps, `complete`, checkpoint validation and
+   range selection start at the bound. History is complete when one covered
+   segment spans the bound through the pin. The worker then only refreshes the
+   chain ID, the head and the block at its last checkpoint, which is the pin.
+2. Ranges are still filtered by each deployment's own first block.
+3. A file written with a lower bound keeps its rows. Coverage is clipped to the
+   bound. Launches, failures and covered ranges entirely below it are not listed,
+   counted or rescanned. A launch or checkpoint below the bound is rejected.
+4. Provider hints carry a transaction hash but no block. A hinted receipt is
+   still read, and its launches below the bound are dropped before their block
+   header is requested. They are never stored, so a later hint reads the same
+   receipt again. Exact lookups of such a token report no launch once
+   history is complete. With a raised bound the background rotation omits the
+   ascending provider pages, which would otherwise walk the history from the
+   earliest launch upward.
 
 ## Local measurement on 12 December 2026
 

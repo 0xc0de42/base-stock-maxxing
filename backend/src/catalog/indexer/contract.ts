@@ -59,6 +59,8 @@ export interface ClankerReader {
   lookup(revision: number, addresses: readonly string[]): IndexResult<ClankerLaunch[]>;
 }
 export interface ClankerIndex {
+  /** Lowest indexed block. Coverage, gaps, scans and listings ignore everything below it. */
+  readonly fromBlock: number;
   reader: ClankerReader;
   close(): IndexResult<void>;
   record(launches: readonly ClankerLaunch[], checkpoint?: Checkpoint): IndexResult<void>;
