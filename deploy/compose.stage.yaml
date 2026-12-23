@@ -4,5 +4,8 @@ services:
     restart: unless-stopped
   backend:
     restart: unless-stopped
+    environment:
+      # Staging lists only launches from this block to the pin; production leaves it unset.
+      CATALOG_INDEX_FROM_BLOCK: "66837943"
   gateway:
     restart: unless-stopped

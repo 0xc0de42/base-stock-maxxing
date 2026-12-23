@@ -140,17 +140,16 @@ this ingress is a one-time
 
 ### Staging catalog start block
 
-Staging's backend sets `CATALOG_INDEX_FROM_BLOCK=66837943`
-([stage example](../../deploy/env/stage/backend.env.example)); production leaves
+Staging's backend sets `CATALOG_INDEX_FROM_BLOCK=66837943` in
+[`compose.stage.yaml`](../../deploy/compose.stage.yaml); production leaves
 it unset and indexes the full history. Anvil keeps every upstream block and
 receipt it serves in memory, so backfilling history toward the earliest Clanker
 deployment through Anvil ran it out of memory on 23 December 2026. The staging
 catalog already covers block 66,837,943 through the pin (73,277,761), so with this
 bound it reports complete and the worker sends no historical requests. Staging
-lists only tokens launched in that range. The setting is read from the host's
-`backend.env`; release preflight reads only the frontend, gateway and Compose
-env files, so it needs no allowlist entry. The backend's env file still never
-holds the archive URL. A pin below the bound stops the backend with
+lists only tokens launched in that range. The value is not a secret, so it is versioned in
+the Compose file and every release deploys it; the host's `backend.env` does not
+set it. The backend's env file still never holds the archive URL. A pin below the bound stops the backend with
 `INDEX_START_ABOVE_PIN CATALOG_INDEX_FROM_BLOCK` (see
 [index start block](CLANKER-INDEX.md#index-start-block)).
 
