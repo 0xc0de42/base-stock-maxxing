@@ -5,6 +5,7 @@
     "ci-fork.test",
     "fork-lifecycle.test",
     "inventory.test",
+    "local-rpc-history-baseline.test",
     "local-rpc.test",
     "modules.test",
     "population.test",
@@ -190,6 +191,20 @@
     {
       "file": "inventory.test",
       "name": "test discovery rejects empty suites and duplicate source versions",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "local-rpc-history-baseline.test",
+      "name": "baseline: historical indexer requests all reach the Anvil listener",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "local-rpc-history-baseline.test",
+      "name": "historical numeric headers and receipts bypass Anvil",
       "nesting": 0,
       "skip": false,
       "todo": false

@@ -7,7 +7,8 @@ import { z } from "zod";
 import { err, none, ok, some, type Option, type Result } from "@fusion/catalog-contracts";
 import {
   COMMIT_LOG_FORMAT, REPORT_MARKER, latestAttempt, parseCommits, parseForkSummary, parseNeeds, parseSteps, parseSuites,
-  renderReport, type ForkEvidence, type ReportError, type RunKind, type WeeklyChanges,
+  renderReport, VALIDATION_JOBS, type CheckStatus, type ForkEvidence, type ReportError, type RunKind, type ValidationJob,
+  type WeeklyChanges,
 } from "./report-model.mts";
 
 const environment = z.object({
@@ -64,13 +65,15 @@ function json(text: string): Result<unknown, ReportError> {
   try { return ok(JSON.parse(text)); } catch { return err({ code: "REPORT_JSON_INVALID" }); }
 }
 
-async function readValidation(root: string, ran: boolean) {
-  const directory = join(root, "validation");
-  const steps = await artifactFile(directory, "validation-results", "steps.json");
+/** Evidence of one validation job, downloaded into validation/<job>. */
+async function readJobEvidence(root: string, job: ValidationJob, ran: boolean) {
+  const directory = join(root, "validation", job);
+  const prefix = `validation-${job}`;
+  const steps = await artifactFile(directory, prefix, "steps.json");
   if (steps.kind === "error") return steps;
-  const suites = await artifactFile(directory, "validation-results", "suites.jsonl");
+  const suites = await artifactFile(directory, prefix, "suites.jsonl");
   if (suites.kind === "error") return suites;
-  // A validate job that ran always records its steps; their absence is a report defect, not "not run".
+  // A validation job that ran always records its steps; their absence is a report defect, not "not run".
   if (ran && steps.value.kind === "none") return err({ code: "REPORT_VALIDATION_EVIDENCE_MISSING" });
   const parsedSteps = steps.value.kind === "some"
     ? (() => { const value = json(steps.value.value); return value.kind === "error" ? value : parseSteps(value.value); })()
@@ -79,6 +82,19 @@ async function readValidation(root: string, ran: boolean) {
   const parsedSuites = suites.value.kind === "some" ? parseSuites(suites.value.value) : ok({});
   if (parsedSuites.kind === "error") return parsedSuites;
   return ok({ steps: parsedSteps.value, suites: parsedSuites.value });
+}
+
+/** Step and suite ids are unique across validation jobs, so their evidence merges without collisions. */
+async function readValidation(root: string, jobs: Readonly<Record<string, CheckStatus>>):
+  Promise<Result<{ steps: Record<string, CheckStatus>; suites: Record<string, CheckStatus> }, ReportError>> {
+  const steps: Record<string, CheckStatus> = {}, suites: Record<string, CheckStatus> = {};
+  for (const job of VALIDATION_JOBS) {
+    const evidence = await readJobEvidence(root, job, jobs[job] === "passed" || jobs[job] === "failed");
+    if (evidence.kind === "error") return evidence;
+    Object.assign(steps, evidence.value.steps);
+    Object.assign(suites, evidence.value.suites);
+  }
+  return ok({ steps, suites });
 }
 
 async function readFork(root: string): Promise<Result<Option<ForkEvidence>, ReportError>> {
@@ -146,8 +162,7 @@ async function main(): Promise<Result<void, ReportError>> {
   if (needsValue.kind === "error") return needsValue;
   const needs = parseNeeds(needsValue.value);
   if (needs.kind === "error") return needs;
-  const validateJob = needs.value.jobs.validate;
-  const validation = await readValidation(env.REPORT_ARTIFACTS, validateJob === "passed" || validateJob === "failed");
+  const validation = await readValidation(env.REPORT_ARTIFACTS, needs.value.jobs);
   if (validation.kind === "error") return validation;
   const fork = await readFork(env.REPORT_ARTIFACTS);
   if (fork.kind === "error") return fork;

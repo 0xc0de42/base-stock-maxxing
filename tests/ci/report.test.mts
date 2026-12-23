@@ -9,7 +9,8 @@ import {
 const sha = "a".repeat(40);
 const passedSuites = Object.fromEntries(CHECKS.filter(c => c.source.kind === "suite").map(c => [c.source.id, "passed" as const]));
 const passedSteps = Object.fromEntries(CHECKS.filter(c => c.source.kind === "step").map(c => [c.source.id, "passed" as const]));
-const prJobs = { validate: "passed", image: "passed", infrastructure: "passed", "deployment-access": "passed",
+const prJobs = { changes: "passed", backend: "passed", frontend: "passed", contracts: "passed", tooling: "passed",
+  integration: "passed", image: "passed", infrastructure: "passed", "deployment-access": "skipped",
   preview: "passed", "base-fork": "skipped", gate: "passed" } as const;
 const pr: ReportInputs = {
   run: "pull_request", repository: "owner/repo", serverUrl: "https://github.com", runId: "42", sha,
@@ -41,6 +42,43 @@ test("a failed or missing check fails the report instead of reading as passed", 
   const { "frontend:build": _, ...withoutBuild } = passedSuites;
   const missing = checkResults({ ...pr, suites: withoutBuild });
   assert.equal(missing.find(result => result.label === "Frontend production build")?.status, "not-run");
+});
+
+test("checks of jobs skipped by change selection read as skipped and do not fail the report", () => {
+  const { "frontend:typecheck": _, "frontend:test": __, "frontend:build": ___, ...withoutFrontend } = passedSuites;
+  const { hydration: _h, ...withoutHydration } = passedSteps;
+  const inputs: ReportInputs = { ...pr, previewUrl: none(), suites: withoutFrontend, steps: withoutHydration,
+    jobs: { ...prJobs, frontend: "skipped", preview: "skipped" } };
+  const results = checkResults(inputs);
+  assert.deepEqual(results.filter(result => result.status === "skipped").map(result => result.label), [
+    "Frontend type check", "Frontend unit tests", "Frontend production build", "Browser hydration (Chromium, Firefox)",
+    "Fixture preview (desktop and mobile)",
+  ]);
+  const body = renderReport(inputs);
+  assert.match(body, /^## ✅ Fusion CI: 20 of 20 checks passed, 5 skipped$/m);
+  assert.match(body, /⏭️ Frontend type check/);
+  // A job that ran but left a suite unrecorded is still a failure, not a skip.
+  const { "test:catalog": _c, ...withoutCatalog } = withoutFrontend;
+  assert.match(renderReport({ ...inputs, suites: withoutCatalog }), /^## ❌ Fusion CI: 19 of 20 checks passed, 5 skipped$/m);
+});
+
+test("a selected job skipped after a failed dependency reads as not run, not as an intended skip", () => {
+  const needs = parseNeeds({
+    changes: { result: "success", outputs: { integration: "true", frontend: "false" } },
+    contracts: { result: "failure" }, integration: { result: "skipped" }, frontend: { result: "skipped" },
+  });
+  assert.equal(needs.kind, "ok");
+  if (needs.kind !== "ok") return;
+  assert.deepEqual(needs.value.jobs, { changes: "passed", contracts: "failed", integration: "not-run", frontend: "skipped" });
+  const { "test:index-chain": _, ...withoutIndex } = passedSuites;
+  const results = checkResults({ ...pr, suites: withoutIndex, jobs: { ...prJobs, integration: "not-run" } });
+  assert.equal(results.find(result => result.label === "Index journal on a local chain")?.status, "not-run");
+});
+
+test("vendor access is reported only for master merges", () => {
+  const labels = (run: ReportInputs["run"]) => checkResults({ ...pr, run }).map(result => result.label);
+  assert.ok(labels("master").includes("Vercel and Base archive access"));
+  for (const run of ["pull_request", "weekly", "manual"] as const) assert.ok(!labels(run).includes("Vercel and Base archive access"));
 });
 
 test("weekly runs report the fork suite with scenario detail and no preview; master runs omit it", () => {
@@ -99,7 +137,7 @@ test("weekly reports summarize master commits by area without HTML or mentions f
 
 test("commit areas and artifact attempts", () => {
   assert.deepEqual(commitAreas(["packages/x", "contracts/y", ".github/z"]), ["be", "sc", "other"]);
-  assert.deepEqual(latestAttempt(["validation-results-1", "validation-results-3", "validation-results-x", "base-fork-evidence-9"],
-    "validation-results"), some("validation-results-3"));
-  assert.deepEqual(latestAttempt([], "validation-results"), none());
+  assert.deepEqual(latestAttempt(["validation-backend-1", "validation-backend-3", "validation-backend-x", "validation-frontend-9"],
+    "validation-backend"), some("validation-backend-3"));
+  assert.deepEqual(latestAttempt([], "validation-backend"), none());
 });
