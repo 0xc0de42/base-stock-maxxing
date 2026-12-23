@@ -43,27 +43,30 @@ function startFailure(error:unknown) {
   process.exitCode=1;
 }
 /** Each suite id is reported to CI; scripts/ci/report-model.mts names and categorizes it. */
-interface Suite { id: string; directory: string; args: readonly string[] }
+type SuiteGroup = "backend" | "contracts" | "frontend" | "tooling" | "integration";
+const suiteGroups: readonly SuiteGroup[] = ["backend", "contracts", "frontend", "tooling", "integration"];
+/** group: the validate.yml job that runs the suite with `validate <group>`. */
+interface Suite { id: string; group: SuiteGroup; directory: string; args: readonly string[] }
 const testSuites: readonly Suite[] = [
-  { id: "typecheck:backend", directory: ".", args: ["run", "typecheck:backend"] },
-  { id: "typecheck:catalog", directory: ".", args: ["run", "typecheck:catalog"] },
-  { id: "test:catalog", directory: ".", args: ["run", "test:catalog"] },
-  { id: "typecheck:tools", directory: ".", args: ["run", "typecheck:tools"] },
+  { id: "typecheck:backend", group: "backend", directory: ".", args: ["run", "typecheck:backend"] },
+  { id: "typecheck:catalog", group: "backend", directory: ".", args: ["run", "typecheck:catalog"] },
+  { id: "test:catalog", group: "backend", directory: ".", args: ["run", "test:catalog"] },
+  { id: "typecheck:tools", group: "tooling", directory: ".", args: ["run", "typecheck:tools"] },
   // The contracts package's validate script, one reported step at a time.
-  { id: "contracts:export", directory: "contracts", args: ["run", "export"] },
-  { id: "contracts:test", directory: "contracts", args: ["test"] },
-  { id: "contracts:check:size", directory: "contracts", args: ["run", "check:size"] },
-  { id: "frontend:typecheck", directory: "frontend", args: ["run", "typecheck"] },
-  { id: "frontend:test", directory: "frontend", args: ["test"] },
-  { id: "test:tooling", directory: ".", args: ["run", "test:tooling"] },
-  { id: "build:backend", directory: ".", args: ["run", "build:backend"] },
-  { id: "build:gateway", directory: ".", args: ["run", "build:gateway"] },
-  { id: "repo:check", directory: ".", args: ["run", "repo:check"] },
-  { id: "frontend:test:chain", directory: "frontend", args: ["run", "test:chain"] },
-  { id: "frontend:test:native-chain", directory: "frontend", args: ["run", "test:native-chain"] },
-  { id: "test:index-chain", directory: ".", args: ["run", "test:index-chain"] },
+  { id: "contracts:export", group: "contracts", directory: "contracts", args: ["run", "export"] },
+  { id: "contracts:test", group: "contracts", directory: "contracts", args: ["test"] },
+  { id: "contracts:check:size", group: "contracts", directory: "contracts", args: ["run", "check:size"] },
+  { id: "frontend:typecheck", group: "frontend", directory: "frontend", args: ["run", "typecheck"] },
+  { id: "frontend:test", group: "frontend", directory: "frontend", args: ["test"] },
+  { id: "test:tooling", group: "tooling", directory: ".", args: ["run", "test:tooling"] },
+  { id: "build:backend", group: "backend", directory: ".", args: ["run", "build:backend"] },
+  { id: "build:gateway", group: "backend", directory: ".", args: ["run", "build:gateway"] },
+  { id: "repo:check", group: "tooling", directory: ".", args: ["run", "repo:check"] },
+  { id: "frontend:test:chain", group: "integration", directory: "frontend", args: ["run", "test:chain"] },
+  { id: "frontend:test:native-chain", group: "integration", directory: "frontend", args: ["run", "test:native-chain"] },
+  { id: "test:index-chain", group: "integration", directory: ".", args: ["run", "test:index-chain"] },
 ];
-const frontendBuild: Suite = { id: "frontend:build", directory: "frontend", args: ["run", "build"] };
+const frontendBuild: Suite = { id: "frontend:build", group: "frontend", directory: "frontend", args: ["run", "build"] };
 /** With FUSION_SUITE_REPORT set, append one JSON line per finished suite. */
 function record(id: string, status: "passed" | "failed") {
   const file = process.env.FUSION_SUITE_REPORT;
@@ -107,10 +110,19 @@ switch (process.argv[2]) {
   case "test":
     test();
     break;
-  case "validate":
-    test();
-    runSuite(frontendBuild);
+  case "validate": {
+    // `validate` runs every suite; `validate <group>` runs one validate.yml job's suites.
+    const group = process.argv[3];
+    if (group === undefined) {
+      test();
+      runSuite(frontendBuild);
+      break;
+    }
+    const selected = suiteGroups.find(candidate => candidate === group);
+    if (!selected || process.argv.length > 4) throw new Error("Use validate or validate " + suiteGroups.join("|") + ".");
+    for (const suite of [...testSuites, frontendBuild]) if (suite.group === selected) runSuite(suite);
     break;
+  }
   default:
-    throw new Error("Use setup, compile, dev, build, start, test or validate.");
+    throw new Error("Use setup, compile, dev, build, start, test or validate [group].");
 }

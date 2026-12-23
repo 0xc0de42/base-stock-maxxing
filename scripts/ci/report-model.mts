@@ -10,50 +10,56 @@ export type RunKind = "pull_request" | "master" | "weekly" | "manual";
 export type CheckStatus = "passed" | "failed" | "cancelled" | "skipped" | "not-run";
 export interface ReportError { code: string }
 
-/** suite: a scripts/run.cts suite id. step: a step id in the validate job. job: a validate.yml job id. */
+/** suite: a scripts/run.cts suite id. step: a step id in its validation job. job: a validate.yml job id. */
 type Source = { kind: "suite" | "step" | "job"; id: string };
-interface CheckDefinition { category: Category; label: string; source: Source; runs: readonly RunKind[] }
+/** job: the validate.yml job that produces the check; its skip by change selection marks the check skipped. */
+interface CheckDefinition { category: Category; label: string; source: Source; job: string; runs: readonly RunKind[] }
 
 const always: readonly RunKind[] = ["pull_request", "master", "weekly", "manual"];
 const prOnly: readonly RunKind[] = ["pull_request"];
+const masterOnly: readonly RunKind[] = ["master"];
 const weeklyOnly: readonly RunKind[] = ["weekly"];
-const suite = (category: Category, id: string, label: string): CheckDefinition =>
-  ({ category, label, source: { kind: "suite", id }, runs: always });
-const step = (category: Category, id: string, label: string): CheckDefinition =>
-  ({ category, label, source: { kind: "step", id }, runs: always });
+const suite = (category: Category, job: string, id: string, label: string): CheckDefinition =>
+  ({ category, label, source: { kind: "suite", id }, job, runs: always });
+const step = (category: Category, job: string, id: string, label: string): CheckDefinition =>
+  ({ category, label, source: { kind: "step", id }, job, runs: always });
 const job = (category: Category, id: string, label: string, runs = always): CheckDefinition =>
-  ({ category, label, source: { kind: "job", id }, runs });
+  ({ category, label, source: { kind: "job", id }, job: id, runs });
 
-/** Display order. Keep in step with scripts/run.cts suites and the validate.yml step and job ids. */
+/** Display order. Keep in step with scripts/run.cts suites and groups and the validate.yml step and job ids. */
 export const CHECKS: readonly CheckDefinition[] = [
-  suite("be", "typecheck:backend", "Backend type check"),
-  suite("be", "typecheck:catalog", "Catalog contracts type check"),
-  suite("be", "test:catalog", "Catalog unit tests"),
-  suite("be", "typecheck:tools", "Tooling type check"),
-  suite("be", "test:tooling", "Demo and tooling unit tests"),
-  suite("be", "build:backend", "Backend build"),
-  suite("be", "build:gateway", "Gateway build"),
-  suite("be", "repo:check", "Repository layout check"),
-  step("be", "deployment-tooling", "Deployment tooling regressions"),
-  step("be", "split-runtime", "Split runtime, gateway and frontend contracts"),
-  step("be", "fork-startup", "Fork startup contracts"),
-  step("be", "release-recovery", "Release failure and recovery contracts"),
+  suite("be", "backend", "typecheck:backend", "Backend type check"),
+  suite("be", "backend", "typecheck:catalog", "Catalog contracts type check"),
+  suite("be", "backend", "test:catalog", "Catalog unit tests"),
+  suite("be", "tooling", "typecheck:tools", "Tooling type check"),
+  suite("be", "tooling", "test:tooling", "Demo and tooling unit tests"),
+  suite("be", "backend", "build:backend", "Backend build"),
+  suite("be", "backend", "build:gateway", "Gateway build"),
+  suite("be", "tooling", "repo:check", "Repository layout check"),
+  step("be", "tooling", "deployment-tooling", "Deployment tooling regressions"),
+  step("be", "integration", "split-runtime", "Split runtime, gateway and frontend contracts"),
+  step("be", "integration", "fork-startup", "Fork startup contracts"),
+  step("be", "integration", "release-recovery", "Release failure and recovery contracts"),
   job("be", "image", "Linux deployment image"),
   job("be", "infrastructure", "Terraform validation"),
-  job("be", "deployment-access", "Vercel and Base archive access"),
-  suite("fe", "frontend:typecheck", "Frontend type check"),
-  suite("fe", "frontend:test", "Frontend unit tests"),
-  suite("fe", "frontend:test:chain", "Frontend local-chain integration"),
-  suite("fe", "frontend:test:native-chain", "Frontend native-chain integration"),
-  suite("fe", "frontend:build", "Frontend production build"),
-  step("fe", "hydration", "Browser hydration (Chromium, Firefox)"),
+  job("be", "deployment-access", "Vercel and Base archive access", masterOnly),
+  suite("fe", "frontend", "frontend:typecheck", "Frontend type check"),
+  suite("fe", "frontend", "frontend:test", "Frontend unit tests"),
+  suite("fe", "integration", "frontend:test:chain", "Frontend local-chain integration"),
+  suite("fe", "integration", "frontend:test:native-chain", "Frontend native-chain integration"),
+  suite("fe", "frontend", "frontend:build", "Frontend production build"),
+  step("fe", "frontend", "hydration", "Browser hydration (Chromium, Firefox)"),
   job("fe", "preview", "Fixture preview (desktop and mobile)", prOnly),
-  suite("sc", "contracts:export", "Contract compile and ABI export"),
-  suite("sc", "contracts:test", "Contract unit tests (Hardhat)"),
-  suite("sc", "contracts:check:size", "Contract bytecode size"),
-  suite("sc", "test:index-chain", "Index journal on a local chain"),
+  suite("sc", "contracts", "contracts:export", "Contract compile and ABI export"),
+  suite("sc", "contracts", "contracts:test", "Contract unit tests (Hardhat)"),
+  suite("sc", "contracts", "contracts:check:size", "Contract bytecode size"),
+  suite("sc", "integration", "test:index-chain", "Index journal on a local chain"),
   job("sc", "base-fork", "Base fork acceptance (33 scenarios and V6)", weeklyOnly),
 ];
+
+/** validate.yml jobs that upload validation-<job>-<attempt> evidence (suites.jsonl and steps.json). */
+export const VALIDATION_JOBS = ["backend", "contracts", "frontend", "tooling", "integration"] as const;
+export type ValidationJob = (typeof VALIDATION_JOBS)[number];
 
 const CATEGORY_TITLES: Record<Category, string> = { be: "BE · Backend", fe: "FE · Frontend", sc: "SC · Smart contracts" };
 const ICONS: Record<CheckStatus, string> = { passed: "✅", failed: "❌", cancelled: "⛔", skipped: "⏭️", "not-run": "⚪" };
@@ -117,7 +123,7 @@ export function previewUrlAllowed(value: string): boolean {
   } catch { return false; }
 }
 
-/** The validate job's toJSON(steps), recorded by its last step. Steps without an id are absent. */
+/** A validation job's toJSON(steps), recorded by its last step. Steps without an id are absent. */
 export function parseSteps(value: unknown): Result<Record<string, CheckStatus>, ReportError> {
   const parsed = z.record(z.string(), z.object({ outcome: actionsResult })).safeParse(value);
   if (!parsed.success) return err({ code: "REPORT_STEPS_INVALID" });
@@ -207,7 +213,10 @@ export function checkResults(inputs: ReportInputs): CheckResult[] {
       : check.source.kind === "step" ? inputs.steps[check.source.id] : inputs.jobs[check.source.id];
     const detail = check.source.kind === "job" && check.source.id === "base-fork" && inputs.fork.kind === "some"
       ? some(forkDetail(inputs.fork.value)) : none<string>();
-    return { category: check.category, label: check.label, status: recorded ?? "not-run", detail };
+    // A suite or step of a job that change selection skipped, or that was cancelled, did not run for that reason.
+    const owner = inputs.jobs[check.job];
+    const unrecorded: CheckStatus = owner === "skipped" || owner === "cancelled" ? owner : "not-run";
+    return { category: check.category, label: check.label, status: recorded ?? unrecorded, detail };
   });
 }
 
@@ -216,15 +225,17 @@ function inline(text: string): string {
   return text.replace(/[<>|`\\]/g, character => "\\" + character).replace(/@/g, "@​");
 }
 
-function runTitle(inputs: ReportInputs, passed: number, total: number): string {
-  const icon = passed === total ? "✅" : "❌";
+/** Skipped checks were not selected for the run's changes; the release gate verifies that each skip was intended. */
+function runTitle(inputs: ReportInputs, results: readonly CheckResult[]): string {
+  const count = (status: CheckStatus) => results.filter(result => result.status === status).length;
+  const passed = count("passed"), skipped = count("skipped"), ran = results.length - skipped;
+  const icon = passed === ran ? "✅" : "❌";
   const what = inputs.run === "weekly" ? "Fusion weekly report" : "Fusion CI";
-  return `## ${icon} ${what}: ${passed} of ${total} checks passed`;
+  return `## ${icon} ${what}: ${passed} of ${ran} checks passed${skipped ? `, ${skipped} skipped` : ""}`;
 }
 
 export function renderReport(inputs: ReportInputs): string {
   const results = checkResults(inputs);
-  const passed = results.filter(result => result.status === "passed").length;
   const run = `${inputs.serverUrl}/${inputs.repository}/actions/runs/${inputs.runId}`;
   const commit = `${inputs.serverUrl}/${inputs.repository}/commit/${inputs.sha}`;
   const context = inputs.pullRequest.kind === "some" ? `PR #${inputs.pullRequest.value} · ` : "";
@@ -234,7 +245,7 @@ export function renderReport(inputs: ReportInputs): string {
   ];
   const lines = [
     REPORT_MARKER,
-    runTitle(inputs, passed, results.length),
+    runTitle(inputs, results),
     "",
     `${context}Tested commit [\`${inputs.sha.slice(0, 7)}\`](${commit}) · [Workflow run](${run})`,
     "",
@@ -252,7 +263,8 @@ export function renderReport(inputs: ReportInputs): string {
   for (const category of categories) {
     const own = results.filter(result => result.category === category);
     const ownPassed = own.filter(result => result.status === "passed").length;
-    lines.push("", `<details${ownPassed === own.length ? "" : " open"}><summary><b>${CATEGORY_TITLES[category]}</b> · ${ownPassed}/${own.length} passed</summary>`, "");
+    const ownRan = own.filter(result => result.status !== "skipped").length;
+    lines.push("", `<details${ownPassed === ownRan ? "" : " open"}><summary><b>${CATEGORY_TITLES[category]}</b> · ${ownPassed}/${ownRan} passed</summary>`, "");
     for (const result of own)
       lines.push(`- ${ICONS[result.status]} ${result.label}${result.detail.kind === "some" ? ` · ${result.detail.value}` : ""}`);
     lines.push("", "</details>");
@@ -283,7 +295,7 @@ function renderChanges(inputs: ReportInputs, changes: WeeklyChanges): string[] {
   return lines;
 }
 
-/** Pick the artifact of the newest run attempt from names such as validation-results-2. */
+/** Pick the artifact of the newest run attempt from names such as validation-backend-2. */
 export function latestAttempt(names: readonly string[], prefix: string): Option<string> {
   const pattern = new RegExp(`^${prefix}-([1-9]\\d*)$`);
   const attempts = names.flatMap(name => {

@@ -8,11 +8,11 @@ builds run on GitHub-hosted Ubuntu 24.04 with Node 22.
 | Event | Behavior |
 | --- | --- |
 | Feature branch push without an open PR | No Actions CI run. |
-| PR targeting `master`: opened, synchronized, or reopened | One `Validate` run for the PR merge revision, including the frontend fixture preview. Base fork acceptance does not run. A report comment is posted on the PR. |
-| Push to `master` | Validate the merged revision; call staging deployment only after all release gates pass. Base fork acceptance does not run until staging is stable. |
-| Weekly schedule (Monday 00:00 UTC, `master`) | Full validation including Base fork acceptance; opens a weekly report issue. It cannot deploy staging. |
+| PR targeting `master`: opened, synchronized, or reopened | One `Validate` run for the PR merge revision. Only the jobs its changed files require run ([job selection](#job-selection)), including the frontend fixture preview when frontend inputs change. Base fork acceptance and vendor access do not run. A report comment is posted on the PR. |
+| Push to `master` | Run every validation job and vendor access for the merged revision; call staging deployment only after all release gates pass. Base fork acceptance does not run until staging is stable. |
+| Weekly schedule (Monday 00:00 UTC, `master`) | Every validation job and Base fork acceptance, without vendor access; opens a weekly report issue. It cannot deploy staging. |
 | Manual `Restart staging Anvil` dispatch on `master` | Backs up, reconfigures and restarts the staging fork and its ingress for an `upstream`, `config` or `version` reason ([Lightsail deployment](LIGHTSAIL-DEPLOYMENT.md#manual-anvil-restart)). Refused from any other ref. Shares the release concurrency group. |
-| Manual `Validate` dispatch on `master` | Full validation without Base fork acceptance; it cannot deploy staging. With `weekly_report`, it runs Base fork acceptance and opens a weekly report issue (for a missed or repeated weekly run). |
+| Manual `Validate` dispatch on `master` | Every validation job without Base fork acceptance or vendor access; it cannot deploy staging. With `weekly_report`, it runs Base fork acceptance and opens a weekly report issue (for a missed or repeated weekly run). |
 
 Terraform validation is a reusable job in the same workflow. There is no
 operating-system/Node matrix. Scheduled runs use the workflow on `master` and
@@ -20,32 +20,65 @@ may start late. A newer PR update cancels its older
 validation run. Master runs and staging deployment runs are serialized without
 cancelling a deployment already in progress.
 
-The `Release checks` job fails when any required validation, image,
-infrastructure or vendor-access job fails, is cancelled or is skipped. Base fork
-acceptance must pass in weekly runs and be skipped in every other run. Same-repository PRs also
-require the fixture preview to pass. The preview job is
-intentionally skipped for master pushes and manual validation; the release gate
-checks that distinction explicitly.
+The `Release checks` job compares every job with the run's selection: a
+selected job must succeed and an unselected job must be skipped. It fails when
+job selection fails, or when a selected job fails, is cancelled or is skipped
+(for example after a failed prerequisite). Vendor access is selected only for
+master pushes, Base fork acceptance only for weekly runs, and the fixture
+preview only for PRs that change frontend inputs. Fork PRs select the preview
+but cannot run it, so their gate fails, as before.
 Branch protection is not configured by this change. A successful check is
 evidence for its exact tested revision; it is not permission to deploy a
 different commit.
 
+## Job selection
+
+`Select validation jobs` diffs a PR merge commit against its base parent, so the
+complete PR is classified, not only its latest push. `scripts/ci/change-selection.mts`
+maps paths to jobs; every other event selects every job. Any path no rule names
+(workflows, root package or TypeScript configuration, shared test helpers, the
+script runner) and an empty diff select every job. Tooling always runs because
+it checks repository layout and type checks every script and test.
+
+| Changed path | Jobs, besides tooling |
+| --- | --- |
+| `backend/` | Backend, integration, image |
+| `frontend/` | Frontend, integration, image, preview |
+| `contracts/`, `scripts/contracts/` | Contracts, frontend (committed ABIs), integration, image |
+| `packages/` | Backend, frontend, integration, image, preview |
+| `scripts/demo/`, `scripts/deploy/`, `deploy/`, `docker/`, `tests/integration/` | Integration, image |
+| `infra/` | Terraform |
+| `docs/`, root Markdown | None |
+
+Tests and other scripts select the job that runs them, plus the image, which
+copies them.
+
 ## Validation evidence
 
-The full validation job installs locked dependencies and executes backend,
-catalog, tooling and frontend type checks; catalog/frontend/demo/tooling unit
-tests; contract tests; local-chain integration; repository integrity; application
-builds; fork-startup contracts; release failure tests; and Chromium/Firefox
-loader hydration. Deployment transport and Vercel safety regressions run
-explicitly from `tests/ci`.
+The backend, contracts, frontend, tooling and integration jobs run in parallel
+on separate runners, each installing only the locked packages it needs:
+
+| Job | Checks |
+| --- | --- |
+| BE · Backend | Backend and catalog type checks, catalog unit tests, backend and gateway builds |
+| SC · Smart contracts | Contract compile and ABI export, Hardhat tests, bytecode size |
+| FE · Frontend | Frontend type check, unit tests, production build, Chromium/Firefox loader hydration |
+| Tooling | Tooling type check, demo/tooling unit tests, repository layout, deployment transport and Vercel safety regressions from `tests/ci` |
+| Integration | Frontend local- and native-chain integration, index journal, split runtime, fork startup, release failure and recovery |
+
+Integration waits for the contracts job and is skipped when contracts fail;
+it compiles its own contracts, so it also runs when contracts are not selected.
+`npm run validate -- <job>` runs one job's suites; `npm run validate` still runs
+them all locally.
 
 The catalog suite includes owned-deadline regressions for stalled metadata and
 late promise rejection. Test inventory baselines preserve the original cases
 and record additional coverage.
 
-Validation logs and reports are uploaded even when a job fails. With
-`FUSION_SUITE_REPORT` set, `npm run validate` appends one JSON line per suite;
-the validate job also records its step outcomes in `steps.json`. The revision,
+Validation logs and reports are uploaded even when a job fails, as
+`validation-<job>-<attempt>`. With `FUSION_SUITE_REPORT` set, `npm run validate`
+appends one JSON line per suite; each validation job also records its step
+outcomes in `steps.json`. The report marks checks of unselected jobs as skipped. The revision,
 event and run identifier accompany the evidence. These jobs have no deployment
 credentials.
 
@@ -102,8 +135,8 @@ are escaped and their `@` mentions disabled.
 
 The separate `Deployment access` job checks the existing Fusion Vercel project
 through its API and checks historical Base RPC reads. It does not check out the
-application or install its dependencies. It runs only for same-repository PRs
-and non-PR validation events. Its inline workflow is still reviewed code; this
+application or install its dependencies. It runs only for pushes to `master`,
+so a vendor outage cannot block PR validation; it still blocks the staging release. Its inline workflow is still reviewed code; this
 is not a permission boundary for arbitrary untrusted workflow edits.
 
 | Binding | GitHub location | Purpose |

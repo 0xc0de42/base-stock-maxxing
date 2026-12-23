@@ -22,11 +22,46 @@ concurrency:
   group: validate-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
+  # PRs run only the jobs their complete diff requires (scripts/ci/change-selection.mts); every
+  # other event selects every job. The release gate checks each job against that selection.
+  changes:
+    name: Select validation jobs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      backend: ${{ steps.select.outputs.backend }}
+      frontend: ${{ steps.select.outputs.frontend }}
+      contracts: ${{ steps.select.outputs.contracts }}
+      tooling: ${{ steps.select.outputs.tooling }}
+      integration: ${{ steps.select.outputs.integration }}
+      image: ${{ steps.select.outputs.image }}
+      infrastructure: ${{ steps.select.outputs.infrastructure }}
+      preview: ${{ steps.select.outputs.preview }}
+    steps:
+      # A PR checkout is its merge commit; depth 2 includes the base parent the diff is taken against.
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+      - name: Install locked dependencies
+        run: npm ci
+      - name: Select jobs from the changed files
+        id: select
+        run: node --import ./scripts/register.mjs scripts/ci/changes.mts
   infrastructure:
+    needs: changes
+    if: needs.changes.outputs.infrastructure == 'true'
     uses: ./.github/workflows/terraform.yml
   preview:
     name: PR frontend preview
-    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    needs: changes
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && needs.changes.outputs.preview == 'true'
     uses: ./.github/workflows/build-preview.yml
     secrets:
       VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
@@ -34,10 +69,12 @@ jobs:
       contents: read
       pull-requests: read
       actions: read
-  validate:
-    name: Full validation
+  backend:
+    name: BE · Backend
+    needs: changes
+    if: needs.changes.outputs.backend == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 20
     defaults:
       run:
         shell: bash
@@ -45,7 +82,103 @@ jobs:
       - name: Prepare validation evidence
         run: |
           mkdir -p "$RUNNER_TEMP/fusion-ci"
-          printf 'revision=%s\nevent=%s\nrun=%s\n' "$GITHUB_SHA" "$GITHUB_EVENT_NAME" "$GITHUB_RUN_ID" > "$RUNNER_TEMP/fusion-ci/revision.txt"
+          printf 'revision=%s\nevent=%s\nrun=%s\njob=%s\n' "$GITHUB_SHA" "$GITHUB_EVENT_NAME" "$GITHUB_RUN_ID" "$GITHUB_JOB" > "$RUNNER_TEMP/fusion-ci/revision.txt"
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+      - name: Install locked dependencies
+        run: |
+          npm ci 2>&1 | tee -a "$RUNNER_TEMP/fusion-ci/setup.log"
+      - name: Run the backend suites
+        id: suites
+        env:
+          FUSION_SUITE_REPORT: ${{ runner.temp }}/fusion-ci/suites.jsonl
+        run: npm run validate -- backend 2>&1 | tee "$RUNNER_TEMP/fusion-ci/suites.log"
+      - name: Record step outcomes for the CI report
+        if: always()
+        env:
+          STEPS: ${{ toJSON(steps) }}
+        run: printf '%s\n' "$STEPS" > "$RUNNER_TEMP/fusion-ci/steps.json"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: always()
+        with:
+          name: validation-backend-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/fusion-ci/
+            test-results/
+            frontend/test-results/
+            contracts/test-results/
+          retention-days: 7
+          if-no-files-found: error
+  contracts:
+    name: SC · Smart contracts
+    needs: changes
+    if: needs.changes.outputs.contracts == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Prepare validation evidence
+        run: |
+          mkdir -p "$RUNNER_TEMP/fusion-ci"
+          printf 'revision=%s\nevent=%s\nrun=%s\njob=%s\n' "$GITHUB_SHA" "$GITHUB_EVENT_NAME" "$GITHUB_RUN_ID" "$GITHUB_JOB" > "$RUNNER_TEMP/fusion-ci/revision.txt"
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            contracts/package-lock.json
+      - name: Install locked dependencies
+        run: |
+          npm ci 2>&1 | tee -a "$RUNNER_TEMP/fusion-ci/setup.log"
+          npm --prefix contracts ci 2>&1 | tee -a "$RUNNER_TEMP/fusion-ci/setup.log"
+      - name: Run the contracts suites
+        id: suites
+        env:
+          FUSION_SUITE_REPORT: ${{ runner.temp }}/fusion-ci/suites.jsonl
+        run: npm run validate -- contracts 2>&1 | tee "$RUNNER_TEMP/fusion-ci/suites.log"
+      - name: Record step outcomes for the CI report
+        if: always()
+        env:
+          STEPS: ${{ toJSON(steps) }}
+        run: printf '%s\n' "$STEPS" > "$RUNNER_TEMP/fusion-ci/steps.json"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: always()
+        with:
+          name: validation-contracts-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/fusion-ci/
+            test-results/
+            frontend/test-results/
+            contracts/test-results/
+          retention-days: 7
+          if-no-files-found: error
+  frontend:
+    name: FE · Frontend
+    needs: changes
+    if: needs.changes.outputs.frontend == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Prepare validation evidence
+        run: |
+          mkdir -p "$RUNNER_TEMP/fusion-ci"
+          printf 'revision=%s\nevent=%s\nrun=%s\njob=%s\n' "$GITHUB_SHA" "$GITHUB_EVENT_NAME" "$GITHUB_RUN_ID" "$GITHUB_JOB" > "$RUNNER_TEMP/fusion-ci/revision.txt"
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
@@ -56,26 +189,15 @@ jobs:
           cache-dependency-path: |
             package-lock.json
             frontend/package-lock.json
-            contracts/package-lock.json
       - name: Install locked dependencies
-        run: npm run setup 2>&1 | tee "$RUNNER_TEMP/fusion-ci/setup.log"
-      - name: Deployment tooling regressions
-        id: deployment-tooling
-        run: node --import ./scripts/register.mjs --test tests/ci/*.test.mts 2>&1 | tee "$RUNNER_TEMP/fusion-ci/deployment-tooling.log"
-      - name: Validate types, contracts, units, local-chain integration and builds
-        id: validate
+        run: |
+          npm ci 2>&1 | tee -a "$RUNNER_TEMP/fusion-ci/setup.log"
+          npm --prefix frontend ci 2>&1 | tee -a "$RUNNER_TEMP/fusion-ci/setup.log"
+      - name: Run the frontend suites
+        id: suites
         env:
           FUSION_SUITE_REPORT: ${{ runner.temp }}/fusion-ci/suites.jsonl
-        run: npm run validate 2>&1 | tee "$RUNNER_TEMP/fusion-ci/validate.log"
-      - name: Split runtime, gateway and frontend contracts
-        id: split-runtime
-        run: npm run test:split 2>&1 | tee "$RUNNER_TEMP/fusion-ci/split-runtime.log"
-      - name: Fork startup contracts
-        id: fork-startup
-        run: npm run test:fork-startup 2>&1 | tee "$RUNNER_TEMP/fusion-ci/fork-startup.log"
-      - name: Release failure and recovery contracts
-        id: release-recovery
-        run: node --import ./scripts/register.mjs --test tests/integration/lightsail-release.test.mts tests/integration/staging-anvil.test.mts tests/integration/staging-populate.test.mts 2>&1 | tee "$RUNNER_TEMP/fusion-ci/release.log"
+        run: npm run validate -- frontend 2>&1 | tee "$RUNNER_TEMP/fusion-ci/suites.log"
       - name: Install browser dependencies
         run: npx --no-install playwright install --with-deps chromium firefox
       - name: Browser hydration
@@ -89,7 +211,122 @@ jobs:
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: always()
         with:
-          name: validation-results-${{ github.run_attempt }}
+          name: validation-frontend-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/fusion-ci/
+            test-results/
+            frontend/test-results/
+            contracts/test-results/
+          retention-days: 7
+          if-no-files-found: error
+  tooling:
+    name: Tooling
+    needs: changes
+    if: needs.changes.outputs.tooling == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Prepare validation evidence
+        run: |
+          mkdir -p "$RUNNER_TEMP/fusion-ci"
+          printf 'revision=%s\nevent=%s\nrun=%s\njob=%s\n' "$GITHUB_SHA" "$GITHUB_EVENT_NAME" "$GITHUB_RUN_ID" "$GITHUB_JOB" > "$RUNNER_TEMP/fusion-ci/revision.txt"
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            frontend/package-lock.json
+            contracts/package-lock.json
+      - name: Install locked dependencies
+        run: |
+          npm ci 2>&1 | tee -a "$RUNNER_TEMP/fusion-ci/setup.log"
+          npm --prefix contracts ci 2>&1 | tee -a "$RUNNER_TEMP/fusion-ci/setup.log"
+          npm --prefix frontend ci 2>&1 | tee -a "$RUNNER_TEMP/fusion-ci/setup.log"
+      - name: Run the tooling suites
+        id: suites
+        env:
+          FUSION_SUITE_REPORT: ${{ runner.temp }}/fusion-ci/suites.jsonl
+        run: npm run validate -- tooling 2>&1 | tee "$RUNNER_TEMP/fusion-ci/suites.log"
+      - name: Deployment tooling regressions
+        id: deployment-tooling
+        if: ${{ !cancelled() }}
+        run: node --import ./scripts/register.mjs --test tests/ci/*.test.mts 2>&1 | tee "$RUNNER_TEMP/fusion-ci/deployment-tooling.log"
+      - name: Record step outcomes for the CI report
+        if: always()
+        env:
+          STEPS: ${{ toJSON(steps) }}
+        run: printf '%s\n' "$STEPS" > "$RUNNER_TEMP/fusion-ci/steps.json"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: always()
+        with:
+          name: validation-tooling-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/fusion-ci/
+            test-results/
+            frontend/test-results/
+            contracts/test-results/
+          retention-days: 7
+          if-no-files-found: error
+  integration:
+    name: Integration
+    needs: [changes, contracts]
+    if: ${{ !cancelled() && needs.changes.outputs.integration == 'true' && needs.contracts.result != 'failure' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Prepare validation evidence
+        run: |
+          mkdir -p "$RUNNER_TEMP/fusion-ci"
+          printf 'revision=%s\nevent=%s\nrun=%s\njob=%s\n' "$GITHUB_SHA" "$GITHUB_EVENT_NAME" "$GITHUB_RUN_ID" "$GITHUB_JOB" > "$RUNNER_TEMP/fusion-ci/revision.txt"
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            frontend/package-lock.json
+            contracts/package-lock.json
+      - name: Install locked dependencies
+        run: |
+          npm ci 2>&1 | tee -a "$RUNNER_TEMP/fusion-ci/setup.log"
+          npm --prefix contracts ci 2>&1 | tee -a "$RUNNER_TEMP/fusion-ci/setup.log"
+          npm --prefix frontend ci 2>&1 | tee -a "$RUNNER_TEMP/fusion-ci/setup.log"
+      - name: Run the integration suites
+        id: suites
+        env:
+          FUSION_SUITE_REPORT: ${{ runner.temp }}/fusion-ci/suites.jsonl
+        run: npm run validate -- integration 2>&1 | tee "$RUNNER_TEMP/fusion-ci/suites.log"
+      - name: Split runtime, gateway and frontend contracts
+        id: split-runtime
+        run: npm run test:split 2>&1 | tee "$RUNNER_TEMP/fusion-ci/split-runtime.log"
+      - name: Fork startup contracts
+        id: fork-startup
+        run: npm run test:fork-startup 2>&1 | tee "$RUNNER_TEMP/fusion-ci/fork-startup.log"
+      - name: Release failure and recovery contracts
+        id: release-recovery
+        run: node --import ./scripts/register.mjs --test tests/integration/lightsail-release.test.mts tests/integration/staging-anvil.test.mts tests/integration/staging-populate.test.mts 2>&1 | tee "$RUNNER_TEMP/fusion-ci/release.log"
+      - name: Record step outcomes for the CI report
+        if: always()
+        env:
+          STEPS: ${{ toJSON(steps) }}
+        run: printf '%s\n' "$STEPS" > "$RUNNER_TEMP/fusion-ci/steps.json"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: always()
+        with:
+          name: validation-integration-${{ github.run_attempt }}
           path: |
             ${{ runner.temp }}/fusion-ci/
             test-results/
@@ -99,6 +336,8 @@ jobs:
           if-no-files-found: error
   image:
     name: Linux deployment image
+    needs: changes
+    if: needs.changes.outputs.image == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -140,7 +379,8 @@ jobs:
           if-no-files-found: error
   deployment-access:
     name: Deployment access
-    if: github.event_name != 'pull_request'
+    # Vendor bindings are verified only for a master merge, which is the run that deploys staging.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -225,7 +465,7 @@ jobs:
           NODE
   base-fork:
     name: Base fork acceptance
-    needs: [validate, deployment-access]
+    needs: [backend, frontend, contracts, tooling, integration]
     # Weekly only (schedule, or a manual weekly_report run) until staging is stable;
     # PRs, master merges and other manual runs skip it.
     if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.weekly_report)
@@ -294,43 +534,46 @@ jobs:
   gate:
     name: Release checks
     if: always()
-    needs: [validate, image, infrastructure, deployment-access, base-fork, preview]
+    needs: [changes, backend, frontend, contracts, tooling, integration, image, infrastructure, deployment-access, base-fork, preview]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
-      - name: Require every release check
+      # A job not selected for the run must be skipped; a selected job must succeed. A skip of a selected
+      # job (for example after a failed prerequisite) or a failed selection fails the gate.
+      - name: Require every selected release check
         env:
-          VALIDATION: ${{ needs.validate.result }}
-          IMAGE: ${{ needs.image.result }}
-          INFRASTRUCTURE: ${{ needs.infrastructure.result }}
-          DEPLOYMENT_ACCESS: ${{ needs.deployment-access.result }}
-          BASE_FORK: ${{ needs.base-fork.result }}
-          PREVIEW: ${{ needs.preview.result }}
-          WEEKLY: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.weekly_report) }}
-        run: |
-          test "$VALIDATION" = success
-          test "$IMAGE" = success
-          test "$INFRASTRUCTURE" = success
-          if test "$GITHUB_EVENT_NAME" = pull_request; then
-            test "$DEPLOYMENT_ACCESS" = skipped
-          else
-            test "$DEPLOYMENT_ACCESS" = success
-          fi
+          CHANGES: ${{ needs.changes.result }}
+          BACKEND: ${{ needs.backend.result }}:${{ needs.changes.outputs.backend }}
+          FRONTEND: ${{ needs.frontend.result }}:${{ needs.changes.outputs.frontend }}
+          CONTRACTS: ${{ needs.contracts.result }}:${{ needs.changes.outputs.contracts }}
+          TOOLING: ${{ needs.tooling.result }}:${{ needs.changes.outputs.tooling }}
+          INTEGRATION: ${{ needs.integration.result }}:${{ needs.changes.outputs.integration }}
+          IMAGE: ${{ needs.image.result }}:${{ needs.changes.outputs.image }}
+          INFRASTRUCTURE: ${{ needs.infrastructure.result }}:${{ needs.changes.outputs.infrastructure }}
+          # Same-repository PRs publish the fixture preview when frontend inputs change.
+          PREVIEW: ${{ needs.preview.result }}:${{ github.event_name == 'pull_request' && needs.changes.outputs.preview == 'true' }}
+          DEPLOYMENT_ACCESS: ${{ needs.deployment-access.result }}:${{ github.event_name == 'push' && github.ref == 'refs/heads/master' }}
           # Base fork acceptance runs only in the weekly run.
-          if test "$WEEKLY" = true; then
-            test "$BASE_FORK" = success
-          else
-            test "$BASE_FORK" = skipped
-          fi
-          if test "$GITHUB_EVENT_NAME" = pull_request; then
-            test "$PREVIEW" = success
-          else
-            # Staging releases, weekly and manual validation do not publish a PR preview.
-            test "$PREVIEW" = skipped
-          fi
+          BASE_FORK: ${{ needs.base-fork.result }}:${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.weekly_report) }}
+        run: |
+          test "$CHANGES" = success || { echo "::error::Validation job selection did not succeed: $CHANGES"; exit 1; }
+          failed=0
+          for name in BACKEND FRONTEND CONTRACTS TOOLING INTEGRATION IMAGE INFRASTRUCTURE PREVIEW DEPLOYMENT_ACCESS BASE_FORK; do
+            result="${!name%%:*}" selected="${!name#*:}"
+            case "$selected" in
+              true) expected=success ;;
+              false) expected=skipped ;;
+              *) echo "::error::$name has no selection"; failed=1; continue ;;
+            esac
+            if test "$result" != "$expected"; then
+              echo "::error::$name is $result; expected $expected"
+              failed=1
+            fi
+          done
+          exit "$failed"
   report:
     name: CI report
-    needs: [validate, image, infrastructure, deployment-access, base-fork, preview, gate]
+    needs: [changes, backend, frontend, contracts, tooling, integration, image, infrastructure, deployment-access, base-fork, preview, gate]
     # Reports every outcome. Fork PRs receive no write token, so they get no comment.
     if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-24.04
@@ -352,12 +595,36 @@ jobs:
           cache-dependency-path: package-lock.json
       - name: Install report tooling before obtaining the write token
         run: npm ci
-      - name: Download validation evidence
-        if: needs.validate.result == 'success' || needs.validate.result == 'failure'
+      - name: Download backend validation evidence
+        if: needs.backend.result == 'success' || needs.backend.result == 'failure'
         uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
         with:
-          pattern: validation-results-*
-          path: ${{ runner.temp }}/fusion-report/validation
+          pattern: validation-backend-*
+          path: ${{ runner.temp }}/fusion-report/validation/backend
+      - name: Download contracts validation evidence
+        if: needs.contracts.result == 'success' || needs.contracts.result == 'failure'
+        uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
+        with:
+          pattern: validation-contracts-*
+          path: ${{ runner.temp }}/fusion-report/validation/contracts
+      - name: Download frontend validation evidence
+        if: needs.frontend.result == 'success' || needs.frontend.result == 'failure'
+        uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
+        with:
+          pattern: validation-frontend-*
+          path: ${{ runner.temp }}/fusion-report/validation/frontend
+      - name: Download tooling validation evidence
+        if: needs.tooling.result == 'success' || needs.tooling.result == 'failure'
+        uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
+        with:
+          pattern: validation-tooling-*
+          path: ${{ runner.temp }}/fusion-report/validation/tooling
+      - name: Download integration validation evidence
+        if: needs.integration.result == 'success' || needs.integration.result == 'failure'
+        uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
+        with:
+          pattern: validation-integration-*
+          path: ${{ runner.temp }}/fusion-report/validation/integration
       - name: Download Base fork evidence
         if: needs.base-fork.result == 'success' || needs.base-fork.result == 'failure'
         uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
