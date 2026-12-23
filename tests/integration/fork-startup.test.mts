@@ -194,6 +194,11 @@ test("both roles verify the local chain, pin, deployment and instance before ser
     for (fault of ["chain", "0x1", "0x2", "code", "instance"])
       assert.deepEqual(await preflight(role, env), { kind: "error", error: "FORK_IDENTITY_MISMATCH" });
   }
+  // This pin (block 1) predates every Clanker deployment, so any explicit index start is out of range.
+  fault = "";
+  for (const [start, code] of [["1", "INDEX_START_BELOW_DEPLOYMENTS"], ["66837943", "INDEX_START_ABOVE_PIN"]])
+    assert.deepEqual(await preflight("backend", { ...env, CATALOG_INDEX_FROM_BLOCK: start }),
+      { kind: "error", error: code + " CATALOG_INDEX_FROM_BLOCK" });
 });
 
 import { markets, stockFixture } from "../helpers/cstock-market.mjs";
@@ -211,6 +216,16 @@ test("historical fork supply preserves zero and omits failed subcalls", async ()
   assert.equal(result.value.raw.has(markets.pools[1].address.toLowerCase()), false);
   stock.options.chain = 8453;
   assert.equal((await readStockSupply(stock.fetcher, Date.now)).kind, "error");
+});
+
+test("the backend parses an optional integer CATALOG_INDEX_FROM_BLOCK", () => {
+  const unset = runtimeConfig("backend", fixture);
+  assert.equal(unset.kind === "ok" && "CATALOG_PORT" in unset.value && unset.value.CATALOG_INDEX_FROM_BLOCK, undefined);
+  const set = runtimeConfig("backend", { ...fixture, CATALOG_INDEX_FROM_BLOCK: "66837943" });
+  assert.equal(set.kind === "ok" && "CATALOG_PORT" in set.value && set.value.CATALOG_INDEX_FROM_BLOCK, 66837943);
+  for (const invalid of ["", " ", "-1", "1.5", "1e7", "0x3fbd8b7", "66837943 ", "9007199254740992"])
+    assert.deepEqual(runtimeConfig("backend", { ...fixture, CATALOG_INDEX_FROM_BLOCK: invalid }),
+      { kind: "error", error: { code: "INVALID_SETTING", field: "CATALOG_INDEX_FROM_BLOCK" } }, invalid);
 });
 
 test("enabled modes require their inputs and disabled modes reject conflicting settings", () => {

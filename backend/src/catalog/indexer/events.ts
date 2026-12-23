@@ -26,7 +26,8 @@ export const deployments = BASE_CLANKER_DEPLOYMENTS.map(deployment => {
   if (event.topicHash !== deployment.tokenCreatedTopic) throw new Error("Inconsistent Clanker ABI for " + deployment.version);
   return { ...deployment, firstBlock, event };
 });
-export const firstBlock = Math.min(...deployments.map(d => d.firstBlock));
+/** The first block any Clanker factory can emit a launch in: the default index start block. */
+export const earliestDeploymentBlock = Math.min(...deployments.map(d => d.firstBlock));
 
 export const quantity = z.string().regex(/^0x(0|[1-9a-fA-F][0-9a-fA-F]*)$/).transform(Number).pipe(z.number().int().nonnegative());
 export const rpcLog = z.object({

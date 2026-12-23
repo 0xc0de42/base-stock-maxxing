@@ -44,6 +44,8 @@ const backend = common.extend({
   FUSION_HISTORY_FILE: file,
   FUSION_LOCAL_ROUTE_REGISTRATION: flag,
   CLANKER_INDEX_ENABLED: flag,
+  // Optional lower bound of launch indexing. The backend checks it against the deployments and the pin.
+  CATALOG_INDEX_FROM_BLOCK: integer(0, Number.MAX_SAFE_INTEGER).optional(),
 });
 const frontend = common.extend({
   APP_HOST: host,

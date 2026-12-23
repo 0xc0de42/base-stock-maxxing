@@ -8,7 +8,7 @@ import { createAssetLoadServiceV2, type AssetLoadServiceV2 } from "../../../back
 import { SNAPSHOT_LIMIT } from "../../../backend/src/assets/load.js";
 import type { AssetCollection, CollectionRead } from "../../../backend/src/assets/collection.js";
 import type { ClankerLaunch, ClankerReader } from "../../../backend/src/catalog/indexer/contract.js";
-import { deployments, firstBlock } from "../../../backend/src/catalog/indexer/events.js";
+import { deployments, earliestDeploymentBlock } from "../../../backend/src/catalog/indexer/events.js";
 import { openClankerIndex } from "../../../backend/src/catalog/indexer/storage.js";
 
 const scope = { chainId: 8453, deploymentId: "base" };
@@ -23,7 +23,7 @@ function success<T, E>(result: Result<T, E>): T {
 }
 function launch(i: number): ClankerLaunch {
   const { factory, version } = deployments[0];
-  return { chainId: 8453, token: address(i), factory, version, blockNumber: firstBlock + i, blockHash: hash(i),
+  return { chainId: 8453, token: address(i), factory, version, blockNumber: earliestDeploymentBlock + i, blockHash: hash(i),
     transactionHash: hash(i), transactionIndex: 1, logIndex: 1, positionId: none(),
     name: i === 7 ? none() : some(i === 12 ? "Deep Quarry" : "Launch " + i), symbol: i === 7 ? none() : some("DUP") };
 }
@@ -55,7 +55,7 @@ async function first(service: AssetLoadServiceV2, query: AssetLoadQuery, search 
 }
 
 test("indexed v2 pages pin 100,000 launches, search past 20,000 and recover a deep anchor after restart", async t => {
-  const db = success(openClankerIndex(":memory:"));
+  const db = success(openClankerIndex(":memory:", earliestDeploymentBlock));
   t.after(() => success(db.close()));
   for (let i = 0; i < 100_000; i += 1_000)
     success(db.record(Array.from({ length: 1_000 }, (_, j) => launch(i + j + 1))));
@@ -108,15 +108,15 @@ test("indexed v2 pages pin 100,000 launches, search past 20,000 and recover a de
   assert.deepEqual(back.snapshot.nextCursor, some(refresh.snapshot.pages[0].cursor));
   assert.equal(back.snapshot.pages[0].rows[49].identity.address, address(52));
   assert.equal(Math.max(...limits), 150);
-  success(db.rewind(firstBlock + 99_000));
+  success(db.rewind(earliestDeploymentBlock + 99_000));
   assert.equal((await service(next)).status, 409);
 });
 
 test("All interleaves unique owners, uses ranked observations and preserves approved identities and Trending", async t => {
-  const db = success(openClankerIndex(":memory:"));
+  const db = success(openClankerIndex(":memory:", earliestDeploymentBlock));
   t.after(() => success(db.close()));
-  success(db.record(Array.from({ length: 99 }, (_, i) => launch(i + 1)), { from: firstBlock, to: firstBlock + 99, hash: hash(99) }));
-  success(db.observeHead(firstBlock + 99));
+  success(db.record(Array.from({ length: 99 }, (_, i) => launch(i + 1)), { from: earliestDeploymentBlock, to: earliestDeploymentBlock + 99, hash: hash(99) }));
+  success(db.observeHead(earliestDeploymentBlock + 99));
   const observed = local(97, "clanker");
   observed.holders = { status: "available", value: { count: "0", methodology: "positive-balance-addresses" },
     context: { source: "clanker", fetchedAtMs: 10, measuredAtMs: none(), block: none(), derivation: { kind: "reported" } } };
@@ -168,7 +168,7 @@ test("All interleaves unique owners, uses ranked observations and preserves appr
 });
 
 test("indexed lookup works during outages and failed continuations can retry without skipping a page", async t => {
-  const db = success(openClankerIndex(":memory:"));
+  const db = success(openClankerIndex(":memory:", earliestDeploymentBlock));
   t.after(() => success(db.close()));
   success(db.record(Array.from({ length: 60 }, (_, i) => launch(i + 1))));
   const source = collection();
@@ -205,7 +205,7 @@ test("indexed lookup works during outages and failed continuations can retry wit
 });
 
 test("recent route candidates lead discovery once without overriding explicit sorts, search or eligibility", async t => {
-  const db = success(openClankerIndex(":memory:"));
+  const db = success(openClankerIndex(":memory:", earliestDeploymentBlock));
   t.after(() => success(db.close()));
   success(db.record([launch(1), launch(2), launch(3)]));
   const hints: string[] = [];
@@ -222,7 +222,7 @@ test("recent route candidates lead discovery once without overriding explicit so
 });
 
 test("fork picker joins current probes to verified compatible launches on every listing path", async t => {
-  const db = success(openClankerIndex(":memory:"));
+  const db = success(openClankerIndex(":memory:", earliestDeploymentBlock));
   t.after(() => success(db.close()));
   success(db.record([launch(1), launch(2), launch(3), launch(4)]));
   const source = collection([1, 2, 3, 4, 5].map(i => local(i, "clanker")));
@@ -233,7 +233,7 @@ test("fork picker joins current probes to verified compatible launches on every 
   source.approvedClankerAddresses = [address(2)];
   let eligible = [1, 3, 4, 5];
   const service = createAssetLoadServiceV2(async () => ok(source), Date.now, undefined, {
-    ...db.reader, eligibleRoutes: async () => ({ block: some({ number: firstBlock + 10, hash: hash(10) }), addresses: eligible.map(address) }),
+    ...db.reader, eligibleRoutes: async () => ({ block: some({ number: earliestDeploymentBlock + 10, hash: hash(10) }), addresses: eligible.map(address) }),
   });
   const trending = assetDestinationQuery(scope, "trending");
   for (const query of [clanker, all, trending, { ...clanker, sort: "name" as const }]) {
@@ -261,17 +261,17 @@ test("fork picker joins current probes to verified compatible launches on every 
 });
 
 test("fork pagination pins successful probes, rejects a stale cursor, then enumerates the new head exactly once", async t => {
-  const db = success(openClankerIndex(":memory:"));
+  const db = success(openClankerIndex(":memory:", earliestDeploymentBlock));
   t.after(() => success(db.close()));
   const launches = Array.from({ length: 240 }, (_, i) => launch(i + 1));
   success(db.record(launches));
   const source = collection();
   source.execution = { kind: "fork", instanceId: "local", chainId: 31337, sourceChainId: 8453,
-    forkBlock: { number: String(firstBlock + 300), hash: hash(300) } };
+    forkBlock: { number: String(earliestDeploymentBlock + 300), hash: hash(300) } };
   let head = 301;
   const addresses = () => launches.filter(l => Number(BigInt(l.token)) % 2 === head % 2).map(l => l.token);
   const service = createAssetLoadServiceV2(async () => ok(source), Date.now, undefined, {
-    ...db.reader, eligibleRoutes: async () => ({ block: some({ number: firstBlock + head, hash: hash(head) }), addresses: addresses() }),
+    ...db.reader, eligibleRoutes: async () => ({ block: some({ number: earliestDeploymentBlock + head, hash: hash(head) }), addresses: addresses() }),
   });
   const old = await first(service, clanker);
   if (old.nextCursor.kind !== "some") assert.fail();

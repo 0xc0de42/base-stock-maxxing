@@ -49,6 +49,7 @@ The example values are explicit inputs. The application does not copy them into 
 | Catalog | RPC_BATCH_MAX_COUNT, RPC_BATCH_STALL_MS, ROUTE_POLL_INTERVAL_MS | Positive count and polling interval, nonnegative batch delay |
 | Catalog | FUSION_VALUATION_INTERVAL_MS, FUSION_HISTORY_FILE | 15000 through 120000 ms, absolute path with writable parent |
 | Catalog | CLANKER_INDEX_ENABLED, FUSION_LOCAL_ROUTE_REGISTRATION | Registration requires indexing. Only enabled indexing accepts CLANKER_INDEX_FILE |
+| Catalog (optional) | CATALOG_INDEX_FROM_BLOCK | Integer from the earliest Clanker deployment through the fork pin. Unset indexes the full history. See [index start block](CLANKER-INDEX.md#index-start-block) |
 | Next | APP_HOST, PORT, PUBLIC_APP_ORIGIN, CATALOG_BACKEND_URL, DEMO_STATE_DIR | Bind host, TCP port, canonical origins, absolute state path. Public and identity origins must agree |
 | Next | RPC_READS_PER_MINUTE, RPC_MAX_IN_FLIGHT, CLANKER_BATCH_MAX_COUNT, CLANKER_PREPARE_TIMEOUT_MS | Explicit read budget, concurrency, batch count and preparation deadline |
 | Next | METADATA_PUBLISHING | PINATA_JWT is required when enabled and rejected when disabled |
@@ -57,7 +58,7 @@ The example values are explicit inputs. The application does not copy them into 
 | Launcher | ANVIL_TIMEOUT_MS, ANVIL_RETRIES, ANVIL_RETRY_BACKOFF_MS, ANVIL_STATE_INTERVAL_SECONDS, ANVIL_MAX_PERSISTED_STATES, ANVIL_COMPUTE_UNITS_PER_SECOND | Positive limits and intervals. Zero retries is valid |
 | Indexed preset | ANVIL_POPULATION_STATE_INTERVAL_SECONDS | Required positive integer for the fresh population interval |
 
-Startup reports RPC_URL_MISSING, RPC_URL_INVALID, LEGACY_RPC_VARIABLE or INVALID_SETTING with the offending key. RPC_UNREACHABLE indicates a transport, redirect or response failure. FORK_IDENTITY_MISMATCH means chain, fork or deployment evidence failed verification. INDEX_HISTORY_UNAVAILABLE means the indexed process could not read logs at the pin. The health probe repeats the backend preflight. It cannot guarantee that a running writer has stopped if the node changes.
+Startup reports RPC_URL_MISSING, RPC_URL_INVALID, LEGACY_RPC_VARIABLE or INVALID_SETTING with the offending key. The backend reports INDEX_START_BELOW_DEPLOYMENTS or INDEX_START_ABOVE_PIN with CATALOG_INDEX_FROM_BLOCK for a start block outside that range. RPC_UNREACHABLE indicates a transport, redirect or response failure. FORK_IDENTITY_MISMATCH means chain, fork or deployment evidence failed verification. INDEX_HISTORY_UNAVAILABLE means the indexed process could not read logs at the pin. The health probe repeats the backend preflight. It cannot guarantee that a running writer has stopped if the node changes.
 
 Some policies remain fixed in code. These include collection cache and retention times, scan budgets, nested operation deadlines, worker refresh cadence and Compose probe schedules. The role schemas do not currently configure those policies.
 

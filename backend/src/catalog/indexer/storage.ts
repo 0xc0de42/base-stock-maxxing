@@ -4,7 +4,7 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { addressSchema, err, hashSchema, none, ok, some, uint256Schema } from "@fusion/catalog-contracts";
 import { z } from "zod";
 import type { BlockRange, Checkpoint, ClankerIndex, ClankerLaunch, IndexResult, LaunchFilter } from "./contract";
-import { deployments, firstBlock } from "./events";
+import { deployments, earliestDeploymentBlock } from "./events";
 
 const schema = `
   PRAGMA journal_mode=WAL;
@@ -58,7 +58,9 @@ function readLaunch(input: unknown): IndexResult<ClankerLaunch> {
     positionId: optional(row.positionId) });
 }
 
-function repository(db: DatabaseSync): ClankerIndex {
+/** Rows below `fromBlock` (from an index opened with an earlier start block) stay in the file
+ * but are never listed, counted, reported as coverage or rescanned. */
+function repository(db: DatabaseSync, fromBlock: number): ClankerIndex {
   function read<T>(work: () => IndexResult<T>): IndexResult<T> {
     try { return work(); }
     catch { return err({ code: "STORAGE" }); }
@@ -103,8 +105,9 @@ function repository(db: DatabaseSync): ClankerIndex {
         return err({ code: "STALE_REVISION" });
       const needle = filter.search.trim().toLowerCase();
       if (needle.includes("\0")) return err({ code: "INVALID_QUERY" });
-      const conditions = ["revision<=?", "rowid=(SELECT rowid FROM launches o WHERE o.token=launches.token ORDER BY revision,rowid LIMIT 1)"];
-      const args: SQLInputValue[] = [revision];
+      const conditions = ["revision<=?", "blockNumber>=?",
+        "rowid=(SELECT rowid FROM launches o WHERE o.token=launches.token AND o.blockNumber>=? ORDER BY revision,rowid LIMIT 1)"];
+      const args: SQLInputValue[] = [revision, fromBlock, fromBlock];
       if (exclude.length) {
         conditions.push("token NOT IN (SELECT value FROM json_each(?))");
         args.push(JSON.stringify(exclude.map(address => address.toLowerCase())));
@@ -133,24 +136,26 @@ function repository(db: DatabaseSync): ClankerIndex {
   const earlierPosition = `((blockNumber,transactionIndex,logIndex)>(?,?,?) OR
     ((blockNumber,transactionIndex,logIndex)=(?,?,?) AND token<?))`;
   return {
+    fromBlock,
     close: () => read(() => ok(db.close())),
     reader: {
       status: () => read(() => {
         const s = state.get();
         const target = s?.target == null ? null : Number(s.target);
-        const earliest = db.prepare("SELECT end FROM coverage WHERE start=?").get(firstBlock);
+        const earliest = db.prepare("SELECT end FROM coverage WHERE start<=? AND end>=?").get(fromBlock,fromBlock);
         const through = earliest ? Number(earliest.end) : null;
-        const gapStart = through === null ? firstBlock : through+1;
+        const gapStart = through === null ? fromBlock : through+1;
         const next = db.prepare("SELECT start FROM coverage WHERE start>? ORDER BY start LIMIT 1").get(gapStart);
-        const last = db.prepare("SELECT max(end) AS end FROM coverage").get()?.end;
+        const last = db.prepare("SELECT max(end) AS end FROM coverage WHERE end>=?").get(fromBlock)?.end;
         const newest = last == null ? null : Number(last);
         const complete = target !== null && through !== null && through >= target;
         const gapEnd = next ? Number(next.start)-1 : target;
-        return ok({ revision: Number(s?.revision), total: Number(db.prepare("SELECT count(DISTINCT token) n FROM launches").get()?.n),
-          retries: Number(s?.retries), failedRanges: Number(db.prepare("SELECT count(*) n FROM failures").get()?.n),
-          coveredRanges: db.prepare("SELECT start,end FROM coverage ORDER BY start").all()
+        return ok({ revision: Number(s?.revision),
+          total: Number(db.prepare("SELECT count(DISTINCT token) n FROM launches WHERE blockNumber>=?").get(fromBlock)?.n),
+          retries: Number(s?.retries), failedRanges: Number(db.prepare("SELECT count(*) n FROM failures WHERE end>=?").get(fromBlock)?.n),
+          coveredRanges: db.prepare("SELECT max(start,?) AS start,end FROM coverage WHERE end>=? ORDER BY start").all(fromBlock,fromBlock)
             .map(row => ({ start: Number(row.start), end: Number(row.end) })),
-          failures: db.prepare("SELECT * FROM failures ORDER BY start").all()
+          failures: db.prepare("SELECT * FROM failures WHERE end>=? ORDER BY start").all(fromBlock)
             .map(row => ({ start: Number(row.start), end: Number(row.end), reason: String(row.reason), retryAt: Number(row.retryAt) })),
           complete, target: optional(target), newest: optional(newest), contiguousThrough: optional(through),
           oldestGap: complete || gapEnd === null || gapEnd < gapStart ? none() : some({from: gapStart, to: gapEnd}),
@@ -205,8 +210,9 @@ function repository(db: DatabaseSync): ClankerIndex {
         [...args,JSON.stringify(addresses.map(address => address.toLowerCase()))])),
     },
     record: (launches,checkpoint) => write(() => {
-      if (checkpoint && (checkpoint.from > checkpoint.to || checkpoint.from < firstBlock || !hashSchema.safeParse(checkpoint.hash).success))
+      if (checkpoint && (checkpoint.from > checkpoint.to || checkpoint.from < fromBlock || !hashSchema.safeParse(checkpoint.hash).success))
         return err({ code: "INVALID_QUERY" });
+      if (launches.some(launch => launch.blockNumber < fromBlock)) return err({ code: "INVALID_QUERY" });
       const revision = Number(state.get()?.revision)+1;
       let changed = false;
       for (const launch of launches) {
@@ -233,7 +239,7 @@ function repository(db: DatabaseSync): ClankerIndex {
       const last = db.prepare(`SELECT start,end,hash FROM (
         SELECT start,end,hash FROM checkpoints UNION ALL
         SELECT blockNumber,blockNumber,blockHash FROM launches
-      ) ORDER BY end DESC,start LIMIT 1`).get();
+      ) WHERE end>=? ORDER BY end DESC,start LIMIT 1`).get(fromBlock);
       return ok(last ? some({ from: Number(last.start),to: Number(last.end),hash: String(last.hash) }) : none());
     }),
     rewind: from => write(() => {
@@ -261,27 +267,31 @@ function repository(db: DatabaseSync): ClankerIndex {
       const gap = (high: number): BlockRange | undefined => {
         let to = high;
         for (const segment of occupied) {
+          if (to < fromBlock) return undefined;
           if (Number(segment.start) > to) continue;
-          if (Number(segment.end) < to) return { from: Math.max(Number(segment.end)+1,to-width+1),to };
+          if (Number(segment.end) < to) return { from: Math.max(Number(segment.end)+1,to-width+1,fromBlock),to };
           to = Number(segment.start)-1;
         }
-        return to >= firstBlock ? { from: Math.max(firstBlock,to-width+1),to } : undefined;
+        return to >= fromBlock ? { from: Math.max(fromBlock,to-width+1),to } : undefined;
       };
+      const oldest = db.prepare("SELECT min(start) AS oldest FROM coverage WHERE end>=?").get(fromBlock)?.oldest;
       const selected = priorityBlock === "historical"
-        ? gap(Number(db.prepare("SELECT min(start) AS oldest FROM coverage").get()?.oldest ?? (target+1))-1) ?? gap(target)
+        ? gap(Number(oldest ?? (target+1))-1) ?? gap(target)
         : gap(Math.min(target,priorityBlock));
       return ok(selected ? some(selected) : none());
     }),
   };
 }
 
-export function openClankerIndex(path: string): IndexResult<ClankerIndex> {
+/** `fromBlock` is the validated index start block (see `indexStartBlock`). */
+export function openClankerIndex(path: string, fromBlock: number): IndexResult<ClankerIndex> {
+  if (!Number.isSafeInteger(fromBlock) || fromBlock < earliestDeploymentBlock) return err({ code: "INVALID_QUERY" });
   let db: DatabaseSync | undefined;
   try {
     if (path !== ":memory:") mkdirSync(dirname(path),{ recursive: true });
     db = new DatabaseSync(path);
     db.exec(schema);
-    return ok(repository(db));
+    return ok(repository(db, fromBlock));
   } catch {
     db?.close();
     return err({ code: "STORAGE" });

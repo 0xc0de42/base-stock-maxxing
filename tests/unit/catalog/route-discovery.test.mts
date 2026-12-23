@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { Interface, ZeroAddress, getAddress, solidityPacked, toBeHex, type JsonRpcProvider } from "ethers";
 import { assetDestinationQuery, decodeAssetLoadHttpResponseV2, err, none, ok, some } from "@fusion/catalog-contracts";
 import { discoverRoute } from "../../../backend/src/catalog/trading-routes/discovery.ts";
-import { decodeClankerLaunch } from "../../../backend/src/catalog/indexer/events.ts";
+import { decodeClankerLaunch, earliestDeploymentBlock } from "../../../backend/src/catalog/indexer/events.ts";
 import { BASE_USDC, BASE_V3_FACTORY, BASKET_WETH, V3_BASKET_QUOTER_ABI, V4_BASKET_QUOTER_ABI } from "../../../packages/fusion-read/src/routeQuotes.ts";
 import { BASE_POOL_MANAGER } from "../../../packages/fusion-read/src/spot.ts";
 import { POSITIONS } from "../../../packages/fusion-read/src/clankerRegistration.ts";
@@ -180,7 +180,7 @@ test("V4 only accepts the reviewed locker hook and inverts its WETH bridge for a
 });
 
 test("probe failures remove a verified token from fork browse, search and lookup until liquidity recovers", async t => {
-  const opened = openClankerIndex(":memory:");
+  const opened = openClankerIndex(":memory:", earliestDeploymentBlock);
   assert.equal(opened.kind, "ok");
   const index = opened.value;
   const launch = { ...legacy, name: some("Liquidity Test"), symbol: some("LIQ") };

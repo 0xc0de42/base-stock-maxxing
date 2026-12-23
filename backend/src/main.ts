@@ -1,6 +1,6 @@
 import { stageMaintenance } from "./catalog/maintenance";
 import { identityHandler } from "./identity";
-import { preflight, verifiedRuntime } from "./startup";
+import { configuredIndexStart, preflight, verifiedRuntime } from "./startup";
 
 async function start() {
   const checked = await preflight("backend", process.env);
@@ -37,7 +37,7 @@ async function start() {
   const { createCatalogServer } = await import("./http.js");
   const { startIndexedCatalog } = await import("./catalog/runtime.js");
   const maintenance = process.env.APP_ENV === "stage" ? stageMaintenance() : undefined;
-  const index = await startIndexedCatalog(process.env, maintenance);
+  const index = await startIndexedCatalog(process.env, configuredIndexStart(checked.value), maintenance);
   const server = createCatalogServer(
     undefined,
     undefined,

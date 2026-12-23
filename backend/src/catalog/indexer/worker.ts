@@ -4,7 +4,8 @@ import { err, hashSchema, ok } from "@fusion/catalog-contracts";
 import type { BlockRange, ClankerIndex, ClankerLaunch, IndexError, IndexResult } from "./contract";
 import { baseRpc, type BaseRpc } from "./rpc";
 
-/** Prioritized receipts add evidence but never advance the range watermark. */
+/** Prioritized receipts add evidence but never advance the range watermark. Launches below the
+ * index start block are not recorded. */
 export async function ingestClankerReceipts(index: ClankerIndex,url: string,hashes: readonly string[]): Promise<IndexResult<ClankerLaunch[]>> {
   if (!hashes.every(h => hashSchema.safeParse(h).success)) return err({code:"INVALID_QUERY"});
   const rpc = baseRpc(url);
@@ -15,7 +16,7 @@ export async function ingestClankerReceipts(index: ClankerIndex,url: string,hash
   for (let i=0; i<unique.length; i+=3) {
     // Leave capacity for live route checks on rate-limited archive nodes.
     if (i > 0) await new Promise(resolve => setTimeout(resolve, 1000));
-    const decoded = await rpc.receiptBatch(unique.slice(i,i+3));
+    const decoded = await rpc.receiptBatch(unique.slice(i,i+3),index.fromBlock);
     if (decoded.kind === "error") return decoded;
     await rpc.enrich(decoded.value);
     const saved = index.record(decoded.value);

@@ -16,6 +16,7 @@
     "deployment-selection.test",
     "exhaustive.test",
     "fusion-images.test",
+    "index-start.test",
     "indexed-pages.test",
     "native-aggregation.test",
     "nested-catalog.test",
@@ -1095,6 +1096,48 @@
     {
       "file": "fusion-images.test",
       "name": "missing, malformed and unsupported images retain meaningful absence",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "index-start.test",
+      "name": "a start block above existing coverage ignores the coverage, failures and launches below it",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "index-start.test",
+      "name": "coverage from the start block through the pin is complete and the worker requests no history",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "index-start.test",
+      "name": "provider hints for a launch below the start block are neither listed nor reported as indexing",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "index-start.test",
+      "name": "receipts below the start block are dropped before their block headers are read",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "index-start.test",
+      "name": "the index start block defaults to the earliest deployment and accepts only blocks from there through the pin",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "index-start.test",
+      "name": "the same coverage under the default start block still backfills the earlier history",
       "nesting": 0,
       "skip": false,
       "todo": false

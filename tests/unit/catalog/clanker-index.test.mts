@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { toBeHex } from "ethers";
 import { err, none, ok, some } from "@fusion/catalog-contracts";
 import { decodeClankerLaunch, openClankerIndex, type IndexResult } from "../../../backend/src/catalog/indexer/index.ts";
-import { deployments, firstBlock } from "../../../backend/src/catalog/indexer/events.ts";
+import { deployments, earliestDeploymentBlock } from "../../../backend/src/catalog/indexer/events.ts";
 import { baseRpc } from "../../../backend/src/catalog/indexer/rpc.ts";
 import { createClankerScanner } from "../../../backend/src/catalog/indexer/worker.ts";
 import receipts from "./fixtures/clanker-logs.json" with { type: "json" };
@@ -56,10 +56,10 @@ test("SQLite preserves explicit gaps and retry counts across restart, commits at
   const dir = mkdtempSync(join(tmpdir(), "clanker-index-"));
   try {
     const path = join(dir, "catalog.sqlite");
-    const original = success(openClankerIndex(path));
+    const original = success(openClankerIndex(path, earliestDeploymentBlock));
     const n = token.blockNumber;
     success(original.observeHead(n));
-    success(original.record([], { from: firstBlock, to: n - 2, hash: hash(1) }));
+    success(original.record([], { from: earliestDeploymentBlock, to: n - 2, hash: hash(1) }));
     success(original.failed({ from: n-1, to: n-1 }, { code: "RPC_FAILURE" }, 100));
     const checkpoint = { from: n, to: n, hash: token.blockHash };
     assert.deepEqual(original.record([token, { ...token, token: toBeHex(2,20) }], checkpoint), err({ code: "CONFLICTING_EVENT" }));
@@ -68,7 +68,7 @@ test("SQLite preserves explicit gaps and retry counts across restart, commits at
     success(original.record([token, token], checkpoint));
     success(original.close());
 
-    const index = success(openClankerIndex(path));
+    const index = success(openClankerIndex(path, earliestDeploymentBlock));
     const before = success(index.reader.status());
     assert.equal(before.total, 1);
     assert.equal(before.complete, false);
@@ -76,7 +76,7 @@ test("SQLite preserves explicit gaps and retry counts across restart, commits at
     assert.deepEqual(before.contiguousThrough, some(n-2));
     assert.deepEqual(before.newest, some(n));
     assert.deepEqual(before.lag, some(0));
-    assert.deepEqual(before.coveredRanges, [{ start: firstBlock, end: n - 2 }, { start: n, end: n }]);
+    assert.deepEqual(before.coveredRanges, [{ start: earliestDeploymentBlock, end: n - 2 }, { start: n, end: n }]);
     assert.deepEqual(before.failures, [{ start: n - 1, end: n - 1, reason: "RPC_FAILURE", retryAt: 100 }]);
     assert.deepEqual(success(index.nextRange(1000,n,99)), none());
     assert.deepEqual(success(index.nextRange(1000,n,100)), before.oldestGap);
@@ -94,7 +94,7 @@ test("SQLite preserves explicit gaps and retry counts across restart, commits at
 });
 
 test("Indexed search handles literal substrings, aliases and revision-pinned navigation across 100,000 identities", () => {
-  const index = success(openClankerIndex(":memory:"));
+  const index = success(openClankerIndex(":memory:", earliestDeploymentBlock));
   try {
     for (let start=0; start<100_000; start+=1000) {
       const batch = Array.from({length:1000}, (_,offset) => {
@@ -130,7 +130,7 @@ test("Worker learns the Base RPC cap, keeps a gap during an outage, and rewinds 
   let time = 100, outage = false, replaced = false;
   const requests: number[] = [];
   const height = Number(log.blockNumber);
-  const index = success(openClankerIndex(":memory:"));
+  const index = success(openClankerIndex(":memory:", earliestDeploymentBlock));
   const rpc = baseRpc("https://unused.invalid", async (_input,init) => {
     const request = JSON.parse(String(init?.body));
     const reply = (result: unknown) => Response.json({ jsonrpc: "2.0",id:request.id,result });
@@ -179,13 +179,13 @@ test("Base RPC rejects noncanonical receipts, wrong chains, and inconclusive blo
     return Response.json({ jsonrpc:"2.0",id:request.id,result });
   });
   assert.deepEqual(await rpc.checkChain(),err({code:"WRONG_CHAIN"}));
-  assert.deepEqual(await rpc.receiptBatch([log.transactionHash]),err({code:"REORG"}));
+  assert.deepEqual(await rpc.receiptBatch([log.transactionHash],earliestDeploymentBlock),err({code:"REORG"}));
   const block = success(await rpc.readBlock(token.blockNumber));
   assert.deepEqual(await rpc.reconcile(block),err({code:"INCOMPLETE_RECEIPTS"}));
 });
 
 test("discovery prioritizes the fork's launches and preserves anchors and explicit newest ordering", () => {
-  const index = success(openClankerIndex(":memory:"));
+  const index = success(openClankerIndex(":memory:", earliestDeploymentBlock));
   try {
     const launches = [0, 1, 2, 3].map(i => ({ ...token, blockNumber: token.blockNumber + i,
       blockHash: hash(i + 1), token: toBeHex(i + 1, 20) }));
@@ -201,7 +201,7 @@ test("discovery prioritizes the fork's launches and preserves anchors and explic
 
 test("exact discovery shares in-flight hints, ignores unrelated records, respects throttling and serves saved evidence", async () => {
   const { priorityLaunches } = await import("../../../backend/src/catalog/priorityLaunches.ts");
-  const index = success(openClankerIndex(":memory:"));
+  const index = success(openClankerIndex(":memory:", earliestDeploymentBlock));
   let calls = 0;
   const hints = priorityLaunches(index, "unused", async url => {
     calls++;
