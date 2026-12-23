@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import test from "node:test";
 import { APP_ORIGIN } from "../../scripts/deploy/staging-policy.mjs";
 import { POPULATE_TIMEOUT_SECONDS, parsePopulateOutput, populateBody, populateEvidence } from "../../scripts/deploy/staging-populate.mjs";
@@ -46,6 +49,20 @@ test("only a well-formed final line for this commit with a consistent exit statu
     [JSON.stringify({ ...outcome, manifest: { ...written, summary: { ...written.summary, blocks: { first: 6, last: null } } } }) + "\n0",
       "BATCH_OUTCOME_UNREADABLE"],
   ] as const) assert.deepEqual(parsePopulateOutput(text, sha), { kind: "error", error: { code } });
+});
+
+test("the host returns the job's last non-empty line, even when the log ends with blank lines", () => {
+  const failed = { check: "demo-batch", status: "failed", sha, phase: "funded", code: "BATCH_ORIGINALS_FAILED", manifest: unavailable };
+  const directory = mkdtempSync(path.join(tmpdir(), "populate-"));
+  try {
+    // Stands in for `docker compose`: progress, the outcome line, then trailing blank output, as seen on staging.
+    const job = path.join(directory, "job");
+    writeFileSync(job, `#!/bin/sh\necho 'fetch failed'\necho '${JSON.stringify(failed)}'\necho\necho '  '\nexit 1\n`);
+    chmodSync(job, 0o700);
+    const output = execFileSync("bash", ["-c", "set -euo pipefail\n" + populateBody(job, directory, sha, "https://rpc-stg.example.com")],
+      { encoding: "utf8" });
+    assert.deepEqual(parsePopulateOutput(output, sha), { kind: "ok", value: failed });
+  } finally { rmSync(directory, { recursive: true, force: true }); }
 });
 
 test("release evidence reports a batch failure without a rollback signal and carries the manifest summary", () => {

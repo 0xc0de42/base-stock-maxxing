@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { fixture, ORIGINS } from "./staging-fixture.mjs";
-import { APP_ORIGIN, COMPOSE_PROJECT, INGRESS_PORTS, VERCEL_PROJECT, VERCEL_TEAM, VOLUMES,
+import { APP_ORIGIN, COMPOSE_PROJECT, refusalHint, INGRESS_PORTS, VERCEL_PROJECT, VERCEL_TEAM, VOLUMES,
   candidateAllowlist, composeOverride, configPath, configuredOrigins, envLines, parseContainer, parseHandoff, preservedRuntime,
   publicOrigin, record, releasePath, stageBindings, verifyTopology } from "../../scripts/deploy/staging-policy.mjs";
 
@@ -187,4 +187,19 @@ test("env selection rejects duplicate bindings, and Compose paths stay within re
   assert.equal(releasePath("/opt/base-stock/releases/.."), false);
   assert.equal(releasePath("/opt/base-stock/releases/."), false);
   assert.equal(releasePath("/opt/base-stock/releases/d1adc1a"), true);
+});
+
+test("an unhealthy-stack refusal names the manual recover restart, and only that refusal does", () => {
+  const hint = refusalHint({ code: "STAGING_CONTAINERS_UNHEALTHY" });
+  assert.equal(hint.kind, "some");
+  if (hint.kind !== "some") return;
+  const workflow = readFileSync(".github/workflows/staging-anvil.yml", "utf8");
+  const name = workflow.match(/^name: (.+)$/m)?.[1];
+  assert.ok(name && hint.value.includes(`"${name}"`));
+  assert.match(workflow, /upstream\|config\|version\|recover\)/);
+  assert.match(hint.value, /reason recover/);
+  assert.match(readFileSync("docs/architecture/LIGHTSAIL-DEPLOYMENT.md", "utf8"), /^### Reason `recover`$/m);
+  assert.match(hint.value, /LIGHTSAIL-DEPLOYMENT\.md#reason-recover/);
+  for (const code of ["STAGING_RUNTIME_NOT_READY", "SHARED_ANVIL_NAMESPACE_REQUIRED", "RELEASE_SOURCE_SHA_MISMATCH"])
+    assert.deepEqual(refusalHint({ code }), { kind: "none" });
 });

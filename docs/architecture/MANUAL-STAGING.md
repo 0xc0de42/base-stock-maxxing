@@ -142,6 +142,13 @@ sudo ls "$chain/batches"
 sudo cat "$chain/batches/<full-sha>/manifest.json"
 ```
 
+The batch reads `/api/config` and `/api/rpc` from the stable alias without
+following redirects. While Vercel deployment protection covers
+`fusion-stg.vercel.app`, the alias answers with a redirect to the Vercel login,
+so the originals step stops with `BATCH_ORIGINALS_FAILED` and `populate.log`
+names `APP_CONFIG_REDIRECTED` (deployment protection). Other network failures
+name their cause code, such as `ECONNREFUSED`, never the request URL.
+
 `npm run demo:preset -- batches [<sha> <sha>]` lists or compares manifests on a
 local preset's chain volume. Staging has no checkout to run it from, so read
 the files above or copy them to a local volume for comparison.

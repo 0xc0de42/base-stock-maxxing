@@ -12,7 +12,7 @@ export const batchContainer = (sha: string) => `${COMPOSE_PROJECT}-batch-${sha.s
 /**
  * Runs the one-shot bootstrap job in batch mode with the candidate image, sharing Anvil's
  * network namespace. Anvil, Caddy, backend and gateway are not touched. The job's output stays
- * in the release directory; only its final outcome line and exit status leave the host.
+ * in the release directory; only its last non-empty line (the outcome) and exit status leave the host.
  */
 export function populateBody(composeCommand: string, directory: string, sha: string, walletOrigin: string): string {
   const log = directory + "/populate.log";
@@ -21,7 +21,7 @@ export function populateBody(composeCommand: string, directory: string, sha: str
     `--name ${q(batchContainer(sha))} -e ${q("FRONTEND_URL=" + APP_ORIGIN)} -e ${q("DEMO_WALLET_RPC_ORIGIN=" + walletOrigin)} ` +
     `-e DEMO_RPC_READ_CONCURRENCY=1 bootstrap node node_modules/.cache/fusion-demo/bootstrap.cjs --batch ${q(sha)} ` +
     `> ${q(log)} 2>&1 || status=$?\nchmod 600 ${q(log)}\n` +
-    `tail -n 1 ${q(log)}\nprintf '%s\\n' "$status"`;
+    `awk 'NF { line = $0 } END { print line }' ${q(log)}\nprintf '%s\\n' "$status"`;
 }
 
 /** Stops a batch job left behind by a lost runner, so a released lease never hides a live writer. */

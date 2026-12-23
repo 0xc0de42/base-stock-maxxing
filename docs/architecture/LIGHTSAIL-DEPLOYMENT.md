@@ -80,7 +80,7 @@ batch that stopped early gets a `partial` manifest with its phase and stop code.
 No manifest is written when the start block is no longer canonical.
 
 The job log stays in the release directory (`populate.log`, 0600). Only its
-final outcome line leaves the host, as a `staging-populate` evidence record in
+last non-empty line, the outcome, leaves the host, as a `staging-populate` evidence record in
 the release log, including the manifest summary (launch counts by status, gas,
 fee and spend totals with the number of unknown values, block range) or the
 code for why no manifest was written. [MANUAL-STAGING.md](MANUAL-STAGING.md#demo-batches)
@@ -236,7 +236,9 @@ evidence (exit code, `OOMKilled` flag, finish time and logs) until an operator
 runs `staging-anvil.yml`. Staging is unavailable until then, because the backend,
 gateway and Caddy share Anvil's network namespace. The workflow's preflight
 still requires a running, healthy Anvil, so a stopped one needs the
-[`recover`](#reason-recover) reason.
+[`recover`](#reason-recover) reason. A release that finds the stack unhealthy
+refuses with `STAGING_CONTAINERS_UNHEALTHY` and a workflow error that names
+this workflow and the `recover` reason; the release changes nothing.
 
 These host settings were applied on 23 December 2026, without restarting
 Anvil. The running Anvil container's policy was set to `no`
