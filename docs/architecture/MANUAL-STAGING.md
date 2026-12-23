@@ -142,12 +142,16 @@ sudo ls "$chain/batches"
 sudo cat "$chain/batches/<full-sha>/manifest.json"
 ```
 
-The batch reads `/api/config` and `/api/rpc` from the stable alias without
-following redirects. While Vercel deployment protection covers
-`fusion-stg.vercel.app`, the alias answers with a redirect to the Vercel login,
-so the originals step stops with `BATCH_ORIGINALS_FAILED` and `populate.log`
+The batch reads `/api/config`, `/api/rpc` and the artwork from the stable
+alias without following redirects, so the alias must be public. Vercel
+Authentication (`ssoProtection`) on project `fusion` was turned off on
+23 December 2026 for that reason and so anyone can open the staging showcase;
+it had been `all_except_custom_domains`, which covered `fusion-stg.vercel.app`.
+If protection is turned back on, the alias answers with a redirect to the Vercel
+login, the originals step stops with `BATCH_ORIGINALS_FAILED` and `populate.log`
 names `APP_CONFIG_REDIRECTED` (deployment protection). Other network failures
-name their cause code, such as `ECONNREFUSED`, never the request URL.
+name their cause code, such as `ECONNREFUSED`, never the request URL. The CI
+staging smoke still sends the existing automation bypass and passes either way.
 
 `npm run demo:preset -- batches [<sha> <sha>]` lists or compares manifests on a
 local preset's chain volume. Staging has no checkout to run it from, so read
