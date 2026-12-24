@@ -9,7 +9,7 @@ import { asAddress } from "../../../frontend/src/fusion/live/units";
 import { demoPortfolio } from "../../../frontend/src/fusion/live/demoPopulation";
 import type { Address } from "../../../frontend/src/fusion/live/types";
 import { demoImageMetadata, type DemoImage } from "../demo-images";
-import { exposure, launchReview, verifyLaunch } from "../launch-evidence";
+import { launchReview, verifyLaunch } from "../launch-evidence";
 import { SeedClient, seedEvidence, verifySeedReceipt } from "../seed-client";
 import { indexedSlot } from "../showcase";
 import type { Naming } from "../batch/naming";
@@ -166,26 +166,14 @@ export async function seedOriginals(input: Seed) {
       console.log(create ? "Created" : "Purchased", group.map(i => entry(i).symbol).join(", "), "after", head.number);
     }
   }
-  async function capture(i: number) {
-    const row = entry(i);
-    if (row.launchExposure) return;
-    const receipt = row.creation && await rpc.getTransactionReceipt(row.creation);
-    const block = receipt && await rpc.getBlock(receipt.blockNumber);
-    assert(block && block.hash, "Missing launch block");
-    row.launchExposure = await exposure(client, await client.market(row.vault, asAddress(creator.address),
-      { number: block.number, hash: block.hash, timestamp: block.timestamp }));
-    save(file(i), row);
-  }
   await approve(creator, [{ address: factory, amount: cap * BigInt(missing.length) }]);
   await trade(leaves, true);
   for (const i of leaves.slice(0, 2)) {
     const row = entry(i);
     assert(row.creation);
     children.set(demoPortfolio(i, count, "").form.symbol, row.vault);
-    await capture(i);
   }
   await trade(parents, true);
-  for (const i of parents) await capture(i);
   await approve(creator, [{ address: factory, amount: 0n }]);
   const buys = indices.filter(i => !entry(i).deposit);
   await approve(trader, buys.map(i => ({ address: entry(i).vault, amount: slot(i).buyUsdcRaw })));
