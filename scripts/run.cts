@@ -49,6 +49,7 @@ const suiteGroups: readonly SuiteGroup[] = ["backend", "contracts", "frontend", 
 interface Suite { id: string; group: SuiteGroup; directory: string; args: readonly string[] }
 const testSuites: readonly Suite[] = [
   { id: "typecheck:backend", group: "backend", directory: ".", args: ["run", "typecheck:backend"] },
+  { id: "format:check:backend", group: "backend", directory: ".", args: ["run", "format:check:backend"] },
   { id: "typecheck:catalog", group: "backend", directory: ".", args: ["run", "typecheck:catalog"] },
   { id: "test:catalog", group: "backend", directory: ".", args: ["run", "test:catalog"] },
   { id: "typecheck:tools", group: "tooling", directory: ".", args: ["run", "typecheck:tools"] },

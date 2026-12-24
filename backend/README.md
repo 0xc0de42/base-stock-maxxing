@@ -39,6 +39,7 @@ From the repository root:
 ```sh
 npm run dev
 npm run typecheck:tools
+npm run format:check:backend
 npm run demo:local
 npm run qa:fork -- --help
 npm run validate

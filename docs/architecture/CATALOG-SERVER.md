@@ -18,7 +18,8 @@ Legacy API routes, wallet flows, the read-only RPC proxy and metadata remain in 
 
 `npm run dev` supervises both processes; `npm run build` builds the backend bundle
 and Next; `npm run start` supervises both production processes. Backend-only commands
-are `dev:backend`, `build:backend`, `start:backend`, and `typecheck:backend`. Dependencies
+are `dev:backend`, `build:backend`, `start:backend`, `typecheck:backend`, and
+`format:check:backend` (Prettier with `backend/.prettierrc.json`). Dependencies
 are installed through the existing root setup, with no separate backend install.
 Set `CATALOG_PORT` and `CATALOG_HOST` explicitly as described in the [fork runtime guide](FORK-RUNTIME.md). Ports must differ from
 the frontend and fork ports. Standalone backend commands receive exported environment
