@@ -3,7 +3,7 @@ import type { Address, LinkKey } from "../core";
 
 /* What the combined-launch (Plan B) components consume.
  *
- * Claude Code owns these shapes as component props. Codex implements the hooks on `CombinedPort`:
+ * Components consume these shapes as props. The hooks on `CombinedPort` implement
  * capability and policy resolution, eligibility, validation, quotes, execution, recovery and detail reads.
  * No production runtime provides a combined port yet, so A3 runtimes keep their existing flows and
  * combined surfaces stay unreachable. Fields marked "pending contract" depend on Plan B evidence. */
@@ -44,7 +44,7 @@ export interface CombinedDraft {
   slippage: AmountChoice;
 }
 
-// ── Policy and derived values, resolved by Codex for the active chain and deployment. ──
+// ── Policy and derived values, resolved for the active chain and deployment. ──
 
 export interface CombinedPolicy {
   /** Pinned community token share of the initial spend. */
@@ -195,7 +195,7 @@ export type CombinedDetailModel =
 
 export type DetailActionModel = { state: FlowState<PreparedDetailAction> | { step: "done"; hash: string }; actions: FlowActions };
 
-/** Hooks implemented by Codex. Call them unconditionally inside components mounted for a combined capability. */
+/** Combined-launch hooks. Call them unconditionally inside components mounted for a combined capability. */
 export interface CombinedPort {
   useLaunch(draft: CombinedDraft): CombinedLaunchModel;
   /** Publish identity artwork through the configured metadata adapter. */
