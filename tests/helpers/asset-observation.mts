@@ -13,6 +13,7 @@ import {
 
 export function deliveredRows(body: AssetLoadResponseV2): AssetRow[] {
   if (body.kind === "lookup" || body.kind === "check") return body.rows;
+  if (body.kind === "totals") return [];
   if ("snapshot" in body) return body.snapshot.pages.flatMap(page => page.rows);
   return ASSET_DESTINATIONS.flatMap(name => {
     const destination = body.destinations[name];

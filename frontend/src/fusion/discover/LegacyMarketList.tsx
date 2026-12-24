@@ -95,7 +95,7 @@ export function LegacyMarketList({ ctx, scope, favs, toggleFav, view, setView, q
   const buyBtn = (index: H0Token, size: "row" | "card") => {
     if (quickBuyOff || needsFeeReview(ctx.indexClient, owningFactory(index.token))) return null;
     const label = ui.t("qb.buyAria", { amount: qb.amount, ticker: index.symbol });
-    const title = !ctx.quickBuy ? "Trading is not configured for this deployment."
+    const title = !ctx.quickBuy ? ui.t("table.qb.notConfigured")
       : stats[low(index.token)]?.missingContract ? ui.t("discover.noTokenCode") : label;
     return <button type="button" data-fusion-qb="" title={title} aria-label={label}
       disabled={(!ctx.quickBuy) || ctx.quickBuy?.busy || stats[low(index.token)]?.missingContract}
@@ -167,7 +167,7 @@ export function LegacyMarketList({ ctx, scope, favs, toggleFav, view, setView, q
         onClick={() => cycleSort(key)}
         aria-label={`${label}${active ? ` · ${sort.dir === "asc" ? "↑" : "↓"}` : ""}`}
         aria-pressed={active}
-        className={cx("flex items-center gap-1 uppercase tracking-wide hover:text-white", right && "justify-end", active && "text-white")}
+        className={cx("flex items-center gap-1 uppercase tracking-wide hover:text-white", right ? "justify-end text-right" : "text-left", active && "text-white")}
       >
         {label}
         <Icon aria-hidden="true" className={cx("h-3 w-3 shrink-0", !active && "opacity-40")} />
@@ -224,7 +224,6 @@ export function LegacyMarketList({ ctx, scope, favs, toggleFav, view, setView, q
                   onChange={minVault => setFilters({ ...filters, minVault })}
                   format={n => n ? `${ui.f.big(n)} ${snap.live?.quote.symbol ?? "quote"}+` : ui.t("filter.any")} />
               </FilterRow>
-              <p className="text-xs text-[#9BA19A]">Only verified Fusion portfolios appear here. Unknown backing or launch dates do not match the corresponding filter.</p>
             </div>
             <div className="sticky bottom-0 flex items-center gap-2 border-t border-white/10 bg-[#0A0C0B] px-4 py-3">
               <Button data-fusion-btn="secondary" variant="outline" disabled={!activeFilters.length} onClick={() => setFilters(NO_FILTERS)}>
@@ -256,7 +255,7 @@ export function LegacyMarketList({ ctx, scope, favs, toggleFav, view, setView, q
       ) : null}
 
       {view === "list" ? (
-        <div className={cx("mt-3 hidden gap-3 whitespace-nowrap border-y border-white/[0.06] py-2 pl-11 pr-4 text-[11px] font-semibold uppercase tracking-wide text-[#7C827C] lg:grid", TABLE_COLS)}>
+        <div className={cx("mt-3 hidden items-end gap-3 border-y border-white/[0.06] py-2 pl-11 pr-4 text-[11px] font-semibold uppercase tracking-wide text-[#7C827C] lg:grid", TABLE_COLS)}>
           <span>#</span>
           {colHead("market", ui.t("discover.col.market"), false)}
           <span>{ui.t("qb.label")}</span>
@@ -269,10 +268,6 @@ export function LegacyMarketList({ ctx, scope, favs, toggleFav, view, setView, q
           {colHead("holders", ui.t("discover.col.holders"))}
         </div>
       ) : null}
-      {snap.live && <p className="px-4 py-2 font-mono text-xs text-neutral-400">
-        {ui.t("discover.chainStats", { chain: snap.live.chainId, block: snap.live.block.number, quote: snap.live.quote.symbol })}
-        {rows.some(row => row.metrics.basis === "deposit-nav") && ` ${ui.t("discover.navStats", { quote: snap.live.quote.symbol })}`}
-      </p>}
       {sorted.length === 0 ? (
         scope === "favorites" || activeFilters.length ? (
           <div className="flex flex-col items-start gap-3 px-4 py-6">
@@ -312,8 +307,7 @@ export function LegacyMarketList({ ctx, scope, favs, toggleFav, view, setView, q
             <p role={status.error ? "alert" : "status"} className={cx("relative z-[2] col-span-full break-words px-2 py-1 text-xs", status.error ? "text-red-300" : "text-neutral-300")}>{status.message}</p>;
           const mark = stats[low(index.token)];
           const statsBlock = mark?.blockNumber;
-          const valuationTitle = mark?.missingContract ? ui.t("discover.noTokenCode")
-            : mark?.error ?? (statsBlock === undefined ? undefined : ui.t("discover.statsBlock", { block: statsBlock }));
+          const valuationTitle = mark?.missingContract ? ui.t("discover.noTokenCode") : mark?.error && ui.t("table.degraded");
           const rowKey = `${snap.live?.chainId ?? 8453}:${index.token}`;
           const change = index.change;
           const fresh = index.launchedAt > 0 && now - index.launchedAt < 3 * DAY;

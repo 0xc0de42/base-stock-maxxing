@@ -426,6 +426,13 @@
     },
     {
       "file": "asset-load-v2.test",
+      "name": "v2 totals cover every portfolio, count nested value once and never report unknown as zero",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "asset-load-v2.test",
       "name": "v2 Trending keeps Clanker ranks and alternates unique cStocks in ticker order before paging",
       "nesting": 0,
       "skip": false,

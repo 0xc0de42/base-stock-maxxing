@@ -15,6 +15,7 @@ import {
   X,
 } from "lucide-react";
 import { assetViewQuery } from "../assets/views";
+import { useDiscoverTotals } from "../assets/useDiscoverTotals";
 import { useAssetData, useMarketRow, usePortfolioAssets } from "../assets/useAssetData";
 import { rowAddress } from "../assetTable/cells";
 import { assetDeployment } from "../assetTable/deployment";
@@ -131,6 +132,8 @@ export function FusionView({runtime, marketScope, walletScope}: {runtime: Fusion
   // Section 01 and the ticker summarize the default Discover snapshot; the market list owns its own query.
   const summaryQuery = deployment.kind === "some" ? assetViewQuery(deployment.value, "discover", "", ["fusion"], DISCOVER_DEFAULT_SORT) : undefined;
   const summary = useAssetData(summaryQuery?.kind === "ok" ? some(summaryQuery.value) : none());
+  const totals = useDiscoverTotals(summaryQuery?.kind === "ok" ? some(summaryQuery.value) : none(),
+    summary.snapshot.kind === "some" ? summary.snapshot.value.snapshotId : undefined);
   // The full-page loader covers only the first visit: once a page has been shown, lists load in place.
   const awaitingMarkets = summaryQuery?.kind === "ok" && route.kind === "discover"
     && summary.snapshot.kind === "none" && summary.state.status === "loading";
@@ -490,7 +493,7 @@ export function FusionView({runtime, marketScope, walletScope}: {runtime: Fusion
               className={cx(R_PANEL, "border border-white/[0.08] bg-[#0A0C0B]")}
             >
               <Hero ui={ui} onLaunch={chainReady && !readOnly ? () => goTab("launch") : undefined} connecting={!chainReady && !loadError} />
-              {unified ? <AssetDiscoverStats ui={ui} data={summary} /> : ctx && <DiscoverStats ctx={ctx} />}
+              {unified ? <AssetDiscoverStats ui={ui} data={summary} read={totals} onOpen={chainReady ? token => openDetail(token) : undefined} /> : ctx && <DiscoverStats ctx={ctx} />}
             </div>
             <DiscoverView
               ctx={discoverCtx}

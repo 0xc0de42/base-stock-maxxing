@@ -77,6 +77,7 @@ export function createFormat(
     usd: (value: number) =>
       `${value >= 10_000 ? big(value) : nf(2, 2).format(value)} ${t("unit.usd")}`,
     int: (value: number) => nf(0).format(value),
+    total: (value: number) => nf(2).format(value),
     bps: (value: number) => `${nf(2).format(value / 100)}%`,
   };
 }

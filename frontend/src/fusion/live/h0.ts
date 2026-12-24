@@ -1,12 +1,17 @@
 import { none, some, type Option } from "@fusion/catalog-contracts";
 import { portfolioImageKey } from "./portfolioImages";
-import type { AssetInfo, IndexState } from "../core";
+import { displayUnits, type AssetInfo, type IndexState } from "../core";
 import type { MarketStats } from "./marketStats";
 import type { LiveMarket, LiveSnapshot, TokenMeta } from "./types";
 import { formatTokenAmount } from "./units";
 
 export function tokenAmount(raw: bigint | undefined | null, token: Pick<TokenMeta, "decimals" | "symbol">) {
   return raw == null ? "—" : `${formatTokenAmount(raw, token.decimals)} ${token.symbol}`;
+}
+
+/** List figures are grouped and cut to a readable length; the sort keys keep the exact amounts. */
+function listAmount(raw: bigint | undefined | null, token: Pick<TokenMeta, "decimals" | "symbol">, places: number) {
+  return raw == null ? "—" : `${displayUnits(raw, token.decimals, places)} ${token.symbol}`;
 }
 
 export function marketMark(snapshot: LiveSnapshot, market: LiveMarket) {
@@ -53,7 +58,7 @@ export function h0Rows(snapshot: LiveSnapshot | undefined, catalog: AssetInfo[],
         (asset.chainId === undefined || asset.chainId === snapshot.chainId));
       rows.push({
         metrics: deposit
-          ? { basis: "deposit-nav", navPerShare: tokenAmount(mark?.navQuote, snapshot.quote), backing: tokenAmount(mark?.backingQuote, snapshot.quote),
+          ? { basis: "deposit-nav", navPerShare: listAmount(mark?.navQuote, snapshot.quote, 6), backing: listAmount(mark?.backingQuote, snapshot.quote, 2),
               navPerShareQuote: mark?.navQuote === undefined ? none() : some(mark.navQuote),
               backingQuote: mark?.backingQuote === undefined ? none() : some(mark.backingQuote), quote: snapshot.quote }
           : { basis: "native-spot" },
@@ -62,7 +67,7 @@ export function h0Rows(snapshot: LiveSnapshot | undefined, catalog: AssetInfo[],
           launchedAt: market.launchedAt ?? market.launchTimestamp ?? 0, change: data?.change == null ? undefined : data.change / 100 },
         market, price: data?.price ?? null, mcap: data?.supplyValue ?? null, volume: data?.volume ?? null,
         spot: data?.price == null ? tokenAmount(mark?.poolPriceQuote, snapshot.quote) : undefined,
-        backing: tokenAmount(mark?.backingQuote, snapshot.quote),
+        backing: listAmount(mark?.backingQuote, snapshot.quote, 2),
       });
     }
   }

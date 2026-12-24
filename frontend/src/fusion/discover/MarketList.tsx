@@ -8,7 +8,7 @@ import { assetViewQuery, type AssetDeploymentScope } from "../assets/views";
 import { AssetDataStatus } from "../assetTable/AssetDataStatus";
 import { AssetListEdge } from "../assetTable/AssetListEdge";
 import { blockedText, creatorTitle, metricCell, rowAddress, rowDeploymentAddress, rowImage, staleNotice, typeSourceText } from "../assetTable/cells";
-import { assetColumns, columnLabelKey, metricColumns } from "../assetTable/columns";
+import { columnLabelKey, metricColumns } from "../assetTable/columns";
 import { MetricValue } from "../assetTable/MetricValue";
 import { DISCOVER_DEFAULT_SORT, discoverSorts, type AssetSort } from "../assetTable/sorts";
 import { SEARCH_DELAY_MS, useDebouncedValue } from "../assetTable/useDebouncedValue";
@@ -27,13 +27,12 @@ import type { ViewMode } from "../ui/viewMode";
 import { QuickBuyMenu, type QuickBuySettings, ViewToggle } from "./MarketToolbar";
 import { QuickBuyReviewDialog, type QuickBuyReview } from "./QuickBuyReviewDialog";
 
-/** Rank and Quick Buy flank the Discover data columns. */
-const COLUMNS = assetColumns("discover");
+/** Rank leads the row and Quick Buy sits between the asset and its figures. */
 const METRIC_COLUMNS = metricColumns("discover");
 // The Quick Buy track fits the full button so it never covers the vault column; the asset track keeps a
 // symbol and its NEW sticker on one line, with type/source beneath the name.
 const TABLE_COLS =
-  "lg:grid-cols-[24px_minmax(200px,2fr)_minmax(88px,1fr)_repeat(2,minmax(80px,0.9fr))_104px]";
+  "lg:grid-cols-[24px_minmax(200px,2fr)_104px_minmax(88px,1fr)_repeat(2,minmax(80px,0.9fr))]";
 /** Column minimums plus gutters; narrower desktop widths scroll horizontally instead of overlapping. */
 const TABLE_MIN = "lg:min-w-[680px]";
 const WINDOW_VIEWPORT: RowViewport = { kind: "window" };
@@ -215,10 +214,9 @@ export function MarketList({ ctx, deployment, scope, favs, toggleFav, view, setV
           {view === "list" && !failed ? (
             <div className={cx("hidden items-end gap-2 border-y border-white/[0.06] py-2 pl-11 pr-4 text-[11px] font-semibold uppercase leading-tight tracking-wide text-[#7C827C] lg:grid", TABLE_COLS)}>
               <span>#</span>
-              {COLUMNS.map(column => (
-                <span key={column} className={column === "asset" ? undefined : "text-right"}>{ui.t(columnLabelKey(column))}</span>
-              ))}
-              <span className="text-right">{ui.t("qb.label")}</span>
+              <span>{ui.t(columnLabelKey("asset"))}</span>
+              <span>{ui.t("qb.label")}</span>
+              {METRIC_COLUMNS.map(column => <span key={column} className="text-right">{ui.t(columnLabelKey(column))}</span>)}
             </div>
           ) : null}
           {loading ? (
@@ -343,11 +341,11 @@ export function MarketList({ ctx, deployment, scope, favs, toggleFav, view, setV
                     <MetricValue ui={ui} cell={unit} className="text-right text-sm font-semibold leading-tight" />
                     {buyBtn(row, "row")}
                   </span>
+                  <span className="hidden lg:flex">{buyBtn(row, "row")}</span>
                   {METRIC_COLUMNS.map(column => (
                     <MetricValue key={column} ui={ui} cell={column === "unitValue" ? unit : column === "backing" ? backing : metricCell(ui, row, column)}
                       className={cx("hidden text-right text-xs lg:block", (column === "unitValue" || column === "backing") && "font-semibold", column === "backing" && backing.kind === "value" && ACCENT_TEXT)} />
                   ))}
-                  <span className="hidden justify-end lg:flex">{buyBtn(row, "row")}</span>
                   {star(row, "left-2 top-1/2")}
                   {feedback(row)}
                 </li>

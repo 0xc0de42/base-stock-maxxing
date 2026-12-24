@@ -105,9 +105,12 @@ try {
   await readOnly();
   const stats = page.locator("[data-fusion-split]").filter({ hasText: "Markets live" });
   await expect(stats.getByText("4", { exact: true })).toBeVisible();
-  await expect(stats).not.toContainText(/Held in community vaults|collection-wide backing/);
+  await expect(stats.locator("[data-fusion-vault-total]")).toHaveText("4 USDC");
+  await expect(stats.locator("button")).toHaveText(["P1 25.00%", "P2 25.00%", "P3 25.00%", "P4 25.00%"]);
+  // This registry reports no volume, so none is shown.
+  await expect(stats).not.toContainText("24h volume");
   const headers = page.locator("#markets").getByText("Asset", { exact: true }).locator("../span");
-  await expect(headers).toHaveText(["#", "Asset", "Unit value", "Supply value", "Vault backing", "Quick buy"]);
+  await expect(headers).toHaveText(["#", "Asset", "Quick buy", "Unit value", "Supply value", "Vault backing"]);
   const checkValues = async (view: "grid" | "list" = "list") => {
     const first = markets.first();
     if (view === "list") await expect(first).toContainText("Fusion portfolio");

@@ -16,7 +16,7 @@ const t: CellUi["t"] = (key, params) => {
   return Object.entries(params ?? {}).reduce((text, [name, value]) => text.replaceAll(`{${name}}`, String(value)), copy);
 };
 const ui: CellUi = { t, zh: false, f: createFormat(false, t) };
-const INTERNAL = /snapshot|registry|coverage|observed|\bfork\b|capabilit|\bstale\b|\bsource failed|no source|insufficient history|deployment|configured|stored-route/i;
+const INTERNAL = /snapshot|registry|coverage|observed|\bfork\b|capabilit|\bstale\b|\bsource failed|no source|insufficient history|deployment|configured|stored-route|\bblock\b/i;
 
 function portfolio(index: number, ageMs?: number, stale = false): AssetRow {
   const at = now - (ageMs ?? 0);
@@ -56,7 +56,7 @@ test("a stale value is marked without a word beside it, and a missing one explai
 });
 
 test("list, loading and market copy never describes the implementation, in either language", () => {
-  const areas = ["load.", "table.", "detail.", "launch.route.", "portfolio.positionsOnDemand"];
+  const areas = ["load.", "table.", "detail.", "launch.route.", "discover.", "portfolio.positionsOnDemand"];
   for (const [key, copy] of Object.entries(messages.en)) if (areas.some(area => key.startsWith(area))) assert.doesNotMatch(copy, INTERNAL, key);
   assert.deepEqual(Object.keys(messages.zh).sort(), Object.keys(messages.en).sort());
 });

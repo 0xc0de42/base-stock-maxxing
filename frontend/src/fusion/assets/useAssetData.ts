@@ -17,7 +17,8 @@ export function reconcileAssetLaunch({ state, evidence }: LaunchEvent) {
   const key = JSON.stringify([8453, evidence.factory.toLowerCase(), evidence.chainId]);
   if (current?.key === key) current.catalog.launch(evidence.share, state);
 }
-function session(scope: AssetLoadQuery["scope"], executionChainId: number) {
+/** One catalog per deployment, shared by every hook that reads it. */
+export function assetSession(scope: AssetLoadQuery["scope"], executionChainId: number) {
   const key = JSON.stringify([scope.chainId, scope.deploymentId, executionChainId]);
   if (!current || current.key !== key) current = { key, catalog: createAssetCatalog(scope, createAssetClient(), executionChainId) };
   return current.catalog;
@@ -31,7 +32,7 @@ export function useAssetData(query: Option<AssetViewQuery>): AssetDataValue {
     if (query.kind === "none" || typeof window === "undefined") return disabled;
     const { scope, view, filters, sort } = query.value;
     const request = { scope, view, filters, sort };
-    const catalog = session(scope, execution);
+    const catalog = assetSession(scope, execution);
     return {
       subscribe: (listener: () => void) => catalog.subscribe(request, listener),
       getSnapshot: () => catalog.getSnapshot(request),
@@ -55,7 +56,7 @@ function useAssetLookup(query: AssetViewQuery | undefined, addresses: string[]) 
   useEffect(() => {
     if (!scope || !executionChainId || !addresses.length) return;
     const controller = new AbortController();
-    const { client } = session(scope, executionChainId);
+    const { client } = assetSession(scope, executionChainId);
     void client.read({ version: 2, kind: "lookup", scope, addresses }, controller.signal).then(response => {
       if (controller.signal.aborted) return;
       if (response.kind === "ok" && response.value.kind === "lookup") {
