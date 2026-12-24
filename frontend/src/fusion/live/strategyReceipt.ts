@@ -180,10 +180,10 @@ async function checkAssets(context: Context, address: Address, vault: Contract, 
 
 /** Verify the parent and each direct leaf independently. A child emits the same fee and share events.
  *
- * The basket quantities and the USDC limit of a launch are signed, but its pools can reprice between
- * the quote and the block. A launch may therefore cost anything up to the limit, and its shares and
- * fees must follow from what it actually cost. Seed batches hold the quoted time, so they and every
- * other trade still have to match the quote exactly. */
+ * The user signs the basket quantities or shares and a USDC limit, but pools can reprice between the
+ * quote and the block. A trade may therefore settle anywhere inside the limit: a purchase costs at most
+ * that much and a sale pays at least that much. Its fees, and a launch's shares, must follow from the
+ * actual price. Seed batches hold the quoted time, so they still have to match the quote exactly. */
 export async function checkStrategyFill(context: Context, address: Address, holder: Address, shares: bigint,
   purchase: Purchase, review?: StrategyReview, nested = false): Promise<{ total: bigint; commitment: string }> {
   const { manifest, provider, receipt } = context;
@@ -208,7 +208,7 @@ export async function checkStrategyFill(context: Context, address: Address, hold
   const fee = strategyFeeQuote(gross, deposit ? config.depositRate : config.withdrawalRate, binding.weights, closed);
   checkFeeEvents(receipt, address, holder, deposit, fee);
   const net = gross - fee.total;
-  const repriced = created && !context.seedBatch && !!review && gross !== review.gross;
+  const repriced = !context.seedBatch && !!review && gross !== review.gross;
   if (net <= 0n || purchase.limit <= 0n || (created && (purchase.limit !== 5_000_000n
     || (!repriced && gross * 10_100n > purchase.limit * 10_000n) || shares !== net * 10n ** 12n))
     || (deposit ? fill.spentQuote !== gross || gross > purchase.limit

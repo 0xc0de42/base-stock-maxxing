@@ -10,13 +10,15 @@ import { FEE_VAULT_ABI, FEE_VAULT_FACTORY_ABI, STRATEGY_VAULT_ABI, STRATEGY_FACT
   ALLOCATOR_ABI, INDEX_ERC20_ABI } from "../../../frontend/src/fusion/index/abi.ts";
 import { IndexClient, quoteFingerprint, strategyCreationMatches } from "../../../frontend/src/fusion/index/client.ts";
 import { checkStrategyLiquidity } from "../../../frontend/src/fusion/index/strategyLiquidity.ts";
-import { asAddress } from "../../../frontend/src/fusion/live/units.ts";
+import { asAddress, hashValue } from "../../../frontend/src/fusion/live/units.ts";
+import { strategyFeeQuote } from "../../../frontend/src/fusion/index/feePolicy.ts";
+import { checkStrategyFill } from "../../../frontend/src/fusion/live/strategyReceipt.ts";
 import { vaultFeeInput, VAULT_FEE_DEFAULTS } from "../../../frontend/src/fusion/index/vaultFees.ts";
 import { checkIndexLaunchReceipt } from "../../../frontend/src/fusion/live/indexReceipt.ts";
 import { checkIndexBasketEligibility } from "../../../frontend/src/fusion/index/basketEligibility.ts";
 import { runIndexQuickBuy } from "../../../frontend/src/fusion/index/quickBuy.ts";
 import { journalScope, readEntries, validEntry } from "../../../frontend/src/fusion/live/journal.ts";
-import { strategyReview } from "../../../frontend/src/fusion/live/strategyReview.ts";
+import { strategyReview, type StrategyReview } from "../../../frontend/src/fusion/live/strategyReview.ts";
 import type { IndexCreateInput } from "../../../frontend/src/fusion/index/types.ts";
 
 const factory = toBeHex(101, 20), preview = toBeHex(102, 20), account = toBeHex(103, 20);
@@ -659,6 +661,88 @@ test("a page launch may cost anything up to the signed limit, while its basket, 
   const seeded = await minedLaunch(4_902_000n);
   await assert.rejects(seeded.check(seeded.logs, strategyReview(seeded.q), true), /differs from the reviewed quote/);
   await assert.rejects(minedLaunch(5_002_000n).then(launch => launch.check()), /funding mismatch/);
+});
+
+/** A mined buy or sale of one share in an existing vault that settled at `gross`, whatever its quote said.
+ * The quote is 1 USDC gross, and the signed limit leaves 1% on either side of it. */
+function minedTrade(kind: "deposit" | "redeem", gross: bigint) {
+  const { client } = strategyInput(), { manifest } = client;
+  assert(manifest.executionVersion === 6);
+  const deposit = kind === "deposit", shares = 10n ** 18n, amount = 700n, principal = 1_000n;
+  const vault = asAddress(toBeHex(120, 20)), target = asAddress(toBeHex(121, 20)), escrow = asAddress(toBeHex(122, 20)), protocol = asAddress(toBeHex(123, 20));
+  const usdc = manifest.settlementToken, rate = deposit ? 2_000_000n : 3_000_000n;
+  const fee = strategyFeeQuote(gross, rate, [...weights], false), quoted = strategyFeeQuote(1_000_000n, rate, [...weights], false);
+  assert(fee.strategy);
+  const net = gross - fee.total, claimed = fee.protocol + fee.creator;
+  const limit = deposit ? 1_010_000n : (1_000_000n - quoted.total) * 99n / 100n;
+  const cash = fee.accumulation + (deposit ? principal : -principal), sign = deposit ? 1n : -1n;
+  const mined = { number: 60, hash: keccak256("0x60") }, hash = keccak256("0x61");
+  const erc = new Interface([...INDEX_ERC20_ABI, "event Transfer(address indexed from,address indexed to,uint256 amount)"]);
+  const log = (address: string, abi: Interface, name: string, args: unknown[]) => ({ address, ...abi.encodeEventLog(name, args) });
+  const logs = [
+    log(vault, v6Vault, deposit ? "Deposited" : "Redeemed", [account, shares, deposit ? gross : net, [amount]]),
+    log(vault, v6Vault, "FeeCharged", [account, deposit, gross, fee.total, fee.protocol, fee.creator, fee.accumulation]),
+    log(vault, v6Vault, "FeeAllocated", [account, deposit, gross, fee.total, fee.protocol, fee.accumulation, fee.creator, fee.strategy.avantis, 0n, 0n]),
+    log(vault, erc, "Transfer", deposit ? [ZeroAddress, account, shares] : [account, ZeroAddress, shares]),
+    log(usdc, erc, "Transfer", [vault, escrow, claimed]), log(usdc, erc, "Transfer", [vault, target, fee.strategy.avantis]),
+    ...(deposit ? [log(usdc, erc, "Transfer", [account, vault, limit])] : []),
+    log(usdc, erc, "Transfer", [vault, account, deposit ? (gross < limit ? limit - gross : 0n) : net]),
+  ];
+  const changes = new Map<string, bigint>([[account, deposit ? -gross : net], [vault, cash], [escrow, claimed], [target, fee.strategy.avantis]]);
+  client.provider.call = async request => {
+    const to = String(request.to), data = String(request.data), after = Number(request.blockTag) === mined.number;
+    const abi = [v6Vault, v6Factory, allocator, erc, new Interface(["function settlement() view returns(address)",
+      "function protocolRecipient() view returns(address)", "function creatorRecipient() view returns(address)",
+      "function owed(address,address) view returns(uint256)", "function totalOwed() view returns(uint256)"])]
+      .find(candidate => candidate.getFunction(data.slice(0, 10)));
+    const call = abi?.parseTransaction({ data }); assert(abi && call);
+    const arg = call.args.length ? call.args[0] : undefined, moved = (change: bigint) => 10_000_000n + (after ? change : 0n);
+    if (call.name === "fees") return abi.encodeFunctionResult("fees", [2_000_000n, 3_000_000n, 4000n]);
+    const values: Record<string, unknown> = {
+      isVault: arg === vault, vaultOf: vault, factory, creator: account, funded: true, closed: false, settlementToken: usdc,
+      executor: manifest.contracts.executor, constituents: [first], totalSupply: 9n * 10n ** 18n + (after ? sign * shares : 0n),
+      allocator: target, feeEscrow: escrow, vault, settlement: usdc, protocolRecipient: protocol, creatorRecipient: account,
+      totalOwed: moved(claimed), owed: moved(arg === protocol ? fee.protocol : fee.creator), collateralBalance: moved(sign * amount),
+      cashBalance: moved(cash), previewCash: principal, routeConfigHash, weights: weights[Number(arg)],
+      idle: moved(Number(arg) === 0 ? fee.strategy!.avantis : 0n),
+      balanceOf: to === vault ? 5n * 10n ** 18n + (after ? sign * shares : 0n) : to === first ? moved(sign * amount) : moved(changes.get(arg) ?? 0n),
+    };
+    return abi.encodeFunctionResult(call.name, [values[call.name]]);
+  };
+  client.provider.getLogs = async () => [testDouble({ transactionHash: hash, blockHash: mined.hash })];
+  const review: StrategyReview = {
+    kind, target: vault, maxUsdc: limit, weights: [...weights], gross: 1_000_000n, shares, childTotal: 0n,
+    feesHash: hashValue(quoted), assetsHash: hashValue([[first.toLowerCase()], [amount]]),
+    quoteBlock: block, settlement: { version: 1, hash: hashValue([principal, []]) },
+  };
+  const check = (terms = review, events = logs, bought = shares) => checkStrategyFill({ provider: client.provider, manifest,
+    receipt: testDouble<TransactionReceipt>({ hash, blockNumber: mined.number, blockHash: mined.hash, status: 1, logs: events }) },
+    vault, account, bought, { kind, limit }, terms);
+  return { client, review, logs, hash, mined, fee, shares, changes, check };
+}
+
+test("a buy or sale may settle anywhere inside the signed limit, while its shares, basket, fees and delivery stay exact", async () => {
+  for (const kind of ["deposit", "redeem"] as const) {
+    for (const gross of [1_000_000n, 998_000n, 1_004_000n]) {
+      const trade = minedTrade(kind, gross);
+      assert.equal((await trade.check()).total, trade.fee.total);
+      await assert.rejects(trade.check({ ...trade.review, assetsHash: keccak256("0xabcd") }), /differs from the reviewed quote/);
+      await assert.rejects(trade.check({ ...trade.review, weights: [4000, 5000, 1000, 0, 0] }), /differs from the reviewed quote/);
+      await assert.rejects(trade.check(trade.review, trade.logs, trade.shares + 1n), /delivery mismatch/);
+      await assert.rejects(trade.check(trade.review, trade.logs.slice(0, -1)), /share delivery mismatch/);
+      trade.changes.set(account, 0n);
+      await assert.rejects(trade.check(), /do not match the receipt/);
+      const mixed = minedTrade(kind, gross);
+      mixed.client.provider.getLogs = async () => [testDouble({ transactionHash: keccak256("0xabab"), blockHash: mixed.mined.hash })];
+      await assert.rejects(mixed.check(), { code: "INCOMPLETE_RECEIPT" });
+    }
+    // One step past the limit: dearer than the buyer allowed, or less than the seller accepted.
+    await assert.rejects(minedTrade(kind, kind === "deposit" ? 1_012_000n : 988_000n).check(), /spend, refund or share delivery mismatch/);
+  }
+  // The same price still has to match every quoted term.
+  const exact = minedTrade("deposit", 1_000_000n);
+  await assert.rejects(exact.check({ ...exact.review, feesHash: keccak256("0xabcd") }), /differs from the reviewed quote/);
+  await assert.rejects(exact.check({ ...exact.review, settlement: { version: 1, hash: keccak256("0xabcd") } }), /Individual child/);
 });
 
 test("funded creation uses exact-output pricing without the round-trip preview and rejects edited authorizations", async () => {
