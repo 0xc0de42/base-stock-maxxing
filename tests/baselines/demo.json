@@ -7,6 +7,7 @@
     "curated.test",
     "environment.test",
     "funding.test",
+    "graph.test",
     "persistence.test",
     "preset-provider.test",
     "release-batch.test",
@@ -270,6 +271,55 @@
     {
       "file": "funding.test",
       "name": "seed wallets must cover the entire outstanding budget with gas and no pending nonce",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "graph.test",
+      "name": "a graph that can't finish is refused before anything is sent",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "graph.test",
+      "name": "a stopped batch continues with only what is left",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "graph.test",
+      "name": "no transaction runs before everything it depends on is in an earlier block",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "graph.test",
+      "name": "no two transactions in a block trade through the same pool",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "graph.test",
+      "name": "the 132 launches fit in 44 blocks at 8 per block",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "graph.test",
+      "name": "the longest chain goes first and a shared pool waits",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "graph.test",
+      "name": "the schedule holds every transaction of the 132 portfolios exactly once",
       "nesting": 0,
       "skip": false,
       "todo": false

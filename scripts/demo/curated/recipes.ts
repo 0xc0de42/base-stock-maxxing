@@ -29,12 +29,15 @@ export type Pick =
   | { kind: "clanker"; key: keyof typeof clanker; bps: number }
   | { kind: "child"; key: string; bps: number };
 
-export interface Recipe {
-  id: number;
+export interface Basket {
   key: string;
+  picks: Pick[];
+}
+
+export interface Recipe extends Basket {
+  id: number;
   title: string;
   creator: keyof typeof creators;
-  picks: Pick[];
 }
 
 const stock = (key: string, bps: number): Pick => ({ kind: "stock", key, bps });
