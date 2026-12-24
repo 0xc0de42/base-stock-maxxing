@@ -16,6 +16,15 @@ const postRoutes = new Set([
   "/api/v1/rpc",
 ]);
 
+// Lets the hosted block explorer read the wallet RPC from a browser. Browser
+// access only: the method allowlist and rate limits apply to every caller.
+const walletCors = {
+  "access-control-allow-origin": "https://explorer.ethui.dev",
+  "access-control-allow-methods": "POST, OPTIONS",
+  "access-control-allow-headers": "content-type",
+  "access-control-max-age": "7200",
+};
+
 async function bounded(stream: AsyncIterable<Uint8Array>, limit: number) {
   let size = 0;
   const parts: Uint8Array[] = [];
@@ -58,10 +67,16 @@ export function gatewayListener(
         "content-type": "application/json",
         "cache-control": "no-store",
         "x-content-type-options": "nosniff",
+        ...(wallet ? walletCors : {}),
       });
       res.end(body);
     };
     const fail = (status: number) => send(status, JSON.stringify({ code: "GATEWAY_REJECTED" }));
+    // Preflights never reach the node, so they do not spend the RPC budget.
+    if (wallet && req.method === "OPTIONS" && req.url === "/") {
+      res.writeHead(204, walletCors).end();
+      return;
+    }
     if (inFlight >= 12 || !admit(req, 1)) return fail(429);
     inFlight++;
     try {
