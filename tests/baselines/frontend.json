@@ -1266,6 +1266,13 @@
     },
     {
       "file": "live-index-sizing.test",
+      "name": "a page launch may cost anything up to the signed limit, while its basket, weights, fees and refund stay exact",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index-sizing.test",
       "name": "a reduction cannot erase a leg or skew a coarse token beyond one basis point",
       "nesting": 0,
       "skip": false,

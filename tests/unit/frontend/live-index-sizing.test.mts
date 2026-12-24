@@ -553,7 +553,12 @@ test("a rejected V6 prompt releases the review and a lost approval response bloc
   assert.equal(sends, 2);
 });
 
-test("V6 creation receipts verify the exact emitters, refund, backing, escrow and allocator credits at the mined block", async () => {
+/** A mined launch that cost `gross`, whatever its quote said. The quote itself costs 4.9 USDC.
+ * A multiple of 2,000 keeps every fee share whole. */
+async function minedLaunch(gross = 4_900_000n) {
+  const total = gross / 50n, protocolFee = gross / 200n, rest = total - protocolFee;
+  const accumulation = rest * 4n / 10n, credit = rest / 2n, creatorFee = rest - accumulation - credit;
+  const shares = (gross - total) * 10n ** 12n, claimed = protocolFee + creatorFee, refund = gross < 5_000_000n ? 5_000_000n - gross : 0n;
   const { client } = strategyInput();
   const q = await client.prepareCreate(account, draft);
   const vault = q.predictedVault;
@@ -570,20 +575,19 @@ test("V6 creation receipts verify the exact emitters, refund, backing, escrow an
     data: q.data, blockNumber: mined.number, blockHash: mined.hash };
   const log = (address: string, abi: Interface, name: string, args: unknown[]) =>
     ({ address, ...abi.encodeEventLog(name, args) });
-  const allocated = [account, true, 4_900_000n, 98_000n, 24_500n, 29_400n, 7_350n, 36_750n, 0n, 0n];
+  const allocated = [account, true, gross, total, protocolFee, accumulation, creatorFee, credit, 0n, 0n];
   const logs = [
-    log(factory, v6Factory, "PortfolioCreated", [account, vault, vault, q.shares, 4_900_000n]),
+    log(factory, v6Factory, "PortfolioCreated", [account, vault, vault, shares, gross]),
     log(target, allocator, "Configured", [vault, routeConfigHash, usdc, weights, avantis, ZeroAddress]),
-    log(vault, erc, "Transfer", [ZeroAddress, account, q.shares]),
-    log(vault, v6Vault, "Deposited", [account, q.shares, 4_900_000n, [amount]]),
-    log(vault, v6Vault, "FeeCharged", [account, true, 4_900_000n, 98_000n, 24_500n, 7_350n, 29_400n]),
+    log(vault, erc, "Transfer", [ZeroAddress, account, shares]),
+    log(vault, v6Vault, "Deposited", [account, shares, gross, [amount]]),
+    log(vault, v6Vault, "FeeCharged", [account, true, gross, total, protocolFee, creatorFee, accumulation]),
     log(first, v6Vault, "FeeAllocated", allocated), log(vault, v6Vault, "FeeAllocated", allocated),
-    log(usdc, erc, "Transfer", [account, vault, 5_000_000n]), log(usdc, erc, "Transfer", [vault, escrow, 31_850n]),
-    log(usdc, erc, "Transfer", [vault, target, 36_750n]), log(usdc, erc, "Transfer", [vault, account, 100_000n]),
+    log(usdc, erc, "Transfer", [account, vault, 5_000_000n]), log(usdc, erc, "Transfer", [vault, escrow, claimed]),
+    log(usdc, erc, "Transfer", [vault, target, credit]), log(usdc, erc, "Transfer", [vault, account, refund]),
   ];
-  const balances = new Map<string, bigint>([[account, 100_000n], [vault, 29_400n], [escrow, 31_850n], [target, 36_750n]]);
-  let idle = [36_750n, 0n, 0n];
-  let stored: number[] = [...weights];
+  const balances = new Map<string, bigint>([[account, refund], [vault, accumulation], [escrow, claimed], [target, credit]]);
+  const state = { idle: [credit, 0n, 0n], stored: [...weights] as number[] };
   client.provider.getBlock = async () => testDouble(mined);
   client.provider.getTransaction = async () => testDouble(tx);
   client.provider.call = async request => {
@@ -596,42 +600,65 @@ test("V6 creation receipts verify the exact emitters, refund, backing, escrow an
     if (call.name === "fees") return abi.encodeFunctionResult("fees", [2_000_000n, 3_000_000n, 4000n]);
     const values: Record<string, unknown> = {
       predictVault: vault, isVault: arg === vault, vaultOf: vault, factory, creator: account, funded: true, closed: false,
-      settlementToken: usdc, executor: client.manifest.contracts.executor, constituents: [first], totalSupply: q.shares,
+      settlementToken: usdc, executor: client.manifest.contracts.executor, constituents: [first], totalSupply: shares,
       allocator: target, feeEscrow: escrow, vault, settlement: usdc, protocolRecipient: protocol, creatorRecipient: account,
-      totalOwed: 31_850n, owed: arg === protocol ? 24_500n : 7_350n, collateralBalance: amount, cashBalance: 29_400n,
-      routeConfigHash, avantis, weights: stored[Number(arg)], idle: idle[Number(arg)],
-      balanceOf: to === vault ? q.shares : to === first ? (after ? amount : 0n)
+      totalOwed: claimed, owed: arg === protocol ? protocolFee : creatorFee, collateralBalance: amount, cashBalance: accumulation,
+      routeConfigHash, avantis, weights: state.stored[Number(arg)], idle: state.idle[Number(arg)],
+      balanceOf: to === vault ? shares : to === first ? (after ? amount : 0n)
         : after ? balances.get(arg) : arg === account ? 5_000_000n : 0n,
     };
     return abi.encodeFunctionResult(call.name, [values[call.name]]);
   };
   const own = { transactionHash: tx.hash, blockHash: mined.hash };
   client.provider.getLogs = async () => [testDouble(own)];
-  const check = (events = logs) => checkIndexLaunchReceipt(client,
-    testDouble<TransactionReceipt>({ ...tx, status: 1, logs: events }), account, vault, undefined, strategyReview(q));
+  const check = (events = logs, review = strategyReview(q), seedBatch?: true) => checkIndexLaunchReceipt(
+    { provider: client.provider, manifest: client.manifest, seedBatch },
+    testDouble<TransactionReceipt>({ ...tx, status: 1, logs: events }), account, vault, undefined, review);
+  return { client, q, vault, escrow, mined, log, logs, own, balances, state, check };
+}
+
+test("V6 creation receipts verify the exact emitters, refund, backing, escrow and allocator credits at the mined block", async () => {
+  const { client, q, vault, escrow, mined, log, logs, own, balances, state, check } = await minedLaunch();
   assert.equal((await check()).vault, vault);
   client.provider.getLogs = async () => [testDouble(own), testDouble({ ...own, transactionHash: keccak256("0xabab") })];
   await assert.rejects(check(), { code: "INCOMPLETE_RECEIPT" });
   client.provider.getLogs = async () => [testDouble(own)];
-  await assert.rejects(checkIndexLaunchReceipt(client, testDouble<TransactionReceipt>({ ...tx, status: 1, logs }),
-    account, vault, undefined, { ...strategyReview(q), settlement: { version: 1, hash: keccak256("0xabcd") } }),
-  /Individual child/);
+  await assert.rejects(check(logs, { ...strategyReview(q), settlement: { version: 1, hash: keccak256("0xabcd") } }),
+    /Individual child/);
   await assert.rejects(check(logs.filter(row => row !== logs[6])), /unique strategy FeeAllocated/);
   await assert.rejects(check(logs.filter(row => row !== logs[1])), /unique strategy Configured/);
   await assert.rejects(check(logs.slice(0, -1)), /refund/);
   const combined = log(vault, v6Vault, "FeeCharged", [account, true, 4_900_000n, 98_000n, 24_500n, 44_100n, 29_400n]);
   await assert.rejects(check(logs.map(row => row === logs[4] ? combined : row)), /fee allocation/);
-  stored = [4000, 5000, 1000, 0, 0];
+  state.stored = [4000, 5000, 1000, 0, 0];
   await assert.rejects(check(), /fee allocation/);
-  stored = [...weights];
-  idle = [11_025n, 14_700n, 11_025n];
+  state.stored = [...weights];
+  state.idle = [11_025n, 14_700n, 11_025n];
   await assert.rejects(check(), /allocator credit/);
-  idle = [36_750n, 0n, 0n];
+  state.idle = [36_750n, 0n, 0n];
   balances.set(escrow, 31_849n);
   await assert.rejects(check(), /escrow funding/);
   balances.set(escrow, 31_850n);
   client.provider.getBlock = async () => testDouble({ ...mined, hash: block.hash });
   await assert.rejects(check(), /receipt block changed/);
+});
+
+test("a page launch may cost anything up to the signed limit, while its basket, weights, fees and refund stay exact", async () => {
+  // Cheaper, dearer, and past the 1% headroom that only the quote needs.
+  for (const gross of [4_898_000n, 4_902_000n, 4_990_000n]) {
+    const launch = await minedLaunch(gross);
+    assert.equal((await launch.check()).vault, launch.vault);
+    const review = strategyReview(launch.q);
+    await assert.rejects(launch.check(launch.logs, { ...review, assetsHash: keccak256("0xabcd") }), /differs from the reviewed quote/);
+    await assert.rejects(launch.check(launch.logs, { ...review, weights: [4000, 5000, 1000, 0, 0] }), /differs from the reviewed quote/);
+    await assert.rejects(launch.check(launch.logs.slice(0, -1)), /refund/);
+    launch.client.provider.getLogs = async () => [testDouble(launch.own), testDouble({ ...launch.own, transactionHash: keccak256("0xabab") })];
+    await assert.rejects(launch.check(), { code: "INCOMPLETE_RECEIPT" });
+  }
+  // Seed batches hold the quoted time, so a moved cost there is a defect.
+  const seeded = await minedLaunch(4_902_000n);
+  await assert.rejects(seeded.check(seeded.logs, strategyReview(seeded.q), true), /differs from the reviewed quote/);
+  await assert.rejects(minedLaunch(5_002_000n).then(launch => launch.check()), /funding mismatch/);
 });
 
 test("funded creation uses exact-output pricing without the round-trip preview and rejects edited authorizations", async () => {

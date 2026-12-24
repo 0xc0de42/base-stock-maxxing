@@ -178,7 +178,12 @@ async function checkAssets(context: Context, address: Address, vault: Contract, 
   return { childTotal, settlementDelta, children, vaults };
 }
 
-/** Verify the parent and each direct leaf independently. A child emits the same fee and share events. */
+/** Verify the parent and each direct leaf independently. A child emits the same fee and share events.
+ *
+ * The basket quantities and the USDC limit of a launch are signed, but its pools can reprice between
+ * the quote and the block. A launch may therefore cost anything up to the limit, and its shares and
+ * fees must follow from what it actually cost. Seed batches hold the quoted time, so they and every
+ * other trade still have to match the quote exactly. */
 export async function checkStrategyFill(context: Context, address: Address, holder: Address, shares: bigint,
   purchase: Purchase, review?: StrategyReview, nested = false): Promise<{ total: bigint; commitment: string }> {
   const { manifest, provider, receipt } = context;
@@ -203,8 +208,9 @@ export async function checkStrategyFill(context: Context, address: Address, hold
   const fee = strategyFeeQuote(gross, deposit ? config.depositRate : config.withdrawalRate, binding.weights, closed);
   checkFeeEvents(receipt, address, holder, deposit, fee);
   const net = gross - fee.total;
+  const repriced = created && !context.seedBatch && !!review && gross !== review.gross;
   if (net <= 0n || purchase.limit <= 0n || (created && (purchase.limit !== 5_000_000n
-    || gross * 10_100n > purchase.limit * 10_000n || shares !== net * 10n ** 12n))
+    || (!repriced && gross * 10_100n > purchase.limit * 10_000n) || shares !== net * 10n ** 12n))
     || (deposit ? fill.spentQuote !== gross || gross > purchase.limit
       : fill.receivedQuote !== net || net < purchase.limit)
     || transferred(receipt, token, holder, address) !== (deposit ? purchase.limit : 0n)
@@ -212,7 +218,7 @@ export async function checkStrategyFill(context: Context, address: Address, hold
     || transferred(receipt, address, deposit ? ZeroAddress : holder, deposit ? holder : ZeroAddress) !== shares)
     throw new Error("Strategy spend, refund or share delivery mismatch.");
   const tokens: Address[] = Array.from(assets, asAddress);
-  if (review && (review.shares !== shares || review.gross !== gross || review.feesHash !== hashValue(fee)
+  if (review && ((!repriced && (review.shares !== shares || review.gross !== gross || review.feesHash !== hashValue(fee)))
     || review.assetsHash !== hashValue([tokens.map(asset => asset.toLowerCase()), fill.amounts])
     || binding.weights.some((weight, i) => weight !== review.weights[i])))
     throw new Error("The strategy receipt differs from the reviewed quote.");
@@ -227,7 +233,7 @@ export async function checkStrategyFill(context: Context, address: Address, hold
   ]);
   if (supplyChange !== shareChange || holderChange !== shareChange || funding !== backing.settlementDelta + cash
     || cash !== fee.accumulation + (deposit ? principalCash : -principalCash)
-    || (review && backing.childTotal !== review.childTotal)
+    || (review && !repriced && backing.childTotal !== review.childTotal)
     || (!nested && await holderChangeAtBlock(context, holder, usdc) !== (deposit ? -gross : net)))
     throw new Error("Strategy shares, basket cash or nested fees do not match the receipt.");
   if (review?.settlement) {
@@ -237,7 +243,8 @@ export async function checkStrategyFill(context: Context, address: Address, hold
       throw Object.assign(new Error("Unable to isolate this vault transaction in its block. Reconciliation required."),
         { code: "INCOMPLETE_RECEIPT" });
   }
-  if (review?.settlement && review.settlement.hash !== hashValue([principalCash, backing.children]))
+  // Child fees follow the child's cost, which checkAssets has verified against the child's own receipt.
+  if (review?.settlement && !repriced && review.settlement.hash !== hashValue([principalCash, backing.children]))
     throw new Error("Individual child vault terms or retained cash differ from the reviewed quote.");
   return { total: fee.total, commitment: childCommitment(address, shares, principalCash, fee, tokens, Array.from(fill.amounts)) };
 }
