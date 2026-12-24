@@ -8,6 +8,7 @@ import { baseFork, parseBasePin } from "../../packages/fusion-read/src/baseFork"
 import { finalizedPin, prepareFork, replayPin } from "./fork-lifecycle.cts";
 import { integer, scenario } from "./settings.cts";
 import {anvilSettings,cacheHome} from "./anvil-settings.cts";
+import { trimTraces } from "./chain-state.cts";
 import {localRpc} from "../../packages/fusion-read/src/runtimeConfig";
 function rpcUrl() {
   if (!localRpc(process.env.RPC_URL)) throw new Error("RPC_URL_INVALID");
@@ -142,6 +143,11 @@ async function main() {
         throw new Error(
           "Existing random-account demo: use a new project/directory for the public-account preset.",
         );
+      if (fs.existsSync(state)) {
+        const trimmed = trimTraces(state);
+        if (trimmed.kind === "error") throw new Error(trimmed.error.code);
+        console.log(JSON.stringify({ check: "chain-state", status: "trimmed", ...trimmed.value }));
+      }
       console.log(
         `Starting local chain ${fork.chainId} from Base block ${fork.blockNumber}; RPC port ${settings.DEMO_RPC_PORT}.`,
       );
@@ -174,9 +180,10 @@ async function main() {
         "--state",
         state,
         "--state-interval", String(settings.ANVIL_STATE_INTERVAL_SECONDS),
-        "--preserve-historical-states",
-        "--max-persisted-states",
-        String(settings.ANVIL_MAX_PERSISTED_STATES),
+        // Every kept state is a full copy of the fork's accounts and storage, so an
+        // unbounded history runs the host out of memory. Older states are dropped, not
+        // written to disk; blocks, receipts and logs stay available.
+        "--prune-history", String(settings.ANVIL_PRUNE_HISTORY),
       ], {...process.env, HOME:home.value});
       if (serialized) {
         const server = createLocalRpcServer(internalPort, {

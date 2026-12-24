@@ -20,7 +20,7 @@ const schema = z.object({
   ANVIL_RETRIES: z.string().regex(/^\d+$/).transform(Number).pipe(z.int().nonnegative()),
   ANVIL_RETRY_BACKOFF_MS: count,
   ANVIL_STATE_INTERVAL_SECONDS: count,
-  ANVIL_MAX_PERSISTED_STATES: count,
+  ANVIL_PRUNE_HISTORY: count,
   ANVIL_COMPUTE_UNITS_PER_SECOND: count,
   DEMO_RPC_PORT: port,
   DEMO_SERIAL_RPC: flag,

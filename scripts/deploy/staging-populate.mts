@@ -5,8 +5,12 @@ import { err, none, ok, some, type Option, type Result } from "../../packages/ca
 import { APP_ORIGIN, COMPOSE_PROJECT, revision, shellQuote as q, type DeployError } from "./staging-policy.mjs";
 import { manifestReportSchema, type ManifestReport } from "../demo/batch/summary.ts";
 
-/** Whether this release needs a batch. Only a successful comparison with a completed batch can skip it. */
+/**
+ * Whether this release runs a batch. A successful comparison with a completed batch skips it, and so does an Anvil
+ * started without the history limit: releases keep the running Anvil, and a batch would run that one out of memory.
+ */
 export type BatchDecision =
+  | { kind: "skip"; reason: "ANVIL_HISTORY_UNBOUNDED" }
   | { kind: "skip"; reason: "DEMO_UNCHANGED"; since: string }
   | { kind: "run"; reason: "DEMO_CHANGED"; since: string; changedFiles: number; examples: string[] }
   | { kind: "run"; reason: "NO_COMPLETED_BATCH" }
@@ -14,7 +18,8 @@ export type BatchDecision =
   | { kind: "run"; reason: "COMMITS_NOT_COMPARABLE"; since: string; code: string };
 
 /**
- * Prints the commit of the newest completed batch whose end block is still on this fork. Read-only. Journals of
+ * Prints the commit of the newest completed batch whose end block is still on this fork, and whether this Anvil was
+ * started with a history limit (`docker exec` inherits the container's settings). Read-only. Journals of
  * interrupted batches, and of batches the fork no longer contains (for example after a restored backup), do not count.
  */
 export function completedBatchSource(directory = "/demo/batches", rpc = "http://127.0.0.1:8545"): string {
@@ -35,7 +40,7 @@ export function completedBatchSource(directory = "/demo/batches", rpc = "http://
   if (!response.ok || body.error || body.id !== 1) throw new Error('rpc');
   if (body.result?.hash === journal.end.hash) { sha = journal.sha; break; }
  }
- console.log(JSON.stringify({ sha }));
+ console.log(JSON.stringify({ sha, historyBounded: Boolean(process.env.ANVIL_PRUNE_HISTORY) }));
 } catch { process.exitCode = 1; } })();`;
 }
 
@@ -43,13 +48,15 @@ export function completedBatchSource(directory = "/demo/batches", rpc = "http://
 export const completedBatchBody = (anvil: string) =>
   `docker exec ${q(anvil)} node --input-type=commonjs -e ${q(completedBatchSource())}`;
 
-const completedBatch = z.object({ sha: z.string().regex(/^[0-9a-f]{40}$/).nullable() }).strict();
-export function parseCompletedBatch(text: string): Result<Option<string>, DeployError> {
+const completedBatch = z.object({ sha: z.string().regex(/^[0-9a-f]{40}$/).nullable(), historyBounded: z.boolean() }).strict();
+export interface ForkBatchState { completed: Option<string>; historyBounded: boolean }
+export function parseCompletedBatch(text: string): Result<ForkBatchState, DeployError> {
   let raw: unknown;
   try { raw = JSON.parse(text); } catch { return err({ code: "COMPLETED_BATCH_INVALID" }); }
   const parsed = completedBatch.safeParse(raw);
   if (!parsed.success) return err({ code: "COMPLETED_BATCH_INVALID" });
-  return ok(parsed.data.sha === null ? none() : some(parsed.data.sha));
+  const { sha, historyBounded } = parsed.data;
+  return ok({ completed: sha === null ? none() : some(sha), historyBounded });
 }
 
 /** Bounded below the workflow step timeout; the journal resumes an interrupted batch on the next release of this SHA. */

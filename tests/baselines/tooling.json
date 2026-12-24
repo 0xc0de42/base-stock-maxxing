@@ -2,6 +2,7 @@
   "version": 1,
   "files": [
     "bootstrap.test",
+    "chain-state.test",
     "ci-fork.test",
     "fork-lifecycle.test",
     "indexed-compose.test",
@@ -38,6 +39,27 @@
     {
       "file": "bootstrap.test",
       "name": "bootstrap reserves a persistent marker before initialization and refuses a second attempt after failure",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "chain-state.test",
+      "name": "a cut-off file is refused and kept",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "chain-state.test",
+      "name": "a file without traces is left as it is",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "chain-state.test",
+      "name": "only recorded call traces are dropped, wherever the reads split the file",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -408,14 +430,14 @@
     },
     {
       "file": "runtime.test",
-      "name": "indexed preset rejects missing or invalid save intervals before touching Docker",
+      "name": "indexed preset bounds the states Anvil keeps and uses explicit checkpoint cadence and disk caching",
       "nesting": 0,
       "skip": false,
       "todo": false
     },
     {
       "file": "runtime.test",
-      "name": "indexed preset retains historical state and uses explicit checkpoint cadence and disk caching",
+      "name": "indexed preset rejects missing or invalid save intervals before touching Docker",
       "nesting": 0,
       "skip": false,
       "todo": false
