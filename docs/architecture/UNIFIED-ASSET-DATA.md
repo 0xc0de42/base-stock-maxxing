@@ -184,7 +184,10 @@ reviewed stock routes retain their provenance checks; these observations confer
 no execution capability. V0/V1 receipt locators come from a bounded public-index
 lookup and are independently verified against on-chain receipts. Frontend wallet
 readers reuse these shared adapters through nonvisual wrappers. No backend module
-imports frontend runtime code. History, holder indexing and unsupported/missing
+imports frontend runtime code. Only the backend requests Clanker. The frontend
+reads a V0/V1 locator from the `launchHints` of an exact v2 `lookup` and still
+checks the launch receipt on the selected chain. An unhealthy Clanker source is
+a retryable lookup failure, never proof that a token has no launch. History, holder indexing and unsupported/missing
 pool marks remain explicitly unavailable.
 
 ### Outage retention and canonical cache validation

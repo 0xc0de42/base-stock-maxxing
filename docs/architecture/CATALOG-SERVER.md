@@ -179,8 +179,7 @@ the list. Review both files and the local icons, build and restart the services.
 
 Run `npm run test:catalog` and `npm run build`. Against a configured running app,
 `npm run test:cstocks` checks the real provider logic, picker, exact market
-bindings and selection flow with deterministic upstream responses. The
-compatibility API `GET /api/assets?source=stocks` uses the same list.
+bindings and selection flow with deterministic upstream responses.
 
 ## Continuations and bounds
 

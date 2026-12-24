@@ -6,7 +6,6 @@ import { emptyCatalogSnapshot } from "../helpers/catalog-snapshot.mts";
 import { browserPage } from "../helpers/browser-runtime.cts";
 import type { WalletListener } from "../helpers/browser-globals.js";
 import { arrayValue } from "../helpers/assert-values.cts";
-import { emptyCatalogPage } from "../fork/cases/catalog-fixture.cts";
 import assert from "node:assert/strict";
 import { chromium, expect } from "@playwright/test";
 import {
@@ -48,7 +47,6 @@ try {
   const errors: unknown = [];
   page.on("pageerror", (e) => arrayValue(errors).push(e.message));
   // Catalog availability is independent of the wallet and fork in this test.
-  await page.route("**/api/assets?*", emptyCatalogPage);
   await page.route("**/api/v1/assets?*", emptyCatalogSnapshot);
   await installAssetLoadFixture(page, origin.href, []);
   await page.addInitScript((accounts) => {

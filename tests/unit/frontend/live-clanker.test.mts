@@ -1,5 +1,6 @@
 import { present } from "../../../scripts/lib/values.cts";
-import { addressBook, pick, fixtureValue } from "../../helpers/fixtures.cts";
+import { addressBook, pick } from "../../helpers/fixtures.cts";
+import { decodeClankerIdentity } from "../../../packages/catalog-domain/src/identity.ts";
 import type {
   LaunchDraft,
   DeploymentManifest,
@@ -16,7 +17,6 @@ type BundledModules = {
   "clanker-eligibility": typeof import("../../../frontend/src/fusion/live/venues/clanker-eligibility.ts");
   "clanker-protocol": typeof import("../../../frontend/src/fusion/live/venues/clanker-protocol.ts");
   clanker: typeof import("../../../frontend/src/fusion/live/venues/clanker.ts");
-  "clanker-index": typeof import("../../../frontend/src/fusion/live/venues/clanker-index.ts");
   "clanker-limits": typeof import("../../../frontend/src/fusion/live/server/clanker-limits.ts");
 };
 import test from "node:test";
@@ -54,7 +54,6 @@ const built = await build({
     "venues/clanker-eligibility.ts",
     "venues/clanker-protocol.ts",
     "venues/clanker.ts",
-    "venues/clanker-index.ts",
     "server/clanker-limits.ts",
   ].map((p) => path.join(root, "src/fusion/live", p)),
   bundle: true,
@@ -78,7 +77,6 @@ function bundled<K extends keyof BundledModules>(name: K): BundledModules[K] {
 const protocol = bundled("clanker-protocol"),
   limits = bundled("clanker-limits"),
   venue = bundled("clanker");
-const index = bundled("clanker-index");
 const planner = require("./src/fusion/live/server/clanker-planner.cjs");
 const A = addressBook([
   "factory",
@@ -922,79 +920,41 @@ const historicalRows = [
   row: { chain_id: 8453, type, factory_address, contract_address },
 }));
 
-test("Legacy factory/type pairs survive recent, trending, text search and exact address lookup", async (context) => {
-  const byToken = new Map(
-    historicalRows.map(({ row }) => [row.contract_address, row]),
-  );
-  const all = historicalRows.map(({ row }) => row);
-  context.mock.method(globalThis, "fetch", async (url: string | URL) => {
-    const { pathname, searchParams } = new URL(url);
-    if (pathname.endsWith("/market")) return Response.json({ market: null });
-    assert.equal(searchParams.get("chainId"), "8453");
-    assert.equal(searchParams.get("type"), "all");
-    const row = byToken.get(searchParams.get("q") ?? "");
-    return Response.json({ data: row ? [row] : all, cursor: null });
-  });
-  for (const options of [{ recent: true }, { trending: true }, {}]) {
-    const page = await index.searchClankerAssets("historical", options);
-    assert.deepEqual(
-      page.assets.map((a) => a.version),
-      historicalRows.map((r) => r.version),
-    );
-  }
+const generation = (value: unknown) => {
+  const identity = decodeClankerIdentity(value);
+  return identity.kind === "some" ? identity.value.version : undefined;
+};
+
+test("Legacy factory/type pairs decode to their launch generation on Base only", () => {
   for (const { version, row } of historicalRows) {
+    const identity = decodeClankerIdentity(row);
+    assert(identity.kind === "some");
+    assert.equal(identity.value.version, version);
+    assert.equal(identity.value.address, row.contract_address);
+    assert.equal(identity.value.factory, row.factory_address);
     assert.equal(
-      (await index.readClankerLaunchEnrichment(
-        getAddress(row.contract_address),
-      ))!.version,
-      version,
+      generation({ ...row, factory_address: baseV4Row.factory_address }),
+      undefined,
     );
-    assert.equal(
-      index.decodeClankerIndexedAsset({
-        ...row,
-        factory_address: baseV4Row.factory_address,
-      }),
-      null,
-    );
-    assert.equal(
-      index.decodeClankerIndexedAsset({ ...row, chain_id: 1 }),
-      null,
-    );
-    const hash = id("deployment");
-    assert.equal(
-      index.decodeClankerIndexedAsset({ ...row, tx_hash: hash })!.txHash,
-      hash,
-    );
-    assert.equal(
-      index.decodeClankerIndexedAsset({ ...row, tx_hash: "0xbad" })!.txHash,
-      null,
-    );
+    assert.equal(generation({ ...row, chain_id: 1 }), undefined);
   }
   assert.equal(
-    index.decodeClankerIndexedAsset({
+    generation({
       ...baseV5Row,
       type: "clanker_v3_presale",
       factory_address: "0x71cDc0bDF30F5601fb0ac80Cf1d20B771342C035",
-    })!.version,
+    }),
     "v3 presale",
   );
 });
 
-test("Clanker public index validates Base V4 and V5 rows and keeps missing or stale market values unknown", () => {
-  const row = index.decodeClankerIndexedAsset({
-    ...baseV5Row,
-    image: "javascript:bad",
-  });
-  assert.equal(row!.version, "v5");
-  assert.equal(index.decodeClankerIndexedAsset(baseV4Row)!.version, "v4");
-  assert.equal(
-    index.decodeClankerIndexedAsset({ ...baseV4Row, type: "clanker_tax" }),
-    null,
-  );
-  assert.equal(row!.token.toLowerCase(), A.token);
-  assert.equal(row!.priceUsd, null);
-  assert.equal(row!.volume24hUsd, null);
-  assert.equal(row!.imageURL, null);
+test("Launch identity validates Base V4 and V5 rows", () => {
+  const identity = decodeClankerIdentity(baseV5Row);
+  assert(identity.kind === "some");
+  assert.equal(identity.value.version, "v5");
+  assert.equal(identity.value.address.toLowerCase(), A.token);
+  assert.equal(generation(baseV4Row), "v4");
+  assert.equal(generation({ ...baseV4Row, type: "clanker_tax" }), undefined);
   for (const overrides of [
     { chain_id: 1 },
     { contract_address: ZeroAddress },
@@ -1004,183 +964,8 @@ test("Clanker public index validates Base V4 and V5 rows and keeps missing or st
     { factory_address: A.factory },
     { factory_address: undefined, version: "v5" },
   ]) {
-    assert.equal(
-      index.decodeClankerIndexedAsset({ ...baseV5Row, ...overrides }),
-      null,
-    );
+    assert.equal(generation({ ...baseV5Row, ...overrides }), undefined);
   }
-  const now = Date.now(),
-    market = {
-      priceUsd: 0.01,
-      marketCap: 1000,
-      volume24h: 42,
-      marketDataUpdatedAt: new Date(now).toISOString(),
-    };
-  assert.equal(index.decodeClankerMarket({ market }, now).volume24hUsd, 42);
-  assert.equal(
-    index.decodeClankerMarket(
-      { market: { ...market, volume24h: undefined } },
-      now,
-    ).volume24hUsd,
-    null,
-  );
-  assert.equal(
-    index.decodeClankerMarket(
-      {
-        market: {
-          ...market,
-          marketDataUpdatedAt: new Date(now - 21 * 60_000).toISOString(),
-        },
-      },
-      now,
-    ).priceUsd,
-    null,
-  );
-  assert.equal(
-    index.decodeClankerMarket({ market: null }, now).volume24hUsd,
-    null,
-  );
-});
-
-test("Public native lookup is GET-only, fixed-host, Base-only and exact-address bound", async () => {
-  const original = globalThis.fetch,
-    urls: URL[] | { searchParams: { get: (arg0: string) => unknown } }[] = [];
-  globalThis.fetch = async (url, init) => {
-    const parsed = new URL(url instanceof Request ? url.url : url);
-    urls.push(parsed);
-    assert.equal(parsed.origin, "https://www.clanker.world");
-    assert.equal(parsed.searchParams.get("chainId"), "8453");
-    assert.equal(init!.method, undefined);
-    assert.equal(init!.credentials, "omit");
-    assert.equal(init!.redirect, "error");
-    const response = parsed.pathname.endsWith("/market")
-      ? {
-          market: {
-            priceUsd: 0.02,
-            marketCap: 2000,
-            volume24h: 10,
-            marketDataUpdatedAt: new Date().toISOString(),
-          },
-        }
-      : {
-          data: [
-            parsed.searchParams.get("q")!.toLowerCase() === A.quote
-              ? baseV4Row
-              : baseV5Row,
-          ],
-          cursor: null,
-        };
-    return new Response(JSON.stringify(response), {
-      headers: { "content-type": "application/json" },
-    });
-  };
-  try {
-    const result = await index.readClankerLaunchEnrichment(A.token);
-    assert.equal(result!.token.toLowerCase(), A.token);
-    assert.equal(result!.priceUsd, 0.02);
-    assert.equal(result!.volume24hUsd, 10);
-    assert.equal(urls.length, 2);
-    assert.equal(
-      stringValue(urls[0].searchParams.get("q")).toLowerCase(),
-      A.token,
-    );
-    assert.equal(urls[0].searchParams.get("type"), "all");
-    assert.equal(
-      (await index.readClankerLaunchEnrichment(A.quote))!.version,
-      "v4",
-    );
-    assert.equal(
-      await index.readClankerLaunchEnrichment(A.other),
-      null,
-      "A wallet query cannot substitute a different token",
-    );
-    await assert.rejects(() => index.searchClankerAssets("x"), /two letters/);
-    await assert.rejects(
-      () => index.searchClankerAssets("ok", { limit: 21 }),
-      /bounds/,
-    );
-    await assert.rejects(
-      () => index.searchClankerAssets("0xmalformed"),
-      /valid token/,
-    );
-  } finally {
-    globalThis.fetch = original;
-  }
-});
-
-test("Clanker search and feeds retain upstream V4/V5 order across filtered and duplicate pages", async (context) => {
-  const fetch = context.mock.method(
-    globalThis,
-    "fetch",
-    async (url: string | URL) => {
-      const { searchParams } = new URL(url);
-      assert.equal(searchParams.get("type"), "all");
-      const pages = {
-        first: {
-          data: [{ ...baseV5Row, type: "clanker_v3" }],
-          cursor: "second",
-        },
-        second: { data: [baseV4Row, baseV4Row], cursor: "third+/=" },
-        "third+/=": { data: [baseV5Row], cursor: "last" },
-        last: { data: [], partial: true },
-      };
-      return Response.json(
-        fixtureValue(pages, searchParams.get("cursor") ?? "first"),
-      );
-    },
-  );
-  for (const options of [{ trending: true }, { recent: true }, {}]) {
-    const first = await index.searchClankerAssets("token", {
-      ...options,
-      limit: 2,
-    });
-    assert.deepEqual(
-      first.assets.map((asset) => asset.version),
-      ["v4", "v5"],
-    );
-    assert.equal(first.nextCursor, "last");
-    assert.equal(first.incomplete, false);
-    const end = await index.searchClankerAssets("token", {
-      ...options,
-      limit: 2,
-      cursor: first.nextCursor,
-    });
-    assert.deepEqual(end, { assets: [], nextCursor: null, incomplete: true });
-  }
-  const params = fetch.mock.calls.map(
-    ({ arguments: [url] }) =>
-      new URL(url instanceof Request ? url.url : url).searchParams,
-  );
-  assert.equal(params[0].get("sortBy"), "trending");
-  assert.equal(params[0].get("includeMarket"), "true");
-  assert.equal(params[2].get("cursor"), "third+/=");
-  assert.equal(params[2].get("limit"), "1");
-  assert.equal(params[4].get("sortBy"), "deployed-at");
-  assert.equal(params[8].get("q"), "token");
-});
-
-test("Sparse catalog scans return continuation and reject cursor loops", async (context) => {
-  const fetch = context.mock.method(
-    globalThis,
-    "fetch",
-    async (url: string | URL) => {
-      const cursor = new URL(url).searchParams.get("cursor");
-      return Response.json({ data: [], cursor: String(Number(cursor) + 1) });
-    },
-  );
-  assert.deepEqual(await index.searchClankerAssets("sparse"), {
-    assets: [],
-    nextCursor: "4",
-    incomplete: true,
-  });
-  assert.equal(fetch.mock.calls.length, 4);
-  fetch.mock.mockImplementation(async () =>
-    Response.json({ data: [], cursor: "4" }),
-  );
-  await assert.rejects(
-    index.searchClankerAssets("sparse", { cursor: "4" }),
-    /pagination cursor/,
-  );
 });
 
 test("An initial suffix-search retry uses a fresh random range; explicit salt and nonce remain fixed", async () => {

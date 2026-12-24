@@ -3,9 +3,8 @@ import { assertNever, none, type AssetRow, type CatalogQuery, type CatalogRow } 
 import { catalogRowToAsset, type CatalogPickerAsset } from "../catalog/projection";
 import { sourcesForScope, type PickerScope } from "../catalog/selection";
 import type { AssetInfo, Group } from "../core";
-import { CLANKER_PAGE_SIZE } from "../useClankerAssets";
 
-export const PICKER_PAGE = CLANKER_PAGE_SIZE;
+export const PICKER_PAGE = 50;
 
 export const PICK_SORT_ICONS: Record<"cap" | "change" | "name", typeof Landmark> = {
   cap: Landmark,

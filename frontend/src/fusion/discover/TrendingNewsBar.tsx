@@ -2,9 +2,9 @@
 import { assertNever } from "@fusion/catalog-contracts";
 import { h0Rows, type H0Row } from "../live/h0";
 import { usePortfolioImages } from "../live/usePortfolioImages";
+import { usePortfolioStats } from "../live/usePortfolioStats";
 import type { Ctx } from "../shell/context";
 import { TokenAvatar } from "../ui/TokenAvatar";
-import { useAssets } from "../useClankerAssets";
 import { NewsStrip } from "./NewsStrip";
 
 const NEWS_COUNT = 10;
@@ -12,8 +12,8 @@ const NEWS_COUNT = 10;
 /** Product ticker contains only registered Fusion portfolios. */
 export function TrendingNewsBar({ ctx }: { ctx: Ctx }) {
   const { ui } = ctx;
-  const data = useAssets("", "recent", [], ctx.liveBackend, ctx.snap.live, NEWS_COUNT, ctx.quickBuy?.lastFill);
-  const top = h0Rows(ctx.snap.live, [], data.stats, usePortfolioImages(ctx.snap.live)).sort((a, b) => (b.volume ?? -1) - (a.volume ?? -1)).slice(0, NEWS_COUNT);
+  const stats = usePortfolioStats(ctx.liveBackend, ctx.snap.live, ctx.quickBuy?.lastFill);
+  const top = h0Rows(ctx.snap.live, [], stats, usePortfolioImages(ctx.snap.live)).sort((a, b) => (b.volume ?? -1) - (a.volume ?? -1)).slice(0, NEWS_COUNT);
   if (!top.length) return null;
   // Deposit portfolios have no trading price: show their labelled NAV per share instead.
   const value = ({ metrics, price }: H0Row) => {

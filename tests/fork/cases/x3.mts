@@ -7,7 +7,6 @@ import {
   issuanceState,
   assertIssuance,
 } from "./native-issuance.mts";
-import { emptyCatalogPage } from "./catalog-fixture.cts";
 import assert from "node:assert/strict";
 import path from "node:path";
 import { expect } from "@playwright/test";
@@ -158,7 +157,6 @@ await forkCase(
       }
       await route.fulfill({ json: batch ? responses : responses[0] });
     });
-    await tab.route("**/api/assets?**", emptyCatalogPage);
     const trace = tab.context().tracing;
     await trace.start({ screenshots: true, snapshots: true });
     try {

@@ -1,6 +1,13 @@
 import type { AbstractProvider } from "ethers";
 import { present } from "../../../scripts/lib/values.cts";
 import { testDouble } from "../../helpers/test-double.cts";
+import { asAddress } from "../../../frontend/src/fusion/live/units.ts";
+import {
+  decodeAssetLoadRequestV2,
+  none,
+  some,
+  type AssetSourceHealth,
+} from "@fusion/catalog-contracts";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
@@ -9,7 +16,6 @@ import {
   AbiCoder,
   BigNumberish,
   Interface,
-  getAddress,
   ZeroAddress,
   toBeHex,
 } from "ethers";
@@ -38,8 +44,7 @@ const bundle = await build({
 });
 const module = {
   exports:
-    {} as typeof import("../../../frontend/src/fusion/live/venues/clanker-eligibility.ts") &
-      typeof import("../../../frontend/src/fusion/live/venues/clanker-launch-hints.ts"),
+    {} as typeof import("../../../frontend/src/fusion/live/venues/clanker-eligibility.ts"),
 };
 Function(
   "module",
@@ -253,6 +258,71 @@ test("V2, V3 and V3.1 registry positions identify pricing pools independently fr
   }
 });
 
+type Hint = { token: string; factory: string; txHash: string };
+/** Answers one exact v2 lookup the way the backend does, and rejects any other request. */
+function lookupReply(
+  url: unknown,
+  init: RequestInit | undefined,
+  find: (address: string) => Hint | undefined,
+  clanker: AssetSourceHealth["status"] = "healthy",
+) {
+  assert.equal(url, "/api/v1/load");
+  const request = decodeAssetLoadRequestV2(JSON.parse(String(init?.body)));
+  if (request.kind !== "ok" || request.value.kind !== "lookup")
+    assert.fail("Expected a v2 lookup");
+  const { scope, addresses } = request.value;
+  assert.deepEqual(scope, {
+    chainId: 8453,
+    deploymentId: manifest.contracts.factory.toLowerCase(),
+  });
+  assert.equal(addresses.length, 1);
+  const hint = find(addresses[0]);
+  return Response.json({
+    version: 2,
+    kind: "lookup",
+    scope,
+    epoch: "test",
+    sequence: 1,
+    execution: { kind: "source-chain" },
+    rows: [],
+    sources: [
+      {
+        source: "clanker",
+        status: clanker,
+        reason: clanker === "healthy" ? none() : some("upstream-failure"),
+        fetchedAtMs: none(),
+        enumeration: "partial",
+        refresh: "idle",
+      },
+    ],
+    launchHints: hint ? [hint] : [],
+  });
+}
+async function freshHints() {
+  const compiled = await build({
+    entryPoints: [
+      new URL(
+        "../../../frontend/src/fusion/live/venues/clanker-launch-hints.ts",
+        import.meta.url,
+      ).pathname,
+    ],
+    bundle: true,
+    platform: "node",
+    format: "cjs",
+    write: false,
+  });
+  const loaded = {
+    exports:
+      {} as typeof import("../../../frontend/src/fusion/live/venues/clanker-launch-hints.ts"),
+  };
+  Function(
+    "module",
+    "exports",
+    compiled.outputFiles[0].text,
+  )(loaded, loaded.exports);
+  return loaded.exports.launchHints(manifest);
+}
+
 test("V0 and V1 require a matching creation event on the canonical chain at the snapshot", async (context) => {
   const txHash = toBeHex(123, 32);
   const createdAt = { number: block.number - 100, hash: toBeHex(456, 32) };
@@ -261,16 +331,13 @@ test("V0 and V1 require a matching creation event on the canonical chain at the 
     v1: "0x0e9d60e5c5597233717659e7b39411e0a61e7177252521b9c6f515f75f6fef01",
   };
   let version = "v0";
-  Reflect.set(globalThis, "window", {});
-  context.after(() => {
-    Reflect.deleteProperty(globalThis, "window");
-  });
-  context.mock.method(globalThis, "fetch", async (url: unknown) => {
-    assert.equal(url, `/api/assets?q=${token}&limit=1`);
-    return Response.json({
-      assets: [{ token, factory: legacyFactories[version], txHash }],
-    });
-  });
+  context.mock.method(globalThis, "fetch", async (url: unknown, init?: RequestInit) =>
+    lookupReply(url, init, () => ({
+      token,
+      factory: legacyFactories[version].toLowerCase(),
+      txHash,
+    })),
+  );
   const provider = legacyReplay();
   provider.getBlock = async (n) => (n === block.number ? block : createdAt);
   for (version of ["v0", "v1"]) {
@@ -336,75 +403,79 @@ test("V0 and V1 require a matching creation event on the canonical chain at the 
   }
 });
 
-test("ten legacy picks share bounded browser lookups, reuse discovery hints, and retry failed lookups", async (context) => {
-  const compiled = await build({
-    entryPoints: [
-      new URL(
-        "../../../frontend/src/fusion/live/venues/clanker-launch-hints.ts",
-        import.meta.url,
-      ).pathname,
-    ],
-    bundle: true,
-    platform: "node",
-    format: "cjs",
-    write: false,
-  });
-  const loaded = {
-    exports:
-      {} as typeof import("../../../frontend/src/fusion/live/venues/clanker-eligibility.ts") &
-        typeof import("../../../frontend/src/fusion/live/venues/clanker-launch-hints.ts"),
-  };
-  Function(
-    "module",
-    "exports",
-    compiled.outputFiles[0].text,
-  )(loaded, loaded.exports);
-  const { legacyLaunchHint, rememberClankerLaunchHints } = loaded.exports;
-  const addresses = Array.from({ length: 10 }, (_, i) => toBeHex(i + 100, 20));
-  const row = (address: string | null) => ({
+test("ten legacy picks share bounded backend lookups, reuse located hints, and retry failed lookups", async (context) => {
+  const hints = await freshHints();
+  const addresses = Array.from({ length: 10 }, (_, i) =>
+    asAddress(toBeHex(i + 100, 20)),
+  );
+  const row = (address: string) => ({
     token: address,
     factory: legacyFactories.v1,
     txHash: toBeHex(17, 32),
   });
-  rememberClankerLaunchHints([
-    {
-      ...row(addresses[0]),
-      token: addresses[0],
-      factory: getAddress(legacyFactories.v1),
-    },
-  ]);
-  Reflect.set(globalThis, "window", {});
-  context.after(() => {
-    Reflect.deleteProperty(globalThis, "window");
-  });
   let concurrent = 0,
     peak = 0,
     fail = true;
-  const requests: (string | null)[] = [];
-  context.mock.method(globalThis, "fetch", async (url: string | URL) => {
-    const address = new URL(url, "http://localhost").searchParams.get("q");
-    requests.push(address);
+  const requests: string[] = [];
+  context.mock.method(globalThis, "fetch", async (url: unknown, init?: RequestInit) => {
+    let requested = "";
+    const reply = lookupReply(url, init, (address) => {
+      requested = address;
+      return row(address);
+    });
+    requests.push(requested);
     concurrent++;
     peak = Math.max(peak, concurrent);
     await new Promise((resolve) => setTimeout(resolve, 1));
     concurrent--;
-    if (address === addresses[1] && fail) {
+    if (requested === addresses[1] && fail) {
       fail = false;
       return new Response(null, { status: 429 });
     }
-    return Response.json({ assets: [row(address)] });
+    return reply;
   });
+  assert.equal((await hints.lookup(addresses[0]))?.factory, legacyFactories.v1);
+  assert.equal(requests.length, 1);
   const first = await Promise.allSettled(
     addresses.flatMap((address) => [
-      legacyLaunchHint(address),
-      legacyLaunchHint(address),
+      hints.lookup(address),
+      hints.lookup(address),
     ]),
   );
   assert.equal(first.filter((r) => r.status === "rejected").length, 2);
-  assert.equal(requests.length, 9);
-  assert(peak <= 2);
-  assert(!requests.includes(addresses[0]));
-  const retry = await Promise.all(addresses.map(legacyLaunchHint));
+  assert.deepEqual(requests, addresses);
+  assert.equal(peak, 1);
+  const retry = await Promise.all(addresses.map((address) => hints.lookup(address)));
   assert(retry.every((hint) => hint?.txHash === toBeHex(17, 32)));
-  assert.equal(requests.length, 10);
+  assert.equal(requests.length, 11);
+  hints.forget(addresses[0]);
+  await hints.lookup(addresses[0]);
+  assert.equal(requests.length, 12);
+});
+
+test("a launch lookup separates an unknown launch from an unavailable Clanker source", async (context) => {
+  const hints = await freshHints();
+  let hint: Hint | undefined;
+  let status: AssetSourceHealth["status"] = "healthy";
+  context.mock.method(globalThis, "fetch", async (url: unknown, init?: RequestInit) =>
+    lookupReply(url, init, () => hint, status),
+  );
+  const picked = asAddress(token);
+  assert.equal(await hints.lookup(picked), undefined);
+  // Later factories have onchain registries, so their transactions are never used as a locator.
+  hint = { token, factory: legacyFactories.v3, txHash: toBeHex(5, 32) };
+  assert.equal(await hints.lookup(picked), undefined);
+  hint = undefined;
+  for (status of ["stale", "unavailable"] as const)
+    await assert.rejects(hints.lookup(picked), /lookup is unavailable/);
+  // A located launch is still only a locator: the receipt decides, so partial source health does not matter.
+  hint = { token, factory: legacyFactories.v0, txHash: toBeHex(6, 32) };
+  assert.deepEqual(await hints.lookup(picked), {
+    factory: legacyFactories.v0,
+    txHash: toBeHex(6, 32),
+  });
+  // A hint for another token breaks the contract and is never used.
+  hints.forget(picked);
+  hint = { ...hint, token: legacyFactories.v2 };
+  await assert.rejects(hints.lookup(picked), /lookup is unavailable/);
 });
