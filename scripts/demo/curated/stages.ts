@@ -7,12 +7,12 @@ import { asAddress, hashValue } from "../../../frontend/src/fusion/live/units";
 import { mineBatch, parallel, waves, type Prepared } from "../seed/batches";
 import { activity, identity, nested, resolvePicks } from "./collection";
 import { reviewRead } from "./read";
-import type { Recipe } from "./recipes";
+import type { Basket, Recipe } from "./recipes";
 import { prepareApproval, prepareTrade, type Runtime } from "./trades";
 
 // Expand nested liquidity dependencies. All non-stock routes share a lock
 // because a registered multi-hop path may have the same intermediate pool.
-export function dependencies(row: Recipe, rows: readonly Recipe[]): string[] {
+export function dependencies(row: Basket, rows: readonly Basket[]): string[] {
   return row.picks.flatMap(pick => {
     if (pick.kind === "stock") return [pick.key];
     if (pick.kind === "clanker") return ["clanker"];

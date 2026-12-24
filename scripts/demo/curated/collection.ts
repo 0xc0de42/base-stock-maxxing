@@ -2,7 +2,7 @@ import { err, ok, type Result } from "@fusion/catalog-contracts";
 import stocks from "../../../backend/src/catalog/cstockPools.json";
 import { asAddress } from "../../../frontend/src/fusion/live/units";
 import type { Address } from "../../../frontend/src/fusion/live/types";
-import { clanker, creators, recipes, type Pick, type Recipe } from "./recipes";
+import { clanker, creators, recipes, type Basket, type Pick, type Recipe } from "./recipes";
 import { curatedIdentity, type Naming } from "../batch/naming";
 
 export function asset(pick: Pick, children: ReadonlyMap<string, Address>) {
@@ -39,7 +39,7 @@ export function activity(id: number) {
   return { purchases, exit: id % 5 === 0 || id === 36 };
 }
 
-export const nested = (recipe: Recipe) => recipe.picks.some(p => p.kind === "child");
+export const nested = (basket: Basket) => basket.picks.some(p => p.kind === "child");
 export function collection(input: Recipe[]): Result<Recipe[], { key: string; reason: string }> {
   const ids = new Set<number>(), names = new Set<string>(), symbols = new Set<string>();
   const children = new Map<string, Address>();
