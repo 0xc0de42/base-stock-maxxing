@@ -54,11 +54,6 @@ async function head(provider: JsonRpcProvider): Promise<ChainPoint> {
 }
 
 /**
- * Append one release batch to the existing fork: reserve, top up the demo wallets,
- * seed the tagged originals, then the tagged curated collection. Each phase is
- * journaled before the next starts; a rerun for the same SHA resumes.
- */
-/**
  * Every run that reached its journal records a manifest, partial when the run stopped early.
  * Without a journal there is nothing to describe; on a changed fork the receipts no longer belong to the batch.
  */
@@ -69,6 +64,11 @@ async function batchManifest(deps: BatchDependencies, run: BatchRun): Promise<Ma
   catch { return { status: "unavailable", code: "BATCH_MANIFEST_FAILED" }; }
 }
 
+/**
+ * Append one release batch to the existing fork: reserve, top up the demo wallets, check the
+ * curated collection's Clanker tokens, seed the tagged originals, then the tagged curated
+ * collection. Each phase is journaled before the next starts; a rerun for the same SHA resumes.
+ */
 export async function runBatch(deps: BatchDependencies): Promise<BatchOutcome> {
   const { provider, root, sha } = deps;
   let phase: BatchJournal["phase"] | "unreserved" = "unreserved";
@@ -85,6 +85,15 @@ export async function runBatch(deps: BatchDependencies): Promise<BatchOutcome> {
   mkdirSync(join(root, "batches"), { recursive: true });
   try { writeFileSync(paths.lock, String(process.pid), { flag: "wx", flush: true }); }
   catch { return unlocked("BATCH_ALREADY_ACTIVE"); }
+  const curated = (mode: "preflight" | "seed" | "add") =>
+    deps.run(deps.curatedBundle, [mode, "--batch", tag.sha, "--originals", String(deps.originals)]);
+  // Its funding check needs the topped-up wallets, and `seed` accepts its evidence only from the same Anvil instance.
+  let tokensChecked = false;
+  const checkTokens = async () => {
+    if (tokensChecked) return;
+    await guarded("BATCH_CLANKER_PREFLIGHT_FAILED", () => curated("preflight"));
+    tokensChecked = true;
+  };
   // The manifest is written while the lock is still held.
   const advance = async (): Promise<BatchRun> => { try {
     const recorded = readdirSync(join(root, "batches")).filter(name => /^[0-9a-f]{40}$/.test(name));
@@ -114,6 +123,8 @@ export async function runBatch(deps: BatchDependencies): Promise<BatchOutcome> {
           break;
         }
         case "originals": {
+          // A bad Clanker token stops the batch here, with nothing launched.
+          await checkTokens();
           await guarded("BATCH_ORIGINALS_FAILED", () => deps.run("node_modules/.cache/fusion-demo/bot.cjs", ["--run", "--seed", "--batch", tag.sha,
             "--since", String(current.journal.start.number), "--state", paths.population,
             "--history", String(deps.originals), "--live-count", "0", ...(deps.images ? ["--images", deps.images] : [])]));
@@ -123,11 +134,10 @@ export async function runBatch(deps: BatchDependencies): Promise<BatchOutcome> {
           break;
         }
         case "curated": {
-          const scope = ["--batch", tag.sha, "--originals", String(deps.originals)];
-          await guarded("BATCH_CURATED_FAILED", async () => {
-            await deps.run(deps.curatedBundle, ["preflight", ...scope]);
-            await deps.run(deps.curatedBundle, [existsSync(join(paths.curatedRun, "run.json")) ? "add" : "seed", ...scope]);
-          });
+          // `add` resumes the curated journal and checks every route itself; only `seed` needs preflight evidence.
+          const started = existsSync(join(paths.curatedRun, "run.json"));
+          if (!started) await checkTokens();
+          await guarded("BATCH_CURATED_FAILED", () => curated(started ? "add" : "seed"));
           const journal = recordComplete(current.journal, await head(provider), deps.now());
           save(paths.journal, journal);
           step = { kind: "ok", value: { kind: "done", journal } };

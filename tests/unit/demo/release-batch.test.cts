@@ -232,23 +232,23 @@ test("a batch runs each phase once per SHA and a rerun resumes without duplicati
     assert.deepEqual(stops, ["BATCH_CURATED_FAILED"], "a batch that stops early records a partial manifest with its code");
     assert.equal(topUps, 1);
     assert.equal(calls.length, 3);
-    assert.match(calls[0], new RegExp("^node_modules/.cache/fusion-demo/bot.cjs --run --seed --batch " + sha +
+    assert.equal(calls[0], "curated.cjs preflight --batch " + sha + " --originals 96", "the Clanker tokens are checked before any launch");
+    assert.match(calls[1], new RegExp("^node_modules/.cache/fusion-demo/bot.cjs --run --seed --batch " + sha +
       " --since 100 --state " + join(root, "batches", sha, "population") + " --history 96 --live-count 0 --images "));
-    assert.equal(calls[1], "curated.cjs preflight --batch " + sha + " --originals 96");
     assert.equal(calls[2], "curated.cjs seed --batch " + sha + " --originals 96");
     assert.equal(existsSync(batchPaths(root, sha).lock), false, "the lock is released after a failure");
 
     failCurated = false;
     const second = await runBatch(deps);
-    assert.deepEqual(second, { check: "demo-batch", status: "complete", sha, resumed: true, start: 100, end: 151, manifest: report });
+    assert.deepEqual(second, { check: "demo-batch", status: "complete", sha, resumed: true, start: 100, end: 141, manifest: report });
     assert.deepEqual(stops.slice(1), ["none"]);
     assert.equal(topUps, 1, "a resumed batch does not top up again after funding was journaled");
-    assert.deepEqual(calls.slice(3), ["curated.cjs preflight --batch " + sha + " --originals 96",
-      "curated.cjs add --batch " + sha + " --originals 96"], "originals are not rerun; curated resumes its journal");
+    assert.deepEqual(calls.slice(3), ["curated.cjs add --batch " + sha + " --originals 96"],
+      "originals are not rerun; curated resumes its journal");
 
     const third = await runBatch(deps);
     assert.equal(third.status, "complete");
-    assert.equal(calls.length, 5, "a completed SHA performs no writes");
+    assert.equal(calls.length, 4, "a completed SHA performs no writes");
     const journal = batchJournalSchema.parse(JSON.parse(readFileSync(batchPaths(root, sha).journal, "utf8")));
     assert.equal(journal.phase, "complete");
 
@@ -258,6 +258,43 @@ test("a batch runs each phase once per SHA and a rerun resumes without duplicati
       manifest: { status: "unavailable", code: "BATCH_NOT_RESERVED" } });
     assert.equal(stops.length, 3, "an unreserved batch has no manifest");
     assert.equal(existsSync(join(root, "batches", other)), false);
+  } finally {
+    process.env = saved;
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a failed Clanker token check stops the batch after the top-up, before the bot starts", async () => {
+  const root = mkdtempSync(join(tmpdir(), "fusion-batch-"));
+  const saved = { ...process.env };
+  Object.assign(process.env, { RPC_URL: "http://127.0.0.1:8545", FRONTEND_URL: "http://127.0.0.1:34177" });
+  delete process.env.ENV;
+  delete process.env.DEMO_WALLET_RPC_ORIGIN;
+  try {
+    const report = { status: "unavailable", code: "BATCH_RECEIPTS_UNAVAILABLE" } as const;
+    const calls: string[] = [];
+    let badToken = true;
+    const deps = { provider: fakeChain().provider, root, sha, originals: 96, images: undefined, curatedBundle: "curated.cjs",
+      now: () => new Date(), async manifest() { return report; },
+      async topUp() { calls.push("top-up"); return evidence; },
+      async run(file: string, args: string[]) {
+        const step = file === "curated.cjs" ? args[0] : "originals";
+        calls.push(step);
+        if (step === "preflight" && badToken) throw new Error("curated.cjs did not complete");
+      } };
+    assert.deepEqual(await runBatch(deps), { check: "demo-batch", status: "failed", sha, phase: "funded",
+      code: "BATCH_CLANKER_PREFLIGHT_FAILED", manifest: report });
+    assert.equal(calls[0], "top-up", "the check includes the curated wallets' funding");
+    assert(calls.slice(1).every(step => step === "preflight"), "nothing is launched");
+
+    // Interrupted between the originals and the curated step: the evidence may predate an Anvil restart.
+    badToken = false;
+    const { tag } = release();
+    const funded = recordTopUp(reserveBatch({ tag, originals: 96, curated: 36 }, start, new Date()), evidence);
+    writeFileSync(batchPaths(root, sha).journal, JSON.stringify(recordOriginals(funded, start)));
+    calls.length = 0;
+    assert.equal((await runBatch(deps)).status, "complete");
+    assert.deepEqual(calls, ["preflight", "seed"]);
   } finally {
     process.env = saved;
     rmSync(root, { recursive: true, force: true });
