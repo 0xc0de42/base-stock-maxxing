@@ -89,7 +89,7 @@ function orderedRows(
   }
   const stocksOnly = query.filters.sources.length === 1 && query.filters.sources[0] === "stocks";
   open.sort((a, b) => {
-    if (stocksOnly) return bySymbol(a, b);
+    if (stocksOnly && query.sort === "interleaved-discovery") return bySymbol(a, b);
     if (query.sort === "name")
       return compare(a.metadata.name.toLowerCase(), b.metadata.name.toLowerCase()) || compare(identity(a), identity(b));
     if (query.sort === "newest") {

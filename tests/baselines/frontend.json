@@ -55,6 +55,7 @@
     "server-request-body.test",
     "service-routes.test",
     "startup.test",
+    "stock-picker.test",
     "storage.test",
     "typed-input.test",
     "uncaught.test",
@@ -2649,6 +2650,20 @@
     {
       "file": "startup.test",
       "name": "the server logs from LOG_LEVEL up",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "stock-picker.test",
+      "name": "a selected stock that can no longer be bought can still be removed",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "stock-picker.test",
+      "name": "the picker disables only the stocks this deployment can't trade, and says why",
       "nesting": 0,
       "skip": false,
       "todo": false
