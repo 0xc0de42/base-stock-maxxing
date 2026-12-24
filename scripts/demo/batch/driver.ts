@@ -1,7 +1,9 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import type { JsonRpcProvider } from "ethers";
-import { none, some, type Option, type Result } from "@fusion/catalog-contracts";
+import { z } from "zod";
+import { hashSchema, none, some, type Option, type Result } from "@fusion/catalog-contracts";
 import type { ManifestReport } from "./summary";
 import { batchEndpoint } from "./endpoints";
 import {
@@ -22,6 +24,8 @@ export interface BatchDependencies {
   curatedBundle: string;
   /** Run a child to its end. When `control.signal` aborts, stop the child and still wait for it. */
   run(file: string, args: string[], control: StepControl): Promise<Result<void, StepFailure>>;
+  /** Pause before the second attempt of an interrupted step; the third waits twice as long. */
+  retryDelayMs: number;
   topUp(provider: JsonRpcProvider): Promise<TopUpEvidence>;
   /** Write `/demo/batches/<sha>/manifest.json` (partial when `stop` is set) and summarize it. */
   manifest(stop: Option<string>): Promise<ManifestReport>;
@@ -56,6 +60,19 @@ async function head(provider: JsonRpcProvider): Promise<ChainPoint> {
   return { number: block.number, hash: block.hash };
 }
 
+/** Everything a batch wrote sits above its start block. */
+async function sameFork(provider: JsonRpcProvider, { start }: BatchJournal): Promise<boolean> {
+  return (await provider.getBlock(start.number))?.hash === start.hash;
+}
+
+const metadata = z.object({ instanceId: hashSchema });
+/** A restarted Anvil may have lost its latest blocks, even with the start block intact. */
+const anvilInstance = async (provider: JsonRpcProvider) => metadata.parse(await provider.send("anvil_metadata", [])).instanceId;
+
+/** Per originals or curated step in one run, counting the first attempt. */
+const STEP_ATTEMPTS = 3;
+interface Command { file: string; args: string[] }
+
 /**
  * Every run that reached its journal records a manifest, partial when the run stopped early.
  * Without a journal there is nothing to describe; on a changed fork the receipts no longer belong to the batch.
@@ -71,6 +88,7 @@ async function batchManifest(deps: BatchDependencies, run: BatchRun): Promise<Ma
  * Append one release batch to the existing fork: reserve, top up the demo wallets, check the
  * curated collection's Clanker tokens, seed the tagged originals, then the tagged curated
  * collection. Each phase is journaled before the next starts; a rerun for the same SHA resumes.
+ * An interrupted originals or curated step is retried from its own journal within the run.
  * SIGTERM stops the running child, waits for it and ends the batch with BATCH_INTERRUPTED.
  */
 export async function runBatch(deps: BatchDependencies): Promise<BatchOutcome> {
@@ -91,21 +109,35 @@ export async function runBatch(deps: BatchDependencies): Promise<BatchOutcome> {
   if (held.kind === "error") return unlocked(held.error === "ACTIVE" ? "BATCH_ALREADY_ACTIVE" : "BATCH_LOCK_UNPROVEN");
   const lock = held.value;
   // Child runners report their own details on stderr.
-  const child = async (code: string, file: string, args: string[]) => {
+  const child = async (code: string, { file, args }: Command): Promise<"completed" | "interrupted"> => {
     const result = await deps.run(file, args, { signal: lock.signal, keeper: lock.keeper });
-    if (result.kind === "ok") return;
+    if (result.kind === "ok") return "completed";
     switch (result.error) {
       case "stopped": throw new BatchFailure("BATCH_INTERRUPTED");
+      case "interrupted": return "interrupted";
       case "failed": throw new BatchFailure(code);
     }
   };
-  const curated = (code: string, mode: "preflight" | "seed" | "add") =>
-    child(code, deps.curatedBundle, [mode, "--batch", tag.sha, "--originals", String(deps.originals)]);
+  /** The runner continues from its journal, and refuses one that a receipt contradicts. `command` sees the latest journal. */
+  const resumable = async (code: string, journal: BatchJournal, command: () => Command) => {
+    const instance = await guarded(code, () => anvilInstance(provider));
+    for (let attempt = 1; await child(code, command()) === "interrupted"; attempt++) {
+      if (attempt === STEP_ATTEMPTS) throw new BatchFailure(code);
+      console.warn(code + ": attempt " + attempt + " of " + STEP_ATTEMPTS + " was interrupted. Continuing from the journal.");
+      try { await sleep(deps.retryDelayMs * attempt, undefined, { signal: lock.signal }); }
+      catch { throw new BatchFailure("BATCH_INTERRUPTED"); }
+      if (!await guarded(code, () => sameFork(provider, journal))) throw new BatchFailure("BATCH_FORK_CHANGED");
+      if (await guarded(code, () => anvilInstance(provider)) !== instance) throw new BatchFailure(code);
+    }
+  };
+  const curated = (mode: "preflight" | "seed" | "add"): Command =>
+    ({ file: deps.curatedBundle, args: [mode, "--batch", tag.sha, "--originals", String(deps.originals)] });
   // Its funding check needs the topped-up wallets, and `seed` accepts its evidence only from the same Anvil instance.
   let tokensChecked = false;
   const checkTokens = async () => {
     if (tokensChecked) return;
-    await curated("BATCH_CLANKER_PREFLIGHT_FAILED", "preflight");
+    const code = "BATCH_CLANKER_PREFLIGHT_FAILED";
+    if (await child(code, curated("preflight")) === "interrupted") throw new BatchFailure(code);
     tokensChecked = true;
   };
   // The manifest is written while the lock is still held.
@@ -127,9 +159,7 @@ export async function runBatch(deps: BatchDependencies): Promise<BatchOutcome> {
         step = { kind: "ok", value: { kind: "top-up", journal } };
         continue;
       }
-      // Everything this batch wrote sits above its start block.
-      if ((await provider.getBlock(current.journal.start.number))?.hash !== current.journal.start.hash)
-        return fail("BATCH_FORK_CHANGED");
+      if (!await sameFork(provider, current.journal)) return fail("BATCH_FORK_CHANGED");
       switch (current.kind) {
         case "top-up": {
           const journal = recordTopUp(current.journal, await guarded("BATCH_TOP_UP_FAILED", () => deps.topUp(provider)));
@@ -140,9 +170,10 @@ export async function runBatch(deps: BatchDependencies): Promise<BatchOutcome> {
         case "originals": {
           // A bad Clanker token stops the batch here, with nothing launched.
           await checkTokens();
-          await child("BATCH_ORIGINALS_FAILED", "node_modules/.cache/fusion-demo/bot.cjs", ["--run", "--seed", "--batch", tag.sha,
+          const bot: Command = { file: "node_modules/.cache/fusion-demo/bot.cjs", args: ["--run", "--seed", "--batch", tag.sha,
             "--since", String(current.journal.start.number), "--state", paths.population,
-            "--history", String(deps.originals), "--live-count", "0", ...(deps.images ? ["--images", deps.images] : [])]);
+            "--history", String(deps.originals), "--live-count", "0", ...(deps.images ? ["--images", deps.images] : [])] };
+          await resumable("BATCH_ORIGINALS_FAILED", current.journal, () => bot);
           const journal = recordOriginals(current.journal, await head(provider));
           save(paths.journal, journal);
           step = { kind: "ok", value: { kind: "curated", journal } };
@@ -150,9 +181,9 @@ export async function runBatch(deps: BatchDependencies): Promise<BatchOutcome> {
         }
         case "curated": {
           // `add` resumes the curated journal and checks every route itself; only `seed` needs preflight evidence.
-          const started = existsSync(join(paths.curatedRun, "run.json"));
-          if (!started) await checkTokens();
-          await curated("BATCH_CURATED_FAILED", started ? "add" : "seed");
+          const started = () => existsSync(join(paths.curatedRun, "run.json"));
+          if (!started()) await checkTokens();
+          await resumable("BATCH_CURATED_FAILED", current.journal, () => curated(started() ? "add" : "seed"));
           const journal = recordComplete(current.journal, await head(provider), deps.now());
           save(paths.journal, journal);
           step = { kind: "ok", value: { kind: "done", journal } };

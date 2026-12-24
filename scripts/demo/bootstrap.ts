@@ -180,7 +180,7 @@ async function main() {
           throw new Error("Unexpected curated bundle.");
         const outcome = await runBatch({ provider, root: directory, sha: batchSha, originals: settings.history,
           images: process.env.DEMO_IMAGES === "none" ? undefined : path.join(repo, "frontend/config/demo-images.json"),
-          curatedBundle: curated, run: runStep, topUp: topUpDemoWallets, now: () => new Date(),
+          curatedBundle: curated, run: runStep, retryDelayMs: 5_000, topUp: topUpDemoWallets, now: () => new Date(),
           manifest: stop => recordManifest(provider, directory, batchSha, stop, new Date()) });
         // The release coordinator reads only this final line.
         console.log(JSON.stringify(outcome));

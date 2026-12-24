@@ -5,6 +5,7 @@ import { asAddress } from "../../../frontend/src/fusion/live/units";
 import { ZeroAddress, ZeroHash, toBeHex, type JsonRpcProvider } from "ethers";
 import { testDouble } from "../../helpers/test-double.cts";
 import { mineBatch, parallel, waves, type Prepared } from "../../../scripts/demo/seed/batches";
+import { isInterruption } from "../../../scripts/demo/batch/interruption";
 import { dependencies } from "../../../scripts/demo/curated/stages";
 import { recipes } from "../../../scripts/demo/curated/recipes";
 import { nested } from "../../../scripts/demo/curated/collection";
@@ -45,7 +46,7 @@ test("a failed read drains running work and blocks later stages", async () => {
   assert.deepEqual(finished, [2]);
 });
 
-function fixture(failure?: "nonce" | "submission" | "foreign" | "head" | "replacement" | "balance" | "gas", debit = 0n) {
+function fixture(failure?: "nonce" | "submission" | "foreign" | "head" | "replacement" | "balance" | "gas" | "visitor", debit = 0n) {
   const trace: string[] = [];
   let automatic = true, mined = false, requests = 0;
   const hashes: string[] = [];
@@ -57,7 +58,7 @@ function fixture(failure?: "nonce" | "submission" | "foreign" | "head" | "replac
     call: async () => toBeHex(100n - (mined && failure !== "balance" ? debit * 2n : 0n), 32),
     getTransactionCount: async (_: string, tag: string) => failure === "nonce" && tag === "pending" ? 8 : 7,
     getBlock: async () => mined ? { number: 2, hash: "block2", timestamp: timestamps.at(-1), parentHash: "block1",
-      transactions: hashes, prefetchedTransactions: hashes.map((hash, i) => ({ ...call, hash, nonce: 7 + i,
+      transactions: failure === "visitor" ? [...hashes, toBeHex(99, 32)] : hashes, prefetchedTransactions: hashes.map((hash, i) => ({ ...call, hash, nonce: 7 + i,
         chainId: 31337n, value: 0n })) } :
       { hash: ++requests > 1 && failure === "head" ? "changed" : "block1", number: 1, timestamp: 10, gasLimit: 100n },
     getTransactionReceipt: async (hash: string) => ({ hash, status: 1, blockHash: "block2" }),
@@ -101,6 +102,16 @@ test("wrong network, changed head and pending wallet block all submissions", asy
     await assert.rejects(run());
     assert.deepEqual(trace, []);
   }
+});
+
+test("only a moved head leaves a block worth another attempt", async () => {
+  const interrupted = async (failure: Parameters<typeof fixture>[0], debit?: bigint) =>
+    fixture(failure, debit).run().then(() => assert.fail("expected a failure"), isInterruption);
+  assert.equal(await interrupted("head"), true, "another block arrived between the review and the submission");
+  assert.equal(await interrupted("visitor"), true, "a visitor's transaction joined the block");
+  for (const failure of ["nonce", "foreign", "replacement", "gas"] as const)
+    assert.equal(await interrupted(failure), false, failure);
+  assert.equal(await interrupted("balance", 10n), false, "balance");
 });
 
 test("lost submission response restores automining without repeating or advancing the wallet", async () => {

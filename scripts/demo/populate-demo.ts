@@ -24,6 +24,7 @@ import {
 } from "../../frontend/src/fusion/live/venues/clanker";
 import type { VenueAdapter } from "../../frontend/src/fusion/live/types";
 import { describeAppConfigError, networkCause, readAppConfig } from "./batch/app-config";
+import { failureExit } from "./batch/interruption";
 import { populateRequest } from "./populate-request";
 
 function record(value: unknown): value is Record<string, unknown> {
@@ -75,7 +76,7 @@ async function main() {
   }
   const { workflow, state: dir, history, live, uri, images, origin, rpcUrl, remoteWallet, batch } = request.value;
   const read = await readAppConfig(origin);
-  if (read.kind === "error") throw new Error(describeAppConfigError(origin, read.error));
+  if (read.kind === "error") throw Object.assign(new Error(describeAppConfigError(origin, read.error)), { code: read.error.code });
   const response = read.value;
   const config = response.body;
   if (
@@ -337,5 +338,5 @@ async function main() {
 main().catch((error: unknown) => {
   // A bare "fetch failed" hides its cause; add a stable label without the request URL.
   console.error(error instanceof Error ? `${error.message} (${networkCause(error)})` : error);
-  process.exitCode = 1;
+  process.exitCode = failureExit(error);
 });

@@ -24,6 +24,7 @@ import { localOrigin, routes, simulationTransport } from "./routes";
 import { releaseNaming, type Naming } from "../batch/naming";
 import { batchPaths } from "../batch/journal";
 import { batchEndpoint } from "../batch/endpoints";
+import { failureExit, isInterruption } from "../batch/interruption";
 import { describeRunLockError, holdRunLock, type RunLock } from "../run-lock";
 
 const root = "/demo";
@@ -192,6 +193,7 @@ async function execute(mode: "plan" | "add" | "verify" | "preflight" | "seed", o
   if (write) await stageCurated(ctx, rows, wallets, images, width);
   const children = new Map<string, Address>();
   const report = new Map<string, unknown>();
+  const failures: unknown[] = [];
   async function verifyRecipe(row: Recipe) {
     rpc.stop?.throwIfAborted();
     const { name, symbol } = identity(row, naming);
@@ -213,6 +215,7 @@ async function execute(mode: "plan" | "add" | "verify" | "preflight" | "seed", o
         pending = Object.entries(run.operations).find(([, op]) => op.state !== "confirmed")?.[0];
         reason = pending ? "PENDING_RECEIPT" : failureCode(error);
         status = pending ? "pending" : "failed";
+        failures.push(error);
         console.warn(symbol, reason);
       }
     }
@@ -230,8 +233,10 @@ async function execute(mode: "plan" | "add" | "verify" | "preflight" | "seed", o
   }
   console.log("Curated", children.size, "verified of", rows.length, "•", roster.addresses.length, "vaults at start");
   if (mode !== "plan") {
-    assert(supported && children.size === rows.length && new Set(children.values()).size === rows.length,
-      "Collection incomplete. Inspect the reported slots.");
+    if (!supported || children.size !== rows.length || new Set(children.values()).size !== rows.length)
+      // One final failure makes the whole result final. Only interruptions leave something to resume.
+      throw new Error("Collection incomplete. Inspect the reported slots.",
+        { cause: failures.find(failure => !isInterruption(failure)) ?? failures[0] });
     const tip = await client.block();
     assert.equal((await app.getBlock(tip.number))?.hash, tip.hash);
     if (tip.timestamp < start.timestamp) console.warn("History unavailable. Fork timestamps decreased.");
@@ -301,5 +306,5 @@ main().catch((error: unknown) => {
   const readable = error instanceof Error && (!("code" in error) || error.code === "ERR_ASSERTION")
     && !/https?:|0x[a-f0-9]{80}/i.test(error.message);
   console.error(readable ? error.message.split("\n")[0].slice(0, 500) : failureCode(error));
-  process.exitCode = 1;
+  process.exitCode = failureExit(error);
 });

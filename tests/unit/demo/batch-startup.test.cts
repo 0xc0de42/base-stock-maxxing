@@ -22,9 +22,9 @@ async function botArguments(t: test.TestContext, root: string, env: Record<strin
   t.after(() => { process.env = saved; });
   for (const key of ["ENV", "APP_ENV", "DEMO_WALLET_RPC_ORIGIN"]) delete process.env[key];
   Object.assign(process.env, env);
-  const provider = { getBlock: async () => ({ number: 100, hash }) } as unknown as JsonRpcProvider;
+  const provider = { getBlock: async () => ({ number: 100, hash }), send: async () => ({ instanceId: hash }) } as unknown as JsonRpcProvider;
   const calls: string[][] = [];
-  await runBatch({ provider, root, sha, originals: 96, images: "/app/frontend/config/demo-images.json", curatedBundle: "curated.cjs",
+  await runBatch({ provider, root, sha, originals: 96, images: "/app/frontend/config/demo-images.json", curatedBundle: "curated.cjs", retryDelayMs: 0,
     now: () => new Date(), async topUp() { return { block: { number: 100, hash }, receipts: [], wallets: [] }; },
     async run(file, args) { if (file.endsWith("bot.cjs")) calls.push(args); return ok(undefined); },
     async manifest() { return { status: "unavailable", code: "BATCH_RECEIPTS_UNAVAILABLE" }; } });

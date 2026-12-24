@@ -90,6 +90,14 @@ A release batch runs one step at a time under `scripts/demo/batch/driver.ts` and
 3. Seed the 96 originals. A failure is `BATCH_ORIGINALS_FAILED`.
 4. Seed the 36 curated portfolios. A failure is `BATCH_CURATED_FAILED`. A run that starts at this step repeats the preflight first, because the evidence is valid only for the Anvil instance that produced it. A started curated journal continues with `add`, which checks every route itself.
 
+### Retrying an interrupted step
+
+Within one run, the batch starts an interrupted originals or curated step again, with at most three attempts per step. It waits 5 seconds before the second attempt and 10 before the third. Each attempt continues from the step's journal: it checks the receipts first and launches only what is missing. The preflight isn't retried.
+
+A runner exits with status 75 when a new attempt can succeed. `scripts/demo/batch/interruption.ts` holds the list: connection failures and timeouts, a quote service that didn't answer, and a head that moved because someone else used the fork. A runner killed by the system also counts. Every other failure is final and ends the batch at once. That includes a receipt that contradicts the journal, a transaction whose hash was never recorded, and a refused trade.
+
+Before each retry the batch checks the fork. If its start block is no longer canonical, it reports `BATCH_FORK_CHANGED`. If Anvil restarted since the step began, it stops with the step's own code, because the latest blocks may be lost. A stopped batch doesn't retry. A new run for the same commit gets three new attempts.
+
 ### Stopping a run, and its locks
 
 Three lock files keep a second writer off the fork: `batches/active.lock` (the batch), `batches/<sha>/runner.lock` (its curated runner) and `runner.lock` in the population directory (the originals, and the curated runner of a fresh preset). `scripts/demo/run-lock.ts` owns all three.
@@ -120,7 +128,7 @@ The seed client reuses complete market reads for the same head, vault, account a
 
 Each stage fills blocks up to `DEMO_RPC_READ_CONCURRENCY`. Disjoint stock routes can share a block. Nested recipes reserve all their child pools. Clanker paths share a conservative lock because intermediate liquidity may overlap. If the sum of gas limits exceeds the block limit, submit the longest reviewed prefix that fits and reprice the suffix at the next head. An individually oversized call stops the group before submission.
 
-The runner requires an idle, automining Anvil fork with no other writers. It prepares calls concurrently, checks the head again, pauses automining and submits per-wallet nonce sequences concurrently across wallets. Each intent and returned hash goes to disk before the next submission from that wallet. Trade blocks retain the reviewed timestamp because fees can change with time. Approval blocks advance by one second. After mining one block the runner restores automining, checks the block membership and reconciles the aggregate wallet change and each receipt's transfers. Immediate verification reuses the parent block, mined transactions and settlement transfer logs within one batch. Recovery and post-restart verification fetch fresh evidence. Any discrepancy stops population. No submission is automatically retried.
+The runner requires an idle, automining Anvil fork with no other writers. It prepares calls concurrently, checks the head again, pauses automining and submits per-wallet nonce sequences concurrently across wallets. Each intent and returned hash goes to disk before the next submission from that wallet. Trade blocks retain the reviewed timestamp because fees can change with time. Approval blocks advance by one second. After mining one block the runner restores automining, checks the block membership and reconciles the aggregate wallet change and each receipt's transfers. Immediate verification reuses the parent block, mined transactions and settlement transfer logs within one batch. Recovery and post-restart verification fetch fresh evidence. Any discrepancy stops population. No submission is automatically retried. A release batch may start an [interrupted step](#retrying-an-interrupted-step) again, and that step reads its journal before it submits anything new.
 
 ### Reusable snapshots
 
