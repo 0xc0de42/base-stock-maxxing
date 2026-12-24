@@ -23,7 +23,7 @@ export const stockListingSchema = z
 export type StockListing = z.infer<typeof stockListingSchema>;
 
 /** Reviewed Aerodrome markets. A listed stock without one is shown, but cannot be bought. */
-const poolFile = z
+export const stockPoolsSchema = z
   .strictObject({
     chainId: z.literal(BASE_CHAIN_ID),
     factory: z.literal("0x9CB220581b91b0C83223012FE69688b92aD07a76"),
@@ -38,6 +38,7 @@ const poolFile = z
       distinct(pools.map((p) => p.pool)) &&
       distinct(pools.map((p) => p.symbol)),
   );
+export type StockPools = z.infer<typeof stockPoolsSchema>;
 
 type Manifest = z.infer<typeof cStockManifestSchema>;
 const invalid = err({ code: "INCONSISTENT_CATALOG" as const });
@@ -51,7 +52,7 @@ export function selectCStocks(
 ): Result<Manifest, { code: "INCONSISTENT_CATALOG" }> {
   const directory = cStockManifestSchema.safeParse(input);
   const official = stockListingSchema.safeParse(listing);
-  const config = poolFile.safeParse(markets);
+  const config = stockPoolsSchema.safeParse(markets);
   if (!directory.success || !official.success || !config.success) return invalid;
   const byAddress = new Map(directory.data.tokens.map((t) => [t.address, t]));
   const tokens: Manifest["tokens"] = [];
