@@ -5,7 +5,7 @@ import type { ClankerIndex, ClankerLaunch, IndexError, IndexResult } from "./ind
 import { earliestDeploymentBlock } from "./indexer/events";
 import type { BaseRpc } from "./indexer/rpc";
 import { ingestClankerReceipts } from "./indexer/worker";
-import { BASE_CHAIN_ID } from "../config/constants";
+import { BASE_CHAIN_ID, CLANKER_TOKENS_URL } from "../config/constants";
 
 const page = z.object({
   data: z.array(z.unknown()).max(20),
@@ -42,7 +42,7 @@ export function priorityLaunches(index: ClankerIndex, rpc: BaseRpc, fetcher: typ
     if (query.kind === "exact") params.set("q", query.token);
     else if (query.cursor.kind === "some") params.set("cursor", query.cursor.value);
     try {
-      const response = await fetcher("https://www.clanker.world/api/tokens?" + params, {
+      const response = await fetcher(`${CLANKER_TOKENS_URL}?${params}`, {
         signal: AbortSignal.timeout(10_000),
         redirect: "error",
         credentials: "omit",

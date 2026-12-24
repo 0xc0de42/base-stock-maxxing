@@ -1,6 +1,7 @@
 import { err, ok, type Result } from "@fusion/catalog-contracts";
 import { inspectApproval, validStageRemoval, type StageRemoval } from "../../../packages/fusion-read/src/approvalProof";
 import { decodeRuntime } from "../../../packages/fusion-read/src/publicRuntime";
+import { RPC_UPSTREAM } from "../config/constants";
 
 /** The operator supplies evidence outside the request. No pool controls are exposed. */
 export async function stageApproval(
@@ -19,7 +20,7 @@ export async function stageApproval(
   const parsed = decodeRuntime(runtime);
   if (parsed.kind === "error" || parsed.value.manifest.executionVersion !== 6) return err("UNVERIFIED");
   const { manifest, pin } = parsed.value;
-  const checked = await inspectApproval("http://127.0.0.1:8545", manifest, proof, { kind: "removed", proof }, pin);
+  const checked = await inspectApproval(RPC_UPSTREAM, manifest, proof, { kind: "removed", proof }, pin);
   if (checked.kind === "error") return err("UNVERIFIED");
   return ok({ ...checked.value, status: "removed", mode: "operator", poolBefore: 1, poolAfter: 0 });
 }

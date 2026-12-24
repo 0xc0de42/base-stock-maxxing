@@ -7,7 +7,8 @@ import { createAssetCollection } from "../../../backend/src/assets/collection.js
 import { normalizeCatalog, mergeAssets } from "../../../backend/src/assets/normalize.js";
 import { readAssetView } from "../../../backend/src/assets/load.js";
 import { decodeCStocks, readCStocks } from "../../../backend/src/catalog/cstocks.js";
-import { COINBASE_STOCKS, cStockManifestSchema, issuedAtSnapshot } from "../../../backend/src/catalog/cstockManifest.js";
+import { COINBASE_STOCKS_URL } from "../../../backend/src/config/constants.js";
+import { cStockManifestSchema, issuedAtSnapshot } from "../../../backend/src/catalog/cstockManifest.js";
 import { createProviderReader } from "../../../backend/src/catalog/providers.js";
 import { createCatalogService } from "../../../backend/src/catalog/service.js";
 import { rowImage } from "../../../frontend/src/fusion/assetTable/cells.js";
@@ -147,8 +148,8 @@ test("issuer import follows page tokens, preserves decimals, and checks positive
   assert.equal(result.value.count, 2);
   assert.equal(result.value.issuedCount, 1);
   assert.equal(result.value.tokens[0].multiplier, "1.000000000000000001");
-  assert.deepEqual(new Set(requests), new Set([COINBASE_STOCKS + "?page_size=500", COINBASE_STOCKS + "?page_size=500&page_token=page%2F2",
-    COINBASE_STOCKS + "?page_size=500&include_zero_supply=false"]));
+  assert.deepEqual(new Set(requests), new Set([COINBASE_STOCKS_URL + "?page_size=500", COINBASE_STOCKS_URL + "?page_size=500&page_token=page%2F2",
+    COINBASE_STOCKS_URL + "?page_size=500&include_zero_supply=false"]));
   const decoded = decodeCStocks(result.value);
   assert.equal(decoded.kind, "ok");
   assert.deepEqual(decoded.value.rows.map(c => c.row.identity.address), [apple]);

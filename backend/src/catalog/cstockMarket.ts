@@ -10,6 +10,7 @@ import {
   type Result,
   type SourceWarning,
 } from "@fusion/catalog-contracts";
+import { DEX_SCREENER_PAIRS_URL } from "../config/constants";
 import { readCStocks } from "./cstocks";
 import markets from "./cstockPools.json";
 import type { readStockSupply } from "./cstockSupply";
@@ -19,7 +20,7 @@ type Body = { body: unknown; fetchedAtMs: number };
 type MarketRead = (url: string) => Promise<Result<Body, SourceWarning>>;
 type SupplyRead = () => ReturnType<typeof readStockSupply>;
 type Page = Result<ProviderPage, SourceWarning>;
-const url = "https://api.dexscreener.com/latest/dex/pairs/base/" + markets.pools.map((p) => p.pool).join(",");
+const url = DEX_SCREENER_PAIRS_URL + markets.pools.map((p) => p.pool).join(",");
 const byPool = new Map(markets.pools.map((p) => [p.pool.toLowerCase(), p.address.toLowerCase()]));
 const response = z.object({ pairs: z.array(z.unknown()).max(64) });
 const pair = z.object({

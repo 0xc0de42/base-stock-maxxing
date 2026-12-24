@@ -5,3 +5,33 @@
 export const BASE_CHAIN_ID = 8453 as const;
 /** The local Anvil fork of Base, where the demo contracts are deployed. */
 export const ANVIL_CHAIN_ID = 31337 as const;
+
+// Gateway listeners and the loopback services behind them
+/** Listens for the frontend's service requests. */
+export const GATEWAY_SERVICE_PORT = 8080;
+/** Listens for wallet RPC requests. */
+export const GATEWAY_WALLET_PORT = 8546;
+/** The catalog server, as the gateway reaches it. */
+export const CATALOG_UPSTREAM = "http://127.0.0.1:3001";
+/** The Anvil node, as the gateway reaches it. */
+export const RPC_UPSTREAM = "http://127.0.0.1:8545";
+
+// Gateway authentication: the Vercel team whose deployments may call the service listener
+export const VERCEL_OIDC_ISSUER = "https://oidc.vercel.com/gil7788s-projects";
+export const VERCEL_OIDC_AUDIENCE = "https://vercel.com/gil7788s-projects";
+
+// Local forks
+/** The disposable fork that runs the strategy contracts. */
+export const STRATEGY_RPC = "http://127.0.0.1:18546";
+
+// External services
+/** Clanker's public launch list. Callers add the query. */
+export const CLANKER_TOKENS_URL = "https://www.clanker.world/api/tokens";
+/** Coinbase's tokenized stock list. The checked-in manifest records it as its source. */
+export const COINBASE_STOCKS_URL = "https://api.coinbase.com/v1/tokenized-stocks";
+/** The only place a stock icon may come from. */
+export const COINBASE_METADATA_URL = "https://metadata.coinbase.com/";
+/** DEX Screener's Base pairs. Callers add comma-separated pool addresses. */
+export const DEX_SCREENER_PAIRS_URL = "https://api.dexscreener.com/latest/dex/pairs/base/";
+/** The gateway that serves `ipfs://` images. Callers add the content path. */
+export const IPFS_GATEWAY_URL = "https://ipfs.io/ipfs/";

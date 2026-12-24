@@ -1,3 +1,4 @@
+import { GATEWAY_SERVICE_PORT, GATEWAY_WALLET_PORT } from "../config/constants";
 import { configErrorLine, loadGatewayEnv } from "../config/env";
 import { gatewayListener } from "./listener";
 
@@ -7,6 +8,6 @@ if (parsed.kind === "error") {
   process.exitCode = 1;
 } else {
   const host = parsed.value.APP_ENV === "dev" ? "0.0.0.0" : "127.0.0.1";
-  gatewayListener(parsed.value, "service").listen(8080, host);
-  gatewayListener(parsed.value, "wallet").listen(8546, host);
+  gatewayListener(parsed.value, "service").listen(GATEWAY_SERVICE_PORT, host);
+  gatewayListener(parsed.value, "wallet").listen(GATEWAY_WALLET_PORT, host);
 }

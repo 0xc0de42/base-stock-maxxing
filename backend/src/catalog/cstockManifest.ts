@@ -1,9 +1,8 @@
 import { getAddress, isAddress, ZeroAddress } from "ethers";
 import { z } from "zod";
 import { addressSchema, nonnegativeDecimalSchema } from "@fusion/catalog-contracts";
-import { BASE_CHAIN_ID } from "../config/constants";
+import { BASE_CHAIN_ID, COINBASE_METADATA_URL, COINBASE_STOCKS_URL } from "../config/constants";
 
-export const COINBASE_STOCKS = "https://api.coinbase.com/v1/tokenized-stocks";
 const identifier = z.string().regex(/^[A-Z0-9]{12}$/);
 const amount = nonnegativeDecimalSchema.max(96);
 const positive = (value: string) => /[1-9]/.test(value);
@@ -19,7 +18,7 @@ export const cStockSchema = z.strictObject({
   iconUrl: z
     .url({ protocol: /^https$/, hostname: /^metadata\.coinbase\.com$/ })
     .max(2048)
-    .refine((value) => value.startsWith("https://metadata.coinbase.com/"))
+    .refine((value) => value.startsWith(COINBASE_METADATA_URL))
     .optional(),
   isin: identifier.optional(),
   adgmIsin: identifier.optional(),
@@ -35,7 +34,7 @@ export const cStockManifestSchema = z
     schemaVersion: z.literal(1),
     chainId: z.literal(BASE_CHAIN_ID),
     issuer: z.literal("Coinbase"),
-    source: z.literal(COINBASE_STOCKS),
+    source: z.literal(COINBASE_STOCKS_URL),
     fetchedAt: z.iso.datetime().refine((value) => Date.parse(value) >= 0),
     count: z.number().int().positive(),
     issuedCount: z.number().int().positive(),

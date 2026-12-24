@@ -1,6 +1,7 @@
 import { stageApproval } from "./approval";
 import { createServer, type IncomingMessage } from "node:http";
 import { matchesResponse, type RpcRequest } from "../../../packages/fusion-read/src/readRpc";
+import { CATALOG_UPSTREAM, RPC_UPSTREAM } from "../config/constants";
 import type { GatewayEnv } from "../config/env";
 import { serviceAuth } from "./auth";
 import { gatewayCall } from "./rpc";
@@ -76,10 +77,9 @@ export function gatewayListener(config: GatewayEnv, role: "wallet" | "service", 
       if (!url || url.origin !== "http://gateway") return fail(400);
       const path = url.pathname;
       const post = req.method === "POST";
-      const catalog = "http://127.0.0.1:3001";
       const removal = /^\/api\/v1\/approval-removal\/(0x[0-9a-f]{64})$/.exec(path);
       if (!wallet && config.APP_ENV === "stage" && req.method === "GET" && removal && !url.search) {
-        const ready = await transport(catalog + "/api/v1/runtime", {
+        const ready = await transport(CATALOG_UPSTREAM + "/api/v1/runtime", {
           signal: AbortSignal.timeout(8000),
           redirect: "error",
         });
@@ -123,11 +123,11 @@ export function gatewayListener(config: GatewayEnv, role: "wallet" | "service", 
 
       const signal = AbortSignal.timeout(rpc ? 25000 : 45000);
       if (rpc) {
-        const ready = await transport(catalog + "/api/v1/runtime", { signal, redirect: "error" });
+        const ready = await transport(CATALOG_UPSTREAM + "/api/v1/runtime", { signal, redirect: "error" });
         await ready.body?.cancel();
         if (!ready.ok) return fail(503);
       }
-      const response = await transport(rpc ? "http://127.0.0.1:8545" : catalog + path + url.search, {
+      const response = await transport(rpc ? RPC_UPSTREAM : CATALOG_UPSTREAM + path + url.search, {
         method: req.method,
         headers,
         body,

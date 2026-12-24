@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { decodeClankerIdentity } from "../../../packages/catalog-domain/src/identity";
 import type { LaunchHints } from "../../../packages/fusion-read/src/launchHints";
+import { BASE_CHAIN_ID, CLANKER_TOKENS_URL } from "../config/constants";
 import { readBounded } from "../http/body";
 /** A public index supplies only a receipt locator; shared readers prove provenance on chain. */
 export function createLaunchHints(signal?: AbortSignal): LaunchHints {
@@ -13,7 +14,7 @@ export function createLaunchHints(signal?: AbortSignal): LaunchHints {
       const key = token.toLowerCase();
       if (cache.has(key)) return cache.get(key);
       const response = await fetch(
-        `https://www.clanker.world/api/tokens?chainId=8453&type=all&includeMarket=false&limit=1&q=${token}`,
+        `${CLANKER_TOKENS_URL}?chainId=${BASE_CHAIN_ID}&type=all&includeMarket=false&limit=1&q=${token}`,
         {
           headers: { accept: "application/json" },
           credentials: "omit",

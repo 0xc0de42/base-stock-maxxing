@@ -7,7 +7,7 @@
 | `backend/src/main.ts` | Dedicated Node service lifecycle and shutdown |
 | `backend/src/startup.ts` | Deployment and fork checks. They return the verified fork pin, which `main.ts` passes to the readers and the launch index |
 | `backend/src/config/env.ts` | Typed settings of both processes, loaded once at start: [catalog](FORK-RUNTIME.md#startup-configuration-by-owner) and [gateway](SPLIT-RUNTIME.md#gateway-settings). The entry points pass them down, and no other backend module reads the environment |
-| `backend/src/config/constants.ts` | Named fixed values that are not settings, such as the chain ids |
+| `backend/src/config/constants.ts` | Named fixed values that are not settings: chain ids, the gateway's ports and upstreams, the Vercel issuer and audience, and external service addresses |
 | `backend/src/http/` | Service construction, HTTP dispatch, per-route handlers and bounded body reads |
 | `backend/src/assets/` | Asset collection, normalization, loading, snapshots, registry, and history |
 | `backend/src/catalog/` | External catalog providers and catalog queries |

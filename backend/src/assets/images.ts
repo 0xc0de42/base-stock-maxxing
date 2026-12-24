@@ -2,7 +2,7 @@ import { open } from "node:fs/promises";
 import { join } from "node:path";
 import { assetImageSchema, parseIdentityOrigin, none, some, type Option } from "@fusion/catalog-contracts";
 import { setBounded } from "../boundedMap";
-import { ANVIL_CHAIN_ID } from "../config/constants";
+import { ANVIL_CHAIN_ID, IPFS_GATEWAY_URL } from "../config/constants";
 const INLINE_LIMIT = 256 * 1024,
   LOCAL_LIMIT = 5 * 1024 * 1024;
 export interface ImageContext {
@@ -17,7 +17,7 @@ function imageFromMetadata(input: unknown, chainId: number): Option<string> {
   if (typeof image === "string" && image.startsWith("ipfs://")) {
     const path = image.slice(7).replace(/^ipfs\//, "");
     if (!/^[a-zA-Z0-9]+(?:\/[^?#\s]*)?$/.test(path)) return none();
-    image = `https://ipfs.io/ipfs/${path}`;
+    image = IPFS_GATEWAY_URL + path;
   }
   const parsed = assetImageSchema.safeParse(image);
   if (!parsed.success || (parsed.data.startsWith("/") && chainId !== ANVIL_CHAIN_ID)) return none();

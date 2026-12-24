@@ -1,4 +1,4 @@
-import { BASE_CHAIN_ID } from "../config/constants";
+import { BASE_CHAIN_ID, CLANKER_TOKENS_URL } from "../config/constants";
 import type { RpcRequestSettings } from "../config/env";
 import { createStockReader } from "./cstockMarket";
 import { readStockSupply } from "./cstockSupply";
@@ -315,7 +315,7 @@ export function createProviderReader(
     });
     if (query.search) params.set("q", query.search);
     if (cursor.kind === "some") params.set("cursor", cursor.value);
-    const url = `https://www.clanker.world/api/tokens?${params}`;
+    const url = `${CLANKER_TOKENS_URL}?${params}`;
     const result = await read(source, url);
     if (result.kind === "error") return result;
     const body = record(result.value.body),

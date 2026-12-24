@@ -1,12 +1,10 @@
 import { timingSafeEqual } from "node:crypto";
 import { createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey } from "jose";
+import { VERCEL_OIDC_AUDIENCE, VERCEL_OIDC_ISSUER } from "../config/constants";
 import type { GatewayEnv } from "../config/env";
 
-const issuer = "https://oidc.vercel.com/gil7788s-projects";
-const audience = "https://vercel.com/gil7788s-projects";
-
 export function serviceAuth(config: GatewayEnv, keys?: JWTVerifyGetKey) {
-  const jwks = keys ?? createRemoteJWKSet(new URL(issuer + "/.well-known/jwks"));
+  const jwks = keys ?? createRemoteJWKSet(new URL(VERCEL_OIDC_ISSUER + "/.well-known/jwks"));
   return async (header: string | undefined): Promise<boolean> => {
     if (!header?.startsWith("Bearer ")) return false;
     const token = header.slice(7);
@@ -17,8 +15,8 @@ export function serviceAuth(config: GatewayEnv, keys?: JWTVerifyGetKey) {
     }
     try {
       const { payload } = await jwtVerify(token, jwks, {
-        issuer,
-        audience,
+        issuer: VERCEL_OIDC_ISSUER,
+        audience: VERCEL_OIDC_AUDIENCE,
         algorithms: ["RS256"],
         requiredClaims: ["exp", "iat", "sub"],
       });

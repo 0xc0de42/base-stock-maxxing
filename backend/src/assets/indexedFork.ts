@@ -2,7 +2,7 @@ import { hashSchema } from "@fusion/catalog-contracts";
 import type { JsonRpcProvider } from "ethers";
 import { z } from "zod";
 import type { BasePin } from "../../../packages/fusion-read/src/baseFork";
-import { ANVIL_CHAIN_ID } from "../config/constants";
+import { ANVIL_CHAIN_ID, STRATEGY_RPC } from "../config/constants";
 import type { BackendEnv } from "../config/env";
 
 /** The pin as a block reference. The Base snapshot predates the local vault deployment. Its hash and number
@@ -11,15 +11,14 @@ export function pinnedBlock(pin: BasePin): { number: string; hash: string } {
   return { number: String(pin.blockNumber), hash: pin.blockHash };
 }
 
-export const strategyRpc = "http://127.0.0.1:18546";
 export function isStrategyEndpoint(
   endpoint: string,
   config: Pick<BackendEnv, "DEMO_INDEXED_PRESET" | "FUSION_BASE_FORK_FILE">,
 ): boolean {
   const preset = config.DEMO_INDEXED_PRESET === "1" && config.FUSION_BASE_FORK_FILE === "/demo/fork.json";
   return (
-    endpoint === strategyRpc ||
-    endpoint === strategyRpc + "/" ||
+    endpoint === STRATEGY_RPC ||
+    endpoint === STRATEGY_RPC + "/" ||
     (preset && /^http:\/\/127\.0\.0\.1:[0-9]+\/?$/.test(endpoint))
   );
 }
