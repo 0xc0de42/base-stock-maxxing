@@ -5,6 +5,7 @@ import { generateKeyPair, SignJWT } from "jose";
 import { Wallet } from "ethers";
 import { serviceAuth } from "../../backend/src/gateway/auth.js";
 import { gatewayListener } from "../../backend/src/gateway/listener.js";
+import { parseReads } from "../../packages/fusion-read/src/readRpc.js";
 import type { SplitGateway } from "../../packages/fusion-read/src/splitConfig.js";
 
 test("stage denies expired, forged and sibling preview tokens", async () => {
@@ -158,4 +159,25 @@ test("only the wallet gateway accepts browser calls from the block explorer", as
   // Preflights must not use up the 600 calls a minute that wallets share.
   for (let i = 0; i < 650; i++) assert.equal((await preflight(wallet)).status, 204);
   assert.equal((await call("eth_chainId")).status, 200);
+});
+
+test("reads may omit params, as viem does, but other shapes are rejected", async () => {
+  const chain = { jsonrpc: "2.0", id: 0, method: "eth_chainId" };
+  const normalized = { ...chain, params: [] };
+  const single = parseReads(chain);
+  assert(single.kind === "ok");
+  assert.deepEqual(JSON.parse(single.value.body), normalized);
+  const batch = parseReads([chain, { ...chain, id: 1, method: "eth_blockNumber" }]);
+  assert(batch.kind === "ok");
+  assert.deepEqual(JSON.parse(batch.value.body), [
+    normalized,
+    { ...normalized, id: 1, method: "eth_blockNumber" },
+  ]);
+  for (const invalid of [
+    { ...chain, params: null },
+    { ...chain, params: {} },
+    { ...chain, method: "anvil_reset" },
+    { ...chain, method: "eth_getLogs" },
+  ])
+    assert.equal(parseReads(invalid).kind, "error");
 });
