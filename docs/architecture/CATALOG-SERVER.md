@@ -64,6 +64,20 @@ the logger, installs the process handlers and starts the service. Each entry poi
 | SIGTERM or SIGINT | None | Shutdown, then exit 0 |
 | The launch index fails to stop | `catalog.shutdown.failed` | Exit 1 |
 
+`catalog.start.failed` has the `code` of the check that failed. If a start fails in another way, such as an RPC
+connection lost halfway, the line has only the error's `name`. The launch index and route registration check their
+own setup after `verifyRuntime`, and add these codes:
+
+| Code | What is wrong |
+| --- | --- |
+| `INDEX_OPEN_FAILED` | The launch index's database can't be opened |
+| `ROUTE_RPC_NOT_LOCAL` | Route registration is on, but `RPC_URL` isn't `http://127.0.0.1` with a port |
+| `ROUTE_RPC_NOT_STRATEGY` | The deployment is a strategy vault, but `RPC_URL` isn't the isolated strategy fork |
+| `ROUTE_DEPLOYMENT_UNSUPPORTED` | The deployment isn't a Clanker vault with route policy version 1 |
+| `ROUTE_FORK_MISMATCH` | The RPC isn't an Anvil fork of Base at the verified pin |
+| `ROUTE_DEPLOYMENT_BLOCK_MISSING` | The fork doesn't have the deployment's block |
+| `ROUTE_DEPLOYMENT_UNVERIFIED` | The contracts on the fork couldn't be checked, or don't match the deployment file |
+
 If a request fails after its response headers were sent, the server closes that connection instead of answering 500
 or 502, so the client sees a broken response rather than a complete one.
 
@@ -109,6 +123,9 @@ the cause is logged:
 The launch index's background jobs log `catalog.index.retry` with a `code` and the job as `source`: `history`,
 `approved`, `pairs`, `priority` or `routes`. The code `UNEXPECTED` is a defect in that job: its line also has the
 `error`, and the job runs again later. The same code from the same job is logged at most once a minute.
+
+`catalog.route.read.failed` has the `error` of a failed route read and its name as `read`. After `registered`,
+already registered routes aren't checked first. After `onChain`, the saved route checks aren't used in this run.
 
 ## Read-only POST /api/rpc
 

@@ -12,7 +12,7 @@ import { localRouteService } from "../../../backend/src/catalog/trading-routes/s
 import { verifyRuntime } from "../../../backend/src/startup.ts";
 import { parseIndexDeployment } from "../../../packages/fusion-read/src/indexDeployment.ts";
 import { backendSettings, basePin } from "../../helpers/backend-settings.mts";
-import { silentLogger } from "../../helpers/log.mts";
+import { recordedLog, silentLogger } from "../../helpers/log.mts";
 import { strategyFixture } from "./fixtures/strategy.mts";
 import { loadApplicationConfiguration } from "../../../frontend/src/fusion/live/server/config.ts";
 
@@ -235,7 +235,10 @@ test("incomplete, downgraded and nonlocal V6 manifests never select the V5 fallb
     await rejected("DEPLOYMENT_INVALID", /./);
   }
   await save(main, { ...strategy, previousVaultDeployment: vault });
-  for (const endpoint of ["", "http://127.0.0.1:8545", "http://127.0.0.1:18545", "https://example.invalid"]) {
+  for (const [endpoint, code] of [
+    ["", "ROUTE_RPC_NOT_LOCAL"], ["http://127.0.0.1:8545", "ROUTE_RPC_NOT_STRATEGY"],
+    ["http://127.0.0.1:18545", "ROUTE_RPC_NOT_STRATEGY"], ["https://example.invalid", "ROUTE_RPC_NOT_LOCAL"],
+  ]) {
     const config = backendSettings({ FUSION_DEPLOYMENT_FILE: main, RPC_URL: endpoint, FUSION_LOCAL_ROUTE_REGISTRATION: "1" });
     const read = createConfiguredCollection(config, basePin, silentLogger);
     for (const { contracts } of [strategy, vault]) {
@@ -243,8 +246,63 @@ test("incomplete, downgraded and nonlocal V6 manifests never select the V5 fallb
         kind: "error", error: { code: "UNSUPPORTED_DEPLOYMENT" },
       });
     }
-    await assert.rejects(localRouteService(config, basePin, silentLogger, { lookup: async () => assert.fail("no route lookup") }), /loopback|isolated/);
+    assert.deepEqual(await localRouteService(config, basePin, silentLogger, {
+      lookup: async () => assert.fail("no route lookup"), openProvider: () => assert.fail("no RPC client"),
+    }), err(code));
   }
+});
+
+test("route registration refuses a deployment or fork it can't verify with a code, and closes its RPC client", async t => {
+  const { main } = await files(t);
+  const { provider, manifest, state } = strategyFixture();
+  const destroy = t.mock.method(provider, "destroy");
+  const config = backendSettings({ FUSION_DEPLOYMENT_FILE: main, RPC_URL: "http://127.0.0.1:18546", FUSION_LOCAL_ROUTE_REGISTRATION: "1" });
+  const start = (settings = config) => localRouteService(settings, basePin, silentLogger, {
+    lookup: async () => assert.fail("no route lookup"), openProvider: () => provider,
+  });
+  assert.deepEqual(await start({ ...config, FUSION_LOCAL_ROUTE_REGISTRATION: "0" }), ok(none()));
+  assert.deepEqual(await start(), err("DEPLOYMENT_UNAVAILABLE"));
+  await save(main, vault);
+  assert.deepEqual(await start(), err("ROUTE_DEPLOYMENT_UNSUPPORTED"));
+  assert.equal(destroy.mock.callCount(), 0);
+
+  await save(main, { ...manifest, instance: state.instance });
+  state.pin = toBeHex(12, 32);
+  assert.deepEqual(await start(), err("ROUTE_FORK_MISMATCH"));
+  state.pin = basePin.blockHash;
+  const send = t.mock.method(provider, "send", async () => ({ forkConfig: {} }));
+  assert.deepEqual(await start(), err("ROUTE_FORK_MISMATCH"));
+  send.mock.restore();
+  const getBlock = provider.getBlock.bind(provider);
+  const missing = t.mock.method(provider, "getBlock", async (tag: string | number) => tag === manifest.deploymentBlock ? null : getBlock(tag));
+  assert.deepEqual(await start(), err("ROUTE_DEPLOYMENT_BLOCK_MISSING"));
+  missing.mock.restore();
+  state.factoryVersion = 5n;
+  assert.deepEqual(await start(), err("ROUTE_DEPLOYMENT_UNVERIFIED"));
+  assert.equal(destroy.mock.callCount(), 4);
+});
+
+test("a failed read of registered routes or of a block is a retry, and its cause is logged", async t => {
+  const { main } = await files(t);
+  const { provider, manifest, state, clanker } = strategyFixture();
+  await save(main, { ...manifest, instance: state.instance });
+  const { logger, lines } = recordedLog();
+  const config = backendSettings({ FUSION_DEPLOYMENT_FILE: main, RPC_URL: "http://127.0.0.1:18546", FUSION_LOCAL_ROUTE_REGISTRATION: "1" });
+  const started = await localRouteService(config, basePin, logger, { lookup: async () => ok(none()), openProvider: () => provider });
+  assert(started.kind === "ok" && started.value.kind === "some");
+  const { reads, stop } = started.value.value;
+  t.after(() => stop());
+  const block = await reads.head();
+  assert(block.kind === "ok");
+  const down = new Error("connection refused");
+  const fail = async () => { throw down; };
+  t.mock.method(provider, "getLogs", fail);
+  t.mock.method(provider, "getBlock", fail);
+  const retry = err({ status: "retry", reason: "RPC_FAILURE" });
+  assert.deepEqual(await reads.registered([clanker], block.value), retry);
+  assert.deepEqual(await reads.onChain(block.value), retry);
+  const error = { name: "Error", message: "connection refused", stack: down.stack };
+  assert.deepEqual(lines, ["registered", "onChain"].map(read => ({ level: "warn", event: "catalog.route.read.failed", read, error })));
 });
 
 test("V6 route admission checks the selected factory, instance and head before serving a cached result", async t => {
@@ -253,10 +311,11 @@ test("V6 route admission checks the selected factory, instance and head before s
   await save(main, { ...manifest, instance: state.instance });
   const config = backendSettings({ FUSION_DEPLOYMENT_FILE: main, RPC_URL: "http://127.0.0.1:18546", FUSION_LOCAL_ROUTE_REGISTRATION: "1" });
   let lookups = 0;
-  const service = await localRouteService(config, basePin, silentLogger, {
+  const started = await localRouteService(config, basePin, silentLogger, {
     lookup: async () => { lookups++; return ok(none()); }, openProvider: () => provider,
   });
-  assert.ok(service);
+  assert(started.kind === "ok" && started.value.kind === "some");
+  const service = started.value.value;
   t.after(() => service.stop());
   const { factory, executor } = manifest.contracts;
   const request = { chainId: manifest.chainId, factory, executor, token: clanker };

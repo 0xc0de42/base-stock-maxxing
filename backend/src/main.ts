@@ -30,7 +30,9 @@ async function start(config: BackendEnv, logger: Logger): Promise<Result<Service
   const { createCatalogServer } = await import("./http/server.js");
   const { startIndexedCatalog } = await import("./catalog/runtime.js");
   const maintenance = config.APP_ENV === "stage" ? stageMaintenance() : undefined;
-  const index = await startIndexedCatalog(config, pin, logger, { from: configuredIndexStart(config), maintenance });
+  const indexed = await startIndexedCatalog(config, pin, logger, { from: configuredIndexStart(config), maintenance });
+  if (indexed.kind === "error") return indexed;
+  const index = indexed.value.kind === "some" ? indexed.value.value : undefined;
   const server = createCatalogServer(config, pin, logger, {
     index,
     ready: async () => (current ? !!(await current()) : (await verifyRuntime(config, pin)).kind === "ok"),

@@ -1250,6 +1250,13 @@
     },
     {
       "file": "deployment-selection.test",
+      "name": "a failed read of registered routes or of a block is a retry, and its cause is logged",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "deployment-selection.test",
       "name": "a pin file that changes after start fails the health check, because the readers keep the pin from startup",
       "nesting": 0,
       "skip": false,
@@ -1286,6 +1293,13 @@
     {
       "file": "deployment-selection.test",
       "name": "Next and catalog reject different embedded and sibling indexes, including same-factory wiring changes",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "deployment-selection.test",
+      "name": "route registration refuses a deployment or fork it can't verify with a code, and closes its RPC client",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -2077,6 +2091,13 @@
     {
       "file": "standalone-http.test",
       "name": "standalone HTTP serves health, validates query and preserves partial/error protocol",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "standalone-http.test",
+      "name": "the launch index is absent without its file and refuses a wrong setup with a code",
       "nesting": 0,
       "skip": false,
       "todo": false

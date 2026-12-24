@@ -1,13 +1,23 @@
 import { AbiCoder, Contract, JsonRpcProvider, isError, keccak256 } from "ethers";
 import { z } from "zod";
-import { addressSchema, err, ok, type Option, type RouteRequest, type RouteStatus } from "@fusion/catalog-contracts";
+import {
+  addressSchema,
+  err,
+  none,
+  ok,
+  some,
+  type Option,
+  type Result,
+  type RouteRequest,
+  type RouteStatus,
+} from "@fusion/catalog-contracts";
 import { INDEX_FACTORY_ABI, ROUTE_TUPLE } from "../../../../packages/fusion-read/src/indexAbi";
 import { encodeExecutionRoute } from "../../../../packages/fusion-read/src/executionRoutes";
 import { StrategyWiringError, verifyStrategyWiring } from "../../../../packages/fusion-read/src/strategyWiring";
 import type { BasePin } from "../../../../packages/fusion-read/src/baseFork";
 import type { BlockRef } from "../../../../packages/fusion-read/src/types";
 import { matchesStrategyInstance, isStrategyEndpoint } from "../../assets/indexedFork";
-import { loadDepositDeployment } from "../../assets/deployment";
+import { loadDepositDeployment, type DeploymentError } from "../../assets/deployment";
 import { ANVIL_CHAIN_ID, BASE_CHAIN_ID } from "../../config/constants";
 import type { BackendEnv } from "../../config/env";
 import type { Logger } from "../../config/logger";
@@ -32,47 +42,65 @@ type Lookup = (address: string) => Promise<IndexResult<Option<ClankerLaunch>>>;
 const connect = (url: string, pollingInterval: number) =>
   new JsonRpcProvider(url, undefined, { cacheTimeout: -1, pollingInterval });
 
-export function localRpcEndpoint(input: string): string | undefined {
-  try {
-    const url = new URL(input);
-    return url.href === `http://127.0.0.1:${url.port}/` && url.port ? url.href : undefined;
-  } catch {
-    return undefined;
-  }
+/** Why route registration can't start. The start of the process fails with this code. */
+export type RouteStartError =
+  | DeploymentError["code"]
+  | "ROUTE_RPC_NOT_LOCAL"
+  | "ROUTE_RPC_NOT_STRATEGY"
+  | "ROUTE_DEPLOYMENT_UNSUPPORTED"
+  | "ROUTE_FORK_MISMATCH"
+  | "ROUTE_DEPLOYMENT_BLOCK_MISSING"
+  | "ROUTE_DEPLOYMENT_UNVERIFIED";
+
+export interface RouteService {
+  /** The factory whose routes this service registers, in lowercase. */
+  deploymentId: string;
+  reads: RouteReads;
+  check(request: RouteRequest): Promise<RouteStatus>;
+  /** Waits for the open checks and for `draining`, then closes the RPC client. */
+  stop(draining?: Promise<void>): Promise<void>;
 }
 
-/** Only the explicitly enabled local Anvil demo may register a policy-checked path.
+function localRpcEndpoint(input: string): Option<string> {
+  if (!URL.canParse(input)) return none();
+  const { href, port } = new URL(input);
+  return port && href === `http://127.0.0.1:${port}/` ? some(href) : none();
+}
+
+/** Only the explicitly enabled local Anvil demo may register a policy-checked path; otherwise there is no service.
  * No transaction bytes, pool choices or account identifiers come from the HTTP request. */
 export async function localRouteService(
   config: BackendEnv,
   pin: BasePin,
   logger: Logger,
   { lookup, openProvider = connect }: { lookup: Lookup; openProvider?: typeof connect },
-) {
-  if (config.FUSION_LOCAL_ROUTE_REGISTRATION !== "1") return;
-  const url = localRpcEndpoint(config.RPC_URL);
+): Promise<Result<Option<RouteService>, RouteStartError>> {
+  if (config.FUSION_LOCAL_ROUTE_REGISTRATION !== "1") return ok(none());
+  const endpoint = localRpcEndpoint(config.RPC_URL);
+  if (endpoint.kind === "none") return err("ROUTE_RPC_NOT_LOCAL");
   const loaded = await loadDepositDeployment(config, pin);
-  if (
-    !url ||
-    loaded.kind === "error" ||
-    loaded.value.issuanceModel !== "clanker-vault" ||
-    loaded.value.routePolicyVersion !== 1
-  )
-    throw new Error("Expected an indexed local vault deployment and loopback RPC.");
+  if (loaded.kind === "error") return err(loaded.error.code);
   const manifest = loaded.value;
-  if (manifest.executionVersion === 6 && !isStrategyEndpoint(url, config))
-    throw new Error("Expected the isolated browser fork for strategy route registration.");
+  if (manifest.issuanceModel !== "clanker-vault" || manifest.routePolicyVersion !== 1)
+    return err("ROUTE_DEPLOYMENT_UNSUPPORTED");
+  if (manifest.executionVersion === 6 && !isStrategyEndpoint(endpoint.value, config))
+    return err("ROUTE_RPC_NOT_STRATEGY");
   const { factory, executor, implementation } = manifest.contracts;
-  const provider = openProvider(url, config.ROUTE_POLL_INTERVAL_MS);
+  const provider = openProvider(endpoint.value, config.ROUTE_POLL_INTERVAL_MS);
+  function refuse(code: RouteStartError) {
+    provider.destroy();
+    return err(code);
+  }
   const registry = new Contract(factory, INDEX_FACTORY_ABI, provider);
   const routes = new Contract(executor, policyAbi, provider);
   const signer = await provider.getSigner(16);
-  const fork = nodeInfo.parse(await provider.send("anvil_nodeInfo", [])).forkConfig;
+  const node = nodeInfo.safeParse(await provider.send("anvil_nodeInfo", []));
+  if (!node.success) return refuse("ROUTE_FORK_MISMATCH");
+  const fork = node.data.forkConfig;
   const origin = await provider.getBlock(fork.forkBlockNumber);
-  if (fork.forkBlockNumber !== pin.blockNumber || origin?.hash !== pin.blockHash)
-    throw new Error("Unexpected Base fork pin.");
+  if (fork.forkBlockNumber !== pin.blockNumber || origin?.hash !== pin.blockHash) return refuse("ROUTE_FORK_MISMATCH");
   const pinned = await provider.getBlock(manifest.deploymentBlock);
-  if (!pinned?.hash) throw new Error("Missing vault deployment block.");
+  if (!pinned?.hash) return refuse("ROUTE_DEPLOYMENT_BLOCK_MISSING");
   const pending = new Map<string, Promise<RouteStatus>>();
   const failed = new Map<string, { until: number; status: RouteStatus }>();
   let stopped = false;
@@ -154,6 +182,10 @@ export async function localRouteService(
       return err(retry);
     }
   }
+  function readFailed(read: "registered" | "onChain", error: unknown) {
+    logger.warn("catalog.route.read.failed", { read, error });
+    return err(retry);
+  }
   let checking: ReturnType<typeof head> | undefined;
   const reads: RouteReads = {
     forkBlock: fork.forkBlockNumber,
@@ -168,15 +200,15 @@ export async function localRouteService(
           toBlock: block.number,
         });
         return ok(new Set(logs.map((log) => "0x" + log.topics[1].slice(-40).toLowerCase())));
-      } catch {
-        return err(retry);
+      } catch (error) {
+        return readFailed("registered", error);
       }
     },
     async onChain(block) {
       try {
         return ok((await provider.getBlock(block.number))?.hash === block.hash);
-      } catch {
-        return err(retry);
+      } catch (error) {
+        return readFailed("onChain", error);
       }
     },
     head: () =>
@@ -185,10 +217,7 @@ export async function localRouteService(
       })),
     probe,
   };
-  if ((await reads.head()).kind === "error") {
-    provider.destroy();
-    throw new Error("Invalid local route deployment.");
-  }
+  if ((await reads.head()).kind === "error") return refuse("ROUTE_DEPLOYMENT_UNVERIFIED");
   async function verify(token: string, block: BlockRef, submitting: () => void): Promise<RouteStatus> {
     const kind: unknown = await routes.assetKind(token, { blockTag: block.number });
     if (kind === 1n) {
@@ -250,10 +279,10 @@ export async function localRouteService(
     return submit;
   }
 
-  return {
+  const service: RouteService = {
     deploymentId: factory.toLowerCase(),
     reads,
-    async check(request: RouteRequest): Promise<RouteStatus> {
+    async check(request) {
       if (
         stopped ||
         request.chainId !== ANVIL_CHAIN_ID ||
@@ -297,10 +326,11 @@ export async function localRouteService(
       }
       return status;
     },
-    async stop(draining?: Promise<void>) {
+    async stop(draining) {
       stopped = true;
       await Promise.allSettled([...pending.values(), checking, draining]);
       provider.destroy();
     },
   };
+  return ok(some(service));
 }

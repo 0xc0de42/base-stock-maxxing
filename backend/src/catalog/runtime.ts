@@ -3,7 +3,16 @@ import { localRpc } from "../../../packages/fusion-read/src/runtimeConfig";
 import type { BasePin } from "../../../packages/fusion-read/src/baseFork";
 import type { BackendEnv } from "../config/env";
 import type { Logger } from "../config/logger";
-import { none, type Option, type RouteRequest, type RouteStatus } from "@fusion/catalog-contracts";
+import {
+  err,
+  none,
+  ok,
+  some,
+  type Option,
+  type Result,
+  type RouteRequest,
+  type RouteStatus,
+} from "@fusion/catalog-contracts";
 import {
   baseRpc,
   openClankerIndex,
@@ -12,10 +21,10 @@ import {
   type ClankerReader,
   type IndexError,
 } from "./indexer";
-import { indexStartBlock } from "./indexer/startBlock";
+import { indexStartBlock, type IndexStartError } from "./indexer/startBlock";
 import { approvedLaunches, startApprovedIngestion } from "./approvedLaunches";
 import { priorityLaunches, providerPageRotation } from "./priorityLaunches";
-import { localRouteService } from "./trading-routes/service";
+import { localRouteService, type RouteService, type RouteStartError } from "./trading-routes/service";
 import { approvedRoutes, savedPasses } from "./trading-routes/approvedRoutes";
 import { startRouteSweep, type RouteCandidates } from "./trading-routes/sweep";
 
@@ -29,26 +38,30 @@ export interface IndexedCatalog {
   stop(): Promise<void>;
 }
 
-/** Source-chain evidence is scoped to the verified fork pin. */
+/** Why the launch index can't start. The start of the process fails with this code. */
+type CatalogStartError = "RPC_URL_INVALID" | IndexStartError["code"] | "INDEX_OPEN_FAILED" | RouteStartError;
+
+/** Source-chain evidence is scoped to the verified fork pin. Without an index file there is no launch index. */
 export async function startIndexedCatalog(
   config: BackendEnv,
   pin: BasePin,
   logger: Logger,
   { from, maintenance }: { from: Option<number>; maintenance?: StageMaintenance },
-): Promise<IndexedCatalog | undefined> {
+): Promise<Result<Option<IndexedCatalog>, CatalogStartError>> {
   const path = config.CLANKER_INDEX_FILE;
-  if (!path) return;
-  if (!localRpc(config.RPC_URL)) throw new Error("RPC_URL is required for launch indexing.");
+  if (!path) return ok(none());
+  if (!localRpc(config.RPC_URL)) return err("RPC_URL_INVALID");
   const rpc = baseRpc(config, pin);
-  // Preflight reports a stable code for an out-of-range setting before this point.
   const start = indexStartBlock(from, pin.blockNumber);
-  if (start.kind === "error") throw new Error("CATALOG_INDEX_FROM_BLOCK is outside the indexed range.");
+  if (start.kind === "error") return err(start.error.code);
   const approved = approvedLaunches(pin.blockNumber);
   const result = openClankerIndex(path === ":memory:" ? path : path + "." + pin.blockHash, start.value, approved);
-  if (result.kind === "error") throw new Error("Could not open the Clanker launch index.");
+  if (result.kind === "error") return err("INDEX_OPEN_FAILED");
   const index = result.value;
   const priority = priorityLaunches(index, rpc);
-  const routes = await localRouteService(config, pin, logger, { lookup: priority.exact });
+  const registration = await localRouteService(config, pin, logger, { lookup: priority.exact });
+  if (registration.kind === "error") return registration;
+  const routes = registration.value.kind === "some" ? registration.value.value : undefined;
   const errors = new Map<string, number>();
   function report(error: IndexError, source = "priority") {
     const key = source + ":" + error.code;
@@ -61,7 +74,7 @@ export async function startIndexedCatalog(
   const worker = startClankerWorker(index, rpc, (error) => report(error, "history"), maintenance);
   const ingestion = startApprovedIngestion(index, rpc, approved, (error) => report(error, "approved"), maintenance);
   const pairs = startPairBackfill(index, rpc, (error) => report(error, "pairs"), maintenance);
-  async function startSweep(service: NonNullable<typeof routes>) {
+  async function startSweep(service: RouteService) {
     const onError = (error: IndexError) => report(error, "routes");
     const store = index.routePasses(service.deploymentId);
     const saved = await savedPasses(store, service.reads.onChain);
@@ -116,7 +129,7 @@ export async function startIndexedCatalog(
   }
   if (maintenance) schedule(25_000);
   else run();
-  return {
+  const catalog: IndexedCatalog = {
     reader: index.reader,
     async eligibleRoutes(deploymentId, hints) {
       return sweep && (deploymentId === undefined || routes?.deploymentId === deploymentId)
@@ -151,4 +164,5 @@ export async function startIndexedCatalog(
       if (closed.kind === "error") report(closed.error);
     },
   };
+  return ok(some(catalog));
 }
