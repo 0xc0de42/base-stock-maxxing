@@ -58,6 +58,7 @@ block through the fork pin. A non-integer stops the backend with
 `INVALID_SETTING CATALOG_INDEX_FROM_BLOCK`. A block before the earliest
 deployment stops it with `INDEX_START_BELOW_DEPLOYMENTS CATALOG_INDEX_FROM_BLOCK`,
 and a block after the pin stops it with `INDEX_START_ABOVE_PIN CATALOG_INDEX_FROM_BLOCK`.
+The local indexed preset passes the shell's value to the backend, or leaves it unset.
 The [validated bound](../../backend/src/catalog/indexer/startBlock.ts) is passed to
 `openClankerIndex`:
 
