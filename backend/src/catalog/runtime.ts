@@ -4,8 +4,10 @@ import {indexedFork} from "../assets/indexedFork";
 import { none, type Option, type RouteRequest, type RouteStatus } from "@fusion/catalog-contracts";
 import { openClankerIndex, startClankerWorker, type ClankerReader, type IndexError } from "./indexer";
 import { indexStartBlock } from "./indexer/startBlock";
+import { approvedLaunches, startApprovedIngestion } from "./approvedLaunches";
 import { priorityLaunches, providerPageRotation } from "./priorityLaunches";
 import { localRouteService } from "./trading-routes/service";
+import { approvedRoutes, savedPasses } from "./trading-routes/approvedRoutes";
 import { startRouteSweep, type RouteCandidates } from "./trading-routes/sweep";
 
 export interface IndexedCatalog {
@@ -28,7 +30,8 @@ export async function startIndexedCatalog(env: NodeJS.ProcessEnv, indexFrom: Opt
   // Preflight reports a stable code for an out-of-range setting before this point.
   const start = indexStartBlock(indexFrom, indexedFork.number);
   if (start.kind === "error") throw new Error("CATALOG_INDEX_FROM_BLOCK is outside the indexed range.");
-  const result = openClankerIndex(path === ":memory:" ? path : path+"."+indexedFork.hash, start.value);
+  const approved = approvedLaunches();
+  const result = openClankerIndex(path === ":memory:" ? path : path+"."+indexedFork.hash, start.value, approved);
   if (result.kind === "error") throw new Error("Could not open the Clanker launch index.");
   const index = result.value;
   const priority = priorityLaunches(index, rpc);
@@ -42,7 +45,16 @@ export async function startIndexedCatalog(env: NodeJS.ProcessEnv, indexFrom: Opt
     console.warn("catalog.index.retry", error.code, source);
   }
   const worker = startClankerWorker(index, rpc, error => report(error, "history"), indexedFork.number, maintenance);
-  const sweep = routes && startRouteSweep(index.reader, routes.reads, error => report(error, "routes"), maintenance);
+  const ingestion = startApprovedIngestion(index, rpc, approved, error => report(error, "approved"), maintenance);
+  async function startSweep(service: NonNullable<typeof routes>) {
+    const onError = (error: IndexError) => report(error, "routes");
+    const store = index.routePasses(service.deploymentId);
+    const saved = await savedPasses(store, service.reads.onChain);
+    if (saved.kind === "error") onError(saved.error);
+    return startRouteSweep(index.reader, service.reads, onError, maintenance,
+      approvedRoutes(approved.map(launch => launch.token), saved.kind === "ok" ? saved.value : [], store, onError));
+  }
+  const sweep = routes && await startSweep(routes);
   let stopped = false;
   let timer: NodeJS.Timeout | undefined;
   let active: Promise<void> = Promise.resolve();
@@ -94,7 +106,7 @@ export async function startIndexedCatalog(env: NodeJS.ProcessEnv, indexFrom: Opt
     async stop() {
       stopped = true;
       clearTimeout(timer);
-      await Promise.all([worker.stop(), active, routes?.stop(sweep?.stop())]);
+      await Promise.all([worker.stop(), ingestion.stop(), active, routes?.stop(sweep?.stop())]);
       await priority.drain();
       const closed = index.close();
       if (closed.kind === "error") report(closed.error);

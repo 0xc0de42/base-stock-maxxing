@@ -135,6 +135,10 @@ export async function localRouteService(env: NodeJS.ProcessEnv, lookup: Lookup, 
         return ok(new Set(logs.map(log => "0x" + log.topics[1].slice(-40).toLowerCase())));
       } catch { return err(retry); }
     },
+    async onChain(block) {
+      try { return ok((await provider.getBlock(block.number))?.hash === block.hash); }
+      catch { return err(retry); }
+    },
     head: () => checking ??= head().finally(() => { checking = undefined; }),
     probe,
   };
