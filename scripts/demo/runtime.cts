@@ -8,6 +8,7 @@ import { baseFork, parseBasePin } from "../../packages/fusion-read/src/baseFork"
 import { finalizedPin, prepareFork, replayPin } from "./fork-lifecycle.cts";
 import { integer, scenario } from "./settings.cts";
 import {anvilSettings,cacheHome} from "./anvil-settings.cts";
+import { trimTraces } from "./chain-state.cts";
 import {localRpc} from "../../packages/fusion-read/src/runtimeConfig";
 function rpcUrl() {
   if (!localRpc(process.env.RPC_URL)) throw new Error("RPC_URL_INVALID");
@@ -142,6 +143,11 @@ async function main() {
         throw new Error(
           "Existing random-account demo: use a new project/directory for the public-account preset.",
         );
+      if (fs.existsSync(state)) {
+        const trimmed = trimTraces(state);
+        if (trimmed.kind === "error") throw new Error(trimmed.error.code);
+        console.log(JSON.stringify({ check: "chain-state", status: "trimmed", ...trimmed.value }));
+      }
       console.log(
         `Starting local chain ${fork.chainId} from Base block ${fork.blockNumber}; RPC port ${settings.DEMO_RPC_PORT}.`,
       );

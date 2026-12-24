@@ -5,7 +5,7 @@ import { err, ok } from "../../packages/catalog-contracts/src/result.js";
 import { fixture } from "../ci/staging-fixture.mjs";
 import { appendBatch, populateBatch, recoverRelease, type Host } from "../../scripts/deploy/staging-release.mjs";
 
-function recorder(job: (body: string) => ReturnType<Host>, lastCompleted: Awaited<ReturnType<Host>> = ok('{"sha":null}\n')) {
+function recorder(job: (body: string) => ReturnType<Host>, lastCompleted: Awaited<ReturnType<Host>> = ok('{"sha":null,"historyBounded":true}\n')) {
   const operations: Array<{ operation: string; body: string }> = [];
   const host: Host = async (body, operation) => {
     operations.push({ operation, body });
@@ -84,7 +84,7 @@ test("a completed batch passes its step", async t => {
 });
 
 const since = "a".repeat(40);
-const lastCompleted = ok(JSON.stringify({ sha: since }) + "\n");
+const lastCompleted = ok(JSON.stringify({ sha: since, historyBounded: true }) + "\n");
 
 test("a release without contract or demo changes skips the batch, says why and passes", async t => {
   const lines = captureLog(t);
@@ -108,7 +108,7 @@ test("a contract or demo change since the last completed batch runs one, and onl
   for (const [completed, comparison, expected] of [
     [lastCompleted, ok(["frontend/src/app.tsx", "scripts/demo/showcase.ts"]),
       { reason: "DEMO_CHANGED", since, changedFiles: 1, examples: ["scripts/demo/showcase.ts"] }],
-    [ok('{"sha":null}\n'), ok([]), { reason: "NO_COMPLETED_BATCH" }],
+    [ok('{"sha":null,"historyBounded":true}\n'), ok([]), { reason: "NO_COMPLETED_BATCH" }],
     [unavailable, ok([]), { reason: "COMPLETED_BATCH_UNREADABLE", code: "DEPLOY_COMMAND_FAILED" }],
     [ok("not json"), ok([]), { reason: "COMPLETED_BATCH_UNREADABLE", code: "COMPLETED_BATCH_INVALID" }],
     [lastCompleted, unavailable, { reason: "COMMITS_NOT_COMPARABLE", since, code: "DEPLOY_COMMAND_FAILED" }],
@@ -119,6 +119,18 @@ test("a contract or demo change since the last completed batch runs one, and onl
     assert.deepEqual(await appendBatch(host, plan, compare), ok(undefined));
     assert.deepEqual(JSON.parse(lines[0]), { check: "staging-populate", status: "running", sourceSha: plan.sourceSha, ...expected });
     assert.deepEqual(operations.map(item => item.operation), batchOperations);
+  }
+});
+
+test("no batch runs on an Anvil without a history limit, whatever changed", async t => {
+  const lines = captureLog(t);
+  for (const sha of [null, since]) {
+    lines.length = 0;
+    const { host, operations } = recorder(async () => assert.fail("no batch may run"), ok(JSON.stringify({ sha, historyBounded: false }) + "\n"));
+    assert.deepEqual(await appendBatch(host, plan, async () => ok(["scripts/demo/showcase.ts"])), ok(undefined));
+    assert.deepEqual(operations.map(item => item.operation), ["last-completed-batch"], "a skip takes no lease");
+    assert.equal(JSON.parse(lines[0]).reason, "ANVIL_HISTORY_UNBOUNDED");
+    assert.match(lines[1], /^::warning title=Demo batch skipped::/);
   }
 });
 

@@ -73,7 +73,7 @@ function journals(digit: string, end: number, endHash = hash(end)) {
 }
 
 /** Runs the host program against real journals and a loopback chain whose block n has hash(n). */
-async function lastCompleted(saved: readonly (BatchJournal | { sha: string; raw: string })[], broken = false) {
+async function lastCompleted(saved: readonly (BatchJournal | { sha: string; raw: string })[], broken = false, limit = "128") {
   const root = mkdtempSync(path.join(tmpdir(), "batch-journals-"));
   const server = createServer((request, response) => {
     let text = "";
@@ -92,11 +92,12 @@ async function lastCompleted(saved: readonly (BatchJournal | { sha: string; raw:
     const address = server.address();
     assert(address && typeof address === "object");
     const source = completedBatchSource(path.join(root, "batches"), `http://127.0.0.1:${address.port}`);
-    const { stdout } = await promisify(execFile)(process.execPath, ["--input-type=commonjs", "-e", source], { timeout: 20_000 });
+    const { stdout } = await promisify(execFile)(process.execPath, ["--input-type=commonjs", "-e", source],
+      { timeout: 20_000, env: { ...process.env, ANVIL_PRUNE_HISTORY: limit } });
     return parseCompletedBatch(stdout);
   } finally { server.close(); rmSync(root, { recursive: true, force: true }); }
 }
-const found = (digit: string) => ({ kind: "ok", value: { kind: "some", value: digit.repeat(40) } });
+const found = (digit: string) => ({ kind: "ok", value: { completed: { kind: "some", value: digit.repeat(40) }, historyBounded: true } });
 
 test("the last completed batch is the newest one this fork still contains", async () => {
   const older = journals("a", 100).complete, newer = journals("b", 200).complete;
@@ -109,9 +110,11 @@ test("the last completed batch is the newest one this fork still contains", asyn
 });
 
 test("no completed batch is an answer, while an unreadable chain or output is an error", async () => {
-  assert.deepEqual(await lastCompleted([]), { kind: "ok", value: { kind: "none" } });
-  assert.deepEqual(await lastCompleted([journals("a", 100).interrupted]), { kind: "ok", value: { kind: "none" } });
+  const nothing = { kind: "ok", value: { completed: { kind: "none" }, historyBounded: true } };
+  assert.deepEqual(await lastCompleted([]), nothing);
+  assert.deepEqual(await lastCompleted([journals("a", 100).interrupted]), nothing);
+  assert.deepEqual(await lastCompleted([], false, ""), { kind: "ok", value: { completed: { kind: "none" }, historyBounded: false } });
   await assert.rejects(lastCompleted([journals("a", 100).complete], true));
-  for (const text of ["", "null", "{}", '{"sha":"main"}', '{"sha":null,"extra":1}'])
+  for (const text of ["", "null", "{}", '{"sha":null}', '{"sha":"main","historyBounded":true}', '{"sha":null,"historyBounded":true,"extra":1}'])
     assert.deepEqual(parseCompletedBatch(text), { kind: "error", error: { code: "COMPLETED_BATCH_INVALID" } });
 });

@@ -235,10 +235,12 @@ async function changedFiles(base: string, head: string, repository = "."): Promi
 /** Compares with the last completed batch, not the previous release, so a skipped or failed batch never hides a needed one. */
 async function decideBatch(host: Host, plan: Handoff, compare: typeof changedFiles): Promise<BatchDecision> {
   const output = await host(completedBatchBody(plan.before.containers.anvil.id), "last-completed-batch");
-  const completed = output.kind === "error" ? output : parseCompletedBatch(output.value);
-  if (completed.kind === "error") return { kind: "run", reason: "COMPLETED_BATCH_UNREADABLE", code: completed.error.code };
-  if (completed.value.kind === "none") return { kind: "run", reason: "NO_COMPLETED_BATCH" };
-  const since = completed.value.value;
+  const state = output.kind === "error" ? output : parseCompletedBatch(output.value);
+  if (state.kind === "error") return { kind: "run", reason: "COMPLETED_BATCH_UNREADABLE", code: state.error.code };
+  if (!state.value.historyBounded) return { kind: "skip", reason: "ANVIL_HISTORY_UNBOUNDED" };
+  const { completed } = state.value;
+  if (completed.kind === "none") return { kind: "run", reason: "NO_COMPLETED_BATCH" };
+  const since = completed.value;
   const files = await compare(since, plan.sourceSha);
   if (files.kind === "error") return { kind: "run", reason: "COMMITS_NOT_COMPARABLE", since, code: files.error.code };
   const changes = batchChanges(files.value);
@@ -248,10 +250,13 @@ async function decideBatch(host: Host, plan: Handoff, compare: typeof changedFil
 
 /** The batch step's result: an error fails the workflow, while the committed release stays deployed. */
 async function appendBatch(host: Host, plan: Handoff, compare = changedFiles): Promise<Result<void, DeployError>> {
-  const { kind, ...decision } = await decideBatch(host, plan, compare);
+  const verdict = await decideBatch(host, plan, compare);
+  const { kind, ...decision } = verdict;
   console.log(JSON.stringify({ check: "staging-populate", status: kind === "skip" ? "skipped" : "running", sourceSha: plan.sourceSha, ...decision }));
-  if (kind === "skip") {
-    console.log("::notice title=Demo batch skipped::Contracts and demo code are unchanged since the last completed batch.");
+  if (verdict.kind === "skip") {
+    console.log(verdict.reason === "DEMO_UNCHANGED"
+      ? "::notice title=Demo batch skipped::Contracts and demo code are unchanged since the last completed batch."
+      : "::warning title=Demo batch skipped::Anvil still runs without a history limit. Run the workflow Restart staging Anvil with reason version, then rerun this one.");
     return ok(undefined);
   }
   let batch: Result<BatchOutcome, DeployError>;
