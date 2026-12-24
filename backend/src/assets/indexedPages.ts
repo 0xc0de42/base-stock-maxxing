@@ -35,6 +35,9 @@ export interface IndexedPages {
   anchor(addresses: string[]): Read<number>;
 }
 
+/** A listed stock that this deployment's executor can't trade. */
+export const blockedStock = (row: AssetRow) =>
+  row.classification === "stock-token" && row.capabilities.status === "unavailable";
 const key = (row: AssetRow) => row.identity.address.toLowerCase();
 const digest = (data: unknown) => createHash("sha256").update(JSON.stringify(data)).digest("hex");
 function indexUnavailable(sources: AssetSourceHealth[]): AssetLoadError {
@@ -154,7 +157,9 @@ function matches(row: AssetRow, needle: string): boolean {
  * belong to the pinned launch query, regardless of the number of launches. */
 function interleaved(rows: AssetRow[], indexed: number, preferred: AssetRow[]): Slot[] {
   const fusion = rows.filter((row) => row.provenance.includes("fusion"));
-  const stocks = rows.filter((row) => !row.provenance.includes("fusion") && row.provenance.includes("stocks"));
+  const listed = rows.filter((row) => !row.provenance.includes("fusion") && row.provenance.includes("stocks"));
+  const stocks = listed.filter((row) => !blockedStock(row)),
+    blocked = listed.filter(blockedStock);
   const extra = rows.filter((row) => !row.provenance.includes("fusion") && !row.provenance.includes("stocks"));
   const clanker = preferred.length + indexed + extra.length;
   const round = (i: number) => Math.min(i, fusion.length) + Math.min(i, clanker) + Math.min(i, stocks.length);
@@ -166,6 +171,7 @@ function interleaved(rows: AssetRow[], indexed: number, preferred: AssetRow[]): 
       return { row, position: round(rank) + Number(rank < fusion.length) };
     }),
     ...stocks.map((row, i) => ({ row, position: round(i) + Number(i < fusion.length) + Number(i < clanker) })),
+    ...blocked.map((row, i) => ({ row, position: fusion.length + clanker + stocks.length + i })),
   ].sort((a, b) => a.position - b.position);
 }
 
@@ -189,8 +195,9 @@ function localSlots(
   for (const row of rows) {
     const token = key(row),
       position = positions?.get(token);
-    const rank =
-      view.query.sort === "name"
+    const rank = blockedStock(row)
+      ? ok(indexed)
+      : view.query.sort === "name"
         ? reader.beforeName(filter, row.metadata.name, token)
         : position
           ? reader.beforePosition(filter, { ...position, token })

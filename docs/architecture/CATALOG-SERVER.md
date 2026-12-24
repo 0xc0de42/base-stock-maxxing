@@ -115,6 +115,7 @@ the cause is logged:
 | `catalog.origin.failed` | The check that the RPC still serves the same fork | Every source is unavailable until a check passes |
 | `catalog.validation.failed` | The check that cached rows belong to canonical blocks | The rows count as not verified |
 | `catalog.approved.failed` | The read of approved Clanker assets | Those assets are left out |
+| `catalog.stocks.failed` | The read of which stocks the deployed executor accepts | No stock is ruled out. The check before launch still decides |
 | `catalog.fusion.failed` | The read of a factory's registry or indexes | The Fusion source is stale or unavailable. If only an earlier factory failed, its indexes are left out |
 | `catalog.fusion.partial` | One or more index reads or prices in a valuation, with a `count` and the first `vault` and error | An index that can't be read is left out. One without a quantity or price has a partial value |
 | `catalog.history.failed` | The read of an index's trades and past values, from the RPC or the history database | The indexes have no history, volume or returns in this answer |

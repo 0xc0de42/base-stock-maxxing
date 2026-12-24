@@ -134,13 +134,32 @@ test("v2 Trending keeps Clanker ranks and alternates unique cStocks in ticker or
   assert.deepEqual(await search(address(81)), [stocks[0]]);
   const stocksQuery = assetDestinationQuery(scope, "stocks");
   assert.deepEqual((await first(service, { ...stocksQuery, sort: "interleaved-discovery" })).pages[0].rows, [stocks[3], stocks[1], stocks[2], stocks[0]]);
-  assert.deepEqual((await first(service, stocksQuery)).pages[0].rows, stocks);
+  assert.deepEqual((await first(service, stocksQuery)).pages[0].rows, [stocks[3], stocks[1], stocks[2], stocks[0]]);
 
   current.rows.reverse();
   assert.equal((await check(service, snapshot, [address(81)])).status, "unchanged");
   current.rows.push(row(85, "stocks"));
   current.dataRevision = "more-stocks";
   assert.equal((await check(service, snapshot, [address(81)])).status, "replacement");
+});
+
+test("stocks that can't be bought follow everything else, by symbol, in every list and order", async () => {
+  const symbols = ["ZZZc", "BBBc", "YYYc", "AAAc"];
+  const stocks = symbols.map((symbol, i) => {
+    const stock = row(80 + i, "stocks");
+    stock.metadata.symbol = symbol;
+    if (i > 1) stock.capabilities = { status: "unavailable", deploymentId: "base", reason: "route-unavailable" };
+    return stock;
+  });
+  const tokens = [row(1), row(2), row(3), row(4)];
+  const service = createAssetLoadServiceV2(async () => ok(data([...stocks].reverse().concat(tokens, row(91, "fusion")))), { logger: silentLogger });
+  const listed = async (query: AssetLoadQuery) => (await first(service, query)).pages[0].rows.map(r => r.metadata.symbol);
+  const stocksQuery = assetDestinationQuery(scope, "stocks"), mixed = assetDestinationQuery(scope, "all");
+  for (const sort of ["name", "newest", "interleaved-discovery"] as const) {
+    assert.deepEqual(await listed({ ...stocksQuery, sort }), ["BBBc", "ZZZc", "AAAc", "YYYc"]);
+    assert.deepEqual((await listed({ ...mixed, sort })).slice(-2), ["AAAc", "YYYc"]);
+  }
+  assert.deepEqual(await listed(assetDestinationQuery(scope, "trending")), ["C", "BBBc", "C", "ZZZc", "C", "C", "AAAc", "YYYc"]);
 });
 
 test("v2 Trending preserves available results and reports incomplete coverage when either source fails", async () => {
