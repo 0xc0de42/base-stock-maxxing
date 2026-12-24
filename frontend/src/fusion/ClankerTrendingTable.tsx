@@ -116,7 +116,9 @@ export function ClankerTrendingTable({ assets, selected, toggle, full, loading, 
 }) {
   const root = useRef<HTMLDivElement>(null), end = useRef<HTMLTableRowElement>(null);
   useEffect(() => {
-    if (!end.current || !hasMore || loading) return;
+    if (!hasMore || loading) return;
+    // Filters can hide every loaded row, which leaves nothing to scroll: keep reading until one matches.
+    if (!end.current) { if (!error) loadMore(); return; }
     const container = root.current;
     const observer = typeof IntersectionObserver === "undefined" ? undefined : new IntersectionObserver(entries => {
       if (entries.some(entry => entry.isIntersecting)) loadMore();
@@ -182,8 +184,8 @@ export function ClankerTrendingTable({ assets, selected, toggle, full, loading, 
         </tr>;
       })}</tbody>
     </table>
-    {!rows.length && !loading && <p className="p-4 text-sm text-[#9BA19A]">{emptyLabel ?? "No matching assets in the loaded pages."}{hasMore ? " Load more candidates to continue searching." : ""}</p>}
-    {loading && <p role="status" className="p-3 text-sm">Loading catalog sources…</p>}
+    {!rows.length && !loading && !hasMore && <p className="p-4 text-sm text-[#9BA19A]">{emptyLabel ?? "No matching assets in the loaded pages."}</p>}
+    {(loading || (!rows.length && hasMore)) && <p role="status" className="p-3 text-sm">Loading catalog sources…</p>}
     {!hasMore && !loading && rows.length > 0 && <p className="p-3 text-xs text-[#9BA19A]">{incomplete || error ? "Available rows shown; catalog coverage is incomplete." : feedLabel === "selected" ? `${assets.length} matching selected assets` : `${assets.length} matching candidates in the available source coverage.`}</p>}
   </div>
   {observations && <p className="mt-2 text-xs leading-5 text-[#7C827C]">

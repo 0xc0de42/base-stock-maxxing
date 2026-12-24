@@ -345,7 +345,7 @@ try {
   await search.fill("paged");
   await expect(table.locator("tbody tr")).toHaveCount(20);
   assert.equal(requests.filter(request => request.q === "paged").length, 1, "first page makes one HTTP request");
-  await picker.getByRole("button", { name: "Load more assets", exact: true }).click();
+  await table.locator("tbody tr").last().scrollIntoViewIfNeeded();
   await expect(table.locator("tbody tr")).toHaveCount(21);
   const pageRequests = requests.filter(request => request.q === "paged");
   assert.equal(pageRequests.length, 2, "loading next page makes one additional HTTP request");

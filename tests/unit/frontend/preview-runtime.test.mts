@@ -1,106 +1,120 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildPlan, defaultForm } from "../../../frontend/src/fusion/core.ts";
-import { PREVIEW_TIME, previewSnapshot } from "../../../frontend/src/fusion/preview/fixtures.ts";
-import { createPreviewRuntime, PREVIEW_REASON, PreviewReadOnlyError } from "../../../frontend/src/fusion/preview/runtime.ts";
-import { h0Rows } from "../../../frontend/src/fusion/live/h0.ts";
-import { PREVIEW_PORTFOLIO_SCOPE } from "../../../frontend/src/fusion/preview/markets.ts";
-import { parseFusionRoute, portfolioPath } from "../../../frontend/src/fusion/shell/navigation.ts";
+import { ASSET_DESTINATIONS, assetDestinationQuery, type AssetLoadRequestV2 } from "@fusion/catalog-contracts";
+import { createAssetClient } from "../../../frontend/src/fusion/assets/client.ts";
+import { checkIndexBasketEligibility } from "../../../frontend/src/fusion/index/basketEligibility.ts";
+import { strategyCreationMatches } from "../../../frontend/src/fusion/index/client.ts";
+import { runIndexQuickBuy } from "../../../frontend/src/fusion/index/quickBuy.ts";
+import { strategyFeesComplete } from "../../../frontend/src/fusion/index/vaultFees.ts";
+import { createPreviewFetch } from "../../../frontend/src/fusion/preview/network.ts";
+import { createPreview } from "../../../frontend/src/fusion/preview/runtime.ts";
 
-test("preview loads fixed populated data without fetching or exposing a wallet provider", async context => {
-  const fetch = context.mock.method(globalThis, "fetch", async () => { throw new Error("Unexpected preview network request"); });
-  const notices: string[] = [];
-  const runtime = createPreviewRuntime(message => notices.push(message));
-  const snapshot = await runtime.backend.load();
-  assert.equal(snapshot.now, PREVIEW_TIME);
-  assert.equal(snapshot.mode, "demo");
-  assert.deepEqual(snapshot.indexes.map(index => index.symbol),
-    ["GRAD7", "WHALE5", "LEAD5", "TECH3", "FROG", "STACK", "GROW"]);
-  assert.ok(snapshot.indexes.every(index => index.nameKey !== undefined));
-  const rows = h0Rows(snapshot.live, []);
-  assert.deepEqual(rows.map(row => row.index.symbol), snapshot.indexes.map(index => index.symbol));
-  assert.ok(rows.every(row => row.market !== undefined && row.metrics.basis === "deposit-nav"
-    && row.metrics.navPerShareQuote.kind === "some" && row.metrics.backingQuote.kind === "some"));
-  assert.ok(snapshot.live?.markets.every(market => market.metadataURI === undefined
-    && market.valuation?.block.hash === snapshot.live?.block.hash));
-  assert.ok(Object.keys(snapshot.assets).length > 0);
-  assert.equal(snapshot.user, null);
-  assert.deepEqual(await createPreviewRuntime(message => notices.push(message)).backend.load(), snapshot);
-  assert.deepEqual(runtime.interaction, { kind: "readonly", reason: PREVIEW_REASON,
-    portfolioScopes: [PREVIEW_PORTFOLIO_SCOPE] });
-  assert.equal(runtime.wallet.available, false);
-  assert.equal(runtime.wallet.isConnected, false);
-  assert.equal(runtime.wallet.localWalletRpc, undefined);
-  assert.equal(runtime.liveBackend, undefined);
-  assert.equal(runtime.indexClient, undefined);
-  assert.equal(runtime.quickBuy, undefined);
-  await runtime.wallet.connect();
-  assert.deepEqual(notices, [PREVIEW_REASON]);
-  assert.equal(fetch.mock.callCount(), 0);
-});
-
-test("preview detail links accept only the explicit sample portfolio scope", async () => {
-  const runtime = createPreviewRuntime(() => {});
-  const snapshot = await runtime.backend.load();
-  const market = snapshot.live?.markets[0];
-  assert.ok(market);
-  const scopes = runtime.interaction?.portfolioScopes ?? [];
-  const parse = (chainId: number, factory: typeof market.token.address) => {
-    const url = new URL(portfolioPath(market.token.address, { chainId, factory }), "https://preview.example");
-    return parseFusionRoute(url, scopes);
+const ORIGIN = "https://preview.example";
+const NOW = 1_790_000_000;
+const setup = () => {
+  const preview = createPreview(NOW, 0);
+  const assets = createAssetClient(createPreviewFetch(preview.market, ORIGIN));
+  const scope = { chainId: 8453, deploymentId: preview.client.manifest.contracts.factory.toLowerCase() };
+  const read = async (request: AssetLoadRequestV2) => {
+    const result = await assets.read(request, new AbortController().signal);
+    assert.equal(result.kind, "ok", JSON.stringify(result));
+    return result.kind === "ok" ? result.value : assert.fail();
   };
-  const factory = PREVIEW_PORTFOLIO_SCOPE.contracts.factory;
-  assert.equal(parse(31337, factory).kind, "portfolio");
-  assert.equal(parse(8453, factory).kind, "invalid");
-  assert.equal(parse(31337, market.token.address).kind, "invalid");
-  assert.equal(runtime.liveBackend, undefined);
-  assert.equal(runtime.indexClient, undefined);
+  const vault = (symbol: string) => [...preview.market.vaults.values()].find(item => item.symbol === symbol) ?? assert.fail(symbol);
+  return { ...preview, read, assetScope: scope, vault };
+};
+const fees = { depositPercent: "2", withdrawalPercent: "2", accumulationPercent: "70", weights: [7_000, 3_000, 0, 0, 0] as const };
+const launch = { name: "My mix", symbol: "MIX", description: "", metadataURI: "data:application/json,%7B%7D", budgetUsdc: "5", slippagePercent: "1", draftId: "draft", fees };
+
+test("every launch tab and Discover start with sample rows, and scrolling reaches the last one", async () => {
+  const { read, assetScope: scope } = setup();
+  const first = await read({ version: 2, kind: "bootstrap", scope });
+  if (first.kind !== "bootstrap") return assert.fail();
+  for (const name of ASSET_DESTINATIONS) {
+    const entry = first.destinations[name];
+    assert.ok(entry.status === "ready" && (entry.snapshot.pages[0]?.rows.length ?? 0) >= 40, name);
+  }
+  const { all } = first.destinations;
+  if (all.status !== "ready") return assert.fail();
+  const seen = all.snapshot.pages.flatMap(page => page.rows.map(row => row.identity.address));
+  let cursor = all.snapshot.nextCursor;
+  while (cursor.kind === "some") {
+    const next = await read({ version: 2, kind: "continue", query: all.snapshot.query, snapshotId: all.snapshot.snapshotId, cursor: cursor.value, count: 1 });
+    if (next.kind !== "continue") return assert.fail();
+    seen.push(...next.snapshot.pages.flatMap(page => page.rows.map(row => row.identity.address)));
+    cursor = next.snapshot.nextCursor;
+  }
+  assert.deepEqual({ kind: "some", value: seen.length }, all.snapshot.total);
+  assert.equal(new Set(seen).size, seen.length);
 });
 
-test("preview snapshots isolate caller mutations and honour an aborted load", async () => {
-  const notices: string[] = [];
-  const runtime = createPreviewRuntime(message => notices.push(message));
-  const first = await runtime.backend.load();
-  const expected = previewSnapshot();
-  first.indexes.splice(0);
-  for (const key of Object.keys(first.assets)) delete first.assets[key];
-  first.now = 0;
-  assert.deepEqual(await runtime.backend.load(), expected);
-  const abort = new AbortController();
-  abort.abort();
-  await assert.rejects(runtime.backend.load(undefined, abort.signal), error => error instanceof DOMException && error.name === "AbortError");
-  assert.deepEqual(notices, []);
+test("a launch spends the reviewed amount, joins every list first and can be bought and sold out", async () => {
+  const { market, client, wallet, read, assetScope: scope, vault } = setup();
+  const account = market.account, signer = await wallet.signer(), before = market.usdc;
+  const picks = [{ address: [...market.tokens.values()][0]!.address, weight: "60" }, { address: vault("LEAD5").address, weight: "40" }];
+  for (const { address } of picks)
+    assert.equal((await checkIndexBasketEligibility(client, market.block, address, 2, new AbortController().signal)).status, "available");
+  const quote = await client.prepareCreate(account, { ...launch, picks });
+  assert.ok(strategyCreationMatches(quote, fees));
+  assert.ok(quote.nestedFees && quote.nestedFees.childTotal > 0n);
+  const evidence = await client.executeLaunch(quote, signer, () => {}, () => true);
+  assert.equal(before - market.usdc, quote.fees?.gross);
+  assert.equal(market.shares(evidence.share), quote.shares);
+  for (const name of ["discover", "fusion", "all"] as const) {
+    const listed = await read({ version: 2, kind: "query", query: assetDestinationQuery(scope, name) });
+    assert.equal(listed.kind === "query" && listed.snapshot.pages[0]?.rows[0]?.metadata.symbol, "MIX", name);
+  }
+  const buy = await client.prepareDeposit(account, evidence.share, "1000", "1");
+  assert.ok(strategyFeesComplete(buy.fees) && buy.estimatedUsdc <= buy.maxUsdc);
+  await client.execute(buy, signer);
+  const held = market.shares(evidence.share);
+  assert.equal(held, quote.shares + buy.shares);
+  const sell = await client.prepareRedeem(account, evidence.share, (Number(held / 10n ** 12n) / 1e6).toFixed(6), "1");
+  const funds = market.usdc;
+  await client.execute(sell, signer);
+  assert.equal(market.usdc - funds, sell.estimatedUsdc);
+  assert.ok(market.usdc < before, "fees make a round trip cost money");
 });
 
-test("preview refuses every portfolio mutation and wallet switch before executing a step", async () => {
-  const notices: string[] = [];
-  const runtime = createPreviewRuntime(message => notices.push(message));
-  const snapshot = await runtime.backend.load();
-  const index = snapshot.indexes[0];
-  assert.ok(index);
-  const asset = index.assets[0];
-  assert.ok(asset);
-  let steps = 0;
-  const step = () => { steps++; };
-  const form = defaultForm(snapshot);
-  const plan = buildPlan(snapshot, form);
-  const operations = [
-    () => runtime.backend.mint(index, 1n, 1n, step),
-    () => runtime.backend.redeem(index, 1n, 1n, step),
-    () => runtime.backend.poolTrade(index, "buy", 1n, 1n, step),
-    () => runtime.backend.claim(index, step),
-    () => runtime.backend.observe(index, asset, step),
-    () => runtime.backend.accumulate(index, 1n, step),
-    () => runtime.backend.retire(index, 1n, step),
-    () => runtime.backend.forward(index, step),
-    () => runtime.backend.dispatch(index, step),
-    () => runtime.backend.create(plan, form, index.token, step),
-    () => runtime.backend.mineSalt(snapshot.factory, "preview", step, () => false),
-    () => runtime.wallet.switchChain(),
-  ];
-  for (const operation of operations) await assert.rejects(operation(), PreviewReadOnlyError);
-  assert.throws(() => runtime.backend.predictToken(snapshot.factory, index.token), PreviewReadOnlyError);
-  assert.equal(steps, 0);
-  assert.deepEqual(await runtime.backend.load(), snapshot);
-  assert.deepEqual(notices, []);
+test("a quick buy passes the app's own review and receipt checks and updates the listed metrics", async () => {
+  const { market, client, wallet, read, assetScope: scope, vault } = setup();
+  const target = vault("BLEND"), query = assetDestinationQuery(scope, "discover");
+  const listed = await read({ version: 2, kind: "query", query });
+  if (listed.kind !== "query") return assert.fail();
+  const result = await runIndexQuickBuy(client, { account: market.account, token: target.address, amount: "250", slippage: "1" }, wallet.signer, () => {}, () => true, async () => "confirm");
+  assert.ok(result.kind === "ok" && result.value.received === market.shares(target.address) && result.value.spent <= 250_000_000n);
+  const { snapshot } = listed;
+  const check = await read({ version: 2, kind: "check", query, snapshotId: snapshot.snapshotId, dataRevision: snapshot.dataRevision, orderRevision: snapshot.orderRevision, addresses: [target.address] });
+  assert.ok(check.kind === "check" && check.status === "metrics" && check.rows.length === 1);
+});
+
+test("trades keep a vault's value per share for other holders and never lower it", async () => {
+  const { market, client, wallet, vault } = setup();
+  const target = vault("GRAD7"), nav = () => market.backing(target) * 10n ** 18n / target.supply, start = nav();
+  await client.execute(await client.prepareDeposit(market.account, target.address, "5000", "1"), await wallet.signer());
+  const bought = nav();
+  assert.ok(bought >= start);
+  await client.execute(await client.prepareRedeem(market.account, target.address, "100", "1"), await wallet.signer());
+  assert.ok(nav() >= bought);
+});
+
+test("amounts the wallet does not have and unknown vaults are refused", async () => {
+  const { market, client, backend, vault } = setup();
+  await assert.rejects(client.prepareDeposit(market.account, vault("GRAD7").address, "10000001", "1"), /too low/);
+  await assert.rejects(client.prepareRedeem(market.account, vault("GRAD7").address, "501", "1"), /wallet balance/);
+  const missing = await backend.loadTokenSnapshot?.({ chainId: 8453, address: market.account }, market.account);
+  assert.ok(missing?.kind === "error" && missing.error.code === "NOT_FOUND");
+  const opened = await backend.loadTokenSnapshot?.({ chainId: 8453, address: vault("GRAD7").address }, market.account);
+  assert.equal(opened?.kind === "ok" && opened.value.live?.markets[0]?.userShares, 500n * 10n ** 18n);
+});
+
+test("the preview never sends a request", async context => {
+  const network = context.mock.method(globalThis, "fetch", async () => { throw new Error("Unexpected request"); });
+  const { market, client, wallet, vault } = setup();
+  const previewFetch = createPreviewFetch(market, ORIGIN);
+  await client.execute(await client.prepareDeposit(market.account, vault("GRAD7").address, "10", "1"), await wallet.signer());
+  assert.equal(await client.provider.getBalance(market.account), market.eth);
+  await assert.rejects(client.provider.getLogs({}), /does not answer/);
+  for (const url of ["/api/rpc", "/api/config", "https://example.com/"]) await assert.rejects(previewFetch(new URL(url, ORIGIN)), TypeError);
+  assert.equal(network.mock.callCount(), 0);
 });

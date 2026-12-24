@@ -1007,7 +1007,6 @@ function CreateFlow({ ctx, onBack, pickScope, setPickScope, query, setQuery, pic
                   })}
                 </ul>}
                 {liveMode && form.picks.some(({ asset }) => ["unavailable", "error"].includes(basketEligibility[low(asset)]?.status ?? "")) && <button type="button" onClick={() => setEligibilityRefresh(value => value + 1)} className="mt-2 text-sm underline">{ui.t("launch.route.refresh")}</button>}
-                {hasMore && <button type="button" disabled={catalogBusy} onClick={loadMore} className="mt-3 border border-white/20 px-4 py-2 text-sm">Load more assets</button>}
               </div>
             </Section>
             {form.picks.length ? (

@@ -37,13 +37,6 @@ export interface QuickBuyPort {
   lastFill?: { token: Address; block: number };
 }
 export interface FusionRuntime {
-  /** Read-only hosts expose a reason before the view offers wallet or write actions. */
-  interaction?: {
-    kind: "readonly";
-    reason: string;
-    /** Valid detail-link scopes for a display-only host; these do not configure data clients. */
-    portfolioScopes?: readonly import("./assets/views").AssetDeploymentScope[];
-  };
   launchpads?: {
     selected: import("./live/types").Venue;
     options: Array<{ venue: import("./live/types").Venue; label: string; available: boolean; reason?: string }>;

@@ -96,15 +96,12 @@ interface NavItem {
 
 export function FusionView({runtime, marketScope, walletScope}: {runtime: FusionRuntime; walletScope?: string; marketScope?: { current: Scope }}) {
   const {wallet,i18n,notify,backend} = runtime;
-  const readOnlyInteraction = runtime.interaction?.kind === "readonly" ? runtime.interaction : undefined;
-  const readOnly = readOnlyInteraction !== undefined;
   const zh = (i18n.locale || "").toLowerCase().startsWith("zh");
   const t = (key: string, params?: Params) => i18n.t(key, undefined, params);
   const { location, navigate } = useFusionNavigation(walletScope);
   const nativeDeployments = runtime.liveBackend ? runtime.liveBackend.deployments ?? [runtime.liveBackend.manifest] : [];
   const indexDeployments = [runtime.indexClient, runtime.previousIndexClient, ...(runtime.previousVaultClients ?? [])].flatMap(client => client ? [client.manifest] : []);
-  // Read-only display scopes permit fixture links without configuring live clients.
-  const route = parseFusionRoute(location, [...indexDeployments, ...nativeDeployments, ...(readOnlyInteraction?.portfolioScopes ?? [])]);
+  const route = parseFusionRoute(location, [...indexDeployments, ...nativeDeployments]);
   const tab = route.kind === "launch" ? "launch" : "discover";
   const detail = route.kind === "portfolio" ? route : null;
   const tick = useNow();
@@ -195,10 +192,6 @@ export function FusionView({runtime, marketScope, walletScope}: {runtime: Fusion
   const connectionPending = useRef(false);
   const [connecting, setConnecting] = useState(false);
   const connect = async () => {
-    if (readOnlyInteraction) {
-      notify.info(readOnlyInteraction.reason);
-      return;
-    }
     if (connectionPending.current) return;
     connectionPending.current = true;
     setConnecting(true);
@@ -212,10 +205,6 @@ export function FusionView({runtime, marketScope, walletScope}: {runtime: Fusion
     }
   };
   const switchNetwork = async () => {
-    if (readOnlyInteraction) {
-      notify.info(readOnlyInteraction.reason);
-      return;
-    }
     try {
       await wallet.switchChain();
     } catch {
@@ -223,10 +212,6 @@ export function FusionView({runtime, marketScope, walletScope}: {runtime: Fusion
     }
   };
   const goTab = (next: Tab) => {
-    if (next === "launch" && readOnlyInteraction) {
-      notify.info(readOnlyInteraction.reason);
-      return;
-    }
     navigate(next === "launch" ? "/launch" : "/");
   };
   const closeDetail = () => goTab("discover");
@@ -384,7 +369,7 @@ export function FusionView({runtime, marketScope, walletScope}: {runtime: Fusion
       label: t("hero.launch"),
       short: t("nav.launch"),
       icon: Rocket,
-      disabled: readOnly || !chainReady,
+      disabled: !chainReady,
       onClick: () => goTab("launch"),
       current: tab === "launch" && !hasDetail,
     },
@@ -407,7 +392,7 @@ export function FusionView({runtime, marketScope, walletScope}: {runtime: Fusion
       icon: Wallet,
       onClick: () =>
         walletView.isConnected ? showScope("holdings") : connect(),
-      disabled: readOnly || connecting || (walletView.isConnected && !chainReady),
+      disabled: connecting || (walletView.isConnected && !chainReady),
       dot: walletView.isConnected,
     },
   ];
@@ -458,8 +443,6 @@ export function FusionView({runtime, marketScope, walletScope}: {runtime: Fusion
         ? <AssetTicker ui={ui} data={summary} open={chainReady ? row => openDetail(rowAddress(row), row.identity) : undefined} />
         : design.ticker && ctx ? <TrendingNewsBar ctx={ctx} /> : null}
       <div className="mx-auto w-full max-w-[1200px] space-y-4 px-3 pb-28 pt-4 sm:px-5 lg:pb-6 lg:pr-20 min-[1360px]:pr-5">
-        {readOnlyInteraction ? <StateNotice tone="info" title="Preview" body={readOnlyInteraction.reason}
-          action={tab === "launch" ? <Button variant="outline" onClick={goMarkets}>{t("nav.markets")}</Button> : undefined} /> : null}
         {snap?.live?.warnings.length ? <div className="text-xs text-neutral-400">
           {snap.live.warnings.map(warning => <p role="alert" key={warning.message}>{warning.message}</p>)}
         </div> : null}
@@ -479,7 +462,7 @@ export function FusionView({runtime, marketScope, walletScope}: {runtime: Fusion
             action={retryButton}
           />
         ) : null}
-        {readOnly && tab === "launch" ? null : !unified && loadError && !ctx ? (
+        {!unified && loadError && !ctx ? (
           <StateNotice
             tone="danger"
             live="assertive"
@@ -492,7 +475,7 @@ export function FusionView({runtime, marketScope, walletScope}: {runtime: Fusion
             <div
               className={cx(R_PANEL, "border border-white/[0.08] bg-[#0A0C0B]")}
             >
-              <Hero ui={ui} onLaunch={chainReady && !readOnly ? () => goTab("launch") : undefined} connecting={!chainReady && !loadError} />
+              <Hero ui={ui} onLaunch={chainReady ? () => goTab("launch") : undefined} connecting={!chainReady && !loadError} />
               {unified ? <AssetDiscoverStats ui={ui} data={summary} read={totals} onOpen={chainReady ? token => openDetail(token) : undefined} /> : ctx && <DiscoverStats ctx={ctx} />}
             </div>
             <DiscoverView
@@ -500,8 +483,6 @@ export function FusionView({runtime, marketScope, walletScope}: {runtime: Fusion
               onLaunch={() => goTab("launch")}
               sectionRef={marketsRef}
               marketScope={marketScope}
-              walletActionsDisabled={readOnly}
-              launchDisabled={readOnly}
             />
           </div>
         ) : hasDetail && design.navStyle !== "sheet" && (ctx || unified) ? (

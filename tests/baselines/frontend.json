@@ -2193,28 +2193,42 @@
     },
     {
       "file": "preview-runtime.test",
-      "name": "preview detail links accept only the explicit sample portfolio scope",
+      "name": "a launch spends the reviewed amount, joins every list first and can be bought and sold out",
       "nesting": 0,
       "skip": false,
       "todo": false
     },
     {
       "file": "preview-runtime.test",
-      "name": "preview loads fixed populated data without fetching or exposing a wallet provider",
+      "name": "a quick buy passes the app's own review and receipt checks and updates the listed metrics",
       "nesting": 0,
       "skip": false,
       "todo": false
     },
     {
       "file": "preview-runtime.test",
-      "name": "preview refuses every portfolio mutation and wallet switch before executing a step",
+      "name": "amounts the wallet does not have and unknown vaults are refused",
       "nesting": 0,
       "skip": false,
       "todo": false
     },
     {
       "file": "preview-runtime.test",
-      "name": "preview snapshots isolate caller mutations and honour an aborted load",
+      "name": "every launch tab and Discover start with sample rows, and scrolling reaches the last one",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "preview-runtime.test",
+      "name": "the preview never sends a request",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "preview-runtime.test",
+      "name": "trades keep a vault's value per share for other holders and never lower it",
       "nesting": 0,
       "skip": false,
       "todo": false

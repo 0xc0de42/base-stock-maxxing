@@ -273,7 +273,7 @@ export function MarketList({ ctx, deployment, scope, favs, toggleFav, view, setV
               </div>
             ) : null
           ) : null}
-          {!loading && rows.length ? <AssetListEdge ui={ui} data={data} edge="start" sentinel={geometry.topSentinel} className="px-4 py-2" /> : null}
+          {!loading && rows.length ? <AssetListEdge ui={ui} data={data} edge="start" sentinel={geometry.topSentinel} /> : null}
           <ul ref={listRef} hidden={loading} aria-busy={data.state.status === "navigating" || data.state.status === "refreshing"}
             className={cx("[overflow-anchor:none]", view === "grid" ? "grid grid-cols-2 gap-3 p-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5" : "mt-2 divide-y divide-white/[0.06] pb-1 lg:mt-0")}>
             {geometry.padTop ? <li aria-hidden="true" style={{ height: geometry.padTop, border: 0 }} /> : null}

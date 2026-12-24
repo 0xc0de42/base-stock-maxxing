@@ -239,18 +239,22 @@ source commit. Exact candidate identity and release smoke checks remain required
 
 ## Frontend fixture preview
 
-`ENV=PREVIEW` selects a separate static entry that mounts the existing Fusion
-view with deterministic sample data. The reusable preview workflow runs for
+`ENV=PREVIEW` selects a separate static entry that mounts the same Fusion view
+as staging over an in-memory sample market. The reusable preview workflow runs for
 same-repository PRs and must pass before that PR's release gate succeeds. It
 does not inherit staging backend or RPC credentials. Ordinary Vercel Git
 previews are not evidence of this frontend-only profile.
 
-The preview data adapter supplies seven curated markets at a fixed timestamp,
-including the market/valuation contract consumed by the current Discover and
-detail views. It exposes no provider, live backend, index client, or wallet
-account. Every portfolio write is rejected. Its explicit read-only portfolio
-scopes permit canonical fixture detail links without configuring an API client
-or relaxing the normal route identity checks.
+The preview (`frontend/src/fusion/preview`) is a standalone app. `seed.ts` creates
+sample stocks, Clanker tokens and vaults, so every launch tab has rows, and one
+connected wallet with 10,000,000 USDC. `market.ts` holds that state in memory and
+applies the vault rules. A visitor can launch a vault, buy, sell and quick buy;
+each action changes only this memory, and a reload starts again. The screens are
+the ones staging uses, over three stand-ins: `network.ts` answers the app's own
+API calls inside the page and rejects every other request, `client.ts` replaces
+the trading client's quotes and transactions, and `provider.ts` answers the few
+remaining chain reads. The sample wallet has no key and cannot sign. These
+stand-ins are not evidence of contract, RPC or real wallet behavior.
 
 The static preview tooling builds on GitHub and checks desktop/mobile behavior
 before publication. It accepts only static assets and verifies the deployed
@@ -260,12 +264,11 @@ empty one and blocks every other external request, so it never depends on
 Google and its screenshots use fallback fonts. Application API, RPC and wallet
 traffic is forbidden. Publication
 checks the still-open PR's tested merge revision and source head and leaves the
-staging alias alone. The user-approved, bounded UI integration displays a
-sample-data notice and disables wallet, network, launch and transaction
-controls. A direct `/launch` visit displays the notice without mounting the
-live creation flow. Favorites and Holdings retain their guest views with
-connection controls disabled. Preview browser evidence includes desktop and
-mobile market, detail and direct-launch screenshots. The first successful
+staging alias alone. The browser check walks the whole path on desktop and
+mobile: scroll to the last market, quick buy, buy, sell, open every launch tab,
+launch a vault and find it listed first. It fails on any application or wallet
+request. A notice above the page says that the tokens and wallet are samples.
+The first successful
 preview publication still requires actual runner evidence; source integration
 alone does not establish a deployed URL.
 

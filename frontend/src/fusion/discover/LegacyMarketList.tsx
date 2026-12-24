@@ -37,12 +37,11 @@ const TABLE_COLS =
 
 /** Rollback path (`NEXT_PUBLIC_UNIFIED_ASSET_DATA=false` or no configured deployment): the pre-3.1 market list,
  * aggregated and sorted in the browser. Retire with the frontend aggregators once the unified list is verified. */
-export function LegacyMarketList({ ctx, scope, favs, toggleFav, view, setView, qb, setQb, onLaunch, launchDisabled = false }: {
+export function LegacyMarketList({ ctx, scope, favs, toggleFav, view, setView, qb, setQb, onLaunch }: {
   ctx: Ctx; scope: "all" | "favorites";
   favs: ReadonlySet<string>; toggleFav: (token: Address) => void;
   view: ViewMode; setView: (next: ViewMode) => void; qb: QuickBuySettings; setQb: (next: QuickBuySettings) => void;
   onLaunch: () => void;
-  launchDisabled?: boolean;
 }) {
   const { ui, snap, wallet } = ctx;
   // Fee vault shares are bought from the vault page. A list that also holds native portfolios keeps Quick Buy for those.
@@ -287,7 +286,7 @@ export function LegacyMarketList({ ctx, scope, favs, toggleFav, view, setView, q
                 <p className="mt-1 max-w-[46ch] text-sm leading-6 text-[#9BA19A]">{ui.t("discover.emptyBody")}</p>
               </div>
             </div>
-            <Button data-fusion-btn="primary" size="lg" disabled={launchDisabled} onClick={onLaunch} className="w-full shrink-0 sm:w-auto">
+            <Button data-fusion-btn="primary" size="lg" onClick={onLaunch} className="w-full shrink-0 sm:w-auto">
               <Rocket aria-hidden="true" className="h-4 w-4" />
               {ui.t("hero.launch")}
             </Button>
@@ -411,10 +410,8 @@ export function LegacyMarketList({ ctx, scope, favs, toggleFav, view, setView, q
         })}
         {more ? (
           <li ref={sentinel} className="col-span-full flex items-center justify-center gap-2 px-4 py-4 font-mono text-xs text-[#7C827C]">
-            <button type="button" onClick={() => setVisible((v) => Math.min(v + 50, Math.max(50, sorted.length)))} className="flex items-center gap-2 hover:text-white">
-              <span aria-hidden="true" className="h-2 w-2 animate-pulse bg-[var(--fusion-accent,#D0FF00)]" />
-              {ui.t("discover.loadingMore")}
-            </button>
+            <span aria-hidden="true" className="h-2 w-2 animate-pulse bg-[var(--fusion-accent,#D0FF00)]" />
+            {ui.t("discover.loadingMore")}
           </li>
         ) : sorted.length > MARKETS_PAGE ? (
           <li className="col-span-full px-4 py-4 text-center font-mono text-xs text-[#7C827C]">{ui.t("discover.allShown", { n: sorted.length })}</li>

@@ -50,7 +50,7 @@ export function AssetPickerTable({ ui, rows, list, label, selected, full, toggle
   ) : null;
   return (
     <div ref={scrollRef} className="mt-3 max-h-[520px] overflow-auto border border-white/10 [overflow-anchor:none]" aria-label={label} aria-busy={loading}>
-      {infinite && rows.length ? <AssetListEdge ui={ui} data={data} edge="start" sentinel={geometry.topSentinel} className="px-3 py-2" /> : null}
+      {infinite && rows.length ? <AssetListEdge ui={ui} data={data} edge="start" sentinel={geometry.topSentinel} /> : null}
       {/* Phones stack the figures under the asset; from `sm` up every column has room. */}
       <table className="w-full text-left text-xs sm:min-w-[720px]">
         <thead ref={headRef} className="sticky top-0 z-10 bg-[#0A0C0B] text-[#9BA19A]">

@@ -116,12 +116,12 @@ try {
   // Seeded registries may occupy the first visible page before external candidates.
   for (let pageIndex = 0; pageIndex < 5 && await catalogRow.count() === 0; pageIndex++) {
     const count = await picker.locator("tbody tr").count();
-    await picker.getByRole("button", { name: "Load more assets", exact: true }).click();
+    await picker.locator("tbody tr").last().scrollIntoViewIfNeeded();
     await expect.poll(() => picker.locator("tbody tr").count()).toBeGreaterThan(count);
   }
   await expect(catalogRow).toBeVisible();
   const firstPageCount = await picker.locator("tbody tr").count();
-  await picker.getByRole("button", { name: "Load more assets", exact: true }).click();
+  await picker.locator("tbody tr").last().scrollIntoViewIfNeeded();
   await expect.poll(() => picker.locator("tbody tr").count()).toBeGreaterThan(firstPageCount);
   await picker.getByRole("row").filter({ hasText: "CATALOG" }).click();
   await page.getByRole("button", { name: "Spread 100%" }).click();
