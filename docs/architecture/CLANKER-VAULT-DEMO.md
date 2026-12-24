@@ -144,7 +144,8 @@ block and transaction data before retrying. Never delete a claim or reset
 a nonce to force progress. A registration timeout requires checking the
 verifier nonce and RouteRegistered event. A conflicting identity, missing
 proof or changed deployment requires recovery of the matching checkpoint.
-A stale runner.lock requires confirming the previous writer has stopped.
+A runner.lock left by a forced stop is recovered by the next run. If that run
+refuses it, see [the lock rules](FORK-RUNTIME.md#stopping-a-run-and-its-locks).
 After restoring access, use curated-add on that same deployment to finish.
 If the catalog fails before the verifier sends a request, the backend marks
 the retry response with `submission: "not_attempted"`. The runner checks the

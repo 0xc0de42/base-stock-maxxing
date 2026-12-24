@@ -5,14 +5,14 @@ import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { ZeroHash, type JsonRpcProvider } from "ethers";
+import { ZeroHash, type JsonRpcPayload, type JsonRpcProvider } from "ethers";
 import { testDouble } from "../../helpers/test-double.cts";
 import { activity, collection, identity, nested, resolvePicks } from "../../../scripts/demo/curated/collection";
 import { recipes, type Recipe } from "../../../scripts/demo/curated/recipes";
 import { localOrigin, safeToRelease } from "../../../scripts/demo/curated/routes";
 import { artwork } from "../../../scripts/demo/curated/artwork";
 import { evidence, nextApproval } from "../../../scripts/demo/curated/trades";
-import { matchCall, readRun, reconcile, save, type Operation } from "../../../scripts/demo/curated/journal";
+import { CollectionProvider, matchCall, readRun, reconcile, save, type Operation } from "../../../scripts/demo/curated/journal";
 
 test("curated slots retain their creator, exact address references and child-first execution order", () => {
   const ordered = collection([...recipes].reverse());
@@ -103,6 +103,33 @@ test("an interrupted intent recovers only its canonical transaction and never re
     assert(!matchCall(op, { ...tx, value: 1n }));
     assert(!matchCall(op, { ...tx, from: vault }));
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("a stopped curated run opens no new block but can still finish the one in flight", async () => {
+  const sent: string[] = [];
+  class Recorder extends CollectionProvider {
+    override async _send(payload: JsonRpcPayload | JsonRpcPayload[]) {
+      const calls = Array.isArray(payload) ? payload : [payload];
+      sent.push(...calls.map(call => call.method));
+      return calls.map(({ id }) => ({ id, result: true }));
+    }
+  }
+  const rpc = new Recorder("http://127.0.0.1:1", 31337, { staticNetwork: true, batchStallTime: 0 });
+  try {
+    const stop = new AbortController();
+    rpc.stop = stop.signal;
+    await rpc.send("evm_setNextBlockTimestamp", [10]);
+    await rpc.send("evm_setAutomine", [false]);
+    stop.abort();
+    // The block in flight: mine it, restore automining and read its receipts.
+    for (const [method, params] of [["evm_mine", []], ["evm_setAutomine", [true]], ["eth_getTransactionReceipt", [tx.hash]]] as const)
+      await rpc.send(method, [...params]);
+    const finished = sent.length;
+    await assert.rejects(rpc.send("evm_setNextBlockTimestamp", [11]), { name: "AbortError" });
+    await assert.rejects(rpc.send("evm_setAutomine", [false]), { name: "AbortError" });
+    assert.equal(finished, 5);
+    assert.equal(sent.length, finished);
+  } finally { rpc.destroy(); }
 });
 
 test("a second approval requires evidence that another purchase consumed the first", async () => {

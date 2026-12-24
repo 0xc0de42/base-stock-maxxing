@@ -3,7 +3,6 @@ import {
   readFileSync,
   writeFileSync,
   renameSync,
-  unlinkSync,
 } from "node:fs";
 import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -34,6 +33,7 @@ import { parallel } from "./seed/batches";
 import { checkSeedImages, seedOriginals } from "./seed/originals";
 import type { Naming } from "./batch/naming";
 import { namedSlot } from "./batch/slots";
+import { describeRunLockError, holdRunLock } from "./run-lock";
 
 async function submit(client: IndexClient, q: IndexQuote, signer: JsonRpcSigner, onHash: (hash: string) => void) {
   return client.execute(q, signer, () => {}, () => true, event => {
@@ -81,18 +81,12 @@ export async function populateIndexDemo(
   }
   const dir = resolve(options.state);
   mkdirSync(dir, { recursive: true });
-  const lock = join(dir, "runner.lock");
-  try {
-    writeFileSync(lock, String(process.pid), { flag: "wx", flush: true });
-  } catch (error: any) {
-    if (error.code === "EEXIST")
-      throw new Error(
-        "Population runner is already active or its lock survived a forced stop: " +
-          lock +
-          ". Stop the runner before recovering its lock; see the root README.",
-      );
-    throw error;
-  }
+  const lockFile = join(dir, "runner.lock");
+  const held = await holdRunLock(lockFile);
+  if (held.kind === "error") throw new Error(describeRunLockError(lockFile, held.error));
+  const lock = held.value;
+  // A stopped seed run ends at once while it has nothing in flight. Its journal resumes it.
+  const proceed = () => { if (seed) lock.signal.throwIfAborted(); };
   const ForkProvider = indexed ? PresetProvider : JsonRpcProvider;
   const rpc = new ForkProvider(rpcUrl.href, undefined, {
     cacheTimeout: -1,
@@ -122,10 +116,6 @@ export async function populateIndexDemo(
     writeFileSync(temporary, json(value), { flush: true });
     renameSync(temporary, file);
   };
-  const stop = new AbortController();
-  const abort = () => stop.abort();
-  process.once("SIGINT", abort);
-  process.once("SIGTERM", abort);
   try {
     if (
       (await rpc.getBlock(fork.blockNumber))?.hash !== fork.blockHash ||
@@ -187,7 +177,7 @@ export async function populateIndexDemo(
             if (ready.kind === "error") throw new Error("Seed funding check failed " + ready.error);
           });
         }
-        await parallel(checks, options.readConcurrency, check => check());
+        await parallel(checks, options.readConcurrency, check => { proceed(); return check(); });
       }
       if (slots.some(slot => !slot)) {
         const known = new Set(slots.map(slot => slot?.creation ?? slot?.creationHash));
@@ -204,6 +194,7 @@ export async function populateIndexDemo(
     async function checkRoutes(assets: Map<string, string>, block: typeof head) {
       const entries = [...assets];
       const review = async ([asset, example]: [string, string]) => {
+        proceed();
         try {
           await client.route(asAddress(asset), block);
         } catch (cause) {
@@ -254,7 +245,7 @@ export async function populateIndexDemo(
     if (client instanceof SeedClient) {
       if (!seedFork) throw new Error("Missing verified seed fork.");
       return await seedOriginals({ instance: seedFork.instanceId, client, creator, trader, app, read, save,
-        count: options.history, width: options.readConcurrency, signal: stop.signal, images: artwork?.images ?? [], naming });
+        count: options.history, width: options.readConcurrency, signal: lock.signal, images: artwork?.images ?? [], naming });
     }
     const usdc = new Contract(manifest.settlementToken, INDEX_ERC20_ABI, rpc);
     // Stock pools can reprice when an approval mines. Prepare the V6 review at the
@@ -271,7 +262,7 @@ export async function populateIndexDemo(
     let nextLive = 0;
     for (
       let i = 0;
-      i < options.history + options.live && !stop.signal.aborted;
+      i < options.history + options.live && !lock.signal.aborted;
       i++
     ) {
       const slot = portfolio(i),
@@ -336,15 +327,15 @@ export async function populateIndexDemo(
       if (slot.phase.kind === "live") {
         try {
           await sleep(Math.max(0, nextLive - Date.now()), undefined, {
-            signal: stop.signal,
+            signal: lock.signal,
           });
         } catch (error) {
-          if (stop.signal.aborted) break;
+          if (lock.signal.aborted) break;
           throw error;
         }
         nextLive = Date.now() + 60000;
       }
-      if (stop.signal.aborted) break;
+      if (lock.signal.aborted) break;
       const tip = await client.block(),
         pending = await rpc.getBlock("pending");
       if ((await app.getBlock(tip.number))?.hash !== tip.hash)
@@ -511,10 +502,8 @@ export async function populateIndexDemo(
       );
     }
   } finally {
-    process.off("SIGINT", abort);
-    process.off("SIGTERM", abort);
     rpc.destroy();
     app.destroy();
-    unlinkSync(lock);
+    await lock.release();
   }
 }

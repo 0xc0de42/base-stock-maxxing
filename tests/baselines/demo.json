@@ -12,6 +12,7 @@
     "persistence.test",
     "preset-provider.test",
     "release-batch.test",
+    "run-lock.test",
     "settings.test",
     "showcase.test",
     "v6-fixture.test"
@@ -188,6 +189,13 @@
     {
       "file": "curated.test",
       "name": "a second approval requires evidence that another purchase consumed the first",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "curated.test",
+      "name": "a stopped curated run opens no new block but can still finish the one in flight",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -418,6 +426,20 @@
     },
     {
       "file": "release-batch.test",
+      "name": "a second batch is refused while one runs, and an unproven lock has its own code",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "release-batch.test",
+      "name": "a stopped batch starts nothing more, removes its lock and resumes in the next run",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "release-batch.test",
       "name": "batch endpoints accept loopback presets and only the configured staging alias",
       "nesting": 0,
       "skip": false,
@@ -482,6 +504,48 @@
     {
       "file": "release-batch.test",
       "name": "top-up restores only deficits and never withdraws",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "run-lock.test",
+      "name": "a live owner keeps its lock, and a killed owner's lock is recovered",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "run-lock.test",
+      "name": "a lock whose owner cannot be proven gone is refused and left untouched",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "run-lock.test",
+      "name": "a run that loses its kernel lock is told to stop",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "run-lock.test",
+      "name": "SIGTERM reaches the child, and the lock is removed only after the child ends",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "run-lock.test",
+      "name": "the lock outlives a killed owner while its child can still write",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "run-lock.test",
+      "name": "without flock the lock still excludes other runs, but is never recovered",
       "nesting": 0,
       "skip": false,
       "todo": false

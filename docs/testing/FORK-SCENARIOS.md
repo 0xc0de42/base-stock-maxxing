@@ -154,5 +154,6 @@ proceeding; an interruption without a recorded hash stops for inspection rather
 than risking a duplicate. Do not delete such a reservation without checking the
 wallet transaction and factory event history. Back up the fork before population;
 never revert a populated fork while retaining its completed journal. A `runner.lock`
-prevents concurrent writers; after a forced kill, confirm its recorded PID is no
-longer running before removing the lock and resuming.
+prevents concurrent writers. After a forced kill the next run recovers it once the
+kernel shows that its owner is gone. If it refuses instead, follow
+[Stopping a run, and its locks](../architecture/FORK-RUNTIME.md#stopping-a-run-and-its-locks).

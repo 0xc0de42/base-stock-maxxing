@@ -88,6 +88,8 @@ const outgoing = z.tuple([z.object({ from: addressSchema, to: addressSchema, dat
 // quote before this point has never reached eth_sendTransaction.
 export class CollectionProvider extends PresetProvider {
   private readonly claims = new Map<string, Operation>();
+  /** Aborted when the run must stop. A block that has begun is still mined, checked and journaled. */
+  stop?: AbortSignal;
 
   arm(op: Operation) {
     if (op.state !== "intent" || this.claims.has(op.account)) throw new Error("Concurrent demo wallet claim");
@@ -99,6 +101,9 @@ export class CollectionProvider extends PresetProvider {
   }
 
   override async send(method: string, params: unknown[] | Record<string, unknown>): Promise<unknown> {
+    // These two calls open a block of transactions. Nothing is claimed or sent before them.
+    if (method === "evm_setNextBlockTimestamp" || (method === "evm_setAutomine" && Array.isArray(params) && params[0] === false))
+      this.stop?.throwIfAborted();
     if (method !== "eth_sendTransaction") return super.send(method, params);
     const [tx] = outgoing.parse(params);
     const op = this.claims.get(tx.from);
