@@ -53,7 +53,7 @@ test("approved Clanker identities remain selectable when the provider fails with
   const collection = createAssetCollection([{
     ...scope, execution, fusion: async () => ok({ rows: [], execution, enumeration: "complete", fetchedAtMs: 100_000 }),
     approvedClanker: async requested => !requested || requested === address ? [approved] : [],
-  }], async source => err({ source, code: "SOURCE_UNAVAILABLE", retryAtMs: none() }), () => 100_000);
+  }], async source => err({ source, code: "SOURCE_UNAVAILABLE", retryAtMs: none() }), { logger: silentLogger, now: () => 100_000 });
   for (const requested of [undefined, [address]]) {
     const result = await collection(scope, ["clanker"], requested);
     assert.equal(result.kind, "ok");
@@ -114,7 +114,7 @@ test("a partial stock response keeps fresh fields, ages missing marks and expire
     return ok({ rows: [{ row, launchedAtMs: none() }], next: none(), fetchedAtMs: time,
       ...(time > start && { warning: { source, code: "SOURCE_RATE_LIMITED" as const, retryAtMs: none<number>() } }) });
   };
-  const collection = createAssetCollection([{ ...scope, execution, fusion: async () => err({ code: "RPC_UNAVAILABLE" }) }], read, () => time);
+  const collection = createAssetCollection([{ ...scope, execution, fusion: async () => err({ code: "RPC_UNAVAILABLE" }) }], read, { logger: silentLogger, now: () => time });
   const service = createAssetLoadServiceV2(collection, () => time);
   const load = async () => {
     const result = decodeAssetLoadHttpResponseV2(await service({ version: 2, kind: "query", query: assetDestinationQuery(scope, "stocks") }));
@@ -146,7 +146,7 @@ test("registry identity keeps NAV and USD alternative from duplicate provider", 
 test("collection coalesces views and preserves observations through cache; healthy source survives outage", async () => {
   let calls = 0, time = 100_000;
   const read: ProviderRead = async source => { calls++; return source === "clanker" ? ok({ rows: [launchCandidate(1)], next: none(), fetchedAtMs: 99_000 }) : err({ source, code: "SOURCE_UNAVAILABLE", retryAtMs: none() }); };
-  const collection = createAssetCollection([{ ...scope, execution, fusion: async () => ok({ rows: [fusion([10n])], execution, enumeration: "complete", fetchedAtMs: 98_000 }) }], read, () => time);
+  const collection = createAssetCollection([{ ...scope, execution, fusion: async () => ok({ rows: [fusion([10n])], execution, enumeration: "complete", fetchedAtMs: 98_000 }) }], read, { logger: silentLogger, now: () => time });
   const [a, b] = await Promise.all([collection(scope), collection(scope)]);
   assert.deepEqual(a, b); assert.equal(calls, 2); assert.equal(a.kind, "ok");
   if (a.kind === "ok") { assert.equal(a.value.rows.length, 1); assert.equal(a.value.sources.find(s => s.source === "stocks")?.status, "unavailable"); }
@@ -333,7 +333,7 @@ test("deposit Newest leads with BASK096, preserves accepted pages and signals th
   assert.equal(initial.kind, "ok");
   const scope = { chainId: 8453 as const, deploymentId: factoryAddress };
   const collection = createAssetCollection([{ ...scope, execution: initial.value.execution, fusion: signal => read(signal, "registry") }],
-    async () => ok({ rows: [], next: none(), fetchedAtMs: now() }), now);
+    async () => ok({ rows: [], next: none(), fetchedAtMs: now() }), { logger: silentLogger, now });
   const service = createAssetLoadServiceV2(collection, now);
   const load = async (request: unknown) => {
     const decoded = decodeAssetLoadHttpResponseV2(await service(request));
@@ -378,7 +378,7 @@ test("collection starts independent sources together and bounds a hung registry 
     } }], async source => {
       calls.push(source);
       return ok({ rows: source === "clanker" ? [launchCandidate(1)] : [], next: none(), fetchedAtMs: 100_000 });
-    }, () => 100_000, { scanMs: 10, deadlineMs: 30 });
+    }, { logger: silentLogger, now: () => 100_000, budgets: { scanMs: 10, deadlineMs: 30 } });
     const started = performance.now();
     const result = await collection(scope);
     assert.ok(performance.now() - started < 500);
@@ -398,7 +398,7 @@ test("collection retains completed pages and stops scheduling after its scan bud
     pages++;
     await new Promise(resolve => setTimeout(resolve, 20));
     return ok({ rows: [launchCandidate(1)], next: { kind: "some", value: "next" }, fetchedAtMs: 100_000 });
-  }, () => 100_000, { scanMs: 5, deadlineMs: 100 });
+  }, { logger: silentLogger, now: () => 100_000, budgets: { scanMs: 5, deadlineMs: 100 } });
   const result = await collection(scope);
   assert.equal(pages, 1);
   assert.equal(result.kind, "ok");
@@ -424,7 +424,7 @@ test("schema-normalized fork execution survives collection and load equality che
   const row = assetRowSchema.parse({ ...fusion([10n]), execution });
   assert.notEqual(JSON.stringify(row.execution), JSON.stringify(execution));
   const collection = createAssetCollection([{ ...scope, execution, fusion: async () => ok({ rows: [row], execution, enumeration: "complete", fetchedAtMs: 100_000 }) }],
-    async () => ok({ rows: [], next: none(), fetchedAtMs: 100_000 }), () => 100_000);
+    async () => ok({ rows: [], next: none(), fetchedAtMs: 100_000 }), { logger: silentLogger, now: () => 100_000 });
   const result = await collection(scope); assert.equal(result.kind, "ok");
   const { createAssetLoadService } = await import("../../../backend/src/assets/load.ts");
   const loaded = await createAssetLoadService(collection, () => 100_000)({ kind: "initial", query: { view: "discover", scope, filters: { search: "", sources: ["fusion"] }, sort: "name" } });
@@ -436,7 +436,7 @@ test("failed refresh retains stale provider observations and expires the bounded
   const collection = createAssetCollection([{ ...scope, execution, fusion: async () => ok({ rows: [], execution, enumeration: "complete", fetchedAtMs: time }) }], async source => {
     if (failed) return err({ source, code: "SOURCE_UNAVAILABLE", retryAtMs: none() });
     return ok({ rows: source === "clanker" ? [launchCandidate(1)] : [], next: none(), fetchedAtMs: time });
-  }, () => time);
+  }, { logger: silentLogger, now: () => time });
   const first = await collection(scope); assert.equal(first.kind, "ok");
   failed = true; time += 31_000;
   const fallback = await collection(scope); assert.equal(fallback.kind, "ok");
@@ -459,7 +459,7 @@ test("cache hits validate canonical Fusion blocks and rebuild without orphaned o
   const collection = createAssetCollection([{ ...scope, execution,
     fusion: async () => { reads++; return replaced ? err({ code: "BLOCK_REPLACED" }) : ok({ rows: [fusion([10n])], execution, enumeration: "complete", fetchedAtMs: 100_000 }); },
     validateFusion: async value => { checks++; assert.equal(value.rows.length, 1); return !replaced; },
-  }], async source => ok({ rows: source === "clanker" ? [launchCandidate(2)] : [], next: none(), fetchedAtMs: 100_000 }), () => 100_000);
+  }], async source => ok({ rows: source === "clanker" ? [launchCandidate(2)] : [], next: none(), fetchedAtMs: 100_000 }), { logger: silentLogger, now: () => 100_000 });
   assert.equal((await collection(scope)).kind, "ok");
   assert.equal((await collection(scope)).kind, "ok");
   assert.equal(reads, 1); assert.equal(checks, 1);
@@ -478,7 +478,7 @@ test("Fusion refresh fallback requires canonical validation and keeps original b
   const collection = createAssetCollection([{ ...scope, execution,
     fusion: async () => failed ? err({ code: "RPC_UNAVAILABLE" }) : ok({ rows: [fusion([10n])], execution, enumeration: "complete", fetchedAtMs: 100_000 }),
     validateFusion: async () => valid,
-  }], async () => ok({ rows: [], next: none(), fetchedAtMs: time }), () => time);
+  }], async () => ok({ rows: [], next: none(), fetchedAtMs: time }), { logger: silentLogger, now: () => time });
   const original = await collection(scope); assert.equal(original.kind, "ok");
   failed = true; time += 31_000;
   const retained = await collection(scope); assert.equal(retained.kind, "ok");
@@ -505,7 +505,7 @@ test("collection retains Clanker provider order independently of normalized iden
   const first = makeCandidate("0x9999999999999999999999999999999999999999");
   const second = makeCandidate(address);
   const read: ProviderRead = async source => ok({ rows: source === "clanker" ? [first, second, first] : [], next: none(), fetchedAtMs: 100_000 });
-  const load = createAssetCollection([{ ...scope, execution, fusion: async () => ok({ rows: [], execution, enumeration: "complete", fetchedAtMs: 100_000 }) }], read, () => 100_000);
+  const load = createAssetCollection([{ ...scope, execution, fusion: async () => ok({ rows: [], execution, enumeration: "complete", fetchedAtMs: 100_000 }) }], read, { logger: silentLogger, now: () => 100_000 });
   const result = await load(scope);
   if (result.kind !== "ok") assert.fail();
   assert.deepEqual(result.value.clankerRanking, [first.row.identity.address.toLowerCase(), second.row.identity.address.toLowerCase()]);
@@ -548,7 +548,7 @@ test("one local discovery scope pages both vault registries at the same head and
   assert.ok(provider.pinned.every(tag => tag === 120));
   const scope = { chainId: 8453 as const, deploymentId: primary };
   const collection = createAssetCollection([{ ...scope, execution: registry.value.execution, fusion: async () => registry }],
-    async () => ok({ rows: [], next: none(), fetchedAtMs: 100_000 }));
+    async () => ok({ rows: [], next: none(), fetchedAtMs: 100_000 }), { logger: silentLogger });
   const load = createAssetLoadServiceV2(collection);
   const query = { ...assetDestinationQuery(scope, "discover"), sort: "newest" };
   const reply = decodeAssetLoadHttpResponseV2(await load({ version: 2, kind: "query", query }));

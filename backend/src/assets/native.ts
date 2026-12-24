@@ -174,6 +174,7 @@ export function createNativeFusionReader(
   });
   const identities = createIdentityReader<{ token: Address; vault: Address; creator: Address }>(
     manifest.contracts.factory.toLowerCase(),
+    logger,
   );
   let nextStart = 0;
   return async (signal = AbortSignal.timeout(20_000), phase) => {

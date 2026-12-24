@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { test } from "node:test";
+import { FetchRequest, makeError } from "ethers";
 import { createLogger, LOG_LEVELS, type LogLevel } from "../../../backend/src/config/logger.ts";
 
 /** Everything a logger at `level` writes, by stream. */
@@ -45,6 +46,20 @@ test("the logger prints an error's cause and never throws on an unusual value", 
   assert.equal(line.block, "12n");
   assert.equal("missing" in line, false);
   assert.equal(line.none, null);
+});
+
+test("the logger leaves the RPC URL out of an ethers error", () => {
+  const { lines, logger } = captured("info");
+  const error = makeError("server response 401 Unauthorized", "SERVER_ERROR", {
+    request: new FetchRequest("https://rpc.example.test/secret-key"),
+    info: { requestUrl: "https://rpc.example.test/secret-key" },
+  });
+  assert.match(error.message, /secret-key/);
+  logger.warn("catalog.test", { error });
+  const line = JSON.parse(lines[0].text);
+  assert.equal(line.error.message, "server response 401 Unauthorized");
+  assert.match(line.error.stack, /logger\.test/);
+  assert.doesNotMatch(lines[0].text, /secret-key/);
 });
 
 test("a closed log pipe does not stop the process", async () => {

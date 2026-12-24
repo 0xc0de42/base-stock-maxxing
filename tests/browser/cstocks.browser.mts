@@ -40,7 +40,7 @@ const provider = createProviderReader(backendSettings(), silentLogger, async (in
 const load = createAssetLoadServiceV2(createAssetCollection([{
   deploymentId: manifest.contracts.factory.toLowerCase(), chainId: 8453, execution,
   fusion: async () => ok({ rows: [], execution, enumeration: "complete", fetchedAtMs: Date.now() }),
-}], provider));
+}], provider, { logger: silentLogger }));
 
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_EXECUTABLE });
 try {

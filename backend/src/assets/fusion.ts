@@ -339,7 +339,7 @@ function createFactoryReader(
     logger,
     storage,
   });
-  const identities = createIdentityReader<{ vault: Address; creator: Address }>(deploymentId);
+  const identities = createIdentityReader<{ vault: Address; creator: Address }>(deploymentId, logger);
   const readImage = (vault: Contract, at: { blockTag: number }) =>
     vault
       .metadataURI(at)

@@ -10,6 +10,7 @@ import { decodeCandidate, type ProviderRead } from "../../../backend/src/catalog
 import { BASE_CLANKER_DEPLOYMENTS } from "../../../packages/catalog-domain/src/clanker-deployments.ts";
 import { INDEX_FACTORY_ABI, INDEX_ERC20_ABI } from "../../../packages/fusion-read/src/indexAbi.ts";
 import { basePin } from "../../helpers/backend-settings.mts";
+import { silentLogger } from "../../helpers/log.mts";
 import { testDouble } from "../../helpers/test-double.cts";
 
 const ranked = toBeHex(101, 20), extra = toBeHex(171, 20), wrongKind = toBeHex(102, 20), unregistered = toBeHex(103, 20);
@@ -58,7 +59,7 @@ function vault(replaced = false, older: string[] = []) {
 function catalog(read: ProviderRead) {
   const { approvedClanker, checked } = vault();
   const collection = createAssetCollection([{ ...scope, execution, approvedClanker,
-    fusion: async () => err({ code: "RPC_UNAVAILABLE" }) }], read, () => now);
+    fusion: async () => err({ code: "RPC_UNAVAILABLE" }) }], read, { logger: silentLogger, now: () => now });
   const service = createAssetLoadServiceV2(collection, () => now);
   async function snapshot(destination: "clanker" | "trending") {
     const result = decodeAssetLoadHttpResponseV2(await service({ version: 2, kind: "query", query: assetDestinationQuery(scope, destination) }));

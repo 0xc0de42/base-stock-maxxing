@@ -35,7 +35,7 @@ export function registeredRows<T>(rows: AssetRow[], entries: Registration<T>[], 
 
 /** Cache immutable identity only, keyed by the canonical registration log. An
  * unpriced portfolio has no reported backing amount, even a partial zero. */
-export function createIdentityReader<T>(deploymentId: string) {
+export function createIdentityReader<T>(deploymentId: string, logger: Logger) {
   const identities = new Map<string, AssetRow>();
   return async (
     entries: Registration<T>[],
@@ -45,6 +45,7 @@ export function createIdentityReader<T>(deploymentId: string) {
   ) => {
     const live = new Set(entries.map((entry) => entry.id));
     for (const key of identities.keys()) if (!live.has(key)) identities.delete(key);
+    const unverified: unknown[] = [];
     const todo = entries.filter((entry) => !identities.has(entry.id)).values();
     await Promise.all(
       Array.from({ length: 4 }, async () => {
@@ -73,12 +74,16 @@ export function createIdentityReader<T>(deploymentId: string) {
               extension: { kind: "fusion", backing: missing(), backingChange7d: missing("insufficient-history") },
             });
             if (row.success) identities.set(entry.id, row.data);
-          } catch {
-            /* Keep this identity pending for a subsequent verified read. */
+            else unverified.push(row.error);
+          } catch (error) {
+            unverified.push(error);
           }
         }
       }),
     );
+    // These identities stay pending for a subsequent verified read.
+    if (unverified.length)
+      logger.warn("catalog.identity.unverified", { deploymentId, count: unverified.length, error: unverified[0] });
     const rows = new Map<string, AssetRow>();
     for (const { id } of entries) {
       const row = identities.get(id);
@@ -97,7 +102,8 @@ interface PublicRegistryOptions {
 }
 
 /** Registration is independent of route pricing and nested backing.
- * An older price is usable only while its own block is still canonical. */
+ * An older price is usable only while its own block is still canonical: `validate`
+ * resolves false when it isn't or when the check fails, and never rejects. */
 export function publicRegistry(
   read: FusionRead,
   validate: (value: FusionCollection) => Promise<boolean>,
@@ -185,14 +191,7 @@ export function publicRegistry(
     // A slow canonicality check can drop the old marks but must never hold the live identity list.
     const timeout = AbortSignal.timeout(validationMs);
     const deadline = signal ? AbortSignal.any([signal, timeout]) : timeout;
-    if (
-      !(await withinDeadline(
-        validate(cached).catch(() => false),
-        deadline,
-        false,
-      ))
-    )
-      return live;
+    if (!(await withinDeadline(validate(cached), deadline, false))) return live;
     const valued = new Map(cached.rows.map((row) => [row.identity.address.toLowerCase(), row]));
     return ok({
       ...registry,

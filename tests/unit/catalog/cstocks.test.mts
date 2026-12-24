@@ -89,7 +89,7 @@ test("When market feeds fail, Stocks keeps local search and continuation across 
   let calls = 0, time = Date.parse(manifest.fetchedAt) + 86_400_000;
   const provider = createProviderReader(backendSettings(), silentLogger, async () => { calls++; return new Response(null, { status: 500 }); }, () => time);
   const read = createAssetCollection([{ ...scope, execution,
-    fusion: async () => ok({ rows: [], execution, enumeration: "complete", fetchedAtMs: time }) }], provider, () => time);
+    fusion: async () => ok({ rows: [], execution, enumeration: "complete", fetchedAtMs: time }) }], provider, { logger: silentLogger, now: () => time });
   const query = assetDestinationQuery(scope, "stocks");
   const first = await readAssetView(read, query);
   assert.equal(first.kind, "ok");

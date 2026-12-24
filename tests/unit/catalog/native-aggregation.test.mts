@@ -176,7 +176,7 @@ test("native registry rows reach public discover and picker load at one cached r
   try {
     const fusion = createNativeFusionReader(manifest, provider, { logger: silentLogger, now: () => 100_000 }), initial = await fusion();
     assert.equal(initial.kind, "ok"); if (initial.kind !== "ok") return;
-    const collection = createAssetCollection([{ deploymentId: factory, chainId: 8453, execution: initial.value.execution, fusion }], async () => ok({ rows: [], next: none(), fetchedAtMs: 100_000 }), () => 100_000);
+    const collection = createAssetCollection([{ deploymentId: factory, chainId: 8453, execution: initial.value.execution, fusion }], async () => ok({ rows: [], next: none(), fetchedAtMs: 100_000 }), { logger: silentLogger, now: () => 100_000 });
     const load = createAssetLoadService(collection, () => 100_000);
     const query = { scope: { chainId: 8453, deploymentId: factory }, filters: { sources: ["fusion"], search: "" }, sort: "interleaved-discovery" };
     const discover = await load({ kind: "initial", query: { ...query, view: "discover" } });
@@ -212,7 +212,7 @@ test("native Newest uses same-block transaction and log positions, keeping provi
   const external = [candidate(a("8"), 90_000), candidate(a("6")), candidate(a("7"), 110_000), candidate(token, 130_000)];
   const scope = { chainId: 8453 as const, deploymentId: factory };
   const collection = createAssetCollection([{ ...scope, execution: initial.value.execution, fusion: signal => read(signal, "registry") }],
-    async source => ok({ rows: source === "clanker" ? external : [], next: none(), fetchedAtMs: now() }), now);
+    async source => ok({ rows: source === "clanker" ? external : [], next: none(), fetchedAtMs: now() }), { logger: silentLogger, now });
   const load = createAssetLoadService(collection, now);
   const result = await load({ kind: "initial", query: { scope, view: "picker", filters: { sources: ["fusion", "clanker"], search: "" }, sort: "newest" } });
   assert.equal(result.status, 200);

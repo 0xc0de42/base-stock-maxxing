@@ -44,7 +44,7 @@ async function launchCatalog() {
     ...fixture, fusion: async () => ok({
       rows: [...rows], execution: fixture.execution, enumeration: "complete" as const, fetchedAtMs: Date.now(),
     }),
-  }], async () => ok({ rows: [], next: none(), fetchedAtMs: Date.now() }));
+  }], async () => ok({ rows: [], next: none(), fetchedAtMs: Date.now() }), { logger: silentLogger });
   const load = createAssetLoadHandler({ mode: "load", v1: createAssetLoadService(read), v2: createAssetLoadServiceV2(read) });
   const server = createCatalogServer(backendSettings(), basePin, silentLogger, { load });
   return { server, origin: await listen(server) };

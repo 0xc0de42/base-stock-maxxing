@@ -23,6 +23,7 @@ import type { RegistrationPositions } from "./registry";
 import { unavailableSource } from "./sourceHealth";
 import { withinDeadline } from "../deadline";
 import { BASE_CHAIN_ID } from "../config/constants";
+import type { Logger } from "../config/logger";
 export interface AssetCollection {
   requiresRouteProbe?: boolean;
   approvedClankerAddresses?: string[];
@@ -41,6 +42,7 @@ export interface CollectionDeployment {
   execution: ExecutionContext;
   fusion: FusionRead;
   fusionFreshnessMs?: number;
+  /** True once every block is verified. A check that fails logs why and resolves false; it never rejects. */
   validateFusion?: (collection: FusionCollection, requireHead?: boolean) => Promise<boolean>;
   requiresRouteProbe?: boolean;
   approvedClanker?: (address?: string) => Promise<AssetRow[]>;
@@ -62,6 +64,11 @@ export const SOURCE_STALE_RETENTION_MS = 300_000;
 export const COLLECTION_PROVIDER_PAGE_LIMIT = 16;
 export const COLLECTION_SCAN_BUDGET_MS = 20_000;
 export const COLLECTION_DEADLINE_MS = 35_000;
+interface CollectionOptions {
+  logger: Logger;
+  now?: () => number;
+  budgets?: { scanMs: number; deadlineMs: number };
+}
 type Slice = {
   rows: AssetRow[];
   health: AssetSourceHealth;
@@ -89,8 +96,11 @@ const unavailable = (source: AssetSource, invalid = false): Slice => ({
 export function createAssetCollection(
   deployments: readonly CollectionDeployment[],
   read: ProviderRead,
-  now: () => number = Date.now,
-  budgets = { scanMs: COLLECTION_SCAN_BUDGET_MS, deadlineMs: COLLECTION_DEADLINE_MS },
+  {
+    logger,
+    now = Date.now,
+    budgets = { scanMs: COLLECTION_SCAN_BUDGET_MS, deadlineMs: COLLECTION_DEADLINE_MS },
+  }: CollectionOptions,
 ): CollectionRead {
   if (deployments.length > 8) throw new Error("At most eight asset deployments may be configured");
   const cache = new Map<string, { slice: Slice; until: number }>();
@@ -98,6 +108,12 @@ export function createAssetCollection(
   const pending = new Map<string, Promise<Slice>>();
   const visible = new Map<string, readonly string[]>();
   const views = new Map<string, { parts: Slice[]; value: AssetCollection }>();
+
+  /** Adapters return their expected failures, so a source that rejects has a defect. The other sources still answer. */
+  const rejected = (source: AssetSource) => (error: unknown) => {
+    logger.error("catalog.source.failed", { source, error });
+    return unavailable(source);
+  };
 
   async function external(
     deployment: CollectionDeployment,
@@ -109,7 +125,10 @@ export function createAssetCollection(
     const approved =
       source === "clanker" && deployment.approvedClanker
         ? withinDeadline(
-            deployment.approvedClanker(search || undefined).catch(() => []),
+            deployment.approvedClanker(search || undefined).catch((error: unknown) => {
+              logger.warn("catalog.approved.failed", { error });
+              return [];
+            }),
             deadline,
             [],
           )
@@ -158,14 +177,19 @@ export function createAssetCollection(
       visited.add(cursor.value);
     }
     const rows: AssetRow[] = [],
-      launchHints: LaunchHint[] = [];
+      launchHints: LaunchHint[] = [],
+      invalid: unknown[] = [];
     for (const candidate of candidates.slice(0, 5000)) {
       try {
         rows.push(normalizeCatalog(candidate.row, deployment.deploymentId, deployment.execution, now()));
         if (candidate.launchHint) launchHints.push(candidate.launchHint);
-      } catch {
-        failure = some("invalid-data");
+      } catch (error) {
+        invalid.push(error);
       }
+    }
+    if (invalid.length) {
+      failure = some("invalid-data");
+      logger.warn("catalog.rows.invalid", { source, count: invalid.length, error: invalid[0] });
     }
     const clankerRanking = source === "clanker" ? rows.map((row) => row.identity.address.toLowerCase()) : undefined;
     const listed = new Set(clankerRanking);
@@ -199,11 +223,7 @@ export function createAssetCollection(
       deadline = AbortSignal.timeout(budgets.deadlineMs);
     const valid = (collection: FusionCollection, latest = false) =>
       deployment.validateFusion
-        ? withinDeadline(
-            deployment.validateFusion(collection, latest).catch(() => false),
-            deadline,
-            false,
-          )
+        ? withinDeadline(deployment.validateFusion(collection, latest), deadline, false)
         : Promise.resolve(true);
     const current = cache.get(key);
     if (current && current.until > now() && (!current.slice.fusion || (await valid(current.slice.fusion, requireHead))))
@@ -283,7 +303,7 @@ export function createAssetCollection(
     const running = pending.get(key);
     if (running) return running;
     const operation = refresh(deployment, source, key, !!registry?.requireHead)
-      .catch(() => unavailable(source))
+      .catch(rejected(source))
       .finally(() => pending.delete(key));
     pending.set(key, operation);
     return operation;
@@ -305,9 +325,7 @@ export function createAssetCollection(
         // Exact lookups can reach beyond ranked discovery. Never enumerate sixteen pages per address.
         const deadline = AbortSignal.timeout(Math.min(12_000, budgets.deadlineMs));
         const slices = await Promise.all(
-          keys.map((address) =>
-            external(deployment, source, deadline, deadline, address).catch(() => unavailable(source)),
-          ),
+          keys.map((address) => external(deployment, source, deadline, deadline, address).catch(rejected(source))),
         );
         const rows = slices.flatMap((slice) => slice.rows);
         const failed = slices.find((slice) => slice.health.status !== "healthy");

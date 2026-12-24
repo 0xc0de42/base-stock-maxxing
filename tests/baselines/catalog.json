@@ -1488,6 +1488,13 @@
     },
     {
       "file": "logger.test",
+      "name": "the logger leaves the RPC URL out of an ethers error",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "logger.test",
       "name": "the logger prints an error's cause and never throws on an unusual value",
       "nesting": 0,
       "skip": false,
@@ -1713,6 +1720,48 @@
     {
       "file": "registry.test",
       "name": "a previously blocked provider never delays the independent five-second registry refresh",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "registry.test",
+      "name": "a provider row that fails normalization is counted and logged once per read",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "registry.test",
+      "name": "a provider that rejects makes an exact lookup unavailable and logs its cause",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "registry.test",
+      "name": "a registration that can't be verified stays pending and logs one line per pass",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "registry.test",
+      "name": "a source that rejects is unavailable, logs its cause and leaves the other sources alone",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "registry.test",
+      "name": "a warm registry read that rejects logs its cause and the job reschedules",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "registry.test",
+      "name": "an origin check that throws logs its cause and publishes nothing",
       "nesting": 0,
       "skip": false,
       "todo": false

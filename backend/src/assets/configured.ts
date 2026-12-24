@@ -1,5 +1,5 @@
 import { pinnedBlock, matchesStrategyInstance, isStrategyEndpoint } from "./indexedFork";
-import { err, hashSchema, ok, type ExecutionContext } from "@fusion/catalog-contracts";
+import { err, hashSchema, none, ok, some, type ExecutionContext, type Option } from "@fusion/catalog-contracts";
 import { createProviderReader } from "../catalog/providers";
 import { ANVIL_CHAIN_ID, BASE_CHAIN_ID } from "../config/constants";
 import type { BackendEnv } from "../config/env";
@@ -19,28 +19,36 @@ import { approvedVaultClankerAssets } from "./approvedVaultAssets";
 import { verifyStrategyWiring } from "../../../packages/fusion-read/src/strategyWiring";
 
 type Origin = { chainId: bigint; number: number; hash: string | null; sourceBlock?: ReturnType<typeof pinnedBlock> };
+interface ReaderOptions {
+  logger: Logger;
+  now?: () => number;
+}
 type ConfiguredFork = { hash: string; read: CollectionRead };
 
 /** Resolve the fork before publishing even provider-only rows. A replacement origin
  * gets a fresh scanner, source cache and valuation cache. In-flight old reads cannot escape. */
 export function forkScopedCollection(
   deployment: { chainId: number; deploymentBlock: number; deploymentId: string; originTimeoutMs: number },
-  readOrigin: () => Promise<Origin | undefined>,
+  readOrigin: () => Promise<Option<Origin>>,
   create: (execution: ExecutionContext) => CollectionRead,
-  now = Date.now,
+  { logger, now = Date.now }: ReaderOptions,
 ): CollectionRead {
   let current: ConfiguredFork | undefined;
   let probe: Promise<ConfiguredFork | undefined> | undefined;
   let nextProbe = -Infinity;
   async function update() {
-    const origin = await withinDeadline(
-      readOrigin().catch(() => undefined),
+    const read = await withinDeadline(
+      readOrigin().catch((error: unknown) => {
+        logger.warn("catalog.origin.failed", { error });
+        return none<Origin>();
+      }),
       AbortSignal.timeout(deployment.originTimeoutMs),
-      undefined,
+      none<Origin>(),
     );
     // An inconclusive probe cannot publish or renew the lease. Keep the scanner
     // dormant until a subsequent probe verifies the same execution instance.
-    if (!origin) return;
+    if (read.kind === "none") return;
+    const origin = read.value;
     if (
       origin.chainId !== BigInt(deployment.chainId) ||
       origin.number !== deployment.deploymentBlock ||
@@ -81,7 +89,11 @@ export function forkScopedCollection(
 
 /** One non-overlapping warm read per active deployment. User reads share the
  * underlying collection's in-flight source promise. Timer reads never renew the lease. */
-export function activeRegistry(read: CollectionRead, deploymentId: string, now = Date.now): CollectionRead {
+export function activeRegistry(
+  read: CollectionRead,
+  deploymentId: string,
+  { logger, now = Date.now }: ReaderOptions,
+): CollectionRead {
   const scope = { chainId: BASE_CHAIN_ID, deploymentId };
   let activeUntil = 0;
   let scheduled = false;
@@ -94,9 +106,8 @@ export function activeRegistry(read: CollectionRead, deploymentId: string, now =
         return;
       }
       void read(scope, ["fusion"])
-        .catch(() => {
-          // A rejected adapter (as opposed to a typed read failure) stops the background job.
-          activeUntil = 0;
+        .catch((error: unknown) => {
+          logger.error("catalog.registry.warm.failed", { error });
         })
         .finally(() => {
           scheduled = false;
@@ -166,7 +177,8 @@ function configuredReader(
         ),
       );
       return checks.every(Boolean);
-    } catch {
+    } catch (error) {
+      logger.warn("catalog.validation.failed", { error });
       return false;
     }
   };
@@ -224,6 +236,7 @@ function configuredReader(
         },
       ],
       createProviderReader(config, logger),
+      { logger },
     );
   };
   const read = forkScopedCollection(
@@ -243,24 +256,25 @@ function configuredReader(
         provider.getBlock(manifest.deploymentBlock),
         provider.getBlock(pin.blockNumber),
       ]);
-      if (!origin || pinned?.hash !== pin.blockHash) return;
+      if (!origin || pinned?.hash !== pin.blockHash) return none();
       if (strategy) {
-        if (!(await matchesStrategyInstance(provider, strategy.instance))) return;
+        if (!(await matchesStrategyInstance(provider, strategy.instance))) return none();
         const head = await provider.getBlock("latest");
-        if (!head?.hash) return;
+        if (!head?.hash) return none();
         await verifyStrategyWiring(provider, strategy, head.number);
-        if ((await provider.getBlock(head.number))?.hash !== head.hash) return;
+        if ((await provider.getBlock(head.number))?.hash !== head.hash) return none();
       }
-      return {
+      return some({
         chainId: network.chainId,
         number: origin.number,
         hash: origin.hash,
         ...(indexed && { sourceBlock: pinnedBlock(pin) }),
-      };
+      });
     },
     create,
+    { logger },
   );
-  return activeRegistry(read, deploymentId);
+  return activeRegistry(read, deploymentId, { logger });
 }
 
 /** Only configured factories acquire an RPC client, registry or cache. */

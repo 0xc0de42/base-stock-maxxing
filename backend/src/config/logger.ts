@@ -9,9 +9,17 @@ type LogFields = Record<string, unknown> & { time?: never; level?: never; event?
 type Log = (event: string, fields?: LogFields) => void;
 export type Logger = Record<LogLevel, Log>;
 
+/** An ethers error repeats its request, with the RPC URL, in `message` and `stack`. `shortMessage` leaves it out. */
+function describeError(error: Error) {
+  const { name, message, stack } = error;
+  if (!("shortMessage" in error) || typeof error.shortMessage !== "string") return { name, message, stack };
+  const { shortMessage } = error;
+  return { name, message: shortMessage, stack: stack?.replace(message, () => shortMessage) };
+}
+
 /** Keeps every field on its line: an unusual value is described, so logging it cannot throw. */
 function printable(value: unknown): unknown {
-  if (value instanceof Error) return { name: value.name, message: value.message, stack: value.stack };
+  if (value instanceof Error) return describeError(value);
   if (value === null || ["string", "number", "boolean", "undefined"].includes(typeof value)) return value;
   return inspect(value);
 }

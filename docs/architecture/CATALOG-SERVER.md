@@ -80,7 +80,8 @@ the process exits without waiting further. A second signal of the same kind ends
 Both backend processes log through `createLogger` in `backend/src/config/logger.ts`. `bootstrap.ts`
 creates it and passes it down; no other backend module writes to `console`. Each event is one JSON line with `time`,
 `level`, `event` and the event's own fields, such as `code`. An `error` field holds the error's `name`,
-`message` and `stack`. Warnings and errors go to stderr, the rest to stdout. `LOG_LEVEL` is `debug`, `info`
+`message` and `stack`. For an ethers error it holds the short message, because the full one repeats the request with
+the RPC URL. Warnings and errors go to stderr, the rest to stdout. `LOG_LEVEL` is `debug`, `info`
 (the default), `warn` or `error`. Never put a secret or a setting's value in a field.
 
 Search by `event`. The catalog uses `config.invalid`, `identity.io`, `Fusion history RPC unavailable`,
@@ -88,6 +89,19 @@ Search by `event`. The catalog uses `config.invalid`, `identity.io`, `Fusion his
 `catalog.index.retry`. The gateway uses `config.invalid` and the `gateway.*` names, for example
 `gateway.upstream` and `gateway.oidc.reject`. Both log a defect as `process.fatal`.
 `catalog.provider.http` appears only at `debug`.
+
+A failed read inside the asset collection doesn't fail the request. The answer leaves out what couldn't be read, and
+the cause is logged:
+
+| Log event | What failed | Result |
+| --- | --- | --- |
+| `catalog.origin.failed` | The check that the RPC still serves the same fork | Every source is unavailable until a check passes |
+| `catalog.validation.failed` | The check that cached rows belong to canonical blocks | The rows count as not verified |
+| `catalog.approved.failed` | The read of approved Clanker assets | Those assets are left out |
+| `catalog.identity.unverified` | One or more registered indexes, with a `count` and the first error | They stay pending until a later read |
+| `catalog.rows.invalid` | One or more provider rows, with a `count` and the first error | They are left out, and the source reports invalid data |
+| `catalog.source.failed` | A source, through a defect | That source is unavailable |
+| `catalog.registry.warm.failed` | The background registry read, through a defect | The next read stays scheduled |
 
 ## Read-only POST /api/rpc
 

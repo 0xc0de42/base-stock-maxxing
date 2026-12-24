@@ -268,7 +268,7 @@ test("v2 keeps a 50-row heartbeat small, publishes fresh health and sends only f
   observed.valuation.primary = price(time);
   const read = createAssetCollection([{ ...scope, chainId: 8453, execution, fusionFreshnessMs: 15_000,
     fusion: async () => ok({ rows, execution, enumeration: "complete", fetchedAtMs: time }) }],
-    async () => ok({ rows: [], next: none(), fetchedAtMs: time }), () => time);
+    async () => ok({ rows: [], next: none(), fetchedAtMs: time }), { logger: silentLogger, now: () => time });
   const service = createAssetLoadServiceV2(read, () => time);
   const discover = assetDestinationQuery(scope, "discover");
   const initial = await first(service, discover);
@@ -325,7 +325,7 @@ test("v2 ignores rolling Clanker fetch windows and delivers only the corrected r
       return result.value;
     });
     return ok({ rows: candidates, next: none(), fetchedAtMs: time });
-  }, now);
+  }, { logger: silentLogger, now });
   const service = createAssetLoadServiceV2(read, now);
   const initial = await first(service, assetDestinationQuery(scope, "clanker"));
   const addresses = initial.pages[0].rows.map(r => r.identity.address);
