@@ -139,6 +139,11 @@ host ports, TCP 80 and 443; the gateway listeners stay on loopback.
 | `https://api-stg.jitterlabs.xyz` | `127.0.0.1:8080` | service gateway, Vercel OIDC |
 | `https://rpc-stg.jitterlabs.xyz` | `127.0.0.1:8546` | wallet gateway, restricted RPC methods |
 
+The wallet gateway sends CORS headers for one browser origin,
+`https://explorer.ethui.dev`, so the ethui explorer can read the staging chain.
+The method allowlist and rate limits still apply. Wallet extensions do not depend
+on these headers, and the service gateway sends none.
+
 The fixed origins are configured once, as `STAGING_BACKEND_ORIGIN` and
 `STAGING_WALLET_RPC_ORIGIN` in `deploy-lightsail.yml`. Preflight requires the
 host's `frontend.env` (`BACKEND_URL`, `WALLET_RPC_URL`) and `compose.env`

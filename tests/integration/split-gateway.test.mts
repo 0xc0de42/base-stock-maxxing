@@ -92,3 +92,70 @@ test("service and wallet isolation, including signed requests and invalid batche
   assert.equal(calls.filter((url) => url.includes(":8545")).length, 1);
   assert.equal((await post(service + "/api/v1/rpc", read)).status, 200);
 });
+
+test("only the wallet gateway accepts browser calls from the block explorer", async (t) => {
+  const config: SplitGateway = {
+    APP_ENV: "dev",
+    PUBLIC_APP_ORIGIN: "http://127.0.0.1:34177",
+    BACKEND_AUTH_MODE: "token",
+    BACKEND_SERVICE_TOKEN: "dev".repeat(12),
+  };
+  const explorer = "https://explorer.ethui.dev";
+  let upstream = 0;
+  async function start(role: "wallet" | "service") {
+    const server = gatewayListener(config, role, async () => {
+      upstream++;
+      return Response.json({ jsonrpc: "2.0", id: 1, result: "0x7a69" });
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    t.after(() => {
+      server.closeAllConnections();
+      server.close();
+    });
+    const addr = server.address();
+    assert(addr && typeof addr !== "string");
+    return "http://127.0.0.1:" + addr.port;
+  }
+  const wallet = await start("wallet"),
+    service = await start("service");
+  const preflight = (url: string) =>
+    fetch(url, {
+      method: "OPTIONS",
+      headers: {
+        origin: explorer,
+        "access-control-request-method": "POST",
+        "access-control-request-headers": "content-type",
+      },
+    });
+  const call = (method: string) =>
+    fetch(wallet, {
+      method: "POST",
+      headers: { "content-type": "application/json", origin: explorer },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params: [] }),
+    });
+
+  const allowed = await preflight(wallet);
+  assert.equal(allowed.status, 204);
+  assert.equal(allowed.headers.get("access-control-allow-origin"), explorer);
+  assert.match(allowed.headers.get("access-control-allow-methods") ?? "", /POST/);
+  assert.equal(allowed.headers.get("access-control-allow-headers"), "content-type");
+  assert.equal((await preflight(wallet + "/other")).status, 404);
+  const denied = await preflight(service + "/api/v1/rpc");
+  assert.equal(denied.status, 401);
+  assert.equal(denied.headers.get("access-control-allow-origin"), null);
+  assert.equal(upstream, 0);
+
+  // Rejections carry the header too, so the explorer can read why a call failed.
+  const rejected = await call("anvil_reset");
+  assert.equal(rejected.status, 400);
+  assert.equal(rejected.headers.get("access-control-allow-origin"), explorer);
+  assert.equal(upstream, 0);
+  const read = await call("eth_chainId");
+  assert.equal(read.status, 200);
+  assert.equal(read.headers.get("access-control-allow-origin"), explorer);
+
+  // Preflights must not use up the 600 calls a minute that wallets share.
+  for (let i = 0; i < 650; i++) assert.equal((await preflight(wallet)).status, 204);
+  assert.equal((await call("eth_chainId")).status, 200);
+});
