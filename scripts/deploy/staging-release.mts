@@ -13,8 +13,9 @@ import { APP_ORIGIN, COMPOSE_PROJECT, HOST_ROOT, VOLUMES,
   type DeployError, type Handoff, type Snapshot, type StagingOrigins } from "./staging-policy.mjs";
 import { ACTIVE, DEPLOY_SOURCES, ROOT_ENV, bindings, cancelOperations, cancellation, command, compose, containers, deployComposeFiles, hostAdapter, lock, proof,
   publicIngress, writeRemote, type Host } from "./staging-host.mjs";
-import { POPULATE_TIMEOUT_SECONDS, parsePopulateOutput, populateBody, populateEvidence, stopBatchJob,
-  type BatchOutcome } from "./staging-populate.mjs";
+import { batchChanges } from "./batch-selection.mjs";
+import { POPULATE_TIMEOUT_SECONDS, completedBatchBody, parseCompletedBatch, parsePopulateOutput, populateBody, populateEvidence, stopBatchJob,
+  type BatchDecision, type BatchOutcome } from "./staging-populate.mjs";
 
 export type { Host } from "./staging-host.mjs";
 
@@ -225,9 +226,34 @@ async function populate(host: Host, plan: Handoff): Promise<Result<BatchOutcome,
   return parsePopulateOutput(job.value, plan.sourceSha);
 }
 
+/** Files that differ between two commits, with a rename as both of its paths. NUL-separated, so git quotes no name. */
+async function changedFiles(base: string, head: string, repository = "."): Promise<Result<string[], DeployError>> {
+  const diff = await command("git", ["-C", repository, "diff", "--name-only", "--no-renames", "-z", base, head, "--"], "compare-batch-commits");
+  return diff.kind === "error" ? diff : ok(diff.value.split("\0").filter(Boolean));
+}
+
+/** Compares with the last completed batch, not the previous release, so a skipped or failed batch never hides a needed one. */
+async function decideBatch(host: Host, plan: Handoff, compare: typeof changedFiles): Promise<BatchDecision> {
+  const output = await host(completedBatchBody(plan.before.containers.anvil.id), "last-completed-batch");
+  const completed = output.kind === "error" ? output : parseCompletedBatch(output.value);
+  if (completed.kind === "error") return { kind: "run", reason: "COMPLETED_BATCH_UNREADABLE", code: completed.error.code };
+  if (completed.value.kind === "none") return { kind: "run", reason: "NO_COMPLETED_BATCH" };
+  const since = completed.value.value;
+  const files = await compare(since, plan.sourceSha);
+  if (files.kind === "error") return { kind: "run", reason: "COMMITS_NOT_COMPARABLE", since, code: files.error.code };
+  const changes = batchChanges(files.value);
+  return changes.length ? { kind: "run", reason: "DEMO_CHANGED", since, changedFiles: changes.length, examples: changes.slice(0, 10) }
+    : { kind: "skip", reason: "DEMO_UNCHANGED", since };
+}
+
 /** The batch step's result: an error fails the workflow, while the committed release stays deployed. */
-async function appendBatch(host: Host, plan: Handoff): Promise<Result<void, DeployError>> {
-  console.log(JSON.stringify({ check: "staging-release", operation: "populate", status: "running", sourceSha: plan.sourceSha }));
+async function appendBatch(host: Host, plan: Handoff, compare = changedFiles): Promise<Result<void, DeployError>> {
+  const { kind, ...decision } = await decideBatch(host, plan, compare);
+  console.log(JSON.stringify({ check: "staging-populate", status: kind === "skip" ? "skipped" : "running", sourceSha: plan.sourceSha, ...decision }));
+  if (kind === "skip") {
+    console.log("::notice title=Demo batch skipped::Contracts and demo code are unchanged since the last completed batch.");
+    return ok(undefined);
+  }
   let batch: Result<BatchOutcome, DeployError>;
   try { batch = await populate(host, plan); } catch { batch = err({ code: "POPULATE_EXCEPTION" }); }
   const evidence = populateEvidence(plan.sourceSha, batch);
@@ -406,7 +432,7 @@ async function main(): Promise<Result<void, DeployError>> {
 }
 
 // Adapters allow CI to exercise real command generation and recovery without a host.
-export { apply as applyApplication, rollbackHost as restoreApplications, recover as recoverRelease, populate as populateBatch, appendBatch };
+export { apply as applyApplication, rollbackHost as restoreApplications, recover as recoverRelease, populate as populateBatch, appendBatch, changedFiles };
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
   process.on("SIGINT", cancelOperations);

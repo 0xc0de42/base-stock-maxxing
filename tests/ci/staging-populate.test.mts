@@ -103,6 +103,9 @@ test("the batch is its own step after a successful release and never reaches the
   assert.match(batch, /set -euo pipefail/);
   assert.doesNotMatch(batch, /^        (?:if|continue-on-error):/m);
   assert.doesNotMatch(batch, /secrets\./);
+  // The batch compares commits, and the checkout has no credentials left to fetch a missing one.
+  const rollout = workflow.slice(workflow.indexOf("name: Activate and verify staging"));
+  assert.match(rollout.slice(0, rollout.indexOf("actions/setup-node")), /^          fetch-depth: 0$/m);
   // Recovery and SSH closing follow the batch and run whatever its outcome.
   for (const name of ["Recover any uncommitted", "Refresh the deployment role", "Close temporary SSH access and remove"]) {
     assert.ok(workflow.indexOf(name) > workflow.indexOf("id: batch"), name);
