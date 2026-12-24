@@ -5,6 +5,7 @@ import type {
   Address,
 } from "../../frontend/src/fusion/live/types.ts";
 import { present } from "../lib/values.cts";
+import { readRankedAssets } from "./ranked-assets.ts";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -113,7 +114,6 @@ function launchLibrary() {
         "backend",
         "launchReceipt",
         "venues/clanker",
-        "venues/clanker-launch-hints",
       ]
         .map((name) => `export * from "./src/fusion/live/${name}";`)
         .join("\n"),
@@ -124,8 +124,7 @@ function launchLibrary() {
       {} as typeof import("../../frontend/src/fusion/live/originalLaunch.ts") &
         typeof import("../../frontend/src/fusion/live/backend.ts") &
         typeof import("../../frontend/src/fusion/live/launchReceipt.ts") &
-        typeof import("../../frontend/src/fusion/live/venues/clanker.ts") &
-        typeof import("../../frontend/src/fusion/live/venues/clanker-launch-hints.ts"),
+        typeof import("../../frontend/src/fusion/live/venues/clanker.ts"),
   };
   new Function("require", "module", "exports", compiled.outputFiles[0].text)(
     createRequire(import.meta.url),
@@ -177,13 +176,13 @@ async function run() {
     const file = batch && path.join(batch, "ranking.json");
     let record = file && (await readJson(file));
     if (!record) {
-      const page = await readApi("/api/assets?sortBy=trending&limit=10");
-      if (page.incomplete)
+      const ranking = await readRankedAssets(origin, identity.factory, 10);
+      if (ranking.kind === "error")
         throw new Error(
-          "Trending ranking is incomplete. Retry before minting.",
+          `Trending ranking is unavailable (${ranking.error.code}). Retry before minting.`,
         );
-      baskets(page.assets);
-      record = { ...identity, ranked: page.assets };
+      baskets(ranking.value);
+      record = { ...identity, ranked: ranking.value };
       if (file)
         await writeFile(file, JSON.stringify(record, null, 2), { flag: "wx" });
     }
@@ -218,12 +217,13 @@ async function run() {
     }
 
     const lib = launchLibrary();
-    lib.rememberClankerLaunchHints(record.ranked);
-    // Resolve the browser adapter's relative planning URL against the same preview.
+    // Resolve the browser code's relative planning and launch lookup URLs against the same preview.
     const nativeFetch = globalThis.fetch;
     globalThis.fetch = (input, init) =>
       nativeFetch(
-        input === "/api/clanker/prepare" ? new URL(input, origin) : input,
+        typeof input === "string" && input.startsWith("/api/")
+          ? new URL(input, origin)
+          : input,
         init,
       );
     // Space requests outside the adapter's request timeout and respect the preview's 8/minute limit.

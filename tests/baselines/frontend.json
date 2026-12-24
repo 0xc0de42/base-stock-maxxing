@@ -2,6 +2,7 @@
   "version": 1,
   "files": [
     "asset-data.test",
+    "clanker-requests.test",
     "combined-capability.test",
     "combined-draft.test",
     "combined-view.test",
@@ -48,6 +49,7 @@
     "navigation.test",
     "nested-interface.test",
     "preview-runtime.test",
+    "ranked-assets.test",
     "v6-concurrency.test",
     "v6-receipt-nonce.test",
     "vault-fees.test"
@@ -266,6 +268,20 @@
     {
       "file": "asset-data.test",
       "name": "with no readers a verified launch warms only default Markets and preserves a cached search",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "clanker-requests.test",
+      "name": "only links name clanker.world in frontend runtime code and the packages it bundles",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "clanker-requests.test",
+      "name": "the scan tells a request from a link, on either side of the frontend",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -657,28 +673,7 @@
     },
     {
       "file": "live-catalog.test",
-      "name": "a superseded page cannot replace a refreshed source even when fetch ignores abort",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-catalog.test",
       "name": "blended trending alternates source order and does not merge proprietary ranks",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-catalog.test",
-      "name": "catalog source failure, completeness and cursors are independent",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-catalog.test",
-      "name": "expired catalog refresh replaces rankings and refuses repeated cursors",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -699,28 +694,7 @@
     },
     {
       "file": "live-catalog.test",
-      "name": "legacy discovery rejects a retired source before any network request",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-catalog.test",
-      "name": "legacy stock pages use only the backend catalog and preserve opaque continuations",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-catalog.test",
       "name": "legacy stocks and trending request stock candidates without granting a venue or eligibility",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-catalog.test",
-      "name": "legacy stocks mark cached reads incomplete and surface backend outages",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -748,6 +722,13 @@
     },
     {
       "file": "live-clanker-v4.test",
+      "name": "a launch lookup separates an unknown launch from an unavailable Clanker source",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-clanker-v4.test",
       "name": "Base fork V4 registry and locker identify a WETH-paired constituent",
       "nesting": 0,
       "skip": false,
@@ -762,7 +743,7 @@
     },
     {
       "file": "live-clanker-v4.test",
-      "name": "ten legacy picks share bounded browser lookups, reuse discovery hints, and retry failed lookups",
+      "name": "ten legacy picks share bounded backend lookups, reuse located hints, and retry failed lookups",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -811,21 +792,7 @@
     },
     {
       "file": "live-clanker.test",
-      "name": "Clanker public index validates Base V4 and V5 rows and keeps missing or stale market values unknown",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-clanker.test",
       "name": "Clanker request preserves raw amounts, exact metadata and fixed deployment",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-clanker.test",
-      "name": "Clanker search and feeds retain upstream V4/V5 order across filtered and duplicate pages",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -846,7 +813,14 @@
     },
     {
       "file": "live-clanker.test",
-      "name": "Legacy factory/type pairs survive recent, trending, text search and exact address lookup",
+      "name": "Launch identity validates Base V4 and V5 rows",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-clanker.test",
+      "name": "Legacy factory/type pairs decode to their launch generation on Base only",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -881,21 +855,7 @@
     },
     {
       "file": "live-clanker.test",
-      "name": "Public native lookup is GET-only, fixed-host, Base-only and exact-address bound",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-clanker.test",
       "name": "Rewards fail closed for redirected payout, excluded wallet, forged tracker or unregistered token",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-clanker.test",
-      "name": "Sparse catalog scans return continuation and reject cursor loops",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -2226,6 +2186,20 @@
     {
       "file": "preview-runtime.test",
       "name": "preview snapshots isolate caller mutations and honour an aborted load",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "ranked-assets.test",
+      "name": "a short, stale or unreachable ranking is an error, never a partial basket",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "ranked-assets.test",
+      "name": "the ranked mint reads Clanker's order from the backend and keeps the requested count",
       "nesting": 0,
       "skip": false,
       "todo": false

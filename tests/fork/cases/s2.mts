@@ -1,7 +1,6 @@
 import { bigintValue } from "../../helpers/assert-values.cts";
 import { present } from "../../../scripts/lib/values.cts";
 import { recordValue, arrayValue } from "../../helpers/assert-values.cts";
-import { emptyCatalogPage } from "./catalog-fixture.cts";
 import assert from "node:assert/strict";
 import path from "node:path";
 import { expect } from "@playwright/test";
@@ -201,7 +200,6 @@ await forkCase(
     });
     const displayedBlock = tab.locator("[data-live-block]");
     try {
-      await tab.route("**/api/assets?**", emptyCatalogPage);
       await tab.goto(qa.origin.href, { waitUntil: "domcontentloaded" });
       await tab
         .locator("#markets")

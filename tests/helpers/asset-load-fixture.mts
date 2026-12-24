@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test';
 import { assetDestinationQuery, decodeAssetLoadHttpResponseV2, err, none, ok, some, type CatalogRow, type AssetSource } from '@fusion/catalog-contracts';
 import { createAssetLoadServiceV2 } from '../../backend/src/assets/loadV2.js';
-import type { CollectionRead } from '../../backend/src/assets/collection.js';
+import type { AssetCollection, CollectionRead } from '../../backend/src/assets/collection.js';
 import { normalizeCatalog } from '../../backend/src/assets/normalize.js';
 
 /** Controlled external-provider rows through the production v2 service. Fusion rows and execution
@@ -12,7 +12,8 @@ function unavailable(sources: AssetSource[]) {
     reason: some('upstream-failure' as const), fetchedAtMs: none<number>(), enumeration: 'unknown' as const, refresh: 'idle' as const })) });
 }
 
-export async function installAssetLoadFixture(page: Page, origin: string, external: readonly CatalogRow[]) {
+export async function installAssetLoadFixture(page: Page, origin: string, external: readonly CatalogRow[],
+  launchHints: AssetCollection['launchHints'] = []) {
   const read: CollectionRead = async (scope, requested = ['fusion', 'clanker', 'stocks']) => {
     const query = assetDestinationQuery(scope, 'fusion');
     try {
@@ -35,7 +36,7 @@ export async function installAssetLoadFixture(page: Page, origin: string, extern
       const rows = [ ...(requested.includes('fusion') ? fusion : []),
         ...external.filter(row => row.provenance.some(source => requested.includes(source)))
           .map(row => normalizeCatalog(row, scope.deploymentId, snapshot.execution, now)) ];
-      return ok({ rows, execution: snapshot.execution, dataRevision: `fixture-${snapshot.dataRevision}`, createdAtMs: now,
+      return ok({ rows, launchHints, execution: snapshot.execution, dataRevision: `fixture-${snapshot.dataRevision}`, createdAtMs: now,
         clankerRanking: external.filter(row => row.provenance.includes('clanker')).map(row => row.identity.address),
         sources: requested.map(source => source === 'fusion' ? snapshot.sources[0] : {
           source, status: 'healthy' as const, reason: none(), fetchedAtMs: some(now), enumeration: 'complete' as const, refresh: 'idle' as const,

@@ -10,7 +10,6 @@ import {
   issuanceState,
   assertIssuance,
 } from "../fork/cases/native-issuance.mts";
-import { emptyCatalogPage } from "../fork/cases/catalog-fixture.cts";
 import { readFixtureConfig } from "../fork/cases/config.mts";
 import assert from "node:assert/strict";
 import { observeAssetRows, assertNativeMarketMetrics } from "../helpers/asset-observation.mts";
@@ -173,7 +172,6 @@ try {
   page = await browserPage(context.newPage());
   page.setDefaultTimeout(60000);
   // Cut the external catalog out of the fixture. Registry, row data and all transactions stay live.
-  await page.route("**/api/assets?**", emptyCatalogPage);
   await page.route("**/api/v1/assets?*", emptyCatalogSnapshot);
   let connected = false,
     swapReceipt: TransactionReceipt | undefined,

@@ -1,3 +1,4 @@
+import { createAssetClient } from "../../frontend/src/fusion/assets/client.ts";
 import { installAssetLoadFixture } from "../helpers/asset-load-fixture.mts";
 import { catalogToken } from "../helpers/catalog-snapshot.mts";
 import { browserPage } from "../helpers/browser-runtime.cts";
@@ -45,15 +46,35 @@ assert(
 );
 // TE has a registered pool but no fill for this amount at the pinned fork.
 const unavailable = "0xa4CCdeaeB02e574aaF89EB39bCa73169327dcCcc";
-const assets = await Promise.all(
-  [...tokens.slice(1), unavailable].map(async (token) => {
-    const result = await (
-      await fetch(new URL("/api/assets?q=" + token + "&limit=1", origin))
-    ).json();
-    assert.equal(result.assets[0]?.token.toLowerCase(), token.toLowerCase());
-    return result.assets[0];
-  }),
+const external = [...tokens.slice(1), unavailable].map((token) =>
+  token.toLowerCase(),
 );
+const lookup = await createAssetClient((input, init) =>
+  fetch(new URL(String(input), origin), init),
+).read(
+  {
+    version: 2,
+    kind: "lookup",
+    scope: {
+      chainId: 8453,
+      deploymentId: manifest.contracts.factory.toLowerCase(),
+    },
+    addresses: external,
+  },
+  AbortSignal.timeout(46_000),
+);
+assert(lookup.kind === "ok" && lookup.value.kind === "lookup");
+// The V1 purchase needs its launch transaction, which only the backend looks up.
+const { rows, launchHints } = lookup.value;
+assert.deepEqual(
+  rows.map((row) => row.identity.address.toLowerCase()).sort(),
+  external.toSorted(),
+);
+const assets = rows.map(({ identity, metadata }) => ({
+  token: identity.address,
+  name: metadata.name,
+  symbol: metadata.symbol,
+}));
 const browser = await chromium.launch();
 try {
   const context = await browser.newContext({
@@ -64,14 +85,7 @@ try {
   page.setDefaultTimeout(60000);
   let connected = false;
   const submitted: unknown[] = [];
-  await installAssetLoadFixture(page, origin.href, assets.map(asset => catalogToken(asset)));
-  await page.route("**/api/assets?**", (route) =>
-    new URL(route.request().url()).searchParams.get("q")
-      ? route.continue()
-      : route.fulfill({
-          json: { assets, nextCursor: null, incomplete: false },
-        }),
-  );
+  await installAssetLoadFixture(page, origin.href, assets.map(asset => catalogToken(asset)), launchHints);
   await page.exposeFunction(
     "requestLocalWallet",
     async ({ method, params = [] }: WalletRequest) => {

@@ -5,7 +5,6 @@ import {
   issuanceState,
   assertIssuance,
 } from "./native-issuance.mts";
-import { emptyCatalogPage } from "./catalog-fixture.cts";
 import assert from "node:assert/strict";
 import path from "node:path";
 import { expect } from "@playwright/test";
@@ -97,7 +96,6 @@ await forkCase(
       walletRequests: calls,
     });
 
-    await tab.route("**/api/assets?**", emptyCatalogPage);
     const table = tab.locator("#markets");
     const buy = table.getByRole("button", {
       name: `Buy ${symbol} · 10`,

@@ -12,7 +12,6 @@ import {
   issuanceState,
   assertIssuance,
 } from "./native-issuance.mts";
-import { emptyCatalogPage } from "./catalog-fixture.cts";
 import assert from "node:assert/strict";
 import path from "node:path";
 import { expect } from "@playwright/test";
@@ -101,8 +100,6 @@ await forkCase(
       .getByRole("button", { name: `Buy ${symbol} · 10`, exact: true });
     const row = buy.locator("xpath=ancestor::li");
     let connected = false;
-    // Supply registry markets only. The browser obtains their quotes and state through the live app RPC.
-    await tab.route("**/api/assets?**", emptyCatalogPage);
     await tab.exposeFunction(
       "t2Wallet",
       async ({ method, params = [] }: WalletRequest) => {

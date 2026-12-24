@@ -28,39 +28,6 @@ try {
       catalogToken({ token: "0x0000000000000000000000000000000000000091", symbol: "UNAVAILABLE", name: "Unavailable fixture" }),
     ].filter(row => `${row.identity.address} ${row.name} ${row.symbol}`.toLowerCase().includes(query.search.toLowerCase())) : []);
   });
-  await page.route("**/api/assets?*", (route) => {
-    const source = new URL(route.request().url()).searchParams.get("source");
-    const assets =
-      source === "clanker"
-        ? [
-            {
-              address: "0x9Cb41FD9dC6891BAe8187029461bfAADF6CC0C69",
-              symbol: "NOICE",
-              name: "NOICE",
-            },
-            {
-              address: "0x0000000000000000000000000000000000000091",
-              symbol: "UNAVAILABLE",
-              name: "Unavailable fixture",
-            },
-          ].map((asset) => ({
-            ...asset,
-            chainId: 8453,
-            group: "base",
-            sources: [source],
-          }))
-        : [];
-    return route.fulfill({
-      json: {
-        source,
-        chainId: 8453,
-        assets,
-        nextCursor: null,
-        incomplete: false,
-        observedAt: Date.now(),
-      },
-    });
-  });
   await page.goto(origin.href);
   await page.locator("[data-live-block]").waitFor({ timeout: 60000 });
   await page

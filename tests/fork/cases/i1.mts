@@ -1,6 +1,5 @@
 import { present } from "../../../scripts/lib/values.cts";
 import { recordValue, arrayValue } from "../../helpers/assert-values.cts";
-import { emptyCatalogPage } from "./catalog-fixture.cts";
 import assert from "node:assert/strict";
 import path from "node:path";
 import { expect } from "@playwright/test";
@@ -391,7 +390,6 @@ await forkCase(
     }
 
     try {
-      await tab.route("**/api/assets?**", emptyCatalogPage);
       await tab.goto(origin.href, { waitUntil: "domcontentloaded" });
       await tab
         .getByRole("button", { name: "Connect wallet", exact: true })

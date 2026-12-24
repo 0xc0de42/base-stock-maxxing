@@ -15,7 +15,6 @@ import { present } from "../../scripts/lib/values.cts";
 import { recordValue, arrayValue } from "../helpers/assert-values.cts";
 import type { WalletRequest } from "../helpers/browser-globals.js";
 import { issuance, issuanceVault } from "../fork/cases/native-issuance.mts";
-import { emptyCatalogPage } from "../fork/cases/catalog-fixture.cts";
 import { readFixtureConfig } from "../fork/cases/config.mts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -311,7 +310,6 @@ try {
       assert(leg.before.original.usdcRaw >= spend);
       const otherStart = await other.getBlock("latest");
       leg.alternateStart = blockId(otherStart);
-      await page.route("**/api/assets?**", emptyCatalogPage);
       await page.route("**/api/v1/assets?*", emptyCatalogSnapshot);
       // Keep the original (successful) receipt on the wire until the real
       // wallet event has reached the app. No mining or receipt is simulated.

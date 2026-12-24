@@ -5,6 +5,7 @@ import { type Address, DAY, low, same } from "../core";
 import { isFeeVault, needsFeeReview } from "../index/vaultFees";
 import { h0Rows, marketMark, type H0Token } from "../live/h0";
 import { usePortfolioImages } from "../live/usePortfolioImages";
+import { usePortfolioStats } from "../live/usePortfolioStats";
 import type { Ctx } from "../shell/context";
 import { toneText } from "../shell/format";
 import { indexName } from "../shell/labels";
@@ -17,7 +18,6 @@ import { TokenAvatar } from "../ui/TokenAvatar";
 import { ACCENT_TEXT, R_CTRL, TOOL_BTN } from "../ui/tokens";
 import { useDismiss } from "../ui/useDismiss";
 import type { ViewMode } from "../ui/viewMode";
-import { useAssets } from "../useClankerAssets";
 import { QuickBuyMenu, type QuickBuySettings, ViewToggle } from "./MarketToolbar";
 import { type MarketColumn, type MarketSort, sortMarketRows } from "./marketSort";
 import { backingText, perTokenHeading, perTokenValue } from "./marketValue";
@@ -56,11 +56,10 @@ export function LegacyMarketList({ ctx, scope, favs, toggleFav, view, setView, q
   const toolbarRef = useRef<HTMLDivElement | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
   useDismiss(toolbarRef, menu !== null, closeMenu);
-  const catalog = useAssets("", "recent", [], ctx.liveBackend, snap.live, sort ? Infinity : visible,
-    ctx.quickBuy?.lastFill, scope === "favorites" ? [...favs] : []);
+  const stats = usePortfolioStats(ctx.liveBackend, snap.live, ctx.quickBuy?.lastFill, scope === "favorites" ? [...favs] : []);
   const sentinel = useRef<HTMLLIElement | null>(null);
 
-  const rows = h0Rows(snap.live, [], catalog.stats, usePortfolioImages(snap.live));
+  const rows = h0Rows(snap.live, [], stats, usePortfolioImages(snap.live));
   const ageLimit = { any: 0, "1d": DAY, "7d": 7 * DAY, "30d": 30 * DAY }[filters.age];
   const passes = (row: (typeof rows)[number]) => {
     const { index } = row;
@@ -88,7 +87,6 @@ export function LegacyMarketList({ ctx, scope, favs, toggleFav, view, setView, q
 
   const filterKey = JSON.stringify(filters);
   const favoriteCount = rows.filter(row => favs.has(low(row.index.token))).length;
-  const loading = catalog.loading && rows.length === 0;
   const openToken = (token: Address) => window.open(`https://www.clanker.world/clanker/${token}`, "_blank", "noopener,noreferrer");
   const owningFactory = (token: Address) => {
     const market = snap.live?.markets.find(row => same(row.token.address, token));
@@ -98,9 +96,9 @@ export function LegacyMarketList({ ctx, scope, favs, toggleFav, view, setView, q
     if (quickBuyOff || needsFeeReview(ctx.indexClient, owningFactory(index.token))) return null;
     const label = ui.t("qb.buyAria", { amount: qb.amount, ticker: index.symbol });
     const title = !ctx.quickBuy ? "Trading is not configured for this deployment."
-      : catalog.stats[low(index.token)]?.missingContract ? ui.t("discover.noTokenCode") : label;
+      : stats[low(index.token)]?.missingContract ? ui.t("discover.noTokenCode") : label;
     return <button type="button" data-fusion-qb="" title={title} aria-label={label}
-      disabled={(!ctx.quickBuy) || ctx.quickBuy?.busy || catalog.stats[low(index.token)]?.missingContract}
+      disabled={(!ctx.quickBuy) || ctx.quickBuy?.busy || stats[low(index.token)]?.missingContract}
       onClick={event => {
         event.stopPropagation();
         if (!ctx.quickBuy) {
@@ -275,34 +273,7 @@ export function LegacyMarketList({ ctx, scope, favs, toggleFav, view, setView, q
         {ui.t("discover.chainStats", { chain: snap.live.chainId, block: snap.live.block.number, quote: snap.live.quote.symbol })}
         {rows.some(row => row.metrics.basis === "deposit-nav") && ` ${ui.t("discover.navStats", { quote: snap.live.quote.symbol })}`}
       </p>}
-      {loading ? (
-        <ul aria-busy="true" aria-label={catalog.error ? "Retry loading tokens" : ui.t("discover.loadingMore")}
-          className={view === "grid" ? "grid grid-cols-2 gap-3 p-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5" : "mt-2 divide-y divide-white/[0.06] pb-1 lg:mt-0"}>
-          {Array.from({ length: view === "grid" ? 10 : 8 }, (_, i) => (
-            <li key={i} className={view === "grid" ? "border border-white/10" : "flex items-center gap-3 py-3 pl-11 pr-4"}>
-              {view === "grid" ? (
-                <>
-                  <span className="block aspect-square w-full animate-pulse bg-white/[0.06]" />
-                  <span className="block space-y-2 p-3">
-                    <span className="block h-3 w-1/2 animate-pulse bg-white/10" />
-                    <span className="block h-3 w-3/4 animate-pulse bg-white/[0.06]" />
-                  </span>
-                </>
-              ) : (
-                <>
-                  <span className="h-10 w-10 shrink-0 animate-pulse bg-white/10" />
-                  <span className="flex-1 space-y-2">
-                    <span className="block h-3 w-32 animate-pulse bg-white/10" />
-                    <span className="block h-3 w-48 animate-pulse bg-white/[0.06]" />
-                  </span>
-                  <span className="h-3 w-16 animate-pulse bg-white/10" />
-                </>
-              )}
-            </li>
-          ))}
-        </ul>
-      ) : null}
-      {!loading && sorted.length === 0 ? (
+      {sorted.length === 0 ? (
         scope === "favorites" || activeFilters.length ? (
           <div className="flex flex-col items-start gap-3 px-4 py-6">
             <p className="text-sm text-[#9BA19A]">
@@ -328,8 +299,7 @@ export function LegacyMarketList({ ctx, scope, favs, toggleFav, view, setView, q
           </div>
         )
       ) : null}
-      {catalog.error && <div role="alert" className="px-4 py-3 text-sm text-red-300">{catalog.error} <button type="button" onClick={() => catalog.retry()} className="underline">Retry</button></div>}
-      <ul hidden={loading} className={view === "grid" ? "grid grid-cols-2 gap-3 p-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5" : "mt-2 divide-y divide-white/[0.06] pb-1 lg:mt-0"}>
+      <ul className={view === "grid" ? "grid grid-cols-2 gap-3 p-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5" : "mt-2 divide-y divide-white/[0.06] pb-1 lg:mt-0"}>
         {sorted.slice(0, visible).map((row, i) => {
           const { index, market, mcap, volume } = row;
           const perToken = perTokenValue(row, ui.f.price), backing = backingText(row);
@@ -340,7 +310,7 @@ export function LegacyMarketList({ ctx, scope, favs, toggleFav, view, setView, q
           const feedback = status && same(status.token, index.token) &&
             (!status.account || (wallet.address && same(status.account, wallet.address))) &&
             <p role={status.error ? "alert" : "status"} className={cx("relative z-[2] col-span-full break-words px-2 py-1 text-xs", status.error ? "text-red-300" : "text-neutral-300")}>{status.message}</p>;
-          const mark = catalog.stats[low(index.token)];
+          const mark = stats[low(index.token)];
           const statsBlock = mark?.blockNumber;
           const valuationTitle = mark?.missingContract ? ui.t("discover.noTokenCode")
             : mark?.error ?? (statsBlock === undefined ? undefined : ui.t("discover.statsBlock", { block: statsBlock }));
@@ -447,7 +417,7 @@ export function LegacyMarketList({ ctx, scope, favs, toggleFav, view, setView, q
         })}
         {more ? (
           <li ref={sentinel} className="col-span-full flex items-center justify-center gap-2 px-4 py-4 font-mono text-xs text-[#7C827C]">
-            <button type="button" onClick={() => { if (catalog.error) catalog.retry(); else setVisible((v) => Math.min(v + 50, Math.max(50, sorted.length))); }} className="flex items-center gap-2 hover:text-white">
+            <button type="button" onClick={() => setVisible((v) => Math.min(v + 50, Math.max(50, sorted.length)))} className="flex items-center gap-2 hover:text-white">
               <span aria-hidden="true" className="h-2 w-2 animate-pulse bg-[var(--fusion-accent,#D0FF00)]" />
               {ui.t("discover.loadingMore")}
             </button>
