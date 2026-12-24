@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import type { JsonRpcProvider } from "ethers";
-import { none, some, type Option } from "@fusion/catalog-contracts";
+import { err, none, ok, some, type Option } from "@fusion/catalog-contracts";
 import {
   NAME_LIMIT, SYMBOL_LIMIT, batchName, batchSymbol, curatedIdentity, originalIdentity, prefixCollision, releaseNaming, releaseTag,
   type Naming,
@@ -16,7 +16,8 @@ import {
 import { topUpPlan } from "../../../scripts/demo/batch/top-up";
 import { batchEndpoint, STAGING_APP_ORIGIN } from "../../../scripts/demo/batch/endpoints";
 import { namedSlot } from "../../../scripts/demo/batch/slots";
-import { runBatch } from "../../../scripts/demo/batch/driver";
+import { runBatch, type BatchDependencies } from "../../../scripts/demo/batch/driver";
+import { holdRunLock } from "../../../scripts/demo/run-lock";
 import { indexedSlot } from "../../../scripts/demo/showcase";
 import { demoPortfolio } from "../../../frontend/src/fusion/live/demoPopulation";
 import { identity, collection } from "../../../scripts/demo/curated/collection";
@@ -223,8 +224,9 @@ test("a batch runs each phase once per SHA and a rerun resumes without duplicati
           // The curated runner journals its run before failing part-way.
           mkdirSync(batchPaths(root, sha).curatedRun, { recursive: true });
           writeFileSync(join(batchPaths(root, sha).curatedRun, "run.json"), "{}");
-          if (failCurated) throw new Error("curated.cjs did not complete");
+          if (failCurated) return err("failed" as const);
         }
+        return ok(undefined);
       },
     };
     const first = await runBatch(deps);
@@ -280,7 +282,7 @@ test("a failed Clanker token check stops the batch after the top-up, before the 
       async run(file: string, args: string[]) {
         const step = file === "curated.cjs" ? args[0] : "originals";
         calls.push(step);
-        if (step === "preflight" && badToken) throw new Error("curated.cjs did not complete");
+        return step === "preflight" && badToken ? err("failed" as const) : ok(undefined);
       } };
     assert.deepEqual(await runBatch(deps), { check: "demo-batch", status: "failed", sha, phase: "funded",
       code: "BATCH_CLANKER_PREFLIGHT_FAILED", manifest: report });
@@ -301,6 +303,74 @@ test("a failed Clanker token check stops the batch after the top-up, before the 
   }
 });
 
+test("a stopped batch starts nothing more, removes its lock and resumes in the next run", async () => {
+  const root = mkdtempSync(join(tmpdir(), "fusion-batch-"));
+  const saved = { ...process.env };
+  Object.assign(process.env, { RPC_URL: "http://127.0.0.1:8545", FRONTEND_URL: "http://127.0.0.1:34177" });
+  delete process.env.ENV;
+  delete process.env.DEMO_WALLET_RPC_ORIGIN;
+  try {
+    const paths = batchPaths(root, sha);
+    const report = { status: "unavailable", code: "BATCH_RECEIPTS_UNAVAILABLE" } as const;
+    const calls: string[] = [];
+    let interrupt = "originals", ending: "stopped" | "completed" = "stopped";
+    const deps: BatchDependencies = { provider: fakeChain().provider, root, sha, originals: 96, images: undefined, curatedBundle: "curated.cjs",
+      now: () => new Date(), async manifest() { return report; }, async topUp() { return evidence; },
+      async run(file, args, control) {
+        const step = file === "curated.cjs" ? args[0] : "originals";
+        calls.push(step);
+        if (step !== interrupt) return ok(undefined);
+        process.emit("SIGTERM");
+        assert.equal(control.signal.aborted, true, "the signal is passed to the child");
+        assert.equal(existsSync(paths.lock), true, "the lock is held until the child has ended");
+        return ending === "stopped" ? err("stopped" as const) : ok(undefined);
+      } };
+    const stopped = { check: "demo-batch", status: "failed", sha, code: "BATCH_INTERRUPTED", manifest: report };
+    assert.deepEqual(await runBatch(deps), { ...stopped, phase: "funded" });
+    assert.deepEqual(calls, ["preflight", "originals"]);
+    assert.equal(existsSync(paths.lock), false);
+
+    // The child had finished its work when the signal arrived: its phase counts, and the next step does not start.
+    ending = "completed";
+    assert.deepEqual(await runBatch(deps), { ...stopped, phase: "originals" });
+    assert.deepEqual(calls.slice(2), ["preflight", "originals"]);
+    assert.equal(existsSync(paths.lock), false);
+
+    interrupt = "none";
+    assert.equal((await runBatch(deps)).status, "complete");
+    assert.deepEqual(calls.slice(4), ["preflight", "seed"]);
+  } finally {
+    process.env = saved;
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a second batch is refused while one runs, and an unproven lock has its own code", async () => {
+  const root = mkdtempSync(join(tmpdir(), "fusion-batch-"));
+  const saved = { ...process.env };
+  Object.assign(process.env, { RPC_URL: "http://127.0.0.1:8545", FRONTEND_URL: "http://127.0.0.1:34177" });
+  delete process.env.ENV;
+  delete process.env.DEMO_WALLET_RPC_ORIGIN;
+  try {
+    const { lock } = batchPaths(root, sha);
+    const deps: BatchDependencies = { provider: fakeChain().provider, root, sha, originals: 96, images: undefined, curatedBundle: "curated.cjs",
+      now: () => new Date(), async manifest() { return { status: "unavailable", code: "UNEXPECTED_CALL" }; },
+      async topUp() { return assert.fail("a refused batch writes nothing"); }, async run() { return assert.fail("a refused batch starts nothing"); } };
+    const refused = { check: "demo-batch", status: "failed", sha, phase: "unreserved", manifest: { status: "unavailable", code: "BATCH_NOT_RESERVED" } };
+    mkdirSync(join(root, "batches"));
+    const active = await holdRunLock(lock);
+    assert(active.kind === "ok");
+    assert.deepEqual(await runBatch(deps), { ...refused, code: "BATCH_ALREADY_ACTIVE" });
+    await active.value.release();
+    writeFileSync(lock, "17");
+    assert.deepEqual(await runBatch(deps), { ...refused, code: "BATCH_LOCK_UNPROVEN" });
+    assert.equal(readFileSync(lock, "utf8"), "17");
+  } finally {
+    process.env = saved;
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("a batch stops when its start block is no longer canonical", async () => {
   const root = mkdtempSync(join(tmpdir(), "fusion-batch-"));
   const saved = { ...process.env };
@@ -313,7 +383,7 @@ test("a batch stops when its start block is no longer canonical", async () => {
     writeFileSync(paths.journal, JSON.stringify(reserveBatch({ tag, originals: 96, curated: 36 }, { number: 100, hash: hash(999) }, new Date())));
     let writes = 0;
     const outcome = await runBatch({ provider: fakeChain().provider, root, sha, originals: 96, images: undefined, curatedBundle: "curated.cjs",
-      now: () => new Date(), async topUp() { writes++; return evidence; }, async run() { writes++; },
+      now: () => new Date(), async topUp() { writes++; return evidence; }, async run() { writes++; return ok(undefined); },
       async manifest() { writes++; return { status: "unavailable", code: "UNEXPECTED_CALL" }; } });
     assert.deepEqual(outcome, { check: "demo-batch", status: "failed", sha, phase: "reserved", code: "BATCH_FORK_CHANGED",
       manifest: { status: "unavailable", code: "BATCH_FORK_CHANGED" } }, "receipts on a changed fork do not describe the batch");

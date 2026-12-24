@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { Contract, Interface, JsonRpcProvider, ZeroHash } from "ethers";
 import { z } from "zod";
@@ -24,6 +24,7 @@ import { localOrigin, routes, simulationTransport } from "./routes";
 import { releaseNaming, type Naming } from "../batch/naming";
 import { batchPaths } from "../batch/journal";
 import { batchEndpoint } from "../batch/endpoints";
+import { describeRunLockError, holdRunLock, type RunLock } from "../run-lock";
 
 const root = "/demo";
 /** Fresh presets keep `/demo/curated/v1`; a release batch writes under `/demo/batches/<sha>/curated/`. */
@@ -152,6 +153,7 @@ async function execute(mode: "plan" | "add" | "verify" | "preflight" | "seed", o
   const issues = new Map<string, string>();
   const images = new Map<string, string>();
   await parallel(rows, width, async row => {
+    rpc.stop?.throwIfAborted();
     const { name, symbol } = identity(row, naming);
     const known = run.operations[row.key + "-create"]?.vault;
     for (const label of [name, symbol]) {
@@ -191,6 +193,7 @@ async function execute(mode: "plan" | "add" | "verify" | "preflight" | "seed", o
   const children = new Map<string, Address>();
   const report = new Map<string, unknown>();
   async function verifyRecipe(row: Recipe) {
+    rpc.stop?.throwIfAborted();
     const { name, symbol } = identity(row, naming);
     const uri = images.get(row.key);
     let reason = issues.get(row.key);
@@ -276,18 +279,22 @@ async function main() {
   if (mode === "preflight" && required && !existsSync(required)) return;
   const origin = selected.origin, url = localOrigin(process.env.RPC_URL);
   assert(url, "Expected loopback demo ports");
-  const lock = scope.lock;
-  const writing = mode === "add" || mode === "preflight" || mode === "seed";
-  if (writing) mkdirSync(dirname(lock), { recursive: true });
-  if (writing) writeFileSync(lock, String(process.pid), { flag: "wx", flush: true });
   const batchStallTime = integer(process.env.RPC_BATCH_STALL_MS, "RPC_BATCH_STALL_MS", 0, 120000);
+  let lock: RunLock | undefined;
+  if (mode === "add" || mode === "preflight" || mode === "seed") {
+    mkdirSync(dirname(scope.lock), { recursive: true });
+    const held = await holdRunLock(scope.lock);
+    if (held.kind === "error") throw new Error(describeRunLockError(scope.lock, held.error));
+    lock = held.value;
+  }
   const rpc = new CollectionProvider(url.href, undefined, { cacheTimeout: -1, pollingInterval: 150, batchStallTime });
+  rpc.stop = lock?.signal;
   const app = new JsonRpcProvider(new URL("/api/rpc", origin).href, undefined, { cacheTimeout: -1, batchStallTime });
   try { await execute(mode === "optional" ? "verify" : mode, origin, rpc, app, scope); }
   finally {
     rpc.destroy();
     app.destroy();
-    if (writing) unlinkSync(lock);
+    await lock?.release();
   }
 }
 main().catch((error: unknown) => {

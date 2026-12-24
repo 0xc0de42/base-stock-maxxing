@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import type { JsonRpcProvider } from "ethers";
+import { ok } from "@fusion/catalog-contracts";
 import { batchPaths } from "../../../scripts/demo/batch/journal";
 import { runBatch } from "../../../scripts/demo/batch/driver";
 import { STAGING_APP_ORIGIN } from "../../../scripts/demo/batch/endpoints";
@@ -25,7 +26,7 @@ async function botArguments(t: test.TestContext, root: string, env: Record<strin
   const calls: string[][] = [];
   await runBatch({ provider, root, sha, originals: 96, images: "/app/frontend/config/demo-images.json", curatedBundle: "curated.cjs",
     now: () => new Date(), async topUp() { return { block: { number: 100, hash }, receipts: [], wallets: [] }; },
-    async run(file, args) { if (file.endsWith("bot.cjs")) calls.push(args); },
+    async run(file, args) { if (file.endsWith("bot.cjs")) calls.push(args); return ok(undefined); },
     async manifest() { return { status: "unavailable", code: "BATCH_RECEIPTS_UNAVAILABLE" }; } });
   assert.equal(calls.length, 1, "the batch starts the bot once");
   return calls[0];

@@ -90,6 +90,22 @@ A release batch runs one step at a time under `scripts/demo/batch/driver.ts` and
 3. Seed the 96 originals. A failure is `BATCH_ORIGINALS_FAILED`.
 4. Seed the 36 curated portfolios. A failure is `BATCH_CURATED_FAILED`. A run that starts at this step repeats the preflight first, because the evidence is valid only for the Anvil instance that produced it. A started curated journal continues with `add`, which checks every route itself.
 
+### Stopping a run, and its locks
+
+Three lock files keep a second writer off the fork: `batches/active.lock` (the batch), `batches/<sha>/runner.lock` (its curated runner) and `runner.lock` in the population directory (the originals, and the curated runner of a fresh preset). `scripts/demo/run-lock.ts` owns all three.
+
+On SIGTERM or SIGINT, the batch passes SIGTERM to the running child, waits for it, removes the locks and reports `BATCH_INTERRUPTED`. A runner finishes and journals the block it has in flight, and starts no other. The originals' last read-only verification pass can't be cut short, so a stop during it may end in SIGKILL.
+
+SIGKILL leaves the files behind. Each run is a new container on a shared volume, so the process number in a lock file proves nothing. While a run holds a lock, a helper process also holds a kernel lock (`flock`) on the file's directory. The kernel drops it when the owner is gone, and every container on the host sees it. The batch's children share its lock, so it lasts until the last of them ends.
+
+| Lock file | Kernel lock | Next run |
+|---|---|---|
+| Any | Held | Refuses. The batch reports `BATCH_ALREADY_ACTIVE`. |
+| Written under a kernel lock | Free | Recovers the lock, logs that it did, and continues from the journal. |
+| Written by an earlier version, unreadable, or written where `flock` is missing | Free | Refuses. The batch reports `BATCH_LOCK_UNPROVEN`. |
+
+For the last case, confirm that no runner is working on the volume, then remove the file. `flock` comes with util-linux, which the Debian image includes. Without it (macOS, for example) the lock files still exclude other runs, but a forced stop always needs that manual step. The volume must be local to one host.
+
 ### Fast seed stages
 
 1. For a fresh curated preset, verify artwork, identities, wallets, nested simulation support and all 11 Clanker routes before minting originals. Route registration uses one verifier wallet and its own journal in `curated/preflight`. Registration can write to the fork. An unavailable route stops the run before portfolio creation.
