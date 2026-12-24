@@ -6,7 +6,12 @@ import { sameAddress } from "./readAddress";
 const launchCap = 5_000_000n;
 // keccak256(LocalStrategyVaultPreview.deployedBytecode), solc 0.8.39, Cancun, via IR, 200 runs.
 // The preview stores its bindings in storage, so the runtime is identical across factories.
-export const STRATEGY_PREVIEW_RUNTIME_HASH = "0xf28715e9cd4915f03c76026fb2ed16a6a826db17f2b6d1721dd7a99c0e04b28a";
+// The bytecode embeds a hash of every imported source, so regenerating A3StockPools.sol needs a new entry here.
+const strategyPreviewRuntimes = new Set([
+  "0x899b4c6c0e4419c34ec352d96e2b0ce0eaa41c4260b2030d642ee7fa9fc5520a",
+  // Deployments made with 14 stocks. The executable code is the same, only the embedded source hashes differ.
+  "0xf28715e9cd4915f03c76026fb2ed16a6a826db17f2b6d1721dd7a99c0e04b28a",
+]);
 const policyAbi = [
   "function settlementToken() view returns(address)",
   "function routePolicyVersion() view returns(uint256)",
@@ -74,7 +79,7 @@ export async function verifyStrategyWiring(provider: AbstractProvider, manifest:
       policy !== BigInt(manifest.routePolicyVersion) || !nonzeroAddress(verifier))
     throw new StrategyWiringError("Strategy factory or route policy mismatch.");
   verifyRoutes(manifest, routes);
-  if (!isHexString(code, true) || keccak256(code) !== STRATEGY_PREVIEW_RUNTIME_HASH || !sameAddress(target, contracts.factory) ||
+  if (!isHexString(code, true) || !strategyPreviewRuntimes.has(keccak256(code)) || !sameAddress(target, contracts.factory) ||
       previewVersion !== version || hash !== manifest.routeConfigHash || !nonzeroAddress(funder))
     throw new StrategyWiringError("Strategy preview binding mismatch.");
 

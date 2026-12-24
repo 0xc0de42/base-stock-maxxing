@@ -655,6 +655,20 @@ test("V6 checks the compiled preview, policy, factory routes and both funded cap
   await assert.rejects(verifyStrategyWiring(provider, { ...manifest, routeConfigHash: block.hash }, head), /route configuration/);
 });
 
+test("V6 still accepts the preview deployed with 14 stocks, which differs only in its embedded source hashes", async () => {
+  const { provider, state, manifest, head } = strategyFixture();
+  const hashes = /(?<=a2646970667358221220)[0-9a-f]{64}/g;
+  const earlier = ["b97b22c19bc38021402b0214260444e80594fc423ea539e938eb1aa45f405d2c", "8da43201177e2e4eb654209522caaa38b85a0e636e61c78feebd1ab1e8a49552"];
+  const current = state.code;
+  assert.equal(current.match(hashes)?.length, 2);
+  let i = 0;
+  state.code = current.replace(hashes, () => earlier[i++]);
+  assert.notEqual(state.code, current);
+  await verifyStrategyWiring(provider, manifest, head);
+  state.code = current.replace(hashes, earlier[0]);
+  await assert.rejects(verifyStrategyWiring(provider, manifest, head), StrategyWiringError);
+});
+
 test("V6 registry, approved Clanker identities and nested NAV use their owning factories and the indexed fork", async () => {
   const { provider, manifest, state, oldFactory, oldShare, clanker } = strategyFixture();
   const read = createFusionReader(manifest, provider, { pin: basePin, logger: silentLogger, now: () => 100_000 });
