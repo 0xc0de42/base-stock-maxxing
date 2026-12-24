@@ -266,24 +266,27 @@ export async function topUpDemoWallets(provider: JsonRpcProvider) {
   assert.equal((await provider.getNetwork()).chainId, 31337n);
   const wallets = await validateAccounts(provider);
   const usdc = new Contract(assets.USDC.address, abi, provider);
-  const current = await Promise.all(wallets.map(async ({ index, address }) => ({
+  const target = { usdc: parseUnits(assets.USDC.amount, assets.USDC.decimals), eth: parseEther(assets.ETH.amount) };
+  const read = () => Promise.all(wallets.map(async ({ index, address }) => ({
     index, address, usdc: BigInt(await usdc.balanceOf(address)), eth: await provider.getBalance(address),
   })));
-  const plan = topUpPlan(current, {
-    usdc: parseUnits(assets.USDC.amount, assets.USDC.decimals), eth: parseEther(assets.ETH.amount),
-  });
+  const current = await read();
+  const mints = topUpPlan(current, target);
   const receipts: SavedReceipt[] = [];
-  await mintDemoUsdc(provider, plan.map(item => ({ address: item.address, amount: item.usdcMint })), async tx => {
+  await mintDemoUsdc(provider, mints.map(item => ({ address: item.address, amount: item.usdcMint })), async tx => {
     const receipt = await (await tx).wait();
     assert(receipt && receipt.status === 1, "Demo wallet USDC top-up failed");
     receipts.push({ hash: receipt.hash, blockNumber: receipt.blockNumber, blockHash: receipt.blockHash });
   });
+  // Wallet 0 paid gas for the mints, so plan the ETH from the balances after them.
+  const minted = await read();
+  const plan = topUpPlan(minted, target).map(({ ethSet }, i) => ({ ...mints[i], ethSet }));
   for (const item of plan)
     if (item.ethSet !== null) await provider.send("anvil_setBalance", [item.address, toQuantity(item.ethSet)]);
   await provider.send("evm_mine", []);
   for (const [i, item] of plan.entries()) {
     assert.equal(BigInt(await usdc.balanceOf(item.address)), current[i].usdc + item.usdcMint, "Demo wallet USDC top-up mismatch");
-    assert(await provider.getBalance(item.address) >= (item.ethSet ?? current[i].eth), "Demo wallet gas top-up mismatch");
+    assert(await provider.getBalance(item.address) >= (item.ethSet ?? minted[i].eth), "Demo wallet gas top-up mismatch");
   }
   const head = await provider.getBlock("latest");
   assert(head?.hash, "No confirmed top-up block");

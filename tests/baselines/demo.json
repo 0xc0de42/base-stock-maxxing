@@ -273,6 +273,13 @@
     },
     {
       "file": "funding.test",
+      "name": "a top-up refunds the gas of the wallet that mints, even when it started exactly at its target",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "funding.test",
       "name": "account preparation clears forked delegation and refuses arbitrary contract code before any write",
       "nesting": 0,
       "skip": false,
