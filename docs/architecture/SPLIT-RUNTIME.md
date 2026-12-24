@@ -30,7 +30,7 @@ Only one catalog backend should share the VM's Anvil instance. In stage the back
 
 Historical scans wait at least 15 seconds between completed scans. Route sweeps check every 12 seconds and provider hints refresh 90 seconds after a completed attempt. Backoff and persisted checkpoints still apply. The local demo retains its normal intervals. Check the source suffix on catalog.index.retry (history, priority or routes) before diagnosing an upstream error. A successful HTTP response from /api/v1/load can contain failed destinations. Check each destination and follow hydration tokens until no view is pending.
 
-Stage uses `ANVIL_STATE_INTERVAL_SECONDS=3600`. Anvil also saves state on graceful shutdown. A crash can lose changes since the last completed save. Keep the instance running until the final write has completed before copying or restoring a checkpoint. Verify the fork pin, head, balances and deployment receipts before enabling the gateway after a restore.
+Stage uses `ANVIL_STATE_INTERVAL_SECONDS=300`. Anvil also saves state on graceful shutdown. A crash can lose changes since the last completed save. Keep the instance running until the final write has completed before copying or restoring a checkpoint. Verify the fork pin, head, balances and deployment receipts before enabling the gateway after a restore.
 
 ## Recovering a removed stage approval
 

@@ -174,9 +174,10 @@ async function main() {
         "--state",
         state,
         "--state-interval", String(settings.ANVIL_STATE_INTERVAL_SECONDS),
-        "--preserve-historical-states",
-        "--max-persisted-states",
-        String(settings.ANVIL_MAX_PERSISTED_STATES),
+        // Every kept state is a full copy of the fork's accounts and storage, so an
+        // unbounded history runs the host out of memory. Older states are dropped, not
+        // written to disk; blocks, receipts and logs stay available.
+        "--prune-history", String(settings.ANVIL_PRUNE_HISTORY),
       ], {...process.env, HOME:home.value});
       if (serialized) {
         const server = createLocalRpcServer(internalPort, {

@@ -129,7 +129,7 @@ test("Anvil launch reports missing executable and propagates a failed child exit
     .done;
   assert.equal(failed.code, 7);
 });
-test("indexed preset retains historical state and uses explicit checkpoint cadence and disk caching", async t => {
+test("indexed preset bounds the states Anvil keeps and uses explicit checkpoint cadence and disk caching", async t => {
   const directory = temp(t), url = await upstream(t);
   const fixture = path.join(directory, "flags.cjs");
   fs.writeFileSync(fixture, `
@@ -137,13 +137,14 @@ test("indexed preset retains historical state and uses explicit checkpoint caden
     const flag = args.indexOf("--state");
     if (flag < 0 || !args[flag+1].endsWith("/chain/state.json")) process.exit(2);
     const expected = require("node:fs").existsSync(args[flag+1]) ? "300" : "3600";
-    if (args[args.indexOf("--state-interval")+1] !== expected || args.includes("--no-storage-caching") || !args.includes("--preserve-historical-states")) process.exit(3);
+    if (args[args.indexOf("--state-interval")+1] !== expected || args.includes("--no-storage-caching") ||
+        args[args.indexOf("--prune-history")+1] !== "64" || args.includes("--preserve-historical-states") || args.includes("--max-persisted-states")) process.exit(3);
   `);
   fs.writeFileSync(path.join(directory, "anvil"),
     `#!/bin/sh\n[ "$1" = --version ] && exit 0\nexec "${process.execPath}" "${fixture}" "$@"\n`, { mode: 0o755 });
   const env = { DEMO_STATE_DIR: directory, BASE_FORK_UPSTREAM_RPC_URL: url, DEMO_INDEXED_PRESET: "1", PATH: directory };
   const start = (seconds: string) => child(t, "scripts/demo/runtime.cts", ["anvil"],
-    { ...env, ANVIL_STATE_INTERVAL_SECONDS: seconds }).done;
+    { ...env, ANVIL_STATE_INTERVAL_SECONDS: seconds, ANVIL_PRUNE_HISTORY: "64" }).done;
   assert.equal((await start("3600")).code, 0);
   fs.writeFileSync(path.join(directory, "chain", "state.json"), "{}");
   fs.writeFileSync(path.join(directory, "bootstrap.json"), "{}");
