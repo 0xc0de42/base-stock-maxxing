@@ -66,20 +66,22 @@ export function parseReads(body: unknown): Result<RpcRequest, "INVALID_REQUEST">
   const ids = new Set<RpcId>();
   const reads: ReadCall[] = [];
   for (const call of calls) {
+    if (!record(call)) return err("INVALID_REQUEST");
+    // JSON-RPC lets callers omit params, and viem does for calls like eth_chainId.
+    const params = call.params === undefined ? [] : call.params;
     if (
-      !record(call) ||
       call.jsonrpc !== "2.0" ||
       !validId(call.id) ||
       ids.has(call.id) ||
       typeof call.method !== "string" ||
       !READ_METHODS.has(call.method) ||
-      !Array.isArray(call.params) ||
-      (call.method === "eth_getLogs" && !validLogFilter(call.params[0]))
+      !Array.isArray(params) ||
+      (call.method === "eth_getLogs" && !validLogFilter(params[0]))
     )
       return err("INVALID_REQUEST");
     ids.add(call.id);
     // Only send the fields checked here, regardless of how the node handles extra keys.
-    reads.push({ jsonrpc: "2.0", id: call.id, method: call.method, params: call.params });
+    reads.push({ jsonrpc: "2.0", id: call.id, method: call.method, params });
   }
   const batch = Array.isArray(body);
   try {
