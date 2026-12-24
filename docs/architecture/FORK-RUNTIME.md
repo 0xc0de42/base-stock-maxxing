@@ -50,7 +50,7 @@ The example values are explicit inputs. The application does not copy them into 
 | Both servers | FUSION_DEPLOYMENT_FILE, FUSION_BASE_FORK_FILE, DEMO_INDEXED_PRESET | Absolute deployment and pin paths, explicit preset flag |
 | Both servers | FUSION_IDENTITY_ORIGIN, FUSION_IDENTITY_DIRECTORY | Canonical HTTP or HTTPS origin and accessible absolute directory |
 | Both servers (optional) | FUSION_INDEX_DEPLOYMENT_FILE | Absolute path of a companion index deployment. Unset reads the deployment file alone |
-| Catalog | CATALOG_HOST, CATALOG_PORT, CATALOG_SHUTDOWN_TIMEOUT_MS | Bind host, valid TCP port, positive drain deadline |
+| Catalog | CATALOG_HOST, CATALOG_PORT, CATALOG_SHUTDOWN_TIMEOUT_MS | Bind host, valid TCP port, positive [shutdown limit](CATALOG-SERVER.md#start-shutdown-and-crash-policy) |
 | Catalog | RPC_BATCH_MAX_COUNT, RPC_BATCH_STALL_MS, ROUTE_POLL_INTERVAL_MS | Positive count and polling interval, nonnegative batch delay |
 | Catalog | FUSION_VALUATION_INTERVAL_MS, FUSION_HISTORY_FILE | 15000 through 120000 ms, absolute path with writable parent |
 | Catalog | CLANKER_INDEX_ENABLED, FUSION_LOCAL_ROUTE_REGISTRATION | Registration requires indexing. Only enabled indexing accepts CLANKER_INDEX_FILE |

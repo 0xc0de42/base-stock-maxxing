@@ -10,6 +10,7 @@
     "backend-config.test",
     "backend.test",
     "basket-history.test",
+    "bootstrap.test",
     "bounded-io.test",
     "catalog.test",
     "clanker-index.test",
@@ -760,6 +761,69 @@
     {
       "file": "basket-history.test",
       "name": "separate same-transaction fills, direct trading, unrelated emitters and cash reinvestment",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "bootstrap.test",
+      "name": "a defect during a signal's shutdown still exits 1, and the service stops once",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "bootstrap.test",
+      "name": "a port already in use is logged, the service stops and the process exits 1",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "bootstrap.test",
+      "name": "a signal exits 0 after the drain, and at the deadline when a request never ends",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "bootstrap.test",
+      "name": "a start that throws is logged by the error's name only and exits 1",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "bootstrap.test",
+      "name": "an uncaught exception is logged, open requests finish, the service stops and the process exits 1",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "bootstrap.test",
+      "name": "an unhandled rejection is logged, open requests finish, the service stops and the process exits 1",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "bootstrap.test",
+      "name": "the gateway drains on SIGTERM: it refuses new connections, answers the open request and exits 0",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "bootstrap.test",
+      "name": "the gateway exits 1 with gateway.listen.failed when its service port is already in use",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "bootstrap.test",
+      "name": "when the index stop fails, its cause is logged and the process exits 1",
       "nesting": 0,
       "skip": false,
       "todo": false

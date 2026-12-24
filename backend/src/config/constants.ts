@@ -11,6 +11,8 @@ export const ANVIL_CHAIN_ID = 31337 as const;
 export const GATEWAY_SERVICE_PORT = 8080;
 /** Listens for wallet RPC requests. */
 export const GATEWAY_WALLET_PORT = 8546;
+/** Limits the gateway's shutdown. It outlasts a catalog read, which may take 45 seconds. */
+export const GATEWAY_SHUTDOWN_TIMEOUT_MS = 50_000;
 /** The catalog server, as the gateway reaches it. */
 export const CATALOG_UPSTREAM = "http://127.0.0.1:3001";
 /** The Anvil node, as the gateway reaches it. */

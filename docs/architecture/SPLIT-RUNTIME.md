@@ -38,6 +38,8 @@ GET /api/v1/runtime rechecks fork and deployment evidence. Its version 1 payload
 
 The gateway also refuses settings that belong to another role, such as `RPC_URL` or `PINATA_JWT`. On a missing or invalid setting it exits 1 before listening and prints one JSON line on stderr with `event` set to `config.invalid`, the error `code` and the setting's name in `field`. The line never contains the value. An invalid `STAGE_APPROVAL_REMOVAL` record does not stop the gateway; the recovery route answers 404 or 409 instead.
 
+On SIGTERM the gateway answers its open requests before it exits. If one of its ports is already in use, it exits 1. See the [crash policy](CATALOG-SERVER.md#start-shutdown-and-crash-policy).
+
 ## Checks and limits
 
 Run `npm run test:split` and `npm run test:fork-startup`. Keep the original Compose launcher for other scenarios. APP_ENV is absent on that launcher. The split role templates under deploy/env/stage describe an isolated Preview with OIDC. The stage overlay does not configure TLS; on Lightsail, the separate `compose.ingress.yaml` overlay adds Caddy for the fixed HTTPS origins (see LIGHTSAIL-DEPLOYMENT.md). Do not expose the dev listeners externally. Stage ingress, protected Preview authorization, recovery and real wallet flows require independent verification before rollout.

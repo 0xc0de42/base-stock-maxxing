@@ -45,20 +45,43 @@ Readiness alone cannot establish full coverage. Next proxies this response. Both
 disable downstream HTTP caches. Unsupported methods return 405; unknown backend
 paths return 404. Unexpected defects are logged at the Node request boundary and
 return a generic 500; expected provider/input failures retain the shared contract.
-On termination, the server stops accepting requests and closes remaining connections
-after five seconds. Root supervision terminates the sibling process if either exits.
+Root supervision terminates the sibling process if either exits.
+
+## Start, shutdown and crash policy
+
+Both backend processes start through `bootstrap` in `backend/src/bootstrap.ts`. It takes the loaded settings, creates
+the logger, installs the process handlers and starts the service. Each entry point says how to build its service.
+
+| What happens | Log event | Result |
+| --- | --- | --- |
+| A setting is missing or invalid | `config.invalid` | Exit 1 before listening |
+| A startup check fails | `catalog.start.failed` | Exit 1 before listening |
+| A port can't be opened | `catalog.listen.failed` or `gateway.listen.failed` | Shutdown, then exit 1 |
+| A catalog request fails unexpectedly | `catalog.http.unexpected` | That request answers 500 and the server keeps running |
+| An unhandled rejection or uncaught exception | `process.fatal`, with its `source` and `error` | Shutdown, then exit 1 |
+| SIGTERM or SIGINT | None | Shutdown, then exit 0 |
+| The launch index fails to stop | `catalog.shutdown.failed` | Exit 1 |
+
+An unhandled rejection or uncaught exception is a defect, and the process can't trust its state after one. On stage,
+Compose starts it again (`restart: unless-stopped` in `deploy/compose.stage.yaml`). The other launchers don't.
+
+A shutdown runs once, whatever asks for it first. It stops accepting connections, waits for the open requests, then
+stops the launch index and closes its database. `CATALOG_SHUTDOWN_TIMEOUT_MS` limits all of this for the catalog.
+The gateway's limit is fixed at 50 seconds (`GATEWAY_SHUTDOWN_TIMEOUT_MS` in `config/constants.ts`). At the limit
+the process exits without waiting further. A second signal of the same kind ends it at once.
 
 ## Logging
 
-Both backend processes log through `createLogger` in `backend/src/config/logger.ts`. The entry points
-create it and pass it down; no other backend module writes to `console`. Each event is one JSON line with `time`,
+Both backend processes log through `createLogger` in `backend/src/config/logger.ts`. `bootstrap.ts`
+creates it and passes it down; no other backend module writes to `console`. Each event is one JSON line with `time`,
 `level`, `event` and the event's own fields, such as `code`. An `error` field holds the error's `name`,
 `message` and `stack`. Warnings and errors go to stderr, the rest to stdout. `LOG_LEVEL` is `debug`, `info`
 (the default), `warn` or `error`. Never put a secret or a setting's value in a field.
 
 Search by `event`. The catalog uses `config.invalid`, `identity.io`, `Fusion history RPC unavailable`,
 `Fusion valuation failed` and the `catalog.*` names, for example `catalog.start.failed` and
-`catalog.index.retry`. The gateway uses `config.invalid`, `gateway.upstream` and `gateway.oidc.reject`.
+`catalog.index.retry`. The gateway uses `config.invalid` and the `gateway.*` names, for example
+`gateway.upstream` and `gateway.oidc.reject`. Both log a defect as `process.fatal`.
 `catalog.provider.http` appears only at `debug`.
 
 ## Read-only POST /api/rpc
