@@ -133,7 +133,7 @@ again. An earlier failure restores the original containers by itself.
 
 Every committed master release appends one demo batch to this fork, as
 described in [LIGHTSAIL-DEPLOYMENT.md](LIGHTSAIL-DEPLOYMENT.md#demo-batch-per-release).
-The release log carries the `staging-populate` summary. Each batch's journal and
+The batch step's log carries the `staging-populate` summary. Each batch's journal and
 manifest stay on the chain volume:
 
 ```sh

@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import test from "node:test";
 import { err, ok } from "../../packages/catalog-contracts/src/result.js";
 import { fixture } from "../ci/staging-fixture.mjs";
-import { populateBatch, recoverRelease, type Host } from "../../scripts/deploy/staging-release.mjs";
+import { appendBatch, populateBatch, recoverRelease, type Host } from "../../scripts/deploy/staging-release.mjs";
 
 function recorder(job: (body: string) => ReturnType<Host>) {
   const operations: Array<{ operation: string; body: string }> = [];
@@ -54,6 +54,30 @@ test("a failed or unreachable batch job still releases the lease and returns a s
     if (result.kind === "ok") assert.equal(result.value.status, "failed");
     assert.doesNotMatch(JSON.stringify(result), /secret/);
   }
+});
+
+const failedJob = JSON.stringify({ check: "demo-batch", status: "failed", sha: plan.sourceSha, phase: "funded", code: "BATCH_ORIGINALS_FAILED",
+  manifest: { status: "unavailable", code: "BATCH_RECEIPTS_UNAVAILABLE" } }) + "\n1\n";
+
+function captureLog(t: test.TestContext) {
+  const lines: string[] = [];
+  t.mock.method(console, "log", (line: string) => { lines.push(line); });
+  return lines;
+}
+
+test("a failed batch fails its step, names the deployed release and touches only its own lease", async t => {
+  const lines = captureLog(t);
+  const { host, operations } = recorder(async () => ok(failedJob));
+  assert.deepEqual(await appendBatch(host, plan), err({ code: "DEMO_BATCH_FAILED", operation: "BATCH_ORIGINALS_FAILED" }));
+  assert.deepEqual(operations.map(item => item.operation), ["lease-demo-batch", "populate-demo-batch", "release-demo-batch-lease"]);
+  assert.match(lines.at(-1) ?? "", new RegExp(`^::error title=Demo batch failed::Staging is deployed at ${plan.sourceSha}\\.`));
+});
+
+test("a completed batch passes its step", async t => {
+  const lines = captureLog(t);
+  const { host } = recorder(async () => ok(complete + "\n0\n"));
+  assert.deepEqual(await appendBatch(host, plan), ok(undefined));
+  assert.equal(JSON.parse(lines.at(-1) ?? "").status, "complete");
 });
 
 test("populate refuses to start when the lease or committed phase is not available", async () => {
