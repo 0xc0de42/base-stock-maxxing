@@ -9,7 +9,7 @@ import { previewStrategyFees, strategyReview, validWeights } from "../live/strat
 import type { QuickBuyProgress } from "../live/quickBuy";
 import { requireConstituentAtSnapshot } from "../live/constituentAvailability";
 import { isForkMetadataUri } from "./identity";
-import { Contract, Interface, JsonRpcProvider, ZeroAddress, formatUnits, hexlify, randomBytes, solidityPacked, type Signer, type TransactionReceipt } from "ethers";
+import { Contract, Interface, JsonRpcProvider, ZeroAddress, formatUnits, hexlify, randomBytes, solidityPacked, type Signer, type TransactionReceipt, type TransactionRequest } from "ethers";
 import { FEE_VAULT_ABI, FEE_VAULT_FACTORY_ABI, INDEX_ERC20_ABI, INDEX_FACTORY_ABI, INDEX_VAULT_ABI,
   STRATEGY_FACTORY_ABI, STRATEGY_VAULT_ABI } from "./abi";
 import type { IndexCreateInput, IndexDeployment, IndexFeeQuote, IndexMarket, IndexQuote, IndexRoute } from "./types";
@@ -39,8 +39,8 @@ const factoryInterface = new Interface(INDEX_FACTORY_ABI), vaultInterface = new 
 const feeFactoryInterface = new Interface(FEE_VAULT_FACTORY_ABI);
 const strategyFactoryInterface = new Interface(STRATEGY_FACTORY_ABI);
 const AERO_QUOTER = "0x1dDfeC5058180C207F55BB77D95AcDd0d8227868";
-const AERO_QUOTES = ["function quoteExactInputSingleV3(address,address,uint256,uint160) returns(uint256,uint160,uint32)",
-  "function quoteExactOutputSingleV3(address,address,uint256,uint160) returns(uint256,uint160,uint32)"];
+const AERO_QUOTES = new Interface(["function quoteExactInputSingleV3(address,address,uint256,uint160) returns(uint256,uint160,uint32)",
+  "function quoteExactOutputSingleV3(address,address,uint256,uint160) returns(uint256,uint160,uint32)"]);
 function typedRoute(route: IndexRoute): ExecutionRoute {
   if (route.kind !== "v3" && route.kind !== "v4") throw new Error("Route is not supported by the legacy index executor.");
   return route;
@@ -261,11 +261,20 @@ export class IndexClient {
     return route.kind === "v3" ? storedV3Spot(this.provider, route, block) : spotRatioForRoute(this.manifest.settlementToken, address, route.pools,
       await readV4SpotStates(this.provider, BASE_POOL_MANAGER, route.pools, block));
   }
+  /** Runs stock quotes and the final simulation on the state of `block`. A subclass may choose the block they run in. */
+  protected callAt(tx: TransactionRequest, block: BlockRef): Promise<string> {
+    return this.provider.call({ ...tx, blockTag: block.number });
+  }
+  private async stockQuote(method: "quoteExactInputSingleV3" | "quoteExactOutputSingleV3", pool: Address, token: Address,
+    amount: bigint, block: BlockRef): Promise<bigint> {
+    const data = AERO_QUOTES.encodeFunctionData(method, [pool, token, amount, 0]);
+    return AERO_QUOTES.decodeFunctionResult(method, await this.callAt({ to: AERO_QUOTER, data }, block))[0];
+  }
   async cost(address: Address, route: IndexRoute, amount: bigint, block: BlockRef): Promise<bigint> {
     if (amount <= 0n) throw new Error("Deposit is too small for one of the basket assets.");
     if (sameAddress(address, this.manifest.settlementToken)) return amount;
-    if (route.kind === "aerodrome") return (await new Contract(AERO_QUOTER, AERO_QUOTES, this.provider)
-      .quoteExactOutputSingleV3.staticCall(route.pool, this.manifest.settlementToken, amount, 0, { blockTag: block.number }))[0];
+    if (route.kind === "aerodrome")
+      return this.stockQuote("quoteExactOutputSingleV3", route.pool, this.manifest.settlementToken, amount, block);
     if (route.kind === "index") return (await this.quoteBacking(await this.market(route.address, undefined, block, false), amount, true)).fees.gross;
     if (route.kind === "v4") return quoteV4BasketExactOutput(this.provider, this.manifest.settlementToken, address, route.pools, amount, block);
     const result = await quoteV3BasketCandidates(this.provider, { candidates: [{ route, pools: [], spotRatio: { numerator: 1n, denominator: 1n } }], issues: [] }, amount, block);
@@ -598,8 +607,7 @@ export class IndexClient {
   async proceeds(address: Address, route: IndexRoute, amount: bigint, block: BlockRef): Promise<bigint> {
     if (!amount) return 0n;
     if (sameAddress(address, this.manifest.settlementToken)) return amount;
-    if (route.kind === "aerodrome") return (await new Contract(AERO_QUOTER, AERO_QUOTES, this.provider)
-      .quoteExactInputSingleV3.staticCall(route.pool, address, amount, 0, { blockTag: block.number }))[0];
+    if (route.kind === "aerodrome") return this.stockQuote("quoteExactInputSingleV3", route.pool, address, amount, block);
     if (route.kind === "index") {
       const { fees } = await this.quoteBacking(await this.market(route.address, undefined, block, false), amount, false);
       return fees.gross - fees.total;
@@ -895,7 +903,7 @@ export class IndexClient {
       if (q.rows.length !== amounts.length || q.rows.some((row, i) => row.amount > amounts[i]))
         throw new Error("Redemption amounts changed. Review the basket again.");
     }
-    const simulation = await this.provider.call({ ...tx, blockTag: funded.number });
+    const simulation = await this.callAt(tx, funded);
     if (q.kind === "create" && (!q.predictedVault
       || !sameAddress(this.creationInterface.decodeFunctionResult("createPortfolio", simulation)[0], q.predictedVault)))
       throw new Error("Index creation simulation returned a different vault.");

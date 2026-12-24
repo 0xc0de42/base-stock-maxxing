@@ -133,6 +133,13 @@
     },
     {
       "file": "batches.test",
+      "name": "a seed trade is priced in the block that will mine it, on the reviewed state and timestamp",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "batches.test",
       "name": "a transaction larger than the block limit never reaches the wallet",
       "nesting": 0,
       "skip": false,
