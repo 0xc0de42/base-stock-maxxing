@@ -58,9 +58,13 @@ the logger, installs the process handlers and starts the service. Each entry poi
 | A startup check fails | `catalog.start.failed` | Exit 1 before listening |
 | A port can't be opened | `catalog.listen.failed` or `gateway.listen.failed` | Shutdown, then exit 1 |
 | A catalog request fails unexpectedly | `catalog.http.unexpected` | That request answers 500 and the server keeps running |
+| A gateway request fails unexpectedly | `gateway.upstream` | That request answers 502 and the gateway keeps running |
 | An unhandled rejection or uncaught exception | `process.fatal`, with its `source` and `error` | Shutdown, then exit 1 |
 | SIGTERM or SIGINT | None | Shutdown, then exit 0 |
 | The launch index fails to stop | `catalog.shutdown.failed` | Exit 1 |
+
+If a request fails after its response headers were sent, the server closes that connection instead of answering 500
+or 502, so the client sees a broken response rather than a complete one.
 
 An unhandled rejection or uncaught exception is a defect, and the process can't trust its state after one. On stage,
 Compose starts it again (`restart: unless-stopped` in `deploy/compose.stage.yaml`). The other launchers don't.

@@ -15,7 +15,7 @@ import type { Logger } from "../config/logger";
 import type { identityHandler } from "../identity";
 import { createNestedHandler, nestedOperation } from "../nested/http";
 import { readBounded } from "./body";
-import { JSON_NO_STORE, relay, sendEmpty, sendJson } from "./reply";
+import { JSON_NO_STORE, relay, sendEmpty, sendFailure, sendJson } from "./reply";
 import { serveAssetLoad, type WebHandler } from "./routes/assetLoad";
 import { serveNested } from "./routes/nested";
 import { serveRouteCheck } from "./routes/routeCheck";
@@ -149,10 +149,9 @@ export function createCatalogServer(
   }
 
   const server = createServer({ maxHeaderSize: 16_384 }, (request, response) => {
-    void dispatch(request, response).catch((error: unknown) => {
+    dispatch(request, response).catch((error: unknown) => {
       logger.error("catalog.http.unexpected", { error });
-      if (!response.headersSent) response.writeHead(500, JSON_NO_STORE);
-      response.end(JSON.stringify({ code: "INTERNAL_ERROR" }));
+      sendFailure(response, 500, { code: "INTERNAL_ERROR" });
     });
   });
   server.headersTimeout = 10_000;

@@ -1,5 +1,5 @@
 import { stageApproval } from "./approval";
-import { createServer, type IncomingMessage } from "node:http";
+import { createServer, type IncomingMessage, type OutgoingHttpHeaders, type ServerResponse } from "node:http";
 import { matchesResponse, type RpcRequest } from "../../../packages/fusion-read/src/readRpc";
 import { CATALOG_UPSTREAM, RPC_UPSTREAM } from "../config/constants";
 import type { GatewayEnv } from "../config/env";
@@ -7,6 +7,7 @@ import type { Logger } from "../config/logger";
 import { serviceAuth } from "./auth";
 import { gatewayCall } from "./rpc";
 import { parseJson, readBounded } from "../http/body";
+import { JSON_NO_STORE, send, sendEmpty, sendFailure, sendJson } from "../http/reply";
 
 const getRoutes = new Set(["/api/v1/assets", "/api/v1/health", "/api/v1/runtime"]);
 const postRoutes = new Set([
@@ -32,6 +33,9 @@ const RPC_BODY_LIMIT = 262_144;
 const SERVICE_BODY_LIMIT = 5_242_880;
 const UPSTREAM_BODY_LIMIT = 8_000_000;
 
+const REPLY_HEADERS: OutgoingHttpHeaders = { ...JSON_NO_STORE, "x-content-type-options": "nosniff" };
+const REJECTED = { code: "GATEWAY_REJECTED" };
+
 export function gatewayListener(
   config: GatewayEnv,
   role: "wallet" | "service",
@@ -39,6 +43,7 @@ export function gatewayListener(
   transport: typeof fetch = fetch,
 ) {
   const wallet = role === "wallet";
+  const replyHeaders = wallet ? { ...REPLY_HEADERS, ...walletCors } : REPLY_HEADERS;
   const authorized = serviceAuth(config, logger);
   let inFlight = 0;
   let reset = Date.now() + 60000;
@@ -58,22 +63,10 @@ export function gatewayListener(
     return true;
   }
 
-  const server = createServer(async (req, res) => {
-    const send = (status: number, body: string) => {
-      res.writeHead(status, {
-        "content-type": "application/json",
-        "cache-control": "no-store",
-        "x-content-type-options": "nosniff",
-        ...(wallet ? walletCors : {}),
-      });
-      res.end(body);
-    };
-    const fail = (status: number) => send(status, JSON.stringify({ code: "GATEWAY_REJECTED" }));
+  async function serve(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const fail = (status: number) => sendJson(res, status, REJECTED, replyHeaders);
     // Preflights never reach the node, so they do not spend the RPC budget.
-    if (wallet && req.method === "OPTIONS" && req.url === "/") {
-      res.writeHead(204, walletCors).end();
-      return;
-    }
+    if (wallet && req.method === "OPTIONS" && req.url === "/") return sendEmpty(res, 204, walletCors);
     if (inFlight >= 12 || !admit(req, 1)) return fail(429);
     inFlight++;
     try {
@@ -92,7 +85,7 @@ export function gatewayListener(
         if (!ready.ok) return fail(503);
         const result = await stageApproval(removal[1], config.STAGE_APPROVAL_REMOVAL, await ready.json());
         if (result.kind === "error") return fail(result.error === "NO_EVIDENCE" ? 404 : 409);
-        return send(200, JSON.stringify(result.value));
+        return sendJson(res, 200, result.value, replyHeaders);
       }
       if (wallet) {
         if (!post || path !== "/" || url.search) return fail(404);
@@ -148,13 +141,17 @@ export function gatewayListener(
         const reply: unknown = JSON.parse(text);
         if (!matchesResponse(call, reply)) return fail(502);
       }
-      return send(response.status, text);
-    } catch (error) {
-      logger.warn("gateway.upstream", { name: error instanceof Error ? error.name : "unknown" });
-      return fail(502);
+      return send(res, response.status, text, replyHeaders);
     } finally {
       inFlight--;
     }
+  }
+
+  const server = createServer((req, res) => {
+    serve(req, res).catch((error: unknown) => {
+      logger.warn("gateway.upstream", { name: error instanceof Error ? error.name : "unknown" });
+      sendFailure(res, 502, REJECTED, replyHeaders);
+    });
   });
   server.requestTimeout = 30000;
   server.headersTimeout = 10000;

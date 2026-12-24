@@ -223,3 +223,24 @@ test("the gateway drains on SIGTERM: it refuses new connections, answers the ope
   const { code, signal, stderr } = await ended();
   assert.deepEqual([code, signal, stderr], [0, null, []]);
 });
+
+test("a gateway error with the headers already sent closes that connection, and the gateway keeps serving", async (t) => {
+  const { child, ended } = spawn(t, GATEWAY);
+  const port = await listening(child);
+  const read = { jsonrpc: "2.0", id: 1, method: "eth_chainId", params: [] };
+  const broken = assert.rejects(send(port, read));
+  assert.equal(await message(child), "held");
+  child.send("break");
+  await broken;
+  const next = send(port, read);
+  assert.equal(await message(child), "held");
+  child.send("respond");
+  assert.equal((await next).status, 200);
+  child.kill("SIGTERM");
+  const { code, stderr } = await ended();
+  assert.equal(code, 0);
+  assert.deepEqual(
+    stderr.map((line) => [line.event, line.name]),
+    [["gateway.upstream", "TypeError"]],
+  );
+});

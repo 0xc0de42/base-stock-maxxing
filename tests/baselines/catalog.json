@@ -774,6 +774,13 @@
     },
     {
       "file": "bootstrap.test",
+      "name": "a gateway error with the headers already sent closes that connection, and the gateway keeps serving",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "bootstrap.test",
       "name": "a port already in use is logged, the service stops and the process exits 1",
       "nesting": 0,
       "skip": false,
@@ -1916,6 +1923,13 @@
     {
       "file": "route-sweep.test",
       "name": "the sweep prioritizes exact then visible indexed launches and skips unverified, duplicate and post-fork hints",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "standalone-http.test",
+      "name": "a catalog error with the headers already sent closes the connection instead of adding an error body",
       "nesting": 0,
       "skip": false,
       "todo": false

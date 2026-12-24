@@ -108,3 +108,16 @@ test("an unexpected error answers a generic 500 and logs its cause", async t => 
   assert.deepEqual(lines, [{ level: "error", event: "catalog.http.unexpected",
     error: { name: "Error", message: "private detail", stack: error.stack } }]);
 });
+
+test("a catalog error with the headers already sent closes the connection instead of adding an error body", async t => {
+  const { logger, lines } = recordedLog();
+  const server = createCatalogServer(backendSettings(), basePin, logger, { catalog: async () => { throw new Error("late"); } });
+  server.prependListener("request", (_request, response) => { response.writeHead(200).write("partial"); });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const address = server.address();
+  assert(address && typeof address !== "string");
+  await assert.rejects(async () => (await fetch(`http://127.0.0.1:${address.port}/api/v1/assets`)).text());
+  assert.deepEqual(lines.map(line => line.event), ["catalog.http.unexpected"]);
+});

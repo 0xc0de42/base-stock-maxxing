@@ -23,6 +23,20 @@ export function sendJson(
   send(response, status, JSON.stringify(value), headers);
 }
 
+/**
+ * End a request whose handling failed. Once the headers are sent the status can't change, so the connection is
+ * closed instead: the client then sees a broken response, not a complete one with an error body added to it.
+ */
+export function sendFailure(
+  response: ServerResponse,
+  status: number,
+  value: unknown,
+  headers: OutgoingHttpHeaders = JSON_NO_STORE,
+): void {
+  if (response.headersSent) response.destroy();
+  else sendJson(response, status, value, headers);
+}
+
 export function sendEmpty(response: ServerResponse, status: number, headers: OutgoingHttpHeaders): void {
   response.writeHead(status, headers);
   response.end();
