@@ -6,6 +6,7 @@
 | --- | --- |
 | `backend/src/main.ts` | Dedicated Node service lifecycle and shutdown |
 | `backend/src/startup.ts` | Configuration, deployment, and fork checks |
+| `backend/src/config/env.ts` | Typed settings read once at start; covers the gateway so far, see [gateway settings](SPLIT-RUNTIME.md#gateway-settings) |
 | `backend/src/http/` | Service construction, HTTP dispatch, per-route handlers and bounded body reads |
 | `backend/src/assets/` | Asset collection, normalization, loading, snapshots, registry, and history |
 | `backend/src/catalog/` | External catalog providers and catalog queries |

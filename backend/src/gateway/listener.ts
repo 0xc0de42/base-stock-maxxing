@@ -1,7 +1,7 @@
 import { stageApproval } from "./approval";
 import { createServer, type IncomingMessage } from "node:http";
 import { matchesResponse, type RpcRequest } from "../../../packages/fusion-read/src/readRpc";
-import type { SplitGateway } from "../../../packages/fusion-read/src/splitConfig";
+import type { GatewayEnv } from "../config/env";
 import { serviceAuth } from "./auth";
 import { gatewayCall } from "./rpc";
 import { parseJson, readBounded } from "../http/body";
@@ -30,7 +30,7 @@ const RPC_BODY_LIMIT = 262_144;
 const SERVICE_BODY_LIMIT = 5_242_880;
 const UPSTREAM_BODY_LIMIT = 8_000_000;
 
-export function gatewayListener(config: SplitGateway, role: "wallet" | "service", transport: typeof fetch = fetch) {
+export function gatewayListener(config: GatewayEnv, role: "wallet" | "service", transport: typeof fetch = fetch) {
   const wallet = role === "wallet";
   const authorized = serviceAuth(config);
   let inFlight = 0;
@@ -84,7 +84,7 @@ export function gatewayListener(config: SplitGateway, role: "wallet" | "service"
           redirect: "error",
         });
         if (!ready.ok) return fail(503);
-        const result = await stageApproval(removal[1], process.env.STAGE_APPROVAL_REMOVAL, await ready.json());
+        const result = await stageApproval(removal[1], config.STAGE_APPROVAL_REMOVAL, await ready.json());
         if (result.kind === "error") return fail(result.error === "NO_EVIDENCE" ? 404 : 409);
         return send(200, JSON.stringify(result.value));
       }

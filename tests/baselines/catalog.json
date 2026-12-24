@@ -18,6 +18,7 @@
     "deployment-selection.test",
     "exhaustive.test",
     "fusion-images.test",
+    "gateway-config.test",
     "index-start.test",
     "indexed-pages.test",
     "launch-pairs.test",
@@ -1163,6 +1164,34 @@
     {
       "file": "fusion-images.test",
       "name": "missing, malformed and unsupported images retain meaningful absence",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "gateway-config.test",
+      "name": "the approval route answers 404 without an operator record and 409 for a malformed one",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "gateway-config.test",
+      "name": "the gateway loader names the refused setting without its value",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "gateway-config.test",
+      "name": "the gateway loader returns typed settings and leaves the approval record to its route",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "gateway-config.test",
+      "name": "the gateway prints one config.invalid line and exits 1 before it listens",
       "nesting": 0,
       "skip": false,
       "todo": false

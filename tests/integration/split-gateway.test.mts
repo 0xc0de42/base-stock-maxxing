@@ -6,10 +6,10 @@ import { Wallet } from "ethers";
 import { serviceAuth } from "../../backend/src/gateway/auth.js";
 import { gatewayListener } from "../../backend/src/gateway/listener.js";
 import { parseReads } from "../../packages/fusion-read/src/readRpc.js";
-import type { SplitGateway } from "../../packages/fusion-read/src/splitConfig.js";
+import type { GatewayEnv } from "../../backend/src/config/env.js";
 
 test("stage denies expired, forged and sibling preview tokens", async () => {
-  const config: SplitGateway = {
+  const config: GatewayEnv = {
     APP_ENV: "stage",
     PUBLIC_APP_ORIGIN: "https://stage.example.com",
     BACKEND_AUTH_MODE: "oidc",
@@ -43,7 +43,7 @@ test("stage denies expired, forged and sibling preview tokens", async () => {
 });
 
 test("service and wallet isolation, including signed requests and invalid batches", async (t) => {
-  const config: SplitGateway = {
+  const config: GatewayEnv = {
     APP_ENV: "dev",
     PUBLIC_APP_ORIGIN: "http://127.0.0.1:34177",
     BACKEND_AUTH_MODE: "token",
@@ -95,7 +95,7 @@ test("service and wallet isolation, including signed requests and invalid batche
 });
 
 test("only the wallet gateway accepts browser calls from the block explorer", async (t) => {
-  const config: SplitGateway = {
+  const config: GatewayEnv = {
     APP_ENV: "dev",
     PUBLIC_APP_ORIGIN: "http://127.0.0.1:34177",
     BACKEND_AUTH_MODE: "token",

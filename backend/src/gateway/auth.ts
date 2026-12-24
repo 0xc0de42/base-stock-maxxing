@@ -1,11 +1,11 @@
 import { timingSafeEqual } from "node:crypto";
 import { createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey } from "jose";
-import type { SplitGateway } from "../../../packages/fusion-read/src/splitConfig";
+import type { GatewayEnv } from "../config/env";
 
 const issuer = "https://oidc.vercel.com/gil7788s-projects";
 const audience = "https://vercel.com/gil7788s-projects";
 
-export function serviceAuth(config: SplitGateway, keys?: JWTVerifyGetKey) {
+export function serviceAuth(config: GatewayEnv, keys?: JWTVerifyGetKey) {
   const jwks = keys ?? createRemoteJWKSet(new URL(issuer + "/.well-known/jwks"));
   return async (header: string | undefined): Promise<boolean> => {
     if (!header?.startsWith("Bearer ")) return false;
