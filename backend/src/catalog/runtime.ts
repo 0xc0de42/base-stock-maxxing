@@ -1,8 +1,15 @@
 import type { StageMaintenance } from "./maintenance";
-import {localRpc} from "../../../packages/fusion-read/src/runtimeConfig";
-import {indexedFork} from "../assets/indexedFork";
+import { localRpc } from "../../../packages/fusion-read/src/runtimeConfig";
+import { indexedFork } from "../assets/indexedFork";
 import { none, type Option, type RouteRequest, type RouteStatus } from "@fusion/catalog-contracts";
-import { baseRpc, openClankerIndex, startClankerWorker, startPairBackfill, type ClankerReader, type IndexError } from "./indexer";
+import {
+  baseRpc,
+  openClankerIndex,
+  startClankerWorker,
+  startPairBackfill,
+  type ClankerReader,
+  type IndexError,
+} from "./indexer";
 import { indexStartBlock } from "./indexer/startBlock";
 import { approvedLaunches, startApprovedIngestion } from "./approvedLaunches";
 import { priorityLaunches, providerPageRotation } from "./priorityLaunches";
@@ -21,8 +28,11 @@ export interface IndexedCatalog {
 }
 
 /** Source-chain evidence is scoped to the verified fork pin. */
-export async function startIndexedCatalog(env: NodeJS.ProcessEnv, indexFrom: Option<number>,
-  maintenance?: StageMaintenance): Promise<IndexedCatalog | undefined> {
+export async function startIndexedCatalog(
+  env: NodeJS.ProcessEnv,
+  indexFrom: Option<number>,
+  maintenance?: StageMaintenance,
+): Promise<IndexedCatalog | undefined> {
   const path = env.CLANKER_INDEX_FILE;
   if (!path) return;
   const rpc = env.RPC_URL;
@@ -31,7 +41,7 @@ export async function startIndexedCatalog(env: NodeJS.ProcessEnv, indexFrom: Opt
   const start = indexStartBlock(indexFrom, indexedFork.number);
   if (start.kind === "error") throw new Error("CATALOG_INDEX_FROM_BLOCK is outside the indexed range.");
   const approved = approvedLaunches();
-  const result = openClankerIndex(path === ":memory:" ? path : path+"."+indexedFork.hash, start.value, approved);
+  const result = openClankerIndex(path === ":memory:" ? path : path + "." + indexedFork.hash, start.value, approved);
   if (result.kind === "error") throw new Error("Could not open the Clanker launch index.");
   const index = result.value;
   const priority = priorityLaunches(index, rpc);
@@ -44,18 +54,28 @@ export async function startIndexedCatalog(env: NodeJS.ProcessEnv, indexFrom: Opt
     errors.set(key, now + 60_000);
     console.warn("catalog.index.retry", error.code, source);
   }
-  const worker = startClankerWorker(index, rpc, error => report(error, "history"), indexedFork.number, maintenance);
-  const ingestion = startApprovedIngestion(index, rpc, approved, error => report(error, "approved"), maintenance);
-  const pairs = startPairBackfill(index, baseRpc(rpc), error => report(error, "pairs"), maintenance);
+  const worker = startClankerWorker(index, rpc, (error) => report(error, "history"), indexedFork.number, maintenance);
+  const ingestion = startApprovedIngestion(index, rpc, approved, (error) => report(error, "approved"), maintenance);
+  const pairs = startPairBackfill(index, baseRpc(rpc), (error) => report(error, "pairs"), maintenance);
   async function startSweep(service: NonNullable<typeof routes>) {
     const onError = (error: IndexError) => report(error, "routes");
     const store = index.routePasses(service.deploymentId);
     const saved = await savedPasses(store, service.reads.onChain);
     if (saved.kind === "error") onError(saved.error);
-    return startRouteSweep(index.reader, service.reads, onError, maintenance,
-      approvedRoutes(approved.map(launch => launch.token), saved.kind === "ok" ? saved.value : [], store, onError));
+    return startRouteSweep(
+      index.reader,
+      service.reads,
+      onError,
+      maintenance,
+      approvedRoutes(
+        approved.map((launch) => launch.token),
+        saved.kind === "ok" ? saved.value : [],
+        store,
+        onError,
+      ),
+    );
   }
-  const sweep = routes && await startSweep(routes);
+  const sweep = routes && (await startSweep(routes));
   let stopped = false;
   let timer: NodeJS.Timeout | undefined;
   let active: Promise<void> = Promise.resolve();
@@ -64,7 +84,7 @@ export async function startIndexedCatalog(env: NodeJS.ProcessEnv, indexFrom: Opt
   let turn = 0;
   async function refresh() {
     const kind = rotation[turn++ % rotation.length];
-    const cursor = kind === "trending" ? none<string>() : cursors.get(kind) ?? none<string>();
+    const cursor = kind === "trending" ? none<string>() : (cursors.get(kind) ?? none<string>());
     const page = await priority.ingest({ kind, cursor });
     if (stopped) return;
     if (page.kind === "error") {
@@ -79,18 +99,32 @@ export async function startIndexedCatalog(env: NodeJS.ProcessEnv, indexFrom: Opt
     timer.unref();
   }
   function run() {
-    active = (maintenance ? maintenance.tryRun(refresh).then(ran => { if (!ran) schedule(5_000); }) : refresh())
-      .catch(() => { report({ code: "UNEXPECTED" }); schedule(30_000); });
+    active = (
+      maintenance
+        ? maintenance.tryRun(refresh).then((ran) => {
+            if (!ran) schedule(5_000);
+          })
+        : refresh()
+    ).catch(() => {
+      report({ code: "UNEXPECTED" });
+      schedule(30_000);
+    });
   }
   if (maintenance) schedule(25_000);
   else run();
   return {
     reader: index.reader,
     async eligibleRoutes(deploymentId, hints) {
-      return sweep && (deploymentId === undefined || routes?.deploymentId === deploymentId) ? sweep.current(hints) : { block: none(), addresses: [] };
+      return sweep && (deploymentId === undefined || routes?.deploymentId === deploymentId)
+        ? sweep.current(hints)
+        : { block: none(), addresses: [] };
     },
-    routeCandidates: sweep && (deploymentId => deploymentId === undefined || deploymentId === routes?.deploymentId
-      ? sweep.candidates() : { block: none(), addresses: [] }),
+    routeCandidates:
+      sweep &&
+      ((deploymentId) =>
+        deploymentId === undefined || deploymentId === routes?.deploymentId
+          ? sweep.candidates()
+          : { block: none(), addresses: [] }),
     prioritizeRoutes(addresses, deploymentId) {
       if (deploymentId === routes?.deploymentId) sweep?.prioritize(addresses);
     },

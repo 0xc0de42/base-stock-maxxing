@@ -30,11 +30,7 @@ const RPC_BODY_LIMIT = 262_144;
 const SERVICE_BODY_LIMIT = 5_242_880;
 const UPSTREAM_BODY_LIMIT = 8_000_000;
 
-export function gatewayListener(
-  config: SplitGateway,
-  role: "wallet" | "service",
-  transport: typeof fetch = fetch,
-) {
+export function gatewayListener(config: SplitGateway, role: "wallet" | "service", transport: typeof fetch = fetch) {
   const wallet = role === "wallet";
   const authorized = serviceAuth(config);
   let inFlight = 0;
@@ -83,7 +79,10 @@ export function gatewayListener(
       const catalog = "http://127.0.0.1:3001";
       const removal = /^\/api\/v1\/approval-removal\/(0x[0-9a-f]{64})$/.exec(path);
       if (!wallet && config.APP_ENV === "stage" && req.method === "GET" && removal && !url.search) {
-        const ready = await transport(catalog + "/api/v1/runtime", { signal: AbortSignal.timeout(8000), redirect: "error" });
+        const ready = await transport(catalog + "/api/v1/runtime", {
+          signal: AbortSignal.timeout(8000),
+          redirect: "error",
+        });
         if (!ready.ok) return fail(503);
         const result = await stageApproval(removal[1], process.env.STAGE_APPROVAL_REMOVAL, await ready.json());
         if (result.kind === "error") return fail(result.error === "NO_EVIDENCE" ? 404 : 409);

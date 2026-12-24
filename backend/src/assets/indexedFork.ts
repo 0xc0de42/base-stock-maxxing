@@ -12,8 +12,11 @@ export const indexedForkBlock = { number: String(indexedFork.number), hash: inde
 export const strategyRpc = "http://127.0.0.1:18546";
 export function isStrategyEndpoint(endpoint: string | undefined, env: NodeJS.ProcessEnv): boolean {
   const preset = env.DEMO_INDEXED_PRESET === "1" && env.FUSION_BASE_FORK_FILE === "/demo/fork.json";
-  return endpoint === strategyRpc || endpoint === strategyRpc + "/" ||
-    (preset && !!endpoint && /^http:\/\/127\.0\.0\.1:[0-9]+\/?$/.test(endpoint));
+  return (
+    endpoint === strategyRpc ||
+    endpoint === strategyRpc + "/" ||
+    (preset && !!endpoint && /^http:\/\/127\.0\.0\.1:[0-9]+\/?$/.test(endpoint))
+  );
 }
 const metadata = z.object({ chainId: z.literal(31337), instanceId: hashSchema });
 export async function matchesStrategyInstance(provider: JsonRpcProvider, instance?: string): Promise<boolean> {

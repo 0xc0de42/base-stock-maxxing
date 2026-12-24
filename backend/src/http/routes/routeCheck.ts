@@ -13,9 +13,13 @@ export async function serveRouteCheck(
 ): Promise<void> {
   const input = parseJson(body.toString("utf8"));
   const decoded = routeRequestSchema.safeParse(input.kind === "some" ? input.value : undefined);
-  const valid = decoded.success && request.headers["content-type"]?.startsWith("application/json") &&
+  const valid =
+    decoded.success &&
+    request.headers["content-type"]?.startsWith("application/json") &&
     request.headers["sec-fetch-site"] !== "cross-site";
   if (!valid) return sendJson(response, 400, { code: "INVALID_QUERY" });
-  const status: RouteStatus = index ? await index.check(decoded.data) : { status: "unavailable", reason: "INDEX_UNAVAILABLE" };
+  const status: RouteStatus = index
+    ? await index.check(decoded.data)
+    : { status: "unavailable", reason: "INDEX_UNAVAILABLE" };
   sendJson(response, 200, status);
 }

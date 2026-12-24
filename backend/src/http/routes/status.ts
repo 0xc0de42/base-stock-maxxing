@@ -13,8 +13,12 @@ export async function runtimeResponse(runtime: () => Promise<PublicRuntime | und
  * GET /api/v1/health. Readiness rechecks the fork. With indexing enabled the
  * body also reports launch-index coverage and the latest route checks.
  */
-export async function healthResponse(ready: (() => Promise<boolean>) | undefined, index: IndexedCatalog | undefined): Promise<Response> {
-  if (ready && !(await ready())) return Response.json({ status: "unavailable", code: "FORK_UNAVAILABLE" }, { status: 503 });
+export async function healthResponse(
+  ready: (() => Promise<boolean>) | undefined,
+  index: IndexedCatalog | undefined,
+): Promise<Response> {
+  if (ready && !(await ready()))
+    return Response.json({ status: "unavailable", code: "FORK_UNAVAILABLE" }, { status: 503 });
   const coverage = index?.reader.status();
   const routes = index?.routeCandidates?.();
   return Response.json({

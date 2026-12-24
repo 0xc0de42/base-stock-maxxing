@@ -20,8 +20,12 @@ export async function serveNested(
   const controller = new AbortController();
   response.once("close", () => controller.abort());
   const input = parseJson(body.toString("utf8"));
-  const valid = request.headers["content-type"]?.split(";")[0].trim() === "application/json" &&
-    request.headers["sec-fetch-site"] !== "cross-site" && input.kind === "some";
-  const result = valid ? await nested(operation, input.value, controller.signal) : { status: 400, body: { code: "INVALID_QUERY" } };
+  const valid =
+    request.headers["content-type"]?.split(";")[0].trim() === "application/json" &&
+    request.headers["sec-fetch-site"] !== "cross-site" &&
+    input.kind === "some";
+  const result = valid
+    ? await nested(operation, input.value, controller.signal)
+    : { status: 400, body: { code: "INVALID_QUERY" } };
   sendJson(response, result.status, result.body);
 }

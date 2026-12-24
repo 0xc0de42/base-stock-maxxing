@@ -8,7 +8,9 @@ export function stageMaintenance() {
   return {
     track(response: ServerResponse): void {
       readers++;
-      response.once("close", () => { readers--; });
+      response.once("close", () => {
+        readers--;
+      });
     },
     async tryRun(task: () => Promise<void>): Promise<boolean> {
       if (readers || running) return false;

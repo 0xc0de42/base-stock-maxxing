@@ -23,8 +23,7 @@ export function identityHandler(directory: string, origin: string) {
       if (files.includes(name)) {
         if ((await readFile(target, "utf8")) !== json) return failure(503, "IDENTITY_CORRUPT");
       } else {
-        if (files.filter((file) => file.endsWith(".json")).length >= 256)
-          return failure(507, "IDENTITY_FULL");
+        if (files.filter((file) => file.endsWith(".json")).length >= 256) return failure(507, "IDENTITY_FULL");
         await writeFile(pending, json, { flag: "wx", flush: true });
         try {
           await rename(pending, target);
@@ -50,8 +49,7 @@ export function identityHandler(directory: string, origin: string) {
       if (path !== "/api/v1/identity") return failure(404, "IDENTITY_NOT_FOUND");
       if (req.method !== "POST") return failure(405, "METHOD_NOT_ALLOWED");
       if (req.headers.origin !== origin) return failure(403, "INVALID_ORIGIN");
-      if (req.headers["content-type"]?.split(";")[0] !== "application/json")
-        return failure(415, "INVALID_TYPE");
+      if (req.headers["content-type"]?.split(";")[0] !== "application/json") return failure(415, "INVALID_TYPE");
       const bytes = await readBounded(req, MAX_IDENTITY_BYTES);
       if (bytes.kind === "error") return failure(413, "IDENTITY_TOO_LARGE");
       const value = parseJson(bytes.value.toString("utf8"));

@@ -24,5 +24,7 @@ export function positionPairType(token: string, result: unknown): Option<PairTyp
     const [, , token0, token1] = coder.decode(["uint96", "address", "address", "address"], result);
     if (same(token0, token)) return some(pairTypeOf(token1));
     return same(token1, token) ? some(pairTypeOf(token0)) : none();
-  } catch { return none(); }
+  } catch {
+    return none();
+  }
 }

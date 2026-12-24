@@ -6,8 +6,10 @@ import { earliestDeploymentBlock } from "./indexer/events";
 import { ingestClankerReceipts } from "./indexer/worker";
 
 const page = z.object({
-  data: z.array(z.unknown()).max(20), cursor: z.string().min(1).max(4096).nullish(),
-  partial: z.literal(false).optional(), incomplete: z.literal(false).optional(),
+  data: z.array(z.unknown()).max(20),
+  cursor: z.string().min(1).max(4096).nullish(),
+  partial: z.literal(false).optional(),
+  incomplete: z.literal(false).optional(),
 });
 const launch = z.object({ tx_hash: hashSchema });
 type PageKind = "recent" | "trending" | "oldest";
@@ -28,13 +30,21 @@ export function priorityLaunches(index: ClankerIndex, rpc: string, fetcher: type
   let cooldown = 0;
   async function ingest(query: PageQuery): Promise<Result<Option<string>, IndexError>> {
     if (cooldown > Date.now()) return err({ code: "THROTTLED" });
-    const params = new URLSearchParams({ chainId: "8453", type: "all", limit: "20",
-      sortBy: query.kind === "trending" ? "trending" : "deployed-at", sort: query.kind === "oldest" ? "asc" : "desc" });
+    const params = new URLSearchParams({
+      chainId: "8453",
+      type: "all",
+      limit: "20",
+      sortBy: query.kind === "trending" ? "trending" : "deployed-at",
+      sort: query.kind === "oldest" ? "asc" : "desc",
+    });
     if (query.kind === "exact") params.set("q", query.token);
     else if (query.cursor.kind === "some") params.set("cursor", query.cursor.value);
     try {
       const response = await fetcher("https://www.clanker.world/api/tokens?" + params, {
-        signal: AbortSignal.timeout(10_000), redirect: "error", credentials: "omit", headers: { accept: "application/json" },
+        signal: AbortSignal.timeout(10_000),
+        redirect: "error",
+        credentials: "omit",
+        headers: { accept: "application/json" },
       });
       if (response.status === 429) {
         const seconds = Number(response.headers.get("retry-after"));
@@ -69,7 +79,7 @@ export function priorityLaunches(index: ClankerIndex, rpc: string, fetcher: type
       return err({ code: "RPC_FAILURE" });
     }
   }
-  function lookup(token: string): Result<Option<ClankerLaunch>,IndexError> {
+  function lookup(token: string): Result<Option<ClankerLaunch>, IndexError> {
     const status = index.reader.status();
     if (status.kind === "error") return status;
     const found = index.reader.lookup(status.value.revision, [token]);
@@ -84,17 +94,24 @@ export function priorityLaunches(index: ClankerIndex, rpc: string, fetcher: type
     const active = pending.get(token);
     if (active) return active;
     if (pending.size >= 4) return err({ code: "THROTTLED" });
-    const task = ingest({ kind: "exact", token }).then((result): IndexResult<Option<ClankerLaunch>> => {
-      if (result.kind === "error") return result;
-      const found = lookup(token);
-      if (found.kind === "error" || found.value.kind === "some") return found;
-      const status = index.reader.status();
-      if (status.kind === "error") return status;
-      return status.value.complete ? found : err({ code: "INDEXING" });
-    })
+    const task = ingest({ kind: "exact", token })
+      .then((result): IndexResult<Option<ClankerLaunch>> => {
+        if (result.kind === "error") return result;
+        const found = lookup(token);
+        if (found.kind === "error" || found.value.kind === "some") return found;
+        const status = index.reader.status();
+        if (status.kind === "error") return status;
+        return status.value.complete ? found : err({ code: "INDEXING" });
+      })
       .finally(() => pending.delete(token));
     pending.set(token, task);
     return task;
   }
-  return { ingest, exact, async drain() { await Promise.allSettled(pending.values()); } };
+  return {
+    ingest,
+    exact,
+    async drain() {
+      await Promise.allSettled(pending.values());
+    },
+  };
 }

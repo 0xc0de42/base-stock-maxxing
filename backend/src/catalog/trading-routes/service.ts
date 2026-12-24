@@ -14,22 +14,30 @@ import type { RouteReads } from "./sweep";
 
 const policyAbi = [
   "event RouteRegistered(address indexed asset,address indexed issuer,bytes32 indexed digest,uint256 positionId)",
-  "function routePolicyVersion() view returns(uint256)", "function verifier() view returns(address)",
-  "function routeDigest(address) view returns(bytes32)", "function assetKind(address) view returns(uint8)",
+  "function routePolicyVersion() view returns(uint256)",
+  "function verifier() view returns(address)",
+  "function routeDigest(address) view returns(bytes32)",
+  "function assetKind(address) view returns(uint8)",
   `function registerRoute(address,address,${ROUTE_TUPLE},uint256,uint256)`,
 ];
 const nodeInfo = z.object({ forkConfig: z.object({ forkBlockNumber: z.coerce.number().int().positive() }) });
 const wrong = { status: "unavailable", reason: "WRONG_DEPLOYMENT" } as const;
 const retry = { status: "retry", reason: "RPC_FAILURE" } as const;
-const same = (a: string,b: string) => a.toLowerCase() === b.toLowerCase();
+const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 type Lookup = (address: string) => Promise<IndexResult<Option<ClankerLaunch>>>;
-const connect = (url: string) => new JsonRpcProvider(url, undefined, { cacheTimeout: -1, pollingInterval: Number(process.env.ROUTE_POLL_INTERVAL_MS) });
+const connect = (url: string) =>
+  new JsonRpcProvider(url, undefined, {
+    cacheTimeout: -1,
+    pollingInterval: Number(process.env.ROUTE_POLL_INTERVAL_MS),
+  });
 
 export function localRpcEndpoint(input: string): string | undefined {
   try {
     const url = new URL(input);
     return url.href === `http://127.0.0.1:${url.port}/` && url.port ? url.href : undefined;
-  } catch { return undefined; }
+  } catch {
+    return undefined;
+  }
 }
 
 /** Only the explicitly enabled local Anvil demo may register a policy-checked path.
@@ -38,7 +46,12 @@ export async function localRouteService(env: NodeJS.ProcessEnv, lookup: Lookup, 
   if (env.FUSION_LOCAL_ROUTE_REGISTRATION !== "1") return;
   const url = localRpcEndpoint(env.RPC_URL ?? "");
   const loaded = await loadDepositDeployment(env);
-  if (!url || loaded.kind === "error" || loaded.value.issuanceModel !== "clanker-vault" || loaded.value.routePolicyVersion !== 1)
+  if (
+    !url ||
+    loaded.kind === "error" ||
+    loaded.value.issuanceModel !== "clanker-vault" ||
+    loaded.value.routePolicyVersion !== 1
+  )
     throw new Error("Expected an indexed local vault deployment and loopback RPC.");
   const manifest = loaded.value;
   if (manifest.executionVersion === 6 && !isStrategyEndpoint(url, env))
@@ -60,20 +73,26 @@ export async function localRouteService(env: NodeJS.ProcessEnv, lookup: Lookup, 
   let writes = Promise.resolve();
   async function valid(blockTag: number) {
     const at = { blockTag };
-    if ((await provider.getBlock(manifest.deploymentBlock))?.hash !== pinned?.hash ||
-        (await provider.getBlock(fork.forkBlockNumber))?.hash !== indexedFork.hash ||
-        !same(await routes.verifier(at), signer.address)) return false;
+    if (
+      (await provider.getBlock(manifest.deploymentBlock))?.hash !== pinned?.hash ||
+      (await provider.getBlock(fork.forkBlockNumber))?.hash !== indexedFork.hash ||
+      !same(await routes.verifier(at), signer.address)
+    )
+      return false;
     if (manifest.executionVersion === 6) {
-      if (!await matchesStrategyInstance(provider, manifest.instance)) return false;
+      if (!(await matchesStrategyInstance(provider, manifest.instance))) return false;
       await verifyStrategyWiring(provider, manifest, blockTag);
       return true;
     }
-    return (await provider.getNetwork()).chainId === BigInt(manifest.chainId) &&
-      await registry.issuanceModel(at) === manifest.issuanceModel &&
-      same(await registry.executor(at), executor) && same(await registry.implementation(at), implementation) &&
+    return (
+      (await provider.getNetwork()).chainId === BigInt(manifest.chainId) &&
+      (await registry.issuanceModel(at)) === manifest.issuanceModel &&
+      same(await registry.executor(at), executor) &&
+      same(await registry.implementation(at), implementation) &&
       same(await registry.settlementToken(at), manifest.settlementToken) &&
-      await registry.executionVersion(at) === BigInt(manifest.executionVersion) &&
-      await routes.routePolicyVersion(at) === 1n;
+      (await registry.executionVersion(at)) === BigInt(manifest.executionVersion) &&
+      (await routes.routePolicyVersion(at)) === 1n
+    );
   }
   // Only share the in-flight, read-only work. The provider, deployment, policy
   // and probe amount are fixed for this service. Registration remains interactive.
@@ -88,11 +107,17 @@ export async function localRouteService(env: NodeJS.ProcessEnv, lookup: Lookup, 
       const kind: unknown = await routes.assetKind(launch.token, at);
       if (kind === 0n) {
         // Let the deployed validator check both directions without sending a transaction.
-        await routes.registerRoute.staticCall(launch.token, launch.factory, route, candidate.value.positionId,
-          block.timestamp + 300, { ...at, from: signer.address });
+        await routes.registerRoute.staticCall(
+          launch.token,
+          launch.factory,
+          route,
+          candidate.value.positionId,
+          block.timestamp + 300,
+          { ...at, from: signer.address },
+        );
       } else {
         const digest = keccak256(AbiCoder.defaultAbiCoder().encode([ROUTE_TUPLE], [route]));
-        if (await routes.routeDigest(launch.token, at) !== digest) return err(unsupported);
+        if ((await routes.routeDigest(launch.token, at)) !== digest) return err(unsupported);
       }
       if ((await provider.getBlock(block.number))?.hash !== block.hash)
         return err({ status: "retry", reason: "BLOCK_REPLACED" });
@@ -113,7 +138,7 @@ export async function localRouteService(env: NodeJS.ProcessEnv, lookup: Lookup, 
     try {
       const current = await provider.getBlock("latest");
       if (!current?.hash) return err(retry);
-      if (stopped || !await valid(current.number)) return err(wrong);
+      if (stopped || !(await valid(current.number))) return err(wrong);
       if ((await provider.getBlock(current.number))?.hash !== current.hash)
         return err({ status: "retry", reason: "BLOCK_REPLACED" });
       return ok({ number: current.number, hash: current.hash, timestamp: current.timestamp });
@@ -130,16 +155,28 @@ export async function localRouteService(env: NodeJS.ProcessEnv, lookup: Lookup, 
     async registered(tokens, block) {
       try {
         const topics = routes.interface.encodeFilterTopics("RouteRegistered", [tokens]);
-        const logs = await provider.getLogs({ address: executor, topics,
-          fromBlock: manifest.deploymentBlock, toBlock: block.number });
-        return ok(new Set(logs.map(log => "0x" + log.topics[1].slice(-40).toLowerCase())));
-      } catch { return err(retry); }
+        const logs = await provider.getLogs({
+          address: executor,
+          topics,
+          fromBlock: manifest.deploymentBlock,
+          toBlock: block.number,
+        });
+        return ok(new Set(logs.map((log) => "0x" + log.topics[1].slice(-40).toLowerCase())));
+      } catch {
+        return err(retry);
+      }
     },
     async onChain(block) {
-      try { return ok((await provider.getBlock(block.number))?.hash === block.hash); }
-      catch { return err(retry); }
+      try {
+        return ok((await provider.getBlock(block.number))?.hash === block.hash);
+      } catch {
+        return err(retry);
+      }
     },
-    head: () => checking ??= head().finally(() => { checking = undefined; }),
+    head: () =>
+      (checking ??= head().finally(() => {
+        checking = undefined;
+      })),
     probe,
   };
   if ((await reads.head()).kind === "error") {
@@ -149,34 +186,40 @@ export async function localRouteService(env: NodeJS.ProcessEnv, lookup: Lookup, 
   async function verify(token: string, block: BlockRef, submitting: () => void): Promise<RouteStatus> {
     const kind: unknown = await routes.assetKind(token, { blockTag: block.number });
     if (kind === 1n) {
-      if ((await provider.getBlock(block.number))?.hash !== block.hash) return { status: "retry", reason: "BLOCK_REPLACED" };
+      if ((await provider.getBlock(block.number))?.hash !== block.hash)
+        return { status: "retry", reason: "BLOCK_REPLACED" };
       return { status: "ready", block: block.number, hash: block.hash };
     }
     const result = await lookup(token);
-    if (result.kind === "error") return result.error.code === "INDEXING"
-      ? { status: "retry", reason: "INDEXING" } : retry;
+    if (result.kind === "error")
+      return result.error.code === "INDEXING" ? { status: "retry", reason: "INDEXING" } : retry;
     if (result.value.kind === "none") return { status: "unavailable", reason: "NO_LAUNCH" };
     const launch = result.value.value;
     if (launch.chainId !== 8453 || !same(launch.token, token)) return wrong;
-    if (launch.blockNumber > fork.forkBlockNumber || await provider.getCode(token, block.number) === "0x")
+    if (launch.blockNumber > fork.forkBlockNumber || (await provider.getCode(token, block.number)) === "0x")
       return { status: "unavailable", reason: "NOT_ON_FORK" };
     const candidate = await probe(launch, block);
     if (candidate.kind === "error") return candidate.error;
     const route = encodeExecutionRoute(candidate.value.route);
     const digest = keccak256(AbiCoder.defaultAbiCoder().encode([ROUTE_TUPLE], [route]));
     if (kind !== 0n) {
-      if ((await provider.getBlock("latest"))?.hash !== block.hash) return { status: "retry", reason: "BLOCK_REPLACED" };
+      if ((await provider.getBlock("latest"))?.hash !== block.hash)
+        return { status: "retry", reason: "BLOCK_REPLACED" };
       return { status: "ready", block: block.number, hash: block.hash };
     }
     const submit = writes.then(async (): Promise<RouteStatus> => {
       const latest = await reads.head();
       if (latest.kind === "error") return latest.error;
-      if (stopped || latest.value.hash !== block.hash)
-        return { status: "retry", reason: "BLOCK_REPLACED" };
+      if (stopped || latest.value.hash !== block.hash) return { status: "retry", reason: "BLOCK_REPLACED" };
       const fresh = await lookup(token);
-      if (fresh.kind === "error" || fresh.value.kind !== "some" || fresh.value.value.blockHash !== launch.blockHash ||
-          fresh.value.value.transactionHash !== launch.transactionHash || fresh.value.value.logIndex !== launch.logIndex ||
-          (await provider.getBlock("latest"))?.hash !== block.hash)
+      if (
+        fresh.kind === "error" ||
+        fresh.value.kind !== "some" ||
+        fresh.value.value.blockHash !== launch.blockHash ||
+        fresh.value.value.transactionHash !== launch.transactionHash ||
+        fresh.value.value.logIndex !== launch.logIndex ||
+        (await provider.getBlock("latest"))?.hash !== block.hash
+      )
         return { status: "retry", reason: "BLOCK_REPLACED" };
       const next = await provider.getBlock("pending");
       if (!next) return retry;
@@ -186,11 +229,18 @@ export async function localRouteService(env: NodeJS.ProcessEnv, lookup: Lookup, 
       submitting();
       const tx = await writer.registerRoute(...args, { gasLimit: 2_000_000n });
       const mined = await tx.wait(1, 30_000);
-      if (mined?.status !== 1 || (await provider.getBlock(mined.blockNumber))?.hash !== mined.blockHash ||
-          await routes.routeDigest(token, { blockTag: mined.blockNumber }) !== digest) return retry;
+      if (
+        mined?.status !== 1 ||
+        (await provider.getBlock(mined.blockNumber))?.hash !== mined.blockHash ||
+        (await routes.routeDigest(token, { blockTag: mined.blockNumber })) !== digest
+      )
+        return retry;
       return { status: "ready", block: mined.blockNumber, hash: mined.blockHash };
     });
-    writes = submit.then(() => undefined, () => undefined);
+    writes = submit.then(
+      () => undefined,
+      () => undefined,
+    );
     return submit;
   }
 
@@ -198,12 +248,18 @@ export async function localRouteService(env: NodeJS.ProcessEnv, lookup: Lookup, 
     deploymentId: factory.toLowerCase(),
     reads,
     async check(request: RouteRequest): Promise<RouteStatus> {
-      if (stopped || request.chainId !== 31337 || !same(factory, request.factory) || !same(executor, request.executor) ||
-          !addressSchema.safeParse(request.token).success) return wrong;
+      if (
+        stopped ||
+        request.chainId !== 31337 ||
+        !same(factory, request.factory) ||
+        !same(executor, request.executor) ||
+        !addressSchema.safeParse(request.token).success
+      )
+        return wrong;
       const token = request.token.toLowerCase();
       const latest = await reads.head();
-      if (latest.kind === "error") return latest.error.status === "retry"
-        ? { ...latest.error, submission: "not_attempted" } : latest.error;
+      if (latest.kind === "error")
+        return latest.error.status === "retry" ? { ...latest.error, submission: "not_attempted" } : latest.error;
       if (stopped) return wrong;
       const key = latest.value.hash + ":" + token;
       const cached = failed.get(key);
@@ -212,16 +268,21 @@ export async function localRouteService(env: NodeJS.ProcessEnv, lookup: Lookup, 
       if (active) return active;
       if (pending.size >= 6) return { status: "retry", reason: "BUSY" };
       let attempted = false;
-      const run = verify(token, latest.value, () => { attempted = true; }).catch((error: unknown): RouteStatus => {
-        const code = error && typeof error === "object" && "code" in error ? error.code : "UNKNOWN";
-        console.warn("catalog.route.check", token, code);
-        if (attempted) return retry;
-        return contractReverted(error) ? { status: "unavailable", reason: "UNSUPPORTED_POOL" } : retry;
-      }).then((status): RouteStatus => {
-        // Only the request that owns the submission can attest that no
-        // transaction was attempted. Preserve this distinction on cache hits.
-        return !attempted && status.status === "retry" ? { ...status, submission: "not_attempted" } : status;
-      }).finally(() => pending.delete(key));
+      const run = verify(token, latest.value, () => {
+        attempted = true;
+      })
+        .catch((error: unknown): RouteStatus => {
+          const code = error && typeof error === "object" && "code" in error ? error.code : "UNKNOWN";
+          console.warn("catalog.route.check", token, code);
+          if (attempted) return retry;
+          return contractReverted(error) ? { status: "unavailable", reason: "UNSUPPORTED_POOL" } : retry;
+        })
+        .then((status): RouteStatus => {
+          // Only the request that owns the submission can attest that no
+          // transaction was attempted. Preserve this distinction on cache hits.
+          return !attempted && status.status === "retry" ? { ...status, submission: "not_attempted" } : status;
+        })
+        .finally(() => pending.delete(key));
       pending.set(key, run);
       const status = await run;
       if (status.status !== "ready") {

@@ -9,11 +9,7 @@ async function start() {
     process.exitCode = 1;
     return;
   }
-  const {
-    CATALOG_PORT: port,
-    CATALOG_HOST: host,
-    CATALOG_SHUTDOWN_TIMEOUT_MS: shutdownTimeout,
-  } = checked.value;
+  const { CATALOG_PORT: port, CATALOG_HOST: host, CATALOG_SHUTDOWN_TIMEOUT_MS: shutdownTimeout } = checked.value;
   const initial = process.env.APP_ENV === undefined ? undefined : await verifiedRuntime(process.env);
   if (initial?.kind === "error") {
     console.error("catalog.start.failed", initial.error);

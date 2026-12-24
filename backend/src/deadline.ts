@@ -29,7 +29,12 @@ export function withinDeadline<T>(operation: Promise<T>, signal: AbortSignal, fa
  * cancellation or the timeout settles. `AbortSignal.timeout` uses an
  * unreferenced timer and cannot keep a CLI or test process waiting.
  */
-export function withinTimeout<T>(operation: Promise<T>, timeoutMs: number, fallback: T, signal?: AbortSignal): Promise<T> {
+export function withinTimeout<T>(
+  operation: Promise<T>,
+  timeoutMs: number,
+  fallback: T,
+  signal?: AbortSignal,
+): Promise<T> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   const deadline = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;

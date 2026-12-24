@@ -22,9 +22,13 @@ export interface ApprovedRoutes {
 /** Approved launches stay tradable in the catalog until a newer check fails, across new blocks and
  * backend restarts. Registering a route and reviewing a launch still check the current block, so a
  * pass from an older block can list a token but never trade it. */
-export function approvedRoutes(tokens: readonly string[], passes: readonly RoutePass[],
-  store: Pick<RoutePassStore, "save" | "remove">, report: (error: IndexError) => void): ApprovedRoutes {
-  const approved = new Set(tokens.map(token => token.toLowerCase()));
+export function approvedRoutes(
+  tokens: readonly string[],
+  passes: readonly RoutePass[],
+  store: Pick<RoutePassStore, "save" | "remove">,
+  report: (error: IndexError) => void,
+): ApprovedRoutes {
+  const approved = new Set(tokens.map((token) => token.toLowerCase()));
   // Insertion order is check order.
   const checked = new Map<string, Conclusion>();
   for (const { token, block } of passes) if (approved.has(token)) checked.set(token, { kind: "pass", block });
@@ -33,10 +37,10 @@ export function approvedRoutes(tokens: readonly string[], passes: readonly Route
     if (result.kind === "error") report(result.error);
   }
   return {
-    has: token => approved.has(token),
+    has: (token) => approved.has(token),
     passing: () => [...checked].filter(([, entry]) => entry.kind === "pass").map(([token]) => token),
-    unchecked: () => [...approved].filter(token => !checked.has(token)),
-    outdated: head => [...checked].filter(([, entry]) => entry.block.hash !== head.hash).map(([token]) => token),
+    unchecked: () => [...approved].filter((token) => !checked.has(token)),
+    outdated: (head) => [...checked].filter(([, entry]) => entry.block.hash !== head.hash).map(([token]) => token),
     record(token, { number, hash }, result, head) {
       if (!approved.has(token)) return;
       const previous = checked.get(token);
@@ -55,8 +59,10 @@ export function approvedRoutes(tokens: readonly string[], passes: readonly Route
 
 /** Saved passes count only while the newest one's block is still on the chain. Every older block is
  * then on it too. A replaced fork starts over. */
-export async function savedPasses(store: RoutePassStore,
-  onChain: (block: Block) => Promise<Result<boolean, Failure>>): Promise<IndexResult<RoutePass[]>> {
+export async function savedPasses(
+  store: RoutePassStore,
+  onChain: (block: Block) => Promise<Result<boolean, Failure>>,
+): Promise<IndexResult<RoutePass[]>> {
   const saved = store.all();
   if (saved.kind === "error") return saved;
   const newest = saved.value.at(-1);

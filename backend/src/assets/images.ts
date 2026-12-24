@@ -2,8 +2,13 @@ import { open } from "node:fs/promises";
 import { join } from "node:path";
 import { assetImageSchema, parseIdentityOrigin, none, some, type Option } from "@fusion/catalog-contracts";
 import { setBounded } from "../boundedMap";
-const INLINE_LIMIT = 256 * 1024, LOCAL_LIMIT = 5 * 1024 * 1024;
-export interface ImageContext { chainId: number; identityOrigin?: string; identityDirectory?: string; }
+const INLINE_LIMIT = 256 * 1024,
+  LOCAL_LIMIT = 5 * 1024 * 1024;
+export interface ImageContext {
+  chainId: number;
+  identityOrigin?: string;
+  identityDirectory?: string;
+}
 export type ImageRead = (uri: unknown) => Promise<Option<string>>;
 function imageFromMetadata(input: unknown, chainId: number): Option<string> {
   if (!input || typeof input !== "object" || !("image" in input)) return none();
@@ -18,8 +23,12 @@ function imageFromMetadata(input: unknown, chainId: number): Option<string> {
   return some(parsed.data);
 }
 function parseMetadata(json: string, chainId: number): Option<string> {
-  try { const value: unknown = JSON.parse(json); return imageFromMetadata(value, chainId); }
-  catch { return none(); }
+  try {
+    const value: unknown = JSON.parse(json);
+    return imageFromMetadata(value, chainId);
+  } catch {
+    return none();
+  }
 }
 /** No remote metadata fetches. Local identities require explicitly configured origin and directory. */
 export function createImageReader(context: ImageContext, now: () => number = Date.now): ImageRead {
@@ -29,33 +38,52 @@ export function createImageReader(context: ImageContext, now: () => number = Dat
     const prefix = "data:application/json,";
     if (uri.startsWith(prefix)) {
       if (Buffer.byteLength(uri) > INLINE_LIMIT) return none();
-      try { return parseMetadata(decodeURIComponent(uri.slice(prefix.length)), context.chainId); }
-      catch { return none(); }
+      try {
+        return parseMetadata(decodeURIComponent(uri.slice(prefix.length)), context.chainId);
+      } catch {
+        return none();
+      }
     }
     if (context.chainId !== 31337 || identityOrigin.kind === "error" || !context.identityDirectory) return none();
     let hash: string;
     try {
       const url = new URL(uri);
-      if (url.origin !== identityOrigin.value || url.username || url.password || url.search || url.hash || !/^\/api\/identity\/[a-f0-9]{64}$/.test(url.pathname)) return none();
+      if (
+        url.origin !== identityOrigin.value ||
+        url.username ||
+        url.password ||
+        url.search ||
+        url.hash ||
+        !/^\/api\/identity\/[a-f0-9]{64}$/.test(url.pathname)
+      )
+        return none();
       hash = url.pathname.slice("/api/identity/".length);
-    } catch { return none(); }
+    } catch {
+      return none();
+    }
     try {
       const file = await open(join(context.identityDirectory, `${hash}.json`), "r");
       try {
         if (!(await file.stat()).isFile()) return none();
         const bytes = Buffer.alloc(LOCAL_LIMIT + 1);
         const { bytesRead } = await file.read(bytes, 0, bytes.length, 0);
-        return bytesRead > LOCAL_LIMIT ? none() : parseMetadata(bytes.subarray(0, bytesRead).toString("utf8"), context.chainId);
-      } finally { await file.close(); }
-    } catch { return none(); }
+        return bytesRead > LOCAL_LIMIT
+          ? none()
+          : parseMetadata(bytes.subarray(0, bytesRead).toString("utf8"), context.chainId);
+      } finally {
+        await file.close();
+      }
+    } catch {
+      return none();
+    }
   };
-  return uri => {
+  return (uri) => {
     if (typeof uri !== "string" || Buffer.byteLength(uri) > INLINE_LIMIT) return Promise.resolve(none());
     // Large inline identities are decoded without retaining their image payload.
     if (uri.length > 8192) return read(uri);
     const found = cache.get(uri);
     if (found && found.expires > now()) return found.image;
-    const image = read(uri).then(value => {
+    const image = read(uri).then((value) => {
       if (value.kind === "some" && value.value.length > 64 * 1024 && cache.get(uri)?.image === image) cache.delete(uri);
       return value;
     });

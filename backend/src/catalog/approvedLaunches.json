@@ -1,58 +1,338 @@
 [
-  {"symbol": "CLANKER", "token": "0x1bc0c42215582d5a085795f4badbac3ff36d1bcb", "transactionHash": "0x2ec3ea2d291fc50d946a127328bec3e15336db0601ddb027f101309d874a18ec", "blockNumber": 22154633},
-  {"symbol": "BNKR", "token": "0x22af33fe49fd1fa80c7149773dde5890d3c76f3b", "transactionHash": "0x661d7c8f088bb866b756bf17cf74ca43890c18260318deab861e37e8d7594662", "blockNumber": 23205873},
-  {"symbol": "MILF", "token": "0x2d4bcc58fd1b101ae71c4b15c02178e1fbe777df", "transactionHash": "0x71bec5a59253959f9ef1ae9a2543d950ad402b31fd774ca33fbcc486009799b8", "blockNumber": 24782780},
-  {"symbol": "DRB", "token": "0x3ec2156d4c0a9cbdab4a016633b7bcf6a8d68ea2", "transactionHash": "0x2cf2f8330f8e1b72c5efdc1db80790e6f47ff0c3af6a33cec31186f2c7df795e", "blockNumber": 27276095},
-  {"symbol": "noice", "token": "0x9cb41fd9dc6891bae8187029461bfaadf6cc0c69", "transactionHash": "0x009332549dbca862ea6d309bafcfa689f021a29001fccc6e9a93692944f3a07e", "blockNumber": 30530166},
-  {"symbol": "MOLT", "token": "0xb695559b26bb2c9703ef1935c37aeae9526bab07", "transactionHash": "0x4c2ad78d38333de80f02942106b0147159c56d01465de8100009f4a5eb0c32bb", "blockNumber": 41415760},
-  {"symbol": "BUNKER", "token": "0xce16ef461d88256d2d80dfd31f0d9e7a9fd59213", "transactionHash": "0x6b56fab28dc7fc4c2862da88d619ea39d22b8f6dfabfb083123024670bcd36b7", "blockNumber": 41566893},
-  {"symbol": "ClawBank", "token": "0x16332535e2c27da578bc2e82beb09ce9d3c8eb07", "transactionHash": "0x9c25f067f37f4da8ad7c210b0043836c55c9318c61504e396a76f1f3989bc393", "blockNumber": 41932911},
-  {"symbol": "boar", "token": "0x0cbf291ba052174879d90bf781df1a5f2bc5bb07", "transactionHash": "0x8f17c8c5edf6f048c9cec01fe74a322befddeb1182a832388eeff16fedfb5dec", "blockNumber": 51801067},
-  {"symbol": "AX1", "token": "0x0947fb7076bfa307796f8fd533055f6016c6cccc", "transactionHash": "0x6338c3545c45aed9eb8b9c4889069cb0a3d34ff459c61d1d1a058e8d8f98784a", "blockNumber": 58697249},
-  {"symbol": "TORTOISE", "token": "0xb334ec47d648f1874f6dca64706a5cc6cd5ecccc", "transactionHash": "0x4409843e1e83b8a229f05c83672dcfbfc71fa495de614d565e18cb74909a7653", "blockNumber": 68303318},
-  {"symbol": "RUNNER", "token": "0x18b6f6049a0af4ed2bbe0090319174eeef89f53a", "transactionHash": "0xfcdf3d8abb2ed0c647165f41f0467c77b83595443628344439745b86122d0939", "blockNumber": 22154654},
-  {"symbol": "LUM", "token": "0x0fd7a301b51d0a83fcaf6718628174d527b373b6", "transactionHash": "0x10f954ba2903c049c1028e2501523878bf90c94c4b7f2dd9918e5c13fe1d3157", "blockNumber": 22157252},
-  {"symbol": "FCAST", "token": "0x05019be5a6750bbde6f889d6471c37ef923472d3", "transactionHash": "0x3ab4c4ffa07993a85f96052afc51c6485adde996f890ed43c0fdd59e1140d97e", "blockNumber": 22157370},
-  {"symbol": "ANON", "token": "0x0db510e79909666d6dec7f5e49370838c16d950f", "transactionHash": "0xabd80ddd4c855234f1d8c951d5e47e21dc972350f80a46308cd4290cdc87e8cb", "blockNumber": 22381016},
-  {"symbol": "CREPE", "token": "0x3d0198e943d10d03d96ec3e2450b93c3d6d2277d", "transactionHash": "0x5edfaa978d6452c71048ae7fa2274c0b4ee868a9938a3b284cbf96164eadf9ae", "blockNumber": 23129788},
-  {"symbol": "DICKBUTT", "token": "0x2d57c47bc5d2432feeedf2c9150162a9862d3ccf", "transactionHash": "0xd0796cc86320f34453aa92a71cc5fb1a6d54499606272d69f56deb9cd3fcba9a", "blockNumber": 23492236},
-  {"symbol": "QR", "token": "0x2b5050f01d64fbb3e4ac44dc07f0732bfb5ecadf", "transactionHash": "0x18a677ce1fc39876aa2a75b9d78c77a0f58cf6a539e5edf30b2f15595cefa47f", "blockNumber": 26009102},
-  {"symbol": "PRO", "token": "0x2e7df1528f4ea427f48b49ae8a1f78149db7185a", "transactionHash": "0xba8e4bb1fbb14804e6c6caf699330e0ca237ae9467b2301ff63ea399229dd0fd", "blockNumber": 26028313},
-  {"symbol": "DIME", "token": "0x17d70172c7c4205bd39ce80f7f0ee660b7dc5a23", "transactionHash": "0xa61a6099648f7570a60344630ea6fd8ca4e713979c6f175d3d672d98b33ea7c5", "blockNumber": 26581101},
-  {"symbol": "$checkr", "token": "0x2efac0a597a37050aafcf4bec627249d533dd9f8", "transactionHash": "0xbd6c0a76904aa8630d2ef7e6938c248873b44267818b37c745695de11ec59d61", "blockNumber": 27768881},
-  {"symbol": "ERC20", "token": "0x64427af0a334d3fda1b00020b83654599ae7a964", "transactionHash": "0x9fbf0e2fc91def78cee9ffa660b61ad8aa2d67dbdf6c42282be6534bcd5c28e3", "blockNumber": 28009078},
-  {"symbol": "BETR", "token": "0x051024b653e8ec69e72693f776c41c2a9401fb07", "transactionHash": "0x0d8acce80abb6daf1b36245d8472d0829cdfc23e6cde0a614b5fe6d5fc0fea96", "blockNumber": 29469885},
-  {"symbol": "BRND", "token": "0x41ed0311640a5e489a90940b1c33433501a21b07", "transactionHash": "0x3c054a4f4ac2edb73cf543044f8cad40125507e8d0ce1bedf8e6c167c7461f3d", "blockNumber": 31782824},
-  {"symbol": "FAIR", "token": "0x7d928816cc9c462dd7adef911de41535e444cb07", "transactionHash": "0x6bc05e8ea8e247a808e3603677a506a49657e4678a80b29bf8ee213f453c30e6", "blockNumber": 32092602},
-  {"symbol": "LOVE", "token": "0xb7c4d44984e46520bfc2444507310cda31594b07", "transactionHash": "0xd70c758163d652a724f439d75ac8b642cdcb84f992b92e532fd5e52b00187010", "blockNumber": 32230944},
-  {"symbol": "₸USD", "token": "0x3d5e487b21e0569048c4d1a60e98c36e1b09db07", "transactionHash": "0xab0182c5ecd1c07a25c5008552f2f66cc4bbdbb7881475af151e144d21c83755", "blockNumber": 32471385},
-  {"symbol": "MOVIE", "token": "0xa3109f24185ce81b89b9ceead7f81e3b07a61b07", "transactionHash": "0x9acc887ce551149038b0bdd99c47e8c2d00f7694803daff38269f55becc605a5", "blockNumber": 36269652},
-  {"symbol": "MACHINES", "token": "0x7f6f8bb1aa8206921e80ab6abf1ac5737e39ab07", "transactionHash": "0xd73e92f4f3a02ab31e2302775cb1af2506d967d0f8c4c274a357edf9ce7f717f", "blockNumber": 37530363},
-  {"symbol": "MoonShot", "token": "0x9d7ff2e9ba89502776248acd6cbcb6734049fb07", "transactionHash": "0xfa769d2df597daaf0ce18dfb0b98825164624afccd8ee4144d353f05a4eef4f4", "blockNumber": 37835122},
-  {"symbol": "FIGCLANK", "token": "0xc5785fdaa0b1c7a7a2b6aea24f2fa5113128d031", "transactionHash": "0xa7e857656995defe20fa5503499cdbcb2890c1f0eb68f770a7debb1d8cf9bec1", "blockNumber": 37974254},
-  {"symbol": "BAES", "token": "0xa9f6d9eca1f803854a13cecad0f21d43e007db07", "transactionHash": "0x3f575ae7840a0b58aeb427e934adeb430245b83f743f563d096baee9dfc302c8", "blockNumber": 38053660},
-  {"symbol": "THINK", "token": "0xe6ee5bc3f420d1f9eca60656ef6b307c04e42b07", "transactionHash": "0xbb6cea51e02e242521ca079d147bde0573a052c0c3cf1432af63c473b57d8ced", "blockNumber": 40917071},
-  {"symbol": "CLAWD", "token": "0x9f86db9fc6f7c9408e8fda3ff8ce4e78ac7a6b07", "transactionHash": "0xf0ec650a012ceba9fba222c645abde4dd1e3f6777f11f59f46983a52e1f4a26b", "blockNumber": 41337394},
-  {"symbol": "MFERGPT", "token": "0x4160efdd66521483c22cb98b57b87d1fdafeab07", "transactionHash": "0x525b297786aae9a97c66896e4f4ea6030a46a8d3437de90b4d41d2c6e03e5da2", "blockNumber": 41441874},
-  {"symbol": "BNKRW", "token": "0xf48bc234855ab08ab2ec0cfaaeb2a80d065a3b07", "transactionHash": "0x0807497167b3c2fdcd1465d78432a0e7042e27ff5e132d0fa926e48929e25dd9", "blockNumber": 41506598},
-  {"symbol": "CLAWNCH", "token": "0xa1f72459dfa10bad200ac160ecd78c6b77a747be", "transactionHash": "0xb3b765733c1c3f508a58fc6722cc96e2d6e70deb3e1210c6d7bdb6b4c6e0a1a6", "blockNumber": 41519945},
-  {"symbol": "Reldo", "token": "0x389e4cc15ace2f0993d61f0ff52c1f424915fb07", "transactionHash": "0x8504568a849adcd7960a8606769f53cc2722cb98a5a61fb999a5419517d78551", "blockNumber": 41539422},
-  {"symbol": "CLAWSTR", "token": "0x81be0217e166182d35b21e7d65d2b2bb7ea4cb07", "transactionHash": "0x40f92cabb59db724d86124ed46425268b12a7527176e5867791a25a0c1053c7d", "blockNumber": 41562860},
-  {"symbol": "SAIRI", "token": "0xde61878b0b21ce395266c44d4d548d1c72a3eb07", "transactionHash": "0xed14fcddb0f06a4ad80f8341e6095f8e36b6527bb402e2af4db9dd08db40078f", "blockNumber": 41675676},
-  {"symbol": "Molten", "token": "0x59c0d5c34c301ac0600147924d6c9be22a2f0b07", "transactionHash": "0x07566d7ba014bd92164e6e1353faa0ebab52f099ac2083fb7aa47af85fcc1bd3", "blockNumber": 41718647},
-  {"symbol": "COS", "token": "0x6eefbfc95c7810adf53ac232d1de911839918749", "transactionHash": "0xa9e6d35e7297c43ad8942df8f8969420973d77911c47c77d8cda921844172707", "blockNumber": 41798717},
-  {"symbol": "SELFCLAW", "token": "0x9ae5f51d81ff510bf961218f833f79d57bfbab07", "transactionHash": "0x2063971a07ed1001fac1b1dcb9a20ebf482d6b1ae59960a96b10fd06c6c9e104", "blockNumber": 41826591},
-  {"symbol": "JUNO", "token": "0x4e6c9f48f73e54ee5f3ab7e2992b2d733d0d0b07", "transactionHash": "0x1308690cafb3c72d45c1bf8504ea545c15eab24ae45ace125d262811511e696d", "blockNumber": 41831511},
-  {"symbol": "Klaus", "token": "0x19fb7605774255515dbf5b7f2178579e07e3cb07", "transactionHash": "0x52a8313dc71b7a6f1092095c4c56d3fe6de05c751cdf074653ed5594f714605f", "blockNumber": 41856743},
-  {"symbol": "CLAWBSTR", "token": "0x7ba6b156c182bdedf3bf2ff645e04a68fb57fb07", "transactionHash": "0x3f1228336717ab9abcf8aff65e517d4c225ca29df140d21ef372325e128210a7", "blockNumber": 41897136},
-  {"symbol": "CLAUNCH", "token": "0x31d553822b37bda67126d5ea9d165b9456f72b07", "transactionHash": "0x3e84e5a48fc11deaff79367c4a884413d554e5714b53eb441a49c90b3c0f9bcc", "blockNumber": 42315311},
-  {"symbol": "DOTA", "token": "0x5f09821cbb61e09d2a83124ae0b56aaa3ae85b07", "transactionHash": "0xf19b4e53afc4468adc567a8e185de5114e16b4c0b3bd3434c8ed875a93dbcff3", "blockNumber": 44044878},
-  {"symbol": "PLINKS", "token": "0x4ab58dcbd2dda4ef5aa007c6e4a800f32ba67876", "transactionHash": "0x5cfc483e00e07916eab7fb94e9eb1ec89180bc650055fe3a06e19e51d7a43a29", "blockNumber": 45089032},
-  {"symbol": "GITBANK", "token": "0xc21dd0ee043930711c2a3e55f39c7d3144d09b07", "transactionHash": "0xd751108fe28d4dc542988d30b27435f179cda824ed3d45b3f0f075d9086e3981", "blockNumber": 46252680},
-  {"symbol": "HGENT", "token": "0x88edd4d0f02631701e3977cf2dbdd0afb326fb07", "transactionHash": "0x22cd2dbcfb678269fe82e9d1403867b1d684ef78fa4b06fad6d5960772bc6e2a", "blockNumber": 46294972},
-  {"symbol": "SCRATCH", "token": "0x63345c7440f501b8519b3f95da94951d5c7c3b07", "transactionHash": "0x43f0606a930f15d77569e50b05a5686d35b09d1b16764ce36ae7502cd9139182", "blockNumber": 46553125},
-  {"symbol": "AIPOP", "token": "0x155eb7a3ac08f74875be20f532d025f66536ee0c", "transactionHash": "0xafb3434a4fa049c9d95c54abdf1018d0f6031454a94a7e8fc07f94bcc4479227", "blockNumber": 52903560},
-  {"symbol": "Reboot", "token": "0x6f18277e5566090ad8ab35e401ce9155739bfb07", "transactionHash": "0xa4591376139b8906584e0251eba630bacf06febfddc0f496624952a67a63f4de", "blockNumber": 53471295},
-  {"symbol": "BOOTR", "token": "0xb1c3a6ac90e324c4072ad4b2a71c5d9382f9565c", "transactionHash": "0x253a001c203da169a3e38b527556bcda8143445fc8944496fe6a8aab5d677367", "blockNumber": 53504080},
-  {"symbol": "PEGIDO", "token": "0x1709f76efc53ba53ff75996edb5e4a624873a791", "transactionHash": "0x8a8c66f772e988767e5419f552e0c656344e3efa5a35b03909add9eba4934a51", "blockNumber": 68107822}
+  {
+    "symbol": "CLANKER",
+    "token": "0x1bc0c42215582d5a085795f4badbac3ff36d1bcb",
+    "transactionHash": "0x2ec3ea2d291fc50d946a127328bec3e15336db0601ddb027f101309d874a18ec",
+    "blockNumber": 22154633
+  },
+  {
+    "symbol": "BNKR",
+    "token": "0x22af33fe49fd1fa80c7149773dde5890d3c76f3b",
+    "transactionHash": "0x661d7c8f088bb866b756bf17cf74ca43890c18260318deab861e37e8d7594662",
+    "blockNumber": 23205873
+  },
+  {
+    "symbol": "MILF",
+    "token": "0x2d4bcc58fd1b101ae71c4b15c02178e1fbe777df",
+    "transactionHash": "0x71bec5a59253959f9ef1ae9a2543d950ad402b31fd774ca33fbcc486009799b8",
+    "blockNumber": 24782780
+  },
+  {
+    "symbol": "DRB",
+    "token": "0x3ec2156d4c0a9cbdab4a016633b7bcf6a8d68ea2",
+    "transactionHash": "0x2cf2f8330f8e1b72c5efdc1db80790e6f47ff0c3af6a33cec31186f2c7df795e",
+    "blockNumber": 27276095
+  },
+  {
+    "symbol": "noice",
+    "token": "0x9cb41fd9dc6891bae8187029461bfaadf6cc0c69",
+    "transactionHash": "0x009332549dbca862ea6d309bafcfa689f021a29001fccc6e9a93692944f3a07e",
+    "blockNumber": 30530166
+  },
+  {
+    "symbol": "MOLT",
+    "token": "0xb695559b26bb2c9703ef1935c37aeae9526bab07",
+    "transactionHash": "0x4c2ad78d38333de80f02942106b0147159c56d01465de8100009f4a5eb0c32bb",
+    "blockNumber": 41415760
+  },
+  {
+    "symbol": "BUNKER",
+    "token": "0xce16ef461d88256d2d80dfd31f0d9e7a9fd59213",
+    "transactionHash": "0x6b56fab28dc7fc4c2862da88d619ea39d22b8f6dfabfb083123024670bcd36b7",
+    "blockNumber": 41566893
+  },
+  {
+    "symbol": "ClawBank",
+    "token": "0x16332535e2c27da578bc2e82beb09ce9d3c8eb07",
+    "transactionHash": "0x9c25f067f37f4da8ad7c210b0043836c55c9318c61504e396a76f1f3989bc393",
+    "blockNumber": 41932911
+  },
+  {
+    "symbol": "boar",
+    "token": "0x0cbf291ba052174879d90bf781df1a5f2bc5bb07",
+    "transactionHash": "0x8f17c8c5edf6f048c9cec01fe74a322befddeb1182a832388eeff16fedfb5dec",
+    "blockNumber": 51801067
+  },
+  {
+    "symbol": "AX1",
+    "token": "0x0947fb7076bfa307796f8fd533055f6016c6cccc",
+    "transactionHash": "0x6338c3545c45aed9eb8b9c4889069cb0a3d34ff459c61d1d1a058e8d8f98784a",
+    "blockNumber": 58697249
+  },
+  {
+    "symbol": "TORTOISE",
+    "token": "0xb334ec47d648f1874f6dca64706a5cc6cd5ecccc",
+    "transactionHash": "0x4409843e1e83b8a229f05c83672dcfbfc71fa495de614d565e18cb74909a7653",
+    "blockNumber": 68303318
+  },
+  {
+    "symbol": "RUNNER",
+    "token": "0x18b6f6049a0af4ed2bbe0090319174eeef89f53a",
+    "transactionHash": "0xfcdf3d8abb2ed0c647165f41f0467c77b83595443628344439745b86122d0939",
+    "blockNumber": 22154654
+  },
+  {
+    "symbol": "LUM",
+    "token": "0x0fd7a301b51d0a83fcaf6718628174d527b373b6",
+    "transactionHash": "0x10f954ba2903c049c1028e2501523878bf90c94c4b7f2dd9918e5c13fe1d3157",
+    "blockNumber": 22157252
+  },
+  {
+    "symbol": "FCAST",
+    "token": "0x05019be5a6750bbde6f889d6471c37ef923472d3",
+    "transactionHash": "0x3ab4c4ffa07993a85f96052afc51c6485adde996f890ed43c0fdd59e1140d97e",
+    "blockNumber": 22157370
+  },
+  {
+    "symbol": "ANON",
+    "token": "0x0db510e79909666d6dec7f5e49370838c16d950f",
+    "transactionHash": "0xabd80ddd4c855234f1d8c951d5e47e21dc972350f80a46308cd4290cdc87e8cb",
+    "blockNumber": 22381016
+  },
+  {
+    "symbol": "CREPE",
+    "token": "0x3d0198e943d10d03d96ec3e2450b93c3d6d2277d",
+    "transactionHash": "0x5edfaa978d6452c71048ae7fa2274c0b4ee868a9938a3b284cbf96164eadf9ae",
+    "blockNumber": 23129788
+  },
+  {
+    "symbol": "DICKBUTT",
+    "token": "0x2d57c47bc5d2432feeedf2c9150162a9862d3ccf",
+    "transactionHash": "0xd0796cc86320f34453aa92a71cc5fb1a6d54499606272d69f56deb9cd3fcba9a",
+    "blockNumber": 23492236
+  },
+  {
+    "symbol": "QR",
+    "token": "0x2b5050f01d64fbb3e4ac44dc07f0732bfb5ecadf",
+    "transactionHash": "0x18a677ce1fc39876aa2a75b9d78c77a0f58cf6a539e5edf30b2f15595cefa47f",
+    "blockNumber": 26009102
+  },
+  {
+    "symbol": "PRO",
+    "token": "0x2e7df1528f4ea427f48b49ae8a1f78149db7185a",
+    "transactionHash": "0xba8e4bb1fbb14804e6c6caf699330e0ca237ae9467b2301ff63ea399229dd0fd",
+    "blockNumber": 26028313
+  },
+  {
+    "symbol": "DIME",
+    "token": "0x17d70172c7c4205bd39ce80f7f0ee660b7dc5a23",
+    "transactionHash": "0xa61a6099648f7570a60344630ea6fd8ca4e713979c6f175d3d672d98b33ea7c5",
+    "blockNumber": 26581101
+  },
+  {
+    "symbol": "$checkr",
+    "token": "0x2efac0a597a37050aafcf4bec627249d533dd9f8",
+    "transactionHash": "0xbd6c0a76904aa8630d2ef7e6938c248873b44267818b37c745695de11ec59d61",
+    "blockNumber": 27768881
+  },
+  {
+    "symbol": "ERC20",
+    "token": "0x64427af0a334d3fda1b00020b83654599ae7a964",
+    "transactionHash": "0x9fbf0e2fc91def78cee9ffa660b61ad8aa2d67dbdf6c42282be6534bcd5c28e3",
+    "blockNumber": 28009078
+  },
+  {
+    "symbol": "BETR",
+    "token": "0x051024b653e8ec69e72693f776c41c2a9401fb07",
+    "transactionHash": "0x0d8acce80abb6daf1b36245d8472d0829cdfc23e6cde0a614b5fe6d5fc0fea96",
+    "blockNumber": 29469885
+  },
+  {
+    "symbol": "BRND",
+    "token": "0x41ed0311640a5e489a90940b1c33433501a21b07",
+    "transactionHash": "0x3c054a4f4ac2edb73cf543044f8cad40125507e8d0ce1bedf8e6c167c7461f3d",
+    "blockNumber": 31782824
+  },
+  {
+    "symbol": "FAIR",
+    "token": "0x7d928816cc9c462dd7adef911de41535e444cb07",
+    "transactionHash": "0x6bc05e8ea8e247a808e3603677a506a49657e4678a80b29bf8ee213f453c30e6",
+    "blockNumber": 32092602
+  },
+  {
+    "symbol": "LOVE",
+    "token": "0xb7c4d44984e46520bfc2444507310cda31594b07",
+    "transactionHash": "0xd70c758163d652a724f439d75ac8b642cdcb84f992b92e532fd5e52b00187010",
+    "blockNumber": 32230944
+  },
+  {
+    "symbol": "₸USD",
+    "token": "0x3d5e487b21e0569048c4d1a60e98c36e1b09db07",
+    "transactionHash": "0xab0182c5ecd1c07a25c5008552f2f66cc4bbdbb7881475af151e144d21c83755",
+    "blockNumber": 32471385
+  },
+  {
+    "symbol": "MOVIE",
+    "token": "0xa3109f24185ce81b89b9ceead7f81e3b07a61b07",
+    "transactionHash": "0x9acc887ce551149038b0bdd99c47e8c2d00f7694803daff38269f55becc605a5",
+    "blockNumber": 36269652
+  },
+  {
+    "symbol": "MACHINES",
+    "token": "0x7f6f8bb1aa8206921e80ab6abf1ac5737e39ab07",
+    "transactionHash": "0xd73e92f4f3a02ab31e2302775cb1af2506d967d0f8c4c274a357edf9ce7f717f",
+    "blockNumber": 37530363
+  },
+  {
+    "symbol": "MoonShot",
+    "token": "0x9d7ff2e9ba89502776248acd6cbcb6734049fb07",
+    "transactionHash": "0xfa769d2df597daaf0ce18dfb0b98825164624afccd8ee4144d353f05a4eef4f4",
+    "blockNumber": 37835122
+  },
+  {
+    "symbol": "FIGCLANK",
+    "token": "0xc5785fdaa0b1c7a7a2b6aea24f2fa5113128d031",
+    "transactionHash": "0xa7e857656995defe20fa5503499cdbcb2890c1f0eb68f770a7debb1d8cf9bec1",
+    "blockNumber": 37974254
+  },
+  {
+    "symbol": "BAES",
+    "token": "0xa9f6d9eca1f803854a13cecad0f21d43e007db07",
+    "transactionHash": "0x3f575ae7840a0b58aeb427e934adeb430245b83f743f563d096baee9dfc302c8",
+    "blockNumber": 38053660
+  },
+  {
+    "symbol": "THINK",
+    "token": "0xe6ee5bc3f420d1f9eca60656ef6b307c04e42b07",
+    "transactionHash": "0xbb6cea51e02e242521ca079d147bde0573a052c0c3cf1432af63c473b57d8ced",
+    "blockNumber": 40917071
+  },
+  {
+    "symbol": "CLAWD",
+    "token": "0x9f86db9fc6f7c9408e8fda3ff8ce4e78ac7a6b07",
+    "transactionHash": "0xf0ec650a012ceba9fba222c645abde4dd1e3f6777f11f59f46983a52e1f4a26b",
+    "blockNumber": 41337394
+  },
+  {
+    "symbol": "MFERGPT",
+    "token": "0x4160efdd66521483c22cb98b57b87d1fdafeab07",
+    "transactionHash": "0x525b297786aae9a97c66896e4f4ea6030a46a8d3437de90b4d41d2c6e03e5da2",
+    "blockNumber": 41441874
+  },
+  {
+    "symbol": "BNKRW",
+    "token": "0xf48bc234855ab08ab2ec0cfaaeb2a80d065a3b07",
+    "transactionHash": "0x0807497167b3c2fdcd1465d78432a0e7042e27ff5e132d0fa926e48929e25dd9",
+    "blockNumber": 41506598
+  },
+  {
+    "symbol": "CLAWNCH",
+    "token": "0xa1f72459dfa10bad200ac160ecd78c6b77a747be",
+    "transactionHash": "0xb3b765733c1c3f508a58fc6722cc96e2d6e70deb3e1210c6d7bdb6b4c6e0a1a6",
+    "blockNumber": 41519945
+  },
+  {
+    "symbol": "Reldo",
+    "token": "0x389e4cc15ace2f0993d61f0ff52c1f424915fb07",
+    "transactionHash": "0x8504568a849adcd7960a8606769f53cc2722cb98a5a61fb999a5419517d78551",
+    "blockNumber": 41539422
+  },
+  {
+    "symbol": "CLAWSTR",
+    "token": "0x81be0217e166182d35b21e7d65d2b2bb7ea4cb07",
+    "transactionHash": "0x40f92cabb59db724d86124ed46425268b12a7527176e5867791a25a0c1053c7d",
+    "blockNumber": 41562860
+  },
+  {
+    "symbol": "SAIRI",
+    "token": "0xde61878b0b21ce395266c44d4d548d1c72a3eb07",
+    "transactionHash": "0xed14fcddb0f06a4ad80f8341e6095f8e36b6527bb402e2af4db9dd08db40078f",
+    "blockNumber": 41675676
+  },
+  {
+    "symbol": "Molten",
+    "token": "0x59c0d5c34c301ac0600147924d6c9be22a2f0b07",
+    "transactionHash": "0x07566d7ba014bd92164e6e1353faa0ebab52f099ac2083fb7aa47af85fcc1bd3",
+    "blockNumber": 41718647
+  },
+  {
+    "symbol": "COS",
+    "token": "0x6eefbfc95c7810adf53ac232d1de911839918749",
+    "transactionHash": "0xa9e6d35e7297c43ad8942df8f8969420973d77911c47c77d8cda921844172707",
+    "blockNumber": 41798717
+  },
+  {
+    "symbol": "SELFCLAW",
+    "token": "0x9ae5f51d81ff510bf961218f833f79d57bfbab07",
+    "transactionHash": "0x2063971a07ed1001fac1b1dcb9a20ebf482d6b1ae59960a96b10fd06c6c9e104",
+    "blockNumber": 41826591
+  },
+  {
+    "symbol": "JUNO",
+    "token": "0x4e6c9f48f73e54ee5f3ab7e2992b2d733d0d0b07",
+    "transactionHash": "0x1308690cafb3c72d45c1bf8504ea545c15eab24ae45ace125d262811511e696d",
+    "blockNumber": 41831511
+  },
+  {
+    "symbol": "Klaus",
+    "token": "0x19fb7605774255515dbf5b7f2178579e07e3cb07",
+    "transactionHash": "0x52a8313dc71b7a6f1092095c4c56d3fe6de05c751cdf074653ed5594f714605f",
+    "blockNumber": 41856743
+  },
+  {
+    "symbol": "CLAWBSTR",
+    "token": "0x7ba6b156c182bdedf3bf2ff645e04a68fb57fb07",
+    "transactionHash": "0x3f1228336717ab9abcf8aff65e517d4c225ca29df140d21ef372325e128210a7",
+    "blockNumber": 41897136
+  },
+  {
+    "symbol": "CLAUNCH",
+    "token": "0x31d553822b37bda67126d5ea9d165b9456f72b07",
+    "transactionHash": "0x3e84e5a48fc11deaff79367c4a884413d554e5714b53eb441a49c90b3c0f9bcc",
+    "blockNumber": 42315311
+  },
+  {
+    "symbol": "DOTA",
+    "token": "0x5f09821cbb61e09d2a83124ae0b56aaa3ae85b07",
+    "transactionHash": "0xf19b4e53afc4468adc567a8e185de5114e16b4c0b3bd3434c8ed875a93dbcff3",
+    "blockNumber": 44044878
+  },
+  {
+    "symbol": "PLINKS",
+    "token": "0x4ab58dcbd2dda4ef5aa007c6e4a800f32ba67876",
+    "transactionHash": "0x5cfc483e00e07916eab7fb94e9eb1ec89180bc650055fe3a06e19e51d7a43a29",
+    "blockNumber": 45089032
+  },
+  {
+    "symbol": "GITBANK",
+    "token": "0xc21dd0ee043930711c2a3e55f39c7d3144d09b07",
+    "transactionHash": "0xd751108fe28d4dc542988d30b27435f179cda824ed3d45b3f0f075d9086e3981",
+    "blockNumber": 46252680
+  },
+  {
+    "symbol": "HGENT",
+    "token": "0x88edd4d0f02631701e3977cf2dbdd0afb326fb07",
+    "transactionHash": "0x22cd2dbcfb678269fe82e9d1403867b1d684ef78fa4b06fad6d5960772bc6e2a",
+    "blockNumber": 46294972
+  },
+  {
+    "symbol": "SCRATCH",
+    "token": "0x63345c7440f501b8519b3f95da94951d5c7c3b07",
+    "transactionHash": "0x43f0606a930f15d77569e50b05a5686d35b09d1b16764ce36ae7502cd9139182",
+    "blockNumber": 46553125
+  },
+  {
+    "symbol": "AIPOP",
+    "token": "0x155eb7a3ac08f74875be20f532d025f66536ee0c",
+    "transactionHash": "0xafb3434a4fa049c9d95c54abdf1018d0f6031454a94a7e8fc07f94bcc4479227",
+    "blockNumber": 52903560
+  },
+  {
+    "symbol": "Reboot",
+    "token": "0x6f18277e5566090ad8ab35e401ce9155739bfb07",
+    "transactionHash": "0xa4591376139b8906584e0251eba630bacf06febfddc0f496624952a67a63f4de",
+    "blockNumber": 53471295
+  },
+  {
+    "symbol": "BOOTR",
+    "token": "0xb1c3a6ac90e324c4072ad4b2a71c5d9382f9565c",
+    "transactionHash": "0x253a001c203da169a3e38b527556bcda8143445fc8944496fe6a8aab5d677367",
+    "blockNumber": 53504080
+  },
+  {
+    "symbol": "PEGIDO",
+    "token": "0x1709f76efc53ba53ff75996edb5e4a624873a791",
+    "transactionHash": "0x8a8c66f772e988767e5419f552e0c656344e3efa5a35b03909add9eba4934a51",
+    "blockNumber": 68107822
+  }
 ]

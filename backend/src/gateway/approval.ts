@@ -3,8 +3,11 @@ import { inspectApproval, validStageRemoval, type StageRemoval } from "../../../
 import { decodeRuntime } from "../../../packages/fusion-read/src/publicRuntime";
 
 /** The operator supplies evidence outside the request. No pool controls are exposed. */
-export async function stageApproval(hash: string, evidence: string | undefined, runtime: unknown):
-  Promise<Result<StageRemoval, "NO_EVIDENCE" | "UNVERIFIED">> {
+export async function stageApproval(
+  hash: string,
+  evidence: string | undefined,
+  runtime: unknown,
+): Promise<Result<StageRemoval, "NO_EVIDENCE" | "UNVERIFIED">> {
   if (!evidence) return err("NO_EVIDENCE");
   let proof: unknown;
   try {

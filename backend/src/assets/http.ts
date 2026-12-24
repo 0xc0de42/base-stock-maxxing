@@ -32,7 +32,11 @@ function isVersion2(body: unknown): boolean {
  * query and its continuations. Services that are not supplied read the
  * configured collection.
  */
-export function createAssetLoadHandler(service?: AssetLoadService, mode: "load" | "trending" = "load", v2?: AssetLoadServiceV2) {
+export function createAssetLoadHandler(
+  service?: AssetLoadService,
+  mode: "load" | "trending" = "load",
+  v2?: AssetLoadServiceV2,
+) {
   let collection: CollectionRead | undefined;
   const configured = () => (collection ??= createConfiguredCollection());
   const legacy = service ?? createAssetLoadService(configured());
@@ -43,7 +47,11 @@ export function createAssetLoadHandler(service?: AssetLoadService, mode: "load" 
     if (input.kind === "error") return invalidQuery();
     if (mode === "trending") {
       const decoded = decodeAssetLoadRequest(input.value);
-      if (decoded.kind === "error" || (decoded.value.kind !== "continue" && !isTrendingPickerQuery(decoded.value.query))) return invalidQuery();
+      if (
+        decoded.kind === "error" ||
+        (decoded.value.kind !== "continue" && !isTrendingPickerQuery(decoded.value.query))
+      )
+        return invalidQuery();
     }
     const result = await (current && isVersion2(input.value) ? current : legacy)(input.value);
     return Response.json(result.body, { status: result.status, headers: { "cache-control": "no-store" } });

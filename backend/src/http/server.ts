@@ -59,11 +59,20 @@ function defaultHandlers(options: CatalogServerOptions) {
   const configured = () => (collection ??= createConfiguredCollection());
   const routes = index?.eligibleRoutes;
   return {
-    catalog: options.catalog ?? createCatalogHandler(createCatalogService(undefined, Date.now,
-      routes ? (hints) => routes(undefined, hints) : undefined)),
-    load: options.load ?? createAssetLoadHandler(createAssetLoadService(configured(), Date.now, picker), "load",
-      createAssetLoadServiceV2(configured(), undefined, undefined, picker)),
-    trending: options.trending ?? createAssetLoadHandler(createAssetLoadService(configured(), Date.now, picker), "trending"),
+    catalog:
+      options.catalog ??
+      createCatalogHandler(
+        createCatalogService(undefined, Date.now, routes ? (hints) => routes(undefined, hints) : undefined),
+      ),
+    load:
+      options.load ??
+      createAssetLoadHandler(
+        createAssetLoadService(configured(), Date.now, picker),
+        "load",
+        createAssetLoadServiceV2(configured(), undefined, undefined, picker),
+      ),
+    trending:
+      options.trending ?? createAssetLoadHandler(createAssetLoadService(configured(), Date.now, picker), "trending"),
     nested: createNestedHandler(),
   };
 }
@@ -81,7 +90,12 @@ export function createCatalogServer(options: CatalogServerOptions = {}): Server 
     if (request.method !== "POST") return sendEmpty(response, 405, { allow: "POST" });
     const body = await readBounded(request, LOAD_BODY_LIMIT);
     if (body.kind === "error") {
-      return sendJson(response, 400, { code: "INVALID_QUERY" }, { "content-type": "application/json", connection: "close" });
+      return sendJson(
+        response,
+        400,
+        { code: "INVALID_QUERY" },
+        { "content-type": "application/json", connection: "close" },
+      );
     }
     const nested = nestedOperation(url.pathname);
     if (nested) return serveNested(request, response, nested, body.value, handlers.nested);
@@ -107,10 +121,13 @@ export function createCatalogServer(options: CatalogServerOptions = {}): Server 
     const url = new URL(request.url ?? "/", "http://catalog.local");
     const path = url.pathname;
     if (runtime && identity && (path === IDENTITY_PATH || path.startsWith(IDENTITY_PATH + "/"))) {
-      const result = (await runtime()) ? await identity(request, path) : Response.json({ code: "FORK_UNAVAILABLE" }, { status: 503 });
+      const result = (await runtime())
+        ? await identity(request, path)
+        : Response.json({ code: "FORK_UNAVAILABLE" }, { status: 503 });
       return relay(response, result, { ...JSON_NO_STORE, "x-content-type-options": "nosniff" });
     }
-    const post = path === LOAD_PATH || path === TRENDING_PATH || path === ROUTE_CHECK_PATH || nestedOperation(path) !== undefined;
+    const post =
+      path === LOAD_PATH || path === TRENDING_PATH || path === ROUTE_CHECK_PATH || nestedOperation(path) !== undefined;
     if (post) return servePost(request, response, url);
     if (request.method !== "GET") return sendEmpty(response, 405, { allow: "GET", "cache-control": "no-store" });
     return relay(response, await getResponse(url));
