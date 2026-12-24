@@ -184,6 +184,13 @@
     },
     {
       "file": "indexed-compose.test",
+      "name": "every indexed preset service reads the deployment that bootstrap writes",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "indexed-compose.test",
       "name": "the indexed preset leaves the catalog start block unset when the shell does",
       "nesting": 0,
       "skip": false,
