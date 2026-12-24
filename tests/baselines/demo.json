@@ -411,6 +411,13 @@
     },
     {
       "file": "release-batch.test",
+      "name": "a failed Clanker token check stops the batch after the top-up, before the bot starts",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "release-batch.test",
       "name": "batch endpoints accept loopback presets and only the configured staging alias",
       "nesting": 0,
       "skip": false,

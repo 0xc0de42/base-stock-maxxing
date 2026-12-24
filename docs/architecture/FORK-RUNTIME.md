@@ -70,7 +70,7 @@ Some policies remain fixed in code. These include collection cache and retention
 |---|---|---|
 | `npm run demo:smoke` | Three end-to-end scenarios in an isolated fresh project | Runs the normal transaction client through approval, creation, purchase and receipt tracking. Checks the saved fork after restart. |
 | `FORK_MODE=fresh npm run demo:preset` | Full demo with `DEMO_HISTORY=96`, `DEMO_LIVE_COUNT=0` and `DEMO_CURATED=1` | Seeds all 96 originals and 36 curated portfolios through local V6 contract calls. Checks the original cohort before adding curated portfolios, then verifies both cohorts after restart. |
-| `npm run demo:preset -- batch` | One release-tagged batch appended to the running preset, tagged with the checked-out commit (clean tree required) | No reset and no Anvil restart. Verifies the existing deployment, tops up the demo wallets, then seeds 96 originals and 36 curated portfolios as `D<sha4><serial>` named `… · r<sha7>`. Journal in `/demo/batches/<sha>/`; a rerun resumes. Staging runs the same job after each master release. Writes `/demo/batches/<sha>/manifest.json` (partial if the batch stops early). |
+| `npm run demo:preset -- batch` | One release-tagged batch appended to the running preset, tagged with the checked-out commit (clean tree required) | No reset and no Anvil restart. Verifies the existing deployment, tops up the demo wallets, checks the collection's Clanker tokens, then seeds 96 originals and 36 curated portfolios as `D<sha4><serial>` named `… · r<sha7>`. Journal in `/demo/batches/<sha>/`; a rerun resumes. Staging runs the same job after each master release. Writes `/demo/batches/<sha>/manifest.json` (partial if the batch stops early). |
 | `npm run demo:preset -- batches [<sha> <sha>]` | Read-only list of the batch manifests on the preset's chain volume, or two batches side by side | Counts by check status, gas, fee and spend totals (unknown values are counted, never zero-filled), and per-serial check differences. SHAs may be unique prefixes of at least seven hex digits. |
 
 The smoke scenarios are Chipmakers (NVDAc and AMDc), Base and Big Tech (AAPLc and AX1) and Tech Basket of Baskets (shares of both confirmed portfolios). This exercises the client programmatically. It does not drive a browser wallet. The full run includes these same three portfolios in the 96 original slots, so it needs no prior smoke data.
@@ -80,6 +80,15 @@ The bot decides everything it can from its arguments and environment in `scripts
 The direct runner requires the local Anvil fork on chain 31337. Bootstrap funds the demo accounts before deployment. Before each cohort starts, the runner checks that each participating wallet has enough USDC for its remaining spending caps, a positive ETH balance for gas and no pending nonce. A failed check stops that cohort.
 
 Fast V6 creation uses exact-output prices and skips the separate basket purchase, deposit and exit preview. Wallet launches and smoke tests retain the preview. Nested and shared-liquidity trades retain child settlement and ordered execution checks. The runner checks the account, allowance and spending cap, estimates gas and simulates the actual transaction calldata. It submits only at the reviewed head and records the transaction hash before checking its receipt. Curated launches keep their existing creators, artwork, purchases and sales.
+
+### Release batch steps
+
+A release batch runs one step at a time under `scripts/demo/batch/driver.ts` and journals each finished phase in `batch.json`.
+
+1. Reserve the batch at the current head and top up the demo wallets.
+2. Run the curated `preflight`: Clanker routes, wallets, artwork and identities. It runs before any launch, because its funding check needs only the topped-up wallets. A failure stops the batch with `BATCH_CLANKER_PREFLIGHT_FAILED` in phase `funded`. By then the batch has written only the top-up and any route registrations.
+3. Seed the 96 originals. A failure is `BATCH_ORIGINALS_FAILED`.
+4. Seed the 36 curated portfolios. A failure is `BATCH_CURATED_FAILED`. A run that starts at this step repeats the preflight first, because the evidence is valid only for the Anvil instance that produced it. A started curated journal continues with `add`, which checks every route itself.
 
 ### Fast seed stages
 
