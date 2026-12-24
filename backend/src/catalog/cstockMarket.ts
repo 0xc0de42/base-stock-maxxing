@@ -20,7 +20,14 @@ type Body = { body: unknown; fetchedAtMs: number };
 type MarketRead = (url: string) => Promise<Result<Body, SourceWarning>>;
 type SupplyRead = () => ReturnType<typeof readStockSupply>;
 type Page = Result<ProviderPage, SourceWarning>;
-const url = DEX_SCREENER_PAIRS_URL + markets.pools.map((p) => p.pool).join(",");
+const MAX_POOLS_PER_REQUEST = 30;
+const batches = Array.from({ length: Math.ceil(markets.pools.length / MAX_POOLS_PER_REQUEST) }, (_, i) => {
+  const pools = markets.pools.slice(i * MAX_POOLS_PER_REQUEST, (i + 1) * MAX_POOLS_PER_REQUEST);
+  return {
+    url: DEX_SCREENER_PAIRS_URL + pools.map((p) => p.pool).join(","),
+    tokens: pools.map((p) => p.address.toLowerCase()),
+  };
+});
 const byPool = new Map(markets.pools.map((p) => [p.pool.toLowerCase(), p.address.toLowerCase()]));
 const response = z.object({ pairs: z.array(z.unknown()).max(64) });
 const pair = z.object({
@@ -74,33 +81,43 @@ const unavailable = (failed: boolean) => ({
   status: "unavailable" as const,
   reason: failed ? ("provider-failed" as const) : ("invalid-data" as const),
 });
+const missing = { status: "unavailable", reason: "not-reported" } as const;
 const available = <T>(value: T, context: ObservationContext) => ({ status: "available" as const, value, context });
 
-/** One price/volume batch and one block-pinned supply batch per stock window. Identities survive either feed failing. */
+/** Price/volume requests sent together and one block-pinned supply batch per stock window. Identities survive any of them failing. */
 export function createStockReader(read: MarketRead, readSupply: SupplyRead, now: () => number) {
   const load = async (): Promise<Page> => {
     const catalog = readCStocks();
     if (catalog.kind === "error") return catalog;
-    const [market, supply] = await Promise.all([read(url), readSupply()]);
+    const [replies, supply] = await Promise.all([Promise.all(batches.map((batch) => read(batch.url))), readSupply()]);
     const stocks = supply.kind === "ok" ? supply.value : undefined;
-    const matches = indexPairs(market.kind === "ok" ? market.value.body : undefined);
-    const fetchedAtMs =
-      market.kind === "ok" ? market.value.fetchedAtMs : (stocks?.fetchedAtMs ?? catalog.value.fetchedAtMs);
+    const marketOf = new Map(
+      batches.flatMap(({ tokens }, i) => {
+        const reply = replies[i],
+          pairs = indexPairs(reply.kind === "ok" ? reply.value.body : undefined);
+        return tokens.map((token) => [token, { failed: reply.kind === "error", pair: pairs.get(token) }] as const);
+      }),
+    );
+    const received = replies.flatMap((reply) => (reply.kind === "ok" ? [reply.value.fetchedAtMs] : []));
+    const fetchedAtMs = received.length ? Math.min(...received) : (stocks?.fetchedAtMs ?? catalog.value.fetchedAtMs);
     const context: ObservationContext = { source: "stocks", fetchedAtMs, measuredAtMs: none(), block: none() };
     const interval = {
       startMs: Math.max(0, fetchedAtMs - 86_400_000),
       endMs: fetchedAtMs,
       coverage: "unknown",
     } as const;
-    let warning = market.kind === "error" ? market.error : supply.kind === "error" ? supply.error : undefined;
+    const failure = replies.find((reply) => reply.kind === "error");
+    let warning = failure ? failure.error : supply.kind === "error" ? supply.error : undefined;
     const rows = catalog.value.rows.map((candidate) => {
       const token = candidate.row.identity.address.toLowerCase();
-      const p = matches.get(token);
+      const market = marketOf.get(token),
+        p = market?.pair;
       const usd = price.safeParse(p?.priceUsd).data;
       const pct = change.safeParse(p?.priceChange).data?.h24;
       const traded = volume.safeParse(p?.volume).data?.h24;
       const raw = stocks?.raw.get(token);
-      const absent = unavailable(market.kind === "error");
+      const noCode = stocks?.noCode.has(token) ?? false;
+      const absent = market ? unavailable(market.failed) : missing;
       const row: CatalogRow = {
         ...candidate.row,
         price: usd === undefined ? absent : available({ amount: usd, unit: "USD" }, context),
@@ -110,8 +127,8 @@ export function createStockReader(read: MarketRead, readSupply: SupplyRead, now:
           pct === undefined
             ? []
             : [available({ amount: pct, unit: "percentage-points", windowHours: 24, coverage: "unknown" }, context)],
-        supply: unavailable(!stocks),
-        supplyValueUsd: unavailable(!stocks || market.kind === "error"),
+        supply: noCode ? missing : unavailable(!stocks),
+        supplyValueUsd: noCode || !market ? missing : unavailable(!stocks || market.failed),
       };
       if (stocks && raw !== undefined) {
         const block = some(stocks.block);
@@ -133,7 +150,9 @@ export function createStockReader(read: MarketRead, readSupply: SupplyRead, now:
             );
         }
       }
-      if (row.supplyValueUsd.status !== "available" || pct === undefined || traded === undefined) warning ??= invalid;
+      // A stock without a market, or not issued yet at this block, is complete as it is. Only data that should exist can warn.
+      const priced = usd !== undefined && pct !== undefined && traded !== undefined;
+      if (market && (!priced || (!noCode && row.supplyValueUsd.status !== "available"))) warning ??= invalid;
       return { ...candidate, row };
     });
     return ok({ rows, next: none(), fetchedAtMs, ...(warning && { warning }) });
