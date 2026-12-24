@@ -69,8 +69,8 @@ export function presetIdentity(env: NodeJS.ProcessEnv): Result<string, "INVALID_
   const files = [
     ".demo-local/base-foundry/anvil", "contracts/config/base-fork.json", "backend/src/catalog/cstockPools.json",
     "scripts/demo/accounts.cts", "scripts/demo/bootstrap.ts", "scripts/demo/funding.cts", "scripts/demo/settings.cts",
-    "scripts/demo/showcase.ts", "frontend/src/fusion/live/demoPopulation.ts", "frontend/src/fusion/index/vaultFees.ts",
-    "frontend/config/demo-images.json", "scripts/demo/curated/collection.ts", "scripts/demo/curated/recipes.ts",
+    "scripts/demo/showcase.ts", "scripts/demo/original-stocks.ts", "frontend/src/fusion/live/demoPopulation.ts",
+    "frontend/src/fusion/index/vaultFees.ts", "frontend/config/demo-images.json", "scripts/demo/curated/collection.ts", "scripts/demo/curated/recipes.ts",
     "scripts/demo/curated/artwork.json",
   ];
   try {

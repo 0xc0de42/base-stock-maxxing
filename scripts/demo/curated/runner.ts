@@ -6,7 +6,6 @@ import { z } from "zod";
 import { baseFork } from "../../../packages/fusion-read/src/baseFork";
 import { INDEX_FACTORY_ABI, INDEX_VAULT_ABI } from "../../../packages/fusion-read/src/indexAbi";
 import { parseIndexDeployment } from "../../../packages/fusion-read/src/indexDeployment";
-import stocks from "../../../backend/src/catalog/cstockPools.json";
 import { VAULT_FEE_DEFAULTS } from "../../../frontend/src/fusion/index/vaultFees";
 import { parallel } from "../seed/batches";
 import { stageCurated } from "./stages";
@@ -25,6 +24,7 @@ import { releaseNaming, type Naming } from "../batch/naming";
 import { batchPaths } from "../batch/journal";
 import { batchEndpoint } from "../batch/endpoints";
 import { failureExit, isInterruption } from "../batch/interruption";
+import { originalStocks } from "../original-stocks";
 import { describeRunLockError, holdRunLock, type RunLock } from "../run-lock";
 
 const root = "/demo";
@@ -110,7 +110,7 @@ async function execute(mode: "plan" | "add" | "verify" | "preflight" | "seed", o
   const roster = await inventory(client, head.number, width);
   const deployment = await rpc.getBlock(manifest.deploymentBlock);
   assert(deployment?.hash);
-  const definition = { pin, manifest, deployment: deployment.hash, wallets, creators, clanker, stocks: stocks.pools,
+  const definition = { pin, manifest, deployment: deployment.hash, wallets, creators, clanker, stocks: originalStocks,
     recipes, artwork: rows.map(row => artwork(row, naming)), activity: rows.map(row => activity(row.id)), fees: VAULT_FEE_DEFAULTS,
     ...(naming.kind === "release" && { batch: naming.tag.sha, originals: naming.originals }) };
   const digest = hashValue(definition);
