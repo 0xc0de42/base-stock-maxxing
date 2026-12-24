@@ -179,7 +179,7 @@ test("Base RPC rejects noncanonical receipts, wrong chains, and inconclusive blo
     return Response.json({ jsonrpc:"2.0",id:request.id,result });
   });
   assert.deepEqual(await rpc.checkChain(),err({code:"WRONG_CHAIN"}));
-  assert.deepEqual(await rpc.receiptBatch([log.transactionHash],earliestDeploymentBlock),err({code:"REORG"}));
+  assert.deepEqual(await rpc.receiptBatch([log.transactionHash],() => true),err({code:"REORG"}));
   const block = success(await rpc.readBlock(token.blockNumber));
   assert.deepEqual(await rpc.reconcile(block),err({code:"INCOMPLETE_RECEIPTS"}));
 });

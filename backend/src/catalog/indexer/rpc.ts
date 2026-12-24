@@ -2,7 +2,7 @@ import {indexedFork} from "../../assets/indexedFork";
 import { AbiCoder } from "ethers";
 import { z } from "zod";
 import { addressSchema, err, hashSchema, none, ok, some } from "@fusion/catalog-contracts";
-import type { BlockRange, ClankerLaunch, IndexError, IndexResult, ReceiptBatch } from "./contract";
+import type { BlockRange, ClankerIndex, ClankerLaunch, IndexError, IndexResult, ReceiptBatch } from "./contract";
 import { decodeClankerLaunch, deployments, label, quantity } from "./events";
 
 const hex = (n: number) => "0x" + n.toString(16);
@@ -96,19 +96,20 @@ export function baseRpc(url: string, fetcher: typeof fetch = fetch) {
       if (value.kind === "error") return value;
       return value.value === "0x7a69" ? ok(undefined) : err({ code:"WRONG_CHAIN" });
     },
-    /** Receipts without a launch, or with launches before `fromBlock`, are excluded before
-     * their block headers are requested. A missing receipt (not on the fork) fails the batch. */
-    async receiptBatch(hashes: string[], fromBlock: number): Promise<IndexResult<ReceiptBatch>> {
+    /** Receipts without a launch the index accepts are excluded before their block headers
+     * are requested. A missing receipt (not on the fork) fails the batch. */
+    async receiptBatch(hashes: string[], accepts: ClankerIndex["accepts"]): Promise<IndexResult<ReceiptBatch>> {
       const txs = await send(hashes.map(hash => ({ method:"eth_getTransactionReceipt", params:[hash] })));
       if (txs.kind === "error") return txs;
       const batch: ReceiptBatch = { launches: [], excluded: [] };
       for (const [i,tx] of txs.value.entries()) {
         const decoded = receiptEvents(tx,hashes[i]);
         if (decoded.kind === "error") return decoded;
-        const { blockNumber, launches } = decoded.value;
-        if (!launches.length) batch.excluded.push({ transactionHash: hashes[i], blockNumber, reason: "NO_LAUNCH" });
-        else if (blockNumber < fromBlock) batch.excluded.push({ transactionHash: hashes[i], blockNumber, reason: "BELOW_START" });
-        else batch.launches.push(...launches);
+        const { blockNumber } = decoded.value;
+        const launches = decoded.value.launches.filter(launch => accepts(launch));
+        if (launches.length) batch.launches.push(...launches);
+        else batch.excluded.push({ transactionHash: hashes[i], blockNumber,
+          reason: decoded.value.launches.length ? "BELOW_START" : "NO_LAUNCH" });
       }
       const { launches } = batch;
       if (!launches.length) return ok(batch);

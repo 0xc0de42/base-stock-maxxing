@@ -3,8 +3,9 @@ import { dirname } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { addressSchema, err, hashSchema, none, ok, some, uint256Schema } from "@fusion/catalog-contracts";
 import { z } from "zod";
-import type { BlockRange, Checkpoint, ClankerIndex, ExcludedReceipt, ClankerLaunch, IndexResult, LaunchFilter } from "./contract";
+import type { ApprovedLaunch, BlockRange, Checkpoint, ClankerIndex, ExcludedReceipt, ClankerLaunch, IndexResult, LaunchFilter } from "./contract";
 import { deployments, earliestDeploymentBlock } from "./events";
+import { routePassSchema, routePassStore } from "./routePasses";
 
 const schema = `
   PRAGMA journal_mode=WAL;
@@ -41,7 +42,8 @@ const schema = `
   CREATE TABLE IF NOT EXISTS failures(start INTEGER PRIMARY KEY, end INTEGER NOT NULL, reason TEXT NOT NULL, retryAt INTEGER NOT NULL) STRICT;
   CREATE TABLE IF NOT EXISTS exclusions(transactionHash TEXT PRIMARY KEY, blockNumber INTEGER NOT NULL,
     reason TEXT NOT NULL CHECK(reason IN ('NO_LAUNCH','BELOW_START'))) STRICT;
-`;
+  CREATE TEMP TABLE approved(token TEXT PRIMARY KEY, transactionHash TEXT NOT NULL) STRICT;
+` + routePassSchema;
 
 const height = z.number().int().nonnegative();
 const rowSchema = z.object({
@@ -66,8 +68,16 @@ function validExclusion({ transactionHash, blockNumber, reason }: ExcludedReceip
 }
 
 /** Rows below `fromBlock` (from an index opened with an earlier start block) stay in the file
- * but are never listed, counted, reported as coverage or rescanned. */
-function repository(db: DatabaseSync, fromBlock: number): ClankerIndex {
+ * but are never reported as coverage or rescanned, and only approved ones are listed or counted. */
+function repository(db: DatabaseSync, fromBlock: number, approved: readonly ApprovedLaunch[]): ClankerIndex {
+  const approvals = new Map(approved.map(entry => [entry.token.toLowerCase(), entry.transactionHash.toLowerCase()]));
+  const approve = db.prepare("INSERT INTO temp.approved VALUES(?,?)");
+  for (const [token, transactionHash] of approvals) approve.run(token, transactionHash);
+  const accepts: ClankerIndex["accepts"] = ({ token, transactionHash, blockNumber }) =>
+    blockNumber >= fromBlock || approvals.get(token.toLowerCase()) === transactionHash.toLowerCase();
+  // The SQL form of `accepts`. `fromBlock` is a validated integer.
+  const listed = (row: string) => `(${row}.blockNumber>=${fromBlock} OR EXISTS (SELECT 1 FROM temp.approved a
+    WHERE a.token=${row}.token AND a.transactionHash=${row}.transactionHash))`;
   function read<T>(work: () => IndexResult<T>): IndexResult<T> {
     try { return work(); }
     catch { return err({ code: "STORAGE" }); }
@@ -112,9 +122,9 @@ function repository(db: DatabaseSync, fromBlock: number): ClankerIndex {
         return err({ code: "STALE_REVISION" });
       const needle = filter.search.trim().toLowerCase();
       if (needle.includes("\0")) return err({ code: "INVALID_QUERY" });
-      const conditions = ["revision<=?", "blockNumber>=?",
-        "rowid=(SELECT rowid FROM launches o WHERE o.token=launches.token AND o.blockNumber>=? ORDER BY revision,rowid LIMIT 1)"];
-      const args: SQLInputValue[] = [revision, fromBlock, fromBlock];
+      const conditions = ["revision<=?", listed("launches"),
+        `rowid=(SELECT rowid FROM launches o WHERE o.token=launches.token AND ${listed("o")} ORDER BY revision,rowid LIMIT 1)`];
+      const args: SQLInputValue[] = [revision];
       if (exclude.length) {
         conditions.push("token NOT IN (SELECT value FROM json_each(?))");
         args.push(JSON.stringify(exclude.map(address => address.toLowerCase())));
@@ -144,6 +154,8 @@ function repository(db: DatabaseSync, fromBlock: number): ClankerIndex {
     ((blockNumber,transactionIndex,logIndex)=(?,?,?) AND token<?))`;
   return {
     fromBlock,
+    accepts,
+    routePasses: deploymentId => routePassStore(db, deploymentId),
     close: () => read(() => ok(db.close())),
     reader: {
       status: () => read(() => {
@@ -158,7 +170,7 @@ function repository(db: DatabaseSync, fromBlock: number): ClankerIndex {
         const complete = target !== null && through !== null && through >= target;
         const gapEnd = next ? Number(next.start)-1 : target;
         return ok({ revision: Number(s?.revision),
-          total: Number(db.prepare("SELECT count(DISTINCT token) n FROM launches WHERE blockNumber>=?").get(fromBlock)?.n),
+          total: Number(db.prepare(`SELECT count(DISTINCT token) n FROM launches WHERE ${listed("launches")}`).get()?.n),
           retries: Number(s?.retries), failedRanges: Number(db.prepare("SELECT count(*) n FROM failures WHERE end>=?").get(fromBlock)?.n),
           coveredRanges: db.prepare("SELECT max(start,?) AS start,end FROM coverage WHERE end>=? ORDER BY start").all(fromBlock,fromBlock)
             .map(row => ({ start: Number(row.start), end: Number(row.end) })),
@@ -219,7 +231,7 @@ function repository(db: DatabaseSync, fromBlock: number): ClankerIndex {
     record: (launches,checkpoint) => write(() => {
       if (checkpoint && (checkpoint.from > checkpoint.to || checkpoint.from < fromBlock || !hashSchema.safeParse(checkpoint.hash).success))
         return err({ code: "INVALID_QUERY" });
-      if (launches.some(launch => launch.blockNumber < fromBlock)) return err({ code: "INVALID_QUERY" });
+      if (!launches.every(accepts)) return err({ code: "INVALID_QUERY" });
       const revision = Number(state.get()?.revision)+1;
       let changed = false;
       for (const launch of launches) {
@@ -251,9 +263,10 @@ function repository(db: DatabaseSync, fromBlock: number): ClankerIndex {
       }
       return ok(undefined);
     }),
-    // A lowered start block brings BELOW_START receipts at or above it back into scope.
+    // A lowered start block or a new approval brings BELOW_START receipts back into scope.
     excluded: hashes => read(() => ok(new Set(db.prepare(`SELECT transactionHash FROM exclusions
-      WHERE transactionHash IN (SELECT value FROM json_each(?)) AND (reason='NO_LAUNCH' OR blockNumber<?)`)
+      WHERE transactionHash IN (SELECT value FROM json_each(?)) AND (reason='NO_LAUNCH' OR (blockNumber<?
+        AND transactionHash NOT IN (SELECT transactionHash FROM temp.approved)))`)
       .all(JSON.stringify(hashes.map(hash => hash.toLowerCase())), fromBlock).map(row => String(row.transactionHash))))),
     latest: () => read(() => {
       const last = db.prepare(`SELECT start,end,hash FROM (
@@ -304,15 +317,16 @@ function repository(db: DatabaseSync, fromBlock: number): ClankerIndex {
   };
 }
 
-/** `fromBlock` is the validated index start block (see `indexStartBlock`). */
-export function openClankerIndex(path: string, fromBlock: number): IndexResult<ClankerIndex> {
+/** `fromBlock` is the validated index start block (see `indexStartBlock`). `approved` launches
+ * are accepted below it. */
+export function openClankerIndex(path: string, fromBlock: number, approved: readonly ApprovedLaunch[] = []): IndexResult<ClankerIndex> {
   if (!Number.isSafeInteger(fromBlock) || fromBlock < earliestDeploymentBlock) return err({ code: "INVALID_QUERY" });
   let db: DatabaseSync | undefined;
   try {
     if (path !== ":memory:") mkdirSync(dirname(path),{ recursive: true });
     db = new DatabaseSync(path);
     db.exec(schema);
-    return ok(repository(db, fromBlock));
+    return ok(repository(db, fromBlock, approved));
   } catch {
     db?.close();
     return err({ code: "STORAGE" });

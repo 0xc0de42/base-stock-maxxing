@@ -70,6 +70,8 @@ The [validated bound](../../backend/src/catalog/indexer/startBlock.ts) is passed
 3. A file written with a lower bound keeps its rows. Coverage is clipped to the
    bound. Launches, failures and covered ranges entirely below it are not listed,
    counted or rescanned. A launch or checkpoint below the bound is rejected.
+   [Approved launches](#approved-launches) are the exception: they are recorded,
+   listed and counted, but never extend coverage.
 4. Provider hints carry a transaction hash but no block. A hinted receipt is
    still read, and its launches below the bound are dropped before their block
    header is requested. Exact lookups of such a token report no launch once
@@ -84,13 +86,30 @@ The [validated bound](../../backend/src/catalog/indexer/startBlock.ts) is passed
    read nothing from the RPC. Each row is a receipt at or before the fixed pin
    that a provider row pointed to, so the table is bounded by the provider's
    tokens in that fixed history. A `BELOW_START` row only applies while its block
-   is below the current bound, so lowering the bound reads it again, and a rewind
+   is below the current bound, so lowering the bound reads it again. So does
+   approving the launch. A rewind
    removes rows from its block upward. Throttling, timeouts, RPC failures,
    malformed receipts and reorgs are not recorded and are retried. A hash with no
    receipt on the fork, such as a launch after the pin, still fails its batch with
    `INVALID_RESPONSE` and is not recorded. Recording it would grow the table with
    every new launch, and would let the newest-first provider pages, which reset on
    that error, walk every launch after the pin.
+
+## Approved launches
+
+[`approvedLaunches.json`](../../backend/src/catalog/approvedLaunches.json) is the only list of
+launches the catalog shows regardless of the index start block. Each entry names a token, its launch
+transaction and its block. The symbol is for people reading the file. An entry is an instruction to
+read one receipt, never evidence: the launch is recorded only if that receipt passes the checks above
+and emits that token. Entries after the fork pin are ignored.
+
+After startup the backend [reads one missing receipt at a time](../../backend/src/catalog/approvedLaunches.ts)
+and stops when all are recorded, so a restart reads nothing again. Failed reads are retried after the
+others and logged as `catalog.index.retry` with source `approved`. `NO_LAUNCH` there means the receipt
+doesn't contain the approved token, so the entry is wrong. It is skipped until the next start.
+
+To change the list, edit the file and deploy the backend. Removing an entry hides a launch below the
+bound without deleting its row.
 
 ## Local measurement on 12 December 2026
 
@@ -181,9 +200,18 @@ Registered matches get priority in the three foreground probes, even when
 newer tokens share a ticker. Every match still needs a fresh successful
 route check. If the log read fails, ordinary probe order applies.
 
-Each success expires after two minutes or a head change. A trade requeues
-prior matches while preserving scan progress. A stale continuation returns
-409 so clients can refresh around a surviving anchor. A rewind also
+Each success of an unapproved launch expires after two minutes or a head change.
+A trade requeues prior matches while preserving scan progress.
+
+[Approved launches](../../backend/src/catalog/trading-routes/approvedRoutes.ts) are checked before the
+rest of the inventory. A pass lasts until a newer check fails, across new blocks and time. An RPC
+failure is not a failed check. After a head change approved launches are rechecked, longest wait first,
+on every other turn. Passes are stored per vault deployment in the `routePasses` table of the per-pin
+file. At startup they count only if the newest one's block is still on the chain, which also covers
+the older ones. A pass from an earlier block can list a launch but never trade it: route registration
+probes the current block, and review simulates the actual quantities.
+
+A stale continuation returns 409 so clients can refresh around a surviving anchor. A rewind also
 invalidates older launch revisions. Unified picker totals stay unknown while
 probe coverage is partial, even when launch history is complete. The health
 endpoint reports successful checks and the last checked block separately

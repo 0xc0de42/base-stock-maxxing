@@ -21,8 +21,11 @@ export type IndexError = {
     "TIMEOUT" | "REORG" | "CONFLICTING_EVENT" | "NO_LAUNCH" | "INDEXING" | "INCOMPLETE_RECEIPTS" | "UNEXPECTED";
 } | { code: "RANGE_LIMIT"; limit: Option<number> };
 export type IndexResult<T> = Result<T, IndexError>;
+/** A launch listed even when it lies below the index start block. The transaction names the
+ * receipt that must prove it; the approval itself is never evidence of a launch. */
+export interface ApprovedLaunch { token: string; transactionHash: string; blockNumber: number }
 /** A hinted receipt at or before the pin that can never yield an indexed launch: it emits no
- * Clanker launch, or its launch lies below the index start block. */
+ * Clanker launch, or its launch is unapproved and lies below the index start block. */
 export interface ExcludedReceipt {
   transactionHash: string;
   blockNumber: number;
@@ -70,10 +73,23 @@ export interface ClankerReader {
   beforePosition(query: LaunchFilter, position: Pick<ClankerLaunch, "blockNumber" | "transactionIndex" | "logIndex" | "token">): IndexResult<number>;
   lookup(revision: number, addresses: readonly string[]): IndexResult<ClankerLaunch[]>;
 }
+/** A launch whose buy and sell check passed at `block`, for one local deployment. */
+export interface RoutePass { token: string; block: { number: number; hash: string } }
+/** Passing checks of approved launches, oldest first. They outlive a backend restart. */
+export interface RoutePassStore {
+  all(): IndexResult<RoutePass[]>;
+  save(pass: RoutePass): IndexResult<void>;
+  remove(token: string): IndexResult<void>;
+  clear(): IndexResult<void>;
+}
 export interface ClankerIndex {
-  /** Lowest indexed block. Coverage, gaps, scans and listings ignore everything below it. */
+  /** Lowest scanned block. Coverage, gaps and scans ignore everything below it, and so do
+   * listings, apart from approved launches. */
   readonly fromBlock: number;
+  /** Whether a launch may be recorded and listed: at or above `fromBlock`, or approved. */
+  accepts(launch: Pick<ClankerLaunch, "token" | "transactionHash" | "blockNumber">): boolean;
   reader: ClankerReader;
+  routePasses(deploymentId: string): RoutePassStore;
   close(): IndexResult<void>;
   record(launches: readonly ClankerLaunch[], checkpoint?: Checkpoint): IndexResult<void>;
   /** Remembers hinted receipts that are out of scope for this pin, so they are not read again. */

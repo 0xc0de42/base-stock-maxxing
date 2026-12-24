@@ -2,6 +2,7 @@
   "version": 1,
   "files": [
     "aggregation.test",
+    "approved-launches.test",
     "approved-vault-assets.test",
     "asset-contracts.test",
     "asset-load-v2.test",
@@ -229,6 +230,27 @@
     {
       "file": "aggregation.test",
       "name": "zero backing is observed, zero share supply does not fabricate NAV",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "approved-launches.test",
+      "name": "ingestion records approved launches once, retries failures last and reports a receipt without the launch",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "approved-launches.test",
+      "name": "the approved list is valid, fits the pin and holds every Clanker token the demo portfolios need",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "approved-launches.test",
+      "name": "the index lists an approved launch below its start block and still rejects every other one there",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1544,7 +1566,21 @@
     },
     {
       "file": "route-sweep.test",
+      "name": "a new block on every turn neither starves other launches nor discards a slow approved check",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "route-sweep.test",
       "name": "a registered ticker match beyond the first three is checked first and still needs liquidity",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "route-sweep.test",
+      "name": "approved launches are checked first and stay listed across blocks and time until a newer check fails",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1580,6 +1616,13 @@
     {
       "file": "route-sweep.test",
       "name": "only successful probes are promoted, transient retries back off and expire",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "route-sweep.test",
+      "name": "saved passes survive a restart only while their newest block is on the chain",
       "nesting": 0,
       "skip": false,
       "todo": false

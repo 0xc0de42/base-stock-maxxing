@@ -1,7 +1,8 @@
 import type { StageMaintenance } from "../maintenance";
-import { addressSchema, none, some, type Option, type Result, type RouteStatus } from "@fusion/catalog-contracts";
+import { addressSchema, none, ok, some, type Option, type Result, type RouteStatus } from "@fusion/catalog-contracts";
 import type { BlockRef } from "../../../../packages/fusion-read/src/types";
 import type { ClankerLaunch, ClankerReader, IndexError } from "../indexer/contract";
+import { approvedRoutes, type ApprovedRoutes } from "./approvedRoutes";
 
 export interface RouteCandidates {
   block: Option<Pick<BlockRef, "number" | "hash">>;
@@ -14,6 +15,7 @@ export interface RouteReads {
   busy(): boolean;
   registered(tokens: readonly string[], block: BlockRef): Promise<Result<ReadonlySet<string>, Failure>>;
   head(): Promise<Result<BlockRef, Failure>>;
+  onChain(block: Pick<BlockRef, "number" | "hash">): Promise<Result<boolean, Failure>>;
   probe(launch: ClankerLaunch, block: BlockRef): Promise<Result<unknown, Failure>>;
 }
 
@@ -24,9 +26,13 @@ const lifetime = 120_000;
 const retryDelays = [10_000, 30_000];
 type Observation = { until: number } & ({ kind: "candidate" | "unavailable" } | { kind: "retry"; attempts: number });
 
+const noApprovals = approvedRoutes([], [], { save: () => ok(undefined), remove: () => ok(undefined) }, () => undefined);
+
 /** A single read-only worker. Hints only influence priority. Every probe needs
- * a canonical indexed launch and runs under the same fixed demo policy. */
-export function startRouteSweep(reader: ClankerReader, reads: RouteReads, report: (error: IndexError) => void, maintenance?: StageMaintenance) {
+ * a canonical indexed launch and runs under the same fixed demo policy. Approved
+ * launches are checked first and keep a pass until a newer check fails. */
+export function startRouteSweep(reader: ClankerReader, reads: RouteReads, report: (error: IndexError) => void,
+  maintenance?: StageMaintenance, approved: ApprovedRoutes = noApprovals) {
   const exact = new Set<string>();
   const visible = new Set<string>();
   const observed = new Map<string, Observation>();
@@ -34,6 +40,7 @@ export function startRouteSweep(reader: ClankerReader, reads: RouteReads, report
   let revision = 0;
   let checkedAt = 0;
   let offset = 0;
+  let approvedTurn = false;
   let page: ClankerLaunch[] = [];
   let stopped = false;
   let timer: NodeJS.Timeout | undefined;
@@ -53,13 +60,21 @@ export function startRouteSweep(reader: ClankerReader, reads: RouteReads, report
     report(check.error);
     return false;
   }
+  /** Launches that passed at this head within the lifetime, latest first. */
+  function fresh(now: number): string[] {
+    return [...observed].filter(([, value]) => value.kind === "candidate" && value.until > now)
+      .reverse().map(([token]) => token);
+  }
   function candidates(): RouteCandidates {
     if (stopped || !head || !canonical()) return { block: none(), addresses: [] };
     const now = Date.now();
     if (checkedAt + lifetime <= now) return { block: none(), addresses: [] };
-    const addresses = [...observed].filter(([, value]) => value.kind === "candidate" && value.until > now)
-      .reverse().map(([token]) => token);
-    return { block: some({ number: head.number, hash: head.hash }), addresses };
+    const passing = approved.passing();
+    const launches = reader.lookup(revision, passing);
+    if (launches.kind === "error") { report(launches.error); return { block: none(), addresses: [] }; }
+    const indexed = new Set(launches.value.map(launch => launch.token));
+    return { block: some({ number: head.number, hash: head.hash }),
+      addresses: [...new Set([...fresh(now), ...passing.filter(token => indexed.has(token))])] };
   }
   function prioritize(addresses: readonly string[], priority: "exact" | "visible" = "visible") {
     if (stopped) return;
@@ -78,7 +93,13 @@ export function startRouteSweep(reader: ClankerReader, reads: RouteReads, report
     }
     const due = (token: string) => (observed.get(token)?.until ?? 0) <= now;
     const retries = [...observed].filter(([, entry]) => entry.kind === "retry" && entry.until <= now).map(([token]) => token);
-    const hints = [...new Set([...exact, ...retries, ...visible])].filter(due);
+    // Every new block requeues earlier passes as exact hints and outdates approved ones. Taking
+    // turns keeps either group from holding up the other.
+    approvedTurn = !approvedTurn;
+    const unchecked = approved.unchecked();
+    const order = approvedTurn && head ? [...unchecked, ...approved.outdated(head), ...exact, ...retries, ...visible]
+      : [...exact, ...unchecked, ...retries, ...visible];
+    const hints = [...new Set(order)].filter(due);
     if (hints.length || !page.length) {
       const status = reader.status();
       if (status.kind === "error") { report(status.error); return; }
@@ -119,7 +140,8 @@ export function startRouteSweep(reader: ClankerReader, reads: RouteReads, report
       return;
     }
     if (head && canonical() && (block.value.hash !== head.hash || block.value.number !== head.number)) {
-      const previous = [...candidates().addresses].reverse();
+      const previous = checkedAt + lifetime > Date.now()
+        ? fresh(Date.now()).filter(token => !approved.has(token)).reverse() : [];
       observed.clear();
       prioritize(previous, "exact");
     }
@@ -136,9 +158,12 @@ export function startRouteSweep(reader: ClankerReader, reads: RouteReads, report
   async function inspect(launch: ClankerLaunch, block: BlockRef) {
     const pinned = revision;
     const result = await reads.probe(launch, block);
-    if (stopped || head?.hash !== block.hash) return;
+    if (stopped) return;
     if (reader.lookup(pinned, []).kind === "error") { canonical(); return; }
     const token = launch.token;
+    // A check of an approved launch still counts when a new block arrived meanwhile.
+    approved.record(token, block, result, head);
+    if (head?.hash !== block.hash) return;
     const prior = observed.get(token);
     const attempts = prior?.kind === "retry" ? prior.attempts : 0;
     observed.delete(token);

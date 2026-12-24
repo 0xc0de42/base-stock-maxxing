@@ -8,6 +8,7 @@ import { toBeHex } from "ethers";
 import { err, none, ok, some } from "@fusion/catalog-contracts";
 import { decodeClankerLaunch, openClankerIndex, type IndexError, type IndexResult } from "../../../backend/src/catalog/indexer/index.ts";
 import { startRouteSweep, type RouteReads } from "../../../backend/src/catalog/trading-routes/sweep.ts";
+import { approvedRoutes, savedPasses } from "../../../backend/src/catalog/trading-routes/approvedRoutes.ts";
 import { earliestDeploymentBlock } from "../../../backend/src/catalog/indexer/events.ts";
 import { indexedFork } from "../../../backend/src/assets/indexedFork.ts";
 import receipts from "./fixtures/clanker-logs.json" with { type: "json" };
@@ -21,7 +22,7 @@ const block = { number: indexedFork.number + 1, hash: toBeHex(1, 32), timestamp:
 const token = (n: number) => toBeHex(n, 20);
 const launch = (n: number) => ({ ...source, token: token(n), logIndex: n });
 
-function fixture(t: TestContext, count: number) {
+function fixture(t: TestContext, count: number, approved: readonly number[] = []) {
   t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 1000 });
   const index = success(openClankerIndex(":memory:", earliestDeploymentBlock));
   success(index.record(Array.from({ length: count }, (_, i) => launch(i + 1))));
@@ -30,10 +31,12 @@ function fixture(t: TestContext, count: number) {
   const reads: RouteReads = {
     forkBlock: indexedFork.number,
     busy: () => false, registered: async () => ok(new Set<string>()),
-    head: async () => ok(block),
+    head: async () => ok(block), onChain: async () => ok(true),
     async probe(entry) { probes.push(entry.token); return ok(undefined); },
   };
-  const sweep = startRouteSweep(index.reader, reads, error => errors.push(error));
+  const store = index.routePasses("deployment");
+  const sweep = startRouteSweep(index.reader, reads, error => errors.push(error), undefined,
+    approvedRoutes(approved.map(token), success(store.all()), store, error => errors.push(error)));
   t.after(async () => {
     await sweep.stop();
     success(index.close());
@@ -42,7 +45,7 @@ function fixture(t: TestContext, count: number) {
     t.mock.timers.tick(ms);
     await setImmediate();
   }
-  return { ...sweep, index, reads, errors, probes, tick };
+  return { ...sweep, index, store, reads, errors, probes, tick };
 }
 
 test("the sweep prioritizes exact then visible indexed launches and skips unverified, duplicate and post-fork hints", async t => {
@@ -182,6 +185,80 @@ test("a registered ticker match beyond the first three is checked first and stil
   f.reads.head = async () => ok({ ...block, hash: toBeHex(2, 32) });
   f.reads.probe = async () => err({ status: "unavailable", reason: "INSUFFICIENT_LIQUIDITY" });
   assert.deepEqual((await f.current(hints)).addresses, []);
+});
+
+const later = (n: number) => ({ ...block, number: block.number + n, hash: toBeHex(100 + n, 32) });
+
+test("approved launches are checked first and stay listed across blocks and time until a newer check fails", async t => {
+  const f = fixture(t, 6, [2, 1]);
+  await f.tick();
+  await f.tick();
+  assert.deepEqual(f.probes, [2, 1].map(token));
+  await f.tick();
+  assert.deepEqual(f.probes, [2, 1, 6].map(token));
+  // The unapproved pass lapses with the block, and no approved recheck has finished yet.
+  f.reads.busy = () => true;
+  f.reads.head = async () => ok(later(1));
+  assert.deepEqual((await f.current()).addresses, [2, 1].map(token));
+  await f.tick(600_000);
+  assert.deepEqual((await f.current()).addresses, [2, 1].map(token));
+  assert.deepEqual(success(f.store.all()).map(pass => pass.token), [2, 1].map(token));
+
+  // An RPC failure is no verdict. A failed sale is.
+  f.reads.busy = () => false;
+  f.reads.probe = async () => err({ status: "retry", reason: "RPC_FAILURE" });
+  await f.current([token(2)]);
+  assert.deepEqual(f.candidates().addresses, [1, 2].map(token));
+  f.reads.head = async () => ok(later(2));
+  f.reads.probe = async () => err({ status: "unavailable", reason: "SALE_FAILED" });
+  assert.deepEqual((await f.current([token(2)])).addresses, [token(1)]);
+  assert.deepEqual(success(f.store.all()).map(pass => pass.token), [token(1)]);
+  f.reads.head = async () => ok(later(3));
+  f.reads.probe = async () => ok(undefined);
+  assert.deepEqual((await f.current([token(2)])).addresses, [2, 1].map(token));
+  assert.deepEqual(f.errors, []);
+});
+
+test("a new block on every turn neither starves other launches nor discards a slow approved check", async t => {
+  const f = fixture(t, 20, [1, 2, 3]);
+  let n = 0;
+  f.reads.head = async () => ok(later(n++));
+  for (let i = 0; i < 9; i++) await f.tick();
+  const own = new Set<string>([1, 2, 3].map(token));
+  const approved = f.probes.filter(probe => own.has(probe));
+  assert.deepEqual(approved.slice(0, 3), [1, 2, 3].map(token));
+  assert.equal(approved.length, 6);
+  assert.deepEqual(f.probes.slice(3), [20, 1, 20, 2, 20, 3].map(token));
+
+  let release = () => {};
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  f.reads.probe = async () => { await gate; return err({ status: "unavailable", reason: "SALE_FAILED" }); };
+  const slow = f.current([token(1)]);
+  await setImmediate();
+  await f.current();
+  release();
+  await slow;
+  assert.ok(!f.candidates().addresses.includes(token(1)));
+});
+
+test("saved passes survive a restart only while their newest block is on the chain", async () => {
+  const index = success(openClankerIndex(":memory:", earliestDeploymentBlock));
+  try {
+    const store = index.routePasses("deployment");
+    const passes = [{ token: token(1), block: { number: block.number, hash: block.hash } },
+      { token: token(2), block: { number: later(5).number, hash: later(5).hash } }];
+    for (const pass of [...passes].reverse()) success(store.save(pass));
+    const asked: number[] = [];
+    const chain = (present: boolean) => async (at: { number: number }) => { asked.push(at.number); return ok(present); };
+    assert.deepEqual(success(await savedPasses(store, chain(true))), passes);
+    assert.deepEqual(asked, [later(5).number]);
+    // An unreadable chain proves nothing, so the passes wait for the next start.
+    assert.deepEqual(success(await savedPasses(store, async () => err({ status: "retry", reason: "RPC_FAILURE" }))), []);
+    assert.equal(success(store.all()).length, 2);
+    assert.deepEqual(success(index.routePasses("another").all()), []);
+    assert.deepEqual(success(await savedPasses(store, chain(false))), []);
+    assert.deepEqual(success(store.all()), []);
+  } finally { success(index.close()); }
 });
 
 test("stage defers background scans during concurrent reads and releases the slot on failure", async () => {
