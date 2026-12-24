@@ -143,9 +143,11 @@ jobs:
       VERCEL_PROJECT_ID: prj_6tdL8I7iKYXqXnfEOxu42k1k0SWp
       VERCEL_TELEMETRY_DISABLED: '1'
     steps:
+      # The batch step compares this commit with the last completed batch's, which can be any number of commits back.
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 22
@@ -190,6 +192,7 @@ jobs:
             "$RUNNER_TEMP/fusion-handoff/handoff.json" "$CANDIDATE_ID" "$PREVIOUS_ID" \
             2>&1 | tee "$RUNNER_TEMP/fusion-release-evidence/release.log"
       # Runs only after a committed release. A failure here turns the workflow red and leaves that release deployed.
+      # Without contract or demo changes since the last completed batch it only logs the skip.
       - name: Append the demo batch to the deployed release
         id: batch
         timeout-minutes: 55

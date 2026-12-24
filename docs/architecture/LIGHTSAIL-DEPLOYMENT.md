@@ -40,7 +40,7 @@ It has one non-cancelling concurrency group for the entire vendor handover.
    repeat the exact-alias HTTP/browser checks. Only then update the host release
    pointer and mark the transaction committed.
 8. In a separate workflow step, append this commit's
-   [demo batch](#demo-batch-per-release). A failed batch turns the workflow red
+   [demo batch](#demo-batch-per-release) if contracts or demo code changed. A failed batch turns the workflow red
    and never rolls back the release.
 
 The gateway requires Vercel's Preview OIDC identity for staging. This pipeline
@@ -60,7 +60,19 @@ appends its demo batch (below) through the one-shot bootstrap job.
 ### Demo batch per release
 
 After the release is committed, the next workflow step runs
-`staging-release.mts populate`. It takes the host lease again, rechecks the preserved Anvil and Caddy
+`staging-release.mts populate`. It first decides whether a batch is needed. It
+finds the newest completed batch journal whose end block is still on this fork,
+and lists the files that changed between that commit and this one.
+[`batch-selection.mts`](../../scripts/deploy/batch-selection.mts) counts
+`contracts/`, `scripts/contracts/`, `scripts/demo/` and the few data files that
+decide what a batch mints, including the approved Clanker launches. Backend, UI
+and shared code alone don't count. The comparison starts from the last completed
+batch rather than the previous release, so a skipped or failed batch never hides
+a change that still needs one. If no completed batch is found, or the commits
+can't be compared, the batch runs. The step logs `running` or `skipped` with the
+reason, and a skipped batch passes.
+
+When a batch is needed, the step takes the host lease again, rechecks the preserved Anvil and Caddy
 containers, and runs `bootstrap.cjs --batch <sha>` from the candidate image in
 Anvil's network namespace (`--profile jobs run --rm --no-deps`, at most 45
 minutes). The job verifies the existing deployment, tops up the public demo
