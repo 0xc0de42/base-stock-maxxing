@@ -1,8 +1,7 @@
 import { selectCStocks } from "../../backend/src/catalog/cstockPools";
 import { cacheCStockIcons } from "./cstock-icons.cts";
 import { fetchStockListing } from "./stock-listing.cts";
-import { randomUUID } from "node:crypto";
-import { rename, rm, writeFile } from "node:fs/promises";
+import { replaceJson } from "./replace-json.cts";
 import { resolve } from "node:path";
 import { z } from "zod";
 import { err, ok, type Result } from "@fusion/catalog-contracts";
@@ -111,14 +110,6 @@ async function main() {
   await replaceJson(resolve(__dirname, "../../backend/src/catalog/cstockListing.json"), listing.value);
   await replaceJson(resolve(__dirname, "../../backend/src/catalog/cstocks.json"), result.value);
   console.log("Coinbase cStocks", result.value.count, "total,", result.value.issuedCount, "issued. Review the diff before building.");
-}
-
-async function replaceJson(target: string, data: unknown) {
-  const temp = target + "." + randomUUID() + ".tmp";
-  try {
-    await writeFile(temp, JSON.stringify(data, null, 2) + "\n", { flag: "wx" });
-    await rename(temp, target);
-  } finally { await rm(temp, { force: true }); }
 }
 
 if (require.main === module) void main().catch(error => { console.error(error); process.exitCode = 1; });
