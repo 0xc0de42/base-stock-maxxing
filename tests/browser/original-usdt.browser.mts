@@ -9,7 +9,6 @@ import {
   stringValue,
 } from "../helpers/assert-values.cts";
 import type { WalletRequest } from "../helpers/browser-globals.js";
-import { emptyCatalogPage } from "../fork/cases/catalog-fixture.cts";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { chromium, expect } from "@playwright/test";
@@ -59,7 +58,6 @@ try {
       },
     }),
   );
-  await page.route("**/api/assets?*", emptyCatalogPage);
   await page.route("**/api/v1/assets?*", emptyCatalogSnapshot);
   await installAssetLoadFixture(page, origin.href, []);
   await page.route("**/api/rpc", async (route) => {

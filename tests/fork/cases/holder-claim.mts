@@ -1,7 +1,6 @@
 import { decodedEvent } from "../../helpers/event-log.cts";
 import { present } from "../../../scripts/lib/values.cts";
 import { arrayValue } from "../../helpers/assert-values.cts";
-import { emptyCatalogPage } from "./catalog-fixture.cts";
 import assert from "node:assert/strict";
 import path from "node:path";
 import { expect } from "@playwright/test";
@@ -95,7 +94,6 @@ export async function runHolderClaim(qa: ForkContext) {
   const errors: unknown = [];
   tab.on("pageerror", (error) => arrayValue(errors).push(error.message));
   try {
-    await tab.route("**/api/assets?**", emptyCatalogPage);
     await tab.goto(qa.origin.href, { waitUntil: "domcontentloaded" });
     await tab
       .locator("#markets")

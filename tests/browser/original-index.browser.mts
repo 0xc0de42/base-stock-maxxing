@@ -106,35 +106,6 @@ try {
       .filter(row => row.provenance.some(source => query.sources.includes(source)))
       .filter(row => `${row.identity.address} ${row.name} ${row.symbol}`.toLowerCase().includes(query.search.toLowerCase())));
   });
-  await page.route("**/api/assets?*", (route) => {
-    const source = new URL(route.request().url()).searchParams.get("source");
-    const listed = assets
-      .filter(() => source === "clanker")
-      .map((a) => ({
-        ...a,
-        address: a.token,
-        sources: [source],
-        launchVenue: source,
-        chainId: 8453,
-        group: "graduate",
-        category: "unknown",
-        pool: null,
-        nameKey: "",
-        change: 0,
-        capability: { inKind: "unknown", quote: "unknown" },
-      }));
-    return route.fulfill({
-      json: {
-        source,
-        chainId: 8453,
-        assets: listed,
-        nextCursor: null,
-        incomplete: false,
-        observedAt: Date.now(),
-        coverage: "Pinned fork identities",
-      },
-    });
-  });
   await page.exposeFunction(
     "originalWallet",
     async ({ method, params = [] }: WalletRequest) => {

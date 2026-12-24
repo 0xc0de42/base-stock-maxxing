@@ -11,7 +11,6 @@ import {
   issuanceState,
   assertIssuance,
 } from "../fork/cases/native-issuance.mts";
-import { emptyCatalogPage } from "../fork/cases/catalog-fixture.cts";
 import { readFixtureConfig } from "../fork/cases/config.mts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -206,7 +205,6 @@ try {
   await context.tracing.start({ screenshots: true, snapshots: true });
   page = await browserPage(context.newPage());
   page.setDefaultTimeout(60000);
-  await page.route("**/api/assets?**", emptyCatalogPage);
   await page.route("**/api/v1/assets?*", emptyCatalogSnapshot);
   let connected = false;
   await page.exposeFunction(

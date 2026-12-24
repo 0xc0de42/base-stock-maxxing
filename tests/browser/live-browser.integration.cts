@@ -7,7 +7,6 @@ import type {
   WalletRequest,
 } from "../helpers/browser-globals.js";
 ("use strict");
-import { emptyCatalogPage } from "../fork/cases/catalog-fixture.cts";
 // A bounded local-only browser integration. Uses unlocked local Hardhat test accounts.
 // Native launchpad pricing/rewards are fixtures; no mainnet RPC, keys or funds are used.
 import assert = require("node:assert/strict");
@@ -346,7 +345,6 @@ async function main() {
     },
     { user, other },
   );
-  await page.route("**/api/assets?**", emptyCatalogPage);
   await page.route("**/api/v1/assets?*", emptyCatalogSnapshot);
   await page.goto(ORIGIN);
   const button = (name: string) =>

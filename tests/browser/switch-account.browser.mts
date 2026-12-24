@@ -2,7 +2,6 @@ import { emptyCatalogSnapshot } from "../helpers/catalog-snapshot.mts";
 import { browserPage } from "../helpers/browser-runtime.cts";
 import type { WalletListener } from "../helpers/browser-globals.js";
 import { arrayValue } from "../helpers/assert-values.cts";
-import { emptyCatalogPage } from "../fork/cases/catalog-fixture.cts";
 import assert from "node:assert/strict";
 import { chromium, expect } from "@playwright/test";
 import { getAddress } from "ethers";
@@ -67,7 +66,6 @@ try {
       "0x0000000000000000000000000000000000000011",
     );
   }, accounts);
-  await page.route("**/api/assets?*", emptyCatalogPage);
   await page.route("**/api/v1/assets?*", emptyCatalogSnapshot);
   await page.goto(origin.href);
   const markets = page.locator("#markets");

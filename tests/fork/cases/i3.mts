@@ -1,7 +1,6 @@
 import type { Response } from "@playwright/test";
 import { present } from "../../../scripts/lib/values.cts";
 import { poolPurchase } from "./pool-purchase.mts";
-import { emptyCatalogPage } from "./catalog-fixture.cts";
 import assert from "node:assert/strict";
 import path from "node:path";
 import { expect } from "@playwright/test";
@@ -185,7 +184,6 @@ await forkCase(
     const button = (name: string) =>
       panel.getByRole("button", { name, exact: true });
     try {
-      await tab.route("**/api/assets?**", emptyCatalogPage);
       await tab.goto(origin.href, { waitUntil: "domcontentloaded" });
       await tab
         .getByRole("button", { name: "Connect wallet", exact: true })

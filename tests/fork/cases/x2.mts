@@ -9,7 +9,6 @@ import {
   issuanceState,
   assertIssuance,
 } from "./native-issuance.mts";
-import { emptyCatalogPage } from "./catalog-fixture.cts";
 import assert from "node:assert/strict";
 import { parseDisplayedAmount } from "../../helpers/browser-amount.mts";
 import { browserJournal } from "../../helpers/browser-journal.mts";
@@ -182,7 +181,6 @@ await forkCase(
       await context.tracing.start({ screenshots: true, snapshots: true });
       try {
         assert.equal((await rpc.getBlock("latest"))!.hash, approval.blockHash);
-        await tab.route("**/api/assets?**", emptyCatalogPage);
         await tab.goto(origin.href, { waitUntil: "domcontentloaded" });
         const table = tab.locator("#markets");
         const buy = table.getByRole("button", {
