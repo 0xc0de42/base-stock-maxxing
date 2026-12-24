@@ -33,6 +33,7 @@ GET /api/v1/runtime rechecks fork and deployment evidence. Its version 1 payload
 | `VERCEL_OWNER_ID` | Not used | The Vercel team (`team_...`) |
 | `VERCEL_PROJECT_ID` | Not used | The Vercel project (`prj_...`) |
 | `STAGE_DEPLOYMENT_IDS` | Not used | Authorized deployments (`dpl_...`), separated by commas |
+| `LOG_LEVEL` | Optional; `debug`, `info` (default), `warn` or `error` | The same |
 | `STAGE_APPROVAL_REMOVAL` | Not used | Optional; see [below](#recovering-a-removed-stage-approval) |
 
 The gateway also refuses settings that belong to another role, such as `RPC_URL` or `PINATA_JWT`. On a missing or invalid setting it exits 1 before listening and prints one JSON line on stderr with `event` set to `config.invalid`, the error `code` and the setting's name in `field`. The line never contains the value. An invalid `STAGE_APPROVAL_REMOVAL` record does not stop the gateway; the recovery route answers 404 or 409 instead.
@@ -45,7 +46,7 @@ Run `npm run test:split` and `npm run test:fork-startup`. Keep the original Comp
 
 Only one catalog backend should share the VM's Anvil instance. In stage the backend starts at most one background operation at a time across the historical scanner, provider hints and route sweep. A tick that finds an HTTP request in progress or another background task running defers until a later tick. A new HTTP request can start immediately. Previously issued RPCs still run to completion, and the gateway and Anvil have separate request queues.
 
-Historical scans wait at least 15 seconds between completed scans. Route sweeps check every 12 seconds and provider hints refresh 90 seconds after a completed attempt. Backoff and persisted checkpoints still apply. The local demo retains its normal intervals. Check the source suffix on catalog.index.retry (history, priority or routes) before diagnosing an upstream error. A successful HTTP response from /api/v1/load can contain failed destinations. Check each destination and follow hydration tokens until no view is pending.
+Historical scans wait at least 15 seconds between completed scans. Route sweeps check every 12 seconds and provider hints refresh 90 seconds after a completed attempt. Backoff and persisted checkpoints still apply. The local demo retains its normal intervals. Check the `source` field on catalog.index.retry (history, priority or routes) before diagnosing an upstream error. A successful HTTP response from /api/v1/load can contain failed destinations. Check each destination and follow hydration tokens until no view is pending.
 
 Stage uses `ANVIL_STATE_INTERVAL_SECONDS=300`. Anvil also saves state on graceful shutdown. A crash can lose changes since the last completed save. Keep the instance running until the final write has completed before copying or restoring a checkpoint. Verify the fork pin, head, balances and deployment receipts before enabling the gateway after a restore.
 

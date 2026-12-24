@@ -1,6 +1,7 @@
 import { integer, linkParents, scale, sum, usdc, valueVault, type Fraction, type VaultSpot } from "./spotBacking";
 import { BASE_CHAIN_ID } from "../config/constants";
 import type { BackendEnv } from "../config/env";
+import type { Logger } from "../config/logger";
 import { withinTimeout } from "../deadline";
 import { pinnedBlock } from "./indexedFork";
 import { createIdentityReader, registeredRows } from "./registration";
@@ -206,6 +207,7 @@ export type SpotCache = Map<string, { hash: string; rows: Map<string, MarketSnap
 export interface FusionReaderOptions {
   /** The fork pin that startup verified. */
   pin: BasePin;
+  logger: Logger;
   now?: () => number;
   images?: ImageRead;
   storage?: RegistryStorage;
@@ -218,6 +220,7 @@ export function createFusionReader(
   provider: JsonRpcProvider,
   {
     pin,
+    logger,
     now = Date.now,
     images = createImageReader({ chainId: manifest.chainId }),
     storage,
@@ -228,7 +231,7 @@ export function createFusionReader(
   const factories = depositFactories(manifest);
   const indexed = manifest.issuanceModel === "clanker-vault" && manifest.routePolicyVersion === 1;
   const readers = factories.map((factory) =>
-    createFactoryReader(factory, provider, now, images, deploymentId, storage, snapshots),
+    createFactoryReader(factory, provider, { deploymentId, logger, now, images, storage, snapshots }),
   );
   return async (signal = AbortSignal.timeout(20_000), phase, priority) => {
     try {
@@ -307,32 +310,35 @@ export function createFusionReader(
   };
 }
 
+interface FactoryReaderOptions extends Omit<FusionReaderOptions, "pin"> {
+  /** The primary deployment, which can differ from the factory being read. */
+  deploymentId: string;
+  now: () => number;
+  images: ImageRead;
+}
+
 function createFactoryReader(
   manifest: DepositDeployment,
   provider: JsonRpcProvider,
-  now: () => number,
-  images: ImageRead,
-  deploymentId: string,
-  storage?: RegistryStorage,
-  snapshots?: SpotCache,
+  { deploymentId, logger, now, images, storage, snapshots }: FactoryReaderOptions,
 ) {
   const feeVault = manifest.issuanceModel === "clanker-vault";
   const { vault: vaultAbi, factory: factoryAbi } = abis[manifest.executionVersion];
   const factoryInterface = new Interface(factoryAbi);
   const event = factoryInterface.getEvent("PortfolioCreated");
   if (!event) throw new Error("PortfolioCreated is missing from the factory ABI");
-  const scan = createRegistry(
-    provider,
-    manifest.contracts.factory,
-    manifest.deploymentBlock,
-    event.topicHash,
-    (log) => {
+  const scan = createRegistry(provider, {
+    factory: manifest.contracts.factory,
+    deploymentBlock: manifest.deploymentBlock,
+    topic: event.topicHash,
+    decode: (log) => {
       const parsed = factoryInterface.parseLog(log);
       if (!parsed || !same(address(parsed.args.token), address(parsed.args.vault))) throw new Error("Invalid share");
       return { vault: address(parsed.args.vault), creator: address(parsed.args.creator) };
     },
+    logger,
     storage,
-  );
+  });
   const identities = createIdentityReader<{ vault: Address; creator: Address }>(deploymentId);
   const readImage = (vault: Contract, at: { blockTag: number }) =>
     vault

@@ -3,6 +3,7 @@ import { createServer, type IncomingMessage } from "node:http";
 import { matchesResponse, type RpcRequest } from "../../../packages/fusion-read/src/readRpc";
 import { CATALOG_UPSTREAM, RPC_UPSTREAM } from "../config/constants";
 import type { GatewayEnv } from "../config/env";
+import type { Logger } from "../config/logger";
 import { serviceAuth } from "./auth";
 import { gatewayCall } from "./rpc";
 import { parseJson, readBounded } from "../http/body";
@@ -31,9 +32,14 @@ const RPC_BODY_LIMIT = 262_144;
 const SERVICE_BODY_LIMIT = 5_242_880;
 const UPSTREAM_BODY_LIMIT = 8_000_000;
 
-export function gatewayListener(config: GatewayEnv, role: "wallet" | "service", transport: typeof fetch = fetch) {
+export function gatewayListener(
+  config: GatewayEnv,
+  role: "wallet" | "service",
+  logger: Logger,
+  transport: typeof fetch = fetch,
+) {
   const wallet = role === "wallet";
-  const authorized = serviceAuth(config);
+  const authorized = serviceAuth(config, logger);
   let inFlight = 0;
   let reset = Date.now() + 60000;
   let remaining = 2400;
@@ -144,7 +150,7 @@ export function gatewayListener(config: GatewayEnv, role: "wallet" | "service", 
       }
       return send(response.status, text);
     } catch (error) {
-      console.warn("gateway.upstream", error instanceof Error ? error.name : "unknown");
+      logger.warn("gateway.upstream", { name: error instanceof Error ? error.name : "unknown" });
       return fail(502);
     } finally {
       inFlight--;

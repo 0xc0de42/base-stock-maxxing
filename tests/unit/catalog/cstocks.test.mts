@@ -13,6 +13,7 @@ import { createProviderReader } from "../../../backend/src/catalog/providers.js"
 import { createCatalogService } from "../../../backend/src/catalog/service.js";
 import { rowImage } from "../../../frontend/src/fusion/assetTable/cells.js";
 import { backendSettings } from "../../helpers/backend-settings.mts";
+import { silentLogger } from "../../helpers/log.mts";
 import { markets, stockFixture } from "../../helpers/cstock-market.mjs";
 import { selectCStocks } from "../../../backend/src/catalog/cstockPools.js";
 import { fetchCStocks } from "../../../scripts/maintenance/refresh-cstocks.cts";
@@ -86,7 +87,7 @@ test("stock admission rejects malformed snapshots atomically and deduplicates by
 
 test("When market feeds fail, Stocks keeps local search and continuation across both APIs with the original source date", async () => {
   let calls = 0, time = Date.parse(manifest.fetchedAt) + 86_400_000;
-  const provider = createProviderReader(backendSettings(), async () => { calls++; return new Response(null, { status: 500 }); }, () => time);
+  const provider = createProviderReader(backendSettings(), silentLogger, async () => { calls++; return new Response(null, { status: 500 }); }, () => time);
   const read = createAssetCollection([{ ...scope, execution,
     fusion: async () => ok({ rows: [], execution, enumeration: "complete", fetchedAtMs: time }) }], provider, () => time);
   const query = assetDestinationQuery(scope, "stocks");
@@ -182,7 +183,7 @@ test("one verified pair batch and one Base multicall fill all L2 metrics across 
   const now = () => 1_800_000_000_000;
   const fixture = stockFixture(now);
   fixture.options.ageSeconds=86400;
-  const read = createProviderReader(backendSettings(), fixture.fetcher, now, () => {});
+  const read = createProviderReader(backendSettings(), silentLogger, fixture.fetcher, now);
   const pages = await Promise.all([read("stocks", request, none()), read("stocks", request, none())]);
   const page = pages[0];
   assert.equal(page.kind, "ok");
@@ -219,7 +220,7 @@ test("foreign pools, reversed assets, duplicate pairs and missing fields never r
   pairs[7].priceChange.h24 = -120;
   pairs[8].priceUsd = "bad";
   fixture.options.missingSupply = 9;
-  const read = createProviderReader(backendSettings(), fixture.fetcher, Date.now, () => {});
+  const read = createProviderReader(backendSettings(), silentLogger, fixture.fetcher, Date.now);
   const page = await read("stocks", request, none());
   assert.equal(page.kind, "ok");
   assert.equal(page.value.warning?.code, "SOURCE_INVALID_DATA");
@@ -243,7 +244,7 @@ test("wrong chain and invalid block timestamps cannot supply token valuation", a
   for (const patch of [{chain: 1}, {chain:8453}, {ageSeconds: now()/1000}]) {
     const fixture = stockFixture(now);
     Object.assign(fixture.options, patch);
-    const page = await createProviderReader(backendSettings(), fixture.fetcher, Date.now, () => {})("stocks", request, none());
+    const page = await createProviderReader(backendSettings(), silentLogger, fixture.fetcher, Date.now)("stocks", request, none());
     assert.equal(page.kind, "ok");
     assert(page.value.rows.every(i => i.row.price.status === "available" && i.row.supplyValueUsd.status === "unavailable"));
   }

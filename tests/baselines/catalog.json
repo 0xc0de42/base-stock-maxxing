@@ -23,6 +23,7 @@
     "index-start.test",
     "indexed-pages.test",
     "launch-pairs.test",
+    "logger.test",
     "native-aggregation.test",
     "nested-catalog.test",
     "nested-http.test",
@@ -1387,6 +1388,34 @@
       "todo": false
     },
     {
+      "file": "logger.test",
+      "name": "a closed log pipe does not stop the process",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "logger.test",
+      "name": "the logger leaves out events below its level",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "logger.test",
+      "name": "the logger prints an error's cause and never throws on an unusual value",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "logger.test",
+      "name": "the logger writes one JSON line per event, with warnings and errors on stderr",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
       "file": "native-aggregation.test",
       "name": "bundle default factory ordering stays explicit and an embedded index cannot hide a malformed sibling",
       "nesting": 0,
@@ -1830,6 +1859,13 @@
     {
       "file": "standalone-http.test",
       "name": "an active index without a verifier reports disabled registration separately",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "standalone-http.test",
+      "name": "an unexpected error answers a generic 500 and logs its cause",
       "nesting": 0,
       "skip": false,
       "todo": false

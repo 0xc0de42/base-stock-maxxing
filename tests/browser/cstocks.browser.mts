@@ -2,6 +2,7 @@
  * The bundled Stocks provider, collection, v2 service and picker are real. Other feeds are deterministic. */
 import assert from "node:assert/strict";
 import { backendSettings } from "../helpers/backend-settings.mts";
+import { silentLogger } from "../helpers/log.mts";
 import { stockFixture } from "../helpers/cstock-market.mjs";
 import { chromium, expect } from "@playwright/test";
 import { ok } from "@fusion/catalog-contracts";
@@ -24,7 +25,7 @@ const execution = manifest.chainId === 31337 ? populatedRow.execution : { kind: 
 const clanker = BASE_CLANKER_DEPLOYMENTS[0];
 const unexpected: string[] = [];
 const stock = stockFixture();
-const provider = createProviderReader(backendSettings(), async (input, init) => {
+const provider = createProviderReader(backendSettings(), silentLogger, async (input, init) => {
   const url = new URL(input instanceof Request ? input.url : input);
   if (url.hostname === "api.dexscreener.com" || init?.method === "POST") return stock.fetcher(input, init);
   if (url.hostname === "www.clanker.world" && url.pathname === "/api/tokens") {

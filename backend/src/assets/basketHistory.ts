@@ -8,6 +8,7 @@ import { readWindows, type Mark, type HistorySource } from "./basketJournal";
 import { missing } from "./normalize";
 import { scale, usdc, type Fraction } from "./spotBacking";
 import { ANVIL_CHAIN_ID } from "../config/constants";
+import type { Logger } from "../config/logger";
 
 const method = "stored-route-spot-backing";
 function nav(mark: Mark): Fraction | undefined {
@@ -189,7 +190,7 @@ export async function projectBasketHistory(
   collection: FusionCollection,
   manifest: DepositDeployment,
   provider: JsonRpcProvider,
-  file: string,
+  { file, logger }: { file: string; logger: Logger },
 ): Promise<FusionCollection> {
   if (manifest.executionVersion !== 6 || manifest.chainId !== ANVIL_CHAIN_ID) return collection;
   const deployments = depositFactories(manifest);
@@ -211,7 +212,7 @@ export async function projectBasketHistory(
     const after = identity.safeParse(await provider.send("anvil_metadata", []));
     return after.success && after.data.instanceId === before.data.instanceId ? result : collection;
   } catch (error) {
-    console.warn("Fusion history RPC unavailable", error instanceof Error ? error.name : "unknown");
+    logger.warn("Fusion history RPC unavailable", { name: error instanceof Error ? error.name : "unknown" });
     return collection;
   }
 }

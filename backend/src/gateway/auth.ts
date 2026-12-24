@@ -2,8 +2,9 @@ import { timingSafeEqual } from "node:crypto";
 import { createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey } from "jose";
 import { VERCEL_OIDC_AUDIENCE, VERCEL_OIDC_ISSUER } from "../config/constants";
 import type { GatewayEnv } from "../config/env";
+import type { Logger } from "../config/logger";
 
-export function serviceAuth(config: GatewayEnv, keys?: JWTVerifyGetKey) {
+export function serviceAuth(config: GatewayEnv, logger: Logger, keys?: JWTVerifyGetKey) {
   const jwks = keys ?? createRemoteJWKSet(new URL(VERCEL_OIDC_ISSUER + "/.well-known/jwks"));
   return async (header: string | undefined): Promise<boolean> => {
     if (!header?.startsWith("Bearer ")) return false;
@@ -29,7 +30,7 @@ export function serviceAuth(config: GatewayEnv, keys?: JWTVerifyGetKey) {
       );
     } catch (error) {
       if (!(error instanceof Error)) throw error;
-      console.warn("gateway.oidc.reject", error.name);
+      logger.warn("gateway.oidc.reject", { name: error.name });
       return false;
     }
   };

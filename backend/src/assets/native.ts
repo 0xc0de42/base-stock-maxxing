@@ -23,6 +23,7 @@ import { createImageReader, type ImageRead } from "./images";
 import { missing } from "./normalize";
 import type { NativeDeployment } from "./deployment";
 import { BASE_CHAIN_ID } from "../config/constants";
+import type { Logger } from "../config/logger";
 const address = (value: unknown): Address => {
   if (typeof value !== "string" || !isAddress(value)) throw new Error("Invalid RPC address");
   return value as Address;
@@ -132,24 +133,34 @@ export function projectNative(
         };
   return assetRowSchema.parse(row);
 }
+interface NativeReaderOptions {
+  logger: Logger;
+  now?: () => number;
+  approved?: NativeDeployment[];
+  images?: ImageRead;
+  storage?: RegistryStorage;
+}
+
 /** Public read only. Supports both native factory generations without enabling launch creation. */
 export function createNativeFusionReader(
   manifest: NativeDeployment,
   provider: AbstractProvider,
-  now: () => number = Date.now,
-  approved: NativeDeployment[] = [],
-  images: ImageRead = createImageReader({ chainId: manifest.chainId }),
-  storage?: RegistryStorage,
+  {
+    logger,
+    now = Date.now,
+    approved = [],
+    images = createImageReader({ chainId: manifest.chainId }),
+    storage,
+  }: NativeReaderOptions,
 ): FusionRead {
   const iface = new Interface(NATIVE_FACTORY_ABI),
     event = iface.getEvent("PortfolioLaunched");
   if (!event) throw new Error("PortfolioLaunched is missing from the factory ABI");
-  const scan = createRegistry(
-    provider,
-    manifest.contracts.factory,
-    manifest.deploymentBlock,
-    event.topicHash,
-    (log) => {
+  const scan = createRegistry(provider, {
+    factory: manifest.contracts.factory,
+    deploymentBlock: manifest.deploymentBlock,
+    topic: event.topicHash,
+    decode: (log) => {
       const parsed = iface.parseLog(log);
       if (!parsed) throw new Error("Invalid factory event");
       return {
@@ -158,8 +169,9 @@ export function createNativeFusionReader(
         creator: address(parsed.args.creator),
       };
     },
+    logger,
     storage,
-  );
+  });
   const identities = createIdentityReader<{ token: Address; vault: Address; creator: Address }>(
     manifest.contracts.factory.toLowerCase(),
   );

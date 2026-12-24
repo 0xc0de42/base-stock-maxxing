@@ -48,6 +48,19 @@ return a generic 500; expected provider/input failures retain the shared contrac
 On termination, the server stops accepting requests and closes remaining connections
 after five seconds. Root supervision terminates the sibling process if either exits.
 
+## Logging
+
+Both backend processes log through `createLogger` in `backend/src/config/logger.ts`. The entry points
+create it and pass it down; no other backend module writes to `console`. Each event is one JSON line with `time`,
+`level`, `event` and the event's own fields, such as `code`. An `error` field holds the error's `name`,
+`message` and `stack`. Warnings and errors go to stderr, the rest to stdout. `LOG_LEVEL` is `debug`, `info`
+(the default), `warn` or `error`. Never put a secret or a setting's value in a field.
+
+Search by `event`. The catalog uses `config.invalid`, `identity.io`, `Fusion history RPC unavailable`,
+`Fusion valuation failed` and the `catalog.*` names, for example `catalog.start.failed` and
+`catalog.index.retry`. The gateway uses `config.invalid`, `gateway.upstream` and `gateway.oidc.reject`.
+`catalog.provider.http` appears only at `debug`.
+
 ## Read-only POST /api/rpc
 
 Next sends allowlisted JSON-RPC 2.0 reads and simulations to the configured
@@ -241,7 +254,7 @@ default. This provider-body policy is separate from the ten-second application
 snapshot policy. Retry-After seconds/dates become absolute retry timestamps and
 pause that source until the advertised time. There are no automatic retries of
 failed network requests; the maximum four-page matching scan is pagination, not
-retry. Transport logs record source, outcome, cache/coalescing state, latency and
+retry. Transport logs (`catalog.provider.http`, at `debug`) record source, outcome, cache/coalescing state, latency and
 age without request search terms or payloads.
 
 Clanker identity validation reuses the existing Base deployment/type checks.

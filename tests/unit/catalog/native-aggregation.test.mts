@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { Block, Interface, JsonRpcProvider, Log, Network, encodeBytes32String, formatUnits, id, toBeHex, ZeroAddress, type BlockTag, type TransactionRequest } from "ethers";
 import { NATIVE_FACTORY_ABI, NATIVE_VAULT_ABI, EXECUTOR_ABI } from "../../../packages/fusion-read/src/nativeAbi.ts";
 import { basePin } from "../../helpers/backend-settings.mts";
+import { silentLogger } from "../../helpers/log.mts";
 import { decodeReadDeployments, loadReadDeployments, type NativeDeployment } from "../../../backend/src/assets/deployment.ts";
 import { createNativeFusionReader, projectNative } from "../../../backend/src/assets/native.ts";
 import { createAssetCollection } from "../../../backend/src/assets/collection.ts";
@@ -69,7 +70,7 @@ test("native manifest accepts supported and legacy read scopes, rejects invalid 
 test("native public reader preserves cash split, separate NAV, block and legacy read boundary", async () => {
   const provider = new NativeProvider();
   try {
-    const read = createNativeFusionReader(manifest, provider, () => 100_000);
+    const read = createNativeFusionReader(manifest, provider, { logger: silentLogger, now: () => 100_000 });
     const result = await read(); assert.equal(result.kind, "ok");
     if (result.kind !== "ok") return;
     assert.equal(result.value.rows.length, 1);
@@ -86,7 +87,7 @@ test("native public reader preserves cash split, separate NAV, block and legacy 
 test("invalid registry rows are omitted and cyclic/unpriced backing is partial without fabricated NAV", async () => {
   const provider = new NativeProvider();
   try {
-    const read = createNativeFusionReader(manifest, provider);
+    const read = createNativeFusionReader(manifest, provider, { logger: silentLogger });
     provider.wrongVault = true;
     const invalid = await read(); assert.equal(invalid.kind, "ok");
     if (invalid.kind === "ok") { assert.equal(invalid.value.rows.length, 0); assert.equal(invalid.value.enumeration, "partial"); }
@@ -135,7 +136,7 @@ test("native reader carries exact pool ratio through unit and total supply trans
   const sqrtPriceX96 = 2n ** 64n;
   provider.spotSqrtPriceX96 = sqrtPriceX96;
   provider.supplyCap = 100_000_000_000n * 10n ** 18n;
-  const result = await createNativeFusionReader({ ...manifest, maxSupply: String(provider.supplyCap) }, provider, () => 100_000)();
+  const result = await createNativeFusionReader({ ...manifest, maxSupply: String(provider.supplyCap) }, provider, { logger: silentLogger, now: () => 100_000 })();
   assert.equal(result.kind, "ok");
   if (result.kind !== "ok") return;
   assert.equal(result.value.rows.length, 1);
@@ -162,7 +163,7 @@ test("native route-less reviewed constituent retains registered pool valuation",
   try {
     const deployment: NativeDeployment = { ...manifest, native: { poolManager: "0x498581fF718922c3f8e6A244956aF099B2652b2b" as const }, assets: [{ address: a("a"), assetClass: "stock" as const, issuer: "Fixture", exactTransferReviewed: true,
       routes: [{ currency0: quote, currency1: a("a"), hooks: ZeroAddress as `0x${string}`, fee: 3000, tickSpacing: 60 }] }] };
-    const result = await createNativeFusionReader(deployment, provider)();
+    const result = await createNativeFusionReader(deployment, provider, { logger: silentLogger })();
     assert.equal(result.kind, "ok"); if (result.kind !== "ok") return;
     assert.equal(result.value.rows.length, 1);
     const nav = result.value.rows[0].valuation.alternatives[0]; assert.equal(nav.status, "available");
@@ -173,7 +174,7 @@ test("native route-less reviewed constituent retains registered pool valuation",
 test("native registry rows reach public discover and picker load at one cached revision", async () => {
   const provider = new NativeProvider();
   try {
-    const fusion = createNativeFusionReader(manifest, provider, () => 100_000), initial = await fusion();
+    const fusion = createNativeFusionReader(manifest, provider, { logger: silentLogger, now: () => 100_000 }), initial = await fusion();
     assert.equal(initial.kind, "ok"); if (initial.kind !== "ok") return;
     const collection = createAssetCollection([{ deploymentId: factory, chainId: 8453, execution: initial.value.execution, fusion }], async () => ok({ rows: [], next: none(), fetchedAtMs: 100_000 }), () => 100_000);
     const load = createAssetLoadService(collection, () => 100_000);
@@ -198,7 +199,7 @@ test("native Newest uses same-block transaction and log positions, keeping provi
     { token: a("b"), vault: a("c"), transactionIndex: 4, index: 7 },
   ];
   const now = () => 150_000;
-  const read = createNativeFusionReader(manifest, provider, now);
+  const read = createNativeFusionReader(manifest, provider, { logger: silentLogger, now });
   const initial = await read(undefined, "registry");
   assert.equal(initial.kind, "ok");
   assert.equal(provider.headers, 5, "block evidence is checked once per range, not per launch");

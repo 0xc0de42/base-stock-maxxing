@@ -12,6 +12,7 @@ import { localRouteService } from "../../../backend/src/catalog/trading-routes/s
 import { verifyRuntime } from "../../../backend/src/startup.ts";
 import { parseIndexDeployment } from "../../../packages/fusion-read/src/indexDeployment.ts";
 import { backendSettings, basePin } from "../../helpers/backend-settings.mts";
+import { silentLogger } from "../../helpers/log.mts";
 import { strategyFixture } from "./fixtures/strategy.mts";
 import { loadApplicationConfiguration } from "../../../frontend/src/fusion/live/server/config.ts";
 
@@ -236,13 +237,13 @@ test("incomplete, downgraded and nonlocal V6 manifests never select the V5 fallb
   await save(main, { ...strategy, previousVaultDeployment: vault });
   for (const endpoint of ["", "http://127.0.0.1:8545", "http://127.0.0.1:18545", "https://example.invalid"]) {
     const config = backendSettings({ FUSION_DEPLOYMENT_FILE: main, RPC_URL: endpoint, FUSION_LOCAL_ROUTE_REGISTRATION: "1" });
-    const read = createConfiguredCollection(config, basePin);
+    const read = createConfiguredCollection(config, basePin, silentLogger);
     for (const { contracts } of [strategy, vault]) {
       assert.deepEqual(await read({ chainId: 8453, deploymentId: contracts.factory }, ["fusion"]), {
         kind: "error", error: { code: "UNSUPPORTED_DEPLOYMENT" },
       });
     }
-    await assert.rejects(localRouteService(config, basePin, async () => assert.fail("no route lookup")), /loopback|isolated/);
+    await assert.rejects(localRouteService(config, basePin, silentLogger, { lookup: async () => assert.fail("no route lookup") }), /loopback|isolated/);
   }
 });
 
@@ -252,7 +253,9 @@ test("V6 route admission checks the selected factory, instance and head before s
   await save(main, { ...manifest, instance: state.instance });
   const config = backendSettings({ FUSION_DEPLOYMENT_FILE: main, RPC_URL: "http://127.0.0.1:18546", FUSION_LOCAL_ROUTE_REGISTRATION: "1" });
   let lookups = 0;
-  const service = await localRouteService(config, basePin, async () => { lookups++; return ok(none()); }, () => provider);
+  const service = await localRouteService(config, basePin, silentLogger, {
+    lookup: async () => { lookups++; return ok(none()); }, openProvider: () => provider,
+  });
   assert.ok(service);
   t.after(() => service.stop());
   const { factory, executor } = manifest.contracts;

@@ -11,6 +11,7 @@ import { createProviderReader } from "../catalog/providers";
 import type { IndexedCatalog } from "../catalog/runtime";
 import { createCatalogHandler, createCatalogService } from "../catalog/service";
 import type { BackendEnv } from "../config/env";
+import type { Logger } from "../config/logger";
 import type { identityHandler } from "../identity";
 import { createNestedHandler, nestedOperation } from "../nested/http";
 import { readBounded } from "./body";
@@ -55,18 +56,18 @@ function launchIndex(index: IndexedCatalog): AssetLaunchIndex {
 }
 
 /** Handlers not supplied by the caller. Load and Trending share one configured collection. */
-function defaultHandlers(config: BackendEnv, pin: BasePin, options: CatalogServerOptions) {
+function defaultHandlers(config: BackendEnv, pin: BasePin, logger: Logger, options: CatalogServerOptions) {
   const { index } = options;
   const picker = index && launchIndex(index);
   let collection: CollectionRead | undefined;
-  const configured = () => (collection ??= createConfiguredCollection(config, pin));
+  const configured = () => (collection ??= createConfiguredCollection(config, pin, logger));
   const routes = index?.eligibleRoutes;
   return {
     catalog:
       options.catalog ??
       createCatalogHandler(
         createCatalogService(
-          createProviderReader(config),
+          createProviderReader(config, logger),
           Date.now,
           routes ? (hints) => routes(undefined, hints) : undefined,
         ),
@@ -81,7 +82,7 @@ function defaultHandlers(config: BackendEnv, pin: BasePin, options: CatalogServe
     trending:
       options.trending ??
       createAssetLoadHandler({ mode: "trending", v1: createAssetLoadService(configured(), Date.now, picker) }),
-    nested: createNestedHandler(config, pin),
+    nested: createNestedHandler(config, pin, logger),
   };
 }
 
@@ -91,9 +92,14 @@ function defaultHandlers(config: BackendEnv, pin: BasePin, options: CatalogServe
  * failures keep their contract codes; unexpected defects are logged here and
  * answered with a generic 500.
  */
-export function createCatalogServer(config: BackendEnv, pin: BasePin, options: CatalogServerOptions = {}): Server {
+export function createCatalogServer(
+  config: BackendEnv,
+  pin: BasePin,
+  logger: Logger,
+  options: CatalogServerOptions = {},
+): Server {
   const { index, ready, runtime, identity } = options;
-  const handlers = defaultHandlers(config, pin, options);
+  const handlers = defaultHandlers(config, pin, logger, options);
 
   async function servePost(request: IncomingMessage, response: ServerResponse, url: URL): Promise<void> {
     if (request.method !== "POST") return sendEmpty(response, 405, { allow: "POST" });
@@ -144,7 +150,7 @@ export function createCatalogServer(config: BackendEnv, pin: BasePin, options: C
 
   const server = createServer({ maxHeaderSize: 16_384 }, (request, response) => {
     void dispatch(request, response).catch((error: unknown) => {
-      console.error("catalog.http.unexpected", error);
+      logger.error("catalog.http.unexpected", { error });
       if (!response.headersSent) response.writeHead(500, JSON_NO_STORE);
       response.end(JSON.stringify({ code: "INTERNAL_ERROR" }));
     });

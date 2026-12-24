@@ -10,6 +10,7 @@ import { matchesStrategyInstance, isStrategyEndpoint } from "../../assets/indexe
 import { loadDepositDeployment } from "../../assets/deployment";
 import { ANVIL_CHAIN_ID, BASE_CHAIN_ID } from "../../config/constants";
 import type { BackendEnv } from "../../config/env";
+import type { Logger } from "../../config/logger";
 import type { ClankerLaunch, IndexResult } from "../indexer/contract";
 import { contractReverted } from "./revert";
 import { discoverRoute } from "./discovery";
@@ -42,7 +43,12 @@ export function localRpcEndpoint(input: string): string | undefined {
 
 /** Only the explicitly enabled local Anvil demo may register a policy-checked path.
  * No transaction bytes, pool choices or account identifiers come from the HTTP request. */
-export async function localRouteService(config: BackendEnv, pin: BasePin, lookup: Lookup, openProvider = connect) {
+export async function localRouteService(
+  config: BackendEnv,
+  pin: BasePin,
+  logger: Logger,
+  { lookup, openProvider = connect }: { lookup: Lookup; openProvider?: typeof connect },
+) {
   if (config.FUSION_LOCAL_ROUTE_REGISTRATION !== "1") return;
   const url = localRpcEndpoint(config.RPC_URL);
   const loaded = await loadDepositDeployment(config, pin);
@@ -273,7 +279,7 @@ export async function localRouteService(config: BackendEnv, pin: BasePin, lookup
       })
         .catch((error: unknown): RouteStatus => {
           const code = error && typeof error === "object" && "code" in error ? error.code : "UNKNOWN";
-          console.warn("catalog.route.check", token, code);
+          logger.warn("catalog.route.check", { token, code });
           if (attempted) return retry;
           return contractReverted(error) ? { status: "unavailable", reason: "UNSUPPORTED_POOL" } : retry;
         })

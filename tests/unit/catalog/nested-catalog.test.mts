@@ -7,6 +7,7 @@ import { catalogPage, createNestedCatalogService } from "../../../backend/src/as
 import { createFusionReader } from "../../../backend/src/assets/fusion.ts";
 import { probeChild } from "../../../backend/src/assets/childProbe.ts";
 import { backendSettings, basePin } from "../../helpers/backend-settings.mts";
+import { silentLogger } from "../../helpers/log.mts";
 import { strategyFixture } from "./fixtures/strategy.mts";
 
 const addr = (n: number) => toBeHex(n, 20);
@@ -65,7 +66,7 @@ test("draft counts repeated underlying legs independently and enforces leaf dept
 });
 test("fixture V6 preview admission requires funded round trip, owning factory and capacity before pagination", async () => {
   const { manifest, provider, state, child, parent } = strategyFixture();
-  const snapshot = await createFusionReader(manifest,provider,{ pin: basePin })(undefined,"metrics");
+  const snapshot = await createFusionReader(manifest,provider,{ pin: basePin, logger: silentLogger })(undefined,"metrics");
   assert.equal(snapshot.kind,"ok");
   const { rows, checkpoint } = snapshot.value;
   assert.ok(checkpoint);
@@ -92,7 +93,7 @@ test("fixture V6 preview admission requires funded round trip, owning factory an
   assert.equal(page({kind:"markets",composition:"standard"}).total,2);
   assert.equal(page({kind:"markets",block:mixed.block,offset:1}).rows.length,1);
   assert.equal(nestedCatalogResponseSchema.safeParse({...mixed,block}).success,false);
-  assert.equal((await createNestedCatalogService(backendSettings(), basePin)({})).status,400);
+  assert.equal((await createNestedCatalogService(backendSettings(), basePin, silentLogger)({})).status,400);
 
   const tied = structuredClone(leaf), missing = structuredClone(leaf);
   tied.identity.address = addr(78);

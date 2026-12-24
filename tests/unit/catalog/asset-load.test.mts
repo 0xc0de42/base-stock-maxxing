@@ -6,6 +6,7 @@ import { createAssetLoadService, SNAPSHOT_TTL_MS, SNAPSHOT_LIMIT } from "../../.
 import { createAssetLoadServiceV2 } from "../../../backend/src/assets/loadV2.js";
 import { createAssetLoadHandler } from "../../../backend/src/assets/http.js";
 import { backendSettings, basePin } from "../../helpers/backend-settings.mts";
+import { silentLogger } from "../../helpers/log.mts";
 import { createCatalogServer } from "../../../backend/src/http/server.js";
 import { createAssetLoadProxy } from "../../../frontend/src/fusion/catalog/load-proxy.js";
 const missing = { status: "unavailable", reason: "integration-missing" } as const;
@@ -69,7 +70,7 @@ test("asset partial enumeration exhausts materialized data without guessing tota
 test("native load POST and Next proxy preserve validation, body bounds and credentials isolation", async () => {
   const read = async () => ok(collection([row(1)]));
   const handler = createAssetLoadHandler({ mode: "load", v1: createAssetLoadService(read), v2: createAssetLoadServiceV2(read) });
-  const server = createCatalogServer(backendSettings(), basePin, { load: handler }); server.listen(0, "127.0.0.1"); await once(server, "listening");
+  const server = createCatalogServer(backendSettings(), basePin, silentLogger, { load: handler }); server.listen(0, "127.0.0.1"); await once(server, "listening");
   try {
     const address = server.address(); assert.ok(address && typeof address !== "string"); const url = `http://127.0.0.1:${address.port}/api/v1/load`;
     assert.equal((await fetch(url, { method: "POST", body: JSON.stringify({ kind: "initial", query }) })).status, 200);
@@ -131,7 +132,7 @@ test("trending endpoint validates scope and isolates continuation from normal lo
   const normal = createAssetLoadService(read);
   const trending = createAssetLoadHandler({ mode: "trending", v1: createAssetLoadService(read) });
   const load = createAssetLoadHandler({ mode: "load", v1: normal, v2: createAssetLoadServiceV2(read) });
-  const server = createCatalogServer(backendSettings(), basePin, { load, trending });
+  const server = createCatalogServer(backendSettings(), basePin, silentLogger, { load, trending });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   try {

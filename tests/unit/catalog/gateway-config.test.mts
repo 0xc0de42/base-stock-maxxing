@@ -5,6 +5,7 @@ import { test, type TestContext } from "node:test";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { loadGatewayEnv } from "../../../backend/src/config/env.ts";
 import { gatewayListener } from "../../../backend/src/gateway/listener.ts";
+import { silentLogger } from "../../helpers/log.mts";
 
 const stage = {
   APP_ENV: "stage",
@@ -20,8 +21,9 @@ const audience = "https://vercel.com/gil7788s-projects";
 test("the gateway loader returns typed settings and leaves the approval record to its route", () => {
   const plain = loadGatewayEnv({ ...stage, UNRELATED: "ignored" });
   assert.deepEqual(plain, { kind: "ok", value: { ...stage, STAGE_DEPLOYMENT_IDS: ["dpl_a", "dpl_b"] } });
-  const withRecord = loadGatewayEnv({ ...stage, STAGE_APPROVAL_REMOVAL: "not json" });
+  const withRecord = loadGatewayEnv({ ...stage, LOG_LEVEL: "debug", STAGE_APPROVAL_REMOVAL: "not json" });
   assert(withRecord.kind === "ok" && withRecord.value.APP_ENV === "stage");
+  assert.equal(withRecord.value.LOG_LEVEL, "debug");
   assert.equal(withRecord.value.STAGE_APPROVAL_REMOVAL, "not json");
 });
 
@@ -30,6 +32,7 @@ test("the gateway loader names the refused setting without its value", () => {
   assert.deepEqual(loadGatewayEnv({}), invalid("APP_ENV"));
   assert.deepEqual(loadGatewayEnv({ ...stage, VERCEL_OWNER_ID: "private" }), invalid("VERCEL_OWNER_ID"));
   assert.deepEqual(loadGatewayEnv({ ...stage, RPC_URL: "private" }), invalid("RPC_URL"));
+  assert.deepEqual(loadGatewayEnv({ ...stage, LOG_LEVEL: "verbose" }), invalid("LOG_LEVEL"));
   for (const input of [undefined, null, "APP_ENV=stage"]) {
     assert.deepEqual(loadGatewayEnv(input), invalid("ENVIRONMENT"));
   }
@@ -43,7 +46,9 @@ test("the gateway prints one config.invalid line and exits 1 before it listens",
   });
   assert.equal(result.status, 1, result.stderr);
   assert.equal(result.stdout, "");
-  assert.deepEqual(JSON.parse(result.stderr), {
+  const { time, ...line } = JSON.parse(result.stderr);
+  assert.equal(new Date(time).toISOString(), time);
+  assert.deepEqual(line, {
     level: "error",
     event: "config.invalid",
     code: "INVALID_SETTING",
@@ -61,7 +66,7 @@ async function removalStatus(t: TestContext, settings: Record<string, string>) {
   );
   const config = loadGatewayEnv(settings);
   assert(config.kind === "ok");
-  const server = gatewayListener(config.value, "service", async () => Response.json({}));
+  const server = gatewayListener(config.value, "service", silentLogger, async () => Response.json({}));
   try {
     server.listen(0, "127.0.0.1");
     await once(server, "listening");

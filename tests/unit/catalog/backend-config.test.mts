@@ -15,17 +15,18 @@ const stage = parseEnv(readFileSync("deploy/env/stage/backend.env.example", "utf
 const refused = (code: string, field: string) => ({ kind: "error", error: { code, field } });
 
 test("the backend loader returns the settings that startup used to read from the raw environment", () => {
-  const split = loadBackendEnv({ ...stage, FUSION_INDEX_DEPLOYMENT_FILE: "/demo/index.json", UNRELATED: "ignored" });
+  const split = loadBackendEnv({ ...stage, FUSION_INDEX_DEPLOYMENT_FILE: "/demo/index.json", LOG_LEVEL: "warn", UNRELATED: "ignored" });
   assert(split.kind === "ok");
   assert.equal(split.value.APP_ENV, "stage");
   assert.equal(split.value.CLANKER_INDEX_FILE, "/var/lib/fusion/clanker.sqlite");
   assert.equal(split.value.FUSION_INDEX_DEPLOYMENT_FILE, "/demo/index.json");
   assert.equal(split.value.CATALOG_PORT, 3001);
+  assert.equal(split.value.LOG_LEVEL, "warn");
   assert.equal("UNRELATED" in split.value, false);
 
   const plain = loadBackendEnv(host);
   assert(plain.kind === "ok");
-  for (const field of ["APP_ENV", "CLANKER_INDEX_FILE", "FUSION_INDEX_DEPLOYMENT_FILE"] as const) {
+  for (const field of ["APP_ENV", "CLANKER_INDEX_FILE", "FUSION_INDEX_DEPLOYMENT_FILE", "LOG_LEVEL"] as const) {
     assert.equal(plain.value[field], undefined, field);
   }
 });
@@ -61,6 +62,7 @@ test("the backend loader keeps its stable codes and names the setting without it
   assert.deepEqual(loadBackendEnv({ ...host, RPC_URL: "https://private.invalid" }), refused("RPC_URL_INVALID", "RPC_URL"));
   assert.deepEqual(loadBackendEnv({ ...host, BASE_RPC_URL: "private" }), refused("LEGACY_RPC_VARIABLE", "BASE_RPC_URL"));
   assert.deepEqual(loadBackendEnv({ ...host, CATALOG_PORT: "private" }), refused("INVALID_SETTING", "CATALOG_PORT"));
+  assert.deepEqual(loadBackendEnv({ ...host, LOG_LEVEL: "verbose" }), refused("INVALID_SETTING", "LOG_LEVEL"));
   // The deployment reader takes a path, so an unset one has to be refused here.
   assert.deepEqual(
     loadBackendEnv({ ...host, FUSION_DEPLOYMENT_FILE: undefined }),
@@ -118,7 +120,9 @@ test("the backend prints one config.invalid line and exits 1 before it listens",
   });
   assert.equal(result.status, 1, result.stderr);
   assert.equal(result.stdout, "");
-  assert.deepEqual(JSON.parse(result.stderr), {
+  const { time, ...line } = JSON.parse(result.stderr);
+  assert.equal(new Date(time).toISOString(), time);
+  assert.deepEqual(line, {
     level: "error",
     event: "config.invalid",
     code: "RPC_URL_INVALID",

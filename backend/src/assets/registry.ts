@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import { isHexString, type AbstractProvider } from "ethers";
 import { z } from "zod";
 import { addressSchema, err, hashSchema, none, ok, some, type Option, type Result } from "@fusion/catalog-contracts";
+import type { Logger } from "../config/logger";
 import type { FusionReadError } from "./fusion";
 import { registryStore, type RegistryStorage } from "./registryStore";
 
@@ -42,15 +43,21 @@ export function newestRegistration(a: RegistrationPosition, b: RegistrationPosit
   return b.blockNumber - a.blockNumber || b.transactionIndex - a.transactionIndex || b.logIndex - a.logIndex;
 }
 
+/** The registration events of one factory, and how to read each one. */
+interface RegistrySource<T> {
+  factory: string;
+  deploymentBlock: number;
+  topic: string;
+  decode: (log: RegistryLog) => T;
+  logger: Logger;
+  storage?: RegistryStorage;
+}
+
 /** One scanner per factory and execution instance. Never advance over a failed window.
  * A deep reorg can evict the retained ancestry, in which case replay starts at deployment. */
 export function createRegistry<T>(
   provider: Pick<AbstractProvider, "getLogs" | "getBlock">,
-  factory: string,
-  deploymentBlock: number,
-  topic: string,
-  decode: (log: RegistryLog) => T,
-  storage?: RegistryStorage,
+  { factory, deploymentBlock, topic, decode, logger, storage }: RegistrySource<T>,
 ) {
   const registrations = new Map<string, Registration<T>>();
   const checkpoints: Header[] = [];
@@ -132,7 +139,7 @@ export function createRegistry<T>(
         if (replay.kind === "error") {
           if (replay.error.code === "REGISTRY_STORAGE") return replay;
           // Keep the valid prefix. Replay the invalid window and all later ranges from RPC.
-          console.warn("catalog.registry.replay", factory, replay.error.code);
+          logger.warn("catalog.registry.replay", { factory, code: replay.error.code });
           const rewind = store.rewind(checkpoints.at(-1)?.number ?? deploymentBlock - 1);
           if (rewind.kind === "error") return rewind;
         }

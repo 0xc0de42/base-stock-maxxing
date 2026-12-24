@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 import { toBeHex, type AbstractProvider, type Log } from "ethers";
 import { assetDestinationQuery, none, ok } from "@fusion/catalog-contracts";
 import { testDouble } from "../../helpers/test-double.cts";
+import { recordedLog, silentLogger } from "../../helpers/log.mts";
 import { loadBackendEnv } from "../../../backend/src/config/env.js";
 import { createRegistry } from "../../../backend/src/assets/registry.js";
 import { createAssetCollection } from "../../../backend/src/assets/collection.js";
@@ -24,7 +25,7 @@ async function registryFile(t: TestContext) {
   t.after(() => rm(dir, { recursive: true, force: true }));
   return { file: join(dir, "registry.sqlite"), chainId: 31337 };
 }
-function chain(emitter = factory) {
+function chain(emitter = factory, logger = silentLogger) {
   const forks = new Map<number, number>();
   const hash = (n: number) => toBeHex(n + (forks.get(n) ?? 0), 32);
   const header = (n: number) => ({ number: n, hash: hash(n), timestamp: 100 + n });
@@ -44,7 +45,7 @@ function chain(emitter = factory) {
     },
   });
   const reader = (storage?: { file: string; chainId: number }, decode = (data: string) => data) =>
-    createRegistry(provider, emitter, 10, topic, log => decode(log.data), storage);
+    createRegistry(provider, { factory: emitter, deploymentBlock: 10, topic, decode: log => decode(log.data), logger, storage });
   return { reader, ranges, forks, hash, header, bad, fail: (value: boolean) => { failing = value; } };
 }
 
@@ -99,8 +100,10 @@ test("restart rewinds replaced registry checkpoints and drops orphaned entries b
 });
 
 test("a malformed stored event invalidates its window and subsequent coverage", async t => {
-  const storage = await registryFile(t), c = chain(), read = c.reader(storage);
+  const { logger, lines } = recordedLog();
+  const storage = await registryFile(t), c = chain(factory, logger), read = c.reader(storage);
   for (const height of [11, 13, 15]) await read(c.header(height));
+  assert.deepEqual(lines, []);
   const db = new DatabaseSync(storage.file);
   try { db.exec("UPDATE registry SET payload=json_set(payload, '$.logs[0].data', 'malformed') WHERE start=12"); }
   finally { db.close(); }
@@ -108,6 +111,7 @@ test("a malformed stored event invalidates its window and subsequent coverage", 
   assert.equal(restored.kind, "ok");
   assert.deepEqual(restored.value.entries.map(entry => entry.value), [c.hash(15), c.hash(12), c.hash(10)]);
   assert.deepEqual(c.ranges.at(-1), [12, 16]);
+  assert.deepEqual(lines, [{ level: "warn", event: "catalog.registry.replay", factory, code: "REGISTRY_INVALID" }]);
 });
 
 test("registry subdivides saturated ranges and returns every registration above 20,000", async () => {
@@ -121,7 +125,7 @@ test("registry subdivides saturated ranges and returns every registration above 
         index, transactionIndex: 0, transactionHash: topic, blockHash: c.hash(fromBlock), removed: false,
       }));
     },
-  }), factory, 10, topic, log => log.blockNumber);
+  }), { factory, deploymentBlock: 10, topic, decode: log => log.blockNumber, logger: silentLogger });
   const result = await read(c.header(12));
   assert.equal(result.kind, "ok");
   assert.equal(result.value.enumeration, "complete");
@@ -151,7 +155,7 @@ test("registry rejects malformed transaction positions without advancing the che
     async getBlock() { return header; },
     async getLogs() { return [testDouble<Log>({ address: factory, topics: [topic], blockNumber: 10, index: 0,
       transactionIndex, transactionHash: topic, blockHash: topic, removed: false, data: "0x" })]; },
-  }), factory, 10, topic, () => factory);
+  }), { factory, deploymentBlock: 10, topic, decode: () => factory, logger: silentLogger });
   for (const invalid of [-1, 0.2, Number.MAX_SAFE_INTEGER + 1]) {
     transactionIndex = invalid;
     assert.deepEqual(await read(header), { kind: "error", error: { code: "RPC_INVALID_DATA" } });
@@ -264,7 +268,7 @@ test("incremental partial valuation retains earlier canonical rows with original
     const row = structuredClone(identity.rows[pass++ === 0 ? 0 : 1]);
     row.metadata.image = pass === 2 ? none<string>() : { kind: "some", value: "https://example.test/valued.png" };
     return ok({ rows: [row], execution, enumeration: "partial", fetchedAtMs: time });
-  }, async () => true, () => time, 500, 15_000);
+  }, async () => true, { logger: silentLogger, now: () => time, intervalMs: 15_000 });
   const unpriced = await read();
   assert.equal(unpriced.kind, "ok");
   assert.deepEqual(unpriced.value.rows[1].metadata.image, image);
@@ -320,7 +324,7 @@ test("configured valuation cadence gives twenty seconds refresh allowance before
     if (phase === "registry") return ok({ rows: [pending], execution, enumeration: "complete", fetchedAtMs: time });
     if (++passes > 1) await gate.promise;
     return ok({ rows: [row], execution, enumeration: "complete", fetchedAtMs: 1_000 });
-  }, async () => true, () => time);
+  }, async () => true, { logger: silentLogger, now: () => time });
   try {
     await read();
     await new Promise<void>(resolve => setImmediate(resolve));
@@ -451,7 +455,7 @@ test("a new registry head bypasses a canonical cache and queues the new share ah
       await gate.promise;
     }
     return ok({ checkpoint, rows, execution, enumeration: "complete", fetchedAtMs: 10_000 });
-  }, async () => true, () => 10_000);
+  }, async () => true, { logger: silentLogger, now: () => 10_000 });
   const read = createAssetCollection([{ ...scope, execution, fusion: registry,
     validateFusion: async (value, requireHead) => !requireHead || value.checkpoint?.number === height,
   }], async () => ok({ rows: [], next: none(), fetchedAtMs: 10_000 }), () => 10_000);

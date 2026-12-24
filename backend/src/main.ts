@@ -1,19 +1,26 @@
 import { stageMaintenance } from "./catalog/maintenance";
-import { configErrorLine, loadBackendEnv } from "./config/env";
+import { loadBackendEnv } from "./config/env";
+import { createLogger, processWriter } from "./config/logger";
 import { identityHandler } from "./identity";
 import { configuredIndexStart, verifiedRuntime, verifyRuntime } from "./startup";
+
+const write = processWriter();
+/** Reports a start that fails. Errors print at every level, so it does not need LOG_LEVEL. */
+const startLogger = createLogger({ write });
 
 async function start() {
   const loaded = loadBackendEnv(process.env);
   if (loaded.kind === "error") {
-    console.error(configErrorLine(loaded.error));
+    const { code, field } = loaded.error;
+    startLogger.error("config.invalid", { code, field });
     process.exitCode = 1;
     return;
   }
   const config = loaded.value;
+  const logger = createLogger({ level: config.LOG_LEVEL, write });
   const checked = await verifyRuntime(config);
   if (checked.kind === "error") {
-    console.error("catalog.start.failed", checked.error);
+    logger.error("catalog.start.failed", { code: checked.error });
     process.exitCode = 1;
     return;
   }
@@ -21,7 +28,7 @@ async function start() {
   const { CATALOG_PORT: port, CATALOG_HOST: host, CATALOG_SHUTDOWN_TIMEOUT_MS: shutdownTimeout } = config;
   const initial = config.APP_ENV === undefined ? undefined : await verifiedRuntime(config, pin);
   if (initial?.kind === "error") {
-    console.error("catalog.start.failed", initial.error);
+    logger.error("catalog.start.failed", { code: initial.error });
     process.exitCode = 1;
     return;
   }
@@ -30,11 +37,11 @@ async function start() {
     (async () => {
       const observed = await verifiedRuntime(config, pin);
       if (observed.kind === "error") {
-        console.warn("catalog.runtime.failed", observed.error);
+        logger.warn("catalog.runtime.failed", { code: observed.error });
         return undefined;
       }
       if (observed.value.generation !== initial.value.generation) {
-        console.warn("catalog.runtime.failed", "GENERATION_CHANGED");
+        logger.warn("catalog.runtime.failed", { code: "GENERATION_CHANGED" });
         return undefined;
       }
       return observed.value;
@@ -43,20 +50,20 @@ async function start() {
   const { createCatalogServer } = await import("./http/server.js");
   const { startIndexedCatalog } = await import("./catalog/runtime.js");
   const maintenance = config.APP_ENV === "stage" ? stageMaintenance() : undefined;
-  const index = await startIndexedCatalog(config, pin, configuredIndexStart(config), maintenance);
-  const server = createCatalogServer(config, pin, {
+  const index = await startIndexedCatalog(config, pin, logger, { from: configuredIndexStart(config), maintenance });
+  const server = createCatalogServer(config, pin, logger, {
     index,
     ready: async () => (current ? !!(await current()) : (await verifyRuntime(config, pin)).kind === "ok"),
     runtime: current,
-    identity: current && identityHandler(config.FUSION_IDENTITY_DIRECTORY, config.FUSION_IDENTITY_ORIGIN),
+    identity: current && identityHandler(config.FUSION_IDENTITY_DIRECTORY, config.FUSION_IDENTITY_ORIGIN, logger),
   });
   if (maintenance) server.prependListener("request", (_request, response) => maintenance.track(response));
   server.on("error", (error: Error) => {
-    console.error("catalog.listen.failed", error.message);
+    logger.error("catalog.listen.failed", { error });
     process.exitCode = 1;
     void index?.stop();
   });
-  server.listen(port, host, () => console.info(`Catalog backend listening on port ${port}`));
+  server.listen(port, host, () => logger.info("catalog.listening"));
   let closing = false;
   function shutdown() {
     if (closing) return;
@@ -69,7 +76,7 @@ async function start() {
     server.close(async (error) => {
       await index?.stop();
       clearTimeout(deadline);
-      if (error) console.error("catalog.shutdown.failed", error.message);
+      if (error) logger.error("catalog.shutdown.failed", { error });
       process.exit(error ? 1 : (process.exitCode ?? 0));
     });
   }
@@ -77,6 +84,6 @@ async function start() {
   process.once("SIGTERM", shutdown);
 }
 void start().catch((error) => {
-  console.error("catalog.start.failed", error instanceof Error ? error.name : "Unexpected startup failure");
+  startLogger.error("catalog.start.failed", { name: error instanceof Error ? error.name : "unknown" });
   process.exitCode = 1;
 });

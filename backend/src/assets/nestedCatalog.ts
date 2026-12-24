@@ -9,6 +9,7 @@ import {
   type NestedCatalogResponse,
 } from "@fusion/catalog-contracts";
 import type { BackendEnv } from "../config/env";
+import type { Logger } from "../config/logger";
 import type { BasePin } from "../../../packages/fusion-read/src/baseFork";
 import { probeChild, type Admission } from "./childProbe";
 import { loadDepositDeployment } from "./deployment";
@@ -100,6 +101,7 @@ export function catalogPage(
 export function createNestedCatalogService(
   config: BackendEnv,
   pin: BasePin,
+  logger: Logger,
   projectHistory?: (collection: FusionCollection) => Promise<FusionCollection>,
 ) {
   let busy = false;
@@ -144,7 +146,7 @@ export function createNestedCatalogService(
       const signal = AbortSignal.timeout(30000);
       const search = q.search.trim().toLowerCase();
       const priority = [search, ...q.selected];
-      const read = createFusionReader(manifest, provider, { pin, images: async () => none(), snapshots });
+      const read = createFusionReader(manifest, provider, { pin, logger, images: async () => none(), snapshots });
       const result = await read(AbortSignal.timeout(q.kind === "picker" ? 15000 : 32000), "metrics", priority);
       if (result.kind === "error") return result.error.code === "BLOCK_REPLACED" ? stale : unavailable;
       const block = result.value.checkpoint;
@@ -153,7 +155,7 @@ export function createNestedCatalogService(
       const collection = projectHistory
         ? await projectHistory(result.value)
         : q.kind === "markets"
-          ? await projectBasketHistory(result.value, manifest, provider, config.FUSION_HISTORY_FILE)
+          ? await projectBasketHistory(result.value, manifest, provider, { file: config.FUSION_HISTORY_FILE, logger })
           : result.value;
       const admissions = new Map<string, Admission>(),
         tokens = new Set<string>();

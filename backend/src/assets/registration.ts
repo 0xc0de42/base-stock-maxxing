@@ -5,6 +5,7 @@ import { missing, qualifyFreshness } from "./normalize";
 import type { FusionCollection, FusionRead } from "./fusion";
 import type { Registration, RegistrationPosition } from "./registry";
 import { BASE_CHAIN_ID } from "../config/constants";
+import type { Logger } from "../config/logger";
 
 export const VALUATION_INTERVAL_MS = 60_000;
 export const VALUATION_RETENTION_MS = 300_000;
@@ -88,14 +89,19 @@ export function createIdentityReader<T>(deploymentId: string) {
   };
 }
 
+interface PublicRegistryOptions {
+  logger: Logger;
+  now?: () => number;
+  validationMs?: number;
+  intervalMs?: number;
+}
+
 /** Registration is independent of route pricing and nested backing.
  * An older price is usable only while its own block is still canonical. */
 export function publicRegistry(
   read: FusionRead,
   validate: (value: FusionCollection) => Promise<boolean>,
-  now = Date.now,
-  validationMs = 500,
-  intervalMs = VALUATION_INTERVAL_MS,
+  { logger, now = Date.now, validationMs = 500, intervalMs = VALUATION_INTERVAL_MS }: PublicRegistryOptions,
 ): FusionRead {
   let lastStart = -Infinity;
   let prices: FusionCollection | undefined;
@@ -137,7 +143,7 @@ export function publicRegistry(
           } else if (result.error.code === "BLOCK_REPLACED") prices = undefined;
         })
         .catch((error) => {
-          console.error("Fusion valuation failed", error);
+          logger.error("Fusion valuation failed", { error });
         })
         .finally(() => {
           running = false;

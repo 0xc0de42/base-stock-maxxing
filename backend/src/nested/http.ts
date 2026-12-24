@@ -4,6 +4,7 @@ import { loadReadDeployments } from "../assets/deployment";
 import { isStrategyEndpoint } from "../assets/indexedFork";
 import { ANVIL_CHAIN_ID } from "../config/constants";
 import type { BackendEnv } from "../config/env";
+import type { Logger } from "../config/logger";
 import type { BasePin } from "../../../packages/fusion-read/src/baseFork";
 import { createSimulator } from "./simulation";
 
@@ -21,8 +22,8 @@ export function nestedOperation(path: string) {
 type Operation = NonNullable<ReturnType<typeof nestedOperation>>;
 const unavailable = { status: 503, body: { code: "UNAVAILABLE" } };
 
-export function createNestedHandler(config: BackendEnv, pin: BasePin) {
-  const catalog = createNestedCatalogService(config, pin);
+export function createNestedHandler(config: BackendEnv, pin: BasePin, logger: Logger) {
+  const catalog = createNestedCatalogService(config, pin, logger);
   let current: { key: string; simulate: ReturnType<typeof createSimulator> } | undefined;
 
   return async (operation: Operation, input: unknown, signal: AbortSignal) => {

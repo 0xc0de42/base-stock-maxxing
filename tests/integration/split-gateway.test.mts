@@ -7,6 +7,7 @@ import { serviceAuth } from "../../backend/src/gateway/auth.js";
 import { gatewayListener } from "../../backend/src/gateway/listener.js";
 import { parseReads } from "../../packages/fusion-read/src/readRpc.js";
 import type { GatewayEnv } from "../../backend/src/config/env.js";
+import { recordedLog, silentLogger } from "../helpers/log.mts";
 
 test("stage denies expired, forged and sibling preview tokens", async () => {
   const config: GatewayEnv = {
@@ -18,7 +19,8 @@ test("stage denies expired, forged and sibling preview tokens", async () => {
     STAGE_DEPLOYMENT_IDS: ["dpl_good"],
   };
   const { publicKey, privateKey } = await generateKeyPair("RS256");
-  const check = serviceAuth(config, async () => publicKey);
+  const { logger, lines } = recordedLog();
+  const check = serviceAuth(config, logger, async () => publicKey);
   function token(deployment_id: string, expiry: number) {
     return new SignJWT({
       deployment_id,
@@ -40,6 +42,11 @@ test("stage denies expired, forged and sibling preview tokens", async () => {
   assert(!(await check("Bearer " + valid + "invalid")));
   assert(!(await check("Bearer " + (await token("dpl_good", 1)))));
   assert(!(await check("Bearer " + (await token("dpl_other", expiry)))));
+  // The log names the reason and never holds a token or its claims.
+  assert.deepEqual(lines, [
+    { level: "warn", event: "gateway.oidc.reject", name: "JWSInvalid" },
+    { level: "warn", event: "gateway.oidc.reject", name: "JWTExpired" },
+  ]);
 });
 
 test("service and wallet isolation, including signed requests and invalid batches", async (t) => {
@@ -51,7 +58,7 @@ test("service and wallet isolation, including signed requests and invalid batche
   };
   const calls: string[] = [];
   async function start(role: "wallet" | "service") {
-    const server = gatewayListener(config, role, async (url) => {
+    const server = gatewayListener(config, role, silentLogger, async (url) => {
       calls.push(String(url));
       return Response.json({ jsonrpc: "2.0", id: 1, result: "0x7a69" });
     });

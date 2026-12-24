@@ -12,14 +12,17 @@ import {
   type ConfigError,
 } from "../../../packages/fusion-read/src/runtimeConfig";
 import { devSettings, parseSplitSettings, stageSettings } from "../../../packages/fusion-read/src/splitConfig";
+import { LOG_LEVELS } from "./logger";
 
 export type { ConfigError };
 
 /** Set by the split deployments only. */
 const deployment = z.enum(["dev", "stage"]).optional();
+const logLevel = z.enum(LOG_LEVELS).optional();
 const backend = sharedSettings
   .extend({
     APP_ENV: deployment,
+    LOG_LEVEL: logLevel,
     CATALOG_HOST: hostSetting,
     RPC_BATCH_MAX_COUNT: integerSetting(1, 1000),
     RPC_BATCH_STALL_MS: integerSetting(0, 120000),
@@ -69,8 +72,9 @@ export function loadBackendEnv(env: unknown): Result<BackendEnv, ConfigError> {
 }
 
 const gateway = z.discriminatedUnion("APP_ENV", [
-  devSettings,
+  devSettings.extend({ LOG_LEVEL: logLevel }),
   stageSettings.extend({
+    LOG_LEVEL: logLevel,
     VERCEL_OWNER_ID: z.string().regex(/^team_[a-zA-Z0-9]+$/),
     VERCEL_PROJECT_ID: z.string().regex(/^prj_[a-zA-Z0-9]+$/),
     STAGE_DEPLOYMENT_IDS: z
@@ -86,9 +90,4 @@ export type GatewayEnv = z.infer<typeof gateway>;
 /** The gateway's settings. The entry point calls this once and passes the result down. */
 export function loadGatewayEnv(env: unknown): Result<GatewayEnv, ConfigError> {
   return parseSplitSettings(gateway, env);
-}
-
-/** The line a process prints before it refuses to start. It names the setting and never its value. */
-export function configErrorLine({ code, field }: ConfigError): string {
-  return JSON.stringify({ level: "error", event: "config.invalid", code, field });
 }

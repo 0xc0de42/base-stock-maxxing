@@ -1,5 +1,6 @@
 import { BASE_CHAIN_ID, CLANKER_TOKENS_URL } from "../config/constants";
 import type { RpcRequestSettings } from "../config/env";
+import type { Logger } from "../config/logger";
 import { createStockReader } from "./cstockMarket";
 import { readStockSupply } from "./cstockSupply";
 import { isAddress, ZeroAddress } from "ethers";
@@ -194,7 +195,7 @@ function clankerAdmission(value: unknown, fetchedAtMs: number): Result<boolean, 
   );
 }
 
-export interface ProviderEvent {
+interface ProviderEvent {
   source: CatalogSource;
   outcome: "ok" | "coalesced" | SourceWarning["code"];
   cacheHit: boolean;
@@ -212,10 +213,11 @@ const PROVIDER_BODY_LIMIT = 2_000_000;
  * The settings name the local fork, which only the stock supply is read from. */
 export function createProviderReader(
   config: RpcRequestSettings,
+  logger: Logger,
   fetcher: typeof fetch = fetch,
   now: () => number = Date.now,
-  observe: (event: ProviderEvent) => void = (event) => console.info("catalog.provider.http", event),
 ): ProviderRead {
+  const observe = (event: ProviderEvent) => logger.debug("catalog.provider.http", { ...event });
   const cache = new Map<string, CachedBody>();
   const pending = new Map<string, Promise<Result<CachedBody, SourceWarning>>>();
   const cooldown = new Map<CatalogSource, SourceWarning>();

@@ -2,6 +2,7 @@ import type { StageMaintenance } from "./maintenance";
 import { localRpc } from "../../../packages/fusion-read/src/runtimeConfig";
 import type { BasePin } from "../../../packages/fusion-read/src/baseFork";
 import type { BackendEnv } from "../config/env";
+import type { Logger } from "../config/logger";
 import { none, type Option, type RouteRequest, type RouteStatus } from "@fusion/catalog-contracts";
 import {
   baseRpc,
@@ -32,29 +33,29 @@ export interface IndexedCatalog {
 export async function startIndexedCatalog(
   config: BackendEnv,
   pin: BasePin,
-  indexFrom: Option<number>,
-  maintenance?: StageMaintenance,
+  logger: Logger,
+  { from, maintenance }: { from: Option<number>; maintenance?: StageMaintenance },
 ): Promise<IndexedCatalog | undefined> {
   const path = config.CLANKER_INDEX_FILE;
   if (!path) return;
   if (!localRpc(config.RPC_URL)) throw new Error("RPC_URL is required for launch indexing.");
   const rpc = baseRpc(config, pin);
   // Preflight reports a stable code for an out-of-range setting before this point.
-  const start = indexStartBlock(indexFrom, pin.blockNumber);
+  const start = indexStartBlock(from, pin.blockNumber);
   if (start.kind === "error") throw new Error("CATALOG_INDEX_FROM_BLOCK is outside the indexed range.");
   const approved = approvedLaunches(pin.blockNumber);
   const result = openClankerIndex(path === ":memory:" ? path : path + "." + pin.blockHash, start.value, approved);
   if (result.kind === "error") throw new Error("Could not open the Clanker launch index.");
   const index = result.value;
   const priority = priorityLaunches(index, rpc);
-  const routes = await localRouteService(config, pin, priority.exact);
+  const routes = await localRouteService(config, pin, logger, { lookup: priority.exact });
   const errors = new Map<string, number>();
   function report(error: IndexError, source = "priority") {
     const key = source + ":" + error.code;
     const now = Date.now();
     if ((errors.get(key) ?? 0) > now) return;
     errors.set(key, now + 60_000);
-    console.warn("catalog.index.retry", error.code, source);
+    logger.warn("catalog.index.retry", { code: error.code, source });
   }
   const worker = startClankerWorker(index, rpc, (error) => report(error, "history"), maintenance);
   const ingestion = startApprovedIngestion(index, rpc, approved, (error) => report(error, "approved"), maintenance);

@@ -3,13 +3,14 @@ import { readFile, readdir, rename, unlink, writeFile } from "node:fs/promises";
 import type { IncomingMessage } from "node:http";
 import { join } from "node:path";
 import { identityJson, MAX_IDENTITY_BYTES } from "../../packages/fusion-read/src/identityDocument";
+import type { Logger } from "./config/logger";
 import { parseJson, readBounded } from "./http/body";
 
 const hashOf = (json: string) => createHash("sha256").update(json).digest("hex");
 const failure = (status: number, code: string) => Response.json({ code }, { status });
 
 /** One writer per catalog volume. Publish only complete documents. */
-export function identityHandler(directory: string, origin: string) {
+export function identityHandler(directory: string, origin: string, logger: Logger) {
   let writing = false;
   async function publish(json: string): Promise<Response> {
     if (writing) return failure(429, "IDENTITY_BUSY");
@@ -60,7 +61,7 @@ export function identityHandler(directory: string, origin: string) {
     } catch (error) {
       if (!(error instanceof Error && "code" in error)) throw error;
       if (req.method === "GET" && error.code === "ENOENT") return failure(404, "IDENTITY_NOT_FOUND");
-      console.error("identity.io", error.code);
+      logger.error("identity.io", { code: error.code });
       return failure(503, "IDENTITY_UNAVAILABLE");
     }
   };
