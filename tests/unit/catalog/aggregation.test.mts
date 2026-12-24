@@ -13,7 +13,7 @@ import { approvedVaultClankerAssets } from "../../../backend/src/assets/approved
 import { pinnedBlock } from "../../../backend/src/assets/indexedFork.ts";
 import { StrategyWiringError, verifyStrategyWiring } from "../../../packages/fusion-read/src/strategyWiring.ts";
 import { basePin } from "../../helpers/backend-settings.mts";
-import { silentLogger } from "../../helpers/log.mts";
+import { recordedLog, silentLogger } from "../../helpers/log.mts";
 import { strategyFixture } from "./fixtures/strategy.mts";
 const address = "0x1111111111111111111111111111111111111111";
 const block = { number: 25, hash: `0x${"ab".repeat(32)}`, timestamp: 100 };
@@ -320,6 +320,63 @@ test("a final wave interrupted mid-read gets a fresh deposit valuation budget", 
     for (const row of result.value.rows) valued.add(row.identity.address.toLowerCase());
   }
   assert.deepEqual(valued, new Set(provider.shares));
+});
+
+test("a deposit vault that can't be read or valued leaves the answer partial and logs why, once per pass", async t => {
+  const shares = [1, 2, 3].map(i => toBeHex(i, 20));
+  let failing = true;
+  const provider = new class extends RegistryProvider {
+    override async call(tx: TransactionRequest) {
+      const to = String(tx.to).toLowerCase();
+      if (failing && to === factoryAddress) {
+        const parsed = this.factory.parseTransaction({ data: String(tx.data) });
+        if (parsed?.name === "isVault" && String(parsed.args[0]).toLowerCase() === shares[0]) return this.factory.encodeFunctionResult("isVault", [false]);
+      }
+      if (failing && to === shares[1] && this.vault.parseTransaction({ data: String(tx.data) })?.name === "totalSupply") throw new Error("supply read failed");
+      return super.call(tx);
+    }
+  }();
+  t.after(() => provider.destroy());
+  provider.shares = shares;
+  const { logger, lines } = recordedLog();
+  const read = createFusionReader(manifest, provider, { pin: basePin, logger, now: () => 200_000 });
+  const result = await read(undefined, "metrics");
+  assert.equal(result.kind, "ok");
+  assert.equal(result.value.enumeration, "partial");
+  assert.deepEqual(result.value.rows.map(row => [row.identity.address.toLowerCase(), row.valuation.primary.status]),
+    [[shares[1], "unavailable"], [shares[2], "available"]]);
+  assert.deepEqual(lines.map(({ level, event, factory, count }) => ({ level, event, factory, count })),
+    [{ level: "warn", event: "catalog.fusion.partial", factory: factoryAddress, count: 2 }]);
+  assert.ok(lines[0].vault === shares[0] || lines[0].vault === shares[1]);
+  failing = false;
+  assert.equal((await read(undefined, "metrics")).kind, "ok");
+  assert.equal(lines.length, 1);
+});
+
+test("an exhausted valuation budget is not logged as a failure", async t => {
+  const provider = new RegistryProvider();
+  t.after(() => provider.destroy());
+  provider.shares = Array.from({ length: 8 }, (_, i) => toBeHex(i + 1, 20));
+  const budget = new AbortController();
+  const { logger, lines } = recordedLog();
+  const read = createFusionReader(manifest, provider, { pin: basePin, logger, now: () => 200_000,
+    images: async () => { budget.abort(); return none(); } });
+  const result = await read(budget.signal, "metrics");
+  assert.equal(result.kind, "ok");
+  assert.equal(result.value.enumeration, "partial");
+  assert.deepEqual(lines, []);
+});
+
+test("a fusion read that fails answers RPC_UNAVAILABLE and logs its cause", async t => {
+  const provider = new class extends RegistryProvider {
+    override async getNetwork(): Promise<Network> { throw new Error("connection refused"); }
+  }();
+  t.after(() => provider.destroy());
+  const { logger, lines } = recordedLog();
+  assert.deepEqual(await createFusionReader(manifest, provider, { pin: basePin, logger })(), err({ code: "RPC_UNAVAILABLE" }));
+  assert.equal(lines.length, 1);
+  assert.deepEqual([lines[0].level, lines[0].event, lines[0].factory], ["warn", "catalog.fusion.failed", factoryAddress]);
+  assert.match(JSON.stringify(lines[0].error), /connection refused/);
 });
 
 test("deposit Newest leads with BASK096, preserves accepted pages and signals the next registration", async t => {

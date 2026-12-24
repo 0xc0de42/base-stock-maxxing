@@ -5,6 +5,7 @@ import { addressSchema, err, hashSchema, none, ok, some, type Option, type Resul
 import type { Logger } from "../config/logger";
 import type { FusionReadError } from "./fusion";
 import { registryStore, type RegistryStorage } from "./registryStore";
+import type { InvalidRpcData } from "./rpcValues";
 
 const RANGE = 2_000;
 const RANGE_LIMIT = 64;
@@ -48,7 +49,7 @@ interface RegistrySource<T> {
   factory: string;
   deploymentBlock: number;
   topic: string;
-  decode: (log: RegistryLog) => T;
+  decode: (log: RegistryLog) => Result<T, InvalidRpcData>;
   logger: Logger;
   storage?: RegistryStorage;
 }
@@ -87,20 +88,25 @@ export function createRegistry<T>(
         if (!isDeepStrictEqual(previous.log, log)) return err({ code: "RPC_INVALID_DATA" });
         continue;
       }
+      let decoded: Result<T, InvalidRpcData>;
       try {
-        staged.set(id, {
-          log,
-          entry: {
-            id,
-            blockNumber: log.blockNumber,
-            transactionIndex: log.transactionIndex,
-            logIndex: log.index,
-            value: decode(log),
-          },
-        });
-      } catch {
+        decoded = decode(log);
+      } catch (error) {
+        // ethers throws on event data that doesn't match the ABI.
+        logger.warn("catalog.fusion.failed", { factory, error });
         return err({ code: "RPC_INVALID_DATA" });
       }
+      if (decoded.kind === "error") return decoded;
+      staged.set(id, {
+        log,
+        entry: {
+          id,
+          blockNumber: log.blockNumber,
+          transactionIndex: log.transactionIndex,
+          logIndex: log.index,
+          value: decoded.value,
+        },
+      });
     }
     return ok({ staged, observed });
   }
@@ -210,7 +216,8 @@ export function createRegistry<T>(
         entries: [...registrations.values()].sort(newestRegistration),
         enumeration: start > head.number ? "complete" : "partial",
       });
-    } catch {
+    } catch (error) {
+      logger.warn("catalog.fusion.failed", { factory, error });
       return err({ code: "RPC_UNAVAILABLE" });
     }
   };

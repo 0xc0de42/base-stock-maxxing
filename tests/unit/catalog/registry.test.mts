@@ -7,7 +7,7 @@ import { parseEnv } from "node:util";
 import { DatabaseSync } from "node:sqlite";
 import assert from "node:assert/strict";
 import { toBeHex, type AbstractProvider, type Log } from "ethers";
-import { assetDestinationQuery, err, none, ok, some } from "@fusion/catalog-contracts";
+import { assetDestinationQuery, err, none, ok, some, type Result } from "@fusion/catalog-contracts";
 import { testDouble } from "../../helpers/test-double.cts";
 import { recordedLog, silentLogger } from "../../helpers/log.mts";
 import { loadBackendEnv } from "../../../backend/src/config/env.js";
@@ -50,7 +50,7 @@ function chain(emitter = factory, logger = silentLogger) {
     },
   });
   const reader = (storage?: { file: string; chainId: number }, decode = (data: string) => data) =>
-    createRegistry(provider, { factory: emitter, deploymentBlock: 10, topic, decode: log => decode(log.data), logger, storage });
+    createRegistry(provider, { factory: emitter, deploymentBlock: 10, topic, decode: log => ok(decode(log.data)), logger, storage });
   return { reader, ranges, forks, hash, header, bad, fail: (value: boolean) => { failing = value; } };
 }
 
@@ -130,7 +130,7 @@ test("registry subdivides saturated ranges and returns every registration above 
         index, transactionIndex: 0, transactionHash: topic, blockHash: c.hash(fromBlock), removed: false,
       }));
     },
-  }), { factory, deploymentBlock: 10, topic, decode: log => log.blockNumber, logger: silentLogger });
+  }), { factory, deploymentBlock: 10, topic, decode: log => ok(log.blockNumber), logger: silentLogger });
   const result = await read(c.header(12));
   assert.equal(result.kind, "ok");
   assert.equal(result.value.enumeration, "complete");
@@ -153,6 +153,26 @@ test("registry rewinds to a surviving checkpoint and rejects stale interior logs
   assert.deepEqual(result.kind === "ok" && result.value.entries.map(e => e.value), [c.hash(15), c.hash(12), c.hash(10)]);
 });
 
+test("a registration event that doesn't decode stops the scan before its window is saved, and a thrown cause is logged", async () => {
+  const { logger, lines } = recordedLog();
+  const header = { number: 10, hash: topic, timestamp: 100 };
+  let decode = (): Result<string, { code: "RPC_INVALID_DATA" }> => err({ code: "RPC_INVALID_DATA" });
+  const read = createRegistry(testDouble<AbstractProvider>({
+    async getBlock() { return header; },
+    async getLogs() { return [testDouble<Log>({ address: factory, topics: [topic], blockNumber: 10, index: 0,
+      transactionIndex: 0, transactionHash: topic, blockHash: topic, removed: false, data: "0x" })]; },
+  }), { factory, deploymentBlock: 10, topic, decode: () => decode(), logger });
+  assert.deepEqual(await read(header), err({ code: "RPC_INVALID_DATA" }));
+  assert.deepEqual(lines, []);
+  decode = () => { throw new Error("data out-of-bounds"); };
+  assert.deepEqual(await read(header), err({ code: "RPC_INVALID_DATA" }));
+  assert.deepEqual(lines.map(causes), [["warn", "catalog.fusion.failed", "data out-of-bounds"]]);
+  decode = () => ok(factory);
+  const valid = await read(header);
+  assert.equal(valid.kind, "ok");
+  assert.deepEqual(valid.value.entries.map(entry => entry.value), [factory]);
+});
+
 test("registry rejects malformed transaction positions without advancing the checkpoint", async () => {
   const header = { number: 10, hash: topic, timestamp: 100 };
   let transactionIndex = -1;
@@ -160,7 +180,7 @@ test("registry rejects malformed transaction positions without advancing the che
     async getBlock() { return header; },
     async getLogs() { return [testDouble<Log>({ address: factory, topics: [topic], blockNumber: 10, index: 0,
       transactionIndex, transactionHash: topic, blockHash: topic, removed: false, data: "0x" })]; },
-  }), { factory, deploymentBlock: 10, topic, decode: () => factory, logger: silentLogger });
+  }), { factory, deploymentBlock: 10, topic, decode: () => ok(factory), logger: silentLogger });
   for (const invalid of [-1, 0.2, Number.MAX_SAFE_INTEGER + 1]) {
     transactionIndex = invalid;
     assert.deepEqual(await read(header), { kind: "error", error: { code: "RPC_INVALID_DATA" } });
@@ -202,8 +222,8 @@ test("pending valuation preserves verified identity, skips invalid bindings and 
   let calls = 0;
   const verify = async (address: string) => {
     calls++;
-    if (address === factory) throw new Error("No registration");
-    return { address, creator: factory, name: "Pending", symbol: "P" };
+    if (address === factory) return err({ code: "RPC_INVALID_DATA" as const });
+    return ok({ address, creator: factory, name: "Pending", symbol: "P" });
   };
   const result = await read(entries, execution, verify);
   assert.equal(result.partial, true);
@@ -266,7 +286,7 @@ test("incremental partial valuation retains earlier canonical rows with original
   const tokens = [toBeHex(7, 20), toBeHex(8, 20)];
   const image = { kind: "some" as const, value: "https://example.test/registered.png" };
   const identity = await identities(tokens.map((value, i) => ({ id: String(i), blockNumber: 10, transactionIndex: i, logIndex: i, createdAtMs: none<number>(), value })), execution,
-    async address => ({ address, name: "Basket", symbol: "B", creator: factory, image: address === tokens[1] ? image : none<string>() }));
+    async address => ok({ address, name: "Basket", symbol: "B", creator: factory, image: address === tokens[1] ? image : none<string>() }));
   let time = 1_000, pass = 0;
   const read = publicRegistry(async (_signal, phase) => {
     if (phase === "registry") return ok({ rows: identity.rows, execution, enumeration: "complete", fetchedAtMs: time });
@@ -469,7 +489,7 @@ test("a registration that can't be verified stays pending and logs one line per 
   let failing = true;
   const verify = async (address: string) => {
     if (failing && address !== entries[0].value) throw new Error("identity read failed");
-    return { address, creator: factory, name: "Pending", symbol: "P" };
+    return ok({ address, creator: factory, name: "Pending", symbol: "P" });
   };
   assert.deepEqual([(await read(entries, execution, verify)).rows.length, lines.map(causes), lines[0].count],
     [1, [["warn", "catalog.identity.unverified", "identity read failed"]], 2]);

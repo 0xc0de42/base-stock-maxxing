@@ -39,7 +39,21 @@
   "cases": [
     {
       "file": "aggregation.test",
+      "name": "a deposit vault that can't be read or valued leaves the answer partial and logs why, once per pass",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "aggregation.test",
       "name": "a final wave interrupted mid-read gets a fresh deposit valuation budget",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "aggregation.test",
+      "name": "a fusion read that fails answers RPC_UNAVAILABLE and logs its cause",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -54,6 +68,13 @@
     {
       "file": "aggregation.test",
       "name": "a partial stock response keeps fresh fields, ages missing marks and expires old values in load V2",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "aggregation.test",
+      "name": "an exhausted valuation budget is not logged as a failure",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1509,6 +1530,13 @@
     },
     {
       "file": "native-aggregation.test",
+      "name": "a native vault with a wrong binding is logged with its factory, and a failed read with its cause",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "native-aggregation.test",
       "name": "bundle default factory ordering stays explicit and an embedded index cannot hide a malformed sibling",
       "nesting": 0,
       "skip": false,
@@ -1734,6 +1762,13 @@
     {
       "file": "registry.test",
       "name": "a provider that rejects makes an exact lookup unavailable and logs its cause",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "registry.test",
+      "name": "a registration event that doesn't decode stops the scan before its window is saved, and a thrown cause is logged",
       "nesting": 0,
       "skip": false,
       "todo": false

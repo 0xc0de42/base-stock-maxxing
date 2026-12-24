@@ -1,9 +1,18 @@
 import { isDeepStrictEqual } from "node:util";
-import { assetRowSchema, none, ok, some, type AssetRow, type ExecutionContext } from "@fusion/catalog-contracts";
+import {
+  assetRowSchema,
+  none,
+  ok,
+  some,
+  type AssetRow,
+  type ExecutionContext,
+  type Result,
+} from "@fusion/catalog-contracts";
 import { withinDeadline } from "../deadline";
 import { missing, qualifyFreshness } from "./normalize";
 import type { FusionCollection, FusionRead } from "./fusion";
 import type { Registration, RegistrationPosition } from "./registry";
+import type { InvalidRpcData } from "./rpcValues";
 import { BASE_CHAIN_ID } from "../config/constants";
 import type { Logger } from "../config/logger";
 
@@ -40,7 +49,7 @@ export function createIdentityReader<T>(deploymentId: string, logger: Logger) {
   return async (
     entries: Registration<T>[],
     execution: ExecutionContext,
-    verify: (item: T) => Promise<VerifiedShare>,
+    verify: (item: T) => Promise<Result<VerifiedShare, InvalidRpcData>>,
     signal?: AbortSignal,
   ) => {
     const live = new Set(entries.map((entry) => entry.id));
@@ -52,7 +61,12 @@ export function createIdentityReader<T>(deploymentId: string, logger: Logger) {
         for (const entry of todo) {
           if (signal?.aborted) return;
           try {
-            const info = await verify(entry.value);
+            const verified = await verify(entry.value);
+            if (verified.kind === "error") {
+              unverified.push(verified.error);
+              continue;
+            }
+            const info = verified.value;
             const row = assetRowSchema.safeParse({
               identity: { address: info.address, chainId: BASE_CHAIN_ID },
               execution,

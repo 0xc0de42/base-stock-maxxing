@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { Block, Interface, JsonRpcProvider, Log, Network, encodeBytes32String, formatUnits, id, toBeHex, ZeroAddress, type BlockTag, type TransactionRequest } from "ethers";
 import { NATIVE_FACTORY_ABI, NATIVE_VAULT_ABI, EXECUTOR_ABI } from "../../../packages/fusion-read/src/nativeAbi.ts";
 import { basePin } from "../../helpers/backend-settings.mts";
-import { silentLogger } from "../../helpers/log.mts";
+import { recordedLog, silentLogger } from "../../helpers/log.mts";
 import { decodeReadDeployments, loadReadDeployments, type NativeDeployment } from "../../../backend/src/assets/deployment.ts";
 import { createNativeFusionReader, projectNative } from "../../../backend/src/assets/native.ts";
 import { createAssetCollection } from "../../../backend/src/assets/collection.ts";
@@ -103,6 +103,25 @@ test("invalid registry rows are omitted and cyclic/unpriced backing is partial w
       provider[mode] = false;
     }
   } finally { provider.destroy(); }
+});
+test("a native vault with a wrong binding is logged with its factory, and a failed read with its cause", async t => {
+  const provider = new NativeProvider();
+  t.after(() => provider.destroy());
+  // Price the share's own pool, so the binding is the only failure in the pass.
+  provider.spotSqrtPriceX96 = 2n ** 64n;
+  const { logger, lines } = recordedLog();
+  const read = createNativeFusionReader(manifest, provider, { logger });
+  assert.equal((await read()).kind, "ok");
+  assert.equal(lines.length, 0);
+  provider.wrongVault = true;
+  const partial = await read();
+  assert.equal(partial.kind, "ok");
+  assert.equal(partial.value.enumeration, "partial");
+  assert.deepEqual(lines, [{ level: "warn", event: "catalog.fusion.partial", factory, count: 1, vault, error: "{ code: 'RPC_INVALID_DATA' }" }]);
+  provider.getNetwork = async () => { throw new Error("connection refused"); };
+  assert.deepEqual(await read(), { kind: "error", error: { code: "RPC_UNAVAILABLE" } });
+  assert.deepEqual([lines[1].level, lines[1].event, lines[1].factory], ["warn", "catalog.fusion.failed", factory]);
+  assert.match(JSON.stringify(lines[1].error), /connection refused/);
 });
 test("native spot supply uses total token supply and retains distinct backing NAV", () => {
   const row = projectNative({ address: token, creator: token, name: "N", symbol: "N", supply: 2n * 10n ** 18n, totalSupply: 100n * 10n ** 18n,

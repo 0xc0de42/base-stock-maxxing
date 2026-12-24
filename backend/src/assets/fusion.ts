@@ -7,7 +7,8 @@ import { pinnedBlock } from "./indexedFork";
 import { createIdentityReader, registeredRows } from "./registration";
 import { createRegistry, type RegistrationPosition, type RegistrationPositions } from "./registry";
 import type { RegistryStorage } from "./registryStore";
-import { Contract, Interface, JsonRpcProvider, FetchRequest, formatUnits, isAddress, isError } from "ethers";
+import { Contract, Interface, JsonRpcProvider, FetchRequest, formatUnits, isError } from "ethers";
+import { z } from "zod";
 import {
   assetRowSchema,
   err,
@@ -36,6 +37,7 @@ import type { Address, BlockRef } from "../../../packages/fusion-read/src/types"
 import { depositFactories, type DepositDeployment } from "./deployment";
 import { createImageReader, type ImageRead } from "./images";
 import { missing } from "./normalize";
+import { decodeRpc, rpcAddress, rpcText, rpcUint, sameAddress, type InvalidRpcData } from "./rpcValues";
 export interface FusionReadError {
   code:
     | "RPC_UNAVAILABLE"
@@ -61,18 +63,9 @@ export type FusionRead = (
   phase?: "registry" | "metrics",
   priority?: readonly string[],
 ) => Promise<Result<FusionCollection, FusionReadError>>;
-const address = (input: unknown): Address => {
-  if (typeof input !== "string" || !isAddress(input)) throw new Error("Invalid RPC address");
-  return input as Address;
-};
-const uint = (input: unknown): bigint => {
-  if (typeof input !== "bigint" || input < 0n || input >= 2n ** 256n) throw new Error("Invalid RPC quantity");
-  return input;
-};
-const text = (input: unknown, max: number): string => {
-  if (typeof input !== "string" || !input.length || input.length > max) throw new Error("Invalid RPC text");
-  return input;
-};
+const launchSchema = z.object({ token: rpcAddress, vault: rpcAddress, creator: rpcAddress });
+const namesSchema = z.object({ name: rpcText(256), symbol: rpcText(64) });
+const vaultSchema = namesSchema.extend({ creator: rpcAddress, assets: z.array(rpcAddress).min(1).max(10) });
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 export interface Backing {
   precise?: Fraction;
@@ -201,6 +194,8 @@ const abis = {
 } satisfies Record<DepositDeployment["executionVersion"], { factory: string[]; vault: string[] }>;
 
 type MarketSnapshot = VaultSpot & { symbol: string; creator: Address; image: AssetRow["metadata"]["image"] };
+/** An exhausted budget is routine: the vault gets a turn in a later pass. */
+type MarketError = InvalidRpcData | { code: "BUDGET_EXHAUSTED" };
 /** Only the serialized nested reader retains completed reads across partial scans. */
 export type SpotCache = Map<string, { hash: string; rows: Map<string, MarketSnapshot> }>;
 
@@ -304,7 +299,8 @@ export function createFusionReader(
         checkpoint: block,
         fetchedAtMs: now(),
       });
-    } catch {
+    } catch (error) {
+      logger.warn("catalog.fusion.failed", { factory: manifest.contracts.factory, error });
       return err({ code: "RPC_UNAVAILABLE" });
     }
   };
@@ -326,15 +322,18 @@ function createFactoryReader(
   const { vault: vaultAbi, factory: factoryAbi } = abis[manifest.executionVersion];
   const factoryInterface = new Interface(factoryAbi);
   const event = factoryInterface.getEvent("PortfolioCreated");
+  // defect: the ABIs are constants in this repository, and each factory ABI declares this event
   if (!event) throw new Error("PortfolioCreated is missing from the factory ABI");
   const scan = createRegistry(provider, {
     factory: manifest.contracts.factory,
     deploymentBlock: manifest.deploymentBlock,
     topic: event.topicHash,
     decode: (log) => {
-      const parsed = factoryInterface.parseLog(log);
-      if (!parsed || !same(address(parsed.args.token), address(parsed.args.vault))) throw new Error("Invalid share");
-      return { vault: address(parsed.args.vault), creator: address(parsed.args.creator) };
+      const args = factoryInterface.parseLog(log)?.args;
+      const launch = decodeRpc(launchSchema, { token: args?.token, vault: args?.vault, creator: args?.creator });
+      if (launch.kind === "error") return launch;
+      const { token, vault, creator } = launch.value;
+      return same(token, vault) ? ok({ vault, creator }) : err({ code: "RPC_INVALID_DATA" });
     },
     logger,
     storage,
@@ -344,7 +343,10 @@ function createFactoryReader(
     vault
       .metadataURI(at)
       .then((uri: unknown) => images(uri))
-      .catch(() => none<string>());
+      .catch((error: unknown) => {
+        logger.debug("catalog.image.failed", { vault: vault.target, error });
+        return none<string>();
+      });
   let lastValuationVault: string | undefined;
   return async (
     block: BlockRef,
@@ -353,9 +355,6 @@ function createFactoryReader(
     phase?: "registry" | "metrics",
     priority?: readonly string[],
   ): Promise<Result<FusionCollection, FusionReadError>> => {
-    const checkBudget = () => {
-      if (signal.aborted) throw new Error("Registry read budget exhausted");
-    };
     try {
       if (block.number < manifest.deploymentBlock) return err({ code: "RPC_INVALID_DATA" });
       const at = { blockTag: block.number };
@@ -373,9 +372,9 @@ function createFactoryReader(
         if (
           model !== manifest.issuanceModel ||
           version !== BigInt(manifest.executionVersion) ||
-          !same(address(implementation), manifest.contracts.implementation) ||
-          !same(address(settlement), manifest.settlementToken) ||
-          !same(address(executor), manifest.contracts.executor)
+          !sameAddress(implementation, manifest.contracts.implementation) ||
+          !sameAddress(settlement, manifest.settlementToken) ||
+          !sameAddress(executor, manifest.contracts.executor)
         )
           return err({ code: "RPC_INVALID_DATA" });
       }
@@ -403,14 +402,15 @@ function createFactoryReader(
               ]);
             if (
               registered !== true ||
-              !same(address(mapped), share) ||
-              !same(address(ownFactory), manifest.contracts.factory) ||
-              !same(address(owner), creator) ||
-              !same(address(ownExecutor), manifest.contracts.executor) ||
-              !same(address(ownSettlement), manifest.settlementToken)
+              !sameAddress(mapped, share) ||
+              !sameAddress(ownFactory, manifest.contracts.factory) ||
+              !sameAddress(owner, creator) ||
+              !sameAddress(ownExecutor, manifest.contracts.executor) ||
+              !sameAddress(ownSettlement, manifest.settlementToken)
             )
-              throw new Error("Invalid index registration");
-            return { address: share, creator, image, name: text(name, 256), symbol: text(symbol, 64) };
+              return err({ code: "RPC_INVALID_DATA" });
+            const names = decodeRpc(namesSchema, { name, symbol });
+            return names.kind === "error" ? names : ok({ ...names.value, address: share, creator, image });
           },
           signal,
         );
@@ -427,18 +427,23 @@ function createFactoryReader(
       const markets = new Map<string, MarketSnapshot>();
       const previous = snapshots?.get(manifest.contracts.factory);
       const creators = new Map(scanned.value.entries.map((e) => [e.value.vault.toLowerCase(), e.value.creator]));
-      const optionalUint = async (read: Promise<unknown>) => {
+      const unread: { vault: string; error: unknown }[] = [];
+      // Unknown quantities must never turn into zero collateral.
+      const optionalUint = async (vault: string, read: Promise<unknown>) => {
         try {
-          return uint(await read);
-        } catch {
-          return undefined;
-        } // Unknown quantities must never turn into zero collateral.
+          const quantity = decodeRpc(rpcUint, await read);
+          if (quantity.kind === "ok") return quantity.value;
+          unread.push({ vault, error: quantity.error });
+        } catch (error) {
+          unread.push({ vault, error });
+        }
+        return undefined;
       };
       // Fee-vault routes belong to the executor and may recur across hundreds of vaults.
       // Cache only within this factory and canonical head. Legacy routes are vault-specific.
       const prices = new Map<string, Promise<Fraction | undefined>>();
       const readPrice = async (asset: Address, vault: Contract): Promise<Fraction | undefined> => {
-        const quote = address(manifest.settlementToken);
+        const quote = manifest.settlementToken;
         const route = feeVault
           ? await readVaultRoute(provider, manifest.contracts.factory, manifest.contracts.executor, quote, asset, block)
           : decodeExecutionRoute(await vault.executionRoute(asset, at));
@@ -452,13 +457,10 @@ function createFactoryReader(
         if (ratio && ratio.numerator > 0n && ratio.denominator > 0n)
           return { n: ratio.denominator, d: ratio.numerator };
       };
-      const readMarket = async (key: string) => {
-        checkBudget();
+      const readMarket = async (key: string): Promise<Result<MarketSnapshot, MarketError>> => {
+        if (signal.aborted) return err({ code: "BUDGET_EXHAUSTED" });
         const cached = previous?.hash === block.hash ? previous.rows.get(key) : undefined;
-        if (cached && same(cached.creator, creators.get(key) ?? "")) {
-          markets.set(key, cached);
-          return;
-        }
+        if (cached && same(cached.creator, creators.get(key) ?? "")) return ok(cached);
         const vault = new Contract(key, vaultAbi, provider);
         const [registered, mapped, name, symbol, creator, supply, assets, ownFactory, ownExecutor, ownSettlement] =
           await Promise.all([
@@ -467,31 +469,30 @@ function createFactoryReader(
             vault.name(at),
             vault.symbol(at),
             vault.creator(at),
-            optionalUint(vault.totalSupply(at)),
+            optionalUint(key, vault.totalSupply(at)),
             vault.constituents(at),
             vault.factory(at),
             vault.executor(at),
             vault.settlementToken(at),
           ]);
+        const decoded = decodeRpc(vaultSchema, { name, symbol, creator, assets });
+        if (decoded.kind === "error") return decoded;
+        const { assets: constituents, ...identity } = decoded.value;
         if (
           registered !== true ||
-          !same(address(mapped), key) ||
-          !same(address(creator), creators.get(key) ?? "") ||
-          !same(address(ownFactory), manifest.contracts.factory) ||
-          !same(address(ownExecutor), manifest.contracts.executor) ||
-          !same(address(ownSettlement), manifest.settlementToken) ||
-          !Array.isArray(assets) ||
-          !assets.length ||
-          assets.length > 10 ||
-          new Set(assets.map((a) => address(a).toLowerCase())).size !== assets.length
+          !sameAddress(mapped, key) ||
+          !same(identity.creator, creators.get(key) ?? "") ||
+          !sameAddress(ownFactory, manifest.contracts.factory) ||
+          !sameAddress(ownExecutor, manifest.contracts.executor) ||
+          !sameAddress(ownSettlement, manifest.settlementToken) ||
+          new Set(constituents.map((asset) => asset.toLowerCase())).size !== constituents.length
         )
-          throw new Error("Invalid portfolio wiring");
+          return err({ code: "RPC_INVALID_DATA" });
         const positions: VaultSpot["positions"] = [];
-        for (const raw of assets) {
-          checkBudget();
-          const asset = address(raw);
+        for (const asset of constituents) {
+          if (signal.aborted) return err({ code: "BUDGET_EXHAUSTED" });
           const [quantity, child] = await Promise.all([
-            optionalUint(vault.collateralBalance(asset, at)),
+            optionalUint(key, vault.collateralBalance(asset, at)),
             same(asset, manifest.settlementToken) ? false : factory.isVault(asset, at),
           ]);
           if (same(asset, manifest.settlementToken)) {
@@ -512,8 +513,8 @@ function createFactoryReader(
                 if (feeVault) prices.set(asset, pending);
                 const price = await pending;
                 if (price) value = scale(price, quantity, 1n);
-              } catch {
-                value = undefined;
+              } catch (error) {
+                unread.push({ vault: key, error });
               }
             }
             positions.push({ kind: "token", address: asset, quantity, value });
@@ -523,9 +524,9 @@ function createFactoryReader(
           legs = positions.length;
         if (feeVault) {
           const [cash, level, count] = await Promise.all([
-            optionalUint(vault.cashBalance(at)),
-            optionalUint(vault.nestingDepth(at)),
-            optionalUint(vault.executionLegCount(at)),
+            optionalUint(key, vault.cashBalance(at)),
+            optionalUint(key, vault.nestingDepth(at)),
+            optionalUint(key, vault.executionLegCount(at)),
           ]);
           depth = Number(level);
           legs = Number(count);
@@ -538,17 +539,7 @@ function createFactoryReader(
             });
         }
         const image = await withinTimeout(readImage(vault, at), 250, none<string>(), signal);
-        markets.set(key, {
-          address: key,
-          creator: address(creator),
-          name: text(name, 256),
-          symbol: text(symbol, 64),
-          image,
-          supply,
-          positions,
-          depth,
-          legs,
-        });
+        return ok({ ...identity, address: key, image, supply, positions, depth, legs });
       };
       const rows: AssetRow[] = [];
       // New launches prepend to the registry. Resume by address so they cannot
@@ -578,8 +569,13 @@ function createFactoryReader(
             }
             const vault = queue[started++];
             try {
-              await readMarket(vault);
-            } catch {
+              const market = await readMarket(vault);
+              if (market.kind === "ok") markets.set(vault, market.value);
+              else if (market.error.code !== "BUDGET_EXHAUSTED") unread.push({ vault, error: market.error });
+            } catch (error) {
+              unread.push({ vault, error });
+            }
+            if (!markets.has(vault)) {
               enumeration = "partial";
               if (signal.aborted) return;
             }
@@ -587,6 +583,12 @@ function createFactoryReader(
           }
         }),
       );
+      if (unread.length)
+        logger.warn("catalog.fusion.partial", {
+          factory: manifest.contracts.factory,
+          count: unread.length,
+          ...unread[0],
+        });
       const baskets = new Map<string, { name: string; basket: BasketSnapshot }>();
       const direct: Fraction[] = [];
       const valuations = new Map<string, Fraction>();
@@ -638,6 +640,7 @@ function createFactoryReader(
         checkpoint: block,
       });
     } catch (error) {
+      logger.warn("catalog.fusion.failed", { factory: manifest.contracts.factory, error });
       const invalid =
         error instanceof TypeError ||
         error instanceof SyntaxError ||

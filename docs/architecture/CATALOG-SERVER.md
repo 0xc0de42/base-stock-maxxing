@@ -98,6 +98,9 @@ the cause is logged:
 | `catalog.origin.failed` | The check that the RPC still serves the same fork | Every source is unavailable until a check passes |
 | `catalog.validation.failed` | The check that cached rows belong to canonical blocks | The rows count as not verified |
 | `catalog.approved.failed` | The read of approved Clanker assets | Those assets are left out |
+| `catalog.fusion.failed` | The read of a factory's registry or indexes | The Fusion source is stale or unavailable. If only an earlier factory failed, its indexes are left out |
+| `catalog.fusion.partial` | One or more index reads or prices in a valuation, with a `count` and the first `vault` and error | An index that can't be read is left out. One without a quantity or price has a partial value |
+| `catalog.image.failed` (`debug`) | The read of an index's image | The index has no image |
 | `catalog.identity.unverified` | One or more registered indexes, with a `count` and the first error | They stay pending until a later read |
 | `catalog.rows.invalid` | One or more provider rows, with a `count` and the first error | They are left out, and the source reports invalid data |
 | `catalog.source.failed` | A source, through a defect | That source is unavailable |
