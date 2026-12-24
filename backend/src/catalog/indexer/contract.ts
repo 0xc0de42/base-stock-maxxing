@@ -37,10 +37,11 @@ export type IndexError =
         | "CONFLICTING_EVENT"
         | "NO_LAUNCH"
         | "INDEXING"
-        | "INCOMPLETE_RECEIPTS"
-        | "UNEXPECTED";
+        | "INCOMPLETE_RECEIPTS";
     }
-  | { code: "RANGE_LIMIT"; limit: Option<number> };
+  | { code: "RANGE_LIMIT"; limit: Option<number> }
+  /** A defect in a background job, with what it threw. */
+  | { code: "UNEXPECTED"; cause: unknown };
 export type IndexResult<T> = Result<T, IndexError>;
 /** A launch listed even when it lies below the index start block. The transaction names the
  * receipt that must prove it; the approval itself is never evidence of a launch. */

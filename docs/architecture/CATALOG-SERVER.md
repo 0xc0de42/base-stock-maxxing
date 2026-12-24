@@ -103,6 +103,10 @@ the cause is logged:
 | `catalog.source.failed` | A source, through a defect | That source is unavailable |
 | `catalog.registry.warm.failed` | The background registry read, through a defect | The next read stays scheduled |
 
+The launch index's background jobs log `catalog.index.retry` with a `code` and the job as `source`: `history`,
+`approved`, `pairs`, `priority` or `routes`. The code `UNEXPECTED` is a defect in that job: its line also has the
+`error`, and the job runs again later. The same code from the same job is logged at most once a minute.
+
 ## Read-only POST /api/rpc
 
 Next sends allowlisted JSON-RPC 2.0 reads and simulations to the configured

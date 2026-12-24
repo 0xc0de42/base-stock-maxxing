@@ -55,7 +55,8 @@ export async function startIndexedCatalog(
     const now = Date.now();
     if ((errors.get(key) ?? 0) > now) return;
     errors.set(key, now + 60_000);
-    logger.warn("catalog.index.retry", { code: error.code, source });
+    const cause = error.code === "UNEXPECTED" ? { error: error.cause } : {};
+    logger.warn("catalog.index.retry", { code: error.code, source, ...cause });
   }
   const worker = startClankerWorker(index, rpc, (error) => report(error, "history"), maintenance);
   const ingestion = startApprovedIngestion(index, rpc, approved, (error) => report(error, "approved"), maintenance);
@@ -108,8 +109,8 @@ export async function startIndexedCatalog(
             if (!ran) schedule(5_000);
           })
         : refresh()
-    ).catch(() => {
-      report({ code: "UNEXPECTED" });
+    ).catch((cause: unknown) => {
+      report({ code: "UNEXPECTED", cause });
       schedule(30_000);
     });
   }

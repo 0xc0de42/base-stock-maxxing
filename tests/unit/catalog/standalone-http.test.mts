@@ -2,6 +2,7 @@ import { createCatalogClient } from "../../../frontend/src/fusion/catalog/snapsh
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { once } from "node:events";
+import { setImmediate } from "node:timers/promises";
 import { createCatalogServer } from "../../../backend/src/http/server.ts";
 import { createCatalogHandler, createCatalogService } from "../../../backend/src/catalog/service.ts";
 import { createCatalogProxy } from "../../../frontend/src/fusion/catalog/backend-proxy.ts";
@@ -91,6 +92,32 @@ test("an active index without a verifier reports disabled registration separatel
   const address = "0x" + "1".repeat(40);
   assert.deepEqual(await runtime.check({ chainId: 31337, factory: address, executor: address, token: address }),
     { status: "unavailable", reason: "REGISTRATION_DISABLED" });
+});
+
+test("each index job logs the cause of a defect and runs again", async t => {
+  const { startIndexedCatalog } = await import("../../../backend/src/catalog/runtime.ts");
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"] });
+  const { logger, lines } = recordedLog();
+  const defect = new Error("broken job");
+  let runs = 0;
+  const maintenance = { track() {}, async tryRun(): Promise<boolean> { runs++; throw defect; } };
+  const runtime = await startIndexedCatalog(backendSettings({ CLANKER_INDEX_FILE: ":memory:" }), basePin, logger, { from: none(), maintenance });
+  assert.ok(runtime);
+  t.after(() => runtime.stop());
+  async function advance(ms: number) {
+    t.mock.timers.tick(ms);
+    await setImmediate();
+  }
+  // With maintenance, the last job starts after 25 seconds. A job runs again 30 seconds after a defect.
+  await advance(25_000);
+  const error = { name: "Error", message: "broken job", stack: defect.stack };
+  const line = (source: string) => ({ level: "warn", event: "catalog.index.retry", code: "UNEXPECTED", source, error });
+  assert.deepEqual(new Set(lines), new Set(["approved", "pairs", "history", "priority"].map(line)));
+  assert.equal(runs, 4);
+  await advance(30_000);
+  assert.equal(runs, 8);
+  // A job that keeps failing logs at most once a minute.
+  assert.equal(lines.length, 4);
 });
 
 test("an unexpected error answers a generic 500 and logs its cause", async t => {

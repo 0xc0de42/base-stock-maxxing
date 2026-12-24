@@ -68,6 +68,19 @@ test("the sweep prioritizes exact then visible indexed launches and skips unveri
   assert.deepEqual(f.errors, []);
 });
 
+test("a defect during a sweep is reported with its cause, and the next sweep runs", async t => {
+  const f = fixture(t, 1);
+  const cause = new Error("broken probe");
+  const { probe } = f.reads;
+  f.reads.probe = async () => { throw cause; };
+  await f.tick();
+  assert.deepEqual(f.errors, [{ code: "UNEXPECTED", cause }]);
+  f.reads.probe = probe;
+  await f.tick();
+  assert.deepEqual(f.candidates().addresses, [token(1)]);
+  assert.equal(f.errors.length, 1);
+});
+
 test("only successful probes are promoted, transient retries back off and expire", async t => {
   const f = fixture(t, 3);
   f.reads.probe = async entry => {

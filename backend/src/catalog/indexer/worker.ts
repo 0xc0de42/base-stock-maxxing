@@ -150,8 +150,8 @@ export function startClankerWorker(
             if (!ran) schedule(3_000);
           })
         : tick()
-    ).catch(() => {
-      onError({ code: "UNEXPECTED" });
+    ).catch((cause: unknown) => {
+      onError({ code: "UNEXPECTED", cause });
       schedule(30_000);
     });
   }

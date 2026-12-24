@@ -300,9 +300,9 @@ export function startRouteSweep(
     timer = setTimeout(
       () => {
         active = (maintenance ? maintenance.tryRun(tick).then(() => undefined) : tick())
-          .catch(() => {
+          .catch((cause: unknown) => {
             reset();
-            report({ code: "UNEXPECTED" });
+            report({ code: "UNEXPECTED", cause });
           })
           .finally(schedule);
       },

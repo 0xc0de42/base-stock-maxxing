@@ -1908,6 +1908,13 @@
     },
     {
       "file": "route-sweep.test",
+      "name": "a defect during a sweep is reported with its cause, and the next sweep runs",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "route-sweep.test",
       "name": "a new block on every turn neither starves other launches nor discards a slow approved check",
       "nesting": 0,
       "skip": false,
@@ -2007,6 +2014,13 @@
     {
       "file": "standalone-http.test",
       "name": "an unexpected error answers a generic 500 and logs its cause",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "standalone-http.test",
+      "name": "each index job logs the cause of a defect and runs again",
       "nesting": 0,
       "skip": false,
       "todo": false

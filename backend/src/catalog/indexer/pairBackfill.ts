@@ -80,8 +80,8 @@ export function startPairBackfill(
     if (!ran) schedule(spacing);
   }
   function run() {
-    active = turn().catch(() => {
-      onError({ code: "UNEXPECTED" });
+    active = turn().catch((cause: unknown) => {
+      onError({ code: "UNEXPECTED", cause });
       schedule(30_000);
     });
   }

@@ -87,8 +87,8 @@ export function startApprovedIngestion(
             if (!ran) schedule(3_000);
           })
         : step()
-    ).catch(() => {
-      onError({ code: "UNEXPECTED" });
+    ).catch((cause: unknown) => {
+      onError({ code: "UNEXPECTED", cause });
       schedule(30_000);
     });
   }
