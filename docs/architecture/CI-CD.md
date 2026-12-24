@@ -209,9 +209,12 @@ The required runtime boundary is:
   Host phase records support recovery after an interrupted runner. Anvil and
   its volumes are never restored, reset, or upgraded by an application release.
   Anvil and Caddy restart only through the manual `staging-anvil.yml` workflow.
-- After commit, each release appends one tagged demo batch to the same fork
-  and records its manifest. A failed batch is a workflow warning and never
-  rolls back the release.
+- After commit, a release appends one tagged demo batch to the same fork and
+  records its manifest, but only if contracts or demo code changed since the
+  last completed batch
+  ([rule](LIGHTSAIL-DEPLOYMENT.md#demo-batch-per-release)). The batch is a separate step after the release: a
+  failed batch turns the workflow red and never rolls back the release
+  ([which step failed](LIGHTSAIL-DEPLOYMENT.md#demo-batch-per-release)).
 
 The coordinator checks that the fork generation and pin are unchanged, the
 previous canonical block is still present, and the head has not gone backwards.

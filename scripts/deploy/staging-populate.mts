@@ -1,9 +1,56 @@
 /** Release `populate` phase: append this commit's demo batch to the existing fork after the
  * application is committed. Pure command rendering and outcome parsing; staging-release.mts runs them. */
 import { z } from "zod";
-import { err, ok, type Result } from "../../packages/catalog-contracts/src/result.js";
+import { err, none, ok, some, type Option, type Result } from "../../packages/catalog-contracts/src/result.js";
 import { APP_ORIGIN, COMPOSE_PROJECT, revision, shellQuote as q, type DeployError } from "./staging-policy.mjs";
 import { manifestReportSchema, type ManifestReport } from "../demo/batch/summary.ts";
+
+/** Whether this release needs a batch. Only a successful comparison with a completed batch can skip it. */
+export type BatchDecision =
+  | { kind: "skip"; reason: "DEMO_UNCHANGED"; since: string }
+  | { kind: "run"; reason: "DEMO_CHANGED"; since: string; changedFiles: number; examples: string[] }
+  | { kind: "run"; reason: "NO_COMPLETED_BATCH" }
+  | { kind: "run"; reason: "COMPLETED_BATCH_UNREADABLE"; code: string }
+  | { kind: "run"; reason: "COMMITS_NOT_COMPARABLE"; since: string; code: string };
+
+/**
+ * Prints the commit of the newest completed batch whose end block is still on this fork. Read-only. Journals of
+ * interrupted batches, and of batches the fork no longer contains (for example after a restored backup), do not count.
+ */
+export function completedBatchSource(directory = "/demo/batches", rpc = "http://127.0.0.1:8545"): string {
+  return `const fs = require('node:fs');
+(async () => { try {
+ const directory = ${JSON.stringify(directory)}, completed = [];
+ for (const sha of fs.existsSync(directory) ? fs.readdirSync(directory) : []) {
+  if (!/^[0-9a-f]{40}$/.test(sha)) continue;
+  let journal; try { journal = JSON.parse(fs.readFileSync(directory + '/' + sha + '/batch.json', 'utf8')); } catch { continue; }
+  if (journal?.phase === 'complete' && journal.sha === sha && Number.isSafeInteger(journal.end?.number)) completed.push(journal);
+ }
+ completed.sort((a, b) => b.end.number - a.end.number);
+ let sha = null;
+ for (const journal of completed) {
+  const response = await fetch(${JSON.stringify(rpc)}, { method: 'POST', headers: {'content-type':'application/json'}, redirect: 'error', signal: AbortSignal.timeout(15000),
+   body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_getBlockByNumber', params: ['0x' + journal.end.number.toString(16), false] }) });
+  const body = await response.json();
+  if (!response.ok || body.error || body.id !== 1) throw new Error('rpc');
+  if (body.result?.hash === journal.end.hash) { sha = journal.sha; break; }
+ }
+ console.log(JSON.stringify({ sha }));
+} catch { process.exitCode = 1; } })();`;
+}
+
+/** Runs in the preserved Anvil container, which mounts the chain volume that holds the journals. */
+export const completedBatchBody = (anvil: string) =>
+  `docker exec ${q(anvil)} node --input-type=commonjs -e ${q(completedBatchSource())}`;
+
+const completedBatch = z.object({ sha: z.string().regex(/^[0-9a-f]{40}$/).nullable() }).strict();
+export function parseCompletedBatch(text: string): Result<Option<string>, DeployError> {
+  let raw: unknown;
+  try { raw = JSON.parse(text); } catch { return err({ code: "COMPLETED_BATCH_INVALID" }); }
+  const parsed = completedBatch.safeParse(raw);
+  if (!parsed.success) return err({ code: "COMPLETED_BATCH_INVALID" });
+  return ok(parsed.data.sha === null ? none() : some(parsed.data.sha));
+}
 
 /** Bounded below the workflow step timeout; the journal resumes an interrupted batch on the next release of this SHA. */
 export const POPULATE_TIMEOUT_SECONDS = 45 * 60;
