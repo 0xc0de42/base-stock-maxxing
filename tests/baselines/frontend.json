@@ -51,6 +51,7 @@
     "nested-interface.test",
     "preview-runtime.test",
     "ranked-assets.test",
+    "stock-picker.test",
     "v6-concurrency.test",
     "v6-receipt-nonce.test",
     "vault-fees.test"
@@ -2243,6 +2244,20 @@
     {
       "file": "ranked-assets.test",
       "name": "the ranked mint reads Clanker's order from the backend and keeps the requested count",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "stock-picker.test",
+      "name": "a selected stock that can no longer be bought can still be removed",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "stock-picker.test",
+      "name": "the picker disables only the stocks this deployment can't trade, and says why",
       "nesting": 0,
       "skip": false,
       "todo": false

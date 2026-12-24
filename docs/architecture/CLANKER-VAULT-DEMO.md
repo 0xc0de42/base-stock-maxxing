@@ -62,7 +62,7 @@ indexed_demo_compose exec -T anvil test ! -e "$DEMO_VAULT_MANIFEST" && \
   indexed_demo_compose cp .demo-local/catalog/indexed.json "anvil:$DEMO_VAULT_MANIFEST"
 ```
 
-`--indexed-markets` includes all 14 stock pools, starts with no Clanker routes
+`--indexed-markets` includes every reviewed stock pool that exists on the fork (38 at the pin), starts with no Clanker routes
 and skips new demo seeds. The manifest carries the v2 registry and up to six
 previous v5 factories. Keep the staged file for restarts. The indexed override
 sets `CLANKER_INDEX_FILE=/var/lib/fusion/clanker.sqlite` on the separate
@@ -466,7 +466,7 @@ and omit the indexed override. Use matching app and RPC ports for browser checks
 
 Set `FRONTEND_URL` and `RPC_URL` explicitly for the intended
 project. On the fixed deployment, to verify
-the 14 stocks and six Clanker tokens without a wallet, run
+the original 14 stocks and six Clanker tokens without a wallet, run
 `node --import ./scripts/register.mjs tests/browser/vault-base-markets.browser.mts`.
 It searches the live picker in three baskets and checks the funding status of every selection.
 

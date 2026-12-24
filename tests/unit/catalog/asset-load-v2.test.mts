@@ -134,7 +134,7 @@ test("v2 Trending keeps Clanker ranks and alternates unique cStocks in ticker or
   assert.deepEqual(await search(address(81)), [stocks[0]]);
   const stocksQuery = assetDestinationQuery(scope, "stocks");
   assert.deepEqual((await first(service, { ...stocksQuery, sort: "interleaved-discovery" })).pages[0].rows, [stocks[3], stocks[1], stocks[2], stocks[0]]);
-  assert.deepEqual((await first(service, stocksQuery)).pages[0].rows, [stocks[3], stocks[1], stocks[2], stocks[0]]);
+  assert.deepEqual((await first(service, stocksQuery)).pages[0].rows, stocks);
 
   current.rows.reverse();
   assert.equal((await check(service, snapshot, [address(81)])).status, "unchanged");
@@ -156,7 +156,8 @@ test("stocks that can't be bought follow everything else, by symbol, in every li
   const listed = async (query: AssetLoadQuery) => (await first(service, query)).pages[0].rows.map(r => r.metadata.symbol);
   const stocksQuery = assetDestinationQuery(scope, "stocks"), mixed = assetDestinationQuery(scope, "all");
   for (const sort of ["name", "newest", "interleaved-discovery"] as const) {
-    assert.deepEqual(await listed({ ...stocksQuery, sort }), ["BBBc", "ZZZc", "AAAc", "YYYc"]);
+    const open = sort === "interleaved-discovery" ? ["BBBc", "ZZZc"] : ["ZZZc", "BBBc"]; // The names are equal, so other orders fall back to the address.
+    assert.deepEqual(await listed({ ...stocksQuery, sort }), [...open, "AAAc", "YYYc"]);
     assert.deepEqual((await listed({ ...mixed, sort })).slice(-2), ["AAAc", "YYYc"]);
   }
   assert.deepEqual(await listed(assetDestinationQuery(scope, "trending")), ["C", "BBBc", "C", "ZZZc", "C", "C", "AAAc", "YYYc"]);

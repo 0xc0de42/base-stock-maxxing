@@ -3,7 +3,7 @@ import { useMemo, useRef } from "react";
 import type { AssetRow } from "@fusion/catalog-contracts";
 import { emptyAssetView, type AssetDataValue } from "../assets/store";
 import { AssetListEdge } from "../assetTable/AssetListEdge";
-import { blockedText, creatorTitle, metricCell, rowAddress, rowImage, shortAddress, typeSourceText } from "../assetTable/cells";
+import { stockBlockedText, blockedText, creatorTitle, metricCell, rowAddress, rowImage, shortAddress, typeSourceText } from "../assetTable/cells";
 import { assetColumns, columnLabelKey, metricColumns } from "../assetTable/columns";
 import { MetricValue } from "../assetTable/MetricValue";
 import { useInfiniteRows, type RowViewport } from "../assetTable/useInfiniteRows";
@@ -67,7 +67,7 @@ export function AssetPickerTable({ ui, rows, list, label, selected, full, toggle
           {spacer(geometry.padTop)}
           {rows.slice(geometry.start, geometry.end).map((item, offset) => {
             const address = rowAddressOf(item), key = address.toLowerCase();
-            const picked = selected.has(key), reason = blocked(address), disabled = !picked && (full || !!reason);
+            const picked = selected.has(key), reason = blocked(address) ?? (item.kind === "row" ? stockBlockedText(ui, item.row) : undefined), disabled = !picked && (full || !!reason);
             const activate = () => { if (!disabled) toggle(address); };
             return (
               <tr key={identity(item)} data-row-key={identity(item)} tabIndex={disabled ? undefined : 0} aria-selected={picked} aria-disabled={disabled || undefined}

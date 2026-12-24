@@ -212,8 +212,22 @@ suppressed on later pages. Late provider duplicates do not rewrite earlier pages
 
 ## Coinbase cStocks
 
-The L2 picker uses exactly the following Base USDC markets, regardless of daily
-TVL rankings. Stocks, Trending, All and selection lookups share this source.
+Three files and one contract answer three different questions about a stock:
+
+| Question | Decided by | Count on 24 December 2026 |
+| --- | --- | --- |
+| Is it listed? | `cstockListing.json`, from [Base's page](https://www.base.org/markets/stocks), joined to the issuer's `cstocks.json` by contract | 136 |
+| Does it have a reviewed market? | `cstockPools.json` | 41 |
+| Can it be bought here? | `assetKind` on the deployed executor | 38 on a new deployment at the pinned fork |
+
+The IQQc, IVVc and SOXXc pools are newer than the pinned block, so deployment leaves them out.
+An executor's stocks are fixed when it is deployed: an older deployment keeps its 14.
+The backend reads the executor every 30 seconds. A stock it doesn't accept is listed last with
+`route-unavailable`, and the picker doesn't let anyone select it. If the executor can't be read,
+rows stay `unverified` and the check before launch decides.
+
+Stocks, Trending, All and selection lookups share this source. These are the original 14 markets;
+the other 27 are in `cstockPools.json`.
 
 | Symbol | Stock contract | Aero CL10 pool |
 | --- | --- | --- |
@@ -244,8 +258,8 @@ redemption still requires independent deployment and transaction checks.
 ### Market data
 
 The backend embeds the selected issuer identities from `backend/src/catalog/cstocks.json`.
-The Coinbase directory is read only during manual refresh. One [DEX Screener pairs request](https://docs.dexscreener.com/api/reference)
-uses the comma-separated pool addresses at `/latest/dex/pairs/base/{pairIds}`.
+The Coinbase directory is read only during manual refresh. [DEX Screener pairs requests](https://docs.dexscreener.com/api/reference), at most 30 pools each,
+use the comma-separated pool addresses at `/latest/dex/pairs/base/{pairIds}`.
 Only matching chain, venue, unique pool address, stock contract and USDC quote
 are admitted. Name and ticker come from the issuer. Neither pool order nor
 symbol controls identity.
@@ -277,11 +291,16 @@ order.
 
 Run `npm run refresh:cstocks` to update identity metadata manually.
 This separate maintenance command reads the [Coinbase directory](https://docs.base.org/sdks/tokenized-stocks/api-reference/list-tokenized-stocks)
-and its positive-supply subset to validate issuer data, then filters by the 14
-reviewed addresses before saving JSON or fetching icons. A missing contract,
+and its positive-supply subset to validate issuer data, then filters by Base's list
+before saving JSON or fetching icons. A missing contract,
 changed ticker, unexpected decimals, unissued token or invalid pool list fails
 the refresh. The previous JSON remains intact. A normal rebuild never expands
-the list. Review both files and the local icons, build and restart the services.
+the list. Review the three files and the local icons, build and restart the services.
+
+Run `npm run refresh:stock-pools` to look for new markets. It needs a Base RPC and only appends Aerodrome
+CL10 USDC pools with in-range liquidity and at least 50,000 USDC. After reviewing them, regenerate
+`A3StockPools.sol` with the contracts package's export script, update the accepted preview hash in
+`strategyWiring.ts`, and redeploy.
 
 Run `npm run test:catalog` and `npm run build`. Against a configured running app,
 `npm run test:cstocks` checks the real provider logic, picker, exact market
@@ -348,7 +367,7 @@ Structurally valid unsupported factory/type rows are skipped while retaining adm
 rows and the upstream continuation; malformed identities or market data fail the page.
 Clanker's reported `marketCap` maps to `supplyValueUsd` with its own measurement
 time. Observations older than two minutes are marked stale. The Stocks adapter
-validates the issuer snapshot and enriches identities from the 14 pinned pools.
+validates the issuer snapshot and enriches identities from the 41 reviewed pools.
 Market values preserve zero and report missing fields as unavailable. Cached
 provider bodies retain their original fetch time. Reported 24-hour statistics
 carry unknown historical completeness, or partial

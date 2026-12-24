@@ -2,7 +2,7 @@
 
 The vault handles USDC and registered child shares directly. Other constituents use the immutable `ClankerVaultExecution` registry. It dispatches exact output buys and bounded exact input sales to `AeroStockExecutor`, `V4Executor` or the typed routes on `FusionExecutor`. The registry checks payer and recipient balance deltas, refunds the unused purchase cap, and clears approvals. Nested vaults each enforce their own fee policy.
 
-The Aerodrome adapter and its 14 stock/pool identities come from `Fusion-Strategy-V4.zip`. Deployment selects a subset of that list. On Base, the adapter pins the factory, USDC, and the approved pool identity. Swaps recheck pool identity and authenticate the active swap callback. The vault must receive or sell the requested amount in raw token units. A partial fill reverts.
+The Aerodrome adapter and its first 14 stock/pool identities come from `Fusion-Strategy-V4.zip`. `A3StockPools.sol` is now generated from the 41 pools in `cstockPools.json`, and one adapter accepts at most 64. Deployment selects a subset of that list. On Base, the adapter pins the factory, USDC, and the approved pool identity. Swaps recheck pool identity and authenticate the active swap callback. The vault must receive or sell the requested amount in raw token units. A partial fill reverts.
 
 An existing Clanker market is configured with its asset and original tick spacing. The registry checks the native factory's token registration and pool ID, the hook's initialized pool configuration, the USDC pair, and the existing executor's routes in both directions. For a settlement-only deployment, all three optional contract arguments are zero and the Clanker market list is empty. Asset kind reads describe registered routes. A quote or funded simulation still determines current execution availability.
 
@@ -52,7 +52,7 @@ can change after review.
 The Base fork pins state at block 68,001,374. Ordinary Anvil 1.5.1 fails
 with `OpcodeNotFound` on native cStock calls. The expanded deployment uses
 [Base Anvil](https://github.com/base/base-anvil/releases/tag/v1.5.1) with
-`--base` for B20 execution. All 14 stocks in the bundled registry use their
+`--base` for B20 execution. All stocks in the bundled registry use their
 Aerodrome USDC pools. AX1 and USOV use native Clanker v5 USDC pools.
 
 On chain 31337 only, the deployment can also register older Clanker assets
@@ -64,7 +64,7 @@ The catalog can recover an older token's identity when it is listed in the
 local registry, has the matching route kind on chain and is present in the
 reviewed address list. This fallback carries no price history or ranking.
 
-The funded fork check covers all 14 stocks across two baskets, the six
+The funded fork check covers every stock the executor accepts in baskets of up to ten, the six
 requested Clanker assets together and an AAPLc/AX1 basket. Each case
 creates a portfolio, buys from a second wallet and sells those shares to
 USDC. The test restores its snapshot after each case, so use a disposable

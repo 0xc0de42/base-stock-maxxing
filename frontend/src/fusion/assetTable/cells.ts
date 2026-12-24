@@ -311,6 +311,11 @@ export function blockedText(ui: CellUi, row: AssetRow): string | undefined {
   }
 }
 
+/** Why a listed stock can't be picked: the deployed executor doesn't trade it. Other rows are left to review. */
+export function stockBlockedText(ui: CellUi, row: AssetRow): string | undefined {
+  return row.classification === "stock-token" && row.capabilities.status === "unavailable" ? capabilityText(ui, row) : undefined;
+}
+
 /** Deployment-scoped capability. Even a verified capability is rechecked during transaction review. */
 export function capabilityText(ui: CellUi, row: AssetRow): string {
   const capability = row.capabilities;
