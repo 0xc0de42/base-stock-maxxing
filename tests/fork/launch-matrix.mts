@@ -9,7 +9,6 @@ import { execFileSync } from "node:child_process";
 import { Contract, Interface, JsonRpcProvider, type TransactionReceipt } from "ethers";
 import { baseFork } from "../../packages/fusion-read/src/baseFork.js";
 const fork = baseFork();
-import stocks from "../../backend/src/catalog/cstockPools.json" with { type: "json" };
 import { checkIndexBasketEligibility } from "../../frontend/src/fusion/index/basketEligibility.js";
 import { IndexClient } from "../../frontend/src/fusion/index/client.js";
 import { VAULT_FEE_DEFAULTS, VAULT_FIRST_PURCHASE, vaultFeeInput, type VaultFeeForm } from "../../frontend/src/fusion/index/vaultFees.js";
@@ -19,6 +18,7 @@ import { FEE_VAULT_ABI, FEE_VAULT_FACTORY_ABI, INDEX_ERC20_ABI } from "../../pac
 import { parseIndexDeployment } from "../../packages/fusion-read/src/indexDeployment.js";
 import { VAULT_EXECUTION_ABI } from "../../packages/fusion-read/src/vaultRoutes.js";
 import { addressValue, arrayValue, bigintValue, recordValue, stringValue } from "../helpers/assert-values.cts";
+import { executorStocks } from "../helpers/executor-stocks.mts";
 
 // Only this copied Compose project and public demo account #11 are authorized.
 const project = "fusion-demo-indexed-launchqa";
@@ -246,8 +246,7 @@ async function launch(client: IndexClient, scenario: Scenario) {
 
 async function run() {
   const client = await connect();
-  const { pools } = stocks;
-  assert.equal(new Set(pools.map(pool => addressValue(pool.address))).size, 14);
+  const pools = await executorStocks(wallet, client.manifest.contracts.executor);
   const { tst, btrio, clankers } = await findLeaves(client);
   if (!selected.size) {
     await eligible(client, pools, 1);
