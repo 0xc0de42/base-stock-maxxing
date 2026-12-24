@@ -98,22 +98,22 @@
     {
       "contract": "LocalClankerVaultExecution",
       "source": "contracts/vault/LocalClankerVaultExecution.sol",
-      "runtimeBytes": 18665,
-      "initCodeBytes": 26842,
+      "runtimeBytes": 20069,
+      "initCodeBytes": 29650,
       "runtimeLimit": 24576,
       "initCodeLimit": 49152,
-      "runtimeHeadroom": 5911,
+      "runtimeHeadroom": 4507,
       "sourceSha256": "882a242f8b7e3f38b789458aa6ba2403b857ddc9863a9f419ecd5086e91a7e41"
     },
     {
       "contract": "AeroStockExecutor",
       "source": "contracts/vault/AeroStockExecutor.sol",
       "runtimeBytes": 5541,
-      "initCodeBytes": 7954,
+      "initCodeBytes": 9358,
       "runtimeLimit": 24576,
       "initCodeLimit": 49152,
       "runtimeHeadroom": 19035,
-      "sourceSha256": "5c54d419469f50ab8aa8a27c2b66c8e09d1ab121d7458af1161acc8093158a21"
+      "sourceSha256": "12a90d9f4cb136b7d710f123d03504c47e6c5ee081c6ef191c96b46882c9434a"
     },
     {
       "contract": "VaultFeeEscrow",

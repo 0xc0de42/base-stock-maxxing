@@ -10,6 +10,7 @@
     "validate": "npm run export && npm test && npm run check:size",
     "plan": "node --import ../scripts/register.mjs ../scripts/contracts/plan-clanker.cjs",
     "deploy:plan": "node --import ../scripts/register.mjs ../scripts/contracts/deploy.cts",
+    "export:stock-pools": "node --import ../scripts/register.mjs ../scripts/contracts/export-stock-pools.cts",
     "export": "hardhat compile && node --import ../scripts/register.mjs ../scripts/contracts/export-artifacts.cts"
   },
   "devDependencies": {
