@@ -1,9 +1,10 @@
 import {indexedFork} from "../../assets/indexedFork";
 import { AbiCoder } from "ethers";
 import { z } from "zod";
-import { addressSchema, err, hashSchema, none, ok, some } from "@fusion/catalog-contracts";
+import { addressSchema, err, hashSchema, none, ok, some, type Option, type PairType } from "@fusion/catalog-contracts";
 import type { BlockRange, ClankerIndex, ClankerLaunch, IndexError, IndexResult, ReceiptBatch } from "./contract";
 import { decodeClankerLaunch, deployments, label, quantity } from "./events";
+import { positionCall, positionPairType } from "./pair";
 
 const hex = (n: number) => "0x" + n.toString(16);
 const block = z.object({ number: quantity, hash: hashSchema.toLowerCase(), transactions: z.array(hashSchema) });
@@ -89,8 +90,25 @@ export function baseRpc(url: string, fetcher: typeof fetch = fetch) {
     }
     return ok({ blockNumber: item.data.blockNumber, launches });
   }
+  /** One entry per launch, none when its evidence names no pair. Launches with an LP position
+   * read it at their launch block. The others read their launch event again. */
+  async function pairTypes(launches: readonly ClankerLaunch[]): Promise<IndexResult<Option<PairType>[]>> {
+    const evidence = await send(launches.map(({ positionId, blockNumber, transactionHash }) => positionId.kind === "some"
+      ? { method:"eth_call", params:[positionCall(positionId.value),hex(blockNumber)] }
+      : { method:"eth_getTransactionReceipt", params:[transactionHash] }));
+    if (evidence.kind === "error") return evidence;
+    const pairs: Option<PairType>[] = [];
+    for (const [i,launch] of launches.entries()) {
+      if (launch.positionId.kind === "some") { pairs.push(positionPairType(launch.token,evidence.value[i])); continue; }
+      const decoded = receiptEvents(evidence.value[i],launch.transactionHash);
+      if (decoded.kind === "error") return decoded;
+      pairs.push(decoded.value.launches.find(l => l.logIndex === launch.logIndex && l.token === launch.token)?.pairType ?? none());
+    }
+    return ok(pairs);
+  }
   return {
     readBlock,
+    pairTypes,
     async checkChain(): Promise<IndexResult<void>> {
       const value = await one("eth_chainId",[]);
       if (value.kind === "error") return value;
@@ -172,6 +190,13 @@ export function baseRpc(url: string, fetcher: typeof fetch = fetch) {
           launch.name = decodeLabel(labels.value[j*2],256);
           launch.symbol = decodeLabel(labels.value[j*2+1],64);
         });
+      }
+      const unpaired = launches.filter(l => l.pairType.kind === "none");
+      for (let i=0; i<unpaired.length; i+=4) {
+        const group = unpaired.slice(i,i+4);
+        const pairs = await pairTypes(group);
+        // The pair backfill retries what is missing here.
+        if (pairs.kind === "ok") group.forEach((launch,j) => { launch.pairType = pairs.value[j]; });
       }
     },
   };

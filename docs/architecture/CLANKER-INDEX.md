@@ -116,6 +116,21 @@ tradable on a running local demo. It registers a route for one that has none, la
 and two stocks, then buys and sells from a second wallet. It needs `RPC_URL` and `FRONTEND_URL` on
 127.0.0.1, sends real fork transactions and uses up one unregistered token per run.
 
+## Launch pair
+
+`launches.pairType` records whether the launch pool pairs with `USDC`, `WETH` or `OTHER`. The load
+API returns it as `pairType` on token rows, without an RPC call. The [v4 and v5 events](../../backend/src/catalog/indexer/pair.ts)
+name the paired currency. Earlier launches need one read of their LP position at the launch block.
+
+A file written before the column existed gets it empty when it is opened. The
+[pair backfill](../../backend/src/catalog/indexer/pairBackfill.ts) then reads up to three launches at a
+time, newest first, and skips launches that are not listed. An unreadable launch is deferred for ten
+minutes. The API omits `pairType` until it is known. The pair describes the pool. It is not evidence
+of liquidity or an executable route.
+
+A release from before this column cannot open a migrated file, because it inserts launches by
+column position.
+
 ## Local measurement on 12 December 2026
 
 The configured provider rejected the initial 1,000-block request with HTTP 413

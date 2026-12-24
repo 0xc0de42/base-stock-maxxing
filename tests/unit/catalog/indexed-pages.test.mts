@@ -24,7 +24,7 @@ function success<T, E>(result: Result<T, E>): T {
 function launch(i: number): ClankerLaunch {
   const { factory, version } = deployments[0];
   return { chainId: 8453, token: address(i), factory, version, blockNumber: earliestDeploymentBlock + i, blockHash: hash(i),
-    transactionHash: hash(i), transactionIndex: 1, logIndex: 1, positionId: none(),
+    transactionHash: hash(i), transactionIndex: 1, logIndex: 1, positionId: none(), pairType: none(),
     name: i === 7 ? none() : some(i === 12 ? "Deep Quarry" : "Launch " + i), symbol: i === 7 ? none() : some("DUP") };
 }
 function local(i: number, source: AssetSource): AssetRow {
@@ -284,4 +284,17 @@ test("fork pagination pins successful probes, rejects a stale cursor, then enume
     cursor: fresh.nextCursor.value, count: 3 });
   if (next.kind !== "continue") assert.fail();
   assert.deepEqual([...fresh.pages, ...next.snapshot.pages].flatMap(page => page.rows.map(row => row.identity.address)), addresses());
+});
+
+test("picker rows and lookups carry the stored pair and omit one that has not been read", async t => {
+  const db = success(openClankerIndex(":memory:", earliestDeploymentBlock));
+  t.after(() => success(db.close()));
+  success(db.record([{ ...launch(1), pairType: some("USDC") }, { ...launch(2), pairType: some("WETH") }, launch(3)]));
+  const service = createAssetLoadServiceV2(async () => ok(collection([local(2, "clanker")])), Date.now, undefined, db.reader);
+  const expected = [[1, "USDC"], [2, "WETH"], [3, undefined]];
+  const rows = (await first(service, clanker)).pages[0].rows;
+  assert.deepEqual(rows.map(row => [Number(row.identity.address), row.pairType]).sort(), expected);
+  const lookup = await load(service, { version: 2, kind: "lookup", scope, addresses: [1, 2, 3].map(address) });
+  if (lookup.kind !== "lookup") assert.fail();
+  assert.deepEqual(lookup.rows.map(row => [Number(row.identity.address), row.pairType]).sort(), expected);
 });

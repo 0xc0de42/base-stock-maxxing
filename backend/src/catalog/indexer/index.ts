@@ -2,3 +2,5 @@ export type { ApprovedLaunch, ClankerIndex, ClankerLaunch, ClankerReader, IndexS
 export { openClankerIndex } from "./storage";
 export { startClankerWorker, ingestClankerReceipts } from "./worker";
 export { decodeClankerLaunch } from "./events";
+export { startPairBackfill } from "./pairBackfill";
+export { baseRpc } from "./rpc";
