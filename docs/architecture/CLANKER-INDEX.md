@@ -111,6 +111,11 @@ doesn't contain the approved token, so the entry is wrong. It is skipped until t
 To change the list, edit the file and deploy the backend. Removing an entry hides a launch below the
 bound without deleting its row.
 
+[`clanker-portfolio.mts`](../../tests/integration/clanker-portfolio.mts) proves a listed approved token is
+tradable on a running local demo. It registers a route for one that has none, launches a portfolio from it
+and two stocks, then buys and sells from a second wallet. It needs `RPC_URL` and `FRONTEND_URL` on
+127.0.0.1, sends real fork transactions and uses up one unregistered token per run.
+
 ## Local measurement on 12 December 2026
 
 The configured provider rejected the initial 1,000-block request with HTTP 413
