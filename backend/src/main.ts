@@ -41,8 +41,8 @@ async function start() {
   const { createCatalogServer } = await import("./http/server.js");
   const { startIndexedCatalog } = await import("./catalog/runtime.js");
   const maintenance = config.APP_ENV === "stage" ? stageMaintenance() : undefined;
-  const index = await startIndexedCatalog(process.env, configuredIndexStart(config), maintenance);
-  const server = createCatalogServer({
+  const index = await startIndexedCatalog(config, configuredIndexStart(config), maintenance);
+  const server = createCatalogServer(config, {
     index,
     ready: async () => (current ? !!(await current()) : (await verifyRuntime(config)).kind === "ok"),
     runtime: current,

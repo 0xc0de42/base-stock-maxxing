@@ -188,12 +188,10 @@ export async function projectBasketHistory(
   collection: FusionCollection,
   manifest: DepositDeployment,
   provider: JsonRpcProvider,
-  env: NodeJS.ProcessEnv,
+  file: string,
 ): Promise<FusionCollection> {
   if (manifest.executionVersion !== 6 || manifest.chainId !== 31337) return collection;
   const deployments = depositFactories(manifest);
-  const file = env.FUSION_HISTORY_FILE;
-  if (!file) return collection;
   const identity = z.object({ chainId: z.literal(31337), instanceId: hashSchema });
   try {
     const before = identity.safeParse(await provider.send("anvil_metadata", []));

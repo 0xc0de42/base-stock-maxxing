@@ -1,5 +1,6 @@
 import { indexedFork, indexedForkBlock, matchesStrategyInstance, isStrategyEndpoint } from "./indexedFork";
-import { err, hashSchema, ok, type ExecutionContext, type Result } from "@fusion/catalog-contracts";
+import { err, hashSchema, ok, type ExecutionContext } from "@fusion/catalog-contracts";
+import type { BackendEnv } from "../config/env";
 import { createAssetCollection, REGISTRY_TTL_MS, type CollectionRead } from "./collection";
 import { withinDeadline } from "../deadline";
 import { assetsUnavailable } from "./sourceHealth";
@@ -15,17 +16,14 @@ import { verifyStrategyWiring } from "../../../packages/fusion-read/src/strategy
 
 type Origin = { chainId: bigint; number: number; hash: string | null; sourceBlock?: typeof indexedForkBlock };
 type ConfiguredFork = { hash: string; read: CollectionRead };
-// The local node serializes requests with wallet submissions and valuation batches.
-const FORK_RPC_TIMEOUT_MS = Number(process.env.RPC_REQUEST_TIMEOUT_MS);
 
 /** Resolve the fork before publishing even provider-only rows. A replacement origin
  * gets a fresh scanner, source cache and valuation cache. In-flight old reads cannot escape. */
 export function forkScopedCollection(
-  deployment: { chainId: number; deploymentBlock: number; deploymentId: string },
+  deployment: { chainId: number; deploymentBlock: number; deploymentId: string; originTimeoutMs: number },
   readOrigin: () => Promise<Origin | undefined>,
   create: (execution: ExecutionContext) => CollectionRead,
   now = Date.now,
-  timeoutMs = FORK_RPC_TIMEOUT_MS,
 ): CollectionRead {
   let current: ConfiguredFork | undefined;
   let probe: Promise<ConfiguredFork | undefined> | undefined;
@@ -33,7 +31,7 @@ export function forkScopedCollection(
   async function update() {
     const origin = await withinDeadline(
       readOrigin().catch(() => undefined),
-      AbortSignal.timeout(timeoutMs),
+      AbortSignal.timeout(deployment.originTimeoutMs),
       undefined,
     );
     // An inconclusive probe cannot publish or renew the lease. Keep the scanner
@@ -116,32 +114,23 @@ export function activeRegistry(read: CollectionRead, deploymentId: string, now =
   };
 }
 
-/** Explicit operator override; aggressive intervals require a deliberate configuration. */
-export function valuationInterval(value: unknown): Result<number, { code: "INVALID_VALUATION_INTERVAL" }> {
-  if (typeof value !== "string" || !/^\d+$/.test(value)) return err({ code: "INVALID_VALUATION_INTERVAL" });
-  const interval = Number(value);
-  return Number.isSafeInteger(interval) && interval >= 15_000 && interval <= 120_000
-    ? ok(interval)
-    : err({ code: "INVALID_VALUATION_INTERVAL" });
-}
-
 function configuredReader(
   deployment: ReadDeployment,
-  env: NodeJS.ProcessEnv,
-  intervalMs: number,
+  config: BackendEnv,
   strategy?: Extract<DepositDeployment, { executionVersion: 6 }>,
 ): CollectionRead {
   const manifest = deployment.manifest,
     deploymentId = manifest.contracts.factory.toLowerCase();
-  const endpoint = env.RPC_URL;
-  if (!localRpc(endpoint) || manifest.chainId !== 31337 || (strategy && !isStrategyEndpoint(endpoint, env)))
+  // The local node serializes requests with wallet submissions and valuation batches.
+  const { RPC_URL: endpoint, RPC_REQUEST_TIMEOUT_MS: timeoutMs, FUSION_VALUATION_INTERVAL_MS: intervalMs } = config;
+  if (!localRpc(endpoint) || manifest.chainId !== 31337 || (strategy && !isStrategyEndpoint(endpoint, config)))
     return async () => err({ code: "UNSUPPORTED_DEPLOYMENT" });
   const images = createImageReader({
     chainId: manifest.chainId,
-    identityOrigin: env.FUSION_IDENTITY_ORIGIN,
-    identityDirectory: env.FUSION_IDENTITY_DIRECTORY,
+    identityOrigin: config.FUSION_IDENTITY_ORIGIN,
+    identityDirectory: config.FUSION_IDENTITY_DIRECTORY,
   });
-  const provider = rpcProvider(endpoint, FORK_RPC_TIMEOUT_MS);
+  const provider = rpcProvider(config);
   const validate = async (collection: FusionCollection, requireHead: boolean): Promise<boolean> => {
     try {
       if ((await provider.getNetwork()).chainId !== BigInt(manifest.chainId)) return false;
@@ -178,12 +167,12 @@ function configuredReader(
     }
   };
   const validateFusion = (collection: FusionCollection, requireHead = false) =>
-    withinDeadline(validate(collection, requireHead), AbortSignal.timeout(FORK_RPC_TIMEOUT_MS), false);
+    withinDeadline(validate(collection, requireHead), AbortSignal.timeout(timeoutMs), false);
   const create = (execution: ExecutionContext) => {
     const storage =
-      env.CLANKER_INDEX_FILE && env.CLANKER_INDEX_FILE !== ":memory:"
+      config.CLANKER_INDEX_FILE && config.CLANKER_INDEX_FILE !== ":memory:"
         ? {
-            file: env.CLANKER_INDEX_FILE + ".fusion.sqlite",
+            file: config.CLANKER_INDEX_FILE + ".fusion.sqlite",
             chainId: manifest.chainId,
             instanceId: execution.kind === "fork" ? execution.instanceId : undefined,
           }
@@ -201,7 +190,7 @@ function configuredReader(
         deployment.manifest.executionVersion !== 6
       )
         return result;
-      return ok(await projectBasketHistory(result.value, deployment.manifest, provider, env));
+      return ok(await projectBasketHistory(result.value, deployment.manifest, provider, config.FUSION_HISTORY_FILE));
     };
     const approvedClanker =
       deployment.kind === "deposit" && deployment.manifest.issuanceModel === "clanker-vault"
@@ -225,7 +214,12 @@ function configuredReader(
     ]);
   };
   const read = forkScopedCollection(
-    { chainId: manifest.chainId, deploymentBlock: manifest.deploymentBlock, deploymentId },
+    {
+      chainId: manifest.chainId,
+      deploymentBlock: manifest.deploymentBlock,
+      deploymentId,
+      originTimeoutMs: timeoutMs,
+    },
     async () => {
       const indexed =
         deployment.kind === "deposit" &&
@@ -257,15 +251,14 @@ function configuredReader(
 }
 
 /** Only configured factories acquire an RPC client, registry or cache. */
-export function createConfiguredCollection(env: NodeJS.ProcessEnv = process.env): CollectionRead {
-  const interval = valuationInterval(env.FUSION_VALUATION_INTERVAL_MS);
+export function createConfiguredCollection(config: BackendEnv): CollectionRead {
   let initialize: ReturnType<typeof loadReadDeployments> | undefined;
   const readers = new Map<string, CollectionRead>();
   return async (scope, sources, addresses, allowMissingClanker, registry) => {
-    if (interval.kind === "error" || scope.chainId !== 8453) return err({ code: "UNSUPPORTED_DEPLOYMENT" });
+    if (scope.chainId !== 8453) return err({ code: "UNSUPPORTED_DEPLOYMENT" });
     let read = readers.get(scope.deploymentId);
     if (!read) {
-      const pending = (initialize ??= loadReadDeployments(env));
+      const pending = (initialize ??= loadReadDeployments(config));
       const configured = await pending;
       if (configured.kind === "error") {
         if (initialize === pending) initialize = undefined;
@@ -279,7 +272,7 @@ export function createConfiguredCollection(env: NodeJS.ProcessEnv = process.env)
       const primary = configured.value.find((entry) => entry.kind === "deposit")?.manifest;
       read =
         readers.get(scope.deploymentId) ??
-        configuredReader(active, env, interval.value, primary?.executionVersion === 6 ? primary : undefined);
+        configuredReader(active, config, primary?.executionVersion === 6 ? primary : undefined);
       readers.set(scope.deploymentId, read);
     }
     return read(scope, sources, addresses, allowMissingClanker, registry);

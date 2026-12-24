@@ -9,6 +9,7 @@ import { indexedFork } from "./indexedFork";
 import { z } from "zod";
 import { addressSchema, err, hashSchema, ok, type Result } from "@fusion/catalog-contracts";
 import { ZeroAddress, ZeroHash } from "ethers";
+import type { BackendEnv } from "../config/env";
 // addressSchema validates the hexadecimal shape before narrowing the domain type.
 const nonzero = addressSchema.refine((value) => value !== ZeroAddress).transform((value) => value as `0x${string}`);
 
@@ -66,9 +67,9 @@ export function depositFactories(manifest: DepositDeployment): DepositDeployment
 }
 /** The same active deployment file used by the web server; no browser-runtime imports. */
 export async function loadDepositDeployment(
-  env: NodeJS.ProcessEnv = process.env,
+  files: DeploymentFiles,
 ): Promise<Result<DepositDeployment, DeploymentError>> {
-  const deployments = await loadReadDeployments(env);
+  const deployments = await loadReadDeployments(files);
   if (deployments.kind === "error") return deployments;
   const deposit = deployments.value.find((entry) => entry.kind === "deposit");
   return deposit ? ok(deposit.manifest) : err({ code: "DEPLOYMENT_UNSUPPORTED" });
@@ -203,9 +204,10 @@ export function decodeReadDeployments(value: unknown): Result<ReadDeployment[], 
   return ok(entries);
 }
 
-export async function loadReadDeployments(
-  env: NodeJS.ProcessEnv = process.env,
-): Promise<Result<ReadDeployment[], DeploymentError>> {
-  const loaded = await readDeploymentFiles(env.FUSION_DEPLOYMENT_FILE, env.FUSION_INDEX_DEPLOYMENT_FILE);
+/** The settings that name the deployment file and its optional companion index. */
+type DeploymentFiles = Pick<BackendEnv, "FUSION_DEPLOYMENT_FILE" | "FUSION_INDEX_DEPLOYMENT_FILE">;
+
+export async function loadReadDeployments(files: DeploymentFiles): Promise<Result<ReadDeployment[], DeploymentError>> {
+  const loaded = await readDeploymentFiles(files.FUSION_DEPLOYMENT_FILE, files.FUSION_INDEX_DEPLOYMENT_FILE);
   return loaded.kind === "error" ? err({ code: loaded.error.code }) : decodeReadDeployments(loaded.value);
 }

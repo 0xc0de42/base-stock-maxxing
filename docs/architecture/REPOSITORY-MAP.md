@@ -6,7 +6,7 @@
 | --- | --- |
 | `backend/src/main.ts` | Dedicated Node service lifecycle and shutdown |
 | `backend/src/startup.ts` | Configuration, deployment, and fork checks |
-| `backend/src/config/env.ts` | Typed settings of both processes, loaded once at start: [catalog](FORK-RUNTIME.md#startup-configuration-by-owner) and [gateway](SPLIT-RUNTIME.md#gateway-settings). Some catalog modules still read the environment themselves |
+| `backend/src/config/env.ts` | Typed settings of both processes, loaded once at start: [catalog](FORK-RUNTIME.md#startup-configuration-by-owner) and [gateway](SPLIT-RUNTIME.md#gateway-settings). The entry points pass them down. The stock supply reader, the index RPC client and the fork pin still read the environment themselves |
 | `backend/src/http/` | Service construction, HTTP dispatch, per-route handlers and bounded body reads |
 | `backend/src/assets/` | Asset collection, normalization, loading, snapshots, registry, and history |
 | `backend/src/catalog/` | External catalog providers and catalog queries |

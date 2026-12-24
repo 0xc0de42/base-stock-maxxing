@@ -7,6 +7,7 @@ import { StrategyWiringError, verifyStrategyWiring } from "../../../../packages/
 import type { BlockRef } from "../../../../packages/fusion-read/src/types";
 import { indexedFork, matchesStrategyInstance, isStrategyEndpoint } from "../../assets/indexedFork";
 import { loadDepositDeployment } from "../../assets/deployment";
+import type { BackendEnv } from "../../config/env";
 import type { ClankerLaunch, IndexResult } from "../indexer/contract";
 import { contractReverted } from "./revert";
 import { discoverRoute } from "./discovery";
@@ -25,11 +26,8 @@ const wrong = { status: "unavailable", reason: "WRONG_DEPLOYMENT" } as const;
 const retry = { status: "retry", reason: "RPC_FAILURE" } as const;
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 type Lookup = (address: string) => Promise<IndexResult<Option<ClankerLaunch>>>;
-const connect = (url: string) =>
-  new JsonRpcProvider(url, undefined, {
-    cacheTimeout: -1,
-    pollingInterval: Number(process.env.ROUTE_POLL_INTERVAL_MS),
-  });
+const connect = (url: string, pollingInterval: number) =>
+  new JsonRpcProvider(url, undefined, { cacheTimeout: -1, pollingInterval });
 
 export function localRpcEndpoint(input: string): string | undefined {
   try {
@@ -42,10 +40,10 @@ export function localRpcEndpoint(input: string): string | undefined {
 
 /** Only the explicitly enabled local Anvil demo may register a policy-checked path.
  * No transaction bytes, pool choices or account identifiers come from the HTTP request. */
-export async function localRouteService(env: NodeJS.ProcessEnv, lookup: Lookup, openProvider = connect) {
-  if (env.FUSION_LOCAL_ROUTE_REGISTRATION !== "1") return;
-  const url = localRpcEndpoint(env.RPC_URL ?? "");
-  const loaded = await loadDepositDeployment(env);
+export async function localRouteService(config: BackendEnv, lookup: Lookup, openProvider = connect) {
+  if (config.FUSION_LOCAL_ROUTE_REGISTRATION !== "1") return;
+  const url = localRpcEndpoint(config.RPC_URL);
+  const loaded = await loadDepositDeployment(config);
   if (
     !url ||
     loaded.kind === "error" ||
@@ -54,10 +52,10 @@ export async function localRouteService(env: NodeJS.ProcessEnv, lookup: Lookup, 
   )
     throw new Error("Expected an indexed local vault deployment and loopback RPC.");
   const manifest = loaded.value;
-  if (manifest.executionVersion === 6 && !isStrategyEndpoint(url, env))
+  if (manifest.executionVersion === 6 && !isStrategyEndpoint(url, config))
     throw new Error("Expected the isolated browser fork for strategy route registration.");
   const { factory, executor, implementation } = manifest.contracts;
-  const provider = openProvider(url);
+  const provider = openProvider(url, config.ROUTE_POLL_INTERVAL_MS);
   const registry = new Contract(factory, INDEX_FACTORY_ABI, provider);
   const routes = new Contract(executor, policyAbi, provider);
   const signer = await provider.getSigner(16);

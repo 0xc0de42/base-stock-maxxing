@@ -3,8 +3,10 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { parseEnv } from "node:util";
+import { rpcProvider } from "../../../backend/src/assets/fusion.ts";
 import { loadBackendEnv } from "../../../backend/src/config/env.ts";
 import { frontendConfig } from "../../../packages/fusion-read/src/runtimeConfig.ts";
+import { backendSettings } from "../../helpers/backend-settings.mts";
 
 const { BASE_FORK_UPSTREAM_RPC_URL: _archive, ...host } = parseEnv(readFileSync(".env.example", "utf8"));
 const stage = parseEnv(readFileSync("deploy/env/stage/backend.env.example", "utf8"));
@@ -26,11 +28,28 @@ test("the backend loader returns the settings that startup used to read from the
   }
 });
 
+test("the fork client takes its endpoint, timeout and batch limits from the settings", (t) => {
+  const provider = rpcProvider(
+    backendSettings({ RPC_REQUEST_TIMEOUT_MS: 1234, RPC_BATCH_MAX_COUNT: 7, RPC_BATCH_STALL_MS: 0 }),
+  );
+  t.after(() => provider.destroy());
+  const connection = provider._getConnection();
+  assert.equal(connection.url, "http://127.0.0.1:8545");
+  assert.equal(connection.timeout, 1234);
+  assert.equal(provider._getOption("batchMaxCount"), 7);
+  assert.equal(provider._getOption("batchStallTime"), 0);
+});
+
 test("the backend loader keeps its stable codes and names the setting without its value", () => {
   assert.deepEqual(loadBackendEnv({}), refused("RPC_URL_MISSING", "RPC_URL"));
   assert.deepEqual(loadBackendEnv({ ...host, RPC_URL: "https://private.invalid" }), refused("RPC_URL_INVALID", "RPC_URL"));
   assert.deepEqual(loadBackendEnv({ ...host, BASE_RPC_URL: "private" }), refused("LEGACY_RPC_VARIABLE", "BASE_RPC_URL"));
   assert.deepEqual(loadBackendEnv({ ...host, CATALOG_PORT: "private" }), refused("INVALID_SETTING", "CATALOG_PORT"));
+  // The deployment reader takes a path, so an unset one has to be refused here.
+  assert.deepEqual(
+    loadBackendEnv({ ...host, FUSION_DEPLOYMENT_FILE: undefined }),
+    refused("INVALID_SETTING", "FUSION_DEPLOYMENT_FILE"),
+  );
   for (const input of [undefined, null, "RPC_URL=private"]) {
     assert.deepEqual(loadBackendEnv(input), refused("INVALID_SETTING", "ENVIRONMENT"));
   }

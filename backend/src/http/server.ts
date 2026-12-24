@@ -8,6 +8,7 @@ import { createAssetLoadService } from "../assets/load";
 import { createAssetLoadServiceV2 } from "../assets/loadV2";
 import type { IndexedCatalog } from "../catalog/runtime";
 import { createCatalogHandler, createCatalogService } from "../catalog/service";
+import type { BackendEnv } from "../config/env";
 import type { identityHandler } from "../identity";
 import { createNestedHandler, nestedOperation } from "../nested/http";
 import { readBounded } from "./body";
@@ -52,11 +53,11 @@ function launchIndex(index: IndexedCatalog): AssetLaunchIndex {
 }
 
 /** Handlers not supplied by the caller. Load and Trending share one configured collection. */
-function defaultHandlers(options: CatalogServerOptions) {
+function defaultHandlers(config: BackendEnv, options: CatalogServerOptions) {
   const { index } = options;
   const picker = index && launchIndex(index);
   let collection: CollectionRead | undefined;
-  const configured = () => (collection ??= createConfiguredCollection());
+  const configured = () => (collection ??= createConfiguredCollection(config));
   const routes = index?.eligibleRoutes;
   return {
     catalog:
@@ -66,14 +67,15 @@ function defaultHandlers(options: CatalogServerOptions) {
       ),
     load:
       options.load ??
-      createAssetLoadHandler(
-        createAssetLoadService(configured(), Date.now, picker),
-        "load",
-        createAssetLoadServiceV2(configured(), undefined, undefined, picker),
-      ),
+      createAssetLoadHandler({
+        mode: "load",
+        v1: createAssetLoadService(configured(), Date.now, picker),
+        v2: createAssetLoadServiceV2(configured(), undefined, undefined, picker),
+      }),
     trending:
-      options.trending ?? createAssetLoadHandler(createAssetLoadService(configured(), Date.now, picker), "trending"),
-    nested: createNestedHandler(),
+      options.trending ??
+      createAssetLoadHandler({ mode: "trending", v1: createAssetLoadService(configured(), Date.now, picker) }),
+    nested: createNestedHandler(config),
   };
 }
 
@@ -82,9 +84,9 @@ function defaultHandlers(options: CatalogServerOptions) {
  * continuation checkpoints. Expected failures keep their contract codes;
  * unexpected defects are logged here and answered with a generic 500.
  */
-export function createCatalogServer(options: CatalogServerOptions = {}): Server {
+export function createCatalogServer(config: BackendEnv, options: CatalogServerOptions = {}): Server {
   const { index, ready, runtime, identity } = options;
-  const handlers = defaultHandlers(options);
+  const handlers = defaultHandlers(config, options);
 
   async function servePost(request: IncomingMessage, response: ServerResponse, url: URL): Promise<void> {
     if (request.method !== "POST") return sendEmpty(response, 405, { allow: "POST" });

@@ -1,4 +1,5 @@
 import { integer, linkParents, scale, sum, usdc, valueVault, type Fraction, type VaultSpot } from "./spotBacking";
+import type { BackendEnv } from "../config/env";
 import { withinTimeout } from "../deadline";
 import { indexedFork, indexedForkBlock } from "./indexedFork";
 import { createIdentityReader, registeredRows } from "./registration";
@@ -176,12 +177,17 @@ export function projectFusion(input: {
     },
   });
 }
-export function rpcProvider(url: string, timeoutMs: number): JsonRpcProvider {
-  const request = new FetchRequest(url);
-  request.timeout = timeoutMs;
+type RpcSettings = Pick<
+  BackendEnv,
+  "RPC_URL" | "RPC_REQUEST_TIMEOUT_MS" | "RPC_BATCH_MAX_COUNT" | "RPC_BATCH_STALL_MS"
+>;
+/** A client of the configured fork. The caller owns it and destroys it. */
+export function rpcProvider(config: RpcSettings): JsonRpcProvider {
+  const request = new FetchRequest(config.RPC_URL);
+  request.timeout = config.RPC_REQUEST_TIMEOUT_MS;
   return new JsonRpcProvider(request, undefined, {
-    batchMaxCount: Number(process.env.RPC_BATCH_MAX_COUNT),
-    batchStallTime: Number(process.env.RPC_BATCH_STALL_MS),
+    batchMaxCount: config.RPC_BATCH_MAX_COUNT,
+    batchStallTime: config.RPC_BATCH_STALL_MS,
     cacheTimeout: -1,
   });
 }

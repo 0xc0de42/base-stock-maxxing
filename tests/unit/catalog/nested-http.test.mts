@@ -3,6 +3,7 @@ import { once } from "node:events";
 import { test } from "node:test";
 import { createCatalogServer } from "../../../backend/src/http/server.ts";
 import { proxyNested } from "../../../frontend/src/fusion/catalog/nested-proxy.ts";
+import { backendSettings } from "../../helpers/backend-settings.mts";
 
 const headers = { "content-type": "application/json" };
 const request = { kind: "markets", factory: "0x" + "12".repeat(20), draftKey: "one", selected: [],
@@ -12,7 +13,7 @@ const make = () => new Request("http://app.local/api/v1/nested/catalog", {
 });
 
 test("nested endpoints reject raw RPC requests and cross-site POSTs", async t => {
-  const server = createCatalogServer();
+  const server = createCatalogServer(backendSettings());
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   t.after(() => { server.closeAllConnections(); server.close(); });

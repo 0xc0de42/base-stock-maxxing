@@ -590,6 +590,13 @@
     },
     {
       "file": "backend-config.test",
+      "name": "the fork client takes its endpoint, timeout and batch limits from the settings",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "backend-config.test",
       "name": "the frontend settings are checked against the publishing secret but leave it out",
       "nesting": 0,
       "skip": false,
@@ -1165,6 +1172,13 @@
     {
       "file": "deployment-selection.test",
       "name": "standalone index selection ignores unrelated siblings and missing explicit files never fall back",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "deployment-selection.test",
+      "name": "the catalog reads the deployment that its settings name, whatever the environment says",
       "nesting": 0,
       "skip": false,
       "todo": false

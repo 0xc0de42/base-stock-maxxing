@@ -14,6 +14,7 @@ import { createAssetCollection, type AssetCollection, type CollectionRead } from
 import { decodeCandidate } from "../../../backend/src/catalog/providers.js";
 import { normalizeCatalog } from "../../../backend/src/assets/normalize.js";
 import { SNAPSHOT_TTL_MS } from "../../../backend/src/assets/load.js";
+import { backendSettings } from "../../helpers/backend-settings.mts";
 
 const scope = { chainId: 8453, deploymentId: "base" };
 const query = assetDestinationQuery(scope, "clanker");
@@ -478,11 +479,11 @@ test("v2 bounded watch updates survive missed revisions and preserve ordered sna
 test("v2 lookup limits requested identities through the POST handler and same-origin proxy", async () => {
   const records = data([row(1), row(2), row(3)]);
   const hints = [1, 2].map(i => ({ token: address(i), factory: address(900), txHash: "0x" + "a".repeat(64) }));
-  const service = createAssetLoadServiceV2(async (_scope, _sources, addresses) => {
+  const read: CollectionRead = async (_scope, _sources, addresses) => {
     assert.deepEqual(addresses, [address(3), address(1), address(4)]);
     return ok({ ...records, launchHints: hints });
-  });
-  const handler = createAssetLoadHandler(undefined, "load", service);
+  };
+  const handler = createAssetLoadHandler({ mode: "load", v1: createAssetLoadService(read), v2: createAssetLoadServiceV2(read) });
   const proxy = createAssetLoadProxy(async (url, init) => handler(new Request(url, init)));
   const send = (addresses: string[]) => proxy(new Request("http://example/api/v1/load", { method: "POST",
     body: JSON.stringify({ version: 2, kind: "lookup", scope, addresses }) }));
@@ -539,9 +540,9 @@ test("real Node listener and Next proxy preserve both versions, bounded continua
   const read: CollectionRead = async requested => requested.deploymentId === scope.deploymentId && requested.chainId === scope.chainId
     ? ok(data(Array.from({ length: 251 }, (_, i) => row(i)))) : err({ code: "UNSUPPORTED_DEPLOYMENT" });
   const current = createAssetLoadServiceV2(read, () => time);
-  const handler = createAssetLoadHandler(createAssetLoadService(read, () => time), "load", current);
-  const trending = createAssetLoadHandler(createAssetLoadService(read, () => time), "trending");
-  const server = createCatalogServer({ load: handler, trending });
+  const handler = createAssetLoadHandler({ mode: "load", v1: createAssetLoadService(read, () => time), v2: current });
+  const trending = createAssetLoadHandler({ mode: "trending", v1: createAssetLoadService(read, () => time) });
+  const server = createCatalogServer(backendSettings(), { load: handler, trending });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   try {

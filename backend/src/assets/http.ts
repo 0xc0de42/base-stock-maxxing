@@ -1,9 +1,7 @@
 import { decodeAssetLoadRequest, err, ok, type Result } from "@fusion/catalog-contracts";
 import { readBounded } from "../http/body";
-import type { CollectionRead } from "./collection";
-import { createConfiguredCollection } from "./configured";
-import { createAssetLoadService, isTrendingPickerQuery, type AssetLoadService } from "./load";
-import { createAssetLoadServiceV2, type AssetLoadServiceV2 } from "./loadV2";
+import { isTrendingPickerQuery, type AssetLoadService } from "./load";
+import type { AssetLoadServiceV2 } from "./loadV2";
 
 export const LOAD_BODY_LIMIT = 16_384;
 
@@ -26,26 +24,21 @@ function isVersion2(body: unknown): boolean {
   return typeof body === "object" && body !== null && "version" in body && body.version === 2;
 }
 
+/** The services behind one asset load endpoint. Only "load" serves protocol version 2. */
+export type AssetLoadServices =
+  { mode: "load"; v1: AssetLoadService; v2: AssetLoadServiceV2 } | { mode: "trending"; v1: AssetLoadService };
+
 /**
  * The asset load contract over a web request. "load" serves both protocol
  * versions; "trending" serves only the original version-1 Trending picker
- * query and its continuations. Services that are not supplied read the
- * configured collection.
+ * query and its continuations.
  */
-export function createAssetLoadHandler(
-  service?: AssetLoadService,
-  mode: "load" | "trending" = "load",
-  v2?: AssetLoadServiceV2,
-) {
-  let collection: CollectionRead | undefined;
-  const configured = () => (collection ??= createConfiguredCollection());
-  const legacy = service ?? createAssetLoadService(configured());
-  const current = mode === "load" ? (v2 ?? createAssetLoadServiceV2(configured())) : undefined;
+export function createAssetLoadHandler(services: AssetLoadServices) {
   return async (request: Request): Promise<Response> => {
     if (request.method !== "POST") return new Response(null, { status: 405, headers: { allow: "POST" } });
     const input = await readJsonBody(request);
     if (input.kind === "error") return invalidQuery();
-    if (mode === "trending") {
+    if (services.mode === "trending") {
       const decoded = decodeAssetLoadRequest(input.value);
       if (
         decoded.kind === "error" ||
@@ -53,7 +46,8 @@ export function createAssetLoadHandler(
       )
         return invalidQuery();
     }
-    const result = await (current && isVersion2(input.value) ? current : legacy)(input.value);
+    const service = services.mode === "load" && isVersion2(input.value) ? services.v2 : services.v1;
+    const result = await service(input.value);
     return Response.json(result.body, { status: result.status, headers: { "cache-control": "no-store" } });
   };
 }

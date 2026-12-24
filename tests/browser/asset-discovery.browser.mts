@@ -10,9 +10,11 @@ import { none, ok, type AssetRow } from "@fusion/catalog-contracts";
 import { createAssetCollection } from "../../backend/src/assets/collection.js";
 import { projectFusion } from "../../backend/src/assets/fusion.js";
 import { createAssetLoadHandler } from "../../backend/src/assets/http.js";
+import { createAssetLoadService } from "../../backend/src/assets/load.js";
 import { createAssetLoadServiceV2 } from "../../backend/src/assets/loadV2.js";
 import { createCatalogServer } from "../../backend/src/http/server.js";
 import { createAssetLoadProxy } from "../../frontend/src/fusion/catalog/load-proxy.js";
+import { backendSettings } from "../helpers/backend-settings.mts";
 import { frontend } from "../helpers/paths.cts";
 
 const fixture = { deploymentId: "synthetic-base", chainId: 8453, execution: { kind: "source-chain" } } as const;
@@ -42,7 +44,8 @@ async function launchCatalog() {
       rows: [...rows], execution: fixture.execution, enumeration: "complete" as const, fetchedAtMs: Date.now(),
     }),
   }], async () => ok({ rows: [], next: none(), fetchedAtMs: Date.now() }));
-  const server = createCatalogServer({ load: createAssetLoadHandler(undefined, "load", createAssetLoadServiceV2(read)) });
+  const load = createAssetLoadHandler({ mode: "load", v1: createAssetLoadService(read), v2: createAssetLoadServiceV2(read) });
+  const server = createCatalogServer(backendSettings(), { load });
   return { server, origin: await listen(server) };
 }
 

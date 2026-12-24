@@ -2,6 +2,7 @@ import { nestedActionSchema } from "@fusion/catalog-contracts";
 import { createNestedCatalogService } from "../assets/nestedCatalog";
 import { loadReadDeployments } from "../assets/deployment";
 import { indexedFork, isStrategyEndpoint } from "../assets/indexedFork";
+import type { BackendEnv } from "../config/env";
 import { createSimulator } from "./simulation";
 
 export function nestedOperation(path: string) {
@@ -18,17 +19,17 @@ export function nestedOperation(path: string) {
 type Operation = NonNullable<ReturnType<typeof nestedOperation>>;
 const unavailable = { status: 503, body: { code: "UNAVAILABLE" } };
 
-export function createNestedHandler(env: NodeJS.ProcessEnv = process.env) {
-  const catalog = createNestedCatalogService(env);
+export function createNestedHandler(config: BackendEnv) {
+  const catalog = createNestedCatalogService(config);
   let current: { key: string; simulate: ReturnType<typeof createSimulator> } | undefined;
 
   return async (operation: Operation, input: unknown, signal: AbortSignal) => {
     if (operation === "catalog") return catalog(input);
     const request = nestedActionSchema.safeParse(input);
     if (!request.success) return { status: 400, body: { code: "INVALID_QUERY" } };
-    const rpcUrl = env.RPC_URL;
-    if (!rpcUrl || !isStrategyEndpoint(rpcUrl, env) || env.DEMO_INDEXED_PRESET !== "1") return unavailable;
-    const deployments = await loadReadDeployments(env);
+    const rpcUrl = config.RPC_URL;
+    if (!isStrategyEndpoint(rpcUrl, config) || config.DEMO_INDEXED_PRESET !== "1") return unavailable;
+    const deployments = await loadReadDeployments(config);
     if (deployments.kind === "error") return unavailable;
     const selected = deployments.value.find((d) => d.kind === "deposit" && d.manifest.executionVersion === 6);
     if (

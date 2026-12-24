@@ -1,6 +1,7 @@
 import type { StageMaintenance } from "./maintenance";
 import { localRpc } from "../../../packages/fusion-read/src/runtimeConfig";
 import { indexedFork } from "../assets/indexedFork";
+import type { BackendEnv } from "../config/env";
 import { none, type Option, type RouteRequest, type RouteStatus } from "@fusion/catalog-contracts";
 import {
   baseRpc,
@@ -29,13 +30,13 @@ export interface IndexedCatalog {
 
 /** Source-chain evidence is scoped to the verified fork pin. */
 export async function startIndexedCatalog(
-  env: NodeJS.ProcessEnv,
+  config: BackendEnv,
   indexFrom: Option<number>,
   maintenance?: StageMaintenance,
 ): Promise<IndexedCatalog | undefined> {
-  const path = env.CLANKER_INDEX_FILE;
+  const path = config.CLANKER_INDEX_FILE;
   if (!path) return;
-  const rpc = env.RPC_URL;
+  const rpc = config.RPC_URL;
   if (!localRpc(rpc)) throw new Error("RPC_URL is required for launch indexing.");
   // Preflight reports a stable code for an out-of-range setting before this point.
   const start = indexStartBlock(indexFrom, indexedFork.number);
@@ -45,7 +46,7 @@ export async function startIndexedCatalog(
   if (result.kind === "error") throw new Error("Could not open the Clanker launch index.");
   const index = result.value;
   const priority = priorityLaunches(index, rpc);
-  const routes = await localRouteService(env, priority.exact);
+  const routes = await localRouteService(config, priority.exact);
   const errors = new Map<string, number>();
   function report(error: IndexError, source = "priority") {
     const key = source + ":" + error.code;

@@ -1,12 +1,15 @@
 import { test, type TestContext } from "node:test";
+import { readFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { parseEnv } from "node:util";
 import { DatabaseSync } from "node:sqlite";
 import assert from "node:assert/strict";
 import { toBeHex, type AbstractProvider, type Log } from "ethers";
 import { assetDestinationQuery, none, ok } from "@fusion/catalog-contracts";
 import { testDouble } from "../../helpers/test-double.cts";
+import { loadBackendEnv } from "../../../backend/src/config/env.js";
 import { createRegistry } from "../../../backend/src/assets/registry.js";
 import { createAssetCollection } from "../../../backend/src/assets/collection.js";
 import { createIdentityReader } from "../../../backend/src/assets/registration.js";
@@ -296,10 +299,16 @@ test("registry advances a bounded partial history instead of dropping older wind
 test("configured valuation cadence gives twenty seconds refresh allowance before canonical prices become stale", async () => {
   const { publicRegistry } = await import("../../../backend/src/assets/registration.js");
   const { projectFusion } = await import("../../../backend/src/assets/fusion.js");
-  const { valuationInterval } = await import("../../../backend/src/assets/configured.js");
-  assert.equal(valuationInterval(undefined).kind, "error");
-  assert.deepEqual(valuationInterval("15000"), ok(15_000));
-  for (const invalid of ["14999", "120001", "1e5", "", 60_000]) assert.equal(valuationInterval(invalid).kind, "error");
+  const example = parseEnv(readFileSync(".env.example", "utf8"));
+  const cadence = (value: unknown) =>
+    loadBackendEnv({ ...example, BASE_FORK_UPSTREAM_RPC_URL: undefined, FUSION_VALUATION_INTERVAL_MS: value });
+  for (const [value, interval] of [["15000", 15_000], ["120000", 120_000]] as const) {
+    const config = cadence(value);
+    assert.equal(config.kind, "ok");
+    assert.equal(config.value.FUSION_VALUATION_INTERVAL_MS, interval);
+  }
+  for (const invalid of [undefined, "14999", "120001", "1e5", "", 60_000])
+    assert.deepEqual(cadence(invalid), { kind: "error", error: { code: "INVALID_SETTING", field: "FUSION_VALUATION_INTERVAL_MS" } });
   let time = 1_000, passes = 0;
   const gate = Promise.withResolvers<void>();
   const row = projectFusion({ address: factory, creator: factory, name: "Basket", symbol: "B", supply: 10n ** 18n,
@@ -344,7 +353,7 @@ test("queued origin checks share one probe and start the freshness window on suc
   const { forkScopedCollection } = await import("../../../backend/src/assets/configured.js");
   let time = 0, polls = 0;
   const gate = Promise.withResolvers<void>();
-  const read = forkScopedCollection({ chainId: 31337, deploymentBlock: 1, deploymentId: factory }, async () => {
+  const read = forkScopedCollection({ chainId: 31337, deploymentBlock: 1, deploymentId: factory, originTimeoutMs: 15_000 }, async () => {
     polls++;
     await gate.promise;
     return { chainId: 31337n, number: 1, hash: topic };
@@ -363,7 +372,7 @@ test("failed origin checks block every source until reverified and reuse only th
   const { forkScopedCollection } = await import("../../../backend/src/assets/configured.js");
   let time = 0, readers = 0, published = 0;
   let hash: string | undefined = topic;
-  const read = forkScopedCollection({ chainId: 31337, deploymentBlock: 1, deploymentId: factory }, async () =>
+  const read = forkScopedCollection({ chainId: 31337, deploymentBlock: 1, deploymentId: factory, originTimeoutMs: 15_000 }, async () =>
     hash ? { chainId: 31337n, number: 1, hash } : undefined, execution => {
     const dataRevision = String(++readers);
     return async () => {
@@ -392,7 +401,7 @@ test("failed origin checks block every source until reverified and reuse only th
 test("a long provider-only read rechecks fork origin before publishing without a second caller", async () => {
   const { forkScopedCollection } = await import("../../../backend/src/assets/configured.js");
   let time = 0, hash = toBeHex(1, 32), polls = 0;
-  const read = forkScopedCollection({ chainId: 31337, deploymentBlock: 1, deploymentId: factory }, async () => {
+  const read = forkScopedCollection({ chainId: 31337, deploymentBlock: 1, deploymentId: factory, originTimeoutMs: 15_000 }, async () => {
     polls++; return { chainId: 31337n, number: 1, hash };
   }, execution => async () => {
     time = 10_000;

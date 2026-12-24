@@ -8,6 +8,7 @@ import {
   type NestedCatalogRequest,
   type NestedCatalogResponse,
 } from "@fusion/catalog-contracts";
+import type { BackendEnv } from "../config/env";
 import { probeChild, type Admission } from "./childProbe";
 import { loadDepositDeployment } from "./deployment";
 import { createFusionReader, rpcProvider, type FusionCollection, type SpotCache } from "./fusion";
@@ -96,7 +97,7 @@ export function catalogPage(
 }
 
 export function createNestedCatalogService(
-  env: NodeJS.ProcessEnv = process.env,
+  config: BackendEnv,
   projectHistory?: (collection: FusionCollection) => Promise<FusionCollection>,
 ) {
   let busy = false;
@@ -110,12 +111,11 @@ export function createNestedCatalogService(
     const parsed = nestedCatalogRequestSchema.safeParse(input);
     if (!parsed.success) return { status: 400, body: { code: "INVALID_QUERY" } };
     const q = parsed.data;
-    const endpoint = env.RPC_URL;
-    if (busy || !endpoint || !isStrategyEndpoint(endpoint, env)) return unavailable;
+    if (busy || !isStrategyEndpoint(config.RPC_URL, config)) return unavailable;
     busy = true;
-    const provider = rpcProvider(endpoint, Number(process.env.RPC_REQUEST_TIMEOUT_MS));
+    const provider = rpcProvider(config);
     try {
-      const loaded = await loadDepositDeployment(env);
+      const loaded = await loadDepositDeployment(config);
       if (
         loaded.kind === "error" ||
         loaded.value.executionVersion !== 6 ||
@@ -151,7 +151,7 @@ export function createNestedCatalogService(
       const collection = projectHistory
         ? await projectHistory(result.value)
         : q.kind === "markets"
-          ? await projectBasketHistory(result.value, manifest, provider, env)
+          ? await projectBasketHistory(result.value, manifest, provider, config.FUSION_HISTORY_FILE)
           : result.value;
       const admissions = new Map<string, Admission>(),
         tokens = new Set<string>();
