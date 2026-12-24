@@ -13,11 +13,14 @@ services:
     image: fusion-demo:clanker-vault
     environment:
       FUSION_BASE_FORK_FILE: /demo/fork.json
+      # A batch runs its bot here, which compares this file with the deployment the app serves.
+      FUSION_DEPLOYMENT_FILE: ${DEMO_VAULT_MANIFEST:?required}
       DEMO_INDEXED_PRESET: "1"
   populate:
     image: fusion-demo:clanker-vault
     environment:
       FUSION_BASE_FORK_FILE: /demo/fork.json
+      FUSION_DEPLOYMENT_FILE: ${DEMO_VAULT_MANIFEST:?required}
       DEMO_INDEXED_PRESET: "1"
   backend:
     environment:
