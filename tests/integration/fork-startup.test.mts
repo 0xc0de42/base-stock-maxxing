@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { readStockSupply } from "../../backend/src/catalog/cstockSupply.js";
+import { backendSettings } from "../helpers/backend-settings.mts";
 
 for (const args of [["backend/src/main.ts"], ["scripts/frontend.cts", "start"]]) {
   for (const [endpoint, expected] of [
@@ -29,14 +30,17 @@ for (const args of [["backend/src/main.ts"], ["scripts/frontend.cts", "start"]])
 }
 
 test("supply reads use the local fork", async () => {
-  process.env.RPC_URL = "http://127.0.0.1:39463";
-  process.env.RPC_REQUEST_TIMEOUT_MS = "8000";
   const calls: string[] = [];
-  await readStockSupply(async (url) => {
+  const fetcher: typeof fetch = async (url) => {
     calls.push(String(url));
     return new Response(null, { status: 503 });
-  }, Date.now);
-  assert.deepEqual(calls, [process.env.RPC_URL]);
+  };
+  await readStockSupply(backendSettings({ RPC_URL: "http://127.0.0.1:39463" }), fetcher, Date.now);
+  assert.deepEqual(calls, ["http://127.0.0.1:39463"]);
+  // A remote endpoint is refused before any request, even when the loader is bypassed.
+  const remote = await readStockSupply(backendSettings({ RPC_URL: "https://archive.invalid" }), fetcher, Date.now);
+  assert.equal(remote.kind === "error" && remote.error.code, "SOURCE_UNAVAILABLE");
+  assert.equal(calls.length, 1);
 });
 
 test("indexed compose keeps archive access out of both servers", () => {
@@ -206,18 +210,16 @@ test("both roles verify the local chain, pin, deployment and instance before ser
 import { markets, stockFixture } from "../helpers/cstock-market.mjs";
 
 test("historical fork supply preserves zero and omits failed subcalls", async () => {
-  process.env.RPC_URL = "http://127.0.0.1:39463";
-  process.env.RPC_REQUEST_TIMEOUT_MS = "8000";
   const stock = stockFixture();
   stock.options.ageSeconds = 86_400;
   stock.options.zeroSupply = 0;
   stock.options.missingSupply = 1;
-  const result = await readStockSupply(stock.fetcher, Date.now);
+  const result = await readStockSupply(backendSettings(), stock.fetcher, Date.now);
   assert.equal(result.kind, "ok");
   assert.equal(result.value.raw.get(markets.pools[0].address.toLowerCase()), "0");
   assert.equal(result.value.raw.has(markets.pools[1].address.toLowerCase()), false);
   stock.options.chain = 8453;
-  assert.equal((await readStockSupply(stock.fetcher, Date.now)).kind, "error");
+  assert.equal((await readStockSupply(backendSettings(), stock.fetcher, Date.now)).kind, "error");
 });
 
 test("the backend parses an optional integer CATALOG_INDEX_FROM_BLOCK", () => {

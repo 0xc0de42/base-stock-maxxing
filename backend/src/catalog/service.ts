@@ -13,7 +13,7 @@ import {
   type Option,
   type SourceWarning,
 } from "@fusion/catalog-contracts";
-import { createProviderReader, type Candidate, type ProviderRead } from "./providers";
+import type { Candidate, ProviderRead } from "./providers";
 import { setBounded } from "../boundedMap";
 
 interface SourceState {
@@ -58,7 +58,7 @@ function merge(first: CatalogRow, second: CatalogRow): CatalogRow {
 
 /** Process-local bounded checkpoints preserve overflow and deduplication across opaque pages. */
 export function createCatalogService(
-  read: ProviderRead = createProviderReader(),
+  read: ProviderRead,
   now: () => number = Date.now,
   currentRoutes?: (hints: readonly string[]) => Promise<RouteCandidates>,
 ) {
@@ -287,7 +287,7 @@ export function createCatalogService(
   };
 }
 
-export function createCatalogHandler(service = createCatalogService()) {
+export function createCatalogHandler(service: ReturnType<typeof createCatalogService>) {
   return async (request: Request): Promise<Response> => {
     const query = parseCatalogQuery(new URL(request.url));
     const result: CatalogHttpResponse = query ? await service(query) : { status: 400, body: { code: "INVALID_QUERY" } };

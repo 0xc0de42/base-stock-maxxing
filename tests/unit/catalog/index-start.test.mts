@@ -13,7 +13,10 @@ import { indexStartBlock } from "../../../backend/src/catalog/indexer/startBlock
 import { createClankerScanner } from "../../../backend/src/catalog/indexer/worker.ts";
 import { priorityLaunches, providerPageRotation } from "../../../backend/src/catalog/priorityLaunches.ts";
 import { indexedFork } from "../../../backend/src/assets/indexedFork.ts";
+import { backendSettings } from "../../helpers/backend-settings.mts";
 import receipts from "./fixtures/clanker-logs.json" with { type: "json" };
+
+const settings = backendSettings({ RPC_URL: "http://127.0.0.1:1" });
 
 function success<T>(result: IndexResult<T>): T {
   assert.equal(result.kind, "ok", JSON.stringify(result));
@@ -73,7 +76,7 @@ test("coverage from the start block through the pin is complete and the worker r
     assert.deepEqual(status.contiguousThrough, some(pin));
     assert.deepEqual(status.oldestGap, none());
     assert.deepEqual(status.coveredRanges, [{ start: stagingStart, end: pin }]);
-    const scan = createClankerScanner(index, baseRpc("http://127.0.0.1:1", recordingRpc(calls)), () => 100);
+    const scan = createClankerScanner(index, baseRpc(settings, recordingRpc(calls)), () => 100);
     for (const priority of [Number.MAX_SAFE_INTEGER, pin, "historical"] as const)
       assert.deepEqual(await scan(priority), ok({ width: 1000, advanced: false }));
     // Only the head refresh: no logs, block receipts or block reads below the pin.
@@ -89,7 +92,7 @@ test("the same coverage under the default start block still backfills the earlie
     const status = success(index.reader.status());
     assert.equal(status.complete, false);
     assert.deepEqual(status.oldestGap, some({ from: earliestDeploymentBlock, to: stagingStart - 1 }));
-    const scan = createClankerScanner(index, baseRpc("http://127.0.0.1:1", recordingRpc(calls)), () => 100);
+    const scan = createClankerScanner(index, baseRpc(settings, recordingRpc(calls)), () => 100);
     assert.deepEqual(await scan("historical"), ok({ width: 1000, advanced: true }));
     const logs = calls.find(call => call.method === "eth_getLogs");
     assert.ok(logs);
@@ -151,7 +154,7 @@ test("a start block above existing coverage ignores the coverage, failures and l
 test("receipts below the start block are dropped before their block headers are read", async () => {
   const receipt = { ...log, logs: [log], status: "0x1" };
   const calls: Call[] = [];
-  const rpc = baseRpc("http://127.0.0.1:1", recordingRpc(calls, receipt));
+  const rpc = baseRpc(settings, recordingRpc(calls, receipt));
   const from = (start: number) => (launch: { blockNumber: number }) => launch.blockNumber >= start;
   assert.deepEqual(await rpc.receiptBatch([token.transactionHash], from(token.blockNumber + 1)), ok({ launches: [],
     excluded: [{ transactionHash: token.transactionHash, blockNumber: token.blockNumber, reason: "BELOW_START" }] }));
@@ -167,7 +170,7 @@ test("provider hints for a launch below the start block are neither listed nor r
   t.mock.method(globalThis, "fetch", recordingRpc(calls, { ...log, logs: [log], status: "0x1" }));
   const index = success(openClankerIndex(":memory:", token.blockNumber + 1));
   coveredFrom(index, token.blockNumber + 1);
-  const hints = priorityLaunches(index, "http://127.0.0.1:1", async () => Response.json({ data: [{ chain_id: 8453,
+  const hints = priorityLaunches(index, baseRpc(settings), async () => Response.json({ data: [{ chain_id: 8453,
     contract_address: token.token, type: deployments[0].type, factory_address: token.factory, tx_hash: token.transactionHash }] }));
   try {
     assert.deepEqual(await hints.exact(token.token), ok(none()));

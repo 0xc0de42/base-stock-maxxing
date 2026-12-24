@@ -555,6 +555,13 @@
     },
     {
       "file": "backend-config.test",
+      "name": "launch index and stock supply requests take their endpoint and timeout from the settings",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "backend-config.test",
       "name": "the backend loader checks a split deployment before the RPC endpoint",
       "nesting": 0,
       "skip": false,

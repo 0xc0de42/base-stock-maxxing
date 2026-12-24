@@ -3,6 +3,7 @@ import { z } from "zod";
 import { indexedFork } from "../assets/indexedFork";
 import approved from "./approvedLaunches.json";
 import type { ApprovedLaunch, ClankerIndex, IndexError, IndexResult } from "./indexer/contract";
+import type { BaseRpc } from "./indexer/rpc";
 import { ingestClankerReceipts } from "./indexer/worker";
 import type { StageMaintenance } from "./maintenance";
 
@@ -31,7 +32,7 @@ export function approvedLaunches(pin: number = indexedFork.number): readonly App
  * Recorded launches stay in the index file, so a restart only reads what is missing. */
 export function startApprovedIngestion(
   index: ClankerIndex,
-  url: string,
+  rpc: BaseRpc,
   approved: readonly ApprovedLaunch[],
   onError: (error: IndexError) => void,
   maintenance?: StageMaintenance,
@@ -61,7 +62,7 @@ export function startApprovedIngestion(
     queue = queue.filter((entry) => !known.value.has(entry.token));
     const next = queue[0];
     if (!next) return;
-    const saved = await ingestClankerReceipts(index, url, [next.transactionHash]);
+    const saved = await ingestClankerReceipts(index, rpc, [next.transactionHash]);
     const result: IndexResult<void> =
       saved.kind === "error"
         ? saved

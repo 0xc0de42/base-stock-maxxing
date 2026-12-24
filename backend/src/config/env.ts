@@ -43,6 +43,8 @@ const backend = sharedSettings
     { path: ["CLANKER_INDEX_FILE"] },
   );
 export type BackendEnv = z.infer<typeof backend>;
+/** What a hand-written JSON-RPC request to the local fork needs. */
+export type RpcRequestSettings = Pick<BackendEnv, "RPC_URL" | "RPC_REQUEST_TIMEOUT_MS">;
 
 /** A split deployment keeps the catalog on loopback and ties the identity origin to its environment. */
 const splitBackend = z

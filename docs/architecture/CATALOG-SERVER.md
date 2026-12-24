@@ -26,7 +26,8 @@ the frontend and fork ports. Standalone backend commands receive exported enviro
 variables; the root workflow also loads the root `.env`. `main.ts` checks its settings with
 `loadBackendEnv` in `backend/src/config/env.ts` before it opens a file or contacts the fork.
 It passes the typed result to `createCatalogServer` and `startIndexedCatalog`, which hand it to
-the deployment loader, the fork readers and route registration.
+the deployment loader, the fork readers, the stock supply read, the launch index's RPC client and
+route registration.
 
 Compose adds a separate `backend` service sharing the existing Anvil network namespace.
 It reads the demo manifest and metadata from read-only mounts. The optional

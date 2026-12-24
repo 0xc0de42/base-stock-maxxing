@@ -4,6 +4,8 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { parseEnv } from "node:util";
 import { rpcProvider } from "../../../backend/src/assets/fusion.ts";
+import { readStockSupply } from "../../../backend/src/catalog/cstockSupply.ts";
+import { baseRpc } from "../../../backend/src/catalog/indexer/rpc.ts";
 import { loadBackendEnv } from "../../../backend/src/config/env.ts";
 import { frontendConfig } from "../../../packages/fusion-read/src/runtimeConfig.ts";
 import { backendSettings } from "../../helpers/backend-settings.mts";
@@ -38,6 +40,20 @@ test("the fork client takes its endpoint, timeout and batch limits from the sett
   assert.equal(connection.timeout, 1234);
   assert.equal(provider._getOption("batchMaxCount"), 7);
   assert.equal(provider._getOption("batchStallTime"), 0);
+});
+
+test("launch index and stock supply requests take their endpoint and timeout from the settings", async (t) => {
+  const timeout = t.mock.method(AbortSignal, "timeout");
+  const urls: string[] = [];
+  const fetcher: typeof fetch = async (url) => {
+    urls.push(String(url));
+    return new Response(null, { status: 503 });
+  };
+  const settings = backendSettings({ RPC_URL: "http://127.0.0.1:39463", RPC_REQUEST_TIMEOUT_MS: 1234 });
+  assert.equal((await baseRpc(settings, fetcher).checkChain()).kind, "error");
+  assert.equal((await readStockSupply(settings, fetcher, Date.now)).kind, "error");
+  assert.deepEqual(urls, [settings.RPC_URL, settings.RPC_URL]);
+  assert.deepEqual(timeout.mock.calls.map((call) => call.arguments), [[1234], [1234]]);
 });
 
 test("the backend loader keeps its stable codes and names the setting without its value", () => {

@@ -6,6 +6,7 @@ import { createAssetLoadHandler, LOAD_BODY_LIMIT } from "../assets/http";
 import type { AssetLaunchIndex } from "../assets/indexedPages";
 import { createAssetLoadService } from "../assets/load";
 import { createAssetLoadServiceV2 } from "../assets/loadV2";
+import { createProviderReader } from "../catalog/providers";
 import type { IndexedCatalog } from "../catalog/runtime";
 import { createCatalogHandler, createCatalogService } from "../catalog/service";
 import type { BackendEnv } from "../config/env";
@@ -63,7 +64,11 @@ function defaultHandlers(config: BackendEnv, options: CatalogServerOptions) {
     catalog:
       options.catalog ??
       createCatalogHandler(
-        createCatalogService(undefined, Date.now, routes ? (hints) => routes(undefined, hints) : undefined),
+        createCatalogService(
+          createProviderReader(config),
+          Date.now,
+          routes ? (hints) => routes(undefined, hints) : undefined,
+        ),
       ),
     load:
       options.load ??

@@ -5,6 +5,7 @@ import { populatedRow } from "../../../packages/catalog-contracts/src/fixtures.t
 import { createCatalogHandler, createCatalogService } from "../../../backend/src/catalog/service.ts";
 import { readCStocks } from "../../../backend/src/catalog/cstocks.ts";
 import { createProviderReader, decodeCandidate, type Candidate, type ProviderRead } from "../../../backend/src/catalog/providers.ts";
+import { backendSettings } from "../../helpers/backend-settings.mts";
 const warning = (source: CatalogSource): SourceWarning => ({ source, code: "SOURCE_UNAVAILABLE", retryAtMs: none() });
 const candidate = (id: number, source: CatalogSource = "clanker"): Candidate => ({ row: { ...populatedRow,
   identity: { chainId: 8453, address: `0x${id.toString(16).padStart(40, "0")}` }, execution: { kind: "source-chain" },
@@ -110,15 +111,15 @@ test("adapter preserves legitimate zero, unpriced observations, measurement abse
 test("provider transport honors cached original fetch time, validates payloads and surfaces retry time", async () => {
   let time = 1_800_000_000_000; let calls = 0;
   const fetcher: typeof fetch = async () => { calls++; return Response.json({ data: [launch], cursor: null }, { headers: { "cache-control": "max-age=30" } }); };
-  const read = createProviderReader(fetcher, () => time);
+  const read = createProviderReader(backendSettings(), fetcher, () => time);
   const query = { search: "", sources: ["clanker"] as CatalogSource[], sort: "newest" as const, pageSize: 20, cursor: none<string>() };
   const first = await read("clanker", query, none()); time += 1000;
   const cached = await read("clanker", query, none()); assert.equal(calls, 1); assert.deepEqual(cached, first);
-  const limited = createProviderReader(async () => new Response(null, { status: 429, headers: { "retry-after": "3" } }), () => time);
+  const limited = createProviderReader(backendSettings(), async () => new Response(null, { status: 429, headers: { "retry-after": "3" } }), () => time);
   assert.deepEqual(await limited("clanker", query, none()), err({ source: "clanker", code: "SOURCE_RATE_LIMITED", retryAtMs: some(time + 3000) }));
-  const malformed = createProviderReader(async () => Response.json({ data: [null], cursor: null }));
+  const malformed = createProviderReader(backendSettings(), async () => Response.json({ data: [null], cursor: null }));
   const invalid = await malformed("clanker", query, none()); assert.equal(invalid.kind, "error"); if (invalid.kind === "error") assert.equal(invalid.error.code, "SOURCE_INVALID_DATA");
-  const truncated = createProviderReader(async () => Response.json({ data: [launch], partial: true }));
+  const truncated = createProviderReader(backendSettings(), async () => Response.json({ data: [launch], partial: true }));
   const partialPage = await truncated("clanker", query, none());
   assert.equal(partialPage.kind, "error");
   if (partialPage.kind === "error") assert.equal(partialPage.error.code, "SOURCE_INVALID_DATA");
@@ -246,7 +247,7 @@ test("mixed Clanker deployment pages retain admitted rows and the upstream conti
     factory_address: "0xE85A59c628F7d27878ACeB4bf3b35733630083a9", type: "clanker_v4", name: "Supported", symbol: "YES" };
   const unsupported = { ...valid, factory_address: "0x2222222222222222222222222222222222222222", type: "future_factory" };
   const query = { search: "", sources: ["clanker"] as CatalogSource[], sort: "newest" as const, pageSize: 20, cursor: none<string>() };
-  const read = (rows: unknown[]) => createProviderReader(async () => Response.json({ data: rows, cursor: "upstream-next" }), () => 1_800_000_000_000, () => {})("clanker", query, none());
+  const read = (rows: unknown[]) => createProviderReader(backendSettings(), async () => Response.json({ data: rows, cursor: "upstream-next" }), () => 1_800_000_000_000, () => {})("clanker", query, none());
   const mixed = await read([valid, unsupported]);
   assert.equal(mixed.kind, "ok");
   if (mixed.kind === "ok") {
@@ -271,7 +272,7 @@ test("USD supply valuation survives provider, handler, client and legacy minimum
   const { pickerRows } = await import("../../../frontend/src/fusion/catalog/selection.ts");
   const query = { search: "", sources: ["clanker"] as CatalogSource[], sort: "provider-ranking" as const, pageSize: 20, cursor: none<string>() };
   for (const value of [0, 5_000_000, null]) {
-    const provider = createProviderReader(async () => Response.json({ data: [{ ...launch, related: { market: { ...launch.related.market, marketCap: value } } }], cursor: null }), () => now, () => {});
+    const provider = createProviderReader(backendSettings(), async () => Response.json({ data: [{ ...launch, related: { market: { ...launch.related.market, marketCap: value } } }], cursor: null }), () => now, () => {});
     const handler = createCatalogHandler(createCatalogService(provider, () => now));
     const client = createCatalogClient(async (input, init) => handler(new Request(new URL(String(input), "http://localhost"), init)));
     const result = await client.read(query, new AbortController().signal);
@@ -348,7 +349,7 @@ test("live Clanker fields retain creator, launch and all provider windows withou
 
 test("independent Clanker evidence preserves a BNKR ticker without a retired provider read", async () => {
   const calls: URL[] = [];
-  const provider = createProviderReader(async input => {
+  const provider = createProviderReader(backendSettings(), async input => {
     calls.push(new URL(input instanceof Request ? input.url : input));
     return Response.json({ data: [{ ...launch, symbol: "BNKR" }], cursor: null });
   });

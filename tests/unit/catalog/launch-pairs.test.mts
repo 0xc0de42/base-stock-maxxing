@@ -10,6 +10,7 @@ import { baseRpc, decodeClankerLaunch, openClankerIndex, startPairBackfill, type
   type IndexError, type IndexResult } from "../../../backend/src/catalog/indexer/index.ts";
 import { earliestDeploymentBlock } from "../../../backend/src/catalog/indexer/events.ts";
 import { BASE_USDC, BASKET_WETH } from "../../../packages/fusion-read/src/routeQuotes.ts";
+import { backendSettings } from "../../helpers/backend-settings.mts";
 import receipts from "./fixtures/clanker-logs.json" with { type: "json" };
 
 function success<T>(result: IndexResult<T>): T {
@@ -30,7 +31,7 @@ const receipt = (log: typeof receipts[number]["log"]) => ({ ...log, logs: [log],
 type Call = { id: number; method: string; params: unknown[] };
 /** `answer` returns undefined for a call the node rejects. */
 function node(answer: (call: Call) => unknown) {
-  return baseRpc("https://unused.invalid", async (_input, init) => {
+  return baseRpc(backendSettings(), async (_input, init) => {
     const body: Call | Call[] = JSON.parse(String(init?.body));
     const replies = [body].flat().map(call => {
       const result = call.method === "eth_chainId" ? "0x7a69" : answer(call);

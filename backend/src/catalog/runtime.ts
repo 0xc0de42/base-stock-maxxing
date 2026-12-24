@@ -36,8 +36,8 @@ export async function startIndexedCatalog(
 ): Promise<IndexedCatalog | undefined> {
   const path = config.CLANKER_INDEX_FILE;
   if (!path) return;
-  const rpc = config.RPC_URL;
-  if (!localRpc(rpc)) throw new Error("RPC_URL is required for launch indexing.");
+  if (!localRpc(config.RPC_URL)) throw new Error("RPC_URL is required for launch indexing.");
+  const rpc = baseRpc(config);
   // Preflight reports a stable code for an out-of-range setting before this point.
   const start = indexStartBlock(indexFrom, indexedFork.number);
   if (start.kind === "error") throw new Error("CATALOG_INDEX_FROM_BLOCK is outside the indexed range.");
@@ -57,7 +57,7 @@ export async function startIndexedCatalog(
   }
   const worker = startClankerWorker(index, rpc, (error) => report(error, "history"), indexedFork.number, maintenance);
   const ingestion = startApprovedIngestion(index, rpc, approved, (error) => report(error, "approved"), maintenance);
-  const pairs = startPairBackfill(index, baseRpc(rpc), (error) => report(error, "pairs"), maintenance);
+  const pairs = startPairBackfill(index, rpc, (error) => report(error, "pairs"), maintenance);
   async function startSweep(service: NonNullable<typeof routes>) {
     const onError = (error: IndexError) => report(error, "routes");
     const store = index.routePasses(service.deploymentId);

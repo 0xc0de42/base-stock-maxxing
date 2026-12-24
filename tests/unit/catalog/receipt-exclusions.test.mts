@@ -9,8 +9,12 @@ import { err, none, ok } from "@fusion/catalog-contracts";
 import { decodeClankerLaunch, openClankerIndex, type ClankerIndex, type ClankerLaunch, type IndexResult } from "../../../backend/src/catalog/indexer/index.ts";
 import { deployments } from "../../../backend/src/catalog/indexer/events.ts";
 import { priorityLaunches } from "../../../backend/src/catalog/priorityLaunches.ts";
+import { baseRpc } from "../../../backend/src/catalog/indexer/rpc.ts";
 import { indexedFork } from "../../../backend/src/assets/indexedFork.ts";
+import { backendSettings } from "../../helpers/backend-settings.mts";
 import receipts from "./fixtures/clanker-logs.json" with { type: "json" };
+
+const settings = backendSettings({ RPC_URL: "http://127.0.0.1:1" });
 
 function success<T>(result: IndexResult<T>): T {
   assert.equal(result.kind, "ok", JSON.stringify(result));
@@ -72,7 +76,7 @@ function complete(index: ClankerIndex) {
   success(index.observeHead(pin));
 }
 async function trending(index: ClankerIndex, hints: readonly Hint[]) {
-  const priority = priorityLaunches(index, "http://127.0.0.1:1", provider(hints));
+  const priority = priorityLaunches(index, baseRpc(settings), provider(hints));
   try { return await priority.ingest({ kind: "trending", cursor: none() }); }
   finally { await priority.drain(); }
 }
@@ -94,7 +98,7 @@ test("a hinted receipt below the start block is read once across cycles and reop
     try {
       const calls = rpc.mock.callCount();
       success(await trending(reopened, [hintOf(below)]));
-      const priority = priorityLaunches(reopened, "http://127.0.0.1:1", provider([hintOf(below)]));
+      const priority = priorityLaunches(reopened, baseRpc(settings), provider([hintOf(below)]));
       assert.deepEqual(await priority.exact(below.token), ok(none()));
       await priority.drain();
       // Neither the chain check nor the receipt is requested again.
@@ -125,7 +129,7 @@ test("in-scope launches still index beside a receipt without a launch, which is 
     const status = success(index.reader.status());
     assert.equal(status.total, 1);
     assert.deepEqual(success(index.reader.lookup(status.revision, [inScope.token])).map(l => l.transactionHash), [inScope.transactionHash]);
-    const priority = priorityLaunches(index, "http://127.0.0.1:1", provider([noLaunch]));
+    const priority = priorityLaunches(index, baseRpc(settings), provider([noLaunch]));
     assert.deepEqual(await priority.exact(noLaunch.token), ok(none()));
     await priority.drain();
     assert.equal(reads.length, 2);

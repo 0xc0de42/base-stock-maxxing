@@ -1,5 +1,6 @@
 import { indexedFork, indexedForkBlock, matchesStrategyInstance, isStrategyEndpoint } from "./indexedFork";
 import { err, hashSchema, ok, type ExecutionContext } from "@fusion/catalog-contracts";
+import { createProviderReader } from "../catalog/providers";
 import type { BackendEnv } from "../config/env";
 import { createAssetCollection, REGISTRY_TTL_MS, type CollectionRead } from "./collection";
 import { withinDeadline } from "../deadline";
@@ -200,18 +201,21 @@ function configuredReader(
       deployment.kind === "deposit" &&
       deployment.manifest.issuanceModel === "clanker-vault" &&
       deployment.manifest.routePolicyVersion === 1;
-    return createAssetCollection([
-      {
-        requiresRouteProbe,
-        deploymentId,
-        chainId: 8453,
-        execution,
-        validateFusion,
-        approvedClanker,
-        fusionFreshnessMs: intervalMs + 20_000,
-        fusion: publicRegistry(sampled, validateFusion, Date.now, 500, intervalMs),
-      },
-    ]);
+    return createAssetCollection(
+      [
+        {
+          requiresRouteProbe,
+          deploymentId,
+          chainId: 8453,
+          execution,
+          validateFusion,
+          approvedClanker,
+          fusionFreshnessMs: intervalMs + 20_000,
+          fusion: publicRegistry(sampled, validateFusion, Date.now, 500, intervalMs),
+        },
+      ],
+      createProviderReader(config),
+    );
   };
   const read = forkScopedCollection(
     {

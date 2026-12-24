@@ -266,7 +266,8 @@ test("v2 keeps a 50-row heartbeat small, publishes fresh health and sends only f
   });
   observed.valuation.primary = price(time);
   const read = createAssetCollection([{ ...scope, chainId: 8453, execution, fusionFreshnessMs: 15_000,
-    fusion: async () => ok({ rows, execution, enumeration: "complete", fetchedAtMs: time }) }], undefined, () => time);
+    fusion: async () => ok({ rows, execution, enumeration: "complete", fetchedAtMs: time }) }],
+    async () => ok({ rows: [], next: none(), fetchedAtMs: time }), () => time);
   const service = createAssetLoadServiceV2(read, () => time);
   const discover = assetDestinationQuery(scope, "discover");
   const initial = await first(service, discover);

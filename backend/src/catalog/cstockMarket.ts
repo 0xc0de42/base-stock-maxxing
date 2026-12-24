@@ -12,11 +12,12 @@ import {
 } from "@fusion/catalog-contracts";
 import { readCStocks } from "./cstocks";
 import markets from "./cstockPools.json";
-import { readStockSupply } from "./cstockSupply";
+import type { readStockSupply } from "./cstockSupply";
 import type { ProviderPage } from "./providers";
 
 type Body = { body: unknown; fetchedAtMs: number };
 type MarketRead = (url: string) => Promise<Result<Body, SourceWarning>>;
+type SupplyRead = () => ReturnType<typeof readStockSupply>;
 type Page = Result<ProviderPage, SourceWarning>;
 const url = "https://api.dexscreener.com/latest/dex/pairs/base/" + markets.pools.map((p) => p.pool).join(",");
 const byPool = new Map(markets.pools.map((p) => [p.pool.toLowerCase(), p.address.toLowerCase()]));
@@ -75,11 +76,11 @@ const unavailable = (failed: boolean) => ({
 const available = <T>(value: T, context: ObservationContext) => ({ status: "available" as const, value, context });
 
 /** One price/volume batch and one block-pinned supply batch per stock window. Identities survive either feed failing. */
-export function createStockReader(read: MarketRead, fetcher: typeof fetch, now: () => number) {
+export function createStockReader(read: MarketRead, readSupply: SupplyRead, now: () => number) {
   const load = async (): Promise<Page> => {
     const catalog = readCStocks();
     if (catalog.kind === "error") return catalog;
-    const [market, supply] = await Promise.all([read(url), readStockSupply(fetcher, now)]);
+    const [market, supply] = await Promise.all([read(url), readSupply()]);
     const stocks = supply.kind === "ok" ? supply.value : undefined;
     const matches = indexPairs(market.kind === "ok" ? market.value.body : undefined);
     const fetchedAtMs =

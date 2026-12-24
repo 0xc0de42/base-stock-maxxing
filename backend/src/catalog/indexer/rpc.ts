@@ -2,6 +2,7 @@ import { indexedFork } from "../../assets/indexedFork";
 import { AbiCoder } from "ethers";
 import { z } from "zod";
 import { addressSchema, err, hashSchema, none, ok, some, type Option, type PairType } from "@fusion/catalog-contracts";
+import type { RpcRequestSettings } from "../../config/env";
 import type { BlockRange, ClankerIndex, ClankerLaunch, IndexError, IndexResult, ReceiptBatch } from "./contract";
 import { decodeClankerLaunch, deployments, label, quantity } from "./events";
 import { positionCall, positionPairType } from "./pair";
@@ -52,16 +53,17 @@ function decodeLabel(value: unknown, max: number) {
   }
 }
 
-export function baseRpc(url: string, fetcher: typeof fetch = fetch) {
+/** The launch index's client of the local fork. It keeps no state, so every reader can share one. */
+export function baseRpc(config: RpcRequestSettings, fetcher: typeof fetch = fetch) {
   async function send(calls: Call[]): Promise<IndexResult<unknown[]>> {
     const requests = calls.map(({ method, params }, i) => ({ jsonrpc: "2.0", id: i + 1, method, params }));
     try {
-      const response = await fetcher(url, {
+      const response = await fetcher(config.RPC_URL, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(requests.length === 1 ? requests[0] : requests),
         redirect: "error",
-        signal: AbortSignal.timeout(Number(process.env.RPC_REQUEST_TIMEOUT_MS)),
+        signal: AbortSignal.timeout(config.RPC_REQUEST_TIMEOUT_MS),
       });
       if (response.status === 429) return err({ code: "THROTTLED" });
       if (response.status === 413 && !response.headers.get("content-type")?.includes("json"))

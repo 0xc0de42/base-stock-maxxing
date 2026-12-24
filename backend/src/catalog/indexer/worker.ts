@@ -2,14 +2,14 @@ import type { StageMaintenance } from "../maintenance";
 import { indexedFork } from "../../assets/indexedFork";
 import { err, hashSchema, ok } from "@fusion/catalog-contracts";
 import type { BlockRange, ClankerIndex, ClankerLaunch, IndexError, IndexResult } from "./contract";
-import { baseRpc, type BaseRpc } from "./rpc";
+import type { BaseRpc } from "./rpc";
 
 /** Prioritized receipts add evidence but never advance the range watermark. Unapproved launches
  * below the index start block are not recorded. Receipts found out of scope for the pin (no launch,
  * or only such launches) are remembered and never requested again; failed reads are not. */
 export async function ingestClankerReceipts(
   index: ClankerIndex,
-  url: string,
+  rpc: BaseRpc,
   hashes: readonly string[],
 ): Promise<IndexResult<ClankerLaunch[]>> {
   if (!hashes.every((h) => hashSchema.safeParse(h).success)) return err({ code: "INVALID_QUERY" });
@@ -18,7 +18,6 @@ export async function ingestClankerReceipts(
   if (excluded.kind === "error") return excluded;
   const unique = requested.filter((hash) => !excluded.value.has(hash));
   if (!unique.length) return ok([]);
-  const rpc = baseRpc(url);
   const checked = await rpc.checkChain();
   if (checked.kind === "error") return checked;
   const launches: ClankerLaunch[] = [];
@@ -116,12 +115,12 @@ export function createClankerScanner(index: ClankerIndex, rpc: BaseRpc, now: () 
  * coverage. A forward tail cannot starve historical reads on range-capped providers. */
 export function startClankerWorker(
   index: ClankerIndex,
-  url: string,
+  rpc: BaseRpc,
   onError: (error: IndexError) => void,
   priorityBlock = indexedFork.number,
   maintenance?: StageMaintenance,
 ): { stop(): Promise<void> } {
-  const scan = createClankerScanner(index, baseRpc(url));
+  const scan = createClankerScanner(index, rpc);
   let stopped = false,
     iteration = 0,
     delay = 1000;

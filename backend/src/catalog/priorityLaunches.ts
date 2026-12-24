@@ -3,6 +3,7 @@ import { z } from "zod";
 import { decodeClankerIdentity } from "../../../packages/catalog-domain/src/identity";
 import type { ClankerIndex, ClankerLaunch, IndexError, IndexResult } from "./indexer/contract";
 import { earliestDeploymentBlock } from "./indexer/events";
+import type { BaseRpc } from "./indexer/rpc";
 import { ingestClankerReceipts } from "./indexer/worker";
 
 const page = z.object({
@@ -25,7 +26,7 @@ export function providerPageRotation(indexFrom: number): readonly PageKind[] {
 }
 
 /** Provider pages are scheduling hints only. Successful receipts never advance the historical scan watermark. */
-export function priorityLaunches(index: ClankerIndex, rpc: string, fetcher: typeof fetch = fetch) {
+export function priorityLaunches(index: ClankerIndex, rpc: BaseRpc, fetcher: typeof fetch = fetch) {
   const pending = new Map<string, Promise<Result<Option<ClankerLaunch>, IndexError>>>();
   let cooldown = 0;
   async function ingest(query: PageQuery): Promise<Result<Option<string>, IndexError>> {

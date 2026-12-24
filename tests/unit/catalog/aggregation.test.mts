@@ -544,7 +544,8 @@ test("one local discovery scope pages both vault registries at the same head and
   assert.equal(registry.value.enumeration, "complete");
   assert.ok(provider.pinned.every(tag => tag === 120));
   const scope = { chainId: 8453 as const, deploymentId: primary };
-  const collection = createAssetCollection([{ ...scope, execution: registry.value.execution, fusion: async () => registry }]);
+  const collection = createAssetCollection([{ ...scope, execution: registry.value.execution, fusion: async () => registry }],
+    async () => ok({ rows: [], next: none(), fetchedAtMs: 100_000 }));
   const load = createAssetLoadServiceV2(collection);
   const query = { ...assetDestinationQuery(scope, "discover"), sort: "newest" };
   const reply = decodeAssetLoadHttpResponseV2(await load({ version: 2, kind: "query", query }));

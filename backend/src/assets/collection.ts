@@ -16,7 +16,7 @@ import {
   type Result,
   type SourceWarning,
 } from "@fusion/catalog-contracts";
-import { createProviderReader, type ProviderRead, type LaunchHint, type Candidate } from "../catalog/providers";
+import type { ProviderRead, LaunchHint, Candidate } from "../catalog/providers";
 import { normalizeCatalog, mergeAssets, qualifyFreshness, markStale, expireFusionObservations } from "./normalize";
 import type { FusionRead, FusionReadError, FusionCollection } from "./fusion";
 import type { RegistrationPositions } from "./registry";
@@ -87,7 +87,7 @@ const unavailable = (source: AssetSource, invalid = false): Slice => ({
  * the registry's refresh deadline or prevents a Fusion-only response. */
 export function createAssetCollection(
   deployments: readonly CollectionDeployment[],
-  read: ProviderRead = createProviderReader(),
+  read: ProviderRead,
   now: () => number = Date.now,
   budgets = { scanMs: COLLECTION_SCAN_BUDGET_MS, deadlineMs: COLLECTION_DEADLINE_MS },
 ): CollectionRead {

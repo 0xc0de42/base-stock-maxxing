@@ -1,4 +1,6 @@
+import type { RpcRequestSettings } from "../config/env";
 import { createStockReader } from "./cstockMarket";
+import { readStockSupply } from "./cstockSupply";
 import { isAddress, ZeroAddress } from "ethers";
 import { BASE_CLANKER_DEPLOYMENTS } from "../../../packages/catalog-domain/src/clanker-deployments";
 import {
@@ -205,8 +207,10 @@ interface CachedBody {
   until: number;
 }
 const PROVIDER_BODY_LIMIT = 2_000_000;
-/** Fixed provider origins, bounded bodies, timeout, cache directives and Retry-After. No browser credentials. */
+/** Fixed provider origins, bounded bodies, timeout, cache directives and Retry-After. No browser credentials.
+ * The settings name the local fork, which only the stock supply is read from. */
 export function createProviderReader(
+  config: RpcRequestSettings,
   fetcher: typeof fetch = fetch,
   now: () => number = Date.now,
   observe: (event: ProviderEvent) => void = (event) => console.info("catalog.provider.http", event),
@@ -292,7 +296,11 @@ export function createProviderReader(
     void operation.finally(() => pending.delete(url));
     return operation;
   };
-  const stocks = createStockReader((url) => read("stocks", url), fetcher, now);
+  const stocks = createStockReader(
+    (url) => read("stocks", url),
+    () => readStockSupply(config, fetcher, now),
+    now,
+  );
   return async (source, query, cursor) => {
     if (source === "stocks") return cursor.kind === "some" ? err(warning(source)) : stocks();
     const params = new URLSearchParams({

@@ -10,6 +10,7 @@ import {
   type SourceWarning,
 } from "@fusion/catalog-contracts";
 import { localRpc } from "../../../packages/fusion-read/src/runtimeConfig";
+import type { RpcRequestSettings } from "../config/env";
 import markets from "./cstockPools.json";
 import { readBounded } from "../http/body";
 
@@ -26,15 +27,14 @@ const header = z.object({ number: quantity, hash: hashSchema, timestamp: quantit
 const envelope = z.object({ jsonrpc: z.literal("2.0"), id: z.literal(1), result: z.unknown() });
 const failure = (code: SourceWarning["code"]) => err({ source: "stocks" as const, code, retryAtMs: none<number>() });
 type Supplies = { block: BlockReference; measuredAtMs: number; fetchedAtMs: number; raw: Map<string, string> };
+type Connection = { endpoint: string; fetcher: typeof fetch; signal: AbortSignal };
 
 async function rpc(
-  fetcher: typeof fetch,
-  signal: AbortSignal,
+  { endpoint, fetcher, signal }: Connection,
   method: string,
   params: unknown[],
 ): Promise<Result<unknown, SourceWarning>> {
   try {
-    const endpoint = process.env.RPC_URL;
     if (!localRpc(endpoint)) return failure("SOURCE_UNAVAILABLE");
     const response = await fetcher(endpoint, {
       method: "POST",
@@ -56,19 +56,22 @@ async function rpc(
   }
 }
 
+/** Both requests share one timeout. */
 export async function readStockSupply(
+  config: RpcRequestSettings,
   fetcher: typeof fetch,
   now: () => number,
 ): Promise<Result<Supplies, SourceWarning>> {
-  const signal = AbortSignal.timeout(Number(process.env.RPC_REQUEST_TIMEOUT_MS));
-  const head = await rpc(fetcher, signal, "eth_getBlockByNumber", ["latest", false]);
+  const signal = AbortSignal.timeout(config.RPC_REQUEST_TIMEOUT_MS);
+  const connection = { endpoint: config.RPC_URL, fetcher, signal };
+  const head = await rpc(connection, "eth_getBlockByNumber", ["latest", false]);
   if (head.kind === "error") return head;
   const parsed = header.safeParse(head.value);
   if (!parsed.success) return failure("SOURCE_INVALID_DATA");
   const { number, hash, timestamp } = parsed.data;
   const measuredAtMs = Number(BigInt(timestamp)) * 1000;
   if (!Number.isSafeInteger(measuredAtMs) || measuredAtMs <= 0) return failure("SOURCE_INVALID_DATA");
-  const response = await rpc(fetcher, signal, "eth_call", [
+  const response = await rpc(connection, "eth_call", [
     { to: multicall, data: payload },
     { blockHash: hash, requireCanonical: true },
   ]);
