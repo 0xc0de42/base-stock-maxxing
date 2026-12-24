@@ -185,14 +185,19 @@ test("failure codes never carry raw messages", () => {
 });
 
 function fakeChain() {
-  let tip = 100;
+  let tip = 100, instance = 1, fork = 0;
   const provider = {
     async getBlock(tag: number | string) {
       const number = tag === "latest" ? tip : Number(tag);
-      return number <= tip ? { number, hash: hash(number) } : null;
+      return number <= tip ? { number, hash: hash(number + fork) } : null;
+    },
+    async send(method: string) {
+      assert.equal(method, "anvil_metadata");
+      return { instanceId: hash(instance) };
     },
   };
-  return { provider: provider as unknown as JsonRpcProvider, mine: (n: number) => { tip += n; } };
+  return { provider: provider as unknown as JsonRpcProvider, mine: (n: number) => { tip += n; },
+    restart: () => { instance++; }, replace: () => { fork = 5000; } };
 }
 
 test("a batch runs each phase once per SHA and a rerun resumes without duplicating launches", async () => {
@@ -210,7 +215,7 @@ test("a batch runs each phase once per SHA and a rerun resumes without duplicati
     const report = { status: "unavailable", code: "BATCH_RECEIPTS_UNAVAILABLE" } as const;
     const deps = {
       provider: chain.provider, root, sha, originals: 96, images: "/app/frontend/config/demo-images.json",
-      curatedBundle: "curated.cjs", now: () => new Date("2026-12-22T00:00:00.000Z"),
+      curatedBundle: "curated.cjs", retryDelayMs: 0, now: () => new Date("2026-12-22T00:00:00.000Z"),
       async topUp() { topUps++; chain.mine(1); return evidence; },
       async manifest(stop: Option<string>) {
         assert(existsSync(batchPaths(root, sha).lock), "the manifest is recorded while the batch lock is held");
@@ -276,7 +281,7 @@ test("a failed Clanker token check stops the batch after the top-up, before the 
     const report = { status: "unavailable", code: "BATCH_RECEIPTS_UNAVAILABLE" } as const;
     const calls: string[] = [];
     let badToken = true;
-    const deps = { provider: fakeChain().provider, root, sha, originals: 96, images: undefined, curatedBundle: "curated.cjs",
+    const deps = { provider: fakeChain().provider, root, sha, originals: 96, images: undefined, curatedBundle: "curated.cjs", retryDelayMs: 0,
       now: () => new Date(), async manifest() { return report; },
       async topUp() { calls.push("top-up"); return evidence; },
       async run(file: string, args: string[]) {
@@ -314,7 +319,7 @@ test("a stopped batch starts nothing more, removes its lock and resumes in the n
     const report = { status: "unavailable", code: "BATCH_RECEIPTS_UNAVAILABLE" } as const;
     const calls: string[] = [];
     let interrupt = "originals", ending: "stopped" | "completed" = "stopped";
-    const deps: BatchDependencies = { provider: fakeChain().provider, root, sha, originals: 96, images: undefined, curatedBundle: "curated.cjs",
+    const deps: BatchDependencies = { provider: fakeChain().provider, root, sha, originals: 96, images: undefined, curatedBundle: "curated.cjs", retryDelayMs: 0,
       now: () => new Date(), async manifest() { return report; }, async topUp() { return evidence; },
       async run(file, args, control) {
         const step = file === "curated.cjs" ? args[0] : "originals";
@@ -345,6 +350,74 @@ test("a stopped batch starts nothing more, removes its lock and resumes in the n
   }
 });
 
+test("an interrupted step continues from its journal, at most three attempts, and never on a changed fork", async t => {
+  const saved = { ...process.env };
+  t.after(() => { process.env = saved; });
+  Object.assign(process.env, { RPC_URL: "http://127.0.0.1:8545", FRONTEND_URL: "http://127.0.0.1:34177" });
+  delete process.env.ENV;
+  delete process.env.DEMO_WALLET_RPC_ORIGIN;
+  const report = { status: "unavailable", code: "BATCH_RECEIPTS_UNAVAILABLE" } as const;
+  type Attempt = "interrupted" | "failed" | "completed";
+  /** Runners that journal 40 launches per attempt, and skip the ones their journal already holds. */
+  function batch(plan: { originals: Attempt[]; curated?: Attempt[] }, between: (chain: ReturnType<typeof fakeChain>) => void = () => {}) {
+    const root = mkdtempSync(join(tmpdir(), "fusion-batch-"));
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const chain = fakeChain(), calls: string[] = [], launches: string[] = [];
+    const attempts: Record<string, Attempt[]> = { originals: [...plan.originals], curated: [...plan.curated ?? []] };
+    const run = () => runBatch({ provider: chain.provider, root, sha, originals: 96, images: undefined, curatedBundle: "curated.cjs",
+      retryDelayMs: 0, now: () => new Date(), async manifest() { return report; }, async topUp() { return evidence; },
+      async run(file, args) {
+        const mode = file === "curated.cjs" ? args[0] : "originals";
+        calls.push(mode);
+        if (mode === "preflight") return ok(undefined);
+        const cohort = mode === "originals" ? mode : "curated";
+        if (mode === "seed") {
+          mkdirSync(batchPaths(root, sha).curatedRun, { recursive: true });
+          writeFileSync(join(batchPaths(root, sha).curatedRun, "run.json"), "{}");
+        }
+        const ending = attempts[cohort].shift() ?? "completed";
+        const journaled = launches.filter(launch => launch.startsWith(cohort)).length, size = cohort === "originals" ? 96 : 36;
+        const next = ending === "completed" ? size : Math.min(size, journaled + 40);
+        for (let i = journaled; i < next; i++) launches.push(cohort + i);
+        chain.mine(1);
+        if (ending === "completed") return ok(undefined);
+        between(chain);
+        return err(ending);
+      } });
+    return { run, calls, launches };
+  }
+  const failure = { check: "demo-batch", status: "failed", sha, manifest: report };
+
+  const resumed = batch({ originals: ["interrupted", "interrupted"], curated: ["interrupted"] });
+  assert.equal((await resumed.run()).status, "complete");
+  assert.deepEqual(resumed.calls, ["preflight", "originals", "originals", "originals", "seed", "add"]);
+  assert.equal(resumed.launches.length, 132);
+  assert.equal(new Set(resumed.launches).size, 132, "no launch is repeated");
+  assert.equal((await resumed.run()).status, "complete");
+  assert.equal(resumed.calls.length, 6, "a finished batch adds nothing");
+
+  const exhausted = batch({ originals: ["interrupted", "interrupted", "interrupted", "completed"] });
+  assert.deepEqual(await exhausted.run(), { ...failure, phase: "funded", code: "BATCH_ORIGINALS_FAILED" });
+  assert.deepEqual(exhausted.calls, ["preflight", "originals", "originals", "originals"]);
+
+  const final = batch({ originals: ["interrupted", "failed", "completed"] });
+  assert.deepEqual(await final.run(), { ...failure, phase: "funded", code: "BATCH_ORIGINALS_FAILED" });
+  assert.deepEqual(final.calls, ["preflight", "originals", "originals"], "a runner that refuses its journal is not started again");
+
+  const replaced = batch({ originals: ["interrupted"] }, chain => chain.replace());
+  assert.deepEqual(await replaced.run(), { ...failure, phase: "funded", code: "BATCH_FORK_CHANGED",
+    manifest: { status: "unavailable", code: "BATCH_FORK_CHANGED" } });
+  assert.deepEqual(replaced.calls, ["preflight", "originals"]);
+
+  const restarted = batch({ originals: ["interrupted"] }, chain => chain.restart());
+  assert.deepEqual(await restarted.run(), { ...failure, phase: "funded", code: "BATCH_ORIGINALS_FAILED" });
+  assert.deepEqual(restarted.calls, ["preflight", "originals"], "a restarted Anvil may have lost blocks");
+
+  const stopped = batch({ originals: ["interrupted"] }, () => { process.emit("SIGTERM"); });
+  assert.deepEqual(await stopped.run(), { ...failure, phase: "funded", code: "BATCH_INTERRUPTED" });
+  assert.deepEqual(stopped.calls, ["preflight", "originals"], "a stopped batch does not retry");
+});
+
 test("a second batch is refused while one runs, and an unproven lock has its own code", async () => {
   const root = mkdtempSync(join(tmpdir(), "fusion-batch-"));
   const saved = { ...process.env };
@@ -353,7 +426,7 @@ test("a second batch is refused while one runs, and an unproven lock has its own
   delete process.env.DEMO_WALLET_RPC_ORIGIN;
   try {
     const { lock } = batchPaths(root, sha);
-    const deps: BatchDependencies = { provider: fakeChain().provider, root, sha, originals: 96, images: undefined, curatedBundle: "curated.cjs",
+    const deps: BatchDependencies = { provider: fakeChain().provider, root, sha, originals: 96, images: undefined, curatedBundle: "curated.cjs", retryDelayMs: 0,
       now: () => new Date(), async manifest() { return { status: "unavailable", code: "UNEXPECTED_CALL" }; },
       async topUp() { return assert.fail("a refused batch writes nothing"); }, async run() { return assert.fail("a refused batch starts nothing"); } };
     const refused = { check: "demo-batch", status: "failed", sha, phase: "unreserved", manifest: { status: "unavailable", code: "BATCH_NOT_RESERVED" } };
@@ -382,7 +455,7 @@ test("a batch stops when its start block is no longer canonical", async () => {
     mkdirSync(paths.dir, { recursive: true });
     writeFileSync(paths.journal, JSON.stringify(reserveBatch({ tag, originals: 96, curated: 36 }, { number: 100, hash: hash(999) }, new Date())));
     let writes = 0;
-    const outcome = await runBatch({ provider: fakeChain().provider, root, sha, originals: 96, images: undefined, curatedBundle: "curated.cjs",
+    const outcome = await runBatch({ provider: fakeChain().provider, root, sha, originals: 96, images: undefined, curatedBundle: "curated.cjs", retryDelayMs: 0,
       now: () => new Date(), async topUp() { writes++; return evidence; }, async run() { writes++; return ok(undefined); },
       async manifest() { writes++; return { status: "unavailable", code: "UNEXPECTED_CALL" }; } });
     assert.deepEqual(outcome, { check: "demo-batch", status: "failed", sha, phase: "reserved", code: "BATCH_FORK_CHANGED",

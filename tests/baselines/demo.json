@@ -9,6 +9,7 @@
     "environment.test",
     "funding.test",
     "graph.test",
+    "interruption.test",
     "persistence.test",
     "preset-provider.test",
     "release-batch.test",
@@ -154,6 +155,13 @@
     {
       "file": "batches.test",
       "name": "lost submission response restores automining without repeating or advancing the wallet",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "batches.test",
+      "name": "only a moved head leaves a block worth another attempt",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -362,6 +370,27 @@
       "todo": false
     },
     {
+      "file": "interruption.test",
+      "name": "a changed fork, a contradicted journal and a refused trade are final",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "interruption.test",
+      "name": "a step reports how its runner ended",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "interruption.test",
+      "name": "connection failures are interruptions, including those behind another error",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
       "file": "persistence.test",
       "name": "funding verification rejects unsupported reports, changed assets, accounts and initial allocations",
       "nesting": 0,
@@ -434,6 +463,13 @@
     {
       "file": "release-batch.test",
       "name": "a stopped batch starts nothing more, removes its lock and resumes in the next run",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "release-batch.test",
+      "name": "an interrupted step continues from its journal, at most three attempts, and never on a changed fork",
       "nesting": 0,
       "skip": false,
       "todo": false
