@@ -178,9 +178,6 @@ await forkCase(
         exact: true,
       }),
     });
-    const vaultDetail = tab.locator("section").filter({
-      has: tab.getByText(present(address), { exact: true }),
-    });
     const collect = tab
       .locator("summary")
       .filter({ hasText: /^Collect venue revenue$/ })
@@ -211,7 +208,8 @@ await forkCase(
           `R1 ${label}: displayed ${key} must match the vault at block ${state.block}`,
         );
       }
-      await expect(detailBlock).toBeVisible();
+      // Still the same block, so every amount above came from one read.
+      await expect(tab.locator("[data-snapshot-block]")).toHaveAttribute("data-snapshot-block", String(state.block));
       Object.assign(state, { displayed, exactDisplayed });
       await treasury.screenshot({
         path: path.join(dir, label + "-treasury.png"),
