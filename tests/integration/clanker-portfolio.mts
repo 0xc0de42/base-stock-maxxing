@@ -159,7 +159,8 @@ async function run(wallet: JsonRpcProvider, app: JsonRpcProvider) {
   const buy = await client.execute(purchase, buyerSigner);
   await checkBalances(wallet, buy, tokens, holders);
   assert.equal(transferred(buy, vault, buyer), purchase.shares);
-  assert.equal(transferred(buy, addressValue(usdc), buyer), -purchase.estimatedUsdc);
+  const paid = -transferred(buy, addressValue(usdc), buyer);
+  assert(paid > 0n && paid <= purchase.maxUsdc, "The purchase must stay inside the signed limit");
 
   const owned = bigintValue(await contract.balanceOf(buyer));
   assert.equal(owned, purchase.shares);
@@ -167,7 +168,9 @@ async function run(wallet: JsonRpcProvider, app: JsonRpcProvider) {
   const sale = await client.execute(redemption, buyerSigner);
   await checkBalances(wallet, sale, tokens, holders);
   assert.equal(transferred(sale, vault, buyer), -owned);
-  assert.equal(transferred(sale, addressValue(usdc), buyer), redemption.estimatedUsdc);
+  const received = transferred(sale, addressValue(usdc), buyer);
+  const minimum = bigintValue(contract.interface.decodeFunctionData("redeemQuote", redemption.data)[1]);
+  assert(minimum > 0n && received >= minimum, "The sale must pay at least the signed minimum");
 
   // The end state is the sum of the three receipts, with nothing left for the buyer.
   assert.equal(await contract.balanceOf(buyer), 0n);
@@ -180,7 +183,7 @@ async function run(wallet: JsonRpcProvider, app: JsonRpcProvider) {
     assert.equal(await contract.collateralBalance(address), total);
   }
   console.log(`Registered ${token.symbol} and launched ${vault} for ${formatUnits(spent, 6)} USDC`);
-  console.log(`Bought for ${formatUnits(purchase.estimatedUsdc, 6)} USDC and sold for ${formatUnits(redemption.estimatedUsdc, 6)} USDC`);
+  console.log(`Bought for ${formatUnits(paid, 6)} USDC and sold for ${formatUnits(received, 6)} USDC`);
   console.log("Receipts", launch.hash, buy.hash, sale.hash);
 }
 

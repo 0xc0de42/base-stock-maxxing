@@ -1266,6 +1266,13 @@
     },
     {
       "file": "live-index-sizing.test",
+      "name": "a buy or sale may settle anywhere inside the signed limit, while its shares, basket, fees and delivery stay exact",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index-sizing.test",
       "name": "a page launch may cost anything up to the signed limit, while its basket, weights, fees and refund stay exact",
       "nesting": 0,
       "skip": false,
