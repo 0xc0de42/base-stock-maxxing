@@ -99,22 +99,27 @@ try {
     assert.deepEqual(await page.evaluate(() => window.walletMethods.filter(method =>
       method === "eth_requestAccounts" || method === "wallet_requestPermissions")), []);
   };
-  await expect(page.locator("[data-fusion-notice=info] button")).toBeVisible();
+  // A pending chain read is shown on the control that waits for it, never as a banner.
+  await expect(page.locator("[data-fusion-mega]")).toContainText("Connecting…");
+  await expect(page.locator("[data-fusion-notice]")).toHaveCount(0);
   await readOnly();
   const stats = page.locator("[data-fusion-split]").filter({ hasText: "Markets live" });
   await expect(stats.getByText("4", { exact: true })).toBeVisible();
-  await expect(stats).not.toContainText(/Held in community vaults|collection-wide backing/);
+  await expect(stats.locator("[data-fusion-vault-total]")).toHaveText("4 USDC");
+  await expect(stats.locator("button")).toHaveText(["P1 25.00%", "P2 25.00%", "P3 25.00%", "P4 25.00%"]);
+  // This registry reports no volume, so none is shown.
+  await expect(stats).not.toContainText("24h volume");
   const headers = page.locator("#markets").getByText("Asset", { exact: true }).locator("../span");
-  await expect(headers).toHaveText(["#", "Asset", "Unit value", "Supply value", "Vault backing", "Quick buy"]);
+  await expect(headers).toHaveText(["#", "Asset", "Quick buy", "Unit value", "Supply value", "Vault backing"]);
   const checkValues = async (view: "grid" | "list" = "list") => {
     const first = markets.first();
-    if (view === "list") await expect(first).toContainText("Fusion portfolio · Fusion registry");
+    if (view === "list") await expect(first).toContainText("Fusion portfolio");
     else await expect(first.getByText("Portfolio 1", { exact: true })).toBeVisible();
     await expect(first.getByText("NAV/share", { exact: true }).filter({ visible: true })).toBeVisible();
-    await expect(first).not.toContainText(/Insufficient history|No source|Not reported/);
+    await expect(first).not.toContainText(/Insufficient history|No source|Not reported|Fusion registry|stale/);
   };
   await checkValues();
-  await expect(markets.first().locator('[title^="Complete valuation"]:visible')).toHaveText("1 USDC");
+  await expect(markets.first().locator('[title^="Value of the assets in the vault"]:visible')).toHaveText("1 USDC");
   gate.resolve();
   const retry = page.locator("[data-fusion-notice=warning] button");
   await expect(retry).toBeVisible();

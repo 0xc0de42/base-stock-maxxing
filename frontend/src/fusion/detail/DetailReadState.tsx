@@ -1,19 +1,15 @@
 "use client";
-import { ArrowLeft, RefreshCw } from "lucide-react";
+import type { AssetRow } from "@fusion/catalog-contracts";
+import { RefreshCw } from "lucide-react";
+import { rowAddress, rowImage, unitValueCell } from "../assetTable/cells";
 import type { Ui } from "../shell/context";
 import { type DetailError, detailErrorKey } from "../shell/useTokenDetail";
 import { Button } from "../ui/Button";
 import { cx } from "../ui/classNames";
 import { StateNotice } from "../ui/StateNotice";
+import { TokenAvatar } from "../ui/TokenAvatar";
 import { R_PANEL } from "../ui/tokens";
-
-function BackLink({ ui, onBack }: { ui: Ui; onBack: () => void }) {
-  return (
-    <button type="button" onClick={onBack} className="flex items-center gap-2 text-sm">
-      <ArrowLeft aria-hidden="true" className="h-4 w-4" />{ui.t("discover.title")}
-    </button>
-  );
-}
+import { BackButton } from "./BackButton";
 
 function RetryButton({ ui, onRetry }: { ui: Ui; onRetry: () => void }) {
   return (
@@ -26,34 +22,82 @@ function RetryButton({ ui, onRetry }: { ui: Ui; onRetry: () => void }) {
 
 /** The selected market's on-demand read, before it can render: loading, or a failure with retry.
  * Independent of the public table, which keeps its own rows and status. */
-export function DetailReadState({ ui, state, onBack, onRetry }: {
+export function DetailReadState({ ui, state, row, onBack, onRetry }: {
   ui: Ui;
-  state: { status: "loading" } | { status: "failed"; error: DetailError };
+  state: { status: "loading" } | { status: "failed"; error: Pick<DetailError, "code"> };
+  /** The market's public row, when known. */
+  row?: AssetRow;
   onBack: () => void;
   onRetry: () => void;
 }) {
   return (
     <div className="space-y-4">
-      <BackLink ui={ui} onBack={onBack} />
+      <BackButton onBack={onBack} />
       {state.status === "failed" ? (
         <StateNotice tone="danger" live="assertive" title={ui.t("detail.failedTitle")}
           body={ui.t(detailErrorKey(state.error.code))} action={<RetryButton ui={ui} onRetry={onRetry} />} />
-      ) : (
-        <div role="status" aria-live="polite" aria-busy="true"
-          className={cx(R_PANEL, "space-y-3 border border-white/[0.08] bg-[#0A0C0B] p-4")}>
-          <span className="font-mono text-xs uppercase tracking-wider text-[#9BA19A]">{ui.t("detail.loading")}</span>
-          <span aria-hidden="true" className="flex items-center gap-3">
-            <span className="h-12 w-12 shrink-0 animate-pulse bg-white/10" />
-            <span className="flex-1 space-y-2">
-              <span className="block h-4 w-40 animate-pulse bg-white/10" />
-              <span className="block h-3 w-56 animate-pulse bg-white/[0.06]" />
-            </span>
-          </span>
-          <span aria-hidden="true" className="grid grid-cols-2 gap-px border border-white/[0.06] bg-white/[0.06]">
-            {[0, 1, 2, 3].map(cell => <span key={cell} className="block h-14 animate-pulse bg-[#0A0C0B]" />)}
-          </span>
+      ) : <LoadingMarket ui={ui} row={row} />}
+    </div>
+  );
+}
+
+const block = "block animate-pulse bg-white/10";
+const panel = cx(R_PANEL, "border border-white/[0.08] bg-[#0A0C0B] p-4 sm:p-5");
+const caption = "font-mono text-[11px] font-bold uppercase tracking-wider text-[#9BA19A]";
+
+/** The opened market's layout with what the list already knows; everything else holds its place. */
+function LoadingMarket({ ui, row }: { ui: Ui; row?: AssetRow }) {
+  const unit = row && unitValueCell(ui, row);
+  const price = row?.valuation.primary;
+  // Only a value on the same basis may stand under this caption.
+  const backing = unit?.kind === "value" && (price?.status === "available" || price?.status === "stale") && price.value.basis === "nav-per-share" ? unit : undefined;
+  return (
+    <div data-fusion-market-loading="" aria-busy="true" className="space-y-4">
+      <span role="status" className="sr-only">{ui.t("detail.loading")}</span>
+      <section className={panel}>
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="flex min-w-0 items-start gap-3">
+            {row ? <TokenAvatar seed={rowAddress(row)} symbol={row.metadata.symbol} size="md" src={rowImage(row)} />
+              : <span aria-hidden="true" className={cx(block, "h-12 w-12 shrink-0")} />}
+            <div className="min-w-0">
+              {row ? <><h2 className="text-2xl font-black">{row.metadata.symbol}</h2><p>{row.metadata.name}</p></>
+                : <span aria-hidden="true"><span className={cx(block, "my-1 h-6 w-28")} /><span className={cx(block, "my-1 h-4 w-44")} /></span>}
+              <span aria-hidden="true" className={cx(block, "my-1 h-3 w-24")} />
+            </div>
+          </div>
+          <div className="text-right">
+            <p className={caption}>Backing per share</p>
+            {backing ? <p title={backing.title} className={cx("font-mono text-xl font-bold", backing.stale && "opacity-60")}>{backing.text}</p>
+              : <span aria-hidden="true" className={cx(block, "my-1 ml-auto h-5 w-32")} />}
+          </div>
         </div>
-      )}
+        <div aria-hidden="true" className="mt-4 grid grid-cols-2 gap-px border border-white/[0.06] bg-white/[0.06] sm:grid-cols-3">
+          {["Basket spot value", "Outstanding shares", "Your shares"].map(name => (
+            <div key={name} className="min-w-0 bg-[#0A0C0B] p-3"><span className={cx(caption, "block")}>{name}</span><span className={cx(block, "mt-1.5 h-4 w-24")} /></div>
+          ))}
+        </div>
+      </section>
+      <div aria-hidden="true" className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_380px]">
+        <section className={cx(panel, "h-[430px] lg:col-start-2 lg:row-start-1")}>
+          <span className={cx(block, "h-5 w-36")} />
+          <span className={cx(block, "mt-4 h-11 w-full")} />
+          <span className={cx(block, "mt-8 h-11 w-full")} />
+          <span className={cx(block, "mt-8 h-11 w-full")} />
+          <span className={cx(block, "mt-6 h-16 w-full")} />
+        </section>
+        <section className={cx(panel, "lg:col-start-1 lg:row-start-1")}>
+          <span className={cx(block, "h-5 w-36")} />
+          <div className="mt-3 divide-y divide-white/[0.06]">
+            {[0, 1, 2].map(i => (
+              <div key={i} className="flex items-center gap-3 py-4">
+                <span className={cx(block, "h-7 w-7 shrink-0")} />
+                <span className="flex-1"><span className={cx(block, "h-3 w-32")} /><span className={cx(block, "mt-2 h-3 w-48")} /></span>
+                <span className={cx(block, "h-3 w-16")} />
+              </div>
+            ))}
+          </div>
+        </section>
+      </div>
     </div>
   );
 }

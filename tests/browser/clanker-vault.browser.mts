@@ -326,11 +326,11 @@ async function run() {
     console.log("Clanker vault browser", evidence.step);
   };
   async function launch(page: Page, index: number) {
-    const stock = stocks[index], preview = pair && index === 1;
+    const stock = stocks[index], customMix = pair && index === 1;
     prefix = pair ? `launch-${index + 1}-` : "";
-    symbol = pair ? (preview ? "NV" : "AP") + suffix : legacySymbol;
+    symbol = pair ? (customMix ? "NV" : "AP") + suffix : legacySymbol;
     selected = pair ? [stock] : legacyPicks;
-    accumulationBps = preview ? 6_000n : 7_000n;
+    accumulationBps = customMix ? 6_000n : 7_000n;
     const name = pair ? "Browser " + stock.symbol : indexed ? "Base Trio" : mixed ? "Base Leaders" : "Browser QA Vault";
     const upload = imageFile ?? (pair ? stock.image : undefined);
     evidence[prefix + "symbol"] = symbol;
@@ -375,21 +375,21 @@ async function run() {
     await page.locator("#launch-weights").getByRole("button", { name: "Spread 100%", exact: true }).click();
     await expect(page.locator("#fusion-create-budget, #fusion-create-slippage")).toHaveCount(0);
     if (pair) {
-      await expect(page.getByLabel("Selected asset funding routes")).toContainText("USDC funding route available");
+      await expect(page.getByLabel("Selected asset funding routes")).toContainText(": Ready");
       await capture(page, directory, prefix + "L2");
     }
     step("fees");
     await page.getByRole("button", { name: /^03 Fee$/ }).click();
-    await configureFees(page, preview);
+    await configureFees(page, customMix);
     if (pair) await capture(page, directory, prefix + "L3");
-    else await page.locator("#launch-fees fieldset").screenshot({ path: path.join(directory, "strategy-previews.png") });
+    else await page.locator("#launch-fees fieldset").screenshot({ path: path.join(directory, "custom-mix.png") });
     step("review");
     await page.getByRole("button", { name: /^04 / }).click();
     await expect(page.getByLabel("Fee breakdown")).toContainText("Seed capital after fee");
     await expect(page.getByText("First purchase", { exact: true }).locator("..")).toContainText("5 USDC");
     if (pair) {
       await checkImage(page.locator("#launch-summary img").first(), image);
-      review = await readReview(page, stock.symbol, symbol, preview);
+      review = await readReview(page, stock.symbol, symbol, customMix);
       evidence[prefix + "review"] = review;
       await capture(page, directory, prefix + "L4");
     } else await page.screenshot({ path: path.join(directory, "launch-review.png"), fullPage: true });
@@ -404,7 +404,7 @@ async function run() {
       assert.equal(await cash.balanceOf(creator), beforeCreatorCash);
       await page.getByRole("button", { name: "Refresh launch quote", exact: true }).click();
       await expect(page.getByLabel("Fee breakdown")).toContainText("Seed capital after fee");
-      review = await readReview(page, stock.symbol, symbol, preview);
+      review = await readReview(page, stock.symbol, symbol, customMix);
       evidence[prefix + "review"] = review;
       evidence.rejectedBeforeBroadcast = true;
     }

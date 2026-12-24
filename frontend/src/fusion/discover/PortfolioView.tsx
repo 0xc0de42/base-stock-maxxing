@@ -92,11 +92,11 @@ function DividendRow({
 
 /** `positionSource`: "snapshot" lists positions from the aggregate market snapshot; "per-market" (unified
  * mode) has wallet balances only, because positions are read when a market is opened, never by scanning all. */
-export function PortfolioView({ ctx, embedded, positionSource = "snapshot", walletActionsDisabled = false }: { ctx: Ctx; embedded?: boolean; positionSource?: "snapshot" | "per-market"; walletActionsDisabled?: boolean }) {
+export function PortfolioView({ ctx, embedded, positionSource = "snapshot" }: { ctx: Ctx; embedded?: boolean; positionSource?: "snapshot" | "per-market" }) {
   const { ui, snap, wallet } = ctx;
   const [hidden, setHidden] = useState(false);
   const mask = (text: string) => (hidden ? "••••" : text);
-  if (snap.live && wallet.isWrongNetwork) return <Panel><Button disabled={walletActionsDisabled} onClick={ctx.switchNetwork}>{ui.t("wallet.switch")}</Button></Panel>;
+  if (snap.live && wallet.isWrongNetwork) return <Panel><Button onClick={ctx.switchNetwork}>{ui.t("wallet.switch")}</Button></Panel>;
   if (snap.live?.account) {
     const live = snap.live;
     const held = live.markets.filter(market => (market.userShares ?? 0n) > 0n);
@@ -147,7 +147,7 @@ export function PortfolioView({ ctx, embedded, positionSource = "snapshot", wall
         <p className="text-sm leading-6 text-[#9BA19A]">
           {ui.t("portfolio.guestBody")}
         </p>
-        <Button data-fusion-btn="primary" disabled={walletActionsDisabled} onClick={ctx.connect}>
+        <Button data-fusion-btn="primary" onClick={ctx.connect}>
           {ui.t("holdings.connect")}
         </Button>
       </div>

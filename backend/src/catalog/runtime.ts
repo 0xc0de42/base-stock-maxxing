@@ -2,7 +2,7 @@ import type { StageMaintenance } from "./maintenance";
 import {localRpc} from "../../../packages/fusion-read/src/runtimeConfig";
 import {indexedFork} from "../assets/indexedFork";
 import { none, type Option, type RouteRequest, type RouteStatus } from "@fusion/catalog-contracts";
-import { openClankerIndex, startClankerWorker, type ClankerReader, type IndexError } from "./indexer";
+import { baseRpc, openClankerIndex, startClankerWorker, startPairBackfill, type ClankerReader, type IndexError } from "./indexer";
 import { indexStartBlock } from "./indexer/startBlock";
 import { approvedLaunches, startApprovedIngestion } from "./approvedLaunches";
 import { priorityLaunches, providerPageRotation } from "./priorityLaunches";
@@ -46,6 +46,7 @@ export async function startIndexedCatalog(env: NodeJS.ProcessEnv, indexFrom: Opt
   }
   const worker = startClankerWorker(index, rpc, error => report(error, "history"), indexedFork.number, maintenance);
   const ingestion = startApprovedIngestion(index, rpc, approved, error => report(error, "approved"), maintenance);
+  const pairs = startPairBackfill(index, baseRpc(rpc), error => report(error, "pairs"), maintenance);
   async function startSweep(service: NonNullable<typeof routes>) {
     const onError = (error: IndexError) => report(error, "routes");
     const store = index.routePasses(service.deploymentId);
@@ -106,7 +107,7 @@ export async function startIndexedCatalog(env: NodeJS.ProcessEnv, indexFrom: Opt
     async stop() {
       stopped = true;
       clearTimeout(timer);
-      await Promise.all([worker.stop(), ingestion.stop(), active, routes?.stop(sweep?.stop())]);
+      await Promise.all([worker.stop(), ingestion.stop(), pairs.stop(), active, routes?.stop(sweep?.stop())]);
       await priority.drain();
       const closed = index.close();
       if (closed.kind === "error") report(closed.error);

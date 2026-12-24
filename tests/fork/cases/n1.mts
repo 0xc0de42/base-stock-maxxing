@@ -226,9 +226,7 @@ await forkCase(
       const quantity = await exactAmount(row.locator("p"), symbol, Number(decimals));
       const amount = quantity.text;
       assert.equal(quantity.raw, actualRaw);
-      await expect(
-        panel.getByText("Snapshot block " + at.blockTag, { exact: true }),
-      ).toBeVisible();
+      await expect(tab.locator("[data-snapshot-block]")).toHaveAttribute("data-snapshot-block", String(at.blockTag));
       await expect(tab.locator("[data-live-block]")).toHaveAttribute(
         "data-live-block",
         String(at.blockTag),

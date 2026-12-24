@@ -1,5 +1,4 @@
 export const FUSION_CSS = [
-  '@import url("https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..900&family=JetBrains+Mono:wght@400;500;700;800&display=swap");',
   '[data-skin="fusion"]{background:var(--fusion-bg)!important;color:var(--fusion-fg)!important;font-family:"Archivo",system-ui,sans-serif;position:relative;isolation:isolate}',
   '[data-skin="fusion"] .font-mono{font-family:"JetBrains Mono",ui-monospace,monospace!important}',
   '[data-skin="fusion"] [class*="rounded"]{border-radius:var(--fusion-radius)!important}',

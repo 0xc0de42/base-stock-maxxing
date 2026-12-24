@@ -38,3 +38,9 @@ export function matchesPortfolioScope(route: PortfolioRoute, owner: PortfolioSco
   return route.scope.kind === "none" || (route.scope.value.chainId === owner.chainId
     && route.scope.value.factory === owner.factory.toLowerCase());
 }
+
+/** Loader copy for the page an address opens, usable before the deployment is known. */
+export function startupStatusKey(pathname: string): "load.launch" | "detail.loading" | "load.loading" {
+  if (/^\/launch\/?$/.test(pathname)) return "load.launch";
+  return pathname.startsWith("/portfolio/") ? "detail.loading" : "load.loading";
+}

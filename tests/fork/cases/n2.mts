@@ -178,9 +178,7 @@ await forkCase(
         String(block),
         { timeout: 60000 },
       );
-      await expect(
-        vaultPanel.getByText("Snapshot block " + block, { exact: true }),
-      ).toBeVisible();
+      await expect(tab.locator("[data-snapshot-block]")).toHaveAttribute("data-snapshot-block", String(block));
       await expect(
         vaultPanel.getByText(stringValue(b.target), { exact: true }),
       ).toBeVisible();
@@ -230,7 +228,7 @@ await forkCase(
           quantity,
           positionValue,
           vaultValue,
-          snapshot: "Snapshot block " + block,
+          snapshotBlock: block,
         },
       };
     }

@@ -47,6 +47,7 @@
     "test:recovery": "node --import ./scripts/register.mjs tests/browser/transaction-recovery.browser.mts",
     "test:shell": "node --import ./scripts/register.mjs tests/browser/shell-snapshot.browser.mts",
     "test:discover-rpc": "node --import ./scripts/register.mjs tests/browser/discover-rpc.browser.mts",
+    "test:loading": "node --import ./scripts/register.mjs tests/browser/loading-states.browser.mts",
     "test:discovery": "node --import ./scripts/register.mjs tests/browser/asset-discovery.browser.mts",
     "test:index-chain": "node --import ./scripts/register.mjs tests/integration/index-journal.integration.cts"
   },

@@ -66,9 +66,10 @@ export function identity(launch: ClankerLaunch, execution: ExecutionContext, dep
   const capabilities: AssetRow["capabilities"] = compatibleLaunch(launch, execution)
     ? observation?.capabilities ?? { status: "unverified", deploymentId }
     : { status: "unavailable", deploymentId, reason: "unsupported-deployment" };
-  if (observation) return { ...withBadge(observation), capabilities, metadata: { ...observation.metadata, ...metadata } };
+  const pairType = launch.pairType.kind === "some" ? { pairType: launch.pairType.value } : {};
+  if (observation) return { ...withBadge(observation), ...pairType, capabilities, metadata: { ...observation.metadata, ...metadata } };
   const absent = missing("not-reported");
-  return { execution, identity: { chainId: launch.chainId, address: token }, classification: "token", provenance: ["clanker"],
+  return { execution, identity: { chainId: launch.chainId, address: token }, classification: "token", provenance: ["clanker"], ...pairType,
     metadata: { ...metadata, createdAtMs: none(), creator: none(), image: none() },
     valuation: { primary: absent, alternatives: [] }, volume24h: absent, supplyValue: absent, holders: absent,
     returns: { "1h": absent, "4h": absent, "12h": absent, "24h": absent },

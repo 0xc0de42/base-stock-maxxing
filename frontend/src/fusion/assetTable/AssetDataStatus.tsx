@@ -1,12 +1,13 @@
 "use client";
 import { RefreshCw } from "lucide-react";
-import { assertNever, type AssetSourceHealth } from "@fusion/catalog-contracts";
+import { assertNever } from "@fusion/catalog-contracts";
 import type { AssetClientError } from "../assets/client";
 import type { AssetDataValue } from "../assets/store";
 import type { Ui } from "../shell/context";
+import { Button } from "../ui/Button";
 import { cx } from "../ui/classNames";
-import { TEXT_DANGER, TEXT_DIM, TEXT_MUTED, TEXT_WARNING } from "../ui/tokens";
-import { assetTime } from "./cells";
+import { StateNotice } from "../ui/StateNotice";
+import { TEXT_DIM, TEXT_WARNING } from "../ui/tokens";
 
 /** Message key for an expected load failure; every client error code is named. */
 export function assetErrorKey(error: AssetClientError): string {
@@ -25,19 +26,13 @@ export function assetErrorKey(error: AssetClientError): string {
   }
 }
 
-function healthLine(ui: Ui, health: AssetSourceHealth): string {
-  return [
-    ui.t(`table.source.${health.source}`),
-    ui.t(`table.health.${health.status}`),
-    ...(health.reason.kind === "some" ? [ui.t(`table.healthReason.${health.reason.value}`)] : []),
-    ui.t(`table.enumeration.${health.enumeration}`),
-    ...(health.fetchedAtMs.kind === "some" ? [ui.t("table.health.fetched", { time: assetTime(ui, health.fetchedAtMs.value) })] : []),
-    ...(health.refresh === "refreshing" ? [ui.t("table.health.refreshing")] : []),
-  ].join(" · ");
-}
-
-/** Snapshot-level read state and source coverage. Rows qualify their own metrics; this qualifies membership. */
-export function AssetDataStatus({ ui, data, className }: { ui: Ui; data: AssetDataValue; className?: string }) {
+/** Read state of a table: a failure with retry, an offered update, or a plain refresh control.
+ * Rows qualify their own metrics; a source outage is one line because it affects what the list can show. */
+export function AssetDataStatus({ ui, data, subject, notice, className }: {
+  ui: Ui; data: AssetDataValue; subject: "markets" | "assets";
+  /** One line about the rows themselves, such as how old their prices are. */
+  notice?: string; className?: string;
+}) {
   const { state, snapshot } = data;
   const refresh = (label: string) => (
     <button type="button" onClick={data.refresh} disabled={state.status === "refreshing" || state.status === "loading"}
@@ -46,21 +41,18 @@ export function AssetDataStatus({ ui, data, className }: { ui: Ui; data: AssetDa
       {label}
     </button>
   );
-  const sources = snapshot.kind === "some" ? snapshot.value.sources : [];
-  const degraded = (source: AssetSourceHealth) => source.status !== "healthy" || source.enumeration !== "complete";
+  const degraded = snapshot.kind === "some" && snapshot.value.sources.some(source => source.status !== "healthy");
   return (
     <div className={cx("space-y-1 text-xs", className)}>
       {state.status === "failed" ? (
-        <p role="alert" className={TEXT_DANGER}>
-          {ui.t(assetErrorKey(state.error))}{" "}{refresh(ui.t("table.retry"))}
-        </p>
+        <StateNotice tone="danger" live="assertive" title={ui.t(`table.failed.${subject}`)} body={ui.t(assetErrorKey(state.error))}
+          action={<Button data-fusion-btn="secondary" variant="outline" onClick={data.refresh} className="w-full sm:w-auto">
+            <RefreshCw aria-hidden="true" className="h-4 w-4" />{ui.t("table.retry")}
+          </Button>} />
       ) : state.status === "retained-error" ? (
         <p role="alert" className={TEXT_WARNING}>
           {ui.t("table.retained", { error: ui.t(assetErrorKey(state.error)) })}{" "}{refresh(ui.t("table.refresh"))}
         </p>
-      ) : null}
-      {state.status === "failed" && state.error.code === "ASSETS_UNAVAILABLE" ? (
-        <ul className={TEXT_MUTED}>{state.error.sources.map(source => <li key={source.source}>{healthLine(ui, source)}</li>)}</ul>
       ) : null}
       {data.refreshAvailable ? (
         <p role="status" className="flex flex-wrap items-center gap-x-2 text-[#D4D4D4]">
@@ -69,18 +61,14 @@ export function AssetDataStatus({ ui, data, className }: { ui: Ui; data: AssetDa
       ) : null}
       {snapshot.kind === "some" ? (
         <div className={cx("flex flex-wrap items-center gap-x-3 gap-y-1", TEXT_DIM)}>
-          <span role="status" aria-live="polite">
-            {state.status === "refreshing" ? ui.t("table.refreshing") : state.status === "navigating" ? ui.t("table.navigating")
-              : ui.t("table.snapshot", { time: assetTime(ui, snapshot.value.createdAtMs) })}
+          {notice ? <span>{notice}</span> : null}
+          <span role="status" aria-live="polite" className="empty:hidden">
+            {state.status === "refreshing" ? ui.t("table.refreshing") : state.status === "navigating" ? ui.t("table.navigating") : null}
           </span>
           {state.status !== "retained-error" ? refresh(ui.t("table.refresh")) : null}
         </div>
       ) : null}
-      {sources.length ? (
-        <ul aria-label={ui.t("table.sourcesLabel")} className={TEXT_DIM}>
-          {sources.map(source => <li key={source.source} className={degraded(source) ? TEXT_WARNING : undefined}>{healthLine(ui, source)}</li>)}
-        </ul>
-      ) : null}
+      {degraded ? <p className={TEXT_WARNING}>{ui.t("table.degraded")}</p> : null}
     </div>
   );
 }

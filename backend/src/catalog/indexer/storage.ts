@@ -1,12 +1,13 @@
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
-import { addressSchema, err, hashSchema, none, ok, some, uint256Schema } from "@fusion/catalog-contracts";
+import { addressSchema, err, hashSchema, none, ok, pairTypeSchema, some, uint256Schema } from "@fusion/catalog-contracts";
 import { z } from "zod";
 import type { ApprovedLaunch, BlockRange, Checkpoint, ClankerIndex, ExcludedReceipt, ClankerLaunch, IndexResult, LaunchFilter } from "./contract";
 import { deployments, earliestDeploymentBlock } from "./events";
 import { routePassSchema, routePassStore } from "./routePasses";
 
+const pairColumn = "pairType TEXT CHECK(pairType IN ('USDC','WETH','OTHER'))";
 const schema = `
   PRAGMA journal_mode=WAL;
   PRAGMA busy_timeout=3000;
@@ -20,7 +21,7 @@ const schema = `
     version TEXT NOT NULL, blockNumber INTEGER NOT NULL, blockHash TEXT NOT NULL,
     transactionHash TEXT NOT NULL, transactionIndex INTEGER NOT NULL, logIndex INTEGER NOT NULL,
     name TEXT, symbol TEXT, positionId TEXT, normalizedName TEXT NOT NULL,
-    normalizedSymbol TEXT NOT NULL, revision INTEGER NOT NULL,
+    normalizedSymbol TEXT NOT NULL, revision INTEGER NOT NULL, ${pairColumn},
     UNIQUE(chainId,blockHash,logIndex)
   ) STRICT;
   CREATE INDEX IF NOT EXISTS position ON launches(blockNumber DESC,transactionIndex DESC,logIndex DESC,token);
@@ -45,11 +46,19 @@ const schema = `
   CREATE TEMP TABLE approved(token TEXT PRIMARY KEY, transactionHash TEXT NOT NULL) STRICT;
 ` + routePassSchema;
 
+/** Files written before the pair column existed get it empty. The pair backfill fills it. */
+function migrate(db: DatabaseSync): void {
+  if (!db.prepare("SELECT 1 FROM pragma_table_info('launches') WHERE name='pairType'").get())
+    db.exec("ALTER TABLE launches ADD COLUMN " + pairColumn);
+  db.exec("CREATE INDEX IF NOT EXISTS unpaired ON launches(blockNumber DESC) WHERE pairType IS NULL");
+}
+
 const height = z.number().int().nonnegative();
 const rowSchema = z.object({
   chainId: z.literal(8453), token: addressSchema, factory: addressSchema, version: z.string(),
   blockNumber: height, blockHash: hashSchema, transactionHash: hashSchema, transactionIndex: height, logIndex: height,
   name: z.string().min(1).max(256).nullable(), symbol: z.string().min(1).max(64).nullable(), positionId: uint256Schema.nullable(),
+  pairType: pairTypeSchema.nullable(),
 });
 const optional = <T>(value: T | null) => value === null ? none<T>() : some(value);
 function readLaunch(input: unknown): IndexResult<ClankerLaunch> {
@@ -59,7 +68,7 @@ function readLaunch(input: unknown): IndexResult<ClankerLaunch> {
   const deployment = deployments.find(d => d.version === row.version && d.factory === row.factory);
   if (!deployment) return err({ code: "STORAGE" });
   return ok({ ...row, version: deployment.version, name: optional(row.name), symbol: optional(row.symbol),
-    positionId: optional(row.positionId) });
+    positionId: optional(row.positionId), pairType: optional(row.pairType) });
 }
 
 function validExclusion({ transactionHash, blockNumber, reason }: ExcludedReceipt, fromBlock: number): boolean {
@@ -97,8 +106,8 @@ function repository(db: DatabaseSync, fromBlock: number, approved: readonly Appr
   }
   const state = db.prepare("SELECT * FROM state WHERE id=1");
   const insert = db.prepare(`INSERT INTO launches (chainId,token,factory,version,blockNumber,blockHash,transactionHash,
-      transactionIndex,logIndex,name,symbol,positionId,normalizedName,normalizedSymbol,revision)
-    VALUES (8453,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+      transactionIndex,logIndex,name,symbol,positionId,normalizedName,normalizedSymbol,revision,pairType)
+    VALUES (8453,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
     ON CONFLICT(chainId,blockHash,logIndex) DO NOTHING`);
   const previous = db.prepare("SELECT * FROM launches WHERE chainId=8453 AND blockHash=? AND logIndex=?");
 
@@ -237,13 +246,14 @@ function repository(db: DatabaseSync, fromBlock: number, approved: readonly Appr
       const revision = Number(state.get()?.revision)+1;
       let changed = false;
       for (const launch of launches) {
-        const { token, factory, version, blockNumber, blockHash, transactionHash, transactionIndex, logIndex, positionId } = launch;
+        const { token, factory, version, blockNumber, blockHash, transactionHash, transactionIndex, logIndex, positionId, pairType } = launch;
         if (checkpoint && (blockNumber < checkpoint.from || blockNumber > checkpoint.to ||
           (blockNumber === checkpoint.to && blockHash !== checkpoint.hash))) return err({ code: "REORG" });
         const name = launch.name.kind === "some" ? launch.name.value : null;
         const symbol = launch.symbol.kind === "some" ? launch.symbol.value : null;
         const saved = insert.run(token.toLowerCase(),factory,version,blockNumber,blockHash,transactionHash,transactionIndex,logIndex,
-          name,symbol,positionId.kind === "some" ? positionId.value : null,(name ?? token).toLowerCase(),(symbol ?? "").toLowerCase(),revision);
+          name,symbol,positionId.kind === "some" ? positionId.value : null,(name ?? token).toLowerCase(),(symbol ?? "").toLowerCase(),revision,
+          pairType.kind === "some" ? pairType.value : null);
         if (saved.changes) changed = true;
         else {
           const old = previous.get(blockHash,logIndex);
@@ -254,6 +264,12 @@ function repository(db: DatabaseSync, fromBlock: number, approved: readonly Appr
       }
       if (changed) db.prepare("UPDATE state SET revision=?").run(revision);
       if (checkpoint) cover(checkpoint);
+      return ok(undefined);
+    }),
+    unpaired: (limit,skip) => read(() => rows(`SELECT * FROM launches WHERE pairType IS NULL AND ${listed("launches")}
+      AND token NOT IN (SELECT value FROM json_each(?)) ORDER BY blockNumber DESC LIMIT ?`,[JSON.stringify(skip),limit])),
+    savePair: ({ blockHash,logIndex },pairType) => read(() => {
+      db.prepare("UPDATE launches SET pairType=? WHERE chainId=8453 AND blockHash=? AND logIndex=?").run(pairType,blockHash,logIndex);
       return ok(undefined);
     }),
     exclude: receipts => write(() => {
@@ -328,6 +344,7 @@ export function openClankerIndex(path: string, fromBlock: number, approved: read
     if (path !== ":memory:") mkdirSync(dirname(path),{ recursive: true });
     db = new DatabaseSync(path);
     db.exec(schema);
+    migrate(db);
     return ok(repository(db, fromBlock, approved));
   } catch {
     db?.close();

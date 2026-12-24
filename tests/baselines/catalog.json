@@ -19,6 +19,7 @@
     "fusion-images.test",
     "index-start.test",
     "indexed-pages.test",
+    "launch-pairs.test",
     "native-aggregation.test",
     "nested-catalog.test",
     "nested-http.test",
@@ -419,6 +420,13 @@
     {
       "file": "asset-load-v2.test",
       "name": "v2 stops hydration at its work deadline and ignores late completions",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "asset-load-v2.test",
+      "name": "v2 totals cover every portfolio, count nested value once and never report unknown as zero",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1202,7 +1210,35 @@
     },
     {
       "file": "indexed-pages.test",
+      "name": "picker rows and lookups carry the stored pair and omit one that has not been read",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "indexed-pages.test",
       "name": "recent route candidates lead discovery once without overriding explicit sorts, search or eligibility",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "launch-pairs.test",
+      "name": "a file written before the pair column keeps its launches, and the backfill resumes after a restart",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "launch-pairs.test",
+      "name": "launch events name the pair from v4 on, and earlier events leave it unread",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "launch-pairs.test",
+      "name": "pair reads use the LP position on either side, reread v4 events and reject a foreign position",
       "nesting": 0,
       "skip": false,
       "todo": false

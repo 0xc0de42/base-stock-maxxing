@@ -1,17 +1,17 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { Interface, type Signer } from "ethers";
-import { ArrowLeft } from "lucide-react";
 import type { AssetRow } from "@fusion/catalog-contracts";
 import { rowImage } from "../assetTable/cells";
+import { BackButton } from "../detail/BackButton";
 import { MEGA_BUTTON } from "../create/LaunchFrame";
 import { marketMark } from "../live/h0";
+import type { QuickBuyProgress } from "../live/quickBuy";
 import type { Address, LiveMarket, LiveSnapshot } from "../live/types";
 import { errorMessage, formatTokenAmount } from "../live/units";
 import { portfolioPath } from "../shell/navigation";
 import { AddressText } from "../ui/AddressText";
 import { Amount } from "../ui/Amount";
-import { Button } from "../ui/Button";
 import { SectionTitle } from "../ui/SectionTitle";
 import { Segmented } from "../ui/Segmented";
 import { TokenAvatar } from "../ui/TokenAvatar";
@@ -50,11 +50,31 @@ export interface OriginalIndexDetailProps {
   onConfirmed(): Promise<void>;
   /** Optional decoration for the portfolio and its backing assets, keyed by lowercase token address. */
   assets?: ReadonlyMap<string, AssetRow>;
+  /** Images may still arrive, so an asset without one shows a plain tile. */
+  assetsPending?: boolean;
   onOpen?(token: Address): void;
+  onConnect(): void;
+  connecting?: boolean;
+  onSwitchNetwork(): void;
+}
+
+/** What the action button is waiting for, named by who has to act next. */
+type ActionPhase = "idle" | "quoting" | "checking" | "wallet" | "confirming";
+const PHASE_LABEL: Record<Exclude<ActionPhase, "idle">, string> = {
+  quoting: "Getting quote…", checking: "Checking…", wallet: "Confirm in your wallet", confirming: "Confirming…",
+};
+function actionPhase(stage: QuickBuyProgress["stage"]): Exclude<ActionPhase, "idle"> {
+  switch (stage) {
+    case "approving":
+    case "writing": return "wallet";
+    case "approval_confirming":
+    case "confirming": return "confirming";
+    default: return "checking";
+  }
 }
 
 /** Deposit-model content inside the existing Fusion detail slot and visual system. */
-export function OriginalIndexDetail({ client, snapshot, market, account: wallet, wrongNetwork, signer, session, onBack, onConfirmed, assets, onOpen }: OriginalIndexDetailProps) {
+export function OriginalIndexDetail({ client, snapshot, market, account: wallet, wrongNetwork, signer, session, onBack, onConfirmed, assets, assetsPending = false, onOpen, onConnect, connecting = false, onSwitchNetwork }: OriginalIndexDetailProps) {
   const { vault, token } = market;
   const mark = marketMark(snapshot, market);
   const feeVault = isFeeVault(client);
@@ -66,7 +86,8 @@ export function OriginalIndexDetail({ client, snapshot, market, account: wallet,
   const [error, setError] = useState(""), [progress, setProgress] = useState("");
   const [mode, setMode] = useState<"deposit" | "redeem" | "redeemInKind">("deposit");
   const [amount, setAmount] = useState("100"), [slippage, setSlippage] = useState("1");
-  const [quote, setQuote] = useState<IndexQuote>(), [busy, setBusy] = useState(false);
+  const [quote, setQuote] = useState<IndexQuote>(), [phase, setPhase] = useState<ActionPhase>("idle");
+  const busy = phase !== "idle";
   const generation = useRef(0), lock = useRef(false);
   // A fee vault quote can be signed only after its actual fees, including any strategy credits, have been shown.
   const reviewedFees = strategyVault && !strategyFeesComplete(quote?.fees) ? undefined : quote?.fees;
@@ -78,22 +99,23 @@ export function OriginalIndexDetail({ client, snapshot, market, account: wallet,
   }, [client, vault, account, wrongNetwork, mode, amount, slippage]);
   const prepare = async () => {
     if (!account || wrongNetwork || lock.current) return;
-    lock.current = true; setBusy(true); setError(""); setProgress(""); const current = ++generation.current;
+    lock.current = true; setPhase("quoting"); setError(""); setProgress(""); const current = ++generation.current;
     try {
       const next = mode === "deposit" ? await client.prepareDeposit(account, vault, amount, slippage)
         : await client.prepareRedeem(account, vault, amount, slippage, mode === "redeemInKind");
       if (current === generation.current) setQuote(next);
     } catch (e) { if (current === generation.current) setError(errorMessage(e)); }
-    finally { lock.current = false; setBusy(false); }
+    finally { lock.current = false; setPhase("idle"); }
   };
   const execute = async () => {
     if (!quote || feesMissing || !account || wrongNetwork || lock.current) return;
-    lock.current = true; setBusy(true); setError("");
+    lock.current = true; setPhase("checking"); setError("");
     try {
       try {
         const active = await session();
         if (active.account.toLowerCase() !== quote.binding.account.toLowerCase()) throw new Error("Wallet changed. Review this action again.");
-        await client.execute(quote, await signer(), setProgress, active.isCurrent);
+        await client.execute(quote, await signer(), setProgress, active.isCurrent,
+          update => setPhase(actionPhase(update.stage)));
       } catch (e) {
         // Not confirmed: clear any stale approval or signing prompt along with the reviewed quote.
         setProgress(""); setError(errorMessage(e)); setQuote(undefined);
@@ -103,12 +125,18 @@ export function OriginalIndexDetail({ client, snapshot, market, account: wallet,
       setQuote(undefined);
       try { await onConfirmed(); }
       catch (e) { setError(errorMessage(e)); }
-    } finally { lock.current = false; setBusy(false); }
+    } finally { lock.current = false; setPhase("idle"); }
   };
   const side = mode === "deposit" ? "deposit" : "redeem";
   const copy = feeVault ? FEE_VAULT_COPY : DEPOSIT_COPY;
   const minReturn = quote?.kind === "redeem" ? vaultInterface.decodeFunctionData("redeemQuote", quote.data).minQuote as bigint : undefined;
   const setAction = (next: typeof mode) => { setMode(next); setAmount(next === "deposit" ? "100" : formatTokenAmount(userShares ?? 0n, token.decimals)); setError(""); setProgress(""); };
+  // The button always names the next step, so a missing wallet or wrong network is an action rather than a dead end.
+  const primary = busy ? { label: PHASE_LABEL[phase], disabled: true }
+    : wrongNetwork ? { label: "Switch to Base", disabled: false, run: onSwitchNetwork }
+    : !wallet ? { label: connecting ? "Connecting…" : "Connect wallet", disabled: connecting, run: onConnect }
+    : !account ? { label: "Connecting…", disabled: true }
+    : { label: quote ? copy[side].confirm : "Review quote", disabled: feesMissing, run: () => void (quote ? execute() : prepare()) };
   const usdc = (raw?: bigint, up = false, places?: number) => <Amount raw={raw} token={snapshot.quote} up={up} places={places} />;
   const image = (address: string) => { const row = assets?.get(address.toLowerCase()); return row && rowImage(row); };
   const fork = snapshot.chainId !== 8453 || [...(assets?.values() ?? [])].some(row => row.execution.kind === "fork");
@@ -120,15 +148,13 @@ export function OriginalIndexDetail({ client, snapshot, market, account: wallet,
     if (!fork || row?.classification === "stock-token") return { href: `https://basescan.org/address/${address}` };
     return {};
   };
-  return <div className="space-y-4">
-    <Button data-fusion-btn="secondary" variant="outline" onClick={onBack} aria-label="Markets" className="min-h-[52px] px-4">
-      <ArrowLeft aria-hidden="true" className="h-4 w-4" />Back<span className="font-semibold normal-case tracking-normal text-[#9BA19A]">· Markets</span>
-    </Button>
+  return <div className="space-y-4" data-snapshot-block={snapshot.block.number}>
+    <BackButton onBack={onBack} />
     {error && <p role="alert" className="border border-red-400/20 bg-red-400/5 p-3 text-sm text-red-200">{error}</p>}
       <section className={panel}>
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="flex min-w-0 items-start gap-3">
-            <TokenAvatar seed={token.address} symbol={token.symbol} size="md" src={image(token.address)} />
+            <TokenAvatar seed={token.address} symbol={token.symbol} size="md" src={image(token.address)} pending={assetsPending} />
             <div className="min-w-0"><h2 className="text-2xl font-black">{token.symbol}</h2><p>{token.name}</p>
               <AddressText address={vault} href={fork ? undefined : `https://basescan.org/address/${vault}`} /></div></div>
           <div className="text-right"><p className={caption}>Backing per share</p><p className="font-mono text-xl font-bold">{usdc(mark?.navQuote, false, 6)}</p></div></div>
@@ -139,7 +165,7 @@ export function OriginalIndexDetail({ client, snapshot, market, account: wallet,
       </section>
       <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_380px]">
         <section className={`${panel} lg:sticky lg:top-24 lg:col-start-2 lg:row-start-1`}>
-          <SectionTitle n={1} title={feeVault ? "Buy and sell" : "Deposit and redeem"} />
+          <SectionTitle n={1} wide={2} title={feeVault ? "Buy and sell" : "Deposit and redeem"} />
           {market.closed ? <p className="mt-3 text-sm text-[#9BA19A]">All shares were redeemed. This portfolio is closed.</p> : <>
             <div className="mt-3"><Segmented label="Action" disabled={busy} value={side} onChange={setAction}
               options={[{ id: "deposit", label: copy.deposit.tab }, { id: "redeem", label: copy.redeem.tab }]} /></div>
@@ -156,24 +182,21 @@ export function OriginalIndexDetail({ client, snapshot, market, account: wallet,
               <div className="flex justify-between gap-3"><dt className="text-[#9BA19A]">{mode === "deposit" ? "Shares minted" : feeVault ? "Shares sold" : "Shares redeemed"}</dt><dd className="break-all text-right font-mono"><Amount raw={quote.shares} token={token} /></dd></div>
               {quote.rows.map(row => <div key={row.token.address} className="flex justify-between gap-3"><dt className="text-[#9BA19A]">{row.token.symbol}</dt><dd className="break-all text-right font-mono"><Amount raw={row.amount} token={row.token} /></dd></div>)}
             </dl>}
-            {!account && <p className="mt-4 text-xs text-[#9BA19A]">Connect your wallet to continue.</p>}
-            {wrongNetwork && <p className="mt-4 text-xs text-[#9BA19A]">Switch to the configured network to continue.</p>}
             {progress && <p role="status" className="mt-4 break-all text-xs text-[#B8F78A]">{progress}</p>}
-            <button type="button" data-fusion-mega="" className={`${MEGA_BUTTON} mt-5 w-full justify-center disabled:cursor-not-allowed disabled:opacity-50`} disabled={busy || !account || wrongNetwork || feesMissing} onClick={() => void (quote ? execute() : prepare())}>
-              {busy ? "Working…" : quote ? copy[side].confirm : "Review quote"}</button>
+            <button type="button" data-fusion-mega="" className={`${MEGA_BUTTON} mt-5 w-full justify-center disabled:cursor-not-allowed disabled:opacity-50`} disabled={primary.disabled} aria-busy={busy} onClick={primary.run}>
+              {primary.label}</button>
             <p className="mt-3 text-xs leading-5 text-[#9BA19A]">{copy[side].note} Gas is additional.</p>
           </>}
         </section>
-        <section className={`${panel} lg:col-start-1 lg:row-start-1`}><SectionTitle n={2} title="Vault backing" />
+        <section className={`${panel} lg:col-start-1 lg:row-start-1`}><SectionTitle n={2} wide={1} title="Vault backing" />
           <ul className="mt-3 divide-y divide-white/[0.06]">{market.assets.map((asset, i) => <li key={asset.address} className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm">
-            <div className="flex min-w-0 items-center gap-3"><TokenAvatar seed={asset.address} symbol={asset.symbol} size="xs" src={image(asset.address)} />
+            <div className="flex min-w-0 items-center gap-3"><TokenAvatar seed={asset.address} symbol={asset.symbol} size="xs" src={image(asset.address)} pending={assetsPending} />
               <div className="min-w-0">{asset.name}<p className="font-mono text-xs text-[#9BA19A]"><Amount raw={market.collateral[i]} token={asset} /></p>
                 <AddressText address={asset.address} {...link(asset.address)} /></div></div>
             <span className="font-mono">{usdc(mark?.assetValuesQuote[i])}</span></li>)}
             {retainedFees > 0n && <li className="flex justify-between gap-3 py-3 text-sm">
               <div className="min-w-0">USDC retained from fees<p className="text-xs text-[#9BA19A]">Held for all shares. Counted in spot value and backing per share.</p></div><span className="shrink-0 font-mono">{usdc(retainedFees)}</span></li>}</ul>
           <p className="mt-3 text-xs leading-5 text-[#9BA19A]">Shares represent proportional ownership of this basket. Basket spot values are indicative; they are not redemption quotes.</p>
-          <p className="mt-2 text-xs text-[#9BA19A]">Snapshot block {snapshot.block.number}</p>
         </section>
       </div>
   </div>;

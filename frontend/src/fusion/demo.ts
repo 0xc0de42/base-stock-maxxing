@@ -269,7 +269,7 @@ export const DEMO_ASSETS: Array<[string,string,Group,number,number,number,AssetI
   ],
   [
     "asset22",
-    "Asample asset",
+    "TRIP",
     "bluechip",
     269,
     330000,

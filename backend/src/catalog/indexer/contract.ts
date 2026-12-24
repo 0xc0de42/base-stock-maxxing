@@ -1,4 +1,4 @@
-import type { Option, Result } from "@fusion/catalog-contracts";
+import type { Option, PairType, Result } from "@fusion/catalog-contracts";
 import type { ClankerVersion } from "../../../../packages/catalog-domain/src/clanker-deployments";
 
 export interface ClankerLaunch {
@@ -14,6 +14,9 @@ export interface ClankerLaunch {
   name: Option<string>;
   symbol: Option<string>;
   positionId: Option<string>;
+  /** None until it has been read. The launch event names it from v4 on; earlier launches need
+   * their LP position. */
+  pairType: Option<PairType>;
 }
 export type IndexError = {
   code: "STALE_REVISION" | "INVALID_QUERY" | "STORAGE" | "UNKNOWN_FACTORY" | "WRONG_TOPIC" |
@@ -92,6 +95,10 @@ export interface ClankerIndex {
   routePasses(deploymentId: string): RoutePassStore;
   close(): IndexResult<void>;
   record(launches: readonly ClankerLaunch[], checkpoint?: Checkpoint): IndexResult<void>;
+  /** Listed launches without a pair type, newest first, leaving out the `skip` tokens. */
+  unpaired(limit: number, skip: readonly string[]): IndexResult<ClankerLaunch[]>;
+  /** Fills in the pair type of a recorded launch. Does nothing if a reorg removed it meanwhile. */
+  savePair(launch: Pick<ClankerLaunch, "blockHash" | "logIndex">, pairType: PairType): IndexResult<void>;
   /** Remembers hinted receipts that are out of scope for this pin, so they are not read again. */
   exclude(receipts: readonly ExcludedReceipt[]): IndexResult<void>;
   /** The given hashes that are remembered as out of scope under the current start block. */

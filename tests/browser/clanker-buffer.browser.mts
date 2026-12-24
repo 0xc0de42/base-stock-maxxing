@@ -35,7 +35,7 @@ try {
   await rows.first().click();
   const initial = await rows.count();
   assert(initial > 0 && initial <= 100, "First contract page is bounded");
-  await picker.getByRole("button", { name: "Load more assets", exact: true }).click();
+  await rows.last().scrollIntoViewIfNeeded();
   await expect.poll(() => rows.count()).toBeGreaterThan(initial);
   assert(catalogRequests.some(offset => offset > 0), "Picker follows server cursors");
   await picker.getByRole("button", { name: "Trending", exact: true }).click();

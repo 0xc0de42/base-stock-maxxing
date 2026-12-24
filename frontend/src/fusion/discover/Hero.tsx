@@ -4,7 +4,7 @@ import type { Ui } from "../shell/context";
 import { BrandTile } from "../ui/BrandTile";
 
 /** Static hero: renders before market data loads so the largest paint never waits on the network. */
-export function Hero({ ui, onLaunch }: { ui: Ui; onLaunch?: () => void }) {
+export function Hero({ ui, onLaunch, connecting = false }: { ui: Ui; onLaunch?: () => void; connecting?: boolean }) {
   return (
     <section data-fusion-hero="" className="p-4 sm:p-6">
       <div className="flex min-w-0 flex-col items-start gap-5">
@@ -32,6 +32,7 @@ export function Hero({ ui, onLaunch }: { ui: Ui; onLaunch?: () => void }) {
           data-hz-launch=""
           data-fusion-mega=""
           disabled={!onLaunch}
+          aria-busy={connecting}
           onClick={onLaunch}
           className="group flex min-h-[76px] disabled:opacity-50 w-full items-center justify-between gap-3 border-[3px] border-[#070808] bg-[var(--fusion-accent,#D0FF00)] px-4 text-left text-[#070808] sm:w-auto sm:min-w-[380px] sm:gap-4 sm:px-6"
         >
@@ -41,7 +42,7 @@ export function Hero({ ui, onLaunch }: { ui: Ui; onLaunch?: () => void }) {
                 leaves it the viewport minus ~144px once the decorative chevron is hidden below `sm`. Fixed px
                 steps, because the skin's type scale overrides the plain text-* classes ahead of any min-[…] variant. */}
             <span className="whitespace-nowrap text-[16px] font-black uppercase leading-none tracking-tight min-[360px]:text-[20px] min-[390px]:text-[23px] sm:text-3xl">
-              {ui.t("hero.launch")}
+              {ui.t(connecting ? "load.connecting" : "hero.launch")}
             </span>
           </span>
           <ChevronRight

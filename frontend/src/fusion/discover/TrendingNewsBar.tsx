@@ -35,7 +35,7 @@ export function TrendingNewsBar({ ctx }: { ctx: Ctx }) {
       <TokenAvatar seed={index.token} symbol={index.symbol} src={index.logoURI} size="xs" />
       <span><span className="font-bold">{index.symbol}</span> launched</span>
       {value(row)}
-      <span className="text-[#9BA19A]">{ui.t("news.vol")} {volume == null ? "—" : `${ui.f.big(volume)} ${ctx.snap.live?.quote.symbol ?? ""}`}</span>
+      {volume == null ? null : <span className="text-[#9BA19A]">{ui.t("news.vol")} {ui.f.big(volume)} {ctx.snap.live?.quote.symbol ?? ""}</span>}
     </>,
   }; })} />;
 }

@@ -48,6 +48,16 @@ revision. This covers up to 50 page addresses and ten ticker addresses in one
 request. Both fields are optional and specific to Discover. Upgrade the catalog
 before deploying a frontend that sends the optional fields.
 
+A `totals` read returns section 01 of Discover: USDC backing and 24-hour volume over
+every registered portfolio, plus the seven largest by direct backing. It covers the
+whole registry, not the loaded pages. A portfolio counts only what it holds directly,
+so shares it owns in another portfolio are not counted twice. Volume counts the outer
+trade only. `complete` is false when a portfolio has no complete USDC value or the
+registry scan is partial. A total with nothing counted is absent, never zero. The
+request is a separate kind, so existing requests and responses are unchanged. An older
+catalog answers it with `INVALID_QUERY`, and the page then shows the total as
+unavailable. Upgrade the catalog before the frontend.
+
 Node and the same-origin Next proxy bound requests to 16,384 bytes. Version 2
 replies are bounded to 8 MB, and the proxy rejects mismatched operation/query/
 snapshot responses. The proxy forwards no browser cookies or credentials. The

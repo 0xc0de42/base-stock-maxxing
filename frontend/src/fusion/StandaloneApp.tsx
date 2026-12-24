@@ -17,8 +17,12 @@ import { indexOriginalHost } from "./index/originalHost";
 import { indexDeploymentHost } from "./index/deployments";
 import type { FusionRuntime } from "./ports";
 import { AppLoaderPage } from "./shell/AppLoader";
+import { startupStatusKey } from "./shell/navigation";
 import { Button } from "./ui/Button";
 import messages from "./i18n.json";
+
+/** Configuration is a small same-origin read; past this it has failed. */
+const CONFIGURATION_TIMEOUT_MS = 20_000;
 
 export default function StandaloneApp() {
   const [configuration, setConfiguration] = useState<(DeploymentConfiguration | { index: IndexDeployment }) & { localWalletRpc?: string }>();
@@ -28,7 +32,7 @@ export default function StandaloneApp() {
     const controller = new AbortController();
     setError("");
     const loadConfiguration = async () => {
-      const response = await fetch("/api/config", { cache: "no-store", signal: controller.signal });
+      const response = await fetch("/api/config", { cache: "no-store", signal: AbortSignal.any([controller.signal, AbortSignal.timeout(CONFIGURATION_TIMEOUT_MS)]) });
       if (!response.ok) throw new Error("Unable to load deployment configuration.");
       const config = await response.json();
       if (!config.configured || !config.manifest) throw new Error(config.message || "Deployment configuration is missing.");
@@ -39,24 +43,36 @@ export default function StandaloneApp() {
     };
     void loadConfiguration().then(deployment => {
       if (!controller.signal.aborted) setConfiguration(deployment);
-    }).catch(cause => { if (!controller.signal.aborted) setError(errorMessage(cause)); });
+    }).catch(cause => {
+      if (controller.signal.aborted) return;
+      // The cause is for operators. A visitor can only check the connection and try again.
+      console.error("Fusion configuration failed", errorMessage(cause));
+      setError(messages.en["load.startFailed"]);
+    });
     return () => controller.abort();
   }, [attempt]);
   if (configuration && "index" in configuration) return <ConfiguredIndexApp manifest={configuration.index}localWalletRpc={configuration.localWalletRpc} />;
   if (configuration) return <ConfiguredApp {...configuration} />;
   return <main>
     {error
-      ? <AppLoaderPage name={messages.en["app.name"]} state="failed" message={error}
-        action={<Button data-fusion-btn="secondary" variant="outline" onClick={() => setAttempt(value => value + 1)} className="w-full sm:w-auto">
-          <RefreshCw aria-hidden="true" className="h-4 w-4" />{messages.en["load.retry"]}
-        </Button>} />
-      : <StartupLoader />}
+      ? <AppLoaderPage name={messages.en["app.name"]} state="failed" message={error} action={<RetryButton onClick={() => setAttempt(value => value + 1)} />} />
+      : <StartupLoader key={attempt} onRetry={() => setAttempt(value => value + 1)} />}
   </main>;
 }
 
 /** Configuration, provider and shell reads share one loader, so startup shows no blank frame or second design. */
-function StartupLoader() {
-  return <AppLoaderPage name={messages.en["app.name"]} state="loading" status={messages.en["load.loading"]} />;
+function StartupLoader({ onRetry }: { onRetry?: () => void }) {
+  // The server renders every address with the same document, so the page's own status follows after hydration.
+  const [status, setStatus] = useState<keyof typeof messages.en>("load.starting");
+  useEffect(() => setStatus(startupStatusKey(window.location.pathname)), []);
+  return <AppLoaderPage name={messages.en["app.name"]} state="loading" status={messages.en[status]}
+    slow={{ status: messages.en["load.slow"], action: onRetry && <RetryButton onClick={onRetry} /> }} />;
+}
+
+function RetryButton({ onClick }: { onClick: () => void }) {
+  return <Button data-fusion-btn="secondary" variant="outline" onClick={onClick} className="w-full sm:w-auto">
+    <RefreshCw aria-hidden="true" className="h-4 w-4" />{messages.en["load.retry"]}
+  </Button>;
 }
 
 /** The same Fusion shell and navigation, with deposit-driven transaction services. */

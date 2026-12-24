@@ -7,6 +7,7 @@ import {
 } from "@fusion/catalog-contracts";
 import { eligibleCollection } from "./eligible";
 import type { CollectionRead } from "./collection";
+import { discoverTotals } from "./discoverTotals";
 import { type AssetLaunchIndex, indexedLookup } from "./indexedPages";
 import { failure, readAssetView, SNAPSHOT_TTL_MS } from "./load";
 import { anchorPage, createSnapshotStore, cursorPage, orderRevision, pages, rowRefs, stale, type SavedSnapshot } from "./loadSnapshots";
@@ -136,6 +137,13 @@ export function createAssetLoadServiceV2(read: CollectionRead, now: () => number
     const request = decoded.value;
     const common = { version: 2 as const, scope: "query" in request ? request.query.scope : request.scope, epoch, sequence: ++sequence };
     if (request.kind === "bootstrap" || request.kind === "hydrate") return bootstrap(request, common.sequence);
+    if (request.kind === "totals") {
+      const view = await readAssetView(collect, assetDestinationQuery(request.scope, "discover"), index);
+      if (view.kind === "error") return failure(view.error);
+      const { rows, sources, execution } = view.value;
+      return reply({ ...common, kind: "totals", sources, execution,
+        totals: discoverTotals(rows, sources.every(source => source.status !== "unavailable" && source.enumeration === "complete")) });
+    }
     if (request.kind === "lookup") {
       // A just-mined vault can be absent from a still-canonical cached registry.
       const read = await collect(request.scope, undefined, request.addresses, !!index, { requireHead: true });

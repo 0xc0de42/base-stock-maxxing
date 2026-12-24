@@ -1,7 +1,7 @@
 import { createServer } from "node:http";
 import { readFile, mkdir, writeFile } from "node:fs/promises";
 import { extname, join } from "node:path";
-import { chromium, type BrowserContext } from "@playwright/test";
+import { chromium, type BrowserContext, type Page } from "@playwright/test";
 import { err, ok, type Result } from "../../packages/catalog-contracts/src/result.js";
 import { PREVIEW_CSP, previewFontStylesheet, previewRequestAllowed, staticFilePath, type PreviewError } from "./preview-policy.mjs";
 
@@ -10,6 +10,91 @@ const contentTypes: Record<string, string> = {
   ".json": "application/json", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp",
   ".svg": "image/svg+xml", ".ico": "image/x-icon", ".woff": "font/woff", ".woff2": "font/woff2",
 };
+
+const STEP_TIMEOUT_MS = 15_000;
+const LAUNCH_TABS = ["All", "Trending", "Clanker", "Stocks", "Fusion"];
+
+/** Every path a visitor can take: scroll the markets, quick buy, buy and sell from a market, then launch a
+ * vault of two tokens and open it. The sample market answers everything inside the page. */
+async function walkPreview(page: Page, viewport: PreviewError["viewport"], evidence: string, enter: (stage: string) => void): Promise<Result<void, PreviewError>> {
+  let stage = "";
+  const begin = (name: string) => { stage = name; enter(name); };
+  const failed = (code: string) => err({ code, stage, viewport });
+  const capture = (name: string) => page.screenshot({ path: join(evidence, `${viewport}-${name}.png`), fullPage: true });
+  const button = (name: string | RegExp) => page.getByRole("button", { name, exact: true });
+  const markets = page.locator("#markets"), rows = markets.locator("[data-row-key]");
+
+  begin("sample-markets");
+  await page.locator("[data-fusion-root] nav:visible").first().waitFor({ state: "visible", timeout: 30_000 });
+  await page.getByText(/^Preview with sample tokens and a sample wallet\./).waitFor({ state: "visible", timeout: STEP_TIMEOUT_MS });
+  await rows.first().waitFor({ state: "visible", timeout: STEP_TIMEOUT_MS });
+  await capture("markets");
+  if (await page.getByRole("button", { name: /load (more|earlier)|show more/i }).count()) return failed("PREVIEW_PAGING_BUTTON_PRESENT");
+
+  begin("quick-buy");
+  await markets.locator("button[data-fusion-qb]:visible").first().click();
+  await page.getByRole("dialog", { name: "Quick Buy review" }).getByRole("button", { name: "Confirm buy", exact: true }).click();
+  const alerts = page.getByRole("region", { name: "Transaction alerts" });
+  await alerts.getByText(/· Confirmed$/).nth(1).waitFor({ state: "visible", timeout: STEP_TIMEOUT_MS });
+  const dismiss = alerts.getByRole("button", { name: "Dismiss transaction alert" });
+  while (await dismiss.count()) await dismiss.first().click();
+
+  begin("infinite-scroll");
+  const extent = markets.getByRole("navigation", { name: "Rows", exact: true });
+  const complete = async () => /–(\d+) · of \1$/.test((await extent.innerText()).trim());
+  for (let step = 0; step < 60 && !await complete(); step++) {
+    await page.evaluate(() => window.scrollTo({ top: document.body.scrollHeight, behavior: "instant" }));
+    await page.waitForTimeout(100);
+  }
+  if (!await complete()) return failed("PREVIEW_SCROLL_INCOMPLETE");
+  await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
+
+  begin("market-buy");
+  await markets.getByRole("textbox").first().fill("GRAD7");
+  await button("Open GRAD7").click();
+  await page.waitForURL(/\/portfolio\/0x[a-fA-F0-9]{40}/, { timeout: STEP_TIMEOUT_MS });
+  await page.getByRole("heading", { name: "GRAD7" }).first().waitFor({ state: "visible", timeout: STEP_TIMEOUT_MS });
+  const confirmed = page.getByText(/^Confirmed 0x[a-f0-9]{64}$/);
+  await button("Review quote").click();
+  await button("Confirm buy").click();
+  await confirmed.waitFor({ state: "visible", timeout: STEP_TIMEOUT_MS });
+
+  begin("market-sell");
+  await button("Sell to USDC").click();
+  await page.getByLabel("Shares to sell", { exact: true }).fill("25");
+  await button("Review quote").click();
+  await button("Confirm sale").click();
+  await confirmed.waitFor({ state: "visible", timeout: STEP_TIMEOUT_MS });
+  await capture("market");
+
+  begin("launch-tabs");
+  const launch = await page.goto(new URL("/launch", page.url()).href, { waitUntil: "networkidle", timeout: 30_000 });
+  if (!launch?.ok()) return failed("PREVIEW_LAUNCH_UNAVAILABLE");
+  await page.locator("#fusion-create-name").fill("Preview walk");
+  await page.locator("#fusion-create-symbol").fill("WALK");
+  await button(/^02 /).click();
+  const picker = page.locator("#launch-assets");
+  for (const tab of LAUNCH_TABS) {
+    await picker.getByRole("button", { name: tab, exact: true }).click();
+    await picker.locator("tbody tr[data-row-key]").first().waitFor({ state: "visible", timeout: STEP_TIMEOUT_MS });
+    // One token from the Clanker tab and one stock.
+    if (tab === "Clanker" || tab === "Stocks") await picker.locator("tbody tr[data-row-key]").first().click();
+  }
+  await button("Spread 100%").click();
+  await capture("launch-basket");
+
+  begin("launch-review");
+  await button(/^04 /).click();
+  await button("Launch portfolio").click();
+  await page.waitForURL(/\/portfolio\/0x[a-fA-F0-9]{40}/, { timeout: STEP_TIMEOUT_MS });
+  await page.getByRole("heading", { name: "WALK" }).first().waitFor({ state: "visible", timeout: STEP_TIMEOUT_MS });
+  await capture("launched");
+
+  begin("launched-listed");
+  await button("Markets").first().click();
+  await button("Open WALK").waitFor({ state: "visible", timeout: STEP_TIMEOUT_MS });
+  return ok(undefined);
+}
 
 async function inspectViewport(context: BrowserContext, origin: string, viewport: "desktop" | "mobile", evidence: string): Promise<Result<void, PreviewError>> {
   const counts = { applicationRequests: 0, walletRequests: 0, pageErrors: 0, consoleErrors: 0, failedAssets: 0, stubbedFontStylesheets: 0 };
@@ -49,6 +134,7 @@ async function inspectViewport(context: BrowserContext, origin: string, viewport
     socket.close({ code: 1008, reason: "Preview has no application services" });
   });
   const page = await context.newPage();
+  page.setDefaultTimeout(STEP_TIMEOUT_MS);
   page.on("pageerror", error => { counts.pageErrors += 1; record("pageerror", error.message); });
   page.on("console", message => {
     if (message.type() !== "error") return;
@@ -64,55 +150,8 @@ async function inspectViewport(context: BrowserContext, origin: string, viewport
     stage = "navigation";
     const navigation = await page.goto(origin, { waitUntil: "networkidle", timeout: 45_000 });
     if (!navigation?.ok()) return err({ code: "PREVIEW_NAVIGATION_FAILED", stage, viewport });
-    stage = "fixture-shell";
-    await page.locator("[data-fusion-root] nav:visible").first().waitFor({ state: "visible", timeout: 30_000 });
-    stage = "fixture-readonly-notice";
-    await page.getByText("Preview uses sample data. Wallet connections and transactions are disabled.", { exact: true })
-      .first().waitFor({ state: "visible", timeout: 15_000 });
-    stage = "fixture-markets";
-    await page.locator("#markets").getByText("GRAD7", { exact: true }).first().waitFor({ state: "visible", timeout: 15_000 });
-    stage = "readonly-wallet";
-    const wallet = page.locator("nav:visible").getByRole("button", { name: /^(?:connect wallet|wallet)$/i });
-    if (await wallet.count() < 1) return err({ code: "PREVIEW_WALLET_CONTROL_MISSING", stage, viewport });
-    for (const control of await wallet.all()) {
-      if (!await control.isDisabled()) return err({ code: "PREVIEW_WALLET_CONTROL_ENABLED", stage, viewport });
-    }
-    await page.screenshot({ path: join(evidence, `${viewport}-fixture-markets.png`), fullPage: true });
-    stage = "readonly-wallet-scopes";
-    const scopes = page.locator("#markets").getByRole("group", { name: "Show", exact: true });
-    for (const scope of [
-      { tab: "Favorites", heading: "Your favorites follow your wallet", action: "Connect wallet to see favorites" },
-      { tab: "My holdings", heading: "Connect to see your holdings", action: "Connect wallet to see holdings" },
-    ]) {
-      await scopes.getByRole("button", { name: scope.tab, exact: true }).click();
-      await page.locator("#markets").getByRole("heading", { name: scope.heading, exact: true })
-        .waitFor({ state: "visible", timeout: 15_000 });
-      const connect = page.locator("#markets").getByRole("button", { name: scope.action, exact: true });
-      if (!await connect.isDisabled()) return err({ code: "PREVIEW_GUEST_WALLET_CONTROL_ENABLED", stage, viewport });
-    }
-    await scopes.getByRole("button", { name: "All", exact: true }).click();
-    await page.locator("#markets").getByText("GRAD7", { exact: true }).first().waitFor({ state: "visible", timeout: 15_000 });
-    stage = "fixture-detail";
-    await page.locator("#markets").getByRole("button", { name: "Open GRAD7", exact: true }).click();
-    await page.waitForURL(/\/portfolio\/0x[a-fA-F0-9]{40}/, { timeout: 15_000 });
-    await page.getByRole("heading", { name: /GRAD7/ }).first().waitFor({ state: "visible", timeout: 15_000 });
-    stage = "readonly-transactions";
-    // Tab labels such as Buy/Sell are navigation, so inspect the disconnected
-    // wallet CTAs and marked submission controls rather than those tab labels.
-    const writes = page.locator('button[data-fusion-mega]').or(page.getByRole("button", { name: /^connect wallet$/i }));
-    for (const control of await writes.all()) {
-      if (await control.isVisible() && !await control.isDisabled())
-        return err({ code: "PREVIEW_TRANSACTION_CONTROL_ENABLED", stage, viewport });
-    }
-    await page.screenshot({ path: join(evidence, `${viewport}-fixture-detail.png`), fullPage: true });
-    stage = "readonly-launch-deep-link";
-    const launch = await page.goto(new URL("/launch", origin).href, { waitUntil: "networkidle", timeout: 30_000 });
-    if (!launch?.ok()) return err({ code: "PREVIEW_LAUNCH_NOTICE_UNAVAILABLE", stage, viewport });
-    await page.getByText("Preview uses sample data. Wallet connections and transactions are disabled.", { exact: true })
-      .first().waitFor({ state: "visible", timeout: 15_000 });
-    if (await page.locator("#fusion-create-name").count() > 0)
-      return err({ code: "PREVIEW_SERVICE_DEPENDENT_LAUNCH_MOUNTED", stage, viewport });
-    await page.screenshot({ path: join(evidence, `${viewport}-readonly-launch.png`), fullPage: true });
+    const walk = await walkPreview(page, viewport, evidence, name => { stage = name; });
+    if (walk.kind === "error") return walk;
     stage = "no-application-services";
     if (counts.applicationRequests || counts.walletRequests || counts.pageErrors || counts.consoleErrors || counts.failedAssets)
       return err({ code: "PREVIEW_BROWSER_CONTRACT_FAILED", stage, viewport,
@@ -160,14 +199,14 @@ export async function smokePreviewStatic(directory: string, evidence: string): P
     if (!address || typeof address === "string") return err({ code: "PREVIEW_SERVER_ADDRESS_INVALID" });
     const browser = await chromium.launch({ headless: true });
     try {
-      for (const viewport of ["desktop", "mobile"] as const) {
+      const results = await Promise.all((["desktop", "mobile"] as const).map(async viewport => {
         const context = await browser.newContext({ viewport: viewport === "desktop" ? { width: 1440, height: 900 } : { width: 390, height: 844 },
           isMobile: viewport === "mobile", hasTouch: viewport === "mobile", serviceWorkers: "block" });
-        try {
-          const result = await inspectViewport(context, `http://127.0.0.1:${address.port}`, viewport, evidence);
-          if (result.kind === "error") return result;
-        } finally { await context.close(); }
-      }
+        try { return await inspectViewport(context, `http://127.0.0.1:${address.port}`, viewport, evidence); }
+        finally { await context.close(); }
+      }));
+      const failure = results.find(result => result.kind === "error");
+      if (failure) return failure;
       return ok(undefined);
     } finally { await browser.close(); }
   } catch { return err({ code: "PREVIEW_BROWSER_INFRASTRUCTURE_FAILED" }); }

@@ -54,11 +54,14 @@ export function TokenAvatar({
   symbol,
   size = "sm",
   src,
+  pending = false,
 }: {
   seed: string;
   symbol: string;
   size?: "xs" | "sm" | "md" | "lg";
   src?: string;
+  /** The image is still being looked up: show a plain tile, not a placeholder that would be swapped. */
+  pending?: boolean;
 }) {
   const [failedSource, setFailedSource] = useState<string>();
   let h = 0;
@@ -77,9 +80,10 @@ export function TokenAvatar({
         alt=""
         onError={() => setFailedSource(src)}
         referrerPolicy="no-referrer"
-        className={cx("shrink-0 object-cover", dims)}
+        className={cx("shrink-0 bg-white/10 object-cover", dims)}
       />
     );
+  if (pending && !src) return <span aria-hidden="true" className={cx("block shrink-0 bg-white/10", dims)} />;
   return (
     <span
       aria-hidden="true"

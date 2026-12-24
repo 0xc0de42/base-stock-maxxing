@@ -613,3 +613,45 @@ test("a destination completing during eligibility checks retains a usable hydrat
   assert.equal(completed.destinations.clanker.status, "ready");
   assert.deepEqual(completed.hydration, none());
 });
+
+test("v2 totals cover every portfolio, count nested value once and never report unknown as zero", async () => {
+  const block = { number: "25", hash: "0x" + "1".repeat(64) };
+  const context = { source: "fusion" as const, fetchedAtMs: 10, measuredAtMs: some(10), block: some(block), derivation: { kind: "reported" as const } };
+  const backed = (i: number, amount: string, children: string[] = []): AssetRow => {
+    const base = row(i, "fusion");
+    if (base.extension.kind !== "fusion") assert.fail();
+    base.metadata.symbol = "P" + i;
+    base.extension.backing = { status: "available", context, value: { amount, currency: "USDC", coverage: "complete",
+      valuedConstituents: 1, totalConstituents: 1, block, valuationMethod: "test" } };
+    if (children.length) base.extension.basket = { block, supply: some("1"), composition: "nested", executionLegs: children.length, exposure: [], parents: [],
+      holdings: children.map((value, n) => ({ address: address(n + 1), kind: "child" as const, quantity: some("1"), valueUsdc: some(value), currentPercent: none(), targetBps: none() })) };
+    return base;
+  };
+  const totals = async (rows: AssetRow[], enumeration: AssetSourceHealth["enumeration"] = "complete") => {
+    const all = data(rows);
+    const service = createAssetLoadServiceV2(async () => ok({ ...all, sources: all.sources.map(source => ({ ...source, enumeration })) }));
+    const body = await load(service, { version: 2, kind: "totals", scope });
+    if (body.kind !== "totals") assert.fail();
+    return body.totals;
+  };
+  // 160 portfolios span more pages than a first load delivers.
+  const many = await totals([...Array.from({ length: 159 }, (_, i) => backed(i + 1, "0.1")), backed(500, "100.25", ["0.1", "0.05"])]);
+  assert.deepEqual(many.backing, some({ amount: "116", complete: true, stale: false }));
+  assert.equal(many.top.length, 7);
+  assert.equal(many.more, 153);
+  assert.deepEqual(many.top[0], { address: address(500), symbol: "P500", backing: "100.1" });
+  assert.deepEqual(many.volume24h, none());
+
+  const partial = await totals([backed(1, "2.5"), row(2, "fusion")]);
+  assert.deepEqual(partial.backing, some({ amount: "2.5", complete: false, stale: false }));
+  assert.deepEqual((await totals([backed(1, "2.5")], "partial")).backing, some({ amount: "2.5", complete: false, stale: false }));
+  assert.deepEqual((await totals([row(1, "fusion")])).backing, none());
+  assert.deepEqual((await totals([])).backing, some({ amount: "0", complete: true, stale: false }));
+
+  const traded = backed(1, "1"), nested = backed(2, "1");
+  for (const [target, directUsdc, nestedUsdc] of [[traded, "100", "0"], [nested, "5", "40"]] as const) {
+    if (target.extension.kind !== "fusion") assert.fail();
+    target.extension.history = { return7d: missing, sinceLaunch: missing, points: [], volume24h: some({ directUsdc, nestedUsdc, internalUsdc: "0" }) };
+  }
+  assert.deepEqual((await totals([traded, nested])).volume24h, some({ amount: "105", complete: true }));
+});

@@ -140,9 +140,10 @@ function Review({ client, form, total, account, wrongNetwork, signer, session, o
       ? "The buy fee comes out of your USDC. The rest buys the basket and mints your shares. Unspent USDC is returned. Gas is additional. The vault charges the buy and sell fees on later USDC trades. Share transfers have no vault fee."
       : "Your deposit buys the basket and mints your shares. Unspent USDC is returned. Gas is additional. Later deposits mint proportional shares; redemptions burn them."}</p>
     {progress && <p role="status" className="break-all text-sm text-[#9BA19A]">{progress}</p>}
-    {(!account || wrongNetwork) && <Alert tone="info">Connect your wallet on the configured network to review this launch.</Alert>}
+    {(!account || wrongNetwork) && <Alert tone="info">Connect your wallet on Base to review this launch.</Alert>}
     {error && <Alert tone="danger">{error}</Alert>}
-    {forkError && <details className="break-all text-xs text-[#9BA19A]"><summary>Connection details</summary>
+    {/* Chain internals help testers on a fork. On Base itself the message above is enough. */}
+    {forkError && client.manifest.chainId !== 8453 && <details className="break-all text-xs text-[#9BA19A]"><summary>Connection details</summary>
       <p>Chain {client.manifest.chainId}, block {forkError.blockNumber}</p>
       <p>App hash: {forkError.appHash}</p><p>Wallet hash: {forkError.walletHash ?? "Unavailable"}</p>
     </details>}

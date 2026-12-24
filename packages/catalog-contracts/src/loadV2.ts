@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { assetRowSchema, type AssetRow, type AssetSource } from "./asset.js";
+import { assetRowSchema, nonnegativeDecimalSchema, type AssetRow, type AssetSource } from "./asset.js";
 import { addressSchema, executionContextSchema, hashSchema, optionSchema, timestampSchema, type ExecutionContext } from "./primitives.js";
 import { ASSET_PAGE_SIZE, assetLoadErrorSchema, assetLoadHttpResponseSchema, assetLoadQuerySchema,
   assetLoadResponseSchema, assetSourceHealthSchema, validateAssetPageChain, type AssetLoadQuery, type AssetLoadResponse } from "./load.js";
@@ -7,6 +7,8 @@ import { decode } from "./decode.js";
 
 export const ASSET_LOOKAHEAD_PAGES = 3;
 export const DISCOVER_TICKER_SIZE = 10;
+/** Markets named one by one in the Discover totals; the rest are only part of the sum. */
+export const DISCOVER_TOP_MARKETS = 7;
 export const ASSET_BOOTSTRAP_PAGES = { discover: 3, picker: 1 } as const;
 export const ASSET_DESTINATIONS = ["discover", "all", "trending", "clanker", "stocks", "fusion"] as const;
 export type AssetDestination = typeof ASSET_DESTINATIONS[number];
@@ -49,6 +51,7 @@ export const assetLoadRequestSchemaV2 = z.discriminatedUnion("kind", [
   z.strictObject({ version, kind: z.literal("query"), query }),
   z.strictObject({ version, kind: z.literal("continue"), query, snapshotId: id, cursor, count: z.number().int().min(1).max(ASSET_LOOKAHEAD_PAGES) }),
   z.strictObject({ version, kind: z.literal("refresh"), query, anchors: addresses(ASSET_PAGE_SIZE), includeTicker: z.literal(true).optional() }),
+  z.strictObject({ version, kind: z.literal("totals"), scope }),
   z.strictObject({ version, kind: z.literal("lookup"), scope, addresses: addresses(10, 1) }),
   z.strictObject({ version, kind: z.literal("check"), query, snapshotId: id, dataRevision: id, orderRevision: id, addresses: addresses(ASSET_PAGE_SIZE),
     ticker: z.strictObject({ dataRevision: id, addresses: addresses(DISCOVER_TICKER_SIZE, DISCOVER_TICKER_SIZE) }).optional() }),
@@ -95,12 +98,24 @@ const bootstrap = {
 };
 const page = { ...common, dictionary, snapshot: snapshotSchema };
 const observed = { ...common, execution: executionContextSchema, sources: z.array(assetSourceHealthSchema).min(1).max(3) };
+/** Sums over every registered portfolio. A portfolio counts only what it holds directly, so shares it owns in
+ * another portfolio are never counted twice. `complete` is false when any portfolio could not be counted. */
+export const discoverTotalsSchema = z.strictObject({
+  currency: z.literal("USDC"),
+  backing: optionSchema(z.strictObject({ amount: nonnegativeDecimalSchema, complete: z.boolean(), stale: z.boolean() })),
+  volume24h: optionSchema(z.strictObject({ amount: nonnegativeDecimalSchema, complete: z.boolean() })),
+  /** Largest direct backing first. `more` counts the remaining valued portfolios. */
+  top: z.array(z.strictObject({ address: addressSchema, symbol: z.string().min(1).max(64), backing: nonnegativeDecimalSchema })).max(DISCOVER_TOP_MARKETS),
+  more: z.number().int().nonnegative(),
+});
+export type DiscoverTotals = z.infer<typeof discoverTotalsSchema>;
 const wire = z.discriminatedUnion("kind", [
   z.strictObject({ ...bootstrap, kind: z.literal("bootstrap") }),
   z.strictObject({ ...bootstrap, kind: z.literal("hydrate") }),
   z.strictObject({ ...page, kind: z.literal("query") }),
   z.strictObject({ ...page, kind: z.literal("continue") }),
   z.strictObject({ ...page, kind: z.literal("refresh"), tickerRefs: z.array(reference).length(DISCOVER_TICKER_SIZE).optional() }),
+  z.strictObject({ ...observed, kind: z.literal("totals"), totals: discoverTotalsSchema }),
   z.strictObject({ ...observed, kind: z.literal("lookup"), rows: z.array(assetRowSchema).max(10),
     launchHints: z.array(z.strictObject({ token: addressSchema, factory: addressSchema, txHash: hashSchema })).max(10).optional() }),
   z.strictObject({ ...observed, kind: z.literal("check"), query, snapshotId: id, dataRevision: id, orderRevision: id,
@@ -127,6 +142,14 @@ export const assetLoadWireResponseSchemaV2 = wire.superRefine((body, ctx) => {
   const checkExecution = (execution: ExecutionContext) => {
     if (execution.kind === "fork" && execution.sourceChainId !== scope.chainId) issue("Wrong fork source");
   };
+  if (body.kind === "totals") {
+    checkExecution(body.execution);
+    const { top, more, backing } = body.totals;
+    if (new Set(top.map(market => market.address.toLowerCase())).size !== top.length) issue("Duplicate market");
+    if (more && top.length < DISCOVER_TOP_MARKETS) issue("Missing top market");
+    if (backing.kind === "none" && (top.length || more)) issue("Unexpected market backing");
+    return;
+  }
   if (body.kind === "check" || body.kind === "lookup") {
     checkExecution(body.execution);
     if (body.rows.some(row => !inScope(row, scope, body.execution))) issue("Observation scope mismatch");

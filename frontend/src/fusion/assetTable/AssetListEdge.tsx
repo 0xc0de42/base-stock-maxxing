@@ -1,30 +1,18 @@
 "use client";
-import { ChevronDown, ChevronUp, RefreshCw } from "lucide-react";
+import { RefreshCw } from "lucide-react";
 import type { AssetDataValue } from "../assets/store";
 import type { Ui } from "../shell/context";
 import { cx } from "../ui/classNames";
 import { TEXT_WARNING, TOOL_BTN } from "../ui/tokens";
 
-/** Accessible fallback at an edge of the infinite list. Observers load automatically; these controls cover
- * keyboard/assistive use, observer-less browsers and errors, which never retry on their own. */
+/** An edge of the infinite list. Scrolling near it loads rows, so it only reports the position and what is
+ * happening. The one control is Retry, because a failed read never repeats on its own. */
 export function AssetListEdge({ ui, data, edge, sentinel, className }: {
   ui: Ui; data: AssetDataValue; edge: "start" | "end";
   sentinel: (element: HTMLElement | null) => void; className?: string;
 }) {
   const { state, snapshot } = data;
-  const busy = state.status === "navigating" || state.status === "refreshing";
-  if (edge === "start") {
-    return (
-      <div ref={sentinel} className={cx(!data.canLoadPrevious && "h-px", className)}>
-        {data.canLoadPrevious ? (
-          <button type="button" onClick={data.loadPrevious} disabled={busy} aria-busy={state.status === "navigating"} className={TOOL_BTN}>
-            <ChevronUp aria-hidden="true" className="h-3.5 w-3.5" />
-            {ui.t("table.list.loadEarlier", { n: ui.f.int(data.startRow) })}
-          </button>
-        ) : null}
-      </div>
-    );
-  }
+  if (edge === "start") return <div ref={sentinel} className="h-px" />;
   if (snapshot.kind === "none") return <div ref={sentinel} className="h-px" />;
   const shown = data.pages.reduce((sum, page) => sum + page.rows.length, 0);
   const from = data.startRow + (shown ? 1 : 0), to = data.startRow + shown;
@@ -42,11 +30,6 @@ export function AssetListEdge({ ui, data, edge, sentinel, className }: {
         </button>
       ) : state.status === "navigating" ? (
         <p role="status" className="font-mono text-xs text-[#9BA19A]">{ui.t("table.list.loadingMore")}</p>
-      ) : data.canLoadNext ? (
-        <button type="button" onClick={data.loadNext} disabled={busy} className={TOOL_BTN}>
-          {ui.t("table.list.loadMore")}
-          <ChevronDown aria-hidden="true" className="h-3.5 w-3.5" />
-        </button>
       ) : null}
     </nav>
   );

@@ -3,6 +3,7 @@ import { addressSchema, err, hashSchema, none, ok, some, type Option } from "@fu
 import { z } from "zod";
 import { BASE_CLANKER_DEPLOYMENTS, type ClankerVersion } from "../../../../packages/catalog-domain/src/clanker-deployments";
 import type { ClankerLaunch, IndexResult } from "./contract";
+import { pairTypeOf } from "./pair";
 
 const v1 = "TokenCreated(address token,uint256 positionId,address,uint256,string name,string symbol,uint256,address,string)";
 const v3 = "TokenCreated(address token,uint256 positionId,address,uint256,string name,string symbol,uint256,string)";
@@ -16,8 +17,8 @@ const events = {
   v3: [25_086_724, v3],
   "v3 presale": [25_086_724, v3],
   "v3.1": [27_733_337, "TokenCreated(address indexed token,address indexed,address indexed,address,address,uint256 positionId,string name,string symbol,int24,string,uint256,uint256,uint8,address)"],
-  v4: [31_526_699, "TokenCreated(address,address indexed token,address indexed,string,string name,string symbol,string,string,int24,address,bytes32,address,address,address,uint256,address[])"],
-  v5: [53_331_374, "Launched(address indexed token,bytes32 indexed,address indexed,address,uint256,int24)"],
+  v4: [31_526_699, "TokenCreated(address,address indexed token,address indexed,string,string name,string symbol,string,string,int24,address,bytes32,address paired,address,address,uint256,address[])"],
+  v5: [53_331_374, "Launched(address indexed token,bytes32 indexed,address indexed,address paired,uint256,int24)"],
 } as const satisfies Record<ClankerVersion, readonly [number, string]>;
 
 export const deployments = BASE_CLANKER_DEPLOYMENTS.map(deployment => {
@@ -64,11 +65,12 @@ export function decodeClankerLaunch(input: unknown): IndexResult<ClankerLaunch> 
       if (coder.encode(types, decoded) !== raw) return err({ code: "MALFORMED_EVENT" });
       group.forEach((field, i) => values.set(field.name, decoded[i]));
     }
-    const token = values.get("token"), position = values.get("positionId");
+    const token = values.get("token"), position = values.get("positionId"), paired = values.get("paired");
     if (typeof token !== "string" || token === ZeroAddress) return err({ code: "MALFORMED_EVENT" });
     return ok({ chainId: 8453, version: deployment.version, factory: deployment.factory, token: token.toLowerCase(),
       blockNumber, blockHash, transactionHash, transactionIndex, logIndex,
       name: label(values.get("name"), 256), symbol: label(values.get("symbol"), 64),
-      positionId: typeof position === "bigint" ? some(position.toString()) : none() });
+      positionId: typeof position === "bigint" ? some(position.toString()) : none(),
+      pairType: typeof paired === "string" ? some(pairTypeOf(paired)) : none() });
   } catch { return err({ code: "MALFORMED_EVENT" }); }
 }

@@ -13,6 +13,8 @@ export interface Format {
   big: (value: number) => string;
   usd: (value: number) => string;
   int: (value: number) => string;
+  /** A large headline amount: grouped, never abbreviated. */
+  total: (value: number) => string;
   bps: (value: number) => string;
   duration: (seconds: number) => string;
 }

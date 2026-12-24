@@ -867,7 +867,7 @@ export class IndexClient {
     }
     current();
     const funded = await this.checkQuote(q, signer);
-    progress("Simulating the complete transaction…");
+    progress("Checking your transaction…");
     const tx = { from: q.binding.account, to: q.to, data: q.data, value: 0n };
     if (funded.number < minimumBlock) throw new Error("The RPC is behind the confirmed approval.");
     if (funded.hash !== reviewed.hash) {

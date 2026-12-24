@@ -91,7 +91,8 @@ test("index detail renders the verified block's totals, retaining quantities wit
   const { createElement } = frontendRequire("react");
   const { renderToStaticMarkup } = frontendRequire("react-dom/server");
   const unavailable = async (): Promise<never> => { throw new Error("Read-only render"); };
-  function render(source: IndexMarket, account = market.creator, executionVersion: 2 | 5 = 2): string {
+  function render(source: IndexMarket, account: OriginalIndexDetailProps["account"] = market.creator, executionVersion: 2 | 5 = 2,
+    options: Partial<OriginalIndexDetailProps> = {}): string {
     const live = indexLiveMarket(source, 100);
     const props: OriginalIndexDetailProps = {
       client: testDouble({ manifest: { executionVersion } }), account, market: live, wrongNetwork: false,
@@ -101,6 +102,7 @@ test("index detail renders the verified block's totals, retaining quantities wit
         quote: { address: "0x4444444444444444444444444444444444444444", decimals: 6, name: "USD Coin", symbol: "USDC" },
       },
       signer: unavailable, session: unavailable, onBack: unavailable, onConfirmed: unavailable,
+      onConnect: unavailable, onSwitchNetwork: unavailable, ...options,
     };
     return renderToStaticMarkup(createElement(OriginalIndexDetail, props));
   }
@@ -110,13 +112,20 @@ test("index detail renders the verified block's totals, retaining quantities wit
     holdings: [{ ...market.holdings[0], amount: 214n * 10n ** 18n, valueUsdc: 214000000n }],
   };
   const text = render(next).replace(/<[^>]+>/g, " ");
-  for (const expected of ["107 PORT", "2 PORT", "214 USDC", "214 ASSET", "2 USDC", "Snapshot block 124"]) {
+  for (const expected of ["107 PORT", "2 PORT", "214 USDC", "214 ASSET", "2 USDC"]) {
     assert.ok(text.includes(expected), expected);
   }
+  assert.match(render(next), /data-snapshot-block="124"/);
+  assert.doesNotMatch(text, /Snapshot block/);
   assert.match(text, /Deposit\s+Redeem/);
   assert.match(render(next, market.creator, 5).replace(/<[^>]+>/g, " "), /Buy with USDC\s+Sell to USDC/);
   const partial = render({ ...next, backingUsdc: undefined, holdings: [{ ...next.holdings[0], valueUsdc: undefined }] }, token.address);
   assert.match(partial, /214 ASSET/);
   assert.doesNotMatch(partial, /\d+ USDC|2 PORT/);
-  assert.match(partial, /disabled=""[^>]*>Review quote/);
+  // The verified read still belongs to another wallet, so nothing can be quoted yet.
+  assert.match(partial, /disabled=""[^>]*>Connecting…/);
+  // A missing wallet or a wrong network is an action on the button itself.
+  assert.match(render(next, market.creator, 2, { account: undefined }), /<button(?![^>]*disabled=)[^>]*data-fusion-mega[^>]*>Connect wallet/);
+  assert.match(render(next, market.creator, 2, { account: undefined, wrongNetwork: true }), /<button(?![^>]*disabled=)[^>]*data-fusion-mega[^>]*>Switch to Base/);
+  assert.match(render(next), /<button(?![^>]*disabled=)[^>]*data-fusion-mega[^>]*>Review quote/);
 });

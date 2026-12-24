@@ -3,6 +3,9 @@ import { assetImageSchema } from "./image.js";
 import { addressSchema, assetIdentitySchema, blockSchema, executionContextSchema, intervalSchema, optionSchema, rawAmountSchema, timestampSchema, uint256Schema } from "./primitives.js";
 
 export const assetSourceSchema = z.enum(["fusion", "clanker", "stocks"]);
+/** The currency a Clanker launch pool pairs its token with, on Base. */
+export const pairTypeSchema = z.enum(["USDC", "WETH", "OTHER"]);
+export type PairType = z.infer<typeof pairTypeSchema>;
 /** Exact decimal notation only: callers round for display, never for transport. */
 export const decimalSchema = z.string().max(256).regex(/^-?(0|[1-9][0-9]*)(\.[0-9]+)?$/);
 export const nonnegativeDecimalSchema = decimalSchema.refine(v => !v.startsWith("-"), "Expected nonnegative amount");
@@ -90,6 +93,9 @@ export type BasketHistory = z.infer<typeof basketHistorySchema>;
 export const assetRowSchema = z.strictObject({
   identity: assetIdentitySchema, execution: executionContextSchema,
   classification: z.enum(["token", "stock-token", "fusion-portfolio"]),
+  /** Absent for assets without an indexed Clanker launch and until the launch's pair is read. It
+   * describes the pool only and never establishes that a route is executable. */
+  pairType: pairTypeSchema.optional(),
   metadata: z.strictObject({ name: z.string().min(1).max(256), symbol: z.string().min(1).max(64), image: optionSchema(assetImageSchema),
     creator: optionSchema(z.strictObject({ address: addressSchema, role: z.enum(["creator", "deployer", "admin", "provider-reported"]) })), createdAtMs: optionSchema(timestampSchema) }),
   provenance: z.array(assetSourceSchema).min(1).max(assetSourceSchema.options.length).refine(v => new Set(v).size === v.length, "Duplicate provenance"),

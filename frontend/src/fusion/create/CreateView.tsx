@@ -111,7 +111,7 @@ import {
 } from "./picker";
 import { Section } from "./Section";
 import { suggestTicker } from "./suggestTicker";
-import { OptionalFields,VAULT_LAUNCH_CSS, VAULT_LAUNCH_STEP_KEYS } from "./VaultLaunchParts";
+import { OptionalFields, VAULT_LAUNCH_STEP_KEYS } from "./VaultLaunchParts";
 
 /** Where picker candidates come from: the unified load API, or the pre-3.1 catalog for rollback. */
 type PickerData =
@@ -649,7 +649,6 @@ function CreateFlow({ ctx, onBack, pickScope, setPickScope, query, setQuery, pic
       )}
     >
       <style>{LAUNCH_STEP_CSS}</style>
-      {feeVault && <style>{VAULT_LAUNCH_CSS}</style>}
       <Section first>
         <div className="flex items-center gap-2.5">
           <BrandTile />
@@ -997,15 +996,17 @@ function CreateFlow({ ctx, onBack, pickScope, setPickScope, query, setQuery, pic
                 {liveMode && form.picks.length > 0 && <ul className="mt-3 space-y-2 text-sm" aria-live="polite" aria-label={ui.t("launch.route.label")}>
                   {form.picks.map(({ asset }) => {
                     const result = basketEligibility[low(asset)];
-                    return <li key={asset} className={(result?.status === "unavailable" || result?.status === "error") ? "text-amber-300" : "text-[#9BA19A]"}>
-                      <strong>{snap.assets[low(asset)]?.symbol ?? asset}</strong>{": "}
-                      {result?.status === "available" ? ui.t("launch.route.available") : result?.status === "unavailable" ? result.reason
-                        : result?.status === "error" ? ui.t("launch.route.retry") : ui.t("launch.route.checking")}
+                    const symbol = snap.assets[low(asset)]?.symbol ?? asset;
+                    // A usable asset needs no visible line; assistive technology still hears that its check passed.
+                    if (result?.status === "available") return <li key={asset} className="sr-only">{symbol}: {ui.t("launch.route.available")}</li>;
+                    if (result?.status !== "unavailable" && result?.status !== "error")
+                      return <li key={asset} className="text-[#9BA19A]">{ui.t("launch.route.checking", { symbol })}</li>;
+                    return <li key={asset} className="text-amber-300">
+                      <strong>{symbol}</strong>{": "}{result.status === "unavailable" ? result.reason : ui.t("launch.route.retry")}
                     </li>;
                   })}
                 </ul>}
-                {liveMode && form.picks.length > 0 && <button type="button" onClick={() => setEligibilityRefresh(value => value + 1)} className="mt-2 text-sm underline">{ui.t("launch.route.refresh")}</button>}
-                {hasMore && <button type="button" disabled={catalogBusy} onClick={loadMore} className="mt-3 border border-white/20 px-4 py-2 text-sm">Load more assets</button>}
+                {liveMode && form.picks.some(({ asset }) => ["unavailable", "error"].includes(basketEligibility[low(asset)]?.status ?? "")) && <button type="button" onClick={() => setEligibilityRefresh(value => value + 1)} className="mt-2 text-sm underline">{ui.t("launch.route.refresh")}</button>}
               </div>
             </Section>
             {form.picks.length ? (

@@ -22,15 +22,11 @@ export function DiscoverView({
   onLaunch,
   sectionRef,
   marketScope,
-  walletActionsDisabled = false,
-  launchDisabled = false,
 }: {
   ctx: DiscoverContext;
   onLaunch: () => void;
   sectionRef?: { current: HTMLElement | null };
   marketScope?: { current: Scope };
-  walletActionsDisabled?: boolean;
-  launchDisabled?: boolean;
 }) {
   const { ui, snap, wallet } = ctx;
   const [requestedScope, setScope] = useState<Scope>(marketScope?.current ?? "all");
@@ -135,19 +131,19 @@ export function DiscoverView({
             <Star aria-hidden="true" className={cx("h-6 w-6", ACCENT_TEXT)} />
             <h3 className="text-lg font-black">{ui.t("favs.guestTitle")}</h3>
             <p className="text-sm leading-6 text-[#9BA19A]">{ui.t("favs.guestBody")}</p>
-            <Button data-fusion-btn="primary" disabled={walletActionsDisabled} onClick={ctx.connect}>
+            <Button data-fusion-btn="primary" onClick={ctx.connect}>
               <Wallet aria-hidden="true" className="h-4 w-4" />
               {ui.t("favorites.connect")}
             </Button>
           </div>
         ) : scope === "holdings" ? (
           <div className="mt-3">
-            {ctx.snap !== null && <PortfolioView ctx={ctx} embedded walletActionsDisabled={walletActionsDisabled} positionSource={deployment.kind === "some" ? "per-market" : "snapshot"} />}
+            {ctx.snap !== null && <PortfolioView ctx={ctx} embedded positionSource={deployment.kind === "some" ? "per-market" : "snapshot"} />}
           </div>
         ) : deployment.kind === "some" ? (
           <MarketList ctx={ctx} {...listProps} deployment={deployment.value} scope={scope} />
         ) : (
-          ctx.snap !== null && <LegacyMarketList ctx={ctx} {...listProps} scope={scope} launchDisabled={launchDisabled} />
+          ctx.snap !== null && <LegacyMarketList ctx={ctx} {...listProps} scope={scope} />
         )}
       </section>
     </div>

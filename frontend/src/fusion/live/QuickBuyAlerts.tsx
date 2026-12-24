@@ -6,7 +6,7 @@ import type { SubmittedTransaction } from "./useListQuickBuy";
 export { useListQuickBuy } from "./useListQuickBuy";
 
 const statusText: Record<SubmittedTransaction["status"], string> = {
-  submitted: "Submitted · Awaiting receipt", confirmed: "Confirmed", reverted: "Reverted",
+  submitted: "Submitted, waiting for confirmation", confirmed: "Confirmed", reverted: "Reverted",
   replaced: "Replaced with a different transaction", cancelled: "Cancelled", unknown: "Receipt unavailable",
   unverified: "Mined · Token delivery unverified",
 };
@@ -41,7 +41,7 @@ export function QuickBuyAlerts({ alerts, dismiss }: { alerts: SubmittedTransacti
         <strong>{alert.label}</strong>
         <button type="button" aria-label="Dismiss transaction alert" onClick={() => dismiss(alert.id)}>×</button>
       </div>
-      <p title={alert.spendExact}>{alert.spend} ·{statusText[alert.status]}</p>
+      <p title={alert.spendExact}>{alert.spend} · {statusText[alert.status]}</p>
       <p title={alert.account} className="text-xs text-neutral-400">Wallet {alert.account.slice(0, 6)}…{alert.account.slice(-4)}</p>
       <HashField key={alert.hash} hash={alert.hash}/>
       {alert.replacedHash && <p className="mt-1 break-all text-xs text-neutral-400">Original hash {alert.replacedHash}</p>}
