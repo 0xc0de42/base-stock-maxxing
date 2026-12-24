@@ -96,7 +96,9 @@ function repository(db: DatabaseSync, fromBlock: number, approved: readonly Appr
     });
   }
   const state = db.prepare("SELECT * FROM state WHERE id=1");
-  const insert = db.prepare(`INSERT INTO launches VALUES (8453,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+  const insert = db.prepare(`INSERT INTO launches (chainId,token,factory,version,blockNumber,blockHash,transactionHash,
+      transactionIndex,logIndex,name,symbol,positionId,normalizedName,normalizedSymbol,revision)
+    VALUES (8453,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
     ON CONFLICT(chainId,blockHash,logIndex) DO NOTHING`);
   const previous = db.prepare("SELECT * FROM launches WHERE chainId=8453 AND blockHash=? AND logIndex=?");
 
