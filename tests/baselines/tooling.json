@@ -4,6 +4,7 @@
     "bootstrap.test",
     "ci-fork.test",
     "fork-lifecycle.test",
+    "indexed-compose.test",
     "inventory.test",
     "local-rpc-history-baseline.test",
     "local-rpc.test",
@@ -177,6 +178,20 @@
     {
       "file": "fork-lifecycle.test",
       "name": "wrong chain, unsupported finality, conflicting headers and missing historical state fail closed",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "indexed-compose.test",
+      "name": "the indexed preset leaves the catalog start block unset when the shell does",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "indexed-compose.test",
+      "name": "the indexed preset passes the shell's catalog start block to the backend only",
       "nesting": 0,
       "skip": false,
       "todo": false

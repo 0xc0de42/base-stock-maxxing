@@ -5,3 +5,5 @@ services:
       CLANKER_INDEX_FILE: /var/lib/fusion/clanker.sqlite
       CLANKER_INDEX_ENABLED: "1"
       FUSION_LOCAL_ROUTE_REGISTRATION: "1"
+      # No value: passed through when the shell sets it, otherwise unset (full history).
+      CATALOG_INDEX_FROM_BLOCK:
