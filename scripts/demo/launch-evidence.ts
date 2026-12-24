@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { Contract, Interface, type JsonRpcProvider, type TransactionReceipt } from "ethers";
 import { INDEX_ERC20_ABI, INDEX_FACTORY_ABI, STRATEGY_VAULT_ABI } from "../../packages/fusion-read/src/indexAbi";
 import { normalizePicks, type IndexClient } from "../../frontend/src/fusion/index/client";
-import type { IndexMarket, IndexQuote } from "../../frontend/src/fusion/index/types";
+import type { IndexQuote } from "../../frontend/src/fusion/index/types";
 import type { DemoPortfolio } from "../../frontend/src/fusion/live/demoPopulation";
 import type { Address } from "../../frontend/src/fusion/live/types";
 import { asAddress } from "../../frontend/src/fusion/live/units";
@@ -18,7 +18,7 @@ export async function launchReview(client: IndexClient, quote: IndexQuote) {
   const legs = await Promise.all(quote.rows.map(async row => {
     const ratio = await client.ratio(row.token.address, row.route, block);
     assert(ratio, "Missing launch price");
-    return { asset: row.token.address, amount: row.amount, ratio };
+    return { asset: row.token.address, symbol: row.token.symbol, amount: row.amount, ratio };
   }));
   return { block, legs, fees: quote.fees, nestedFees: quote.nestedFees };
 }
@@ -108,30 +108,34 @@ export async function verifyLaunch(provider: JsonRpcProvider, factory: string, s
   return address;
 }
 
-// Pro-rate each child's actual post-trade backing. Only cashBalance belongs to
-// shareholders. Keep rounding below one micro-USDC per reported component.
-export async function exposure(client: IndexClient, market: IndexMarket) {
-  assert(market.cashUsdc !== undefined);
-  const values = new Map<string, bigint>([["USDC", market.cashUsdc]]);
-  function add(symbol: string, amount: bigint) {
-    values.set(symbol, (values.get(symbol) ?? 0n) + amount);
-  }
-  for (const holding of market.holdings) {
-    if (holding.route.kind !== "index") {
-      assert(holding.valueUsdc !== undefined);
-      add(holding.token.symbol, holding.valueUsdc);
-      continue;
-    }
-    const child = await client.market(holding.token.address, undefined, market.block, false);
-    assert(child.cashUsdc !== undefined && child.supply > 0n);
-    add("USDC", child.cashUsdc * holding.amount / child.supply);
-    for (const asset of child.holdings) {
-      assert(asset.valueUsdc !== undefined);
-      add(asset.token.symbol, asset.valueUsdc * holding.amount / child.supply);
-    }
+export interface LaunchHoldings { block: unknown; total: bigint; positions: { symbol: string; value: bigint; ppm: bigint }[] }
+
+/**
+ * What a portfolio held when it launched, in raw USDC, from its own launch record: the bought amounts at their
+ * reviewed prices plus the fee share it kept. A child portfolio is split like its own launch.
+ * Reads no chain state, because the launch block's state may already be gone.
+ */
+export function launchHoldings(saved: unknown, children: readonly unknown[] = []): LaunchHoldings {
+  record(saved);
+  record(saved.review);
+  record(saved.review.fees);
+  const { block, legs } = saved.review;
+  assert(Array.isArray(legs));
+  const values = new Map([["USDC", raw(saved.review.fees.accumulation)]]);
+  const add = (symbol: string, value: bigint) => values.set(symbol, (values.get(symbol) ?? 0n) + value);
+  for (const leg of legs) {
+    record(leg);
+    record(leg.ratio);
+    const { asset, symbol } = leg;
+    // Records saved before symbols were kept fall back to the address.
+    assert(typeof asset === "string" && (symbol === undefined || typeof symbol === "string"));
+    const value = raw(leg.amount) * raw(leg.ratio.denominator) / raw(leg.ratio.numerator);
+    const child = children.find(item => { record(item); return item.vault === asset; });
+    if (child === undefined) { add(symbol ?? asset, value); continue; }
+    const inside = launchHoldings(child);
+    for (const position of inside.positions) add(position.symbol, value * position.value / inside.total);
   }
   const total = [...values.values()].reduce((sum, value) => sum + value, 0n);
   assert(total > 0n);
-  return { block: market.block, total, positions: [...values].map(([symbol, value]) =>
-    ({ symbol, value, ppm: value * 1_000_000n / total })) };
+  return { block, total, positions: [...values].map(([symbol, value]) => ({ symbol, value, ppm: value * 1_000_000n / total })) };
 }

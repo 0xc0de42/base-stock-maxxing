@@ -24,7 +24,7 @@ import { demoIndexDeployment } from "../../frontend/src/fusion/live/demoConfigur
 import { asAddress, hashValue } from "../../frontend/src/fusion/live/units";
 import { createHash } from "node:crypto";
 import { indexedSlot, showcase, recovery } from "./showcase";
-import { verifyLaunch, exposure, launchReview } from "./launch-evidence";
+import { verifyLaunch, launchReview } from "./launch-evidence";
 import type { Address } from "../../frontend/src/fusion/live/types";
 import { demoImageMetadata, loadDemoImages } from "./demo-images";
 
@@ -410,15 +410,6 @@ export async function populateIndexDemo(
         journal.creation = receipt.hash;
         journal.creatorSpent =
           journal.creatorBefore - (await usdc.balanceOf(creatorAddress));
-        save(name, journal);
-      }
-      if (mixed && i < showcase.baskets.length && !journal.launchExposure) {
-        const launch = await rpc.getTransactionReceipt(journal.creation);
-        const block = launch && await rpc.getBlock(launch.blockNumber);
-        if (!block?.hash) throw new Error("Missing creation block " + symbol);
-        const market = await client.market(journal.vault, creatorAddress,
-          { number: block.number, hash: block.hash, timestamp: block.timestamp });
-        journal.launchExposure = await exposure(client, market);
         save(name, journal);
       }
       if (!journal.deposit) {

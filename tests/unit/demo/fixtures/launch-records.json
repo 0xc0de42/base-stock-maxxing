@@ -1,0 +1,183 @@
+[
+  {
+    "symbol": "D0001",
+    "vault": "0xD1265Cff8622D01aC3df1E173F9651C594c7e656",
+    "review": {
+      "block": {
+        "number": 73277847,
+        "hash": "0x153257efce9a74f055856a9ec03de3f2058c01da519748396c8b16f4f5ce343a",
+        "timestamp": 1797845970
+      },
+      "legs": [
+        {
+          "asset": "0xB2000000000000000000000d8Ce462E99ee7A47B",
+          "amount": "374677",
+          "ratio": {
+            "numerator": "1212948089875284101312340944584457154398190278559543388561",
+            "denominator": "6277101735386680763835789423207666416102355444464034512896"
+          }
+        },
+        {
+          "asset": "0xb20000000000000000000078ee7ce2fE4908108C",
+          "amount": "1993398",
+          "ratio": {
+            "numerator": "4302155483991044491188829065097933052463900126147344529156",
+            "denominator": "6277101735386680763835789423207666416102355444464034512896"
+          }
+        }
+      ],
+      "fees": {
+        "accumulation": "51971"
+      }
+    },
+    "launchExposure": {
+      "block": {
+        "number": 73277848,
+        "hash": "0x2f31e66077cedd748f586fe64abcf46ae5057e950341eb48a69cf5f3e6bbbba7",
+        "timestamp": 1797845970
+      },
+      "total": "4899441",
+      "positions": [
+        {
+          "symbol": "USDC",
+          "value": "51971",
+          "ppm": "10607"
+        },
+        {
+          "symbol": "AMDc",
+          "value": "1938983",
+          "ppm": "395755"
+        },
+        {
+          "symbol": "NVDAc",
+          "value": "2908487",
+          "ppm": "593636"
+        }
+      ]
+    }
+  },
+  {
+    "symbol": "D0002",
+    "vault": "0xe466da4dA5B6e784E5A3A0f9b8F61C6094bb4873",
+    "review": {
+      "block": {
+        "number": 73277848,
+        "hash": "0x2f31e66077cedd748f586fe64abcf46ae5057e950341eb48a69cf5f3e6bbbba7",
+        "timestamp": 1797845970
+      },
+      "legs": [
+        {
+          "asset": "0x0947FB7076BFa307796F8fd533055f6016C6cccC",
+          "amount": "259838173075307762344",
+          "ratio": {
+            "numerator": "6277101735386680763835789423207666416102355444464034512896",
+            "denominator": "34984717342876500773367705912543888527343616"
+          }
+        },
+        {
+          "asset": "0xb200000000000000000000C2e324d24d7eEcd1fb",
+          "amount": "1004505",
+          "ratio": {
+            "numerator": "1866004558186999309525850552364323341297837943049818513689",
+            "denominator": "6277101735386680763835789423207666416102355444464034512896"
+          }
+        }
+      ],
+      "fees": {
+        "accumulation": "51971"
+      }
+    },
+    "launchExposure": {
+      "block": {
+        "number": 73277849,
+        "hash": "0x9bd4a3789e4cdb268828996b0bcfab647c2b9248ef3db8bfc26af08d204eb86d",
+        "timestamp": 1797845970
+      },
+      "total": "4879258",
+      "positions": [
+        {
+          "symbol": "USDC",
+          "value": "51971",
+          "ppm": "10651"
+        },
+        {
+          "symbol": "AX1",
+          "value": "1448206",
+          "ppm": "296808"
+        },
+        {
+          "symbol": "AAPLc",
+          "value": "3379081",
+          "ppm": "692539"
+        }
+      ]
+    }
+  },
+  {
+    "symbol": "D0003",
+    "vault": "0x7Df3156b56a817208591969b5369f7DF9047e16E",
+    "review": {
+      "block": {
+        "number": 73277942,
+        "hash": "0xca40bda8772ec0caaa48b9ef9107091498e44c9697d20590165713f2ba6b0b9b",
+        "timestamp": 1797845970
+      },
+      "legs": [
+        {
+          "asset": "0xD1265Cff8622D01aC3df1E173F9651C594c7e656",
+          "amount": "2346682716621189500",
+          "ratio": {
+            "numerator": "4850509000000000000",
+            "denominator": "4899461"
+          }
+        },
+        {
+          "asset": "0xe466da4dA5B6e784E5A3A0f9b8F61C6094bb4873",
+          "amount": "2356398889946235322",
+          "ratio": {
+            "numerator": "4850512000000000000",
+            "denominator": "4879262"
+          }
+        }
+      ],
+      "fees": {
+        "accumulation": "51971"
+      }
+    },
+    "launchExposure": {
+      "block": {
+        "number": 73277943,
+        "hash": "0x7badf7a221d4c928893586291ce890c979ce2f7a2d0331274c610419d5e5ad3b",
+        "timestamp": 1797845970
+      },
+      "total": "4809339",
+      "positions": [
+        {
+          "symbol": "USDC",
+          "value": "118991",
+          "ppm": "24741"
+        },
+        {
+          "symbol": "AMDc",
+          "value": "938091",
+          "ppm": "195056"
+        },
+        {
+          "symbol": "NVDAc",
+          "value": "1407132",
+          "ppm": "292583"
+        },
+        {
+          "symbol": "AX1",
+          "value": "703551",
+          "ppm": "146288"
+        },
+        {
+          "symbol": "AAPLc",
+          "value": "1641574",
+          "ppm": "341330"
+        }
+      ]
+    }
+  }
+]

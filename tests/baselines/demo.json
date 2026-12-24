@@ -10,6 +10,7 @@
     "funding.test",
     "graph.test",
     "interruption.test",
+    "launch-holdings.test",
     "persistence.test",
     "preset-provider.test",
     "release-batch.test",
@@ -400,6 +401,27 @@
     {
       "file": "interruption.test",
       "name": "connection failures are interruptions, including those behind another error",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "launch-holdings.test",
+      "name": "a portfolio of portfolios is split into its children's tokens within one percentage point",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "launch-holdings.test",
+      "name": "an incomplete record is refused",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "launch-holdings.test",
+      "name": "launch holdings come from the launch record and match what the launch block held",
       "nesting": 0,
       "skip": false,
       "todo": false

@@ -11,7 +11,7 @@ const root = present(process.env.DEMO_STATE_DIR);
 import { additionalBalances, balances, canFundFirstPurchase, verifyFunding } from "./funding.cts";
 import { indexedSlot, recovery, showcase } from "./showcase";
 import { parallel } from "./seed/batches";
-import { verifyLaunch } from "./launch-evidence";
+import { launchHoldings, verifyLaunch } from "./launch-evidence";
 import type { Address } from "../../frontend/src/fusion/live/types";
 import { integer, scenario } from "./settings.cts";
 async function main() {
@@ -130,7 +130,7 @@ async function main() {
         const slot = indexedSlot(index, history, children);
         const address = await verifyLaunch(provider, manifest.contracts.factory, slot, record, seed.accounts[1], seed.accounts[2]);
         if (index < 2) children.set(slot.form.symbol, address);
-        if (index < showcase.baskets.length) console.log(slot.form.name, address, record.launchExposure);
+        if (index < showcase.baskets.length) console.log(slot.form.name, address, launchHoldings(record, records.slice(0, 2)));
       }
       assert.equal(created.get(record.creation), record.vault, "Seed vault missing from factory history");
       assert.equal(
