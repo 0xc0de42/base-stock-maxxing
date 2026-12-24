@@ -71,18 +71,41 @@ function useAssetLookup(query: AssetViewQuery | undefined, addresses: string[]) 
   return { read: read?.key === key ? read : undefined, attempt, retry: () => setAttempt(value => value + 1) };
 }
 
+const NO_ROWS: readonly AssetRow[] = [];
+
+/** The public row of one market, for showing its name, image and price while the verified read runs. A listed
+ * row is used at once; otherwise it is looked up. It is decoration only and never authorizes an action. */
+export function useMarketRow(deployment: Option<AssetDeploymentScope>, token: string | undefined, listed: readonly AssetRow[] = NO_ROWS): AssetRow | undefined {
+  const address = token?.toLowerCase();
+  const known = listed.find(row => row.identity.address.toLowerCase() === address);
+  const query = deployment.kind === "some" ? assetPickerQuery(deployment.value, "all") : undefined;
+  const { read } = useAssetLookup(query?.kind === "ok" ? query.value : undefined, address && !known ? [address] : []);
+  return known ?? read?.rows.find(row => row.identity.address.toLowerCase() === address);
+}
+
+/** The backing assets a public row names, so their images can be requested before the verified read finishes. */
+function listedHoldings(row: AssetRow | undefined): string[] {
+  return row?.extension.kind === "fusion" ? row.extension.basket?.holdings.filter(holding => holding.kind !== "cash").map(holding => holding.address) ?? [] : [];
+}
+
 /** Portfolio decoration is optional. Wallet state and transaction amounts always come from the verified market.
- * Ten backing assets plus the portfolio itself require two lookups at the API limit. */
-export function usePortfolioAssets(deployment: Option<AssetDeploymentScope>, market: LiveMarket | undefined): ReadonlyMap<string, AssetRow> {
-  const request = deployment.kind === "some" && market?.issuanceModel === "deposit"
-    ? assetPickerQuery(deployment.value, "all") : undefined;
+ * Ten backing assets plus the portfolio itself require two lookups at the API limit. `pending` tells an image
+ * that may still arrive from one that does not exist. */
+export function usePortfolioAssets(deployment: Option<AssetDeploymentScope>, market: LiveMarket | undefined, listed: AssetRow | undefined): { rows: ReadonlyMap<string, AssetRow>; pending: boolean } {
+  const holdings = market ? market.issuanceModel === "deposit" ? market.assets.map(token => token.address) : [] : listedHoldings(listed);
+  const portfolio = market?.token.address ?? listed?.identity.address;
+  const request = deployment.kind === "some" && portfolio && holdings.length ? assetPickerQuery(deployment.value, "all") : undefined;
   const query = request?.kind === "ok" ? request.value : undefined;
-  const addresses = market && query ? [...new Set([market.token, ...market.assets].map(token => token.address.toLowerCase()))] : [];
+  // Sorted, so the verified market reuses the lookup its public row started.
+  const addresses = portfolio && query ? [...new Set([portfolio, ...holdings].map(address => address.toLowerCase()))].sort() : [];
   const first = useAssetLookup(query, addresses.slice(0, 10));
   const last = useAssetLookup(query, addresses.slice(10));
   const rows = [...(first.read?.rows ?? []), ...(last.read?.rows ?? [])];
-  return new Map(rows.filter(row => (row.execution.kind === "fork" ? row.execution.chainId : row.identity.chainId) === query?.executionChainId)
-    .map(row => [row.identity.address.toLowerCase(), row]));
+  return {
+    rows: new Map(rows.filter(row => (row.execution.kind === "fork" ? row.execution.chainId : row.identity.chainId) === query?.executionChainId)
+      .map(row => [row.identity.address.toLowerCase(), row])),
+    pending: !!query && (!first.read || (addresses.length > 10 && !last.read)),
+  };
 }
 
 /** Selections render in draft order immediately. A missing row or lookup outage never removes an operator choice. */

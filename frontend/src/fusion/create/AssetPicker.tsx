@@ -1,13 +1,12 @@
 "use client";
 import { useCallback, useMemo, useRef, useState } from "react";
-import { ArrowUpDown, Check, Layers, RefreshCw, X } from "lucide-react";
+import { ArrowUpDown, Layers, RefreshCw, X } from "lucide-react";
 import { Input } from "@/src/ui";
 import type { AssetRow, Option } from "@fusion/catalog-contracts";
 import type { AssetDataValue } from "../assets/store";
 import { useSelectedAssets } from "../assets/useAssetData";
 import type { AssetPickerCandidate, AssetViewQuery } from "../assets/views";
 import { AssetDataStatus, assetErrorKey } from "../assetTable/AssetDataStatus";
-import { executionText } from "../assetTable/cells";
 import { pickerSorts, type AssetSort } from "../assetTable/sorts";
 import { UNIFIED_PICK_SCOPES, type PickerScope } from "../catalog/selection";
 import { type Address, type AssetInfo, low } from "../core";
@@ -54,7 +53,6 @@ export function AssetPicker({ ui, data, queryKey, lookupQuery, pickScope, setPic
   useDismiss(toolbarRef, menu, closeMenu);
   const selectedKeys = new Set(selected.map(asset => low(asset.address)));
   const retained = useMemo(() => data.pages.flatMap(page => page.rows), [data.pages]);
-  const fork = retained.length ? executionText(ui, retained[0]) : undefined;
   const showingSelected = pickScope === "selected";
   const trending = pickScope === "trending";
   const rows = useMemo<PickerTableRow[]>(() => retained.map(row => ({ kind: "row", row })), [retained]);
@@ -65,7 +63,7 @@ export function AssetPicker({ ui, data, queryKey, lookupQuery, pickScope, setPic
 
   return (
     <>
-      {!showingSelected && <AssetDataStatus ui={ui} data={data} className="mb-3" />}
+      {!showingSelected && <AssetDataStatus ui={ui} data={data} subject="assets" className="mb-3" />}
       {pickScope === "stocks" && <p className="mb-3 text-xs text-[#9BA19A]">{ui.t("table.picker.stocksNote")}</p>}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <div className="flex items-start gap-2">
@@ -81,7 +79,7 @@ export function AssetPicker({ ui, data, queryKey, lookupQuery, pickScope, setPic
         <div role="group" aria-label={title ?? ui.t("launch.sec.assets")} className="flex min-w-0 flex-wrap gap-1">
           {scopes.map(id => (
             <button key={id} type="button" aria-pressed={pickScope === id} onClick={() => setPickScope(id)} className={TOOL_BTN}>
-              {id === "all" ? <Layers aria-hidden="true" className="h-3.5 w-3.5" /> : <Check aria-hidden="true" className="h-3.5 w-3.5" />}
+              {id === "all" ? <Layers aria-hidden="true" className="h-3.5 w-3.5" /> : null}
               {scopeLabel(id)}
               {id === "selected" ? <span className="font-bold">{picks}</span> : null}
             </button>
@@ -115,7 +113,6 @@ export function AssetPicker({ ui, data, queryKey, lookupQuery, pickScope, setPic
                 <ChipRow label={ui.t("table.sort.label")} value={sort} options={pickerSorts(data, sort)}
                   onChange={next => { setSort(next); closeMenu(); }} format={option => ui.t(`table.sort.${option}`)} />
               </FilterRow>
-              <p className="text-xs text-[#9BA19A]">{ui.t("table.picker.orderNote")}</p>
             </div>
           </div>
         ) : null}
@@ -130,8 +127,6 @@ export function AssetPicker({ ui, data, queryKey, lookupQuery, pickScope, setPic
           loading={data.state.status === "loading"} emptyLabel={emptyLabel} />
       )}
       {trending && <p className="mt-2 text-xs leading-5 text-[#7C827C]">{ui.t("table.picker.trendingOrder")}</p>}
-      {showingSelected && <p className="mt-2 text-xs leading-5 text-[#7C827C]">{ui.t("table.picker.selectedNote")}</p>}
-      <p className="mt-2 text-xs leading-5 text-[#7C827C]">{fork ? `${fork} · ` : ""}{ui.t("table.capNote")} {ui.t("table.legend")}</p>
     </>
   );
 }

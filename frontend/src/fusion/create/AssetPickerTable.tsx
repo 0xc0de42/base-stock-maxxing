@@ -21,6 +21,9 @@ export type PickerTableList = { kind: "infinite"; data: AssetDataValue; resetKey
 const COLUMNS = assetColumns("picker");
 const METRIC_COLUMNS = metricColumns("picker");
 
+/** Columns a phone shows under the asset instead of beside it. */
+const stacked = (column: string) => column !== "asset";
+
 const identity = (item: PickerTableRow) => item.kind === "row" ? item.row.identity.address : item.asset.address;
 const rowAddressOf = (item: PickerTableRow): Address => item.kind === "row" ? rowAddress(item.row) : item.asset.address;
 
@@ -48,12 +51,13 @@ export function AssetPickerTable({ ui, rows, list, label, selected, full, toggle
   return (
     <div ref={scrollRef} className="mt-3 max-h-[520px] overflow-auto border border-white/10 [overflow-anchor:none]" aria-label={label} aria-busy={loading}>
       {infinite && rows.length ? <AssetListEdge ui={ui} data={data} edge="start" sentinel={geometry.topSentinel} className="px-3 py-2" /> : null}
-      <table className="w-full min-w-[720px] text-left text-xs">
+      {/* Phones stack the figures under the asset; from `sm` up every column has room. */}
+      <table className="w-full text-left text-xs sm:min-w-[720px]">
         <thead ref={headRef} className="sticky top-0 z-10 bg-[#0A0C0B] text-[#9BA19A]">
           <tr>
             <th scope="col" className="whitespace-nowrap px-3 py-3 font-medium">#</th>
             {COLUMNS.map(column => (
-              <th key={column} scope="col" className={cx("whitespace-nowrap px-3 py-3 font-medium", column !== "asset" && "text-right")}>
+              <th key={column} scope="col" className={cx("whitespace-nowrap px-3 py-3 font-medium", column !== "asset" && "text-right", stacked(column) && "hidden sm:table-cell")}>
                 {ui.t(columnLabelKey(column))}
               </th>
             ))}
@@ -81,7 +85,19 @@ export function AssetPickerTable({ ui, rows, list, label, selected, full, toggle
         </tbody>
       </table>
       {!rows.length && !loading && <p className="p-4 text-sm text-[#9BA19A]">{emptyLabel}</p>}
-      {loading && <p role="status" className="p-3 text-sm">{ui.t("table.status.loadingAssets")}</p>}
+      {loading && <div role="status" className="divide-y divide-white/10">
+        <span className="sr-only">{ui.t("table.status.loadingAssets")}</span>
+        {[0, 1, 2, 3, 4, 5].map(i => (
+          <div key={i} aria-hidden="true" className="flex h-[72px] items-center gap-2 px-3">
+            <span className="h-8 w-8 shrink-0 animate-pulse rounded-full bg-white/10" />
+            <span className="flex-1 space-y-2">
+              <span className="block h-3 w-24 animate-pulse bg-white/10" />
+              <span className="block h-3 w-40 animate-pulse bg-white/[0.06]" />
+            </span>
+            <span className="h-3 w-16 animate-pulse bg-white/10" />
+          </div>
+        ))}
+      </div>}
       {infinite && !loading ? <AssetListEdge ui={ui} data={data} edge="end" sentinel={geometry.bottomSentinel} className="border-t border-white/10 px-3 py-2" /> : null}
     </div>
   );
@@ -95,21 +111,32 @@ function LoadedCells({ ui, row }: { ui: Ui; row: AssetRow }) {
     <>
       <td className="px-3 py-3">
         <div className="flex items-center gap-2" title={creatorTitle(ui, row)}>
-          {image && <img src={image} alt="" loading="lazy" referrerPolicy="no-referrer" className="h-8 w-8 rounded-full object-cover" />}
+          {/* The tile holds the image's place, so names line up before and without it. */}
+          <span aria-hidden="true" className="h-8 w-8 shrink-0 overflow-hidden rounded-full bg-white/10">
+            {image && <img src={image} alt="" loading="lazy" referrerPolicy="no-referrer" className="h-full w-full object-cover" />}
+          </span>
           <div className="min-w-0">
             <div className="flex items-baseline gap-2">
               <span className="font-bold text-white">{row.metadata.symbol}</span>
               <span className="max-w-40 truncate text-[#9BA19A]" title={row.metadata.name}>{row.metadata.name}</span>
             </div>
             <div className="text-[10px] text-[#7C827C]">
-              {type.type} · {type.sources} · <span title={row.identity.address}>{shortAddress(row.identity.address)}</span>
+              {type} · <span title={row.identity.address}>{shortAddress(row.identity.address)}</span>
             </div>
             {blockedReason && <div className="text-[10px] text-[#F0B90B]">{blockedReason}</div>}
           </div>
         </div>
+        <dl className="mt-2 flex flex-wrap gap-x-4 gap-y-1 sm:hidden">
+          {METRIC_COLUMNS.map(column => (
+            <div key={column} className="flex items-baseline gap-1.5">
+              <dt className="text-[10px] text-[#7C827C]">{ui.t(columnLabelKey(column))}</dt>
+              <dd><MetricValue ui={ui} cell={metricCell(ui, row, column)} layout="inline" /></dd>
+            </div>
+          ))}
+        </dl>
       </td>
       {METRIC_COLUMNS.map(column => (
-        <td key={column} className="px-3 py-3 text-right">
+        <td key={column} className={cx("px-3 py-3 text-right", stacked(column) && "hidden sm:table-cell")}>
           <MetricValue ui={ui} cell={metricCell(ui, row, column)} />
         </td>
       ))}

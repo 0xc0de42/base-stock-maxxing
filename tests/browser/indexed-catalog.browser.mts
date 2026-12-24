@@ -28,7 +28,6 @@ try {
   const picker = page.locator("#launch-assets");
   const table = picker.getByLabel("Asset candidates");
   const rows = table.locator("[data-row-key]");
-  const coverage = picker.getByLabel("Source coverage");
   const capture = (name: string) => picker.screenshot({ path: `${directory}/indexed-${name}.png`, animations: "disabled" });
   const tabs = {
     Stocks: ["Stock token"],
@@ -54,7 +53,6 @@ try {
       await expect(order).toHaveText("Newest");
     }
     for (const label of labels) await expect(table.locator("tbody")).toContainText(label, { timeout: 30_000 });
-    if (name === "All" || name === "Clanker") await expect(coverage).toContainText(/Clanker .*partial coverage/);
     await capture(name);
   }
 
@@ -77,7 +75,7 @@ try {
   assert.ok(first151.every(Boolean));
   assert.equal(new Set(first151).size, 151);
   await capture("scroll");
-  await writeFile(`${directory}/indexed-scroll.json`, JSON.stringify({ coverage: await coverage.innerText(), first151 }, null, 2));
+  await writeFile(`${directory}/indexed-scroll.json`, JSON.stringify({ first151 }, null, 2));
 
   // Only expect an absent contract for launches after this run’s Base pin.
   const search = picker.getByLabel("Search assets");
@@ -100,7 +98,7 @@ try {
     }
   }
   assert.deepEqual(errors, []);
-  console.log("Verified five tabs, partial coverage, 151 distinct Clanker rows and both noice address searches.");
+  console.log("Verified five tabs, 151 distinct Clanker rows and both noice address searches.");
 } finally {
   await browser.close();
 }

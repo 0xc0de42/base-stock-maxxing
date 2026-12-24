@@ -16,6 +16,16 @@ export const FEE_MECHANISM_SWATCH: Record<FeeMechanismId, string> = {
 
 export const feeMechanismName = (ui: Ui, id: FeeMechanismId) => ui.t(`vaultFee.mech.${id}.name`);
 
+/** Mechanisms that settle where the creator is told they do. */
+function offered(status: FeeMechanismStatus): boolean {
+  switch (status) {
+    case "live":
+    case "allocation": return true;
+    case "preview":
+    case "unsupported": return false;
+  }
+}
+
 /** Only live mechanisms go without a badge. */
 export function feeMechanismBadge(ui: Ui, status: FeeMechanismStatus): string | undefined {
   switch (status) {
@@ -27,8 +37,8 @@ export function feeMechanismBadge(ui: Ui, status: FeeMechanismStatus): string | 
 }
 
 /**
- * Toggle cards for every fee mechanism. Preview and allocation mechanisms are selectable and carry a badge.
- * A mechanism the deployment cannot settle cannot be selected.
+ * Toggle cards for the fee mechanisms this deployment can settle; allocation mechanisms carry a badge.
+ * An unconnected one appears only when a saved draft already uses it, so its share is never redirected unseen.
  */
 export function FeeMechanismPicker({ ui, selected, executionVersion, onToggle }: {
   ui: Ui;
@@ -38,7 +48,7 @@ export function FeeMechanismPicker({ ui, selected, executionVersion, onToggle }:
 }) {
   return (
     <ul className="grid gap-2 sm:grid-cols-2">
-      {FEE_MECHANISM_IDS.map(id => {
+      {FEE_MECHANISM_IDS.filter(id => offered(feeMechanismStatus(id, executionVersion)) || selected.has(id)).map(id => {
         const on = selected.has(id);
         const status = feeMechanismStatus(id, executionVersion);
         const badge = feeMechanismBadge(ui, status);

@@ -194,7 +194,7 @@ await forkCase(
           name: `Quick Buy ${symbol}`,
           exact: true,
         });
-        await expect(alert).toContainText("Awaiting receipt", {
+        await expect(alert).toContainText("waiting for confirmation", {
           timeout: 60000,
         });
         const hash = await alert

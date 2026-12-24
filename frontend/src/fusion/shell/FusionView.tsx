@@ -15,7 +15,7 @@ import {
   X,
 } from "lucide-react";
 import { assetViewQuery } from "../assets/views";
-import { useAssetData, usePortfolioAssets } from "../assets/useAssetData";
+import { useAssetData, useMarketRow, usePortfolioAssets } from "../assets/useAssetData";
 import { rowAddress } from "../assetTable/cells";
 import { assetDeployment } from "../assetTable/deployment";
 import { DISCOVER_DEFAULT_SORT } from "../assetTable/sorts";
@@ -58,7 +58,7 @@ import {
   SOLID_RED,
 } from "../ui/tokens";
 import { useFusionSnapshot } from "../useSnapshot";
-import { AppLoader } from "./AppLoader";
+import { AppLoader, AppLoaderPage } from "./AppLoader";
 import type { Ctx, DiscoverContext, Ui, WalletView } from "./context";
 import { createFormat } from "./format";
 import { matchesPortfolioScope, parseFusionRoute, portfolioPath } from "./navigation";
@@ -67,10 +67,8 @@ import { useShellSnapshot } from "./useShellSnapshot";
 import { useTokenDetail } from "./useTokenDetail";
 import { useTransactionRecovery } from "./useTransactionRecovery";
 
-// Fusion's community channels for the side menu. Replace with the real handles before release.
-const FUSION_X_URL = "https://x.com/";
-
-const FUSION_TG_URL = "https://t.me/";
+/** Fusion's community channels for the side menu. A channel without an account yet has no button. */
+const COMMUNITY_URLS: { x?: string; telegram?: string } = {};
 
 function useNow() {
   const [now, setNow] = useState<number | null>(null);
@@ -133,6 +131,11 @@ export function FusionView({runtime, marketScope, walletScope}: {runtime: Fusion
   // Section 01 and the ticker summarize the default Discover snapshot; the market list owns its own query.
   const summaryQuery = deployment.kind === "some" ? assetViewQuery(deployment.value, "discover", "", ["fusion"], DISCOVER_DEFAULT_SORT) : undefined;
   const summary = useAssetData(summaryQuery?.kind === "ok" ? some(summaryQuery.value) : none());
+  // The full-page loader covers only the first visit: once a page has been shown, lists load in place.
+  const awaitingMarkets = summaryQuery?.kind === "ok" && route.kind === "discover"
+    && summary.snapshot.kind === "none" && summary.state.status === "loading";
+  const pageShown = useRef(false);
+  useEffect(() => { if (!awaitingMarkets) pageShown.current = true; }, [awaitingMarkets]);
   const confirmations = runtime.quickBuy?.confirmations;
   const lastConfirmation = useRef(confirmations);
   useEffect(() => {
@@ -289,7 +292,8 @@ export function FusionView({runtime, marketScope, walletScope}: {runtime: Fusion
   const detailLive = unified ? openedRead?.live : ctx?.snap.live;
   const liveMarket = unified ? openedRead?.market
     : ctx?.snap.live?.markets.find(market => detail && same(market.token.address, detail.token));
-  const portfolioAssets = usePortfolioAssets(deployment, liveMarket);
+  const marketRow = useMarketRow(deployment, detail?.token, summary.pages.flatMap(page => page.rows));
+  const portfolioAssets = usePortfolioAssets(deployment, liveMarket, marketRow);
   const owner = liveMarket && detailLive ? { chainId: detailLive.chainId, factory: liveMarket.factory ?? detailLive.factory } : undefined;
   const invalidLink = route.kind === "invalid" || !!(detail && owner && !matchesPortfolioScope(detail, owner));
   const canonicalPath = detail && owner && !invalidLink ? portfolioPath(detail.token, owner) : undefined;
@@ -309,7 +313,8 @@ export function FusionView({runtime, marketScope, walletScope}: {runtime: Fusion
     ? <OriginalIndexDetail key={[detailLive.chainId, liveMarket.factory ?? detailLive.factory, liveMarket.vault, account].join(":")}
         client={detailIndexClient} snapshot={detailLive} market={liveMarket} account={account} wrongNetwork={wallet.isWrongNetwork}
         signer={runtime.indexSigner} session={runtime.indexSession} onBack={closeDetail} onConfirmed={refresh}
-        assets={portfolioAssets} onOpen={openDetail} />
+        assets={portfolioAssets.rows} assetsPending={portfolioAssets.pending} onOpen={openDetail}
+        onConnect={() => void connect()} connecting={connecting} onSwitchNetwork={() => void switchNetwork()} />
     : ctx && liveMarket && detailLive
     ? <H0MarketDetail t={ctx.ui.t} market={liveMarket} snapshot={resolvedMarket?.snapshot ?? detailLive} onBack={closeDetail}
         renderActions={resolvedMarket && (({ snapshot, market }) => <H0MarketActions backend={resolvedMarket.backend}
@@ -323,8 +328,12 @@ export function FusionView({runtime, marketScope, walletScope}: {runtime: Fusion
     : ctx && detail && ctx.launch.kind === "combined" && ctx.launch.port.ownsPortfolio(detail.token)
     ? <CombinedDetailView key={detail.token} ctx={ctx} port={ctx.launch.port} portfolio={detail.token} onBack={closeDetail} />
     : !unified && ctx && detail && !marketView
-    ? <DetailReadState ui={ui} state={{ status: "failed", error: { code: "NOT_FOUND", message: t("detail.error.notFound") } }}
+    ? <DetailReadState ui={ui} state={{ status: "failed", error: { code: "NOT_FOUND" } }}
         onBack={closeDetail} onRetry={() => void refreshSnapshot()} />
+    // The address decides the page: a market link shows this market's loader before the chain read starts.
+    : unified && !ctx && detail
+    ? <DetailReadState ui={ui} state={loadError ? { status: "failed", error: { code: "READ_FAILED" } } : { status: "loading" }} row={marketRow}
+        onBack={closeDetail} onRetry={() => void retry()} />
     : !unified || !ctx || !detail ? marketView
     : tokenDetail.detail.status === "ready"
       ? <div className="space-y-4">
@@ -332,7 +341,7 @@ export function FusionView({runtime, marketScope, walletScope}: {runtime: Fusion
           {marketView}
         </div>
       : tokenDetail.detail.status === "closed" ? null
-      : <DetailReadState ui={ui} state={tokenDetail.detail} onBack={closeDetail} onRetry={retryDetail} />;
+      : <DetailReadState ui={ui} state={tokenDetail.detail} row={marketRow} onBack={closeDetail} onRetry={retryDetail} />;
 
   const [moreOpen, setMoreOpen] = useState(false);
   // Discover stays a section of the home page: the nav link returns there and scrolls to it.
@@ -400,8 +409,8 @@ export function FusionView({runtime, marketScope, walletScope}: {runtime: Fusion
     },
   ];
   const linkItems: NavItem[] = [
-    { key: "x", label: t("side.x"), icon: Twitter, href: FUSION_X_URL },
-    { key: "tg", label: t("side.tg"), icon: Send, href: FUSION_TG_URL },
+    ...(COMMUNITY_URLS.x ? [{ key: "x", label: t("side.x"), icon: Twitter, href: COMMUNITY_URLS.x }] : []),
+    ...(COMMUNITY_URLS.telegram ? [{ key: "tg", label: t("side.tg"), icon: Send, href: COMMUNITY_URLS.telegram }] : []),
   ];
   const topItem: NavItem = {
     key: "top",
@@ -409,6 +418,14 @@ export function FusionView({runtime, marketScope, walletScope}: {runtime: Fusion
     icon: ArrowUp,
     onClick: () => window.scrollTo({ top: 0 }),
   };
+
+  if (awaitingMarkets && !pageShown.current) return <AppLoaderPage name={t("app.name")} state="loading" status={t("load.loading")}
+    slow={{ status: t("load.slow"), action: <Button data-fusion-btn="secondary" variant="outline" onClick={() => window.location.reload()} className="w-full sm:w-auto">
+      <RefreshCw aria-hidden="true" className="h-4 w-4" />{t("load.retry")}
+    </Button> }} />;
+
+  // Pages other than Discover show a failed chain read in their own place.
+  const chainFailed = unified && !ctx && loadError;
 
   return (
     <div
@@ -451,10 +468,10 @@ export function FusionView({runtime, marketScope, walletScope}: {runtime: Fusion
             action={retryButton}
           />
         ) : null}
-        {unified && !ctx && (loadError || summary.snapshot.kind === "some") ? (
+        {chainFailed && onHome ? (
           <StateNotice
-            tone={loadError ? "warning" : "info"}
-            title={t(loadError ? "load.chainFailed" : "load.chainPending")}
+            tone="warning"
+            title={t("load.chainFailed")}
             body={t("load.chainBody")}
             action={retryButton}
           />
@@ -467,12 +484,12 @@ export function FusionView({runtime, marketScope, walletScope}: {runtime: Fusion
             body={t("load.errorBody")}
             action={retryButton}
           />
-        ) : discoverCtx && tab === "discover" && !(ctx && hasDetail && design.navStyle !== "sheet") ? (
+        ) : discoverCtx && tab === "discover" && !((ctx || unified) && hasDetail && design.navStyle !== "sheet") ? (
           <div className="space-y-4 lg:space-y-6">
             <div
               className={cx(R_PANEL, "border border-white/[0.08] bg-[#0A0C0B]")}
             >
-              <Hero ui={ui} onLaunch={chainReady && !readOnly ? () => goTab("launch") : undefined} />
+              <Hero ui={ui} onLaunch={chainReady && !readOnly ? () => goTab("launch") : undefined} connecting={!chainReady && !loadError} />
               {unified ? <AssetDiscoverStats ui={ui} data={summary} /> : ctx && <DiscoverStats ctx={ctx} />}
             </div>
             <DiscoverView
@@ -484,10 +501,12 @@ export function FusionView({runtime, marketScope, walletScope}: {runtime: Fusion
               launchDisabled={readOnly}
             />
           </div>
-        ) : !ctx ? (
-          <AppLoader name={t("app.name")} state="loading" status={t("load.loading")} />
-        ) : hasDetail && design.navStyle !== "sheet" ? (
+        ) : hasDetail && design.navStyle !== "sheet" && (ctx || unified) ? (
           detailView
+        ) : !ctx ? (
+          chainFailed
+            ? <AppLoader name={t("app.name")} state="failed" message={t("load.chainFailed")} action={retryButton} />
+            : <AppLoader name={t("app.name")} state="loading" status={t(tab === "launch" ? "load.launch" : "load.loading")} slow={{ status: t("load.slow") }} />
         ) : (
           <CreateView key={walletScope} ctx={ctx} onBack={() => goTab("discover")} />
         )}
@@ -592,16 +611,17 @@ export function FusionView({runtime, marketScope, walletScope}: {runtime: Fusion
             ))}
           </div>
         ) : null}
-        <ul className="mx-auto grid max-w-[640px] grid-cols-5">
+        <ul className={cx("mx-auto grid max-w-[640px]", linkItems.length ? "grid-cols-5" : "grid-cols-4")}>
           {[
             ...navItems.filter((item) => item.key !== "home"),
-            {
+            // The menu holds only the community links.
+            ...(linkItems.length ? [{
               key: "more",
               label: t("nav.more"),
               icon: Menu,
               onClick: () => setMoreOpen((open) => !open),
               expanded: moreOpen,
-            } as NavItem,
+            } as NavItem] : []),
           ].map((item) => (
             <li key={item.key}>
               <button

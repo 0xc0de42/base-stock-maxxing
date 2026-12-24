@@ -37,7 +37,7 @@ try {
         await picker.locator("input").first().fill(symbol);
         await picker.locator(`[data-row-key="${address}" i]`).click();
       }
-      await expect(routes.getByRole("listitem").filter({ hasText: "USDC funding route available" }))
+      await expect(routes.getByRole("listitem").filter({ hasText: ": Ready" }))
         .toHaveCount(assets.length, { timeout: 45_000 });
       await expect(page.locator("#fusion-create-budget, #fusion-create-slippage")).toHaveCount(0);
       assert(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));

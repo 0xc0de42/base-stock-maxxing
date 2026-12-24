@@ -34,7 +34,7 @@ export function H0MarketDetail({ snapshot, market, onBack, t, renderActions }: H
   const shares = (raw?: bigint) => <TokenValue raw={raw} token={market.token} />;
   const panel = "border border-white/[0.08] bg-[#0A0C0B] p-4 sm:p-5";
   const metrics = "mt-4 grid grid-cols-2 gap-px border border-white/[0.06] bg-white/[0.06]";
-  return <div className="space-y-4">
+  return <div className="space-y-4" data-snapshot-block={snapshot.block.number}>
     <button type="button" onClick={onBack} className="flex items-center gap-2 text-sm">
       <ArrowLeft className="h-4 w-4" />{t("discover.title")}
     </button>
@@ -70,7 +70,6 @@ export function H0MarketDetail({ snapshot, market, onBack, t, renderActions }: H
           {t("live.recursiveBacking")}
         </p>}
         {market.assets.some(asset => childTokens.has(asset.address.toLowerCase())) && <NestedFusionDisclosure />}
-        <p className="mt-3 text-xs text-[#9BA19A]">{t("live.snapshotBlock")} {snapshot.block.number}</p>
       </section>
       <section className={panel}><h3 className="font-bold">{t("revenue.title")}</h3>
         <dl className={metrics}>

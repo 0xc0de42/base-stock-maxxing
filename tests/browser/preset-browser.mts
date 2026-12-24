@@ -89,7 +89,7 @@ async function browse(page: Page) {
     save(directory + "/route-response.json", status);
     if (status.status !== "ready") assert.fail(status.reason);
     await expect(pick).toHaveAttribute("aria-selected", "true", { timeout: 90_000 });
-    await expect(page.getByLabel("Selected asset funding routes")).toContainText("USDC funding route available", { timeout: 90_000 });
+    await expect(page.getByLabel("Selected asset funding routes")).toContainText(": Ready", { timeout: 90_000 });
     await capture(page, directory, "registered");
   }
 }

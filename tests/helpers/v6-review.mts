@@ -32,7 +32,8 @@ export async function selectFees(page: Page, kind: Launch, historical = false) {
   await disclosure(page);
   const card = (name: string) => page.locator("#launch-fees fieldset button[aria-pressed]")
     .filter({ has: page.getByText(name, { exact: true }) });
-  await expect(card("Buyback & burn")).toBeDisabled();
+  // This deployment cannot settle it, so the launch form does not offer it.
+  await expect(card("Buyback & burn")).toHaveCount(0);
   for (const venue of removedVenues)
     await expect(page.locator("#launch-fees fieldset button[aria-pressed]").filter({ hasText: venue })).toHaveCount(0);
   if (historical) {
@@ -147,7 +148,7 @@ export async function reviewLaunch(page: Page, directory: string, identity: Pick
   stage(kind + "-routes");
   await page.locator("#launch-weights").getByRole("button", { name: "Spread 100%", exact: true }).click();
   await expect(page.getByLabel("Selected asset funding routes").getByRole("listitem")
-    .filter({ hasText: "USDC funding route available" })).toHaveCount(assets.length);
+    .filter({ hasText: ": Ready" })).toHaveCount(assets.length);
   await capture(page, directory, kind + "-L2");
 
   stage(kind + "-fees");

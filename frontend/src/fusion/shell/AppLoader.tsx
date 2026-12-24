@@ -1,5 +1,5 @@
 "use client";
-import type { ReactNode } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { FUSION_MOTION_CSS, FusionLoader } from "../Brand";
 import { DESIGN_DEFAULTS } from "../design/config";
 import { designVars } from "../design/designVars";
@@ -8,14 +8,25 @@ import { BASE_CSS } from "../ui/baseCss";
 import { BUTTON_CSS } from "../ui/Button";
 
 type AppLoaderProps = { name: string } & (
-  | { state: "loading"; status: string }
+  | { state: "loading"; status: string; slow: { status: string; action?: ReactNode } }
   | { state: "failed"; message: string; action: ReactNode }
 );
 
+/** How long a wait looks normal before the loader says otherwise. */
+const SLOW_AFTER_MS = 8_000;
+
 /** The single full-page startup state: logo, wordmark and one status line. A failure replaces the
- * status with its message and a retry action in the same place, so startup never changes layout. */
+ * status with its message and a retry action in the same place, so startup never changes layout.
+ * A long wait says so and can offer an action, so the loader never spins without an explanation. */
 export function AppLoader(props: AppLoaderProps) {
   const failed = props.state === "failed";
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    if (failed) return;
+    setSlow(false);
+    const timer = setTimeout(() => setSlow(true), SLOW_AFTER_MS);
+    return () => clearTimeout(timer);
+  }, [failed]);
   return (
     <div
       role={failed ? undefined : "status"}
@@ -32,7 +43,10 @@ export function AppLoader(props: AppLoaderProps) {
             {props.action}
           </>
         ) : (
-          <span className="font-mono text-xs uppercase tracking-wider text-[#9BA19A]">{props.status}</span>
+          <>
+            <span className="font-mono text-xs uppercase tracking-wider text-[#9BA19A]">{slow ? props.slow.status : props.status}</span>
+            {slow ? props.slow.action : null}
+          </>
         )}
       </div>
     </div>

@@ -191,10 +191,7 @@ await forkCase(
     ) {
       // The shell and token detail refresh independently. Wait for the detail
       // that owns the treasury amounts, not the shell's data-live-block marker.
-      const detailBlock = vaultDetail.getByText(`Snapshot block ${state.block}`, {
-        exact: true,
-      });
-      await expect(detailBlock).toBeVisible({ timeout: 60000 });
+      await expect(tab.locator("[data-snapshot-block]")).toHaveAttribute("data-snapshot-block", String(state.block), { timeout: 60000 });
       const displayed: Record<string, string> = {};
       const exactDisplayed: Record<string, string> = {};
       for (const [key, name] of Object.entries({

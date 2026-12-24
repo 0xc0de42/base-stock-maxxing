@@ -191,10 +191,10 @@ try {
 
   await buy.click();
   await expect(approval).toHaveCount(2);
-  await expect(approval.first()).toContainText("Awaiting receipt");
+  await expect(approval.first()).toContainText("waiting for confirmation");
   await expect(approval.last()).toContainText("Confirmed");
   await approval.last().getByRole("button", { name: "Dismiss transaction alert" }).click();
-  await expect(approval).toContainText("Awaiting receipt");
+  await expect(approval).toContainText("waiting for confirmation");
   await approval
     .getByRole("button", { name: "Dismiss transaction alert" })
     .click();
@@ -251,7 +251,7 @@ try {
     { key: "fusion.live.v1:31337:" + address(9) + ":" + second, fork: hash(21) },
   );
   await buy.click();
-  await expect(approval).toContainText("Awaiting receipt");
+  await expect(approval).toContainText("waiting for confirmation");
   assert.equal(await page.evaluate(() => window.calls), 3);
   await page.evaluate(() => window.confirmApproval());
   await expect(swap).toHaveCount(2);

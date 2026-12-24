@@ -46,28 +46,23 @@ export async function checkMetadata(uri: string, origin: URL, symbol: string, im
   assert.equal(stored.image, image);
 }
 
-export async function configureFees(page: Page, preview: boolean) {
+export async function configureFees(page: Page, customMix: boolean) {
   await expect(page.locator("#fusion-vault-buyTax")).toHaveValue("2");
   await expect(page.locator("#fusion-vault-sellTax")).toHaveValue("2");
   const weight = (name: string) => page.getByLabel(`${name} %`, { exact: true });
   const cards = page.locator("#launch-fees fieldset button[aria-pressed]:not([aria-label])");
-  await expect(cards).toHaveCount(4);
+  // Mechanisms this deployment cannot settle are not offered at all.
+  await expect(cards).toHaveCount(2);
   await expect(weight("Basket accumulation")).toHaveValue("70");
   await expect(weight("Creator")).toHaveValue("30");
-  for (const name of ["Lighter LLP", "Hyperliquid HLP", "Revvy"]) await expect(cards.filter({ hasText: name })).toHaveCount(0);
-  for (const name of ["Buyback & burn", "Avantis"]) {
-    const card = cards.filter({ hasText: name });
-    await expect(card).toHaveAttribute("aria-pressed", "false");
-    await expect(card).toBeEnabled();
-  }
-  if (preview) {
-    for (const [name, percent] of [["Basket accumulation", "60"], ["Creator", "10"]]) {
+  for (const name of ["Lighter LLP", "Hyperliquid HLP", "Revvy", "Buyback & burn", "Avantis"]) await expect(cards.filter({ hasText: name })).toHaveCount(0);
+  if (customMix) {
+    for (const [name, percent] of [["Basket accumulation", "60"], ["Creator", "40"]]) {
       await weight(name).fill(percent);
       await weight(name).press("Enter");
     }
-    await cards.filter({ hasText: "Avantis" }).click();
-    await expect(weight("Avantis")).toHaveValue("30");
-    await expect(page.locator("#launch-fees fieldset")).toContainText("60% basket accumulation and 40% creator claim");
+    await expect(weight("Basket accumulation")).toHaveValue("60");
+    await expect(weight("Creator")).toHaveValue("40");
   }
 }
 
@@ -77,13 +72,13 @@ async function exactAmount(container: Locator, symbol: string, decimals: number)
   return parseUnits(title.split(" ")[0], decimals);
 }
 
-export async function readReview(page: Page, stock: string, symbol: string, preview: boolean) {
+export async function readReview(page: Page, stock: string, symbol: string, customMix: boolean) {
   const basket = page.getByLabel("Basket composition").locator("li");
   await expect(basket).toHaveCount(1);
   await expect(basket).toContainText("100%");
   const terms = page.getByLabel("Vault fee terms");
-  await expect(terms).toContainText(preview ? "60% basket accumulation · 40% creator claim" : "70% basket accumulation · 30% creator claim");
-  if (preview) await expect(terms).toContainText("60% Basket accumulation · 10% Creator · 30% Avantis");
+  await expect(terms).toContainText(customMix ? "60% basket accumulation · 40% creator claim" : "70% basket accumulation · 30% creator claim");
+  if (customMix) await expect(terms).toContainText("60% Basket accumulation · 40% Creator");
   await expect(page.getByText("Slippage", { exact: true }).locator("..").locator("dd")).toHaveText("1%");
   const fee = (label: string) => exactAmount(page.getByLabel("Fee breakdown").getByText(label, { exact: true }).locator(".."), "USDC", 6);
   const amount = await exactAmount(basket, stock, 8);

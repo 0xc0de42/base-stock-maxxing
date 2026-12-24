@@ -3,8 +3,8 @@ import type { Ui } from "../shell/context";
 import { cx } from "../ui/classNames";
 import type { AssetCell } from "./cells";
 
-/** One metric: value, visible qualifiers and reasons, with full provenance in the title.
- * Dotted values carry qualifications, dimmed values are stale and a dash always names its reason.
+/** One metric: value and visible qualifiers, with the details in the title.
+ * Dotted values carry qualifications, dimmed values are stale and a dash gives its reason in the title.
  * `inline` keeps qualifiers on the value's line (ticker); `stacked` puts them underneath (tables). */
 export function MetricValue({ cell, ui, className, layout = "stacked" }: {
   cell: AssetCell; ui: Pick<Ui, "upText" | "downText">; className?: string; layout?: "stacked" | "inline";
@@ -15,7 +15,7 @@ export function MetricValue({ cell, ui, className, layout = "stacked" }: {
     return (
       <span title={cell.title} className={cx(box, "font-mono text-[#9BA19A]", className)}>
         <span aria-hidden="true">—</span>
-        <span className={cx(qualifier, "text-[#7C827C]")}>{cell.note}</span>
+        <span className="sr-only">{cell.title}</span>
       </span>
     );
   }

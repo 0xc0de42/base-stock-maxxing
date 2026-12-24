@@ -427,7 +427,7 @@ try {
       await expect(
         notice.getByLabel("Transaction hash", { exact: true }),
       ).toHaveText(approvalHash);
-      await expect(notice).toContainText("Awaiting receipt");
+      await expect(notice).toContainText("waiting for confirmation");
       const event = variant === "account" ? "accountsChanged" : "chainChanged";
       if (variant === "account") activeAccount = second;
       else activeChain = otherNet.chainId;

@@ -7,7 +7,7 @@ import { useAssetData } from "../assets/useAssetData";
 import { assetViewQuery, type AssetDeploymentScope } from "../assets/views";
 import { AssetDataStatus } from "../assetTable/AssetDataStatus";
 import { AssetListEdge } from "../assetTable/AssetListEdge";
-import { blockedText, creatorTitle, metricCell, rowAddress, rowDeploymentAddress, rowImage, typeSourceText } from "../assetTable/cells";
+import { blockedText, creatorTitle, metricCell, rowAddress, rowDeploymentAddress, rowImage, staleNotice, typeSourceText } from "../assetTable/cells";
 import { assetColumns, columnLabelKey, metricColumns } from "../assetTable/columns";
 import { MetricValue } from "../assetTable/MetricValue";
 import { DISCOVER_DEFAULT_SORT, discoverSorts, type AssetSort } from "../assetTable/sorts";
@@ -106,7 +106,7 @@ export function MarketList({ ctx, deployment, scope, favs, toggleFav, view, setV
     const capability = row.capabilities;
     const unfundable = capability.status === "unavailable" || (capability.status === "verified" && !capability.funding);
     const supported = ctx.quickBuy?.supports(factory) ?? false;
-    const title = !ctx.snap ? ui.t("load.chainBody") : !ctx.quickBuy || !supported ? ui.t("table.qb.notConfigured") : blockedText(ui, row) ?? label;
+    const title = !ctx.snap ? ui.t("load.connecting") : !ctx.quickBuy || !supported ? ui.t("table.qb.notConfigured") : blockedText(ui, row) ?? label;
     return <button type="button" data-fusion-qb="" title={title} aria-label={label}
       disabled={!ctx.quickBuy || !supported || ctx.quickBuy.busy || unfundable}
       onClick={event => {
@@ -179,7 +179,6 @@ export function MarketList({ ctx, deployment, scope, favs, toggleFav, view, setV
               <FilterRow icon={ArrowUpDown} label={ui.t("table.sort.label")}>
                 <ChipRow label={ui.t("table.sort.label")} value={sort} options={sorts} onChange={setSort} format={option => ui.t(`table.sort.${option}`)} />
               </FilterRow>
-              <p className="text-xs text-[#9BA19A]">{ui.t("table.discover.filterNote")}</p>
             </div>
             <div className="sticky bottom-0 flex items-center gap-2 border-t border-white/10 bg-[#0A0C0B] px-4 py-3">
               <Button data-fusion-btn="secondary" variant="outline" disabled={!activeFilters.length} onClick={clearAll}>
@@ -206,14 +205,14 @@ export function MarketList({ ctx, deployment, scope, favs, toggleFav, view, setV
         </div>
       ) : null}
 
-      <AssetDataStatus ui={ui} data={data} className="px-4 pt-3" />
+      <AssetDataStatus ui={ui} data={data} subject="markets" notice={staleNotice(ui, rows, nowMs)} className="px-4 pt-3" />
       {scope === "favorites" && favs.size > rows.length && !loading ? (
         <p className="px-4 pb-2 text-xs text-[#9BA19A]">{ui.t("table.favorites.partial", { found: rows.length, total: favs.size })}</p>
       ) : null}
 
       <div className={view === "list" ? "lg:overflow-x-auto" : undefined}>
         <div className={view === "list" ? TABLE_MIN : undefined}>
-          {view === "list" ? (
+          {view === "list" && !failed ? (
             <div className={cx("hidden items-end gap-2 border-y border-white/[0.06] py-2 pl-11 pr-4 text-[11px] font-semibold uppercase leading-tight tracking-wide text-[#7C827C] lg:grid", TABLE_COLS)}>
               <span>#</span>
               {COLUMNS.map(column => (
@@ -223,10 +222,11 @@ export function MarketList({ ctx, deployment, scope, favs, toggleFav, view, setV
             </div>
           ) : null}
           {loading ? (
+            // The minimum height keeps the page from collapsing while a new search or order loads.
             <ul aria-busy="true" aria-label={ui.t("table.status.loading")}
-              className={view === "grid" ? "grid grid-cols-2 gap-3 p-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5" : "mt-2 divide-y divide-white/[0.06] pb-1 lg:mt-0"}>
-              {Array.from({ length: view === "grid" ? 10 : 8 }, (_, i) => (
-                <li key={i} className={view === "grid" ? "border border-white/10" : "flex items-center gap-3 py-3 pl-11 pr-4"}>
+              className={view === "grid" ? "grid grid-cols-2 gap-3 p-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5" : "mt-2 min-h-[340px] divide-y divide-white/[0.06] pb-1 lg:mt-0"}>
+              {Array.from({ length: view === "grid" ? 5 : 4 }, (_, i) => (
+                <li key={i} className={view === "grid" ? "border border-white/10" : "flex min-h-[84px] items-center gap-3 py-3 pl-11 pr-4"}>
                   {view === "grid" ? (
                     <>
                       <span className="block aspect-square w-full animate-pulse bg-white/[0.06]" />
@@ -334,7 +334,7 @@ export function MarketList({ ctx, deployment, scope, favs, toggleFav, view, setV
                       </span>
                       <span className="block truncate text-xs text-[#9BA19A]">{name}</span>
                       <span className="mt-0.5 block font-mono text-[11px] text-[#7C827C]">
-                        {type.type} · {type.sources}
+                        {type}
                         <span title={backing.title} className="block lg:hidden">{ui.t("discover.metaShort", { vault: backingText })}</span>
                       </span>
                     </span>

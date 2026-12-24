@@ -96,7 +96,7 @@ export function useListQuickBuy(manifest: DeploymentManifest | IndexDeployment, 
       setConfirmations(n => n + fills.length);
       setFeedback(current => current?.error && current.account && sameAddress(current.account, latest.alert.account)
         && sameAddress(current.token, latest.binding.token)
-        ? { ...current, error: false, message: `Purchase receipt recovered · Confirmed in block ${latest.transaction.block}` } : current);
+        ? { ...current, error: false, message: "Purchase confirmed" } : current);
     }
   }, [alerts, activityRevision, wallet.account, wallet.chainId]);
   const dismissed = useRef(new Set<string>());

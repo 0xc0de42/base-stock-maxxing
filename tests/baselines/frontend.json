@@ -1,6 +1,7 @@
 {
   "version": 1,
   "files": [
+    "asset-copy.test",
     "asset-data.test",
     "clanker-requests.test",
     "combined-capability.test",
@@ -55,6 +56,34 @@
     "vault-fees.test"
   ],
   "cases": [
+    {
+      "file": "asset-copy.test",
+      "name": "a stale value is marked without a word beside it, and a missing one explains itself in the title",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "asset-copy.test",
+      "name": "list, loading and market copy never describes the implementation, in either language",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "asset-copy.test",
+      "name": "one line dates the listed prices by their oldest stale measurement",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "asset-copy.test",
+      "name": "startup copy follows the address",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
     {
       "file": "asset-data.test",
       "name": "a failed continuation after launch retries still requires explicit refresh",

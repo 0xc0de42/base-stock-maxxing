@@ -109,7 +109,7 @@ await forkCase(
       await rpc.send("evm_setAutomine", [false]);
       await buy.click();
       const alert = tab.getByRole("article", { name: "Quick Buy " + symbol });
-      await expect(alert).toContainText("Awaiting receipt", { timeout: 60000 });
+      await expect(alert).toContainText("waiting for confirmation", { timeout: 60000 });
       const hash = await alert
         .getByLabel("Transaction hash", { exact: true })
         .innerText();
