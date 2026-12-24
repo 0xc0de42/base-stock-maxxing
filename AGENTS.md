@@ -52,28 +52,18 @@ documentation under `docs/architecture/`.
 - Treat these boundaries as the direction for incremental refactoring. Existing
   mixed responsibilities do not justify adding further coupling.
 
-## Claude Code and Codex responsibilities
+## Ownership
 
-- Claude Code owns UI development: components, layout, styling, design tokens,
-  and visual refactors. UI changes must fit the existing webpage's design and
-  component conventions.
-- Codex owns networking and its integration across the frontend and backend:
-  shared contracts, HTTP clients and handlers, WebSocket connections and
-  subscriptions, data hooks, adapters, aggregation, caching, and related tests.
-- Codex must not create, edit, move, or delete UI components, or change their
-  markup, styling, or visual behavior. This applies even when a component also
-  contains networking logic; Claude Code must perform the component-side changes.
-- Coordinate integration through explicit typed interfaces. Codex may implement
-  non-visual frontend data modules and hooks; provide Claude Code with the props,
-  hook interfaces, and loading/error states that components need to consume.
-  Component wiring remains Claude Code's responsibility.
-- Once Claude Code finishes UI work, Codex inspects the changes and runs relevant
-  integration checks. Review design consistency, contract usage, and loading,
-  partial-data, error, and wallet states. Report UI findings for Claude Code to
-  fix rather than modifying the components directly.
-- If Claude Code is unavailable, document the required UI changes and continue
-  independent networking/backend work. Do not substitute Codex UI edits or claim
-  the component integration is complete.
+- Claude Code owns all development in this repository: UI (components, layout,
+  styling, design tokens, visual refactors), networking and its integration
+  across the frontend and backend (shared contracts, HTTP clients and handlers,
+  WebSocket connections and subscriptions, data hooks, adapters, aggregation,
+  caching), backend services, contracts, deployment tooling, and related tests.
+- UI changes must fit the existing webpage's design and component conventions.
+- Connect components and data modules through explicit typed interfaces: props,
+  hook interfaces, and loading, partial-data, error, and wallet states.
+- When a change touches UI and its integration, verify both: design consistency,
+  contract usage, and the loading, partial-data, error, and wallet states.
 
 ## Refactoring and design preservation
 
