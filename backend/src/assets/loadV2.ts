@@ -3,13 +3,16 @@ import { isDeepStrictEqual } from "node:util";
 import {
   ASSET_BOOTSTRAP_PAGES, ASSET_DESTINATIONS, DISCOVER_TICKER_SIZE, assetDestinationQuery, decodeAssetLoadRequestV2,
   decodeAssetLoadWireHttpResponseV2, err, none, ok, some, type AssetDestination, type AssetLoadError, type AssetLoadQuery,
-  type AssetLoadRequestV2, type AssetLoadWireHttpResponseV2, type AssetLoadWireResponseV2, type AssetRow, type AssetSource, type Result,
+  type AssetLoadRequestV2, type AssetLoadWireHttpResponseV2, type AssetLoadWireResponseV2, type AssetRow, type Result,
 } from "@fusion/catalog-contracts";
+import { setBounded } from "../boundedMap";
+import { withinTimeout } from "../deadline";
 import { eligibleCollection } from "./eligible";
 import type { CollectionRead } from "./collection";
 import { discoverTotals } from "./discoverTotals";
 import { type AssetLaunchIndex, indexedLookup } from "./indexedPages";
 import { failure, readAssetView, SNAPSHOT_TTL_MS } from "./load";
+import { assetsUnavailable } from "./sourceHealth";
 import { anchorPage, createSnapshotStore, cursorPage, orderRevision, pages, rowRefs, stale, type SavedSnapshot } from "./loadSnapshots";
 
 const REPLY_BYTES = 8_000_000;
@@ -28,24 +31,12 @@ interface BootstrapJob {
   ready: Promise<void>;
 }
 
-function unavailable(sources: AssetSource[], reason: "invalid-data" | "upstream-failure" = "upstream-failure"): AssetLoadError {
-  return { code: "ASSETS_UNAVAILABLE", sources: sources.map(source => ({
-    source, status: "unavailable", reason: some(reason), fetchedAtMs: none(), enumeration: "unknown", refresh: "idle",
-  })) };
-}
 function reply(body: AssetLoadWireResponseV2): AssetLoadWireHttpResponseV2 {
   const decoded = decodeAssetLoadWireHttpResponseV2({ status: 200, body });
   if (decoded.kind === "error" || Buffer.byteLength(JSON.stringify(body)) > REPLY_BYTES) {
-    return failure(unavailable("query" in body ? body.query.filters.sources : assetDestinationQuery(body.scope, "all").filters.sources, "invalid-data"));
+    return failure(assetsUnavailable("query" in body ? body.query.filters.sources : assetDestinationQuery(body.scope, "all").filters.sources, "invalid-data"));
   }
   return decoded.value;
-}
-
-function within<T>(work: Promise<T>, ms: number, fallback: T): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => resolve(fallback), ms);
-    work.then(value => { clearTimeout(timer); resolve(value); }, error => { clearTimeout(timer); reject(error); });
-  });
 }
 
 function select(rows: AssetRow[], addresses: string[]): AssetRow[] {
@@ -65,9 +56,9 @@ export function createAssetLoadServiceV2(read: CollectionRead, now: () => number
     const key = JSON.stringify([scope, sources, addresses, allowMissingClanker, registry]);
     const running = inFlight.get(key);
     if (running) return running;
-    const fallback = err(unavailable(sources ?? assetDestinationQuery(scope, "all").filters.sources));
+    const fallback = err(assetsUnavailable(sources ?? assetDestinationQuery(scope, "all").filters.sources));
     if (inFlight.size >= 64) return Promise.resolve(fallback);
-    const work = within(Promise.resolve().then(() => read(scope, sources, addresses, allowMissingClanker, registry)).catch(() => fallback), budgets.deadlineMs, fallback)
+    const work = withinTimeout(Promise.resolve().then(() => read(scope, sources, addresses, allowMissingClanker, registry)).catch(() => fallback), budgets.deadlineMs, fallback)
       .finally(() => inFlight.delete(key));
     inFlight.set(key, work);
     return work;
@@ -77,16 +68,14 @@ export function createAssetLoadServiceV2(read: CollectionRead, now: () => number
     for (const job of jobs.values()) {
       if (job.results.size < ASSET_DESTINATIONS.length && job.deadline > now() && isDeepStrictEqual(job.scope, scope)) return job;
     }
-    const oldest = jobs.keys().next();
-    if (jobs.size >= HYDRATION_LIMIT && !oldest.done) jobs.delete(oldest.value);
     const job: BootstrapJob = { token: randomUUID(), scope, issued: false, results: new Map(), ready: Promise.resolve(),
       deadline: now() + budgets.deadlineMs, expiresAtMs: now() + SNAPSHOT_TTL_MS };
-    jobs.set(job.token, job);
+    setBounded(jobs, job.token, job, HYDRATION_LIMIT);
     job.ready = Promise.all(ASSET_DESTINATIONS.map(async name => {
       const query = assetDestinationQuery(scope, name);
       const result = await readAssetView(collect, query, index, { requireHead: true });
       if (!jobs.has(job.token) || job.results.has(name)) return;
-      job.results.set(name, now() >= job.deadline ? err(unavailable(query.filters.sources))
+      job.results.set(name, now() >= job.deadline ? err(assetsUnavailable(query.filters.sources))
         : result.kind === "error" ? result : snapshots.save(result.value));
     })).then(() => undefined);
     return job;
@@ -96,9 +85,9 @@ export function createAssetLoadServiceV2(read: CollectionRead, now: () => number
     const { scope, kind } = request;
     const job = kind === "bootstrap" ? start(scope) : jobs.get(request.token);
     if (!job || !isDeepStrictEqual(job.scope, scope)) return failure(stale);
-    if (kind === "bootstrap") await within(job.ready, budgets.readinessMs, undefined);
+    if (kind === "bootstrap") await withinTimeout(job.ready, budgets.readinessMs, undefined);
     if (now() >= job.deadline) for (const name of ASSET_DESTINATIONS) {
-      if (!job.results.has(name)) job.results.set(name, err(unavailable(assetDestinationQuery(scope, name).filters.sources)));
+      if (!job.results.has(name)) job.results.set(name, err(assetsUnavailable(assetDestinationQuery(scope, name).filters.sources)));
     }
     if (job.results.size === ASSET_DESTINATIONS.length &&
         [...job.results.values()].every(r => r.kind === "error" && r.error.code === "UNSUPPORTED_DEPLOYMENT")) {

@@ -5,6 +5,7 @@ import {
   type AssetLoadError, type AssetLoadQuery, type AssetRow, type AssetWireSnapshotV2, type ExecutionContext, type Result,
 } from "@fusion/catalog-contracts";
 import { snapshotHeader, invalidData, SNAPSHOT_LIMIT, type AssetView, type Snapshot } from "./load";
+import { setBounded } from "../boundedMap";
 
 interface Retained {
   stillEligible?: () => Promise<boolean>;
@@ -130,11 +131,9 @@ export function createSnapshotStore(now: () => number) {
     }
     if (view.rows.some(row => decodeAssetRow(row).kind === "error")) return err(invalidData(view.sources));
     const response = snapshotHeader(view, now());
-    const oldest = retained.keys().next();
-    if (retained.size >= SNAPSHOT_LIMIT && !oldest.done) retained.delete(oldest.value);
-    retained.set(response.snapshotId, { stillEligible: view.stillEligible, response, rows: structuredClone(view.rows), indexed: view.indexed,
+    setBounded(retained, response.snapshotId, { stillEligible: view.stillEligible, response, rows: structuredClone(view.rows), indexed: view.indexed,
       cursorKey: randomBytes(32), execution: structuredClone(view.execution), orderRevision: order,
-      watch: createWatchHistory(view.dataRevision) });
+      watch: createWatchHistory(view.dataRevision) }, SNAPSHOT_LIMIT);
     return ok({ id: response.snapshotId, sources: view.sources });
   }
   function get(id: string, query: AssetLoadQuery) {

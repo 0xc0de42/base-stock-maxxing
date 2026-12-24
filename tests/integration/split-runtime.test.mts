@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { createCatalogServer } from "../../backend/src/http.js";
+import { createCatalogServer } from "../../backend/src/http/server.js";
 import { decodeRuntime, publicRuntime } from "../../packages/fusion-read/src/publicRuntime.js";
 
 const pin = { chainId: 8453, blockNumber: 1, blockHash: "0x" + "ab".repeat(32) } as const;
@@ -24,9 +24,7 @@ test("runtime endpoint publishes parsed fields only and fails closed on lost rea
   const result = publicRuntime(pin, manifest);
   assert.equal(result.kind, "ok");
   let ready = true;
-  const server = createCatalogServer(undefined, undefined, undefined, undefined, undefined, async () =>
-    ready ? result.value : undefined,
-  );
+  const server = createCatalogServer({ runtime: async () => (ready ? result.value : undefined) });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   t.after(() => {
@@ -75,15 +73,10 @@ test("identities persist across backend replacements and reject bad origins or c
   assert.equal(result.kind, "ok");
   async function start() {
     const verified = result.kind === "ok" ? result.value : undefined;
-    const server = createCatalogServer(
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      async () => verified,
-      identityHandler(directory, origin),
-    );
+    const server = createCatalogServer({
+      runtime: async () => verified,
+      identity: identityHandler(directory, origin),
+    });
     server.listen(0, "127.0.0.1");
     await once(server, "listening");
     const address = server.address();

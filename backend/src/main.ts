@@ -34,19 +34,16 @@ async function start() {
       }
       return observed.value;
     });
-  const { createCatalogServer } = await import("./http.js");
+  const { createCatalogServer } = await import("./http/server.js");
   const { startIndexedCatalog } = await import("./catalog/runtime.js");
   const maintenance = process.env.APP_ENV === "stage" ? stageMaintenance() : undefined;
   const index = await startIndexedCatalog(process.env, configuredIndexStart(checked.value), maintenance);
-  const server = createCatalogServer(
-    undefined,
-    undefined,
-    undefined,
+  const server = createCatalogServer({
     index,
-    async () => (current ? !!(await current()) : (await preflight("backend", process.env)).kind === "ok"),
-    current,
-    current && identityHandler(checked.value.FUSION_IDENTITY_DIRECTORY, checked.value.FUSION_IDENTITY_ORIGIN),
-  );
+    ready: async () => (current ? !!(await current()) : (await preflight("backend", process.env)).kind === "ok"),
+    runtime: current,
+    identity: current && identityHandler(checked.value.FUSION_IDENTITY_DIRECTORY, checked.value.FUSION_IDENTITY_ORIGIN),
+  });
   if (maintenance) server.prependListener("request", (_request, response) => maintenance.track(response));
   server.on("error", (error: Error) => {
     console.error("catalog.listen.failed", error.message);

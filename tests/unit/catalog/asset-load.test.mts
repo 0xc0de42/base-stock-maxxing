@@ -4,7 +4,7 @@ import { once } from "node:events";
 import { none, ok, some, type AssetLoadQuery, type AssetRow, type AssetSource, type AssetSourceHealth } from "@fusion/catalog-contracts";
 import { createAssetLoadService, SNAPSHOT_TTL_MS, SNAPSHOT_LIMIT } from "../../../backend/src/assets/load.js";
 import { createAssetLoadHandler } from "../../../backend/src/assets/http.js";
-import { createCatalogServer } from "../../../backend/src/http.js";
+import { createCatalogServer } from "../../../backend/src/http/server.js";
 import { createAssetLoadProxy } from "../../../frontend/src/fusion/catalog/load-proxy.js";
 const missing = { status: "unavailable", reason: "integration-missing" } as const;
 const query: AssetLoadQuery = { view: "picker", scope: { chainId: 8453, deploymentId: "base" }, filters: { search: "", sources: ["clanker"] }, sort: "interleaved-discovery" };
@@ -66,7 +66,7 @@ test("asset partial enumeration exhausts materialized data without guessing tota
 });
 test("native load POST and Next proxy preserve validation, body bounds and credentials isolation", async () => {
   const handler = createAssetLoadHandler(createAssetLoadService(async () => ok(collection([row(1)]))));
-  const server = createCatalogServer(undefined, handler); server.listen(0, "127.0.0.1"); await once(server, "listening");
+  const server = createCatalogServer({ load: handler }); server.listen(0, "127.0.0.1"); await once(server, "listening");
   try {
     const address = server.address(); assert.ok(address && typeof address !== "string"); const url = `http://127.0.0.1:${address.port}/api/v1/load`;
     assert.equal((await fetch(url, { method: "POST", body: JSON.stringify({ kind: "initial", query }) })).status, 200);
@@ -127,7 +127,7 @@ test("trending endpoint validates scope and isolates continuation from normal lo
     clankerRanking: [row(2).identity.address, row(1).identity.address] });
   const normal = createAssetLoadService(read);
   const trending = createAssetLoadHandler(createAssetLoadService(read), "trending");
-  const server = createCatalogServer(undefined, createAssetLoadHandler(normal), trending);
+  const server = createCatalogServer({ load: createAssetLoadHandler(normal), trending });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   try {

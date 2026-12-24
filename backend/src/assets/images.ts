@@ -1,6 +1,7 @@
 import { open } from "node:fs/promises";
 import { join } from "node:path";
 import { assetImageSchema, parseIdentityOrigin, none, some, type Option } from "@fusion/catalog-contracts";
+import { setBounded } from "../boundedMap";
 const INLINE_LIMIT = 256 * 1024, LOCAL_LIMIT = 5 * 1024 * 1024;
 export interface ImageContext { chainId: number; identityOrigin?: string; identityDirectory?: string; }
 export type ImageRead = (uri: unknown) => Promise<Option<string>>;
@@ -54,11 +55,11 @@ export function createImageReader(context: ImageContext, now: () => number = Dat
     if (uri.length > 8192) return read(uri);
     const found = cache.get(uri);
     if (found && found.expires > now()) return found.image;
-    if (cache.size >= 128) { const first = cache.keys().next(); if (!first.done) cache.delete(first.value); }
     const image = read(uri).then(value => {
       if (value.kind === "some" && value.value.length > 64 * 1024 && cache.get(uri)?.image === image) cache.delete(uri);
       return value;
     });
-    cache.set(uri, { expires: now() + 60_000, image }); return image;
+    setBounded(cache, uri, { expires: now() + 60_000, image }, 128);
+    return image;
   };
 }

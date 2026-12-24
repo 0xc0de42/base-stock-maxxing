@@ -1,5 +1,5 @@
 import { integer, linkParents, scale, sum, usdc, valueVault, type Fraction, type VaultSpot } from "./spotBacking";
-import { withinTimeout } from "./collection";
+import { withinTimeout } from "../deadline";
 import { indexedFork, indexedForkBlock } from "./indexedFork";
 import { createIdentityReader, registeredRows } from "./registration";
 import { createRegistry, type RegistrationPosition, type RegistrationPositions } from "./registry";

@@ -7,6 +7,8 @@ import type { AssetCollection, CollectionRead, RegistryRequest } from "./collect
 import { type AssetLaunchIndex, indexedView, type IndexedPages } from "./indexedPages";
 import { eligibleCollection, type CheckedCollection } from "./eligible";
 import { newestRegistration } from "./registry";
+import { unavailableSource } from "./sourceHealth";
+import { setBounded } from "../boundedMap";
 
 export const SNAPSHOT_TTL_MS = 300_000;
 export const SNAPSHOT_LIMIT = 32;
@@ -114,7 +116,7 @@ export async function readAssetView(read: CollectionRead, query: AssetLoadQuery,
   }
   const { execution, clankerRanking, dataRevision, stillEligible } = data;
   const sources = query.filters.sources.map(source => data.sources.find(health => health.source === source) ??
-    { source, status: "unavailable" as const, reason: some("integration-missing" as const), fetchedAtMs: none<number>(), enumeration: "unknown" as const, refresh: "idle" as const });
+    unavailableSource(source, "integration-missing"));
   if (!index && sources.every(s => s.status === "unavailable")) return err({ code: "ASSETS_UNAVAILABLE", sources });
   if (trending && clankerRanking === undefined && sources.some(s => s.source === "clanker" && s.status !== "unavailable"))
     return err({ code: "UNSUPPORTED_SORT" });
@@ -179,8 +181,7 @@ export function createAssetLoadService(read: CollectionRead, now: () => number =
       const response = pageResponse(snapshot, index, 1);
       if (response.status !== 200 || decodeAssetLoadResponse(response.body).kind === "error") return invalid();
     }
-    if (snapshots.size >= SNAPSHOT_LIMIT) { const oldest = snapshots.keys().next(); if (!oldest.done) snapshots.delete(oldest.value); }
-    snapshots.set(snapshotId, snapshot);
+    setBounded(snapshots, snapshotId, snapshot, SNAPSHOT_LIMIT);
     return pageResponse(snapshot, 0, ASSET_BUFFER_PAGES);
   };
 }

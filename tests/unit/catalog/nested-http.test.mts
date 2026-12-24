@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { test } from "node:test";
-import { createCatalogServer } from "../../../backend/src/http.ts";
+import { createCatalogServer } from "../../../backend/src/http/server.ts";
 import { proxyNested } from "../../../frontend/src/fusion/catalog/nested-proxy.ts";
 
 const headers = { "content-type": "application/json" };

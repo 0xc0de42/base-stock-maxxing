@@ -5,6 +5,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { none, some, type CatalogHttpResponse, type CatalogPage, type CatalogQuery,
   type CatalogRow, type CatalogSource, type Option, type SourceWarning } from "@fusion/catalog-contracts";
 import { createProviderReader, type Candidate, type ProviderRead } from "./providers";
+import { setBounded } from "../boundedMap";
 
 interface SourceState { source: CatalogSource; next: Option<string>; started: boolean; rows: Candidate[]; fetchedAtMs: number; visited: string[] }
 interface Continuation { eligible?: RouteCandidates; binding: string; expires: number; sources: SourceState[]; seen: string[]; turn: number }
@@ -12,10 +13,6 @@ interface CachedPage { response: Extract<CatalogHttpResponse, { status: 200 }>; 
 const identity = (row: CatalogRow) => `${row.identity.chainId}:${row.identity.address.toLowerCase()}`;
 const binding = (query: CatalogQuery) => JSON.stringify({ ...query, cursor: none() });
 const digest = (key: string) => createHash("sha256").update(key).digest("hex");
-function boundedSet<K, V>(map: Map<K, V>, key: K, value: V, limit: number) {
-  if (map.size >= limit && !map.has(key)) { const oldest = map.keys().next(); if (!oldest.done) map.delete(oldest.value); }
-  map.set(key, value);
-}
 function merge(first: CatalogRow, second: CatalogRow): CatalogRow {
   const priority: Record<CatalogSource, number> = { stocks: 0, clanker: 1 };
   const rank = (row: CatalogRow) => Math.min(...row.provenance.map(source => priority[source]));
@@ -128,13 +125,13 @@ export function createCatalogService(read: ProviderRead = createProviderReader()
     // Bound session traversal as well as entry count. A fresh query is required after 10k identities.
     if (hasMore) {
       const cursor = randomUUID();
-      boundedSet(continuations, cursor, { eligible, binding: bound, expires: now() + 300_000, sources: states, seen: [...seen], turn: ((checkpoint?.turn ?? 0) + rows.length) % states.length }, 64);
+      setBounded(continuations, cursor, { eligible, binding: bound, expires: now() + 300_000, sources: states, seen: [...seen], turn: ((checkpoint?.turn ?? 0) + rows.length) % states.length }, 64);
       nextCursor = some(cursor);
     }
     const response: Extract<CatalogHttpResponse, { status: 200 }> = { status: 200, body: { version: 1, resource: "catalog",
       streamId: `catalog:${digest(key)}`, revision: String(++revision), page: { query, rows, nextCursor,
         coverage: failures.length ? "partial" : "complete", sources: coverage.sort((a, b) => a.source.localeCompare(b.source)), freshness: { status: "fresh" } } } };
-    if (!eligible) boundedSet(cache, key, { response, storedAtMs: now() }, 128);
+    if (!eligible) setBounded(cache, key, { response, storedAtMs: now() }, 128);
     return response;
   };
   return async (query: CatalogQuery): Promise<CatalogHttpResponse> => {

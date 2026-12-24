@@ -5,6 +5,8 @@ import { createProviderReader, type ProviderRead, type LaunchHint, type Candidat
 import { normalizeCatalog, mergeAssets, qualifyFreshness, markStale, expireFusionObservations } from "./normalize";
 import type { FusionRead, FusionReadError, FusionCollection } from "./fusion";
 import type { RegistrationPositions } from "./registry";
+import { unavailableSource } from "./sourceHealth";
+import { withinDeadline } from "../deadline";
 export interface AssetCollection { requiresRouteProbe?: boolean; approvedClankerAddresses?: string[]; launchHints?: LaunchHint[]; clankerRanking?: string[]; registrationPositions?: RegistrationPositions; dataRevision: string; rows: AssetRow[]; sources: AssetSourceHealth[]; createdAtMs: number; execution: ExecutionContext; }
 export interface CollectionDeployment { deploymentId: string; chainId: 8453; execution: ExecutionContext; fusion: FusionRead;
   fusionFreshnessMs?: number; validateFusion?: (collection: FusionCollection, requireHead?: boolean) => Promise<boolean>;
@@ -18,32 +20,12 @@ export const SOURCE_STALE_RETENTION_MS = 300_000;
 export const COLLECTION_PROVIDER_PAGE_LIMIT = 16;
 export const COLLECTION_SCAN_BUDGET_MS = 20_000;
 export const COLLECTION_DEADLINE_MS = 35_000;
-/** Stop waiting at the deadline; adapters also receive a budget to stop scheduling work. */
-export function withinDeadline<T>(operation: Promise<T>, signal: AbortSignal, fallback: T): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const aborted = () => { signal.removeEventListener("abort", aborted); resolve(fallback); };
-    signal.addEventListener("abort", aborted, { once: true });
-    // Observe rejection even when the caller has already cancelled the wait.
-    void operation.then(value => { signal.removeEventListener("abort", aborted); resolve(value); }, error => { signal.removeEventListener("abort", aborted); reject(error); });
-    if (signal.aborted) aborted();
-  });
-}
-/** Own the timer until the operation, caller cancellation or timeout settles.
- * AbortSignal.timeout uses an unreferenced timer and cannot own a CLI/test wait. */
-export function withinTimeout<T>(operation: Promise<T>, timeoutMs: number, fallback: T, signal?: AbortSignal): Promise<T> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  const deadline = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
-  return withinDeadline(operation, deadline, fallback).finally(() => clearTimeout(timer));
-}
 type Slice = { rows: AssetRow[]; health: AssetSourceHealth; approvedClankerAddresses?: string[]; launchHints?: LaunchHint[]; fusion?: FusionCollection; clankerRanking?: string[] };
 const all: AssetSource[] = ["fusion", "clanker", "stocks"];
 const warningReason = ({ code }: SourceWarning): AssetSourceHealth["reason"] =>
   some(code === "SOURCE_INVALID_DATA" ? "invalid-data" : code === "SOURCE_RATE_LIMITED" ? "rate-limited" : "upstream-failure");
-const unavailable = (source: AssetSource, invalid = false): Slice => ({ rows: [], health: {
-  source, status: "unavailable", reason: some(invalid ? "invalid-data" : "upstream-failure"),
-  fetchedAtMs: none(), enumeration: "unknown", refresh: "idle",
-} });
+const unavailable = (source: AssetSource, invalid = false): Slice =>
+  ({ rows: [], health: unavailableSource(source, invalid ? "invalid-data" : "upstream-failure") });
 
 /** Cache and coalesce each independent source. A blocked external feed never owns
  * the registry's refresh deadline or prevents a Fusion-only response. */

@@ -1,5 +1,5 @@
 import { once } from "node:events";
-import { createCatalogServer } from "../../../backend/src/http.js";
+import { createCatalogServer } from "../../../backend/src/http/server.js";
 import { createAssetLoadService } from "../../../backend/src/assets/load.js";
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -541,7 +541,7 @@ test("real Node listener and Next proxy preserve both versions, bounded continua
   const current = createAssetLoadServiceV2(read, () => time);
   const handler = createAssetLoadHandler(createAssetLoadService(read, () => time), "load", current);
   const trending = createAssetLoadHandler(createAssetLoadService(read, () => time), "trending");
-  const server = createCatalogServer(undefined, handler, trending);
+  const server = createCatalogServer({ load: handler, trending });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   try {

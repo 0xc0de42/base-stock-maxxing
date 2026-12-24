@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { decodeClankerIdentity } from "../../../packages/catalog-domain/src/identity";
 import type { LaunchHints } from "../../../packages/fusion-read/src/launchHints";
+import { readBounded } from "../http/body";
 /** A public index supplies only a receipt locator; shared readers prove provenance on chain. */
 export function createLaunchHints(signal?: AbortSignal): LaunchHints {
   const cache = new Map<string, Awaited<ReturnType<LaunchHints["lookup"]>>>();
@@ -14,13 +15,9 @@ export function createLaunchHints(signal?: AbortSignal): LaunchHints {
         signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(10_000)]) : AbortSignal.timeout(10_000),
       });
       if (!response.ok || !response.body) throw new Error("Launch locator unavailable");
-      const reader = response.body.getReader(), chunks: Uint8Array[] = []; let length = 0;
-      try {
-        for (;;) { const part = await reader.read(); if (part.done) break; length += part.value.byteLength;
-          if (length > 1_000_000) throw new Error("Launch locator exceeds size bound"); chunks.push(part.value); }
-      } finally { await reader.cancel(); }
-      const bytes = new Uint8Array(length); let offset = 0; for (const part of chunks) { bytes.set(part, offset); offset += part.length; }
-      const decoded = z.object({ data: z.array(z.unknown()).max(1) }).parse(JSON.parse(new TextDecoder().decode(bytes)));
+      const bytes = await readBounded(response.body, 1_000_000);
+      if (bytes.kind === "error") throw new Error("Launch locator exceeds size bound");
+      const decoded = z.object({ data: z.array(z.unknown()).max(1) }).parse(JSON.parse(new TextDecoder().decode(bytes.value)));
       for (const raw of decoded.data) {
         const identity = decodeClankerIdentity(raw), tx = z.object({ tx_hash: z.string().regex(/^0x[0-9a-fA-F]{64}$/) }).safeParse(raw);
         if (identity.kind === "some" && identity.value.address.toLowerCase() === key && tx.success && (identity.value.version === "v0" || identity.value.version === "v1")) {

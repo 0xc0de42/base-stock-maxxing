@@ -3,6 +3,7 @@ import { readFile, readdir, rename, unlink, writeFile } from "node:fs/promises";
 import type { IncomingMessage } from "node:http";
 import { join } from "node:path";
 import { identityJson, MAX_IDENTITY_BYTES } from "../../packages/fusion-read/src/identityDocument";
+import { parseJson, readBounded } from "./http/body";
 
 const hashOf = (json: string) => createHash("sha256").update(json).digest("hex");
 const failure = (status: number, code: string) => Response.json({ code }, { status });
@@ -51,21 +52,11 @@ export function identityHandler(directory: string, origin: string) {
       if (req.headers.origin !== origin) return failure(403, "INVALID_ORIGIN");
       if (req.headers["content-type"]?.split(";")[0] !== "application/json")
         return failure(415, "INVALID_TYPE");
-      const chunks: Buffer[] = [];
-      let size = 0;
-      for await (const chunk of req) {
-        const part = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-        size += part.length;
-        if (size > MAX_IDENTITY_BYTES) return failure(413, "IDENTITY_TOO_LARGE");
-        chunks.push(part);
-      }
-      let value: unknown;
-      try {
-        value = JSON.parse(Buffer.concat(chunks).toString("utf8"));
-      } catch {
-        return failure(400, "INVALID_IDENTITY");
-      }
-      const parsed = identityJson(value);
+      const bytes = await readBounded(req, MAX_IDENTITY_BYTES);
+      if (bytes.kind === "error") return failure(413, "IDENTITY_TOO_LARGE");
+      const value = parseJson(bytes.value.toString("utf8"));
+      if (value.kind === "none") return failure(400, "INVALID_IDENTITY");
+      const parsed = identityJson(value.value);
       if (parsed.kind === "error") return failure(400, parsed.error);
       return await publish(parsed.value);
     } catch (error) {

@@ -9,6 +9,7 @@
     "asset-load.test",
     "backend.test",
     "basket-history.test",
+    "bounded-io.test",
     "catalog.test",
     "clanker-index.test",
     "client.test",
@@ -700,6 +701,41 @@
     {
       "file": "basket-history.test",
       "name": "separate same-transaction fills, direct trading, unrelated emitters and cash reinvestment",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "bounded-io.test",
+      "name": "a bounded map evicts its oldest insertion only to admit a new key",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "bounded-io.test",
+      "name": "a bounded read accepts a body at its limit and stops reading past it",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "bounded-io.test",
+      "name": "a bounded read counts string chunks in bytes",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "bounded-io.test",
+      "name": "loads name launch tokens only through a lookup or a Clanker address search",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "bounded-io.test",
+      "name": "malformed JSON is absence, not an exception",
       "nesting": 0,
       "skip": false,
       "todo": false

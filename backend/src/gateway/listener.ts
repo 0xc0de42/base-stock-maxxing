@@ -4,6 +4,7 @@ import { matchesResponse, type RpcRequest } from "../../../packages/fusion-read/
 import type { SplitGateway } from "../../../packages/fusion-read/src/splitConfig";
 import { serviceAuth } from "./auth";
 import { gatewayCall } from "./rpc";
+import { parseJson, readBounded } from "../http/body";
 
 const getRoutes = new Set(["/api/v1/assets", "/api/v1/health", "/api/v1/runtime"]);
 const postRoutes = new Set([
@@ -25,16 +26,9 @@ const walletCors = {
   "access-control-max-age": "7200",
 };
 
-async function bounded(stream: AsyncIterable<Uint8Array>, limit: number) {
-  let size = 0;
-  const parts: Uint8Array[] = [];
-  for await (const part of stream) {
-    size += part.length;
-    if (size > limit) return undefined;
-    parts.push(part);
-  }
-  return Buffer.concat(parts).toString("utf8");
-}
+const RPC_BODY_LIMIT = 262_144;
+const SERVICE_BODY_LIMIT = 5_242_880;
+const UPSTREAM_BODY_LIMIT = 8_000_000;
 
 export function gatewayListener(
   config: SplitGateway,
@@ -111,16 +105,13 @@ export function gatewayListener(
       if (post) {
         if (req.headers["content-type"]?.split(";")[0] !== "application/json") return fail(415);
         headers.set("content-type", "application/json");
-        body = await bounded(req, rpc ? 262144 : 5242880);
-        if (body === undefined) return fail(413);
+        const received = await readBounded(req, rpc ? RPC_BODY_LIMIT : SERVICE_BODY_LIMIT);
+        if (received.kind === "error") return fail(413);
+        body = received.value.toString("utf8");
         if (rpc) {
-          let input: unknown;
-          try {
-            input = JSON.parse(body);
-          } catch {
-            return fail(400);
-          }
-          const parsed = gatewayCall(input, wallet);
+          const input = parseJson(body);
+          if (input.kind === "none") return fail(400);
+          const parsed = gatewayCall(input.value, wallet);
           if (parsed.kind === "error") return fail(400);
           call = parsed.value;
           if (!admit(req, call.ids.size - 1)) return fail(429);
@@ -145,8 +136,9 @@ export function gatewayListener(
         redirect: "error",
       });
       if (!response.body || (rpc && !response.ok)) return fail(502);
-      const text = await bounded(response.body, 8000000);
-      if (text === undefined) return fail(502);
+      const upstream = await readBounded(response.body, UPSTREAM_BODY_LIMIT);
+      if (upstream.kind === "error") return fail(502);
+      const text = upstream.value.toString("utf8");
       if (call) {
         const reply: unknown = JSON.parse(text);
         if (!matchesResponse(call, reply)) return fail(502);

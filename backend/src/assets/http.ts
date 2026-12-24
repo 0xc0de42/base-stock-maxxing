@@ -1,44 +1,51 @@
-import { createAssetLoadServiceV2, type AssetLoadServiceV2 } from "./loadV2";
-import { decodeAssetLoadRequest } from "@fusion/catalog-contracts";
-import { createAssetLoadService, isTrendingPickerQuery, type AssetLoadService } from "./load";
+import { decodeAssetLoadRequest, err, ok, type Result } from "@fusion/catalog-contracts";
+import { readBounded } from "../http/body";
+import type { CollectionRead } from "./collection";
 import { createConfiguredCollection } from "./configured";
+import { createAssetLoadService, isTrendingPickerQuery, type AssetLoadService } from "./load";
+import { createAssetLoadServiceV2, type AssetLoadServiceV2 } from "./loadV2";
+
 export const LOAD_BODY_LIMIT = 16_384;
-/** Bound bytes before JSON decoding, including chunked requests without Content-Length. */
-export async function readBoundedJson(request: Request): Promise<{ kind: "ok"; value: unknown } | { kind: "error" }> {
-  const reader = request.body?.getReader();
-  if (!reader) return { kind: "error" };
-  const chunks: Uint8Array[] = []; let length = 0;
+
+const invalidQuery = () => Response.json({ code: "INVALID_QUERY" }, { status: 400 });
+
+/** Read a bounded UTF-8 JSON body. Oversized, undecodable and malformed bodies are all invalid queries. */
+async function readJsonBody(request: Request): Promise<Result<unknown, "INVALID_QUERY">> {
+  if (!request.body) return err("INVALID_QUERY");
   try {
-    while (true) {
-      const chunk = await reader.read(); if (chunk.done) break;
-      length += chunk.value.byteLength;
-      if (length > LOAD_BODY_LIMIT) return { kind: "error" };
-      chunks.push(chunk.value);
-    }
-    const bytes = new Uint8Array(length); let offset = 0;
-    for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.length; }
-    const value: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
-    return { kind: "ok", value };
-  } catch { return { kind: "error" }; }
-  finally { await reader.cancel().catch(() => undefined); }
+    const bytes = await readBounded(request.body, LOAD_BODY_LIMIT);
+    if (bytes.kind === "error") return err("INVALID_QUERY");
+    return ok(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes.value)) as unknown);
+  } catch {
+    // An aborted upload, invalid UTF-8 and invalid JSON are all client input failures.
+    return err("INVALID_QUERY");
+  }
 }
+
+function isVersion2(body: unknown): boolean {
+  return typeof body === "object" && body !== null && "version" in body && body.version === 2;
+}
+
+/**
+ * The asset load contract over a web request. "load" serves both protocol
+ * versions; "trending" serves only the original version-1 Trending picker
+ * query and its continuations. Services that are not supplied read the
+ * configured collection.
+ */
 export function createAssetLoadHandler(service?: AssetLoadService, mode: "load" | "trending" = "load", v2?: AssetLoadServiceV2) {
-  const read = createConfiguredCollection();
-  const legacy = service ?? createAssetLoadService(read);
-  const current = v2 ?? createAssetLoadServiceV2(read);
+  let collection: CollectionRead | undefined;
+  const configured = () => (collection ??= createConfiguredCollection());
+  const legacy = service ?? createAssetLoadService(configured());
+  const current = mode === "load" ? (v2 ?? createAssetLoadServiceV2(configured())) : undefined;
   return async (request: Request): Promise<Response> => {
     if (request.method !== "POST") return new Response(null, { status: 405, headers: { allow: "POST" } });
-    const input = await readBoundedJson(request);
-    if (mode === "trending" && input.kind === "ok") {
+    const input = await readJsonBody(request);
+    if (input.kind === "error") return invalidQuery();
+    if (mode === "trending") {
       const decoded = decodeAssetLoadRequest(input.value);
-      if (decoded.kind === "error" || (decoded.value.kind !== "continue" && !isTrendingPickerQuery(decoded.value.query))) {
-        return Response.json({ code: "INVALID_QUERY" }, { status: 400 });
-      }
+      if (decoded.kind === "error" || (decoded.value.kind !== "continue" && !isTrendingPickerQuery(decoded.value.query))) return invalidQuery();
     }
-    if (input.kind === "error") return Response.json({ code: "INVALID_QUERY" }, { status: 400 });
-    const body = input.value;
-    const version2 = mode === "load" && typeof body === "object" && body !== null && "version" in body && body.version === 2;
-    const result = await (version2 ? current : legacy)(body);
+    const result = await (current && isVersion2(input.value) ? current : legacy)(input.value);
     return Response.json(result.body, { status: result.status, headers: { "cache-control": "no-store" } });
   };
 }

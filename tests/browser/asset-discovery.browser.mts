@@ -11,7 +11,7 @@ import { createAssetCollection } from "../../backend/src/assets/collection.js";
 import { projectFusion } from "../../backend/src/assets/fusion.js";
 import { createAssetLoadHandler } from "../../backend/src/assets/http.js";
 import { createAssetLoadServiceV2 } from "../../backend/src/assets/loadV2.js";
-import { createCatalogServer } from "../../backend/src/http.js";
+import { createCatalogServer } from "../../backend/src/http/server.js";
 import { createAssetLoadProxy } from "../../frontend/src/fusion/catalog/load-proxy.js";
 import { frontend } from "../helpers/paths.cts";
 
@@ -42,7 +42,7 @@ async function launchCatalog() {
       rows: [...rows], execution: fixture.execution, enumeration: "complete" as const, fetchedAtMs: Date.now(),
     }),
   }], async () => ok({ rows: [], next: none(), fetchedAtMs: Date.now() }));
-  const server = createCatalogServer(undefined, createAssetLoadHandler(undefined, "load", createAssetLoadServiceV2(read)));
+  const server = createCatalogServer({ load: createAssetLoadHandler(undefined, "load", createAssetLoadServiceV2(read)) });
   return { server, origin: await listen(server) };
 }
 

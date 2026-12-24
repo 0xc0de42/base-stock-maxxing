@@ -4,6 +4,8 @@ import { BASE_CLANKER_DEPLOYMENTS } from "../../../packages/catalog-domain/src/c
 import { catalogRowSchema, err, none, ok, some, type CatalogQuery, type CatalogRow, type CatalogSource,
   type ObservationContext, type Option, type Result, type SourceWarning } from "@fusion/catalog-contracts";
 import { decodeClankerIdentity } from "../../../packages/catalog-domain/src/identity";
+import { setBounded } from "../boundedMap";
+import { readBounded } from "../http/body";
 
 export interface LaunchHint { token: string; factory: string; txHash: string }
 export interface Candidate { launchHint?: LaunchHint; row: CatalogRow; launchedAtMs: Option<number> }
@@ -108,6 +110,7 @@ function clankerAdmission(value: unknown, fetchedAtMs: number): Result<boolean, 
 
 export interface ProviderEvent { source: CatalogSource; outcome: "ok" | "coalesced" | SourceWarning["code"]; cacheHit: boolean; coalesced: boolean; latencyMs: number; ageMs: number }
 interface CachedBody { body: unknown; fetchedAtMs: number; until: number }
+const PROVIDER_BODY_LIMIT = 2_000_000;
 /** Fixed provider origins, bounded bodies, timeout, cache directives and Retry-After. No browser credentials. */
 export function createProviderReader(fetcher: typeof fetch = fetch, now: () => number = Date.now, observe: (event: ProviderEvent) => void = event => console.info("catalog.provider.http", event)): ProviderRead {
   const cache = new Map<string, CachedBody>();
@@ -138,23 +141,15 @@ export function createProviderReader(fetcher: typeof fetch = fetch, now: () => n
           if (failure.retryAtMs.kind === "some") cooldown.set(source, failure);
           return err(failure);
         }
-        const reader = response.body?.getReader();
-        if (!reader) return err(warning(source));
-        const parts: Uint8Array[] = []; let size = 0;
-        try {
-          for (;;) {
-            const part = await reader.read(); if (part.done) break;
-            size += part.value.length;
-            if (size > 2_000_000) return err(warning(source));
-            parts.push(part.value);
-          }
-        } finally { await reader.cancel(); }
-        const body: unknown = JSON.parse(Buffer.concat(parts).toString("utf8"));
+        if (!response.body) return err(warning(source));
+        const bytes = await readBounded(response.body, PROVIDER_BODY_LIMIT);
+        if (bytes.kind === "error") return err(warning(source));
+        const body: unknown = JSON.parse(bytes.value.toString("utf8"));
         const control = response.headers.get("cache-control") ?? "";
         const maxAge = /(?:^|,)\s*max-age=(\d+)/i.exec(control)?.[1];
         const ttl = /no-store|no-cache|private/i.test(control) ? 0 : Math.min(60_000, maxAge === undefined ? 10_000 : Math.max(0, Number(maxAge) - (number(Number(response.headers.get("age") ?? "0")) ?? 0)) * 1000);
         const result = { body, fetchedAtMs: now(), until: now() + ttl };
-        if (ttl > 0) { if (cache.size >= 128) { const key = cache.keys().next().value; if (key !== undefined) cache.delete(key); } cache.set(url, result); }
+        if (ttl > 0) setBounded(cache, url, result, 128);
         return ok(result);
       } catch (error) {
         return err(warning(source, error instanceof SyntaxError ? "SOURCE_INVALID_DATA" : "SOURCE_UNAVAILABLE"));

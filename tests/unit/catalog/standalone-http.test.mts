@@ -2,15 +2,15 @@ import { createCatalogClient } from "../../../frontend/src/fusion/catalog/snapsh
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { createCatalogServer } from "../../../backend/src/http.ts";
+import { createCatalogServer } from "../../../backend/src/http/server.ts";
 import { createCatalogHandler, createCatalogService } from "../../../backend/src/catalog/service.ts";
 import { createCatalogProxy } from "../../../frontend/src/fusion/catalog/backend-proxy.ts";
 import { decodeCatalogResponse, err, none, ok } from "@fusion/catalog-contracts";
 
 test("standalone HTTP serves health, validates query and preserves partial/error protocol", async t => {
-  const server = createCatalogServer(createCatalogHandler(createCatalogService(async source => source === "stocks"
+  const server = createCatalogServer({ catalog: createCatalogHandler(createCatalogService(async source => source === "stocks"
     ? err({ source, code: "SOURCE_UNAVAILABLE", retryAtMs: none() })
-    : ok({ rows: [], next: none(), fetchedAtMs: Date.now() }))));
+    : ok({ rows: [], next: none(), fetchedAtMs: Date.now() }))) });
   server.listen(0, "127.0.0.1"); await once(server, "listening");
   t.after(() => new Promise<void>((resolve, reject) => { server.closeAllConnections(); server.close(e => e ? reject(e) : resolve()); }));
   const address = server.address(); assert(address && typeof address !== "string");

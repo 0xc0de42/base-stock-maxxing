@@ -1,6 +1,8 @@
 import { indexedFork, indexedForkBlock, matchesStrategyInstance, isStrategyEndpoint } from "./indexedFork";
-import { err, hashSchema, none, ok, some, type ExecutionContext, type Result } from "@fusion/catalog-contracts";
-import { createAssetCollection, REGISTRY_TTL_MS, withinDeadline, type CollectionRead } from "./collection";
+import { err, hashSchema, ok, type ExecutionContext, type Result } from "@fusion/catalog-contracts";
+import { createAssetCollection, REGISTRY_TTL_MS, type CollectionRead } from "./collection";
+import { withinDeadline } from "../deadline";
+import { assetsUnavailable } from "./sourceHealth";
 import { loadReadDeployments, type DepositDeployment, type ReadDeployment } from "./deployment";
 import { createNativeFusionReader } from "./native";
 import { projectBasketHistory } from "./basketHistory";
@@ -49,8 +51,7 @@ export function forkScopedCollection(deployment: { chainId: number; deploymentBl
   return async (scope, sources, addresses, allowMissingClanker, registry) => {
     if (scope.chainId !== 8453 || scope.deploymentId !== deployment.deploymentId) return err({ code: "UNSUPPORTED_DEPLOYMENT" });
     const instance = await ensureCurrent();
-    if (!instance) return err({ code: "ASSETS_UNAVAILABLE", sources: (sources ?? ["fusion", "clanker", "stocks"]).map(source => ({
-      source, status: "unavailable", reason: some("upstream-failure"), fetchedAtMs: none(), enumeration: "unknown", refresh: "idle" })) });
+    if (!instance) return err(assetsUnavailable(sources ?? ["fusion", "clanker", "stocks"]));
     const result = await instance.read(scope, sources, addresses, allowMissingClanker, registry);
     return instance === await ensureCurrent() ? result : err({ code: "STALE_CURSOR" });
   };

@@ -6,7 +6,7 @@
 | --- | --- |
 | `backend/src/main.ts` | Dedicated Node service lifecycle and shutdown |
 | `backend/src/startup.ts` | Configuration, deployment, and fork checks |
-| `backend/src/http.ts` | Service construction and HTTP dispatch |
+| `backend/src/http/` | Service construction, HTTP dispatch, per-route handlers and bounded body reads |
 | `backend/src/assets/` | Asset collection, normalization, loading, snapshots, registry, and history |
 | `backend/src/catalog/` | External catalog providers and catalog queries |
 | `backend/src/catalog/indexer/` | Blockchain event discovery and persistent indexing |
@@ -34,7 +34,7 @@ supports discovery and trading-route checks.
 Useful entry points, in reading order:
 
 1. [Service lifecycle](../../backend/src/main.ts)
-2. [HTTP dispatch](../../backend/src/http.ts)
+2. [HTTP dispatch](../../backend/src/http/server.ts)
 3. [Asset HTTP contract handling](../../backend/src/assets/http.ts)
 4. [Load v2 service](../../backend/src/assets/loadV2.ts)
 5. [Collection construction](../../backend/src/assets/configured.ts)

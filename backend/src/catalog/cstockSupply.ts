@@ -3,6 +3,7 @@ import { z } from "zod";
 import { err, hashSchema, none, ok, type BlockReference, type Result, type SourceWarning } from "@fusion/catalog-contracts";
 import {localRpc} from "../../../packages/fusion-read/src/runtimeConfig";
 import markets from "./cstockPools.json";
+import { readBounded } from "../http/body";
 
 const multicall = "0xcA11bde05977b3631167028862bE2a173976CA11";
 const abi = new Interface(["function aggregate3((address,bool,bytes)[]) returns ((bool,bytes)[])"]);
@@ -25,19 +26,9 @@ async function rpc(fetcher: typeof fetch, signal: AbortSignal, method: string, p
       signal, body: JSON.stringify({ id: 1, jsonrpc: "2.0", method, params }),
     });
     if (!response.ok || !response.body) return failure(response.status === 429 ? "SOURCE_RATE_LIMITED" : "SOURCE_UNAVAILABLE");
-    const chunks: Uint8Array[] = [];
-    let size = 0;
-    const reader = response.body.getReader();
-    try {
-      for (;;) {
-        const part = await reader.read();
-        if (part.done) break;
-        size += part.value.byteLength;
-        if (size > 512_000) return failure("SOURCE_INVALID_DATA");
-        chunks.push(part.value);
-      }
-    } finally { await reader.cancel(); }
-    const parsed = envelope.safeParse(JSON.parse(Buffer.concat(chunks).toString("utf8")));
+    const bytes = await readBounded(response.body, 512_000);
+    if (bytes.kind === "error") return failure("SOURCE_INVALID_DATA");
+    const parsed = envelope.safeParse(JSON.parse(bytes.value.toString("utf8")));
     if (!parsed.success || parsed.data.result == null) return failure("SOURCE_INVALID_DATA");
     return ok(parsed.data.result);
   } catch (e) {

@@ -20,14 +20,13 @@ export function readRpc(url: string, signal: AbortSignal): Rpc {
         await response.body?.cancel();
         return failure("RPC_UNAVAILABLE");
       }
+      // One byte budget is shared by every call of this simulation, including
+      // concurrent ones, so it is charged chunk by chunk rather than per body.
       const decoder = new TextDecoder();
       let body = "";
-      const reader = response.body.getReader();
-      while (true) {
-        const { done, value: bytes } = await reader.read();
-        if (done) break;
+      for await (const bytes of response.body) {
         remaining -= bytes.length;
-        if (remaining < 0) { await reader.cancel(); return failure("RESPONSE_LIMIT"); }
+        if (remaining < 0) return failure("RESPONSE_LIMIT");
         body += decoder.decode(bytes, { stream: true });
       }
       const raw: unknown = JSON.parse(body + decoder.decode());

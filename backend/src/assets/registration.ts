@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import { assetRowSchema, none, ok, some, type AssetRow, type ExecutionContext } from "@fusion/catalog-contracts";
-import { withinDeadline } from "./collection";
+import { withinDeadline } from "../deadline";
 import { missing, qualifyFreshness } from "./normalize";
 import type { FusionCollection, FusionRead } from "./fusion";
 import type { Registration, RegistrationPosition } from "./registry";
