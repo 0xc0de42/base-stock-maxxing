@@ -2,9 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { parseEnv } from "node:util";
-import { loadGatewayEnv } from "../../backend/src/config/env.js";
+import { loadBackendEnv, loadGatewayEnv } from "../../backend/src/config/env.js";
 import { splitFrontend } from "../../packages/fusion-read/src/splitConfig.js";
-import { runtimeConfig } from "../../packages/fusion-read/src/runtimeConfig.js";
 import { anvilSettings } from "../../scripts/demo/anvil-settings.cts";
 
 for (const mode of ["dev", "stage"]) {
@@ -25,7 +24,7 @@ for (const mode of ["dev", "stage"]) {
   test(mode + " role templates agree on origin and private RPC", () => {
     assert.equal(splitFrontend(web).kind, "ok");
     assert.equal(loadGatewayEnv(gateway).kind, "ok");
-    assert.equal(runtimeConfig("backend", backend).kind, "ok");
+    assert.equal(loadBackendEnv(backend).kind, "ok");
     assert.equal(anvilSettings(anvil).kind, "ok");
     assert.equal(web.PUBLIC_APP_ORIGIN, backend.FUSION_IDENTITY_ORIGIN);
     assert.equal(web.PUBLIC_APP_ORIGIN, gateway.PUBLIC_APP_ORIGIN);
@@ -59,7 +58,7 @@ for (const mode of ["dev", "stage"]) {
       loadGatewayEnv({ ...gateway, BACKEND_SERVICE_TOKEN: mode === "dev" ? "" : "x".repeat(40) }).kind,
       "error",
     );
-    assert.equal(runtimeConfig("backend", { ...backend, CATALOG_HOST: "0.0.0.0" }).kind, "error");
+    assert.equal(loadBackendEnv({ ...backend, CATALOG_HOST: "0.0.0.0" }).kind, "error");
     assert.equal(anvilSettings({ ...anvil, DEMO_ANVIL_HOST: "0.0.0.0" }).kind, "error");
     assert.equal(anvilSettings({ ...anvil, BASE_FORK_UPSTREAM_RPC_URL: "" }).kind, "error");
   });

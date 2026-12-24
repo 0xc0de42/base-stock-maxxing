@@ -77,18 +77,20 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { createServer } from "node:http";
-import { runtimeConfig } from "../../packages/fusion-read/src/runtimeConfig.js";
+import { frontendConfig } from "../../packages/fusion-read/src/runtimeConfig.js";
+import { loadBackendEnv } from "../../backend/src/config/env.js";
 import { preflight } from "../../backend/src/startup.js";
 
 const { BASE_FORK_UPSTREAM_RPC_URL: archive, ...fixture } = parseEnv(readFileSync(".env.example", "utf8"));
+const loaders = { backend: loadBackendEnv, frontend: frontendConfig };
 
 for (const role of ["backend", "frontend"] as const) {
   test(role + " rejects missing fields, malformed values and competing endpoints", () => {
-    const good = runtimeConfig(role, fixture);
+    const good = loaders[role](fixture);
     assert.equal(good.kind, "ok");
     for (const field of Object.keys(good.value)) {
       for (const invalid of [undefined, "", " "]) {
-        assert.equal(runtimeConfig(role, { ...fixture, [field]: invalid }).kind, "error", field);
+        assert.equal(loaders[role]({ ...fixture, [field]: invalid }).kind, "error", field);
       }
     }
     for (const RPC_URL of [
@@ -100,7 +102,7 @@ for (const role of ["backend", "frontend"] as const) {
       "http://localhost:8545",
       "http://127.0.0.1:0",
     ])
-      assert.equal(runtimeConfig(role, { ...fixture, RPC_URL }).kind, "error");
+      assert.equal(loaders[role]({ ...fixture, RPC_URL }).kind, "error");
     for (const key of [
       "BASE_RPC_URL",
       "LOCAL_BASE_RPC_URL",
@@ -108,7 +110,7 @@ for (const role of ["backend", "frontend"] as const) {
       "CLANKER_BASE_RPC_URL",
       "BASE_FORK_UPSTREAM_RPC_URL",
     ])
-      assert.equal(runtimeConfig(role, { ...fixture, [key]: archive }).kind, "error");
+      assert.equal(loaders[role]({ ...fixture, [key]: archive }).kind, "error");
   });
 }
 
@@ -219,12 +221,12 @@ test("historical fork supply preserves zero and omits failed subcalls", async ()
 });
 
 test("the backend parses an optional integer CATALOG_INDEX_FROM_BLOCK", () => {
-  const unset = runtimeConfig("backend", fixture);
-  assert.equal(unset.kind === "ok" && "CATALOG_PORT" in unset.value && unset.value.CATALOG_INDEX_FROM_BLOCK, undefined);
-  const set = runtimeConfig("backend", { ...fixture, CATALOG_INDEX_FROM_BLOCK: "66837943" });
-  assert.equal(set.kind === "ok" && "CATALOG_PORT" in set.value && set.value.CATALOG_INDEX_FROM_BLOCK, 66837943);
+  const unset = loadBackendEnv(fixture);
+  assert.equal(unset.kind === "ok" && unset.value.CATALOG_INDEX_FROM_BLOCK, undefined);
+  const set = loadBackendEnv({ ...fixture, CATALOG_INDEX_FROM_BLOCK: "66837943" });
+  assert.equal(set.kind === "ok" && set.value.CATALOG_INDEX_FROM_BLOCK, 66837943);
   for (const invalid of ["", " ", "-1", "1.5", "1e7", "0x3fbd8b7", "66837943 ", "9007199254740992"])
-    assert.deepEqual(runtimeConfig("backend", { ...fixture, CATALOG_INDEX_FROM_BLOCK: invalid }),
+    assert.deepEqual(loadBackendEnv({ ...fixture, CATALOG_INDEX_FROM_BLOCK: invalid }),
       { kind: "error", error: { code: "INVALID_SETTING", field: "CATALOG_INDEX_FROM_BLOCK" } }, invalid);
 });
 
@@ -239,16 +241,16 @@ test("enabled modes require their inputs and disabled modes reject conflicting s
     ["backend", { FUSION_LOCAL_ROUTE_REGISTRATION: "1" }],
     ["backend", { RPC_BATCH_STALL_MS: "-1" }],
   ] as const) {
-    assert.equal(runtimeConfig(role, { ...fixture, ...overrides }).kind, "error");
+    assert.equal(loaders[role]({ ...fixture, ...overrides }).kind, "error");
   }
-  assert.equal(runtimeConfig("backend", { ...fixture, RPC_BATCH_STALL_MS: "0" }).kind, "ok");
+  assert.equal(loadBackendEnv({ ...fixture, RPC_BATCH_STALL_MS: "0" }).kind, "ok");
   assert.equal(
-    runtimeConfig("backend", { ...fixture, CLANKER_INDEX_ENABLED: "1", CLANKER_INDEX_FILE: "/tmp/index" })
+    loadBackendEnv({ ...fixture, CLANKER_INDEX_ENABLED: "1", CLANKER_INDEX_FILE: "/tmp/index" })
       .kind,
     "ok",
   );
   assert.equal(
-    runtimeConfig("frontend", { ...fixture, METADATA_PUBLISHING: "1", PINATA_JWT: "test" }).kind,
+    frontendConfig({ ...fixture, METADATA_PUBLISHING: "1", PINATA_JWT: "test" }).kind,
     "ok",
   );
 });

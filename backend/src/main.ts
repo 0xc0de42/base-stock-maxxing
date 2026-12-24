@@ -1,16 +1,24 @@
 import { stageMaintenance } from "./catalog/maintenance";
+import { configErrorLine, loadBackendEnv } from "./config/env";
 import { identityHandler } from "./identity";
-import { configuredIndexStart, preflight, verifiedRuntime } from "./startup";
+import { configuredIndexStart, verifiedRuntime, verifyRuntime } from "./startup";
 
 async function start() {
-  const checked = await preflight("backend", process.env);
-  if (checked.kind === "error" || !("CATALOG_PORT" in checked.value)) {
-    console.error("catalog.start.failed", checked.kind === "error" ? checked.error : "INVALID_ROLE");
+  const loaded = loadBackendEnv(process.env);
+  if (loaded.kind === "error") {
+    console.error(configErrorLine(loaded.error));
     process.exitCode = 1;
     return;
   }
-  const { CATALOG_PORT: port, CATALOG_HOST: host, CATALOG_SHUTDOWN_TIMEOUT_MS: shutdownTimeout } = checked.value;
-  const initial = process.env.APP_ENV === undefined ? undefined : await verifiedRuntime(process.env);
+  const config = loaded.value;
+  const checked = await verifyRuntime(config);
+  if (checked.kind === "error") {
+    console.error("catalog.start.failed", checked.error);
+    process.exitCode = 1;
+    return;
+  }
+  const { CATALOG_PORT: port, CATALOG_HOST: host, CATALOG_SHUTDOWN_TIMEOUT_MS: shutdownTimeout } = config;
+  const initial = config.APP_ENV === undefined ? undefined : await verifiedRuntime(config);
   if (initial?.kind === "error") {
     console.error("catalog.start.failed", initial.error);
     process.exitCode = 1;
@@ -19,7 +27,7 @@ async function start() {
   const current =
     initial &&
     (async () => {
-      const observed = await verifiedRuntime(process.env);
+      const observed = await verifiedRuntime(config);
       if (observed.kind === "error") {
         console.warn("catalog.runtime.failed", observed.error);
         return undefined;
@@ -32,13 +40,13 @@ async function start() {
     });
   const { createCatalogServer } = await import("./http/server.js");
   const { startIndexedCatalog } = await import("./catalog/runtime.js");
-  const maintenance = process.env.APP_ENV === "stage" ? stageMaintenance() : undefined;
-  const index = await startIndexedCatalog(process.env, configuredIndexStart(checked.value), maintenance);
+  const maintenance = config.APP_ENV === "stage" ? stageMaintenance() : undefined;
+  const index = await startIndexedCatalog(process.env, configuredIndexStart(config), maintenance);
   const server = createCatalogServer({
     index,
-    ready: async () => (current ? !!(await current()) : (await preflight("backend", process.env)).kind === "ok"),
+    ready: async () => (current ? !!(await current()) : (await verifyRuntime(config)).kind === "ok"),
     runtime: current,
-    identity: current && identityHandler(checked.value.FUSION_IDENTITY_DIRECTORY, checked.value.FUSION_IDENTITY_ORIGIN),
+    identity: current && identityHandler(config.FUSION_IDENTITY_DIRECTORY, config.FUSION_IDENTITY_ORIGIN),
   });
   if (maintenance) server.prependListener("request", (_request, response) => maintenance.track(response));
   server.on("error", (error: Error) => {

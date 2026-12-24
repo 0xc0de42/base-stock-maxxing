@@ -1,13 +1,70 @@
 import { z } from "zod";
-import type { Result } from "@fusion/catalog-contracts";
+import { err, type Result } from "@fusion/catalog-contracts";
 import {
-  devSettings,
-  parseSplitSettings,
-  stageSettings,
-  type SplitConfigError,
-} from "../../../packages/fusion-read/src/splitConfig";
+  fileSetting,
+  flagSetting,
+  hostSetting,
+  integerSetting,
+  invalidSetting,
+  parseRoleSettings,
+  portSetting,
+  sharedSettings,
+  type ConfigError,
+} from "../../../packages/fusion-read/src/runtimeConfig";
+import { devSettings, parseSplitSettings, stageSettings } from "../../../packages/fusion-read/src/splitConfig";
 
-export type ConfigError = SplitConfigError;
+export type { ConfigError };
+
+/** Set by the split deployments only. */
+const deployment = z.enum(["dev", "stage"]).optional();
+const backend = sharedSettings
+  .extend({
+    APP_ENV: deployment,
+    CATALOG_HOST: hostSetting,
+    RPC_BATCH_MAX_COUNT: integerSetting(1, 1000),
+    RPC_BATCH_STALL_MS: integerSetting(0, 120000),
+    ROUTE_POLL_INTERVAL_MS: integerSetting(1, 120000),
+    CATALOG_SHUTDOWN_TIMEOUT_MS: integerSetting(1, 120000),
+    CATALOG_PORT: portSetting,
+    FUSION_VALUATION_INTERVAL_MS: integerSetting(15000, 120000),
+    FUSION_HISTORY_FILE: fileSetting,
+    FUSION_LOCAL_ROUTE_REGISTRATION: flagSetting,
+    CLANKER_INDEX_ENABLED: flagSetting,
+    // Optional lower bound of launch indexing. Startup checks it against the deployments and the pin.
+    CATALOG_INDEX_FROM_BLOCK: integerSetting(0, Number.MAX_SAFE_INTEGER).optional(),
+    CLANKER_INDEX_FILE: fileSetting.optional(),
+  })
+  // Indexing needs its file. Without indexing, neither the file nor route registration may be set.
+  .refine(
+    (config) =>
+      config.CLANKER_INDEX_ENABLED === "1"
+        ? config.CLANKER_INDEX_FILE !== undefined
+        : config.CLANKER_INDEX_FILE === undefined && config.FUSION_LOCAL_ROUTE_REGISTRATION === "0",
+    { path: ["CLANKER_INDEX_FILE"] },
+  );
+export type BackendEnv = z.infer<typeof backend>;
+
+/** A split deployment keeps the catalog on loopback and ties the identity origin to its environment. */
+const splitBackend = z
+  .looseObject({ APP_ENV: deployment, CATALOG_HOST: z.unknown(), FUSION_IDENTITY_ORIGIN: z.unknown() })
+  .refine((settings) => settings.APP_ENV === undefined || settings.CATALOG_HOST === "127.0.0.1", {
+    path: ["CATALOG_HOST"],
+  })
+  .refine(
+    (settings) => {
+      if (settings.APP_ENV === undefined) return true;
+      const origin = settings.FUSION_IDENTITY_ORIGIN;
+      const url = typeof origin === "string" ? URL.parse(origin) : null;
+      return settings.APP_ENV === "stage" ? url?.protocol === "https:" : url?.hostname === "127.0.0.1";
+    },
+    { path: ["FUSION_IDENTITY_ORIGIN"] },
+  );
+
+/** The backend's settings. The entry point calls this once and passes the result down. */
+export function loadBackendEnv(env: unknown): Result<BackendEnv, ConfigError> {
+  const split = splitBackend.safeParse(env);
+  return split.success ? parseRoleSettings(backend, env) : err(invalidSetting(split.error));
+}
 
 const gateway = z.discriminatedUnion("APP_ENV", [
   devSettings,

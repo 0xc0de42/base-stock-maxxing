@@ -7,6 +7,7 @@
     "asset-contracts.test",
     "asset-load-v2.test",
     "asset-load.test",
+    "backend-config.test",
     "backend.test",
     "basket-history.test",
     "bounded-io.test",
@@ -548,6 +549,48 @@
     {
       "file": "asset-load.test",
       "name": "trending preserves provider rank through buffering, search, refresh and replay",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "backend-config.test",
+      "name": "the backend loader checks a split deployment before the RPC endpoint",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "backend-config.test",
+      "name": "the backend loader keeps its stable codes and names the setting without its value",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "backend-config.test",
+      "name": "the backend loader reports every indexing conflict as CLANKER_INDEX_FILE",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "backend-config.test",
+      "name": "the backend loader returns the settings that startup used to read from the raw environment",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "backend-config.test",
+      "name": "the backend prints one config.invalid line and exits 1 before it listens",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "backend-config.test",
+      "name": "the frontend settings are checked against the publishing secret but leave it out",
       "nesting": 0,
       "skip": false,
       "todo": false

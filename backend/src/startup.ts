@@ -4,10 +4,13 @@ import { constants } from "node:fs";
 import { dirname } from "node:path";
 import { z } from "zod";
 import { err, none, ok, some, hashSchema, type Option, type Result } from "@fusion/catalog-contracts";
-import { runtimeConfig, type RuntimeConfig } from "../../packages/fusion-read/src/runtimeConfig";
+import { frontendConfig, type FrontendConfig } from "../../packages/fusion-read/src/runtimeConfig";
 import { verifyFork } from "../../packages/fusion-read/src/forkProbe";
 import { readDeploymentFiles } from "../../packages/fusion-read/src/deploymentFiles";
-import { parseBasePin } from "../../packages/fusion-read/src/baseFork";
+import { parseBasePin, type BasePin } from "../../packages/fusion-read/src/baseFork";
+import { loadBackendEnv, type BackendEnv } from "./config/env";
+
+type RoleConfig = BackendEnv | FrontendConfig;
 
 const evidence = z.object({
   receipts: z.array(z.object({ blockNumber: z.int(), blockHash: hashSchema })).optional(),
@@ -20,20 +23,19 @@ export function configuredIndexStart(config: { CATALOG_INDEX_FROM_BLOCK?: number
   return config.CATALOG_INDEX_FROM_BLOCK === undefined ? none() : some(config.CATALOG_INDEX_FROM_BLOCK);
 }
 
-async function inspectRuntime(role: "backend" | "frontend", env: NodeJS.ProcessEnv) {
-  const settings = runtimeConfig(role, env);
-  if (settings.kind === "error") return err(settings.error.code + " " + settings.error.field);
-  const config = settings.value;
+/** Verify the pin, the deployment files and the fork that the settings name. Health checks repeat this. */
+export async function verifyRuntime(config: RoleConfig): Promise<Result<{ pin: BasePin; raw: object }, string>> {
+  const backend = "CATALOG_PORT" in config ? config : undefined;
   try {
     const pin = parseBasePin(JSON.parse(await readFile(config.FUSION_BASE_FORK_FILE, "utf8")));
     if (pin.kind === "error") return pin;
-    if ("CATALOG_PORT" in config) {
+    if (backend) {
       // Loaded on the backend path only: the launch ABIs are not part of the frontend's startup.
       const { indexStartBlock } = await import("./catalog/indexer/startBlock.js");
-      const start = indexStartBlock(configuredIndexStart(config), pin.value.blockNumber);
+      const start = indexStartBlock(configuredIndexStart(backend), pin.value.blockNumber);
       if (start.kind === "error") return err(start.error.code + " CATALOG_INDEX_FROM_BLOCK");
     }
-    const files = await readDeploymentFiles(config.FUSION_DEPLOYMENT_FILE, env.FUSION_INDEX_DEPLOYMENT_FILE);
+    const files = await readDeploymentFiles(config.FUSION_DEPLOYMENT_FILE, config.FUSION_INDEX_DEPLOYMENT_FILE);
     if (files.kind === "error") return err(files.error.code);
     const raw = files.value;
     // Readers capture the verified pin at module initialization.
@@ -51,18 +53,18 @@ async function inspectRuntime(role: "backend" | "frontend", env: NodeJS.ProcessE
     });
     await access(
       config.FUSION_IDENTITY_DIRECTORY,
-      role === "frontend" || env.APP_ENV !== undefined ? constants.R_OK | constants.W_OK : constants.R_OK,
+      !backend || backend.APP_ENV !== undefined ? constants.R_OK | constants.W_OK : constants.R_OK,
     );
-    if ("FUSION_HISTORY_FILE" in config) await access(dirname(config.FUSION_HISTORY_FILE), constants.W_OK);
+    if (backend) await access(dirname(backend.FUSION_HISTORY_FILE), constants.W_OK);
     const verified = await verifyFork(
       config.RPC_URL,
       config.RPC_REQUEST_TIMEOUT_MS,
       pin.value,
       targets,
-      "CLANKER_INDEX_ENABLED" in config && config.CLANKER_INDEX_ENABLED === "1",
+      backend?.CLANKER_INDEX_ENABLED === "1",
     );
     if (verified.kind === "error") return verified;
-    return ok({ config, pin: pin.value, raw });
+    return ok({ pin: pin.value, raw });
   } catch (error) {
     if (error instanceof SyntaxError) return err("INVALID_CONFIGURATION_JSON");
     if (
@@ -75,16 +77,16 @@ async function inspectRuntime(role: "backend" | "frontend", env: NodeJS.ProcessE
   }
 }
 
-export async function preflight(
-  role: "backend" | "frontend",
-  env: NodeJS.ProcessEnv,
-): Promise<Result<RuntimeConfig, string>> {
-  const result = await inspectRuntime(role, env);
-  return result.kind === "error" ? result : ok(result.value.config);
+/** The launchers' check of one role's settings and fork before they start its process. */
+export async function preflight(role: "backend" | "frontend", env: unknown): Promise<Result<RoleConfig, string>> {
+  const settings = role === "backend" ? loadBackendEnv(env) : frontendConfig(env);
+  if (settings.kind === "error") return err(settings.error.code + " " + settings.error.field);
+  const verified = await verifyRuntime(settings.value);
+  return verified.kind === "error" ? verified : settings;
 }
 
-export async function verifiedRuntime(env: NodeJS.ProcessEnv) {
-  const result = await inspectRuntime("backend", env);
+export async function verifiedRuntime(config: BackendEnv) {
+  const result = await verifyRuntime(config);
   if (result.kind === "error") return result;
   return publicRuntime(result.value.pin, result.value.raw);
 }

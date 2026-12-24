@@ -23,7 +23,8 @@ are `dev:backend`, `build:backend`, `start:backend`, `typecheck:backend`, and
 are installed through the existing root setup, with no separate backend install.
 Set `CATALOG_PORT` and `CATALOG_HOST` explicitly as described in the [fork runtime guide](FORK-RUNTIME.md). Ports must differ from
 the frontend and fork ports. Standalone backend commands receive exported environment
-variables; the root workflow also loads the root `.env`.
+variables; the root workflow also loads the root `.env`. `main.ts` checks its settings with
+`loadBackendEnv` in `backend/src/config/env.ts` before it opens a file or contacts the fork.
 
 Compose adds a separate `backend` service sharing the existing Anvil network namespace.
 It reads the demo manifest and metadata from read-only mounts. The optional
