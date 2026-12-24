@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import stocks from "../../../backend/src/catalog/cstockPools.json";
 import { demoPortfolio } from "../../../frontend/src/fusion/live/demoPopulation";
 import { activity } from "../curated/collection";
 import type { Basket, Pick, Recipe } from "../curated/recipes";
 import { dependencies } from "../curated/stages";
+import { originalStocks } from "../original-stocks";
 import { indexedSlot, showcase } from "../showcase";
 import type { Portfolio } from "./graph";
 
@@ -15,7 +15,7 @@ function original(index: number, count: number): Basket {
   const symbolOf = (slot: number) => demoPortfolio(slot, count, "").form.symbol;
   const planned = showcase.baskets.at(index)?.picks.map(([symbol, weight]) => ({ symbol, weight })) ??
     indexedSlot(index, count).form.picks.map(pick => {
-      const stock = stocks.pools.find(pool => pool.address.toLowerCase() === pick.asset.toLowerCase());
+      const stock = originalStocks.find(pool => pool.address.toLowerCase() === pick.asset.toLowerCase());
       assert(stock, "Unknown stock in original slot " + index);
       return { symbol: stock.symbol, weight: pick.weight };
     });
@@ -23,7 +23,7 @@ function original(index: number, count: number): Basket {
   const picks = planned.map(({ symbol, weight }): Pick => {
     const bps = Number(weight) * 100;
     if (symbol === "AX1") return { kind: "clanker", key: symbol, bps };
-    if (stocks.pools.some(pool => pool.symbol === symbol)) return { kind: "stock", key: symbol, bps };
+    if (originalStocks.some(pool => pool.symbol === symbol)) return { kind: "stock", key: symbol, bps };
     assert(earlier.has(symbol), "Unknown asset " + symbol + " in original slot " + index);
     return { kind: "child", key: symbol, bps };
   });

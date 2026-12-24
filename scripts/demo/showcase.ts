@@ -5,6 +5,7 @@ import { ROUTE_TUPLE } from "../../packages/fusion-read/src/indexAbi";
 import { demoPortfolio } from "../../frontend/src/fusion/live/demoPopulation";
 import { asAddress } from "../../frontend/src/fusion/live/units";
 import type { Address } from "../../frontend/src/fusion/live/types";
+import { originalStocks } from "./original-stocks";
 
 // Task 2's AX1 direct USDC route. The executor rechecks provenance and both
 // directions against the actual pinned fork before accepting the registration.
@@ -58,13 +59,13 @@ export function indexedSlot(index: number, history: number, children?: ReadonlyM
     slot.form.name = basket.name;
     slot.form.picks = basket.picks.map(([symbol, weight]) => {
       const address = symbol === "AX1" ? ax1.token : children.get(symbol) ??
-        stocks.pools.find(pool => pool.symbol === symbol)?.address;
+        originalStocks.find(pool => pool.symbol === symbol)?.address;
       if (!address) throw new Error(`${basket.name} blocked: missing confirmed ${symbol}.`);
       return { asset: asAddress(address), weight };
     });
   } else {
     slot.form.picks = slot.form.picks.map((pick, offset) => ({
-      ...pick, asset: asAddress(stocks.pools[(index + offset) % stocks.pools.length].address),
+      ...pick, asset: asAddress(originalStocks[(index + offset) % originalStocks.length].address),
     }));
   }
   return slot;

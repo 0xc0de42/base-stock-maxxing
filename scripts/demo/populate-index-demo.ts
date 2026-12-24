@@ -9,7 +9,6 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { Contract, Interface, JsonRpcProvider, type JsonRpcSigner, formatUnits, parseUnits } from "ethers";
 import { baseFork } from "../../packages/fusion-read/src/baseFork";
 const fork = baseFork();
-import stocks from "../../backend/src/catalog/cstockPools.json";
 import { VAULT_FEE_DEFAULTS, vaultFeeInput, VAULT_FIRST_PURCHASE } from "../../frontend/src/fusion/index/vaultFees";
 import { IndexClient } from "../../frontend/src/fusion/index/client";
 import { SeedClient, seedForkMetadata, seedWallet, verifySeedReceipt } from "./seed-client";
@@ -23,6 +22,7 @@ import { demoPortfolio } from "../../frontend/src/fusion/live/demoPopulation";
 import { demoIndexDeployment } from "../../frontend/src/fusion/live/demoConfiguration";
 import { asAddress, hashValue } from "../../frontend/src/fusion/live/units";
 import { createHash } from "node:crypto";
+import { originalStocks } from "./original-stocks";
 import { indexedSlot, showcase, recovery } from "./showcase";
 import { verifyLaunch, launchReview } from "./launch-evidence";
 import type { Address } from "../../frontend/src/fusion/live/types";
@@ -142,7 +142,7 @@ export async function populateIndexDemo(
     const identity = hashValue({
       scenario: mixed ? showcase : indexed ? "indexed-stocks-v1" : "deposit-index-v1",
       ...(mixed && fees && { fees: fees.value }),
-      ...(indexed && { stocks: stocks.pools, purchase }),
+      ...(indexed && { stocks: originalStocks, purchase }),
       manifest,
       history: options.history,
       creatorAddress,
@@ -209,9 +209,9 @@ export async function populateIndexDemo(
     const routes = new Map<string, string>();
     if (!existing) {
       if (mixed) {
-        for (const pool of stocks.pools) routes.set(pool.address.toLowerCase(), pool.symbol);
+        for (const pool of originalStocks) routes.set(pool.address.toLowerCase(), pool.symbol);
       } else {
-        for (let i = 0; i < (indexed ? stocks.pools.length : 6); i++) {
+        for (let i = 0; i < (indexed ? originalStocks.length : 6); i++) {
           const form = portfolio(i).form;
           for (const pick of form.picks) routes.set(pick.asset.toLowerCase(), form.name);
         }

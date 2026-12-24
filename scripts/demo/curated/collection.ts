@@ -1,13 +1,13 @@
 import { err, ok, type Result } from "@fusion/catalog-contracts";
-import stocks from "../../../backend/src/catalog/cstockPools.json";
 import { asAddress } from "../../../frontend/src/fusion/live/units";
 import type { Address } from "../../../frontend/src/fusion/live/types";
 import { clanker, creators, recipes, type Basket, type Pick, type Recipe } from "./recipes";
 import { curatedIdentity, type Naming } from "../batch/naming";
+import { originalStocks } from "../original-stocks";
 
 export function asset(pick: Pick, children: ReadonlyMap<string, Address>) {
   switch (pick.kind) {
-    case "stock": return stocks.pools.find(pool => pool.symbol === pick.key)?.address;
+    case "stock": return originalStocks.find(pool => pool.symbol === pick.key)?.address;
     case "clanker": return clanker[pick.key];
     case "child": return children.get(pick.key);
   }

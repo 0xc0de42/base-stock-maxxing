@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { Interface, type JsonRpcProvider } from "ethers";
 import { z } from "zod";
-import stocks from "../../../backend/src/catalog/cstockPools.json";
 import { INDEX_ERC20_ABI } from "../../../packages/fusion-read/src/indexAbi";
 import { VAULT_EXECUTION_ABI } from "../../../packages/fusion-read/src/vaultRoutes";
 import type { Address, BlockRef, TokenMeta } from "../../../frontend/src/fusion/live/types";
 import { asAddress } from "../../../frontend/src/fusion/live/units";
+import { originalStocks } from "../original-stocks";
 import { waves } from "./batches";
 
 const multi = "0xcA11bde05977b3631167028862bE2a173976CA11";
@@ -14,12 +14,12 @@ const token = new Interface(INDEX_ERC20_ABI);
 const executor = new Interface(VAULT_EXECUTION_ABI);
 export type Stock = { token: TokenMeta; pool: Address };
 
-// Only the fixed stock catalog is cached for the lifetime of a seed client.
+// Only the demo's fixed stocks are cached for the lifetime of a seed client.
 // The executor sets these pools at deployment. Never cache prices across heads.
 export async function readStocks(rpc: JsonRpcProvider, target: Address, block: BlockRef, width: number) {
   const result = new Map<Address, Stock>();
   const pools = new Set<string>();
-  for (const group of waves(stocks.pools, width, () => [])) {
+  for (const group of waves(originalStocks, width, () => [])) {
     const calls = group.flatMap(({ address }) => [
       ...["name", "symbol", "decimals"].map(method => [address, false, token.encodeFunctionData(method)]),
       ...["assetKind", "stockPool"].map(method => [target, false, executor.encodeFunctionData(method, [address])]),
