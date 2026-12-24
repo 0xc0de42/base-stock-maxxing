@@ -73,6 +73,141 @@
       "symbol": "TSLAc",
       "address": "0xb2000000000000000000001e800a7f5189430cD0",
       "pool": "0x7A33000372f3F028f074182CCb9d16cBEEfBF920"
+    },
+    {
+      "symbol": "AAOIc",
+      "address": "0xb200000000000000000000cf36D05963A3E2205c",
+      "pool": "0xfb35D41801893197b5A4d477D0Bf6737D2AD6106"
+    },
+    {
+      "symbol": "ADBEc",
+      "address": "0xB20000000000000000000034533Ed3961f222Cd4",
+      "pool": "0x80997E422e1d03f8d41Fe831A306df674128050d"
+    },
+    {
+      "symbol": "AVGOc",
+      "address": "0xB200000000000000000000Fc737aeA6196aB5a4c",
+      "pool": "0x086A1447D0851F0aeA9D09D6c547fEC8E97be413"
+    },
+    {
+      "symbol": "BEc",
+      "address": "0xb20000000000000000000016f9dfe862feBA122b",
+      "pool": "0xDe2BfE5409aD9e825cdB3562A06EDaFb9d753DFc"
+    },
+    {
+      "symbol": "BRK.Bc",
+      "address": "0xb20000000000000000000024170488e788CBbCb4",
+      "pool": "0xBc5682De77d729397739982a577b7963eF2f6556"
+    },
+    {
+      "symbol": "CRCLc",
+      "address": "0xB20000000000000000000019f6E7C675b73C2e4D",
+      "pool": "0x294666AD6a415E8C33Af801225c04079BB4f1133"
+    },
+    {
+      "symbol": "CRWVc",
+      "address": "0xB200000000000000000000F111184A74720787E6",
+      "pool": "0x4D942B4239e0894E5a80ca2b3944e3467F4Ee464"
+    },
+    {
+      "symbol": "GMEc",
+      "address": "0xb2000000000000000000007790ed6E48e06eD935",
+      "pool": "0xe1199A8B3cC490e2538AdBD24c4853f78Cbcaa07"
+    },
+    {
+      "symbol": "HIMSc",
+      "address": "0xB20000000000000000000043a599976181Bcf336",
+      "pool": "0x41D7793FAa4Ca181B6f021423fF3F9015C00b2ff"
+    },
+    {
+      "symbol": "HOODc",
+      "address": "0xb2000000000000000000006F944897540579D3f2",
+      "pool": "0x25B45fF27bd03dAfa0C0bf458762FFD0911fA9de"
+    },
+    {
+      "symbol": "INTCc",
+      "address": "0xB2000000000000000000004AFF16039bA04bdFBc",
+      "pool": "0x3D384288fA79B51De882B06B617aB7989CcAd4f3"
+    },
+    {
+      "symbol": "IQQc",
+      "address": "0xB20000000000000000000054E32549296d805CB2",
+      "pool": "0x6A8D692Bbb4f5985cc22DCB6d2Ba0a6a50f555D9"
+    },
+    {
+      "symbol": "IVVc",
+      "address": "0xb200000000000000000000EdD89A22DAA6Fc7810",
+      "pool": "0xFFB4a6e8705b25DcB593B4AC1756B8fd3A558aa9"
+    },
+    {
+      "symbol": "KOc",
+      "address": "0xb200000000000000000000ffef181DB6dC5ed6A3",
+      "pool": "0x59C7a81E752fCa11b89E29Fa98E56A6f2eAD5fb3"
+    },
+    {
+      "symbol": "LITEc",
+      "address": "0xB200000000000000000000eDA6C2c6F11E0F838f",
+      "pool": "0x16B8228cD097865d8F5A534B95e42e17D84551b0"
+    },
+    {
+      "symbol": "LLYc",
+      "address": "0xB200000000000000000000f1a0F91e34892E4718",
+      "pool": "0x2b7ee4623ec6AfbC1e587b2668c0ED8F3ff44949"
+    },
+    {
+      "symbol": "MCDc",
+      "address": "0xb200000000000000000000d2f4cf2f7DEBB244BB",
+      "pool": "0x743f16eE460aB7401321e7F35c3FD187Eff7d711"
+    },
+    {
+      "symbol": "MRNAc",
+      "address": "0xB200000000000000000000e215e9B76ecBA02468",
+      "pool": "0x4ae3780242F43ef63C471Fb8c2E9D30ec5fd5821"
+    },
+    {
+      "symbol": "MRVLc",
+      "address": "0xB200000000000000000000eC3c4c7395Cc609813",
+      "pool": "0x611ab290422d534D9595b01e648911fefA963137"
+    },
+    {
+      "symbol": "NFLXc",
+      "address": "0xb20000000000000000000058B8c947e44011dFE6",
+      "pool": "0x67Ba8dBeDC6D7f93f0F5967Aa2420715f1edC756"
+    },
+    {
+      "symbol": "NOWc",
+      "address": "0xB20000000000000000000082Cd2C7801305808Df",
+      "pool": "0xe2935CD42271a31afDeDAEebc1e491214202E6b0"
+    },
+    {
+      "symbol": "ORCLc",
+      "address": "0xb200000000000000000000347AFbA223D7B6b63C",
+      "pool": "0x62B5452E80E50B047dcF6dd3Fb6a1D266C678eB5"
+    },
+    {
+      "symbol": "SNOWc",
+      "address": "0xB2000000000000000000004AcDC9A922FCfBCc7f",
+      "pool": "0x20812d6c78D972EeA8DF85319eC721DB1e67B31F"
+    },
+    {
+      "symbol": "SOXXc",
+      "address": "0xb200000000000000000000eFd976D1442314Ec82",
+      "pool": "0x17A2011DCDF730F1577CcC8665558041dCac42Ee"
+    },
+    {
+      "symbol": "TTWOc",
+      "address": "0xB200000000000000000000f720C26062Bc3067Da",
+      "pool": "0x18907cAE5a9c7b45F85c5d2e1F7508C27c134f83"
+    },
+    {
+      "symbol": "UBERc",
+      "address": "0xb200000000000000000000cAE20cb1446462e24c",
+      "pool": "0x10658504d00D3D65610c0FD72a81B6926109117A"
+    },
+    {
+      "symbol": "WDCc",
+      "address": "0xb2000000000000000000008fde21a1F5c69FeC0b",
+      "pool": "0x8468bFD8A3c5bB04C44dabF3329D7902F340B12b"
     }
   ]
 }

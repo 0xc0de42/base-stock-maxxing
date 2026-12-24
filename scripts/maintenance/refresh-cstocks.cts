@@ -1,5 +1,6 @@
 import { selectCStocks } from "../../backend/src/catalog/cstockPools";
 import { cacheCStockIcons } from "./cstock-icons.cts";
+import { fetchStockListing } from "./stock-listing.cts";
 import { randomUUID } from "node:crypto";
 import { rename, rm, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
@@ -93,8 +94,13 @@ export async function fetchCStocks(fetcher: typeof fetch = fetch): Promise<Resul
 }
 
 async function main() {
-  const directory = await fetchCStocks();
-  const result = directory.kind === "ok" ? selectCStocks(directory.value) : directory;
+  const [directory, listing] = await Promise.all([fetchCStocks(), fetchStockListing()]);
+  if (listing.kind === "error") {
+    console.error("Kept existing cStocks snapshot", listing.error.code);
+    process.exitCode = 1;
+    return;
+  }
+  const result = directory.kind === "ok" ? selectCStocks(directory.value, listing.value) : directory;
   if (result.kind === "error") {
     console.error("Kept existing cStocks snapshot", result.error.code);
     process.exitCode = 1;
@@ -102,6 +108,7 @@ async function main() {
   }
   const icons = await cacheCStockIcons(result.value.tokens);
   await replaceJson(resolve(__dirname, "../../frontend/config/cstock-icons.json"), icons);
+  await replaceJson(resolve(__dirname, "../../backend/src/catalog/cstockListing.json"), listing.value);
   await replaceJson(resolve(__dirname, "../../backend/src/catalog/cstocks.json"), result.value);
   console.log("Coinbase cStocks", result.value.count, "total,", result.value.issuedCount, "issued. Review the diff before building.");
 }

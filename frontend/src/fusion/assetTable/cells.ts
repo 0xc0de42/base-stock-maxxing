@@ -284,13 +284,13 @@ export function staleNotice(ui: CellUi, rows: readonly AssetRow[], nowMs: number
 
 /** Display source for a schema-validated image: https, relative demo images or inline raster data.
  * Plain http is not loaded on the secure page. */
-const cStockIcons = new Set(bundledIcons);
+const cStockIcons = new Map(Object.entries(bundledIcons));
 export function rowImage(row: AssetRow): string | undefined {
   if (row.metadata.image.kind === "none") return undefined;
   const src = row.metadata.image.value;
   if (row.classification === "stock-token" && row.provenance.includes("stocks")) {
-    const hash = /^https:\/\/metadata\.coinbase\.com\/equity_icons\/([a-f0-9]{64})\.png$/.exec(src)?.[1];
-    if (hash && cStockIcons.has(hash)) return `/cstocks/${hash}.png`;
+    const hash = cStockIcons.get(row.identity.address.toLowerCase());
+    if (hash) return `/cstocks/${hash}.png`;
   }
   return src.startsWith("https://") || src.startsWith("/demo-images/") || src.startsWith("data:image/") ? src : undefined;
 }
