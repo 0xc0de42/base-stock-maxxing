@@ -70,14 +70,49 @@ Some policies remain fixed in code. These include collection cache and retention
 |---|---|---|
 | `npm run demo:smoke` | Three end-to-end scenarios in an isolated fresh project | Runs the normal transaction client through approval, creation, purchase and receipt tracking. Checks the saved fork after restart. |
 | `FORK_MODE=fresh npm run demo:preset` | Full demo with `DEMO_HISTORY=96`, `DEMO_LIVE_COUNT=0` and `DEMO_CURATED=1` | Seeds all 96 originals and 36 curated portfolios through local V6 contract calls. Checks the original cohort before adding curated portfolios, then verifies both cohorts after restart. |
-| `npm run demo:preset -- batch` | One release-tagged batch appended to the running preset, tagged with the checked-out commit (clean tree required) | No reset and no Anvil restart. Verifies the existing deployment, tops up the demo wallets, then seeds 96 originals and 36 curated portfolios as `D<sha4><serial>` named `… · r<sha7>`. Journal in `/demo/batches/<sha>/`; a rerun resumes. Staging runs the same job after each master release. Writes `/demo/batches/<sha>/manifest.json` (partial if the batch stops early). |
+| `npm run demo:preset -- batch` | One release-tagged batch appended to the running preset, tagged with the checked-out commit (clean tree required) | No reset and no Anvil restart. Verifies the existing deployment, tops up the demo wallets, checks the collection's Clanker tokens, then seeds 96 originals and 36 curated portfolios as `D<sha4><serial>` named `… · r<sha7>`. Journal in `/demo/batches/<sha>/`; a rerun resumes. Staging runs the same job after each master release. Writes `/demo/batches/<sha>/manifest.json` (partial if the batch stops early). |
 | `npm run demo:preset -- batches [<sha> <sha>]` | Read-only list of the batch manifests on the preset's chain volume, or two batches side by side | Counts by check status, gas, fee and spend totals (unknown values are counted, never zero-filled), and per-serial check differences. SHAs may be unique prefixes of at least seven hex digits. |
 
 The smoke scenarios are Chipmakers (NVDAc and AMDc), Base and Big Tech (AAPLc and AX1) and Tech Basket of Baskets (shares of both confirmed portfolios). This exercises the client programmatically. It does not drive a browser wallet. The full run includes these same three portfolios in the 96 original slots, so it needs no prior smoke data.
 
+The bot decides everything it can from its arguments and environment in `scripts/demo/populate-request.ts`, before it contacts the app or the chain. Direct population seeds history only, so `--seed` without `--live-count 0` stops there. A unit test passes the batch driver's real arguments through the same function.
+
 The direct runner requires the local Anvil fork on chain 31337. Bootstrap funds the demo accounts before deployment. Before each cohort starts, the runner checks that each participating wallet has enough USDC for its remaining spending caps, a positive ETH balance for gas and no pending nonce. A failed check stops that cohort.
 
 Fast V6 creation uses exact-output prices and skips the separate basket purchase, deposit and exit preview. Wallet launches and smoke tests retain the preview. Nested and shared-liquidity trades retain child settlement and ordered execution checks. The runner checks the account, allowance and spending cap, estimates gas and simulates the actual transaction calldata. It submits only at the reviewed head and records the transaction hash before checking its receipt. Curated launches keep their existing creators, artwork, purchases and sales.
+
+### Release batch steps
+
+A release batch runs one step at a time under `scripts/demo/batch/driver.ts` and journals each finished phase in `batch.json`.
+
+1. Reserve the batch at the current head and top up the demo wallets.
+2. Run the curated `preflight`: Clanker routes, wallets, artwork and identities. It runs before any launch, because its funding check needs only the topped-up wallets. A failure stops the batch with `BATCH_CLANKER_PREFLIGHT_FAILED` in phase `funded`. By then the batch has written only the top-up and any route registrations.
+3. Seed the 96 originals. A failure is `BATCH_ORIGINALS_FAILED`.
+4. Seed the 36 curated portfolios. A failure is `BATCH_CURATED_FAILED`. A run that starts at this step repeats the preflight first, because the evidence is valid only for the Anvil instance that produced it. A started curated journal continues with `add`, which checks every route itself.
+
+### Retrying an interrupted step
+
+Within one run, the batch starts an interrupted originals or curated step again, with at most three attempts per step. It waits 5 seconds before the second attempt and 10 before the third. Each attempt continues from the step's journal: it checks the receipts first and launches only what is missing. The preflight isn't retried.
+
+A runner exits with status 75 when a new attempt can succeed. `scripts/demo/batch/interruption.ts` holds the list: connection failures and timeouts, a quote service that didn't answer, and a head that moved because someone else used the fork. A runner killed by the system also counts. Every other failure is final and ends the batch at once. That includes a receipt that contradicts the journal, a transaction whose hash was never recorded, and a refused trade.
+
+Before each retry the batch checks the fork. If its start block is no longer canonical, it reports `BATCH_FORK_CHANGED`. If Anvil restarted since the step began, it stops with the step's own code, because the latest blocks may be lost. A stopped batch doesn't retry. A new run for the same commit gets three new attempts.
+
+### Stopping a run, and its locks
+
+Three lock files keep a second writer off the fork: `batches/active.lock` (the batch), `batches/<sha>/runner.lock` (its curated runner) and `runner.lock` in the population directory (the originals, and the curated runner of a fresh preset). `scripts/demo/run-lock.ts` owns all three.
+
+On SIGTERM or SIGINT, the batch passes SIGTERM to the running child, waits for it, removes the locks and reports `BATCH_INTERRUPTED`. A runner finishes and journals the block it has in flight, and starts no other. The originals' last read-only verification pass can't be cut short, so a stop during it may end in SIGKILL.
+
+SIGKILL leaves the files behind. Each run is a new container on a shared volume, so the process number in a lock file proves nothing. While a run holds a lock, a helper process also holds a kernel lock (`flock`) on the file's directory. The kernel drops it when the owner is gone, and every container on the host sees it. The batch's children share its lock, so it lasts until the last of them ends.
+
+| Lock file | Kernel lock | Next run |
+|---|---|---|
+| Any | Held | Refuses. The batch reports `BATCH_ALREADY_ACTIVE`. |
+| Written under a kernel lock | Free | Recovers the lock, logs that it did, and continues from the journal. |
+| Written by an earlier version, unreadable, or written where `flock` is missing | Free | Refuses. The batch reports `BATCH_LOCK_UNPROVEN`. |
+
+For the last case, confirm that no runner is working on the volume, then remove the file. `flock` comes with util-linux, which the Debian image includes. Without it (macOS, for example) the lock files still exclude other runs, but a forced stop always needs that manual step. The volume must be local to one host.
 
 ### Fast seed stages
 
@@ -93,7 +128,7 @@ The seed client reuses complete market reads for the same head, vault, account a
 
 Each stage fills blocks up to `DEMO_RPC_READ_CONCURRENCY`. Disjoint stock routes can share a block. Nested recipes reserve all their child pools. Clanker paths share a conservative lock because intermediate liquidity may overlap. If the sum of gas limits exceeds the block limit, submit the longest reviewed prefix that fits and reprice the suffix at the next head. An individually oversized call stops the group before submission.
 
-The runner requires an idle, automining Anvil fork with no other writers. It prepares calls concurrently, checks the head again, pauses automining and submits per-wallet nonce sequences concurrently across wallets. Each intent and returned hash goes to disk before the next submission from that wallet. Trade blocks retain the reviewed timestamp because fees can change with time. Approval blocks advance by one second. After mining one block the runner restores automining, checks the block membership and reconciles the aggregate wallet change and each receipt's transfers. Immediate verification reuses the parent block, mined transactions and settlement transfer logs within one batch. Recovery and post-restart verification fetch fresh evidence. Any discrepancy stops population. No submission is automatically retried.
+The runner requires an idle, automining Anvil fork with no other writers. It prepares calls concurrently, checks the head again, pauses automining and submits per-wallet nonce sequences concurrently across wallets. Each intent and returned hash goes to disk before the next submission from that wallet. Trade blocks retain the reviewed timestamp because fees can change with time. Approval blocks advance by one second. After mining one block the runner restores automining, checks the block membership and reconciles the aggregate wallet change and each receipt's transfers. Immediate verification reuses the parent block, mined transactions and settlement transfer logs within one batch. Recovery and post-restart verification fetch fresh evidence. Any discrepancy stops population. No submission is automatically retried. A release batch may start an [interrupted step](#retrying-an-interrupted-step) again, and that step reads its journal before it submits anything new.
 
 ### Reusable snapshots
 

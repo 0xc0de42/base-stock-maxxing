@@ -5,9 +5,8 @@ import {
   readFileSync,
   writeFileSync,
 } from "node:fs";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { parseArgs } from "node:util";
 import { JsonRpcProvider, type JsonRpcSigner } from "ethers";
 import { baseFork } from "../../packages/fusion-read/src/baseFork";
 const fork = baseFork();
@@ -15,10 +14,7 @@ import { integer as setting } from "./settings.cts";
 import { populateIndexDemo } from "./populate-index-demo";
 import { demoIndexDeployment } from "../../frontend/src/fusion/live/demoConfiguration";
 import { LiveBackend } from "../../frontend/src/fusion/live/backend";
-import {
-  defaultHistorySize,
-  demoPortfolio,
-} from "../../frontend/src/fusion/live/demoPopulation";
+import { demoPortfolio } from "../../frontend/src/fusion/live/demoPopulation";
 import { executeDemoPortfolio } from "../../frontend/src/fusion/live/demoExecution";
 import { loadDeployment } from "../../frontend/src/fusion/live/server/config";
 import { asAddress, hashValue } from "../../frontend/src/fusion/live/units";
@@ -27,43 +23,10 @@ import {
   clankerVenue,
 } from "../../frontend/src/fusion/live/venues/clanker";
 import type { VenueAdapter } from "../../frontend/src/fusion/live/types";
-import { batchEndpoint } from "./batch/endpoints";
 import { describeAppConfigError, networkCause, readAppConfig } from "./batch/app-config";
-import { releaseNaming } from "./batch/naming";
+import { failureExit } from "./batch/interruption";
+import { populateRequest } from "./populate-request";
 
-const { values } = parseArgs({
-  options: {
-    run: { type: "boolean" },
-    seed: { type: "boolean" },
-    history: { type: "string" },
-    "live-count": { type: "string" },
-    "metadata-uri": { type: "string" },
-    images: { type: "string" },
-    state: { type: "string" },
-    batch: { type: "string" },
-    since: { type: "string" },
-    help: { type: "boolean" },
-  },
-});
-
-function integer(value: string, min: number, max: number): number {
-  const n = Number(value);
-  if (!/^\d+$/.test(value) || !Number.isSafeInteger(n) || n < min || n > max)
-    throw new Error(
-      `Expected an integer from ${min} to ${max}, received ${value}.`,
-    );
-  return n;
-}
-function loopback(value: string): URL {
-  const url = new URL(value);
-  if (
-    url.protocol !== "http:" ||
-    !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname) ||
-    url.href !== url.origin + "/"
-  )
-    throw new Error("Use a bare loopback HTTP origin.");
-  return url;
-}
 function record(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
@@ -85,7 +48,9 @@ function saveNew(file: string, value: object) {
 }
 
 async function main() {
-  if (values.help) {
+  const request = populateRequest(process.argv.slice(2), process.env);
+  if (request.kind === "error") throw new Error(request.error.detail);
+  if (request.value.kind === "help") {
     console.log(
       "Preview: npm run demo:populate [-- --history 96]\n" +
         "Run: add --run --state ABSOLUTE_DIR (native-only deployments also require --metadata-uri HTTPS_OR_IPFS_URI)\n" +
@@ -95,17 +60,8 @@ async function main() {
     );
     return;
   }
-  const history = integer(
-    values.history ?? String(defaultHistorySize),
-    2,
-    1000,
-  );
-  const live =
-    values["live-count"] === undefined
-      ? Infinity
-      : integer(values["live-count"], 0, 1_000_000);
-  const uri = values["metadata-uri"] ?? "";
-  if (!values.run) {
+  if (request.value.kind === "preview") {
+    const { history, uri } = request.value;
     for (let i = 0; i <= history; i++) {
       const { phase, form, buyUsdcRaw } = demoPortfolio(i, history, uri);
       console.log(
@@ -118,21 +74,9 @@ async function main() {
     }
     return;
   }
-  if (!values.state) throw new Error("--run requires --state.");
-  const dir = resolve(values.state);
-  if (!process.env.FRONTEND_URL || !process.env.RPC_URL) throw new Error("Missing demo URLs");
-  // A release batch appends tagged launches to an existing fork through a validated app endpoint.
-  const endpoint = values.batch === undefined ? undefined : batchEndpoint(process.env);
-  if (endpoint?.kind === "error") throw new Error(endpoint.error);
-  const batch = values.batch === undefined ? undefined : releaseNaming(values.batch, history);
-  if (batch?.kind === "error") throw new Error(batch.error);
-  if ((values.batch === undefined) !== (values.since === undefined) || (batch && !values.seed))
-    throw new Error("A batch requires --seed, --batch SHA and --since BLOCK.");
-  const split = process.env.APP_ENV === "dev" && process.env.FRONTEND_URL === "http://frontend:3000";
-  const origin = endpoint ? endpoint.value.origin : split ? new URL("http://frontend:3000") : loopback(process.env.FRONTEND_URL);
-  const rpcUrl = loopback(process.env.RPC_URL);
+  const { workflow, state: dir, history, live, uri, images, origin, rpcUrl, remoteWallet, batch } = request.value;
   const read = await readAppConfig(origin);
-  if (read.kind === "error") throw new Error(describeAppConfigError(origin, read.error));
+  if (read.kind === "error") throw Object.assign(new Error(describeAppConfigError(origin, read.error)), { code: read.error.code });
   const response = read.value;
   const config = response.body;
   if (
@@ -141,9 +85,9 @@ async function main() {
     config.configured === true &&
     demoIndexDeployment(config)
   ) {
-    if (split || endpoint) {
+    if (remoteWallet !== undefined) {
       const file = process.env.FUSION_DEPLOYMENT_FILE;
-      if (!file || config.localWalletRpc !== (endpoint ? endpoint.value.wallet : "http://127.0.0.1:8546"))
+      if (!file || config.localWalletRpc !== remoteWallet)
         throw new Error("Unexpected split wallet configuration.");
       const { parseIndexDeployment } = await import("../../packages/fusion-read/src/indexDeployment.js");
       const local = parseIndexDeployment(readRecord(file));
@@ -151,19 +95,18 @@ async function main() {
       if (hashValue(local) !== hashValue(remote)) throw new Error("Split deployment mismatch.");
     }
     await populateIndexDemo(config, origin, rpcUrl, {
-      workflow: values.seed ? "seed" : "e2e",
+      workflow,
       readConcurrency: setting(process.env.DEMO_RPC_READ_CONCURRENCY, "DEMO_RPC_READ_CONCURRENCY", 1, 16),
       batchStallMs: setting(process.env.RPC_BATCH_STALL_MS, "RPC_BATCH_STALL_MS", 0, 120000),
-      state: values.state,
+      state: dir,
       history,
       live,
-      images: values.images,
-      ...(batch && endpoint && { batch: { naming: batch.value, since: integer(values.since ?? "", 0, Number.MAX_SAFE_INTEGER),
-        walletRpc: endpoint.value.wallet } }),
+      images,
+      batch,
     });
     return;
   }
-  if (values.seed) throw new Error("Fast population requires the local V6 deployment.");
+  if (workflow === "seed") throw new Error("Fast population requires the local V6 deployment.");
   if (!/^(ipfs|https):\/\/[^\s]+$/.test(uri) || uri.length > 2040)
     throw new Error("Native demo requires a finalized --metadata-uri.");
   const manifest = await loadDeployment();
@@ -395,5 +338,5 @@ async function main() {
 main().catch((error: unknown) => {
   // A bare "fetch failed" hides its cause; add a stable label without the request URL.
   console.error(error instanceof Error ? `${error.message} (${networkCause(error)})` : error);
-  process.exitCode = 1;
+  process.exitCode = failureExit(error);
 });

@@ -6,7 +6,6 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import { spawn } from "node:child_process";
 import { Contract, JsonRpcProvider } from "ethers";
 import { ensureAx1, recovery, showcase } from "./showcase";
 import { record } from "./records.cts";
@@ -27,6 +26,8 @@ const { fund, fundAdditionalWallets, verifyFunding, validateAccounts, prepareAcc
   path.join(repo, "scripts/demo/funding.cts"),
 );
 import { runBatch } from "./batch/driver";
+import { runStep } from "./batch/step";
+import { stopOnSignal } from "./run-lock";
 import { recordManifest } from "./batch/manifest-io";
 
 // `--batch <sha>` appends a release batch to this verified, already bootstrapped fork.
@@ -46,26 +47,14 @@ function save(file: string, value: unknown) {
   renameSync(file + ".tmp", file);
 }
 async function run(file: string, args: string[]) {
-  await new Promise<void>((resolve, reject) => {
-    const child = spawn(process.execPath, [file, ...args], {
-      stdio: "inherit",
-    });
-    const stop = () => child.kill("SIGTERM");
-    process.once("SIGTERM", stop);
-    process.once("SIGINT", stop);
-    child.once("error", reject);
-    child.once("exit", (code) => {
-      process.off("SIGTERM", stop);
-      process.off("SIGINT", stop);
-      code === 0
-        ? resolve()
-        : reject(
-            new Error(
-              `${file} did not complete. Inspect /demo/bootstrap.pending.json before recovery.`,
-            ),
-          );
-    });
-  });
+  const stop = stopOnSignal();
+  try {
+    const result = await runStep(file, args, { signal: stop.signal });
+    if (result.kind === "error")
+      throw new Error(`${file} did not complete. Inspect /demo/bootstrap.pending.json before recovery.`);
+  } finally {
+    stop.dispose();
+  }
 }
 async function verify(provider: JsonRpcProvider, raw: unknown) {
   const manifest = parseIndexDeployment(raw);
@@ -191,7 +180,7 @@ async function main() {
           throw new Error("Unexpected curated bundle.");
         const outcome = await runBatch({ provider, root: directory, sha: batchSha, originals: settings.history,
           images: process.env.DEMO_IMAGES === "none" ? undefined : path.join(repo, "frontend/config/demo-images.json"),
-          curatedBundle: curated, run, topUp: topUpDemoWallets, now: () => new Date(),
+          curatedBundle: curated, run: runStep, retryDelayMs: 5_000, topUp: topUpDemoWallets, now: () => new Date(),
           manifest: stop => recordManifest(provider, directory, batchSha, stop, new Date()) });
         // The release coordinator reads only this final line.
         console.log(JSON.stringify(outcome));

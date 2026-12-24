@@ -3,14 +3,17 @@
   "files": [
     "app-config.test",
     "batch-manifest.test",
+    "batch-startup.test",
     "batches.test",
     "curated.test",
     "environment.test",
     "funding.test",
     "graph.test",
+    "interruption.test",
     "persistence.test",
     "preset-provider.test",
     "release-batch.test",
+    "run-lock.test",
     "settings.test",
     "showcase.test",
     "v6-fixture.test"
@@ -87,6 +90,34 @@
       "todo": false
     },
     {
+      "file": "batch-startup.test",
+      "name": "direct population refuses live launches before it contacts anything",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "batch-startup.test",
+      "name": "the bot accepts the arguments the local batch driver starts it with",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "batch-startup.test",
+      "name": "the bot accepts the arguments the staging batch driver starts it with",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "batch-startup.test",
+      "name": "the bot rejects incomplete batches, unknown flags and non-loopback endpoints",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
       "file": "batches.test",
       "name": "a failed read drains running work and blocks later stages",
       "nesting": 0,
@@ -130,6 +161,13 @@
     },
     {
       "file": "batches.test",
+      "name": "only a moved head leaves a block worth another attempt",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "batches.test",
       "name": "trade blocks keep the reviewed timestamp and reconcile the entire wallet debit",
       "nesting": 0,
       "skip": false,
@@ -159,6 +197,13 @@
     {
       "file": "curated.test",
       "name": "a second approval requires evidence that another purchase consumed the first",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "curated.test",
+      "name": "a stopped curated run opens no new block but can still finish the one in flight",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -325,6 +370,27 @@
       "todo": false
     },
     {
+      "file": "interruption.test",
+      "name": "a changed fork, a contradicted journal and a refused trade are final",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "interruption.test",
+      "name": "a step reports how its runner ended",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "interruption.test",
+      "name": "connection failures are interruptions, including those behind another error",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
       "file": "persistence.test",
       "name": "funding verification rejects unsupported reports, changed assets, accounts and initial allocations",
       "nesting": 0,
@@ -376,6 +442,34 @@
     {
       "file": "release-batch.test",
       "name": "a batch stops when its start block is no longer canonical",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "release-batch.test",
+      "name": "a failed Clanker token check stops the batch after the top-up, before the bot starts",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "release-batch.test",
+      "name": "a second batch is refused while one runs, and an unproven lock has its own code",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "release-batch.test",
+      "name": "a stopped batch starts nothing more, removes its lock and resumes in the next run",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "release-batch.test",
+      "name": "an interrupted step continues from its journal, at most three attempts, and never on a changed fork",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -446,6 +540,48 @@
     {
       "file": "release-batch.test",
       "name": "top-up restores only deficits and never withdraws",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "run-lock.test",
+      "name": "a live owner keeps its lock, and a killed owner's lock is recovered",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "run-lock.test",
+      "name": "a lock whose owner cannot be proven gone is refused and left untouched",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "run-lock.test",
+      "name": "a run that loses its kernel lock is told to stop",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "run-lock.test",
+      "name": "SIGTERM reaches the child, and the lock is removed only after the child ends",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "run-lock.test",
+      "name": "the lock outlives a killed owner while its child can still write",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "run-lock.test",
+      "name": "without flock the lock still excludes other runs, but is never recovered",
       "nesting": 0,
       "skip": false,
       "todo": false

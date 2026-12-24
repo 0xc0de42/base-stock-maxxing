@@ -86,6 +86,7 @@ export async function routes(ctx: Runtime, origin: URL, width: number, mode: "pl
   });
   // Registrations share one verifier nonce. Refresh each digest before a write.
   for (const [key, token] of entries) {
+    rpc.stop?.throwIfAborted();
     let digest = mode === "add" ? hashSchema.parse(await contract.routeDigest(token)) : digests.get(key);
     assert(digest && digest === digests.get(key), "Route changed during preflight");
     if (mode !== "add") {
