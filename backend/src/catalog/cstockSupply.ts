@@ -10,6 +10,7 @@ import {
   type SourceWarning,
 } from "@fusion/catalog-contracts";
 import { localRpc } from "../../../packages/fusion-read/src/runtimeConfig";
+import { ANVIL_CHAIN_ID } from "../config/constants";
 import type { RpcRequestSettings } from "../config/env";
 import markets from "./cstockPools.json";
 import { readBounded } from "../http/body";
@@ -79,7 +80,11 @@ export async function readStockSupply(
   try {
     if (typeof response.value !== "string") return failure("SOURCE_INVALID_DATA");
     const [entries] = abi.decodeFunctionResult("aggregate3", response.value);
-    if (entries.length !== markets.pools.length + 1 || !entries[0][0] || BigInt(entries[0][1]) !== 31337n)
+    if (
+      entries.length !== markets.pools.length + 1 ||
+      !entries[0][0] ||
+      BigInt(entries[0][1]) !== BigInt(ANVIL_CHAIN_ID)
+    )
       return failure("SOURCE_INVALID_DATA");
     const raw = new Map<string, string>();
     for (const [i, pool] of markets.pools.entries()) {

@@ -22,6 +22,7 @@ import { createLaunchHints } from "./launchHints";
 import { createImageReader, type ImageRead } from "./images";
 import { missing } from "./normalize";
 import type { NativeDeployment } from "./deployment";
+import { BASE_CHAIN_ID } from "../config/constants";
 const address = (value: unknown): Address => {
   if (typeof value !== "string" || !isAddress(value)) throw new Error("Invalid RPC address");
   return value as Address;
@@ -124,7 +125,7 @@ export function projectNative(
             supply: {
               raw: String(input.totalSupply),
               decimals: 18,
-              currency: { chainId: 8453, address: input.address },
+              currency: { chainId: BASE_CHAIN_ID, address: input.address },
             },
             block: { number: String(input.block.number), hash: input.block.hash },
           },
@@ -175,12 +176,12 @@ export function createNativeFusionReader(
         at = { blockTag: block.number };
       const deploymentId = manifest.contracts.factory.toLowerCase();
       const execution: ExecutionContext =
-        manifest.chainId === 8453
+        manifest.chainId === BASE_CHAIN_ID
           ? { kind: "source-chain" }
           : {
               kind: "fork",
               chainId: manifest.chainId,
-              sourceChainId: 8453,
+              sourceChainId: BASE_CHAIN_ID,
               instanceId: `${deploymentId}:${origin.hash}`.slice(0, 128),
               forkBlock: { number: String(origin.number), hash: origin.hash },
             };
@@ -226,7 +227,7 @@ export function createNativeFusionReader(
         !same(manager, expectedManager) ||
         !same(executorManager, expectedManager) ||
         !same(custodyManager, expectedManager) ||
-        (manifest.chainId === 8453 && !same(manager, BASE_POOL_MANAGER)) ||
+        (manifest.chainId === BASE_CHAIN_ID && !same(manager, BASE_POOL_MANAGER)) ||
         venue !== encodeBytes32String("CLANKER_V5")
       )
         return err({ code: "RPC_INVALID_DATA" });

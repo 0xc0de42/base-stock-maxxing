@@ -4,6 +4,7 @@ import { withinDeadline } from "../deadline";
 import { missing, qualifyFreshness } from "./normalize";
 import type { FusionCollection, FusionRead } from "./fusion";
 import type { Registration, RegistrationPosition } from "./registry";
+import { BASE_CHAIN_ID } from "../config/constants";
 
 export const VALUATION_INTERVAL_MS = 60_000;
 export const VALUATION_RETENTION_MS = 300_000;
@@ -51,7 +52,7 @@ export function createIdentityReader<T>(deploymentId: string) {
           try {
             const info = await verify(entry.value);
             const row = assetRowSchema.safeParse({
-              identity: { address: info.address, chainId: 8453 },
+              identity: { address: info.address, chainId: BASE_CHAIN_ID },
               execution,
               classification: "fusion-portfolio",
               metadata: {

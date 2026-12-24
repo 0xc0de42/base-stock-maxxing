@@ -3,6 +3,7 @@ import { addressSchema, none, ok, some, type Option, type Result, type RouteStat
 import type { BlockRef } from "../../../../packages/fusion-read/src/types";
 import type { ClankerLaunch, ClankerReader, IndexError } from "../indexer/contract";
 import { approvedRoutes, type ApprovedRoutes } from "./approvedRoutes";
+import { BASE_CHAIN_ID } from "../../config/constants";
 
 export interface RouteCandidates {
   block: Option<Pick<BlockRef, "number" | "hash">>;
@@ -135,7 +136,7 @@ export function startRouteSweep(
         exact.delete(token);
         visible.delete(token);
         const launch = indexed.get(token);
-        if (launch && launch.chainId === 8453 && launch.blockNumber <= reads.forkBlock) return launch;
+        if (launch && launch.chainId === BASE_CHAIN_ID && launch.blockNumber <= reads.forkBlock) return launch;
       }
     }
     if (!page.length) {
@@ -149,7 +150,7 @@ export function startRouteSweep(
     }
     while (page.length) {
       const launch = page.shift();
-      if (launch && launch.chainId === 8453 && launch.blockNumber <= reads.forkBlock && due(launch.token))
+      if (launch && launch.chainId === BASE_CHAIN_ID && launch.blockNumber <= reads.forkBlock && due(launch.token))
         return launch;
     }
   }
@@ -231,7 +232,7 @@ export function startRouteSweep(
   async function probeMatches(matches: ClankerLaunch[], block: BlockRef, deadline: number) {
     for (const launch of matches) {
       if (Date.now() >= deadline || stopped || reads.busy() || head?.hash !== block.hash) return;
-      if (launch.chainId !== 8453 || launch.blockNumber > reads.forkBlock) continue;
+      if (launch.chainId !== BASE_CHAIN_ID || launch.blockNumber > reads.forkBlock) continue;
       const key = block.hash + launch.token;
       const active = foreground.get(key);
       if (active) {

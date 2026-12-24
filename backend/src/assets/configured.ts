@@ -1,6 +1,7 @@
 import { pinnedBlock, matchesStrategyInstance, isStrategyEndpoint } from "./indexedFork";
 import { err, hashSchema, ok, type ExecutionContext } from "@fusion/catalog-contracts";
 import { createProviderReader } from "../catalog/providers";
+import { ANVIL_CHAIN_ID, BASE_CHAIN_ID } from "../config/constants";
 import type { BackendEnv } from "../config/env";
 import { createAssetCollection, REGISTRY_TTL_MS, type CollectionRead } from "./collection";
 import { withinDeadline } from "../deadline";
@@ -52,7 +53,7 @@ export function forkScopedCollection(
       const execution: ExecutionContext = {
         kind: "fork",
         chainId: deployment.chainId,
-        sourceChainId: 8453,
+        sourceChainId: BASE_CHAIN_ID,
         instanceId: deployment.deploymentId + ":" + origin.hash,
         forkBlock: origin.sourceBlock ?? { number: String(origin.number), hash: origin.hash },
       };
@@ -68,7 +69,7 @@ export function forkScopedCollection(
     }));
   }
   return async (scope, sources, addresses, allowMissingClanker, registry) => {
-    if (scope.chainId !== 8453 || scope.deploymentId !== deployment.deploymentId)
+    if (scope.chainId !== BASE_CHAIN_ID || scope.deploymentId !== deployment.deploymentId)
       return err({ code: "UNSUPPORTED_DEPLOYMENT" });
     const instance = await ensureCurrent();
     if (!instance) return err(assetsUnavailable(sources ?? ["fusion", "clanker", "stocks"]));
@@ -80,7 +81,7 @@ export function forkScopedCollection(
 /** One non-overlapping warm read per active deployment. User reads share the
  * underlying collection's in-flight source promise. Timer reads never renew the lease. */
 export function activeRegistry(read: CollectionRead, deploymentId: string, now = Date.now): CollectionRead {
-  const scope = { chainId: 8453, deploymentId };
+  const scope = { chainId: BASE_CHAIN_ID, deploymentId };
   let activeUntil = 0;
   let scheduled = false;
   function schedule() {
@@ -126,7 +127,7 @@ function configuredReader(
     deploymentId = manifest.contracts.factory.toLowerCase();
   // The local node serializes requests with wallet submissions and valuation batches.
   const { RPC_URL: endpoint, RPC_REQUEST_TIMEOUT_MS: timeoutMs, FUSION_VALUATION_INTERVAL_MS: intervalMs } = config;
-  if (!localRpc(endpoint) || manifest.chainId !== 31337 || (strategy && !isStrategyEndpoint(endpoint, config)))
+  if (!localRpc(endpoint) || manifest.chainId !== ANVIL_CHAIN_ID || (strategy && !isStrategyEndpoint(endpoint, config)))
     return async () => err({ code: "UNSUPPORTED_DEPLOYMENT" });
   const images = createImageReader({
     chainId: manifest.chainId,
@@ -208,7 +209,7 @@ function configuredReader(
         {
           requiresRouteProbe,
           deploymentId,
-          chainId: 8453,
+          chainId: BASE_CHAIN_ID,
           execution,
           validateFusion,
           approvedClanker,
@@ -261,7 +262,7 @@ export function createConfiguredCollection(config: BackendEnv, pin: BasePin): Co
   let initialize: ReturnType<typeof loadReadDeployments> | undefined;
   const readers = new Map<string, CollectionRead>();
   return async (scope, sources, addresses, allowMissingClanker, registry) => {
-    if (scope.chainId !== 8453) return err({ code: "UNSUPPORTED_DEPLOYMENT" });
+    if (scope.chainId !== BASE_CHAIN_ID) return err({ code: "UNSUPPORTED_DEPLOYMENT" });
     let read = readers.get(scope.deploymentId);
     if (!read) {
       const pending = (initialize ??= loadReadDeployments(config, pin));

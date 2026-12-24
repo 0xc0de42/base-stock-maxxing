@@ -1,6 +1,7 @@
 import { getAddress, isAddress, ZeroAddress } from "ethers";
 import { z } from "zod";
 import { addressSchema, nonnegativeDecimalSchema } from "@fusion/catalog-contracts";
+import { BASE_CHAIN_ID } from "../config/constants";
 
 export const COINBASE_STOCKS = "https://api.coinbase.com/v1/tokenized-stocks";
 const identifier = z.string().regex(/^[A-Z0-9]{12}$/);
@@ -32,7 +33,7 @@ export const issuedAtSnapshot = (stock: CStock) => stock.totalSupply !== undefin
 export const cStockManifestSchema = z
   .strictObject({
     schemaVersion: z.literal(1),
-    chainId: z.literal(8453),
+    chainId: z.literal(BASE_CHAIN_ID),
     issuer: z.literal("Coinbase"),
     source: z.literal(COINBASE_STOCKS),
     fetchedAt: z.iso.datetime().refine((value) => Date.parse(value) >= 0),

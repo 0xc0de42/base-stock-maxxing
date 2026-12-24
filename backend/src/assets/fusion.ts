@@ -1,4 +1,5 @@
 import { integer, linkParents, scale, sum, usdc, valueVault, type Fraction, type VaultSpot } from "./spotBacking";
+import { BASE_CHAIN_ID } from "../config/constants";
 import type { BackendEnv } from "../config/env";
 import { withinTimeout } from "../deadline";
 import { pinnedBlock } from "./indexedFork";
@@ -116,7 +117,7 @@ export function projectFusion(input: {
   const complete = backing.valued === backing.total;
   const available = <T>(value: T) => ({ status: "available" as const, value, context });
   return assetRowSchema.parse({
-    identity: { chainId: 8453, address: input.address },
+    identity: { chainId: BASE_CHAIN_ID, address: input.address },
     execution: input.execution,
     classification: "fusion-portfolio",
     metadata: {
@@ -153,7 +154,7 @@ export function projectFusion(input: {
             amount,
             currency: "USDC",
             basis: "share-supply",
-            supply: { raw: String(supply), decimals: 18, currency: { chainId: 8453, address: input.address } },
+            supply: { raw: String(supply), decimals: 18, currency: { chainId: BASE_CHAIN_ID, address: input.address } },
             block: ref,
           })
         : missing("incomplete-valuation"),
@@ -243,12 +244,12 @@ export function createFusionReader(
       ]);
       if (!origin?.hash || (indexed && pinned?.hash !== pin.blockHash)) return err({ code: "RPC_INVALID_DATA" });
       const execution: ExecutionContext =
-        manifest.chainId === 8453
+        manifest.chainId === BASE_CHAIN_ID
           ? { kind: "source-chain" }
           : {
               kind: "fork",
               chainId: manifest.chainId,
-              sourceChainId: 8453,
+              sourceChainId: BASE_CHAIN_ID,
               instanceId: `${deploymentId}:${origin.hash}`.slice(0, 128),
               forkBlock: indexed ? pinnedBlock(pin) : { number: String(origin.number), hash: origin.hash },
             };

@@ -2,6 +2,7 @@ import { nestedActionSchema } from "@fusion/catalog-contracts";
 import { createNestedCatalogService } from "../assets/nestedCatalog";
 import { loadReadDeployments } from "../assets/deployment";
 import { isStrategyEndpoint } from "../assets/indexedFork";
+import { ANVIL_CHAIN_ID } from "../config/constants";
 import type { BackendEnv } from "../config/env";
 import type { BasePin } from "../../../packages/fusion-read/src/baseFork";
 import { createSimulator } from "./simulation";
@@ -36,7 +37,7 @@ export function createNestedHandler(config: BackendEnv, pin: BasePin) {
     if (
       selected?.kind !== "deposit" ||
       selected.manifest.executionVersion !== 6 ||
-      selected.manifest.chainId !== 31337 ||
+      selected.manifest.chainId !== ANVIL_CHAIN_ID ||
       selected.manifest.routePolicyVersion !== 1
     )
       return unavailable;

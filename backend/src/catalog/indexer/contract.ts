@@ -1,8 +1,9 @@
 import type { Option, PairType, Result } from "@fusion/catalog-contracts";
 import type { ClankerVersion } from "../../../../packages/catalog-domain/src/clanker-deployments";
+import { BASE_CHAIN_ID } from "../../config/constants";
 
 export interface ClankerLaunch {
-  chainId: 8453;
+  chainId: typeof BASE_CHAIN_ID;
   token: string;
   factory: string;
   version: ClankerVersion;

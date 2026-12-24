@@ -6,6 +6,7 @@ import { INDEX_ERC20_ABI, INDEX_FACTORY_ABI } from "../../../packages/fusion-rea
 import { verifyStrategyWiring } from "../../../packages/fusion-read/src/strategyWiring";
 import type { DepositDeployment } from "./deployment";
 import { missing } from "./normalize";
+import { ANVIL_CHAIN_ID, BASE_CHAIN_ID } from "../config/constants";
 
 const reviewed = new Set([...localV3Markets, ...localV4Markets].map(([, address]) => address.toLowerCase()));
 const v5Factory = BASE_CLANKER_DEPLOYMENTS.find((entry) => entry.version === "v5")?.factory;
@@ -58,12 +59,13 @@ export function approvedVaultClankerAssets(
       selected.map(async (asset) => {
         const kind: unknown = await router.assetKind(asset, at);
         if (kind === 3n) {
-          if (execution.kind !== "fork" || execution.chainId !== 31337 || !reviewed.has(asset)) return undefined;
+          if (execution.kind !== "fork" || execution.chainId !== ANVIL_CHAIN_ID || !reviewed.has(asset))
+            return undefined;
         } else if (kind !== 2n || (await native.isLaunchToken(asset, at)) !== true) return undefined;
         const token = new Contract(asset, INDEX_ERC20_ABI, provider);
         const [name, symbol] = await Promise.all([token.name(at), token.symbol(at)]);
         return assetRowSchema.parse({
-          identity: { chainId: 8453, address: asset },
+          identity: { chainId: BASE_CHAIN_ID, address: asset },
           execution,
           classification: "token",
           provenance: ["clanker"],

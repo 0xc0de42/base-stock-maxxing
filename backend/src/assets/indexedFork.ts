@@ -2,6 +2,7 @@ import { hashSchema } from "@fusion/catalog-contracts";
 import type { JsonRpcProvider } from "ethers";
 import { z } from "zod";
 import type { BasePin } from "../../../packages/fusion-read/src/baseFork";
+import { ANVIL_CHAIN_ID } from "../config/constants";
 import type { BackendEnv } from "../config/env";
 
 /** The pin as a block reference. The Base snapshot predates the local vault deployment. Its hash and number
@@ -22,7 +23,7 @@ export function isStrategyEndpoint(
     (preset && /^http:\/\/127\.0\.0\.1:[0-9]+\/?$/.test(endpoint))
   );
 }
-const metadata = z.object({ chainId: z.literal(31337), instanceId: hashSchema });
+const metadata = z.object({ chainId: z.literal(ANVIL_CHAIN_ID), instanceId: hashSchema });
 export async function matchesStrategyInstance(provider: JsonRpcProvider, instance?: string): Promise<boolean> {
   if (instance === undefined) return true;
   const response: unknown = await provider.send("anvil_metadata", []);

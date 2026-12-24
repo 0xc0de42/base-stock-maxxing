@@ -29,6 +29,7 @@ import { BASE_POOL_MANAGER, multiply, poolIdOf, type SpotRatio } from "../../../
 import type { Address, BlockRef, ExecutionRoute, PoolKey } from "../../../../packages/fusion-read/src/types";
 import { vaultMarketRatio } from "../../../../packages/fusion-read/src/vaultRoutes";
 import type { ClankerLaunch } from "../indexer/contract";
+import { ANVIL_CHAIN_ID, BASE_CHAIN_ID } from "../../config/constants";
 
 type Failure = Exclude<RouteStatus, { status: "ready" }>;
 type Discovery<T> = Result<T, Failure>;
@@ -238,7 +239,7 @@ export async function discoverRoute(
   block: BlockRef,
 ): Promise<Discovery<Registration>> {
   if (
-    launch.chainId !== 8453 ||
+    launch.chainId !== BASE_CHAIN_ID ||
     !isAddress(launch.token) ||
     !BASE_CLANKER_DEPLOYMENTS.some((d) => d.version === launch.version && sameAddress(d.factory, launch.factory))
   )
@@ -247,7 +248,7 @@ export async function discoverRoute(
   if (token === BASE_USDC || token === BASKET_WETH || token === ZeroAddress) return unsupported;
   if (launch.blockNumber > block.number) return unavailable("NOT_ON_FORK");
   try {
-    if ((await provider.getNetwork()).chainId !== 31337n) return unavailable("WRONG_DEPLOYMENT");
+    if ((await provider.getNetwork()).chainId !== BigInt(ANVIL_CHAIN_ID)) return unavailable("WRONG_DEPLOYMENT");
     if ((await provider.getBlock(block.number))?.hash !== block.hash) return replaced;
     if ((await provider.getCode(token, block.number)) === "0x") return unavailable("NOT_ON_FORK");
     const decimals: unknown = await new Contract(token, ["function decimals() view returns(uint8)"], provider).decimals(

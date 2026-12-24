@@ -2,6 +2,7 @@ import { open } from "node:fs/promises";
 import { join } from "node:path";
 import { assetImageSchema, parseIdentityOrigin, none, some, type Option } from "@fusion/catalog-contracts";
 import { setBounded } from "../boundedMap";
+import { ANVIL_CHAIN_ID } from "../config/constants";
 const INLINE_LIMIT = 256 * 1024,
   LOCAL_LIMIT = 5 * 1024 * 1024;
 export interface ImageContext {
@@ -19,7 +20,7 @@ function imageFromMetadata(input: unknown, chainId: number): Option<string> {
     image = `https://ipfs.io/ipfs/${path}`;
   }
   const parsed = assetImageSchema.safeParse(image);
-  if (!parsed.success || (parsed.data.startsWith("/") && chainId !== 31337)) return none();
+  if (!parsed.success || (parsed.data.startsWith("/") && chainId !== ANVIL_CHAIN_ID)) return none();
   return some(parsed.data);
 }
 function parseMetadata(json: string, chainId: number): Option<string> {
@@ -44,7 +45,8 @@ export function createImageReader(context: ImageContext, now: () => number = Dat
         return none();
       }
     }
-    if (context.chainId !== 31337 || identityOrigin.kind === "error" || !context.identityDirectory) return none();
+    if (context.chainId !== ANVIL_CHAIN_ID || identityOrigin.kind === "error" || !context.identityDirectory)
+      return none();
     let hash: string;
     try {
       const url = new URL(uri);

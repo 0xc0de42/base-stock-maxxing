@@ -8,6 +8,7 @@ import { parseBasePin, type BasePin } from "../../../packages/fusion-read/src/ba
 import { z } from "zod";
 import { addressSchema, err, hashSchema, ok, type Result } from "@fusion/catalog-contracts";
 import { ZeroAddress, ZeroHash } from "ethers";
+import { ANVIL_CHAIN_ID, BASE_CHAIN_ID } from "../config/constants";
 import type { BackendEnv } from "../config/env";
 // addressSchema validates the hexadecimal shape before narrowing the domain type.
 const nonzero = addressSchema.refine((value) => value !== ZeroAddress).transform((value) => value as `0x${string}`);
@@ -79,7 +80,7 @@ export async function loadDepositDeployment(
 export const nativeDeploymentSchema = z.object({
   schemaVersion: z.literal(1).optional(),
   venue: z.literal("clanker"),
-  chainId: z.union([z.literal(8453), z.literal(31337)]),
+  chainId: z.union([z.literal(BASE_CHAIN_ID), z.literal(ANVIL_CHAIN_ID)]),
   settlementToken: nonzero.refine((value) => value.toLowerCase() === "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913"),
   executionVersion: z.literal(2).optional(),
   maxSupply: z

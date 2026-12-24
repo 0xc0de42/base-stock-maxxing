@@ -7,6 +7,7 @@ import { accountTrades } from "./basketTrades";
 import { readWindows, type Mark, type HistorySource } from "./basketJournal";
 import { missing } from "./normalize";
 import { scale, usdc, type Fraction } from "./spotBacking";
+import { ANVIL_CHAIN_ID } from "../config/constants";
 
 const method = "stored-route-spot-backing";
 function nav(mark: Mark): Fraction | undefined {
@@ -190,9 +191,9 @@ export async function projectBasketHistory(
   provider: JsonRpcProvider,
   file: string,
 ): Promise<FusionCollection> {
-  if (manifest.executionVersion !== 6 || manifest.chainId !== 31337) return collection;
+  if (manifest.executionVersion !== 6 || manifest.chainId !== ANVIL_CHAIN_ID) return collection;
   const deployments = depositFactories(manifest);
-  const identity = z.object({ chainId: z.literal(31337), instanceId: hashSchema });
+  const identity = z.object({ chainId: z.literal(ANVIL_CHAIN_ID), instanceId: hashSchema });
   try {
     const before = identity.safeParse(await provider.send("anvil_metadata", []));
     if (!before.success || (manifest.instance && before.data.instanceId !== manifest.instance)) return collection;

@@ -22,6 +22,7 @@ import type { FusionRead, FusionReadError, FusionCollection } from "./fusion";
 import type { RegistrationPositions } from "./registry";
 import { unavailableSource } from "./sourceHealth";
 import { withinDeadline } from "../deadline";
+import { BASE_CHAIN_ID } from "../config/constants";
 export interface AssetCollection {
   requiresRouteProbe?: boolean;
   approvedClankerAddresses?: string[];
@@ -36,7 +37,7 @@ export interface AssetCollection {
 }
 export interface CollectionDeployment {
   deploymentId: string;
-  chainId: 8453;
+  chainId: typeof BASE_CHAIN_ID;
   execution: ExecutionContext;
   fusion: FusionRead;
   fusionFreshnessMs?: number;

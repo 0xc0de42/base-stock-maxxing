@@ -3,11 +3,12 @@ import { z } from "zod";
 import { addressSchema, err, ok, type Result } from "@fusion/catalog-contracts";
 import pins from "./cstockPools.json";
 import { cStockManifestSchema, issuedAtSnapshot } from "./cstockManifest";
+import { BASE_CHAIN_ID } from "../config/constants";
 
 const address = addressSchema.refine((a) => isAddress(a) && a !== ZeroAddress).transform((a) => getAddress(a));
 const poolFile = z
   .strictObject({
-    chainId: z.literal(8453),
+    chainId: z.literal(BASE_CHAIN_ID),
     factory: z.literal("0x9CB220581b91b0C83223012FE69688b92aD07a76"),
     usdc: z.literal("0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"),
     tickSpacing: z.literal(10),

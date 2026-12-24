@@ -7,6 +7,7 @@ import {
 } from "../../../../packages/catalog-domain/src/clanker-deployments";
 import type { ClankerLaunch, IndexResult } from "./contract";
 import { pairTypeOf } from "./pair";
+import { BASE_CHAIN_ID } from "../../config/constants";
 
 const v1 =
   "TokenCreated(address token,uint256 positionId,address,uint256,string name,string symbol,uint256,address,string)";
@@ -107,7 +108,7 @@ export function decodeClankerLaunch(input: unknown): IndexResult<ClankerLaunch> 
       paired = values.get("paired");
     if (typeof token !== "string" || token === ZeroAddress) return err({ code: "MALFORMED_EVENT" });
     return ok({
-      chainId: 8453,
+      chainId: BASE_CHAIN_ID,
       version: deployment.version,
       factory: deployment.factory,
       token: token.toLowerCase(),

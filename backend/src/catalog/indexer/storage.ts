@@ -24,6 +24,7 @@ import type {
 } from "./contract";
 import { deployments, earliestDeploymentBlock } from "./events";
 import { routePassSchema, routePassStore } from "./routePasses";
+import { BASE_CHAIN_ID } from "../../config/constants";
 
 const pairColumn = "pairType TEXT CHECK(pairType IN ('USDC','WETH','OTHER'))";
 const schema =
@@ -74,7 +75,7 @@ function migrate(db: DatabaseSync): void {
 
 const height = z.number().int().nonnegative();
 const rowSchema = z.object({
-  chainId: z.literal(8453),
+  chainId: z.literal(BASE_CHAIN_ID),
   token: addressSchema,
   factory: addressSchema,
   version: z.string(),

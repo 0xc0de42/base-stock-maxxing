@@ -1,3 +1,4 @@
+import { BASE_CHAIN_ID } from "../config/constants";
 import type { RpcRequestSettings } from "../config/env";
 import { createStockReader } from "./cstockMarket";
 import { readStockSupply } from "./cstockSupply";
@@ -125,7 +126,7 @@ export function decodeCandidate(
   const image = input.img_url;
   const logo = typeof image === "string" && /^https?:\/\//.test(image) ? some(image) : none<string>();
   const row = catalogRowSchema.safeParse({
-    identity: { chainId: 8453, address },
+    identity: { chainId: BASE_CHAIN_ID, address },
     execution: { kind: "source-chain" },
     name: identity.name || address,
     symbol: identity.symbol || address.slice(0, 10),
@@ -163,7 +164,7 @@ function clankerAdmission(value: unknown, fetchedAtMs: number): Result<boolean, 
     typeof value === "string" && isAddress(value) && value.toLowerCase() !== ZeroAddress;
   if (
     !row ||
-    row.chain_id !== 8453 ||
+    row.chain_id !== BASE_CHAIN_ID ||
     !validAddress(row.contract_address) ||
     !validAddress(row.factory_address) ||
     typeof row.type !== "string" ||
@@ -304,7 +305,7 @@ export function createProviderReader(
   return async (source, query, cursor) => {
     if (source === "stocks") return cursor.kind === "some" ? err(warning(source)) : stocks();
     const params = new URLSearchParams({
-      chainId: "8453",
+      chainId: String(BASE_CHAIN_ID),
       type: "all",
       includeMarket: "true",
       includeUser: "true",

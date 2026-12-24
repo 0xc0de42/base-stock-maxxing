@@ -5,6 +5,7 @@ import type { ClankerIndex, ClankerLaunch, IndexError, IndexResult } from "./ind
 import { earliestDeploymentBlock } from "./indexer/events";
 import type { BaseRpc } from "./indexer/rpc";
 import { ingestClankerReceipts } from "./indexer/worker";
+import { BASE_CHAIN_ID } from "../config/constants";
 
 const page = z.object({
   data: z.array(z.unknown()).max(20),
@@ -32,7 +33,7 @@ export function priorityLaunches(index: ClankerIndex, rpc: BaseRpc, fetcher: typ
   async function ingest(query: PageQuery): Promise<Result<Option<string>, IndexError>> {
     if (cooldown > Date.now()) return err({ code: "THROTTLED" });
     const params = new URLSearchParams({
-      chainId: "8453",
+      chainId: String(BASE_CHAIN_ID),
       type: "all",
       limit: "20",
       sortBy: query.kind === "trending" ? "trending" : "deployed-at",

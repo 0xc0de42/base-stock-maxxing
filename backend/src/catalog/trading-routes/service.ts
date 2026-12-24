@@ -8,6 +8,7 @@ import type { BasePin } from "../../../../packages/fusion-read/src/baseFork";
 import type { BlockRef } from "../../../../packages/fusion-read/src/types";
 import { matchesStrategyInstance, isStrategyEndpoint } from "../../assets/indexedFork";
 import { loadDepositDeployment } from "../../assets/deployment";
+import { ANVIL_CHAIN_ID, BASE_CHAIN_ID } from "../../config/constants";
 import type { BackendEnv } from "../../config/env";
 import type { ClankerLaunch, IndexResult } from "../indexer/contract";
 import { contractReverted } from "./revert";
@@ -194,7 +195,7 @@ export async function localRouteService(config: BackendEnv, pin: BasePin, lookup
       return result.error.code === "INDEXING" ? { status: "retry", reason: "INDEXING" } : retry;
     if (result.value.kind === "none") return { status: "unavailable", reason: "NO_LAUNCH" };
     const launch = result.value.value;
-    if (launch.chainId !== 8453 || !same(launch.token, token)) return wrong;
+    if (launch.chainId !== BASE_CHAIN_ID || !same(launch.token, token)) return wrong;
     if (launch.blockNumber > fork.forkBlockNumber || (await provider.getCode(token, block.number)) === "0x")
       return { status: "unavailable", reason: "NOT_ON_FORK" };
     const candidate = await probe(launch, block);
@@ -249,7 +250,7 @@ export async function localRouteService(config: BackendEnv, pin: BasePin, lookup
     async check(request: RouteRequest): Promise<RouteStatus> {
       if (
         stopped ||
-        request.chainId !== 31337 ||
+        request.chainId !== ANVIL_CHAIN_ID ||
         !same(factory, request.factory) ||
         !same(executor, request.executor) ||
         !addressSchema.safeParse(request.token).success
