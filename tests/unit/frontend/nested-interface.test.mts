@@ -7,6 +7,7 @@ import { basketReview } from "../../../frontend/src/fusion/index/basketReview.ts
 import { INDEX_VAULT_ABI } from "../../../frontend/src/fusion/index/abi.ts";
 import type { IndexQuote } from "../../../frontend/src/fusion/index/types.ts";
 import { createFusionReader } from "../../../backend/src/assets/fusion.ts";
+import { basePin } from "../../helpers/backend-settings.mts";
 import { catalogPage } from "../../../backend/src/assets/nestedCatalog.ts";
 import { strategyFixture } from "../catalog/fixtures/strategy.mts";
 
@@ -43,7 +44,7 @@ test("token tab, changed weight, search and fork cannot reuse basket results", a
 
 test("pinned market pages and detail links retain block, deployment and partial ownership", async () => {
   const { manifest, provider, child, parent } = strategyFixture();
-  const read = await createFusionReader(manifest, provider)(undefined, "metrics");
+  const read = await createFusionReader(manifest, provider, { pin: basePin })(undefined, "metrics");
   assert.equal(read.kind, "ok");
   const query = { factory: manifest.contracts.factory, execution: read.value.execution, kind: "markets",
     search: "", composition: "all", limit: 1 } as const;
@@ -98,7 +99,7 @@ test("review shows child fees, refund and calldata minimum, refusing incomplete 
 test("quoted draft combines proportional child cash and overlapping tokens at the same block", async () => {
   const { draftExposure } = await import("../../../frontend/src/fusion/index/draftExposure.ts");
   const { manifest, provider, child } = strategyFixture();
-  const read = await createFusionReader(manifest, provider)(undefined, "metrics");
+  const read = await createFusionReader(manifest, provider, { pin: basePin })(undefined, "metrics");
   assert.equal(read.kind, "ok");
   const execution = read.value.execution;
   const query = present(firstPage({ kind: "markets", factory: manifest.contracts.factory, execution, search: child,

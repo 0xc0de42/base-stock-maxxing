@@ -14,7 +14,7 @@ import { createAssetCollection, type AssetCollection, type CollectionRead } from
 import { decodeCandidate } from "../../../backend/src/catalog/providers.js";
 import { normalizeCatalog } from "../../../backend/src/assets/normalize.js";
 import { SNAPSHOT_TTL_MS } from "../../../backend/src/assets/load.js";
-import { backendSettings } from "../../helpers/backend-settings.mts";
+import { backendSettings, basePin } from "../../helpers/backend-settings.mts";
 
 const scope = { chainId: 8453, deploymentId: "base" };
 const query = assetDestinationQuery(scope, "clanker");
@@ -543,7 +543,7 @@ test("real Node listener and Next proxy preserve both versions, bounded continua
   const current = createAssetLoadServiceV2(read, () => time);
   const handler = createAssetLoadHandler({ mode: "load", v1: createAssetLoadService(read, () => time), v2: current });
   const trending = createAssetLoadHandler({ mode: "trending", v1: createAssetLoadService(read, () => time) });
-  const server = createCatalogServer(backendSettings(), { load: handler, trending });
+  const server = createCatalogServer(backendSettings(), basePin, { load: handler, trending });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   try {

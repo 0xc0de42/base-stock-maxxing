@@ -17,8 +17,9 @@ async function start() {
     process.exitCode = 1;
     return;
   }
+  const { pin } = checked.value;
   const { CATALOG_PORT: port, CATALOG_HOST: host, CATALOG_SHUTDOWN_TIMEOUT_MS: shutdownTimeout } = config;
-  const initial = config.APP_ENV === undefined ? undefined : await verifiedRuntime(config);
+  const initial = config.APP_ENV === undefined ? undefined : await verifiedRuntime(config, pin);
   if (initial?.kind === "error") {
     console.error("catalog.start.failed", initial.error);
     process.exitCode = 1;
@@ -27,7 +28,7 @@ async function start() {
   const current =
     initial &&
     (async () => {
-      const observed = await verifiedRuntime(config);
+      const observed = await verifiedRuntime(config, pin);
       if (observed.kind === "error") {
         console.warn("catalog.runtime.failed", observed.error);
         return undefined;
@@ -38,13 +39,14 @@ async function start() {
       }
       return observed.value;
     });
+  // These modules load node:sqlite, which prints a warning. A refused start prints only its own line.
   const { createCatalogServer } = await import("./http/server.js");
   const { startIndexedCatalog } = await import("./catalog/runtime.js");
   const maintenance = config.APP_ENV === "stage" ? stageMaintenance() : undefined;
-  const index = await startIndexedCatalog(config, configuredIndexStart(config), maintenance);
-  const server = createCatalogServer(config, {
+  const index = await startIndexedCatalog(config, pin, configuredIndexStart(config), maintenance);
+  const server = createCatalogServer(config, pin, {
     index,
-    ready: async () => (current ? !!(await current()) : (await verifyRuntime(config)).kind === "ok"),
+    ready: async () => (current ? !!(await current()) : (await verifyRuntime(config, pin)).kind === "ok"),
     runtime: current,
     identity: current && identityHandler(config.FUSION_IDENTITY_DIRECTORY, config.FUSION_IDENTITY_ORIGIN),
   });

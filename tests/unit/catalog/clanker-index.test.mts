@@ -9,7 +9,7 @@ import { decodeClankerLaunch, openClankerIndex, type IndexResult } from "../../.
 import { deployments, earliestDeploymentBlock } from "../../../backend/src/catalog/indexer/events.ts";
 import { baseRpc } from "../../../backend/src/catalog/indexer/rpc.ts";
 import { createClankerScanner } from "../../../backend/src/catalog/indexer/worker.ts";
-import { backendSettings } from "../../helpers/backend-settings.mts";
+import { backendSettings, basePin } from "../../helpers/backend-settings.mts";
 import receipts from "./fixtures/clanker-logs.json" with { type: "json" };
 
 const settings = backendSettings({ RPC_URL: "http://127.0.0.1:1" });
@@ -134,7 +134,7 @@ test("Worker learns the Base RPC cap, keeps a gap during an outage, and rewinds 
   const requests: number[] = [];
   const height = Number(log.blockNumber);
   const index = success(openClankerIndex(":memory:", earliestDeploymentBlock));
-  const rpc = baseRpc(settings, async (_input,init) => {
+  const rpc = baseRpc(settings, basePin, async (_input,init) => {
     const request = JSON.parse(String(init?.body));
     const reply = (result: unknown) => Response.json({ jsonrpc: "2.0",id:request.id,result });
     if (request.method === "eth_chainId") return reply("0x7a69");
@@ -173,7 +173,7 @@ test("Worker learns the Base RPC cap, keeps a gap during an outage, and rewinds 
 });
 
 test("Base RPC rejects noncanonical receipts, wrong chains, and inconclusive block reconciliation", async () => {
-  const rpc = baseRpc(settings,async (_input,init) => {
+  const rpc = baseRpc(settings,basePin,async (_input,init) => {
     const request = JSON.parse(String(init?.body));
     const result = request.method === "eth_chainId" ? "0x2105" :
       request.method === "eth_getBlockReceipts" ? [] :
@@ -206,7 +206,7 @@ test("exact discovery shares in-flight hints, ignores unrelated records, respect
   const { priorityLaunches } = await import("../../../backend/src/catalog/priorityLaunches.ts");
   const index = success(openClankerIndex(":memory:", earliestDeploymentBlock));
   let calls = 0;
-  const hints = priorityLaunches(index, baseRpc(settings), async url => {
+  const hints = priorityLaunches(index, baseRpc(settings, basePin), async url => {
     calls++;
     assert.equal(new URL(String(url)).searchParams.get("q"), token.token.toLowerCase());
     if (calls === 1) return Response.json({ data: [{ chain_id: 8453, contract_address: toBeHex(7,20),

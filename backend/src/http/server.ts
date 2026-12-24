@@ -1,4 +1,5 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import type { BasePin } from "../../../packages/fusion-read/src/baseFork";
 import type { PublicRuntime } from "../../../packages/fusion-read/src/publicRuntime";
 import type { CollectionRead } from "../assets/collection";
 import { createConfiguredCollection } from "../assets/configured";
@@ -54,11 +55,11 @@ function launchIndex(index: IndexedCatalog): AssetLaunchIndex {
 }
 
 /** Handlers not supplied by the caller. Load and Trending share one configured collection. */
-function defaultHandlers(config: BackendEnv, options: CatalogServerOptions) {
+function defaultHandlers(config: BackendEnv, pin: BasePin, options: CatalogServerOptions) {
   const { index } = options;
   const picker = index && launchIndex(index);
   let collection: CollectionRead | undefined;
-  const configured = () => (collection ??= createConfiguredCollection(config));
+  const configured = () => (collection ??= createConfiguredCollection(config, pin));
   const routes = index?.eligibleRoutes;
   return {
     catalog:
@@ -80,18 +81,19 @@ function defaultHandlers(config: BackendEnv, options: CatalogServerOptions) {
     trending:
       options.trending ??
       createAssetLoadHandler({ mode: "trending", v1: createAssetLoadService(configured(), Date.now, picker) }),
-    nested: createNestedHandler(config),
+    nested: createNestedHandler(config, pin),
   };
 }
 
 /**
- * The catalog HTTP service. One instance owns process-local snapshots and
- * continuation checkpoints. Expected failures keep their contract codes;
- * unexpected defects are logged here and answered with a generic 500.
+ * The catalog HTTP service over the fork at `pin`, which startup verified. One
+ * instance owns process-local snapshots and continuation checkpoints. Expected
+ * failures keep their contract codes; unexpected defects are logged here and
+ * answered with a generic 500.
  */
-export function createCatalogServer(config: BackendEnv, options: CatalogServerOptions = {}): Server {
+export function createCatalogServer(config: BackendEnv, pin: BasePin, options: CatalogServerOptions = {}): Server {
   const { index, ready, runtime, identity } = options;
-  const handlers = defaultHandlers(config, options);
+  const handlers = defaultHandlers(config, pin, options);
 
   async function servePost(request: IncomingMessage, response: ServerResponse, url: URL): Promise<void> {
     if (request.method !== "POST") return sendEmpty(response, 405, { allow: "POST" });

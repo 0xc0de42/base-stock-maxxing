@@ -8,7 +8,7 @@ import { readStockSupply } from "../../../backend/src/catalog/cstockSupply.ts";
 import { baseRpc } from "../../../backend/src/catalog/indexer/rpc.ts";
 import { loadBackendEnv } from "../../../backend/src/config/env.ts";
 import { frontendConfig } from "../../../packages/fusion-read/src/runtimeConfig.ts";
-import { backendSettings } from "../../helpers/backend-settings.mts";
+import { backendSettings, basePin } from "../../helpers/backend-settings.mts";
 
 const { BASE_FORK_UPSTREAM_RPC_URL: _archive, ...host } = parseEnv(readFileSync(".env.example", "utf8"));
 const stage = parseEnv(readFileSync("deploy/env/stage/backend.env.example", "utf8"));
@@ -50,7 +50,7 @@ test("launch index and stock supply requests take their endpoint and timeout fro
     return new Response(null, { status: 503 });
   };
   const settings = backendSettings({ RPC_URL: "http://127.0.0.1:39463", RPC_REQUEST_TIMEOUT_MS: 1234 });
-  assert.equal((await baseRpc(settings, fetcher).checkChain()).kind, "error");
+  assert.equal((await baseRpc(settings, basePin, fetcher).checkChain()).kind, "error");
   assert.equal((await readStockSupply(settings, fetcher, Date.now)).kind, "error");
   assert.deepEqual(urls, [settings.RPC_URL, settings.RPC_URL]);
   assert.deepEqual(timeout.mock.calls.map((call) => call.arguments), [[1234], [1234]]);

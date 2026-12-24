@@ -9,6 +9,7 @@ import { createAssetLoadServiceV2 } from "../../../backend/src/assets/loadV2.ts"
 import { decodeCandidate, type ProviderRead } from "../../../backend/src/catalog/providers.ts";
 import { BASE_CLANKER_DEPLOYMENTS } from "../../../packages/catalog-domain/src/clanker-deployments.ts";
 import { INDEX_FACTORY_ABI, INDEX_ERC20_ABI } from "../../../packages/fusion-read/src/indexAbi.ts";
+import { basePin } from "../../helpers/backend-settings.mts";
 import { testDouble } from "../../helpers/test-double.cts";
 
 const ranked = toBeHex(101, 20), extra = toBeHex(171, 20), wrongKind = toBeHex(102, 20), unregistered = toBeHex(103, 20);
@@ -23,7 +24,7 @@ const nativeFactory = native.factory;
 
 const lum = "0x0fd7a301b51d0a83fcaf6718628174d527b373b6";
 function vault(replaced = false, older: string[] = []) {
-  const manifest = depositDeploymentSchema.parse({
+  const manifest = depositDeploymentSchema(basePin).parse({
     schemaVersion: 1, issuanceModel: "clanker-vault", executionVersion: 5, chainId: 31337,
     settlementToken, deploymentBlock: 25, contracts: { factory: scope.deploymentId, implementation: toBeHex(2, 20), executor: toBeHex(3, 20) },
     assets: [ranked, extra, wrongKind, unregistered, settlementToken, extra, ...older].map(address => ({ address })),

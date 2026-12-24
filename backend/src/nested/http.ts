@@ -1,8 +1,9 @@
 import { nestedActionSchema } from "@fusion/catalog-contracts";
 import { createNestedCatalogService } from "../assets/nestedCatalog";
 import { loadReadDeployments } from "../assets/deployment";
-import { indexedFork, isStrategyEndpoint } from "../assets/indexedFork";
+import { isStrategyEndpoint } from "../assets/indexedFork";
 import type { BackendEnv } from "../config/env";
+import type { BasePin } from "../../../packages/fusion-read/src/baseFork";
 import { createSimulator } from "./simulation";
 
 export function nestedOperation(path: string) {
@@ -19,8 +20,8 @@ export function nestedOperation(path: string) {
 type Operation = NonNullable<ReturnType<typeof nestedOperation>>;
 const unavailable = { status: 503, body: { code: "UNAVAILABLE" } };
 
-export function createNestedHandler(config: BackendEnv) {
-  const catalog = createNestedCatalogService(config);
+export function createNestedHandler(config: BackendEnv, pin: BasePin) {
+  const catalog = createNestedCatalogService(config, pin);
   let current: { key: string; simulate: ReturnType<typeof createSimulator> } | undefined;
 
   return async (operation: Operation, input: unknown, signal: AbortSignal) => {
@@ -29,7 +30,7 @@ export function createNestedHandler(config: BackendEnv) {
     if (!request.success) return { status: 400, body: { code: "INVALID_QUERY" } };
     const rpcUrl = config.RPC_URL;
     if (!isStrategyEndpoint(rpcUrl, config) || config.DEMO_INDEXED_PRESET !== "1") return unavailable;
-    const deployments = await loadReadDeployments(config);
+    const deployments = await loadReadDeployments(config, pin);
     if (deployments.kind === "error") return unavailable;
     const selected = deployments.value.find((d) => d.kind === "deposit" && d.manifest.executionVersion === 6);
     if (
@@ -48,8 +49,8 @@ export function createNestedHandler(config: BackendEnv) {
           rpcUrl,
           factory,
           implementation,
-          baseHash: indexedFork.hash,
-          baseBlock: indexedFork.number,
+          baseHash: pin.blockHash,
+          baseBlock: pin.blockNumber,
         }),
       };
     }

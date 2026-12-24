@@ -1,4 +1,4 @@
-import { indexedFork, indexedForkBlock, matchesStrategyInstance, isStrategyEndpoint } from "./indexedFork";
+import { pinnedBlock, matchesStrategyInstance, isStrategyEndpoint } from "./indexedFork";
 import { err, hashSchema, ok, type ExecutionContext } from "@fusion/catalog-contracts";
 import { createProviderReader } from "../catalog/providers";
 import type { BackendEnv } from "../config/env";
@@ -10,12 +10,13 @@ import { createNativeFusionReader } from "./native";
 import { projectBasketHistory } from "./basketHistory";
 import { createFusionReader, rpcProvider, type FusionCollection, type FusionRead } from "./fusion";
 import { createImageReader } from "./images";
+import type { BasePin } from "../../../packages/fusion-read/src/baseFork";
 import { localRpc } from "../../../packages/fusion-read/src/runtimeConfig";
 import { publicRegistry } from "./registration";
 import { approvedVaultClankerAssets } from "./approvedVaultAssets";
 import { verifyStrategyWiring } from "../../../packages/fusion-read/src/strategyWiring";
 
-type Origin = { chainId: bigint; number: number; hash: string | null; sourceBlock?: typeof indexedForkBlock };
+type Origin = { chainId: bigint; number: number; hash: string | null; sourceBlock?: ReturnType<typeof pinnedBlock> };
 type ConfiguredFork = { hash: string; read: CollectionRead };
 
 /** Resolve the fork before publishing even provider-only rows. A replacement origin
@@ -118,6 +119,7 @@ export function activeRegistry(read: CollectionRead, deploymentId: string, now =
 function configuredReader(
   deployment: ReadDeployment,
   config: BackendEnv,
+  pin: BasePin,
   strategy?: Extract<DepositDeployment, { executionVersion: 6 }>,
 ): CollectionRead {
   const manifest = deployment.manifest,
@@ -180,7 +182,7 @@ function configuredReader(
         : undefined;
     const reader =
       deployment.kind === "deposit"
-        ? createFusionReader(deployment.manifest, provider, Date.now, images, storage)
+        ? createFusionReader(deployment.manifest, provider, { pin, images, storage })
         : createNativeFusionReader(deployment.manifest, provider, Date.now, deployment.approved, images, storage);
     const sampled: FusionRead = async (signal, phase, priority) => {
       const result = await reader(signal, phase, priority);
@@ -229,12 +231,12 @@ function configuredReader(
         deployment.kind === "deposit" &&
         deployment.manifest.issuanceModel === "clanker-vault" &&
         deployment.manifest.routePolicyVersion === 1;
-      const [network, origin, pin] = await Promise.all([
+      const [network, origin, pinned] = await Promise.all([
         provider.getNetwork(),
         provider.getBlock(manifest.deploymentBlock),
-        provider.getBlock(indexedFork.number),
+        provider.getBlock(pin.blockNumber),
       ]);
-      if (!origin || pin?.hash !== indexedFork.hash) return;
+      if (!origin || pinned?.hash !== pin.blockHash) return;
       if (strategy) {
         if (!(await matchesStrategyInstance(provider, strategy.instance))) return;
         const head = await provider.getBlock("latest");
@@ -246,7 +248,7 @@ function configuredReader(
         chainId: network.chainId,
         number: origin.number,
         hash: origin.hash,
-        ...(indexed && { sourceBlock: indexedForkBlock }),
+        ...(indexed && { sourceBlock: pinnedBlock(pin) }),
       };
     },
     create,
@@ -255,14 +257,14 @@ function configuredReader(
 }
 
 /** Only configured factories acquire an RPC client, registry or cache. */
-export function createConfiguredCollection(config: BackendEnv): CollectionRead {
+export function createConfiguredCollection(config: BackendEnv, pin: BasePin): CollectionRead {
   let initialize: ReturnType<typeof loadReadDeployments> | undefined;
   const readers = new Map<string, CollectionRead>();
   return async (scope, sources, addresses, allowMissingClanker, registry) => {
     if (scope.chainId !== 8453) return err({ code: "UNSUPPORTED_DEPLOYMENT" });
     let read = readers.get(scope.deploymentId);
     if (!read) {
-      const pending = (initialize ??= loadReadDeployments(config));
+      const pending = (initialize ??= loadReadDeployments(config, pin));
       const configured = await pending;
       if (configured.kind === "error") {
         if (initialize === pending) initialize = undefined;
@@ -276,7 +278,7 @@ export function createConfiguredCollection(config: BackendEnv): CollectionRead {
       const primary = configured.value.find((entry) => entry.kind === "deposit")?.manifest;
       read =
         readers.get(scope.deploymentId) ??
-        configuredReader(active, config, primary?.executionVersion === 6 ? primary : undefined);
+        configuredReader(active, config, pin, primary?.executionVersion === 6 ? primary : undefined);
       readers.set(scope.deploymentId, read);
     }
     return read(scope, sources, addresses, allowMissingClanker, registry);

@@ -27,7 +27,9 @@ variables; the root workflow also loads the root `.env`. `main.ts` checks its se
 `loadBackendEnv` in `backend/src/config/env.ts` before it opens a file or contacts the fork.
 It passes the typed result to `createCatalogServer` and `startIndexedCatalog`, which hand it to
 the deployment loader, the fork readers, the stock supply read, the launch index's RPC client and
-route registration.
+route registration. `verifyRuntime` in `backend/src/startup.ts` then checks the pin file, the
+deployment files and the fork, and returns the verified pin. `main.ts` passes that pin to the same
+two functions. No module reads the pin file when it is imported.
 
 Compose adds a separate `backend` service sharing the existing Anvil network namespace.
 It reads the demo manifest and metadata from read-only mounts. The optional

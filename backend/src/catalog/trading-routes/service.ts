@@ -4,8 +4,9 @@ import { addressSchema, err, ok, type Option, type RouteRequest, type RouteStatu
 import { INDEX_FACTORY_ABI, ROUTE_TUPLE } from "../../../../packages/fusion-read/src/indexAbi";
 import { encodeExecutionRoute } from "../../../../packages/fusion-read/src/executionRoutes";
 import { StrategyWiringError, verifyStrategyWiring } from "../../../../packages/fusion-read/src/strategyWiring";
+import type { BasePin } from "../../../../packages/fusion-read/src/baseFork";
 import type { BlockRef } from "../../../../packages/fusion-read/src/types";
-import { indexedFork, matchesStrategyInstance, isStrategyEndpoint } from "../../assets/indexedFork";
+import { matchesStrategyInstance, isStrategyEndpoint } from "../../assets/indexedFork";
 import { loadDepositDeployment } from "../../assets/deployment";
 import type { BackendEnv } from "../../config/env";
 import type { ClankerLaunch, IndexResult } from "../indexer/contract";
@@ -40,10 +41,10 @@ export function localRpcEndpoint(input: string): string | undefined {
 
 /** Only the explicitly enabled local Anvil demo may register a policy-checked path.
  * No transaction bytes, pool choices or account identifiers come from the HTTP request. */
-export async function localRouteService(config: BackendEnv, lookup: Lookup, openProvider = connect) {
+export async function localRouteService(config: BackendEnv, pin: BasePin, lookup: Lookup, openProvider = connect) {
   if (config.FUSION_LOCAL_ROUTE_REGISTRATION !== "1") return;
   const url = localRpcEndpoint(config.RPC_URL);
-  const loaded = await loadDepositDeployment(config);
+  const loaded = await loadDepositDeployment(config, pin);
   if (
     !url ||
     loaded.kind === "error" ||
@@ -61,7 +62,7 @@ export async function localRouteService(config: BackendEnv, lookup: Lookup, open
   const signer = await provider.getSigner(16);
   const fork = nodeInfo.parse(await provider.send("anvil_nodeInfo", [])).forkConfig;
   const origin = await provider.getBlock(fork.forkBlockNumber);
-  if (fork.forkBlockNumber !== indexedFork.number || origin?.hash !== indexedFork.hash)
+  if (fork.forkBlockNumber !== pin.blockNumber || origin?.hash !== pin.blockHash)
     throw new Error("Unexpected Base fork pin.");
   const pinned = await provider.getBlock(manifest.deploymentBlock);
   if (!pinned?.hash) throw new Error("Missing vault deployment block.");
@@ -73,7 +74,7 @@ export async function localRouteService(config: BackendEnv, lookup: Lookup, open
     const at = { blockTag };
     if (
       (await provider.getBlock(manifest.deploymentBlock))?.hash !== pinned?.hash ||
-      (await provider.getBlock(fork.forkBlockNumber))?.hash !== indexedFork.hash ||
+      (await provider.getBlock(fork.forkBlockNumber))?.hash !== pin.blockHash ||
       !same(await routes.verifier(at), signer.address)
     )
       return false;

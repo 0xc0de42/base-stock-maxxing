@@ -1,4 +1,13 @@
+import assert from "node:assert/strict";
+import defaults from "../../contracts/config/base-fork.json" with { type: "json" };
 import type { BackendEnv } from "../../backend/src/config/env.ts";
+import { parseBasePin, type BasePin } from "../../packages/fusion-read/src/baseFork.ts";
+
+const { upstreamChainId: chainId, blockNumber, blockHash } = defaults;
+const parsed = parseBasePin({ chainId, blockNumber, blockHash });
+assert(parsed.kind === "ok");
+/** The repository's fork pin, in the form that startup verifies and passes on. */
+export const basePin: BasePin = parsed.value;
 
 const settings: BackendEnv = {
   RPC_URL: "http://127.0.0.1:8545",

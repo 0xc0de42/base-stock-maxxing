@@ -1,7 +1,7 @@
 import { integer, linkParents, scale, sum, usdc, valueVault, type Fraction, type VaultSpot } from "./spotBacking";
 import type { BackendEnv } from "../config/env";
 import { withinTimeout } from "../deadline";
-import { indexedFork, indexedForkBlock } from "./indexedFork";
+import { pinnedBlock } from "./indexedFork";
 import { createIdentityReader, registeredRows } from "./registration";
 import { createRegistry, type RegistrationPosition, type RegistrationPositions } from "./registry";
 import type { RegistryStorage } from "./registryStore";
@@ -29,6 +29,7 @@ import {
 import { StrategyWiringError, verifyStrategyWiring } from "../../../packages/fusion-read/src/strategyWiring";
 import { decodeExecutionRoute } from "../../../packages/fusion-read/src/executionRoutes";
 import { readVaultRoute, vaultMarketRatio } from "../../../packages/fusion-read/src/vaultRoutes";
+import type { BasePin } from "../../../packages/fusion-read/src/baseFork";
 import type { Address, BlockRef } from "../../../packages/fusion-read/src/types";
 import { depositFactories, type DepositDeployment } from "./deployment";
 import { createImageReader, type ImageRead } from "./images";
@@ -201,14 +202,26 @@ type MarketSnapshot = VaultSpot & { symbol: string; creator: Address; image: Ass
 /** Only the serialized nested reader retains completed reads across partial scans. */
 export type SpotCache = Map<string, { hash: string; rows: Map<string, MarketSnapshot> }>;
 
+export interface FusionReaderOptions {
+  /** The fork pin that startup verified. */
+  pin: BasePin;
+  now?: () => number;
+  images?: ImageRead;
+  storage?: RegistryStorage;
+  snapshots?: SpotCache;
+}
+
 /** Bounded account-independent registry scan, with all calls pinned to one confirmed block. */
 export function createFusionReader(
   manifest: DepositDeployment,
   provider: JsonRpcProvider,
-  now: () => number = Date.now,
-  images: ImageRead = createImageReader({ chainId: manifest.chainId }),
-  storage?: RegistryStorage,
-  snapshots?: SpotCache,
+  {
+    pin,
+    now = Date.now,
+    images = createImageReader({ chainId: manifest.chainId }),
+    storage,
+    snapshots,
+  }: FusionReaderOptions,
 ): FusionRead {
   const deploymentId = manifest.contracts.factory.toLowerCase();
   const factories = depositFactories(manifest);
@@ -224,11 +237,11 @@ export function createFusionReader(
       if (!latest?.hash || !Number.isSafeInteger(latest.number) || latest.number < manifest.deploymentBlock)
         return err({ code: "RPC_INVALID_DATA" });
       const block = { number: latest.number, hash: latest.hash, timestamp: latest.timestamp };
-      const [origin, pin] = await Promise.all([
+      const [origin, pinned] = await Promise.all([
         provider.getBlock(manifest.deploymentBlock),
-        indexed ? provider.getBlock(indexedFork.number) : undefined,
+        indexed ? provider.getBlock(pin.blockNumber) : undefined,
       ]);
-      if (!origin?.hash || (indexed && pin?.hash !== indexedFork.hash)) return err({ code: "RPC_INVALID_DATA" });
+      if (!origin?.hash || (indexed && pinned?.hash !== pin.blockHash)) return err({ code: "RPC_INVALID_DATA" });
       const execution: ExecutionContext =
         manifest.chainId === 8453
           ? { kind: "source-chain" }
@@ -237,7 +250,7 @@ export function createFusionReader(
               chainId: manifest.chainId,
               sourceChainId: 8453,
               instanceId: `${deploymentId}:${origin.hash}`.slice(0, 128),
-              forkBlock: indexed ? indexedForkBlock : { number: String(origin.number), hash: origin.hash },
+              forkBlock: indexed ? pinnedBlock(pin) : { number: String(origin.number), hash: origin.hash },
             };
       // Resolve one head and one fork identity for the entire discovery snapshot.
       // Each registry still checks its own wiring and uses its own ABI and scan range.

@@ -1143,6 +1143,13 @@
     },
     {
       "file": "deployment-selection.test",
+      "name": "a pin file that changes after start fails the health check, because the readers keep the pin from startup",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "deployment-selection.test",
       "name": "both servers require explicit paths to load deployments.json and preserve the explicit default venue and native factories",
       "nesting": 0,
       "skip": false,
@@ -1291,6 +1298,13 @@
     {
       "file": "index-start.test",
       "name": "the index start block defaults to the earliest deployment and accepts only blocks from there through the pin",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "index-start.test",
+      "name": "the launch index scans through the pin it is given and refuses logs after it",
       "nesting": 0,
       "skip": false,
       "todo": false

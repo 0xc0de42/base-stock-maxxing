@@ -1,5 +1,4 @@
 import type { StageMaintenance } from "../maintenance";
-import { indexedFork } from "../../assets/indexedFork";
 import { err, hashSchema, ok } from "@fusion/catalog-contracts";
 import type { BlockRange, ClankerIndex, ClankerLaunch, IndexError, IndexResult } from "./contract";
 import type { BaseRpc } from "./rpc";
@@ -50,7 +49,7 @@ export function createClankerScanner(index: ClankerIndex, rpc: BaseRpc, now: () 
     if (checked.kind === "error") return checked;
     const head = await rpc.readBlock("latest");
     if (head.kind === "error") return head;
-    target = Math.min(head.value.number, indexedFork.number);
+    target = Math.min(head.value.number, rpc.lastBlock);
     for (;;) {
       const last = index.latest();
       if (last.kind === "error") return last;
@@ -117,7 +116,6 @@ export function startClankerWorker(
   index: ClankerIndex,
   rpc: BaseRpc,
   onError: (error: IndexError) => void,
-  priorityBlock = indexedFork.number,
   maintenance?: StageMaintenance,
 ): { stop(): Promise<void> } {
   const scan = createClankerScanner(index, rpc);
@@ -129,7 +127,7 @@ export function startClankerWorker(
   async function tick(): Promise<void> {
     if (stopped) return;
     const turn = iteration++ % 3;
-    const priority = turn === 1 ? priorityBlock : turn === 2 ? "historical" : Number.MAX_SAFE_INTEGER;
+    const priority = turn === 1 ? rpc.lastBlock : turn === 2 ? "historical" : Number.MAX_SAFE_INTEGER;
     const result = await scan(priority);
     if (stopped) return;
     if (result.kind === "error") {

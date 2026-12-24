@@ -1,14 +1,14 @@
 import { hashSchema } from "@fusion/catalog-contracts";
 import type { JsonRpcProvider } from "ethers";
 import { z } from "zod";
-import { baseFork } from "../../../packages/fusion-read/src/baseFork";
+import type { BasePin } from "../../../packages/fusion-read/src/baseFork";
 import type { BackendEnv } from "../config/env";
 
-// The Base snapshot predates the local vault deployment. Its hash and number
-// remain constant through restarts of the same checkpoint.
-const fork = baseFork();
-export const indexedFork = { number: fork.blockNumber, hash: fork.blockHash };
-export const indexedForkBlock = { number: String(indexedFork.number), hash: indexedFork.hash };
+/** The pin as a block reference. The Base snapshot predates the local vault deployment. Its hash and number
+ * remain constant through restarts of the same checkpoint. */
+export function pinnedBlock(pin: BasePin): { number: string; hash: string } {
+  return { number: String(pin.blockNumber), hash: pin.blockHash };
+}
 
 export const strategyRpc = "http://127.0.0.1:18546";
 export function isStrategyEndpoint(

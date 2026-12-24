@@ -6,10 +6,10 @@ import { createCatalogServer } from "../../../backend/src/http/server.ts";
 import { createCatalogHandler, createCatalogService } from "../../../backend/src/catalog/service.ts";
 import { createCatalogProxy } from "../../../frontend/src/fusion/catalog/backend-proxy.ts";
 import { decodeCatalogResponse, err, none, ok } from "@fusion/catalog-contracts";
-import { backendSettings } from "../../helpers/backend-settings.mts";
+import { backendSettings, basePin } from "../../helpers/backend-settings.mts";
 
 test("standalone HTTP serves health, validates query and preserves partial/error protocol", async t => {
-  const server = createCatalogServer(backendSettings(), { catalog: createCatalogHandler(createCatalogService(async source => source === "stocks"
+  const server = createCatalogServer(backendSettings(), basePin, { catalog: createCatalogHandler(createCatalogService(async source => source === "stocks"
     ? err({ source, code: "SOURCE_UNAVAILABLE", retryAtMs: none() })
     : ok({ rows: [], next: none(), fetchedAtMs: Date.now() }))) });
   server.listen(0, "127.0.0.1"); await once(server, "listening");
@@ -62,7 +62,7 @@ test("same-origin proxy retains validated errors and bounds failures without for
 });
 
 test("route checks accept local identities only and report when the launch index is missing", async t => {
-  const server = createCatalogServer(backendSettings());
+  const server = createCatalogServer(backendSettings(), basePin);
   server.listen(0, "127.0.0.1"); await once(server, "listening");
   t.after(() => { server.closeAllConnections(); server.close(); });
   const address = server.address(); assert(address && typeof address !== "string");
@@ -84,7 +84,7 @@ test("route checks accept local identities only and report when the launch index
 test("an active index without a verifier reports disabled registration separately", async t => {
   const { startIndexedCatalog } = await import("../../../backend/src/catalog/runtime.ts");
   t.mock.method(globalThis, "fetch", async () => new Response(null, { status: 503 }));
-  const runtime = await startIndexedCatalog(backendSettings({ CLANKER_INDEX_FILE: ":memory:", RPC_URL: "http://127.0.0.1:12345" }), none());
+  const runtime = await startIndexedCatalog(backendSettings({ CLANKER_INDEX_FILE: ":memory:", RPC_URL: "http://127.0.0.1:12345" }), basePin, none());
   assert.ok(runtime);
   t.after(() => runtime.stop());
   const address = "0x" + "1".repeat(40);

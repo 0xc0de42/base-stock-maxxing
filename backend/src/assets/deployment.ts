@@ -4,8 +4,7 @@ import {
   type IndexDeployment,
   type StrategyDeployment,
 } from "../../../packages/fusion-read/src/indexDeployment";
-import { parseBasePin } from "../../../packages/fusion-read/src/baseFork";
-import { indexedFork } from "./indexedFork";
+import { parseBasePin, type BasePin } from "../../../packages/fusion-read/src/baseFork";
 import { z } from "zod";
 import { addressSchema, err, hashSchema, ok, type Result } from "@fusion/catalog-contracts";
 import { ZeroAddress, ZeroHash } from "ethers";
@@ -17,46 +16,47 @@ const nonzero = addressSchema.refine((value) => value !== ZeroAddress).transform
 export type DepositDeployment =
   Exclude<IndexDeployment, StrategyDeployment> | (StrategyDeployment & { instance?: string });
 // Use the same version discrimination, route bindings and history checks as /api/config.
-export const depositDeploymentSchema = z
-  .looseObject({
-    settlementToken: nonzero,
-    contracts: z.object({ factory: nonzero, implementation: nonzero, executor: nonzero }),
-  })
-  .transform((value, ctx): DepositDeployment => {
-    try {
-      const parsed = parseIndexDeployment(value);
-      if (parsed.executionVersion === 6) {
-        if (value.fork !== undefined) {
-          const pin = parseBasePin(value.fork);
-          if (
-            pin.kind === "error" ||
-            pin.value.blockNumber !== indexedFork.number ||
-            pin.value.blockHash !== indexedFork.hash
-          ) {
-            ctx.addIssue({ code: "custom", message: "Strategy fork pin mismatch." });
+export const depositDeploymentSchema = (forkPin: BasePin) =>
+  z
+    .looseObject({
+      settlementToken: nonzero,
+      contracts: z.object({ factory: nonzero, implementation: nonzero, executor: nonzero }),
+    })
+    .transform((value, ctx): DepositDeployment => {
+      try {
+        const parsed = parseIndexDeployment(value);
+        if (parsed.executionVersion === 6) {
+          if (value.fork !== undefined) {
+            const pin = parseBasePin(value.fork);
+            if (
+              pin.kind === "error" ||
+              pin.value.blockNumber !== forkPin.blockNumber ||
+              pin.value.blockHash !== forkPin.blockHash
+            ) {
+              ctx.addIssue({ code: "custom", message: "Strategy fork pin mismatch." });
+              return z.NEVER;
+            }
+          }
+          if (value.instance === undefined) return parsed;
+          const instance = hashSchema.safeParse(value.instance);
+          if (!instance.success || instance.data === ZeroHash) {
+            ctx.addIssue({ code: "custom", message: "Invalid strategy fork identity." });
             return z.NEVER;
           }
+          return { ...parsed, instance: instance.data.toLowerCase() };
         }
-        if (value.instance === undefined) return parsed;
-        const instance = hashSchema.safeParse(value.instance);
-        if (!instance.success || instance.data === ZeroHash) {
-          ctx.addIssue({ code: "custom", message: "Invalid strategy fork identity." });
-          return z.NEVER;
-        }
-        return { ...parsed, instance: instance.data.toLowerCase() };
+        if (parsed.executionVersion === 5) return parsed;
+        // V2 catalog consumers retain the original address spelling and read routes from the vault.
+        const { assets: _assets, ...legacy } = parsed;
+        return { ...legacy, settlementToken: value.settlementToken, contracts: value.contracts };
+      } catch {
+        ctx.addIssue({ code: "custom", message: "Invalid index deployment." });
+        return z.NEVER;
       }
-      if (parsed.executionVersion === 5) return parsed;
-      // V2 catalog consumers retain the original address spelling and read routes from the vault.
-      const { assets: _assets, ...legacy } = parsed;
-      return { ...legacy, settlementToken: value.settlementToken, contracts: value.contracts };
-    } catch {
-      ctx.addIssue({ code: "custom", message: "Invalid index deployment." });
-      return z.NEVER;
-    }
-  });
+    });
 export type DeploymentError = { code: DeploymentFileError["code"] | "DEPLOYMENT_UNSUPPORTED" };
-export function decodeDepositDeployment(input: unknown): Result<DepositDeployment, DeploymentError> {
-  const decoded = depositDeploymentSchema.safeParse(input);
+export function decodeDepositDeployment(input: unknown, pin: BasePin): Result<DepositDeployment, DeploymentError> {
+  const decoded = depositDeploymentSchema(pin).safeParse(input);
   return decoded.success ? ok(decoded.data) : err({ code: "DEPLOYMENT_INVALID" });
 }
 export function depositFactories(manifest: DepositDeployment): DepositDeployment[] {
@@ -68,8 +68,9 @@ export function depositFactories(manifest: DepositDeployment): DepositDeployment
 /** The same active deployment file used by the web server; no browser-runtime imports. */
 export async function loadDepositDeployment(
   files: DeploymentFiles,
+  pin: BasePin,
 ): Promise<Result<DepositDeployment, DeploymentError>> {
-  const deployments = await loadReadDeployments(files);
+  const deployments = await loadReadDeployments(files, pin);
   if (deployments.kind === "error") return deployments;
   const deposit = deployments.value.find((entry) => entry.kind === "deposit");
   return deposit ? ok(deposit.manifest) : err({ code: "DEPLOYMENT_UNSUPPORTED" });
@@ -147,10 +148,10 @@ function decodeNative(value: unknown): Result<NativeDeployment, DeploymentError>
 }
 /** Match the application configuration. A combined deployment is an allowlist of
  * distinct factory scopes. The optional index must never shadow the native factories. */
-export function decodeReadDeployments(value: unknown): Result<ReadDeployment[], DeploymentError> {
+export function decodeReadDeployments(value: unknown, pin: BasePin): Result<ReadDeployment[], DeploymentError> {
   if (!value || typeof value !== "object") return err({ code: "DEPLOYMENT_INVALID" });
   if ("issuanceModel" in value) {
-    const deposit = decodeDepositDeployment(value);
+    const deposit = decodeDepositDeployment(value, pin);
     if (deposit.kind === "error") return deposit;
     return ok(depositFactories(deposit.value).map((manifest) => ({ kind: "deposit", manifest })));
   }
@@ -185,7 +186,7 @@ export function decodeReadDeployments(value: unknown): Result<ReadDeployment[], 
   if (!manifest) return err({ code: "DEPLOYMENT_INVALID" });
   const entries: ReadDeployment[] = native.map((item) => ({ kind: "native", manifest: item, approved: native }));
   if (index !== undefined) {
-    const deposit = decodeDepositDeployment(index);
+    const deposit = decodeDepositDeployment(index, pin);
     if (deposit.kind === "error") return deposit;
     for (const manifest of depositFactories(deposit.value)) entries.push({ kind: "deposit", manifest });
   }
@@ -207,7 +208,10 @@ export function decodeReadDeployments(value: unknown): Result<ReadDeployment[], 
 /** The settings that name the deployment file and its optional companion index. */
 type DeploymentFiles = Pick<BackendEnv, "FUSION_DEPLOYMENT_FILE" | "FUSION_INDEX_DEPLOYMENT_FILE">;
 
-export async function loadReadDeployments(files: DeploymentFiles): Promise<Result<ReadDeployment[], DeploymentError>> {
+export async function loadReadDeployments(
+  files: DeploymentFiles,
+  pin: BasePin,
+): Promise<Result<ReadDeployment[], DeploymentError>> {
   const loaded = await readDeploymentFiles(files.FUSION_DEPLOYMENT_FILE, files.FUSION_INDEX_DEPLOYMENT_FILE);
-  return loaded.kind === "error" ? err({ code: loaded.error.code }) : decodeReadDeployments(loaded.value);
+  return loaded.kind === "error" ? err({ code: loaded.error.code }) : decodeReadDeployments(loaded.value, pin);
 }

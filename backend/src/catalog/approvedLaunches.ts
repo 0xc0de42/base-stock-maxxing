@@ -1,6 +1,5 @@
 import { addressSchema, err, hashSchema, ok } from "@fusion/catalog-contracts";
 import { z } from "zod";
-import { indexedFork } from "../assets/indexedFork";
 import approved from "./approvedLaunches.json";
 import type { ApprovedLaunch, ClankerIndex, IndexError, IndexResult } from "./indexer/contract";
 import type { BaseRpc } from "./indexer/rpc";
@@ -24,8 +23,8 @@ const schema = z
   );
 
 /** Launches after the pin don't exist on the fork. */
-export function approvedLaunches(pin: number = indexedFork.number): readonly ApprovedLaunch[] {
-  return schema.parse(approved).filter((entry) => entry.blockNumber <= pin);
+export function approvedLaunches(pinBlock: number): readonly ApprovedLaunch[] {
+  return schema.parse(approved).filter((entry) => entry.blockNumber <= pinBlock);
 }
 
 /** Records each approved launch from its own receipt, one receipt per step, then stops.

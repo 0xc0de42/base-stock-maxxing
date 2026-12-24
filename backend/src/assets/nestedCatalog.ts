@@ -9,6 +9,7 @@ import {
   type NestedCatalogResponse,
 } from "@fusion/catalog-contracts";
 import type { BackendEnv } from "../config/env";
+import type { BasePin } from "../../../packages/fusion-read/src/baseFork";
 import { probeChild, type Admission } from "./childProbe";
 import { loadDepositDeployment } from "./deployment";
 import { createFusionReader, rpcProvider, type FusionCollection, type SpotCache } from "./fusion";
@@ -98,6 +99,7 @@ export function catalogPage(
 
 export function createNestedCatalogService(
   config: BackendEnv,
+  pin: BasePin,
   projectHistory?: (collection: FusionCollection) => Promise<FusionCollection>,
 ) {
   let busy = false;
@@ -115,7 +117,7 @@ export function createNestedCatalogService(
     busy = true;
     const provider = rpcProvider(config);
     try {
-      const loaded = await loadDepositDeployment(config);
+      const loaded = await loadDepositDeployment(config, pin);
       if (
         loaded.kind === "error" ||
         loaded.value.executionVersion !== 6 ||
@@ -142,7 +144,7 @@ export function createNestedCatalogService(
       const signal = AbortSignal.timeout(30000);
       const search = q.search.trim().toLowerCase();
       const priority = [search, ...q.selected];
-      const read = createFusionReader(manifest, provider, Date.now, async () => none(), undefined, snapshots);
+      const read = createFusionReader(manifest, provider, { pin, images: async () => none(), snapshots });
       const result = await read(AbortSignal.timeout(q.kind === "picker" ? 15000 : 32000), "metrics", priority);
       if (result.kind === "error") return result.error.code === "BLOCK_REPLACED" ? stale : unavailable;
       const block = result.value.checkpoint;

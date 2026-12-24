@@ -8,6 +8,7 @@ import { frontendConfig, type FrontendConfig } from "../../packages/fusion-read/
 import { verifyFork } from "../../packages/fusion-read/src/forkProbe";
 import { readDeploymentFiles } from "../../packages/fusion-read/src/deploymentFiles";
 import { parseBasePin, type BasePin } from "../../packages/fusion-read/src/baseFork";
+import { decodeReadDeployments } from "./assets/deployment";
 import { loadBackendEnv, type BackendEnv } from "./config/env";
 
 type RoleConfig = BackendEnv | FrontendConfig;
@@ -23,8 +24,12 @@ export function configuredIndexStart(config: { CATALOG_INDEX_FROM_BLOCK?: number
   return config.CATALOG_INDEX_FROM_BLOCK === undefined ? none() : some(config.CATALOG_INDEX_FROM_BLOCK);
 }
 
-/** Verify the pin, the deployment files and the fork that the settings name. Health checks repeat this. */
-export async function verifyRuntime(config: RoleConfig): Promise<Result<{ pin: BasePin; raw: object }, string>> {
+/** Verify the pin, the deployment files and the fork that the settings name. Health checks repeat this with the
+ * pin the process started with, because its readers keep that pin when the file changes. */
+export async function verifyRuntime(
+  config: RoleConfig,
+  started?: BasePin,
+): Promise<Result<{ pin: BasePin; raw: object }, string>> {
   const backend = "CATALOG_PORT" in config ? config : undefined;
   try {
     const pin = parseBasePin(JSON.parse(await readFile(config.FUSION_BASE_FORK_FILE, "utf8")));
@@ -38,9 +43,7 @@ export async function verifyRuntime(config: RoleConfig): Promise<Result<{ pin: B
     const files = await readDeploymentFiles(config.FUSION_DEPLOYMENT_FILE, config.FUSION_INDEX_DEPLOYMENT_FILE);
     if (files.kind === "error") return err(files.error.code);
     const raw = files.value;
-    // Readers capture the verified pin at module initialization.
-    const { decodeReadDeployments } = await import("./assets/deployment.js");
-    const deployments = decodeReadDeployments(raw);
+    const deployments = decodeReadDeployments(raw, started ?? pin.value);
     if (deployments.kind === "error") return err(deployments.error.code);
     const saved = evidence.safeParse(raw);
     if (!saved.success) return err("DEPLOYMENT_INVALID");
@@ -85,8 +88,8 @@ export async function preflight(role: "backend" | "frontend", env: unknown): Pro
   return verified.kind === "error" ? verified : settings;
 }
 
-export async function verifiedRuntime(config: BackendEnv) {
-  const result = await verifyRuntime(config);
+export async function verifiedRuntime(config: BackendEnv, started: BasePin) {
+  const result = await verifyRuntime(config, started);
   if (result.kind === "error") return result;
   return publicRuntime(result.value.pin, result.value.raw);
 }

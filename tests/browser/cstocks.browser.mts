@@ -10,12 +10,13 @@ import { createAssetCollection } from "../../backend/src/assets/collection.js";
 import { decodeReadDeployments } from "../../backend/src/assets/deployment.js";
 import { createAssetLoadServiceV2 } from "../../backend/src/assets/loadV2.js";
 import { createProviderReader } from "../../backend/src/catalog/providers.js";
+import { basePin } from "../helpers/backend-settings.mjs";
 import { BASE_CLANKER_DEPLOYMENTS } from "../../packages/catalog-domain/src/clanker-deployments.js";
 
 const origin = process.env.FRONTEND_URL ?? "http://127.0.0.1:3000";
 const config: unknown = await (await fetch(new URL("/api/config", origin))).json();
 assert(config && typeof config === "object" && "manifest" in config, "Expected a configured Next app");
-const decoded = decodeReadDeployments(config.manifest);
+const decoded = decodeReadDeployments(config.manifest, basePin);
 assert(decoded.kind === "ok");
 const { manifest } = decoded.value[0];
 const execution = manifest.chainId === 31337 ? populatedRow.execution : { kind: "source-chain" } as const;

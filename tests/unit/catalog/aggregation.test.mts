@@ -10,8 +10,9 @@ import { normalizeCatalog, decimal, mergeAssets } from "../../../backend/src/ass
 import { projectFusion, sumBacking } from "../../../backend/src/assets/fusion.ts";
 import { decodeDepositDeployment } from "../../../backend/src/assets/deployment.ts";
 import { approvedVaultClankerAssets } from "../../../backend/src/assets/approvedVaultAssets.ts";
-import { indexedForkBlock } from "../../../backend/src/assets/indexedFork.ts";
+import { pinnedBlock } from "../../../backend/src/assets/indexedFork.ts";
 import { StrategyWiringError, verifyStrategyWiring } from "../../../packages/fusion-read/src/strategyWiring.ts";
+import { basePin } from "../../helpers/backend-settings.mts";
 import { strategyFixture } from "./fixtures/strategy.mts";
 const address = "0x1111111111111111111111111111111111111111";
 const block = { number: 25, hash: `0x${"ab".repeat(32)}`, timestamp: 100 };
@@ -152,14 +153,14 @@ test("collection coalesces views and preserves observations through cache; healt
   assert.deepEqual(await collection({ ...scope, deploymentId: "unknown" }), err({ code: "UNSUPPORTED_DEPLOYMENT" }));
 });
 test("invalid deployment manifests are typed failures", () => {
-  assert.deepEqual(decodeDepositDeployment({ chainId: 31337 }), err({ code: "DEPLOYMENT_INVALID" }));
+  assert.deepEqual(decodeDepositDeployment({ chainId: 31337 }, basePin), err({ code: "DEPLOYMENT_INVALID" }));
   const feeVault = (id: number) => ({ ...manifest, executionVersion: 5, issuanceModel: "clanker-vault",
     contracts: { ...manifest.contracts, factory: toBeHex(id, 20) } });
   const current = { ...feeVault(5), previousIndexDeployment: manifest };
-  assert.equal(decodeDepositDeployment({ ...current, previousVaultDeployment: feeVault(6) }).kind, "ok");
+  assert.equal(decodeDepositDeployment({ ...current, previousVaultDeployment: feeVault(6) }, basePin).kind, "ok");
   for (const prior of [current, feeVault(5), manifest, { ...feeVault(6), chainId: 8453 },
     { ...feeVault(6), contracts: manifest.contracts }, { ...feeVault(6), previousVaultDeployment: feeVault(7) }]) {
-    assert.deepEqual(decodeDepositDeployment({ ...current, previousVaultDeployment: prior }), err({ code: "DEPLOYMENT_INVALID" }));
+    assert.deepEqual(decodeDepositDeployment({ ...current, previousVaultDeployment: prior }, basePin), err({ code: "DEPLOYMENT_INVALID" }));
   }
 });
 
@@ -210,12 +211,13 @@ const manifest = { schemaVersion: 1 as const, issuanceModel: "deposit" as const,
 test("registry adapter pins every contract read, isolates fork identity, and rejects replaced block", async () => {
   const provider = new RegistryProvider();
   try {
-    const read = createFusionReader(manifest, provider, () => 100_000);
+    const read = createFusionReader(manifest, provider, { pin: basePin, now: () => 100_000 });
     const registered = await read(undefined, "registry");
     assert.equal(registered.kind, "ok");
     assert.equal(registered.value.rows[0].valuation.primary.status, "unavailable");
     assert.deepEqual(registered.value.rows[0].metadata.image, { kind: "some", value: "/demo-images/" + "a".repeat(64) + ".png" });
-    const brokenImage = createFusionReader(manifest, provider, () => 100_000, async () => { throw new Error("Unavailable metadata"); });
+    const brokenImage = createFusionReader(manifest, provider, { pin: basePin, now: () => 100_000,
+      images: async () => { throw new Error("Unavailable metadata"); } });
     const fallback = await brokenImage(undefined, "registry");
     assert.equal(fallback.kind, "ok");
     assert.deepEqual(fallback.value.rows[0].metadata.image, none());
@@ -239,7 +241,7 @@ test("bounded deposit valuation reaches older vaults while registration continue
   provider.shares = Array.from({ length: 12 }, (_, i) => toBeHex(i + 1, 20));
   let gate = Promise.withResolvers<void>(), started = Promise.withResolvers<void>(), pendingImages = 4;
   t.after(() => gate.resolve());
-  const read = createFusionReader(manifest, provider, () => 200_000, async () => {
+  const read = createFusionReader(manifest, provider, { pin: basePin, now: () => 200_000, images: async () => {
     // Hold exactly the four valuation workers; registry metadata stays independent.
     // Deadline behavior is covered separately and is not this test's clock.
     if (pendingImages > 0) {
@@ -247,7 +249,7 @@ test("bounded deposit valuation reaches older vaults while registration continue
       await gate.promise;
     }
     return none();
-  });
+  } });
   const valued = new Set<string>();
   for (let pass = 0; pass < 4; pass++) {
     const budget = new AbortController();
@@ -283,7 +285,7 @@ test("stalled metadata does not hold registry identities or completed valuations
   const provider = new RegistryProvider();
   t.after(() => provider.destroy());
   provider.shares = [toBeHex(1, 20)];
-  const read = createFusionReader(manifest, provider, () => 200_000, () => new Promise(() => undefined));
+  const read = createFusionReader(manifest, provider, { pin: basePin, now: () => 200_000, images: () => new Promise(() => undefined) });
   for (const phase of ["registry", "metrics"] as const) {
     const result = await read(undefined, phase);
     assert.equal(result.kind, "ok");
@@ -305,7 +307,7 @@ test("a final wave interrupted mid-read gets a fresh deposit valuation budget", 
   }();
   t.after(() => provider.destroy());
   provider.shares = Array.from({ length: 8 }, (_, i) => toBeHex(i + 1, 20));
-  const read = createFusionReader(manifest, provider, () => 200_000);
+  const read = createFusionReader(manifest, provider, { pin: basePin, now: () => 200_000 });
   const valued = new Set<string>();
   for (let pass = 0; pass < 2; pass++) {
     starts = 0;
@@ -325,7 +327,7 @@ test("deposit Newest leads with BASK096, preserves accepted pages and signals th
   provider.shares = Array.from({ length: 96 }, (_, i) => toBeHex(i + 1, 20));
   let time = 200_000;
   const now = () => time;
-  const read = createFusionReader(manifest, provider, now);
+  const read = createFusionReader(manifest, provider, { pin: basePin, now });
   const initial = await read(undefined, "registry");
   assert.equal(initial.kind, "ok");
   const scope = { chainId: 8453 as const, deploymentId: factoryAddress };
@@ -538,7 +540,7 @@ test("one local discovery scope pages both vault registries at the same head and
   t.after(() => provider.destroy());
   provider.shares = Array.from({ length: 96 }, (_, i) => toBeHex(i + 1, 20));
   const read = createFusionReader({ ...manifest, issuanceModel: "clanker-vault", executionVersion: 5,
-    contracts: { ...manifest.contracts, factory: primary }, deploymentBlock: 120, previousIndexDeployment: manifest }, provider);
+    contracts: { ...manifest.contracts, factory: primary }, deploymentBlock: 120, previousIndexDeployment: manifest }, provider, { pin: basePin });
   const registry = await read(undefined, "registry");
   assert.equal(registry.kind, "ok");
   assert.equal(registry.value.enumeration, "complete");
@@ -597,12 +599,12 @@ test("V6 checks the compiled preview, policy, factory routes and both funded cap
 
 test("V6 registry, approved Clanker identities and nested NAV use their owning factories and the indexed fork", async () => {
   const { provider, manifest, state, oldFactory, oldShare, clanker } = strategyFixture();
-  const read = createFusionReader(manifest, provider, () => 100_000);
+  const read = createFusionReader(manifest, provider, { pin: basePin, now: () => 100_000 });
   const registered = await read(undefined, "registry");
   assert.equal(registered.kind, "ok");
   const { execution, rows } = registered.value;
   assert.equal(execution.kind, "fork");
-  assert.deepEqual(execution.forkBlock, indexedForkBlock);
+  assert.deepEqual(execution.forkBlock, pinnedBlock(basePin));
   assert.equal(rows.length, 3);
   for (const row of rows) {
     assert.equal(row.extension.kind, "fusion");
@@ -633,7 +635,7 @@ test("V6 registry, approved Clanker identities and nested NAV use their owning f
 
 test("a missing earlier registry remains partial while a mismatched V6 primary cannot publish V5 history", async () => {
   const { provider, manifest, state } = strategyFixture();
-  const read = createFusionReader(manifest, provider);
+  const read = createFusionReader(manifest, provider, { pin: basePin });
   state.priorVersion = 6n;
   const partial = await read(undefined, "registry");
   assert.equal(partial.kind, "ok");
@@ -652,10 +654,10 @@ test("deposit valuation gives priority to registered visible vaults while rotati
   t.after(() => provider.destroy());
   provider.shares = Array.from({ length: 12 }, (_, i) => toBeHex(i + 1, 20));
   let budget = new AbortController();
-  const read = createFusionReader(manifest, provider, () => 200_000, async () => {
+  const read = createFusionReader(manifest, provider, { pin: basePin, now: () => 200_000, images: async () => {
     budget.abort();
     return none();
-  });
+  } });
   const visible = provider.shares.slice(0, 3);
   for (const index of [11, 10]) {
     budget = new AbortController();

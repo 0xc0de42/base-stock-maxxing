@@ -10,7 +10,7 @@ import { decodeClankerLaunch, openClankerIndex, type IndexError, type IndexResul
 import { startRouteSweep, type RouteReads } from "../../../backend/src/catalog/trading-routes/sweep.ts";
 import { approvedRoutes, savedPasses } from "../../../backend/src/catalog/trading-routes/approvedRoutes.ts";
 import { earliestDeploymentBlock } from "../../../backend/src/catalog/indexer/events.ts";
-import { indexedFork } from "../../../backend/src/assets/indexedFork.ts";
+import { basePin } from "../../helpers/backend-settings.mts";
 import receipts from "./fixtures/clanker-logs.json" with { type: "json" };
 
 function success<T>(result: IndexResult<T>): T {
@@ -18,7 +18,7 @@ function success<T>(result: IndexResult<T>): T {
   return result.value;
 }
 const source = success(decodeClankerLaunch(receipts[0].log));
-const block = { number: indexedFork.number + 1, hash: toBeHex(1, 32), timestamp: 100 };
+const block = { number: basePin.blockNumber + 1, hash: toBeHex(1, 32), timestamp: 100 };
 const token = (n: number) => toBeHex(n, 20);
 const launch = (n: number) => ({ ...source, token: token(n), logIndex: n });
 
@@ -29,7 +29,7 @@ function fixture(t: TestContext, count: number, approved: readonly number[] = []
   const probes: string[] = [];
   const errors: IndexError[] = [];
   const reads: RouteReads = {
-    forkBlock: indexedFork.number,
+    forkBlock: basePin.blockNumber,
     busy: () => false, registered: async () => ok(new Set<string>()),
     head: async () => ok(block), onChain: async () => ok(true),
     async probe(entry) { probes.push(entry.token); return ok(undefined); },
@@ -50,7 +50,7 @@ function fixture(t: TestContext, count: number, approved: readonly number[] = []
 
 test("the sweep prioritizes exact then visible indexed launches and skips unverified, duplicate and post-fork hints", async t => {
   const f = fixture(t, 4);
-  success(f.index.record([{ ...launch(5), blockNumber: indexedFork.number + 1 }]));
+  success(f.index.record([{ ...launch(5), blockNumber: basePin.blockNumber + 1 }]));
   f.prioritize([token(7), token(5), token(2), token(2)]);
   f.prioritize([token(1)], "exact");
   f.reads.busy = () => true;
@@ -136,7 +136,7 @@ test("one pending discovery blocks overlapping probes and drains on shutdown", a
 
 test("the sweep advances beyond the most recent launch page without dropping earlier successes", async t => {
   const f = fixture(t, 52);
-  success(f.index.record(Array.from({ length: 100 }, (_, i) => ({ ...launch(i + 100), blockNumber: indexedFork.number + 1 }))));
+  success(f.index.record(Array.from({ length: 100 }, (_, i) => ({ ...launch(i + 100), blockNumber: basePin.blockNumber + 1 }))));
   for (let i = 0; i < 52; i++) await f.tick();
   assert.deepEqual(f.probes, Array.from({ length: 52 }, (_, i) => token(52 - i)));
   assert.deepEqual(f.candidates().addresses, Array.from({ length: 52 }, (_, i) => token(i + 1)));

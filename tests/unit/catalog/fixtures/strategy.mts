@@ -4,7 +4,7 @@ import { createRequire } from "node:module";
 import { AbiCoder, Interface, keccak256, toBeHex, type JsonRpcProvider, type TransactionRequest } from "ethers";
 import { z } from "zod";
 import artifact from "../../../../contracts/dist/FusionStrategyFactory.json" with { type: "json" };
-import { indexedFork } from "../../../../backend/src/assets/indexedFork.ts";
+import { basePin } from "../../../helpers/backend-settings.mts";
 import { BASE_CLANKER_DEPLOYMENTS } from "../../../../packages/catalog-domain/src/clanker-deployments.ts";
 import { ALLOCATOR_ABI, INDEX_ERC20_ABI, STRATEGY_VAULT_ABI } from "../../../../packages/fusion-read/src/indexAbi.ts";
 import { parseIndexDeployment } from "../../../../packages/fusion-read/src/indexDeployment.ts";
@@ -53,7 +53,7 @@ export function strategyFixture() {
   const output = factoryAbi.getFunction("routeConfig");
   assert.ok(output);
   const routeConfigHash = keccak256(AbiCoder.defaultAbiCoder().encode(["address", ...output.outputs], [settlementToken, routes]));
-  const deploymentBlock = indexedFork.number + 1, head = deploymentBlock + 3;
+  const deploymentBlock = basePin.blockNumber + 1, head = deploymentBlock + 3;
   const base = { schemaVersion: 1, issuanceModel: "clanker-vault", chainId: 31337, deploymentBlock, settlementToken };
   const manifest = parseIndexDeployment({ ...base, executionVersion: 6, routePolicyVersion: 1, preview,
     contracts: { factory, implementation, executor }, routeConfigHash, assets: [{ address: clanker }],
@@ -64,14 +64,14 @@ export function strategyFixture() {
   const state = {
     code: runtime ??= previewCode(), factoryVersion: 6n, priorVersion: 5n, previewVersion: 6n, policy: 1n,
     previewFactory: factory, previewHash: routeConfigHash, balance: 10_000_000n, allowance: 10_000_000n,
-    funded: true, received: 1n, probes: 0, liquidity: 10n, routes, pin: indexedFork.hash, instance: toBeHex(600, 32), chainId: 31337n,
+    funded: true, received: 1n, probes: 0, liquidity: 10n, routes, pin: basePin.blockHash, instance: toBeHex(600, 32), chainId: 31337n,
     headHash: toBeHex(head, 32), clankerKind: 2n,
   };
-  const hash = (n: number) => n === indexedFork.number ? state.pin : n === head ? state.headHash : toBeHex(n, 32);
+  const hash = (n: number) => n === basePin.blockNumber ? state.pin : n === head ? state.headHash : toBeHex(n, 32);
   const provider = testDouble<JsonRpcProvider>({
     async getSigner(index: number) { assert.equal(index, 16); return { address: verifier }; },
     async send(method: string) {
-      if (method === "anvil_nodeInfo") return { forkConfig: { forkBlockNumber: indexedFork.number } };
+      if (method === "anvil_nodeInfo") return { forkConfig: { forkBlockNumber: basePin.blockNumber } };
       if (method === "anvil_metadata") return { chainId: 31337, instanceId: state.instance };
       assert.fail("Unexpected RPC method " + method);
     },

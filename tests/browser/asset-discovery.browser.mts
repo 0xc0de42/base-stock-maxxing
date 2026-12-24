@@ -14,7 +14,7 @@ import { createAssetLoadService } from "../../backend/src/assets/load.js";
 import { createAssetLoadServiceV2 } from "../../backend/src/assets/loadV2.js";
 import { createCatalogServer } from "../../backend/src/http/server.js";
 import { createAssetLoadProxy } from "../../frontend/src/fusion/catalog/load-proxy.js";
-import { backendSettings } from "../helpers/backend-settings.mts";
+import { backendSettings, basePin } from "../helpers/backend-settings.mts";
 import { frontend } from "../helpers/paths.cts";
 
 const fixture = { deploymentId: "synthetic-base", chainId: 8453, execution: { kind: "source-chain" } } as const;
@@ -45,7 +45,7 @@ async function launchCatalog() {
     }),
   }], async () => ok({ rows: [], next: none(), fetchedAtMs: Date.now() }));
   const load = createAssetLoadHandler({ mode: "load", v1: createAssetLoadService(read), v2: createAssetLoadServiceV2(read) });
-  const server = createCatalogServer(backendSettings(), { load });
+  const server = createCatalogServer(backendSettings(), basePin, { load });
   return { server, origin: await listen(server) };
 }
 

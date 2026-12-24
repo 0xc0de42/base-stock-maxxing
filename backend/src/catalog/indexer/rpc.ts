@@ -1,7 +1,7 @@
-import { indexedFork } from "../../assets/indexedFork";
 import { AbiCoder } from "ethers";
 import { z } from "zod";
 import { addressSchema, err, hashSchema, none, ok, some, type Option, type PairType } from "@fusion/catalog-contracts";
+import type { BasePin } from "../../../../packages/fusion-read/src/baseFork";
 import type { RpcRequestSettings } from "../../config/env";
 import type { BlockRange, ClankerIndex, ClankerLaunch, IndexError, IndexResult, ReceiptBatch } from "./contract";
 import { decodeClankerLaunch, deployments, label, quantity } from "./events";
@@ -53,8 +53,10 @@ function decodeLabel(value: unknown, max: number) {
   }
 }
 
-/** The launch index's client of the local fork. It keeps no state, so every reader can share one. */
-export function baseRpc(config: RpcRequestSettings, fetcher: typeof fetch = fetch) {
+/** The launch index's client of the local fork, which holds Base's history through the pin. It keeps no state,
+ * so every reader can share one. */
+export function baseRpc(config: RpcRequestSettings, pin: BasePin, fetcher: typeof fetch = fetch) {
+  const lastBlock = pin.blockNumber;
   async function send(calls: Call[]): Promise<IndexResult<unknown[]>> {
     const requests = calls.map(({ method, params }, i) => ({ jsonrpc: "2.0", id: i + 1, method, params }));
     try {
@@ -99,8 +101,7 @@ export function baseRpc(config: RpcRequestSettings, fetcher: typeof fetch = fetc
     txHash: string,
   ): IndexResult<{ blockNumber: number; launches: ClankerLaunch[] }> {
     const item = receipt.safeParse(value);
-    if (!item.success || item.data.blockNumber > indexedFork.number || item.data.transactionHash !== txHash)
-      return failure;
+    if (!item.success || item.data.blockNumber > lastBlock || item.data.transactionHash !== txHash) return failure;
     const launches: ClankerLaunch[] = [];
     for (const raw of item.data.logs) {
       const source = emitter.safeParse(raw);
@@ -148,6 +149,8 @@ export function baseRpc(config: RpcRequestSettings, fetcher: typeof fetch = fetc
     return ok(pairs);
   }
   return {
+    /** The pin's block: nothing after it is source-chain evidence. */
+    lastBlock,
     readBlock,
     pairTypes,
     async checkChain(): Promise<IndexResult<void>> {
@@ -193,7 +196,7 @@ export function baseRpc(config: RpcRequestSettings, fetcher: typeof fetch = fetc
       return ok(batch);
     },
     async logs(range: BlockRange): Promise<IndexResult<ClankerLaunch[]>> {
-      if (range.to > indexedFork.number) return failure;
+      if (range.to > lastBlock) return failure;
       const active = deployments.filter((d) => d.firstBlock <= range.to);
       const raw = await one("eth_getLogs", [
         {
