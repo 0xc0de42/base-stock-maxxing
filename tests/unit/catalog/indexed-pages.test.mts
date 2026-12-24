@@ -224,6 +224,27 @@ test("recent route candidates lead discovery once without overriding explicit so
   assert.deepEqual(search.pages[0].rows.map(row => row.identity.address), [address(2)]);
 });
 
+test("stocks that can't be bought come after every indexed launch", async t => {
+  const db = success(openClankerIndex(":memory:", earliestDeploymentBlock));
+  t.after(() => success(db.close()));
+  success(db.record([launch(1), launch(2), launch(3)], { from: earliestDeploymentBlock, to: earliestDeploymentBlock + 3, hash: hash(3) }));
+  success(db.observeHead(earliestDeploymentBlock + 3));
+  const blocked = [local(6, "stocks"), local(7, "stocks")];
+  for (const row of blocked) {
+    row.metadata.name = "A first name";
+    row.capabilities = { status: "unavailable", deploymentId: "base", reason: "route-unavailable" };
+  }
+  const service = createAssetLoadServiceV2(async () => ok(collection([...blocked, local(4, "fusion"), local(5, "stocks")])),
+    { logger: silentLogger, index: db.reader });
+  for (const sort of ["interleaved-discovery", "newest", "name"] as const) {
+    const snapshot = await first(service, { ...all, sort });
+    assert.deepEqual(snapshot.total, some(7));
+    const listed = snapshot.pages[0].rows.map(row => row.identity.address);
+    assert.deepEqual(listed.slice(-2), [6, 7].map(address), sort);
+    assert.equal(new Set(listed).size, 7);
+  }
+});
+
 test("fork picker joins current probes to verified compatible launches on every listing path", async t => {
   const db = success(openClankerIndex(":memory:", earliestDeploymentBlock));
   t.after(() => success(db.close()));
