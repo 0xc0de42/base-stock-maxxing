@@ -3,7 +3,7 @@ import test from "node:test";
 import { nestedActionSchema } from "@fusion/catalog-contracts";
 import { BASE_POOL_MANAGER } from "../../../frontend/src/fusion/live/valuation.ts";
 import { muiHoldings, muiLaunch } from "../../fixtures/frontend/mui.mts";
-import { Interface, ZeroAddress, keccak256, toBeHex, type JsonRpcProvider, type JsonRpcSigner, type Signer, type TransactionReceipt } from "ethers";
+import { Interface, ZeroAddress, keccak256, toBeHex, toQuantity, type JsonRpcProvider, type JsonRpcSigner, type Signer, type TransactionReceipt } from "ethers";
 import { SeedClient } from "../../../scripts/demo/seed-client.ts";
 import { testDouble } from "../../helpers/test-double.cts";
 import { FEE_VAULT_ABI, FEE_VAULT_FACTORY_ABI, STRATEGY_VAULT_ABI, STRATEGY_FACTORY_ABI,
@@ -813,7 +813,14 @@ test("funded review returns the simulated call and gas bound without sending a t
     call: async () => toBeHex(5_000_000, 32),
     sendUncheckedTransaction: () => assert.fail("Review must not send a transaction"),
   });
-  seed.provider.call = async () => v6Factory.encodeFunctionResult("createPortfolio", [q.predictedVault]);
+  seed.provider.call = async () => assert.fail("The final simulation must run as the block that will mine it");
+  seed.provider.getRpcTransaction = tx => ({ to: String(tx.to), data: String(tx.data) });
+  seed.provider.send = async (method, params) => {
+    assert.equal(method, "eth_call");
+    assert.deepEqual(params, [{ to: factory, data: q.data }, toQuantity(block.number), {},
+      { number: toQuantity(block.number + 1), time: toQuantity(block.timestamp) }]);
+    return v6Factory.encodeFunctionResult("createPortfolio", [q.predictedVault]);
+  };
   seed.provider.estimateGas = async () => 500_000n;
   assert.deepEqual(await seed.reviewSeed(q, signer), {
     from: account, to: factory, data: q.data, gasLimit: 600_000n, value: 0n,

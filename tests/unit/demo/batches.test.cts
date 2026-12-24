@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { SeedClient } from "../../../scripts/demo/seed-client";
 import { asAddress } from "../../../frontend/src/fusion/live/units";
-import { ZeroAddress, ZeroHash, toBeHex, type JsonRpcProvider } from "ethers";
+import { Interface, ZeroAddress, ZeroHash, toBeHex, toQuantity, type JsonRpcProvider, type TransactionRequest } from "ethers";
 import { testDouble } from "../../helpers/test-double.cts";
 import { mineBatch, parallel, waves, type Prepared } from "../../../scripts/demo/seed/batches";
 import { isInterruption } from "../../../scripts/demo/batch/interruption";
@@ -155,21 +155,27 @@ test("a gas split reuses the fitting prefix and re-prices the suffix at the next
   assert.equal(logRequests(), 1);
 });
 
+const address = (n: number) => asAddress(toBeHex(n, 20));
+const seedClient = (rpc: JsonRpcProvider) => new SeedClient({
+  schemaVersion: 1, chainId: 31337, settlementToken: address(1), deploymentBlock: 1,
+  contracts: { factory: address(2), implementation: address(3), executor: address(4) },
+  issuanceModel: "clanker-vault", executionVersion: 6, preview: address(5), routePolicyVersion: 1,
+  routeConfigHash: toBeHex(10, 32),
+}, rpc);
+
 test("exact stock quotes share one amount at one hash and clear on replacement", async () => {
-  const address = (n: number) => asAddress(toBeHex(n, 20));
   const head = { number: 8, hash: toBeHex(1, 32), timestamp: 10 };
   const replacement = { ...head, hash: toBeHex(2, 32) };
   let calls = 0;
   const rpc = testDouble<JsonRpcProvider>({
     getBlock: async () => replacement,
-    call: async () => toBeHex(++calls, 32) + "0".repeat(128),
+    getRpcTransaction: (tx: TransactionRequest) => ({ to: String(tx.to), data: String(tx.data) }),
+    send: async (method: string) => {
+      assert.equal(method, "eth_call");
+      return toBeHex(++calls, 32) + "0".repeat(128);
+    },
   });
-  const client = new SeedClient({
-    schemaVersion: 1, chainId: 31337, settlementToken: address(1), deploymentBlock: 1,
-    contracts: { factory: address(2), implementation: address(3), executor: address(4) },
-    issuanceModel: "clanker-vault", executionVersion: 6, preview: address(5), routePolicyVersion: 1,
-    routeConfigHash: toBeHex(10, 32),
-  }, rpc);
+  const client = seedClient(rpc);
   const quote = (amount: bigint, block = head, pool = address(7)) =>
     client.cost(address(6), { kind: "aerodrome", pool }, amount, block);
   assert.deepEqual(await Promise.all([quote(2n), quote(2n)]), [1n, 1n]);
@@ -178,4 +184,33 @@ test("exact stock quotes share one amount at one hash and clear on replacement",
   assert.equal(await quote(2n, head, address(8)), 4n);
   await assert.rejects(client.unchanged(head), /snapshot changed/);
   assert.equal(await quote(2n), 5n);
+});
+
+test("a seed trade is priced in the block that will mine it, on the reviewed state and timestamp", async () => {
+  const head = { number: 73278319, hash: toBeHex(1, 32), timestamp: 1797859783 };
+  const quoter = new Interface(["function quoteExactInputSingleV3(address,address,uint256,uint160) returns(uint256,uint160,uint32)",
+    "function quoteExactOutputSingleV3(address,address,uint256,uint160) returns(uint256,uint160,uint32)"]);
+  // On the fork, block 73278320 charged a fee of 200 where the same state read as block 73278319 said 100.
+  const answer = (data: string, number: number) => {
+    const name = quoter.parseTransaction({ data })?.name;
+    assert(name);
+    const [near, next] = name === "quoteExactOutputSingleV3" ? [242503n, 242527n] : [242527n, 242503n];
+    return quoter.encodeFunctionResult(name, [number > head.number ? next : near, 0n, 0n]);
+  };
+  const rpc = testDouble<JsonRpcProvider>({
+    call: async (tx: TransactionRequest) =>answer(String(tx.data), Number(tx.blockTag)),
+    getRpcTransaction: (tx: TransactionRequest) => ({ to: String(tx.to), data: String(tx.data) }),
+    send: async (method: string, params: unknown[]) => {
+      assert.equal(method, "eth_call");
+      const [tx, state, accounts, block] = params;
+      assert.equal(state, toQuantity(head.number), "the state stays pinned to the reviewed head");
+      assert.deepEqual(accounts, {});
+      assert.deepEqual(block, { number: toQuantity(head.number + 1), time: toQuantity(head.timestamp) });
+      assert(tx && typeof tx === "object" && "data" in tx);
+      return answer(String(tx.data), head.number + 1);
+    },
+  });
+  const client = seedClient(rpc), route = { kind: "aerodrome" as const, pool: address(7) };
+  assert.equal(await client.cost(address(6), route, 1000n, head), 242527n);
+  assert.equal(await client.proceeds(address(6), route, 1000n, head), 242503n);
 });

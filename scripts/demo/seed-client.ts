@@ -1,5 +1,5 @@
 import type { BatchEvidence } from "./seed/batches";
-import { Contract, Interface, formatUnits, type JsonRpcProvider, type JsonRpcSigner, type TransactionReceipt } from "ethers";
+import { Contract, Interface, formatUnits, toQuantity, type JsonRpcProvider, type JsonRpcSigner, type TransactionReceipt, type TransactionRequest } from "ethers";
 import { readStocks, type Stock } from "./seed/stocks";
 import type { Address, BlockRef } from "../../frontend/src/fusion/live/types";
 import { z } from "zod";
@@ -83,6 +83,13 @@ export class SeedClient extends IndexClient {
       this.stocks.clear();
       throw cause;
     }
+  }
+
+  /** mineBatch mines a trade in the next block at the reviewed timestamp. Aerodrome's fee depends on both, and can
+   * differ from the head block's fee after a trade there moved the pool. Anvil accepts the block as an override. */
+  protected override async callAt(tx: TransactionRequest, block: BlockRef) {
+    return z.string().parse(await this.provider.send("eth_call", [this.provider.getRpcTransaction(tx), toQuantity(block.number), {},
+      { number: toQuantity(block.number + 1), time: toQuantity(block.timestamp) }]));
   }
 
   protected override async feeRoute(address: Address, block: BlockRef) {
