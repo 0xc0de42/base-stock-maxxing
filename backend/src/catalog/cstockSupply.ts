@@ -1,4 +1,3 @@
-import { Interface } from "ethers";
 import { z } from "zod";
 import {
   err,
@@ -15,22 +14,24 @@ import { localRpc } from "../../../packages/fusion-read/src/runtimeConfig";
 import { ANVIL_CHAIN_ID } from "../config/constants";
 import type { RpcRequestSettings } from "../config/env";
 import { tryDecode } from "../decode";
-import markets from "./cstockPools.json";
+import listing from "./cstockListing.json";
+import { MULTICALL3, multicallAbi } from "./multicall";
 import { readBounded } from "../http/body";
 
-const multicall = "0xcA11bde05977b3631167028862bE2a173976CA11";
-const abi = new Interface(["function aggregate3((address,bool,bytes)[]) returns ((bool,bytes)[])"]);
-const payload = abi.encodeFunctionData("aggregate3", [
+const { stocks } = listing;
+const payload = multicallAbi.encodeFunctionData("aggregate3", [
   [
-    [multicall, false, "0x3408e470"], // getChainId()
-    ...markets.pools.map(({ address }) => [address, true, "0x18160ddd"]), // totalSupply()
+    [MULTICALL3, false, "0x3408e470"], // getChainId()
+    ...stocks.map(({ address }) => [address, true, "0x18160ddd"]), // totalSupply()
   ],
 ]);
 const quantity = z.string().regex(/^0x[0-9a-f]{1,16}$/i);
 const header = z.object({ number: quantity, hash: hashSchema, timestamp: quantity });
 const envelope = z.object({ jsonrpc: z.literal("2.0"), id: z.literal(1), result: z.unknown() });
 const failure = (code: SourceWarning["code"]) => err({ source: "stocks" as const, code, retryAtMs: none<number>() });
-type Supplies = { block: BlockReference; measuredAtMs: number; fetchedAtMs: number; raw: Map<string, string> };
+/** `noCode` holds stocks not issued yet at this block. A stock in neither collection had a failed or invalid read. */
+type StockSupplies = { raw: Map<string, string>; noCode: Set<string> };
+type Supplies = StockSupplies & { block: BlockReference; measuredAtMs: number; fetchedAtMs: number };
 type Connection = { endpoint: string; fetcher: typeof fetch; signal: AbortSignal };
 
 async function rpc(
@@ -60,22 +61,22 @@ async function rpc(
   }
 }
 
-/** Raw supplies by pool address. None unless the multicall answered for every pool on the expected chain. */
-function decodeSupplies(result: string): Option<Map<string, string>> {
+/** Supplies by stock address. None unless the multicall answered for every listed stock on the expected chain. */
+function decodeSupplies(result: string): Option<StockSupplies> {
   return tryDecode(() => {
-    const [entries] = abi.decodeFunctionResult("aggregate3", result);
-    if (
-      entries.length !== markets.pools.length + 1 ||
-      !entries[0][0] ||
-      BigInt(entries[0][1]) !== BigInt(ANVIL_CHAIN_ID)
-    )
+    const [entries] = multicallAbi.decodeFunctionResult("aggregate3", result);
+    if (entries.length !== stocks.length + 1 || !entries[0][0] || BigInt(entries[0][1]) !== BigInt(ANVIL_CHAIN_ID))
       return none();
-    const raw = new Map<string, string>();
-    for (const [i, pool] of markets.pools.entries()) {
-      const [valid, value] = entries[i + 1];
-      if (valid && /^0x[0-9a-f]{64}$/i.test(value)) raw.set(pool.address.toLowerCase(), BigInt(value).toString());
+    const raw = new Map<string, string>(),
+      noCode = new Set<string>();
+    for (const [i, stock] of stocks.entries()) {
+      const [valid, value] = entries[i + 1],
+        token = stock.address.toLowerCase();
+      if (valid && /^0x[0-9a-f]{64}$/i.test(value)) raw.set(token, BigInt(value).toString());
+      // Calling an address without code succeeds and returns nothing.
+      else if (valid && value === "0x") noCode.add(token);
     }
-    return some(raw);
+    return some({ raw, noCode });
   });
 }
 
@@ -95,14 +96,14 @@ export async function readStockSupply(
   const measuredAtMs = Number(BigInt(timestamp)) * 1000;
   if (!Number.isSafeInteger(measuredAtMs) || measuredAtMs <= 0) return failure("SOURCE_INVALID_DATA");
   const response = await rpc(connection, "eth_call", [
-    { to: multicall, data: payload },
+    { to: MULTICALL3, data: payload },
     { blockHash: hash, requireCanonical: true },
   ]);
   if (response.kind === "error") return response;
-  const raw = typeof response.value === "string" ? decodeSupplies(response.value) : none();
-  if (raw.kind === "none") return failure("SOURCE_INVALID_DATA");
+  const supplies = typeof response.value === "string" ? decodeSupplies(response.value) : none();
+  if (supplies.kind === "none") return failure("SOURCE_INVALID_DATA");
   return ok({
-    raw: raw.value,
+    ...supplies.value,
     measuredAtMs,
     fetchedAtMs: now(),
     block: { hash, number: BigInt(number).toString() },
