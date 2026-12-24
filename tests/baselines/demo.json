@@ -3,6 +3,7 @@
   "files": [
     "app-config.test",
     "batch-manifest.test",
+    "batch-startup.test",
     "batches.test",
     "curated.test",
     "environment.test",
@@ -82,6 +83,34 @@
     {
       "file": "batch-manifest.test",
       "name": "manifests are versioned and absence must be explicit",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "batch-startup.test",
+      "name": "direct population refuses live launches before it contacts anything",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "batch-startup.test",
+      "name": "the bot accepts the arguments the local batch driver starts it with",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "batch-startup.test",
+      "name": "the bot accepts the arguments the staging batch driver starts it with",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "batch-startup.test",
+      "name": "the bot rejects incomplete batches, unknown flags and non-loopback endpoints",
       "nesting": 0,
       "skip": false,
       "todo": false

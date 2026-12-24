@@ -75,6 +75,8 @@ Some policies remain fixed in code. These include collection cache and retention
 
 The smoke scenarios are Chipmakers (NVDAc and AMDc), Base and Big Tech (AAPLc and AX1) and Tech Basket of Baskets (shares of both confirmed portfolios). This exercises the client programmatically. It does not drive a browser wallet. The full run includes these same three portfolios in the 96 original slots, so it needs no prior smoke data.
 
+The bot decides everything it can from its arguments and environment in `scripts/demo/populate-request.ts`, before it contacts the app or the chain. Direct population seeds history only, so `--seed` without `--live-count 0` stops there. A unit test passes the batch driver's real arguments through the same function.
+
 The direct runner requires the local Anvil fork on chain 31337. Bootstrap funds the demo accounts before deployment. Before each cohort starts, the runner checks that each participating wallet has enough USDC for its remaining spending caps, a positive ETH balance for gas and no pending nonce. A failed check stops that cohort.
 
 Fast V6 creation uses exact-output prices and skips the separate basket purchase, deposit and exit preview. Wallet launches and smoke tests retain the preview. Nested and shared-liquidity trades retain child settlement and ordered execution checks. The runner checks the account, allowance and spending cap, estimates gas and simulates the actual transaction calldata. It submits only at the reviewed head and records the transaction hash before checking its receipt. Curated launches keep their existing creators, artwork, purchases and sales.
