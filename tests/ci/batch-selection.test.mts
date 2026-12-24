@@ -73,7 +73,7 @@ function journals(digit: string, end: number, endHash = hash(end)) {
 }
 
 /** Runs the host program against real journals and a loopback chain whose block n has hash(n). */
-async function lastCompleted(saved: readonly (BatchJournal | { sha: string; raw: string })[], broken = false, limit = "128") {
+async function lastCompleted(saved: readonly (BatchJournal | { sha: string; raw: string })[], broken = false, limit = "32") {
   const root = mkdtempSync(path.join(tmpdir(), "batch-journals-"));
   const server = createServer((request, response) => {
     let text = "";
