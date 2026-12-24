@@ -620,6 +620,13 @@
     },
     {
       "file": "backend.test",
+      "name": "a provider read that can't be logged fails its own caller and doesn't hold up the next request",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "backend.test",
       "name": "adapter preserves legitimate zero, unpriced observations, measurement absence and short window coverage",
       "nesting": 0,
       "skip": false,
@@ -712,6 +719,13 @@
     {
       "file": "backend.test",
       "name": "refresh repairs an evicted outgoing cursor during fresh cache reuse",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "backend.test",
+      "name": "simultaneous provider reads share one request, and a failed one is requested again",
       "nesting": 0,
       "skip": false,
       "todo": false

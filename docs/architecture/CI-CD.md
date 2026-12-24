@@ -61,7 +61,7 @@ frontend tests import contract tooling such as `solc`):
 
 | Job | Checks |
 | --- | --- |
-| BE · Backend | Backend and catalog type checks, backend format check, catalog unit tests, backend and gateway builds |
+| BE · Backend | Backend and catalog type checks, backend format check and lint, catalog unit tests, backend and gateway builds |
 | SC · Smart contracts | Contract compile and ABI export, Hardhat tests, bytecode size |
 | FE · Frontend | Frontend type check, unit tests, production build, Chromium/Firefox loader hydration |
 | Tooling | Tooling type check, demo/tooling unit tests, repository layout, deployment transport and Vercel safety regressions from `tests/ci` |

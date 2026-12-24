@@ -6,6 +6,7 @@ import { createCatalogHandler, createCatalogService } from "../../../backend/src
 import { readCStocks } from "../../../backend/src/catalog/cstocks.ts";
 import { createProviderReader, decodeCandidate, type Candidate, type ProviderRead } from "../../../backend/src/catalog/providers.ts";
 import { backendSettings } from "../../helpers/backend-settings.mts";
+import { createLogger } from "../../../backend/src/config/logger.ts";
 import { recordedLog, silentLogger } from "../../helpers/log.mts";
 const warning = (source: CatalogSource): SourceWarning => ({ source, code: "SOURCE_UNAVAILABLE", retryAtMs: none() });
 const candidate = (id: number, source: CatalogSource = "clanker"): Candidate => ({ row: { ...populatedRow,
@@ -127,6 +128,28 @@ test("provider transport honors cached original fetch time, validates payloads a
   const partialPage = await truncated("clanker", query, none());
   assert.equal(partialPage.kind, "error");
   if (partialPage.kind === "error") assert.equal(partialPage.error.code, "SOURCE_INVALID_DATA");
+});
+test("simultaneous provider reads share one request, and a failed one is requested again", async () => {
+  let calls = 0;
+  const { logger, lines } = recordedLog();
+  const fetcher: typeof fetch = async () => { calls++; return new Response(null, { status: 500 }); };
+  const read = createProviderReader(backendSettings(), logger, fetcher, () => 1_800_000_000_000);
+  const query = { search: "", sources: ["clanker"] as CatalogSource[], sort: "newest" as const, pageSize: 20, cursor: none<string>() };
+  const [first, second] = await Promise.all([read("clanker", query, none()), read("clanker", query, none())]);
+  assert.equal(calls, 1); assert.deepEqual(first, err(warning("clanker"))); assert.deepEqual(second, first);
+  assert.deepEqual(lines.map(line => line.outcome), ["coalesced", "SOURCE_UNAVAILABLE"]);
+  await read("clanker", query, none()); assert.equal(calls, 2);
+});
+test("a provider read that can't be logged fails its own caller and doesn't hold up the next request", async () => {
+  let calls = 0;
+  const logger = createLogger({ level: "debug", write: () => { throw new Error("log unavailable"); } });
+  const fetcher: typeof fetch = async () => { calls++; return new Response(null, { status: 500 }); };
+  const read = createProviderReader(backendSettings(), logger, fetcher);
+  const query = { search: "", sources: ["clanker"] as CatalogSource[], sort: "newest" as const, pageSize: 20, cursor: none<string>() };
+  for (const expected of [1, 2]) {
+    await assert.rejects(read("clanker", query, none()), /log unavailable/);
+    assert.equal(calls, expected);
+  }
 });
 test("Clanker and stock fixtures retain provider provenance and missing metrics", () => {
   const fetched = Date.parse("2026-01-01T12:00:00Z"), measured = "2026-01-01T11:00:00Z";

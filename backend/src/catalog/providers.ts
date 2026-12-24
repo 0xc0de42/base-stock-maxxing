@@ -221,6 +221,47 @@ export function createProviderReader(
   const cache = new Map<string, CachedBody>();
   const pending = new Map<string, Promise<Result<CachedBody, SourceWarning>>>();
   const cooldown = new Map<CatalogSource, SourceWarning>();
+  const fetchBody = async (source: CatalogSource, url: string): Promise<Result<CachedBody, SourceWarning>> => {
+    try {
+      const response = await fetcher(url, {
+        headers: { accept: "application/json" },
+        credentials: "omit",
+        redirect: "error",
+        cache: "no-store",
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (!response.ok) {
+        const retry = response.headers.get("retry-after");
+        const parsed = retry === null ? NaN : /^\d+$/.test(retry) ? now() + Number(retry) * 1000 : Date.parse(retry);
+        const failure = warning(
+          source,
+          response.status === 429 ? "SOURCE_RATE_LIMITED" : "SOURCE_UNAVAILABLE",
+          Number.isSafeInteger(parsed) && parsed >= 0 ? some(parsed) : none(),
+        );
+        if (failure.retryAtMs.kind === "some") cooldown.set(source, failure);
+        return err(failure);
+      }
+      if (!response.body) return err(warning(source));
+      const bytes = await readBounded(response.body, PROVIDER_BODY_LIMIT);
+      if (bytes.kind === "error") return err(warning(source));
+      const body: unknown = JSON.parse(bytes.value.toString("utf8"));
+      const control = response.headers.get("cache-control") ?? "";
+      const maxAge = /(?:^|,)\s*max-age=(\d+)/i.exec(control)?.[1];
+      const ttl = /no-store|no-cache|private/i.test(control)
+        ? 0
+        : Math.min(
+            60_000,
+            maxAge === undefined
+              ? 10_000
+              : Math.max(0, Number(maxAge) - (number(Number(response.headers.get("age") ?? "0")) ?? 0)) * 1000,
+          );
+      const result = { body, fetchedAtMs: now(), until: now() + ttl };
+      if (ttl > 0) setBounded(cache, url, result, 128);
+      return ok(result);
+    } catch (error) {
+      return err(warning(source, error instanceof SyntaxError ? "SOURCE_INVALID_DATA" : "SOURCE_UNAVAILABLE"));
+    }
+  };
   const read = (source: CatalogSource, url: string): Promise<Result<CachedBody, SourceWarning>> => {
     const paused = cooldown.get(source);
     if (paused?.retryAtMs.kind === "some" && paused.retryAtMs.value > now()) return Promise.resolve(err(paused));
@@ -245,48 +286,8 @@ export function createProviderReader(
     if (pending.size >= 24) return Promise.resolve(err(warning(source, "SOURCE_RATE_LIMITED", some(now() + 1000))));
     const startedAtMs = now();
     const operation = (async (): Promise<Result<CachedBody, SourceWarning>> => {
-      try {
-        const response = await fetcher(url, {
-          headers: { accept: "application/json" },
-          credentials: "omit",
-          redirect: "error",
-          cache: "no-store",
-          signal: AbortSignal.timeout(10_000),
-        });
-        if (!response.ok) {
-          const retry = response.headers.get("retry-after");
-          const parsed = retry === null ? NaN : /^\d+$/.test(retry) ? now() + Number(retry) * 1000 : Date.parse(retry);
-          const failure = warning(
-            source,
-            response.status === 429 ? "SOURCE_RATE_LIMITED" : "SOURCE_UNAVAILABLE",
-            Number.isSafeInteger(parsed) && parsed >= 0 ? some(parsed) : none(),
-          );
-          if (failure.retryAtMs.kind === "some") cooldown.set(source, failure);
-          return err(failure);
-        }
-        if (!response.body) return err(warning(source));
-        const bytes = await readBounded(response.body, PROVIDER_BODY_LIMIT);
-        if (bytes.kind === "error") return err(warning(source));
-        const body: unknown = JSON.parse(bytes.value.toString("utf8"));
-        const control = response.headers.get("cache-control") ?? "";
-        const maxAge = /(?:^|,)\s*max-age=(\d+)/i.exec(control)?.[1];
-        const ttl = /no-store|no-cache|private/i.test(control)
-          ? 0
-          : Math.min(
-              60_000,
-              maxAge === undefined
-                ? 10_000
-                : Math.max(0, Number(maxAge) - (number(Number(response.headers.get("age") ?? "0")) ?? 0)) * 1000,
-            );
-        const result = { body, fetchedAtMs: now(), until: now() + ttl };
-        if (ttl > 0) setBounded(cache, url, result, 128);
-        return ok(result);
-      } catch (error) {
-        return err(warning(source, error instanceof SyntaxError ? "SOURCE_INVALID_DATA" : "SOURCE_UNAVAILABLE"));
-      }
-    })();
-    pending.set(url, operation);
-    void operation.then((result) =>
+      const result = await fetchBody(source, url);
+      pending.delete(url);
       observe({
         source,
         outcome: result.kind === "ok" ? "ok" : result.error.code,
@@ -294,9 +295,10 @@ export function createProviderReader(
         coalesced: false,
         latencyMs: Math.max(0, now() - startedAtMs),
         ageMs: 0,
-      }),
-    );
-    void operation.finally(() => pending.delete(url));
+      });
+      return result;
+    })();
+    pending.set(url, operation);
     return operation;
   };
   const stocks = createStockReader(

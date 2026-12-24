@@ -50,6 +50,7 @@ interface Suite { id: string; group: SuiteGroup; directory: string; args: readon
 const testSuites: readonly Suite[] = [
   { id: "typecheck:backend", group: "backend", directory: ".", args: ["run", "typecheck:backend"] },
   { id: "format:check:backend", group: "backend", directory: ".", args: ["run", "format:check:backend"] },
+  { id: "lint:backend", group: "backend", directory: ".", args: ["run", "lint:backend"] },
   { id: "typecheck:catalog", group: "backend", directory: ".", args: ["run", "typecheck:catalog"] },
   { id: "test:catalog", group: "backend", directory: ".", args: ["run", "test:catalog"] },
   { id: "typecheck:tools", group: "tooling", directory: ".", args: ["run", "typecheck:tools"] },

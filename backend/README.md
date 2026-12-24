@@ -40,6 +40,7 @@ From the repository root:
 npm run dev
 npm run typecheck:tools
 npm run format:check:backend
+npm run lint:backend
 npm run demo:local
 npm run qa:fork -- --help
 npm run validate

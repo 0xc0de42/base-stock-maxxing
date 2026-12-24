@@ -30,6 +30,7 @@ const job = (category: Category, id: string, label: string, runs = always): Chec
 export const CHECKS: readonly CheckDefinition[] = [
   suite("be", "backend", "typecheck:backend", "Backend type check"),
   suite("be", "backend", "format:check:backend", "Backend format check"),
+  suite("be", "backend", "lint:backend", "Backend lint"),
   suite("be", "backend", "typecheck:catalog", "Catalog contracts type check"),
   suite("be", "backend", "test:catalog", "Catalog unit tests"),
   suite("be", "tooling", "typecheck:tools", "Tooling type check"),
