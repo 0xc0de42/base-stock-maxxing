@@ -1,4 +1,4 @@
-/* Deterministic stand-in for Codex's combined-launch hooks, for UI captures only. Its policy numbers,
+/* Deterministic stand-in for the combined-launch hooks, for UI captures only. Its policy numbers,
  * quotes and outcomes are fixtures: they prove rendering and state handling, not Plan B behaviour. */
 import { err, none, ok, some, type Option, type Result } from "@fusion/catalog-contracts";
 import type { Address } from "../../../frontend/src/fusion/core";
