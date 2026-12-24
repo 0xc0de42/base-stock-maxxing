@@ -129,7 +129,7 @@ jobs:
     name: Activate and verify staging
     needs: [publish, preflight, frontend]
     runs-on: ubuntu-24.04
-    timeout-minutes: 125
+    timeout-minutes: 145
     # Master-only OIDC trust requires no GitHub environment on this job.
     permissions:
       contents: read
@@ -174,9 +174,9 @@ jobs:
           node --import ./scripts/register.mjs scripts/deploy/lightsail-access.mts open \
             --region ap-northeast-1 --instance fusion-staging-tokyo \
             --state-dir "$RUNNER_TEMP/fusion-access-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-      - name: Replace application containers, activate frontend, verify the release and append the demo batch
+      - name: Replace application containers, activate frontend and verify the release
         id: release
-        timeout-minutes: 85
+        timeout-minutes: 45
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
@@ -189,6 +189,17 @@ jobs:
             node --import ./scripts/register.mjs scripts/deploy/staging-release.mts release \
             "$RUNNER_TEMP/fusion-handoff/handoff.json" "$CANDIDATE_ID" "$PREVIOUS_ID" \
             2>&1 | tee "$RUNNER_TEMP/fusion-release-evidence/release.log"
+      # Runs only after a committed release. A failure here turns the workflow red and leaves that release deployed.
+      - name: Append the demo batch to the deployed release
+        id: batch
+        timeout-minutes: 55
+        run: |
+          set -euo pipefail
+          set +x
+          FUSION_SSH_CONFIG="$RUNNER_TEMP/fusion-access-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT/ssh_config" \
+            node --import ./scripts/register.mjs scripts/deploy/staging-release.mts populate \
+            "$RUNNER_TEMP/fusion-handoff/handoff.json" "$CANDIDATE_ID" "$PREVIOUS_ID" \
+            2>&1 | tee "$RUNNER_TEMP/fusion-release-evidence/batch.log"
       - name: Recover any uncommitted frontend and container transaction
         if: always() && (steps.release.outcome == 'success' || steps.release.outcome == 'failure' || steps.release.outcome == 'cancelled')
         timeout-minutes: 18

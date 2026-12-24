@@ -83,20 +83,44 @@ test("the batch reads the stable staging alias and the configured wallet origin"
   assert.match(body, /> '\/opt\/base-stock\/releases\/x\/populate\.log' 2>&1 \|\| status=\$\?/);
 });
 
-test("populate runs only after commit and its result never fails or rolls back the release", () => {
+test("the batch is its own step after a successful release and never reaches the rollback coordinator", () => {
   const source = readFileSync("scripts/deploy/staging-release.mts", "utf8");
   const main = source.slice(source.indexOf("async function main()"));
-  assert.ok(main.indexOf('status: "committed"') < main.indexOf("await populate(host, plan)"));
-  assert.match(main, /const evidence = populateEvidence\(sha, batch\);\n.*\n.*\n  return result;/);
+  const coordinated = main.slice(main.indexOf("coordinateRelease("), main.indexOf("// Adapters allow CI"));
+  assert.match(coordinated, /status: "committed"/);
+  assert.doesNotMatch(coordinated, /populate|appendBatch/i);
+  const workflow = readFileSync(".github/workflows/deploy-lightsail.yml", "utf8");
+  const step = (marker: string) => {
+    const start = workflow.lastIndexOf("      - name:", workflow.indexOf(marker));
+    const end = workflow.indexOf("      - name:", start + 1);
+    return workflow.slice(start, end < 0 ? undefined : end);
+  };
+  assert.match(step("id: release"), /staging-release\.mts release /);
+  // The default condition is success(), and pipefail carries the batch's exit status through tee.
+  const batch = step("id: batch");
+  assert.ok(workflow.indexOf("id: release") < workflow.indexOf("id: batch"));
+  assert.match(batch, /staging-release\.mts populate /);
+  assert.match(batch, /set -euo pipefail/);
+  assert.doesNotMatch(batch, /^        (?:if|continue-on-error):/m);
+  assert.doesNotMatch(batch, /secrets\./);
+  // Recovery and SSH closing follow the batch and run whatever its outcome.
+  for (const name of ["Recover any uncommitted", "Refresh the deployment role", "Close temporary SSH access and remove"]) {
+    assert.ok(workflow.indexOf(name) > workflow.indexOf("id: batch"), name);
+    const condition = /^        if: (.*)$/m.exec(step(name))?.[1] ?? "";
+    assert.match(condition, /^always\(\) && /, name);
+    assert.doesNotMatch(condition, /steps\.batch/, name);
+  }
   const policy = readFileSync("scripts/deploy/staging-policy.mts", "utf8");
   assert.doesNotMatch(policy.slice(policy.indexOf("export async function coordinateRelease")), /populate/);
 });
 
-test("the rollout step allows the batch and refreshes the role before closing SSH", () => {
+test("the rollout allows the release and its batch, and refreshes the role before closing SSH", () => {
   const workflow = readFileSync(".github/workflows/deploy-lightsail.yml", "utf8");
-  const release = workflow.slice(workflow.indexOf("id: release"));
-  const minutes = Number(/timeout-minutes: (\d+)/.exec(release)?.[1]);
-  assert.ok(minutes * 60 >= POPULATE_TIMEOUT_SECONDS + 35 * 60, "release step must cover the rollout plus the batch");
+  const minutes = (from: string) => Number(/timeout-minutes: (\d+)/.exec(workflow.slice(workflow.indexOf(from)))?.[1]);
+  assert.ok(minutes("id: release") >= 35, "release step must cover the rollout");
+  assert.ok(minutes("id: batch") * 60 >= POPULATE_TIMEOUT_SECONDS + 5 * 60, "batch step must cover the job and its lease");
+  const steps = minutes("id: release") + minutes("id: batch") + minutes("Recover any uncommitted");
+  assert.ok(minutes("name: Activate and verify staging") >= steps + 15, "the job must outlast its steps");
   const refresh = workflow.indexOf("Refresh the deployment role session before closing SSH access");
   const close = workflow.indexOf("Close temporary SSH access and remove credentials");
   assert.ok(refresh > 0 && refresh < close);

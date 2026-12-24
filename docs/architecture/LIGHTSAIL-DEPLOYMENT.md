@@ -39,8 +39,9 @@ It has one non-cancelling concurrency group for the entire vendor handover.
 7. Restrict the gateway allowlist to the candidate, recreate only gateway, and
    repeat the exact-alias HTTP/browser checks. Only then update the host release
    pointer and mark the transaction committed.
-8. Append this commit's [demo batch](#demo-batch-per-release). A failed batch
-   is reported in the release evidence and never rolls back the release.
+8. In a separate workflow step, append this commit's
+   [demo batch](#demo-batch-per-release). A failed batch turns the workflow red
+   and never rolls back the release.
 
 The gateway requires Vercel's Preview OIDC identity for staging. This pipeline
 never uses `--prod`, Vercel Production promotion, wildcard deployment IDs, or
@@ -58,8 +59,8 @@ appends its demo batch (below) through the one-shot bootstrap job.
 
 ### Demo batch per release
 
-After the release is committed, `staging-release.mts` runs a `populate` phase:
-it takes the host lease again, rechecks the preserved Anvil and Caddy
+After the release is committed, the next workflow step runs
+`staging-release.mts populate`. It takes the host lease again, rechecks the preserved Anvil and Caddy
 containers, and runs `bootstrap.cjs --batch <sha>` from the candidate image in
 Anvil's network namespace (`--profile jobs run --rm --no-deps`, at most 45
 minutes). The job verifies the existing deployment, tops up the public demo
@@ -81,13 +82,23 @@ No manifest is written when the start block is no longer canonical.
 
 The job log stays in the release directory (`populate.log`, 0600). Only its
 last non-empty line, the outcome, leaves the host, as a `staging-populate` evidence record in
-the release log, including the manifest summary (launch counts by status, gas,
+the batch step's log, including the manifest summary (launch counts by status, gas,
 fee and spend totals with the number of unknown values, block range) or the
 code for why no manifest was written. [MANUAL-STAGING.md](MANUAL-STAGING.md#demo-batches)
 shows how to read the manifests on the host. A failed or interrupted batch never rolls back the committed
-application; it is reported with a stable code and a workflow warning, and the
-lease is released (stopping a leftover job) by the populate phase or by the
-recovery step.
+application. The lease is released (stopping a leftover job) by the batch step
+or by the recovery step, which runs whatever the outcome of the steps before it.
+
+The step that failed tells an operator what broke:
+
+| Failed step | Staging | Log |
+| --- | --- | --- |
+| Replace application containers, activate frontend and verify the release | The rollback or the recovery step restores the previous release. No batch runs. | `release.log` |
+| Append the demo batch to the deployed release | This commit is deployed and verified. The error `Demo batch failed` names the commit and a stable code. | `batch.log` |
+
+Both logs are in the `staging-release-<attempt>` artifact. There is one
+exception: if the connection drops while the host commits, the release step can
+fail although the commit was recorded. Recovery then keeps the new release.
 
 Anvil keeps its existing container, image ID and mounted binary. The Caddy
 container keeps its existing ID, process start time and shared Anvil network

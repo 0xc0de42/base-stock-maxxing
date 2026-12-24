@@ -225,6 +225,18 @@ async function populate(host: Host, plan: Handoff): Promise<Result<BatchOutcome,
   return parsePopulateOutput(job.value, plan.sourceSha);
 }
 
+/** The batch step's result: an error fails the workflow, while the committed release stays deployed. */
+async function appendBatch(host: Host, plan: Handoff): Promise<Result<void, DeployError>> {
+  console.log(JSON.stringify({ check: "staging-release", operation: "populate", status: "running", sourceSha: plan.sourceSha }));
+  let batch: Result<BatchOutcome, DeployError>;
+  try { batch = await populate(host, plan); } catch { batch = err({ code: "POPULATE_EXCEPTION" }); }
+  const evidence = populateEvidence(plan.sourceSha, batch);
+  console.log(JSON.stringify(evidence));
+  if (evidence.status === "complete") return ok(undefined);
+  console.log(`::error title=Demo batch failed::Staging is deployed at ${plan.sourceSha}. Only its demo batch failed: ${evidence.code} (phase ${evidence.phase}).`);
+  return err({ code: "DEMO_BATCH_FAILED", operation: evidence.code });
+}
+
 async function phase(host: Host, plan: Handoff): Promise<Result<string, DeployError>> {
   const result = await host(`if test -f ${q(releaseDirectory(plan) + "/phase")}; then cat ${q(releaseDirectory(plan) + "/phase")}; else printf '%s\\n' absent; fi`, "release-phase");
   if (result.kind === "error") return result;
@@ -354,7 +366,7 @@ async function main(): Promise<Result<void, DeployError>> {
     if (origins.kind === "error") return origins;
     return await preflight(host, origins.value, sha, image, transaction, path.resolve(filename));
   }
-  if (!candidate || !previous || !["release", "recover"].includes(operation ?? "")) return err({ code: "INVALID_RELEASE_ARGUMENTS" });
+  if (!candidate || !previous || !["release", "populate", "recover"].includes(operation ?? "")) return err({ code: "INVALID_RELEASE_ARGUMENTS" });
   let raw: unknown;
   try { raw = JSON.parse(await readFile(filename, "utf8")); }
   catch { return err({ code: "STAGING_HANDOFF_UNREADABLE" }); }
@@ -369,6 +381,7 @@ async function main(): Promise<Result<void, DeployError>> {
   if (origins.kind === "error") return origins;
   if (origins.value.backend !== plan.before.origins.backend || origins.value.wallet !== plan.before.origins.wallet)
     return err({ code: "STAGING_HANDOFF_CONTEXT_MISMATCH" });
+  if (operation === "populate") return await appendBatch(host, plan);
   const result = await coordinateRelease(async step => {
     console.log(JSON.stringify({ check: "staging-release", operation: step, status: "running", sourceSha: sha }));
     switch (step) {
@@ -389,18 +402,11 @@ async function main(): Promise<Result<void, DeployError>> {
   if (result.kind === "error") return result;
   console.log(JSON.stringify({ check: "staging-release", status: "committed", sourceSha: sha, image: plan.image,
     preservedAnvilImage: plan.before.containers.anvil.imageId, generation: plan.before.runtime.generation, frontend: APP_ORIGIN, deploymentId: candidate }));
-  // The batch is reported, never a reason to roll back the committed application.
-  console.log(JSON.stringify({ check: "staging-release", operation: "populate", status: "running", sourceSha: sha }));
-  let batch: Result<BatchOutcome, DeployError>;
-  try { batch = await populate(host, plan); } catch { batch = err({ code: "POPULATE_EXCEPTION" }); }
-  const evidence = populateEvidence(sha, batch);
-  console.log(JSON.stringify(evidence));
-  if (evidence.status === "failed") console.log(`::warning title=Demo batch incomplete::${evidence.code} (phase ${evidence.phase})`);
   return result;
 }
 
 // Adapters allow CI to exercise real command generation and recovery without a host.
-export { apply as applyApplication, rollbackHost as restoreApplications, recover as recoverRelease, populate as populateBatch };
+export { apply as applyApplication, rollbackHost as restoreApplications, recover as recoverRelease, populate as populateBatch, appendBatch };
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
   process.on("SIGINT", cancelOperations);
