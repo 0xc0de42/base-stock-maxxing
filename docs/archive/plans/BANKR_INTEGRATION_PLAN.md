@@ -42,7 +42,7 @@ The archive’s validation used native mocks for the shared lifecycle and read-o
 
 ## Regression coverage
 
-Use every assertion and variant in the [Base fork scenario matrix](../../testing/FORK-SCENARIOS.md#scenario-matrix). The runner currently enumerates 27 IDs. L4 is specified there but absent from the runner. Add its browser driver and count **28 cases per native venue, 56 venue/case results**, before mixed scenarios. Shared assertions should compare raw amounts, addresses, logs and wallet prompts. Put venue-specific reads in fixture helpers.
+Use every assertion and variant in the Base fork scenario matrix (since removed). The runner currently enumerates 27 IDs. L4 is specified there but absent from the runner. Add its browser driver and count **28 cases per native venue, 56 venue/case results**, before mixed scenarios. Shared assertions should compare raw amounts, addresses, logs and wallet prompts. Put venue-specific reads in fixture helpers.
 
 | Cases per venue | Required evidence |
 | --- | --- |

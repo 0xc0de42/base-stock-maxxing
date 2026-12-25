@@ -96,53 +96,23 @@ fetches a new HTTP snapshot. `INCOMPATIBLE_VERSION` requires stopping applicatio
 of updates and surfacing a client upgrade/reload requirement; it must never be
 silently decoded as version 1. Malformed version-1 messages return INVALID_CONTRACT.
 
-## Claude Code integration handoff
+## Reading a snapshot
 
-Import row/page/snapshot types, `CatalogReadState`, `CatalogHookValue`, `UseCatalog`,
-and `CatalogClient` from the package, or the frontend
-[shared contract boundary](../../frontend/src/fusion/catalog/shared-contract.ts).
-`UseCatalog` is `(query: CatalogQuery) => CatalogHookValue`. The implemented
-[useCatalog](../../frontend/src/fusion/catalog/useCatalog.ts) additionally accepts an
-optional wallet/network `scopeKey` and returns `rows` and `pages` alongside `state`,
-`refresh()` and `loadNextPage()`. Its same-origin client makes one
-`/api/v1/assets` request per page, validates status/body and request binding, accepts
-an AbortSignal and returns typed Result failures. Invalid JSON is INVALID_CONTRACT;
-transport failures are NETWORK_ERROR; cancellation is CANCELLED.
+Import row, page, snapshot and `CatalogReadState` types from the package. The app's
+tables read [asset rows](UNIFIED-ASSET-DATA.md) from `/api/v1/load`, not this API.
 
 Loading has no data. Ready, empty, partial, cached and refreshing carry a snapshot.
 Failed has an error without usable data; refresh-failed retains the last usable
 snapshot with its error. `catalogSettledState` classifies a validated snapshot;
-partial-empty must remain partial, and cached-empty must remain cached. The store preserves
-last usable rows on refresh failure, cancels superseded searches and discards old
-responses using a request generation. A wallet/network scope change resets the
-store, including when the query text is unchanged. Unmount cancels the active read.
+partial-empty must remain partial, and cached-empty must remain cached.
 
-`rows` accumulates pages in server order, deduplicated by source chain and lowercase
-address. First occurrence owns rank/observations; repeated identities may enrich
-provenance. `pages` keeps the original validated snapshots: accumulated rows are
-never written into an oversized wire page. Earlier partial/cached pages continue
-to determine settled status until refresh replaces the collection; `state.snapshot`
-may therefore be a representative degraded page. Use the last `pages` entry for
-pagination. Refresh starts at the first page and replaces all rows on success;
-STALE_CURSOR automatically attempts one first-page recovery, retaining rows if that
-read fails. Loading another page is suppressed while a request is active.
-Repeated opaque continuations (including multi-page cycles) fail with
-INVALID_CONTRACT while retaining usable rows. Automatic paging stops until explicit
-refresh begins a new first-page traversal.
-
-[catalogRowToAsset](../../frontend/src/fusion/catalog/projection.ts) preserves the
-full row alongside picker metadata. It only projects an available,
-complete 24-hour percentage-point change. The required `supplyValueUsd` observation
-preserves provider-reported USD supply valuation separately from raw token supply.
-Available Clanker or cStock valuation projects into `AssetInfo.catalogMetrics.supplyValueUsd`
-with its original fetch/measurement timestamps for the existing minimum-cap filter.
-Stale and unavailable valuations remain absent from that legacy projection.
+The required `supplyValueUsd` observation preserves provider-reported USD supply
+valuation separately from raw token supply.
 
 `creator` is an optional validated provider address (Clanker `admin`, falling back
 to `msg_sender`). `launchedAtMs` retains `deployed_at`
 as Unix milliseconds. Missing metadata stays absent; malformed supplied metadata
-is an invalid source response. These fields project to legacy `trending.creator`
-and `trending.createdAt` for the existing table metadata.
+is an invalid source response.
 
 `reportedChanges` separately preserves provider-labelled 1/4/12/24-hour percentage
 returns, including zero and negative values. Each observation retains its source,
@@ -155,18 +125,14 @@ it does not become a measurement timestamp or verify a historical interval.
 
 UI consumers should label these values **Provider reported** with the declared
 window and qualify partial history as **since launch**, showing launch/measurement
-times when needed. Stale reports retain stale treatment. Do not feed these claims
-into `AssetInfo.change` or `trending.changes`, whose fixed-day interpretation still
-requires a complete 24-hour interval. The full claims remain available through
-`CatalogPickerAsset.catalogRow.reportedChanges`. Empty arrays mean no reported
+times when needed. Stale reports retain stale treatment. A fixed-day change still
+requires a complete 24-hour interval. Empty arrays mean no reported
 window, not zero return. The cStock reader joins issuer identities to pool-specific USD marks and provider-reported 24h changes.
 
 Page validation binds row provenance to requested sources and every available/stale
 observation source to both requested sources and the row provenance. Missing metrics remain absent. It never
 invents a pool, launch venue, registration, transaction capability, or price from
 a different valuation source. Exhaustively handle every state with assertNever.
-Claude owns component wiring and visual choices; do not replace loading/error or
-wallet safeguards while integrating this data boundary.
 
 The reusable [fixtures](../../packages/catalog-contracts/src/fixtures.ts) export
 `populatedRow` and `catalogFixtures`: populated, empty, partial, partialEmpty, cached,
@@ -175,9 +141,7 @@ identity, valid zero price, max uint256 supply, stale windowed volume and missin
 return. Use these exact fixtures for future backend serialization, frontend decoding
 and component reviews. Inapplicable observation decoding is also covered by tests.
 
-The HTTP backend is described in [Catalog server](CATALOG-SERVER.md). The legacy
-client remains available while Claude migrates consumers. Portfolio registry
-behavior is unchanged. Portfolio native/deposit-index valuation contracts,
+The HTTP backend is described in [Catalog server](CATALOG-SERVER.md). Portfolio native/deposit-index valuation contracts,
 wallet/transaction/tax variants and actual HTTP fixture execution belong to their
 own implementation slices. Do not treat catalog provenance as portfolio registration.
 

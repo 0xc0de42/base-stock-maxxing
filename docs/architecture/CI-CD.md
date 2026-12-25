@@ -65,7 +65,7 @@ frontend tests import contract tooling such as `solc`):
 | SC · Smart contracts | Contract compile and ABI export, Hardhat tests, bytecode size |
 | FE · Frontend | Frontend type check, format check, unit tests, production build, Chromium/Firefox loader hydration, [UI faults](SPLIT-RUNTIME.md#when-part-of-the-page-fails) in Chromium |
 | Tooling | Tooling type check, demo/tooling unit tests, repository layout, deployment transport and Vercel safety regressions from `tests/ci` |
-| Integration | Frontend local- and native-chain integration, index journal, split runtime, fork startup, release failure and recovery |
+| Integration | Index journal on a local chain, split runtime, fork startup, release failure and recovery |
 
 Integration waits for the backend, contracts, frontend and tooling jobs and is
 skipped when any of them fails or is cancelled. A job that change selection
@@ -85,9 +85,8 @@ outcomes in `steps.json`. The report marks checks of unselected jobs as skipped.
 event and run identifier accompany the evidence. These jobs have no deployment
 credentials.
 
-Two existing optional live-fork cases remain skipped in the ordinary unit
-inventory. The separate `Base fork acceptance` job explicitly executes their
-live invocations, all 33 native scenarios, and V6 browser/operator acceptance
+The separate `Base fork acceptance` job runs in the weekly run. It executes the USDT
+router test on a pinned Base fork, then V6 browser/operator acceptance
 and replay. It needs the Base archive secret and never uses the AWS staging
 node. This job has not yet completed successfully; its results must be reported
 separately from unit tests, mocked fork-startup checks and loader hydration.
