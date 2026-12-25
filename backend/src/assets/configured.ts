@@ -16,6 +16,7 @@ import type { BasePin } from "../../../packages/fusion-read/src/baseFork";
 import { localRpc } from "../../../packages/fusion-read/src/runtimeConfig";
 import { publicRegistry } from "./registration";
 import { approvedVaultClankerAssets } from "./approvedVaultAssets";
+import { createStockRoutes } from "./stockRoutes";
 import { verifyStrategyWiring } from "../../../packages/fusion-read/src/strategyWiring";
 
 type Origin = { chainId: bigint; number: number; hash: string | null; sourceBlock?: ReturnType<typeof pinnedBlock> };
@@ -219,14 +220,13 @@ function configuredReader(
       const history = { file: config.FUSION_HISTORY_FILE, logger };
       return ok(await projectBasketHistory(result.value, deployment.manifest, provider, history));
     };
-    const approvedClanker =
+    const vault =
       deployment.kind === "deposit" && deployment.manifest.issuanceModel === "clanker-vault"
-        ? approvedVaultClankerAssets(deployment.manifest, execution, provider)
+        ? deployment.manifest
         : undefined;
-    const requiresRouteProbe =
-      deployment.kind === "deposit" &&
-      deployment.manifest.issuanceModel === "clanker-vault" &&
-      deployment.manifest.routePolicyVersion === 1;
+    const approvedClanker = vault && approvedVaultClankerAssets(vault, execution, provider);
+    const stockRoutes = vault && createStockRoutes(provider, vault.contracts.executor, { logger, timeoutMs });
+    const requiresRouteProbe = vault?.routePolicyVersion === 1;
     return createAssetCollection(
       [
         {
@@ -236,6 +236,7 @@ function configuredReader(
           execution,
           validateFusion,
           approvedClanker,
+          stockRoutes,
           fusionFreshnessMs: intervalMs + 20_000,
           fusion: publicRegistry(sampled, validateFusion, { logger, intervalMs }),
         },

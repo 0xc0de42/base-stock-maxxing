@@ -11,6 +11,7 @@
     "graph.test",
     "interruption.test",
     "launch-holdings.test",
+    "original-stocks.test",
     "persistence.test",
     "preset-provider.test",
     "release-batch.test",
@@ -422,6 +423,27 @@
     {
       "file": "launch-holdings.test",
       "name": "launch holdings come from the launch record and match what the launch block held",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "original-stocks.test",
+      "name": "a curated recipe can only name one of the original stocks",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "original-stocks.test",
+      "name": "a longer stock catalog changes neither the 132 portfolios nor the stocks in a journal's identity",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "original-stocks.test",
+      "name": "a seed client reads only the original stocks and still refuses one the executor does not accept",
       "nesting": 0,
       "skip": false,
       "todo": false

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { assetDestinationQuery, catalogRowSchema, none, ok, some } from "@fusion/catalog-contracts";
+import { assetDestinationQuery, catalogRowSchema, none, ok, some, type CatalogRow } from "@fusion/catalog-contracts";
 import { createAssetCollection } from "../../../backend/src/assets/collection.js";
 import { normalizeCatalog, mergeAssets } from "../../../backend/src/assets/normalize.js";
 import { readAssetView } from "../../../backend/src/assets/load.js";
@@ -14,7 +14,7 @@ import { createCatalogService } from "../../../backend/src/catalog/service.js";
 import { rowImage } from "../../../frontend/src/fusion/assetTable/cells.js";
 import { backendSettings } from "../../helpers/backend-settings.mts";
 import { silentLogger } from "../../helpers/log.mts";
-import { markets, stockFixture } from "../../helpers/cstock-market.mjs";
+import { listedStocks, markets, stockFixture } from "../../helpers/cstock-market.mjs";
 import { selectCStocks } from "../../../backend/src/catalog/cstockPools.js";
 import { fetchCStocks } from "../../../scripts/maintenance/refresh-cstocks.cts";
 
@@ -103,8 +103,8 @@ test("When market feeds fail, Stocks keeps local search and continuation across 
       const bytes = readFileSync(new URL("../../../frontend/public" + image, import.meta.url));
       const hash = createHash("sha256").update(bytes).digest("hex");
       assert.equal(image, "/cstocks/" + hash + ".png");
-      assert.equal(row.metadata.image.value, "https://metadata.coinbase.com/equity_icons/" + hash + ".png");
-    }
+      assert.equal(row.metadata.image.value, COINBASE_STOCKS_URL + "/images/" + row.metadata.symbol + ".png");
+    } else assert.fail("The page shows only reviewed icon files: " + row.metadata.symbol);
   }
   assert.deepEqual(first.value.sources[0].fetchedAtMs, some(Date.parse(manifest.fetchedAt)));
   time += 31_000;
@@ -128,7 +128,7 @@ test("When market feeds fail, Stocks keeps local search and continuation across 
   } while (cursor.kind === "some");
   assert.equal(new Set(ids).size, manifest.issuedCount);
   assert.equal(first.value.sources[0].status, "stale");
-  assert.equal(calls, 4); // Exactly two failed reads per refresh window. No per-row requests.
+  assert.equal(calls, 6); // Two market batches and one supply read per refresh window. No per-row requests.
 });
 
 const issued = { contract_address: apple, symbol: "AAPLc", name: "Apple", decimals: 8, total_supply: 1, multiplier: 1 };
@@ -168,17 +168,29 @@ test("issuer import declines incomplete, wrong-chain, inconsistent, malformed an
   assert.deepEqual(response, { kind: "error", error: { code: "ISSUER_UNAVAILABLE" } });
 });
 
-test("only the reviewed 14 Aero CL10 pairs can enter the embedded catalog, including after a refresh", () => {
-  const expected = "AAPLc AMDc AMZNc ANTc GOOGLc METAc MSFTc MSTRc MUc NVDAc PLTRc SNDKc SPCXc TSLAc".split(" ");
-  assert.deepEqual(manifest.tokens.map(t => t.symbol), expected);
-  const expanded = { ...manifest, count: 15, issuedCount: 15, tokens: [...manifest.tokens, { ...sample, address: "0x" + "7".repeat(40) }] };
+test("only the stocks Base lists can enter the embedded catalog, including after a refresh, and every pool belongs to one", () => {
+  const listing = JSON.parse(readFileSync(new URL("../../../backend/src/catalog/cstockListing.json", import.meta.url), "utf8"));
+  assert.equal(listedStocks.length, 136);
+  assert.equal(markets.pools.length, 41);
+  assert.deepEqual(manifest.tokens.map(({ symbol, address }) => ({ symbol, address })), listedStocks);
+  const count = manifest.count + 1;
+  const expanded = { ...manifest, count, issuedCount: count, tokens: [...manifest.tokens, { ...sample, address: "0x" + "7".repeat(40) }] };
   assert.deepEqual(selectCStocks(expanded), ok(manifest));
   assert.equal(selectCStocks(single).kind, "error");
-  assert.equal(selectCStocks(manifest, { ...markets, pools: Array(14).fill(markets.pools[0]) }).kind, "error");
   assert.equal(selectCStocks({ ...manifest, tokens: manifest.tokens.map(t => ({ ...t, symbol: "OTHER" })) }).kind, "error");
+  const [first, ...others] = markets.pools;
+  assert.equal(selectCStocks(manifest, listing, markets).kind, "ok");
+  for (const pools of [[first, first], [{ ...first, symbol: others[0].symbol }], [{ ...first, address: "0x" + "7".repeat(40) }]])
+    assert.equal(selectCStocks(manifest, listing, { ...markets, pools }).kind, "error");
 });
 
 const request = { search: "", sources: ["stocks" as const], pageSize: 50, cursor: none<string>(), sort: "interleaved-discovery" as const };
+const pooled = new Set(markets.pools.map(market => market.address));
+/** The rows of the stocks with a pool, in the order of cstockPools.json. */
+function pooledRows(items: { row: CatalogRow }[]) {
+  const byAddress = new Map(items.map(({ row }) => [row.identity.address, row]));
+  return markets.pools.map(({ symbol, address }) => byAddress.get(address) ?? assert.fail("No row for " + symbol));
+}
 test("one verified pair batch and one Base multicall fill all L2 metrics across concurrent stock views", async () => {
   const now = () => 1_800_000_000_000;
   const fixture = stockFixture(now);
@@ -188,10 +200,10 @@ test("one verified pair batch and one Base multicall fill all L2 metrics across 
   const page = pages[0];
   assert.equal(page.kind, "ok");
   assert.equal(page.value.warning, undefined);
-  assert.equal(page.value.rows.length, 14);
-  for (const [i, item] of page.value.rows.entries()) {
-    assert(catalogRowSchema.safeParse(item.row).success);
-    const asset = normalizeCatalog(item.row, scope.deploymentId, execution);
+  assert.equal(page.value.rows.length, 136);
+  for (const [i, row] of pooledRows(page.value.rows).entries()) {
+    assert(catalogRowSchema.safeParse(row).success);
+    const asset = normalizeCatalog(row, scope.deploymentId, execution);
     assert.equal(asset.valuation.primary.status, "available");
     assert.equal(asset.valuation.primary.value.amount, "123.45");
     assert.equal(asset.returns["24h"].status, "available");
@@ -204,7 +216,47 @@ test("one verified pair batch and one Base multicall fill all L2 metrics across 
     assert.equal(asset.capabilities.status, "unverified");
   }
   await read("stocks", request, none());
-  assert.deepEqual(fixture.requests.sort(), ["eth_call", "eth_getBlockByNumber", "pairs"]);
+  assert.deepEqual(fixture.requests.sort(), ["eth_call", "eth_getBlockByNumber", "pairs", "pairs"]);
+  assert.deepEqual(fixture.batches.map(batch => batch.length), [30, 11]);
+  assert.deepEqual(fixture.batches.flat(), markets.pools.map(market => market.pool));
+});
+
+test("a stock without a market reports its supply, says the rest is not reported and never shortens the cache", async () => {
+  let time = 1_800_000_000_000;
+  const fixture = stockFixture(() => time);
+  // The pinned fork is older than some tokens, including three that have a pool now.
+  fixture.options.noCode = markets.pools.length - 1;
+  const read = createProviderReader(backendSettings(), silentLogger, fixture.fetcher, () => time);
+  const page = await read("stocks", request, none());
+  assert.equal(page.kind, "ok");
+  assert.equal(page.value.warning, undefined);
+  const missing = { status: "unavailable", reason: "not-reported" };
+  const others = page.value.rows.map(item => item.row).filter(row => !pooled.has(row.identity.address));
+  assert.equal(others.length, 95);
+  for (const row of others) {
+    assert.equal(row.supply.status, "available");
+    for (const metric of [row.price, row.volume, row.change, row.supplyValueUsd]) assert.deepEqual(metric, missing);
+    assert.deepEqual(row.reportedChanges, []);
+  }
+  const unissued = pooledRows(page.value.rows)[fixture.options.noCode];
+  assert.equal(unissued.price.status, "available");
+  for (const metric of [unissued.supply, unissued.supplyValueUsd]) assert.deepEqual(metric, missing);
+  time += 29_000;
+  await read("stocks", request, none());
+  assert.equal(fixture.requests.length, 4);
+});
+
+test("prices from one market request survive the other one failing", async () => {
+  const fixture = stockFixture();
+  fixture.options.failedMarket = 35;
+  const page = await createProviderReader(backendSettings(), silentLogger, fixture.fetcher, Date.now)("stocks", request, none());
+  assert.equal(page.kind, "ok");
+  assert.equal(page.value.warning?.code, "SOURCE_UNAVAILABLE");
+  for (const [i, row] of pooledRows(page.value.rows).entries()) {
+    if (i < 30) assert.equal(row.price.status, "available");
+    else assert.deepEqual(row.price, { status: "unavailable", reason: "provider-failed" });
+    assert.equal(row.supply.status, "available");
+  }
 });
 
 test("foreign pools, reversed assets, duplicate pairs and missing fields never replace independent observations", async () => {
@@ -224,7 +276,7 @@ test("foreign pools, reversed assets, duplicate pairs and missing fields never r
   const page = await read("stocks", request, none());
   assert.equal(page.kind, "ok");
   assert.equal(page.value.warning?.code, "SOURCE_INVALID_DATA");
-  const rows = page.value.rows.map(i => i.row);
+  const rows = pooledRows(page.value.rows);
   for (const row of rows.slice(0, 6)) {
     assert.equal(row.price.status, "unavailable");
     assert.equal(row.supply.status, "available");
@@ -246,6 +298,7 @@ test("wrong chain and invalid block timestamps cannot supply token valuation", a
     Object.assign(fixture.options, patch);
     const page = await createProviderReader(backendSettings(), silentLogger, fixture.fetcher, Date.now)("stocks", request, none());
     assert.equal(page.kind, "ok");
-    assert(page.value.rows.every(i => i.row.price.status === "available" && i.row.supplyValueUsd.status === "unavailable"));
+    assert(pooledRows(page.value.rows).every(row => row.price.status === "available"));
+    assert(page.value.rows.every(i => i.row.supplyValueUsd.status === "unavailable"));
   }
 });

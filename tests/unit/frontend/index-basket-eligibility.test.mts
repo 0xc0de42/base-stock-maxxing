@@ -86,7 +86,7 @@ function fixture() {
 
 test("configured stock and Clanker paths must pass a pinned purchase, deposit and USDC sale", async () => {
   const { check, simulated } = fixture();
-  assert.equal(stockRegistry.pools.length, 14);
+  assert.equal(stockRegistry.pools.length, 41);
   const tokens = [...stockRegistry.pools.map(row => row.address), ax1, ...legacy.map(row => row.asset)].map(asAddress);
   for (const token of tokens) assert.equal((await check(token)).status, "available", token);
   assert.deepEqual(simulated.map(row => row.token), tokens);

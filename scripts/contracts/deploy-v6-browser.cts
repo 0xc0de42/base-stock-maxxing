@@ -11,6 +11,7 @@ import { INDEX_ERC20_ABI, STRATEGY_FACTORY_ABI, STRATEGY_VAULT_ABI } from "../..
 import { parseIndexDeployment, type StrategyDeployment } from "../../packages/fusion-read/src/indexDeployment";
 import { asAddress } from "../../packages/fusion-read/src/readAddress";
 import { connectFork, fork } from "./base-fork.cts";
+import { forkStocks } from "./fork-stocks.cts";
 import { loadHardhat } from "./hardhat-runtime.cts";
 import { strategyPin, verifyStrategyFork } from "./strategy-fork.cts";
 import { address, hash, instanceId, json, runStep, save, type Journal } from "./strategy-journal.mts";
@@ -56,16 +57,17 @@ async function context(provider: JsonRpcProvider) {
     assert(await provider.getBalance(signer.address) > 0n, "Missing local gas");
   const routes = strategyRoutes(operator.address, guardian.address);
   const quote = new Contract(usdc, INDEX_ERC20_ABI, provider);
+  const stockPools = await forkStocks(provider);
   const hre = loadHardhat();
   await hre.run("compile");
   const artifact = (name: Name): Promise<Artifact> => hre.artifacts.readArtifact(name);
-  return { provider, deployer, protocol, operator, guardian, funder, verifier, quote, routes, artifact,
+  return { provider, deployer, protocol, operator, guardian, funder, verifier, quote, routes, stockPools, artifact,
     instance: current.value };
 }
 type Context = Awaited<ReturnType<typeof context>>;
 
 async function deploy(ctx: Context) {
-  const { provider, deployer, protocol, funder, verifier, quote, routes, instance } = ctx;
+  const { provider, deployer, protocol, funder, verifier, quote, routes, stockPools, instance } = ctx;
   assert(await quote.balanceOf(deployer.address) >= cap, "Fund account 0 with 5 USDC");
   assert(await quote.balanceOf(funder.address) >= 2n * cap, "Fund account 15 with 10 USDC");
   const receipts: Receipt[] = [];
@@ -108,7 +110,7 @@ async function deploy(ctx: Context) {
   }
 
   const stocks = await create("AeroStockExecutor", [stockRegistry.factory, usdc,
-    stockRegistry.pools.map(m => m.address), stockRegistry.pools.map(m => m.pool)]);
+    stockPools.map(m => m.address), stockPools.map(m => m.pool)]);
   const market = await create("FusionExecutor", [fork.native.poolManager, [fork.native.hook, v4Hook],
     fork.referenceFactory, v3Router, weth]);
   const executor = await create("LocalClankerVaultExecution", [usdc, stocks, market, fork.native.factory, verifier.address]);
@@ -150,7 +152,7 @@ async function deploy(ctx: Context) {
 }
 
 async function checkDeployment(ctx: Context, input: unknown) {
-  const { provider, instance, protocol, verifier, routes } = ctx;
+  const { provider, instance, protocol, verifier, routes, stockPools } = ctx;
   const manifest = parseIndexDeployment(input);
   assert(manifest.executionVersion === 6 && manifest.routeConfigHash === routeHash(routes));
   const { contracts, preview, deploymentBlock } = manifest;
@@ -180,7 +182,7 @@ async function checkDeployment(ctx: Context, input: unknown) {
   assert.equal(await policy.hook(), fork.native.hook);
   assert.equal(await policy.assetKind(clanker), 2n);
   assert.equal(await policy.routeDigest(clanker), marketDigest);
-  for (const entry of stockRegistry.pools) {
+  for (const entry of stockPools) {
     assert.equal(await policy.assetKind(entry.address), 1n);
     assert.equal(await policy.stockPool(entry.address), entry.pool);
   }

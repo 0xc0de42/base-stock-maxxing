@@ -8,6 +8,7 @@ import { parseIndexDeployment } from "../../packages/fusion-read/src/indexDeploy
 import { present } from "../lib/values.cts";
 import { connectFork, fork, fail } from "./base-fork.cts";
 import type { DeploymentReceipt } from "./deployment-types.cts";
+import { forkStocks } from "./fork-stocks.cts";
 import { loadHardhat } from "./hardhat-runtime.cts";
 import { deployLocalPreview } from "./deploy-local-preview.cts";
 import { routeHash, strategyFactoryArgs, strategyRoutes } from "./v6-browser-fixture.cts";
@@ -70,8 +71,9 @@ async function main() {
       return new Contract(await result.getAddress(), artifact.abi, signer);
     }
     const olderMarkets = expanded && !indexed ? legacyMarkets(asAddress(fork.settlementToken)) : [];
+    const stockPools = expanded ? await forkStocks(provider) : [];
     const stocks = expanded ? await deploy("AeroStockExecutor", [stockRegistry.factory, USDC,
-      stockRegistry.pools.map(stock => stock.address), stockRegistry.pools.map(stock => stock.pool)]) : undefined;
+      stockPools.map(stock => stock.address), stockPools.map(stock => stock.pool)]) : undefined;
     const market = expanded ? await deploy("FusionExecutor", [fork.native.poolManager, [fork.native.hook, v4Hook],
       fork.referenceFactory, v3Router, weth]) : await deploy("V4Executor", [fork.native.poolManager, [fork.native.hook]]);
     const verifier = await provider.getSigner(16);
@@ -90,7 +92,7 @@ async function main() {
     if (indexed) {
       assert.equal(await routes.routePolicyVersion(), 1n);
       assert.equal(await routes.verifier(), verifier.address);
-      for (const stock of stockRegistry.pools) assert.equal(await routes.assetKind(stock.address), 1n);
+      for (const stock of stockPools) assert.equal(await routes.assetKind(stock.address), 1n);
     } else assert.equal(await routes.isAssetSupported(USOV), true);
     assert.equal(await factory.executionVersion(), strategy ? 6n : 5n);
     assert.equal(await factory.issuanceModel(), "clanker-vault");

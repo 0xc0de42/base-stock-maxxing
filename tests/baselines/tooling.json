@@ -5,6 +5,7 @@
     "chain-state.test",
     "ci-fork.test",
     "fork-lifecycle.test",
+    "fork-stocks.test",
     "indexed-compose.test",
     "inventory.test",
     "local-rpc-history-baseline.test",
@@ -200,6 +201,20 @@
     {
       "file": "fork-lifecycle.test",
       "name": "wrong chain, unsupported finality, conflicting headers and missing historical state fail closed",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "fork-stocks.test",
+      "name": "a fork deployment keeps the reviewed pools it has, in order, and names the ones it leaves out",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "fork-stocks.test",
+      "name": "a fork without one of the original 14 pools is refused, as is a failed read",
       "nesting": 0,
       "skip": false,
       "todo": false

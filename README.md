@@ -47,8 +47,8 @@ token while the vault handles the underlying trades.
 
 ### On the roadmap
 
-Trader-managed strategies and broader stock coverage are planned extensions. The [stock catalog](backend/src/catalog/cstockPools.json)
-currently lists 14 cStock pools. Each deployment checks which routes it can execute.
+Trader-managed strategies are a planned extension. The app lists all 136 stocks on [Base's list](https://www.base.org/markets/stocks).
+[41 of them](backend/src/catalog/cstockPools.json) have a reviewed market. Each deployment decides which it can trade, and the rest are shown but can't be bought.
 
 ---
 

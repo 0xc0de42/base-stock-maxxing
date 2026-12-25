@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { chromium, expect } from "@playwright/test";
 import { ax1, legacyMarkets, stockRegistry } from "../../scripts/contracts/vault-base-markets.cts";
+import { originalStocks } from "../../scripts/demo/original-stocks.js";
 import { asAddress } from "../../frontend/src/fusion/live/units.js";
 import { browserPage } from "../helpers/browser-runtime.cts";
 
@@ -10,7 +11,7 @@ const origin = new URL(process.env.FRONTEND_URL ?? "http://127.0.0.1:13000");
 assert.equal(origin.href, `http://127.0.0.1:${origin.port}/`);
 const directory = process.env.EVIDENCE_DIR ?? "test-results/clanker-vault/base-markets/picker";
 await mkdir(directory, { recursive: true });
-const stocks = stockRegistry.pools;
+const stocks = originalStocks;
 const tokens = [{ symbol: "AX1", address: ax1 },
   { symbol: "MILF", address: "0x2d4bCC58fd1B101ae71c4B15C02178e1fBe777dF" },
   { symbol: "Conway", address: "0x86Cdd90bc48f7b5a866fEaAF5023B8802Dc2Ab07" },

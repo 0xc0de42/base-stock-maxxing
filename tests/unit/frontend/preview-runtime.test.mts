@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { ASSET_DESTINATIONS, assetDestinationQuery, type AssetLoadRequestV2 } from "@fusion/catalog-contracts";
+import { rowImage } from "../../../frontend/src/fusion/assetTable/cells.ts";
 import { createAssetClient } from "../../../frontend/src/fusion/assets/client.ts";
 import { checkIndexBasketEligibility } from "../../../frontend/src/fusion/index/basketEligibility.ts";
 import { strategyCreationMatches } from "../../../frontend/src/fusion/index/client.ts";
@@ -46,6 +47,19 @@ test("every launch tab and Discover start with sample rows, and scrolling reache
   }
   assert.deepEqual({ kind: "some", value: seen.length }, all.snapshot.total);
   assert.equal(new Set(seen).size, seen.length);
+});
+
+test("sample rows show only images served by the preview itself, including the nine listed stocks", async () => {
+  const { market, read, assetScope: scope } = setup();
+  const addresses = [...market.tokens.values(), ...market.vaults.values()].map(item => item.address);
+  const images: string[] = [];
+  for (let i = 0; i < addresses.length; i += 10) {
+    const found = await read({ version: 2, kind: "lookup", scope, addresses: addresses.slice(i, i + 10) });
+    if (found.kind !== "lookup") return assert.fail();
+    images.push(...found.rows.flatMap(row => rowImage(row) ?? []));
+  }
+  assert.deepEqual(images.filter(image => !/^\/(cstocks|demo-images)\//.test(image)), []);
+  assert.equal(images.filter(image => image.startsWith("/cstocks/")).length, 9);
 });
 
 test("a launch spends the reviewed amount, joins every list first and can be bought and sold out", async () => {

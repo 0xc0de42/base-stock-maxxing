@@ -19,7 +19,7 @@ import {
   type AssetSource,
 } from "@fusion/catalog-contracts";
 import type { AssetCollection, CollectionRead, RegistryRequest } from "./collection";
-import { type AssetLaunchIndex, indexedView, type IndexedPages } from "./indexedPages";
+import { type AssetLaunchIndex, blockedStock, indexedView, type IndexedPages } from "./indexedPages";
 import { eligibleCollection, type CheckedCollection } from "./eligible";
 import { newestRegistration } from "./registry";
 import { unavailableSource } from "./sourceHealth";
@@ -72,22 +72,23 @@ function orderedRows(
             ...(row.classification === "stock-token" ? ["cstocks"] : []),
           ].some((value) => value.toLowerCase().includes(needle))),
   );
+  // Stocks that can't be bought follow everything else in every order.
+  const open = selected.filter((row) => !blockedStock(row)),
+    blocked = selected.filter(blockedStock).sort(bySymbol);
   if (query.sort === "provider-trending") {
     const byAddress = new Map(
-      selected
-        .filter((row) => row.provenance.includes("clanker"))
-        .map((row) => [row.identity.address.toLowerCase(), row]),
+      open.filter((row) => row.provenance.includes("clanker")).map((row) => [row.identity.address.toLowerCase(), row]),
     );
     const ranked = clankerRanking.flatMap((address) => byAddress.get(address.toLowerCase()) ?? []);
     // Reserve dual-listed identities for their Clanker slot so the stock queue cannot promote them.
     const reserved = new Set(ranked.map(identity));
     const stocks = query.filters.sources.includes("stocks")
-      ? selected.filter((row) => row.provenance.includes("stocks") && !reserved.has(identity(row))).sort(bySymbol)
+      ? open.filter((row) => row.provenance.includes("stocks") && !reserved.has(identity(row))).sort(bySymbol)
       : [];
-    return interleave([ranked, stocks]);
+    return [...interleave([ranked, stocks]), ...blocked];
   }
   const stocksOnly = query.filters.sources.length === 1 && query.filters.sources[0] === "stocks";
-  selected.sort((a, b) => {
+  open.sort((a, b) => {
     if (stocksOnly && query.sort === "interleaved-discovery") return bySymbol(a, b);
     if (query.sort === "name")
       return compare(a.metadata.name.toLowerCase(), b.metadata.name.toLowerCase()) || compare(identity(a), identity(b));
@@ -104,12 +105,12 @@ function orderedRows(
     }
     return compare(identity(a), identity(b));
   });
-  if (query.sort !== "interleaved-discovery") return selected;
+  if (query.sort !== "interleaved-discovery") return [...open, ...blocked];
   const sources: AssetSource[] = ["fusion", "clanker", "stocks"];
   const queues = sources
     .filter((source) => query.filters.sources.includes(source))
-    .map((source) => selected.filter((row) => row.provenance.includes(source)));
-  return interleave(queues);
+    .map((source) => open.filter((row) => row.provenance.includes(source)));
+  return [...interleave(queues), ...blocked];
 }
 
 function interleave(queues: AssetRow[][]): AssetRow[] {

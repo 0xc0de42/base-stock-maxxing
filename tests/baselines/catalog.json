@@ -37,7 +37,9 @@
     "registry.test",
     "route-discovery.test",
     "route-sweep.test",
-    "standalone-http.test"
+    "standalone-http.test",
+    "stock-pools-refresh.test",
+    "stock-routes.test"
   ],
   "cases": [
     {
@@ -259,6 +261,13 @@
     },
     {
       "file": "aggregation.test",
+      "name": "V6 still accepts the preview deployed with 14 stocks, which differs only in its embedded source hashes",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "aggregation.test",
       "name": "zero backing is observed, zero share supply does not fabricate NAV",
       "nesting": 0,
       "skip": false,
@@ -358,6 +367,13 @@
     {
       "file": "asset-load-v2.test",
       "name": "real Node listener and Next proxy preserve both versions, bounded continuation and endpoint isolation",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "asset-load-v2.test",
+      "name": "stocks that can't be bought follow everything else, by symbol, in every list and order",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1204,6 +1220,13 @@
     },
     {
       "file": "cstocks.test",
+      "name": "a stock without a market reports its supply, says the rest is not reported and never shortens the cache",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "cstocks.test",
       "name": "foreign pools, reversed assets, duplicate pairs and missing fields never replace independent observations",
       "nesting": 0,
       "skip": false,
@@ -1239,7 +1262,14 @@
     },
     {
       "file": "cstocks.test",
-      "name": "only the reviewed 14 Aero CL10 pairs can enter the embedded catalog, including after a refresh",
+      "name": "only the stocks Base lists can enter the embedded catalog, including after a refresh, and every pool belongs to one",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "cstocks.test",
+      "name": "prices from one market request survive the other one failing",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1583,6 +1613,13 @@
     {
       "file": "indexed-pages.test",
       "name": "recent route candidates lead discovery once without overriding explicit sorts, search or eligibility",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "indexed-pages.test",
+      "name": "stocks that can't be bought come after every indexed launch",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -2269,6 +2306,41 @@
     {
       "file": "standalone-http.test",
       "name": "the launch index is absent without its file and refuses a wrong setup with a code",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "stock-pools-refresh.test",
+      "name": "the refresh appends only funded, in-range pools and never touches a reviewed one",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "stock-pools-refresh.test",
+      "name": "the refresh proposes nothing on another chain, a replaced block or a failed read, and keeps the endpoint private",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "stock-routes.test",
+      "name": "an incomplete, replaced, failed or slow read is no answer, and is retried soon",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "stock-routes.test",
+      "name": "lists and exact lookups mark a stock the executor refuses, and recover as soon as it is accepted",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "stock-routes.test",
+      "name": "the executor is asked once per window about every listed stock, and only kind 1 counts as a stock",
       "nesting": 0,
       "skip": false,
       "todo": false

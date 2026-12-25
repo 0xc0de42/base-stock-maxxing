@@ -23,7 +23,7 @@ observations; caching never rewrites their timestamps.
 | Metric | Eligible sources in priority order | Freshness threshold | Basis |
 | --- | --- | --- | --- |
 | Token market price | Clanker | 60 seconds | Provider-reported USD market price |
-| Stock-token price | DEX Screener for 14 direct Aero CL10 pools | 60 seconds | USD price per cStock |
+| Stock-token price | DEX Screener for 41 direct Aero CL10 pools | 60 seconds | USD price per cStock |
 | Fusion deposit unit value | Consistent-block registry/collateral valuation | Valuation interval + 20 seconds (80 seconds default) | Complete USDC NAV per share |
 | Returns | Compatible primary-value history, Clanker and cStock provider claims | 60 seconds | Requested windows with explicit actual coverage |
 | Supply value | Clanker, cStock and Fusion calculations | 60 seconds market, valuation interval + 20 seconds Fusion | Provider unknown supply, verified cStock supply or Fusion total raw shares |
@@ -111,7 +111,7 @@ A backend process configures at most eight deployment collections. Materializati
 is coalesced independently per deployment and source. Fusion caches last five
 seconds; external slices last thirty seconds. Observation timestamps are preserved.
 Registration and valuation progress separately; see [source refresh policy](SOURCE-REFRESH.md). Each external source enumerates at most 16 upstream pages in one
-refresh (20 provider rows/page; the curated Stocks source has a separate 14-row
+refresh (20 provider rows/page; the curated Stocks source has a separate 136-row
 bound). Remaining pages produce `partial` enumeration. The two external sources
 refresh independently. Failed reads preserve other sources' data. No unbounded retry loop runs inside a request. Revisions hash the
 normalized observations, scope and source health, independently of view queries.

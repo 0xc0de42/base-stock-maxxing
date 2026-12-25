@@ -9,7 +9,8 @@ import { asAddress } from "../../frontend/src/fusion/live/units.js";
 import { INDEX_FACTORY_ABI } from "../../packages/fusion-read/src/indexAbi.js";
 import { parseIndexDeployment } from "../../packages/fusion-read/src/indexDeployment.js";
 import { connectFork } from "../../scripts/contracts/base-fork.cts";
-import { ax1, legacyMarkets, stockRegistry } from "../../scripts/contracts/vault-base-markets.cts";
+import { ax1, legacyMarkets } from "../../scripts/contracts/vault-base-markets.cts";
+import { executorStocks } from "../helpers/executor-stocks.mts";
 
 assert.equal(process.env.DISPOSABLE_VAULT_FORK, "1", "This test reverts its snapshots. Use a private fork only.");
 const file = process.env.VAULT_MANIFEST;
@@ -23,8 +24,9 @@ try {
   const owner = asAddress(creator.address), holder = asAddress(buyer.address);
   const factory = new Interface(INDEX_FACTORY_ABI);
   const usdc = new Contract(manifest.settlementToken, ["function balanceOf(address) view returns(uint256)"], provider);
-  const stocks = stockRegistry.pools;
-  assert.equal(stocks.length, 14);
+  const stocks = await executorStocks(provider, manifest.contracts.executor);
+  // A vault holds at most ten assets, so every tradable stock is covered across several baskets.
+  const baskets = Array.from({ length: Math.ceil(stocks.length / 10) }, (_, i) => stocks.slice(i * 10, i * 10 + 10));
   const tokens = [{ symbol: "AX1", address: ax1 },
     ...legacyMarkets(manifest.settlementToken).map(({ label, asset }) => ({ symbol: label, address: asset }))];
   const added = [
@@ -32,7 +34,7 @@ try {
     { symbol: "Conway", address: "0x86Cdd90bc48f7b5a866fEaAF5023B8802Dc2Ab07" },
     { symbol: "noice", address: "0x9Cb41FD9dC6891BAe8187029461bfAADF6CC0C69" },
   ];
-  const cases = [stocks.slice(0, 5), stocks.slice(5), tokens, [stocks[0], tokens[0]]];
+  const cases = [...baskets, tokens, [stocks[0], tokens[0]]];
   if (manifest.routePolicyVersion === 1) cases.unshift(added, ...added.map(token => [token]));
 
   async function isolated(test: () => Promise<void>) {
