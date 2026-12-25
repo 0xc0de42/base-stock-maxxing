@@ -75,10 +75,21 @@ const receipt = {
   blockNumber: 42,
   logs: [event()],
 };
+const walletChanged = {
+  kind: "error",
+  error: { code: "WALLET_CHANGED", message: "Wallet account or network changed. Select Buy again." },
+};
+const unverified = {
+  kind: "error",
+  error: {
+    code: "DELIVERY_MISMATCH",
+    message: "Deposit mined, but the receipt does not verify the signed shares and backing purchase.",
+  },
+};
 test("index Quick Buy verifies signed shares, cap, backing, holder and refund", () => {
   assert.deepEqual(
     indexDepositFill(q, testDouble<TransactionReceipt>(receipt)),
-    {
+    ok({
       hash: "0x123",
       blockNumber: 42,
       received: 97n,
@@ -86,7 +97,7 @@ test("index Quick Buy verifies signed shares, cap, backing, holder and refund", 
       spent: 99000000n,
       refund: 1000000n,
       issuance: true,
-    },
+    }),
   );
   for (const patch of [
     { from: v },
@@ -100,24 +111,19 @@ test("index Quick Buy verifies signed shares, cap, backing, holder and refund", 
     { logs: [event(a, 97n, 99000000n, 122n)] },
     { logs: [{ ...event(), address: a }] },
   ])
-    assert.throws(
-      () =>
-        indexDepositFill(
-          q,
-          testDouble<TransactionReceipt>({ ...receipt, ...patch }),
-        ),
-      /receipt/,
+    assert.deepEqual(
+      indexDepositFill(q, testDouble<TransactionReceipt>({ ...receipt, ...patch })),
+      unverified,
     );
-  assert.equal(
-    indexDepositFill(
-      q,
-      testDouble<TransactionReceipt>({
-        ...receipt,
-        logs: [event(a, 97n, 99000000n, 124n)],
-      }),
-    ).received,
-    97n,
+  const larger = indexDepositFill(
+    q,
+    testDouble<TransactionReceipt>({
+      ...receipt,
+      logs: [event(a, 97n, 99000000n, 124n)],
+    }),
   );
+  assert.equal(larger.kind, "ok");
+  assert.equal(larger.value.received, 97n);
 });
 test("row adapter preserves the preset, exact quote and session checks", async () => {
   let executions = 0;
@@ -152,44 +158,59 @@ test("row adapter preserves the preset, exact quote and session checks", async (
     active = false;
     return q;
   };
-  await assert.rejects(
-    runIndexQuickBuy(
+  assert.deepEqual(
+    await runIndexQuickBuy(
       testDouble<
         import("../../../frontend/src/fusion/index/client.ts").IndexClient
       >(client),
       { account: a, token: v, amount: "100", slippage: "1" },
-      async () => ok(testDouble<Signer>({})),
+      async () => assert.fail("Quick Buy must not request a signer"),
       () => {},
       () => active,
     ),
-    /Wallet/,
+    walletChanged,
   );
   assert.equal(executions, 1);
 });
-test("unverified index deposit is never reported as successful", async () => {
+test("a quick buy whose wallet already changed asks for no quote and no signer", async () => {
   const progress: QuickBuyProgress[] = [];
-  const client = {
+  const client = testDouble<import("../../../frontend/src/fusion/index/client.ts").IndexClient>({
+    manifest: { executionVersion: 2 },
+    prepareDeposit: async () => assert.fail("Quick Buy must stop before quoting"),
+    execute: async () => assert.fail("Nothing may be signed"),
+  });
+  assert.deepEqual(await runIndexQuickBuy(client, { account: a, token: v, amount: "100", slippage: "1" },
+    async () => assert.fail("Quick Buy must not request a signer"), (p) => progress.push(p), () => false), walletChanged);
+  assert.deepEqual(progress, []);
+});
+/** Buys with a wallet that signs, and mines `logs`. */
+const buyMined = async (logs: unknown[]) => {
+  const progress: QuickBuyProgress[] = [];
+  const client = testDouble<import("../../../frontend/src/fusion/index/client.ts").IndexClient>({
     manifest: { executionVersion: 2 },
     prepareDeposit: async () => q,
-    execute: async () => ({ ...receipt, logs: [] }),
-  };
-  await assert.rejects(
-    runIndexQuickBuy(
-      testDouble<
-        import("../../../frontend/src/fusion/index/client.ts").IndexClient
-      >(client),
-      { account: a, token: v, amount: "100", slippage: "1" },
-      async () => ok(testDouble<Signer>({})),
-      (p) => progress.push(p),
-      () => true,
-    ),
-    /receipt/,
-  );
+    execute: async () => ({ ...receipt, logs }),
+  });
+  const result = await runIndexQuickBuy(client, { account: a, token: v, amount: "100", slippage: "1" },
+    async () => ok(testDouble<Signer>({})), (p) => progress.push(p), () => true);
+  return { result, progress };
+};
+test("unverified index deposit is never reported as successful", async () => {
+  const { result, progress } = await buyMined([]);
+  assert.deepEqual(result, unverified);
   assert.equal(progress.at(-1)!.stage, "failed");
   assert.equal(
     progress.some((p) => p.transactionStatus === "confirmed"),
     false,
   );
+});
+test("a deposit event that can't be decoded is a failed purchase with the decoder's text", async () => {
+  const { result, progress } = await buyMined([{ ...event(), data: "0x" }]);
+  assert.equal(result.kind, "error");
+  assert(typeof result.error === "object" && result.error.code === "UNREADABLE_RECEIPT");
+  assert.equal(result.error.message, "data out-of-bounds");
+  assert(result.error.cause instanceof Error);
+  assert.deepEqual(progress.map(({ stage, hash }) => [stage, hash]), [["validating", undefined], ["failed", "0x123"]]);
 });
 
 test("a quick buy that the wallet refuses answers with its failure and signs nothing", async () => {
@@ -243,7 +264,7 @@ test("V6 review binds fees, owning deployment, wallet and exact quote before req
   }
   assert.equal(reviews, 0);
   assert.deepEqual(await buy(valid, "cancel"), { kind: "error", error: "CANCELLED" });
-  await assert.rejects(buy(valid, "change"), /Wallet/);
+  assert.deepEqual(await buy(valid, "change"), walletChanged);
   assert.equal(prompts, 0);
   current = true;
   assert.equal((await buy(valid, "confirm")).kind, "ok");

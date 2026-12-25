@@ -88,8 +88,13 @@ async function walletRefusalsStopTheBuy() {
         return typeof answer === "function" ? answer() : answer;
       },
     };
-    window.runIndexQuickBuy = async (_client, _input, signer) => {
+    window.runIndexQuickBuy = async (_client, _input, signer, report) => {
       window.calls++;
+      if (window.mined) {
+        report({ kind: "swap", stage: "confirming", hash: window.mined.hash });
+        report({ kind: "swap", stage: "failed", hash: window.mined.hash });
+        return { kind: "error", error: window.mined.error };
+      }
       Object.assign(answers, window.signing);
       const signed = await signer();
       if (signed.kind === "ok") window.signers++;
@@ -136,6 +141,14 @@ async function walletRefusalsStopTheBuy() {
   assert.deepEqual(await calls(), [4, 0]);
   await stopsWith("Quick Buy cancelled before signing.", ready);
   assert.deepEqual(await calls(), [5, 1]);
+
+  // After mining: a receipt that doesn't verify the purchase shows its message and is never called a purchase.
+  const unverified = "Deposit mined, but the receipt does not verify the signed shares and backing purchase.";
+  await page.evaluate(`window.mined = { hash: "${hash(5)}", error: { code: "DELIVERY_MISMATCH", message: "${unverified}" } }`);
+  await stopsWith(unverified, ready);
+  const purchase = page.getByRole("article", { name: "Quick Buy TEST" });
+  await expect(purchase).toContainText("Mined · Token delivery unverified");
+  await expect(purchase).toContainText(hash(5));
   await page.close();
 }
 

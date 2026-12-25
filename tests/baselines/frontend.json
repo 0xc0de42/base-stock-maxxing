@@ -1276,7 +1276,21 @@
     },
     {
       "file": "live-index-quick-buy.test",
+      "name": "a deposit event that can't be decoded is a failed purchase with the decoder's text",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index-quick-buy.test",
       "name": "a quick buy that the wallet refuses answers with its failure and signs nothing",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index-quick-buy.test",
+      "name": "a quick buy whose wallet already changed asks for no quote and no signer",
       "nesting": 0,
       "skip": false,
       "todo": false
