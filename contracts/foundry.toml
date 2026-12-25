@@ -29,10 +29,11 @@ runs = 128
 depth = 100
 fail_on_revert = true
 
-[profile.nightly.fuzz]
+# CI uses this profile in the weekly run.
+[profile.weekly.fuzz]
 runs = 100000
 
-[profile.nightly.invariant]
+[profile.weekly.invariant]
 runs = 2000
 depth = 500
 fail_on_revert = true
