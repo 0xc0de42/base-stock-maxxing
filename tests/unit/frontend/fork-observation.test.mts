@@ -11,6 +11,7 @@ import type { AssetCollection } from "../../../backend/src/assets/collection.js"
 import { parseDisplayedAmount } from "../../helpers/browser-amount.mts";
 import { backingObservation, observeAssetRows } from "../../helpers/asset-observation.mts";
 import { testDouble } from "../../helpers/test-double.cts";
+import { silentLogger } from "../../helpers/log.mts";
 
 test("fork amount evidence retains raw precision without accepting display overstatement", () => {
   assert.equal(parseDisplayedAmount("24821.068039703619707907 QACHILD", "24,821.068 QACHILD", "QACHILD", 18),
@@ -95,7 +96,7 @@ function observationFixture(delayExternal = false) {
   const create = () => createAssetLoadServiceV2(async (_scope, sources) => {
     if (delayExternal && sources?.includes("clanker")) { await pending.promise; return ok(initial); }
     return ok(current);
-  }, () => 1000, { readinessMs: 1, deadlineMs: 5000 });
+  }, { logger: silentLogger, now: () => 1000, budgets: { readinessMs: 1, deadlineMs: 5000 } });
   let service = create();
   return {
     update: (rows: AssetRow[]) => { current = { ...current, rows, dataRevision: `changed-${++revision}` }; },

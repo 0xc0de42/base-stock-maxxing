@@ -77,7 +77,7 @@ function defaultHandlers(config: BackendEnv, pin: BasePin, logger: Logger, optio
       createAssetLoadHandler({
         mode: "load",
         v1: createAssetLoadService(configured(), Date.now, picker),
-        v2: createAssetLoadServiceV2(configured(), undefined, undefined, picker),
+        v2: createAssetLoadServiceV2(configured(), { logger, index: picker }),
       }),
     trending:
       options.trending ??

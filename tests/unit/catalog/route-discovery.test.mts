@@ -12,6 +12,7 @@ import { BASE_POOL_MANAGER } from "../../../packages/fusion-read/src/spot.ts";
 import { POSITIONS } from "../../../packages/fusion-read/src/clankerRegistration.ts";
 import { testDouble } from "../../helpers/test-double.cts";
 import receipts from "./fixtures/clanker-logs.json" with { type: "json" };
+import { silentLogger } from "../../helpers/log.mts";
 
 const block = { number: 68_001_982, hash: toBeHex(42,32), timestamp: 123 };
 const launches = receipts.map(r => decodeClankerLaunch(r.log));
@@ -206,7 +207,7 @@ test("probe failures remove a verified token from fork browse, search and lookup
     rows: [], dataRevision: "test", createdAtMs: 1,
     sources: [{ source: "clanker", status: "healthy", enumeration: "complete", refresh: "idle",
       fetchedAtMs: some(1), reason: none() }],
-  }), Date.now, undefined, { ...index.reader, eligibleRoutes: (_, hints) => sweep.current(hints) });
+  }), { logger: silentLogger, index: { ...index.reader, eligibleRoutes: (_, hints) => sweep.current(hints) } });
   const query = assetDestinationQuery(scope, "clanker");
   async function verify(expected: string[]) {
     for (const search of [token, "LIQ", "Liquidity Test", ""]) {

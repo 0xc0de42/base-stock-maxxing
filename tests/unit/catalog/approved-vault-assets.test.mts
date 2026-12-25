@@ -60,7 +60,7 @@ function catalog(read: ProviderRead) {
   const { approvedClanker, checked } = vault();
   const collection = createAssetCollection([{ ...scope, execution, approvedClanker,
     fusion: async () => err({ code: "RPC_UNAVAILABLE" }) }], read, { logger: silentLogger, now: () => now });
-  const service = createAssetLoadServiceV2(collection, () => now);
+  const service = createAssetLoadServiceV2(collection, { logger: silentLogger, now: () => now });
   async function snapshot(destination: "clanker" | "trending") {
     const result = decodeAssetLoadHttpResponseV2(await service({ version: 2, kind: "query", query: assetDestinationQuery(scope, destination) }));
     assert.equal(result.kind, "ok");

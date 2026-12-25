@@ -364,6 +364,13 @@
     },
     {
       "file": "asset-load-v2.test",
+      "name": "v2 answers a collection that rejects as unavailable, logs its cause and reads it again next time",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "asset-load-v2.test",
       "name": "v2 binds empty snapshots and revision checks to their execution context",
       "nesting": 0,
       "skip": false,

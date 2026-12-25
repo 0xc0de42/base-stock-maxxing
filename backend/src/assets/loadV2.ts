@@ -21,6 +21,7 @@ import {
   type Result,
 } from "@fusion/catalog-contracts";
 import { setBounded } from "../boundedMap";
+import type { Logger } from "../config/logger";
 import { withinTimeout } from "../deadline";
 import { eligibleCollection } from "./eligible";
 import type { CollectionRead } from "./collection";
@@ -73,12 +74,18 @@ function select(rows: AssetRow[], addresses: string[]): AssetRow[] {
   return addresses.flatMap((address) => byAddress.get(address.toLowerCase()) ?? []);
 }
 
+interface AssetLoadOptions {
+  logger: Logger;
+  now?: () => number;
+  budgets?: { readinessMs: number; deadlineMs: number };
+  /** The persistent launch index, present when indexing is enabled. */
+  index?: AssetLaunchIndex;
+}
+
 /** Public read-only operations. Each server incarnation has independent revision ordering and cursor capabilities. */
 export function createAssetLoadServiceV2(
   read: CollectionRead,
-  now: () => number = Date.now,
-  budgets = { readinessMs: 2_000, deadlineMs: 35_000 },
-  index?: AssetLaunchIndex,
+  { logger, now = Date.now, budgets = { readinessMs: 2_000, deadlineMs: 35_000 }, index }: AssetLoadOptions,
 ) {
   const epoch = randomUUID();
   let sequence = 0;
@@ -94,7 +101,11 @@ export function createAssetLoadServiceV2(
     const work = withinTimeout(
       Promise.resolve()
         .then(() => read(scope, sources, addresses, allowMissingClanker, registry))
-        .catch(() => fallback),
+        .catch((error: unknown) => {
+          // The collection returns its expected failures, so one that rejects has a defect.
+          logger.error("catalog.collection.failed", { error });
+          return fallback;
+        }),
       budgets.deadlineMs,
       fallback,
     ).finally(() => inFlight.delete(key));

@@ -3,6 +3,7 @@ import { assetDestinationQuery, decodeAssetLoadHttpResponseV2, err, none, ok, so
 import { createAssetLoadServiceV2 } from '../../backend/src/assets/loadV2.js';
 import type { AssetCollection, CollectionRead } from '../../backend/src/assets/collection.js';
 import { normalizeCatalog } from '../../backend/src/assets/normalize.js';
+import { silentLogger } from './log.mts';
 
 /** Controlled external-provider rows through the production v2 service. Fusion rows and execution
  * context still come from the running backend; browser routes never intercept this Node-side fetch.
@@ -47,7 +48,7 @@ export async function installAssetLoadFixture(page: Page, origin: string, extern
       return unavailable(requested);
     }
   };
-  const service = createAssetLoadServiceV2(read);
+  const service = createAssetLoadServiceV2(read, { logger: silentLogger });
   await page.route('**/api/v1/load', async route => {
     const input: unknown = route.request().postDataJSON();
     const response = await service(input);

@@ -115,7 +115,7 @@ test("a partial stock response keeps fresh fields, ages missing marks and expire
       ...(time > start && { warning: { source, code: "SOURCE_RATE_LIMITED" as const, retryAtMs: none<number>() } }) });
   };
   const collection = createAssetCollection([{ ...scope, execution, fusion: async () => err({ code: "RPC_UNAVAILABLE" }) }], read, { logger: silentLogger, now: () => time });
-  const service = createAssetLoadServiceV2(collection, () => time);
+  const service = createAssetLoadServiceV2(collection, { logger: silentLogger, now: () => time });
   const load = async () => {
     const result = decodeAssetLoadHttpResponseV2(await service({ version: 2, kind: "query", query: assetDestinationQuery(scope, "stocks") }));
     assert.equal(result.kind, "ok");
@@ -391,7 +391,7 @@ test("deposit Newest leads with BASK096, preserves accepted pages and signals th
   const scope = { chainId: 8453 as const, deploymentId: factoryAddress };
   const collection = createAssetCollection([{ ...scope, execution: initial.value.execution, fusion: signal => read(signal, "registry") }],
     async () => ok({ rows: [], next: none(), fetchedAtMs: now() }), { logger: silentLogger, now });
-  const service = createAssetLoadServiceV2(collection, now);
+  const service = createAssetLoadServiceV2(collection, { logger: silentLogger, now });
   const load = async (request: unknown) => {
     const decoded = decodeAssetLoadHttpResponseV2(await service(request));
     assert.equal(decoded.kind, "ok");
@@ -606,7 +606,7 @@ test("one local discovery scope pages both vault registries at the same head and
   const scope = { chainId: 8453 as const, deploymentId: primary };
   const collection = createAssetCollection([{ ...scope, execution: registry.value.execution, fusion: async () => registry }],
     async () => ok({ rows: [], next: none(), fetchedAtMs: 100_000 }), { logger: silentLogger });
-  const load = createAssetLoadServiceV2(collection);
+  const load = createAssetLoadServiceV2(collection, { logger: silentLogger });
   const query = { ...assetDestinationQuery(scope, "discover"), sort: "newest" };
   const reply = decodeAssetLoadHttpResponseV2(await load({ version: 2, kind: "query", query }));
   assert.equal(reply.kind, "ok");

@@ -15,7 +15,7 @@ import { decodeCandidate } from "../../../backend/src/catalog/providers.js";
 import { normalizeCatalog } from "../../../backend/src/assets/normalize.js";
 import { SNAPSHOT_TTL_MS } from "../../../backend/src/assets/load.js";
 import { backendSettings, basePin } from "../../helpers/backend-settings.mts";
-import { silentLogger } from "../../helpers/log.mts";
+import { recordedLog, silentLogger } from "../../helpers/log.mts";
 
 const scope = { chainId: 8453, deploymentId: "base" };
 const query = assetDestinationQuery(scope, "clanker");
@@ -61,7 +61,7 @@ async function check(service: AssetLoadServiceV2, snapshot: Awaited<ReturnType<t
 
 test("v2 bootstrap delivers fixed, shared destinations and rejects corrupt dictionaries", async () => {
   const all = data([...Array.from({ length: 151 }, (_, i) => row(i, "fusion")), row(200), row(201), row(400, "stocks")]);
-  const service = createAssetLoadServiceV2(async () => ok(all));
+  const service = createAssetLoadServiceV2(async () => ok(all), { logger: silentLogger });
   const raw = await service(bootstrap);
   if (raw.status !== 200 || raw.body.kind !== "bootstrap") assert.fail();
   type Initial = Extract<AssetLoadWireResponseV2, { kind: "bootstrap" }>;
@@ -113,7 +113,7 @@ test("v2 Trending keeps Clanker ranks and alternates unique cStocks in ticker or
   const tokens = Array.from({ length: 53 }, (_, i) => row(i + 1));
   const current = data([...stocks].reverse().concat(tokens, row(91, "fusion")));
   current.clankerRanking = [address(53), address(52), address(84), address(53), ...tokens.slice(0, 51).reverse().map(r => r.identity.address)];
-  const service = createAssetLoadServiceV2(async () => ok(current));
+  const service = createAssetLoadServiceV2(async () => ok(current), { logger: silentLogger });
   const trending = assetDestinationQuery(scope, "trending");
   const snapshot = await first(service, trending);
   assert.deepEqual(snapshot.total, some(57));
@@ -151,7 +151,7 @@ test("v2 Trending preserves available results and reports incomplete coverage wh
     const unavailable = survivor === "stocks" ? "clanker" : "stocks";
     current.sources = [health(survivor), { ...health(unavailable), status: "unavailable", reason: some("upstream-failure"), enumeration: "unknown" }];
     if (survivor === "stocks") delete current.clankerRanking;
-    const service = createAssetLoadServiceV2(async () => ok(current));
+    const service = createAssetLoadServiceV2(async () => ok(current), { logger: silentLogger });
     const snapshot = await first(service, trending);
     assert.deepEqual(snapshot.pages[0].rows, [available]);
     assert.deepEqual(snapshot.total, none());
@@ -170,7 +170,7 @@ test("v2 hydrates delayed sources once, preserving healthy destinations and scop
     if (sources?.includes("clanker")) return slow.promise;
     if (sources?.includes("stocks")) return err({ code: "ASSETS_UNAVAILABLE", sources: [{ ...health("stocks"), status: "unavailable" }] });
     return ok(data([row(1, "fusion"), row(2)]));
-  }, () => time, { readinessMs: 5, deadlineMs: 2_000 });
+  }, { logger: silentLogger, now: () => time, budgets: { readinessMs: 5, deadlineMs: 2_000 } });
   const initial = await load(service, bootstrap);
   if (initial.kind !== "bootstrap" || initial.hydration.kind !== "some") assert.fail();
   assert.equal(initial.destinations.discover.status, "ready");
@@ -195,7 +195,7 @@ test("v2 stale cursors recover by neighbor at the correct batch after expiry or 
   let time = 100;
   const rows = Array.from({ length: 1001 }, (_, i) => row(i));
   const read: CollectionRead = async () => ok(data(rows));
-  const service = createAssetLoadServiceV2(read, () => time);
+  const service = createAssetLoadServiceV2(read, { logger: silentLogger, now: () => time });
   const initial = await first(service, query);
   if (initial.nextCursor.kind !== "some") assert.fail();
   const request = { version: 2, kind: "continue", query, snapshotId: initial.snapshotId, cursor: initial.nextCursor.value, count: 3 } as const;
@@ -205,7 +205,7 @@ test("v2 stale cursors recover by neighbor at the correct batch after expiry or 
   assert.deepEqual(result.snapshot.previousCursor, some(initial.pages[0].cursor));
   assert.equal((await service({ ...request, count: 4 })).status, 400);
   assert.equal((await service({ ...request, query: { ...query, sort: "name" } })).status, 409);
-  const restarted = createAssetLoadServiceV2(read);
+  const restarted = createAssetLoadServiceV2(read, { logger: silentLogger });
   assert.equal((await restarted(request)).status, 409);
   time += SNAPSHOT_TTL_MS;
   assert.equal((await service(request)).status, 409);
@@ -222,7 +222,7 @@ test("v2 stale cursors recover by neighbor at the correct batch after expiry or 
 
 test("v2 Discover can opt into ten scoped ticker rows on anchored refresh and a single bounded watch", async () => {
   const rows = Array.from({ length: 100 }, (_, i) => row(i + 1, "fusion"));
-  const service = createAssetLoadServiceV2(async () => ok(data(rows)));
+  const service = createAssetLoadServiceV2(async () => ok(data(rows)), { logger: silentLogger });
   const discover = assetDestinationQuery(scope, "discover");
   const request = { version: 2, kind: "refresh", query: discover, anchors: [address(75)] } as const;
   const legacy = await service(request);
@@ -269,7 +269,7 @@ test("v2 keeps a 50-row heartbeat small, publishes fresh health and sends only f
   const read = createAssetCollection([{ ...scope, chainId: 8453, execution, fusionFreshnessMs: 15_000,
     fusion: async () => ok({ rows, execution, enumeration: "complete", fetchedAtMs: time }) }],
     async () => ok({ rows: [], next: none(), fetchedAtMs: time }), { logger: silentLogger, now: () => time });
-  const service = createAssetLoadServiceV2(read, () => time);
+  const service = createAssetLoadServiceV2(read, { logger: silentLogger, now: () => time });
   const discover = assetDestinationQuery(scope, "discover");
   const initial = await first(service, discover);
   const addresses = rows.map(r => r.identity.address);
@@ -326,7 +326,7 @@ test("v2 ignores rolling Clanker fetch windows and delivers only the corrected r
     });
     return ok({ rows: candidates, next: none(), fetchedAtMs: time });
   }, { logger: silentLogger, now });
-  const service = createAssetLoadServiceV2(read, now);
+  const service = createAssetLoadServiceV2(read, { logger: silentLogger, now });
   const initial = await first(service, assetDestinationQuery(scope, "clanker"));
   const addresses = initial.pages[0].rows.map(r => r.identity.address);
   assert.equal(addresses.length, 50);
@@ -366,7 +366,7 @@ test("v2 preserves partial starts, coverage and measured interval corrections in
     return normalizeCatalog(result.value.row, "base", { kind: "source-chain" });
   };
   const current = data([at(time)]);
-  const service = createAssetLoadServiceV2(async () => ok(current));
+  const service = createAssetLoadServiceV2(async () => ok(current), { logger: silentLogger });
   const initial = await first(service, assetDestinationQuery(scope, "clanker"));
   current.rows[0] = at(time + 31_000);
   assert.deepEqual((await check(service, initial, [address(1)])).rows, []);
@@ -392,7 +392,7 @@ test("v2 preserves partial starts, coverage and measured interval corrections in
 
 test("v2 compares each tab and newly visible page against its own acknowledged rows, including reversions", async () => {
   const current = data(Array.from({ length: 52 }, (_, index) => row(index)));
-  const service = createAssetLoadServiceV2(async () => ok(current));
+  const service = createAssetLoadServiceV2(async () => ok(current), { logger: silentLogger });
   const a = await first(service, query), b = await first(service, query);
   assert.equal(a.snapshotId, b.snapshotId);
   const visible = a.pages[0].rows.map(r => r.identity.address);
@@ -426,7 +426,7 @@ test("v2 compares each tab and newly visible page against its own acknowledged r
 
 test("v2 evicts old watch history without invalidating the newest acknowledgement or immutable base", async () => {
   const current = data([row(1)]);
-  const service = createAssetLoadServiceV2(async () => ok(current));
+  const service = createAssetLoadServiceV2(async () => ok(current), { logger: silentLogger });
   const initial = await first(service, query);
   let revision = initial.dataRevision, oldest = revision;
   for (let i = 1; i <= 70; i++) {
@@ -445,7 +445,7 @@ test("v2 evicts old watch history without invalidating the newest acknowledgemen
 
 test("v2 bounded watch updates survive missed revisions and preserve ordered snapshot observations", async () => {
   const current = data([row(1), row(2), row(3)]);
-  const service = createAssetLoadServiceV2(async () => ok(current));
+  const service = createAssetLoadServiceV2(async () => ok(current), { logger: silentLogger });
   const trending = assetDestinationQuery(scope, "trending");
   const snapshot = await first(service, trending);
   const request = { version: 2 as const, kind: "check" as const, query: trending, snapshotId: snapshot.snapshotId,
@@ -485,7 +485,7 @@ test("v2 lookup limits requested identities through the POST handler and same-or
     assert.deepEqual(addresses, [address(3), address(1), address(4)]);
     return ok({ ...records, launchHints: hints });
   };
-  const handler = createAssetLoadHandler({ mode: "load", v1: createAssetLoadService(read), v2: createAssetLoadServiceV2(read) });
+  const handler = createAssetLoadHandler({ mode: "load", v1: createAssetLoadService(read), v2: createAssetLoadServiceV2(read, { logger: silentLogger }) });
   const proxy = createAssetLoadProxy(async (url, init) => handler(new Request(url, init)));
   const send = (addresses: string[]) => proxy(new Request("http://example/api/v1/load", { method: "POST",
     body: JSON.stringify({ version: 2, kind: "lookup", scope, addresses }) }));
@@ -502,7 +502,7 @@ test("v2 lookup limits requested identities through the POST handler and same-or
 test("v2 stops hydration at its work deadline and ignores late completions", async () => {
   const wait = Promise.withResolvers<Awaited<ReturnType<CollectionRead>>>();
   let time = 0;
-  const service = createAssetLoadServiceV2(async () => wait.promise, () => time, { readinessMs: 5, deadlineMs: 100 });
+  const service = createAssetLoadServiceV2(async () => wait.promise, { logger: silentLogger, now: () => time, budgets: { readinessMs: 5, deadlineMs: 100 } });
   const initial = await load(service, bootstrap);
   if (initial.kind !== "bootstrap" || initial.hydration.kind !== "some") assert.fail();
   const request = { version: 2, kind: "hydrate", scope, token: initial.hydration.value.token } as const;
@@ -518,11 +518,29 @@ test("v2 stops hydration at its work deadline and ignores late completions", asy
   assert.deepEqual(late.destinations, expired.destinations);
 });
 
+test("v2 answers a collection that rejects as unavailable, logs its cause and reads it again next time", async () => {
+  const { logger, lines } = recordedLog();
+  let broken = true;
+  const service = createAssetLoadServiceV2(async () => {
+    if (broken) throw new Error("collection defect");
+    return ok(data([row(1)]));
+  }, { logger });
+  const failed = await service({ version: 2, kind: "query", query });
+  assert.equal(failed.status, 503);
+  assert.equal(failed.body.code, "ASSETS_UNAVAILABLE");
+  assert.deepEqual(failed.body.sources.map(({ source, status }) => ({ source, status })), [{ source: "clanker", status: "unavailable" }]);
+  assert.deepEqual(lines.map(({ level, event, error }) => ({ level, event, message: (error as Error).message })),
+    [{ level: "error", event: "catalog.collection.failed", message: "collection defect" }]);
+  broken = false;
+  assert.equal((await first(service, query)).pages.length, 1);
+  assert.equal(lines.length, 1);
+});
+
 test("v2 binds empty snapshots and revision checks to their execution context", async () => {
   const current = data([]);
   current.execution = { kind: "fork", chainId: 31337, sourceChainId: 8453,
     instanceId: "original", forkBlock: { number: "1", hash: "0x" + "1".repeat(64) } };
-  const service = createAssetLoadServiceV2(async () => ok(current));
+  const service = createAssetLoadServiceV2(async () => ok(current), { logger: silentLogger });
   const initial = await first(service, query);
   assert.deepEqual(initial.execution, current.execution);
   const raw = await service({ version: 2, kind: "query", query });
@@ -541,7 +559,7 @@ test("real Node listener and Next proxy preserve both versions, bounded continua
   let time = 100;
   const read: CollectionRead = async requested => requested.deploymentId === scope.deploymentId && requested.chainId === scope.chainId
     ? ok(data(Array.from({ length: 251 }, (_, i) => row(i)))) : err({ code: "UNSUPPORTED_DEPLOYMENT" });
-  const current = createAssetLoadServiceV2(read, () => time);
+  const current = createAssetLoadServiceV2(read, { logger: silentLogger, now: () => time });
   const handler = createAssetLoadHandler({ mode: "load", v1: createAssetLoadService(read, () => time), v2: current });
   const trending = createAssetLoadHandler({ mode: "trending", v1: createAssetLoadService(read, () => time) });
   const server = createCatalogServer(backendSettings(), basePin, silentLogger, { load: handler, trending });
@@ -607,7 +625,7 @@ test("a destination completing during eligibility checks retains a usable hydrat
         return true;
       },
     });
-  }, Date.now, { readinessMs: 10, deadlineMs: 2_000 });
+  }, { logger: silentLogger, budgets: { readinessMs: 10, deadlineMs: 2_000 } });
   const initial = await load(service, bootstrap);
   if (initial.kind !== "bootstrap" || initial.hydration.kind !== "some") assert.fail();
   assert.equal(initial.destinations.clanker.status, "pending");
@@ -632,7 +650,7 @@ test("v2 totals cover every portfolio, count nested value once and never report 
   };
   const totals = async (rows: AssetRow[], enumeration: AssetSourceHealth["enumeration"] = "complete") => {
     const all = data(rows);
-    const service = createAssetLoadServiceV2(async () => ok({ ...all, sources: all.sources.map(source => ({ ...source, enumeration })) }));
+    const service = createAssetLoadServiceV2(async () => ok({ ...all, sources: all.sources.map(source => ({ ...source, enumeration })) }), { logger: silentLogger });
     const body = await load(service, { version: 2, kind: "totals", scope });
     if (body.kind !== "totals") assert.fail();
     return body.totals;

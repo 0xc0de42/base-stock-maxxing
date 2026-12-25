@@ -597,7 +597,7 @@ test("a new registry head bypasses a canonical cache and queues the new share ah
     const cached = await read(scope, ["fusion"], undefined, false, { visible });
     assert.equal(cached.kind === "ok" && cached.value.rows.length, 1);
     const { createAssetLoadServiceV2 } = await import("../../../backend/src/assets/loadV2.js");
-    const load = createAssetLoadServiceV2(read);
+    const load = createAssetLoadServiceV2(read, { logger: silentLogger });
     const fresh = await load({ version: 2, kind: "query", query: assetDestinationQuery(scope, "discover") });
     assert.equal(fresh.status, 200);
     assert.equal(fresh.body.kind === "query" && fresh.body.snapshot.pages[0].refs.length, 2);

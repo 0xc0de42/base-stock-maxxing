@@ -9,6 +9,7 @@ import { none, ok, some } from "@fusion/catalog-contracts";
 import { projectFusion } from "../../backend/src/assets/fusion.js";
 import { createAssetLoadServiceV2 } from "../../backend/src/assets/loadV2.js";
 import { frontend, frontendRequire } from "../helpers/paths.cts";
+import { silentLogger } from "../helpers/log.mts";
 
 const origin = "http://fixture.test";
 const factory = "0x" + "a".repeat(40), market = "0x" + "1".padStart(40, "0");
@@ -23,7 +24,7 @@ const rows = [1, 2, 3].map(index => projectFusion({
 const load = createAssetLoadServiceV2(async () => ok({
   rows, execution, createdAtMs: now, dataRevision: "test", clankerRanking: [],
   sources: [{ source: "fusion", status: "healthy", reason: none(), fetchedAtMs: some(now), enumeration: "complete", refresh: "idle" }],
-}));
+}), { logger: silentLogger });
 const shell = `
   import { createRoot } from "react-dom/client";
   import { FusionView } from "./src/fusion/FusionView";

@@ -120,6 +120,7 @@ the cause is logged:
 | `catalog.identity.unverified` | One or more registered indexes, with a `count` and the first error | They stay pending until a later read |
 | `catalog.rows.invalid` | One or more provider rows, with a `count` and the first error | They are left out, and the source reports invalid data |
 | `catalog.source.failed` | A source, through a defect | That source is unavailable |
+| `catalog.collection.failed` | The whole read for a version 2 load request, through a defect | Every requested source is unavailable |
 | `catalog.registry.warm.failed` | The background registry read, through a defect | The next read stays scheduled |
 
 Pricing a Clanker V0 or V1 constituent asks Clanker's public index for its launch transaction. If that request fails,

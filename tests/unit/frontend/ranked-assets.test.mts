@@ -5,6 +5,7 @@ import { createAssetLoadServiceV2 } from "../../../backend/src/assets/loadV2.ts"
 import { normalizeCatalog } from "../../../backend/src/assets/normalize.ts";
 import { readRankedAssets } from "../../../scripts/demo/ranked-assets.ts";
 import { catalogToken } from "../../helpers/catalog-snapshot.mts";
+import { silentLogger } from "../../helpers/log.mts";
 
 const origin = new URL("http://127.0.0.1:3176");
 const factory = "0x" + "aB".repeat(20);
@@ -21,7 +22,7 @@ function preview(tokens: number[], status: "healthy" | "stale" = "healthy") {
         catalogToken({ token: address(index), name: `Token ${index}`, symbol: `T${index}` }), scope.deploymentId, execution, Date.now())),
       sources: [{ source: "clanker", status, reason: status === "healthy" ? none() : some("upstream-failure"),
         fetchedAtMs: some(Date.now()), enumeration: "partial", refresh: "idle" }] });
-  });
+  }, { logger: silentLogger });
   const fetcher: typeof fetch = async (input, init) => {
     assert.equal(String(input), "http://127.0.0.1:3176/api/v1/load");
     const { status: code, body } = await service(JSON.parse(String(init?.body)));

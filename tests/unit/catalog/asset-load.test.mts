@@ -69,7 +69,7 @@ test("asset partial enumeration exhausts materialized data without guessing tota
 });
 test("native load POST and Next proxy preserve validation, body bounds and credentials isolation", async () => {
   const read = async () => ok(collection([row(1)]));
-  const handler = createAssetLoadHandler({ mode: "load", v1: createAssetLoadService(read), v2: createAssetLoadServiceV2(read) });
+  const handler = createAssetLoadHandler({ mode: "load", v1: createAssetLoadService(read), v2: createAssetLoadServiceV2(read, { logger: silentLogger }) });
   const server = createCatalogServer(backendSettings(), basePin, silentLogger, { load: handler }); server.listen(0, "127.0.0.1"); await once(server, "listening");
   try {
     const address = server.address(); assert.ok(address && typeof address !== "string"); const url = `http://127.0.0.1:${address.port}/api/v1/load`;
@@ -131,7 +131,7 @@ test("trending endpoint validates scope and isolates continuation from normal lo
     clankerRanking: [row(2).identity.address, row(1).identity.address] });
   const normal = createAssetLoadService(read);
   const trending = createAssetLoadHandler({ mode: "trending", v1: createAssetLoadService(read) });
-  const load = createAssetLoadHandler({ mode: "load", v1: normal, v2: createAssetLoadServiceV2(read) });
+  const load = createAssetLoadHandler({ mode: "load", v1: normal, v2: createAssetLoadServiceV2(read, { logger: silentLogger }) });
   const server = createCatalogServer(backendSettings(), basePin, silentLogger, { load, trending });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
