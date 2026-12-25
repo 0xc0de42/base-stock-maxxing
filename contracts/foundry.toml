@@ -1,0 +1,38 @@
+# Foundry runs the audit tests in forge/. Hardhat still compiles, exports and tests the contracts.
+# The compiler settings must match hardhat.config.js, so both tools test the bytecode that is deployed.
+[profile.default]
+src = "contracts"
+test = "forge"
+out = ".forge/out"
+cache_path = ".forge/cache"
+libs = ["node_modules"]
+solc_version = "0.8.39"
+via_ir = true
+optimizer = true
+optimizer_runs = 200
+evm_version = "cancun"
+remappings = [
+  "forge-std/=node_modules/forge-std/src/",
+  "@openzeppelin/=node_modules/@openzeppelin/",
+  "@uniswap/=node_modules/@uniswap/",
+]
+
+[lint]
+lint_on_build = false
+
+[fuzz]
+runs = 2000
+
+# A failed assertion inside a handler is a revert. Without fail_on_revert Foundry ignores it and the test passes.
+[invariant]
+runs = 128
+depth = 100
+fail_on_revert = true
+
+[profile.nightly.fuzz]
+runs = 100000
+
+[profile.nightly.invariant]
+runs = 2000
+depth = 500
+fail_on_revert = true
