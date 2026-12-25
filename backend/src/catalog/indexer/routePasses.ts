@@ -14,8 +14,8 @@ export function routePassStore(db: DatabaseSync, deploymentId: string): RoutePas
   function attempt<T>(work: () => T): IndexResult<T> {
     try {
       return ok(work());
-    } catch {
-      return err({ code: "STORAGE" });
+    } catch (cause) {
+      return err({ code: "STORAGE", cause });
     }
   }
   return {

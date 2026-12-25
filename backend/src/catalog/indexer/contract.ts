@@ -24,7 +24,6 @@ export type IndexError =
       code:
         | "STALE_REVISION"
         | "INVALID_QUERY"
-        | "STORAGE"
         | "UNKNOWN_FACTORY"
         | "WRONG_TOPIC"
         | "MALFORMED_EVENT"
@@ -40,6 +39,8 @@ export type IndexError =
         | "INCOMPLETE_RECEIPTS";
     }
   | { code: "RANGE_LIMIT"; limit: Option<number> }
+  /** The database failed or holds a row that doesn't decode, with the reason. */
+  | { code: "STORAGE"; cause: unknown }
   /** A defect in a background job, with what it threw. */
   | { code: "UNEXPECTED"; cause: unknown };
 export type IndexResult<T> = Result<T, IndexError>;

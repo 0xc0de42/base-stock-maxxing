@@ -41,6 +41,9 @@ export interface IndexedCatalog {
 /** Why the launch index can't start. The start of the process fails with this code. */
 type CatalogStartError = "RPC_URL_INVALID" | IndexStartError["code"] | "INDEX_OPEN_FAILED" | RouteStartError;
 
+/** The log field for what a failure threw, when its code has one. */
+const causeOf = (error: IndexError) => ("cause" in error ? { error: error.cause } : {});
+
 /** Source-chain evidence is scoped to the verified fork pin. Without an index file there is no launch index. */
 export async function startIndexedCatalog(
   config: BackendEnv,
@@ -56,7 +59,10 @@ export async function startIndexedCatalog(
   if (start.kind === "error") return err(start.error.code);
   const approved = approvedLaunches(pin.blockNumber);
   const result = openClankerIndex(path === ":memory:" ? path : path + "." + pin.blockHash, start.value, approved);
-  if (result.kind === "error") return err("INDEX_OPEN_FAILED");
+  if (result.kind === "error") {
+    logger.error("catalog.index.open.failed", { code: result.error.code, ...causeOf(result.error) });
+    return err("INDEX_OPEN_FAILED");
+  }
   const index = result.value;
   const priority = priorityLaunches(index, rpc);
   const registration = await localRouteService(config, pin, logger, { lookup: priority.exact });
@@ -68,8 +74,7 @@ export async function startIndexedCatalog(
     const now = Date.now();
     if ((errors.get(key) ?? 0) > now) return;
     errors.set(key, now + 60_000);
-    const cause = error.code === "UNEXPECTED" ? { error: error.cause } : {};
-    logger.warn("catalog.index.retry", { code: error.code, source, ...cause });
+    logger.warn("catalog.index.retry", { code: error.code, source, ...causeOf(error) });
   }
   const worker = startClankerWorker(index, rpc, (error) => report(error, "history"), maintenance);
   const ingestion = startApprovedIngestion(index, rpc, approved, (error) => report(error, "approved"), maintenance);

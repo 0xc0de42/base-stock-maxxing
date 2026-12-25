@@ -159,7 +159,7 @@ test("All interleaves unique owners, uses ranked observations and preserves appr
   if (changed.kind !== "check") assert.fail();
   assert.equal(changed.status, "metrics");
   assert.deepEqual(changed.rows[0].holders, absent);
-  const offline = createAssetLoadServiceV2(read, Date.now, undefined, { ...db.reader, status: () => err({ code: "STORAGE" }) });
+  const offline = createAssetLoadServiceV2(read, Date.now, undefined, { ...db.reader, status: () => err({ code: "STORAGE", cause: new Error("disk I/O error") }) });
   const partial = await first(offline, all);
   assert.deepEqual(partial.total, none());
   assert.equal(partial.sources.find(s => s.source === "clanker")?.status, "unavailable");
@@ -177,7 +177,7 @@ test("indexed lookup works during outages and failed continuations can retry wit
     : err({ code: "ASSETS_UNAVAILABLE", sources: source.sources });
   let offline = false;
   const reader: ClankerReader = { ...db.reader, search(query) {
-    return offline ? err({ code: "STORAGE" }) : db.reader.search(query);
+    return offline ? err({ code: "STORAGE", cause: new Error("disk I/O error") }) : db.reader.search(query);
   } };
   const service = createAssetLoadServiceV2(read, Date.now, undefined, reader);
   const lookup = await load(service, { version: 2, kind: "lookup", scope, addresses: [address(7), address(61)] });

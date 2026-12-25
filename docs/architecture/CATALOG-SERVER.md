@@ -70,7 +70,7 @@ own setup after `verifyRuntime`, and add these codes:
 
 | Code | What is wrong |
 | --- | --- |
-| `INDEX_OPEN_FAILED` | The launch index's database can't be opened |
+| `INDEX_OPEN_FAILED` | The launch index's database can't be opened. `catalog.index.open.failed`, on the line before, has the `error` |
 | `ROUTE_RPC_NOT_LOCAL` | Route registration is on, but `RPC_URL` isn't `http://127.0.0.1` with a port |
 | `ROUTE_RPC_NOT_STRATEGY` | The deployment is a strategy vault, but `RPC_URL` isn't the isolated strategy fork |
 | `ROUTE_DEPLOYMENT_UNSUPPORTED` | The deployment isn't a Clanker vault with route policy version 1 |
@@ -114,6 +114,7 @@ the cause is logged:
 | `catalog.approved.failed` | The read of approved Clanker assets | Those assets are left out |
 | `catalog.fusion.failed` | The read of a factory's registry or indexes | The Fusion source is stale or unavailable. If only an earlier factory failed, its indexes are left out |
 | `catalog.fusion.partial` | One or more index reads or prices in a valuation, with a `count` and the first `vault` and error | An index that can't be read is left out. One without a quantity or price has a partial value |
+| `catalog.history.failed` | The read of an index's trades and past values, from the RPC or the history database | The indexes have no history, volume or returns in this answer |
 | `catalog.image.failed` (`debug`) | The read of an index's image | The index has no image |
 | `catalog.identity.unverified` | One or more registered indexes, with a `count` and the first error | They stay pending until a later read |
 | `catalog.rows.invalid` | One or more provider rows, with a `count` and the first error | They are left out, and the source reports invalid data |
@@ -121,8 +122,9 @@ the cause is logged:
 | `catalog.registry.warm.failed` | The background registry read, through a defect | The next read stays scheduled |
 
 The launch index's background jobs log `catalog.index.retry` with a `code` and the job as `source`: `history`,
-`approved`, `pairs`, `priority` or `routes`. The code `UNEXPECTED` is a defect in that job: its line also has the
-`error`, and the job runs again later. The same code from the same job is logged at most once a minute.
+`approved`, `pairs`, `priority` or `routes`. The code `UNEXPECTED` is a defect in that job, and `STORAGE` is a failure
+of the index's database. Both lines also have the `error`, and the job runs again later. The same code from the same job
+is logged at most once a minute.
 
 `catalog.route.read.failed` has the `error` of a failed route read and its name as `read`. After `registered`,
 already registered routes aren't checked first. After `onChain`, the saved route checks aren't used in this run.

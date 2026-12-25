@@ -92,10 +92,13 @@ const rowSchema = z.object({
 const optional = <T>(value: T | null) => (value === null ? none<T>() : some(value));
 function readLaunch(input: unknown): IndexResult<ClankerLaunch> {
   const parsed = rowSchema.safeParse(input);
-  if (!parsed.success) return err({ code: "STORAGE" });
+  if (!parsed.success) return err({ code: "STORAGE", cause: parsed.error });
   const row = parsed.data;
   const deployment = deployments.find((d) => d.version === row.version && d.factory === row.factory);
-  if (!deployment) return err({ code: "STORAGE" });
+  if (!deployment) {
+    const cause = new Error(`A stored launch has an unknown factory: ${row.version} ${row.factory}`);
+    return err({ code: "STORAGE", cause });
+  }
   return ok({
     ...row,
     version: deployment.version,
@@ -129,8 +132,8 @@ function repository(db: DatabaseSync, fromBlock: number, approved: readonly Appr
   function read<T>(work: () => IndexResult<T>): IndexResult<T> {
     try {
       return work();
-    } catch {
-      return err({ code: "STORAGE" });
+    } catch (cause) {
+      return err({ code: "STORAGE", cause });
     }
   }
   function write(work: () => IndexResult<void>): IndexResult<void> {
@@ -140,9 +143,12 @@ function repository(db: DatabaseSync, fromBlock: number, approved: readonly Appr
         const result = work();
         db.exec(result.kind === "ok" ? "COMMIT" : "ROLLBACK");
         return result;
-      } catch {
-        db.exec("ROLLBACK");
-        return err({ code: "STORAGE" });
+      } catch (cause) {
+        try {
+          db.exec("ROLLBACK");
+          // expected: SQLite ends the transaction itself after some failures, such as a full disk
+        } catch {}
+        return err({ code: "STORAGE", cause });
       }
     });
   }
@@ -508,6 +514,17 @@ function repository(db: DatabaseSync, fromBlock: number, approved: readonly Appr
   };
 }
 
+function createDirectory(path: string): IndexResult<void> {
+  try {
+    mkdirSync(path, { recursive: true });
+    return ok(undefined);
+  } catch (error) {
+    // The file system's message names the path, which is a setting. Its code doesn't.
+    const reason = error instanceof Error && "code" in error ? String(error.code) : "unknown";
+    return err({ code: "STORAGE", cause: new Error("Can't create the index directory: " + reason) });
+  }
+}
+
 /** `fromBlock` is the validated index start block (see `indexStartBlock`). `approved` launches
  * are accepted below it. */
 export function openClankerIndex(
@@ -516,15 +533,16 @@ export function openClankerIndex(
   approved: readonly ApprovedLaunch[] = [],
 ): IndexResult<ClankerIndex> {
   if (!Number.isSafeInteger(fromBlock) || fromBlock < earliestDeploymentBlock) return err({ code: "INVALID_QUERY" });
+  const directory = path === ":memory:" ? ok(undefined) : createDirectory(dirname(path));
+  if (directory.kind === "error") return directory;
   let db: DatabaseSync | undefined;
   try {
-    if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
     db = new DatabaseSync(path);
     db.exec(schema);
     migrate(db);
     return ok(repository(db, fromBlock, approved));
-  } catch {
+  } catch (cause) {
     db?.close();
-    return err({ code: "STORAGE" });
+    return err({ code: "STORAGE", cause });
   }
 }

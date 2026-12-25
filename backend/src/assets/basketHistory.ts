@@ -70,13 +70,19 @@ function performance(series: Series, isolated: boolean, endMs: number, row: Asse
   };
 }
 
+/** Whose trades to read, from which block, and the file that keeps them. */
+interface HistoryScope {
+  file: string;
+  instance: string;
+  factories: string[];
+  start: number;
+  logger: Logger;
+}
+
 export async function collectHistory(
   collection: FusionCollection,
   source: HistorySource,
-  file: string,
-  instance: string,
-  factories: string[],
-  start: number,
+  { file, instance, factories, start, logger }: HistoryScope,
 ): Promise<FusionCollection> {
   const head = collection.checkpoint;
   if (!head || head.number < start) return collection;
@@ -99,7 +105,10 @@ export async function collectHistory(
     });
   }
   const scan = await readWindows(file, key, start, head, source, marks);
-  if (scan.kind === "error") return collection;
+  if (scan.kind === "error") {
+    if (scan.error.code === "HISTORY_UNAVAILABLE") logger.warn("catalog.history.failed", { error: scan.error.cause });
+    return collection;
+  }
   const endMs = head.timestamp * 1000;
   const times = new Map(scan.value.flatMap((w) => w.blocks.map((b) => [b.number, b.timestamp * 1000] as const)));
   const ledger = accountTrades(
@@ -204,10 +213,13 @@ export async function projectBasketHistory(
         block: (height) => provider.getBlock(height),
         logs: (fromBlock, toBlock, topics) => provider.getLogs({ fromBlock, toBlock, topics: [topics] }),
       },
-      file,
-      before.data.instanceId,
-      deployments.map((d) => d.contracts.factory.toLowerCase()),
-      Math.min(...deployments.map((d) => d.deploymentBlock)),
+      {
+        file,
+        instance: before.data.instanceId,
+        factories: deployments.map((d) => d.contracts.factory.toLowerCase()),
+        start: Math.min(...deployments.map((d) => d.deploymentBlock)),
+        logger,
+      },
     );
     const after = identity.safeParse(await provider.send("anvil_metadata", []));
     return after.success && after.data.instanceId === before.data.instanceId ? result : collection;

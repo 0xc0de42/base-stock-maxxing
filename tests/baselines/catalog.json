@@ -768,6 +768,13 @@
     },
     {
       "file": "basket-history.test",
+      "name": "a history database or source that fails leaves the collection as it was and logs the cause",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "basket-history.test",
       "name": "a slower registry refresh cannot erase a newer Markets checkpoint",
       "nesting": 0,
       "skip": false,
@@ -986,6 +993,13 @@
     {
       "file": "catalog.test",
       "name": "zero price and full uint256 supply round trip without loss",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "clanker-index.test",
+      "name": "a storage failure carries its cause, also when SQLite has already rolled the write back",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1818,6 +1832,13 @@
     },
     {
       "file": "registry.test",
+      "name": "a registry database that can't be read or written fails the scan and logs the cause",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "registry.test",
       "name": "a source that rejects is unavailable, logs its cause and leaves the other sources alone",
       "nesting": 0,
       "skip": false,
@@ -2071,6 +2092,13 @@
     {
       "file": "standalone-http.test",
       "name": "a catalog error with the headers already sent closes the connection instead of adding an error body",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "standalone-http.test",
+      "name": "a launch index database that can't be opened or read is logged with its cause, without the file's path",
       "nesting": 0,
       "skip": false,
       "todo": false

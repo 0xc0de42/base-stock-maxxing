@@ -2,6 +2,10 @@ import { createCatalogClient } from "../../../frontend/src/fusion/catalog/snapsh
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { once } from "node:events";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { setImmediate } from "node:timers/promises";
 import { createCatalogServer } from "../../../backend/src/http/server.ts";
 import { createCatalogHandler, createCatalogService } from "../../../backend/src/catalog/service.ts";
@@ -134,6 +138,37 @@ test("each index job logs the cause of a defect and runs again", async t => {
   assert.equal(runs, 8);
   // A job that keeps failing logs at most once a minute.
   assert.equal(lines.length, 4);
+});
+
+test("a launch index database that can't be opened or read is logged with its cause, without the file's path", async t => {
+  const { startIndexedCatalog } = await import("../../../backend/src/catalog/runtime.ts");
+  const dir = mkdtempSync(join(tmpdir(), "index-storage-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"] });
+  t.mock.method(globalThis, "fetch", async () => new Response(null, { status: 503 }));
+  const { logger, lines } = recordedLog();
+  const file = join(dir, "index"), database = file + "." + basePin.blockHash;
+  const start = (CLANKER_INDEX_FILE: string) =>
+    startIndexedCatalog(backendSettings({ CLANKER_INDEX_FILE }), basePin, logger, { from: none() });
+  const storage = () => lines.filter(line => line.code === "STORAGE").map(({ level, event, source, error }) => {
+    assert(error && typeof error === "object" && "message" in error);
+    return [level, event, source, error.message];
+  });
+  const started = await start(file);
+  assert(started.kind === "ok" && started.value.kind === "some");
+  const runtime = started.value.value;
+  t.after(() => runtime.stop());
+  const db = new DatabaseSync(database);
+  try { db.exec("DROP TABLE launches"); } finally { db.close(); }
+  // The approved and pair jobs both read the launches within a second.
+  t.mock.timers.tick(1_000);
+  await setImmediate();
+  assert.deepEqual(storage(), ["approved", "pairs"].map(source =>
+    ["warn", "catalog.index.retry", source, "no such table: launches"]));
+  lines.length = 0;
+  assert.deepEqual(await start(join(database, "index")), err("INDEX_OPEN_FAILED"));
+  assert.deepEqual(storage(), [["error", "catalog.index.open.failed", undefined, "Can't create the index directory: EEXIST"]]);
+  assert(!JSON.stringify(lines).includes(dir));
 });
 
 test("an unexpected error answers a generic 500 and logs its cause", async t => {

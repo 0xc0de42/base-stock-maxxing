@@ -1,6 +1,6 @@
 import { test, type TestContext } from "node:test";
 import { readFileSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseEnv } from "node:util";
@@ -117,6 +117,21 @@ test("a malformed stored event invalidates its window and subsequent coverage", 
   assert.deepEqual(restored.value.entries.map(entry => entry.value), [c.hash(15), c.hash(12), c.hash(10)]);
   assert.deepEqual(c.ranges.at(-1), [12, 16]);
   assert.deepEqual(lines, [{ level: "warn", event: "catalog.registry.replay", factory, code: "REGISTRY_INVALID" }]);
+});
+
+test("a registry database that can't be read or written fails the scan and logs the cause", async t => {
+  const { logger, lines } = recordedLog();
+  const storage = await registryFile(t), c = chain(factory, logger), read = c.reader(storage);
+  assert.equal((await read(c.header(11))).kind, "ok");
+  const db = new DatabaseSync(storage.file);
+  try { db.exec("CREATE TRIGGER full BEFORE INSERT ON registry BEGIN SELECT RAISE(ABORT, 'disk full'); END"); }
+  finally { db.close(); }
+  assert.deepEqual(await read(c.header(13)), err({ code: "REGISTRY_STORAGE" }));
+  const broken = await registryFile(t);
+  await writeFile(broken.file, "not a database ".repeat(100));
+  assert.deepEqual(await c.reader(broken)(c.header(11)), err({ code: "REGISTRY_STORAGE" }));
+  assert.deepEqual(lines.map(causes), [["warn", "catalog.fusion.failed", "disk full"],
+    ["warn", "catalog.fusion.failed", "file is not a database"]]);
 });
 
 test("registry subdivides saturated ranges and returns every registration above 20,000", async () => {

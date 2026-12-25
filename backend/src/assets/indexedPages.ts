@@ -38,9 +38,7 @@ export interface IndexedPages {
 
 const key = (row: AssetRow) => row.identity.address.toLowerCase();
 const digest = (data: unknown) => createHash("sha256").update(JSON.stringify(data)).digest("hex");
-function indexError(error: IndexError, sources: AssetSourceHealth[]): AssetLoadError {
-  if (error.code === "STALE_REVISION") return { code: "STALE_CURSOR" };
-  if (error.code === "INVALID_QUERY") return { code: "INVALID_QUERY" };
+function indexUnavailable(sources: AssetSourceHealth[]): AssetLoadError {
   return {
     code: "ASSETS_UNAVAILABLE",
     sources: sources.map((health) =>
@@ -49,6 +47,11 @@ function indexError(error: IndexError, sources: AssetSourceHealth[]): AssetLoadE
         : health,
     ),
   };
+}
+function indexError(error: IndexError, sources: AssetSourceHealth[]): AssetLoadError {
+  if (error.code === "STALE_REVISION") return { code: "STALE_CURSOR" };
+  if (error.code === "INVALID_QUERY") return { code: "INVALID_QUERY" };
+  return indexUnavailable(sources);
 }
 
 function coverage(sources: AssetSourceHealth[], status: IndexStatus): AssetSourceHealth[] {
@@ -263,7 +266,7 @@ export function indexedView(reader: AssetLaunchIndex, view: AssetView, collectio
       // Even a local-only page must reject a revision invalidated by a reorg.
       const result = limit ? reader.search({ ...filter, offset: start - before, limit }) : reader.lookup(revision, []);
       if (result.kind === "error") return err(indexError(result.error, sources));
-      if (result.value.length !== limit) return err(indexError({ code: "STORAGE" }, sources));
+      if (result.value.length !== limit) return err(indexUnavailable(sources));
       reader.prioritizeRoutes?.(
         result.value.filter((launch) => compatibleLaunch(launch, execution)).map((launch) => launch.token),
         query.scope.deploymentId,

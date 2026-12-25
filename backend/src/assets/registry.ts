@@ -64,6 +64,10 @@ export function createRegistry<T>(
   const checkpoints: Header[] = [];
   const store = storage && registryStore(storage, factory, deploymentBlock, topic);
   let restored = false;
+  function storageFailed(error: unknown): Result<never, FusionReadError> {
+    logger.warn("catalog.fusion.failed", { factory, error });
+    return err({ code: "REGISTRY_STORAGE" });
+  }
   // Both RPC and SQLite inputs pass through the same factory-specific event decoder.
   function stage(logs: unknown[], start: number, checkpoint: Header): WindowResult<T> {
     const staged = new Map<string, Staged<T>>();
@@ -143,11 +147,11 @@ export function createRegistry<T>(
           return true;
         });
         if (replay.kind === "error") {
-          if (replay.error.code === "REGISTRY_STORAGE") return replay;
+          if (replay.error.code === "REGISTRY_STORAGE") return storageFailed(replay.error.cause);
           // Keep the valid prefix. Replay the invalid window and all later ranges from RPC.
           logger.warn("catalog.registry.replay", { factory, code: replay.error.code });
           const rewind = store.rewind(checkpoints.at(-1)?.number ?? deploymentBlock - 1);
-          if (rewind.kind === "error") return rewind;
+          if (rewind.kind === "error") return storageFailed(rewind.error.cause);
         }
         restored = true;
       }
@@ -162,7 +166,7 @@ export function createRegistry<T>(
       const through = previous?.number ?? deploymentBlock - 1;
       if (count < checkpoints.length) {
         const rewind = store?.rewind(through);
-        if (rewind?.kind === "error") return rewind;
+        if (rewind?.kind === "error") return storageFailed(rewind.error.cause);
         checkpoints.length = count;
         for (const [id, entry] of registrations) if (entry.blockNumber > through) registrations.delete(id);
       }
@@ -205,7 +209,7 @@ export function createRegistry<T>(
         });
         if (saved?.kind === "error") {
           restored = false;
-          return saved;
+          return storageFailed(saved.error.cause);
         }
         commit(header, staged, times);
         previous = header;

@@ -34,7 +34,11 @@ export interface HistorySource {
   block(height: number): Promise<unknown>;
   logs(from: number, to: number, topics: string[]): Promise<unknown>;
 }
-type HistoryRead = Result<HistoryWindow[], { code: "HISTORY_INVALID" | "HISTORY_UNAVAILABLE" | "HEAD_CHANGED" }>;
+type HistoryError =
+  | { code: "HISTORY_INVALID" | "HEAD_CHANGED" }
+  /** The database or the source failed, with what it threw. */
+  | { code: "HISTORY_UNAVAILABLE"; cause: unknown };
+type HistoryRead = Result<HistoryWindow[], HistoryError>;
 const invalid = err({ code: "HISTORY_INVALID" as const });
 
 /** The final hash commits its complete ancestry. Rewind whole windows until a verified ancestor survives. */
@@ -128,7 +132,7 @@ export async function readWindows(
     } finally {
       db.close();
     }
-  } catch {
-    return err({ code: "HISTORY_UNAVAILABLE" });
+  } catch (cause) {
+    return err({ code: "HISTORY_UNAVAILABLE", cause });
   }
 }

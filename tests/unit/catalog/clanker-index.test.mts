@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { toBeHex } from "ethers";
 import { err, none, ok, some } from "@fusion/catalog-contracts";
@@ -93,6 +94,34 @@ test("SQLite preserves explicit gaps and retry counts across restart, commits at
     assert.equal(success(index.reader.status()).total, 0);
     assert.deepEqual(success(index.reader.status()).oldestGap, some({from:n,to:n}));
     success(index.close());
+  } finally { rmSync(dir, { force: true, recursive: true }); }
+});
+
+test("a storage failure carries its cause, also when SQLite has already rolled the write back", () => {
+  const dir = mkdtempSync(join(tmpdir(), "clanker-index-"));
+  function cause(result: IndexResult<unknown>): string {
+    assert(result.kind === "error" && result.error.code === "STORAGE" && result.error.cause instanceof Error);
+    return result.error.cause.message;
+  }
+  try {
+    const path = join(dir, "catalog.sqlite");
+    const index = success(openClankerIndex(path, earliestDeploymentBlock));
+    const passes = index.routePasses("deployment");
+    success(index.record([token]));
+    const db = new DatabaseSync(path);
+    try {
+      db.exec("CREATE TRIGGER full BEFORE INSERT ON launches BEGIN SELECT RAISE(ROLLBACK, 'disk full'); END");
+      assert.equal(cause(index.record([{ ...token, logIndex: token.logIndex + 1 }])), "disk full");
+      assert.equal(success(index.reader.status()).total, 1);
+      db.exec("DROP TRIGGER full; UPDATE launches SET version='v9'; DROP TABLE routePasses");
+    } finally { db.close(); }
+    success(index.record([{ ...token, token: toBeHex(2, 20), logIndex: token.logIndex + 1 }]));
+    assert.match(cause(index.reader.lookup(success(index.reader.status()).revision, [token.token])), /unknown factory: v9/);
+    assert.match(cause(passes.all()), /no such table/);
+    success(index.close());
+    assert.match(cause(index.reader.status()), /finalized|not open/);
+    writeFileSync(path, "not a database ".repeat(100));
+    assert.equal(cause(openClankerIndex(path, earliestDeploymentBlock)), "file is not a database");
   } finally { rmSync(dir, { force: true, recursive: true }); }
 });
 

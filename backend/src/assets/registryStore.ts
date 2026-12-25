@@ -8,7 +8,11 @@ export interface RegistryStorage {
   chainId: number;
   instanceId?: string;
 }
-type StorageResult<T> = Result<T, { code: "REGISTRY_STORAGE" | "REGISTRY_INVALID" }>;
+/** The database failed, with what it threw. */
+interface StorageFailure {
+  code: "REGISTRY_STORAGE";
+  cause: unknown;
+}
 const height = z.number().int().nonnegative();
 const rowSchema = z.object({ start: height, end: height, hash: hashSchema, payload: z.string() });
 const payloadSchema = z
@@ -28,7 +32,7 @@ export function registryStore(storage: RegistryStorage, factory: string, deploym
   const key = [storage.chainId, factory.toLowerCase(), deploymentBlock, topic, storage.instanceId]
     .filter((part) => part !== undefined)
     .join(":");
-  function access(work: (db: DatabaseSync) => StorageResult<void>): StorageResult<void> {
+  function access<E = never>(work: (db: DatabaseSync) => Result<void, E>): Result<void, E | StorageFailure> {
     try {
       const db = new DatabaseSync(storage.file);
       try {
@@ -36,13 +40,13 @@ export function registryStore(storage: RegistryStorage, factory: string, deploym
       } finally {
         db.close();
       }
-    } catch {
-      return err({ code: "REGISTRY_STORAGE" });
+    } catch (cause) {
+      return err({ code: "REGISTRY_STORAGE", cause });
     }
   }
   return {
-    replay(accept: (window: Window) => boolean): StorageResult<void> {
-      return access((db) => {
+    replay(accept: (window: Window) => boolean): Result<void, { code: "REGISTRY_INVALID" } | StorageFailure> {
+      return access<{ code: "REGISTRY_INVALID" }>((db) => {
         db.exec(`PRAGMA journal_mode=WAL;
           CREATE TABLE IF NOT EXISTS registry (
             scope TEXT NOT NULL, start INTEGER NOT NULL, end INTEGER NOT NULL,
@@ -63,13 +67,13 @@ export function registryStore(storage: RegistryStorage, factory: string, deploym
         return ok(undefined);
       });
     },
-    rewind(through: number): StorageResult<void> {
+    rewind(through: number): Result<void, StorageFailure> {
       return access((db) => {
         db.prepare("DELETE FROM registry WHERE scope=? AND (start>? OR end>?)").run(key, through, through);
         return ok(undefined);
       });
     },
-    append({ start, end, hash, logs, times }: Window): StorageResult<void> {
+    append({ start, end, hash, logs, times }: Window): Result<void, StorageFailure> {
       return access((db) => {
         db.prepare("INSERT INTO registry VALUES (?,?,?,?,?)").run(
           key,

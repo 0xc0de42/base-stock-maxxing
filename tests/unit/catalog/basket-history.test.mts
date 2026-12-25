@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Interface, toBeHex } from "ethers";
@@ -10,6 +10,7 @@ import { collectHistory } from "../../../backend/src/assets/basketHistory.ts";
 import { projectFusion, type FusionCollection } from "../../../backend/src/assets/fusion.ts";
 import { integer, valueVault } from "../../../backend/src/assets/spotBacking.ts";
 import { INDEX_FACTORY_ABI, INDEX_VAULT_ABI } from "../../../packages/fusion-read/src/indexAbi.ts";
+import { recordedLog, silentLogger } from "../../helpers/log.mts";
 
 const abi = new Interface([...INDEX_FACTORY_ABI,...INDEX_VAULT_ABI,
   "event CashReinvested(address indexed operator,uint256 proportionalShares,uint256 spentQuote,uint256[] amounts)"]);
@@ -91,7 +92,7 @@ function fixture(t:{after:(cb:()=>void)=>void}) {
         return fail ? null : [...seed,...buy,...(salt ? [] : sell.map(l=>({...l,blockNumber:4,blockHash:header(4).hash})))]
           .filter(l=>l.blockNumber>=from && l.blockNumber<=to);
       },
-    },join(dir,"history.sqlite"),instance,[factory],1);
+    },{ file:join(dir,"history.sqlite"),instance,factories:[factory],start:1,logger:silentLogger });
     const row = assetRowSchema.parse(data.rows[0]);
     assert.equal(row.extension.kind,"fusion");
     return { row, history:row.extension.history,volume:data.platformVolume24hUsdc };
@@ -129,6 +130,24 @@ test("checkpoint resume, reorg replay, quiet versus incomplete scan and instance
   const fork = await observe(snapshot(4,1500,150),"second");
   assert.equal(amount(fork.history?.sinceLaunch),undefined);
   assert.equal((await observe(snapshot(5,1500,150),"second",0,true)).volume,undefined);
+});
+
+test("a history database or source that fails leaves the collection as it was and logs the cause", async t => {
+  const dir = mkdtempSync(join(tmpdir(), "basket-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const broken = join(dir, "broken.sqlite");
+  writeFileSync(broken, "not a database ".repeat(100));
+  const { logger, lines } = recordedLog();
+  const scope = { instance: "first", factories: [factory], start: 1, logger };
+  const source = { block: async (height: number) => header(height), logs: async (): Promise<unknown> => [] };
+  const collection = snapshot(2, 1000, 100);
+  assert.equal(await collectHistory(collection, source, { ...scope, file: broken }), collection);
+  const offline = { ...source, logs: async () => { throw new Error("connection lost"); } };
+  assert.equal(await collectHistory(collection, offline, { ...scope, file: join(dir, "history.sqlite") }), collection);
+  assert.deepEqual(lines.map(({ level, event, error }) => {
+    assert.ok(error && typeof error === "object" && "message" in error);
+    return [level, event, error.message];
+  }), [["warn", "catalog.history.failed", "file is not a database"], ["warn", "catalog.history.failed", "connection lost"]]);
 });
 
 test("restoring a fork with a clock behind its canonical event blocks cannot produce a quiet window",()=>{
