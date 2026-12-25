@@ -51,9 +51,28 @@ abstract contract VaultFixture is Test {
     function _launch(address[] memory assets, uint256[] memory amounts, VaultFeePolicy.Config memory fees)
         internal returns (ClankerVault)
     {
+        ClankerVault.Creation memory creation = _creation(assets, amounts, fees);
+        _fund(creation);
+        vm.prank(creator);
+        return ClankerVault(factory.createPortfolio(creation));
+    }
+
+    /// The creator has the money and the approval, so only the vault's own rules can refuse the launch.
+    function _assertLaunchRefused(ClankerVault.Creation memory creation, bytes4 reason) internal {
+        _fund(creation);
+        vm.prank(creator);
+        vm.expectRevert(reason);
+        factory.createPortfolio(creation);
+    }
+
+    /// The limit is twice the sum of the amounts, more than a launch costs: no amount here costs more than one raw unit
+    /// of USDC per raw unit.
+    function _creation(address[] memory assets, uint256[] memory amounts, VaultFeePolicy.Config memory fees)
+        internal returns (ClankerVault.Creation memory)
+    {
         uint256 principal;
         for (uint256 i; i < amounts.length; ++i) principal += amounts[i];
-        ClankerVault.Creation memory creation = ClankerVault.Creation({
+        return ClankerVault.Creation({
             name: "Stock Basket",
             symbol: "STOK",
             metadataURI: "ipfs://test",
@@ -64,11 +83,25 @@ abstract contract VaultFixture is Test {
             deadline: block.timestamp,
             fees: fees
         });
+    }
+
+    function _fund(ClankerVault.Creation memory creation) private {
         quote.mint(creator, creation.maxQuote);
-        vm.startPrank(creator);
+        vm.prank(creator);
         quote.approve(address(factory), creation.maxQuote);
-        address vault = factory.createPortfolio(creation);
-        vm.stopPrank();
-        return ClankerVault(vault);
+    }
+
+    function _launchDefault() internal returns (ClankerVault) { return _launch(_defaultFees()); }
+
+    function _defaultFees() internal pure returns (VaultFeePolicy.Config memory) {
+        return VaultFeePolicy.Config({depositRate: 2_000_000, withdrawalRate: 3_000_000, accumulationBps: 7_000});
+    }
+
+    /// What a seller of these shares gets before the fee, for the basket above.
+    function _worth(ClankerVault vault, uint256 shares) internal view returns (uint256 gross) {
+        uint256 supply = vault.totalSupply();
+        (address[] memory assets,) = _basket();
+        gross = vault.cashBalance() * shares / supply;
+        for (uint256 i; i < assets.length; ++i) gross += vault.collateralBalance(assets[i]) * shares / supply;
     }
 }

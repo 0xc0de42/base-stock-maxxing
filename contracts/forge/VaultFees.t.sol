@@ -163,14 +163,10 @@ contract VaultFeesTest is VaultFixture {
 
     // Steps
 
-    /// External, so that a test can expect the whole launch to be refused.
-    function launch(VaultFeePolicy.Config memory fees) external { _launch(fees); }
-
     function _assertRefused(uint32 depositRate, uint32 withdrawalRate, uint16 accumulationBps, bytes4 reason) private {
-        vm.expectRevert(reason);
-        this.launch(VaultFeePolicy.Config(depositRate, withdrawalRate, accumulationBps));
-        // The refused launch ended before it stopped acting as the creator.
-        vm.stopPrank();
+        (address[] memory assets, uint256[] memory amounts) = _basket();
+        _assertLaunchRefused(
+            _creation(assets, amounts, VaultFeePolicy.Config(depositRate, withdrawalRate, accumulationBps)), reason);
     }
 
     function _assertSplit(uint32 rate, uint256 total, uint256 protocolPart, uint256 creatorPart, uint256 basketPart) private {
@@ -200,14 +196,6 @@ contract VaultFeesTest is VaultFixture {
         });
     }
 
-    /// What a seller of these shares gets before the fee. One raw unit of a stock is worth one raw unit of USDC.
-    function _worth(ClankerVault vault, uint256 shares) private view returns (uint256 gross) {
-        uint256 supply = vault.totalSupply();
-        (address[] memory assets,) = _basket();
-        gross = vault.cashBalance() * shares / supply;
-        for (uint256 i; i < assets.length; ++i) gross += vault.collateralBalance(assets[i]) * shares / supply;
-    }
-
     function _buy(ClankerVault vault, uint256 shares) private returns (uint256 spent) {
         uint256 budget = 1e15;
         quote.mint(investor, budget);
@@ -215,10 +203,6 @@ contract VaultFeesTest is VaultFixture {
         quote.approve(address(vault), budget);
         spent = vault.depositQuote(shares, budget, block.timestamp);
         vm.stopPrank();
-    }
-
-    function _launchDefault() private returns (ClankerVault) {
-        return _launch(VaultFeePolicy.Config({depositRate: 2_000_000, withdrawalRate: 3_000_000, accumulationBps: 7_000}));
     }
 
     function _fees(uint256 depositRate, uint256 withdrawalRate, uint256 accumulationBps)

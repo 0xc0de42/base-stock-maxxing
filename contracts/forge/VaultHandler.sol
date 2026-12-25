@@ -38,7 +38,7 @@ contract VaultHandler is VaultFixture {
         actors.push(makeAddr("investor one"));
         actors.push(makeAddr("investor two"));
         actors.push(makeAddr("investor three"));
-        _open(VaultFeePolicy.Config({depositRate: 2_000_000, withdrawalRate: 3_000_000, accumulationBps: 7_000}));
+        _open(_defaultFees());
     }
 
     // Actions
