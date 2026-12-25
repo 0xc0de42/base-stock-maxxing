@@ -81,6 +81,15 @@ type Slice = {
   fusion?: FusionCollection;
   clankerRanking?: string[];
 };
+interface ExternalRead {
+  source: CatalogSource;
+  /** Aborts when no further provider page may start. */
+  scan: AbortSignal;
+  /** Aborts when the read has to answer with what it has. */
+  deadline: AbortSignal;
+  /** One lowercase token address. Every ranked token when absent. */
+  search?: string;
+}
 const all: AssetSource[] = ["fusion", "clanker", "stocks"];
 const warningReason = ({ code }: SourceWarning): AssetSourceHealth["reason"] =>
   some(
@@ -122,10 +131,7 @@ export function createAssetCollection(
 
   async function external(
     deployment: CollectionDeployment,
-    source: CatalogSource,
-    scan: AbortSignal,
-    deadline: AbortSignal,
-    search = "",
+    { source, scan, deadline, search = "" }: ExternalRead,
   ): Promise<Slice> {
     const approved =
       source === "clanker" && deployment.approvedClanker
@@ -274,7 +280,7 @@ export function createAssetCollection(
         slice = unavailable(source, result.kind === "ok" || result.error.code === "RPC_INVALID_DATA");
       }
     } else {
-      slice = await external(deployment, source, scan, deadline);
+      slice = await external(deployment, { source, scan, deadline });
       if (slice.health.status !== "healthy" && previous) {
         const rows = [...slice.rows, ...previous.rows.map((row) => markStale(row, now()))];
         slice = {
@@ -330,7 +336,9 @@ export function createAssetCollection(
         // Exact lookups can reach beyond ranked discovery. Never enumerate sixteen pages per address.
         const deadline = AbortSignal.timeout(Math.min(12_000, budgets.deadlineMs));
         const slices = await Promise.all(
-          keys.map((address) => external(deployment, source, deadline, deadline, address).catch(rejected(source))),
+          keys.map((address) =>
+            external(deployment, { source, scan: deadline, deadline, search: address }).catch(rejected(source)),
+          ),
         );
         const rows = slices.flatMap((slice) => slice.rows);
         const failed = slices.find((slice) => slice.health.status !== "healthy");

@@ -10,6 +10,14 @@ const PRIORITIZE_WAIT_MS = 5_000;
 
 export type WebHandler = (request: Request) => Promise<Response>;
 
+interface AssetLoadCall {
+  url: URL;
+  body: Buffer<ArrayBuffer>;
+  handler: WebHandler;
+  /** The launch index, when indexing is enabled. */
+  index: IndexedCatalog | undefined;
+}
+
 /**
  * Launch tokens a load request names: the addresses of a lookup, or a Clanker
  * search that is itself an address. Any other request names none.
@@ -31,10 +39,7 @@ export function requestedLaunchTokens(input: unknown): string[] {
  */
 export async function serveAssetLoad(
   response: ServerResponse,
-  url: URL,
-  body: Buffer<ArrayBuffer>,
-  handler: WebHandler,
-  index: IndexedCatalog | undefined,
+  { url, body, handler, index }: AssetLoadCall,
 ): Promise<void> {
   if (index) {
     const input = parseJson(body.toString("utf8"));

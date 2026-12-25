@@ -120,7 +120,7 @@ export function createCatalogServer(
     }
     if (url.pathname === ROUTE_CHECK_PATH) return serveRouteCheck(request, response, body.value, index);
     const handler = url.pathname === TRENDING_PATH ? handlers.trending : handlers.load;
-    return serveAssetLoad(response, url, body.value, handler, index);
+    return serveAssetLoad(response, { url, body: body.value, handler, index });
   }
 
   function failUnexpected(response: ServerResponse, error: unknown): void {

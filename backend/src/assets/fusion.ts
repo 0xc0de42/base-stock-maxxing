@@ -253,7 +253,7 @@ export function createFusionReader(
             };
       // Resolve one head and one fork identity for the entire discovery snapshot.
       // Each registry still checks its own wiring and uses its own ABI and scan range.
-      const results = await Promise.all(readers.map((read) => read(block, execution, signal, phase, priority)));
+      const results = await Promise.all(readers.map((read) => read({ block, execution, signal, phase, priority })));
       // An unavailable primary must never turn a V6 deployment into a history-only catalog.
       if (manifest.executionVersion === 6 && results[0].kind === "error") return results[0];
       if (results.length === 1 && manifest.executionVersion !== 6) return results[0];
@@ -313,6 +313,16 @@ interface FactoryReaderOptions extends Omit<FusionReaderOptions, "pin"> {
   images: ImageRead;
 }
 
+/** One pass over one factory. Every factory of a snapshot reads the same block. */
+interface FactoryRead {
+  block: BlockRef;
+  execution: ExecutionContext;
+  signal: AbortSignal;
+  phase?: "registry" | "metrics";
+  /** The vaults to value first. */
+  priority?: readonly string[];
+}
+
 function createFactoryReader(
   manifest: DepositDeployment,
   provider: JsonRpcProvider,
@@ -348,13 +358,13 @@ function createFactoryReader(
         return none<string>();
       });
   let lastValuationVault: string | undefined;
-  return async (
-    block: BlockRef,
-    execution: ExecutionContext,
-    signal: AbortSignal,
-    phase?: "registry" | "metrics",
-    priority?: readonly string[],
-  ): Promise<Result<FusionCollection, FusionReadError>> => {
+  return async ({
+    block,
+    execution,
+    signal,
+    phase,
+    priority,
+  }: FactoryRead): Promise<Result<FusionCollection, FusionReadError>> => {
     try {
       if (block.number < manifest.deploymentBlock) return err({ code: "RPC_INVALID_DATA" });
       const at = { blockTag: block.number };

@@ -71,11 +71,16 @@ function quoteCurrency(token: Address, currency0: Address, currency1: Address): 
   return other === BASE_USDC || other === BASKET_WETH ? ok(other) : unavailable("UNSUPPORTED_CURRENCY");
 }
 
+/** One swap of a V3 path, through the pool of its two tokens and fee. */
+interface V3Hop {
+  input: Address;
+  output: Address;
+  fee: number;
+}
+
 async function v3Leg(
   provider: JsonRpcProvider,
-  input: Address,
-  output: Address,
-  fee: number,
+  { input, output, fee }: V3Hop,
   block: BlockRef,
 ): Promise<Discovery<SpotRatio>> {
   const spacing = V3_SPACING.get(fee);
@@ -138,7 +143,9 @@ async function v3Candidate(
       ? { kind: "v3", tokens: [BASE_USDC, token], fees: [fee] }
       : { kind: "v3", tokens: [BASE_USDC, BASKET_WETH, token], fees: [100, fee] };
   const legs = await Promise.all(
-    route.fees.map((tier, i) => v3Leg(provider, route.tokens[i], route.tokens[i + 1], tier, block)),
+    route.fees.map((tier, i) =>
+      v3Leg(provider, { input: route.tokens[i], output: route.tokens[i + 1], fee: tier }, block),
+    ),
   );
   let ratio = { numerator: 1n, denominator: 1n };
   for (const leg of legs) {
