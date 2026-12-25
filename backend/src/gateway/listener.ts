@@ -1,7 +1,7 @@
 import { stageApproval } from "./approval";
 import { createServer, type IncomingMessage, type OutgoingHttpHeaders, type ServerResponse } from "node:http";
 import { matchesResponse, type RpcRequest } from "../../../packages/fusion-read/src/readRpc";
-import { CATALOG_UPSTREAM, RPC_UPSTREAM } from "../config/constants";
+import { BLOCK_EXPLORER_ORIGIN, CATALOG_UPSTREAM, RPC_UPSTREAM } from "../config/constants";
 import type { GatewayEnv } from "../config/env";
 import type { Logger } from "../config/logger";
 import { serviceAuth } from "./auth";
@@ -24,7 +24,7 @@ const postRoutes = new Set([
 // Lets the hosted block explorer read the wallet RPC from a browser. Browser
 // access only: the method allowlist and rate limits apply to every caller.
 const walletCors = {
-  "access-control-allow-origin": "https://explorer.ethui.dev",
+  "access-control-allow-origin": BLOCK_EXPLORER_ORIGIN,
   "access-control-allow-methods": "POST, OPTIONS",
   "access-control-allow-headers": "content-type",
   "access-control-max-age": "7200",

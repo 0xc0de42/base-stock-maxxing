@@ -21,6 +21,8 @@ export const RPC_UPSTREAM = "http://127.0.0.1:8545";
 // Gateway authentication: the Vercel team whose deployments may call the service listener
 export const VERCEL_OIDC_ISSUER = "https://oidc.vercel.com/gil7788s-projects";
 export const VERCEL_OIDC_AUDIENCE = "https://vercel.com/gil7788s-projects";
+/** The hosted block explorer, the only browser origin allowed to call the wallet listener. */
+export const BLOCK_EXPLORER_ORIGIN = "https://explorer.ethui.dev";
 
 // Local forks
 /** The disposable fork that runs the strategy contracts. */
