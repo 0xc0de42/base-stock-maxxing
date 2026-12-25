@@ -31,9 +31,10 @@ import { TokenAvatar } from "../ui/TokenAvatar";
 import { ACCENT_TEXT, R_CTRL, TOOL_BTN } from "../ui/tokens";
 import { useDismiss } from "../ui/useDismiss";
 import type { ViewMode } from "../ui/viewMode";
-import { QuickBuyMenu, type QuickBuySettings, ViewToggle } from "./MarketToolbar";
+import { QuickBuyMenu, ViewToggle } from "./MarketToolbar";
 import { type MarketColumn, type MarketSort, sortMarketRows } from "./marketSort";
 import { backingText, perTokenHeading, perTokenValue } from "./marketValue";
+import type { QuickBuySettings } from "./quickBuySettings";
 import { Sparkline } from "./Sparkline";
 
 interface MarketFilters {

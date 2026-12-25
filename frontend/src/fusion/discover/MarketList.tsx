@@ -34,9 +34,10 @@ import { TokenAvatar } from "../ui/TokenAvatar";
 import { ACCENT_TEXT, R_CTRL, TOOL_BTN } from "../ui/tokens";
 import { useDismiss } from "../ui/useDismiss";
 import type { ViewMode } from "../ui/viewMode";
-import { QuickBuyMenu, type QuickBuySettings, ViewToggle } from "./MarketToolbar";
+import { QuickBuyMenu, ViewToggle } from "./MarketToolbar";
 import { QuickBuyReviewDialog, type QuickBuyReview } from "./QuickBuyReviewDialog";
 import { QuickBuyReviewFailure } from "./QuickBuyReviewFailure";
+import type { QuickBuySettings } from "./quickBuySettings";
 
 /** Rank leads the row and Quick Buy sits between the asset and its figures. */
 const METRIC_COLUMNS = metricColumns("discover");

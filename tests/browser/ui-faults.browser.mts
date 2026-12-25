@@ -276,6 +276,23 @@ async function walletAnnouncesNoAddress() {
   await close([]);
 }
 
+/** A saved value that can't be shown is replaced by its default. The other one is kept, and the list keeps working. */
+async function savedSettingsAreDamaged() {
+  const { page, close } = await open(preview);
+  const invalid: string[] = [];
+  page.on("console", (message) => { if (message.text().includes('"settings.invalid"')) invalid.push(JSON.parse(message.text()).field); });
+  await expect(buyButton(page)).toContainText("10");
+  await page.evaluate(() => localStorage.setItem("fusion.quickbuy", JSON.stringify({ amount: { damaged: true }, slippage: "2" })));
+  await page.reload();
+  await expect(markets(page).first()).toBeVisible();
+  await expect(notice(page)).toHaveCount(0);
+  await buyButton(page).click();
+  await expect(review(page)).toContainText("10 USDC");
+  await expect(review(page)).toContainText("2%");
+  assert.deepEqual([...new Set(invalid)], ["amount"]);
+  await close([]);
+}
+
 /** A shell that fails leaves the full-page message. `section` tells which boundary caught it. */
 async function shellFails(component: string, section: string) {
   const { page, breakNow, close } = await open(app, [component]);
@@ -318,6 +335,7 @@ const cases: Record<string, () => Promise<void>> = {
   "wallet refuses requests": () => walletThrows(`{ on() {}, removeListener() {}, request() { throw new Error("${DEFECT}"); } }`),
   "wallet without a request function": () => walletThrows("{}"),
   "wallet announces no address": walletAnnouncesNoAddress,
+  "saved settings are damaged": savedSettingsAreDamaged,
   "shell": () => shellFails("FusionView", "shell"),
   "app": () => shellFails("QuickBuyAlerts", "app"),
   "page outside the app": () => documentFails(pageError, "page"),

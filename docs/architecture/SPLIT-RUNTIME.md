@@ -50,6 +50,8 @@ A failed section is also tried again when the visitor opens another page, or ano
 
 A wallet extension can throw whenever the page calls it. [`injectedWallet.ts`](../../frontend/src/fusion/live/injectedWallet.ts) logs that and the page goes on: `wallet.listener.failed` when it refuses a listener, `wallet.read.failed` when it doesn't answer at page start, and `wallet.accounts.invalid` when it announces accounts that are not addresses. In the last case the page has no account until the wallet names a valid one.
 
+Browser storage can hold anything. [`savedSettings.ts`](../../frontend/src/fusion/shell/savedSettings.ts) checks each saved field of the quick buy and design settings. One that can't be used gets its default, and `settings.invalid` is logged with the storage `key` and the `field`, or only the `key` when nothing in it is readable. What was saved is never logged.
+
 ## Gateway settings
 
 `loadGatewayEnv` in [`backend/src/config/env.ts`](../../backend/src/config/env.ts) reads the gateway's settings once at start. The shapes shared with the frontend come from [`splitConfig.ts`](../../packages/fusion-read/src/splitConfig.ts).

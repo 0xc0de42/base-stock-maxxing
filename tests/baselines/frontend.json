@@ -58,6 +58,7 @@
     "public-config.test",
     "public-env.test",
     "ranked-assets.test",
+    "saved-settings.test",
     "startup.test",
     "uncaught.test",
     "v6-concurrency.test",
@@ -2525,6 +2526,48 @@
     {
       "file": "ranked-assets.test",
       "name": "the ranked mint reads Clanker's order from the backend and keeps the requested count",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "saved-settings.test",
+      "name": "design: every knob is restored as it was saved",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "saved-settings.test",
+      "name": "design: older saved settings take the new motion and colour defaults and keep the rest",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "saved-settings.test",
+      "name": "design: saved settings are damaged, so each unreadable knob gets its default and the page has its styles",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "saved-settings.test",
+      "name": "quick buy: saved settings are damaged as a whole, so the defaults apply and the text isn't logged",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "saved-settings.test",
+      "name": "quick buy: saved settings are damaged in one field, so only that one gets its default",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "saved-settings.test",
+      "name": "quick buy: saved settings are used as they are, and a missing one gets its default",
       "nesting": 0,
       "skip": false,
       "todo": false

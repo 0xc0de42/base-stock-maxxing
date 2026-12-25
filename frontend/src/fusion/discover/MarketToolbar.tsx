@@ -7,12 +7,11 @@ import { cx } from "../ui/classNames";
 import { FilterRow } from "../ui/FilterRow";
 import { ACCENT_TEXT, TOOL_BTN } from "../ui/tokens";
 import type { ViewMode } from "../ui/viewMode";
+import type { QuickBuySettings } from "./quickBuySettings";
 
 const QB_AMOUNTS = ["5", "10", "25", "50", "100", "250", "500"];
 const QB_SLIPPAGE = ["0.5", "1", "2", "5"];
 const QUOTE_SYMBOL = "USDC";
-
-export type QuickBuySettings = { amount: string; slippage: string };
 
 /** List / grid switch for the market list. */
 export function ViewToggle({ ui, view, onChange }: { ui: Ui; view: ViewMode; onChange: (next: ViewMode) => void }) {
