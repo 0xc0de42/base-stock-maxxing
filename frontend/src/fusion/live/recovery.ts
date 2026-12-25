@@ -143,8 +143,8 @@ async function reconcileLocked(reader: Reader, entry: Entry): Promise<Reconciled
     activity(entry);
   }
   const receipt = await retryRead(() => locateReceipt(reader, entry));
-  if (receipt) {
-    const settled = await settle(reader, entry, receipt);
+  if (receipt.kind === "some") {
+    const settled = await settle(reader, entry, receipt.value);
     if (settled.kind === "error") return settled;
     const { evidence } = settled.value;
     return ok(evidence ? some(evidence) : none());
@@ -193,8 +193,8 @@ export async function retryLaunch(
       if (!restored) return ok(launch.value);
       // A persisted summary alone is insufficient evidence for a restored V6 launch.
       const receipt = await retryRead(() => locateReceipt(reader, entry));
-      if (!receipt || receipt.hash !== launch.value.hash) return waiting;
-      const checked = await verifyOutcome(reader, entry, receipt);
+      if (receipt.kind === "none" || receipt.value.hash !== launch.value.hash) return waiting;
+      const checked = await verifyOutcome(reader, entry, receipt.value);
       if (checked.kind === "error") return checked;
       return checked.value.evidence ? ok(checked.value.evidence) : waiting;
     }
@@ -285,8 +285,8 @@ async function resolveStrategySteps(
       return refuse("RECORD_MISMATCH", "The saved transaction does not match this wallet.");
     const resolved = await withLock(row.active, async (): Promise<Tracked<boolean>> => {
       const receipt = await retryRead(() => locateReceipt(reader, row, signer.provider ?? undefined));
-      if (!receipt) return repairBeforeSigning(reader, row);
-      const settled = await settle(reader, row, receipt);
+      if (receipt.kind === "none") return repairBeforeSigning(reader, row);
+      const settled = await settle(reader, row, receipt.value);
       if (settled.kind === "error") return settled;
       return ok(
         row.step === "approval" &&
@@ -315,7 +315,7 @@ async function awaitSent(
     if (isError(error, "TRANSACTION_REPLACED") || isError(error, "CALL_EXCEPTION")) return found(error.receipt);
     if (isError(error, "TIMEOUT")) return ok(none());
     const receipt = await retryRead(() => locateReceipt(reader, entry));
-    return receipt ? found(receipt) : refuse("RECEIPT_UNREADABLE", errorMessage(error));
+    return receipt.kind === "some" ? ok(receipt) : refuse("RECEIPT_UNREADABLE", errorMessage(error));
   }
 }
 
@@ -396,8 +396,9 @@ export async function trackedOutcome(
               sameAddress(existing.launch.share, entry.launch.share)));
         if (creation && (existing.id === entry.id || sameIntent) && !sameOperation)
           return refuse("RECORD_MISMATCH", "The saved launch does not match this review.");
-        const receipt = await retryRead(() => locateReceipt(reader, existing, signer.provider ?? undefined));
-        if (receipt) {
+        const located = await retryRead(() => locateReceipt(reader, existing, signer.provider ?? undefined));
+        if (located.kind === "some") {
+          const receipt = located.value;
           const settled = await settle(reader, existing, receipt);
           if (settled.kind === "error") return settled;
           const { status, evidence } = settled.value;
@@ -552,7 +553,7 @@ export async function trackedOutcome(
       for (let i = 0; i < 30; i++) {
         if (i) await new Promise((resolve) => setTimeout(resolve, 2000));
         const receipt = await retryRead(() => locateReceipt(reader, entry, signer.provider ?? undefined));
-        if (receipt) return ok(receipt);
+        if (receipt.kind === "some") return ok(receipt.value);
         if (!i) {
           const gap = await nonceGap(reader, entry, signer.provider ?? undefined);
           if (gap) progress({ stage, hash, message: gap.trim() });

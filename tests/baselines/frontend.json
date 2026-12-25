@@ -1731,6 +1731,13 @@
     },
     {
       "file": "live-recovery.test",
+      "name": "a sent step without a canonical receipt is never signed again, and the wallet's own count is only a detail",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-recovery.test",
       "name": "a step refused before the wallet is asked names its reason and leaves nothing reserved",
       "nesting": 0,
       "skip": false,

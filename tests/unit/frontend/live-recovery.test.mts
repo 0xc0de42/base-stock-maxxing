@@ -330,6 +330,35 @@ test("the recorded submitted nonce wins over the hint, and all recorded hashes r
   assert.equal(state.sends, 1);
 });
 
+test("a sent step without a canonical receipt is never signed again, and the wallet's own count is only a detail", async () => {
+  const { reader, state, signer, submit, track, history } = harness();
+  state.nonce = 24;
+  state.available = false;
+  await assert.rejects(submit(), /Tracking continues/);
+  const { provider } = reader;
+  const count: { read: () => Promise<number> } = { read: async () => 9 };
+  Object.assign(signer, { provider: testDouble<AbstractProvider>({
+    getNetwork: () => provider.getNetwork(), getBlock: (tag: number) => provider.getBlock(tag),
+    getTransaction: (hash: string) => provider.getTransaction(hash), getTransactionCount: () => count.read(),
+  }) });
+  const unresolved = (gap: string) => ({ code: "UNRESOLVED", message:
+    `This step was submitted or is still unresolved. Account ${account}, step approval. Saved transaction ${transactionHash}.` +
+    `${gap} Check wallet activity before preparing another operation.` });
+  assert.deepEqual(refusal(await track()), unresolved(" Queued nonce 24, next pending nonce 5. Wallet reports 9."));
+  count.read = async () => { throw new Error("wallet offline"); };
+  assert.deepEqual(refusal(await track()), unresolved(" Queued nonce 24, next pending nonce 5."));
+
+  // The RPC has a receipt, but its block is no longer the one at that height.
+  state.available = true;
+  state.canonical = id("another block");
+  assert.deepEqual(refusal(await track()), unresolved(""));
+  assert.equal((await history())[0].status, "pending");
+  state.canonical = mined.hash;
+  assert.equal((await submit()).hash, transactionHash);
+  assert.equal((await history())[0].status, "confirmed");
+  assert.equal(state.sends, 1);
+});
+
 test("lost send response can be recovered after intervening unrelated nonces", async () => {
   const { state, submit, history, reader } = harness();
   state.outcome = "unknown";
