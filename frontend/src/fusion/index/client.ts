@@ -4,7 +4,7 @@ import { checkEnvelope, checkInvocation, type OrderedCall } from "./orderedQuote
 import { requestSimulation, simulationReasons } from "./requestSimulation";
 import type { ChildSettlement } from "./types";
 import { IndexReadCache } from "./readCache";
-import { journalScope } from "../live/journal";
+import { journalScope, type ScopeFailure } from "../live/journal";
 import { trackedOutcome, trackedTransaction } from "../live/recovery";
 import { trackedValue } from "../live/stepFailure";
 import { previewStrategyFees, strategyReview, validWeights } from "../live/strategyReview";
@@ -19,6 +19,7 @@ import {
   hexlify,
   randomBytes,
   solidityPacked,
+  type Provider,
   type Signer,
   type TransactionReceipt,
   type TransactionRequest,
@@ -98,11 +99,23 @@ function typedRoute(route: IndexRoute): ExecutionRoute {
   return route;
 }
 /** The client's methods still reject with a message. A refused input or review stops them here, before they go on.
- * Only `CHANGED_TERMS` stays on the error, because the demo's runner reports the code of an error that has one. */
-export function acceptedInput<T>(input: Result<T, InputFailure<string>>): T {
+ * Only `CHANGED_TERMS` stays on the error, because the demo's runner reports the code of an error that has one.
+ * A wallet on another fork rejects with its `WalletForkError`, which the launch review reads. */
+export function acceptedInput<T>(input: Result<T, InputFailure<string> & { fork?: WalletForkError }>): T {
   if (input.kind === "ok") return input.value;
-  const { code, message } = input.error;
-  throw code === "CHANGED_TERMS" ? Object.assign(new Error(message), { code }) : new Error(message);
+  const { code, message, fork } = input.error;
+  throw fork ?? (code === "CHANGED_TERMS" ? Object.assign(new Error(message), { code }) : new Error(message));
+}
+/** Why a quote no longer belongs to this wallet, deployment or chain. The message is the text the visitor sees.
+ * A failed read of the app's own chain is not one of these: it still rejects with its own error. */
+type QuoteFailure =
+  | ScopeFailure
+  | InputFailure<"QUOTE_CHANGED" | "WALLET_CHANGED" | "DEPLOYMENT_CHANGED" | "QUOTE_EXPIRED" | "CHAIN_ADVANCED">
+  | WalletForkFailure;
+interface WalletForkFailure extends InputFailure<"WALLET_FORK"> {
+  fork: WalletForkError;
+  /** What the wallet threw when it could not be reached. */
+  cause?: unknown;
 }
 /** Why a reviewed quote must not be approved or signed. The message is the text the visitor sees.
  * A failed read is not one of these: it still rejects with its own error. */
@@ -226,6 +239,27 @@ export class WalletForkError extends Error {
           : "Wallet RPC could not be reached. Check your wallet connection, then retry.",
     );
     this.name = "WalletForkError";
+  }
+}
+function refuseFork(fork: WalletForkError, cause?: unknown): Result<never, WalletForkFailure> {
+  return err({ code: "WALLET_FORK", message: fork.message, fork, ...(cause !== undefined && { cause }) });
+}
+/** Hold the target height fixed while a lagging wallet catches up. Never retry a
+ * confirmed hash mismatch, or accept a common ancestor instead of this head. */
+async function checkWalletBlock(wallet: Provider, expected: BlockRef): Promise<Result<void, WalletForkFailure>> {
+  for (let attempt = 0; ; attempt++) {
+    let walletBlock;
+    try {
+      walletBlock = await wallet.getBlock(expected.number);
+    } catch (cause) {
+      return refuseFork(new WalletForkError("rpc", expected.number, expected.hash), cause);
+    }
+    if (walletBlock?.hash)
+      return walletBlock.hash === expected.hash
+        ? ok(undefined)
+        : refuseFork(new WalletForkError("mismatch", expected.number, expected.hash, walletBlock.hash));
+    if (attempt === 2) return refuseFork(new WalletForkError("behind", expected.number, expected.hash));
+    await new Promise((resolve) => setTimeout(resolve, 500));
   }
 }
 
@@ -1229,64 +1263,53 @@ export class IndexClient {
       rows,
     });
   }
-  async checkQuote(q: IndexQuote, signer: Signer, mode: "sign" | "recover" = "sign"): Promise<BlockRef> {
+  /** The current block, once the quote is still unedited, in time and on the wallet's own chain. */
+  async checkQuote(
+    q: IndexQuote,
+    signer: Signer,
+    mode: "sign" | "recover" = "sign",
+  ): Promise<Result<BlockRef, QuoteFailure>> {
     if (
       quoteFingerprint(q) !== q.fingerprint ||
       (q.binding.manifestHash !== undefined && q.binding.manifestHash !== hashValue(this.manifest)) ||
       q.binding.chainId !== this.manifest.chainId ||
       !sameAddress(q.binding.factory, this.manifest.contracts.factory)
     )
-      throw new Error("Quote changed. Prepare it again.");
+      return err({ code: "QUOTE_CHANGED", message: "Quote changed. Prepare it again." });
     if (
       !sameAddress(await signer.getAddress(), q.binding.account) ||
       !signer.provider ||
       (await signer.provider.getNetwork()).chainId !== BigInt(q.binding.chainId)
     )
-      throw new Error("Wallet changed. Prepare the quote again.");
-    if (
-      this.manifest.executionVersion === 6 &&
-      (!q.binding.manifestHash || q.binding.scope !== acceptedInput(await journalScope(this, q.binding.account)))
-    )
-      throw new Error("Strategy deployment changed. Prepare the quote again.");
+      return err({ code: "WALLET_CHANGED", message: "Wallet changed. Prepare the quote again." });
+    if (this.manifest.executionVersion === 6) {
+      const scope = q.binding.manifestHash ? await journalScope(this, q.binding.account) : undefined;
+      if (scope?.kind === "error") return scope;
+      if (!scope || scope.value !== q.binding.scope)
+        return err({ code: "DEPLOYMENT_CHANGED", message: "Strategy deployment changed. Prepare the quote again." });
+    }
+    const expired = (at: BlockRef) =>
+      mode === "sign" && (BigInt(at.timestamp) > q.binding.deadline || at.number - q.binding.block.number > 20);
+    const refuseExpired = () => err({ code: "QUOTE_EXPIRED", message: "Quote expired. Prepare it again." } as const);
     const block = await this.block();
-    if (mode === "sign" && (BigInt(block.timestamp) > q.binding.deadline || block.number - q.binding.block.number > 20))
-      throw new Error("Quote expired. Prepare it again.");
+    if (expired(block)) return refuseExpired();
     await this.unchanged(q.binding.block);
-    // Hold the target height fixed while a lagging wallet catches up. Never retry a
-    // confirmed hash mismatch, or accept a common ancestor instead of this head.
     for (const expected of [q.binding.block, block]) {
-      for (let attempt = 0; ; attempt++) {
-        let walletBlock;
-        try {
-          walletBlock = await signer.provider.getBlock(expected.number);
-        } catch {
-          throw new WalletForkError("rpc", expected.number, expected.hash);
-        }
-        if (walletBlock?.hash) {
-          if (walletBlock.hash !== expected.hash)
-            throw new WalletForkError("mismatch", expected.number, expected.hash, walletBlock.hash);
-          break;
-        }
-        if (attempt === 2) throw new WalletForkError("behind", expected.number, expected.hash);
-        await new Promise((resolve) => setTimeout(resolve, 500));
-      }
+      const shared = await checkWalletBlock(signer.provider, expected);
+      if (shared.kind === "error") return shared;
     }
     // Catch a reset/reorg or quote expiry while waiting for the wallet.
     await this.unchanged(q.binding.block);
     await this.unchanged(block);
     const latest = await this.block();
-    if (
-      mode === "sign" &&
-      (BigInt(latest.timestamp) > q.binding.deadline || latest.number - q.binding.block.number > 20)
-    )
-      throw new Error("Quote expired. Prepare it again.");
+    if (expired(latest)) return refuseExpired();
     if (this.manifest.executionVersion === 6 && mode === "sign") {
       const pending = await this.provider.getBlock("pending");
       if (latest.hash !== block.hash || !pending || BigInt(pending.timestamp) >= q.binding.deadline)
-        throw new Error("The chain advanced or this review expired. Review again.");
+        return err({ code: "CHAIN_ADVANCED", message: "The chain advanced or this review expired. Review again." });
     }
     await this.validate(latest);
-    return block;
+    return ok(block);
   }
 
   /** Whether the allowance already covers the reviewed maximum. */
@@ -1471,7 +1494,7 @@ export class IndexClient {
     };
     current();
     if (q.kind === "create" || strategy) {
-      await this.checkQuote(q, signer, "recover");
+      acceptedInput(await this.checkQuote(q, signer, "recover"));
       acceptedInput(this.verifyCall(q));
       current();
     }
@@ -1522,7 +1545,7 @@ export class IndexClient {
     current: (scope?: string) => void,
     observe: (p: QuickBuyProgress) => void,
   ) {
-    const reviewed = await this.checkQuote(q, signer);
+    const reviewed = acceptedInput(await this.checkQuote(q, signer));
     acceptedInput(this.verifyCall(q));
     acceptedInput(await this.checkEconomics(q, reviewed));
     const strategy = this.manifest.executionVersion === 6;
@@ -1557,7 +1580,7 @@ export class IndexClient {
           current,
           undefined,
           async () => {
-            const head = await this.checkQuote(q, signer);
+            const head = acceptedInput(await this.checkQuote(q, signer));
             if (
               ((q.kind === "create" || strategy) && head.hash !== reviewed.hash) ||
               acceptedInput(await this.checkFunding(q, signer, head))
@@ -1582,7 +1605,7 @@ export class IndexClient {
       }
     }
     current();
-    const funded = await this.checkQuote(q, signer);
+    const funded = acceptedInput(await this.checkQuote(q, signer));
     progress("Checking your transaction…");
     const tx = { from: q.binding.account, to: q.to, data: q.data, value: 0n };
     if (funded.number < minimumBlock) throw new Error("The RPC is behind the confirmed approval.");
@@ -1605,7 +1628,7 @@ export class IndexClient {
     )
       throw new Error("Expected an unmodified local strategy quote.");
     const q = structuredClone(original);
-    const funded = await this.checkQuote(q, signer);
+    const funded = acceptedInput(await this.checkQuote(q, signer));
     acceptedInput(this.verifyCall(q));
     if (funded.hash !== q.binding.block.hash || !acceptedInput(await this.checkFunding(q, signer, funded)))
       throw new Error("Fork head or allowance changed before submission.");
@@ -1662,7 +1685,7 @@ export class IndexClient {
     );
     observe({ kind: "swap", stage: "writing" });
     const beforeSign = async () => {
-      const head = await this.checkQuote(q, signer);
+      const head = acceptedInput(await this.checkQuote(q, signer));
       if ((q.kind === "create" || strategy) && head.hash !== funded.hash)
         throw new Error("Quote changed. Prepare it again.");
       if (!acceptedInput(await this.checkFunding(q, signer, head)))

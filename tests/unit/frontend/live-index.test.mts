@@ -18,7 +18,7 @@ import { BigNumberish, Interface, ZeroAddress, ZeroHash, keccak256 } from "ether
 const compiled = buildSync({
   stdin: {
     contents:
-      'export * from "./src/fusion/index/client"; export * from "./src/fusion/index/types"; export { errorMessage } from "./src/fusion/live/units";',
+      'export * from "./src/fusion/index/client"; export * from "./src/fusion/index/types"; export { errorMessage, hashValue } from "./src/fusion/live/units"; export { journalScope } from "./src/fusion/live/journal";',
     resolveDir: new URL("../../../frontend/", import.meta.url).pathname,
   },
   bundle: true,
@@ -30,6 +30,7 @@ const compiled = buildSync({
 const loaded = {
   exports: {} as typeof import("../../../frontend/src/fusion/index/client.ts") &
     typeof import("../../../frontend/src/fusion/index/types.ts") &
+    typeof import("../../../frontend/src/fusion/live/journal.ts") &
     typeof import("../../../frontend/src/fusion/live/units.ts"),
 };
 new Function("require", "module", "exports", compiled.outputFiles[0].text)(
@@ -205,7 +206,7 @@ test("execution rejects a changed wallet session before any provider or signer a
   );
   client.checkQuote = async () => {
     touched = true;
-    return block;
+    return { kind: "ok", value: block };
   };
   await assert.rejects(
     client.execute(
@@ -330,7 +331,7 @@ test("wallet change while approval is mined blocks the portfolio transaction", a
       },
     }),
   );
-  client.checkQuote = async () => block;
+  client.checkQuote = async () => ({ kind: "ok", value: block });
   const prepared = quote();
   prepared.data = new Interface(["function depositQuote(uint256,uint256,uint256)"])
     .encodeFunctionData("depositQuote", [prepared.shares, prepared.maxUsdc, prepared.binding.deadline]);
@@ -362,43 +363,103 @@ test("quote check rejects expired, changed chain, signer and fork bindings", asy
       getBlock: async () => current,
     },
   };
-  await client.checkQuote(quote(), testDouble<import("ethers").Signer>(signer));
-  await assert.rejects(
-    client.checkQuote(
-      quote(),
-      testDouble<import("ethers").Signer>({
-        ...signer,
-        getAddress: async () => B,
-      }),
-    ),
-    /Wallet changed/,
-  );
-  current = { ...block, timestamp: 1301 };
-  await assert.rejects(
-    client.checkQuote(quote(), testDouble<import("ethers").Signer>(signer)),
-    /expired/,
-  );
+  const wallet = testDouble<Signer>(signer);
+  const refused = (code: string, message: string) => ({ kind: "error", error: { code, message } });
+  assert.deepEqual(await client.checkQuote(quote(), wallet), { kind: "ok", value: block });
+  const walletChanged = refused("WALLET_CHANGED", "Wallet changed. Prepare the quote again.");
+  assert.deepEqual(
+    await client.checkQuote(quote(), testDouble<Signer>({ ...signer, getAddress: async () => B })), walletChanged);
+  assert.deepEqual(await client.checkQuote(quote(), testDouble<Signer>({ getAddress: async () => A })), walletChanged);
+  assert.deepEqual(await client.checkQuote(quote(), testDouble<Signer>({
+    ...signer, provider: testDouble<JsonRpcProvider>({ ...signer.provider, getNetwork: async () => ({ chainId: 1n }) }),
+  })), walletChanged);
+  const expired = refused("QUOTE_EXPIRED", "Quote expired. Prepare it again.");
+  for (const late of [{ timestamp: 1301 }, { number: block.number + 21 }]) {
+    current = { ...block, ...late };
+    assert.deepEqual(await client.checkQuote(quote(), wallet), expired);
+    assert.deepEqual(await client.checkQuote(quote(), wallet, "recover"), { kind: "ok", value: current },
+      "A sent transaction is recovered after its review expired");
+  }
   current = { ...block };
-  await assert.rejects(
-    client.checkQuote(
-      quote(),
-      testDouble<import("ethers").Signer>({
-        ...signer,
-        provider: testDouble<JsonRpcProvider>({
-          ...signer.provider,
-          getBlock: async () => ({ ...block, hash: "0x" + "cd".repeat(32) }),
-        }),
-      }),
-    ),
-    /different forks/,
-  );
+  const elsewhere = await client.checkQuote(quote(), testDouble<Signer>({
+    ...signer,
+    provider: testDouble<JsonRpcProvider>({
+      ...signer.provider,
+      getBlock: async () => ({ ...block, hash: "0x" + "cd".repeat(32) }),
+    }),
+  }));
+  assert(elsewhere.kind === "error");
+  assert.equal(elsewhere.error.code, "WALLET_FORK");
+  assert.match(elsewhere.error.message, /different forks/);
   const q = quote();
   q.binding.chainId = 8453;
   q.fingerprint = quoteFingerprint(q);
-  await assert.rejects(
-    client.checkQuote(q, testDouble<import("ethers").Signer>(signer)),
-    /Quote changed/,
-  );
+  const quoteChanged = refused("QUOTE_CHANGED", "Quote changed. Prepare it again.");
+  assert.deepEqual(await client.checkQuote(q, wallet), quoteChanged);
+  assert.deepEqual(await client.checkQuote({ ...quote(), maxUsdc: 101n }, wallet), quoteChanged);
+});
+test("a quote that no longer belongs to the wallet or the chain never reaches the wallet", async () => {
+  let head = block;
+  const provider = testDouble<JsonRpcProvider>({ getBlock: async () => head, getNetwork: async () => ({ chainId: 31337n }) });
+  const client = new IndexClient(manifest, provider);
+  client.validate = async () => {};
+  const wallet = (account: string, connected = provider) => testDouble<Signer>({
+    provider: connected, getAddress: async () => account,
+    call: () => assert.fail("A refused quote reached the approval"),
+    sendTransaction: () => assert.fail("A refused quote reached the wallet"),
+  });
+  await assert.rejects(client.execute(quote(), wallet(B)), { message: "Wallet changed. Prepare the quote again." });
+  await assert.rejects(client.execute({ ...quote(), maxUsdc: 101n }, wallet(A)), { message: "Quote changed. Prepare it again." });
+  const fork = testDouble<JsonRpcProvider>({
+    getNetwork: async () => ({ chainId: 31337n }), getBlock: async () => ({ ...block, hash: ZeroHash }),
+  });
+  await assert.rejects(client.execute(quote(), wallet(A, fork)), loaded.exports.WalletForkError);
+  head = { ...block, timestamp: 1301 };
+  await assert.rejects(client.execute(quote(), wallet(A)), { message: "Quote expired. Prepare it again." });
+});
+test("a strategy quote is refused when its deployment changed or the chain moved on", async () => {
+  let anchored = true, pending: { timestamp: number } | null = { timestamp: 1001 }, anchorReads = 0;
+  const provider = testDouble<JsonRpcProvider>({
+    getNetwork: async () => ({ chainId: 31337n }),
+    getBlock: async (tag: BlockTag) => {
+      if (tag === "pending") return pending;
+      if (tag !== manifest.deploymentBlock) return block;
+      anchorReads++;
+      return anchored ? { ...block, number: tag } : null;
+    },
+  });
+  const deployment = testDouble<IndexDeployment>({
+    ...manifest, executionVersion: 6, routeConfigHash: ZeroHash, preview: B,
+  });
+  const client = new IndexClient(deployment, provider);
+  client.validate = async () => {};
+  const signer = testDouble<Signer>({ provider, getAddress: async () => A });
+  const scope = loaded.exports.acceptedInput(await loaded.exports.journalScope(client, A));
+  const bound = (change: Partial<IndexQuote["binding"]> = {}) => {
+    const q = quote();
+    q.binding = { ...q.binding, manifestHash: loaded.exports.hashValue(deployment), scope, ...change };
+    return { ...q, fingerprint: quoteFingerprint(q) };
+  };
+  const refused = (code: string, message: string) => ({ kind: "error", error: { code, message } });
+  assert.deepEqual(await client.checkQuote(bound(), signer), { kind: "ok", value: block });
+
+  const changed = refused("DEPLOYMENT_CHANGED", "Strategy deployment changed. Prepare the quote again.");
+  assert.deepEqual(await client.checkQuote(bound({ scope: ZeroHash }), signer), changed);
+  assert.deepEqual(await client.checkQuote(bound({ scope: undefined }), signer), changed);
+  anchorReads = 0;
+  assert.deepEqual(await client.checkQuote(bound({ manifestHash: undefined, scope: undefined }), signer), changed);
+  assert.equal(anchorReads, 0);
+  anchored = false;
+  assert.deepEqual(await client.checkQuote(bound(), signer),
+    refused("DEPLOYMENT_UNVERIFIED", "The RPC cannot verify this deployment block yet."));
+  anchored = true;
+
+  const advanced = refused("CHAIN_ADVANCED", "The chain advanced or this review expired. Review again.");
+  for (const next of [null, { timestamp: 1300 }]) {
+    pending = next;
+    assert.deepEqual(await client.checkQuote(bound(), signer), advanced);
+    assert.deepEqual(await client.checkQuote(bound(), signer, "recover"), { kind: "ok", value: block });
+  }
 });
 
 function forkFixture(
@@ -424,27 +485,28 @@ test("wallet briefly missing the block catches up without a false fork mismatch"
   const { client, signer } = forkFixture(async () =>
     ++calls === 1 ? null : block,
   );
-  await client.checkQuote(quote(), signer);
+  assert.deepEqual(await client.checkQuote(quote(), signer), { kind: "ok", value: block });
   assert.equal(calls, 3);
 });
 test("missing blocks and RPC errors have distinct recoverable errors", async () => {
-  for (const [read, reason] of [
-    [async () => null, "behind"],
+  const offline = new Error("offline");
+  for (const [read, reason, cause] of [
+    [async () => null, "behind", undefined],
     [
       async () => {
-        throw Error("offline");
+        throw offline;
       },
       "rpc",
+      offline,
     ],
   ] as const) {
     const { client, signer } = forkFixture(read);
-    await assert.rejects(
-      client.checkQuote(quote(), signer),
-      (e) =>
-        recordValue(e).forkReason === reason &&
-        recordValue(e).blockNumber === block.number &&
-        recordValue(e).appHash === block.hash,
-    );
+    const checked = await client.checkQuote(quote(), signer);
+    assert(checked.kind === "error" && checked.error.code === "WALLET_FORK");
+    const { fork, message } = checked.error;
+    assert.deepEqual([fork.forkReason, fork.blockNumber, fork.appHash], [reason, block.number, block.hash]);
+    assert.equal(message, fork.message);
+    assert.equal(checked.error.cause, cause);
   }
 });
 test("confirmed fork mismatch stops before any approval or submission", async () => {
@@ -475,10 +537,12 @@ test("fork reset and expiry during wallet catch-up invalidate the quote", async 
             ...(reset ? { hash: "0x" + "ee".repeat(32) } : { timestamp: 1301 }),
           }
         : block;
-    await assert.rejects(
-      client.checkQuote(quote(), signer),
-      reset ? /snapshot changed/ : /expired/,
-    );
+    // A replaced block is a failed read of the app's own chain, so it still rejects.
+    if (reset) await assert.rejects(client.checkQuote(quote(), signer), /snapshot changed/);
+    else
+      assert.deepEqual(await client.checkQuote(quote(), signer), {
+        kind: "error", error: { code: "QUOTE_EXPIRED", message: "Quote expired. Prepare it again." },
+      });
   }
 });
 test("shared quote ancestor does not conceal divergence at the current head", async () => {
@@ -488,12 +552,9 @@ test("shared quote ancestor does not conceal divergence at the current head", as
   );
   provider.getBlock = async (tag: BlockTag) =>
     tag === block.number ? block : head;
-  await assert.rejects(
-    client.checkQuote(quote(), signer),
-    (e) =>
-      recordValue(e).forkReason === "mismatch" &&
-      recordValue(e).blockNumber === head.number,
-  );
+  const checked = await client.checkQuote(quote(), signer);
+  assert(checked.kind === "error" && checked.error.code === "WALLET_FORK");
+  assert.deepEqual([checked.error.fork.forkReason, checked.error.fork.blockNumber], ["mismatch", head.number]);
 });
 
 test("fork errors display recovery guidance instead of an internal reason code", () => {

@@ -281,27 +281,26 @@ try {
     );
     assert.equal(quote.maxUsdc, 850000000n);
     assert.deepEqual(quote.rows.map((r) => r.route.kind).sort(), ["v3", "v4"]);
-    await assert.rejects(
-      () => client.checkQuote(quote, depositor),
-      /Wallet changed/,
+    const walletChanged = {
+      kind: "error",
+      error: { code: "WALLET_CHANGED", message: "Wallet changed. Prepare the quote again." },
+    };
+    assert.deepEqual(await client.checkQuote(quote, depositor), walletChanged);
+    assert.deepEqual(
+      await client.checkQuote({ ...quote, maxUsdc: quote.maxUsdc + 1n }, creator),
+      { kind: "error", error: { code: "QUOTE_CHANGED", message: "Quote changed. Prepare it again." } },
     );
-    await assert.rejects(
-      () =>
-        client.checkQuote({ ...quote, maxUsdc: quote.maxUsdc + 1n }, creator),
-      /Quote changed/,
-    );
-    await assert.rejects(
-      () =>
-        client.checkQuote(
-          quote,
-          testDouble<Signer>({
-            getAddress: () => Promise.resolve(creator.address),
-            provider: testDouble<Provider>({
-              getNetwork: () => Promise.resolve(Network.from(8453)),
-            }),
+    assert.deepEqual(
+      await client.checkQuote(
+        quote,
+        testDouble<Signer>({
+          getAddress: () => Promise.resolve(creator.address),
+          provider: testDouble<Provider>({
+            getNetwork: () => Promise.resolve(Network.from(8453)),
           }),
-        ),
-      /Wallet changed/,
+        }),
+      ),
+      walletChanged,
     );
     await mined(
       "approve initial basket",
