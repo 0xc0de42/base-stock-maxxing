@@ -55,7 +55,7 @@ test("approved Clanker identities remain selectable when the provider fails with
     approvedClanker: async requested => !requested || requested === address ? [approved] : [],
   }], async source => err({ source, code: "SOURCE_UNAVAILABLE", retryAtMs: none() }), { logger: silentLogger, now: () => 100_000 });
   for (const requested of [undefined, [address]]) {
-    const result = await collection(scope, ["clanker"], requested);
+    const result = await collection({ scope, sources: ["clanker"], addresses: requested });
     assert.equal(result.kind, "ok");
     assert.deepEqual(result.value.rows.map(row => row.metadata.symbol), ["APPROVED"]);
     assert.equal(result.value.rows[0].valuation.primary.status, "unavailable");
@@ -63,7 +63,7 @@ test("approved Clanker identities remain selectable when the provider fails with
     assert.equal(result.value.sources[0].enumeration, "partial");
     assert.deepEqual(result.value.clankerRanking, []);
   }
-  const stocks = await collection(scope, ["stocks"]);
+  const stocks = await collection({ scope, sources: ["stocks"] });
   assert.equal(stocks.kind, "error");
 });
 function stockRow(fetchedAtMs: number): CatalogRow {
@@ -147,11 +147,11 @@ test("collection coalesces views and preserves observations through cache; healt
   let calls = 0, time = 100_000;
   const read: ProviderRead = async source => { calls++; return source === "clanker" ? ok({ rows: [launchCandidate(1)], next: none(), fetchedAtMs: 99_000 }) : err({ source, code: "SOURCE_UNAVAILABLE", retryAtMs: none() }); };
   const collection = createAssetCollection([{ ...scope, execution, fusion: async () => ok({ rows: [fusion([10n])], execution, enumeration: "complete", fetchedAtMs: 98_000 }) }], read, { logger: silentLogger, now: () => time });
-  const [a, b] = await Promise.all([collection(scope), collection(scope)]);
+  const [a, b] = await Promise.all([collection({ scope }), collection({ scope })]);
   assert.deepEqual(a, b); assert.equal(calls, 2); assert.equal(a.kind, "ok");
   if (a.kind === "ok") { assert.equal(a.value.rows.length, 1); assert.equal(a.value.sources.find(s => s.source === "stocks")?.status, "unavailable"); }
-  time += 100; assert.deepEqual(await collection(scope), a); assert.equal(calls, 2);
-  assert.deepEqual(await collection({ ...scope, deploymentId: "unknown" }), err({ code: "UNSUPPORTED_DEPLOYMENT" }));
+  time += 100; assert.deepEqual(await collection({ scope }), a); assert.equal(calls, 2);
+  assert.deepEqual(await collection({ scope: { ...scope, deploymentId: "unknown" } }), err({ code: "UNSUPPORTED_DEPLOYMENT" }));
 });
 test("invalid deployment manifests are typed failures", () => {
   assert.deepEqual(decodeDepositDeployment({ chainId: 31337 }, basePin), err({ code: "DEPLOYMENT_INVALID" }));
@@ -437,7 +437,7 @@ test("collection starts independent sources together and bounds a hung registry 
       return ok({ rows: source === "clanker" ? [launchCandidate(1)] : [], next: none(), fetchedAtMs: 100_000 });
     }, { logger: silentLogger, now: () => 100_000, budgets: { scanMs: 10, deadlineMs: 30 } });
     const started = performance.now();
-    const result = await collection(scope);
+    const result = await collection({ scope });
     assert.ok(performance.now() - started < 500);
     assert.deepEqual(calls.sort(), ["clanker", "fusion", "stocks"]);
     assert.equal(result.kind, "ok");
@@ -456,7 +456,7 @@ test("collection retains completed pages and stops scheduling after its scan bud
     await new Promise(resolve => setTimeout(resolve, 20));
     return ok({ rows: [launchCandidate(1)], next: { kind: "some", value: "next" }, fetchedAtMs: 100_000 });
   }, { logger: silentLogger, now: () => 100_000, budgets: { scanMs: 5, deadlineMs: 100 } });
-  const result = await collection(scope);
+  const result = await collection({ scope });
   assert.equal(pages, 1);
   assert.equal(result.kind, "ok");
   if (result.kind === "ok") {
@@ -482,7 +482,7 @@ test("schema-normalized fork execution survives collection and load equality che
   assert.notEqual(JSON.stringify(row.execution), JSON.stringify(execution));
   const collection = createAssetCollection([{ ...scope, execution, fusion: async () => ok({ rows: [row], execution, enumeration: "complete", fetchedAtMs: 100_000 }) }],
     async () => ok({ rows: [], next: none(), fetchedAtMs: 100_000 }), { logger: silentLogger, now: () => 100_000 });
-  const result = await collection(scope); assert.equal(result.kind, "ok");
+  const result = await collection({ scope }); assert.equal(result.kind, "ok");
   const { createAssetLoadService } = await import("../../../backend/src/assets/load.ts");
   const loaded = await createAssetLoadService(collection, () => 100_000)({ kind: "initial", query: { view: "discover", scope, filters: { search: "", sources: ["fusion"] }, sort: "name" } });
   assert.equal(loaded.status, 200);
@@ -494,9 +494,9 @@ test("failed refresh retains stale provider observations and expires the bounded
     if (failed) return err({ source, code: "SOURCE_UNAVAILABLE", retryAtMs: none() });
     return ok({ rows: source === "clanker" ? [launchCandidate(1)] : [], next: none(), fetchedAtMs: time });
   }, { logger: silentLogger, now: () => time });
-  const first = await collection(scope); assert.equal(first.kind, "ok");
+  const first = await collection({ scope }); assert.equal(first.kind, "ok");
   failed = true; time += 31_000;
-  const fallback = await collection(scope); assert.equal(fallback.kind, "ok");
+  const fallback = await collection({ scope }); assert.equal(fallback.kind, "ok");
   if (first.kind === "ok" && fallback.kind === "ok") {
     const before = first.value.rows[0].valuation.primary, after = fallback.value.rows[0].valuation.primary;
     assert.equal(after.status, "stale");
@@ -507,7 +507,7 @@ test("failed refresh retains stale provider observations and expires the bounded
     assert.equal(fallback.value.sources.find(source => source.source === "clanker")?.enumeration, "partial");
   }
   time += 300_000;
-  const expired = await collection(scope); assert.equal(expired.kind, "ok");
+  const expired = await collection({ scope }); assert.equal(expired.kind, "ok");
   if (expired.kind === "ok") assert.equal(expired.value.rows.length, 0);
 });
 
@@ -517,11 +517,11 @@ test("cache hits validate canonical Fusion blocks and rebuild without orphaned o
     fusion: async () => { reads++; return replaced ? err({ code: "BLOCK_REPLACED" }) : ok({ rows: [fusion([10n])], execution, enumeration: "complete", fetchedAtMs: 100_000 }); },
     validateFusion: async value => { checks++; assert.equal(value.rows.length, 1); return !replaced; },
   }], async source => ok({ rows: source === "clanker" ? [launchCandidate(2)] : [], next: none(), fetchedAtMs: 100_000 }), { logger: silentLogger, now: () => 100_000 });
-  assert.equal((await collection(scope)).kind, "ok");
-  assert.equal((await collection(scope)).kind, "ok");
+  assert.equal((await collection({ scope })).kind, "ok");
+  assert.equal((await collection({ scope })).kind, "ok");
   assert.equal(reads, 1); assert.equal(checks, 1);
   replaced = true;
-  const rebuilt = await collection(scope); assert.equal(rebuilt.kind, "ok");
+  const rebuilt = await collection({ scope }); assert.equal(rebuilt.kind, "ok");
   assert.equal(reads, 2); assert.equal(checks, 2);
   if (rebuilt.kind === "ok") {
     assert.equal(rebuilt.value.rows[0].classification, "token");
@@ -536,9 +536,9 @@ test("Fusion refresh fallback requires canonical validation and keeps original b
     fusion: async () => failed ? err({ code: "RPC_UNAVAILABLE" }) : ok({ rows: [fusion([10n])], execution, enumeration: "complete", fetchedAtMs: 100_000 }),
     validateFusion: async () => valid,
   }], async () => ok({ rows: [], next: none(), fetchedAtMs: time }), { logger: silentLogger, now: () => time });
-  const original = await collection(scope); assert.equal(original.kind, "ok");
+  const original = await collection({ scope }); assert.equal(original.kind, "ok");
   failed = true; time += 31_000;
-  const retained = await collection(scope); assert.equal(retained.kind, "ok");
+  const retained = await collection({ scope }); assert.equal(retained.kind, "ok");
   if (retained.kind === "ok" && original.kind === "ok") {
     const before = original.value.rows[0].valuation.primary, after = retained.value.rows[0].valuation.primary;
     assert.equal(after.status, "stale");
@@ -546,7 +546,7 @@ test("Fusion refresh fallback requires canonical validation and keeps original b
     assert.equal(retained.value.sources.find(source => source.source === "fusion")?.status, "stale");
   }
   valid = false;
-  const rejected = await collection(scope); assert.equal(rejected.kind, "ok");
+  const rejected = await collection({ scope }); assert.equal(rejected.kind, "ok");
   if (rejected.kind === "ok") assert.equal(rejected.value.rows.length, 0);
 });
 
@@ -563,7 +563,7 @@ test("collection retains Clanker provider order independently of normalized iden
   const second = makeCandidate(address);
   const read: ProviderRead = async source => ok({ rows: source === "clanker" ? [first, second, first] : [], next: none(), fetchedAtMs: 100_000 });
   const load = createAssetCollection([{ ...scope, execution, fusion: async () => ok({ rows: [], execution, enumeration: "complete", fetchedAtMs: 100_000 }) }], read, { logger: silentLogger, now: () => 100_000 });
-  const result = await load(scope);
+  const result = await load({ scope });
   if (result.kind !== "ok") assert.fail();
   assert.deepEqual(result.value.clankerRanking, [first.row.identity.address.toLowerCase(), second.row.identity.address.toLowerCase()]);
 });

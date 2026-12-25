@@ -123,7 +123,7 @@ test("All interleaves unique owners, uses ranked observations and preserves appr
     context: { source: "clanker", fetchedAtMs: 10, measuredAtMs: none(), block: none(), derivation: { kind: "reported" } } };
   const source = collection([local(99, "fusion"), local(98, "stocks"), observed, local(100, "clanker"), local(101, "clanker")]);
   source.approvedClankerAddresses = [address(101)];
-  const read: CollectionRead = async (_scope, requested) => ok({ ...source, rows: source.rows.filter(row =>
+  const read: CollectionRead = async ({ sources: requested }) => ok({ ...source, rows: source.rows.filter(row =>
     !requested || row.provenance.some(s => requested.includes(s))) });
   const service = createAssetLoadServiceV2(read, { logger: silentLogger, index: db.reader });
   const body = await load(service, { version: 2, kind: "bootstrap", scope });
@@ -174,7 +174,7 @@ test("indexed lookup works during outages and failed continuations can retry wit
   success(db.record(Array.from({ length: 60 }, (_, i) => launch(i + 1))));
   const source = collection();
   source.sources = source.sources.map(item => ({ ...item, status: "unavailable", reason: some("upstream-failure") }));
-  const read: CollectionRead = async (_scope, _sources, _addresses, allowMissing) => allowMissing ? ok(source)
+  const read: CollectionRead = async ({ allowMissingClanker }) => allowMissingClanker ? ok(source)
     : err({ code: "ASSETS_UNAVAILABLE", sources: source.sources });
   let offline = false;
   const reader: ClankerReader = { ...db.reader, search(query) {

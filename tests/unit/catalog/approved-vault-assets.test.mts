@@ -91,7 +91,7 @@ test("v5 vault discovery fills a Clanker gap without altering provider observati
 
 test("v5 exact lookup checks only the requested approved identity and never fabricates market data", async () => {
   const { collection, checked } = catalog(async () => ok({ rows: [], next: none(), fetchedAtMs: now }));
-  const result = await collection(scope, ["clanker"], [extra.replace("ab", "AB"), toBeHex(999, 20)]);
+  const result = await collection({ scope, sources: ["clanker"], addresses: [extra.replace("ab", "AB"), toBeHex(999, 20)] });
   assert.equal(result.kind, "ok");
   assert.deepEqual(checked, [extra]);
   assert.equal(result.value.rows.length, 1);

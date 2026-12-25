@@ -93,7 +93,7 @@ function observationFixture(delayExternal = false) {
     })) };
   let current = initial, revision = 0;
   const pending = Promise.withResolvers<void>();
-  const create = () => createAssetLoadServiceV2(async (_scope, sources) => {
+  const create = () => createAssetLoadServiceV2(async ({ sources }) => {
     if (delayExternal && sources?.includes("clanker")) { await pending.promise; return ok(initial); }
     return ok(current);
   }, { logger: silentLogger, now: () => 1000, budgets: { readinessMs: 1, deadlineMs: 5000 } });

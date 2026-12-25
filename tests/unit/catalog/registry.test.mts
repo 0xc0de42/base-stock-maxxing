@@ -217,17 +217,17 @@ test("a previously blocked provider never delays the independent five-second reg
     if (source === "clanker") await gate.promise;
     return ok({ rows: [], next: none(), fetchedAtMs: time });
   }, { logger: silentLogger, now: () => time });
-  const all = load(scope);
+  const all = load({ scope });
   try {
-    const independent = await Promise.race([load(scope, ["fusion"]), new Promise<null>(resolve => setTimeout(() => resolve(null), 250))]);
+    const independent = await Promise.race([load({ scope, sources: ["fusion"] }), new Promise<null>(resolve => setTimeout(() => resolve(null), 250))]);
     assert.equal(independent?.kind, "ok");
     time += 5_000;
-    await load(scope, ["fusion"]);
+    await load({ scope, sources: ["fusion"] });
     assert.equal(registryReads, 2);
     assert.equal(reads, 2);
   } finally { gate.resolve(); }
   assert.equal((await all).kind, "ok");
-  assert.equal((await load(scope, ["clanker"])).kind, "ok");
+  assert.equal((await load({ scope, sources: ["clanker"] })).kind, "ok");
   assert.equal(reads, 2);
 });
 
@@ -267,7 +267,7 @@ test("exact lookup uses the provider address search and retains only scoped V0/V
       calls.push(query.search);
       return ok({ rows: [candidate(query.search), candidate(factory)], next: none(), fetchedAtMs: 20 });
     }, { logger: silentLogger, now: () => 20 });
-  const result = await read(scope, ["clanker"], requested);
+  const result = await read({ scope, sources: ["clanker"], addresses: requested });
   assert.equal(result.kind, "ok");
   assert.deepEqual(calls, requested);
   assert.deepEqual(result.value.rows.map(r => r.identity.address.toLowerCase()), requested);
@@ -282,11 +282,11 @@ test("cached source observations become stale at their original deadline without
   assert.equal(candidate.kind, "ok");
   const read = createAssetCollection([{ ...scope, execution, fusion: async () => ok({ rows: [], execution, enumeration: "complete", fetchedAtMs: time }) }],
     async () => { calls++; return ok({ rows: [candidate.value], next: none(), fetchedAtMs: 1_000 }); }, { logger: silentLogger, now: () => time });
-  const initial = await read(scope, ["clanker"]);
+  const initial = await read({ scope, sources: ["clanker"] });
   assert.equal(initial.kind, "ok");
   assert.equal(initial.value.rows[0].valuation.primary.status, "available");
   time = 62_000;
-  const later = await read(scope, ["clanker"]);
+  const later = await read({ scope, sources: ["clanker"] });
   assert.equal(later.kind, "ok");
   const price = later.value.rows[0].valuation.primary;
   assert.equal(price.status, "stale");
@@ -402,13 +402,13 @@ test("queued origin checks share one probe and start the freshness window on suc
     await gate.promise;
     return some({ chainId: 31337n, number: 1, hash: topic });
   }, execution => async () => ok({ dataRevision: "fresh", rows: [], sources: [], createdAtMs: time, execution }), { logger: silentLogger, now: () => time });
-  const requests = [read(scope, ["fusion"]), read(scope, ["stocks"])];
+  const requests = [read({ scope, sources: ["fusion"] }), read({ scope, sources: ["stocks"] })];
   time = 7_000;
   gate.resolve();
   for (const result of await Promise.all(requests)) assert.equal(result.kind, "ok");
   assert.equal(polls, 1);
   time = 12_000;
-  assert.equal((await read(scope)).kind, "ok");
+  assert.equal((await read({ scope })).kind, "ok");
   assert.equal(polls, 2);
 });
 
@@ -424,20 +424,20 @@ test("failed origin checks block every source until reverified and reuse only th
       return ok({ dataRevision, rows: [], sources: [], createdAtMs: time, execution });
     };
   }, { logger: silentLogger, now: () => time });
-  assert.equal((await read(scope)).kind, "ok");
+  assert.equal((await read({ scope })).kind, "ok");
   time = 5_000;
   hash = undefined;
-  const unavailable = await read(scope);
+  const unavailable = await read({ scope });
   assert.equal(unavailable.kind, "error");
   assert.equal(unavailable.error.code, "ASSETS_UNAVAILABLE");
   assert.equal(published, 1);
   hash = topic;
-  const recovered = await read(scope);
+  const recovered = await read({ scope });
   assert.equal(recovered.kind, "ok");
   assert.equal(recovered.value.dataRevision, "1");
   time = 10_000;
   hash = toBeHex(2, 32);
-  const replaced = await read(scope);
+  const replaced = await read({ scope });
   assert.equal(replaced.kind, "ok");
   assert.equal(replaced.value.dataRevision, "2");
 });
@@ -447,7 +447,7 @@ test("an origin check that throws logs its cause and publishes nothing", async (
   const { logger, lines } = recordedLog();
   const read = forkScopedCollection({ chainId: 31337, deploymentBlock: 1, deploymentId: factory, originTimeoutMs: 15_000 },
     async () => { throw new Error("origin read failed"); }, () => assert.fail("no fork was verified"), { logger });
-  const result = await read(scope, ["fusion"]);
+  const result = await read({ scope, sources: ["fusion"] });
   assert.equal(result.kind, "error");
   assert.equal(result.error.code, "ASSETS_UNAVAILABLE");
   assert.deepEqual(lines.map(causes), [["warn", "catalog.origin.failed", "origin read failed"]]);
@@ -459,7 +459,7 @@ test("a source that rejects is unavailable, logs its cause and leaves the other 
     approvedClanker: async () => { throw new Error("approved read failed"); },
     fusion: async () => { throw new Error("registry defect"); },
   }], async () => ok({ rows: [], next: none(), fetchedAtMs: 20 }), { logger, now: () => 20 });
-  const all = await read(scope);
+  const all = await read({ scope });
   assert.equal(all.kind, "ok");
   assert.deepEqual(Object.fromEntries(all.value.sources.map(entry => [entry.source, entry.status])),
     { clanker: "healthy", fusion: "unavailable", stocks: "healthy" });
@@ -474,7 +474,7 @@ test("a provider that rejects makes an exact lookup unavailable and logs its cau
   const { logger, lines } = recordedLog();
   const read = createAssetCollection([{ ...scope, execution, fusion: async () => err({ code: "RPC_UNAVAILABLE" }) }],
     async () => { throw new Error("provider defect"); }, { logger, now: () => 20 });
-  const result = await read(scope, ["clanker"], [toBeHex(1, 20)]);
+  const result = await read({ scope, sources: ["clanker"], addresses: [toBeHex(1, 20)] });
   assert.equal(result.kind, "error");
   assert.equal(result.error.code, "ASSETS_UNAVAILABLE");
   assert.deepEqual(lines.map(causes), [["error", "catalog.source.failed", "provider defect"]]);
@@ -489,7 +489,7 @@ test("a provider row that fails normalization is counted and logged once per rea
   const { logger, lines } = recordedLog();
   const read = createAssetCollection([{ ...scope, execution, fusion: async () => err({ code: "RPC_UNAVAILABLE" }) }],
     async () => ok({ rows: [broken, candidate.value, broken], next: none(), fetchedAtMs: 20 }), { logger, now: () => 20 });
-  const result = await read(scope, ["clanker"]);
+  const result = await read({ scope, sources: ["clanker"] });
   assert.equal(result.kind, "ok");
   assert.equal(result.value.rows.length, 1);
   assert.deepEqual(result.value.sources[0].reason, some("invalid-data"));
@@ -522,7 +522,7 @@ test("a warm registry read that rejects logs its cause and the job reschedules",
     if (++reads === 2) throw new Error("warm read failed");
     return err({ code: "UNSUPPORTED_DEPLOYMENT" });
   }, factory, { logger, now: () => time });
-  await read(scope, ["fusion"]);
+  await read({ scope, sources: ["fusion"] });
   for (const expected of [2, 3]) {
     time += 5_000;
     t.mock.timers.tick(5_000);
@@ -542,7 +542,7 @@ test("a long provider-only read rechecks fork origin before publishing without a
     hash = toBeHex(2, 32);
     return ok({ dataRevision: "old", rows: [], sources: [], createdAtMs: 0, execution });
   }, { logger: silentLogger, now: () => time });
-  const result = await read(scope, ["stocks"]);
+  const result = await read({ scope, sources: ["stocks"] });
   assert.equal(polls, 2);
   assert.deepEqual(result, { kind: "error", error: { code: "STALE_CURSOR" } });
 });
@@ -557,10 +557,10 @@ test("recent registration refresh cannot extend an old valuation through a subse
     fusion: async () => unavailable ? { kind: "error", error: { code: "RPC_UNAVAILABLE" } }
       : ok({ rows: [row], execution, enumeration: "complete", fetchedAtMs: time }),
   }], async () => ok({ rows: [], next: none(), fetchedAtMs: time }), { logger: silentLogger, now: () => time });
-  await read(scope, ["fusion"]);
+  await read({ scope, sources: ["fusion"] });
   time = 305_000;
   unavailable = true;
-  const fallback = await read(scope, ["fusion"]);
+  const fallback = await read({ scope, sources: ["fusion"] });
   assert.equal(fallback.kind, "ok");
   assert.equal(fallback.value.rows.length, 1);
   assert.equal(fallback.value.rows[0].valuation.primary.status, "unavailable");
@@ -590,11 +590,11 @@ test("a new registry head bypasses a canonical cache and queues the new share ah
     validateFusion: async (value, requireHead) => !requireHead || value.checkpoint?.number === height,
   }], async () => ok({ rows: [], next: none(), fetchedAtMs: 10_000 }), { logger: silentLogger, now: () => 10_000 });
   try {
-    const initial = await read(scope, ["fusion"]);
+    const initial = await read({ scope, sources: ["fusion"] });
     assert.equal(initial.kind, "ok");
     height++;
     const visible = [toBeHex(1, 20)];
-    const cached = await read(scope, ["fusion"], undefined, false, { visible });
+    const cached = await read({ scope, sources: ["fusion"], allowMissingClanker: false, registry: { visible } });
     assert.equal(cached.kind === "ok" && cached.value.rows.length, 1);
     const { createAssetLoadServiceV2 } = await import("../../../backend/src/assets/loadV2.js");
     const load = createAssetLoadServiceV2(read, { logger: silentLogger });
@@ -605,7 +605,7 @@ test("a new registry head bypasses a canonical cache and queues the new share ah
     gate.resolve();
     await new Promise<void>(resolve => setImmediate(resolve));
     assert.deepEqual(priorities[1], [toBeHex(2, 20), ...visible]);
-    await read(scope, ["fusion"], undefined, false, { requireHead: true });
+    await read({ scope, sources: ["fusion"], allowMissingClanker: false, registry: { requireHead: true } });
     assert.equal(priorities.length, 2);
     height++;
     const lookup = await load({ version: 2, kind: "lookup", scope, addresses: [toBeHex(height, 20)] });

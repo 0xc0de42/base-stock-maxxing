@@ -254,7 +254,7 @@ test("incomplete, downgraded and nonlocal V6 manifests never select the V5 fallb
     const config = backendSettings({ FUSION_DEPLOYMENT_FILE: main, RPC_URL: endpoint, FUSION_LOCAL_ROUTE_REGISTRATION: "1" });
     const read = createConfiguredCollection(config, basePin, silentLogger);
     for (const { contracts } of [strategy, vault]) {
-      assert.deepEqual(await read({ chainId: 8453, deploymentId: contracts.factory }, ["fusion"]), {
+      assert.deepEqual(await read({ scope: { chainId: 8453, deploymentId: contracts.factory }, sources: ["fusion"] }), {
         kind: "error", error: { code: "UNSUPPORTED_DEPLOYMENT" },
       });
     }

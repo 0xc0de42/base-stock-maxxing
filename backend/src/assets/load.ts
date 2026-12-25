@@ -173,7 +173,12 @@ export async function readAssetView(
   if (trending && !isTrendingPickerQuery(query)) return err({ code: "UNSUPPORTED_SORT" });
   const picker = query.view === "picker" && query.filters.sources.includes("clanker");
   let index = picker && !trending ? reader : undefined;
-  const collection = await read(query.scope, query.filters.sources, undefined, !!index, registry);
+  const collection = await read({
+    scope: query.scope,
+    sources: query.filters.sources,
+    allowMissingClanker: !!index,
+    registry,
+  });
   if (collection.kind === "error") return collection;
   let data: CheckedCollection = collection.value;
   if (picker && (data.requiresRouteProbe || (reader && data.execution.kind === "fork"))) {
@@ -279,7 +284,7 @@ export function createAssetLoadService(read: CollectionRead, now: () => number =
         : failure({ code: "STALE_CURSOR" });
     }
     const view = await readAssetView(
-      (scope) => read(scope),
+      ({ scope }) => read({ scope }),
       request.query,
       reader?.eligibleRoutes ? reader : undefined,
     );

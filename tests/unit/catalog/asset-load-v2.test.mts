@@ -165,7 +165,7 @@ test("v2 hydrates delayed sources once, preserving healthy destinations and scop
   const slow = Promise.withResolvers<Awaited<ReturnType<CollectionRead>>>();
   const calls: string[] = [];
   let time = 100;
-  const service = createAssetLoadServiceV2(async (_scope, sources) => {
+  const service = createAssetLoadServiceV2(async ({ sources }) => {
     calls.push(String(sources));
     if (sources?.includes("clanker")) return slow.promise;
     if (sources?.includes("stocks")) return err({ code: "ASSETS_UNAVAILABLE", sources: [{ ...health("stocks"), status: "unavailable" }] });
@@ -481,7 +481,7 @@ test("v2 bounded watch updates survive missed revisions and preserve ordered sna
 test("v2 lookup limits requested identities through the POST handler and same-origin proxy", async () => {
   const records = data([row(1), row(2), row(3)]);
   const hints = [1, 2].map(i => ({ token: address(i), factory: address(900), txHash: "0x" + "a".repeat(64) }));
-  const read: CollectionRead = async (_scope, _sources, addresses) => {
+  const read: CollectionRead = async ({ addresses }) => {
     assert.deepEqual(addresses, [address(3), address(1), address(4)]);
     return ok({ ...records, launchHints: hints });
   };
@@ -557,7 +557,7 @@ test("v2 binds empty snapshots and revision checks to their execution context", 
 
 test("real Node listener and Next proxy preserve both versions, bounded continuation and endpoint isolation", async () => {
   let time = 100;
-  const read: CollectionRead = async requested => requested.deploymentId === scope.deploymentId && requested.chainId === scope.chainId
+  const read: CollectionRead = async ({ scope: requested }) => requested.deploymentId === scope.deploymentId && requested.chainId === scope.chainId
     ? ok(data(Array.from({ length: 251 }, (_, i) => row(i)))) : err({ code: "UNSUPPORTED_DEPLOYMENT" });
   const current = createAssetLoadServiceV2(read, { logger: silentLogger, now: () => time });
   const handler = createAssetLoadHandler({ mode: "load", v1: createAssetLoadService(read, () => time), v2: current });
@@ -615,7 +615,7 @@ test("real Node listener and Next proxy preserve both versions, bounded continua
 
 test("a destination completing during eligibility checks retains a usable hydration token", async () => {
   const delayed = Promise.withResolvers<Awaited<ReturnType<CollectionRead>>>();
-  const service = createAssetLoadServiceV2(async (_scope, sources) => {
+  const service = createAssetLoadServiceV2(async ({ sources }) => {
     if (sources?.includes("clanker")) return delayed.promise;
     return ok({
       ...data([row(1, "fusion")]),

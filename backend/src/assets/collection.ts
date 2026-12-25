@@ -51,13 +51,17 @@ export interface RegistryRequest {
   requireHead?: boolean;
   visible?: readonly string[];
 }
-export type CollectionRead = (
-  scope: AssetLoadQuery["scope"],
-  sources?: AssetSource[],
-  addresses?: string[],
-  allowMissingClanker?: boolean,
-  registry?: RegistryRequest,
-) => Promise<Result<AssetCollection, AssetLoadError>>;
+interface CollectionRequest {
+  scope: AssetLoadQuery["scope"];
+  /** Every source when absent. */
+  sources?: AssetSource[];
+  /** Return only these tokens, in this order. */
+  addresses?: string[];
+  /** Answer even when every source is unavailable, as long as Clanker was requested. */
+  allowMissingClanker?: boolean;
+  registry?: RegistryRequest;
+}
+export type CollectionRead = (request: CollectionRequest) => Promise<Result<AssetCollection, AssetLoadError>>;
 const COLLECTION_TTL_MS = 30_000;
 export const REGISTRY_TTL_MS = 5_000;
 const SOURCE_STALE_RETENTION_MS = 300_000;
@@ -310,7 +314,7 @@ export function createAssetCollection(
     return operation;
   }
 
-  return async (scope, requested = all, addresses, allowMissingClanker = false, registry) => {
+  return async ({ scope, sources: requested = all, addresses, allowMissingClanker = false, registry }) => {
     const deployment = deployments.find((d) => d.deploymentId === scope.deploymentId && d.chainId === scope.chainId);
     if (!deployment) return err({ code: "UNSUPPORTED_DEPLOYMENT" });
     const selected = all.filter((source) => requested.includes(source));

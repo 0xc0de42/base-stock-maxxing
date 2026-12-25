@@ -14,7 +14,7 @@ const address = (index: number) => "0x" + index.toString(16).padStart(40, "0");
 /** The real v2 service over a controlled Clanker source, addressed the way the mint script reaches the preview. */
 function preview(tokens: number[], status: "healthy" | "stale" = "healthy") {
   const execution = { kind: "source-chain" } as const;
-  const service = createAssetLoadServiceV2(async (scope, requested = []) => {
+  const service = createAssetLoadServiceV2(async ({ scope, sources: requested = [] }) => {
     assert.deepEqual(requested, ["clanker"]);
     assert.equal(scope.deploymentId, factory.toLowerCase());
     return ok({ execution, dataRevision: "ranked", createdAtMs: Date.now(), clankerRanking: tokens.map(address),

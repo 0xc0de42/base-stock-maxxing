@@ -228,7 +228,7 @@ test("subscriptions share one bootstrap, cache inactive tabs and only replenish 
   source.sources.push({ ...source.sources[0], source: "fusion" });
   let release: (() => void) | undefined;
   const blocked = new Promise<void>(resolve => { release = resolve; });
-  const delayed = createAssetLoadServiceV2(async (_scope, sources) => {
+  const delayed = createAssetLoadServiceV2(async ({ sources }) => {
     if (sources?.includes("clanker")) await blocked;
     return ok(source);
   }, { logger: silentLogger, budgets: { readinessMs: 1, deadlineMs: 5_000 } });

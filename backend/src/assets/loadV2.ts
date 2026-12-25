@@ -92,7 +92,9 @@ export function createAssetLoadServiceV2(
   const snapshots = createSnapshotStore(now);
   const jobs = new Map<string, BootstrapJob>();
   const inFlight = new Map<string, ReturnType<CollectionRead>>();
-  const collect: CollectionRead = (scope, sources, addresses, allowMissingClanker, registry) => {
+  const collect: CollectionRead = (request) => {
+    const { scope, sources, addresses, allowMissingClanker, registry } = request;
+    // Listed one by one, so the key doesn't depend on the order a caller writes the fields in.
     const key = JSON.stringify([scope, sources, addresses, allowMissingClanker, registry]);
     const running = inFlight.get(key);
     if (running) return running;
@@ -100,7 +102,7 @@ export function createAssetLoadServiceV2(
     if (inFlight.size >= 64) return Promise.resolve(fallback);
     const work = withinTimeout(
       Promise.resolve()
-        .then(() => read(scope, sources, addresses, allowMissingClanker, registry))
+        .then(() => read(request))
         .catch((error: unknown) => {
           // The collection returns its expected failures, so one that rejects has a defect.
           logger.error("catalog.collection.failed", { error });
@@ -233,7 +235,12 @@ export function createAssetLoadServiceV2(
     }
     if (request.kind === "lookup") {
       // A just-mined vault can be absent from a still-canonical cached registry.
-      const read = await collect(request.scope, undefined, request.addresses, !!index, { requireHead: true });
+      const read = await collect({
+        scope: request.scope,
+        addresses: request.addresses,
+        allowMissingClanker: !!index,
+        registry: { requireHead: true },
+      });
       if (read.kind === "error") return failure(read.error);
       const collection =
         read.value.requiresRouteProbe || (index && read.value.execution.kind === "fork")

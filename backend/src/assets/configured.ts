@@ -77,12 +77,13 @@ export function forkScopedCollection(
       probe = undefined;
     }));
   }
-  return async (scope, sources, addresses, allowMissingClanker, registry) => {
+  return async (request) => {
+    const { scope, sources } = request;
     if (scope.chainId !== BASE_CHAIN_ID || scope.deploymentId !== deployment.deploymentId)
       return err({ code: "UNSUPPORTED_DEPLOYMENT" });
     const instance = await ensureCurrent();
     if (!instance) return err(assetsUnavailable(sources ?? ["fusion", "clanker", "stocks"]));
-    const result = await instance.read(scope, sources, addresses, allowMissingClanker, registry);
+    const result = await instance.read(request);
     return instance === (await ensureCurrent()) ? result : err({ code: "STALE_CURSOR" });
   };
 }
@@ -105,7 +106,7 @@ export function activeRegistry(
         scheduled = false;
         return;
       }
-      void read(scope, ["fusion"])
+      void read({ scope, sources: ["fusion"] })
         .catch((error: unknown) => {
           logger.error("catalog.registry.warm.failed", { error });
         })
@@ -116,7 +117,8 @@ export function activeRegistry(
     }, REGISTRY_TTL_MS);
     timer.unref();
   }
-  return (requested, sources, addresses, allowMissingClanker, registry) => {
+  return (request) => {
+    const { scope: requested, sources } = request;
     if (
       requested.chainId === scope.chainId &&
       requested.deploymentId === deploymentId &&
@@ -125,7 +127,7 @@ export function activeRegistry(
       activeUntil = now() + 30_000;
       schedule();
     }
-    return read(requested, sources, addresses, allowMissingClanker, registry);
+    return read(request);
   };
 }
 
@@ -284,7 +286,8 @@ function configuredReader(
 export function createConfiguredCollection(config: BackendEnv, pin: BasePin, logger: Logger): CollectionRead {
   let initialize: ReturnType<typeof loadReadDeployments> | undefined;
   const readers = new Map<string, CollectionRead>();
-  return async (scope, sources, addresses, allowMissingClanker, registry) => {
+  return async (request) => {
+    const { scope } = request;
     if (scope.chainId !== BASE_CHAIN_ID) return err({ code: "UNSUPPORTED_DEPLOYMENT" });
     let read = readers.get(scope.deploymentId);
     if (!read) {
@@ -305,6 +308,6 @@ export function createConfiguredCollection(config: BackendEnv, pin: BasePin, log
         configuredReader(active, { config, pin, logger }, primary?.executionVersion === 6 ? primary : undefined);
       readers.set(scope.deploymentId, read);
     }
-    return read(scope, sources, addresses, allowMissingClanker, registry);
+    return read(request);
   };
 }
