@@ -172,15 +172,16 @@ test("a slower registry refresh cannot erase a newer Markets checkpoint", async 
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const file = join(dir, "history.sqlite");
   const source = { block: async (n: number) => header(n), logs: async () => [] };
-  const slow = await readWindows(file, "scope", 1, header(2), {
+  const scan = { file, key: "scope", start: 1, sampled: [] };
+  const slow = await readWindows({
     ...source,
     logs: async () => {
-      const fresh = await readWindows(file, "scope", 1, header(3), source, []);
+      const fresh = await readWindows(source, { ...scan, head: header(3) });
       assert.equal(fresh.kind, "ok");
       return [];
     },
-  }, []);
+  }, { ...scan, head: header(2) });
   assert.deepEqual(slow, { kind: "error", error: { code: "HEAD_CHANGED" } });
-  const resumed = await readWindows(file, "scope", 1, header(3), { ...source, logs: async () => null }, []);
+  const resumed = await readWindows({ ...source, logs: async () => null }, { ...scan, head: header(3) });
   assert.equal(resumed.kind, "ok");
 });

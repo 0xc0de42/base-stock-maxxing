@@ -104,7 +104,7 @@ export async function collectHistory(
           : none(),
     });
   }
-  const scan = await readWindows(file, key, start, head, source, marks);
+  const scan = await readWindows(source, { file, key, start, head, sampled: marks });
   if (scan.kind === "error") {
     if (scan.error.code === "HISTORY_UNAVAILABLE") logger.warn("catalog.history.failed", { error: scan.error.cause });
     return collection;

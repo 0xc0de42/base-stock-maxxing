@@ -139,7 +139,7 @@ test("fixture V6 preview admission requires funded round trip, owning factory an
   assert.ok(checkpoint);
   const leaf = rows.find(r => r.identity.address === child);
   assert.ok(leaf);
-  const probe = () => probeChild(leaf,manifest,provider,checkpoint,1,AbortSignal.timeout(1000));
+  const probe = () => probeChild(leaf,{ manifest,provider,block:checkpoint,count:1,signal:AbortSignal.timeout(1000) });
   assert.deepEqual(await probe(),ok("eligible"));
   state.funded = false;
   assert.deepEqual(await probe(),ok("unavailable"));

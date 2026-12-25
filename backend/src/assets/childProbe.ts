@@ -32,14 +32,19 @@ interface ProbeFailure {
   cause: unknown;
 }
 
+/** Where to try the child, and how many children share the budget. */
+interface Probe {
+  manifest: StrategyDeployment;
+  provider: JsonRpcProvider;
+  block: BlockRef;
+  count: number;
+  signal: AbortSignal;
+}
+
 /** Discarded launch, deposit and sale in one eth_call. Never register routes during discovery. */
 export async function probeChild(
   row: AssetRow,
-  manifest: StrategyDeployment,
-  provider: JsonRpcProvider,
-  block: BlockRef,
-  count: number,
-  signal: AbortSignal,
+  { manifest, provider, block, count, signal }: Probe,
 ): Promise<Result<Admission, ProbeFailure>> {
   const ext = row.extension;
   if (

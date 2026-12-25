@@ -41,15 +41,21 @@ type HistoryError =
 type HistoryRead = Result<HistoryWindow[], HistoryError>;
 const invalid = err({ code: "HISTORY_INVALID" as const });
 
+/** The blocks to cover, the marks sampled at the head, and the file and key that keep both. */
+interface HistoryScan {
+  file: string;
+  key: string;
+  start: number;
+  head: BlockRef;
+  sampled: Mark[];
+}
+
 /** The final hash commits its complete ancestry. Rewind whole windows until a verified ancestor survives. */
 export async function readWindows(
-  file: string,
-  key: string,
-  start: number,
-  head: BlockRef,
   source: HistorySource,
-  marks: Mark[],
+  { file, key, start, head, sampled }: HistoryScan,
 ): Promise<HistoryRead> {
+  let marks = sampled;
   try {
     const db = new DatabaseSync(file);
     try {

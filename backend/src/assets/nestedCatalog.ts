@@ -189,7 +189,7 @@ export function createNestedCatalogService(
               const count = selected.size + (selected.has(key(row)) ? 0 : 1);
               const probeKey = count + ":" + key(row);
               const saved = probes.get(probeKey);
-              const probed = saved ? ok(saved) : await probeChild(row, manifest, provider, block, count, signal);
+              const probed = saved ? ok(saved) : await probeChild(row, { manifest, provider, block, count, signal });
               if (probed.kind === "error") unread.push({ vault: key(row), error: probed.error.cause });
               const result = probed.kind === "ok" ? probed.value : "unknown";
               if (result !== "unknown" && probes.size < 20000) probes.set(probeKey, result);
