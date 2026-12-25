@@ -1,7 +1,7 @@
 "use client";
 import type { ReactNode } from "react";
 import { Alert, Button, Input, StatusBadge } from "@/src/ui";
-import { ANVIL_CHAIN_ID, BASE_CHAIN_ID } from "../../config/constants";
+import { ANVIL_CHAIN_ID, BASE_CHAIN_ID, BLOCK_EXPLORER_URL } from "../../config/constants";
 import { Amount } from "../ui/Amount";
 import type { LiveSnapshot, PreparedAction, Progress, TokenMeta } from "./types";
 
@@ -98,7 +98,7 @@ function ExplorerLink({ chainId, hash, children }: { chainId: number; hash: stri
   return chainId === BASE_CHAIN_ID ? (
     <a
       className="break-all text-lime-300 underline underline-offset-4"
-      href={`https://basescan.org/${hash.length === 66 ? "tx" : "address"}/${hash}`}
+      href={`${BLOCK_EXPLORER_URL}/${hash.length === 66 ? "tx" : "address"}/${hash}`}
       target="_blank"
       rel="noreferrer"
     >

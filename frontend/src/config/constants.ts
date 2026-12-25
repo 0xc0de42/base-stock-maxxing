@@ -48,3 +48,28 @@ export const MARKET_STATS_POLL_MS = 10_000;
 export const TRANSACTION_RECOVERY_POLL_MS = 15_000;
 /** The clock behind the ages and countdowns on screen. */
 export const CLOCK_TICK_MS = 1_000;
+
+// Local forks
+/** The disposable fork that runs the strategy contracts. Browser fixtures may use no other. */
+export const STRATEGY_RPC = "http://127.0.0.1:18546";
+
+// External services
+/** Base's block explorer. Callers add `/address/` or `/tx/` and the hash. */
+export const BLOCK_EXPLORER_URL = "https://basescan.org";
+/** A token's page at Clanker. Callers add the token's address. Only for links: the backend alone requests Clanker. */
+export const CLANKER_TOKEN_PAGE_URL = "https://www.clanker.world/clanker/";
+/** The gateway that serves `ipfs://` files. Callers add the content path. */
+export const IPFS_GATEWAY_URL = "https://ipfs.io/ipfs/";
+/** Where the metadata route pins a launch's metadata. */
+export const METADATA_PIN_URL = "https://api.pinata.cloud/pinning/pinJSONToIPFS";
+
+// Launch form
+/** The example in each link field. Visitors see this text. */
+export const LAUNCH_LINK_EXAMPLES = {
+  website: "https://",
+  twitter: "https://x.com/…",
+  telegram: "https://t.me/…",
+  github: "https://github.com/…",
+  youtube: "https://youtube.com/…",
+  debox: "https://debox.pro/…",
+};

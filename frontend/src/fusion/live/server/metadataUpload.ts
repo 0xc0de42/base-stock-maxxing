@@ -1,6 +1,6 @@
 import { getAddress, keccak256, toUtf8Bytes, verifyMessage } from "ethers";
 import type { Option } from "@fusion/catalog-contracts";
-import { METADATA_PIN_TIMEOUT_MS } from "../../../config/constants";
+import { METADATA_PIN_TIMEOUT_MS, METADATA_PIN_URL } from "../../../config/constants";
 import { frontendEnv, metadataToken, type FrontendEnvSource } from "../../../config/env";
 import { loadDeployment, serverSettings } from "./config";
 import { jsonResponse, limitedJson } from "./http";
@@ -62,7 +62,7 @@ export function createMetadataUpload(
         return jsonResponse({ error: "Upload limit reached. Retry later." }, 429);
       used.set(key, now + 600_000);
       lastUpload = now;
-      const response = await fetch("https://api.pinata.cloud/pinning/pinJSONToIPFS", {
+      const response = await fetch(METADATA_PIN_URL, {
         method: "POST",
         headers: { "content-type": "application/json", Authorization: `Bearer ${token.value}` },
         body: JSON.stringify({

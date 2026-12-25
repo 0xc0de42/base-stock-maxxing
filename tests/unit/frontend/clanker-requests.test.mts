@@ -7,6 +7,10 @@ import ts from "typescript";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 const host = /clanker\.world/i;
+/** The one name the address of a token's page may have. Its uses are held to the same rule as the address itself. */
+const pageName = "CLANKER_TOKEN_PAGE_URL";
+const pageUrl = "https://www.clanker.world/clanker/";
+const pageFile = path.normalize("frontend/src/config/constants.ts");
 
 /** A page may offer the visitor a link. Any other use of the address could become a request. */
 function isLink(text: ts.Node): boolean {
@@ -16,19 +20,36 @@ function isLink(text: ts.Node): boolean {
   return ts.isCallExpression(parent) && parent.arguments[0] === text && parent.expression.getText() === "window.open";
 }
 
-/** Code that names clanker.world other than as a link. Comments are not code. */
+/** The declaration of the page's name, with exactly the page's address, in the constants file. */
+function declaresPage(file: string, node: ts.Node): boolean {
+  return path.normalize(file) === pageFile && ts.isVariableDeclaration(node) && node.name.getText() === pageName &&
+    !!node.initializer && ts.isStringLiteral(node.initializer) && node.initializer.text === pageUrl;
+}
+
+/** A use of the page's name that can't become a request: a plain import, or a link. Another name would hide its uses. */
+function allowedPageUse(name: ts.Identifier): boolean {
+  const { parent } = name;
+  if (ts.isImportSpecifier(parent)) return !parent.propertyName;
+  return isLink(ts.isTemplateSpan(parent) ? parent.parent : name);
+}
+
+/** Code that names clanker.world, or the constant that holds it, other than as a link. Comments are not code. */
 function clankerAddresses(file: string, code: string): string[] {
   const source = ts.createSourceFile(file, code, ts.ScriptTarget.Latest, true);
   const found: string[] = [];
+  const report = (node: ts.Node) =>
+    found.push(`${file}:${source.getLineAndCharacterOfPosition(node.getStart()).line + 1}`);
   const visit = (node: ts.Node): void => {
+    if (declaresPage(file, node)) return;
+    if (ts.isIdentifier(node) && node.text === pageName && !allowedPageUse(node)) report(node);
     const whole = ts.isStringLiteralLike(node) || ts.isTemplateExpression(node) || ts.isJsxText(node) ||
       ts.isRegularExpressionLiteral(node);
     if (!whole) {
       ts.forEachChild(node, visit);
       return;
     }
-    if (host.test(node.getText()) && !isLink(node))
-      found.push(`${file}:${source.getLineAndCharacterOfPosition(node.getStart()).line + 1}`);
+    const named = ts.isStringLiteralLike(node) && node.text === pageName;
+    if (named || (host.test(node.getText()) && !isLink(node))) report(node);
     // A link's interpolated values are still code.
     if (ts.isTemplateExpression(node)) node.templateSpans.forEach(span => visit(span.expression));
   };
@@ -65,4 +86,33 @@ test("the scan tells a request from a link, on either side of the frontend", () 
     'window.open(`https://www.clanker.world/clanker/${token}`, "_blank", "noopener,noreferrer");',
     "// Topics from https://www.clanker.world/api/metadata/factories.",
   ]) assert.deepEqual(clankerAddresses("sample.tsx", link), [], link);
+});
+
+test("the scan follows the constant that holds the address of Clanker's token page", () => {
+  for (const request of [
+    "fetch(CLANKER_TOKEN_PAGE_URL)",
+    "fetch(`${CLANKER_TOKEN_PAGE_URL}${token}`)",
+    "const page = `${CLANKER_TOKEN_PAGE_URL}${token}`;",
+    "const page = CLANKER_TOKEN_PAGE_URL;",
+    "const settings = { CLANKER_TOKEN_PAGE_URL };",
+    "fetch(constants.CLANKER_TOKEN_PAGE_URL)",
+    'fetch(constants["CLANKER_TOKEN_PAGE_URL"])',
+    'import { CLANKER_TOKEN_PAGE_URL as page } from "../../config/constants";',
+    'export { CLANKER_TOKEN_PAGE_URL } from "../../config/constants";',
+    "<a href={`https://x.example/${await fetch(CLANKER_TOKEN_PAGE_URL)}`} />",
+  ]) assert.deepEqual(clankerAddresses("sample.tsx", request), ["sample.tsx:1"], request);
+  for (const link of [
+    'import { CLANKER_TOKEN_PAGE_URL } from "../../config/constants";',
+    "<a href={`${CLANKER_TOKEN_PAGE_URL}${token}`}>Open</a>",
+    "const target = { href: `${CLANKER_TOKEN_PAGE_URL}${token}` };",
+    'window.open(`${CLANKER_TOKEN_PAGE_URL}${token}`, "_blank", "noopener,noreferrer");',
+  ]) assert.deepEqual(clankerAddresses("sample.tsx", link), [], link);
+
+  const declaration = `export const CLANKER_TOKEN_PAGE_URL = "${pageUrl}";`;
+  assert.deepEqual(clankerAddresses(pageFile, declaration), []);
+  assert.notDeepEqual(clankerAddresses("sample.tsx", declaration), [], "declared in another file");
+  for (const other of [
+    'export const CLANKER_TOKEN_PAGE_URL = "https://www.clanker.world/api/tokens";',
+    `export const CLANKER_API_URL = "${pageUrl}";`,
+  ]) assert.notDeepEqual(clankerAddresses(pageFile, other), [], other);
 });

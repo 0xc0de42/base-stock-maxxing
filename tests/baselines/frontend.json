@@ -329,6 +329,13 @@
     },
     {
       "file": "clanker-requests.test",
+      "name": "the scan follows the constant that holds the address of Clanker's token page",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "clanker-requests.test",
       "name": "the scan tells a request from a link, on either side of the frontend",
       "nesting": 0,
       "skip": false,

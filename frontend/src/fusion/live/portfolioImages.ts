@@ -1,4 +1,4 @@
-import { ANVIL_CHAIN_ID, TOKEN_METADATA_TIMEOUT_MS } from "../../config/constants";
+import { ANVIL_CHAIN_ID, IPFS_GATEWAY_URL, TOKEN_METADATA_TIMEOUT_MS } from "../../config/constants";
 import type { LiveMarket } from "./types";
 
 const MAX_METADATA_BYTES = 256 * 1024;
@@ -18,7 +18,7 @@ export function portfolioUri(value: unknown): string | undefined {
   if (uri.startsWith("ipfs://")) {
     const path = uri.slice(7).replace(/^ipfs\//, "");
     if (!/^[a-zA-Z0-9]+(?:\/[^?#]*)?$/.test(path)) return;
-    uri = `https://ipfs.io/ipfs/${path}`;
+    uri = `${IPFS_GATEWAY_URL}${path}`;
   }
   try {
     const url = new URL(uri);

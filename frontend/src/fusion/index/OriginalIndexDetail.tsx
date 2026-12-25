@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Interface, type Signer } from "ethers";
 import type { AssetRow } from "@fusion/catalog-contracts";
-import { BASE_CHAIN_ID } from "../../config/constants";
+import { BASE_CHAIN_ID, BLOCK_EXPLORER_URL, CLANKER_TOKEN_PAGE_URL } from "../../config/constants";
 import { rowImage } from "../assetTable/cells";
 import { BackButton } from "../detail/BackButton";
 import { MEGA_BUTTON } from "../create/LaunchFrame";
@@ -249,8 +249,8 @@ export function OriginalIndexDetail({
     const row = assets?.get(address.toLowerCase());
     if (row?.classification === "fusion-portfolio")
       return { href: portfolioPath(address), onOpen: onOpen && (() => onOpen(address)) };
-    if (row?.provenance.includes("clanker")) return { href: `https://www.clanker.world/clanker/${address}` };
-    if (!fork || row?.classification === "stock-token") return { href: `https://basescan.org/address/${address}` };
+    if (row?.provenance.includes("clanker")) return { href: `${CLANKER_TOKEN_PAGE_URL}${address}` };
+    if (!fork || row?.classification === "stock-token") return { href: `${BLOCK_EXPLORER_URL}/address/${address}` };
     return {};
   };
   return (
@@ -274,7 +274,7 @@ export function OriginalIndexDetail({
             <div className="min-w-0">
               <h2 className="text-2xl font-black">{token.symbol}</h2>
               <p>{token.name}</p>
-              <AddressText address={vault} href={fork ? undefined : `https://basescan.org/address/${vault}`} />
+              <AddressText address={vault} href={fork ? undefined : `${BLOCK_EXPLORER_URL}/address/${vault}`} />
             </div>
           </div>
           <div className="text-right">

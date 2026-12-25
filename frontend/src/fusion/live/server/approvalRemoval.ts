@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { isHexString } from "ethers";
 import { baseFork } from "../../../../../packages/fusion-read/src/baseFork";
-import { APPROVAL_PROOF_UPSTREAM_TIMEOUT_MS } from "../../../config/constants";
+import { APPROVAL_PROOF_UPSTREAM_TIMEOUT_MS, STRATEGY_RPC } from "../../../config/constants";
 import { frontendEnv, type FrontendEnv, type FrontendEnvSource, type LocalFrontendEnv } from "../../../config/env";
 import { serviceFetch } from "../../catalog/service";
 import { evidenceName, inspectApproval, validRemoval, validStageRemoval } from "../approvalProof";
@@ -63,7 +63,7 @@ async function localRemoval(hash: string, config: LocalFrontendEnv): Promise<Res
       browserFixture &&
       (config.FUSION_DEPLOYMENT_FILE !== join(directory, "manifest.json") ||
         config.FUSION_BASE_FORK_FILE !== join(directory, "base-pin.json") ||
-        config.RPC_URL !== "http://127.0.0.1:18546")
+        config.RPC_URL !== STRATEGY_RPC)
     )
       return jsonResponse({ code: "WRONG_BROWSER_FIXTURE" }, 409);
     const file = join(directory, evidenceName(hash));

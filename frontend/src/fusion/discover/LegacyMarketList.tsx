@@ -13,7 +13,7 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import { BASE_CHAIN_ID } from "../../config/constants";
+import { BASE_CHAIN_ID, CLANKER_TOKEN_PAGE_URL } from "../../config/constants";
 import { type Address, DAY, low, same } from "../core";
 import { isFeeVault, needsFeeReview } from "../index/vaultFees";
 import { h0Rows, marketMark, type H0Token } from "../live/h0";
@@ -136,7 +136,7 @@ export function LegacyMarketList({
   const filterKey = JSON.stringify(filters);
   const favoriteCount = rows.filter((row) => favs.has(low(row.index.token))).length;
   const openToken = (token: Address) =>
-    window.open(`https://www.clanker.world/clanker/${token}`, "_blank", "noopener,noreferrer");
+    window.open(`${CLANKER_TOKEN_PAGE_URL}${token}`, "_blank", "noopener,noreferrer");
   const owningFactory = (token: Address) => {
     const market = snap.live?.markets.find((row) => same(row.token.address, token));
     return market && (market.factory ?? snap.live?.deployments?.[market.venue]?.factory ?? snap.live?.factory);

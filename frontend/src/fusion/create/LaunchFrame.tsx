@@ -14,6 +14,7 @@ import {
   X,
   Youtube,
 } from "lucide-react";
+import { LAUNCH_LINK_EXAMPLES } from "../../config/constants";
 import { linkBad, type LinkKey } from "../core";
 import type { Ui } from "../shell/context";
 import { Button } from "../ui/Button";
@@ -310,13 +311,13 @@ export function LaunchImageField({
   );
 }
 
-const LINKS: Array<{ key: LinkKey; icon: typeof Globe; placeholder: string }> = [
-  { key: "website", icon: Globe, placeholder: "https://" },
-  { key: "twitter", icon: Twitter, placeholder: "https://x.com/…" },
-  { key: "telegram", icon: Send, placeholder: "https://t.me/…" },
-  { key: "github", icon: Github, placeholder: "https://github.com/…" },
-  { key: "youtube", icon: Youtube, placeholder: "https://youtube.com/…" },
-  { key: "debox", icon: MessageCircle, placeholder: "https://debox.pro/…" },
+const LINKS: Array<{ key: LinkKey; icon: typeof Globe }> = [
+  { key: "website", icon: Globe },
+  { key: "twitter", icon: Twitter },
+  { key: "telegram", icon: Send },
+  { key: "github", icon: Github },
+  { key: "youtube", icon: Youtube },
+  { key: "debox", icon: MessageCircle },
 ];
 
 export function LaunchLinkFields({
@@ -330,7 +331,7 @@ export function LaunchLinkFields({
 }) {
   return (
     <div className="mt-2 grid gap-2 sm:grid-cols-2">
-      {LINKS.map(({ key, icon: Icon, placeholder }) => {
+      {LINKS.map(({ key, icon: Icon }) => {
         const value = values[key] ?? "";
         return (
           <div key={key}>
@@ -349,7 +350,7 @@ export function LaunchLinkFields({
                 type="url"
                 inputMode="url"
                 autoComplete="off"
-                placeholder={`${ui.t(`launch.link.${key}`)} · ${placeholder}`}
+                placeholder={`${ui.t(`launch.link.${key}`)} · ${LAUNCH_LINK_EXAMPLES[key]}`}
                 value={value}
                 onChange={(event: { target: { value: string } }) => onChange(key, event.target.value)}
                 className="h-full min-w-0 flex-1 border-0 bg-transparent pr-3 text-sm text-white outline-none"
