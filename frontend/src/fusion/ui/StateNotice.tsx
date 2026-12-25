@@ -21,8 +21,7 @@ export function StateNotice({
   const Icon = tone === "success" ? Check : tone === "info" ? Clock : X;
   const tones = {
     info: "border-white/20 text-[#D4D4D4]",
-    success:
-      "border-[var(--fusion-accent,#D0FF00)]/60 text-[var(--fusion-accent,#D0FF00)]",
+    success: "border-[var(--fusion-accent,#D0FF00)]/60 text-[var(--fusion-accent,#D0FF00)]",
     warning: cx("border-[#F0B90B]/60", TEXT_WARNING),
     danger: cx("border-[#F6465D]/60", TEXT_DANGER),
   };
@@ -40,9 +39,7 @@ export function StateNotice({
         <Icon aria-hidden="true" className="mt-0.5 h-5 w-5 shrink-0" />
         <div className="min-w-0">
           <p className="text-sm font-bold">{title}</p>
-          {body ? (
-            <p className={cx("mt-0.5 text-sm leading-6", TEXT_MUTED)}>{body}</p>
-          ) : null}
+          {body ? <p className={cx("mt-0.5 text-sm leading-6", TEXT_MUTED)}>{body}</p> : null}
         </div>
       </div>
       {action ? <div className="shrink-0">{action}</div> : null}

@@ -8,8 +8,7 @@ const hexA = (hex: string, alpha: number) =>
   `rgba(${parseInt(hex.slice(1, 3), 16)},${parseInt(hex.slice(3, 5), 16)},${parseInt(hex.slice(5, 7), 16)},${alpha})`;
 
 const mixHex = (a: string, b: string, t: number) => {
-  const ch = (hex: string, i: number) =>
-    parseInt(hex.slice(1 + i * 2, 3 + i * 2), 16);
+  const ch = (hex: string, i: number) => parseInt(hex.slice(1 + i * 2, 3 + i * 2), 16);
   return `#${[0, 1, 2]
     .map((i) =>
       Math.round(ch(a, i) * t + ch(b, i) * (1 - t))
@@ -42,12 +41,7 @@ export function designVars(cfg: DesignConfig): CSSProperties {
     cfg.glow === "center"
       ? "ellipse 70% 60% at 50% 40%"
       : `ellipse 60% 70% at ${sx < 0 ? "85%" : "15%"} ${sy < 0 ? "105%" : "-5%"}`;
-  const stripe =
-    cfg.hazardColors === "accent"
-      ? accent
-      : cfg.hazardColors === "secondary"
-        ? line
-        : "#FFC53D";
+  const stripe = cfg.hazardColors === "accent" ? accent : cfg.hazardColors === "secondary" ? line : "#FFC53D";
   return {
     "--fusion-on-accent": "#0C0E09",
     "--fusion-radius-sm": `${Math.round(cfg.radius * 0.65)}px`,
@@ -66,12 +60,7 @@ export function designVars(cfg: DesignConfig): CSSProperties {
     "--fusion-hair": hexA(line, 0.14),
     "--fusion-ctrl": hexA(line, 0.55),
     "--fusion-accent": accent,
-    "--fusion-shadow":
-      cfg.shadowColor === "accent"
-        ? accent
-        : cfg.shadowColor === "black"
-          ? "#000000"
-          : line,
+    "--fusion-shadow": cfg.shadowColor === "accent" ? accent : cfg.shadowColor === "black" ? "#000000" : line,
     "--fusion-sh-x": `${sx * cfg.shadow}px`,
     "--fusion-s2x": `${sx * 2}px`,
     "--fusion-s3x": `${sx * 3}px`,
@@ -114,9 +103,6 @@ export function designVars(cfg: DesignConfig): CSSProperties {
     "--fusion-grad": `${-cfg.angle}deg`,
     "--fusion-hz-a": stripe,
     "--fusion-hz-b": "#0C0E09",
-    "--fusion-hz-soft": hexA(
-      cfg.hazardColors === "accent" ? accent : "#FFC53D",
-      0.14,
-    ),
+    "--fusion-hz-soft": hexA(cfg.hazardColors === "accent" ? accent : "#FFC53D", 0.14),
   } as CSSProperties;
 }

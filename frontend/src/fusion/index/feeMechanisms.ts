@@ -36,8 +36,11 @@ export type StrategyCreditState =
   | { status: "paused"; idle: bigint }
   | { status: "available"; idle: bigint };
 
-export function strategyCreditState(id: FeeMechanismId, executionVersion: number,
-  read: "loading" | "unavailable" | { idle: unknown; paused: unknown }): StrategyCreditState {
+export function strategyCreditState(
+  id: FeeMechanismId,
+  executionVersion: number,
+  read: "loading" | "unavailable" | { idle: unknown; paused: unknown },
+): StrategyCreditState {
   if (feeMechanismStatus(id, executionVersion) !== "allocation") return { status: "unsupported" };
   if (read === "loading" || read === "unavailable") return { status: read };
   const { idle, paused } = read;
@@ -46,18 +49,23 @@ export function strategyCreditState(id: FeeMechanismId, executionVersion: number
 }
 
 /** One selected mechanism and its share of the net fee, in basis points. Order is the creator's selection order. */
-export interface FeeMixEntry { id: FeeMechanismId; bps: number }
+export interface FeeMixEntry {
+  id: FeeMechanismId;
+  bps: number;
+}
 export type FeeMix = readonly FeeMixEntry[];
 
-export const DEFAULT_FEE_MIX: FeeMix = [{ id: "acc", bps: 7_000 }, { id: "creator", bps: 3_000 }];
+export const DEFAULT_FEE_MIX: FeeMix = [
+  { id: "acc", bps: 7_000 },
+  { id: "creator", bps: 3_000 },
+];
 
 export const isFeeMechanismId = (value: unknown): value is FeeMechanismId =>
-  FEE_MECHANISM_IDS.some(id => id === value);
+  FEE_MECHANISM_IDS.some((id) => id === value);
 
 /** Only the V5 creator claim can include a preview allocation. */
 export type FeeMixSplit = { accumulationBps: number; creatorClaimBps: number } & (
-  | { previewBps: number; weights?: never }
-  | { previewBps: 0; weights: StrategyWeights }
+  { previewBps: number; weights?: never } | { previewBps: 0; weights: StrategyWeights }
 );
 
 export type FeeMixError = "FEE_MIX_INVALID" | "FEE_MIX_INCOMPLETE";
@@ -72,8 +80,16 @@ export function parseFeeMix(value: unknown, executionVersion = 5): FeeMix | unde
     if (!item || typeof item !== "object" || Array.isArray(item)) return undefined;
     const id: unknown = "id" in item ? item.id : undefined;
     const bps: unknown = "bps" in item ? item.bps : undefined;
-    if (!isFeeMechanismId(id) || seen.has(id) || typeof bps !== "number" || !Number.isInteger(bps) || bps < 0
-      || total + bps > 10_000 || (bps > 0 && feeMechanismStatus(id, executionVersion) === "unsupported")) return undefined;
+    if (
+      !isFeeMechanismId(id) ||
+      seen.has(id) ||
+      typeof bps !== "number" ||
+      !Number.isInteger(bps) ||
+      bps < 0 ||
+      total + bps > 10_000 ||
+      (bps > 0 && feeMechanismStatus(id, executionVersion) === "unsupported")
+    )
+      return undefined;
     seen.add(id);
     total += bps;
     mix.push({ id, bps });
@@ -90,8 +106,7 @@ export function feeMixSplit(mix: FeeMix, executionVersion = 5): Result<FeeMixSpl
   const accumulationBps = selected.get("acc") ?? 0;
   if (executionVersion === 6) {
     const creatorClaimBps = selected.get("creator") ?? 0;
-    const weights: StrategyWeights = [accumulationBps, creatorClaimBps,
-      selected.get("avantis") ?? 0, 0, 0];
+    const weights: StrategyWeights = [accumulationBps, creatorClaimBps, selected.get("avantis") ?? 0, 0, 0];
     return ok({ accumulationBps, creatorClaimBps, previewBps: 0 as const, weights: Object.freeze(weights) });
   }
   const previewBps = 10_000 - accumulationBps - (selected.get("creator") ?? 0);
@@ -100,13 +115,16 @@ export function feeMixSplit(mix: FeeMix, executionVersion = 5): Result<FeeMixSpl
 
 /** Adds a mechanism with whatever net fee is still unassigned, or removes it and leaves its share unassigned. */
 export function toggleFeeMechanism(mix: FeeMix, id: FeeMechanismId): FeeMix {
-  if (mix.some(entry => entry.id === id)) return mix.filter(entry => entry.id !== id);
+  if (mix.some((entry) => entry.id === id)) return mix.filter((entry) => entry.id !== id);
   const assigned = mix.reduce((sum, entry) => sum + entry.bps, 0);
   return [...mix, { id, bps: Math.max(0, 10_000 - assigned) }];
 }
 
 /** Display actual V6 amounts directly. Only V5 divides the creator claim among illustrative previews. */
-export function feeMixAmounts(mix: FeeMix, amounts: Pick<IndexFeeQuote, "accumulation" | "creator" | "strategy">): Map<FeeMechanismId, bigint> {
+export function feeMixAmounts(
+  mix: FeeMix,
+  amounts: Pick<IndexFeeQuote, "accumulation" | "creator" | "strategy">,
+): Map<FeeMechanismId, bigint> {
   const result = new Map<FeeMechanismId, bigint>();
   if (amounts.strategy) {
     const { weights, avantis } = amounts.strategy;
@@ -115,7 +133,7 @@ export function feeMixAmounts(mix: FeeMix, amounts: Pick<IndexFeeQuote, "accumul
     if (weights[2]) result.set("avantis", avantis);
     return result;
   }
-  const claim = mix.filter(entry => entry.id !== "acc" && entry.bps > 0);
+  const claim = mix.filter((entry) => entry.id !== "acc" && entry.bps > 0);
   const claimBps = BigInt(claim.reduce((sum, entry) => sum + entry.bps, 0));
   let remaining = amounts.creator;
   claim.forEach((entry, i) => {
@@ -123,6 +141,6 @@ export function feeMixAmounts(mix: FeeMix, amounts: Pick<IndexFeeQuote, "accumul
     result.set(entry.id, share);
     remaining -= share;
   });
-  if (mix.some(entry => entry.id === "acc" && entry.bps > 0)) result.set("acc", amounts.accumulation);
+  if (mix.some((entry) => entry.id === "acc" && entry.bps > 0)) result.set("acc", amounts.accumulation);
   return result;
 }

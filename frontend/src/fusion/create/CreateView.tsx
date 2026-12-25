@@ -18,7 +18,12 @@ import { Alert, Input } from "@/src/ui";
 import { none, some, type CatalogQuery, type Option as Maybe } from "@fusion/catalog-contracts";
 import type { AssetDataValue } from "../assets/store";
 import { useAssetData } from "../assets/useAssetData";
-import { assetCandidateRegistry, assetPickerQuery, type AssetDeploymentScope, type AssetViewQuery } from "../assets/views";
+import {
+  assetCandidateRegistry,
+  assetPickerQuery,
+  type AssetDeploymentScope,
+  type AssetViewQuery,
+} from "../assets/views";
 import { assetDeployment } from "../assetTable/deployment";
 import { pickerDefaultSort, type AssetSort } from "../assetTable/sorts";
 import { SEARCH_DELAY_MS, useDebouncedValue } from "../assetTable/useDebouncedValue";
@@ -81,24 +86,18 @@ import { bpsText } from "./bps";
 import { CatalogStatus, catalogEmptyLabel } from "./CatalogStatus";
 import { FillSplit } from "./FillSplit";
 import { Issues } from "./Issues";
-import { LAUNCH_STEP_CSS, LaunchFooter, LaunchImageField, LaunchLinkFields, LaunchStepBar, MEGA_BUTTON } from "./LaunchFrame";
+import {
+  LAUNCH_STEP_CSS,
+  LaunchFooter,
+  LaunchImageField,
+  LaunchLinkFields,
+  LaunchStepBar,
+  MEGA_BUTTON,
+} from "./LaunchFrame";
 import { LAUNCH_DRAFT, type LaunchDraft, persistLaunchDraft, readLaunchDraft } from "./launchDraft";
 import { openVerifiedLaunch } from "./openVerifiedLaunch";
-import {
-  FEE_KEYS,
-  GROUPS,
-  LAUNCH_POOL_CHIPS,
-  LAUNCH_SIZE_CHIPS,
-  TAX_CHIPS,
-  TAX_DAY_CHIPS,
-} from "./launchOptions";
-import {
-  LAUNCH_STEPS,
-  type LaunchSection,
-  scrollToSection,
-  SECTION_OF_ERROR,
-  STAGE_OF,
-} from "./launchSections";
+import { FEE_KEYS, GROUPS, LAUNCH_POOL_CHIPS, LAUNCH_SIZE_CHIPS, TAX_CHIPS, TAX_DAY_CHIPS } from "./launchOptions";
+import { LAUNCH_STEPS, type LaunchSection, scrollToSection, SECTION_OF_ERROR, STAGE_OF } from "./launchSections";
 import {
   CATALOG_SEARCH_DELAY_MS,
   isCatalogScope,
@@ -115,7 +114,14 @@ import { OptionalFields, VAULT_LAUNCH_STEP_KEYS } from "./VaultLaunchParts";
 
 /** Where picker candidates come from: the unified load API, or the pre-3.1 catalog for rollback. */
 type PickerData =
-  | { kind: "unified"; data: AssetDataValue; queryKey: string; lookupQuery: Maybe<AssetViewQuery>; sort: AssetSort; setSort: (sort: AssetSort) => void }
+  | {
+      kind: "unified";
+      data: AssetDataValue;
+      queryKey: string;
+      lookupQuery: Maybe<AssetViewQuery>;
+      sort: AssetSort;
+      setSort: (sort: AssetSort) => void;
+    }
   | { kind: "legacy"; catalog: CatalogDataValue; catalogQuery: CatalogQuery };
 
 interface PickerControls {
@@ -129,22 +135,36 @@ interface PickerControls {
 export function CreateView({ ctx, onBack }: { ctx: Ctx; onBack: () => void }) {
   const launch = ctx.launch;
   switch (launch.kind) {
-    case "combined": return <CombinedCreateView ctx={ctx} port={launch.port} onBack={onBack} />;
-    case "legacy-deposit": case "legacy-native": case "legacy-demo": return <LegacyLaunchView ctx={ctx} onBack={onBack} />;
+    case "combined":
+      return <CombinedCreateView ctx={ctx} port={launch.port} onBack={onBack} />;
+    case "legacy-deposit":
+    case "legacy-native":
+    case "legacy-demo":
+      return <LegacyLaunchView ctx={ctx} onBack={onBack} />;
   }
 }
 
 /** A3 deposit, native and in-memory launches. The combined launch never falls back to these. */
 function LegacyLaunchView({ ctx, onBack }: { ctx: Ctx; onBack: () => void }) {
   const deployment = assetDeployment(ctx);
-  return deployment.kind === "some"
-    ? <UnifiedCreateView ctx={ctx} onBack={onBack} deployment={deployment.value} />
-    : <LegacyCreateView ctx={ctx} onBack={onBack} />;
+  return deployment.kind === "some" ? (
+    <UnifiedCreateView ctx={ctx} onBack={onBack} deployment={deployment.value} />
+  ) : (
+    <LegacyCreateView ctx={ctx} onBack={onBack} />
+  );
 }
 
 /** Picker rows come from the unified load API. Selected is local state; it keeps the last server query
  * alive, so returning to a source scope resumes the same snapshot page. */
-function UnifiedCreateView({ ctx, onBack, deployment }: { ctx: Ctx; onBack: () => void; deployment: AssetDeploymentScope }) {
+function UnifiedCreateView({
+  ctx,
+  onBack,
+  deployment,
+}: {
+  ctx: Ctx;
+  onBack: () => void;
+  deployment: AssetDeploymentScope;
+}) {
   const [query, setQuery] = useState("");
   const [selectedQuery, setSelectedQuery] = useState("");
   const [pickScope, setPickScope] = useState<PickerScope>("all");
@@ -161,10 +181,24 @@ function UnifiedCreateView({ ctx, onBack, deployment }: { ctx: Ctx; onBack: () =
     setPickScope(scope);
     if (scope !== "selected") setDataScope(scope);
   };
-  return <CreateFlow ctx={ctx} onBack={onBack} pickScope={pickScope} setPickScope={choose}
-    query={pickScope === "selected" ? selectedQuery : query} setQuery={pickScope === "selected" ? setSelectedQuery : setQuery}
-    picker={{ kind: "unified", data, queryKey: JSON.stringify(assetQuery.kind === "ok" ? assetQuery.value : dataScope),
-      lookupQuery: lookup.kind === "ok" ? some(lookup.value) : none(), sort, setSort }} />;
+  return (
+    <CreateFlow
+      ctx={ctx}
+      onBack={onBack}
+      pickScope={pickScope}
+      setPickScope={choose}
+      query={pickScope === "selected" ? selectedQuery : query}
+      setQuery={pickScope === "selected" ? setSelectedQuery : setQuery}
+      picker={{
+        kind: "unified",
+        data,
+        queryKey: JSON.stringify(assetQuery.kind === "ok" ? assetQuery.value : dataScope),
+        lookupQuery: lookup.kind === "ok" ? some(lookup.value) : none(),
+        sort,
+        setSort,
+      }}
+    />
+  );
 }
 
 /** Rollback path (`NEXT_PUBLIC_UNIFIED_ASSET_DATA=false` or no configured deployment): the pre-3.1 catalog
@@ -182,11 +216,28 @@ function LegacyCreateView({ ctx, onBack }: { ctx: Ctx; onBack: () => void }) {
   }, [pickScope, query]);
   // The wallet/network scope resets the catalog, so an older account's response cannot update this view.
   const catalog = useCatalog(catalogQuery, ctx.snap.scope ?? "");
-  return <CreateFlow ctx={ctx} onBack={onBack} pickScope={pickScope} setPickScope={setPickScope} query={query} setQuery={setQuery}
-    picker={{ kind: "legacy", catalog, catalogQuery }} />;
+  return (
+    <CreateFlow
+      ctx={ctx}
+      onBack={onBack}
+      pickScope={pickScope}
+      setPickScope={setPickScope}
+      query={query}
+      setQuery={setQuery}
+      picker={{ kind: "legacy", catalog, catalogQuery }}
+    />
+  );
 }
 
-function CreateFlow({ ctx, onBack, pickScope, setPickScope, query, setQuery, picker }: { ctx: Ctx; onBack: () => void } & PickerControls) {
+function CreateFlow({
+  ctx,
+  onBack,
+  pickScope,
+  setPickScope,
+  query,
+  setQuery,
+  picker,
+}: { ctx: Ctx; onBack: () => void } & PickerControls) {
   const liveMode = ctx.backend.mode === "live";
   const indexMode = !!ctx.indexClient;
   // Version 5 and 6 vaults add USDC entry and exit fees to the deposit launch.
@@ -201,15 +252,23 @@ function CreateFlow({ ctx, onBack, pickScope, setPickScope, query, setQuery, pic
   const showCatalog = sources.length > 0;
   const [shown, setShown] = useState(PICKER_PAGE);
   const registry = useMemo(() => registryAssets(ctx.snap.live), [ctx.snap.live]);
-  const configured = useMemo(() => configuredAssets(ctx.liveBackend?.manifest, ctx.snap.live), [ctx.liveBackend, ctx.snap.live]);
-  const registryError = !ctx.snap.live ? "Fusion registry is unavailable."
-    : ctx.snap.live.warnings.some(issue => issue.code === "MARKET_READ_FAILED" || issue.code === "DEPLOYMENT_READ_FAILED")
-      ? "Some Fusion portfolios could not be verified." : "";
+  const configured = useMemo(
+    () => configuredAssets(ctx.liveBackend?.manifest, ctx.snap.live),
+    [ctx.liveBackend, ctx.snap.live],
+  );
+  const registryError = !ctx.snap.live
+    ? "Fusion registry is unavailable."
+    : ctx.snap.live.warnings.some(
+          (issue) => issue.code === "MARKET_READ_FAILED" || issue.code === "DEPLOYMENT_READ_FAILED",
+        )
+      ? "Some Fusion portfolios could not be verified."
+      : "";
   // Drafts are kept per version, so a version 5 preview selection never becomes a binding version 6 allocation.
   const draftKey = `${ctx.snap.scope ? `${LAUNCH_DRAFT}:${ctx.snap.scope}` : LAUNCH_DRAFT}${feeVault ? `:vault-v${executionVersion}` : indexMode ? ":deposit" : ""}`;
   const [saved] = useState(() => readLaunchDraft(draftKey));
   const [selectedMetadata, setSelectedMetadata] = useState<Record<string, AssetInfo>>(() =>
-    Object.fromEntries(Object.entries(saved?.selectedAssets ?? {}).map(([key, asset]) => [key, pickerMetadata(asset)])));
+    Object.fromEntries(Object.entries(saved?.selectedAssets ?? {}).map(([key, asset]) => [key, pickerMetadata(asset)])),
+  );
   const catalogRowsLoaded = picker.kind === "legacy" ? picker.catalog.rows : undefined;
   const catalogAssets = useMemo(() => {
     const assets: Record<string, CatalogPickerAsset> = {};
@@ -219,16 +278,29 @@ function CreateFlow({ ctx, onBack, pickScope, setPickScope, query, setQuery, pic
     }
     return assets;
   }, [catalogRowsLoaded, live?.chainId]);
-  const catalogObservations = useMemo(() => new Map(Object.entries(catalogAssets).map(([key, asset]) => [key, asset.catalogRow])), [catalogAssets]);
+  const catalogObservations = useMemo(
+    () => new Map(Object.entries(catalogAssets).map(([key, asset]) => [key, asset.catalogRow])),
+    [catalogAssets],
+  );
   // Unified rows held in the bounded page buffer; selection metadata is retained separately.
   const unifiedPages = picker.kind === "unified" ? picker.data.pages : undefined;
   const snap = useMemo(() => {
     if (unifiedPages) {
       // Delivered rows supply identity for selection; saved selections and operator candidates keep their
       // metadata across page eviction and refresh. Observations are rendered from rows, never from this map.
-      const retained: Record<string, AssetInfo> = { ...Object.fromEntries(Object.entries(configured).map(([key, asset]) => [key, pickerMetadata(asset)])), ...selectedMetadata };
-      const assets = assetCandidateRegistry(unifiedPages.flatMap(page => page.rows), retained);
-      return { ...ctx.snap, assets, factory: { ...ctx.snap.factory, candidates: Object.values(assets).map(asset => asset.address) } };
+      const retained: Record<string, AssetInfo> = {
+        ...Object.fromEntries(Object.entries(configured).map(([key, asset]) => [key, pickerMetadata(asset)])),
+        ...selectedMetadata,
+      };
+      const assets = assetCandidateRegistry(
+        unifiedPages.flatMap((page) => page.rows),
+        retained,
+      );
+      return {
+        ...ctx.snap,
+        assets,
+        factory: { ...ctx.snap.factory, candidates: Object.values(assets).map((asset) => asset.address) },
+      };
     }
     // Catalog rows own observations. Saved selections, operator candidates and registry
     // portfolios contribute metadata only, so a missing observation stays unavailable.
@@ -245,26 +317,43 @@ function CreateFlow({ ctx, onBack, pickScope, setPickScope, query, setQuery, pic
       const metadata = pickerMetadata(asset);
       assets[key] = assets[key] ? mergeAsset(assets[key], metadata) : metadata;
     }
-    return { ...ctx.snap, assets, factory: { ...ctx.snap.factory, candidates: Object.values(assets).map(asset => asset.address) } };
+    return {
+      ...ctx.snap,
+      assets,
+      factory: { ...ctx.snap.factory, candidates: Object.values(assets).map((asset) => asset.address) },
+    };
   }, [ctx.snap, catalogAssets, registry, configured, selectedMetadata, unifiedPages]);
   // The fee-vault first purchase is fixed; drafts and imports cannot change its spend cap or slippage.
   const vaultFixedFields = feeVault ? { slippage: VAULT_FIRST_PURCHASE.slippagePercent } : undefined;
   const startingForm = () => ({ ...defaultForm(snap), ...(feeVault && VAULT_FEE_DEFAULTS), ...vaultFixedFields });
-  const [form, setForm] = useState<CreateForm>(() =>
-    ({ ...startingForm(), ...saved?.form, ...(liveMode && originalV5FixedFields), ...vaultFixedFields }),
-  );
+  const [form, setForm] = useState<CreateForm>(() => ({
+    ...startingForm(),
+    ...saved?.form,
+    ...(liveMode && originalV5FixedFields),
+    ...vaultFixedFields,
+  }));
   const feesReady = !feeVault || vaultFeeInput(form, executionVersion).kind === "ok";
   const [enteredTotal, setTotal] = useState(saved?.total ?? (indexMode ? "850" : LAUNCH_SIZE_DEFAULT));
   const total = feeVault ? VAULT_FIRST_PURCHASE.budgetUsdc : enteredTotal;
   const [eligibilityRefresh, setEligibilityRefresh] = useState(0);
-  const nativeEligibility = useBasketEligibility(liveMode && !indexMode ? ctx.liveBackend : undefined, live?.block, form.picks.map(item => item.asset), eligibilityRefresh);
-  const indexEligibility = useIndexBasketEligibility(ctx.indexClient, live?.block, form.picks.map(item => item.asset), eligibilityRefresh);
-  const basketEligibility = indexMode ? indexEligibility : nativeEligibility;
-  const basketRoutesReady = !liveMode || (form.picks.length > 0 && form.picks.every(item => basketEligibility[low(item.asset)]?.status === "available"));
-  const [poolPct, setPoolPct] = useState(saved?.poolPct ?? LAUNCH_POOL_DEFAULT);
-  const [symbolEdited, setSymbolEdited] = useState(
-    saved?.symbolEdited ?? false,
+  const nativeEligibility = useBasketEligibility(
+    liveMode && !indexMode ? ctx.liveBackend : undefined,
+    live?.block,
+    form.picks.map((item) => item.asset),
+    eligibilityRefresh,
   );
+  const indexEligibility = useIndexBasketEligibility(
+    ctx.indexClient,
+    live?.block,
+    form.picks.map((item) => item.asset),
+    eligibilityRefresh,
+  );
+  const basketEligibility = indexMode ? indexEligibility : nativeEligibility;
+  const basketRoutesReady =
+    !liveMode ||
+    (form.picks.length > 0 && form.picks.every((item) => basketEligibility[low(item.asset)]?.status === "available"));
+  const [poolPct, setPoolPct] = useState(saved?.poolPct ?? LAUNCH_POOL_DEFAULT);
+  const [symbolEdited, setSymbolEdited] = useState(saved?.symbolEdited ?? false);
   const [locked, setLocked] = useState<ReadonlySet<string>>(() => new Set());
   const [stage, setStage] = useState(0);
   const [dir, setDir] = useState<1 | -1>(1);
@@ -288,15 +377,18 @@ function CreateFlow({ ctx, onBack, pickScope, setPickScope, query, setQuery, pic
   const [created, setCreated] = useState<Address | null>(null);
   const cancelled = useRef(false);
   const tx = useTx(ctx);
-  const plan = useMemo(() => liveMode ? null : buildPlan(snap, form), [liveMode, snap, form]);
-  const set = (patch: Partial<CreateForm>) =>
-    setForm((prev) => ({ ...prev, ...patch }));
+  const plan = useMemo(() => (liveMode ? null : buildPlan(snap, form)), [liveMode, snap, form]);
+  const set = (patch: Partial<CreateForm>) => setForm((prev) => ({ ...prev, ...patch }));
 
   const [draftState, setDraftState] = useState<"saved" | "session">("saved");
   const saveDraft = () => {
     // Drafts keep identity metadata; observations are read again rather than restored as current.
-    const selectedAssets = Object.fromEntries(form.picks.map(({ asset }) => low(asset))
-      .filter(key => snap.assets[key]).map(key => [key, pickerMetadata(snap.assets[key])]));
+    const selectedAssets = Object.fromEntries(
+      form.picks
+        .map(({ asset }) => low(asset))
+        .filter((key) => snap.assets[key])
+        .map((key) => [key, pickerMetadata(snap.assets[key])]),
+    );
     const draft: LaunchDraft = { form, total, poolPct, symbolEdited, selectedAssets };
     return persistLaunchDraft(draftKey, draft);
   };
@@ -307,11 +399,7 @@ function CreateFlow({ ctx, onBack, pickScope, setPickScope, query, setQuery, pic
   useEffect(() => {
     if (!pickMenu) return;
     const onDown = (event: MouseEvent) => {
-      if (
-        pickToolbarRef.current &&
-        !pickToolbarRef.current.contains(event.target as Node)
-      )
-        setPickMenu(null);
+      if (pickToolbarRef.current && !pickToolbarRef.current.contains(event.target as Node)) setPickMenu(null);
     };
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") setPickMenu(null);
@@ -326,7 +414,7 @@ function CreateFlow({ ctx, onBack, pickScope, setPickScope, query, setQuery, pic
   // Token image: preview locally, then pass it to the configured storage adapter.
   const pickImage = async (file: File) => {
     if (!ctx.backend.uploadImage && !liveMode) {
-      setImage({status: "error", error: "err.modeNotConfigured"});
+      setImage({ status: "error", error: "err.modeNotConfigured" });
       return;
     }
     if (!/^image\/(png|jpeg|gif|webp)$/.test(file.type)) {
@@ -394,9 +482,7 @@ function CreateFlow({ ctx, onBack, pickScope, setPickScope, query, setQuery, pic
   }, []);
 
   const ticker = form.symbol.trim().toUpperCase();
-  const tickerTaken =
-    !!ticker &&
-    snap.indexes.some((index) => index.symbol.toUpperCase() === ticker);
+  const tickerTaken = !!ticker && snap.indexes.some((index) => index.symbol.toUpperCase() === ticker);
   const pickValues = form.picks.map((item) => pctToBps(item.weight));
   const setPickValues = (values: number[]) =>
     set({
@@ -408,16 +494,14 @@ function CreateFlow({ ctx, onBack, pickScope, setPickScope, query, setQuery, pic
   const togglePick = (asset: Address) => {
     const has = form.picks.some((item) => same(item.asset, asset));
     if (!has && form.picks.length >= MAX_ASSETS) return;
-    setSelectedMetadata(previous => {
+    setSelectedMetadata((previous) => {
       const next = { ...previous };
       if (has) delete next[low(asset)];
       else if (snap.assets[low(asset)]) next[low(asset)] = pickerMetadata(snap.assets[low(asset)]);
       return next;
     });
     set({
-      picks: has
-        ? form.picks.filter((item) => !same(item.asset, asset))
-        : [...form.picks, { asset, weight: "0" }],
+      picks: has ? form.picks.filter((item) => !same(item.asset, asset)) : [...form.picks, { asset, weight: "0" }],
     });
     if (has)
       setLocked((prev) => {
@@ -426,8 +510,7 @@ function CreateFlow({ ctx, onBack, pickScope, setPickScope, query, setQuery, pic
         return next;
       });
   };
-  const setName = (name: string) =>
-    set(symbolEdited ? { name } : { name, symbol: suggestTicker(name) });
+  const setName = (name: string) => set(symbolEdited ? { name } : { name, symbol: suggestTicker(name) });
   const applySize = (nextTotal: string, nextPool: number) => {
     setTotal(nextTotal);
     setPoolPct(nextPool);
@@ -439,26 +522,42 @@ function CreateFlow({ ctx, onBack, pickScope, setPickScope, query, setQuery, pic
       (key) => pctToBps(FEE_PRESETS[id][key]) === pctToBps(form[key]),
     ),
   );
-  const creatorBps = Math.max(
-    0,
-    10_000 - feeValues.reduce((sum, v) => sum + v, 0),
-  );
+  const creatorBps = Math.max(0, 10_000 - feeValues.reduce((sum, v) => sum + v, 0));
 
   const assets = Object.values(snap.assets).filter((asset) => !isUsd(snap, asset.address));
   const registryKeys = new Set(Object.keys(registry));
   // Only the curated catalog supplies stock rows. A saved selection or operator label cannot add a stock.
-  const operatorKeys = pickScope === "all" || pickScope === "trending"
-    ? Object.keys(configured).filter(key => configured[key].category !== "stock") : [];
+  const operatorKeys =
+    pickScope === "all" || pickScope === "trending"
+      ? Object.keys(configured).filter((key) => configured[key].category !== "stock")
+      : [];
   const catalogRows = [...new Set([...Object.keys(catalogAssets), ...operatorKeys])]
-    .map(key => snap.assets[key]).filter(Boolean);
-  const selectedRows = form.picks.map(item => snap.assets[low(item.asset)]).filter(Boolean);
+    .map((key) => snap.assets[key])
+    .filter(Boolean);
+  const selectedRows = form.picks.map((item) => snap.assets[low(item.asset)]).filter(Boolean);
   // Legacy only: the unified picker renders server pages and never merges, filters or sorts them locally.
-  const matches = picker.kind === "legacy" ? pickerRows(pickScope, catalogRows, Object.keys(registry).map(key => snap.assets[key]).filter(Boolean), selectedRows,
-    query, { ...pickFilters, eligibleOnly: liveMode ? false : pickFilters.eligibleOnly })
-    .filter(asset => !isUsd(snap, asset.address) && (!liveMode || !pickFilters.eligibleOnly || basketEligibility[low(asset.address)]?.status === "available")) : [];
+  const matches =
+    picker.kind === "legacy"
+      ? pickerRows(
+          pickScope,
+          catalogRows,
+          Object.keys(registry)
+            .map((key) => snap.assets[key])
+            .filter(Boolean),
+          selectedRows,
+          query,
+          { ...pickFilters, eligibleOnly: liveMode ? false : pickFilters.eligibleOnly },
+        ).filter(
+          (asset) =>
+            !isUsd(snap, asset.address) &&
+            (!liveMode || !pickFilters.eligibleOnly || basketEligibility[low(asset.address)]?.status === "available"),
+        )
+      : [];
   const full = form.picks.length >= MAX_ASSETS;
-  const hasFusionPick = picker.kind === "legacy" ? form.picks.some(item => registry[low(item.asset)])
-    : form.picks.some(item => snap.assets[low(item.asset)]?.sources?.includes("fusion"));
+  const hasFusionPick =
+    picker.kind === "legacy"
+      ? form.picks.some((item) => registry[low(item.asset)])
+      : form.picks.some((item) => snap.assets[low(item.asset)]?.sources?.includes("fusion"));
 
   const errorsBySection = (plan?.errors ?? []).map((code) => ({
     code,
@@ -483,8 +582,7 @@ function CreateFlow({ ctx, onBack, pickScope, setPickScope, query, setQuery, pic
       setTimeout(() => scrollToSection(section), 450);
     } else scrollToSection(section);
   };
-  const sectionBad = (section: LaunchSection) =>
-    errorsBySection.some((item) => item.section === section);
+  const sectionBad = (section: LaunchSection) => errorsBySection.some((item) => item.section === section);
   const ready = wallet.isConnected && !wallet.isWrongNetwork;
   const [liveLaunch, setLiveLaunch] = useState<LaunchAction>();
   const currentHost = useRef(ctx);
@@ -492,7 +590,11 @@ function CreateFlow({ ctx, onBack, pickScope, setPickScope, query, setQuery, pic
   const onConfirmed = (evidence: LaunchEvidence) => {
     if (!openVerifiedLaunch(currentHost.current, evidence)) return;
     setCreated(evidence.share);
-    try { window.localStorage.removeItem(draftKey); } catch { /* Storage is optional. */ }
+    try {
+      window.localStorage.removeItem(draftKey);
+    } catch {
+      /* Storage is optional. */
+    }
   };
   const launch = () => {
     if (!wallet.isConnected) return ctx.connect();
@@ -533,18 +635,22 @@ function CreateFlow({ ctx, onBack, pickScope, setPickScope, query, setQuery, pic
   const lastCatalogPage = catalogPages.at(-1)?.page;
   const nextCursor = lastCatalogPage?.nextCursor.kind === "some" ? lastCatalogPage.nextCursor.value : undefined;
   // A cursor that was already followed would page forever; stop and offer Retry instead.
-  const repeatedPage = nextCursor !== undefined &&
+  const repeatedPage =
+    nextCursor !== undefined &&
     catalogPages.some(({ page }) => page.query.cursor.kind === "some" && page.query.cursor.value === nextCursor);
-  const catalogIncomplete = showCatalog && (catalogFailed || repeatedPage ||
-    catalogPages.some(({ page }) => page.coverage === "partial" || page.freshness.status === "cached"));
+  const catalogIncomplete =
+    showCatalog &&
+    (catalogFailed ||
+      repeatedPage ||
+      catalogPages.some(({ page }) => page.coverage === "partial" || page.freshness.status === "cached"));
   const remoteMore = showCatalog && !catalogFailed && !repeatedPage && nextCursor !== undefined;
   const hasMore = picker.kind === "legacy" && (localMore || remoteMore);
   const pickerError = showRegistry ? registryError : "";
   const loadMore = () => {
-    setShown(previous => previous + PICKER_PAGE);
+    setShown((previous) => previous + PICKER_PAGE);
     if (remoteMore && matches.length < shown + PICKER_PAGE) legacyCatalog?.loadNextPage();
   };
-  const settlementBlocked = (address: Address) => isUsd(snap, address) ? ui.t("table.picker.settlement") : undefined;
+  const settlementBlocked = (address: Address) => (isUsd(snap, address) ? ui.t("table.picker.settlement") : undefined);
   useEffect(() => {
     setShown(PICKER_PAGE);
   }, [query, pickFilters, pickScope, sort]);
@@ -553,9 +659,7 @@ function CreateFlow({ ctx, onBack, pickScope, setPickScope, query, setQuery, pic
     return (
       <Panel className="flex flex-col items-start gap-3" role="status">
         <Sparkles aria-hidden="true" className={cx("h-6 w-6", ACCENT_TEXT)} />
-        <h2 className="text-xl font-black">
-          {ui.t("create.doneTitle", { ticker })}
-        </h2>
+        <h2 className="text-xl font-black">{ui.t("create.doneTitle", { ticker })}</h2>
         <p className="text-sm leading-6 text-[#9BA19A]">
           {liveMode ? `Confirmed portfolio token ${created}` : ui.t("create.doneBody")}
         </p>
@@ -587,8 +691,7 @@ function CreateFlow({ ctx, onBack, pickScope, setPickScope, query, setQuery, pic
     : wallet.isWrongNetwork
       ? ui.t("wallet.switch")
       : ui.t("create.launch");
-  const launchDisabled =
-    ready && (!plan?.ok || mining.state !== "found" || txBusy(tx.state));
+  const launchDisabled = ready && (!plan?.ok || mining.state !== "found" || txBusy(tx.state));
   const secTitle = (n: number, key: LaunchSection, right?: ReactNode, title?: string) => (
     <div className="flex flex-wrap items-start justify-between gap-2">
       <div className="flex items-start gap-2">
@@ -596,10 +699,7 @@ function CreateFlow({ ctx, onBack, pickScope, setPickScope, query, setQuery, pic
           <SecNo n={n} />
           {title ?? ui.t(`launch.sec.${key}`)}
           {sectionBad(key) ? (
-            <span
-              aria-hidden="true"
-              className="ml-2 inline-block h-2 w-2 translate-y-[-2px] bg-[#F0B90B]"
-            />
+            <span aria-hidden="true" className="ml-2 inline-block h-2 w-2 translate-y-[-2px] bg-[#F0B90B]" />
           ) : null}
         </h3>
       </div>
@@ -612,20 +712,34 @@ function CreateFlow({ ctx, onBack, pickScope, setPickScope, query, setQuery, pic
     swatch: SHADES[i % SHADES.length],
   }));
 
-  const vaultSteps = VAULT_LAUNCH_STEP_KEYS.map(key => ui.t(key));
-  const stepNames: string[] = feeVault ? vaultSteps
+  const vaultSteps = VAULT_LAUNCH_STEP_KEYS.map((key) => ui.t(key));
+  const stepNames: string[] = feeVault
+    ? vaultSteps
     : LAUNCH_STEPS.map((key, i) => ui.t(indexMode && i === 2 ? "launch.step.budget" : `launch.step.${key}`));
   const launchBudget = (
     <div id="launch-size" className="space-y-3">
       {secTitle(3, "size")}
       <div className="space-y-3">
-        <Field id="fusion-create-budget" label="Initial backing budget" suffix="USDC"
+        <Field
+          id="fusion-create-budget"
+          label="Initial backing budget"
+          suffix="USDC"
           hint="The maximum USDC you authorize for the basket purchase, including slippage. Unspent USDC returns to your wallet."
-          value={total} onChange={setTotal} />
-        <Field id="fusion-create-slippage" label="Slippage" suffix="%"
-          value={form.slippage} onChange={slippage => set({ slippage })} />
+          value={total}
+          onChange={setTotal}
+        />
+        <Field
+          id="fusion-create-slippage"
+          label="Slippage"
+          suffix="%"
+          value={form.slippage}
+          onChange={(slippage) => set({ slippage })}
+        />
       </div>
-      <p className="text-xs leading-5 text-[#9BA19A]">You receive all initial portfolio shares. Their amount is calculated from the completed purchase. New deposits mint proportional shares and redemptions burn them.</p>
+      <p className="text-xs leading-5 text-[#9BA19A]">
+        You receive all initial portfolio shares. Their amount is calculated from the completed purchase. New deposits
+        mint proportional shares and redemptions burn them.
+      </p>
     </div>
   );
   const stepAnim = {
@@ -643,10 +757,7 @@ function CreateFlow({ ctx, onBack, pickScope, setPickScope, query, setQuery, pic
     <div
       ref={formRef}
       data-fusion-wizard={feeVault ? "v5" : undefined}
-      className={cx(
-        R_PANEL,
-        "min-w-0 overflow-hidden border border-white/[0.08] bg-[#0A0C0B]",
-      )}
+      className={cx(R_PANEL, "min-w-0 overflow-hidden border border-white/[0.08] bg-[#0A0C0B]")}
     >
       <style>{LAUNCH_STEP_CSS}</style>
       <Section first>
@@ -656,9 +767,14 @@ function CreateFlow({ ctx, onBack, pickScope, setPickScope, query, setQuery, pic
             {ui.t("create.title")}
           </h2>
         </div>
-        <LaunchStepBar ui={ui} steps={stepNames} stage={stage} onStep={goStage}
+        <LaunchStepBar
+          ui={ui}
+          steps={stepNames}
+          stage={stage}
+          onStep={goStage}
           disabled={stepBlocked}
-          flagged={n => errorsBySection.some(item => STAGE_OF[item.section] === n)} />
+          flagged={(n) => errorsBySection.some((item) => STAGE_OF[item.section] === n)}
+        />
       </Section>
 
       <div key={`step-${stage}`} data-fusion-step="" style={stepAnim}>
@@ -666,11 +782,22 @@ function CreateFlow({ ctx, onBack, pickScope, setPickScope, query, setQuery, pic
           <Section className="space-y-5">
             <div id="launch-identity" className="space-y-5">
               {secTitle(1, "identity")}
-              <LaunchImageField ui={ui} inputId="launch-image" preview={form.imagePreview} uploading={image.status === "uploading"}
-                error={image.status === "error" ? ui.t(image.error ?? "launch.image.failed") : undefined} done={!!form.image}
-                hint={ui.t(indexMode ? "launch.image.portfolioHint" : liveMode ? "launch.image.draftHint" : "launch.image.hint")}
-                onPick={file => void pickImage(file)}
-                onRemove={() => { set({ image: "", imagePreview: "" }); setImage({ status: "idle" }); }} />
+              <LaunchImageField
+                ui={ui}
+                inputId="launch-image"
+                preview={form.imagePreview}
+                uploading={image.status === "uploading"}
+                error={image.status === "error" ? ui.t(image.error ?? "launch.image.failed") : undefined}
+                done={!!form.image}
+                hint={ui.t(
+                  indexMode ? "launch.image.portfolioHint" : liveMode ? "launch.image.draftHint" : "launch.image.hint",
+                )}
+                onPick={(file) => void pickImage(file)}
+                onRemove={() => {
+                  set({ image: "", imagePreview: "" });
+                  setImage({ status: "idle" });
+                }}
+              />
               <div className="grid gap-3 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
                 <Field
                   id="fusion-create-name"
@@ -694,19 +821,14 @@ function CreateFlow({ ctx, onBack, pickScope, setPickScope, query, setQuery, pic
                   onChange={(symbol) => {
                     setSymbolEdited(symbol !== "");
                     set({
-                      symbol: Array.from(symbol.replace(/\s/g, ""))
-                        .slice(0, 10)
-                        .join(""),
+                      symbol: Array.from(symbol.replace(/\s/g, "")).slice(0, 10).join(""),
                     });
                   }}
                   inputMode="text"
                 />
               </div>
               <div>
-                <label
-                  htmlFor="fusion-create-description"
-                  className="text-xs text-[#9BA19A]"
-                >
+                <label htmlFor="fusion-create-description" className="text-xs text-[#9BA19A]">
                   {ui.t("launch.tokenDescription")}
                 </label>
                 <textarea
@@ -714,9 +836,7 @@ function CreateFlow({ ctx, onBack, pickScope, setPickScope, query, setQuery, pic
                   rows={3}
                   maxLength={500}
                   value={form.description}
-                  onChange={(event: { target: { value: string } }) =>
-                    set({ description: event.target.value })
-                  }
+                  onChange={(event: { target: { value: string } }) => set({ description: event.target.value })}
                   className={cx(
                     "mt-1 w-full resize-y border border-white/15 bg-black/50 px-3 py-2 text-sm text-white outline-none focus:border-[var(--fusion-accent,#D0FF00)]",
                     R_CTRL,
@@ -724,10 +844,33 @@ function CreateFlow({ ctx, onBack, pickScope, setPickScope, query, setQuery, pic
                 />
               </div>
               {(() => {
-                const links = <LaunchLinkFields ui={ui} values={form} onChange={(key, value) => set({ [key]: value } as Partial<CreateForm>)} />;
-                return feeVault
-                  ? <OptionalFields summary={ui.t("vaultLaunch.links")} initiallyOpen={[form.website, form.twitter, form.telegram, form.github, form.youtube, form.debox].some(Boolean)}>{links}</OptionalFields>
-                  : <div><p className="text-xs text-[#9BA19A]">{ui.t("launch.links")}</p>{links}</div>;
+                const links = (
+                  <LaunchLinkFields
+                    ui={ui}
+                    values={form}
+                    onChange={(key, value) => set({ [key]: value } as Partial<CreateForm>)}
+                  />
+                );
+                return feeVault ? (
+                  <OptionalFields
+                    summary={ui.t("vaultLaunch.links")}
+                    initiallyOpen={[
+                      form.website,
+                      form.twitter,
+                      form.telegram,
+                      form.github,
+                      form.youtube,
+                      form.debox,
+                    ].some(Boolean)}
+                  >
+                    {links}
+                  </OptionalFields>
+                ) : (
+                  <div>
+                    <p className="text-xs text-[#9BA19A]">{ui.t("launch.links")}</p>
+                    {links}
+                  </div>
+                );
               })()}
             </div>
           </Section>
@@ -739,274 +882,313 @@ function CreateFlow({ ctx, onBack, pickScope, setPickScope, query, setQuery, pic
               <div id="launch-assets">
                 <p className="mb-3 text-xs text-[#9BA19A]">{ui.t("table.picker.sourcesNote")}</p>
                 {picker.kind === "unified" ? (
-                  <AssetPicker ui={ui} data={picker.data} queryKey={picker.queryKey} lookupQuery={picker.lookupQuery} pickScope={pickScope} setPickScope={setPickScope} query={query} setQuery={setQuery}
-                    sort={picker.sort} setSort={picker.setSort} selected={selectedRows} picks={form.picks.length} max={MAX_ASSETS}
-                    attention={sectionBad("assets")} full={full} toggle={togglePick} blocked={settlementBlocked}
-                    title={feeVault ? vaultSteps[1] : undefined} />
-                ) : <>
-                {showCatalog && <CatalogStatus state={picker.catalog.state} sources={picker.catalogQuery.sources} pages={picker.catalog.pages} rows={picker.catalog.rows} repeatedPage={repeatedPage} onRetry={picker.catalog.refresh} />}
-                {pickScope === "trending" && <p className="mb-3 text-xs text-[#9BA19A]">{TRENDING_COVERAGE}</p>}
-                {pickScope === "stocks" && <p className="mb-3 text-xs text-[#9BA19A]">{ui.t("table.picker.stocksNote")}</p>}
-                {showRegistry && registryError && <div role="alert" className="mb-3 text-sm text-[#FF9AA6]">{registryError} <button type="button" onClick={ctx.refresh} className="underline">Retry</button></div>}
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-                  <div className="flex items-start gap-2">
-                    <h3
-                      className="text-base font-bold leading-snug"
-                      title={ui.t("create.pickHint", { max: MAX_ASSETS })}
-                    >
-                      <SecNo n={2} />
-                      {feeVault ? vaultSteps[1] : ui.t("launch.sec.assets")}
-                      {sectionBad("assets") ? (
-                        <span
-                          aria-hidden="true"
-                          className="ml-2 inline-block h-2 w-2 translate-y-[-2px] bg-[#F0B90B]"
-                        />
-                      ) : null}
-                    </h3>
-                  </div>
-                  <span
-                    className={cx(
-                      "font-mono text-xs font-bold",
-                      full ? ACCENT_TEXT : "text-[#9BA19A]",
-                    )}
-                  >
-                    {ui.t("launch.picked", {
-                      n: form.picks.length,
-                      max: MAX_ASSETS,
-                    })}
-                  </span>
-                </div>
-                <div className="mt-3 flex items-center gap-2">
-                  <div
-                    role="group"
-                    aria-label={ui.t("launch.sec.assets")}
-                    className="flex min-w-0 flex-wrap gap-1"
-                  >
-                    {LEGACY_PICK_SCOPES.map((id) => (
-                      <button
-                        key={id}
-                        type="button"
-                        aria-pressed={pickScope === id}
-                        onClick={() => setPickScope(id)}
-                        className={toolBtn}
-                      >
-                        {id === "all" ? (
-                          <Layers aria-hidden="true" className="h-3.5 w-3.5" />
-                        ) : (
-                          <Check aria-hidden="true" className="h-3.5 w-3.5" />
-                        )}
-                        {ui.t(`launch.pickScope.${id}`)}
-                        {id === "selected" ? (
-                          <span className="font-bold">{form.picks.length}</span>
-                        ) : null}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                <div
-                  ref={pickToolbarRef}
-                  className="relative mt-2 flex flex-wrap items-center gap-2"
-                >
-                  <Input
-                    aria-label={ui.t("launch.searchLabel")}
-                    maxLength={64}
-                    placeholder={ui.t("launch.search", { n: assets.length })}
-                    autoComplete="off"
-                    value={query}
-                    onChange={(event: { target: { value: string } }) => {
-                      setQuery(event.target.value);
-                      setShown(PICKER_PAGE);
-                    }}
-                    className="h-9 min-w-[180px] flex-1"
+                  <AssetPicker
+                    ui={ui}
+                    data={picker.data}
+                    queryKey={picker.queryKey}
+                    lookupQuery={picker.lookupQuery}
+                    pickScope={pickScope}
+                    setPickScope={setPickScope}
+                    query={query}
+                    setQuery={setQuery}
+                    sort={picker.sort}
+                    setSort={picker.setSort}
+                    selected={selectedRows}
+                    picks={form.picks.length}
+                    max={MAX_ASSETS}
+                    attention={sectionBad("assets")}
+                    full={full}
+                    toggle={togglePick}
+                    blocked={settlementBlocked}
+                    title={feeVault ? vaultSteps[1] : undefined}
                   />
-                  <span className="px-3 text-xs font-bold text-lime-300">{pickScope === "selected" ? "Your selections" : pickScope === "fusion" ? "Registered portfolios" : feed === "trending" ? "Blended discovery" : "Loaded source order"}</span>
-                  <button
-                    type="button"
-                    aria-haspopup="dialog"
-                    aria-expanded={pickMenu === "filter"}
-                    onClick={() =>
-                      setPickMenu(pickMenu === "filter" ? null : "filter")
-                    }
-                    className={toolBtn}
-                  >
-                    <SlidersHorizontal
-                      aria-hidden="true"
-                      className="h-3.5 w-3.5"
-                    />
-                    {ui.t("discover.filters")}
-                    {pickFilterCount ? (
-                      <span className="grid h-5 min-w-[20px] place-items-center bg-[var(--fusion-accent,#D0FF00)] px-1 text-[11px] font-black text-[#070808]">
-                        {pickFilterCount}
-                      </span>
-                    ) : null}
-                  </button>
-                  {pickMenu === "filter" ? (
-                    <div
-                      role="dialog"
-                      aria-label={ui.t("discover.filters")}
-                      className="fixed inset-x-0 bottom-0 z-50 max-h-[85vh] overflow-y-auto border-t-2 border-white/80 bg-[#0A0C0B] sm:absolute sm:inset-x-auto sm:bottom-auto sm:right-0 sm:top-full sm:mt-2 sm:w-[360px] sm:border-2 sm:shadow-[4px_4px_0_var(--fusion-accent,#D0FF00)]"
-                    >
-                      <div className="flex items-center justify-between gap-2 border-b border-white/10 px-4 py-3">
-                        <span className="flex items-center gap-2 font-mono text-xs font-bold uppercase tracking-wider">
-                          <SlidersHorizontal
-                            aria-hidden="true"
-                            className="h-4 w-4"
-                          />
-                          {ui.t("discover.filters")}
-                        </span>
-                        <button
-                          type="button"
-                          aria-label={ui.t("common.close")}
-                          onClick={() => setPickMenu(null)}
-                          className="grid h-8 w-8 place-items-center text-[#9BA19A] hover:text-white"
-                        >
-                          <X aria-hidden="true" className="h-4 w-4" />
+                ) : (
+                  <>
+                    {showCatalog && (
+                      <CatalogStatus
+                        state={picker.catalog.state}
+                        sources={picker.catalogQuery.sources}
+                        pages={picker.catalog.pages}
+                        rows={picker.catalog.rows}
+                        repeatedPage={repeatedPage}
+                        onRetry={picker.catalog.refresh}
+                      />
+                    )}
+                    {pickScope === "trending" && <p className="mb-3 text-xs text-[#9BA19A]">{TRENDING_COVERAGE}</p>}
+                    {pickScope === "stocks" && (
+                      <p className="mb-3 text-xs text-[#9BA19A]">{ui.t("table.picker.stocksNote")}</p>
+                    )}
+                    {showRegistry && registryError && (
+                      <div role="alert" className="mb-3 text-sm text-[#FF9AA6]">
+                        {registryError}{" "}
+                        <button type="button" onClick={ctx.refresh} className="underline">
+                          Retry
                         </button>
                       </div>
-                      <div className="space-y-4 p-4">
-                        <FilterRow icon={Layers} label={ui.t("launch.filter")}>
-                          <div className="flex flex-wrap gap-1.5">
-                            {(liveMode ? (["stock", "graduate"] as Group[]) : GROUPS).map((group) => (
+                    )}
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                      <div className="flex items-start gap-2">
+                        <h3
+                          className="text-base font-bold leading-snug"
+                          title={ui.t("create.pickHint", { max: MAX_ASSETS })}
+                        >
+                          <SecNo n={2} />
+                          {feeVault ? vaultSteps[1] : ui.t("launch.sec.assets")}
+                          {sectionBad("assets") ? (
+                            <span
+                              aria-hidden="true"
+                              className="ml-2 inline-block h-2 w-2 translate-y-[-2px] bg-[#F0B90B]"
+                            />
+                          ) : null}
+                        </h3>
+                      </div>
+                      <span className={cx("font-mono text-xs font-bold", full ? ACCENT_TEXT : "text-[#9BA19A]")}>
+                        {ui.t("launch.picked", {
+                          n: form.picks.length,
+                          max: MAX_ASSETS,
+                        })}
+                      </span>
+                    </div>
+                    <div className="mt-3 flex items-center gap-2">
+                      <div role="group" aria-label={ui.t("launch.sec.assets")} className="flex min-w-0 flex-wrap gap-1">
+                        {LEGACY_PICK_SCOPES.map((id) => (
+                          <button
+                            key={id}
+                            type="button"
+                            aria-pressed={pickScope === id}
+                            onClick={() => setPickScope(id)}
+                            className={toolBtn}
+                          >
+                            {id === "all" ? (
+                              <Layers aria-hidden="true" className="h-3.5 w-3.5" />
+                            ) : (
+                              <Check aria-hidden="true" className="h-3.5 w-3.5" />
+                            )}
+                            {ui.t(`launch.pickScope.${id}`)}
+                            {id === "selected" ? <span className="font-bold">{form.picks.length}</span> : null}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <div ref={pickToolbarRef} className="relative mt-2 flex flex-wrap items-center gap-2">
+                      <Input
+                        aria-label={ui.t("launch.searchLabel")}
+                        maxLength={64}
+                        placeholder={ui.t("launch.search", { n: assets.length })}
+                        autoComplete="off"
+                        value={query}
+                        onChange={(event: { target: { value: string } }) => {
+                          setQuery(event.target.value);
+                          setShown(PICKER_PAGE);
+                        }}
+                        className="h-9 min-w-[180px] flex-1"
+                      />
+                      <span className="px-3 text-xs font-bold text-lime-300">
+                        {pickScope === "selected"
+                          ? "Your selections"
+                          : pickScope === "fusion"
+                            ? "Registered portfolios"
+                            : feed === "trending"
+                              ? "Blended discovery"
+                              : "Loaded source order"}
+                      </span>
+                      <button
+                        type="button"
+                        aria-haspopup="dialog"
+                        aria-expanded={pickMenu === "filter"}
+                        onClick={() => setPickMenu(pickMenu === "filter" ? null : "filter")}
+                        className={toolBtn}
+                      >
+                        <SlidersHorizontal aria-hidden="true" className="h-3.5 w-3.5" />
+                        {ui.t("discover.filters")}
+                        {pickFilterCount ? (
+                          <span className="grid h-5 min-w-[20px] place-items-center bg-[var(--fusion-accent,#D0FF00)] px-1 text-[11px] font-black text-[#070808]">
+                            {pickFilterCount}
+                          </span>
+                        ) : null}
+                      </button>
+                      {pickMenu === "filter" ? (
+                        <div
+                          role="dialog"
+                          aria-label={ui.t("discover.filters")}
+                          className="fixed inset-x-0 bottom-0 z-50 max-h-[85vh] overflow-y-auto border-t-2 border-white/80 bg-[#0A0C0B] sm:absolute sm:inset-x-auto sm:bottom-auto sm:right-0 sm:top-full sm:mt-2 sm:w-[360px] sm:border-2 sm:shadow-[4px_4px_0_var(--fusion-accent,#D0FF00)]"
+                        >
+                          <div className="flex items-center justify-between gap-2 border-b border-white/10 px-4 py-3">
+                            <span className="flex items-center gap-2 font-mono text-xs font-bold uppercase tracking-wider">
+                              <SlidersHorizontal aria-hidden="true" className="h-4 w-4" />
+                              {ui.t("discover.filters")}
+                            </span>
+                            <button
+                              type="button"
+                              aria-label={ui.t("common.close")}
+                              onClick={() => setPickMenu(null)}
+                              className="grid h-8 w-8 place-items-center text-[#9BA19A] hover:text-white"
+                            >
+                              <X aria-hidden="true" className="h-4 w-4" />
+                            </button>
+                          </div>
+                          <div className="space-y-4 p-4">
+                            <FilterRow icon={Layers} label={ui.t("launch.filter")}>
+                              <div className="flex flex-wrap gap-1.5">
+                                {(liveMode ? (["stock", "graduate"] as Group[]) : GROUPS).map((group) => (
+                                  <button
+                                    key={group}
+                                    type="button"
+                                    aria-pressed={pickFilters.groups.includes(group)}
+                                    onClick={() =>
+                                      setPickFilters({
+                                        ...pickFilters,
+                                        groups: pickFilters.groups.includes(group)
+                                          ? pickFilters.groups.filter((g) => g !== group)
+                                          : [...pickFilters.groups, group],
+                                      })
+                                    }
+                                    className={cx(
+                                      "h-9 border border-white/15 px-3 text-sm hover:border-white/30",
+                                      R_CTRL,
+                                    )}
+                                  >
+                                    {ui.t(`group.${group}`)}
+                                  </button>
+                                ))}
+                              </div>
+                            </FilterRow>
+                            <FilterRow icon={Landmark} label="Minimum provider supply value (USD)">
+                              <ChipRow
+                                label="Minimum provider supply value (USD)"
+                                value={pickFilters.minCap}
+                                options={[0, 1e6, 1e7, 1e8]}
+                                onChange={(minCap) => setPickFilters({ ...pickFilters, minCap })}
+                                format={(n) => (n ? `$${ui.f.big(n)}+` : ui.t("filter.any"))}
+                              />
+                            </FilterRow>
+                            <div className="grid gap-2 sm:grid-cols-2">
                               <button
-                                key={group}
                                 type="button"
-                                aria-pressed={pickFilters.groups.includes(
-                                  group,
-                                )}
+                                aria-pressed={pickFilters.eligibleOnly}
                                 onClick={() =>
                                   setPickFilters({
                                     ...pickFilters,
-                                    groups: pickFilters.groups.includes(group)
-                                      ? pickFilters.groups.filter(
-                                          (g) => g !== group,
-                                        )
-                                      : [...pickFilters.groups, group],
+                                    eligibleOnly: !pickFilters.eligibleOnly,
                                   })
                                 }
                                 className={cx(
-                                  "h-9 border border-white/15 px-3 text-sm hover:border-white/30",
+                                  "flex h-10 items-center gap-2 border border-white/15 px-3 text-sm font-semibold hover:border-white/30",
                                   R_CTRL,
                                 )}
                               >
-                                {ui.t(`group.${group}`)}
+                                <Check aria-hidden="true" className="h-4 w-4" />
+                                {liveMode ? "Route checked" : ui.t("launch.filter.eligible")}
                               </button>
-                            ))}
+                              <button
+                                type="button"
+                                aria-pressed={pickFilters.gainers}
+                                onClick={() =>
+                                  setPickFilters({
+                                    ...pickFilters,
+                                    gainers: !pickFilters.gainers,
+                                  })
+                                }
+                                className={cx(
+                                  "flex h-10 items-center gap-2 border border-white/15 px-3 text-sm font-semibold hover:border-white/30",
+                                  R_CTRL,
+                                )}
+                              >
+                                <TrendingUp aria-hidden="true" className="h-4 w-4" />
+                                {ui.t("launch.filter.gainers")}
+                              </button>
+                            </div>
                           </div>
-                        </FilterRow>
-                        <FilterRow
-                          icon={Landmark}
-                          label="Minimum provider supply value (USD)"
-                        >
-                          <ChipRow
-                            label="Minimum provider supply value (USD)"
-                            value={pickFilters.minCap}
-                            options={[0, 1e6, 1e7, 1e8]}
-                            onChange={(minCap) =>
-                              setPickFilters({ ...pickFilters, minCap })
-                            }
-                            format={(n) =>
-                              n ? `$${ui.f.big(n)}+` : ui.t("filter.any")
-                            }
-                          />
-                        </FilterRow>
-                        <div className="grid gap-2 sm:grid-cols-2">
-                          <button
-                            type="button"
-                            aria-pressed={pickFilters.eligibleOnly}
-                            onClick={() =>
-                              setPickFilters({
-                                ...pickFilters,
-                                eligibleOnly: !pickFilters.eligibleOnly,
-                              })
-                            }
-                            className={cx(
-                              "flex h-10 items-center gap-2 border border-white/15 px-3 text-sm font-semibold hover:border-white/30",
-                              R_CTRL,
-                            )}
-                          >
-                            <Check aria-hidden="true" className="h-4 w-4" />
-                            {liveMode ? "Route checked" : ui.t("launch.filter.eligible")}
-                          </button>
-                          <button
-                            type="button"
-                            aria-pressed={pickFilters.gainers}
-                            onClick={() =>
-                              setPickFilters({
-                                ...pickFilters,
-                                gainers: !pickFilters.gainers,
-                              })
-                            }
-                            className={cx(
-                              "flex h-10 items-center gap-2 border border-white/15 px-3 text-sm font-semibold hover:border-white/30",
-                              R_CTRL,
-                            )}
-                          >
-                            <TrendingUp
-                              aria-hidden="true"
-                              className="h-4 w-4"
-                            />
-                            {ui.t("launch.filter.gainers")}
-                          </button>
+                          <p className="px-4 pb-3 text-xs text-[#9BA19A]">
+                            Value and gainers filters exclude unknown data. USD values are provider observations. Every
+                            selected asset is checked separately in launch review.
+                          </p>
+                          <div className="sticky bottom-0 flex items-center gap-2 border-t border-white/10 bg-[#0A0C0B] px-4 py-3">
+                            <Button
+                              data-fusion-btn="secondary"
+                              variant="outline"
+                              disabled={!pickFilterCount}
+                              onClick={() => setPickFilters(NO_PICK_FILTERS)}
+                            >
+                              <RefreshCw aria-hidden="true" className="h-4 w-4" />
+                              {ui.t("filter.reset")}
+                            </Button>
+                            <Button data-fusion-btn="primary" className="flex-1" onClick={() => setPickMenu(null)}>
+                              {ui.t("launch.filter.show", {
+                                n: ui.f.int(matches.length),
+                              })}
+                            </Button>
+                          </div>
                         </div>
-                      </div>
-                      <p className="px-4 pb-3 text-xs text-[#9BA19A]">Value and gainers filters exclude unknown data. USD values are provider observations. Every selected asset is checked separately in launch review.</p>
-                      <div className="sticky bottom-0 flex items-center gap-2 border-t border-white/10 bg-[#0A0C0B] px-4 py-3">
-                        <Button
-                          data-fusion-btn="secondary"
-                          variant="outline"
-                          disabled={!pickFilterCount}
-                          onClick={() => setPickFilters(NO_PICK_FILTERS)}
-                        >
-                          <RefreshCw aria-hidden="true" className="h-4 w-4" />
-                          {ui.t("filter.reset")}
-                        </Button>
-                        <Button
-                          data-fusion-btn="primary"
-                          className="flex-1"
-                          onClick={() => setPickMenu(null)}
-                        >
-                          {ui.t("launch.filter.show", {
-                            n: ui.f.int(matches.length),
-                          })}
-                        </Button>
-                      </div>
+                      ) : null}
                     </div>
-                  ) : null}
-                </div>
 
-                {hasFusionPick && <NestedFusionDisclosure />}
-                <ClankerTrendingTable
-                  key={pickScope + query}
-                  feedLabel={pickScope}
-                  emptyLabel={pickScope === "fusion" && !registryKeys.size ? "No Fusion portfolios registered." : showCatalog ? catalogEmptyLabel(picker.catalog.state) : undefined}
-                  assets={matches}
-                  observations={catalogObservations}
-                  visibleCount={shown}
-                  incomplete={catalogIncomplete || !!pickerError}
-                  selected={form.picks.map(item => item.asset)}
-                  toggle={togglePick}
-                  full={full}
-                  loading={catalogBusy}
-                  error={pickerError}
-                  hasMore={hasMore}
-                  loadMore={loadMore}
-                />
-                </>}
+                    {hasFusionPick && <NestedFusionDisclosure />}
+                    <ClankerTrendingTable
+                      key={pickScope + query}
+                      feedLabel={pickScope}
+                      emptyLabel={
+                        pickScope === "fusion" && !registryKeys.size
+                          ? "No Fusion portfolios registered."
+                          : showCatalog
+                            ? catalogEmptyLabel(picker.catalog.state)
+                            : undefined
+                      }
+                      assets={matches}
+                      observations={catalogObservations}
+                      visibleCount={shown}
+                      incomplete={catalogIncomplete || !!pickerError}
+                      selected={form.picks.map((item) => item.asset)}
+                      toggle={togglePick}
+                      full={full}
+                      loading={catalogBusy}
+                      error={pickerError}
+                      hasMore={hasMore}
+                      loadMore={loadMore}
+                    />
+                  </>
+                )}
                 {picker.kind === "unified" && hasFusionPick && <NestedFusionDisclosure />}
-                {liveMode && form.picks.length > 0 && <ul className="mt-3 space-y-2 text-sm" aria-live="polite" aria-label={ui.t("launch.route.label")}>
-                  {form.picks.map(({ asset }) => {
-                    const result = basketEligibility[low(asset)];
-                    const symbol = snap.assets[low(asset)]?.symbol ?? asset;
-                    // A usable asset needs no visible line; assistive technology still hears that its check passed.
-                    if (result?.status === "available") return <li key={asset} className="sr-only">{symbol}: {ui.t("launch.route.available")}</li>;
-                    if (result?.status !== "unavailable" && result?.status !== "error")
-                      return <li key={asset} className="text-[#9BA19A]">{ui.t("launch.route.checking", { symbol })}</li>;
-                    return <li key={asset} className="text-amber-300">
-                      <strong>{symbol}</strong>{": "}{result.status === "unavailable" ? result.reason : ui.t("launch.route.retry")}
-                    </li>;
-                  })}
-                </ul>}
-                {liveMode && form.picks.some(({ asset }) => ["unavailable", "error"].includes(basketEligibility[low(asset)]?.status ?? "")) && <button type="button" onClick={() => setEligibilityRefresh(value => value + 1)} className="mt-2 text-sm underline">{ui.t("launch.route.refresh")}</button>}
+                {liveMode && form.picks.length > 0 && (
+                  <ul className="mt-3 space-y-2 text-sm" aria-live="polite" aria-label={ui.t("launch.route.label")}>
+                    {form.picks.map(({ asset }) => {
+                      const result = basketEligibility[low(asset)];
+                      const symbol = snap.assets[low(asset)]?.symbol ?? asset;
+                      // A usable asset needs no visible line; assistive technology still hears that its check passed.
+                      if (result?.status === "available")
+                        return (
+                          <li key={asset} className="sr-only">
+                            {symbol}: {ui.t("launch.route.available")}
+                          </li>
+                        );
+                      if (result?.status !== "unavailable" && result?.status !== "error")
+                        return (
+                          <li key={asset} className="text-[#9BA19A]">
+                            {ui.t("launch.route.checking", { symbol })}
+                          </li>
+                        );
+                      return (
+                        <li key={asset} className="text-amber-300">
+                          <strong>{symbol}</strong>
+                          {": "}
+                          {result.status === "unavailable" ? result.reason : ui.t("launch.route.retry")}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+                {liveMode &&
+                  form.picks.some(({ asset }) =>
+                    ["unavailable", "error"].includes(basketEligibility[low(asset)]?.status ?? ""),
+                  ) && (
+                    <button
+                      type="button"
+                      onClick={() => setEligibilityRefresh((value) => value + 1)}
+                      className="mt-2 text-sm underline"
+                    >
+                      {ui.t("launch.route.refresh")}
+                    </button>
+                  )}
               </div>
             </Section>
             {form.picks.length ? (
@@ -1028,9 +1210,7 @@ function CreateFlow({ ctx, onBack, pickScope, setPickScope, query, setQuery, pic
                         ) : null}
                       </h3>
                     </div>
-                    <p className="mt-1 text-xs leading-5 text-[#9BA19A]">
-                      {ui.t("launch.weights.hint")}
-                    </p>
+                    <p className="mt-1 text-xs leading-5 text-[#9BA19A]">{ui.t("launch.weights.hint")}</p>
                     <FillSplit
                       ui={ui}
                       rows={pickRows}
@@ -1047,12 +1227,7 @@ function CreateFlow({ ctx, onBack, pickScope, setPickScope, query, setQuery, pic
                           return next;
                         })
                       }
-                      onRemove={(id) =>
-                        togglePick(
-                          form.picks.find((item) => low(item.asset) === id)!
-                            .asset,
-                        )
-                      }
+                      onRemove={(id) => togglePick(form.picks.find((item) => low(item.asset) === id)!.asset)}
                     />
                   </div>
                 </Section>
@@ -1065,10 +1240,17 @@ function CreateFlow({ ctx, onBack, pickScope, setPickScope, query, setQuery, pic
           <Section>
             {feeVault ? (
               <div id="launch-fees" className="space-y-3">
-                {secTitle(3, "fees", <span className="break-all font-mono text-xs text-[#9BA19A]">{ticker || "—"} / USDC</span>, ui.t("vaultLaunch.tradingFee"))}
+                {secTitle(
+                  3,
+                  "fees",
+                  <span className="break-all font-mono text-xs text-[#9BA19A]">{ticker || "—"} / USDC</span>,
+                  ui.t("vaultLaunch.tradingFee"),
+                )}
                 <VaultFeeStep ui={ui} form={form} executionVersion={executionVersion} onChange={set} />
               </div>
-            ) : launchBudget}
+            ) : (
+              launchBudget
+            )}
           </Section>
         ) : null}
 
@@ -1076,44 +1258,101 @@ function CreateFlow({ ctx, onBack, pickScope, setPickScope, query, setQuery, pic
           <Section>
             <div id="launch-size" className="space-y-3">
               {secTitle(3, "size")}
-              <Field id="fusion-create-nav" label={`Initial backing per outstanding share (${live.quote.symbol})`}
-                value={form.nav} onChange={nav => set({ nav })} />
-              <Field id="fusion-create-seed" label="Initial outstanding shares"
-                value={form.seed} onChange={seed => set({ seed })} />
-              <Field id="fusion-create-creator" label="Creator allocation (shares)"
+              <Field
+                id="fusion-create-nav"
+                label={`Initial backing per outstanding share (${live.quote.symbol})`}
+                value={form.nav}
+                onChange={(nav) => set({ nav })}
+              />
+              <Field
+                id="fusion-create-seed"
+                label="Initial outstanding shares"
+                value={form.seed}
+                onChange={(seed) => set({ seed })}
+              />
+              <Field
+                id="fusion-create-creator"
+                label="Creator allocation (shares)"
                 hint="Bought for you at launch. The minimum accepted is this amount less the slippage below."
-                value={form.creatorShares ?? ""} onChange={creatorShares => set({ creatorShares })} />
-              <Field id="fusion-create-slippage" label="Slippage" suffix="%"
+                value={form.creatorShares ?? ""}
+                onChange={(creatorShares) => set({ creatorShares })}
+              />
+              <Field
+                id="fusion-create-slippage"
+                label="Slippage"
+                suffix="%"
                 hint="Applies to the basket purchase and to the minimum creator allocation."
-                value={form.slippage} onChange={slippage => set({ slippage })} />
+                value={form.slippage}
+                onChange={(slippage) => set({ slippage })}
+              />
             </div>
             <div id="launch-fees" className="mt-5 space-y-3">
               {secTitle(4, "fees")}
-              <p className="text-sm">Clanker V5 taxes are permanent. Native opening liquidity and holder rewards are shown in review.</p>
+              <p className="text-sm">
+                Clanker V5 taxes are permanent. Native opening liquidity and holder rewards are shown in review.
+              </p>
               <div className="grid gap-3 sm:grid-cols-2">
-                {(["buyTax", "sellTax"] as const).map(key =>
-                  <Field key={key} id={`fusion-create-${key}`} label={ui.t(`create.${key}`)}
-                    suffix="%" value={form[key]} onChange={value => set({ [key]: value })} />)}
+                {(["buyTax", "sellTax"] as const).map((key) => (
+                  <Field
+                    key={key}
+                    id={`fusion-create-${key}`}
+                    label={ui.t(`create.${key}`)}
+                    suffix="%"
+                    value={form[key]}
+                    onChange={(value) => set({ [key]: value })}
+                  />
+                ))}
               </div>
               <p className="text-xs leading-5 text-[#7C827C]">Native buy and sell fees are permanent once launched.</p>
               <label className="flex items-center gap-2 text-sm">
-                <input type="checkbox" checked={form.antiSnipe === true} onChange={e => set({ antiSnipe: e.target.checked })} />
+                <input
+                  type="checkbox"
+                  checked={form.antiSnipe === true}
+                  onChange={(e) => set({ antiSnipe: e.target.checked })}
+                />
                 Enable the native opening anti-snipe schedule
               </label>
               <div className="grid gap-3 sm:grid-cols-2">
-                <Field id="fusion-create-dividends" label={ui.t("split.dividends")}
-                  suffix="%" value={form.dividends} onChange={dividends => set({ dividends })} />
-                {pctToBps(form.dividends) > 0 && <Field id="fusion-create-min-hold" label={ui.t("create.minHold")}
-                  suffix="%" value={form.minHold} onChange={minHold => set({ minHold })} />}
+                <Field
+                  id="fusion-create-dividends"
+                  label={ui.t("split.dividends")}
+                  suffix="%"
+                  value={form.dividends}
+                  onChange={(dividends) => set({ dividends })}
+                />
+                {pctToBps(form.dividends) > 0 && (
+                  <Field
+                    id="fusion-create-min-hold"
+                    label={ui.t("create.minHold")}
+                    suffix="%"
+                    value={form.minHold}
+                    onChange={(minHold) => set({ minHold })}
+                  />
+                )}
               </div>
-              {pctToBps(form.dividends) > 0 && <p className="text-xs leading-5 text-[#7C827C]">Holder rewards pay in {live.quote.symbol}.</p>}
+              {pctToBps(form.dividends) > 0 && (
+                <p className="text-xs leading-5 text-[#7C827C]">Holder rewards pay in {live.quote.symbol}.</p>
+              )}
               <div className="grid gap-3 sm:grid-cols-2">
-                {(["acc", "ret"] as const).map(key =>
-                  <Field key={key} id={`fusion-create-${key}`} label={ui.t(`split.${key}`)}
-                    suffix="%" value={form[key]} onChange={value => set({ [key]: value })} />)}
-                {pctToBps(form.acc) + pctToBps(form.ret) > 0 && <Field id="fusion-create-min-strategy"
-                  label="Minimum strategy balance" suffix={live.quote.symbol} value={form.minStrategy}
-                  onChange={minStrategy => set({ minStrategy })} />}
+                {(["acc", "ret"] as const).map((key) => (
+                  <Field
+                    key={key}
+                    id={`fusion-create-${key}`}
+                    label={ui.t(`split.${key}`)}
+                    suffix="%"
+                    value={form[key]}
+                    onChange={(value) => set({ [key]: value })}
+                  />
+                ))}
+                {pctToBps(form.acc) + pctToBps(form.ret) > 0 && (
+                  <Field
+                    id="fusion-create-min-strategy"
+                    label="Minimum strategy balance"
+                    suffix={live.quote.symbol}
+                    value={form.minStrategy}
+                    onChange={(minStrategy) => set({ minStrategy })}
+                  />
+                )}
               </div>
             </div>
           </Section>
@@ -1123,10 +1362,7 @@ function CreateFlow({ ctx, onBack, pickScope, setPickScope, query, setQuery, pic
           <Section>
             <div id="launch-size">
               {secTitle(3, "size")}
-              <label
-                htmlFor="launch-total"
-                className="mt-3 block text-sm font-semibold"
-              >
+              <label htmlFor="launch-total" className="mt-3 block text-sm font-semibold">
                 {ui.t("launch.size.q")}
               </label>
               <div className="mt-2 flex items-center gap-3">
@@ -1135,14 +1371,10 @@ function CreateFlow({ ctx, onBack, pickScope, setPickScope, query, setQuery, pic
                   inputMode="decimal"
                   autoComplete="off"
                   value={total}
-                  onChange={(event: { target: { value: string } }) =>
-                    applySize(event.target.value, poolPct)
-                  }
+                  onChange={(event: { target: { value: string } }) => applySize(event.target.value, poolPct)}
                   className="h-14 max-w-[240px] text-2xl font-bold"
                 />
-                <span className="text-sm font-semibold text-[#D4D4D4]">
-                  {ui.t("unit.usd")}
-                </span>
+                <span className="text-sm font-semibold text-[#D4D4D4]">{ui.t("unit.usd")}</span>
               </div>
               <div className="mt-2">
                 <ChipRow
@@ -1153,9 +1385,7 @@ function CreateFlow({ ctx, onBack, pickScope, setPickScope, query, setQuery, pic
                   format={(t) => Number(t).toLocaleString("en-US")}
                 />
               </div>
-              <p className="mt-4 text-xs text-[#9BA19A]">
-                {ui.t("launch.size.poolShare")}
-              </p>
+              <p className="mt-4 text-xs text-[#9BA19A]">{ui.t("launch.size.poolShare")}</p>
               <div className="mt-1.5">
                 <ChipRow
                   label={ui.t("launch.size.poolShare")}
@@ -1178,10 +1408,7 @@ function CreateFlow({ ctx, onBack, pickScope, setPickScope, query, setQuery, pic
                     v: ui.f.usd(toNum(plan.budget)),
                   })}
                 </span>
-                <span
-                  className="truncate bg-[#9C85FF] px-2 text-[#070808]"
-                  style={{ width: `${poolPct}%` }}
-                >
+                <span className="truncate bg-[#9C85FF] px-2 text-[#070808]" style={{ width: `${poolPct}%` }}>
                   {ui.t("launch.size.pool", {
                     v: ui.f.usd(toNum(plan.liquidity)),
                   })}
@@ -1194,13 +1421,9 @@ function CreateFlow({ ctx, onBack, pickScope, setPickScope, query, setQuery, pic
                   price: ui.f.price(plan.launchNav),
                 })}{" "}
                 {Math.abs(plan.premium) <= 0.001 ? (
-                  <span className={ACCENT_TEXT}>
-                    {ui.t("launch.size.matched")}
-                  </span>
+                  <span className={ACCENT_TEXT}>{ui.t("launch.size.matched")}</span>
                 ) : (
-                  <span className="text-[#F0B90B]">
-                    {ui.t("chip.premium", { value: ui.f.pct(plan.premium) })}
-                  </span>
+                  <span className="text-[#F0B90B]">{ui.t("chip.premium", { value: ui.f.pct(plan.premium) })}</span>
                 )}
               </p>
               <p className="mt-1 text-xs leading-5 text-[#7C827C]">
@@ -1217,9 +1440,7 @@ function CreateFlow({ ctx, onBack, pickScope, setPickScope, query, setQuery, pic
                     hint={ui.t("create.navHint")}
                     suffix={ui.t("unit.usd")}
                     value={form.nav}
-                    onChange={(nav) =>
-                      set({ nav, ...sizeFields(total, poolPct, nav) })
-                    }
+                    onChange={(nav) => set({ nav, ...sizeFields(total, poolPct, nav) })}
                   />
                   <Field
                     id="fusion-create-seed"
@@ -1251,9 +1472,7 @@ function CreateFlow({ ctx, onBack, pickScope, setPickScope, query, setQuery, pic
                   />
                 </div>
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-xs text-[#9BA19A]">
-                    {ui.t("trade.slippage")}
-                  </span>
+                  <span className="text-xs text-[#9BA19A]">{ui.t("trade.slippage")}</span>
                   <ChipRow
                     label={ui.t("trade.slippage")}
                     value={form.slippage}
@@ -1263,23 +1482,15 @@ function CreateFlow({ ctx, onBack, pickScope, setPickScope, query, setQuery, pic
                   />
                 </div>
                 <div>
-                  <p className="text-xs font-semibold text-[#9BA19A]">
-                    {ui.t("create.purchase")}
-                  </p>
+                  <p className="text-xs font-semibold text-[#9BA19A]">{ui.t("create.purchase")}</p>
                   <ul className="mt-1 divide-y divide-white/[0.06]">
                     {plan.legs.map((leg) => (
-                      <li
-                        key={leg.asset}
-                        className="flex items-center justify-between gap-3 py-1.5 text-sm"
-                      >
+                      <li key={leg.asset} className="flex items-center justify-between gap-3 py-1.5 text-sm">
                         <span className="min-w-0 break-words font-semibold">
-                          {isUsd(snap, leg.asset)
-                            ? ui.t("unit.usd")
-                            : assetName(ui, snap.assets[low(leg.asset)])}
+                          {isUsd(snap, leg.asset) ? ui.t("unit.usd") : assetName(ui, snap.assets[low(leg.asset)])}
                         </span>
                         <span className="shrink-0 font-mono text-xs text-[#9BA19A]">
-                          {ui.f.qty(toNum(leg.amount))} ·{" "}
-                          {leg.usd === null ? "—" : ui.f.usd(toNum(leg.usd))}
+                          {ui.f.qty(toNum(leg.amount))} · {leg.usd === null ? "—" : ui.f.usd(toNum(leg.usd))}
                         </span>
                       </li>
                     ))}
@@ -1288,9 +1499,7 @@ function CreateFlow({ ctx, onBack, pickScope, setPickScope, query, setQuery, pic
                     <Row
                       label={ui.t("create.impact")}
                       value={ui.f.pct(Math.max(0, plan.impact), false)}
-                      valueClass={
-                        plan.impact > 0.02 ? "text-[#F0B90B]" : undefined
-                      }
+                      valueClass={plan.impact > 0.02 ? "text-[#F0B90B]" : undefined}
                     />
                   </dl>
                 </div>
@@ -1302,13 +1511,7 @@ function CreateFlow({ ctx, onBack, pickScope, setPickScope, query, setQuery, pic
         {stage === 2 && plan ? (
           <Section>
             <div id="launch-fees">
-              {secTitle(
-                4,
-                "fees",
-                !preset ? (
-                  <Chip tone="muted">{ui.t("launch.fees.custom")}</Chip>
-                ) : undefined,
-              )}
+              {secTitle(4, "fees", !preset ? <Chip tone="muted">{ui.t("launch.fees.custom")}</Chip> : undefined)}
               <div className="mt-3 grid gap-2 sm:grid-cols-3">
                 {(Object.keys(FEE_PRESETS) as FeePreset[]).map((id) => (
                   <button
@@ -1316,14 +1519,9 @@ function CreateFlow({ ctx, onBack, pickScope, setPickScope, query, setQuery, pic
                     type="button"
                     aria-pressed={preset === id}
                     onClick={() => set(FEE_PRESETS[id])}
-                    className={cx(
-                      "border border-white/15 p-3 text-left hover:border-white/30",
-                      R_CTRL,
-                    )}
+                    className={cx("border border-white/15 p-3 text-left hover:border-white/30", R_CTRL)}
                   >
-                    <span className="block text-sm font-bold">
-                      {ui.t(`launch.fees.preset.${id}`)}
-                    </span>
+                    <span className="block text-sm font-bold">{ui.t(`launch.fees.preset.${id}`)}</span>
                     <span className="mt-0.5 block text-xs leading-5 opacity-80">
                       {ui.t(`launch.fees.preset.${id}.desc`)}
                     </span>
@@ -1331,42 +1529,26 @@ function CreateFlow({ ctx, onBack, pickScope, setPickScope, query, setQuery, pic
                 ))}
               </div>
               <div className="mt-4 grid gap-3 sm:grid-cols-[auto_minmax(0,1fr)] sm:items-center">
-                <span className="text-xs text-[#9BA19A]">
-                  {ui.t("create.buyTax")}
-                </span>
+                <span className="text-xs text-[#9BA19A]">{ui.t("create.buyTax")}</span>
                 <ChipRow
                   label={ui.t("create.buyTax")}
-                  value={
-                    TAX_CHIPS.find(
-                      (c) => pctToBps(c) === pctToBps(form.buyTax),
-                    ) ?? null
-                  }
+                  value={TAX_CHIPS.find((c) => pctToBps(c) === pctToBps(form.buyTax)) ?? null}
                   options={TAX_CHIPS}
                   onChange={(buyTax) => set({ buyTax })}
                   format={(c) => `${c}%`}
                 />
-                <span className="text-xs text-[#9BA19A]">
-                  {ui.t("create.sellTax")}
-                </span>
+                <span className="text-xs text-[#9BA19A]">{ui.t("create.sellTax")}</span>
                 <ChipRow
                   label={ui.t("create.sellTax")}
-                  value={
-                    TAX_CHIPS.find(
-                      (c) => pctToBps(c) === pctToBps(form.sellTax),
-                    ) ?? null
-                  }
+                  value={TAX_CHIPS.find((c) => pctToBps(c) === pctToBps(form.sellTax)) ?? null}
                   options={TAX_CHIPS}
                   onChange={(sellTax) => set({ sellTax })}
                   format={(c) => `${c}%`}
                 />
-                <span className="text-xs text-[#9BA19A]">
-                  {ui.t("launch.fees.for")}
-                </span>
+                <span className="text-xs text-[#9BA19A]">{ui.t("launch.fees.for")}</span>
                 <ChipRow
                   label={ui.t("create.taxDays")}
-                  value={
-                    TAX_DAY_CHIPS.find((c) => c === form.taxDays.trim()) ?? null
-                  }
+                  value={TAX_DAY_CHIPS.find((c) => c === form.taxDays.trim()) ?? null}
                   options={TAX_DAY_CHIPS}
                   onChange={(taxDays) => set({ taxDays })}
                   format={(d) => ui.t("launch.fees.days", { n: d })}
@@ -1375,9 +1557,7 @@ function CreateFlow({ ctx, onBack, pickScope, setPickScope, query, setQuery, pic
               <p className="mt-1 text-xs leading-5 text-[#7C827C]">
                 {ui.t("create.taxHint")} · {ui.t("create.taxDaysHint")}
               </p>
-              <p className="mt-4 text-sm font-semibold">
-                {ui.t("create.splitTitle")}
-              </p>
+              <p className="mt-4 text-sm font-semibold">{ui.t("create.splitTitle")}</p>
               <FillSplit
                 ui={ui}
                 rows={FEE_KEYS.map((key) => ({
@@ -1387,11 +1567,7 @@ function CreateFlow({ ctx, onBack, pickScope, setPickScope, query, setQuery, pic
                 }))}
                 values={feeValues}
                 onChange={(values) =>
-                  set(
-                    Object.fromEntries(
-                      FEE_KEYS.map((key, i) => [key, bpsText(values[i])]),
-                    ) as Partial<CreateForm>,
-                  )
+                  set(Object.fromEntries(FEE_KEYS.map((key, i) => [key, bpsText(values[i])])) as Partial<CreateForm>)
                 }
                 fillerLabel={ui.t("split.creator")}
                 fillerHint={ui.t("launch.fees.creatorHint")}
@@ -1439,13 +1615,9 @@ function CreateFlow({ ctx, onBack, pickScope, setPickScope, query, setQuery, pic
                       onChange={(minHold) => set({ minHold })}
                       hint={ui.t("create.minHoldHint", {
                         shares: ui.f.shares(toNum(plan.minHoldShares)),
-                        value: ui.f.usd(
-                          toNum(plan.minHoldShares) * plan.launchNav,
-                        ),
+                        value: ui.f.usd(toNum(plan.minHoldShares) * plan.launchNav),
                         pct: ui.f.pct(
-                          plan.seedShares > 0n
-                            ? toNum(plan.minHoldShares) / toNum(plan.seedShares)
-                            : 0,
+                          plan.seedShares > 0n ? toNum(plan.minHoldShares) / toNum(plan.seedShares) : 0,
                           false,
                         ),
                       })}
@@ -1463,9 +1635,7 @@ function CreateFlow({ ctx, onBack, pickScope, setPickScope, query, setQuery, pic
                   ) : null}
                 </div>
                 {pctToBps(form.dividends) > 0 ? (
-                  <p className="text-xs leading-5 text-[#7C827C]">
-                    {ui.t("create.rewardTokenNote")}
-                  </p>
+                  <p className="text-xs leading-5 text-[#7C827C]">{ui.t("create.rewardTokenNote")}</p>
                 ) : null}
               </div>
             </div>
@@ -1478,259 +1648,272 @@ function CreateFlow({ ctx, onBack, pickScope, setPickScope, query, setQuery, pic
               {/* The fee-vault review summary owns the artwork, name, basket and bar. */}
               {feeVault ? (
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="text-base font-bold leading-snug"><SecNo n={4} />{vaultSteps[3]}</h3>
-                  <button type="button" onClick={() => goSection("weights")}
-                    className={cx("inline-flex h-8 items-center border border-white/15 px-3 text-xs font-semibold text-[#9BA19A] hover:border-white/30", R_CTRL)}>
+                  <h3 className="text-base font-bold leading-snug">
+                    <SecNo n={4} />
+                    {vaultSteps[3]}
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={() => goSection("weights")}
+                    className={cx(
+                      "inline-flex h-8 items-center border border-white/15 px-3 text-xs font-semibold text-[#9BA19A] hover:border-white/30",
+                      R_CTRL,
+                    )}
+                  >
                     {ui.t("vaultLaunch.editBasket")}
                   </button>
                 </div>
-              ) : <>
-              <div className="flex items-center gap-3">
-                {form.imagePreview ? (
-                  <img
-                    src={form.imagePreview}
-                    alt=""
-                    className="h-14 w-14 shrink-0 border border-white/15 object-cover"
+              ) : (
+                <>
+                  <div className="flex items-center gap-3">
+                    {form.imagePreview ? (
+                      <img
+                        src={form.imagePreview}
+                        alt=""
+                        className="h-14 w-14 shrink-0 border border-white/15 object-cover"
+                      />
+                    ) : (
+                      <span className="grid h-14 w-14 shrink-0 place-items-center border-2 border-dashed border-white/20 text-[#7C827C]">
+                        <ImagePlus aria-hidden="true" className="h-5 w-5" />
+                      </span>
+                    )}
+                    <div className="min-w-0">
+                      <p className="font-mono text-[11px] font-bold uppercase tracking-wider text-[#7C827C]">
+                        {ui.t("launch.sum.title")}
+                      </p>
+                      <p className="mt-1 break-words text-xl font-black leading-tight">
+                        {form.name.trim() || ui.t("launch.unnamed")}{" "}
+                        <span className="font-mono text-sm text-[#9BA19A]">{form.symbol.trim() || "—"}</span>
+                      </p>
+                    </div>
+                  </div>
+                  <button type="button" onClick={() => goSection("weights")} className="block w-full text-left">
+                    <SplitBar
+                      parts={[
+                        ...form.picks.map((item, i) => ({
+                          bps: pctToBps(item.weight),
+                          className: SHADES[i % SHADES.length],
+                        })),
+                        {
+                          bps: Math.max(0, 10_000 - pickValues.reduce((s, v) => s + v, 0)),
+                          className: "bg-white/10",
+                        },
+                      ]}
+                    />
+                    <span className="mt-1.5 block truncate text-xs text-[#9BA19A]">
+                      {form.picks.length
+                        ? form.picks
+                            .slice(0, 4)
+                            .map(
+                              (item) =>
+                                `${snap.assets[low(item.asset)]?.symbol ?? "?"} ${bpsText(pctToBps(item.weight))}`,
+                            )
+                            .join(" · ") + (form.picks.length > 4 ? ` · +${form.picks.length - 4}` : "")
+                        : ui.t("launch.weights.empty")}
+                    </span>
+                  </button>
+                </>
+              )}
+              {indexMode && ctx.indexClient && ctx.indexSigner && ctx.indexSession ? (
+                <OriginalIndexLaunchReview
+                  client={ctx.indexClient}
+                  form={form}
+                  total={total}
+                  account={wallet.address}
+                  wrongNetwork={wallet.isWrongNetwork}
+                  assetSymbols={Object.fromEntries(
+                    Object.entries(snap.assets).map(([address, asset]) => [address.toLowerCase(), asset.symbol]),
+                  )}
+                  signer={ctx.indexSigner}
+                  session={ctx.indexSession}
+                  onAction={setLiveLaunch}
+                  addLocalNetwork={wallet.addLocalNetwork}
+                  localWalletRpc={wallet.localWalletRpc}
+                  onConfirmed={onConfirmed}
+                />
+              ) : liveMode ? (
+                live && ctx.liveBackend ? (
+                  <OriginalLaunchReview
+                    backend={ctx.liveBackend}
+                    snapshot={reviewSnapshot!}
+                    form={form}
+                    assetSymbols={Object.fromEntries(
+                      Object.entries(snap.assets).map(([address, asset]) => [address.toLowerCase(), asset.symbol]),
+                    )}
+                    account={wallet.address}
+                    wrongNetwork={wallet.isWrongNetwork}
+                    onAction={setLiveLaunch}
+                    onConfirmed={onConfirmed}
                   />
                 ) : (
-                  <span className="grid h-14 w-14 shrink-0 place-items-center border-2 border-dashed border-white/20 text-[#7C827C]">
-                    <ImagePlus aria-hidden="true" className="h-5 w-5" />
-                  </span>
-                )}
-                <div className="min-w-0">
-                  <p className="font-mono text-[11px] font-bold uppercase tracking-wider text-[#7C827C]">
-                    {ui.t("launch.sum.title")}
-                  </p>
-                  <p className="mt-1 break-words text-xl font-black leading-tight">
-                    {form.name.trim() || ui.t("launch.unnamed")}{" "}
-                    <span className="font-mono text-sm text-[#9BA19A]">
-                      {form.symbol.trim() || "—"}
-                    </span>
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => goSection("weights")}
-                className="block w-full text-left"
-              >
-                <SplitBar
-                  parts={[
-                    ...form.picks.map((item, i) => ({
-                      bps: pctToBps(item.weight),
-                      className: SHADES[i % SHADES.length],
-                    })),
-                    {
-                      bps: Math.max(
-                        0,
-                        10_000 - pickValues.reduce((s, v) => s + v, 0),
-                      ),
-                      className: "bg-white/10",
-                    },
-                  ]}
-                />
-                <span className="mt-1.5 block truncate text-xs text-[#9BA19A]">
-                  {form.picks.length
-                    ? form.picks
-                        .slice(0, 4)
-                        .map(
-                          (item) =>
-                            `${snap.assets[low(item.asset)]?.symbol ?? "?"} ${bpsText(pctToBps(item.weight))}`,
-                        )
-                        .join(" · ") +
-                      (form.picks.length > 4
-                        ? ` · +${form.picks.length - 4}`
-                        : "")
-                    : ui.t("launch.weights.empty")}
-                </span>
-              </button>
-              </>}
-              {indexMode && ctx.indexClient && ctx.indexSigner && ctx.indexSession ? (
-                <OriginalIndexLaunchReview client={ctx.indexClient} form={form} total={total}
-                  account={wallet.address} wrongNetwork={wallet.isWrongNetwork}
-                  assetSymbols={Object.fromEntries(Object.entries(snap.assets).map(([address, asset]) => [address.toLowerCase(), asset.symbol]))}
-                  signer={ctx.indexSigner} session={ctx.indexSession} onAction={setLiveLaunch} addLocalNetwork={wallet.addLocalNetwork} localWalletRpc={wallet.localWalletRpc}
-                  onConfirmed={onConfirmed} />
-              ) : liveMode ? (live && ctx.liveBackend ? (
-                <OriginalLaunchReview backend={ctx.liveBackend} snapshot={reviewSnapshot!} form={form}
-                  assetSymbols={Object.fromEntries(Object.entries(snap.assets).map(([address, asset]) => [address.toLowerCase(), asset.symbol]))}
-                  account={wallet.address} wrongNetwork={wallet.isWrongNetwork}
-                  onAction={setLiveLaunch}
-                  onConfirmed={onConfirmed} />
-              ) : <Alert tone="warning">Live launch review is unavailable.</Alert>) : plan && <>
-              <dl className="border-t border-white/[0.06] pt-2 text-sm">
-                <Row
-                  label={ui.t("launch.sum.youPay")}
-                  value={ui.f.usd(toNum(plan.total))}
-                  valueClass={ACCENT_TEXT}
-                />
-                <Row
-                  label={ui.t("launch.sum.youGet")}
-                  value={`${ui.f.shares(toNum(plan.creatorShares))} ${ticker}`}
-                />
-                <Row
-                  label={ui.t("launch.sum.start")}
-                  value={ui.f.price(plan.launchNav)}
-                />
-                <Row
-                  label={ui.t("launch.sum.tax")}
-                  value={ui.t("launch.sum.taxValue", {
-                    buy: ui.f.bps(pctToBps(form.buyTax)),
-                    sell: ui.f.bps(pctToBps(form.sellTax)),
-                    days: form.taxDays,
-                  })}
-                />
-              </dl>
-              <button
-                type="button"
-                onClick={() => goSection("fees")}
-                className="block w-full text-left"
-              >
-                <SplitBar
-                  parts={[
-                    ...FEE_KEYS.map((key, i) => ({
-                      bps: feeValues[i],
-                      className: SPLIT_COLORS[key],
-                    })),
-                    { bps: creatorBps, className: SPLIT_COLORS.creator },
-                  ]}
-                />
-                <span className="mt-1.5 block text-xs text-[#9BA19A]">
-                  {ui.t("create.reviewSplitValue", {
-                    d: ui.f.bps(feeValues[0]),
-                    lp: ui.f.bps(feeValues[1]),
-                    a: ui.f.bps(feeValues[2]),
-                    r: ui.f.bps(feeValues[3]),
-                    c: ui.f.bps(creatorBps),
-                  })}
-                </span>
-              </button>
-              <div className="flex items-center justify-between gap-2 border-t border-white/[0.06] pt-2 text-xs">
-                <span className="text-[#9BA19A]">
-                  {ui.t("launch.sum.address")}
-                </span>
-                {mining.state === "found" && mining.address ? (
-                  <span className="font-mono">
-                    {mining.address.slice(0, 6)}…
-                    <span className={ACCENT_TEXT}>
-                      {mining.address.slice(-4)}
-                    </span>{" "}
-                    <Check
-                      aria-hidden="true"
-                      className={cx("inline h-3.5 w-3.5", ACCENT_TEXT)}
-                    />
-                  </span>
-                ) : null}
-                {mining.state === "mining" ? (
-                  <span className="font-mono text-[#9BA19A]">
-                    {ui.t("create.mining", { n: ui.f.int(mining.tried) })}
-                  </span>
-                ) : null}
-                {mining.state === "unavailable" || mining.state === "idle" ? (
-                  <span className="flex items-center gap-2">
-                    <span className="text-[#F0B90B]">
-                      {ui.t(
-                        mining.state === "unavailable"
-                          ? "launch.sum.addressUnavailable"
-                          : "launch.sum.addressIdle",
-                      )}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => void startMining()}
-                      className="font-semibold underline"
-                    >
-                      {ui.t("launch.sum.retry")}
-                    </button>
-                  </span>
-                ) : null}
-              </div>
-              {plan.errors.length ? (
-                <div className="space-y-1.5 border-t border-white/[0.06] pt-2">
-                  <p className="text-xs font-semibold text-[#F0B90B]">
-                    {ui.t("launch.sum.fix", { n: plan.errors.length })}
-                  </p>
-                  <ul className="space-y-1">
-                    {errorsBySection.map((item) => (
-                      <li key={item.code}>
-                        <button
-                          type="button"
-                          onClick={() => goSection(item.section)}
-                          className="flex w-full items-start gap-2 text-left text-xs leading-5 text-[#D4D4D4] hover:text-white"
-                        >
-                          <ChevronRight
-                            aria-hidden="true"
-                            className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#F0B90B]"
-                          />
-                          {ui.t(item.code)}
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
+                  <Alert tone="warning">Live launch review is unavailable.</Alert>
+                )
               ) : (
-                <p
-                  className={cx(
-                    "border-t border-white/[0.06] pt-2 text-xs font-semibold",
-                    ACCENT_TEXT,
-                  )}
-                >
-                  {ui.t("launch.sum.ready")}
-                </p>
+                plan && (
+                  <>
+                    <dl className="border-t border-white/[0.06] pt-2 text-sm">
+                      <Row
+                        label={ui.t("launch.sum.youPay")}
+                        value={ui.f.usd(toNum(plan.total))}
+                        valueClass={ACCENT_TEXT}
+                      />
+                      <Row
+                        label={ui.t("launch.sum.youGet")}
+                        value={`${ui.f.shares(toNum(plan.creatorShares))} ${ticker}`}
+                      />
+                      <Row label={ui.t("launch.sum.start")} value={ui.f.price(plan.launchNav)} />
+                      <Row
+                        label={ui.t("launch.sum.tax")}
+                        value={ui.t("launch.sum.taxValue", {
+                          buy: ui.f.bps(pctToBps(form.buyTax)),
+                          sell: ui.f.bps(pctToBps(form.sellTax)),
+                          days: form.taxDays,
+                        })}
+                      />
+                    </dl>
+                    <button type="button" onClick={() => goSection("fees")} className="block w-full text-left">
+                      <SplitBar
+                        parts={[
+                          ...FEE_KEYS.map((key, i) => ({
+                            bps: feeValues[i],
+                            className: SPLIT_COLORS[key],
+                          })),
+                          { bps: creatorBps, className: SPLIT_COLORS.creator },
+                        ]}
+                      />
+                      <span className="mt-1.5 block text-xs text-[#9BA19A]">
+                        {ui.t("create.reviewSplitValue", {
+                          d: ui.f.bps(feeValues[0]),
+                          lp: ui.f.bps(feeValues[1]),
+                          a: ui.f.bps(feeValues[2]),
+                          r: ui.f.bps(feeValues[3]),
+                          c: ui.f.bps(creatorBps),
+                        })}
+                      </span>
+                    </button>
+                    <div className="flex items-center justify-between gap-2 border-t border-white/[0.06] pt-2 text-xs">
+                      <span className="text-[#9BA19A]">{ui.t("launch.sum.address")}</span>
+                      {mining.state === "found" && mining.address ? (
+                        <span className="font-mono">
+                          {mining.address.slice(0, 6)}…<span className={ACCENT_TEXT}>{mining.address.slice(-4)}</span>{" "}
+                          <Check aria-hidden="true" className={cx("inline h-3.5 w-3.5", ACCENT_TEXT)} />
+                        </span>
+                      ) : null}
+                      {mining.state === "mining" ? (
+                        <span className="font-mono text-[#9BA19A]">
+                          {ui.t("create.mining", { n: ui.f.int(mining.tried) })}
+                        </span>
+                      ) : null}
+                      {mining.state === "unavailable" || mining.state === "idle" ? (
+                        <span className="flex items-center gap-2">
+                          <span className="text-[#F0B90B]">
+                            {ui.t(
+                              mining.state === "unavailable"
+                                ? "launch.sum.addressUnavailable"
+                                : "launch.sum.addressIdle",
+                            )}
+                          </span>
+                          <button type="button" onClick={() => void startMining()} className="font-semibold underline">
+                            {ui.t("launch.sum.retry")}
+                          </button>
+                        </span>
+                      ) : null}
+                    </div>
+                    {plan.errors.length ? (
+                      <div className="space-y-1.5 border-t border-white/[0.06] pt-2">
+                        <p className="text-xs font-semibold text-[#F0B90B]">
+                          {ui.t("launch.sum.fix", { n: plan.errors.length })}
+                        </p>
+                        <ul className="space-y-1">
+                          {errorsBySection.map((item) => (
+                            <li key={item.code}>
+                              <button
+                                type="button"
+                                onClick={() => goSection(item.section)}
+                                className="flex w-full items-start gap-2 text-left text-xs leading-5 text-[#D4D4D4] hover:text-white"
+                              >
+                                <ChevronRight
+                                  aria-hidden="true"
+                                  className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#F0B90B]"
+                                />
+                                {ui.t(item.code)}
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    ) : (
+                      <p className={cx("border-t border-white/[0.06] pt-2 text-xs font-semibold", ACCENT_TEXT)}>
+                        {ui.t("launch.sum.ready")}
+                      </p>
+                    )}
+                    {plan.warnings.length ? <Issues ui={ui} codes={plan.warnings} tone="warning" /> : null}
+                    {ready ? (
+                      <TxButton
+                        data-fusion-mega=""
+                        state={tx.state}
+                        idleLabel={launchLabel}
+                        className="h-auto min-h-[56px] w-full whitespace-normal py-2 text-base font-black"
+                        disabled={launchDisabled}
+                        onClick={launch}
+                      >
+                        {txLabel(ui, tx.state, launchLabel)}
+                      </TxButton>
+                    ) : null}
+                  </>
+                )
               )}
-              {plan.warnings.length ? (
-                <Issues ui={ui} codes={plan.warnings} tone="warning" />
-              ) : null}
-              {ready ? (
-                <TxButton
-                  data-fusion-mega=""
-                  state={tx.state}
-                  idleLabel={launchLabel}
-                  className="h-auto min-h-[56px] w-full whitespace-normal py-2 text-base font-black"
-                  disabled={launchDisabled}
-                  onClick={launch}
-                >
-                  {txLabel(ui, tx.state, launchLabel)}
-                </TxButton>
-              ) : null}
-              </>}
             </div>
           </Section>
         ) : null}
       </div>
 
-      <LaunchFooter ui={ui} steps={stepNames} stage={stage} onBack={onBack} onStep={goStage}
-        nextDisabled={stepBlocked(stage + 1)} draftSession={draftState === "session"}
-        onStartOver={() => { startOver(); goStage(0); }}
-        finalAction={<>
-        {stage === LAUNCH_STEPS.length - 1 && !ready ? (
-          <button
-            type="button"
-            data-fusion-mega=""
-            aria-label={launchLabel}
-            onClick={launch}
-            className={MEGA_BUTTON}
-          >
-            <Wallet aria-hidden="true" className="h-5 w-5" />
-            {launchLabel}
-          </button>
-        ) : null}
-        {liveMode && ready && liveLaunch && stage === LAUNCH_STEPS.length - 1 ? (
-          <button
-            type="button"
-            data-fusion-mega=""
-            onClick={liveLaunch.run}
-            disabled={liveLaunch.disabled || (!liveLaunch.statusOnly && !basketRoutesReady)}
-            aria-busy={liveLaunch.busy || undefined}
-            className={cx(MEGA_BUTTON, "disabled:cursor-not-allowed disabled:opacity-50")}
-          >
-            <Rocket aria-hidden="true" className="h-5 w-5" />
-            {liveLaunch.statusOnly
-              ? ui.t(liveLaunch.busy ? "create.checkingLaunch" : "create.checkLaunch")
-              : liveLaunch.busy ? "Launching…" : "Launch portfolio"}
-          </button>
-        ) : null}
-        </>} />
+      <LaunchFooter
+        ui={ui}
+        steps={stepNames}
+        stage={stage}
+        onBack={onBack}
+        onStep={goStage}
+        nextDisabled={stepBlocked(stage + 1)}
+        draftSession={draftState === "session"}
+        onStartOver={() => {
+          startOver();
+          goStage(0);
+        }}
+        finalAction={
+          <>
+            {stage === LAUNCH_STEPS.length - 1 && !ready ? (
+              <button
+                type="button"
+                data-fusion-mega=""
+                aria-label={launchLabel}
+                onClick={launch}
+                className={MEGA_BUTTON}
+              >
+                <Wallet aria-hidden="true" className="h-5 w-5" />
+                {launchLabel}
+              </button>
+            ) : null}
+            {liveMode && ready && liveLaunch && stage === LAUNCH_STEPS.length - 1 ? (
+              <button
+                type="button"
+                data-fusion-mega=""
+                onClick={liveLaunch.run}
+                disabled={liveLaunch.disabled || (!liveLaunch.statusOnly && !basketRoutesReady)}
+                aria-busy={liveLaunch.busy || undefined}
+                className={cx(MEGA_BUTTON, "disabled:cursor-not-allowed disabled:opacity-50")}
+              >
+                <Rocket aria-hidden="true" className="h-5 w-5" />
+                {liveLaunch.statusOnly
+                  ? ui.t(liveLaunch.busy ? "create.checkingLaunch" : "create.checkLaunch")
+                  : liveLaunch.busy
+                    ? "Launching…"
+                    : "Launch portfolio"}
+              </button>
+            ) : null}
+          </>
+        }
+      />
     </div>
   );
 }

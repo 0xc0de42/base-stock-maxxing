@@ -46,7 +46,8 @@ const INITIAL_ROWS = 40;
 const EDGE_MARGIN_PX = 600;
 const EDGE_MARGIN = `${EDGE_MARGIN_PX}px 0px`;
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
-const sameLeading = (a: Leading | null, b: Leading | null) => !!a && !!b && same(a.key, b.key) && a.offsetPx === b.offsetPx;
+const sameLeading = (a: Leading | null, b: Leading | null) =>
+  !!a && !!b && same(a.key, b.key) && a.offsetPx === b.offsetPx;
 /** Automatic loading only runs from a settled state; errors wait for an explicit Retry. */
 const settled = (data: AssetDataValue) => data.state.status === "ready";
 
@@ -59,13 +60,24 @@ function rememberScrolled(query: string, scrolled: boolean) {
   scrolledQueries.delete(query);
   if (!scrolled) return;
   scrolledQueries.add(query);
-  if (scrolledQueries.size > MAX_SCROLLED_QUERIES) scrolledQueries.delete(scrolledQueries.values().next().value ?? query);
+  if (scrolledQueries.size > MAX_SCROLLED_QUERIES)
+    scrolledQueries.delete(scrolledQueries.values().next().value ?? query);
 }
 
 /** Infinite-list geometry over the store's retained window. The store owns batches, eviction and the
  * three-batch lookahead; this hook owns pixels: measured heights by identity, the rendered slice, scroll
  * anchoring across prepends/evictions/refreshes, and observer-driven edge loading. */
-export function useInfiniteRows({ data, keys, viewport, listRef, stickyRef, estimatePx, virtualize, track, resetKey }: InfiniteRowsOptions): InfiniteRows {
+export function useInfiniteRows({
+  data,
+  keys,
+  viewport,
+  listRef,
+  stickyRef,
+  estimatePx,
+  virtualize,
+  track,
+  resetKey,
+}: InfiniteRowsOptions): InfiniteRows {
   // Heights of the current query's retained rows only: cleared per query and pruned on eviction.
   const heights = useRef(new Map<string, number>());
   const [version, setVersion] = useState(0);
@@ -95,12 +107,15 @@ export function useInfiniteRows({ data, keys, viewport, listRef, stickyRef, esti
     const sticky = stickyRef?.current?.getBoundingClientRect().height ?? 0;
     return { top: top + sticky, bottom: top + height };
   }, [scroller, stickyRef]);
-  const scrollBy = useCallback((delta: number) => {
-    // Corrections are instant even where CSS asks for smooth scrolling; an animated jump would be visible.
-    const element = scroller();
-    if (element) element.scrollTo({ top: element.scrollTop + delta, behavior: "instant" });
-    else window.scrollTo({ top: window.scrollY + delta, behavior: "instant" });
-  }, [scroller]);
+  const scrollBy = useCallback(
+    (delta: number) => {
+      // Corrections are instant even where CSS asks for smooth scrolling; an animated jump would be visible.
+      const element = scroller();
+      if (element) element.scrollTo({ top: element.scrollTop + delta, behavior: "instant" });
+      else window.scrollTo({ top: window.scrollY + delta, behavior: "instant" });
+    },
+    [scroller],
+  );
 
   const index = useMemo(() => new Map(keys.map((key, i) => [key.toLowerCase(), i])), [keys]);
   const offsets = useMemo(() => {
@@ -108,7 +123,9 @@ export function useInfiniteRows({ data, keys, viewport, listRef, stickyRef, esti
     const estimate = measured.length ? measured.reduce((sum, h) => sum + h, 0) / measured.length : estimatePx;
     const result = new Array<number>(keys.length + 1);
     result[0] = 0;
-    keys.forEach((key, i) => { result[i + 1] = result[i] + (heights.current.get(key.toLowerCase()) ?? estimate); });
+    keys.forEach((key, i) => {
+      result[i + 1] = result[i] + (heights.current.get(key.toLowerCase()) ?? estimate);
+    });
     return result;
     // version invalidates measured heights held in the ref; resetKey covers the per-query clear.
   }, [keys, estimatePx, version, resetKey]);
@@ -116,7 +133,9 @@ export function useInfiniteRows({ data, keys, viewport, listRef, stickyRef, esti
   const first = slice.first !== undefined ? index.get(slice.first) : undefined;
   const last = slice.last !== undefined ? index.get(slice.last) : undefined;
   const start = !virtualize ? 0 : Math.min(first ?? 0, keys.length);
-  const end = !virtualize ? keys.length : Math.max(start, Math.min(keys.length, last !== undefined ? last + 1 : start + INITIAL_ROWS));
+  const end = !virtualize
+    ? keys.length
+    : Math.max(start, Math.min(keys.length, last !== undefined ? last + 1 : start + INITIAL_ROWS));
   const padTop = offsets[start] ?? 0;
   const padBottom = (offsets[keys.length] ?? 0) - (offsets[end] ?? 0);
 
@@ -124,7 +143,10 @@ export function useInfiniteRows({ data, keys, viewport, listRef, stickyRef, esti
     const list = listRef.current;
     return list ? [...list.querySelectorAll<HTMLElement>("[data-row-key]")] : [];
   }, [listRef]);
-  const rowElement = useCallback((key: string) => rendered().find(element => same(element.dataset.rowKey ?? "", key)), [rendered]);
+  const rowElement = useCallback(
+    (key: string) => rendered().find((element) => same(element.dataset.rowKey ?? "", key)),
+    [rendered],
+  );
 
   /** Leading row = first rendered row that intersects the visible band, with its signed offset from the
    * band top. After a jump past the rendered slice no rendered row is visible, and the answer is "none"
@@ -134,7 +156,8 @@ export function useInfiniteRows({ data, keys, viewport, listRef, stickyRef, esti
     for (const element of rendered()) {
       const rect = element.getBoundingClientRect();
       if (rect.top >= bottom) return null;
-      if (rect.bottom > top + 1 && element.dataset.rowKey) return { key: element.dataset.rowKey, offsetPx: Math.round(rect.top - top) };
+      if (rect.bottom > top + 1 && element.dataset.rowKey)
+        return { key: element.dataset.rowKey, offsetPx: Math.round(rect.top - top) };
     }
     return null;
   }, [rendered, band]);
@@ -168,13 +191,16 @@ export function useInfiniteRows({ data, keys, viewport, listRef, stickyRef, esti
 
   /** Whether an edge sentinel is within the observers' margin of the scroller right now. Measured rather
    * than taken from the last observer entry, which is stale between a prepend/append and its next delivery. */
-  const near = useCallback((edge: Edge) => {
-    const element = sentinels.current[edge];
-    if (!element?.isConnected || typeof IntersectionObserver === "undefined") return false;
-    const root = scroller()?.getBoundingClientRect() ?? { top: 0, bottom: window.innerHeight };
-    const rect = element.getBoundingClientRect();
-    return rect.bottom >= root.top - EDGE_MARGIN_PX && rect.top <= root.bottom + EDGE_MARGIN_PX;
-  }, [scroller]);
+  const near = useCallback(
+    (edge: Edge) => {
+      const element = sentinels.current[edge];
+      if (!element?.isConnected || typeof IntersectionObserver === "undefined") return false;
+      const root = scroller()?.getBoundingClientRect() ?? { top: 0, bottom: window.innerHeight };
+      const rect = element.getBoundingClientRect();
+      return rect.bottom >= root.top - EDGE_MARGIN_PX && rect.top <= root.bottom + EDGE_MARGIN_PX;
+    },
+    [scroller],
+  );
 
   /** Edge reads only start from the row the user is actually looking at: the store's leading page decides
    * which pages a prepend/append evicts, so it is refreshed from the DOM immediately before the read.
@@ -183,8 +209,8 @@ export function useInfiniteRows({ data, keys, viewport, listRef, stickyRef, esti
   const maybeLoad = useCallback(() => {
     const current = latest.current;
     if (!settled(current)) return;
-    const edge: Edge | undefined = current.canLoadNext && near("bottom") ? "bottom"
-      : current.canLoadPrevious && near("top") ? "top" : undefined;
+    const edge: Edge | undefined =
+      current.canLoadNext && near("bottom") ? "bottom" : current.canLoadPrevious && near("top") ? "top" : undefined;
     if (!edge) return;
     const now = report();
     if (track && !now) return;
@@ -232,7 +258,8 @@ export function useInfiniteRows({ data, keys, viewport, listRef, stickyRef, esti
     if (!track || pending.current || data.state.status === "refreshing") return;
     const want = reported.current;
     if (!want) return;
-    const anchor = data.anchor.kind === "some" ? { key: data.anchor.value.address, offsetPx: data.anchor.value.offsetPx } : null;
+    const anchor =
+      data.anchor.kind === "some" ? { key: data.anchor.value.address, offsetPx: data.anchor.value.offsetPx } : null;
     if (!sameLeading(anchor, want)) data.onLeadingRow(want.key, want.offsetPx);
   }, [data, track]);
 
@@ -253,7 +280,7 @@ export function useInfiniteRows({ data, keys, viewport, listRef, stickyRef, esti
       }
     }
     if (changed) {
-      setVersion(v => v + 1);
+      setVersion((v) => v + 1);
       return;
     }
     const restore = pending.current;
@@ -266,7 +293,12 @@ export function useInfiniteRows({ data, keys, viewport, listRef, stickyRef, esti
         leading.current = restore;
         reported.current = restore;
       } else if (virtualize && index.has(restore.key.toLowerCase())) {
-        setSlice({ first: restore.key.toLowerCase(), last: keys[Math.min(keys.length - 1, (index.get(restore.key.toLowerCase()) ?? 0) + INITIAL_ROWS)]?.toLowerCase() });
+        setSlice({
+          first: restore.key.toLowerCase(),
+          last: keys[
+            Math.min(keys.length - 1, (index.get(restore.key.toLowerCase()) ?? 0) + INITIAL_ROWS)
+          ]?.toLowerCase(),
+        });
         return;
       }
       // An anchor outside the retained rows waits for the store's replacement rows; once the store settles
@@ -301,7 +333,7 @@ export function useInfiniteRows({ data, keys, viewport, listRef, stickyRef, esti
     report();
     if (!virtualize) return;
     const next = visibleSlice();
-    setSlice(current => current.first === next.first && current.last === next.last ? current : next);
+    setSlice((current) => (current.first === next.first && current.last === next.last ? current : next));
   };
   useEffect(() => {
     let frame = 0;
@@ -327,17 +359,20 @@ export function useInfiniteRows({ data, keys, viewport, listRef, stickyRef, esti
   // (which leaves status, row count and edge flags unchanged).
   useEffect(maybeLoad, [maybeLoad, data]);
 
-  const observe = useCallback((edge: Edge) => {
-    let observer: IntersectionObserver | undefined;
-    return (element: HTMLElement | null) => {
-      observer?.disconnect();
-      observer = undefined;
-      sentinels.current[edge] = element;
-      if (!element || typeof IntersectionObserver === "undefined") return;
-      observer = new IntersectionObserver(() => maybeLoad(), { root: scroller() ?? null, rootMargin: EDGE_MARGIN });
-      observer.observe(element);
-    };
-  }, [maybeLoad, scroller]);
+  const observe = useCallback(
+    (edge: Edge) => {
+      let observer: IntersectionObserver | undefined;
+      return (element: HTMLElement | null) => {
+        observer?.disconnect();
+        observer = undefined;
+        sentinels.current[edge] = element;
+        if (!element || typeof IntersectionObserver === "undefined") return;
+        observer = new IntersectionObserver(() => maybeLoad(), { root: scroller() ?? null, rootMargin: EDGE_MARGIN });
+        observer.observe(element);
+      };
+    },
+    [maybeLoad, scroller],
+  );
   const topSentinel = useMemo(() => observe("top"), [observe]);
   const bottomSentinel = useMemo(() => observe("bottom"), [observe]);
 

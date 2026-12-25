@@ -32,7 +32,9 @@ export function DiscoverView({
   const [requestedScope, setScope] = useState<Scope>(marketScope?.current ?? "all");
   const scope = requestedScope === "holdings" && !snap ? "all" : requestedScope;
   const [switchingAccount, setSwitchingAccount] = useState(false);
-  useEffect(() => { if (marketScope) marketScope.current = requestedScope; }, [marketScope, requestedScope]);
+  useEffect(() => {
+    if (marketScope) marketScope.current = requestedScope;
+  }, [marketScope, requestedScope]);
   const [view, setViewState] = useState<ViewMode>(() => {
     try {
       return readFusionStorage("fusion.view") === "grid" ? "grid" : "list";
@@ -52,15 +54,19 @@ export function DiscoverView({
   const listRef = useRef<HTMLElement | null>(null);
   const [favs, toggleFavRaw] = useFavorites(wallet.isConnected ? wallet.address : undefined);
   // Starring needs a wallet; the first tap connects instead.
-  const toggleFav = (token: Address) => wallet.isConnected ? toggleFavRaw(token) : ctx.connect();
+  const toggleFav = (token: Address) => (wallet.isConnected ? toggleFavRaw(token) : ctx.connect());
   const deployment = assetDeployment(ctx);
 
   const user = wallet.isConnected ? snap?.user : undefined;
   // Unified mode reads positions per market, so no holdings count is known for the scope chip.
-  const myMarkets = !snap || deployment.kind === "some" ? undefined
-    : snap.live ? snap.live.markets.filter(market => (market.userShares ?? 0n) > 0n).length : user
-    ? snap.indexes.filter((index) => (user.shares[low(index.token)] ?? 0n) > 0n).length
-    : 0;
+  const myMarkets =
+    !snap || deployment.kind === "some"
+      ? undefined
+      : snap.live
+        ? snap.live.markets.filter((market) => (market.userShares ?? 0n) > 0n).length
+        : user
+          ? snap.indexes.filter((index) => (user.shares[low(index.token)] ?? 0n) > 0n).length
+          : 0;
   const favoriteCount = favs.size;
 
   useEffect(() => {
@@ -93,14 +99,30 @@ export function DiscoverView({
             {ui.t("discover.title")}
           </h2>
           {/* One row on phones: the decorative icons drop and padding tightens below `sm`; narrower than ~390px the row scrolls. */}
-          <div role="group" aria-label={ui.t("discover.scopeLabel")} className="flex max-w-full gap-1 max-sm:w-full max-sm:overflow-x-auto max-sm:[scrollbar-width:none] sm:flex-wrap">
+          <div
+            role="group"
+            aria-label={ui.t("discover.scopeLabel")}
+            className="flex max-w-full gap-1 max-sm:w-full max-sm:overflow-x-auto max-sm:[scrollbar-width:none] sm:flex-wrap"
+          >
             {SCOPES.map((id) => {
               const Icon = id === "all" ? Layers : id === "favorites" ? Star : Wallet;
               const needsWallet = id !== "all" && !wallet.isConnected;
               return (
-                <button key={id} type="button" disabled={id === "holdings" && !snap} aria-pressed={scope === id} onClick={() => setScope(id)}
-                  className={cx(toolBtn, "max-sm:gap-1.5 max-sm:px-2", scope === id ? "" : "text-[#D4D4D4]")}>
-                  <Icon aria-hidden="true" className={cx("h-3.5 w-3.5 max-sm:hidden", id === "favorites" && favoriteCount ? "fill-current" : undefined)} />
+                <button
+                  key={id}
+                  type="button"
+                  disabled={id === "holdings" && !snap}
+                  aria-pressed={scope === id}
+                  onClick={() => setScope(id)}
+                  className={cx(toolBtn, "max-sm:gap-1.5 max-sm:px-2", scope === id ? "" : "text-[#D4D4D4]")}
+                >
+                  <Icon
+                    aria-hidden="true"
+                    className={cx(
+                      "h-3.5 w-3.5 max-sm:hidden",
+                      id === "favorites" && favoriteCount ? "fill-current" : undefined,
+                    )}
+                  />
                   {ui.t(`discover.scope.${id}`)}
                   {id === "favorites" && favoriteCount ? <span className="font-bold">{favoriteCount}</span> : null}
                   {id === "holdings" && myMarkets ? <span className="font-bold">{myMarkets}</span> : null}
@@ -114,16 +136,39 @@ export function DiscoverView({
         {scope !== "all" && wallet.isConnected && wallet.address && wallet.requestAccounts && (
           <div className="flex flex-wrap items-center gap-3 px-4 pt-3">
             {(wallet.accounts?.length ?? 0) > 1 && wallet.selectAccount ? (
-              <select aria-label={ui.t("wallet.activeAccount")} value={wallet.address} disabled={switchingAccount}
+              <select
+                aria-label={ui.t("wallet.activeAccount")}
+                value={wallet.address}
+                disabled={switchingAccount}
                 className="max-w-full bg-neutral-900 p-2 font-mono text-sm text-white"
-                onChange={event => void wallet.selectAccount?.(event.target.value as Address)}>
-                {wallet.accounts?.map(address => <option key={address} value={address}>{shortAddress(address)}</option>)}
+                onChange={(event) => void wallet.selectAccount?.(event.target.value as Address)}
+              >
+                {wallet.accounts?.map((address) => (
+                  <option key={address} value={address}>
+                    {shortAddress(address)}
+                  </option>
+                ))}
               </select>
-            ) : <span title={wallet.address} className="font-mono text-sm">{shortAddress(wallet.address)}</span>}
-            <button type="button" className={toolBtn} disabled={switchingAccount} onClick={async () => {
-              setSwitchingAccount(true);
-              try { await wallet.requestAccounts?.(); } finally { setSwitchingAccount(false); }
-            }}>{ui.t("wallet.switchAccount")}</button>
+            ) : (
+              <span title={wallet.address} className="font-mono text-sm">
+                {shortAddress(wallet.address)}
+              </span>
+            )}
+            <button
+              type="button"
+              className={toolBtn}
+              disabled={switchingAccount}
+              onClick={async () => {
+                setSwitchingAccount(true);
+                try {
+                  await wallet.requestAccounts?.();
+                } finally {
+                  setSwitchingAccount(false);
+                }
+              }}
+            >
+              {ui.t("wallet.switchAccount")}
+            </button>
           </div>
         )}
         {scope === "favorites" && !wallet.isConnected ? (
@@ -138,7 +183,13 @@ export function DiscoverView({
           </div>
         ) : scope === "holdings" ? (
           <div className="mt-3">
-            {ctx.snap !== null && <PortfolioView ctx={ctx} embedded positionSource={deployment.kind === "some" ? "per-market" : "snapshot"} />}
+            {ctx.snap !== null && (
+              <PortfolioView
+                ctx={ctx}
+                embedded
+                positionSource={deployment.kind === "some" ? "per-market" : "snapshot"}
+              />
+            )}
           </div>
         ) : deployment.kind === "some" ? (
           <MarketList ctx={ctx} {...listProps} deployment={deployment.value} scope={scope} />
@@ -149,4 +200,3 @@ export function DiscoverView({
     </div>
   );
 }
-

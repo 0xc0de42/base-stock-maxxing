@@ -3,7 +3,8 @@ import type { AssetInfo } from "../core";
 export type CatalogSource = "clanker" | "stocks";
 export const SOURCE_NAMES: Record<CatalogSource, string> = { clanker: "Clanker", stocks: "Stocks" };
 
-export const TRENDING_COVERAGE = "Trending interleaves Clanker's ranked feed and Coinbase cStocks. Provider ranks are not comparable. Operator candidates and registry-only Fusion portfolios are unranked additions. Sort by volume to order loaded rows with reported USD data.";
+export const TRENDING_COVERAGE =
+  "Trending interleaves Clanker's ranked feed and Coinbase cStocks. Provider ranks are not comparable. Operator candidates and registry-only Fusion portfolios are unranked additions. Sort by volume to order loaded rows with reported USD data.";
 
 /** Lowercase addresses are local map keys only after the chain is pinned. */
 export function assetId(asset: Pick<AssetInfo, "address" | "chainId">): string {
@@ -15,30 +16,55 @@ export function mergeAsset(a: AssetInfo, b: AssetInfo): AssetInfo {
   if (assetId(a) !== assetId(b)) throw new Error("Cannot merge assets from different chains or addresses");
   const registry = b.fusionRegistration ? b : a.fusionRegistration ? a : undefined;
   const reportedVenue = b.launchVenue ?? a.launchVenue;
-  const metrics = !a.catalogMetrics ? b.catalogMetrics : !b.catalogMetrics ? a.catalogMetrics
-    : a.catalogMetrics.observedAt >= b.catalogMetrics.observedAt ? a.catalogMetrics : b.catalogMetrics;
-  return { ...a, ...b, ...(registry ? { address: registry.address, symbol: registry.symbol, name: registry.name,
-    fusionRegistration: registry.fusionRegistration, launchVenue: registry.launchVenue, source: "fusion-registry" as const } : {}),
-    logoURI: b.logoURI ?? a.logoURI, version: b.version ?? a.version,
+  const metrics = !a.catalogMetrics
+    ? b.catalogMetrics
+    : !b.catalogMetrics
+      ? a.catalogMetrics
+      : a.catalogMetrics.observedAt >= b.catalogMetrics.observedAt
+        ? a.catalogMetrics
+        : b.catalogMetrics;
+  return {
+    ...a,
+    ...b,
+    ...(registry
+      ? {
+          address: registry.address,
+          symbol: registry.symbol,
+          name: registry.name,
+          fusionRegistration: registry.fusionRegistration,
+          launchVenue: registry.launchVenue,
+          source: "fusion-registry" as const,
+        }
+      : {}),
+    logoURI: b.logoURI ?? a.logoURI,
+    version: b.version ?? a.version,
     launchVenue: registry?.launchVenue ?? reportedVenue,
-    category: a.category === "stock" || b.category === "stock" ? "stock" : b.category ?? a.category,
+    category: a.category === "stock" || b.category === "stock" ? "stock" : (b.category ?? a.category),
     group: a.category === "stock" || b.category === "stock" ? "stock" : b.group,
     sources: [...new Set([...(a.sources ?? []), ...(b.sources ?? [])])],
-    trending: { ...a.trending, ...Object.fromEntries(Object.entries(b.trending ?? {}).filter(([, value]) => value !== undefined && value !== null)) },
-    catalogMetrics: metrics, capability: registry?.capability ?? b.capability ?? a.capability };
+    trending: {
+      ...a.trending,
+      ...Object.fromEntries(
+        Object.entries(b.trending ?? {}).filter(([, value]) => value !== undefined && value !== null),
+      ),
+    },
+    catalogMetrics: metrics,
+    capability: registry?.capability ?? b.capability ?? a.capability,
+  };
 }
 
 /** A fair interleave, not a comparison of unrelated providers' proprietary scores. */
 export function mergeCatalogRows(groups: AssetInfo[][], interleave = false): AssetInfo[] {
   const inputs: AssetInfo[] = [];
   if (interleave) {
-    for (let i = 0; i < Math.max(0, ...groups.map(rows => rows.length)); i++) {
+    for (let i = 0; i < Math.max(0, ...groups.map((rows) => rows.length)); i++) {
       for (const rows of groups) if (rows[i]) inputs.push(rows[i]);
     }
-  } else groups.forEach(rows => inputs.push(...rows));
+  } else groups.forEach((rows) => inputs.push(...rows));
   const map = new Map<string, AssetInfo>();
   for (const asset of inputs) {
-    const key = assetId(asset), previous = map.get(key);
+    const key = assetId(asset),
+      previous = map.get(key);
     map.set(key, previous ? mergeAsset(previous, asset) : asset);
   }
   return [...map.values()];
@@ -46,16 +72,29 @@ export function mergeCatalogRows(groups: AssetInfo[][], interleave = false): Ass
 
 export function matchesAsset(asset: AssetInfo, query: string): boolean {
   const needle = query.trim().toLowerCase();
-  return !needle || [asset.address, asset.symbol, asset.name, asset.category, asset.trending?.creator,
-    asset.sources?.includes("stocks") ? "cstocks" : undefined]
-    .some(value => value?.toLowerCase().includes(needle));
+  return (
+    !needle ||
+    [
+      asset.address,
+      asset.symbol,
+      asset.name,
+      asset.category,
+      asset.trending?.creator,
+      asset.sources?.includes("stocks") ? "cstocks" : undefined,
+    ].some((value) => value?.toLowerCase().includes(needle))
+  );
 }
 
 /** A true 24h observation only; an unknown interval never becomes a flat return. */
 export function fullDayChange(asset: AssetInfo, now = Date.now()): number | undefined {
   const mark = asset.catalogMetrics;
-  const fresh = !asset.statsUnit && mark && mark.observedAt <= now + 60_000 && now - mark.observedAt <= 120_000 &&
-    (mark.marketUpdatedAt === undefined || (mark.marketUpdatedAt <= now + 60_000 && now - mark.marketUpdatedAt <= 20 * 60_000));
+  const fresh =
+    !asset.statsUnit &&
+    mark &&
+    mark.observedAt <= now + 60_000 &&
+    now - mark.observedAt <= 120_000 &&
+    (mark.marketUpdatedAt === undefined ||
+      (mark.marketUpdatedAt <= now + 60_000 && now - mark.marketUpdatedAt <= 20 * 60_000));
   const value = asset.trending?.changes?.[3] ?? (fresh ? mark.changes?.[3] : undefined);
   return typeof value === "number" && Number.isFinite(value) ? value : undefined;
 }

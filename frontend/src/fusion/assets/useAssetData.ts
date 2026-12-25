@@ -20,14 +20,15 @@ export function reconcileAssetLaunch({ state, evidence }: LaunchEvent) {
 /** One catalog per deployment, shared by every hook that reads it. */
 export function assetSession(scope: AssetLoadQuery["scope"], executionChainId: number) {
   const key = JSON.stringify([scope.chainId, scope.deploymentId, executionChainId]);
-  if (!current || current.key !== key) current = { key, catalog: createAssetCatalog(scope, createAssetClient(), executionChainId) };
+  if (!current || current.key !== key)
+    current = { key, catalog: createAssetCatalog(scope, createAssetClient(), executionChainId) };
   return current.catalog;
 }
 
 /** No reads on the server or before configuration. The execution chain is local and never sent as a filter. */
 export function useAssetData(query: Option<AssetViewQuery>): AssetDataValue {
   const key = query.kind === "some" ? assetQueryKey(query.value) : "disabled";
-  const execution = query.kind === "some" ? query.value.executionChainId ?? query.value.scope.chainId : 0;
+  const execution = query.kind === "some" ? (query.value.executionChainId ?? query.value.scope.chainId) : 0;
   const binding = useMemo(() => {
     if (query.kind === "none" || typeof window === "undefined") return disabled;
     const { scope, view, filters, sort } = query.value;
@@ -42,8 +43,7 @@ export function useAssetData(query: Option<AssetViewQuery>): AssetDataValue {
 }
 
 type SelectionRead = { key: string; attempt: number; rows: AssetRow[] } & (
-  | { status: "received"; sources: AssetSourceHealth[] }
-  | { status: "failed"; error: AssetClientError }
+  { status: "received"; sources: AssetSourceHealth[] } | { status: "failed"; error: AssetClientError }
 );
 
 /** Exact, cancellable reads are independent of the visible table window. */
@@ -57,75 +57,109 @@ function useAssetLookup(query: AssetViewQuery | undefined, addresses: string[]) 
     if (!scope || !executionChainId || !addresses.length) return;
     const controller = new AbortController();
     const { client } = assetSession(scope, executionChainId);
-    void client.read({ version: 2, kind: "lookup", scope, addresses }, controller.signal).then(response => {
+    void client.read({ version: 2, kind: "lookup", scope, addresses }, controller.signal).then((response) => {
       if (controller.signal.aborted) return;
       if (response.kind === "ok" && response.value.kind === "lookup") {
         const { rows, sources } = response.value;
         setRead({ key, attempt, status: "received", rows, sources });
       } else {
         const error: AssetClientError = response.kind === "error" ? response.error : { code: "INVALID_CONTRACT" };
-        setRead(previous => ({ key, attempt, status: "failed", error, rows: previous?.key === key ? previous.rows : [] }));
+        setRead((previous) => ({
+          key,
+          attempt,
+          status: "failed",
+          error,
+          rows: previous?.key === key ? previous.rows : [],
+        }));
       }
     });
     return () => controller.abort();
   }, [key, attempt]);
-  return { read: read?.key === key ? read : undefined, attempt, retry: () => setAttempt(value => value + 1) };
+  return { read: read?.key === key ? read : undefined, attempt, retry: () => setAttempt((value) => value + 1) };
 }
 
 const NO_ROWS: readonly AssetRow[] = [];
 
 /** The public row of one market, for showing its name, image and price while the verified read runs. A listed
  * row is used at once; otherwise it is looked up. It is decoration only and never authorizes an action. */
-export function useMarketRow(deployment: Option<AssetDeploymentScope>, token: string | undefined, listed: readonly AssetRow[] = NO_ROWS): AssetRow | undefined {
+export function useMarketRow(
+  deployment: Option<AssetDeploymentScope>,
+  token: string | undefined,
+  listed: readonly AssetRow[] = NO_ROWS,
+): AssetRow | undefined {
   const address = token?.toLowerCase();
-  const known = listed.find(row => row.identity.address.toLowerCase() === address);
+  const known = listed.find((row) => row.identity.address.toLowerCase() === address);
   const query = deployment.kind === "some" ? assetPickerQuery(deployment.value, "all") : undefined;
   const { read } = useAssetLookup(query?.kind === "ok" ? query.value : undefined, address && !known ? [address] : []);
-  return known ?? read?.rows.find(row => row.identity.address.toLowerCase() === address);
+  return known ?? read?.rows.find((row) => row.identity.address.toLowerCase() === address);
 }
 
 /** The backing assets a public row names, so their images can be requested before the verified read finishes. */
 function listedHoldings(row: AssetRow | undefined): string[] {
-  return row?.extension.kind === "fusion" ? row.extension.basket?.holdings.filter(holding => holding.kind !== "cash").map(holding => holding.address) ?? [] : [];
+  return row?.extension.kind === "fusion"
+    ? (row.extension.basket?.holdings.filter((holding) => holding.kind !== "cash").map((holding) => holding.address) ??
+        [])
+    : [];
 }
 
 /** Portfolio decoration is optional. Wallet state and transaction amounts always come from the verified market.
  * Ten backing assets plus the portfolio itself require two lookups at the API limit. `pending` tells an image
  * that may still arrive from one that does not exist. */
-export function usePortfolioAssets(deployment: Option<AssetDeploymentScope>, market: LiveMarket | undefined, listed: AssetRow | undefined): { rows: ReadonlyMap<string, AssetRow>; pending: boolean } {
-  const holdings = market ? market.issuanceModel === "deposit" ? market.assets.map(token => token.address) : [] : listedHoldings(listed);
+export function usePortfolioAssets(
+  deployment: Option<AssetDeploymentScope>,
+  market: LiveMarket | undefined,
+  listed: AssetRow | undefined,
+): { rows: ReadonlyMap<string, AssetRow>; pending: boolean } {
+  const holdings = market
+    ? market.issuanceModel === "deposit"
+      ? market.assets.map((token) => token.address)
+      : []
+    : listedHoldings(listed);
   const portfolio = market?.token.address ?? listed?.identity.address;
-  const request = deployment.kind === "some" && portfolio && holdings.length ? assetPickerQuery(deployment.value, "all") : undefined;
+  const request =
+    deployment.kind === "some" && portfolio && holdings.length ? assetPickerQuery(deployment.value, "all") : undefined;
   const query = request?.kind === "ok" ? request.value : undefined;
   // Sorted, so the verified market reuses the lookup its public row started.
-  const addresses = portfolio && query ? [...new Set([portfolio, ...holdings].map(address => address.toLowerCase()))].sort() : [];
+  const addresses =
+    portfolio && query ? [...new Set([portfolio, ...holdings].map((address) => address.toLowerCase()))].sort() : [];
   const first = useAssetLookup(query, addresses.slice(0, 10));
   const last = useAssetLookup(query, addresses.slice(10));
   const rows = [...(first.read?.rows ?? []), ...(last.read?.rows ?? [])];
   return {
-    rows: new Map(rows.filter(row => (row.execution.kind === "fork" ? row.execution.chainId : row.identity.chainId) === query?.executionChainId)
-      .map(row => [row.identity.address.toLowerCase(), row])),
+    rows: new Map(
+      rows
+        .filter(
+          (row) =>
+            (row.execution.kind === "fork" ? row.execution.chainId : row.identity.chainId) === query?.executionChainId,
+        )
+        .map((row) => [row.identity.address.toLowerCase(), row]),
+    ),
     pending: !!query && (!first.read || (addresses.length > 10 && !last.read)),
   };
 }
 
 /** Selections render in draft order immediately. A missing row or lookup outage never removes an operator choice. */
 export function useSelectedAssets(query: AssetViewQuery, selected: readonly AssetInfo[]) {
-  const addresses = [...new Set(selected.map(item => item.address.toLowerCase()))];
+  const addresses = [...new Set(selected.map((item) => item.address.toLowerCase()))];
   const { read, attempt, retry } = useAssetLookup(query, addresses);
   if (!addresses.length) return { status: "ready" as const, selected };
   if (!read) return { status: "loading" as const, selected };
-  const records = assetCandidateRegistry(read.rows, Object.fromEntries(selected.map(item => [item.address.toLowerCase(), item])));
-  const hydrated = selected.map(item => records[item.address.toLowerCase()] ?? item);
+  const records = assetCandidateRegistry(
+    read.rows,
+    Object.fromEntries(selected.map((item) => [item.address.toLowerCase(), item])),
+  );
+  const hydrated = selected.map((item) => records[item.address.toLowerCase()] ?? item);
   if (read.attempt !== attempt) return { status: "loading" as const, selected: hydrated };
   if (read.status === "failed") return { status: read.status, error: read.error, selected: hydrated, retry };
 
   // Exact lookups can report partial enumeration even when healthy. Only an outage
   // affecting a missing choice warrants another request.
-  const found = new Set(read.rows.map(row => row.identity.address.toLowerCase()));
-  const missing = selected.filter(item => !found.has(item.address.toLowerCase()));
-  const degraded = read.sources.filter(({ source, status }) => status !== "healthy" &&
-    missing.some(item => !item.sources?.length || item.sources.includes(source)));
+  const found = new Set(read.rows.map((row) => row.identity.address.toLowerCase()));
+  const missing = selected.filter((item) => !found.has(item.address.toLowerCase()));
+  const degraded = read.sources.filter(
+    ({ source, status }) =>
+      status !== "healthy" && missing.some((item) => !item.sources?.length || item.sources.includes(source)),
+  );
   if (degraded.length) return { status: "partial" as const, selected: hydrated, degraded, retry };
   return { status: "ready" as const, selected: hydrated };
 }

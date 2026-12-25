@@ -4,8 +4,15 @@ import { parseTokenAmount, requireRaw } from "./units";
 
 export type BasketAndPoolKind = "depositInKind" | "redeemInKind" | "poolBuy" | "poolSell";
 
-export function prepareBasketAndPoolAction(backend: LiveBackend, account: Address, market: LiveMarket,
-  quote: TokenMeta, kind: BasketAndPoolKind, input: string, slippage: string) {
+export function prepareBasketAndPoolAction(
+  backend: LiveBackend,
+  account: Address,
+  market: LiveMarket,
+  quote: TokenMeta,
+  kind: BasketAndPoolKind,
+  input: string,
+  slippage: string,
+) {
   const token = kind === "poolBuy" ? quote : market.token;
   const raw = requireRaw(parseTokenAmount(input, token.decimals), token.symbol + " amount");
   if (kind === "depositInKind" || kind === "redeemInKind") {

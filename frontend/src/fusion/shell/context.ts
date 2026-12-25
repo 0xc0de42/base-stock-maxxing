@@ -74,10 +74,10 @@ export interface Ctx {
 
 /** Public catalog reads need a configured deployment, never a fabricated chain or wallet snapshot.
  * Until a successful shell read the list has no trading or detail-opening capability. */
-export type DiscoverContext = Ctx | (
-  Pick<Ctx, "ui" | "wallet" | "connect" | "now" | "indexClient" | "liveBackend" | "notify"> & {
-    snap: null;
-    open?: never;
-    quickBuy?: never;
-  }
-);
+export type DiscoverContext =
+  | Ctx
+  | (Pick<Ctx, "ui" | "wallet" | "connect" | "now" | "indexClient" | "liveBackend" | "notify"> & {
+      snap: null;
+      open?: never;
+      quickBuy?: never;
+    });

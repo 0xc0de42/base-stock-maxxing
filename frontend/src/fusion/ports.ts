@@ -42,8 +42,10 @@ export interface FusionRuntime {
     options: Array<{ venue: import("./live/types").Venue; label: string; available: boolean; reason?: string }>;
     select(venue: import("./live/types").Venue): void;
   };
-  resolveMarket?(market: import("./live/types").LiveMarket, snapshot: import("./live/types").LiveSnapshot):
-    { backend: import("./live/backend").LiveBackend; snapshot: import("./live/types").LiveSnapshot } | undefined;
+  resolveMarket?(
+    market: import("./live/types").LiveMarket,
+    snapshot: import("./live/types").LiveSnapshot,
+  ): { backend: import("./live/backend").LiveBackend; snapshot: import("./live/types").LiveSnapshot } | undefined;
   quickBuy?: QuickBuyPort;
   backend: Backend;
   liveBackend?: import("./live/backend").LiveBackend;
@@ -64,4 +66,3 @@ export interface FusionRuntime {
     info(message: string): void;
   };
 }
-

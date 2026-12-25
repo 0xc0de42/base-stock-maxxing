@@ -16,16 +16,19 @@ function transient(error: unknown): boolean {
 /** Only retry reads. Leave verification failures and all wallet writes to the caller. */
 export async function retryRead<T>(read: () => Promise<T>): Promise<T> {
   for (let attempt = 0; ; attempt++) {
-    try { return await read(); }
-    catch (error) {
+    try {
+      return await read();
+    } catch (error) {
       if (attempt >= 2 || !transient(error)) throw error;
-      await new Promise(resolve => setTimeout(resolve, 300 * (attempt + 1)));
+      await new Promise((resolve) => setTimeout(resolve, 300 * (attempt + 1)));
     }
   }
 }
 
 function matchesCall(entry: Entry, tx: TransactionResponse): boolean {
-  return !!tx.to && sameAddress(tx.to, entry.target) && tx.value === entry.value && keccak256(tx.data) === entry.dataHash;
+  return (
+    !!tx.to && sameAddress(tx.to, entry.target) && tx.value === entry.value && keccak256(tx.data) === entry.dataHash
+  );
 }
 
 export function validNonce(nonce: number): boolean {
@@ -45,13 +48,30 @@ async function submittedNonce(reader: Reader, entry: Entry, wallet?: Provider): 
   const hash = entry.hashes[0];
   if (!hash) return;
   let tx = await reader.provider.getTransaction(hash);
-  if (!tx && wallet && wallet !== reader.provider && (await wallet.getNetwork()).chainId === BigInt(reader.manifest.chainId)
-    && (await wallet.getBlock(entry.block.number))?.hash === entry.block.hash) tx = await wallet.getTransaction(hash);
-  if (tx && tx.hash === hash && sameAddress(tx.from, entry.account) && tx.chainId === BigInt(reader.manifest.chainId)
-    && matchesCall(entry, tx) && validNonce(tx.nonce)) return tx.nonce;
+  if (
+    !tx &&
+    wallet &&
+    wallet !== reader.provider &&
+    (await wallet.getNetwork()).chainId === BigInt(reader.manifest.chainId) &&
+    (await wallet.getBlock(entry.block.number))?.hash === entry.block.hash
+  )
+    tx = await wallet.getTransaction(hash);
+  if (
+    tx &&
+    tx.hash === hash &&
+    sameAddress(tx.from, entry.account) &&
+    tx.chainId === BigInt(reader.manifest.chainId) &&
+    matchesCall(entry, tx) &&
+    validNonce(tx.nonce)
+  )
+    return tx.nonce;
 }
 
-export async function locateReceipt(reader: Reader, entry: Entry, wallet?: Provider): Promise<TransactionReceipt | undefined> {
+export async function locateReceipt(
+  reader: Reader,
+  entry: Entry,
+  wallet?: Provider,
+): Promise<TransactionReceipt | undefined> {
   const { provider } = reader;
   for (const hash of new Set(entry.hashes)) {
     const receipt = await canonicalReceipt(reader, hash);
@@ -76,11 +96,11 @@ export async function locateReceipt(reader: Reader, entry: Entry, wallet?: Provi
     let high = head;
     while (low < high) {
       const mid = Math.floor((low + high) / 2);
-      if (await provider.getTransactionCount(entry.account, mid) <= nonce) low = mid + 1;
+      if ((await provider.getTransactionCount(entry.account, mid)) <= nonce) low = mid + 1;
       else high = mid;
     }
     const block = await provider.getBlock(low, true);
-    const tx = block?.prefetchedTransactions.find(t => t.nonce === nonce && sameAddress(t.from, entry.account));
+    const tx = block?.prefetchedTransactions.find((t) => t.nonce === nonce && sameAddress(t.from, entry.account));
     if (!tx || (entry.nonce === undefined && !matchesCall(entry, tx))) continue;
     const receipt = await canonicalReceipt(reader, tx.hash);
     if (receipt && receipt.blockHash === block?.hash) return receipt;
@@ -92,9 +112,13 @@ export async function nonceGap(reader: Reader, entry: Entry, wallet?: Provider):
   const [latest, pending, walletPending] = await Promise.all([
     reader.provider.getTransactionCount(entry.account, "latest"),
     reader.provider.getTransactionCount(entry.account, "pending"),
-    wallet && wallet !== reader.provider ? wallet.getTransactionCount(entry.account, "pending").catch(() => undefined) : undefined,
+    wallet && wallet !== reader.provider
+      ? wallet.getTransactionCount(entry.account, "pending").catch(() => undefined)
+      : undefined,
   ]);
   if (entry.nonce <= latest || entry.nonce <= pending) return "";
-  return ` Queued nonce ${entry.nonce}, next pending nonce ${pending}.` +
-    (walletPending !== undefined && walletPending !== pending ? ` Wallet reports ${walletPending}.` : "");
+  return (
+    ` Queued nonce ${entry.nonce}, next pending nonce ${pending}.` +
+    (walletPending !== undefined && walletPending !== pending ? ` Wallet reports ${walletPending}.` : "")
+  );
 }

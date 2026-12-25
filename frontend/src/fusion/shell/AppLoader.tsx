@@ -39,12 +39,16 @@ export function AppLoader(props: AppLoaderProps) {
         <span className="text-3xl font-black uppercase tracking-tight">{props.name}</span>
         {props.state === "failed" ? (
           <>
-            <p role="alert" className="text-sm leading-6 text-[#D4D4D4]">{props.message}</p>
+            <p role="alert" className="text-sm leading-6 text-[#D4D4D4]">
+              {props.message}
+            </p>
             {props.action}
           </>
         ) : (
           <>
-            <span className="font-mono text-xs uppercase tracking-wider text-[#9BA19A]">{slow ? props.slow.status : props.status}</span>
+            <span className="font-mono text-xs uppercase tracking-wider text-[#9BA19A]">
+              {slow ? props.slow.status : props.status}
+            </span>
             {slow ? props.slow.action : null}
           </>
         )}
@@ -56,7 +60,12 @@ export function AppLoader(props: AppLoaderProps) {
 /** The startup state before the shell exists, in the shell's default skin and content column. */
 export function AppLoaderPage(props: AppLoaderProps) {
   return (
-    <div data-fusion-root="" data-skin="fusion" style={designVars(DESIGN_DEFAULTS)} className="min-h-screen w-full bg-[#050606] text-white">
+    <div
+      data-fusion-root=""
+      data-skin="fusion"
+      style={designVars(DESIGN_DEFAULTS)}
+      className="min-h-screen w-full bg-[#050606] text-white"
+    >
       <style>{BASE_CSS + "\n" + BUTTON_CSS + "\n" + FUSION_MOTION_CSS + "\n" + FUSION_CSS}</style>
       <div className="mx-auto w-full max-w-[1200px] px-3 pt-4 sm:px-5 lg:pr-20 min-[1360px]:pr-5">
         <AppLoader {...props} />

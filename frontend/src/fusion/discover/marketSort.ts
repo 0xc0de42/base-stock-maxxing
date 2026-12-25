@@ -16,7 +16,7 @@ interface SortEntry<T> {
   value: Option<T>;
 }
 
-const optionalNumber = (value: number | null | undefined): Option<number> => value == null ? none() : some(value);
+const optionalNumber = (value: number | null | undefined): Option<number> => (value == null ? none() : some(value));
 const compareNumbers = (a: number, b: number) => a - b;
 const compareText = (a: string, b: string) => a.localeCompare(b);
 
@@ -24,35 +24,44 @@ const compareText = (a: string, b: string) => a.localeCompare(b);
 export function sortMarketRows(rows: readonly H0Row[], sort: MarketSort, snapshot: LiveSnapshot | undefined): H0Row[] {
   switch (sort.key) {
     case "market":
-      return orderBy(rows, sort.dir, row => some(row.index.symbol.toLowerCase()), compareText);
+      return orderBy(rows, sort.dir, (row) => some(row.index.symbol.toLowerCase()), compareText);
     case "price":
       return orderBy(rows, sort.dir, perTokenSortKey, comparePerToken);
     case "change":
-      return orderBy(rows, sort.dir, row => optionalNumber(row.index.change), compareNumbers);
+      return orderBy(rows, sort.dir, (row) => optionalNumber(row.index.change), compareNumbers);
     case "mcap":
-      return orderBy(rows, sort.dir, row => optionalNumber(row.mcap), compareNumbers);
+      return orderBy(rows, sort.dir, (row) => optionalNumber(row.mcap), compareNumbers);
     case "vault":
-      return orderBy(rows, sort.dir, row => backingSortAmount(row, snapshot), compareQuoteAmounts);
+      return orderBy(rows, sort.dir, (row) => backingSortAmount(row, snapshot), compareQuoteAmounts);
     case "growth":
-      return orderBy(rows, sort.dir, row => optionalNumber(row.index.vaultGrowth), compareNumbers);
+      return orderBy(rows, sort.dir, (row) => optionalNumber(row.index.vaultGrowth), compareNumbers);
     case "volume":
-      return orderBy(rows, sort.dir, row => optionalNumber(row.volume), compareNumbers);
+      return orderBy(rows, sort.dir, (row) => optionalNumber(row.volume), compareNumbers);
     case "holders":
       // A zero holder count renders as "—", so it sorts with the missing values.
-      return orderBy(rows, sort.dir, row => row.index.holders ? some(row.index.holders) : none(), compareNumbers);
+      return orderBy(rows, sort.dir, (row) => (row.index.holders ? some(row.index.holders) : none()), compareNumbers);
     default:
       return assertNever(sort.key);
   }
 }
 
-function orderBy<T>(rows: readonly H0Row[], dir: MarketSort["dir"], read: (row: H0Row) => Option<T>,
-  compare: (a: T, b: T) => number): H0Row[] {
+function orderBy<T>(
+  rows: readonly H0Row[],
+  dir: MarketSort["dir"],
+  read: (row: H0Row) => Option<T>,
+  compare: (a: T, b: T) => number,
+): H0Row[] {
   const entries = rows.map((row, feedIndex): SortEntry<T> => ({ row, feedIndex, value: read(row) }));
   entries.sort((a, b) => compareEntries(a, b, dir, compare));
-  return entries.map(entry => entry.row);
+  return entries.map((entry) => entry.row);
 }
 
-function compareEntries<T>(a: SortEntry<T>, b: SortEntry<T>, dir: MarketSort["dir"], compare: (a: T, b: T) => number): number {
+function compareEntries<T>(
+  a: SortEntry<T>,
+  b: SortEntry<T>,
+  dir: MarketSort["dir"],
+  compare: (a: T, b: T) => number,
+): number {
   if (a.value.kind === "none" && b.value.kind === "none") return a.feedIndex - b.feedIndex;
   if (a.value.kind === "none") return 1;
   if (b.value.kind === "none") return -1;

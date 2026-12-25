@@ -4,10 +4,10 @@ import type { FeeMix } from "./index/feeMechanisms";
 /** Exact decimal formatting for simulation amounts, independent of any chain SDK. */
 export function formatUnits(value: bigint, decimals = 18): string {
   const sign = value < 0n ? "-" : "";
-  const raw = (value < 0n ? -value : value).toString().padStart(decimals + 1,"0");
+  const raw = (value < 0n ? -value : value).toString().padStart(decimals + 1, "0");
   if (!decimals) return sign + raw;
-  const fraction = raw.slice(-decimals).replace(/0+$/,"");
-  return sign + raw.slice(0,-decimals) + (fraction ? "." + fraction : "");
+  const fraction = raw.slice(-decimals).replace(/0+$/, "");
+  return sign + raw.slice(0, -decimals) + (fraction ? "." + fraction : "");
 }
 /** Display only: grouped, cut to `places` with integer math. `up` rounds limits a user may pay. */
 export function displayUnits(value: bigint, decimals: number, places: number, up = false): string {
@@ -20,7 +20,16 @@ export function displayUnits(value: bigint, decimals: number, places: number, up
   const [whole, fraction] = formatUnits(units, shown).split(".");
   return sign + whole.replace(/\B(?=(\d{3})+$)/g, ",") + (fraction ? "." + fraction : "");
 }
-export type TransactionStep = "idle" | "validating" | "approving" | "approval_confirming" | "simulating" | "writing" | "confirming" | "success" | "failed";
+export type TransactionStep =
+  | "idle"
+  | "validating"
+  | "approving"
+  | "approval_confirming"
+  | "simulating"
+  | "writing"
+  | "confirming"
+  | "success"
+  | "failed";
 
 // Shared simulation models and exact-integer calculations.
 
@@ -74,8 +83,7 @@ export type Side = "buy" | "sell";
 
 export type Route = "vault" | "pool";
 
-export type QuoteIssue =
-  "amount" | "inventory" | "liquidity" | "dust" | "balance" | "budget";
+export type QuoteIssue = "amount" | "inventory" | "liquidity" | "dust" | "balance" | "budget";
 
 export type TwapState = "ready" | "record" | "wait" | "none";
 
@@ -94,28 +102,48 @@ export interface AssetInfo {
   launchVenue?: "clanker";
   category?: "stock" | "crypto" | "unknown";
   fusionRegistration?: { factory?: Address; vault: Address; venue?: "clanker" };
-  capability?: { inKind: "unknown" | "available" | "unavailable"; quote: "unknown" | "available" | "unavailable"; reason?: string; block?: number };
-  catalogMetrics?: { source: "clanker"; observedAt: number; marketUpdatedAt?: number; priceUsd?: number; supplyValueUsd?: number; volume24hUsd?: number; changes?: Array<number | null> };
+  capability?: {
+    inKind: "unknown" | "available" | "unavailable";
+    quote: "unknown" | "available" | "unavailable";
+    reason?: string;
+    block?: number;
+  };
+  catalogMetrics?: {
+    source: "clanker";
+    observedAt: number;
+    marketUpdatedAt?: number;
+    priceUsd?: number;
+    supplyValueUsd?: number;
+    volume24hUsd?: number;
+    changes?: Array<number | null>;
+  };
   catalogNote?: string;
   statsUnit?: string;
   statsBlock?: number;
   version?: ClankerVersion;
   source?: "clanker-public-index" | "stock-catalog" | "fusion-registry" | "operator-manifest";
-  trending?: { creator?: string | null; createdAt?: string | null; pair?: string | null; changes?: Array<number | null>; volume?: number | null; liquidity?: number | null };
+  trending?: {
+    creator?: string | null;
+    createdAt?: string | null;
+    pair?: string | null;
+    changes?: Array<number | null>;
+    volume?: number | null;
+    liquidity?: number | null;
+  };
   address: Address;
   symbol: string;
   nameKey: string;
   group: Group;
   pool: Reserves | null; // direct USD pair on demo AMM
   issue?:
-  | "unsupportedPair"
-  | "transferTax"
-  | "notAllowed"
-  | "metadataUnavailable"
-  | "loading"
-  | "priceUnavailable"
-  | "priceStale"
-  | "noLiquidity";
+    | "unsupportedPair"
+    | "transferTax"
+    | "notAllowed"
+    | "metadataUnavailable"
+    | "loading"
+    | "priceUnavailable"
+    | "priceStale"
+    | "noLiquidity";
   change?: number; // Reported 24h percentage-point change; absent when unavailable.
   price?: number; // USD price from the live demo pool pair
   marketCap?: number; // USD, from an indexer (demo only for now); ranks the Top-N launch preset
@@ -320,12 +348,21 @@ export interface Backend extends MarketData, PortfolioOperations {
   /** Resume submitted operations for this wallet using reads only. */
   resumeTransactions?(account: Address): void;
   predictToken(factory: FactoryState, salt: Address): Address;
-  mineSalt(factory: FactoryState, seed: string, onProgress: (tried: number) => void, isCancelled: () => boolean): Promise<Address | null>;
+  mineSalt(
+    factory: FactoryState,
+    seed: string,
+    onProgress: (tried: number) => void,
+    isCancelled: () => boolean,
+  ): Promise<Address | null>;
 }
 
 export interface MarketData {
   loadShell?(account?: Address, signal?: AbortSignal): Promise<import("./live/hostReads").HostReadResult<Snapshot>>;
-  loadTokenSnapshot?(identity: import("./live/hostReads").TokenSnapshotIdentity, account?: Address, signal?: AbortSignal): Promise<import("./live/hostReads").HostReadResult<Snapshot>>;
+  loadTokenSnapshot?(
+    identity: import("./live/hostReads").TokenSnapshotIdentity,
+    account?: Address,
+    signal?: AbortSignal,
+  ): Promise<import("./live/hostReads").HostReadResult<Snapshot>>;
   load(account?: Address, signal?: AbortSignal): Promise<Snapshot>;
 }
 
@@ -333,18 +370,8 @@ export interface PortfolioOperations {
   mode: Mode;
   /** Optional adapter-owned image storage. */
   uploadImage?: (file: File) => Promise<string>;
-  mint(
-    index: IndexState,
-    shares: bigint,
-    maxUSD: bigint,
-    onStep: (step: TransactionStep) => void,
-  ): Promise<void>;
-  redeem(
-    index: IndexState,
-    shares: bigint,
-    minUSD: bigint,
-    onStep: (step: TransactionStep) => void,
-  ): Promise<void>;
+  mint(index: IndexState, shares: bigint, maxUSD: bigint, onStep: (step: TransactionStep) => void): Promise<void>;
+  redeem(index: IndexState, shares: bigint, minUSD: bigint, onStep: (step: TransactionStep) => void): Promise<void>;
   poolTrade(
     index: IndexState,
     side: Side,
@@ -352,39 +379,13 @@ export interface PortfolioOperations {
     minOut: bigint,
     onStep: (step: TransactionStep) => void,
   ): Promise<void>;
-  claim(
-    index: IndexState,
-    onStep: (step: TransactionStep) => void,
-  ): Promise<void>;
-  observe(
-    index: IndexState,
-    asset: Address,
-    onStep: (step: TransactionStep) => void,
-  ): Promise<void>;
-  accumulate(
-    index: IndexState,
-    scaleWad: bigint,
-    onStep: (step: TransactionStep) => void,
-  ): Promise<void>;
-  retire(
-    index: IndexState,
-    budget: bigint,
-    onStep: (step: TransactionStep) => void,
-  ): Promise<void>;
-  forward(
-    index: IndexState,
-    onStep: (step: TransactionStep) => void,
-  ): Promise<void>;
-  dispatch(
-    index: IndexState,
-    onStep: (step: TransactionStep) => void,
-  ): Promise<void>;
-  create(
-    plan: CreatePlan,
-    form: CreateForm,
-    salt: Address,
-    onStep: (step: TransactionStep) => void,
-  ): Promise<Address>;
+  claim(index: IndexState, onStep: (step: TransactionStep) => void): Promise<void>;
+  observe(index: IndexState, asset: Address, onStep: (step: TransactionStep) => void): Promise<void>;
+  accumulate(index: IndexState, scaleWad: bigint, onStep: (step: TransactionStep) => void): Promise<void>;
+  retire(index: IndexState, budget: bigint, onStep: (step: TransactionStep) => void): Promise<void>;
+  forward(index: IndexState, onStep: (step: TransactionStep) => void): Promise<void>;
+  dispatch(index: IndexState, onStep: (step: TransactionStep) => void): Promise<void>;
+  create(plan: CreatePlan, form: CreateForm, salt: Address, onStep: (step: TransactionStep) => void): Promise<Address>;
 }
 
 export const low = (value: string) => value.toLowerCase();
@@ -398,8 +399,7 @@ export const mulDiv = (a: bigint, b: bigint, c: bigint, up = false) =>
 
 export const minBig = (a: bigint, b: bigint) => (a < b ? a : b);
 
-export const toNum = (value: bigint, decimals = 18) =>
-  parseFloat(formatUnits(value, decimals));
+export const toNum = (value: bigint, decimals = 18) => parseFloat(formatUnits(value, decimals));
 
 export const nowSeconds = () => Math.floor(Date.now() / 1000);
 
@@ -412,11 +412,7 @@ export function amountOut(amountIn: bigint, reserveIn: bigint, reserveOut: bigin
   return (withFee * reserveOut) / (reserveIn * 10_000n + withFee);
 }
 
-export function amountIn(
-  out: bigint,
-  reserveIn: bigint,
-  reserveOut: bigint,
-): bigint | null {
+export function amountIn(out: bigint, reserveIn: bigint, reserveOut: bigint): bigint | null {
   if (out <= 0n) return 0n;
   if (out >= reserveOut || reserveIn <= 0n) return null;
   return (reserveIn * out * 10_000n) / ((reserveOut - out) * 9975n) + 1n;
@@ -428,8 +424,7 @@ export function parseAmount(text: string, decimals = 18): bigint {
   if (!/^\d*\.?\d*$/.test(clean) || clean === "" || clean === ".") return 0n;
   const [whole, frac = ""] = clean.split(".");
   return (
-    BigInt(whole || "0") * 10n ** BigInt(decimals) +
-    BigInt((frac + "0".repeat(decimals)).slice(0, decimals) || "0")
+    BigInt(whole || "0") * 10n ** BigInt(decimals) + BigInt((frac + "0".repeat(decimals)).slice(0, decimals) || "0")
   );
 }
 
@@ -442,11 +437,9 @@ export const decimalText = (value: bigint, decimals = 18, places = 6) => {
   return cut ? `${whole}.${cut}` : whole;
 };
 
-export const isUsd = (snap: Snapshot, asset: Address) =>
-  same(asset, snap.factory.usd);
+export const isUsd = (snap: Snapshot, asset: Address) => same(asset, snap.factory.usd);
 
-export const spotQ112 = (pool: Reserves) =>
-  pool.asset === 0n ? 0n : (pool.quote << 112n) / pool.asset;
+export const spotQ112 = (pool: Reserves) => (pool.asset === 0n ? 0n : (pool.quote << 112n) / pool.asset);
 
 export const assetPrice = (snap: Snapshot, asset: Address) => {
   if (isUsd(snap, asset)) return 1;
@@ -469,14 +462,11 @@ export const assetValue = (snap: Snapshot, asset: Address, amount: bigint) => {
 export const taxActive = (index: IndexState, now: number) =>
   index.launchedAt === 0 || now < index.launchedAt + index.cfg.taxDuration;
 
-export const taxEnds = (index: IndexState) =>
-  index.launchedAt === 0 ? 0 : index.launchedAt + index.cfg.taxDuration;
+export const taxEnds = (index: IndexState) => (index.launchedAt === 0 ? 0 : index.launchedAt + index.cfg.taxDuration);
 
 // previewDeposit (ceil) and previewRedeem (floor).
 export const proportional = (index: IndexState, shares: bigint, up: boolean) =>
-  index.collateral.map((amount) =>
-    mulDiv(amount, shares, index.outstanding, up),
-  );
+  index.collateral.map((amount) => mulDiv(amount, shares, index.outstanding, up));
 
 // previewStrategyCash: pending revenue is included before sync, like the vault does.
 export function strategyCash(index: IndexState, shares: bigint, issuance: boolean) {
@@ -489,20 +479,14 @@ export function strategyCash(index: IndexState, shares: bigint, issuance: boolea
 }
 
 export function backing(snap: Snapshot, index: IndexState) {
-  const collateralWei = index.assets.reduce(
-    (sum, asset, i) => sum + assetValue(snap, asset, index.collateral[i]),
-    0n,
-  );
-  const strategyWei =
-    index.accCash + index.retCash + index.pending.acc + index.pending.ret;
+  const collateralWei = index.assets.reduce((sum, asset, i) => sum + assetValue(snap, asset, index.collateral[i]), 0n);
+  const strategyWei = index.accCash + index.retCash + index.pending.acc + index.pending.ret;
   const collateral = toNum(collateralWei);
   const strategy = toNum(strategyWei);
   const total = collateral + strategy;
   const outstanding = toNum(index.outstanding);
   const weights = index.assets.map((asset, i) =>
-    collateral > 0
-      ? toNum(assetValue(snap, asset, index.collateral[i])) / collateral
-      : 0,
+    collateral > 0 ? toNum(assetValue(snap, asset, index.collateral[i])) / collateral : 0,
   );
   return {
     collateralWei,
@@ -524,11 +508,7 @@ export function premiumOf(snap: Snapshot, index: IndexState) {
   return nav > 0 && price > 0 ? price / nav - 1 : 0;
 }
 
-export function quoteMint(
-  snap: Snapshot,
-  index: IndexState,
-  shares: bigint,
-): VaultQuote {
+export function quoteMint(snap: Snapshot, index: IndexState, shares: bigint): VaultQuote {
   const empty: VaultQuote = {
     shares,
     usd: 0n,
@@ -537,8 +517,7 @@ export function quoteMint(
     ret: 0n,
     impact: 0,
   };
-  if (shares <= 0n || index.outstanding === 0n)
-    return { ...empty, issue: "amount" };
+  if (shares <= 0n || index.outstanding === 0n) return { ...empty, issue: "amount" };
   if (shares > index.inventory) return { ...empty, issue: "inventory" };
   const amounts = proportional(index, shares, true);
   let spot = 0n;
@@ -568,11 +547,7 @@ export function quoteMint(
   };
 }
 
-export function quoteRedeem(
-  snap: Snapshot,
-  index: IndexState,
-  shares: bigint,
-): VaultQuote {
+export function quoteRedeem(snap: Snapshot, index: IndexState, shares: bigint): VaultQuote {
   const empty: VaultQuote = {
     shares,
     usd: 0n,
@@ -581,8 +556,7 @@ export function quoteRedeem(
     ret: 0n,
     impact: 0,
   };
-  if (shares <= 0n || index.outstanding === 0n)
-    return { ...empty, issue: "amount" };
+  if (shares <= 0n || index.outstanding === 0n) return { ...empty, issue: "amount" };
   if (shares > index.outstanding) return { ...empty, issue: "balance" };
   const amounts = proportional(index, shares, false);
   let spot = 0n;
@@ -602,11 +576,7 @@ export function quoteRedeem(
   });
   const { acc, ret } = strategyCash(index, shares, false);
   const legOut = legs.reduce((sum, leg) => sum + (leg.usd ?? 0n), 0n);
-  const issue = legs.some((leg) => leg.usd === null)
-    ? "liquidity"
-    : dust
-      ? "dust"
-      : undefined;
+  const issue = legs.some((leg) => leg.usd === null) ? "liquidity" : dust ? "dust" : undefined;
   return {
     shares,
     usd: legOut + acc + ret,
@@ -619,21 +589,11 @@ export function quoteRedeem(
 }
 
 // Largest share amount whose mint cost fits the budget (cost is monotonic in shares).
-export function sharesForBudget(
-  snap: Snapshot,
-  index: IndexState,
-  budget: bigint,
-): bigint {
+export function sharesForBudget(snap: Snapshot, index: IndexState, budget: bigint): bigint {
   if (budget <= 0n || index.outstanding === 0n) return 0n;
   const b = backing(snap, index);
   const total = b.collateralWei + b.strategyWei;
-  let hi =
-    total > 0n
-      ? minBig(
-        index.inventory,
-        mulDiv(budget * 2n, index.outstanding, total) + 1n,
-      )
-      : index.inventory;
+  let hi = total > 0n ? minBig(index.inventory, mulDiv(budget * 2n, index.outstanding, total) + 1n) : index.inventory;
   let lo = 0n;
   while (lo < hi) {
     const mid = (lo + hi + 1n) / 2n;
@@ -644,15 +604,9 @@ export function sharesForBudget(
   return lo;
 }
 
-export function quotePool(
-  snap: Snapshot,
-  index: IndexState,
-  side: Side,
-  amount: bigint,
-): PoolQuote {
+export function quotePool(snap: Snapshot, index: IndexState, side: Side, amount: bigint): PoolQuote {
   const active = taxActive(index, snap.now);
-  if (amount <= 0n)
-    return { shares: 0n, usd: 0n, tax: 0n, issue: "amount", impact: 0 };
+  if (amount <= 0n) return { shares: 0n, usd: 0n, tax: 0n, issue: "amount", impact: 0 };
   const price = poolPrice(index);
   if (side === "buy") {
     const out = amountOut(amount, index.pool.quote, index.pool.share);
@@ -728,12 +682,10 @@ export function accumulationPlan(snap: Snapshot, index: IndexState) {
       spotQ112(snap.assets[low(asset)]?.pool ?? { asset: 1n, quote: 0n }),
     ),
   }));
-  const pricesReady = prices.every(
-    (item) => item.state === "ready" && item.inBand,
-  );
+  const pricesReady = prices.every((item) => item.state === "ready" && item.inBand);
   const costOf = (scaleWad: bigint) => {
     let used = 0n;
-    for (let i = 0;i < index.assets.length;i += 1) {
+    for (let i = 0; i < index.assets.length; i += 1) {
       const asset = index.assets[i];
       const q = mulDiv(index.collateral[i], scaleWad, WAD);
       if (q === 0n) return null;
@@ -792,18 +744,10 @@ export function retirementPlan(snap: Snapshot, index: IndexState) {
   const cooldownEnds = index.lastRet + STRATEGY_COOLDOWN;
   const state = twapState(index, index.token, snap.now);
   const obs = index.observations[low(index.token)];
-  const inBand = withinBand(
-    obs,
-    spotQ112({ asset: index.pool.share, quote: index.pool.quote }),
-  );
-  const high =
-    obs && obs.price > 0n
-      ? ceilDiv(obs.price * (BPS + TWAP_DEVIATION), BPS)
-      : 0n;
+  const inBand = withinBand(obs, spotQ112({ asset: index.pool.share, quote: index.pool.quote }));
+  const high = obs && obs.price > 0n ? ceilDiv(obs.price * (BPS + TWAP_DEVIATION), BPS) : 0n;
   const fits = (input: bigint) =>
-    high > 0n &&
-    amountOut(input, index.pool.quote, index.pool.share) >=
-    mulDiv(input, Q112, high, true);
+    high > 0n && amountOut(input, index.pool.quote, index.pool.share) >= mulDiv(input, Q112, high, true);
   let lo = 0n;
   let hi = minBig(pot, index.pool.quote / 100n);
   while (lo < hi) {
@@ -837,15 +781,13 @@ export function retirementPlan(snap: Snapshot, index: IndexState) {
   };
 }
 
-export const shortAddress = (value: string) =>
-  `${value.slice(0, 6)}…${value.slice(-4)}`;
+export const shortAddress = (value: string) => `${value.slice(0, 6)}…${value.slice(-4)}`;
 
 // ───────────────────────────── demo chain ─────────────────────────────
 // Built-in sample data so the app is usable before deployment. Every action below applies the
 // same checks and math as the contracts, against simulated demo AMM pools.
 
-export const sleep = (ms: number) =>
-  new Promise<void>((resolve) => setTimeout(resolve, ms));
+export const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 export function createUnavailableBackend(): Backend {
   const fail = async (..._args: unknown[]): Promise<never> => {
@@ -901,7 +843,7 @@ export function buildPlan(snap: Snapshot, form: CreateForm): CreatePlan {
   const errors = new Set<string>();
   const warnings = new Set<string>();
   const factory = snap.factory;
-  const needsLiveLaunch = form.picks.some(item => !!snap.assets[low(item.asset)]?.source);
+  const needsLiveLaunch = form.picks.some((item) => !!snap.assets[low(item.asset)]?.source);
   if (snap.mode === "live" || needsLiveLaunch) errors.add("err.create.liveNotConnected");
   const navWei = parseAmount(form.nav);
   const seedShares = parseAmount(form.seed);
@@ -909,25 +851,17 @@ export function buildPlan(snap: Snapshot, form: CreateForm): CreatePlan {
   const liquidity = parseAmount(form.poolUsd);
   const budget = mulDiv(navWei, seedShares, WAD);
   if (!form.name.trim() || !form.symbol.trim()) errors.add("err.create.names");
-  if (Array.from(form.symbol.trim()).length > 10)
-    errors.add("err.create.symbol");
+  if (Array.from(form.symbol.trim()).length > 10) errors.add("err.create.symbol");
   if (!form.image) errors.add("err.create.image");
-  if (LINK_KEYS.some((key) => linkBad(form[key] ?? "")))
-    errors.add("err.create.links");
-  if (form.picks.length === 0 || form.picks.length > MAX_ASSETS)
-    errors.add("err.create.assetCount");
+  if (LINK_KEYS.some((key) => linkBad(form[key] ?? ""))) errors.add("err.create.links");
+  if (form.picks.length === 0 || form.picks.length > MAX_ASSETS) errors.add("err.create.assetCount");
   const weights = form.picks.map((item) => BigInt(pctToBps(item.weight)));
-  if (weights.reduce((sum, w) => sum + w, 0n) !== BPS)
-    errors.add("err.create.weights");
+  if (weights.reduce((sum, w) => sum + w, 0n) !== BPS) errors.add("err.create.weights");
   const rows = form.picks
     .map((item, i) => {
       const info = snap.assets[low(item.asset)];
       const part = (budget * weights[i]) / BPS;
-      const amount = isUsd(snap, item.asset)
-        ? part
-        : info?.pool
-          ? mulDiv(part, info.pool.asset, info.pool.quote)
-          : 0n;
+      const amount = isUsd(snap, item.asset) ? part : info?.pool ? mulDiv(part, info.pool.asset, info.pool.quote) : 0n;
       return { asset: item.asset, amount, info };
     })
     .sort((a, b) => (low(a.asset) < low(b.asset) ? -1 : 1));
@@ -935,7 +869,8 @@ export function buildPlan(snap: Snapshot, form: CreateForm): CreatePlan {
   const legs = rows.map((row): Leg => {
     if (
       !isUsd(snap, row.asset) &&
-      row.info?.source !== "clanker-public-index" && (!row.info || row.info.issue || !row.info.pool)
+      row.info?.source !== "clanker-public-index" &&
+      (!row.info || row.info.issue || !row.info.pool)
     )
       errors.add("err.create.ineligible");
     if (row.amount === 0n && row.info?.source !== "clanker-public-index") errors.add("err.create.zeroAmount");
@@ -951,13 +886,9 @@ export function buildPlan(snap: Snapshot, form: CreateForm): CreatePlan {
     return { asset: row.asset, amount: row.amount, usd: cost };
   });
   const basketCost = legs.reduce((sum, leg) => sum + (leg.usd ?? 0n), 0n);
-  const maxUSD = ceilDiv(
-    basketCost * (BPS + BigInt(pctToBps(form.slippage))),
-    BPS,
-  );
+  const maxUSD = ceilDiv(basketCost * (BPS + BigInt(pctToBps(form.slippage))), BPS);
   if ((!needsLiveLaunch && maxUSD === 0n) || navWei === 0n || seedShares === 0n) errors.add("err.create.amount");
-  if (liquidity < factory.minimumLiquidity)
-    errors.add("err.create.liquidityMin");
+  if (liquidity < factory.minimumLiquidity) errors.add("err.create.liquidityMin");
   if (poolShares === 0n) errors.add("err.create.poolShares");
   if (seedShares <= poolShares) errors.add("err.create.seedVsPool");
   if (seedShares > factory.maxSupply) errors.add("err.create.maxSupply");
@@ -965,8 +896,7 @@ export function buildPlan(snap: Snapshot, form: CreateForm): CreatePlan {
   const sell = pctToBps(form.sellTax);
   const taxDuration = smallInt(parseAmount(form.taxDays, 0)) * DAY;
   const antiFarmer = smallInt(parseAmount(form.antiFarmerMinutes, 0)) * 60;
-  if (!((buy >= 100 || sell >= 100) && buy <= 1000 && sell <= 1000))
-    errors.add("err.create.tax");
+  if (!((buy >= 100 || sell >= 100) && buy <= 1000 && sell <= 1000)) errors.add("err.create.tax");
   if (taxDuration === 0) errors.add("err.create.taxDuration");
   if (antiFarmer > taxDuration) errors.add("err.create.antiFarmer");
   const dividends = pctToBps(form.dividends);
@@ -978,19 +908,14 @@ export function buildPlan(snap: Snapshot, form: CreateForm): CreatePlan {
   const minStrategy = acc + ret > 0 ? parseAmount(form.minStrategy) : 0n;
   if (acc + ret > 0 && minStrategy === 0n) errors.add("err.create.minStrategy");
   // Minimum holding is a share of the factory's max supply, in steps of 0.0001%.
-  const minHoldShares =
-    dividends > 0
-      ? (factory.maxSupply * parseAmount(form.minHold, 4)) / 1_000_000n
-      : 0n;
+  const minHoldShares = dividends > 0 ? (factory.maxSupply * parseAmount(form.minHold, 4)) / 1_000_000n : 0n;
   if (
     dividends > 0 &&
-    (minHoldShares < factory.maxSupply / MIN_HOLD_LOW ||
-      minHoldShares > factory.maxSupply / MIN_HOLD_HIGH)
+    (minHoldShares < factory.maxSupply / MIN_HOLD_LOW || minHoldShares > factory.maxSupply / MIN_HOLD_HIGH)
   )
     errors.add("err.create.minHold");
   // The simulation pays rewards in its quote unit.
-  if (dividends > 0 && form.dividendToken !== "usd")
-    errors.add("err.create.rewardToken");
+  if (dividends > 0 && form.dividendToken !== "usd") errors.add("err.create.rewardToken");
   const cfg: RevenueCfg = {
     buyTaxBps: buy,
     sellTaxBps: sell,
@@ -998,10 +923,7 @@ export function buildPlan(snap: Snapshot, form: CreateForm): CreatePlan {
     liquidityBps: lp,
     taxDuration,
     antiFarmerDuration: antiFarmer,
-    dividendToken:
-      dividends > 0 && form.dividendToken === "self"
-        ? FEED_SENTINEL
-        : ZERO_ADDRESS,
+    dividendToken: dividends > 0 && form.dividendToken === "self" ? FEED_SENTINEL : ZERO_ADDRESS,
     minimumShareBalance: minHoldShares,
     accumulationBps: acc,
     retirementBps: ret,
@@ -1011,13 +933,9 @@ export function buildPlan(snap: Snapshot, form: CreateForm): CreatePlan {
   const price = poolShares > 0n ? toNum(liquidity) / toNum(poolShares) : 0;
   const premium = launchNav > 0 && price > 0 ? price / launchNav - 1 : 0;
   const impact = spot > 0n ? toNum(basketCost) / toNum(spot) - 1 : 0;
-  if (Math.abs(premium) > 0.02)
-    warnings.add(
-      premium < 0 ? "warn.create.poolBelowNav" : "warn.create.poolAboveNav",
-    );
+  if (Math.abs(premium) > 0.02) warnings.add(premium < 0 ? "warn.create.poolBelowNav" : "warn.create.poolAboveNav");
   if (impact > 0.02) warnings.add("warn.create.impact");
-  if (dividends > 0 && minHoldShares * 20n > seedShares)
-    warnings.add("warn.create.minHoldHigh");
+  if (dividends > 0 && minHoldShares * 20n > seedShares) warnings.add("warn.create.minHoldHigh");
   const total = maxUSD + liquidity;
   if (snap.user && snap.user.usd < total) warnings.add("warn.create.balance");
   return {
@@ -1050,10 +968,7 @@ export const LAUNCH_POOL_DEFAULT = 15;
 
 export type FeePreset = "accumulator" | "dividends" | "balanced";
 
-export type FeeFields = Pick<
-  CreateForm,
-  "buyTax" | "sellTax" | "taxDays" | "dividends" | "lp" | "acc" | "ret"
->;
+export type FeeFields = Pick<CreateForm, "buyTax" | "sellTax" | "taxDays" | "dividends" | "lp" | "acc" | "ret">;
 
 export const FEE_PRESETS: Record<FeePreset, FeeFields> = {
   accumulator: {
@@ -1085,23 +1000,13 @@ export const FEE_PRESETS: Record<FeePreset, FeeFields> = {
   },
 };
 
-export type LinkKey =
-  "website" | "twitter" | "telegram" | "github" | "youtube" | "debox";
+export type LinkKey = "website" | "twitter" | "telegram" | "github" | "youtube" | "debox";
 
-export const LINK_KEYS: LinkKey[] = [
-  "website",
-  "twitter",
-  "telegram",
-  "github",
-  "youtube",
-  "debox",
-];
+export const LINK_KEYS: LinkKey[] = ["website", "twitter", "telegram", "github", "youtube", "debox"];
 
-export const linkBad = (value: string) =>
-  !!value.trim() && !/^https?:\/\/[^\s/.]+\.[^\s]+$/i.test(value.trim());
+export const linkBad = (value: string) => !!value.trim() && !/^https?:\/\/[^\s/.]+\.[^\s]+$/i.test(value.trim());
 
-export const trimNum = (n: number, places = 4) =>
-  String(Math.round(n * 10 ** places) / 10 ** places);
+export const trimNum = (n: number, places = 4) => String(Math.round(n * 10 ** places) / 10 ** places);
 
 /** One "how much do I put in" number → the four supply fields, with the pool priced at backing. */
 export function sizeFields(

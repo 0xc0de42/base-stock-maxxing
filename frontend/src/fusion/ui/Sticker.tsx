@@ -2,19 +2,8 @@
 import type { ReactNode } from "react";
 import { cx } from "./classNames";
 
-export function Sticker({
-  tone,
-  children,
-}: {
-  tone: "new" | "hot" | "you";
-  children: ReactNode;
-}) {
-  const fill =
-    tone === "hot"
-      ? "bg-[#FF7444]"
-      : tone === "you"
-        ? "bg-[#EEF1E2]"
-        : "bg-[var(--fusion-accent,#D0FF00)]";
+export function Sticker({ tone, children }: { tone: "new" | "hot" | "you"; children: ReactNode }) {
+  const fill = tone === "hot" ? "bg-[#FF7444]" : tone === "you" ? "bg-[#EEF1E2]" : "bg-[var(--fusion-accent,#D0FF00)]";
   return (
     <span
       data-sticker={tone}

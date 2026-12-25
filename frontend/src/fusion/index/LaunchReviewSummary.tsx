@@ -8,7 +8,15 @@ import { R_CTRL, SHADES, TEXT_MUTED } from "../ui/tokens";
 import type { IndexQuote } from "./types";
 
 /** Identity, spend ceiling and composition of a launch. Amounts come only from the prepared quote. */
-export function LaunchReviewSummary({ name, symbol, image, total, picks, symbols, rows }: {
+export function LaunchReviewSummary({
+  name,
+  symbol,
+  image,
+  total,
+  picks,
+  symbols,
+  rows,
+}: {
   name: string;
   symbol: string;
   image: string;
@@ -18,20 +26,29 @@ export function LaunchReviewSummary({ name, symbol, image, total, picks, symbols
   symbols?: Record<string, string>;
   rows: IndexQuote["rows"];
 }) {
-  const picked = new Set(picks.map(pick => pick.asset.toLowerCase()));
+  const picked = new Set(picks.map((pick) => pick.asset.toLowerCase()));
   const composition = [
     ...picks.map((pick, i) => {
       const address = pick.asset.toLowerCase();
-      const quoted = rows.filter(row => row.token.address.toLowerCase() === address);
+      const quoted = rows.filter((row) => row.token.address.toLowerCase() === address);
       return {
-        address, quoted, bps: pctToBps(pick.weight), swatch: SHADES[i % SHADES.length],
+        address,
+        quoted,
+        bps: pctToBps(pick.weight),
+        swatch: SHADES[i % SHADES.length],
         label: quoted[0]?.token.symbol ?? symbols?.[address] ?? shortAddress(pick.asset),
       };
     }),
     // A quoted token outside the picks is still shown, without a weight.
-    ...rows.filter(row => !picked.has(row.token.address.toLowerCase())).map(row => ({
-      address: row.token.address.toLowerCase(), quoted: [row], bps: undefined, swatch: "bg-white/20", label: row.token.symbol,
-    })),
+    ...rows
+      .filter((row) => !picked.has(row.token.address.toLowerCase()))
+      .map((row) => ({
+        address: row.token.address.toLowerCase(),
+        quoted: [row],
+        bps: undefined,
+        swatch: "bg-white/20",
+        label: row.token.symbol,
+      })),
   ];
 
   const unassigned = Math.max(0, 10_000 - picks.reduce((sum, pick) => sum + pctToBps(pick.weight), 0));
@@ -39,10 +56,17 @@ export function LaunchReviewSummary({ name, symbol, image, total, picks, symbols
   return (
     <div className="min-w-0 space-y-3">
       <div className="flex items-center gap-3">
-        <span className={cx("grid h-14 w-14 shrink-0 place-items-center overflow-hidden border border-white/15 bg-black/30", R_CTRL)}>
-          {image
-            ? <img src={image} alt="" className="h-full w-full object-cover" />
-            : <ImagePlus aria-hidden="true" className={cx("h-5 w-5", TEXT_MUTED)} />}
+        <span
+          className={cx(
+            "grid h-14 w-14 shrink-0 place-items-center overflow-hidden border border-white/15 bg-black/30",
+            R_CTRL,
+          )}
+        >
+          {image ? (
+            <img src={image} alt="" className="h-full w-full object-cover" />
+          ) : (
+            <ImagePlus aria-hidden="true" className={cx("h-5 w-5", TEXT_MUTED)} />
+          )}
         </span>
         <div className="min-w-0">
           <p className={cx("font-mono text-[11px] font-bold uppercase tracking-wider", TEXT_MUTED)}>Launch preview</p>
@@ -56,25 +80,41 @@ export function LaunchReviewSummary({ name, symbol, image, total, picks, symbols
       <dl className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
         <dt className="font-bold">First purchase</dt>
         <dd className="break-all font-mono text-lg font-bold tabular-nums">{total} USDC</dd>
-        <dd className={cx("w-full text-xs leading-5", TEXT_MUTED)}>Maximum spend, including the buy fee and slippage. Unused USDC is refunded.</dd>
+        <dd className={cx("w-full text-xs leading-5", TEXT_MUTED)}>
+          Maximum spend, including the buy fee and slippage. Unused USDC is refunded.
+        </dd>
       </dl>
 
       {composition.length ? (
         <div className="min-w-0">
           <div aria-hidden="true" data-fusion-bar="" className="flex h-1.5 w-full gap-px overflow-hidden bg-white/10">
-            {composition.map(item => item.bps && item.bps > 0
-              ? <div key={item.address} className={item.swatch} style={{ width: `${item.bps / 100}%` }} />
-              : null)}
+            {composition.map((item) =>
+              item.bps && item.bps > 0 ? (
+                <div key={item.address} className={item.swatch} style={{ width: `${item.bps / 100}%` }} />
+              ) : null,
+            )}
           </div>
           <ul aria-label="Basket composition" className="divide-y divide-white/[0.06] text-sm">
-            {composition.map(item => (
-              <li key={item.address} className="grid grid-cols-[1.5rem_minmax(0,1fr)_auto] items-center gap-x-3 py-2 sm:grid-cols-[1.5rem_minmax(0,1fr)_minmax(0,auto)]">
+            {composition.map((item) => (
+              <li
+                key={item.address}
+                className="grid grid-cols-[1.5rem_minmax(0,1fr)_auto] items-center gap-x-3 py-2 sm:grid-cols-[1.5rem_minmax(0,1fr)_minmax(0,auto)]"
+              >
                 <span aria-hidden="true" className={cx("h-6 w-6 sm:row-span-2", item.swatch)} />
                 <span className="min-w-0 break-all font-bold sm:row-span-2">{item.label}</span>
-                <span className={cx("col-start-3 row-start-1 text-right font-mono text-xs tabular-nums sm:row-start-2", TEXT_MUTED)}>{item.bps === undefined ? "—" : `${bpsText(item.bps)}%`}</span>
+                <span
+                  className={cx(
+                    "col-start-3 row-start-1 text-right font-mono text-xs tabular-nums sm:row-start-2",
+                    TEXT_MUTED,
+                  )}
+                >
+                  {item.bps === undefined ? "—" : `${bpsText(item.bps)}%`}
+                </span>
                 <span className="col-span-3 row-start-2 min-w-0 text-right font-mono text-xs tabular-nums sm:col-span-1 sm:col-start-3 sm:row-start-1 sm:text-sm">
                   {item.quoted.map((row, i) => (
-                    <span key={i} className="block break-all"><Amount raw={row.amount} token={row.token} /></span>
+                    <span key={i} className="block break-all">
+                      <Amount raw={row.amount} token={row.token} />
+                    </span>
                   ))}
                 </span>
               </li>
@@ -83,7 +123,9 @@ export function LaunchReviewSummary({ name, symbol, image, total, picks, symbols
               <li className="grid grid-cols-[1.5rem_minmax(0,1fr)_auto] items-center gap-x-3 py-2">
                 <span aria-hidden="true" className="h-6 w-6 bg-white/10" />
                 <span className={cx("truncate", TEXT_MUTED)}>Unassigned</span>
-                <span className={cx("text-right font-mono text-xs tabular-nums", TEXT_MUTED)}>{bpsText(unassigned)}%</span>
+                <span className={cx("text-right font-mono text-xs tabular-nums", TEXT_MUTED)}>
+                  {bpsText(unassigned)}%
+                </span>
               </li>
             )}
           </ul>

@@ -21,9 +21,7 @@ export function ActionRow({
         </p>
         <div className="mt-0.5 text-xs leading-5 text-[#9BA19A]">{detail}</div>
       </div>
-      {children ? (
-        <div className="w-full shrink-0 sm:w-44">{children}</div>
-      ) : null}
+      {children ? <div className="w-full shrink-0 sm:w-44">{children}</div> : null}
     </div>
   );
 }

@@ -10,9 +10,15 @@ export function vaultFeeConfig(input?: IndexCreateInput["fees"]) {
     withdrawalRate: parseTokenAmount(input?.withdrawalPercent ?? "2", 2) * 10_000n,
     accumulationBps: parseTokenAmount(input?.accumulationPercent ?? "70", 2),
   };
-  if (config.depositRate < 1_000_000n || config.depositRate > 10_000_000n
-    || config.withdrawalRate < 1_000_000n || config.withdrawalRate > 10_000_000n
-    || config.accumulationBps < 0n || config.accumulationBps > 10_000n) throw new Error("Fees must be 1–10% and accumulation must be 0–100%.");
+  if (
+    config.depositRate < 1_000_000n ||
+    config.depositRate > 10_000_000n ||
+    config.withdrawalRate < 1_000_000n ||
+    config.withdrawalRate > 10_000_000n ||
+    config.accumulationBps < 0n ||
+    config.accumulationBps > 10_000n
+  )
+    throw new Error("Fees must be 1–10% and accumulation must be 0–100%.");
   return config;
 }
 
@@ -22,15 +28,22 @@ export const vaultPrincipal = (gross: bigint, rate: bigint) => gross - ceilDiv(g
 /** Mirrors VaultFeePolicy's integer rounding for a launch that has no vault yet. */
 export function vaultFeeQuote(gross: bigint, rate: bigint, accumulationBps: bigint): IndexFeeQuote {
   const total = gross - vaultPrincipal(gross, rate);
-  const min = 500_000n * SCALE, max = 1_000_000n * SCALE, proportional = rate * 10_000_000n;
-  const protocol = total * (proportional < min ? min : proportional > max ? max : proportional) / (rate * SCALE);
-  const creator = (total - protocol) * (10_000n - accumulationBps) / 10_000n;
+  const min = 500_000n * SCALE,
+    max = 1_000_000n * SCALE,
+    proportional = rate * 10_000_000n;
+  const protocol = (total * (proportional < min ? min : proportional > max ? max : proportional)) / (rate * SCALE);
+  const creator = ((total - protocol) * (10_000n - accumulationBps)) / 10_000n;
   return { gross, total, protocol, creator, accumulation: total - protocol - creator };
 }
 
 /** V6 uses the same protocol and basket rounding, then partitions the ordinary non-basket pool.
  * Weights come from a validated selection or the verified allocator at the quote block. */
-export function strategyFeeQuote(gross: bigint, rate: bigint, weights: StrategyWeights, finalExit = false): IndexFeeQuote {
+export function strategyFeeQuote(
+  gross: bigint,
+  rate: bigint,
+  weights: StrategyWeights,
+  finalExit = false,
+): IndexFeeQuote {
   const fee = vaultFeeQuote(gross, rate, BigInt(weights[0]));
   const pool = fee.creator;
   const denominator = 10_000n - BigInt(weights[0]);
@@ -40,7 +53,7 @@ export function strategyFeeQuote(gross: bigint, rate: bigint, weights: StrategyW
     if (bps === 0) return 0n;
     const weight = BigInt(bps);
     remainingWeight -= weight;
-    const amount = remainingWeight === 0n ? remaining : pool * weight / denominator;
+    const amount = remainingWeight === 0n ? remaining : (pool * weight) / denominator;
     remaining -= amount;
     return amount;
   }
@@ -61,5 +74,9 @@ export function nestedVaultFees(fee: IndexFeeQuote, childTotal: bigint, deposit:
   if (childTotal === 0n) return undefined;
   const combinedTotal = fee.total + childTotal;
   const grossBeforeFees = deposit ? fee.gross : fee.gross + childTotal;
-  return { childTotal, combinedTotal, effectiveBps: (combinedTotal * 10_000n + grossBeforeFees / 2n) / grossBeforeFees };
+  return {
+    childTotal,
+    combinedTotal,
+    effectiveBps: (combinedTotal * 10_000n + grossBeforeFees / 2n) / grossBeforeFees,
+  };
 }

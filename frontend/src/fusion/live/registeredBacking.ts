@@ -6,9 +6,13 @@ export const MAX_BACKING_DEPTH = 4;
 
 /** Resolve only markets verified by LiveBackend.load in this snapshot. Registry event
  * candidates that failed verification still suppress a fallback to the share pool. */
-export function resolveRegisteredBacking(markets: LiveMarket[], block: BlockRef, settlement: Address,
-  registryTokens: ReadonlySet<string>): void {
-  const verified = new Map(markets.map(market => [market.token.address.toLowerCase(), market]));
+export function resolveRegisteredBacking(
+  markets: LiveMarket[],
+  block: BlockRef,
+  settlement: Address,
+  registryTokens: ReadonlySet<string>,
+): void {
+  const verified = new Map(markets.map((market) => [market.token.address.toLowerCase(), market]));
   const cache = new Map<string, SpotValuation>();
   const path = new Set<string>();
 
@@ -34,27 +38,41 @@ export function resolveRegisteredBacking(markets: LiveMarket[], block: BlockRef,
       if (backing === undefined || backing <= 0n) return undefined;
       // Both share amounts are raw units. Using the full backing avoids rounding
       // the child's per-whole-share NAV to zero before valuing a large holding.
-      return market.collateral[i] * backing / child.outstanding;
+      return (market.collateral[i] * backing) / child.outstanding;
     });
     path.delete(token);
     if (!nested) return direct;
 
     let backingQuote: bigint | undefined = direct.strategyCashQuote;
     for (const value of assetValuesQuote) {
-      if (value === undefined) { backingQuote = undefined; break; }
+      if (value === undefined) {
+        backingQuote = undefined;
+        break;
+      }
       backingQuote += value;
     }
-    const navQuote = backingQuote !== undefined && market.outstanding > 0n
-      ? backingQuote * 10n ** BigInt(market.token.decimals) / market.outstanding : undefined;
+    const navQuote =
+      backingQuote !== undefined && market.outstanding > 0n
+        ? (backingQuote * 10n ** BigInt(market.token.decimals)) / market.outstanding
+        : undefined;
     const mark: SpotValuation = { ...direct, basis: "recursive-backing", assetValuesQuote, backingQuote, navQuote };
-    if (backingQuote === undefined) mark.warnings = [...direct.warnings, { code: "INCOMPLETE_BACKING",
-      message: "Backing requires complete constituent values and a verified, acyclic Fusion basket within four nested levels." }];
+    if (backingQuote === undefined)
+      mark.warnings = [
+        ...direct.warnings,
+        {
+          code: "INCOMPLETE_BACKING",
+          message:
+            "Backing requires complete constituent values and a verified, acyclic Fusion basket within four nested levels.",
+        },
+      ];
     // An incomplete mark can contain a path-specific cycle cutoff in one of its rows.
     if (backingQuote !== undefined) cache.set(key, mark);
     return mark;
   }
 
   // Resolve every root against the original direct marks, regardless of registry ordering.
-  const resolved = markets.map(market => resolve(market, MAX_BACKING_DEPTH));
-  markets.forEach((market, i) => { market.valuation = resolved[i]; });
+  const resolved = markets.map((market) => resolve(market, MAX_BACKING_DEPTH));
+  markets.forEach((market, i) => {
+    market.valuation = resolved[i];
+  });
 }

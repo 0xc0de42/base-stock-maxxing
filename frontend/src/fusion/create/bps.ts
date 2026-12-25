@@ -5,18 +5,12 @@ export const bpsText = (bps: number) =>
     .replace(/(\.\d)0$/, "$1");
 
 /** Move `amount` bps into (positive) or out of (negative) the free rows, in proportion to what they hold; equal split when they hold nothing. */
-export function spreadBps(
-  values: number[],
-  amount: number,
-  skip: ReadonlySet<number>,
-): number[] {
+export function spreadBps(values: number[], amount: number, skip: ReadonlySet<number>): number[] {
   const free = values.map((_, i) => i).filter((i) => !skip.has(i));
   if (!free.length || amount === 0) return values;
   const base = free.reduce((sum, i) => sum + values[i], 0);
   if (amount < 0 && base === 0) return values;
-  const raw = free.map((i) =>
-    base > 0 ? (amount * values[i]) / base : amount / free.length,
-  );
+  const raw = free.map((i) => (base > 0 ? (amount * values[i]) / base : amount / free.length));
   const whole = raw.map((r) => Math.trunc(r));
   let rest = amount - whole.reduce((sum, x) => sum + x, 0);
   const order = raw

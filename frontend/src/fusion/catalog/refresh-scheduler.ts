@@ -5,8 +5,11 @@ export interface CatalogRefreshClock {
   onVisibilityChange(callback: () => void): () => void;
 }
 export const CATALOG_REFRESH_INTERVAL_MS = 30_000;
-export function startCatalogRefresh(refresh: () => void, clock: CatalogRefreshClock,
-  intervalMs = CATALOG_REFRESH_INTERVAL_MS): () => void {
+export function startCatalogRefresh(
+  refresh: () => void,
+  clock: CatalogRefreshClock,
+  intervalMs = CATALOG_REFRESH_INTERVAL_MS,
+): () => void {
   const delay = Number.isFinite(intervalMs) ? Math.max(1_000, intervalMs) : CATALOG_REFRESH_INTERVAL_MS;
   let stopped = false;
   let clearTimer: (() => void) | undefined;
@@ -23,5 +26,9 @@ export function startCatalogRefresh(refresh: () => void, clock: CatalogRefreshCl
   }
   const unsubscribe = clock.onVisibilityChange(arm);
   arm();
-  return () => { stopped = true; clearTimer?.(); unsubscribe(); };
+  return () => {
+    stopped = true;
+    clearTimer?.();
+    unsubscribe();
+  };
 }

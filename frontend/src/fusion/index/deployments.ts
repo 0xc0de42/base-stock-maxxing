@@ -6,13 +6,17 @@ import { indexOriginalHost } from "./originalHost";
 /** The host verifies the registry on chain before the detail view selects a transaction client. */
 export function indexClientForFactory(factory: string | undefined, ...clients: (IndexClient | undefined)[]) {
   if (!factory) return undefined;
-  return clients.find(client => client?.manifest.contracts.factory.toLowerCase() === factory.toLowerCase());
+  return clients.find((client) => client?.manifest.contracts.factory.toLowerCase() === factory.toLowerCase());
 }
 
-export function indexDeploymentHost(primary: IndexClient, scope: string, ...previous: (IndexClient | undefined)[]): Backend {
-  const clients = previous.filter(client => client !== undefined);
+export function indexDeploymentHost(
+  primary: IndexClient,
+  scope: string,
+  ...previous: (IndexClient | undefined)[]
+): Backend {
+  const clients = previous.filter((client) => client !== undefined);
   const current = indexOriginalHost(primary, scope, clients);
-  const earlier = clients.map(client => indexOriginalHost(client, scope));
+  const earlier = clients.map((client) => indexOriginalHost(client, scope));
   if (!earlier.length) return current;
   // Detail lookup falls back only for an unregistered token. Aggregate reads pin
   // each older registry to the primary block, preserving its wallet context.

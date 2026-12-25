@@ -8,17 +8,11 @@ export function serviceOrigin() {
 export async function serviceFetch(fetcher: typeof fetch, url: URL, options: RequestInit) {
   if (process.env.APP_ENV === undefined) return fetcher(url, options);
   const parsed = splitFrontend(process.env);
-  if (
-    parsed.kind === "error" ||
-    parsed.value.BACKEND_URL !== url.origin ||
-    !url.pathname.startsWith("/api/v1/")
-  )
+  if (parsed.kind === "error" || parsed.value.BACKEND_URL !== url.origin || !url.pathname.startsWith("/api/v1/"))
     return Response.json({ code: "INVALID_SERVICE_CONFIG" }, { status: 503 });
   const config = parsed.value;
   const token =
-    config.APP_ENV === "dev"
-      ? config.BACKEND_SERVICE_TOKEN
-      : await (await import("@vercel/oidc")).getVercelOidcToken();
+    config.APP_ENV === "dev" ? config.BACKEND_SERVICE_TOKEN : await (await import("@vercel/oidc")).getVercelOidcToken();
   const headers = new Headers(options.headers);
   headers.delete("cookie");
   headers.set("authorization", "Bearer " + token);

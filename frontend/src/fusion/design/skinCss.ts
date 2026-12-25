@@ -145,11 +145,7 @@ export const FUSION_CSS = [
 
 // Panel previews: each texture's layer re-applied to a small tile, without the full-screen rotation.
 export const SWATCH_CSS = FUSION_CSS.split("\n")
-  .filter(
-    (rule) =>
-      rule.startsWith('[data-skin="fusion"][data-fusion-tex="') &&
-      rule.includes('"]::before{'),
-  )
+  .filter((rule) => rule.startsWith('[data-skin="fusion"][data-fusion-tex="') && rule.includes('"]::before{'))
   .map((rule) =>
     rule
       .replace(

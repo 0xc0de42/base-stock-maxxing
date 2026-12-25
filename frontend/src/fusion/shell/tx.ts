@@ -5,19 +5,10 @@ import type { TxButtonState } from "../ui/Button";
 import type { Ctx, Ui } from "./context";
 
 export const txBusy = (state: TxButtonState) =>
-  [
-    "validating",
-    "approving",
-    "approval_confirming",
-    "simulating",
-    "writing",
-    "confirming",
-  ].includes(state);
+  ["validating", "approving", "approval_confirming", "simulating", "writing", "confirming"].includes(state);
 
 export function txLabel(ui: Ui, state: TxButtonState, idle: string) {
-  return state === "idle" || state === "success" || state === "failed"
-    ? idle
-    : ui.t(`tx.${state}`);
+  return state === "idle" || state === "success" || state === "failed" ? idle : ui.t(`tx.${state}`);
 }
 
 // Contract reverts (custom errors and factory reason strings) mapped to readable copy.
@@ -35,8 +26,7 @@ const REVERT_COPY: Array<[RegExp, string]> = [
 function errorText(ui: Ui, error: unknown) {
   const message = error instanceof Error ? error.message : "";
   if (message.startsWith("err.")) return ui.t(message);
-  if (/user rejected|denied|rejected the request/i.test(message))
-    return ui.t("err.rejected");
+  if (/user rejected|denied|rejected the request/i.test(message)) return ui.t("err.rejected");
   const match = REVERT_COPY.find(([pattern]) => pattern.test(message));
   return ui.t(match ? match[1] : "err.generic");
 }

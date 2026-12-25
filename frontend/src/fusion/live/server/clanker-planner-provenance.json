@@ -5,13 +5,7 @@
   "buildPlanSha256": "b796f487e3c9442834c5a09a61ed90d086a10e380b4cb3c0e607a037a7dbb9e2",
   "abiSource": "Solidity 0.8.39 compiled Fusion contracts and verified ClankerV5Spec subset",
   "cliRemoved": true,
-  "methods": [
-    "eth_call",
-    "eth_getCode",
-    "eth_getBalance",
-    "eth_chainId",
-    "eth_getBlockByNumber"
-  ],
+  "methods": ["eth_call", "eth_getCode", "eth_getBalance", "eth_chainId", "eth_getBlockByNumber"],
   "previousSourceSha256": "6323d0e19485c504caec013a7ae8a57e3db8d094145ddc3b3bdd2ed24c7d3948",
   "relocationNote": "CLI help paths and contracts-owned Hardhat loading changed during repository cleanup; vendored bytes and the buildPlan body are unchanged."
 }

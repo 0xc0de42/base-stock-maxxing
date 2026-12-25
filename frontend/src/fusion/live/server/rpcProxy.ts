@@ -25,15 +25,19 @@ function transportTimeout(error: unknown): boolean {
   if ("name" in error && error.name === "TimeoutError") return true;
   const cause = "cause" in error && error.cause && typeof error.cause === "object" ? error.cause : error;
   const code = "code" in cause ? cause.code : undefined;
-  return code === "ETIMEDOUT" || code === "UND_ERR_CONNECT_TIMEOUT"
-    || code === "UND_ERR_HEADERS_TIMEOUT" || code === "UND_ERR_BODY_TIMEOUT";
+  return (
+    code === "ETIMEDOUT" ||
+    code === "UND_ERR_CONNECT_TIMEOUT" ||
+    code === "UND_ERR_HEADERS_TIMEOUT" ||
+    code === "UND_ERR_BODY_TIMEOUT"
+  );
 }
 
 export async function forwardRpc(request: RpcRequest, client: AbortSignal): Promise<Result<unknown, UpstreamFailure>> {
   let url: string;
   try {
     if (process.env.APP_ENV !== undefined) {
-      url = new URL("/api/v1/rpc",serviceOrigin()).href;
+      url = new URL("/api/v1/rpc", serviceOrigin()).href;
     } else {
       await loadApplicationDeployment();
       url = configuredRpc();
@@ -45,8 +49,12 @@ export async function forwardRpc(request: RpcRequest, client: AbortSignal): Prom
   const deadline = AbortSignal.timeout(timeoutMs());
   try {
     const response = await serviceFetch(fetch, new URL(url), {
-      method: "POST", headers: { "content-type": "application/json" }, body: request.body,
-      signal: AbortSignal.any([client, deadline]), cache: "no-store", redirect: "error",
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: request.body,
+      signal: AbortSignal.any([client, deadline]),
+      cache: "no-store",
+      redirect: "error",
     });
     if (!response.ok) {
       await response.body?.cancel();

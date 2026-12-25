@@ -44,11 +44,7 @@ export function TradePanel({ ctx, index }: { ctx: Ctx; index: IndexState }) {
   const usdBalance = snap.user?.usd ?? 0n;
   const vault =
     side === "buy"
-      ? quoteMint(
-          snap,
-          index,
-          sharesForBudget(snap, index, (amount * BPS) / (BPS + slip)),
-        )
+      ? quoteMint(snap, index, sharesForBudget(snap, index, (amount * BPS) / (BPS + slip)))
       : quoteRedeem(snap, index, amount);
   const pool = quotePool(snap, index, side, amount);
   const vaultOut = side === "buy" ? vault.shares : vault.usd;
@@ -63,28 +59,15 @@ export function TradePanel({ ctx, index }: { ctx: Ctx; index: IndexState }) {
   const gain = altOk && ok ? toNum(altOut) / toNum(out) - 1 : 0;
   const minOut = (out * (BPS - slip)) / BPS;
   const active = taxActive(index, ctx.now);
-  const over =
-    side === "buy"
-      ? amount > usdBalance && !!snap.user
-      : amount > held && !!snap.user;
-  const issue =
-    amount === 0n ? "amount" : route === "vault" ? vault.issue : pool.issue;
+  const over = side === "buy" ? amount > usdBalance && !!snap.user : amount > held && !!snap.user;
+  const issue = amount === 0n ? "amount" : route === "vault" ? vault.issue : pool.issue;
   const nav = backing(snap, index).nav;
-  const liveBlocked =
-    snap.mode === "live" && (route === "pool" || !snap.routerReady);
+  const liveBlocked = snap.mode === "live" && (route === "pool" || !snap.routerReady);
   const ready = wallet.isConnected && !wallet.isWrongNetwork;
   const fmtOut = (value: bigint) =>
-    side === "buy"
-      ? `${ui.f.shares(toNum(value))} ${index.symbol}`
-      : ui.f.usd(toNum(value));
+    side === "buy" ? `${ui.f.shares(toNum(value))} ${index.symbol}` : ui.f.usd(toNum(value));
   const rate =
-    side === "buy"
-      ? out > 0n
-        ? toNum(amount) / toNum(out)
-        : 0
-      : amount > 0n
-        ? toNum(out) / toNum(amount)
-        : 0;
+    side === "buy" ? (out > 0n ? toNum(amount) / toNum(out) : 0) : amount > 0n ? toNum(out) / toNum(amount) : 0;
   const cta = !wallet.isConnected
     ? ui.t("wallet.connect")
     : wallet.isWrongNetwork
@@ -100,17 +83,14 @@ export function TradePanel({ ctx, index }: { ctx: Ctx; index: IndexState }) {
     if (!wallet.isConnected) return ctx.connect();
     if (wallet.isWrongNetwork) return ctx.switchNetwork();
     if (route === "vault" && side === "buy")
-      return tx.run(
-        (step) => ctx.backend.mint(index, vault.shares, amount, step),
-        "toast.minted",
-        { shares: ui.f.shares(toNum(vault.shares)), ticker: index.symbol },
-      );
+      return tx.run((step) => ctx.backend.mint(index, vault.shares, amount, step), "toast.minted", {
+        shares: ui.f.shares(toNum(vault.shares)),
+        ticker: index.symbol,
+      });
     if (route === "vault")
-      return tx.run(
-        (step) => ctx.backend.redeem(index, amount, minOut, step),
-        "toast.redeemed",
-        { usd: ui.f.usd(toNum(vault.usd)) },
-      );
+      return tx.run((step) => ctx.backend.redeem(index, amount, minOut, step), "toast.redeemed", {
+        usd: ui.f.usd(toNum(vault.usd)),
+      });
     return tx.run(
       (step) => ctx.backend.poolTrade(index, side, amount, minOut, step),
       side === "buy" ? "toast.bought" : "toast.sold",
@@ -123,36 +103,22 @@ export function TradePanel({ ctx, index }: { ctx: Ctx; index: IndexState }) {
       : held > 0n
         ? [25n, 50n, 75n, 100n].map((pct) => decimalText((held * pct) / 100n))
         : ["10", "50", "100", "500"];
-  const presetLabels =
-    side === "buy"
-      ? presets
-      : held > 0n
-        ? ["25%", "50%", "75%", ui.t("trade.max")]
-        : presets;
+  const presetLabels = side === "buy" ? presets : held > 0n ? ["25%", "50%", "75%", ui.t("trade.max")] : presets;
   const detail = (id: Route) => {
     const quote = id === "vault" ? vault : pool;
     if (quote.issue && amount > 0n) return ui.t(`issue.${quote.issue}`);
     if (id === "vault")
-      return ui.t(
-        side === "buy" ? "route.vaultBuyDetail" : "route.vaultSellDetail",
-        { impact: ui.f.pct(vault.impact, false) },
-      );
+      return ui.t(side === "buy" ? "route.vaultBuyDetail" : "route.vaultSellDetail", {
+        impact: ui.f.pct(vault.impact, false),
+      });
     return ui.t("route.poolDetail", {
-      tax: ui.f.bps(
-        active
-          ? side === "buy"
-            ? index.cfg.buyTaxBps
-            : index.cfg.sellTaxBps
-          : 0,
-      ),
+      tax: ui.f.bps(active ? (side === "buy" ? index.cfg.buyTaxBps : index.cfg.sellTaxBps) : 0),
       impact: ui.f.pct(Math.max(0, pool.impact), false),
     });
   };
   const switchSide = (next: Side) => {
     setSide(next);
-    setInput(
-      next === "buy" ? "100" : held > 0n ? decimalText(held / 2n) : "10",
-    );
+    setInput(next === "buy" ? "100" : held > 0n ? decimalText(held / 2n) : "10");
     setRoute("pool");
   };
   return (
@@ -160,10 +126,7 @@ export function TradePanel({ ctx, index }: { ctx: Ctx; index: IndexState }) {
       <div
         role="group"
         aria-label={ui.t("trade.title")}
-        className={cx(
-          "grid grid-cols-2 gap-1 border border-white/10 bg-black/40 p-1",
-          R_CTRL,
-        )}
+        className={cx("grid grid-cols-2 gap-1 border border-white/10 bg-black/40 p-1", R_CTRL)}
       >
         {(["buy", "sell"] as Side[]).map((id) => (
           <button
@@ -173,11 +136,7 @@ export function TradePanel({ ctx, index }: { ctx: Ctx; index: IndexState }) {
             onClick={() => switchSide(id)}
             className={cx(
               "min-h-[40px] rounded-[calc(var(--fusion-radius-sm,9px)-2px)] text-sm font-bold transition-colors",
-              side === id
-                ? id === "buy"
-                  ? ui.buyClass
-                  : ui.sellClass
-                : "text-[#D4D4D4] hover:text-white",
+              side === id ? (id === "buy" ? ui.buyClass : ui.sellClass) : "text-[#D4D4D4] hover:text-white",
             )}
           >
             {ui.t(`trade.${id}`)}
@@ -186,21 +145,13 @@ export function TradePanel({ ctx, index }: { ctx: Ctx; index: IndexState }) {
       </div>
       <div>
         <div className="flex items-center justify-between gap-2">
-          <label
-            htmlFor="fusion-trade-amount"
-            className="text-xs text-[#9BA19A]"
-          >
-            {side === "buy"
-              ? ui.t("trade.spendLabel")
-              : ui.t("trade.sharesLabel")}
+          <label htmlFor="fusion-trade-amount" className="text-xs text-[#9BA19A]">
+            {side === "buy" ? ui.t("trade.spendLabel") : ui.t("trade.sharesLabel")}
           </label>
           {snap.user ? (
             <span className="font-mono text-xs text-[#9BA19A]">
               {ui.t("trade.balance", {
-                value:
-                  side === "buy"
-                    ? ui.f.usd(toNum(usdBalance))
-                    : `${ui.f.shares(toNum(held))} ${index.symbol}`,
+                value: side === "buy" ? ui.f.usd(toNum(usdBalance)) : `${ui.f.shares(toNum(held))} ${index.symbol}`,
               })}
             </span>
           ) : null}
@@ -213,9 +164,7 @@ export function TradePanel({ ctx, index }: { ctx: Ctx; index: IndexState }) {
             value={input}
             onChange={(event) => setInput(event.target.value)}
           />
-          <span className="shrink-0 text-sm font-semibold">
-            {side === "buy" ? ui.t("unit.usd") : index.symbol}
-          </span>
+          <span className="shrink-0 text-sm font-semibold">{side === "buy" ? ui.t("unit.usd") : index.symbol}</span>
         </div>
       </div>
       <div className="grid grid-cols-4 gap-2">
@@ -227,9 +176,7 @@ export function TradePanel({ ctx, index }: { ctx: Ctx; index: IndexState }) {
             className={cx(
               "min-h-[36px] border font-mono text-xs font-semibold",
               R_CTRL,
-              value === input
-                ? cx(ACCENT_BORDER, ACCENT_TEXT)
-                : "border-white/15 text-[#D4D4D4] hover:border-white/30",
+              value === input ? cx(ACCENT_BORDER, ACCENT_TEXT) : "border-white/15 text-[#D4D4D4] hover:border-white/30",
             )}
           >
             {presetLabels[i]}
@@ -239,16 +186,10 @@ export function TradePanel({ ctx, index }: { ctx: Ctx; index: IndexState }) {
       <div className={cx("border border-white/10 bg-black/40 p-3", R_CTRL)}>
         <div className="flex items-center justify-between gap-2 text-xs text-[#9BA19A]">
           <span>{ui.t("trade.receive")}</span>
-          <span className="font-semibold text-[#D4D4D4]">
-            {ui.t(`route.${route}`)}
-          </span>
+          <span className="font-semibold text-[#D4D4D4]">{ui.t(`route.${route}`)}</span>
         </div>
-        <p className="mt-1 break-words font-mono text-xl font-bold">
-          {ok ? `≈ ${fmtOut(out)}` : "—"}
-        </p>
-        <p className="mt-0.5 text-xs leading-5 text-[#9BA19A]">
-          {detail(route)}
-        </p>
+        <p className="mt-1 break-words font-mono text-xl font-bold">{ok ? `≈ ${fmtOut(out)}` : "—"}</p>
+        <p className="mt-0.5 text-xs leading-5 text-[#9BA19A]">{detail(route)}</p>
       </div>
       <button
         type="button"
@@ -256,63 +197,37 @@ export function TradePanel({ ctx, index }: { ctx: Ctx; index: IndexState }) {
         className={cx(
           "flex w-full items-center justify-between gap-3 border border-dashed px-3 py-2 text-left transition-colors",
           R_CTRL,
-          gain > 0.001
-            ? ACCENT_BORDER
-            : "border-white/15 hover:border-white/30",
+          gain > 0.001 ? ACCENT_BORDER : "border-white/15 hover:border-white/30",
         )}
       >
         <span className="min-w-0">
           <span className="block text-xs font-semibold">
-            {ui.t(
-              alt === "vault" ? `route.alt.vault.${side}` : "route.alt.pool",
-              { value: altOk ? fmtOut(altOut) : "—" },
-            )}
+            {ui.t(alt === "vault" ? `route.alt.vault.${side}` : "route.alt.pool", {
+              value: altOk ? fmtOut(altOut) : "—",
+            })}
           </span>
-          <span className="block text-[11px] leading-4 text-[#9BA19A]">
-            {detail(alt)}
-          </span>
+          <span className="block text-[11px] leading-4 text-[#9BA19A]">{detail(alt)}</span>
         </span>
         <span className="flex shrink-0 items-center gap-1.5">
-          {gain > 0.001 ? (
-            <Chip tone="accent">
-              {ui.t("route.better", { pct: ui.f.pct(gain, false) })}
-            </Chip>
-          ) : null}
-          <ArrowRightLeft
-            aria-hidden="true"
-            className="h-4 w-4 text-[#9BA19A]"
-          />
+          {gain > 0.001 ? <Chip tone="accent">{ui.t("route.better", { pct: ui.f.pct(gain, false) })}</Chip> : null}
+          <ArrowRightLeft aria-hidden="true" className="h-4 w-4 text-[#9BA19A]" />
         </span>
       </button>
       <dl className="text-sm">
         <Row
-          label={
-            side === "buy" ? ui.t("trade.rateBuy") : ui.t("trade.rateSell")
-          }
+          label={side === "buy" ? ui.t("trade.rateBuy") : ui.t("trade.rateSell")}
           value={rate > 0 ? ui.f.price(rate) : "—"}
         />
         <Row label={ui.t("trade.navRef")} value={ui.f.price(nav)} />
         {side === "buy" && route === "vault" ? (
-          <Row
-            label={ui.t("trade.maxPay")}
-            value={amount > 0n ? ui.f.usd(toNum(amount)) : "—"}
-          />
+          <Row label={ui.t("trade.maxPay")} value={amount > 0n ? ui.f.usd(toNum(amount)) : "—"} />
         ) : (
-          <Row
-            label={ui.t("trade.minimum")}
-            value={out > 0n ? fmtOut(minOut) : "—"}
-          />
+          <Row label={ui.t("trade.minimum")} value={out > 0n ? fmtOut(minOut) : "—"} />
         )}
         {route === "vault" ? (
-          <Row
-            label={ui.t("trade.treasuryShare")}
-            value={ui.f.usd(toNum(vault.acc + vault.ret))}
-          />
+          <Row label={ui.t("trade.treasuryShare")} value={ui.f.usd(toNum(vault.acc + vault.ret))} />
         ) : (
-          <Row
-            label={ui.t("trade.taxPaid")}
-            value={`${ui.f.shares(toNum(pool.tax))} ${index.symbol}`}
-          />
+          <Row label={ui.t("trade.taxPaid")} value={`${ui.f.shares(toNum(pool.tax))} ${index.symbol}`} />
         )}
       </dl>
       <div className="flex items-center justify-between gap-2">
@@ -341,27 +256,20 @@ export function TradePanel({ ctx, index }: { ctx: Ctx; index: IndexState }) {
             <span>{ui.t("trade.legs", { n: vault.legs.length })}</span>
             <ChevronDown
               aria-hidden="true"
-              className={cx(
-                "h-4 w-4 shrink-0 transition-transform",
-                legsOpen && "rotate-180",
-              )}
+              className={cx("h-4 w-4 shrink-0 transition-transform", legsOpen && "rotate-180")}
             />
           </button>
           {legsOpen ? (
             <ul className="divide-y divide-white/10 border-t border-white/10 px-3">
               {vault.legs.map((leg) => (
-                <li
-                  key={leg.asset}
-                  className="flex items-center justify-between gap-2 py-1.5 text-xs"
-                >
+                <li key={leg.asset} className="flex items-center justify-between gap-2 py-1.5 text-xs">
                   <span className="min-w-0 break-words">
                     {assetName(ui, snap.assets[low(leg.asset)]) === "—"
                       ? ui.t("unit.usd")
                       : assetName(ui, snap.assets[low(leg.asset)])}
                   </span>
                   <span className="shrink-0 font-mono text-[#9BA19A]">
-                    {ui.f.qty(toNum(leg.amount))} ·{" "}
-                    {leg.usd === null ? "—" : ui.f.usd(toNum(leg.usd))}
+                    {ui.f.qty(toNum(leg.amount))} · {leg.usd === null ? "—" : ui.f.usd(toNum(leg.usd))}
                   </span>
                 </li>
               ))}
@@ -370,14 +278,10 @@ export function TradePanel({ ctx, index }: { ctx: Ctx; index: IndexState }) {
         </div>
       ) : null}
       {over ? (
-        <Alert tone="warning">
-          {side === "buy" ? ui.t("err.balanceUsd") : ui.t("err.balanceShares")}
-        </Alert>
+        <Alert tone="warning">{side === "buy" ? ui.t("err.balanceUsd") : ui.t("err.balanceShares")}</Alert>
       ) : null}
       {liveBlocked ? (
-        <Alert tone="info">
-          {route === "pool" ? ui.t("err.poolUnavailable") : ui.t("err.needsRouter")}
-        </Alert>
+        <Alert tone="info">{route === "pool" ? ui.t("err.poolUnavailable") : ui.t("err.needsRouter")}</Alert>
       ) : null}
       <TxButton
         data-fusion-btn="primary"

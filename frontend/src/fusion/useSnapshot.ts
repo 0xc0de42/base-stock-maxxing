@@ -34,10 +34,16 @@ export function useFusionSnapshot(backend: Backend, account?: Address, enabled =
     }
   }, [backend, account, refreshScope, enabled]);
   useEffect(() => {
-    if (!enabled) { setSnap(null); setLoadError(false); return; }
+    if (!enabled) {
+      setSnap(null);
+      setLoadError(false);
+      return;
+    }
     refreshScope.active = true;
     void refresh();
-    const timer = setInterval(() => { if (!refreshScope.controller) void refresh(); }, 15_000);
+    const timer = setInterval(() => {
+      if (!refreshScope.controller) void refresh();
+    }, 15_000);
     return () => {
       refreshScope.active = false;
       refreshScope.controller?.abort();

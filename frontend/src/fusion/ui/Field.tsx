@@ -36,15 +36,9 @@ export function Field({
           maxLength={maxLength}
           onChange={(event) => onChange(event.target.value)}
         />
-        {suffix ? (
-          <span className="shrink-0 text-sm font-semibold text-[#D4D4D4]">
-            {suffix}
-          </span>
-        ) : null}
+        {suffix ? <span className="shrink-0 text-sm font-semibold text-[#D4D4D4]">{suffix}</span> : null}
       </div>
-      {hint ? (
-        <p className={cx("mt-1 text-xs leading-5", TEXT_MUTED)}>{hint}</p>
-      ) : null}
+      {hint ? <p className={cx("mt-1 text-xs leading-5", TEXT_MUTED)}>{hint}</p> : null}
     </div>
   );
 }

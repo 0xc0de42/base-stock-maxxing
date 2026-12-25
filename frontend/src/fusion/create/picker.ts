@@ -55,7 +55,8 @@ export function pickerCatalogAsset(row: CatalogRow, liveChainId: number | undefi
       return { ...asset, chainId: row.execution.chainId };
     case "source-chain":
       return liveChainId === LOCAL_CHAIN_ID && row.identity.chainId === BASE_CHAIN_ID
-        ? { ...asset, chainId: LOCAL_CHAIN_ID } : asset;
+        ? { ...asset, chainId: LOCAL_CHAIN_ID }
+        : asset;
     default:
       return assertNever(row.execution);
   }
@@ -64,8 +65,18 @@ export function pickerCatalogAsset(row: CatalogRow, liveChainId: number | undefi
 /** Identity and classification only. Prices, returns, volumes and pool statistics from drafts,
  * the registry or operator configuration never stand in for catalog observations, and a unified
  * asset row's observations are never retained in selection metadata or saved drafts. */
-export function pickerMetadata({ change, price, marketCap, statsUnit, statsBlock, catalogMetrics, catalogRow, assetRow, trending, ...metadata }:
-  AssetInfo & { catalogRow?: CatalogRow; assetRow?: AssetRow }): AssetInfo {
+export function pickerMetadata({
+  change,
+  price,
+  marketCap,
+  statsUnit,
+  statsBlock,
+  catalogMetrics,
+  catalogRow,
+  assetRow,
+  trending,
+  ...metadata
+}: AssetInfo & { catalogRow?: CatalogRow; assetRow?: AssetRow }): AssetInfo {
   return trending
     ? { ...metadata, trending: { creator: trending.creator, createdAt: trending.createdAt, pair: trending.pair } }
     : metadata;

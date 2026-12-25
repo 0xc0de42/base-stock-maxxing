@@ -12,10 +12,7 @@ export function Chip({
 }) {
   const tones = {
     default: "border-white/15 text-[#D4D4D4]",
-    accent: cx(
-      "border-[var(--fusion-accent,#D0FF00)]/50 bg-[#101400]",
-      ACCENT_TEXT,
-    ),
+    accent: cx("border-[var(--fusion-accent,#D0FF00)]/50 bg-[#101400]", ACCENT_TEXT),
     gold: cx("border-[#F0B90B]/50 bg-[#1A1305]", TEXT_WARNING),
     violet: "border-[#5B31FF]/70 bg-[#5B31FF]/20 text-[#DCD3FF]",
     muted: cx("border-white/10", TEXT_MUTED),

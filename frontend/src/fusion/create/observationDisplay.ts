@@ -1,7 +1,13 @@
-import { assertNever, type CatalogRow, type ObservationContext, type ObservationInterval } from "@fusion/catalog-contracts";
+import {
+  assertNever,
+  type CatalogRow,
+  type ObservationContext,
+  type ObservationInterval,
+} from "@fusion/catalog-contracts";
 import { SOURCE_NAMES } from "../catalog/types";
 
-type MetricObservation = CatalogRow["price"] | CatalogRow["volume"] | CatalogRow["change"] | CatalogRow["supplyValueUsd"];
+type MetricObservation =
+  CatalogRow["price"] | CatalogRow["volume"] | CatalogRow["change"] | CatalogRow["supplyValueUsd"];
 type AbsentObservation = Extract<MetricObservation, { status: "unavailable" | "inapplicable" }>;
 type ReportedChange = Extract<CatalogRow["reportedChanges"][number], { status: "available" | "stale" }>;
 export type ReportedWindow = ReportedChange["value"]["windowHours"];
@@ -25,9 +31,10 @@ const hours = (interval: ObservationInterval) => `${Math.round((interval.endMs -
 /** Source and timing sentences that follow each metric's value basis. */
 function contextTitle(context: ObservationContext, staleSinceMs?: number): string {
   const source = SOURCE_NAMES[context.source];
-  const reported = context.measuredAtMs.kind === "some"
-    ? `Reported by ${source} at ${time(context.measuredAtMs.value)}.`
-    : `Reported by ${source}. Measurement time unknown.`;
+  const reported =
+    context.measuredAtMs.kind === "some"
+      ? `Reported by ${source} at ${time(context.measuredAtMs.value)}.`
+      : `Reported by ${source}. Measurement time unknown.`;
   const stale = staleSinceMs === undefined ? [] : [`Stale since ${time(staleSinceMs)}.`];
   return [reported, `Fetched at ${time(context.fetchedAtMs)}.`, ...stale].join(" ");
 }
@@ -53,9 +60,14 @@ export function windowedCell(observation: CatalogRow["volume"]): MetricCell {
     case "stale": {
       const { interval } = observation.value;
       const staleSinceMs = observation.status === "stale" ? observation.staleSinceMs : undefined;
-      return { kind: "value", amount: observation.value.amount, stale: staleSinceMs !== undefined,
-        qualified: interval.coverage !== "complete" || interval.endMs - interval.startMs !== DAY_MS, notes: [],
-        title: `${windowBasis("USD volume", interval)} ${contextTitle(observation.context, staleSinceMs)}` };
+      return {
+        kind: "value",
+        amount: observation.value.amount,
+        stale: staleSinceMs !== undefined,
+        qualified: interval.coverage !== "complete" || interval.endMs - interval.startMs !== DAY_MS,
+        notes: [],
+        title: `${windowBasis("USD volume", interval)} ${contextTitle(observation.context, staleSinceMs)}`,
+      };
     }
     case "unavailable":
     case "inapplicable":
@@ -75,10 +87,18 @@ export function fixedDayChangeCell(observation: CatalogRow["change"]): MetricCel
       const { interval } = observation.value;
       const staleSinceMs = observation.status === "stale" ? observation.staleSinceMs : undefined;
       const detail = `${windowBasis("Price change", interval)} ${contextTitle(observation.context, staleSinceMs)}`;
-      if (staleSinceMs !== undefined) return { kind: "unavailable", title: `Unavailable: the 24h return is stale. ${detail}` };
+      if (staleSinceMs !== undefined)
+        return { kind: "unavailable", title: `Unavailable: the 24h return is stale. ${detail}` };
       if (interval.coverage !== "complete" || interval.endMs - interval.startMs !== DAY_MS)
         return { kind: "unavailable", title: `Unavailable: not a complete 24h return. ${detail}` };
-      return { kind: "value", amount: observation.value.amount, stale: false, qualified: false, notes: [], title: detail };
+      return {
+        kind: "value",
+        amount: observation.value.amount,
+        stale: false,
+        qualified: false,
+        notes: [],
+        title: detail,
+      };
     }
     case "unavailable":
     case "inapplicable":
@@ -88,12 +108,19 @@ export function fixedDayChangeCell(observation: CatalogRow["change"]): MetricCel
   }
 }
 
-function reportedCoverage(change: ReportedChange, launchedAtMs: CatalogRow["launchedAtMs"]): { note: readonly string[]; title: string } {
+function reportedCoverage(
+  change: ReportedChange,
+  launchedAtMs: CatalogRow["launchedAtMs"],
+): { note: readonly string[]; title: string } {
   switch (change.value.coverage) {
     case "partial":
-      return { note: ["since launch"], title: launchedAtMs.kind === "some"
-        ? `Partial history since launch at ${new Date(launchedAtMs.value).toLocaleString()}.`
-        : "Partial history since launch. Launch time unknown." };
+      return {
+        note: ["since launch"],
+        title:
+          launchedAtMs.kind === "some"
+            ? `Partial history since launch at ${new Date(launchedAtMs.value).toLocaleString()}.`
+            : "Partial history since launch. Launch time unknown.",
+      };
     case "unknown":
       return { note: [], title: "Coverage of the labelled period is unverified." };
     default:
@@ -105,14 +132,22 @@ function reportedCoverage(change: ReportedChange, launchedAtMs: CatalogRow["laun
  * Always qualified; partial history visibly reads "since launch", stale visibly reads "stale".
  * A window the provider did not report is unavailable, never a zero. */
 export function reportedChangeCell(row: CatalogRow, windowHours: ReportedWindow): MetricCell {
-  const change = row.reportedChanges.find((entry): entry is ReportedChange =>
-    (entry.status === "available" || entry.status === "stale") && entry.value.windowHours === windowHours);
-  if (!change) return { kind: "unavailable", title: `Unavailable: no ${windowHours}h return reported by ${provenanceLabel(row)}` };
+  const change = row.reportedChanges.find(
+    (entry): entry is ReportedChange =>
+      (entry.status === "available" || entry.status === "stale") && entry.value.windowHours === windowHours,
+  );
+  if (!change)
+    return { kind: "unavailable", title: `Unavailable: no ${windowHours}h return reported by ${provenanceLabel(row)}` };
   const staleSinceMs = change.status === "stale" ? change.staleSinceMs : undefined;
   const coverage = reportedCoverage(change, row.launchedAtMs);
-  return { kind: "value", amount: change.value.amount, stale: staleSinceMs !== undefined, qualified: true,
+  return {
+    kind: "value",
+    amount: change.value.amount,
+    stale: staleSinceMs !== undefined,
+    qualified: true,
     notes: [...coverage.note, ...(staleSinceMs === undefined ? [] : ["stale"])],
-    title: `Provider-labelled ${windowHours}h price change. ${coverage.title} ${contextTitle(change.context, staleSinceMs)}` };
+    title: `Provider-labelled ${windowHours}h price change. ${coverage.title} ${contextTitle(change.context, staleSinceMs)}`,
+  };
 }
 
 /** The 24h column: a verified complete 24h return when there is one (strict `fixedDayChangeCell`);
@@ -132,8 +167,14 @@ export function supplyValueCell(observation: CatalogRow["supplyValueUsd"]): Metr
     case "available":
     case "stale": {
       const staleSinceMs = observation.status === "stale" ? observation.staleSinceMs : undefined;
-      return { kind: "value", amount: observation.value.amount, stale: staleSinceMs !== undefined, qualified: staleSinceMs !== undefined, notes: [],
-        title: `USD supply value. ${contextTitle(observation.context, staleSinceMs)}` };
+      return {
+        kind: "value",
+        amount: observation.value.amount,
+        stale: staleSinceMs !== undefined,
+        qualified: staleSinceMs !== undefined,
+        notes: [],
+        title: `USD supply value. ${contextTitle(observation.context, staleSinceMs)}`,
+      };
     }
     case "unavailable":
     case "inapplicable":
@@ -150,9 +191,14 @@ export function priceCell(observation: CatalogRow["price"]): MetricCell {
     case "available":
     case "stale": {
       const staleSinceMs = observation.status === "stale" ? observation.staleSinceMs : undefined;
-      return { kind: "value", amount: observation.value.amount, stale: staleSinceMs !== undefined, qualified: staleSinceMs !== undefined,
+      return {
+        kind: "value",
+        amount: observation.value.amount,
+        stale: staleSinceMs !== undefined,
+        qualified: staleSinceMs !== undefined,
         notes: staleSinceMs === undefined ? [] : ["stale"],
-        title: `USD price. ${contextTitle(observation.context, staleSinceMs)}` };
+        title: `USD price. ${contextTitle(observation.context, staleSinceMs)}`,
+      };
     }
     case "unavailable":
     case "inapplicable":
@@ -176,22 +222,27 @@ export function cellAmount(cell: MetricCell): number | null {
 
 /** Catalog membership, not a verified launch venue or execution capability. */
 export function provenanceLabel(row: CatalogRow): string {
-  return row.provenance.map(source => SOURCE_NAMES[source]).join(" · ");
+  return row.provenance.map((source) => SOURCE_NAMES[source]).join(" · ");
 }
 
 /** The first reported observation's context, mirroring the previous single provider line. Market metrics
  * take priority; provider-labelled reported changes are consulted only after them, in reported order. */
 export function observationLine(row: CatalogRow): string {
-  const observations: ReadonlyArray<MetricObservation | CatalogRow["reportedChanges"][number]> =
-    [row.price, row.volume, row.change, row.supplyValueUsd, ...row.reportedChanges];
+  const observations: ReadonlyArray<MetricObservation | CatalogRow["reportedChanges"][number]> = [
+    row.price,
+    row.volume,
+    row.change,
+    row.supplyValueUsd,
+    ...row.reportedChanges,
+  ];
   for (const observation of observations) {
     switch (observation.status) {
       case "available":
       case "stale": {
         const { context } = observation;
         return `${SOURCE_NAMES[context.source]} observation ${time(context.fetchedAtMs)} · ${
-          context.measuredAtMs.kind === "some" ? "provider timestamp available" : "measurement time unknown"}${
-          observation.status === "stale" ? " · stale" : ""}`;
+          context.measuredAtMs.kind === "some" ? "provider timestamp available" : "measurement time unknown"
+        }${observation.status === "stale" ? " · stale" : ""}`;
       }
       case "unavailable":
       case "inapplicable":

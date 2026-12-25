@@ -21,8 +21,9 @@ export function strategyFeesComplete(fees: VaultFeeQuote | undefined): boolean {
 export const needsFeeReview = (client: Pick<IndexClient, "manifest"> | undefined, factory: string | undefined) => {
   const manifest = client?.manifest;
   if (!factory || (manifest?.executionVersion !== 5 && manifest?.executionVersion !== 6)) return false;
-  return [manifest, ...(manifest.previousVaultDeployments ?? [])].some(entry =>
-    entry?.contracts.factory.toLowerCase() === factory.toLowerCase());
+  return [manifest, ...(manifest.previousVaultDeployments ?? [])].some(
+    (entry) => entry?.contracts.factory.toLowerCase() === factory.toLowerCase(),
+  );
 };
 
 /** The wizard keeps vault fee rates in its existing tax fields and the net-fee destinations in the fee mix. */
@@ -58,8 +59,12 @@ export function vaultFeeInput(form: VaultFeeForm, executionVersion = 5): Result<
   const withdrawal = vaultFeeBps("sellTax", form.sellTax);
   const split = form.feeMix ? feeMixSplit(form.feeMix, executionVersion) : undefined;
   if (deposit.kind === "none" || withdrawal.kind === "none" || split?.kind !== "ok") return err("INVALID_VAULT_FEES");
-  return ok({ depositPercent: bpsText(deposit.value), withdrawalPercent: bpsText(withdrawal.value),
-    accumulationPercent: bpsText(split.value.accumulationBps), ...(split.value.weights && { weights: split.value.weights }) });
+  return ok({
+    depositPercent: bpsText(deposit.value),
+    withdrawalPercent: bpsText(withdrawal.value),
+    accumulationPercent: bpsText(split.value.accumulationBps),
+    ...(split.value.weights && { weights: split.value.weights }),
+  });
 }
 
 /** Illustrates the launch settings on a round amount. Reviews always use the fees in the prepared quote. */

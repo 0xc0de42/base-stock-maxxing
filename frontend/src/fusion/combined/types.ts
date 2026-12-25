@@ -15,16 +15,21 @@ export type LaunchCapability =
   | { kind: "legacy-native" }
   | { kind: "legacy-demo" };
 
-export interface TokenAmount { amount: bigint; decimals: number; symbol: string }
+export interface TokenAmount {
+  amount: bigint;
+  decimals: number;
+  symbol: string;
+}
 export type Availability = { status: "available" } | { status: "unavailable"; reason: string };
-export interface TokenIdentity { address: Address; symbol: string }
+export interface TokenIdentity {
+  address: Address;
+  symbol: string;
+}
 
 // ── Draft: interaction state the UI persists. Defaults stay symbolic until the policy resolves them. ──
 
 export type ImageChoice =
-  | { kind: "none" }
-  | { kind: "published"; uri: string; preview: string }
-  | { kind: "url"; text: string };
+  { kind: "none" } | { kind: "published"; uri: string; preview: string } | { kind: "url"; text: string };
 export type FeeChoice = { kind: "policy-default" } | { kind: "preset"; bps: number } | { kind: "custom"; text: string };
 export type AmountChoice = { kind: "policy-default" } | { kind: "custom"; text: string };
 
@@ -58,8 +63,23 @@ export interface CombinedPolicy {
   closureDisclosure: Option<string>;
 }
 
-export type DraftField = "name" | "symbol" | "description" | "image" | "links" | "stocks" | "weights" | "quote" | "funding" | "fee" | "slippage";
-export interface DraftIssue { field: DraftField; code: string; message: string }
+export type DraftField =
+  | "name"
+  | "symbol"
+  | "description"
+  | "image"
+  | "links"
+  | "stocks"
+  | "weights"
+  | "quote"
+  | "funding"
+  | "fee"
+  | "slippage";
+export interface DraftIssue {
+  field: DraftField;
+  code: string;
+  message: string;
+}
 
 export type StockEligibility =
   | { status: "checking" }
@@ -111,7 +131,12 @@ export interface FlowActions {
   checkStatus(): void;
 }
 
-export interface PreparedAsset { token: TokenIdentity; role: "community" | "quote" | "stock"; estimated: TokenAmount; minimum: TokenAmount }
+export interface PreparedAsset {
+  token: TokenIdentity;
+  role: "community" | "quote" | "stock";
+  estimated: TokenAmount;
+  minimum: TokenAmount;
+}
 
 export interface PreparedLaunch {
   portfolio: { symbol: string; predicted: Option<Address> };
@@ -133,7 +158,14 @@ export interface PreparedLaunch {
   diagnostics: Option<ReadonlyArray<{ label: string; value: string }>>;
 }
 
-export interface VerifiedLaunch { chainId: number; factory: Address; portfolio: Address; community: Address; quote: Address; transaction: string }
+export interface VerifiedLaunch {
+  chainId: number;
+  factory: Address;
+  portfolio: Address;
+  community: Address;
+  quote: Address;
+  transaction: string;
+}
 
 export type CombinedLaunchModel =
   | { status: "loading" }
@@ -156,7 +188,13 @@ export type Valuation =
   | { kind: "partial"; usd: number; missing: readonly string[] }
   | { kind: "unavailable"; reason: string };
 
-export interface CombinedHolding { token: TokenIdentity; role: "community" | "quote" | "stock"; units: TokenAmount; value: Option<number>; weightBps: Option<number> }
+export interface CombinedHolding {
+  token: TokenIdentity;
+  role: "community" | "quote" | "stock";
+  units: TokenAmount;
+  value: Option<number>;
+  weightBps: Option<number>;
+}
 
 export interface CombinedDetail {
   portfolio: TokenIdentity & { name: string };
@@ -169,7 +207,12 @@ export interface CombinedDetail {
   /** None without a connected wallet on the configured network. */
   userShares: Option<TokenAmount>;
   holdings: readonly CombinedHolding[];
-  market: { taxBps: number; price: Option<{ value: number; unit: string }>; volume24hUsd: Option<number>; tradeUrl: Option<string> };
+  market: {
+    taxBps: number;
+    price: Option<{ value: number; unit: string }>;
+    volume24hUsd: Option<number>;
+    tradeUrl: Option<string>;
+  };
   /** Measured escrow observations. None when the deployment cannot read them. */
   rewards: Option<{ pending: Option<TokenAmount>; collected: Option<TokenAmount>; observedAtMs: number }>;
   capabilities: { deposit: Availability; redeemInKind: Availability; redeemUsdc: Availability };
@@ -177,8 +220,7 @@ export interface CombinedDetail {
 }
 
 export type DetailIntent =
-  | { kind: "deposit"; usdc: string }
-  | { kind: "redeem"; shares: string; receive: "in-kind" | "usdc" };
+  { kind: "deposit"; usdc: string } | { kind: "redeem"; shares: string; receive: "in-kind" | "usdc" };
 
 export interface PreparedDetailAction {
   pay: TokenAmount;
@@ -193,7 +235,10 @@ export type CombinedDetailModel =
   | { status: "unavailable"; reason: string }
   | { status: "ready"; detail: CombinedDetail; refresh(): void };
 
-export type DetailActionModel = { state: FlowState<PreparedDetailAction> | { step: "done"; hash: string }; actions: FlowActions };
+export type DetailActionModel = {
+  state: FlowState<PreparedDetailAction> | { step: "done"; hash: string };
+  actions: FlowActions;
+};
 
 /** Combined-launch hooks. Call them unconditionally inside components mounted for a combined capability. */
 export interface CombinedPort {

@@ -1,6 +1,8 @@
 import { clankerVenue } from "./venues/clanker";
 import type { Venue, VenueAdapter } from "./types";
 export const venueAdapters: Record<Venue, VenueAdapter> = { clanker: clankerVenue };
-export function venueAdapter(venue: Venue): VenueAdapter { return venueAdapters[venue]; }
+export function venueAdapter(venue: Venue): VenueAdapter {
+  return venueAdapters[venue];
+}
 // Compatibility for the retained standalone components; the active app selects at runtime.
 export { clankerVenue as selectedVenueAdapter, resolveClankerAssetRoute as resolveAssetRoute } from "./venues/clanker";

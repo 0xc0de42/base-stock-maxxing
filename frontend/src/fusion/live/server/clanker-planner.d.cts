@@ -9,7 +9,14 @@ export function buildPlan(args: {
 export function predictVaultLocal(factory: string, implementation: string, creator: string, salt: string): string;
 export function nativeCreatorSalt(vault: string, salt: string): string;
 export function scopedSalt(adapter: string, vault: string, salt: string): string;
-export function mineSalt(adapter: string, deployer: string, initCodeHash: string, options: {
-  startNonce?: string | bigint; maxIterations?: number; vaultForSalt: (salt: string) => string;
-  onProgress?: (attempts: number) => void;
-}): Promise<{ salt: string; vault: string; token: string; attempts: number }>;
+export function mineSalt(
+  adapter: string,
+  deployer: string,
+  initCodeHash: string,
+  options: {
+    startNonce?: string | bigint;
+    maxIterations?: number;
+    vaultForSalt: (salt: string) => string;
+    onProgress?: (attempts: number) => void;
+  },
+): Promise<{ salt: string; vault: string; token: string; attempts: number }>;

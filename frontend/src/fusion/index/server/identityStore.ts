@@ -19,9 +19,18 @@ export async function storeIdentity(value: unknown): Promise<string> {
   const hash = createHash("sha256").update(json).digest("hex");
   await mkdir(directory(), { recursive: true });
   const file = path.join(directory(), hash + ".json");
-  try { await readFile(file); return hash; } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+  try {
+    await readFile(file);
+    return hash;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
   if ((await readdir(directory())).length >= 256) throw new Error("Local metadata storage is full.");
-  try { await writeFile(file, json, { flag: "wx" }); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
+  try {
+    await writeFile(file, json, { flag: "wx" });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+  }
   return hash;
 }
 export async function readIdentity(hash: string): Promise<string> {

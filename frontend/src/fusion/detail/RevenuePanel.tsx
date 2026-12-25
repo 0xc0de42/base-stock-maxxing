@@ -24,11 +24,7 @@ export function RevenuePanel({ ctx, index }: { ctx: Ctx; index: IndexState }) {
   ];
   return (
     <Panel>
-      <SectionTitle
-        n={3}
-        title={ui.t("revenue.title")}
-        hint={ui.t("revenue.hint")}
-      />
+      <SectionTitle n={3} title={ui.t("revenue.title")} hint={ui.t("revenue.hint")} />
       <div className="mt-3 flex flex-wrap gap-2">
         <Chip>
           {ui.t("chip.tax", {
@@ -61,10 +57,7 @@ export function RevenuePanel({ ctx, index }: { ctx: Ctx; index: IndexState }) {
             key={key}
             label={
               <span className="inline-flex items-center gap-2">
-                <span
-                  aria-hidden="true"
-                  className={cx("h-2 w-2 rounded-full", SPLIT_COLORS[key])}
-                />
+                <span aria-hidden="true" className={cx("h-2 w-2 rounded-full", SPLIT_COLORS[key])} />
                 {ui.t(`split.${key}`)}
               </span>
             }
@@ -73,9 +66,7 @@ export function RevenuePanel({ ctx, index }: { ctx: Ctx; index: IndexState }) {
           />
         ))}
       </dl>
-      <p className="mt-2 text-xs leading-5 text-[#9BA19A]">
-        {ui.t("revenue.commission")}
-      </p>
+      <p className="mt-2 text-xs leading-5 text-[#9BA19A]">{ui.t("revenue.commission")}</p>
       {index.cfg.dividendBps > 0 ? (
         <p className="mt-1 text-xs leading-5 text-[#9BA19A]">
           {ui.t("revenue.minHold", {
@@ -86,10 +77,7 @@ export function RevenuePanel({ ctx, index }: { ctx: Ctx; index: IndexState }) {
       ) : null}
       {index.revenue !== undefined ? (
         <dl className="mt-2 text-sm">
-          <Row
-            label={ui.t("revenue.lifetime")}
-            value={ui.f.usd(toNum(index.revenue))}
-          />
+          <Row label={ui.t("revenue.lifetime")} value={ui.f.usd(toNum(index.revenue))} />
         </dl>
       ) : null}
     </Panel>

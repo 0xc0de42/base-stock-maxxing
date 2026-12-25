@@ -2,15 +2,7 @@
 import { ArrowLeft } from "lucide-react";
 import type { Ctx } from "./context";
 
-export function Crumb({
-  ctx,
-  here,
-  onUp,
-}: {
-  ctx: Ctx;
-  here: string;
-  onUp: () => void;
-}) {
+export function Crumb({ ctx, here, onUp }: { ctx: Ctx; here: string; onUp: () => void }) {
   if (ctx.navStyle !== "crumb") return null;
   return (
     <nav

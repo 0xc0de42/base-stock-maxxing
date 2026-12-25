@@ -5,7 +5,9 @@ import { vaultGross } from "./feePolicy";
 
 const preview = new Interface([
   "function simulate(bytes creation) returns(address target,bytes32 creationHash,uint256 spent,uint256 shares,uint256 deposited,uint256 received)",
-  "error PurchaseFailed()", "error DepositFailed()", "error SaleFailed()",
+  "error PurchaseFailed()",
+  "error DepositFailed()",
+  "error SaleFailed()",
 ]);
 const errors = {
   UNAVAILABLE: "The basket simulation is unavailable. Retry before launching.",
@@ -16,9 +18,7 @@ const errors = {
   SLIPPAGE: "The combined trades leave too little room for the 1% slippage allowance.",
 };
 type SimulationError = Exclude<keyof typeof errors, "SLIPPAGE">;
-type PreviewFailure =
-  | { code: SimulationError; message: string }
-  | { code: "SLIPPAGE"; message: string; spent: bigint };
+type PreviewFailure = { code: SimulationError; message: string } | { code: "SLIPPAGE"; message: string; spent: bigint };
 function failure(code: SimulationError): Result<never, PreviewFailure> {
   return err({ code, message: errors[code] });
 }
@@ -34,8 +34,10 @@ interface PreviewInput {
 }
 
 /** One discarded EVM state covers the exact basket purchase, another holder's deposit and USDC exit. */
-export async function previewBasket(provider: Pick<JsonRpcProvider, "call">, input: PreviewInput):
-  Promise<Result<{ principal: bigint; spent: bigint }, PreviewFailure>> {
+export async function previewBasket(
+  provider: Pick<JsonRpcProvider, "call">,
+  input: PreviewInput,
+): Promise<Result<{ principal: bigint; spent: bigint }, PreviewFailure>> {
   if (!input.address) return failure("UNAVAILABLE");
   const data = preview.encodeFunctionData("simulate", [input.creation]);
   let response: unknown;
@@ -44,9 +46,12 @@ export async function previewBasket(provider: Pick<JsonRpcProvider, "call">, inp
   } catch (error) {
     if (isError(error, "CALL_EXCEPTION") && isHexString(error.data, 4)) {
       switch (preview.parseError(error.data)?.name) {
-        case "PurchaseFailed": return failure("PURCHASE");
-        case "DepositFailed": return failure("DEPOSIT");
-        case "SaleFailed": return failure("SALE");
+        case "PurchaseFailed":
+          return failure("PURCHASE");
+        case "DepositFailed":
+          return failure("DEPOSIT");
+        case "SaleFailed":
+          return failure("SALE");
       }
     }
     return failure("UNAVAILABLE");
@@ -55,10 +60,18 @@ export async function previewBasket(provider: Pick<JsonRpcProvider, "call">, inp
   try {
     const output = preview.decodeFunctionResult("simulate", response);
     const principal = output.shares / 10n ** 12n;
-    if (output.target.toLowerCase() !== input.factory.toLowerCase() || output.creationHash !== keccak256(input.creation)
-      || principal <= 0n || output.shares !== principal * 10n ** 12n
-      || output.spent !== vaultGross(principal, input.rate) || output.spent > input.budget
-      || output.deposited <= 0n || output.deposited > input.budget || output.received <= 0n) return failure("INVALID");
+    if (
+      output.target.toLowerCase() !== input.factory.toLowerCase() ||
+      output.creationHash !== keccak256(input.creation) ||
+      principal <= 0n ||
+      output.shares !== principal * 10n ** 12n ||
+      output.spent !== vaultGross(principal, input.rate) ||
+      output.spent > input.budget ||
+      output.deposited <= 0n ||
+      output.deposited > input.budget ||
+      output.received <= 0n
+    )
+      return failure("INVALID");
     // Only a verified round trip can supply a debit for resizing before review.
     const spent: bigint = output.spent;
     if (spent * (10_000n + input.slippageBps) > input.budget * 10_000n)

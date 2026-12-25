@@ -36,21 +36,12 @@ export function TreasuryPanel({ ctx, index }: { ctx: Ctx; index: IndexState }) {
   const creatorDue = index.creatorCredit + index.pending.creator;
   const ready = wallet.isConnected && !wallet.isWrongNetwork;
   const guard = (fn: () => void) => () =>
-    !wallet.isConnected
-      ? ctx.connect()
-      : wallet.isWrongNetwork
-        ? ctx.switchNetwork()
-        : fn();
+    !wallet.isConnected ? ctx.connect() : wallet.isWrongNetwork ? ctx.switchNetwork() : fn();
   const priceTargets = [
     ...index.assets.filter((asset) => !isUsd(snap, asset)),
     ...(index.cfg.retirementBps > 0 ? [index.token] : []),
   ];
-  const button = (
-    state: TxButtonState,
-    label: string,
-    onClick: () => void,
-    disabled: boolean,
-  ) => (
+  const button = (state: TxButtonState, label: string, onClick: () => void, disabled: boolean) => (
     <TxButton
       data-fusion-btn="secondary"
       state={state}
@@ -70,28 +61,16 @@ export function TreasuryPanel({ ctx, index }: { ctx: Ctx; index: IndexState }) {
         <StatBox
           label={ui.t("treasury.acc")}
           value={ui.f.usd(toNum(acc.budget))}
-          hint={
-            index.cfg.accumulationBps > 0
-              ? ui.t("treasury.accHint")
-              : ui.t("treasury.off")
-          }
+          hint={index.cfg.accumulationBps > 0 ? ui.t("treasury.accHint") : ui.t("treasury.off")}
         />
         <StatBox
           label={ui.t("treasury.ret")}
           value={ui.f.usd(toNum(ret.pot))}
-          hint={
-            index.cfg.retirementBps > 0
-              ? ui.t("treasury.retHint")
-              : ui.t("treasury.off")
-          }
+          hint={index.cfg.retirementBps > 0 ? ui.t("treasury.retHint") : ui.t("treasury.off")}
         />
         <StatBox
           label={ui.t("treasury.waiting")}
-          value={
-            index.undispatched === null
-              ? "—"
-              : ui.f.usd(toNum(index.undispatched))
-          }
+          value={index.undispatched === null ? "—" : ui.f.usd(toNum(index.undispatched))}
           hint={ui.t("treasury.waitingHint")}
         />
         <StatBox
@@ -113,53 +92,31 @@ export function TreasuryPanel({ ctx, index }: { ctx: Ctx; index: IndexState }) {
           <RefreshCw aria-hidden="true" className="h-4 w-4" />
           {ui.t("treasury.actions")}
         </span>
-        <ChevronDown
-          aria-hidden="true"
-          className={cx(
-            "h-4 w-4 shrink-0 transition-transform",
-            open && "rotate-180",
-          )}
-        />
+        <ChevronDown aria-hidden="true" className={cx("h-4 w-4 shrink-0 transition-transform", open && "rotate-180")} />
       </button>
       {open ? (
         <div className="mt-1 divide-y divide-white/10">
-          <ActionRow
-            title={ui.t("treasury.dispatch")}
-            detail={ui.t("treasury.dispatchDetail")}
-          >
+          <ActionRow title={ui.t("treasury.dispatch")} detail={ui.t("treasury.dispatchDetail")}>
             {index.undispatched === null ? (
-              <p className="text-xs leading-5 text-[#9BA19A]">
-                {ui.t("err.dispatchUnavailable")}
-              </p>
+              <p className="text-xs leading-5 text-[#9BA19A]">{ui.t("err.dispatchUnavailable")}</p>
             ) : (
               button(
                 txDispatch.state,
                 ui.t("treasury.dispatchCta"),
-                guard(() =>
-                  txDispatch.run(
-                    (step) => ctx.backend.dispatch(index, step),
-                    "toast.dispatched",
-                  ),
-                ),
+                guard(() => txDispatch.run((step) => ctx.backend.dispatch(index, step), "toast.dispatched")),
                 !index.undispatched,
               )
             )}
           </ActionRow>
           <div className="py-3">
             <p className="text-sm font-semibold">{ui.t("treasury.prices")}</p>
-            <p className="mt-0.5 text-xs leading-5 text-[#9BA19A]">
-              {ui.t("treasury.pricesHint")}
-            </p>
+            <p className="mt-0.5 text-xs leading-5 text-[#9BA19A]">{ui.t("treasury.pricesHint")}</p>
             <ul className="mt-2 grid gap-2 sm:grid-cols-2">
               {priceTargets.map((asset) => {
                 const state = twapState(index, asset, now);
                 const obs = index.observations[low(asset)];
-                const waitLeft = obs
-                  ? obs.timestamp + TWAP_MIN_WINDOW - now
-                  : 0;
-                const name = same(asset, index.token)
-                  ? index.symbol
-                  : assetName(ui, snap.assets[low(asset)]);
+                const waitLeft = obs ? obs.timestamp + TWAP_MIN_WINDOW - now : 0;
+                const name = same(asset, index.token) ? index.symbol : assetName(ui, snap.assets[low(asset)]);
                 return (
                   <li
                     key={asset}
@@ -169,9 +126,7 @@ export function TreasuryPanel({ ctx, index }: { ctx: Ctx; index: IndexState }) {
                     )}
                   >
                     <span className="min-w-0">
-                      <span className="block break-words text-sm font-semibold">
-                        {name}
-                      </span>
+                      <span className="block break-words text-sm font-semibold">{name}</span>
                       <span
                         className={cx(
                           "block text-[11px] leading-4",
@@ -192,24 +147,15 @@ export function TreasuryPanel({ ctx, index }: { ctx: Ctx; index: IndexState }) {
                           ui.t("treasury.record"),
                           guard(() => {
                             setObserving(asset);
-                            void txObserve.run(
-                              (step) => ctx.backend.observe(index, asset, step),
-                              "toast.observed",
-                            );
+                            void txObserve.run((step) => ctx.backend.observe(index, asset, step), "toast.observed");
                           }),
                           false,
                         )}
                       </div>
                     ) : state === "ready" ? (
-                      <Check
-                        aria-hidden="true"
-                        className={cx("h-4 w-4 shrink-0", ACCENT_TEXT)}
-                      />
+                      <Check aria-hidden="true" className={cx("h-4 w-4 shrink-0", ACCENT_TEXT)} />
                     ) : (
-                      <Clock
-                        aria-hidden="true"
-                        className="h-4 w-4 shrink-0 text-[#9BA19A]"
-                      />
+                      <Clock aria-hidden="true" className="h-4 w-4 shrink-0 text-[#9BA19A]" />
                     )}
                   </li>
                 );
@@ -221,9 +167,7 @@ export function TreasuryPanel({ ctx, index }: { ctx: Ctx; index: IndexState }) {
               title={ui.t("treasury.runAcc")}
               status={
                 <Chip tone={acc.ready ? "accent" : "muted"}>
-                  {acc.ready
-                    ? ui.t("treasury.ready")
-                    : ui.t("treasury.notReady")}
+                  {acc.ready ? ui.t("treasury.ready") : ui.t("treasury.notReady")}
                 </Chip>
               }
               detail={
@@ -246,12 +190,7 @@ export function TreasuryPanel({ ctx, index }: { ctx: Ctx; index: IndexState }) {
               {button(
                 txAcc.state,
                 ui.t("treasury.runAccCta"),
-                guard(() =>
-                  txAcc.run(
-                    (step) => ctx.backend.accumulate(index, acc.scale, step),
-                    "toast.accumulated",
-                  ),
-                ),
+                guard(() => txAcc.run((step) => ctx.backend.accumulate(index, acc.scale, step), "toast.accumulated")),
                 !acc.ready,
               )}
             </ActionRow>
@@ -262,9 +201,7 @@ export function TreasuryPanel({ ctx, index }: { ctx: Ctx; index: IndexState }) {
               status={
                 ret.budget > 0n ? (
                   <Chip tone={ret.accretive ? "accent" : "warn"}>
-                    {ret.accretive
-                      ? ui.t("treasury.accretive")
-                      : ui.t("treasury.dilutive")}
+                    {ret.accretive ? ui.t("treasury.accretive") : ui.t("treasury.dilutive")}
                   </Chip>
                 ) : null
               }
@@ -289,12 +226,7 @@ export function TreasuryPanel({ ctx, index }: { ctx: Ctx; index: IndexState }) {
               {button(
                 txRet.state,
                 ui.t("treasury.runRetCta"),
-                guard(() =>
-                  txRet.run(
-                    (step) => ctx.backend.retire(index, ret.budget, step),
-                    "toast.retired",
-                  ),
-                ),
+                guard(() => txRet.run((step) => ctx.backend.retire(index, ret.budget, step), "toast.retired")),
                 !ret.ready,
               )}
             </ActionRow>
@@ -308,18 +240,11 @@ export function TreasuryPanel({ ctx, index }: { ctx: Ctx; index: IndexState }) {
             {button(
               txForward.state,
               ui.t("treasury.forwardCta"),
-              guard(() =>
-                txForward.run(
-                  (step) => ctx.backend.forward(index, step),
-                  "toast.forwarded",
-                ),
-              ),
+              guard(() => txForward.run((step) => ctx.backend.forward(index, step), "toast.forwarded")),
               creatorDue === 0n,
             )}
           </ActionRow>
-          <p className="pt-3 text-xs leading-5 text-[#9BA19A]">
-            {ui.t("treasury.footnote")}
-          </p>
+          <p className="pt-3 text-xs leading-5 text-[#9BA19A]">{ui.t("treasury.footnote")}</p>
         </div>
       ) : null}
     </div>

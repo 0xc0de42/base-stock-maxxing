@@ -5,10 +5,16 @@ const LINKS = ["website", "twitter", "telegram", "github", "youtube", "debox"] a
 const BASE32 = "abcdefghijklmnopqrstuvwxyz234567";
 
 function base32(bytes: Uint8Array): string {
-  let bits = 0, value = 0, out = "";
+  let bits = 0,
+    value = 0,
+    out = "";
   for (const byte of bytes) {
-    value = (value << 8) | byte; bits += 8;
-    while (bits >= 5) { out += BASE32[(value >>> (bits - 5)) & 31]; bits -= 5; }
+    value = (value << 8) | byte;
+    bits += 8;
+    while (bits >= 5) {
+      out += BASE32[(value >>> (bits - 5)) & 31];
+      bits -= 5;
+    }
   }
   if (bits > 0) out += BASE32[(value << (5 - bits)) & 31];
   return out;
@@ -17,10 +23,13 @@ function base32(bytes: Uint8Array): string {
 /** Identity metadata built from the details entered in the identity step. */
 export function identityMetadata(form: CreateForm): string {
   const image = form.image || form.imagePreview;
-  const links = Object.fromEntries(LINKS.filter(key => form[key].trim()).map(key => [key, form[key].trim()]));
+  const links = Object.fromEntries(LINKS.filter((key) => form[key].trim()).map((key) => [key, form[key].trim()]));
   return JSON.stringify({
-    name: form.name.trim(), symbol: form.symbol.trim().toUpperCase(), description: form.description.trim(),
-    ...(image && { image }), ...(form.website.trim() && { external_url: form.website.trim() }),
+    name: form.name.trim(),
+    symbol: form.symbol.trim().toUpperCase(),
+    description: form.description.trim(),
+    ...(image && { image }),
+    ...(form.website.trim() && { external_url: form.website.trim() }),
     ...(Object.keys(links).length && { links }),
   });
 }

@@ -11,21 +11,15 @@ export function Hero({ ui, onLaunch, connecting = false }: { ui: Ui; onLaunch?: 
         <span className="flex items-center gap-2.5">
           <BrandTile />
           <span className="min-w-0">
-            <span className="block text-base font-black leading-tight tracking-tight">
-              {ui.t("app.name")}
-            </span>
-            <span className="block text-[11px] leading-tight text-[#9BA19A]">
-              {ui.t("app.tagline")}
-            </span>
+            <span className="block text-base font-black leading-tight tracking-tight">{ui.t("app.name")}</span>
+            <span className="block text-[11px] leading-tight text-[#9BA19A]">{ui.t("app.tagline")}</span>
           </span>
         </span>
         <div>
           <h1 className="whitespace-pre-line text-3xl font-black leading-[0.95] tracking-tight sm:text-5xl">
             {ui.t("hero.title")}
           </h1>
-          <p className="mt-3 max-w-[52ch] text-sm leading-6 text-[#9BA19A] sm:text-base">
-            {ui.t("hero.body")}
-          </p>
+          <p className="mt-3 max-w-[52ch] text-sm leading-6 text-[#9BA19A] sm:text-base">{ui.t("hero.body")}</p>
         </div>
         <button
           type="button"

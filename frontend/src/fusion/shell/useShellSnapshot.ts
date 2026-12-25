@@ -12,8 +12,13 @@ const SHELL_POLL_MS = 15_000;
 export function useShellSnapshot(backend: Backend, account: Address | undefined, enabled: boolean) {
   // Each wallet/backend context owns its in-flight read; superseded reads cannot publish.
   const refreshScope = useMemo(
-    () => ({ active: true, controller: undefined as AbortController | undefined,
-      releaseUntil: 0, launch: undefined as LaunchEvidence | undefined, retry: undefined as ReturnType<typeof setTimeout> | undefined }),
+    () => ({
+      active: true,
+      controller: undefined as AbortController | undefined,
+      releaseUntil: 0,
+      launch: undefined as LaunchEvidence | undefined,
+      retry: undefined as ReturnType<typeof setTimeout> | undefined,
+    }),
     [backend, account, enabled],
   );
   const refreshScopeRef = useRef(refreshScope);
@@ -31,11 +36,12 @@ export function useShellSnapshot(backend: Backend, account: Address | undefined,
     const controller = new AbortController();
     refreshScope.controller = controller;
     const isCurrent = () => !controller.signal.aborted && refreshScopeRef.current === refreshScope;
-    const fail = () => setState(previous => ({
-      scope: refreshScope,
-      snap: previous?.scope === refreshScope ? previous.snap : null,
-      loadError: true,
-    }));
+    const fail = () =>
+      setState((previous) => ({
+        scope: refreshScope,
+        snap: previous?.scope === refreshScope ? previous.snap : null,
+        loadError: true,
+      }));
     try {
       if (!backend.loadShell) {
         console.error("Fusion shell read failed", "UNSUPPORTED");
@@ -47,8 +53,12 @@ export function useShellSnapshot(backend: Backend, account: Address | undefined,
       if (result.kind === "ok") {
         const launch = refreshScope.launch;
         const head = result.value.live?.block;
-        if (launch && (!head || head.number < launch.block.number ||
-          (head.number === launch.block.number && head.hash !== launch.block.hash))) {
+        if (
+          launch &&
+          (!head ||
+            head.number < launch.block.number ||
+            (head.number === launch.block.number && head.hash !== launch.block.hash))
+        ) {
           // A lagging RPC cannot replace the required receipt-block view. A visible poll will retry.
           fail();
           return;
@@ -82,11 +92,15 @@ export function useShellSnapshot(backend: Backend, account: Address | undefined,
   useEffect(() => {
     if (!enabled || !account) return;
     return subscribeLaunchEvidence(({ state, evidence }) => {
-      if (!refreshScope.active || refreshScopeRef.current !== refreshScope ||
-        account.toLowerCase() !== evidence.account.toLowerCase()) return;
+      if (
+        !refreshScope.active ||
+        refreshScopeRef.current !== refreshScope ||
+        account.toLowerCase() !== evidence.account.toLowerCase()
+      )
+        return;
       reconcileAssetLaunch({ state, evidence });
-      if (!live || live.chainId !== evidence.chainId ||
-        live.factory.toLowerCase() !== evidence.factory.toLowerCase()) return;
+      if (!live || live.chainId !== evidence.chainId || live.factory.toLowerCase() !== evidence.factory.toLowerCase())
+        return;
       refreshScope.launch = state === "verified" ? evidence : undefined;
       if (state === "reorged") setState({ scope: refreshScope, snap: null, loadError: false });
       refreshScope.releaseUntil = state === "verified" ? Date.now() + 15_000 : 0;
@@ -100,7 +114,10 @@ export function useShellSnapshot(backend: Backend, account: Address | undefined,
     });
   }, [enabled, account, live, refreshScope, load]);
   useEffect(() => {
-    if (!enabled) { setState(null); return; }
+    if (!enabled) {
+      setState(null);
+      return;
+    }
     refreshScope.active = true;
     const poll = () => {
       if (document.visibilityState === "hidden" || navigator.onLine === false) return;

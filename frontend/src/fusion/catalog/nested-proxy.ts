@@ -1,6 +1,10 @@
 import { serviceOrigin, serviceFetch } from "./service";
-import { nestedActionSchema, nestedCatalogRequestSchema, nestedCatalogResponseSchema,
-  decodeNestedResult } from "@fusion/catalog-contracts";
+import {
+  nestedActionSchema,
+  nestedCatalogRequestSchema,
+  nestedCatalogResponseSchema,
+  decodeNestedResult,
+} from "@fusion/catalog-contracts";
 import { readJson } from "./load-proxy";
 
 function reply(body: unknown, status: number) {
@@ -12,18 +16,29 @@ export async function proxyNested(request: Request, operation: string, fetcher: 
   const invalid = () => reply({ code: "INVALID_QUERY" }, 400);
   const unavailable = () => reply({ code: "UNAVAILABLE" }, 503);
   if (operation !== "simulate" && operation !== "catalog") return reply({ code: "NOT_FOUND" }, 404);
-  if (request.headers.get("content-type")?.split(";")[0].trim() !== "application/json" ||
-      request.headers.get("sec-fetch-site") === "cross-site") return invalid();
+  if (
+    request.headers.get("content-type")?.split(";")[0].trim() !== "application/json" ||
+    request.headers.get("sec-fetch-site") === "cross-site"
+  )
+    return invalid();
   let input: unknown;
-  try { input = await readJson(request, 16_384); } catch { return invalid(); }
+  try {
+    input = await readJson(request, 16_384);
+  } catch {
+    return invalid();
+  }
   const schema = operation === "simulate" ? nestedActionSchema : nestedCatalogRequestSchema;
   const parsed = schema.safeParse(input);
   if (!parsed.success) return invalid();
   try {
     const base = serviceOrigin();
     const upstream = await serviceFetch(fetcher, new URL("/api/v1/nested/" + operation, base), {
-      method: "POST", body: JSON.stringify(parsed.data), headers: { "content-type": "application/json" },
-      credentials: "omit", redirect: "error", cache: "no-store",
+      method: "POST",
+      body: JSON.stringify(parsed.data),
+      headers: { "content-type": "application/json" },
+      credentials: "omit",
+      redirect: "error",
+      cache: "no-store",
       signal: AbortSignal.any([request.signal, AbortSignal.timeout(45_000)]),
     });
     if (operation === "catalog" && upstream.status === 409) return reply({ code: "STALE_CURSOR" }, 409);

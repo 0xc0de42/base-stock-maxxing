@@ -9,7 +9,10 @@ import { subscribeLaunchEvidence } from "../live/launchReceipt";
 const DETAIL_POLL_MS = 15_000;
 
 /** A detail read failure shown to the user; cancellation is never shown. */
-export interface DetailError { code: Exclude<HostReadError["code"], "CANCELLED">; message: string }
+export interface DetailError {
+  code: Exclude<HostReadError["code"], "CANCELLED">;
+  message: string;
+}
 
 /** One selected market, read on demand. Never derived from table rows. */
 export type TokenDetail =
@@ -21,11 +24,19 @@ export type TokenDetail =
 /** Reads `Backend.loadTokenSnapshot` for the opened market only. Selecting another market, closing the
  * detail, or changing account/backend aborts the prior read, and its late result is ignored, so a detail
  * never shows another account's read. A failed refresh keeps the last verified read with a visible error. */
-export function useTokenDetail(backend: Backend, identity: Option<TokenSnapshotIdentity>, account: Address | undefined) {
+export function useTokenDetail(
+  backend: Backend,
+  identity: Option<TokenSnapshotIdentity>,
+  account: Address | undefined,
+) {
   const key = identity.kind === "some" ? `${identity.value.chainId}:${identity.value.address.toLowerCase()}` : "";
   // The scope captures the identity it was created for; a new object with the same key reuses it.
   const scope = useMemo(
-    () => ({ identity: identity.kind === "some" ? identity.value : undefined, active: true, controller: undefined as AbortController | undefined }),
+    () => ({
+      identity: identity.kind === "some" ? identity.value : undefined,
+      active: true,
+      controller: undefined as AbortController | undefined,
+    }),
     [backend, account, key], // eslint-disable-line react-hooks/exhaustive-deps
   );
   const scopeRef = useRef(scope);
@@ -38,11 +49,16 @@ export function useTokenDetail(backend: Backend, identity: Option<TokenSnapshotI
     const controller = new AbortController();
     scope.controller = controller;
     const isCurrent = () => !controller.signal.aborted && scopeRef.current === scope;
-    const fail = (error: DetailError) => setState(prev => prev?.scope === scope && prev.value.status === "ready"
-      ? { scope, value: { ...prev.value, refreshError: some(error) } }
-      : { scope, value: { status: "failed", error } });
+    const fail = (error: DetailError) =>
+      setState((prev) =>
+        prev?.scope === scope && prev.value.status === "ready"
+          ? { scope, value: { ...prev.value, refreshError: some(error) } }
+          : { scope, value: { status: "failed", error } },
+      );
     // A retry after failure shows loading again; a refresh of a ready detail keeps it visible.
-    setState(prev => prev?.scope === scope && prev.value.status === "failed" ? { scope, value: { status: "loading" } } : prev);
+    setState((prev) =>
+      prev?.scope === scope && prev.value.status === "failed" ? { scope, value: { status: "loading" } } : prev,
+    );
     try {
       const result: HostReadResult<Snapshot> = backend.loadTokenSnapshot
         ? await backend.loadTokenSnapshot(target, account, controller.signal)
@@ -82,8 +98,15 @@ export function useTokenDetail(backend: Backend, identity: Option<TokenSnapshotI
     window.addEventListener("online", poll);
     const unsubscribe = subscribeLaunchEvidence(({ state, evidence }) => {
       const target = scope.identity;
-      if (!target || scopeRef.current !== scope || target.address.toLowerCase() !== evidence.share.toLowerCase()
-        || !account || !same(account, evidence.account) || (target.chainId !== 8453 && target.chainId !== evidence.chainId)) return;
+      if (
+        !target ||
+        scopeRef.current !== scope ||
+        target.address.toLowerCase() !== evidence.share.toLowerCase() ||
+        !account ||
+        !same(account, evidence.account) ||
+        (target.chainId !== 8453 && target.chainId !== evidence.chainId)
+      )
+        return;
       if (state === "reorged") {
         scope.controller?.abort();
         setState({ scope, value: { status: "loading" } });
@@ -99,18 +122,26 @@ export function useTokenDetail(backend: Backend, identity: Option<TokenSnapshotI
       clearInterval(timer);
     };
   }, [refresh, scope]);
-  const detail: TokenDetail = !scope.identity ? { status: "closed" }
-    : state?.scope === scope ? state.value : { status: "loading" };
+  const detail: TokenDetail = !scope.identity
+    ? { status: "closed" }
+    : state?.scope === scope
+      ? state.value
+      : { status: "loading" };
   return { detail, refresh };
 }
 
 /** Message key for a detail failure shown to the user. */
 export function detailErrorKey(code: DetailError["code"]): string {
   switch (code) {
-    case "INVALID_IDENTITY": return "detail.error.invalidIdentity";
-    case "NOT_FOUND": return "detail.error.notFound";
-    case "UNSUPPORTED": return "detail.error.unsupported";
-    case "READ_FAILED": return "detail.error.readFailed";
-    default: return assertNever(code);
+    case "INVALID_IDENTITY":
+      return "detail.error.invalidIdentity";
+    case "NOT_FOUND":
+      return "detail.error.notFound";
+    case "UNSUPPORTED":
+      return "detail.error.unsupported";
+    case "READ_FAILED":
+      return "detail.error.readFailed";
+    default:
+      return assertNever(code);
   }
 }

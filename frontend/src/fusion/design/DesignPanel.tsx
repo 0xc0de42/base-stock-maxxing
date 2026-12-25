@@ -4,26 +4,18 @@ import { DESIGN_DEFAULTS, type DesignConfig } from "./config";
 import { DESIGN_KNOBS } from "./knobs";
 
 // Team-facing tool, hidden in release, so its labels are not translated.
-export function DesignPanel({
-  value,
-  onChange,
-}: {
-  value: DesignConfig;
-  onChange: (next: DesignConfig) => void;
-}) {
+export function DesignPanel({ value, onChange }: { value: DesignConfig; onChange: (next: DesignConfig) => void }) {
   const [open, setOpen] = useState(false);
   const [copied, setCopied] = useState(false);
   const [showJson, setShowJson] = useState(false);
   const keys = Object.keys(DESIGN_DEFAULTS) as Array<keyof DesignConfig>;
   const changed = keys.filter((key) => value[key] !== DESIGN_DEFAULTS[key]);
   const knobs = DESIGN_KNOBS.flatMap((group) => group.items);
-  const set = (key: keyof DesignConfig, next: unknown) =>
-    onChange({ ...value, [key]: next } as DesignConfig);
+  const set = (key: keyof DesignConfig, next: unknown) => onChange({ ...value, [key]: next } as DesignConfig);
   const show = (key: keyof DesignConfig, v: unknown) => {
     const knob = knobs.find((item) => item.key === key);
     if (!knob) return String(v);
-    if (knob.kind === "choice")
-      return knob.options.find((option) => option[0] === v)?.[1] ?? String(v);
+    if (knob.kind === "choice") return knob.options.find((option) => option[0] === v)?.[1] ?? String(v);
     if (knob.kind === "toggle") return v ? "On" : "Off";
     return `${v}${knob.unit}`;
   };
@@ -107,20 +99,14 @@ export function DesignPanel({
               borderBottom: "2px solid var(--fusion-line)",
             }}
           >
-            <span
-              style={{ fontSize: 12, fontWeight: 800, letterSpacing: ".08em" }}
-            >
-              DESIGN KNOBS
-            </span>
+            <span style={{ fontSize: 12, fontWeight: 800, letterSpacing: ".08em" }}>DESIGN KNOBS</span>
             <span
               style={{
                 fontSize: 11,
                 color: changed.length ? "var(--fusion-accent)" : "var(--fusion-muted)",
               }}
             >
-              {changed.length
-                ? `${changed.length} changed`
-                : "Shipped defaults"}
+              {changed.length ? `${changed.length} changed` : "Shipped defaults"}
             </span>
           </div>
           {DESIGN_KNOBS.map((group) => (
@@ -163,9 +149,7 @@ export function DesignPanel({
                             width: 8,
                             height: 8,
                             flex: "none",
-                            background: dirty
-                              ? "var(--fusion-accent)"
-                              : "transparent",
+                            background: dirty ? "var(--fusion-accent)" : "transparent",
                             border: dirty ? "0" : "1px solid var(--fusion-box)",
                           }}
                         />
@@ -189,9 +173,7 @@ export function DesignPanel({
                         {dirty ? (
                           <button
                             type="button"
-                            onClick={() =>
-                              set(knob.key, DESIGN_DEFAULTS[knob.key])
-                            }
+                            onClick={() => set(knob.key, DESIGN_DEFAULTS[knob.key])}
                             title={`Reset to ${show(knob.key, DESIGN_DEFAULTS[knob.key])}`}
                             aria-label={`Reset ${knob.label}`}
                             style={{
@@ -225,9 +207,7 @@ export function DesignPanel({
                                 gap: 4,
                                 padding: 3,
                                 border:
-                                  current === id
-                                    ? "2px solid var(--fusion-accent)"
-                                    : "1.5px solid var(--fusion-ctrl)",
+                                  current === id ? "2px solid var(--fusion-accent)" : "1.5px solid var(--fusion-ctrl)",
                                 background: "transparent",
                                 color: "var(--fusion-fg)",
                                 cursor: "pointer",
@@ -265,26 +245,20 @@ export function DesignPanel({
                           max={knob.max}
                           step={knob.step}
                           value={Number(current)}
-                          onChange={(event) =>
-                            set(knob.key, Number(event.target.value))
-                          }
+                          onChange={(event) => set(knob.key, Number(event.target.value))}
                           style={{
                             width: "100%",
                             accentColor: "var(--fusion-accent)",
                           }}
                         />
                       ) : (
-                        <div
-                          style={{ display: "flex", flexWrap: "wrap", gap: 4 }}
-                        >
+                        <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
                           {(knob.kind === "toggle"
                             ? [
                                 [true, "On"],
                                 [false, "Off"],
                               ]
-                            : (knob.options as Array<
-                                [string | boolean, string, string?]
-                              >)
+                            : (knob.options as Array<[string | boolean, string, string?]>)
                           ).map(([id, text, swatch]) => (
                             <button
                               key={String(id)}
@@ -330,10 +304,7 @@ export function DesignPanel({
             {changed.length ? (
               <div style={{ display: "grid", gap: 4, fontSize: 11 }}>
                 {changed.map((key) => (
-                  <div
-                    key={key}
-                    style={{ display: "flex", flexWrap: "wrap", gap: 6 }}
-                  >
+                  <div key={key} style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
                     <span style={{ color: "var(--fusion-muted)" }}>{key}</span>
                     <span
                       style={{
@@ -344,16 +315,12 @@ export function DesignPanel({
                       {show(key, DESIGN_DEFAULTS[key])}
                     </span>
                     <span aria-hidden="true">→</span>
-                    <span style={{ color: "var(--fusion-accent)" }}>
-                      {show(key, value[key])}
-                    </span>
+                    <span style={{ color: "var(--fusion-accent)" }}>{show(key, value[key])}</span>
                   </div>
                 ))}
               </div>
             ) : (
-              <p style={{ margin: 0, fontSize: 11, color: "var(--fusion-muted)" }}>
-                None. This is what ships.
-              </p>
+              <p style={{ margin: 0, fontSize: 11, color: "var(--fusion-muted)" }}>None. This is what ships.</p>
             )}
             <div style={{ display: "flex", gap: 8 }}>
               <button
@@ -377,11 +344,7 @@ export function DesignPanel({
                 RESET ALL
               </button>
             </div>
-            <button
-              type="button"
-              onClick={() => setShowJson(!showJson)}
-              style={{ ...chip, justifyContent: "center" }}
-            >
+            <button type="button" onClick={() => setShowJson(!showJson)} style={{ ...chip, justifyContent: "center" }}>
               {showJson ? "HIDE CONFIG" : "SHOW CONFIG"}
             </button>
             {showJson ? (

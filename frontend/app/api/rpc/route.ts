@@ -20,15 +20,18 @@ let inFlight = 0;
 let windowStart = 0;
 let reads = 0;
 
-
 export async function POST(request: Request): Promise<Response> {
   const parsed = await readRpcRequest(request);
   if (parsed.kind === "error") return failure(parsed.error);
 
   const now = Date.now();
-  if (now - windowStart >= 60_000) { windowStart = now; reads = 0; }
+  if (now - windowStart >= 60_000) {
+    windowStart = now;
+    reads = 0;
+  }
   const count = parsed.value.ids.size;
-  if (inFlight >= Number(process.env.RPC_MAX_IN_FLIGHT) || reads + count > Number(process.env.RPC_READS_PER_MINUTE)) return failure("RPC_CAPACITY");
+  if (inFlight >= Number(process.env.RPC_MAX_IN_FLIGHT) || reads + count > Number(process.env.RPC_READS_PER_MINUTE))
+    return failure("RPC_CAPACITY");
 
   reads += count;
   inFlight++;

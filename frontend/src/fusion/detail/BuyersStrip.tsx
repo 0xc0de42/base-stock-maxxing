@@ -9,14 +9,10 @@ import { Sticker } from "../ui/Sticker";
 import { R_CTRL } from "../ui/tokens";
 
 function TraderMark({ address }: { address: string }) {
-  const tone =
-    MARKET_TONES[parseInt(address.slice(2, 4), 16) % MARKET_TONES.length];
+  const tone = MARKET_TONES[parseInt(address.slice(2, 4), 16) % MARKET_TONES.length];
   const bits = parseInt(address.slice(-4), 16);
   return (
-    <span
-      aria-hidden="true"
-      className="grid h-7 w-7 shrink-0 grid-cols-3 border border-white/15 bg-black/40"
-    >
+    <span aria-hidden="true" className="grid h-7 w-7 shrink-0 grid-cols-3 border border-white/15 bg-black/40">
       {Array.from({ length: 9 }, (_, i) =>
         (bits >> (Math.floor(i / 3) * 2 + (i % 3 === 1 ? 1 : 0))) & 1 ? (
           <span key={i} className={tone.bg} />
@@ -52,10 +48,7 @@ export function BuyersStrip({ ctx, index }: { ctx: Ctx; index: IndexState }) {
           {buys.slice(0, 12).map((trade, i) => (
             <li
               key={i}
-              className={cx(
-                "flex shrink-0 items-center gap-2.5 border border-white/10 bg-black/30 px-3 py-2",
-                R_CTRL,
-              )}
+              className={cx("flex shrink-0 items-center gap-2.5 border border-white/10 bg-black/30 px-3 py-2", R_CTRL)}
             >
               <TraderMark address={trade.trader} />
               <span className="min-w-0">
@@ -66,8 +59,7 @@ export function BuyersStrip({ ctx, index }: { ctx: Ctx; index: IndexState }) {
                   ) : null}
                 </span>
                 <span className="block font-mono text-[11px] text-[#7C827C]">
-                  {shortAddress(trade.trader)} ·{" "}
-                  {ui.t("time.ago", { time: ui.f.duration(now - trade.at) })}
+                  {shortAddress(trade.trader)} · {ui.t("time.ago", { time: ui.f.duration(now - trade.at) })}
                 </span>
               </span>
             </li>

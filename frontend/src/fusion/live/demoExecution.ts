@@ -32,12 +32,17 @@ export interface DemoConfirmation {
 
 /** The caller supplies the wallet backends and progress sink, just as a UI would. */
 export async function executeDemoPortfolio(
-  slot: DemoPortfolio, creator: DemoWallet, trader: DemoWallet, progress: (event: Progress | QuickBuyProgress) => void,
+  slot: DemoPortfolio,
+  creator: DemoWallet,
+  trader: DemoWallet,
+  progress: (event: Progress | QuickBuyProgress) => void,
 ): Promise<DemoConfirmation> {
   const { form, funding, buyUsdcRaw } = slot;
   let review = await prepareOriginalLaunch(creator.backend, creator.account, form, funding);
-  if (review.plan.simulation === "needs-approval") review = await reprepareApprovedLaunch(creator.backend, review, progress);
-  if (review.plan.simulation !== "passed") throw new Error(form.symbol + ": " + review.plan.blockers.map(b => b.message).join(", "));
+  if (review.plan.simulation === "needs-approval")
+    review = await reprepareApprovedLaunch(creator.backend, review, progress);
+  if (review.plan.simulation !== "passed")
+    throw new Error(form.symbol + ": " + review.plan.blockers.map((b) => b.message).join(", "));
   const launch = await creator.backend.executeLaunch(review.plan, progress);
   const { share: createdToken, vault: createdVault } = launch.evidence;
 
@@ -45,17 +50,36 @@ export async function executeDemoPortfolio(
   const usdc = new Contract(manifest.settlementToken, ERC20_ABI, provider);
   const share = new Contract(createdToken, ERC20_ABI, provider);
   const [cash, shares] = await Promise.all([
-    balanceAt(usdc, trader.account, launch.blockNumber), balanceAt(share, trader.account, launch.blockNumber),
+    balanceAt(usdc, trader.account, launch.blockNumber),
+    balanceAt(share, trader.account, launch.blockNumber),
   ]);
-  const fill = await runQuickBuy(trader.backend, {
-    account: trader.account, token: createdToken, amountIn: buyUsdcRaw, slippageBps: 100,
-  }, progress);
+  const fill = await runQuickBuy(
+    trader.backend,
+    {
+      account: trader.account,
+      token: createdToken,
+      amountIn: buyUsdcRaw,
+      slippageBps: 100,
+    },
+    progress,
+  );
   const [cashAfter, sharesAfter, block] = await Promise.all([
-    balanceAt(usdc, trader.account, fill.blockNumber), balanceAt(share, trader.account, fill.blockNumber), provider.getBlock(fill.blockNumber),
+    balanceAt(usdc, trader.account, fill.blockNumber),
+    balanceAt(share, trader.account, fill.blockNumber),
+    provider.getBlock(fill.blockNumber),
   ]);
   if (!block?.hash || cash - cashAfter !== buyUsdcRaw || sharesAfter - shares !== fill.received)
     throw new Error("Trader balance deltas disagree with the confirmed Quick Buy.");
-  return { symbol: form.symbol, token: createdToken, vault: createdVault, launch: launch.hash,
-    swap: fill.hash, spend: String(buyUsdcRaw), received: String(fill.received),
-    block: block.number, blockHash: block.hash, timestamp: block.timestamp };
+  return {
+    symbol: form.symbol,
+    token: createdToken,
+    vault: createdVault,
+    launch: launch.hash,
+    swap: fill.hash,
+    spend: String(buyUsdcRaw),
+    received: String(fill.received),
+    block: block.number,
+    blockHash: block.hash,
+    timestamp: block.timestamp,
+  };
 }

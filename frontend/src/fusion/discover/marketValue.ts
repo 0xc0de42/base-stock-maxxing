@@ -13,7 +13,10 @@ export interface PerTokenValue {
 export function perTokenValue(row: H0Row, formatPrice: (value: number) => string): PerTokenValue {
   switch (row.metrics.basis) {
     case "deposit-nav":
-      return { text: row.metrics.navPerShare, nav: some({ labelKey: "discover.navShare", titleKey: "discover.navTitle" }) };
+      return {
+        text: row.metrics.navPerShare,
+        nav: some({ labelKey: "discover.navShare", titleKey: "discover.navTitle" }),
+      };
     case "native-spot":
       return { text: row.spot ?? (row.price === null ? "—" : formatPrice(row.price)), nav: none() };
     default:
@@ -39,9 +42,7 @@ export function compareQuoteAmounts(a: QuoteAmount, b: QuoteAmount): number {
 
 /** Sort key of the per-token column. A NAV keeps its raw quote amount and a native market keeps
  * its existing price number, so neither is read back from formatted text. */
-export type PerTokenSortKey =
-  | { basis: "deposit-nav"; nav: QuoteAmount }
-  | { basis: "native-spot"; price: number };
+export type PerTokenSortKey = { basis: "deposit-nav"; nav: QuoteAmount } | { basis: "native-spot"; price: number };
 
 export function perTokenSortKey(row: H0Row): Option<PerTokenSortKey> {
   switch (row.metrics.basis) {
@@ -114,8 +115,8 @@ export type PerTokenHeadingKey = "discover.col.price" | "discover.col.nav" | "di
 /** Column heading key for the per-token column. It names every basis the listed rows use, and each
  * NAV cell keeps its own label. */
 export function perTokenHeading(rows: readonly H0Row[]): PerTokenHeadingKey {
-  const hasNav = rows.some(row => row.metrics.basis === "deposit-nav");
-  const hasPrice = rows.some(row => row.metrics.basis === "native-spot");
+  const hasNav = rows.some((row) => row.metrics.basis === "deposit-nav");
+  const hasPrice = rows.some((row) => row.metrics.basis === "native-spot");
   if (hasNav && hasPrice) return "discover.col.priceNav";
   if (hasNav) return "discover.col.nav";
   return "discover.col.price";

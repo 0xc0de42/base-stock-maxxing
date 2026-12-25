@@ -1,16 +1,30 @@
-import { decodeNestedResult, err, nestedActionSchema, type NestedAction, type NestedSimulation,
-  type NestedSimulationError, type Result } from "@fusion/catalog-contracts";
+import {
+  decodeNestedResult,
+  err,
+  nestedActionSchema,
+  type NestedAction,
+  type NestedSimulation,
+  type NestedSimulationError,
+  type Result,
+} from "@fusion/catalog-contracts";
 
 /** Bind the wire response to the requested action. The quote builder checks its economics and calldata. */
-export async function requestSimulation(action: NestedAction, signal?: AbortSignal,
-  fetcher: typeof fetch = fetch): Promise<Result<NestedSimulation, NestedSimulationError>> {
+export async function requestSimulation(
+  action: NestedAction,
+  signal?: AbortSignal,
+  fetcher: typeof fetch = fetch,
+): Promise<Result<NestedSimulation, NestedSimulationError>> {
   const parsed = nestedActionSchema.safeParse(action);
   if (!parsed.success) return err({ code: "INVALID_ACTION" });
   const timeout = AbortSignal.timeout(47_000);
   try {
     const response = await fetcher("/api/v1/nested/simulate", {
-      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(parsed.data),
-      credentials: "same-origin", redirect: "error", cache: "no-store",
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(parsed.data),
+      credentials: "same-origin",
+      redirect: "error",
+      cache: "no-store",
       signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     });
     if (!response.ok) return err({ code: response.status === 400 ? "INVALID_ACTION" : "RPC_UNAVAILABLE" });

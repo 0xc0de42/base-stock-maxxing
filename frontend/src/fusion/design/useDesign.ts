@@ -50,10 +50,7 @@ export function useDesign(): [DesignConfig, (next: DesignConfig) => void] {
   const update = (next: DesignConfig) => {
     setValue(next);
     try {
-      window.localStorage.setItem(
-        DESIGN_STORE,
-        JSON.stringify({ ...next, timingRev: DESIGN_TIMING_REV }),
-      );
+      window.localStorage.setItem(DESIGN_STORE, JSON.stringify({ ...next, timingRev: DESIGN_TIMING_REV }));
     } catch {
       // storage unavailable: change still applies for this session
     }

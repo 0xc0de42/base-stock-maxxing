@@ -1,13 +1,31 @@
 import {
-  ASSET_LOOKAHEAD_PAGES, ASSET_PAGE_SIZE, DISCOVER_TICKER_SIZE, none, some,
-  type AssetLoadPage, type AssetLoadQuery, type AssetLoadRequestV2, type AssetLoadResponseV2, type AssetRow, type AssetSnapshotV2, type Option,
+  ASSET_LOOKAHEAD_PAGES,
+  ASSET_PAGE_SIZE,
+  DISCOVER_TICKER_SIZE,
+  none,
+  some,
+  type AssetLoadPage,
+  type AssetLoadQuery,
+  type AssetLoadRequestV2,
+  type AssetLoadResponseV2,
+  type AssetRow,
+  type AssetSnapshotV2,
+  type Option,
 } from "@fusion/catalog-contracts";
 import { assetQueryKey, type AssetClient, type AssetClientError } from "./client";
 import {
-  anchorCandidates, fitsWindow, mergeWindow, overlayMetrics, restoredAnchor, type AssetAnchor, type AssetMetadata,
+  anchorCandidates,
+  fitsWindow,
+  mergeWindow,
+  overlayMetrics,
+  restoredAnchor,
+  type AssetAnchor,
+  type AssetMetadata,
 } from "./window";
 
-export type AssetReadState = { status: "loading" } | { status: "failed"; error: AssetClientError }
+export type AssetReadState =
+  | { status: "loading" }
+  | { status: "failed"; error: AssetClientError }
   | { status: "ready" | "refreshing" | "navigating" }
   | { status: "retained-error"; error: AssetClientError };
 
@@ -42,10 +60,24 @@ const LAUNCH_RETRY_MS = [1_000, 4_500, 5_500];
 const LAUNCH_WARM_TIMEOUT_MS = 15_000;
 const idle = () => {};
 export const emptyAssetView: AssetDataValue = {
-  state: { status: "loading" }, snapshot: none(), pages: [], page: none(), ticker: [], anchor: none(),
-  startRow: 0, canLoadPrevious: false, canLoadNext: false, loadPrevious: idle, loadNext: idle,
-  refreshAvailable: false, canPrevious: false, canNext: false,
-  onLeadingRow: idle, refresh: idle, next: idle, previous: idle,
+  state: { status: "loading" },
+  snapshot: none(),
+  pages: [],
+  page: none(),
+  ticker: [],
+  anchor: none(),
+  startRow: 0,
+  canLoadPrevious: false,
+  canLoadNext: false,
+  loadPrevious: idle,
+  loadNext: idle,
+  refreshAvailable: false,
+  canPrevious: false,
+  canNext: false,
+  onLeadingRow: idle,
+  refresh: idle,
+  next: idle,
+  previous: idle,
 };
 
 /** One immutable query per store. Only this store can advance the displayed cursor or change its snapshot. */
@@ -72,12 +104,20 @@ export function createAssetStore({ scope, view, filters, sort }: AssetLoadQuery,
   let value: AssetDataValue = { ...emptyAssetView, refresh, next, previous, onLeadingRow, loadPrevious, loadNext };
 
   function publish(state: AssetReadState = { status: "ready" }) {
-    const page = value.pages.find(p => p.index === visible);
-    const first = value.pages[0], last = value.pages.at(-1);
-    value = { ...value, state, startRow: (first?.index ?? 0) * ASSET_PAGE_SIZE,
+    const page = value.pages.find((p) => p.index === visible);
+    const first = value.pages[0],
+      last = value.pages.at(-1);
+    value = {
+      ...value,
+      state,
+      startRow: (first?.index ?? 0) * ASSET_PAGE_SIZE,
       canLoadPrevious: !!first && first.index > 0,
-      canLoadNext: !!last && cursors.has(last.index + 1), page: page ? some(page) : none(), canPrevious: cursors.has(visible - 1), canNext: cursors.has(visible + 1) };
-    listeners.forEach(listener => listener());
+      canLoadNext: !!last && cursors.has(last.index + 1),
+      page: page ? some(page) : none(),
+      canPrevious: cursors.has(visible - 1),
+      canNext: cursors.has(visible + 1),
+    };
+    listeners.forEach((listener) => listener());
   }
   function clearWarmTimeout() {
     clearTimeout(warmTimeout);
@@ -113,23 +153,30 @@ export function createAssetStore({ scope, view, filters, sort }: AssetLoadQuery,
       }
     }
     if (operation === "continue") failedPage = { status: "retained-error", error };
-    publish(failedPage ?? (value.snapshot.kind === "some" ? { status: "retained-error", error } : { status: "failed", error }));
+    publish(
+      failedPage ??
+        (value.snapshot.kind === "some" ? { status: "retained-error", error } : { status: "failed", error }),
+    );
   }
   function acceptLaunchPage(snapshot: AssetSnapshotV2, anchored: boolean, ticker: AssetRow[] = []) {
-    const fusion = snapshot.sources.find(source => source.source === "fusion");
+    const fusion = snapshot.sources.find((source) => source.source === "fusion");
     if (fusion?.status !== "healthy") return false;
     const first = snapshot.pages[0];
     const allowMixedPage = filters.sources.length > 1 && attempts >= LAUNCH_RETRY_MS.length;
     for (const [address, state] of launches) {
       if (state === "reorged") {
         const orphan = (row: AssetRow) => row.identity.address.toLowerCase() === address;
-        if (ticker.some(orphan) || snapshot.pages.some(page => page.rows.some(orphan))) return false;
+        if (ticker.some(orphan) || snapshot.pages.some((page) => page.rows.some(orphan))) return false;
       } else if (!anchored || first.index === 0) {
-        const matches = first.rows.filter(row => row.identity.address.toLowerCase() === address);
+        const matches = first.rows.filter((row) => row.identity.address.toLowerCase() === address);
         if (!matches.length && (state === "delayed" || allowMixedPage)) continue;
         const owner = matches[0]?.extension;
-        if (matches.length !== 1 || owner?.kind !== "fusion" ||
-            (owner.factory && owner.factory.toLowerCase() !== scope.deploymentId)) return false;
+        if (
+          matches.length !== 1 ||
+          owner?.kind !== "fusion" ||
+          (owner.factory && owner.factory.toLowerCase() !== scope.deploymentId)
+        )
+          return false;
       }
     }
     return true;
@@ -138,7 +185,8 @@ export function createAssetStore({ scope, view, filters, sort }: AssetLoadQuery,
     if (assetQueryKey(snapshot.query) !== assetQueryKey(query)) return fail(invalid);
     const { pages, ...metadata } = snapshot;
     const first = pages[0];
-    const ticker = view !== "discover" ? [] : first.index === 0 ? first.rows.slice(0, DISCOVER_TICKER_SIZE) : anchoredTicker;
+    const ticker =
+      view !== "discover" ? [] : first.index === 0 ? first.rows.slice(0, DISCOVER_TICKER_SIZE) : anchoredTicker;
     if (!ticker) return fail(invalid);
     launches.clear();
     failedPage = undefined;
@@ -148,25 +196,41 @@ export function createAssetStore({ scope, view, filters, sort }: AssetLoadQuery,
     watched.clear();
     tickerRevision = undefined;
     target = visible = first.index;
-    value = { ...value, snapshot: some(metadata), pages: mergeWindow([], snapshot, cursors, visible), ticker,
-      anchor: restoredAnchor(first, anchors, value.anchor), refreshAvailable: false };
+    value = {
+      ...value,
+      snapshot: some(metadata),
+      pages: mergeWindow([], snapshot, cursors, visible),
+      ticker,
+      anchor: restoredAnchor(first, anchors, value.anchor),
+      refreshAvailable: false,
+    };
     publish();
     pump();
   }
   function append(snapshot: AssetSnapshotV2, index: number) {
-    if (value.snapshot.kind === "none" || !fitsWindow(value.snapshot.value, snapshot, value.pages, cursors, index, value.ticker)) return fail(invalid, "continue");
+    if (
+      value.snapshot.kind === "none" ||
+      !fitsWindow(value.snapshot.value, snapshot, value.pages, cursors, index, value.ticker)
+    )
+      return fail(invalid, "continue");
     failedPage = undefined;
     const pages = mergeWindow(value.pages, snapshot, cursors, target);
     // A replay returns the immutable page. Its first rows may have newer observations in the ticker.
     if (index === 0 && pages[0].index === 0 && value.ticker.length) {
       pages[0] = { ...pages[0], rows: [...value.ticker, ...pages[0].rows.slice(value.ticker.length)] };
     }
-    for (const page of watched.keys()) if (!pages.some(p => p.index === page)) watched.delete(page);
+    for (const page of watched.keys()) if (!pages.some((p) => p.index === page)) watched.delete(page);
     const metadata = value.snapshot.value;
-    value = { ...value, pages, snapshot: some(index > visible
-      ? { ...metadata, nextCursor: snapshot.nextCursor, exhausted: snapshot.exhausted }
-      : { ...metadata, previousCursor: snapshot.previousCursor }) };
-    const arrived = pages.find(page => page.index === target);
+    value = {
+      ...value,
+      pages,
+      snapshot: some(
+        index > visible
+          ? { ...metadata, nextCursor: snapshot.nextCursor, exhausted: snapshot.exhausted }
+          : { ...metadata, previousCursor: snapshot.previousCursor },
+      ),
+    };
+    const arrived = pages.find((page) => page.index === target);
     if (arrived && target !== visible) move(arrived);
     publish();
     pump();
@@ -178,27 +242,43 @@ export function createAssetStore({ scope, view, filters, sort }: AssetLoadQuery,
     const changed = metadata.orderRevision !== check.orderRevision;
     if (changed !== (check.status === "replacement")) return fail(invalid);
     if (changed && launches.size && !failedPage) return refresh();
-    if (value.pages.some(page => page.index === index)) watched.set(index, check.dataRevision);
+    if (value.pages.some((page) => page.index === index)) watched.set(index, check.dataRevision);
     if (value.ticker.length) tickerRevision = check.dataRevision;
     if (index !== visible) checkPending = true;
-    value = { ...value, refreshAvailable: changed, snapshot: some({ ...metadata, sources: check.sources }),
+    value = {
+      ...value,
+      refreshAvailable: changed,
+      snapshot: some({ ...metadata, sources: check.sources }),
       ticker: check.rows.length && value.ticker.length ? overlayMetrics(value.ticker, check.rows) : value.ticker,
-      pages: !check.rows.length ? value.pages : value.pages.map(page => page.index === index || (page.index === 0 && value.ticker.length)
-        ? { ...page, rows: overlayMetrics(page.rows, check.rows) } : page) };
+      pages: !check.rows.length
+        ? value.pages
+        : value.pages.map((page) =>
+            page.index === index || (page.index === 0 && value.ticker.length)
+              ? { ...page, rows: overlayMetrics(page.rows, check.rows) }
+              : page,
+          ),
+    };
     publish(failedPage);
     pump();
   }
   function recover(operation: AssetLoadRequestV2["kind"]) {
     if (failedPage && operation === "check") return;
     // A server in a restart loop must not create an unlimited refresh/continue cycle.
-    if (recovering) { recovering = false; return fail({ code: "STALE_CURSOR" }, operation); }
+    if (recovering) {
+      recovering = false;
+      return fail({ code: "STALE_CURSOR" }, operation);
+    }
     recovering = true;
     refresh();
   }
   function needsAnchorRefresh() {
     const anchor = value.anchor;
-    return anchor.kind === "some" && (anchor.value.offsetPx < 0 ||
-      anchor.value.address !== value.pages[0]?.rows[0]?.identity.address.toLowerCase() || visible !== 0);
+    return (
+      anchor.kind === "some" &&
+      (anchor.value.offsetPx < 0 ||
+        anchor.value.address !== value.pages[0]?.rows[0]?.identity.address.toLowerCase() ||
+        visible !== 0)
+    );
   }
   function publishLoading() {
     publish({ status: value.snapshot.kind === "some" ? "refreshing" : "loading" });
@@ -215,7 +295,8 @@ export function createAssetStore({ scope, view, filters, sort }: AssetLoadQuery,
     clearWarmTimeout();
     request = undefined;
     if (result.kind === "error") {
-      if (result.error.code === "STALE_CURSOR" && (input.kind === "continue" || input.kind === "check")) return recover(input.kind);
+      if (result.error.code === "STALE_CURSOR" && (input.kind === "continue" || input.kind === "check"))
+        return recover(input.kind);
       return fail(result.error, input.kind);
     }
     const response = result.value;
@@ -224,13 +305,18 @@ export function createAssetStore({ scope, view, filters, sort }: AssetLoadQuery,
     if (response.kind === "query" || response.kind === "refresh") {
       if (launches.size) {
         const anchored = response.kind === "refresh";
-        if (!acceptLaunchPage(response.snapshot, anchored, anchored ? response.ticker : undefined)) return fail({ code: "STALE_CURSOR" });
+        if (!acceptLaunchPage(response.snapshot, anchored, anchored ? response.ticker : undefined))
+          return fail({ code: "STALE_CURSOR" });
         // At the top, show the new first row. Restore a deliberate scroll position
         // through the server's anchor lookup, including across page boundaries.
         if (!anchored && needsAnchorRefresh()) return refreshAroundAnchor();
       }
-      return replace(response.snapshot, response, input.kind === "refresh" ? input.anchors : [],
-        response.kind === "refresh" ? response.ticker : undefined);
+      return replace(
+        response.snapshot,
+        response,
+        input.kind === "refresh" ? input.anchors : [],
+        response.kind === "refresh" ? response.ticker : undefined,
+      );
     }
     if (!stamp || stamp.epoch !== response.epoch) return recover(input.kind);
     recovering = false;
@@ -248,8 +334,16 @@ export function createAssetStore({ scope, view, filters, sort }: AssetLoadQuery,
     else refreshAroundAnchor();
   }
   function refreshAroundAnchor() {
-    void send({ version: 2, kind: "refresh", query, anchors: anchorCandidates(value.pages, value.anchor),
-      ...(view === "discover" ? { includeTicker: true as const } : {}) }, visible);
+    void send(
+      {
+        version: 2,
+        kind: "refresh",
+        query,
+        anchors: anchorCandidates(value.pages, value.anchor),
+        ...(view === "discover" ? { includeTicker: true as const } : {}),
+      },
+      visible,
+    );
   }
   function check() {
     if (awaitingLaunch() || (launches.size && value.snapshot.kind === "none")) {
@@ -257,7 +351,10 @@ export function createAssetStore({ scope, view, filters, sort }: AssetLoadQuery,
       return;
     }
     if (!active || value.snapshot.kind === "none" || value.page.kind === "none") return;
-    if (request) { if (value.state.status === "navigating") checkPending = true; return; }
+    if (request) {
+      if (value.state.status === "navigating") checkPending = true;
+      return;
+    }
     const snapshot = value.snapshot.value;
     checkPending = false;
     if (Date.now() >= snapshot.expiresAtMs) {
@@ -265,12 +362,27 @@ export function createAssetStore({ scope, view, filters, sort }: AssetLoadQuery,
       return;
     }
     // The accepted top ten are still visible after scrolling. Watch them on the same request.
-    const ticker = value.ticker.length === DISCOVER_TICKER_SIZE && (visible !== 0 || tickerRevision !== watched.get(0))
-      ? { addresses: value.ticker.map(row => row.identity.address), dataRevision: tickerRevision ?? snapshot.dataRevision } : undefined;
+    const ticker =
+      value.ticker.length === DISCOVER_TICKER_SIZE && (visible !== 0 || tickerRevision !== watched.get(0))
+        ? {
+            addresses: value.ticker.map((row) => row.identity.address),
+            dataRevision: tickerRevision ?? snapshot.dataRevision,
+          }
+        : undefined;
     const rows = ticker && visible === 0 ? value.page.value.rows.slice(DISCOVER_TICKER_SIZE) : value.page.value.rows;
-    void send({ version: 2, kind: "check", query, snapshotId: snapshot.snapshotId,
-      dataRevision: watched.get(visible) ?? snapshot.dataRevision, orderRevision: snapshot.orderRevision,
-      addresses: rows.map(row => row.identity.address), ...(ticker ? { ticker } : {}) }, visible);
+    void send(
+      {
+        version: 2,
+        kind: "check",
+        query,
+        snapshotId: snapshot.snapshotId,
+        dataRevision: watched.get(visible) ?? snapshot.dataRevision,
+        orderRevision: snapshot.orderRevision,
+        addresses: rows.map((row) => row.identity.address),
+        ...(ticker ? { ticker } : {}),
+      },
+      visible,
+    );
   }
   /** At most one outstanding read. Re-evaluate the viewport after every reply, including rapid navigation. */
   function pump() {
@@ -280,7 +392,10 @@ export function createAssetStore({ scope, view, filters, sort }: AssetLoadQuery,
     const count = target !== visible ? 1 : Math.min(ASSET_LOOKAHEAD_PAGES, visible + ASSET_LOOKAHEAD_PAGES - index + 1);
     const cursor = cursors.get(index);
     if (cursor && count > 0) {
-      void send({ version: 2, kind: "continue", query, snapshotId: value.snapshot.value.snapshotId, cursor, count }, index);
+      void send(
+        { version: 2, kind: "continue", query, snapshotId: value.snapshot.value.snapshotId, cursor, count },
+        index,
+      );
     } else if (checkPending) check();
   }
   function move(page: AssetLoadPage, anchor = restoredAnchor(page, [], none())) {
@@ -289,9 +404,15 @@ export function createAssetStore({ scope, view, filters, sort }: AssetLoadQuery,
     value = { ...value, anchor };
   }
   function go(index: number) {
-    if (!active || value.state.status === "refreshing" || value.state.status === "retained-error" || !cursors.has(index)) return;
+    if (
+      !active ||
+      value.state.status === "refreshing" ||
+      value.state.status === "retained-error" ||
+      !cursors.has(index)
+    )
+      return;
     target = index;
-    const page = value.pages.find(p => p.index === index);
+    const page = value.pages.find((p) => p.index === index);
     if (page) {
       move(page);
       publish(request ? { status: "navigating" } : { status: "ready" });
@@ -302,26 +423,39 @@ export function createAssetStore({ scope, view, filters, sort }: AssetLoadQuery,
   function loadPrevious() {
     const first = value.pages[0];
     if (!active || request || awaitingLaunch() || !first || first.index === 0) return;
-    if (!cursors.has(first.index - 1)) { refresh(); return; }
+    if (!cursors.has(first.index - 1)) {
+      refresh();
+      return;
+    }
     const cursor = cursors.get(first.index - 1);
-    if (cursor && value.snapshot.kind === "some") void send({ version: 2, kind: "continue", query,
-      snapshotId: value.snapshot.value.snapshotId, cursor, count: 1 }, first.index - 1);
+    if (cursor && value.snapshot.kind === "some")
+      void send(
+        { version: 2, kind: "continue", query, snapshotId: value.snapshot.value.snapshotId, cursor, count: 1 },
+        first.index - 1,
+      );
   }
   function loadNext() {
     const last = value.pages.at(-1);
     if (!active || request || awaitingLaunch() || !last) return;
     const cursor = cursors.get(last.index + 1);
-    if (cursor && value.snapshot.kind === "some") void send({ version: 2, kind: "continue", query,
-      snapshotId: value.snapshot.value.snapshotId, cursor, count: 1 }, last.index + 1);
+    if (cursor && value.snapshot.kind === "some")
+      void send(
+        { version: 2, kind: "continue", query, snapshotId: value.snapshot.value.snapshotId, cursor, count: 1 },
+        last.index + 1,
+      );
   }
-  function next() { go(visible + 1); }
-  function previous() { go(visible - 1); }
+  function next() {
+    go(visible + 1);
+  }
+  function previous() {
+    go(visible - 1);
+  }
   function onLeadingRow(address: string, offsetPx: number) {
     if (!active || !Number.isFinite(offsetPx) || value.state.status === "refreshing") return;
     const key = address.toLowerCase();
     const current = value.anchor;
     if (current.kind === "some" && current.value.address === key && current.value.offsetPx === offsetPx) return;
-    const page = value.pages.find(p => p.rows.some(row => row.identity.address.toLowerCase() === key));
+    const page = value.pages.find((p) => p.rows.some((row) => row.identity.address.toLowerCase() === key));
     if (!page) return;
     move(page, some({ address: key, offsetPx }));
     publish(value.state);
@@ -330,13 +464,24 @@ export function createAssetStore({ scope, view, filters, sort }: AssetLoadQuery,
 
   function reset() {
     failedPage = undefined;
-    cancel(); recovering = false; stamp = undefined; tickerRevision = undefined; cursors.clear(); watched.clear(); target = visible = 0;
+    cancel();
+    recovering = false;
+    stamp = undefined;
+    tickerRevision = undefined;
+    cursors.clear();
+    watched.clear();
+    target = visible = 0;
     value = { ...emptyAssetView, refresh, next, previous, onLeadingRow, loadPrevious, loadNext };
     publish({ status: "loading" });
   }
   return {
     getSnapshot: () => value,
-    subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
     activate(awaitingSeed = false) {
       if (active) return;
       active = true;
@@ -351,16 +496,31 @@ export function createAssetStore({ scope, view, filters, sort }: AssetLoadQuery,
         if (!awaitingSeed && value.state.status !== "failed") refresh();
       } else if (failedPage) publish(failedPage);
       else if (value.snapshot.value.expiresAtMs <= Date.now()) refresh();
-      else { publish(); pump(); }
+      else {
+        publish();
+        pump();
+      }
     },
-    pause() { active = false; cancel(); target = visible; },
-    reset() { launches.clear(); reset(); },
+    pause() {
+      active = false;
+      cancel();
+      target = visible;
+    },
+    reset() {
+      launches.clear();
+      reset();
+    },
     launch(share: string, state: "verified" | "reorged") {
       const address = share.toLowerCase();
       launches.set(address, state);
       attempts = 0;
-      if (state === "reorged" && [...value.ticker, ...value.pages.flatMap(page => page.rows)]
-        .some(row => row.identity.address.toLowerCase() === address)) reset();
+      if (
+        state === "reorged" &&
+        [...value.ticker, ...value.pages.flatMap((page) => page.rows)].some(
+          (row) => row.identity.address.toLowerCase() === address,
+        )
+      )
+        reset();
       if (active) refresh();
       else cancel();
     },
@@ -370,7 +530,8 @@ export function createAssetStore({ scope, view, filters, sort }: AssetLoadQuery,
       void send({ version: 2, kind: "query", query }, 0);
     },
     seed(snapshot: AssetSnapshotV2, observed: Stamp) {
-      if (!launches.size && value.snapshot.kind === "none" && !request && value.state.status === "loading") replace(snapshot, observed, []);
+      if (!launches.size && value.snapshot.kind === "none" && !request && value.state.status === "loading")
+        replace(snapshot, observed, []);
     },
     seedFailed(error: AssetClientError) {
       if (!launches.size && value.snapshot.kind === "none" && !request && value.state.status === "loading") fail(error);

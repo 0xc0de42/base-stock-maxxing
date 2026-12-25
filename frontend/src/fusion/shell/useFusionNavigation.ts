@@ -24,12 +24,15 @@ export function useFusionNavigation(walletScope?: string) {
       window.removeEventListener("popstate", restore);
     };
   }, [owner]);
-  const navigate = useCallback((path: string, replace = false) => {
-    if (!owner.active || path === location.pathname + location.search) return;
-    if (replace) window.history.replaceState(null, "", path);
-    else window.history.pushState(null, "", path);
-    owner.active = false;
-    setLocation(currentLocation());
-  }, [owner, location]);
+  const navigate = useCallback(
+    (path: string, replace = false) => {
+      if (!owner.active || path === location.pathname + location.search) return;
+      if (replace) window.history.replaceState(null, "", path);
+      else window.history.pushState(null, "", path);
+      owner.active = false;
+      setLocation(currentLocation());
+    },
+    [owner, location],
+  );
   return { location, navigate };
 }

@@ -7,7 +7,11 @@ import { marketTone } from "../ui/marketTone";
 import { SecNo } from "../ui/SectionTitle";
 import { ACCENT_TEXT } from "../ui/tokens";
 
-export interface VaultShare { token: Address; symbol: string; share: number }
+export interface VaultShare {
+  token: Address;
+  symbol: string;
+  share: number;
+}
 
 /** Markets named under the bar. */
 const NAMED = 6;
@@ -15,9 +19,24 @@ const REST_TONE = "bg-white/20";
 
 /** Section 01: what community vaults hold and how it splits between markets. Presentation only, so every data
  * source shows the same section. `rest` is the share of the markets not listed in `shares`. */
-export function VaultTotals({ ui, total, markets, volume, shares, rest = 0, note, onOpen }: {
-  ui: Ui; total: ReactNode; markets: ReactNode; volume?: ReactNode;
-  shares: readonly VaultShare[] | "loading"; rest?: number; note?: string; onOpen?: (token: Address) => void;
+export function VaultTotals({
+  ui,
+  total,
+  markets,
+  volume,
+  shares,
+  rest = 0,
+  note,
+  onOpen,
+}: {
+  ui: Ui;
+  total: ReactNode;
+  markets: ReactNode;
+  volume?: ReactNode;
+  shares: readonly VaultShare[] | "loading";
+  rest?: number;
+  note?: string;
+  onOpen?: (token: Address) => void;
 }) {
   // Without a remainder every market has its own segment. With one, only the named markets do.
   const listed = shares === "loading" ? [] : rest > 0 ? shares.slice(0, NAMED) : shares;
@@ -31,7 +50,13 @@ export function VaultTotals({ ui, total, markets, volume, shares, rest = 0, note
             <SecNo n={1} />
             {ui.t("discover.vaultTotal")}
           </h2>
-          <p data-fusion-vault-total="" className={cx("mt-3 break-words font-mono text-3xl font-black leading-none tracking-tight sm:text-5xl", ACCENT_TEXT)}>
+          <p
+            data-fusion-vault-total=""
+            className={cx(
+              "mt-3 break-words font-mono text-3xl font-black leading-none tracking-tight sm:text-5xl",
+              ACCENT_TEXT,
+            )}
+          >
             {total}
           </p>
           {note ? <p className="mt-2 text-xs text-[#9BA19A]">{note}</p> : null}
@@ -51,15 +76,31 @@ export function VaultTotals({ ui, total, markets, volume, shares, rest = 0, note
       </div>
       {shares === "loading" || listed.length ? (
         <div className="mt-5" aria-busy={shares === "loading"}>
-          <p className="text-[11px] font-semibold uppercase tracking-wide text-[#7C827C]">{ui.t("discover.vaultShare")}</p>
-          <div aria-hidden="true" data-fusion-bar="" className={cx("mt-2 flex h-3 w-full gap-[2px] overflow-hidden rounded-full", shares === "loading" && "animate-pulse bg-white/10")}>
-            {listed.map(row => <div key={row.token} className={marketTone(row.symbol).bg} style={width(row.share)} />)}
+          <p className="text-[11px] font-semibold uppercase tracking-wide text-[#7C827C]">
+            {ui.t("discover.vaultShare")}
+          </p>
+          <div
+            aria-hidden="true"
+            data-fusion-bar=""
+            className={cx(
+              "mt-2 flex h-3 w-full gap-[2px] overflow-hidden rounded-full",
+              shares === "loading" && "animate-pulse bg-white/10",
+            )}
+          >
+            {listed.map((row) => (
+              <div key={row.token} className={marketTone(row.symbol).bg} style={width(row.share)} />
+            ))}
             {other > 0 ? <div className={REST_TONE} style={width(other)} /> : null}
           </div>
           <div className="mt-2 flex min-h-[16px] flex-wrap gap-x-4 gap-y-1">
-            {listed.slice(0, NAMED).map(row => (
-              <button key={row.token} type="button" disabled={!onOpen} onClick={() => onOpen?.(row.token)}
-                className="flex items-center gap-1.5 font-mono text-[11px] text-[#9BA19A] enabled:hover:text-white">
+            {listed.slice(0, NAMED).map((row) => (
+              <button
+                key={row.token}
+                type="button"
+                disabled={!onOpen}
+                onClick={() => onOpen?.(row.token)}
+                className="flex items-center gap-1.5 font-mono text-[11px] text-[#9BA19A] enabled:hover:text-white"
+              >
                 <span aria-hidden="true" className={cx("h-2 w-2 rounded-[2px]", marketTone(row.symbol).bg)} />
                 {row.symbol} {ui.f.pct(row.share, false)}
               </button>

@@ -37,10 +37,7 @@ export const SECTION_OF_ERROR: Record<string, LaunchSection> = {
 };
 
 export function scrollToSection(id: string) {
-  const el =
-    typeof document !== "undefined"
-      ? document.getElementById(`launch-${id}`)
-      : null;
+  const el = typeof document !== "undefined" ? document.getElementById(`launch-${id}`) : null;
   if (el)
     window.scrollTo({
       top: el.getBoundingClientRect().top + window.scrollY - 72,
