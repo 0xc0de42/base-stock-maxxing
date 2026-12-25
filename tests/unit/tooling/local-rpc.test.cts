@@ -205,9 +205,14 @@ test("ten readers respect the configured bound with block-hash references", { ti
       params: ["0x" + "1".repeat(40), { blockHash: "0x" + "a".repeat(64), requireCanonical: true }] }));
   for (const readConcurrency of [1, 2, 4, 8]) {
     let active = 0, peak = 0;
-    const { post, received } = await fixture(t, (response, body) => {
+    // No read is answered before the bound is reached, however slowly the readers connect.
+    const boundReached = Promise.withResolvers<void>();
+    const { post, received } = await fixture(t, async (response, body) => {
       active++;
       peak = Math.max(peak, active);
+      if (active === readConcurrency) boundReached.resolve();
+      await boundReached.promise;
+      // Leaves time for a read above the bound to show up.
       setTimeout(() => {
         active--;
         response.end(body);
