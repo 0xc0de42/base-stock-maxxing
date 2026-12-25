@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { createNestedHandler, nestedOperation } from "../../nested/http";
-import { parseJson } from "../body";
+import { parseJson } from "../../decode";
 import { sendJson } from "../reply";
 
 type NestedHandler = ReturnType<typeof createNestedHandler>;

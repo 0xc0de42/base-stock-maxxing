@@ -5,13 +5,16 @@ import {
   hashSchema,
   none,
   ok,
+  some,
   type BlockReference,
+  type Option,
   type Result,
   type SourceWarning,
 } from "@fusion/catalog-contracts";
 import { localRpc } from "../../../packages/fusion-read/src/runtimeConfig";
 import { ANVIL_CHAIN_ID } from "../config/constants";
 import type { RpcRequestSettings } from "../config/env";
+import { tryDecode } from "../decode";
 import markets from "./cstockPools.json";
 import { readBounded } from "../http/body";
 
@@ -57,6 +60,25 @@ async function rpc(
   }
 }
 
+/** Raw supplies by pool address. None unless the multicall answered for every pool on the expected chain. */
+function decodeSupplies(result: string): Option<Map<string, string>> {
+  return tryDecode(() => {
+    const [entries] = abi.decodeFunctionResult("aggregate3", result);
+    if (
+      entries.length !== markets.pools.length + 1 ||
+      !entries[0][0] ||
+      BigInt(entries[0][1]) !== BigInt(ANVIL_CHAIN_ID)
+    )
+      return none();
+    const raw = new Map<string, string>();
+    for (const [i, pool] of markets.pools.entries()) {
+      const [valid, value] = entries[i + 1];
+      if (valid && /^0x[0-9a-f]{64}$/i.test(value)) raw.set(pool.address.toLowerCase(), BigInt(value).toString());
+    }
+    return some(raw);
+  });
+}
+
 /** Both requests share one timeout. */
 export async function readStockSupply(
   config: RpcRequestSettings,
@@ -77,22 +99,12 @@ export async function readStockSupply(
     { blockHash: hash, requireCanonical: true },
   ]);
   if (response.kind === "error") return response;
-  try {
-    if (typeof response.value !== "string") return failure("SOURCE_INVALID_DATA");
-    const [entries] = abi.decodeFunctionResult("aggregate3", response.value);
-    if (
-      entries.length !== markets.pools.length + 1 ||
-      !entries[0][0] ||
-      BigInt(entries[0][1]) !== BigInt(ANVIL_CHAIN_ID)
-    )
-      return failure("SOURCE_INVALID_DATA");
-    const raw = new Map<string, string>();
-    for (const [i, pool] of markets.pools.entries()) {
-      const [valid, value] = entries[i + 1];
-      if (valid && /^0x[0-9a-f]{64}$/i.test(value)) raw.set(pool.address.toLowerCase(), BigInt(value).toString());
-    }
-    return ok({ raw, measuredAtMs, fetchedAtMs: now(), block: { hash, number: BigInt(number).toString() } });
-  } catch {
-    return failure("SOURCE_INVALID_DATA");
-  }
+  const raw = typeof response.value === "string" ? decodeSupplies(response.value) : none();
+  if (raw.kind === "none") return failure("SOURCE_INVALID_DATA");
+  return ok({
+    raw: raw.value,
+    measuredAtMs,
+    fetchedAtMs: now(),
+    block: { hash, number: BigInt(number).toString() },
+  });
 }

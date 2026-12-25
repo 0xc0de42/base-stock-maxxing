@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { routeRequestSchema, type RouteStatus } from "@fusion/catalog-contracts";
 import type { IndexedCatalog } from "../../catalog/runtime";
-import { parseJson } from "../body";
+import { parseJson } from "../../decode";
 import { sendJson } from "../reply";
 
 /** POST /api/v1/assets/route-check: a same-site JSON request for one route's status. */

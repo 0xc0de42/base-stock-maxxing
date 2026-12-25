@@ -17,6 +17,7 @@
     "client.test",
     "cstocks.test",
     "deadline.test",
+    "decode.test",
     "deployment-selection.test",
     "exhaustive.test",
     "fusion-images.test",
@@ -760,6 +761,13 @@
     },
     {
       "file": "basket-history.test",
+      "name": "a factory or basket log that doesn't decode makes the trade history invalid, not an exception",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "basket-history.test",
       "name": "a slower registry refresh cannot erase a newer Markets checkpoint",
       "nesting": 0,
       "skip": false,
@@ -1244,6 +1252,20 @@
     {
       "file": "deadline.test",
       "name": "owned timeout settles an otherwise idle pending operation",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "decode.test",
+      "name": "bytes that don't decode are absence, also when ethers reports them only as the value is read",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "decode.test",
+      "name": "the gateway forwards only a signed transaction for the local chain",
       "nesting": 0,
       "skip": false,
       "todo": false

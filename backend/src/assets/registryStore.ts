@@ -1,6 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { err, hashSchema, ok, timestampSchema, type Result } from "@fusion/catalog-contracts";
 import { z } from "zod";
+import { parseJson } from "../decode";
 
 export interface RegistryStorage {
   file: string;
@@ -52,13 +53,9 @@ export function registryStore(storage: RegistryStorage, factory: string, deploym
           const row = rowSchema.safeParse(input);
           if (!row.success || row.data.start !== next || row.data.end < next) return err({ code: "REGISTRY_INVALID" });
           const { start, end, hash } = row.data;
-          let payload: unknown;
-          try {
-            payload = JSON.parse(row.data.payload);
-          } catch {
-            return err({ code: "REGISTRY_INVALID" });
-          }
-          const parsed = payloadSchema.safeParse(payload);
+          const payload = parseJson(row.data.payload);
+          if (payload.kind === "none") return err({ code: "REGISTRY_INVALID" });
+          const parsed = payloadSchema.safeParse(payload.value);
           if (!parsed.success || !accept({ start, end, hash, ...parsed.data }))
             return err({ code: "REGISTRY_INVALID" });
           next = end + 1;

@@ -1,4 +1,4 @@
-import { err, none, ok, some, type Option, type Result } from "@fusion/catalog-contracts";
+import { err, ok, type Result } from "@fusion/catalog-contracts";
 
 export interface BodyTooLarge {
   code: "BODY_TOO_LARGE";
@@ -23,13 +23,4 @@ export async function readBounded(
     parts.push(part);
   }
   return ok(Buffer.concat(parts, size));
-}
-
-/** Parse untrusted JSON text. Malformed input is absence, never an exception. */
-export function parseJson(text: string): Option<unknown> {
-  try {
-    return some(JSON.parse(text) as unknown);
-  } catch {
-    return none();
-  }
 }

@@ -2,7 +2,7 @@ import type { ServerResponse } from "node:http";
 import { addressSchema, decodeAssetLoadRequest, decodeAssetLoadRequestV2 } from "@fusion/catalog-contracts";
 import type { IndexedCatalog } from "../../catalog/runtime";
 import { withinTimeout } from "../../deadline";
-import { parseJson } from "../body";
+import { parseJson } from "../../decode";
 import { relay } from "../reply";
 
 /** How long a load waits for newly indexed launch evidence before answering without it. */

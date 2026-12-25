@@ -14,8 +14,8 @@ async function readJsonBody(request: Request): Promise<Result<unknown, "INVALID_
     const bytes = await readBounded(request.body, LOAD_BODY_LIMIT);
     if (bytes.kind === "error") return err("INVALID_QUERY");
     return ok(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes.value)) as unknown);
+    // expected: an aborted upload, invalid UTF-8 and invalid JSON are all client input failures
   } catch {
-    // An aborted upload, invalid UTF-8 and invalid JSON are all client input failures.
     return err("INVALID_QUERY");
   }
 }

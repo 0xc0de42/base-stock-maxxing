@@ -6,10 +6,11 @@ import {
 } from "../../../packages/fusion-read/src/indexDeployment";
 import { parseBasePin, type BasePin } from "../../../packages/fusion-read/src/baseFork";
 import { z } from "zod";
-import { addressSchema, err, hashSchema, ok, type Result } from "@fusion/catalog-contracts";
+import { addressSchema, err, hashSchema, ok, some, type Result } from "@fusion/catalog-contracts";
 import { ZeroAddress, ZeroHash } from "ethers";
 import { ANVIL_CHAIN_ID, BASE_CHAIN_ID } from "../config/constants";
 import type { BackendEnv } from "../config/env";
+import { tryDecode } from "../decode";
 // addressSchema validates the hexadecimal shape before narrowing the domain type.
 const nonzero = addressSchema.refine((value) => value !== ZeroAddress).transform((value) => value as `0x${string}`);
 
@@ -24,36 +25,36 @@ export const depositDeploymentSchema = (forkPin: BasePin) =>
       contracts: z.object({ factory: nonzero, implementation: nonzero, executor: nonzero }),
     })
     .transform((value, ctx): DepositDeployment => {
-      try {
-        const parsed = parseIndexDeployment(value);
-        if (parsed.executionVersion === 6) {
-          if (value.fork !== undefined) {
-            const pin = parseBasePin(value.fork);
-            if (
-              pin.kind === "error" ||
-              pin.value.blockNumber !== forkPin.blockNumber ||
-              pin.value.blockHash !== forkPin.blockHash
-            ) {
-              ctx.addIssue({ code: "custom", message: "Strategy fork pin mismatch." });
-              return z.NEVER;
-            }
-          }
-          if (value.instance === undefined) return parsed;
-          const instance = hashSchema.safeParse(value.instance);
-          if (!instance.success || instance.data === ZeroHash) {
-            ctx.addIssue({ code: "custom", message: "Invalid strategy fork identity." });
-            return z.NEVER;
-          }
-          return { ...parsed, instance: instance.data.toLowerCase() };
-        }
-        if (parsed.executionVersion === 5) return parsed;
-        // V2 catalog consumers retain the original address spelling and read routes from the vault.
-        const { assets: _assets, ...legacy } = parsed;
-        return { ...legacy, settlementToken: value.settlementToken, contracts: value.contracts };
-      } catch {
+      const decoded = tryDecode(() => some(parseIndexDeployment(value)));
+      if (decoded.kind === "none") {
         ctx.addIssue({ code: "custom", message: "Invalid index deployment." });
         return z.NEVER;
       }
+      const parsed = decoded.value;
+      if (parsed.executionVersion === 6) {
+        if (value.fork !== undefined) {
+          const pin = parseBasePin(value.fork);
+          if (
+            pin.kind === "error" ||
+            pin.value.blockNumber !== forkPin.blockNumber ||
+            pin.value.blockHash !== forkPin.blockHash
+          ) {
+            ctx.addIssue({ code: "custom", message: "Strategy fork pin mismatch." });
+            return z.NEVER;
+          }
+        }
+        if (value.instance === undefined) return parsed;
+        const instance = hashSchema.safeParse(value.instance);
+        if (!instance.success || instance.data === ZeroHash) {
+          ctx.addIssue({ code: "custom", message: "Invalid strategy fork identity." });
+          return z.NEVER;
+        }
+        return { ...parsed, instance: instance.data.toLowerCase() };
+      }
+      if (parsed.executionVersion === 5) return parsed;
+      // V2 catalog consumers retain the original address spelling and read routes from the vault.
+      const { assets: _assets, ...legacy } = parsed;
+      return { ...legacy, settlementToken: value.settlementToken, contracts: value.contracts };
     });
 export type DeploymentError = { code: DeploymentFileError["code"] | "DEPLOYMENT_UNSUPPORTED" };
 export function decodeDepositDeployment(input: unknown, pin: BasePin): Result<DepositDeployment, DeploymentError> {

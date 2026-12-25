@@ -4,7 +4,8 @@ import type { IncomingMessage } from "node:http";
 import { join } from "node:path";
 import { identityJson, MAX_IDENTITY_BYTES } from "../../packages/fusion-read/src/identityDocument";
 import type { Logger } from "./config/logger";
-import { parseJson, readBounded } from "./http/body";
+import { parseJson } from "./decode";
+import { readBounded } from "./http/body";
 
 const hashOf = (json: string) => createHash("sha256").update(json).digest("hex");
 const failure = (status: number, code: string) => Response.json({ code }, { status });

@@ -55,6 +55,14 @@ test("separate same-transaction fills, direct trading, unrelated emitters and ca
   assert.equal(accountTrades([...seed,...buy,sell[0]],new Set([factory]),times,(now+1)*1000).kind,"error");
 });
 
+test("a factory or basket log that doesn't decode makes the trade history invalid, not an exception",()=>{
+  const [creation,deposit] = [seed[1],seed[0]], dirty = "0x" + "ff".repeat(32);
+  for (const logs of [[deposit,{ ...creation,data:"0x" }],[deposit,{ ...creation,topics:[creation.topics[0],dirty,dirty,dirty] }],
+    [{ ...deposit,data:"0x12" },creation],[{ ...deposit,topics:[deposit.topics[0],dirty] },creation]])
+    assert.deepEqual(accountTrades(logs,new Set([factory]),times,(now+1)*1000),
+      {kind:"error",error:{code:"INVALID_TRADE_HISTORY"}});
+});
+
 function snapshot(height:number,total:number,supply:number,salt=0,priced=true):FusionCollection {
   const block = header(height,salt), ref = { number:String(height),hash:block.hash };
   const leaf = { address:child,name:"Child",depth:0,legs:1,supply:shares(100),

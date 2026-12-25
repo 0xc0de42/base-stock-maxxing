@@ -2,6 +2,7 @@ import { err, ok, type Result } from "@fusion/catalog-contracts";
 import { inspectApproval, validStageRemoval, type StageRemoval } from "../../../packages/fusion-read/src/approvalProof";
 import { decodeRuntime } from "../../../packages/fusion-read/src/publicRuntime";
 import { RPC_UPSTREAM } from "../config/constants";
+import { parseJson } from "../decode";
 
 /** The operator supplies evidence outside the request. No pool controls are exposed. */
 export async function stageApproval(
@@ -10,12 +11,9 @@ export async function stageApproval(
   runtime: unknown,
 ): Promise<Result<StageRemoval, "NO_EVIDENCE" | "UNVERIFIED">> {
   if (!evidence) return err("NO_EVIDENCE");
-  let proof: unknown;
-  try {
-    proof = JSON.parse(evidence);
-  } catch {
-    return err("UNVERIFIED");
-  }
+  const decoded = parseJson(evidence);
+  if (decoded.kind === "none") return err("UNVERIFIED");
+  const proof = decoded.value;
   if (!validStageRemoval(proof) || proof.hash !== hash) return err("NO_EVIDENCE");
   const parsed = decodeRuntime(runtime);
   if (parsed.kind === "error" || parsed.value.manifest.executionVersion !== 6) return err("UNVERIFIED");

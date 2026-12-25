@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { readBounded, parseJson } from "../../../backend/src/http/body.ts";
+import { readBounded } from "../../../backend/src/http/body.ts";
+import { parseJson } from "../../../backend/src/decode.ts";
 import { setBounded } from "../../../backend/src/boundedMap.ts";
 import { requestedLaunchTokens } from "../../../backend/src/http/routes/assetLoad.ts";
 

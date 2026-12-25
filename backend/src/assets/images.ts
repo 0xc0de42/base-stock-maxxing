@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { assetImageSchema, parseIdentityOrigin, none, some, type Option } from "@fusion/catalog-contracts";
 import { setBounded } from "../boundedMap";
 import { ANVIL_CHAIN_ID, IPFS_GATEWAY_URL } from "../config/constants";
+import { parseJson, tryDecode } from "../decode";
 const INLINE_LIMIT = 256 * 1024,
   LOCAL_LIMIT = 5 * 1024 * 1024;
 export interface ImageContext {
@@ -24,12 +25,8 @@ function imageFromMetadata(input: unknown, chainId: number): Option<string> {
   return some(parsed.data);
 }
 function parseMetadata(json: string, chainId: number): Option<string> {
-  try {
-    const value: unknown = JSON.parse(json);
-    return imageFromMetadata(value, chainId);
-  } catch {
-    return none();
-  }
+  const metadata = parseJson(json);
+  return metadata.kind === "some" ? imageFromMetadata(metadata.value, chainId) : none();
 }
 /** No remote metadata fetches. Local identities require explicitly configured origin and directory. */
 export function createImageReader(context: ImageContext, now: () => number = Date.now): ImageRead {
@@ -39,30 +36,22 @@ export function createImageReader(context: ImageContext, now: () => number = Dat
     const prefix = "data:application/json,";
     if (uri.startsWith(prefix)) {
       if (Buffer.byteLength(uri) > INLINE_LIMIT) return none();
-      try {
-        return parseMetadata(decodeURIComponent(uri.slice(prefix.length)), context.chainId);
-      } catch {
-        return none();
-      }
+      const json = tryDecode(() => some(decodeURIComponent(uri.slice(prefix.length))));
+      return json.kind === "some" ? parseMetadata(json.value, context.chainId) : none();
     }
     if (context.chainId !== ANVIL_CHAIN_ID || identityOrigin.kind === "error" || !context.identityDirectory)
       return none();
-    let hash: string;
-    try {
-      const url = new URL(uri);
-      if (
-        url.origin !== identityOrigin.value ||
-        url.username ||
-        url.password ||
-        url.search ||
-        url.hash ||
-        !/^\/api\/identity\/[a-f0-9]{64}$/.test(url.pathname)
-      )
-        return none();
-      hash = url.pathname.slice("/api/identity/".length);
-    } catch {
+    const url = URL.parse(uri);
+    if (
+      url?.origin !== identityOrigin.value ||
+      url.username ||
+      url.password ||
+      url.search ||
+      url.hash ||
+      !/^\/api\/identity\/[a-f0-9]{64}$/.test(url.pathname)
+    )
       return none();
-    }
+    const hash = url.pathname.slice("/api/identity/".length);
     try {
       const file = await open(join(context.identityDirectory, `${hash}.json`), "r");
       try {

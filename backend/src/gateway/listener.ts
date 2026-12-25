@@ -6,7 +6,8 @@ import type { GatewayEnv } from "../config/env";
 import type { Logger } from "../config/logger";
 import { serviceAuth } from "./auth";
 import { gatewayCall } from "./rpc";
-import { parseJson, readBounded } from "../http/body";
+import { parseJson } from "../decode";
+import { readBounded } from "../http/body";
 import { JSON_NO_STORE, send, sendEmpty, sendFailure, sendJson } from "../http/reply";
 
 const getRoutes = new Set(["/api/v1/assets", "/api/v1/health", "/api/v1/runtime"]);

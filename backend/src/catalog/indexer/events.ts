@@ -1,4 +1,4 @@
-import { AbiCoder, EventFragment, ZeroAddress, toUtf8String } from "ethers";
+import { AbiCoder, EventFragment, ZeroAddress, toUtf8String, type ParamType } from "ethers";
 import { addressSchema, err, hashSchema, none, ok, some, type Option } from "@fusion/catalog-contracts";
 import { z } from "zod";
 import {
@@ -8,6 +8,7 @@ import {
 import type { ClankerLaunch, IndexResult } from "./contract";
 import { pairTypeOf } from "./pair";
 import { BASE_CHAIN_ID } from "../../config/constants";
+import { tryDecode } from "../../decode";
 
 const v1 =
   "TokenCreated(address token,uint256 positionId,address,uint256,string name,string symbol,uint256,address,string)";
@@ -65,14 +66,36 @@ export const rpcLog = z.object({
   removed: z.literal(false).optional(),
 });
 const coder = AbiCoder.defaultAbiCoder();
+/** ERC-20 strings may contain arbitrary bytes, so an unreadable label is absent. */
 export function label(bytes: unknown, limit: number): Option<string> {
   if (typeof bytes !== "string") return none();
-  try {
-    const text = toUtf8String(bytes).trim();
-    return text.length && text.length <= limit && !text.includes("\0") ? some(text) : none();
-  } catch {
-    return none();
-  } // ERC-20 strings may contain arbitrary bytes.
+  const text = tryDecode(() => some(toUtf8String(bytes).trim()));
+  if (text.kind === "none") return none();
+  return text.value.length && text.value.length <= limit && !text.value.includes("\0") ? text : none();
+}
+
+/** The event's fields by name. None when the log is not the canonical encoding of its fields. */
+function decodeFields(
+  fields: readonly ParamType[],
+  topics: readonly string[],
+  data: string,
+): Option<Map<string, unknown>> {
+  const indexed = "0x" + topics.map((topic) => topic.slice(2)).join("");
+  const groups = [
+    { group: fields.filter((f) => f.indexed), raw: indexed },
+    { group: fields.filter((f) => !f.indexed), raw: data },
+  ];
+  return tryDecode(() => {
+    const values = new Map<string, unknown>();
+    for (const { group, raw } of groups) {
+      // Decode string fields as bytes to keep a verified identity when labels are invalid UTF-8.
+      const types = group.map((field) => (field.type === "string" ? "bytes" : field.type));
+      const decoded = coder.decode(types, raw);
+      if (coder.encode(types, decoded) !== raw) return none();
+      group.forEach((field, i) => values.set(field.name, decoded[i]));
+    }
+    return some(values);
+  });
 }
 
 export function decodeClankerLaunch(input: unknown): IndexResult<ClankerLaunch> {
@@ -83,46 +106,28 @@ export function decodeClankerLaunch(input: unknown): IndexResult<ClankerLaunch> 
   if (!deployment) return err({ code: "UNKNOWN_FACTORY" });
   if (topics[0] !== deployment.tokenCreatedTopic) return err({ code: "WRONG_TOPIC" });
   const fields = deployment.event.inputs;
-  const indexed = fields.filter((f) => f.indexed);
-  if (blockNumber < deployment.firstBlock || indexed.length + 1 !== topics.length)
+  if (blockNumber < deployment.firstBlock || fields.filter((f) => f.indexed).length + 1 !== topics.length)
     return err({ code: "MALFORMED_EVENT" });
-  try {
-    // Decode string fields as bytes to keep a verified identity when labels are invalid UTF-8.
-    const values = new Map<string, unknown>();
-    for (const group of [indexed, fields.filter((f) => !f.indexed)]) {
-      const raw =
-        group === indexed
-          ? "0x" +
-            topics
-              .slice(1)
-              .map((topic) => topic.slice(2))
-              .join("")
-          : data;
-      const types = group.map((field) => (field.type === "string" ? "bytes" : field.type));
-      const decoded = coder.decode(types, raw);
-      if (coder.encode(types, decoded) !== raw) return err({ code: "MALFORMED_EVENT" });
-      group.forEach((field, i) => values.set(field.name, decoded[i]));
-    }
-    const token = values.get("token"),
-      position = values.get("positionId"),
-      paired = values.get("paired");
-    if (typeof token !== "string" || token === ZeroAddress) return err({ code: "MALFORMED_EVENT" });
-    return ok({
-      chainId: BASE_CHAIN_ID,
-      version: deployment.version,
-      factory: deployment.factory,
-      token: token.toLowerCase(),
-      blockNumber,
-      blockHash,
-      transactionHash,
-      transactionIndex,
-      logIndex,
-      name: label(values.get("name"), 256),
-      symbol: label(values.get("symbol"), 64),
-      positionId: typeof position === "bigint" ? some(position.toString()) : none(),
-      pairType: typeof paired === "string" ? some(pairTypeOf(paired)) : none(),
-    });
-  } catch {
-    return err({ code: "MALFORMED_EVENT" });
-  }
+  const decoded = decodeFields(fields, topics.slice(1), data);
+  if (decoded.kind === "none") return err({ code: "MALFORMED_EVENT" });
+  const values = decoded.value;
+  const token = values.get("token"),
+    position = values.get("positionId"),
+    paired = values.get("paired");
+  if (typeof token !== "string" || token === ZeroAddress) return err({ code: "MALFORMED_EVENT" });
+  return ok({
+    chainId: BASE_CHAIN_ID,
+    version: deployment.version,
+    factory: deployment.factory,
+    token: token.toLowerCase(),
+    blockNumber,
+    blockHash,
+    transactionHash,
+    transactionIndex,
+    logIndex,
+    name: label(values.get("name"), 256),
+    symbol: label(values.get("symbol"), 64),
+    positionId: typeof position === "bigint" ? some(position.toString()) : none(),
+    pairType: typeof paired === "string" ? some(pairTypeOf(paired)) : none(),
+  });
 }

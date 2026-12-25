@@ -3,6 +3,7 @@ import { z } from "zod";
 import { addressSchema, err, hashSchema, none, ok, some, type Option, type PairType } from "@fusion/catalog-contracts";
 import type { BasePin } from "../../../../packages/fusion-read/src/baseFork";
 import type { RpcRequestSettings } from "../../config/env";
+import { tryDecode } from "../../decode";
 import type { BlockRange, ClankerIndex, ClankerLaunch, IndexError, IndexResult, ReceiptBatch } from "./contract";
 import { decodeClankerLaunch, deployments, label, quantity } from "./events";
 import { positionCall, positionPairType } from "./pair";
@@ -46,11 +47,7 @@ const failure = err<IndexError>({ code: "INVALID_RESPONSE" });
 const coder = AbiCoder.defaultAbiCoder();
 function decodeLabel(value: unknown, max: number) {
   if (typeof value !== "string") return none<string>();
-  try {
-    return label(coder.decode(["bytes"], value)[0], max);
-  } catch {
-    return none<string>();
-  }
+  return tryDecode(() => label(coder.decode(["bytes"], value)[0], max));
 }
 
 /** The launch index's client of the local fork, which holds Base's history through the pin. It keeps no state,
