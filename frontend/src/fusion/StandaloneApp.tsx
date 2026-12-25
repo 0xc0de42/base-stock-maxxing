@@ -1,6 +1,5 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { err, type Result } from "@fusion/catalog-contracts";
 import { JsonRpcProvider } from "ethers";
 import { ANVIL_CHAIN_ID } from "../config/constants";
 import { logger } from "../config/logger";
@@ -11,15 +10,12 @@ import { errorMessage } from "./live/units";
 import { IndexClient } from "./index/client";
 import { indexDeploymentHost } from "./index/deployments";
 import type { FusionRuntime } from "./ports";
-import { readAppConfiguration, type AppConfiguration, type AppConfigurationError } from "./shell/appConfiguration";
+import { loadAppConfiguration, type AppConfiguration } from "./shell/appConfiguration";
 import { AppLoaderPage } from "./shell/AppLoader";
 import { startupStatusKey } from "./shell/navigation";
 import { PageBoundary } from "./shell/PageFailure";
 import { RetryButton } from "./ui/RetryButton";
 import messages from "./i18n.json";
-
-/** Configuration is a small same-origin read; past this it has failed. */
-const CONFIGURATION_TIMEOUT_MS = 20_000;
 
 export default function StandaloneApp() {
   return (
@@ -37,20 +33,12 @@ function StartedApp() {
   useEffect(() => {
     const controller = new AbortController();
     setError("");
-    const loadConfiguration = async (): Promise<Result<AppConfiguration, AppConfigurationError>> => {
-      const response = await fetch("/api/config", {
-        cache: "no-store",
-        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(CONFIGURATION_TIMEOUT_MS)]),
-      });
-      if (!response.ok) return err({ code: "CONFIG_UNAVAILABLE", message: "Unable to load deployment configuration." });
-      return readAppConfiguration(await response.json());
-    };
     // The cause is for operators. A visitor can only check the connection and try again.
     const failed = (cause: unknown) => {
       logger.error("config.failed", { reason: errorMessage(cause) });
       setError(messages.en["load.startFailed"]);
     };
-    void loadConfiguration()
+    void loadAppConfiguration(controller.signal)
       .then((loaded) => {
         if (controller.signal.aborted) return;
         if (loaded.kind === "ok") setConfiguration(loaded.value);

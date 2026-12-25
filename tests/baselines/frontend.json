@@ -1,6 +1,7 @@
 {
   "version": 1,
   "files": [
+    "app-configuration-request.test",
     "app-configuration.test",
     "approval-proof-request.test",
     "asset-copy.test",
@@ -57,6 +58,34 @@
     "vault-fees.test"
   ],
   "cases": [
+    {
+      "file": "app-configuration-request.test",
+      "name": "a server that doesn't answer in time doesn't start the page",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "app-configuration-request.test",
+      "name": "a visitor who leaves or tries again ends the request, and its answer is not used",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "app-configuration-request.test",
+      "name": "the page asks its own server once for the deployment, uncached and for at most 20 seconds",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "app-configuration-request.test",
+      "name": "without a usable answer the page doesn't start, and the log gets the reason",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
     {
       "file": "app-configuration.test",
       "name": "a deployment is incomplete without any one of its required fields, and the page doesn't start with it",

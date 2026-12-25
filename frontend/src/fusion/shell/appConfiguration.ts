@@ -1,5 +1,8 @@
 /** What the page starts with: the server's answer from `/api/config`, checked before anything renders from it. */
-import { err, ok, type Result } from "@fusion/catalog-contracts";
+import { assertNever, err, ok, type Result } from "@fusion/catalog-contracts";
+import { z } from "zod";
+import { createHttpClient, type HttpError } from "../../../../packages/http/src/client";
+import { APP_CONFIGURATION_MAX_BYTES, APP_CONFIGURATION_TIMEOUT_MS } from "../../config/constants";
 import { parseIndexDeployment, type IndexDeployment } from "../index/types";
 import { errorMessage } from "../live/units";
 
@@ -35,4 +38,40 @@ export function readAppConfiguration(answer: unknown): Result<AppConfiguration, 
   } catch (error) {
     return invalidDeployment(errorMessage(error));
   }
+}
+
+function unavailableReason(error: HttpError): string {
+  switch (error.code) {
+    case "NETWORK":
+    case "INVALID_BODY":
+      return errorMessage(error.cause);
+    case "TIMEOUT":
+      return "The deployment configuration took too long to load.";
+    case "BODY_TOO_LARGE":
+      return "The deployment configuration is too large.";
+    case "CANCELLED":
+    case "STATUS":
+      return "Unable to load deployment configuration.";
+    default:
+      return assertNever(error);
+  }
+}
+
+/** Asks the app's own server for the deployment to show. */
+export async function loadAppConfiguration(
+  signal: AbortSignal,
+): Promise<Result<AppConfiguration, AppConfigurationError>> {
+  const answer = await createHttpClient({ fetcher: fetch }).read(
+    {
+      url: "/api/config",
+      timeoutMs: APP_CONFIGURATION_TIMEOUT_MS,
+      maxBytes: APP_CONFIGURATION_MAX_BYTES,
+      signal,
+      cache: "no-store",
+    },
+    z.unknown(),
+  );
+  return answer.kind === "ok"
+    ? readAppConfiguration(answer.value)
+    : err({ code: "CONFIG_UNAVAILABLE", message: unavailableReason(answer.error) });
 }

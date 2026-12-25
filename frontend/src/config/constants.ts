@@ -53,6 +53,8 @@ export const LOCAL_REPAIR_TIMEOUT_MS = 5_000;
 /** Storing an index's name and picture. The route waits up to 50 seconds for its two requests to the gateway, and the
  * rest is for sending up to 5 MiB over a slow connection. */
 export const IDENTITY_UPLOAD_TIMEOUT_MS = 300_000;
+/** The deployment that the page starts with. */
+export const APP_CONFIGURATION_TIMEOUT_MS = 20_000;
 
 // Page requests: the largest reply the browser reads, well above what the app's own routes send
 /** Asset data. The route reads at most 8 MB from the service behind it. */
@@ -65,6 +67,8 @@ export const ROUTE_CHECK_MAX_BYTES = 16_000;
 export const APPROVAL_PROOF_MAX_BYTES = 64_000;
 /** The answer to an upload: the address of the stored identity, about 150 bytes, or the reason it was refused. */
 export const IDENTITY_STORED_MAX_BYTES = 64_000;
+/** The deployment that the page starts with. The route reads at most 1 MB from the gateway. */
+export const APP_CONFIGURATION_MAX_BYTES = 2_000_000;
 
 // Polling: how often the page reads again
 /** Transactions that were sent and still have no result. */
