@@ -78,6 +78,10 @@ test("unpriced and closed portfolios never synthesize a NAV or executable pool p
   const missing = indexLiveMarket({ ...market, backingUsdc: undefined }, 100);
   assert.equal(missing.valuation!.navQuote, undefined);
   assert.equal(missing.valuation!.basis, "unavailable");
+  // A backing of zero is a known value, unlike a missing one.
+  const empty = indexLiveMarket({ ...market, backingUsdc: 0n }, 100);
+  assert.equal(empty.valuation!.navQuote, 0n);
+  assert.equal(empty.valuation!.basis, "registered-pool-spot");
   const closed = indexLiveMarket(
     { ...market, supply: 0n, backingUsdc: 0n, closed: true },
     100,

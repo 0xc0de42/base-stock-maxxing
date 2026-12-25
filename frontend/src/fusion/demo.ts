@@ -90,6 +90,12 @@ export const DEMO_ASSETS: Array<[string, string, Group, number, number, number, 
 
 export const demoAssetAddress = (id: string) => demoAddr(0x1000 + DEMO_ASSETS.findIndex((row) => row[0] === id));
 
+function demoAssetPrice(id: string): number {
+  const row = DEMO_ASSETS.find((asset) => asset[0] === id);
+  if (!row) throw new Error("A demo vault holds an unknown asset.");
+  return row[3];
+}
+
 export interface DemoIndexSpec {
   n: number;
   symbol: string;
@@ -592,7 +598,7 @@ export function buildDemoChain(now = nowSeconds()): DemoChain {
       kind: spec.kind,
       launchedAt: now - spec.ageDays * DAY,
       assets: sorted.map(([id]) => demoAssetAddress(id)),
-      collateral: sorted.map(([id, w]) => wei((collateralUsd * w) / DEMO_ASSETS.find((row) => row[0] === id)![3])),
+      collateral: sorted.map(([id, w]) => wei((collateralUsd * w) / demoAssetPrice(id))),
       outstanding: wei(spec.outstanding),
       inventory: maxSupply - wei(spec.outstanding),
       maxSupply,

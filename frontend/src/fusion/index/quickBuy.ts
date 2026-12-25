@@ -12,9 +12,8 @@ const vault = new Interface(INDEX_VAULT_ABI);
 
 /** Verify the emitting vault, recipient, exact signed issuance and actual capped spend. */
 export function indexDepositFill(q: IndexQuote, receipt: TransactionReceipt) {
-  const events = receipt.logs.filter(
-    (l) => sameAddress(l.address, q.to) && l.topics[0] === vault.getEvent("Deposited")!.topicHash,
-  );
+  const topic = vault.getEvent("Deposited")?.topicHash;
+  const events = receipt.logs.filter((l) => sameAddress(l.address, q.to) && l.topics[0] === topic);
   const event = events.length === 1 ? vault.parseLog(events[0]) : undefined;
   const call = vault.decodeFunctionData("depositQuote", q.data);
   if (

@@ -938,26 +938,6 @@ export class IndexClient {
       block,
     };
   }
-  async markets(account?: Address): Promise<IndexMarket[]> {
-    const block = await this.block();
-    await this.validate(block);
-    const addresses: Address[] = [];
-    for (let from = this.manifest.deploymentBlock; from <= block.number; from += 2000) {
-      const logs = await this.provider.getLogs({
-        address: this.manifest.contracts.factory,
-        fromBlock: from,
-        toBlock: Math.min(from + 1999, block.number),
-        topics: [factoryInterface.getEvent("PortfolioCreated")!.topicHash],
-      });
-      for (const log of logs) {
-        const parsed = factoryInterface.parseLog(log);
-        if (parsed) addresses.push(asAddress(parsed.args.vault));
-      }
-    }
-    const markets = [];
-    for (const address of [...new Set(addresses)].reverse()) markets.push(await this.market(address, account, block));
-    return markets;
-  }
   private async tradeBinding(account: Address, block: BlockRef, deadline: bigint) {
     const binding = {
       account,

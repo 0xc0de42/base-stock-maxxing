@@ -18,7 +18,8 @@ const ZERO = "0x0000000000000000000000000000000000000000" as Address;
  * Native-only fields are inert sentinels; issuanceModel selects index actions/details.
  */
 export function indexLiveMarket(market: IndexMarket, launchBlock: number, launchedAt?: number): LiveMarket {
-  const valued = market.backingUsdc !== undefined;
+  const { backingUsdc } = market;
+  const valued = backingUsdc !== undefined;
   return {
     metadataURI: market.metadataURI,
     issuanceModel: "deposit",
@@ -59,8 +60,8 @@ export function indexLiveMarket(market: IndexMarket, launchBlock: number, launch
       block: market.block,
       assetValuesQuote: market.holdings.map((h) => h.valueUsdc),
       strategyCashQuote: market.cashUsdc ?? 0n,
-      backingQuote: market.backingUsdc,
-      navQuote: valued && market.supply > 0n ? (market.backingUsdc! * 10n ** 18n) / market.supply : undefined,
+      backingQuote: backingUsdc,
+      navQuote: valued && market.supply > 0n ? (backingUsdc * 10n ** 18n) / market.supply : undefined,
       // NAV is not a secondary-market trading price.
       poolPriceQuote: undefined,
       warnings: [],

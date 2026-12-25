@@ -101,9 +101,6 @@ export class PreviewIndexClient extends IndexClient {
       block: world.block,
     };
   }
-  override async markets(account?: Address): Promise<IndexMarket[]> {
-    return Promise.all([...this.world.vaults.values()].map((vault) => this.market(vault.address, account)));
-  }
 
   override async prepareCreate(account: Address, input: IndexCreateInput): Promise<IndexQuote> {
     const name = input.name.trim(),

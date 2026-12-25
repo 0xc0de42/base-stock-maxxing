@@ -592,7 +592,10 @@ function CreateFlow({
                           return next;
                         })
                       }
-                      onRemove={(id) => togglePick(form.picks.find((item) => low(item.asset) === id)!.asset)}
+                      onRemove={(id) => {
+                        const pick = form.picks.find((item) => low(item.asset) === id);
+                        if (pick) togglePick(pick.asset);
+                      }}
                     />
                   </div>
                 </Section>
