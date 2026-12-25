@@ -122,7 +122,7 @@ test("ingestion records approved launches once, retries failures last and report
   const approved = [approve(first), wrong, approve(second)];
   const index = success(openClankerIndex(":memory:", start, approved));
   async function run(steps: number) {
-    const worker = startApprovedIngestion(index, baseRpc(settings, basePin), approved, error => errors.push(error));
+    const worker = startApprovedIngestion(index, { rpc: baseRpc(settings, basePin), approved, onError: error => errors.push(error) });
     for (let i = 0; i < steps; i++) {
       t.mock.timers.tick(5_000);
       for (let turn = 0; turn < 50; turn++) await setImmediate();

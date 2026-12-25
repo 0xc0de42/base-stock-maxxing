@@ -27,14 +27,18 @@ export function approvedLaunches(pinBlock: number): readonly ApprovedLaunch[] {
   return schema.parse(approved).filter((entry) => entry.blockNumber <= pinBlock);
 }
 
+interface ApprovedIngestion {
+  rpc: BaseRpc;
+  approved: readonly ApprovedLaunch[];
+  onError: (error: IndexError) => void;
+  maintenance?: StageMaintenance;
+}
+
 /** Records each approved launch from its own receipt, one receipt per step, then stops.
  * Recorded launches stay in the index file, so a restart only reads what is missing. */
 export function startApprovedIngestion(
   index: ClankerIndex,
-  rpc: BaseRpc,
-  approved: readonly ApprovedLaunch[],
-  onError: (error: IndexError) => void,
-  maintenance?: StageMaintenance,
+  { rpc, approved, onError, maintenance }: ApprovedIngestion,
 ): { stop(): Promise<void> } {
   const spacing = maintenance ? 3_000 : 1_000;
   let queue = [...approved];

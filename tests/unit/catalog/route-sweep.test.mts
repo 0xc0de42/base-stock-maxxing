@@ -35,8 +35,8 @@ function fixture(t: TestContext, count: number, approved: readonly number[] = []
     async probe(entry) { probes.push(entry.token); return ok(undefined); },
   };
   const store = index.routePasses("deployment");
-  const sweep = startRouteSweep(index.reader, reads, error => errors.push(error), undefined,
-    approvedRoutes(approved.map(token), success(store.all()), store, error => errors.push(error)));
+  const sweep = startRouteSweep(index.reader, { reads, onError: error => errors.push(error),
+    approved: approvedRoutes(approved.map(token), success(store.all()), store, error => errors.push(error)) });
   t.after(async () => {
     await sweep.stop();
     success(index.close());

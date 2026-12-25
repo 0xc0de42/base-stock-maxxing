@@ -77,25 +77,29 @@ export async function startIndexedCatalog(
     logger.warn("catalog.index.retry", { code: error.code, source, ...causeOf(error) });
   }
   const worker = startClankerWorker(index, rpc, (error) => report(error, "history"), maintenance);
-  const ingestion = startApprovedIngestion(index, rpc, approved, (error) => report(error, "approved"), maintenance);
+  const ingestion = startApprovedIngestion(index, {
+    rpc,
+    approved,
+    onError: (error) => report(error, "approved"),
+    maintenance,
+  });
   const pairs = startPairBackfill(index, rpc, (error) => report(error, "pairs"), maintenance);
   async function startSweep(service: RouteService) {
     const onError = (error: IndexError) => report(error, "routes");
     const store = index.routePasses(service.deploymentId);
     const saved = await savedPasses(store, service.reads.onChain);
     if (saved.kind === "error") onError(saved.error);
-    return startRouteSweep(
-      index.reader,
-      service.reads,
+    return startRouteSweep(index.reader, {
+      reads: service.reads,
       onError,
       maintenance,
-      approvedRoutes(
+      approved: approvedRoutes(
         approved.map((launch) => launch.token),
         saved.kind === "ok" ? saved.value : [],
         store,
         onError,
       ),
-    );
+    });
   }
   const sweep = routes && (await startSweep(routes));
   let stopped = false;

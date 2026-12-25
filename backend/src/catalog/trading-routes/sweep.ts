@@ -29,15 +29,20 @@ type Observation = { until: number } & ({ kind: "candidate" | "unavailable" } | 
 
 const noApprovals = approvedRoutes([], [], { save: () => ok(undefined), remove: () => ok(undefined) }, () => undefined);
 
+interface RouteSweep {
+  reads: RouteReads;
+  onError: (error: IndexError) => void;
+  maintenance?: StageMaintenance;
+  /** Left out, no launch is approved. */
+  approved?: ApprovedRoutes;
+}
+
 /** A single read-only worker. Hints only influence priority. Every probe needs
  * a canonical indexed launch and runs under the same fixed demo policy. Approved
  * launches are checked first and keep a pass until a newer check fails. */
 export function startRouteSweep(
   reader: ClankerReader,
-  reads: RouteReads,
-  report: (error: IndexError) => void,
-  maintenance?: StageMaintenance,
-  approved: ApprovedRoutes = noApprovals,
+  { reads, onError: report, maintenance, approved = noApprovals }: RouteSweep,
 ) {
   const exact = new Set<string>();
   const visible = new Set<string>();

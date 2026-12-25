@@ -192,14 +192,14 @@ test("probe failures remove a verified token from fork browse, search and lookup
   const scope = { deploymentId: "fixture", chainId: 8453 };
   let head = block;
   let rpc = v3Fixture().rpc;
-  const sweep = startRouteSweep(index.reader, {
+  const sweep = startRouteSweep(index.reader, { reads: {
     forkBlock: block.number, busy: () => false, registered: async () => ok(new Set<string>()), head: async () => ok(head), onChain: async () => ok(true),
     probe: async (entry, local) => {
       const found = await discoverRoute(rpc, entry, local);
       if (found.kind === "ok") return found;
       return err(found.error.status === "failed" ? { status: "retry", reason: "RPC_FAILURE" } : found.error);
     },
-  }, error => assert.fail(error.code));
+  }, onError: error => assert.fail(error.code) });
   t.after(async () => { await sweep.stop(); index.close(); });
   const service = createAssetLoadServiceV2(async () => ok({
     execution: { kind: "fork", chainId: 31337, sourceChainId: 8453, instanceId: "fixture",
