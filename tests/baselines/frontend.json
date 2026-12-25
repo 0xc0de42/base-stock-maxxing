@@ -48,6 +48,7 @@
     "live-v4-basket-quote.test",
     "live-valuation.test",
     "local-approval-repair.test",
+    "metadata-upload.test",
     "navigation.test",
     "nested-interface.test",
     "preview-runtime.test",
@@ -615,6 +616,13 @@
     {
       "file": "frontend-env.test",
       "name": "the local app's service requests go to the catalog as they are",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "frontend-env.test",
+      "name": "the publishing secret is an option: a missing or empty one is none",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -2232,6 +2240,20 @@
     {
       "file": "local-approval-repair.test",
       "name": "V6 local approval repair checks the factory version and exact route hash before releasing the operation",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "metadata-upload.test",
+      "name": "a metadata upload sends nothing without a token, valid settings, the app's origin and the account's signature",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "metadata-upload.test",
+      "name": "a signed metadata upload is published once with the server's token",
       "nesting": 0,
       "skip": false,
       "todo": false

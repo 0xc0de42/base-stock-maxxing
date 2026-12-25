@@ -40,7 +40,7 @@ Set `BASE_RPC_URL` in root `.env` and restart. The server reads `frontend/config
 | Read-only native launch preparation | `app/api/clanker/prepare/` and `src/fusion/live/server/` |
 | Local vault route registration | `app/api/v1/assets/route-check/` and `src/fusion/index/routeCheck.ts` |
 | Native asset search | `app/api/v1/load/` and `src/fusion/assets/`; only the backend requests Clanker |
-| Optional signed IPFS metadata publication | `app/api/metadata/` |
+| Optional signed IPFS metadata publication | `app/api/metadata/` with `src/fusion/live/server/metadataUpload.ts` |
 
 The live UI never obtains transaction amounts from the demo model. Amounts remain `bigint` values in each token's actual decimals. Spot values are in the settlement asset, not automatically dollars. Native search results are candidates; adding one re-reads ERC20 metadata and verifies its route against chain state. Factory registration determines which portfolios appear in Fusion discovery.
 
