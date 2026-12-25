@@ -9,17 +9,17 @@ import { WAD, type PreviewHolding, type PreviewSeed, type PreviewToken, type Pre
 
 export const PREVIEW_ACCOUNT = asAddress(demoAddr(0xacc7, "f00d"));
 const DAY = 86_400;
-/** Stock icons the app already bundles; the table shows its local copy of each address. */
-const STOCK_ICONS: Record<string, string> = {
-  AAPL: "873819f4b14efe44b94abecbc8e8864d2998163abd0ca55b449ee6eb07d0d94c.png",
-  AMD: "15a01962474463e33042583faa6ddaa2ca493101d56d49337b8f7530ecf10a50.png",
-  AMZN: "06d3c2cac2c89e3a8bc4b2fe40ff259f104b55244321dea400e44b22f215896b.png",
-  GOOGL: "0e80e31df40f7c42b49a3c7f6d23c6351625d73f235aeb69006ddee9221702b0.png",
-  META: "1cedbfb3caee9498470945ff5041715b8c90921d904b3567a43bc4df82069e66.png",
-  MSFT: "e90930ade985016f48816c6bd9fd1e8274b28507f4833881b3a16c77c2a3e2e7.png",
-  NVDA: "1fee9b7a44e800d438dd9d96c3283e05784c925c2c871a48ff735950740b551a.png",
-  PLTR: "cb8ee560fcd2d52473592e8dbbe3ab4f3e75f4732405a1acbfff8dfc652dd602.png",
-  TSLA: "a3b67028295d0e9fa3182c867b8a9afed5ebcbd8c012de3a46e160ae5e490980.png",
+/** Sample stocks that exist on Base use their real contract, because the app finds its bundled icon by address. */
+const LISTED_STOCKS: Record<string, string> = {
+  AAPL: "0xb200000000000000000000C2e324d24d7eEcd1fb",
+  AMD: "0xB2000000000000000000000d8Ce462E99ee7A47B",
+  AMZN: "0xb200000000000000000000d9192b6B456483C2E8",
+  GOOGL: "0xb2000000000000000000002D0BA3164cc74f58B7",
+  META: "0xb2000000000000000000008bC8786B856E61707C",
+  MSFT: "0xB200000000000000000000Ab99cFa739E253872B",
+  NVDA: "0xb20000000000000000000078ee7ce2fE4908108C",
+  PLTR: "0xb2000000000000000000007d16372840dF4dAbbe",
+  TSLA: "0xb2000000000000000000001e800a7f5189430cD0",
 };
 const CLANKER_SUPPLY = 1_000_000_000;
 const PREVIEW_WEIGHTS: StrategyWeights = [7_000, 3_000, 0, 0, 0];
@@ -33,12 +33,16 @@ function sample(seed: number): number {
 }
 const usdcPrice = (dollars: number) => BigInt(Math.max(1, Math.round(dollars * 1e6)));
 
+const sampleAddresses = new Map(DEMO_ASSETS.map(([id, symbol]) =>
+  [demoAssetAddress(id).toLowerCase(), asAddress(LISTED_STOCKS[symbol] ?? demoAssetAddress(id))]));
+const sampleAddress = (demoAddress: string) => sampleAddresses.get(demoAddress.toLowerCase()) ?? asAddress(demoAddress);
+
 function stocks(now: number): PreviewToken[] {
   return DEMO_ASSETS.map(([id, symbol, , price, depth, change, , name], i) => ({
-    address: asAddress(demoAssetAddress(id)), symbol, name: name ?? symbol, source: "stocks" as const, price: usdcPrice(price),
+    address: sampleAddress(demoAssetAddress(id)), symbol, name: name ?? symbol, source: "stocks" as const, price: usdcPrice(price),
     supplyValueUsd: (depth || 20_000) * 900, volumeUsd: Math.round((depth || 20_000) * (0.2 + sample(i))), change24h: change * 100,
     creator: asAddress(demoAddr(0x5700)), createdAt: now - (30 + i) * DAY,
-    ...(STOCK_ICONS[symbol] && { image: `https://metadata.coinbase.com/equity_icons/${STOCK_ICONS[symbol]}` }),
+    ...(LISTED_STOCKS[symbol] && { image: `https://api.coinbase.com/v1/tokenized-stocks/images/${symbol}c.png` }),
   }));
 }
 function clankerTokens(now: number): PreviewToken[] {
@@ -63,10 +67,11 @@ function vaults(now: number, tokens: readonly PreviewToken[]): PreviewVault[] {
     const address = asAddress(index.token);
     // Every third generated vault holds Clanker tokens of the same value, so both token types appear in baskets.
     const swap = index.nameKey === undefined && i % 3 === 0;
-    const holdings = index.assets.map((asset, position): PreviewHolding => {
+    const holdings = index.assets.map((demoAsset, position): PreviewHolding => {
+      const asset = sampleAddress(demoAsset);
       const amount = index.collateral[position] ?? 0n;
       const token = swap ? memes[(i * 7 + position * 13) % memes.length] : undefined;
-      return token ? { asset: token.address, amount: amount * priceOf(asset) / token.price } : { asset: asAddress(asset), amount };
+      return token ? { asset: token.address, amount: amount * priceOf(asset) / token.price } : { asset, amount };
     });
     return { address, name: (index.nameKey && copy[index.nameKey]) ?? index.name, symbol: index.symbol, metadataURI: "", creator: asAddress(index.creator),
       image: demoImages.images[(i * 5 + 3) % demoImages.images.length]?.path, createdAt: index.launchedAt, supply: index.outstanding, cash: index.accCash / 10n ** 12n, volume24h: (index.volume ?? 0n) / 10n ** 12n,

@@ -2222,6 +2222,13 @@
     },
     {
       "file": "preview-runtime.test",
+      "name": "sample rows show only images served by the preview itself, including the nine listed stocks",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "preview-runtime.test",
       "name": "the preview never sends a request",
       "nesting": 0,
       "skip": false,
