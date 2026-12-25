@@ -20,7 +20,7 @@ Legacy API routes, wallet flows, the read-only RPC proxy and metadata remain in 
 and Next; `npm run start` supervises both production processes. Backend-only commands
 are `dev:backend`, `build:backend`, `start:backend`, `typecheck:backend`,
 `format:check:backend` (Prettier with `backend/.prettierrc.json`), and `lint:backend`
-(ESLint with `eslint.config.mjs`, which covers `backend/src` only). Dependencies
+(ESLint with the `backend/src` rules in `eslint.config.mjs`). Dependencies
 are installed through the existing root setup, with no separate backend install.
 Set `CATALOG_PORT` and `CATALOG_HOST` explicitly as described in the [fork runtime guide](FORK-RUNTIME.md). Ports must differ from
 the frontend and fork ports. Standalone backend commands receive exported environment

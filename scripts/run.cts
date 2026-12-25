@@ -61,6 +61,7 @@ const testSuites: readonly Suite[] = [
   { id: "contracts:check:size", group: "contracts", directory: "contracts", args: ["run", "check:size"] },
   { id: "frontend:typecheck", group: "frontend", directory: "frontend", args: ["run", "typecheck"] },
   { id: "format:check:frontend", group: "frontend", directory: ".", args: ["run", "format:check:frontend"] },
+  { id: "lint:frontend", group: "frontend", directory: ".", args: ["run", "lint:frontend"] },
   { id: "frontend:test", group: "frontend", directory: "frontend", args: ["test"] },
   { id: "test:tooling", group: "tooling", directory: ".", args: ["run", "test:tooling"] },
   { id: "build:backend", group: "backend", directory: ".", args: ["run", "build:backend"] },

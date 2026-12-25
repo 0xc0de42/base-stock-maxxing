@@ -105,7 +105,7 @@ npm test
 npm run build
 ```
 
-From the repository root, `npm run format:check:frontend` checks the formatting with Prettier and `frontend/.prettierrc.json`.
+From the repository root, `npm run format:check:frontend` checks the formatting with Prettier and `frontend/.prettierrc.json`, and `npm run lint:frontend` checks the code with ESLint and `eslint.config.mjs`: handled promises, no non-null assertions and the rules of hooks.
 
 From the repository root, `npm run test:index-chain` runs the transaction journal on a local test chain. The root `npm run validate` runs the contract suite, frontend checks and production build together.
 

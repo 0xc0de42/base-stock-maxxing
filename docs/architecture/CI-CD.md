@@ -63,7 +63,7 @@ frontend tests import contract tooling such as `solc`):
 | --- | --- |
 | BE · Backend | Backend and catalog type checks, backend format check and lint, catalog unit tests, backend and gateway builds |
 | SC · Smart contracts | Contract compile and ABI export, Hardhat tests, bytecode size |
-| FE · Frontend | Frontend type check, format check, unit tests, production build, Chromium/Firefox loader hydration, [UI faults](SPLIT-RUNTIME.md#when-part-of-the-page-fails) in Chromium |
+| FE · Frontend | Frontend type check, format check and lint, unit tests, production build, Chromium/Firefox loader hydration, [UI faults](SPLIT-RUNTIME.md#when-part-of-the-page-fails) in Chromium |
 | Tooling | Tooling type check, demo/tooling unit tests, repository layout, deployment transport and Vercel safety regressions from `tests/ci` |
 | Integration | Index journal on a local chain, split runtime, fork startup, release failure and recovery |
 

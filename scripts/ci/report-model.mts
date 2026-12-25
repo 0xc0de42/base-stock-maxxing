@@ -47,6 +47,7 @@ export const CHECKS: readonly CheckDefinition[] = [
   job("be", "deployment-access", "Vercel and Base archive access", masterOnly),
   suite("fe", "frontend", "frontend:typecheck", "Frontend type check"),
   suite("fe", "frontend", "format:check:frontend", "Frontend format check"),
+  suite("fe", "frontend", "lint:frontend", "Frontend lint"),
   suite("fe", "frontend", "frontend:test", "Frontend unit tests"),
   suite("fe", "frontend", "frontend:build", "Frontend production build"),
   step("fe", "frontend", "hydration", "Browser hydration (Chromium, Firefox)"),
