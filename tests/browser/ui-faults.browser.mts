@@ -377,6 +377,31 @@ async function failedLaunchReviewCannotLaunch() {
   await close(["launch-review"]);
 }
 
+/** An identity that is too long for the chain is stored first. When the server refuses it, the review shows the server's
+ * text and there is nothing to launch until a new quote has stored it. */
+async function refusedIdentityCannotLaunch() {
+  const { page, close } = await open(preview, [], "/launch");
+  const refusal = "Local metadata storage is full.";
+  await page.evaluate((error) => {
+    const answer = window.fetch;
+    let refused = false;
+    window.fetch = async (input, init) => {
+      if (input !== "/api/identity" || refused) return answer(input, init);
+      refused = true;
+      return Response.json({ error }, { status: 400 });
+    };
+  }, refusal);
+  await page.locator("#fusion-create-description").fill("é".repeat(500));
+  await composeLaunch(page);
+  const launch = page.locator("button[data-fusion-mega]").filter({ hasText: /^Launch portfolio$/ });
+  await expect(page.getByText(refusal, { exact: true })).toBeVisible();
+  await expect(launch).toBeDisabled();
+  await page.getByRole("button", { name: "Refresh launch quote" }).click();
+  await expect(launch).toBeEnabled();
+  await expect(page.getByText(refusal, { exact: true })).toHaveCount(0);
+  await close([]);
+}
+
 async function failedBuyReviewCanBeCancelled() {
   const { page, breakNow, close } = await open(preview, ["QuickBuyReviewDialog"]);
   await buyButton(page).click();
@@ -704,6 +729,7 @@ const cases: Record<string, () => Promise<void>> = {
   "other sections keep working": otherSectionsKeepWorking,
   "another page starts again": anotherPageStartsAgain,
   "a failed launch review cannot launch": failedLaunchReviewCannotLaunch,
+  "a refused identity cannot launch": refusedIdentityCannotLaunch,
   "a failed buy review can be cancelled": failedBuyReviewCanBeCancelled,
   "uncaught errors leave the page": uncaughtErrorsLeaveThePage,
   "wallet refuses listeners": () => walletThrows(`{ on() { throw new Error("${DEFECT}"); }, removeListener() {}, request: async () => [] }`),

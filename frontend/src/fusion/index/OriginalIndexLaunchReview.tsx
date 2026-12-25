@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Signer } from "ethers";
+import { err, ok } from "@fusion/catalog-contracts";
 import { Alert } from "@/src/ui";
 import { ANVIL_CHAIN_ID, BASE_CHAIN_ID } from "../../config/constants";
 import { bpsText } from "../create/bps";
@@ -125,13 +126,17 @@ function Review({
     setForkError(undefined);
     setQuote(undefined);
     setProgress("Quoting basket purchases…");
-    void resolveIndexIdentity(input, client.manifest.chainId, controller.signal)
-      .then((resolved) => {
-        if (!active) throw new Error("Launch review changed.");
-        return client.prepareCreate(account, fees ? { ...resolved, fees: fees.value } : resolved);
-      })
-      .then((q) => {
-        if (active) setQuote(q);
+    const prepare = async () => {
+      const resolved = await resolveIndexIdentity(input, client.manifest.chainId, controller.signal);
+      if (resolved.kind === "error") return resolved;
+      if (!active) return err({ code: "REVIEW_CHANGED", message: "Launch review changed." });
+      return ok(await client.prepareCreate(account, fees ? { ...resolved.value, fees: fees.value } : resolved.value));
+    };
+    void prepare()
+      .then((prepared) => {
+        if (!active) return;
+        if (prepared.kind === "error") setError(prepared.error.message);
+        else setQuote(prepared.value);
       })
       .catch((e) => {
         if (active) setError(errorMessage(e));
