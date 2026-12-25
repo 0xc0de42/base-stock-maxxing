@@ -13,6 +13,8 @@ export default function config(phase) {
 
 const settings = {
   reactStrictMode: true,
+  // `npm run lint:frontend` checks these rules. The build must not run them a second time.
+  eslint: { ignoreDuringBuilds: true },
   // All three routes share one shell and its wallet, catalog and transaction subscriptions.
   async rewrites() {
     return [
