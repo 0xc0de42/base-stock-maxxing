@@ -68,8 +68,9 @@ test("draft counts repeated underlying legs independently and enforces leaf dept
     assert.equal(validateBasketDraft(entries.map((e,i) => i === 1 ? {...e,...patch} : e)).kind,"error");
   }
 });
-test("a basket page logs why a basket's eligibility or the whole page couldn't be read", async (t) => {
-  const { manifest, provider, child } = vaultFixture();
+for (const version of [5, 6] as const)
+test(`V${version} basket page logs why a basket's eligibility or the whole page couldn't be read`, async (t) => {
+  const { manifest, provider, child } = vaultFixture(version);
   const simulate = id("simulate(bytes)").slice(0, 10);
   let failing: "simulate" | "blocks" = "simulate";
   const endpoint = await serveFork(t, provider, (method, data) => {
@@ -81,8 +82,10 @@ test("a basket page logs why a basket's eligibility or the whole page couldn't b
   const file = join(directory, "deployment.json");
   await writeFile(file, JSON.stringify(manifest));
   const { logger, lines } = recordedLog();
-  const service = createNestedCatalogService(backendSettings({ RPC_URL: endpoint,
-    DEMO_INDEXED_PRESET: "1", FUSION_BASE_FORK_FILE: "/demo/fork.json", FUSION_DEPLOYMENT_FILE: file }), basePin, logger);
+  // Only version 6 needs the preset to use another port than its own.
+  const preset = version === 6 && { DEMO_INDEXED_PRESET: "1" as const, FUSION_BASE_FORK_FILE: "/demo/fork.json" };
+  const service = createNestedCatalogService(backendSettings({ RPC_URL: endpoint, ...preset,
+    FUSION_DEPLOYMENT_FILE: file }), basePin, logger);
   const request: NestedCatalogRequest = { kind: "picker", factory: manifest.contracts.factory, draftKey: "fixture",
     selected: [child], search: "", composition: "all", offset: 0, limit: 1 };
 
@@ -103,9 +106,32 @@ test("a basket page logs why a basket's eligibility or the whole page couldn't b
     [{ level: "warn", event: "catalog.nested.failed", kind: "picker" }]);
   assert.match(JSON.stringify(lines[0].error), /could not coalesce error/);
 });
-test("fixture V6 preview admission requires funded round trip, owning factory and capacity before pagination", async () => {
-  const { manifest, provider, state, child, parent } = vaultFixture();
-  assert(manifest.executionVersion === 6);
+test("the nested catalog refuses a vault without the indexed policy, another factory and an RPC the deployment may not use", async (t) => {
+  const plain = vaultFixture(5).manifest, strategy = vaultFixture(6).manifest;
+  const directory = await mkdtemp(join(tmpdir(), "nested-catalog-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const file = join(directory, "deployment.json");
+  t.mock.method(globalThis, "fetch", () => assert.fail("no RPC request"));
+  const { logger, lines } = recordedLog();
+  const local = "http://127.0.0.1:1";
+  for (const [manifest, endpoint, factory] of [
+    [{ ...plain, routePolicyVersion: undefined, preview: undefined }, local, plain.contracts.factory],
+    [plain, local, addr(999)],
+    [plain, "https://mainnet.base.org", plain.contracts.factory],
+    [strategy, local, strategy.contracts.factory],
+  ] as const) {
+    await writeFile(file, JSON.stringify(manifest));
+    const service = createNestedCatalogService(backendSettings({ RPC_URL: endpoint, FUSION_DEPLOYMENT_FILE: file }), basePin, logger);
+    const request: NestedCatalogRequest = { kind: "markets", factory, draftKey: "fixture", selected: [], search: "",
+      composition: "all", offset: 0, limit: 1 };
+    assert.deepEqual(await service(request), { status: 503, body: { code: "UNAVAILABLE" } });
+  }
+  // A refusal before the first read logs nothing; a failed read would.
+  assert.deepEqual(lines, []);
+});
+for (const version of [5, 6] as const)
+test(`fixture V${version} preview admission requires funded round trip, owning factory and capacity before pagination`, async () => {
+  const { manifest, provider, state, child, parent } = vaultFixture(version);
   const snapshot = await createFusionReader(manifest,provider,{ pin: basePin, logger: silentLogger })(undefined,"metrics");
   assert.equal(snapshot.kind,"ok");
   const { rows, checkpoint } = snapshot.value;

@@ -6,7 +6,7 @@ import { z } from "zod";
 import artifact from "../../../../contracts/dist/FusionStrategyFactory.json" with { type: "json" };
 import { basePin } from "../../../helpers/backend-settings.mts";
 import { BASE_CLANKER_DEPLOYMENTS } from "../../../../packages/catalog-domain/src/clanker-deployments.ts";
-import { ALLOCATOR_ABI, INDEX_ERC20_ABI, STRATEGY_VAULT_ABI } from "../../../../packages/fusion-read/src/indexAbi.ts";
+import { ALLOCATOR_ABI, FEE_VAULT_ABI, FEE_VAULT_FACTORY_ABI, INDEX_ERC20_ABI, STRATEGY_VAULT_ABI } from "../../../../packages/fusion-read/src/indexAbi.ts";
 import { parseIndexDeployment } from "../../../../packages/fusion-read/src/indexDeployment.ts";
 import { testDouble } from "../../../helpers/test-double.cts";
 
@@ -35,7 +35,11 @@ function previewCode(version: Version): string {
 }
 
 const factoryAbi = new Interface(artifact.abi);
-const shareAbi = new Interface(STRATEGY_VAULT_ABI);
+// What each version offers, so a read or a launch that only the other version has fails the test.
+const versionAbis = {
+  5: { shareAbi: new Interface(FEE_VAULT_ABI), launchAbi: new Interface(FEE_VAULT_FACTORY_ABI) },
+  6: { shareAbi: new Interface(STRATEGY_VAULT_ABI), launchAbi: factoryAbi },
+};
 const executionAbi = new Interface([
   "function settlementToken() view returns(address)", "function verifier() view returns(address)",
   "function routePolicyVersion() view returns(uint256)", "function assetKind(address) view returns(uint8)",
@@ -52,6 +56,7 @@ const poolAbi = new Interface(["function slot0() view returns(uint160)", "functi
 
 /** An indexed deployment with an earlier version 5 factory, a leaf basket and a nested one, all read at one head. */
 export function vaultFixture(version: Version = 6) {
+  const { shareAbi, launchAbi } = versionAbis[version];
   const account = (i: number) => toBeHex(i, 20);
   const [factory, implementation, executor, preview, funder, verifier, child, parent, stock, pool, clanker, oldFactory, oldShare] =
     Array.from({ length: 13 }, (_, i) => account(100 + i));
@@ -116,6 +121,7 @@ export function vaultFixture(version: Version = 6) {
       if (parsed.name === "allowance" || parsed.name === "balanceOf") assert.equal(arg, funder);
       if (parsed.name === "allowance") assert.equal(String(parsed.args[1]).toLowerCase(), preview);
       if (parsed.name === "simulate") {
+        assert.equal(launchAbi.parseTransaction({ data: parsed.args[0] })?.name, "createPortfolio");
         state.probes++;
         return previewAbi.encodeFunctionResult("simulate", [factory, keccak256(parsed.args[0]), 100000n, 98000n * 10n ** 12n, 50000n, state.received]);
       }

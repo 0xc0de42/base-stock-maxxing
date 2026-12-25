@@ -1,4 +1,4 @@
-import { pinnedBlock, matchesForkInstance, isStrategyEndpoint } from "./indexedFork";
+import { acceptsEndpoint, pinnedBlock, matchesForkInstance } from "./indexedFork";
 import { err, hashSchema, none, ok, some, type ExecutionContext, type Option } from "@fusion/catalog-contracts";
 import { createProviderReader } from "../catalog/providers";
 import { ANVIL_CHAIN_ID, BASE_CHAIN_ID } from "../config/constants";
@@ -143,7 +143,7 @@ function configuredReader(
   if (
     !localRpc(endpoint) ||
     manifest.chainId !== ANVIL_CHAIN_ID ||
-    (primary?.executionVersion === 6 && !isStrategyEndpoint(endpoint, config))
+    (primary && !acceptsEndpoint(primary, endpoint, config))
   )
     return async () => err({ code: "UNSUPPORTED_DEPLOYMENT" });
   const images = createImageReader(

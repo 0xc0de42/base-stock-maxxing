@@ -1699,14 +1699,14 @@
     },
     {
       "file": "nested-catalog.test",
-      "name": "a basket page logs why a basket's eligibility or the whole page couldn't be read",
+      "name": "draft counts repeated underlying legs independently and enforces leaf depth and weights",
       "nesting": 0,
       "skip": false,
       "todo": false
     },
     {
       "file": "nested-catalog.test",
-      "name": "draft counts repeated underlying legs independently and enforces leaf depth and weights",
+      "name": "fixture V5 preview admission requires funded round trip, owning factory and capacity before pagination",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1734,7 +1734,28 @@
     },
     {
       "file": "nested-catalog.test",
+      "name": "the nested catalog refuses a vault without the indexed policy, another factory and an RPC the deployment may not use",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "nested-catalog.test",
       "name": "tracked shares determine reverse ownership and disappear at zero",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "nested-catalog.test",
+      "name": "V5 basket page logs why a basket's eligibility or the whole page couldn't be read",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "nested-catalog.test",
+      "name": "V6 basket page logs why a basket's eligibility or the whole page couldn't be read",
       "nesting": 0,
       "skip": false,
       "todo": false
