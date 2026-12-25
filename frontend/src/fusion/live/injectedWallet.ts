@@ -28,13 +28,16 @@ export function watchWallet(ethereum: InjectedProvider, events: WalletEvents): (
   return () => forEachEvent("removeListener");
 }
 
-/** Asks the wallet something at page start. Without a usable answer `use` has no effect, and the value stays unknown. */
+/**
+ * Asks the wallet something at page start. Without a usable answer `onAnswer` has no effect, and the value stays
+ * unknown.
+ */
 export function readWallet(
   ethereum: InjectedProvider,
   method: "eth_accounts" | "eth_chainId",
-  use: (value: unknown) => void,
+  onAnswer: (value: unknown) => void,
 ): void {
-  const read = async () => use(await ethereum.request({ method }));
+  const read = async () => onAnswer(await ethereum.request({ method }));
   read().catch((error: unknown) => logger.warn("wallet.read.failed", { method, error }));
 }
 

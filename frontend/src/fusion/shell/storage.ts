@@ -2,10 +2,10 @@
  * caller: what can't be read counts as not saved, and what can't be saved lasts for this visit. */
 import { none, some, type Option } from "@fusion/catalog-contracts";
 
-function withStorage<T>(use: (storage: Storage) => T): Option<T> {
+function withStorage<T>(access: (storage: Storage) => T): Option<T> {
   try {
     // Where storage is blocked, reading this property already throws.
-    return some(use(window.localStorage));
+    return some(access(window.localStorage));
     // expected: storage is optional, and the caller learns that it wasn't used.
   } catch {
     return none();
