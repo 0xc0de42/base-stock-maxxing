@@ -1,10 +1,20 @@
-import { Contract, Interface, ZeroAddress, type AbstractProvider, type Log, type TransactionReceipt } from "ethers";
+import { err, ok } from "@fusion/catalog-contracts";
+import {
+  Contract,
+  Interface,
+  ZeroAddress,
+  type AbstractProvider,
+  type Log,
+  type Result as EventArgs,
+  type TransactionReceipt,
+} from "ethers";
 import type { StrategyDeployment } from "../../../../packages/fusion-read/src/indexDeployment";
 import { ANVIL_CHAIN_ID } from "../../config/constants";
 import { ALLOCATOR_ABI, INDEX_ERC20_ABI, STRATEGY_FACTORY_ABI, STRATEGY_VAULT_ABI } from "../index/abi";
 import { strategyFeeQuote } from "../index/feePolicy";
 import type { IndexFeeQuote } from "../index/types";
-import { childCommitment, readStrategyAllocator, type StrategyReview } from "./strategyReview";
+import type { Checked } from "./receiptFailure";
+import { childCommitment, readStrategyAllocator, type StrategyAllocator, type StrategyReview } from "./strategyReview";
 import type { Address } from "./types";
 import { asAddress, hashValue, sameAddress } from "./units";
 
@@ -31,11 +41,12 @@ interface Context {
 type Purchase =
   { kind: "create"; weights: readonly bigint[]; limit: bigint } | { kind: "deposit" | "redeem"; limit: bigint };
 
-function event(receipt: TransactionReceipt, emitter: Address, abi: Interface, name: string) {
+function event(receipt: TransactionReceipt, emitter: Address, abi: Interface, name: string): Checked<EventArgs> {
   const topic = abi.getEvent(name)?.topicHash;
   const logs = receipt.logs.filter((log) => sameAddress(log.address, emitter) && log.topics[0] === topic);
-  if (logs.length !== 1) throw new Error("Expected a unique strategy " + name + " event.");
-  return abi.decodeEventLog(name, logs[0].data, logs[0].topics);
+  if (logs.length !== 1)
+    return err({ code: "EVENT_MISSING", message: "Expected a unique strategy " + name + " event." });
+  return ok(abi.decodeEventLog(name, logs[0].data, logs[0].topics));
 }
 
 function transferred(receipt: TransactionReceipt, token: Address, from: string, to: string): bigint {
@@ -62,12 +73,13 @@ async function delta(
 
 // The seed runner can include multiple disjoint vaults for one holder in a
 // block. Reconcile the entire holder balance and isolate this receipt by hash.
-async function holderChangeAtBlock(context: Context, holder: Address, usdc: Contract) {
+async function holderChangeAtBlock(context: Context, holder: Address, usdc: Contract): Promise<Checked<bigint>> {
   const { receipt, provider, manifest } = context;
   const block = receipt.blockNumber;
   const change = await delta(block, (tag) => usdc.balanceOf(holder, tag));
-  if (!context.seedBatch || manifest.chainId !== ANVIL_CHAIN_ID) return change;
+  if (!context.seedBatch || manifest.chainId !== ANVIL_CHAIN_ID) return ok(change);
   const topic = transfers.getEvent("Transfer")?.topicHash;
+  // defect: the interface at the top of this file declares the Transfer event
   if (!topic) throw new Error("Missing settlement transfer ABI.");
   const logs =
     context.seedBatch === true
@@ -76,7 +88,8 @@ async function holderChangeAtBlock(context: Context, holder: Address, usdc: Cont
   let total = 0n,
     own = 0n;
   for (const log of logs) {
-    if (log.blockHash !== receipt.blockHash || log.removed) throw new Error("Unstable seed block.");
+    if (log.blockHash !== receipt.blockHash || log.removed)
+      return err({ code: "BLOCK_CHANGED", message: "Unstable seed block." });
     const args = transfers.decodeEventLog("Transfer", log.data, log.topics);
     const value =
       (sameAddress(args.to, holder) ? BigInt(args.amount) : 0n) -
@@ -84,8 +97,8 @@ async function holderChangeAtBlock(context: Context, holder: Address, usdc: Cont
     total += value;
     if (log.transactionHash === receipt.hash) own += value;
   }
-  if (total !== change) throw new Error("Unexplained seed wallet balance change.");
-  return own;
+  if (total !== change) return err({ code: "DELIVERY_MISMATCH", message: "Unexplained seed wallet balance change." });
+  return ok(own);
 }
 
 async function checkEscrow(
@@ -94,7 +107,7 @@ async function checkEscrow(
   vault: Contract,
   fee: IndexFeeQuote,
   created: boolean,
-) {
+): Promise<Checked<void>> {
   const block = receipt.blockNumber,
     at = { blockTag: block },
     token = manifest.settlementToken;
@@ -121,30 +134,33 @@ async function checkEscrow(
     balance !== payable ||
     transferred(receipt, token, address, target) !== payable
   )
-    throw new Error("Strategy escrow funding mismatch.");
+    return err({ code: "DELIVERY_MISMATCH", message: "Strategy escrow funding mismatch." });
   // The creator and protocol can share a recipient, including after a recipient update.
   const claims = new Map<string, bigint>([[protocol, fee.protocol]]);
   claims.set(creator, (claims.get(creator) ?? 0n) + fee.creator);
   for (const [payee, amount] of claims) {
     if ((await delta(block, (tag) => escrow.owed(payee, token, tag), created)) !== amount)
-      throw new Error("Strategy fee claim mismatch.");
+      return err({ code: "DELIVERY_MISMATCH", message: "Strategy fee claim mismatch." });
   }
+  return ok(undefined);
 }
 
 async function checkCredits(
   { manifest, provider, receipt }: Context,
   address: Address,
-  binding: Awaited<ReturnType<typeof readStrategyAllocator>>,
+  binding: StrategyAllocator,
   fee: IndexFeeQuote,
   purchase: Purchase,
-) {
+): Promise<Checked<void>> {
   const { allocator, target, weights } = binding,
     block = receipt.blockNumber,
     at = { blockTag: block };
   const token = manifest.settlementToken,
     usdc = new Contract(token, INDEX_ERC20_ABI, provider);
   if (purchase.kind === "create") {
-    const configured = event(receipt, target, allocatorAbi, "Configured");
+    const configuration = event(receipt, target, allocatorAbi, "Configured");
+    if (configuration.kind === "error") return configuration;
+    const configured = configuration.value;
     const avantis = await allocator.avantis(at);
     if (
       !sameAddress(configured.vault, address) ||
@@ -156,9 +172,12 @@ async function checkCredits(
       weights[3] + weights[4] !== 0 ||
       weights.some((weight, i) => BigInt(weight) !== purchase.weights[i] || BigInt(weight) !== configured.weights[i])
     )
-      throw new Error("Strategy allocator does not match the signed weights or destinations.");
+      return err({
+        code: "ALLOCATOR_MISMATCH",
+        message: "Strategy allocator does not match the signed weights or destinations.",
+      });
   }
-  if (!fee.strategy) throw new Error("Missing strategy credits.");
+  if (!fee.strategy) return err({ code: "DELIVERY_MISMATCH", message: "Missing strategy credits." });
   const amounts = [fee.strategy.avantis, 0n, 0n];
   const total = amounts.reduce((sum, amount) => sum + amount, 0n);
   const [balance, idle] = await Promise.all([
@@ -170,7 +189,8 @@ async function checkCredits(
     transferred(receipt, token, address, target) !== total ||
     idle.some((value, i) => value !== amounts[i])
   )
-    throw new Error("Strategy allocator credit mismatch.");
+    return err({ code: "DELIVERY_MISMATCH", message: "Strategy allocator credit mismatch." });
+  return ok(undefined);
 }
 
 function checkFeeEvents(
@@ -179,9 +199,13 @@ function checkFeeEvents(
   holder: Address,
   deposit: boolean,
   fee: IndexFeeQuote,
-) {
-  const charged = event(receipt, address, vaultAbi, "FeeCharged");
-  const allocated = event(receipt, address, vaultAbi, "FeeAllocated");
+): Checked<void> {
+  const charge = event(receipt, address, vaultAbi, "FeeCharged");
+  if (charge.kind === "error") return charge;
+  const allocation = event(receipt, address, vaultAbi, "FeeAllocated");
+  if (allocation.kind === "error") return allocation;
+  const charged = charge.value,
+    allocated = allocation.value;
   if (
     !fee.strategy ||
     !sameAddress(charged.holder, holder) ||
@@ -202,7 +226,15 @@ function checkFeeEvents(
     allocated.reserved1 !== 0n ||
     allocated.reserved2 !== 0n
   )
-    throw new Error("Strategy fee allocation mismatch.");
+    return err({ code: "DELIVERY_MISMATCH", message: "Strategy fee allocation mismatch." });
+  return ok(undefined);
+}
+
+interface Backing {
+  childTotal: bigint;
+  settlementDelta: bigint;
+  children: string[];
+  vaults: Address[];
 }
 
 async function checkAssets(
@@ -213,7 +245,7 @@ async function checkAssets(
   assets: Address[],
   amounts: bigint[],
   nested: boolean,
-) {
+): Promise<Checked<Backing>> {
   const { manifest, provider, receipt } = context;
   const block = receipt.blockNumber,
     at = { blockTag: block },
@@ -227,7 +259,8 @@ async function checkAssets(
   for (const [i, asset] of assets.entries()) {
     const change = deposit ? amounts[i] : -amounts[i];
     const collateral = await delta(block, (tag) => vault.collateralBalance(asset, tag), purchase.kind === "create");
-    if (collateral !== change || (deposit && change === 0n)) throw new Error("Strategy collateral mismatch.");
+    if (collateral !== change || (deposit && change === 0n))
+      return err({ code: "DELIVERY_MISMATCH", message: "Strategy collateral mismatch." });
     if (sameAddress(asset, token)) {
       settlementDelta += change;
       continue;
@@ -237,7 +270,7 @@ async function checkAssets(
       delta(block, (tag) => underlying.balanceOf(address, tag)),
       registry.isVault(asset, at),
     ]);
-    if (balance !== change) throw new Error("Strategy underlying balance mismatch.");
+    if (balance !== change) return err({ code: "DELIVERY_MISMATCH", message: "Strategy underlying balance mismatch." });
     if (!child) continue;
     if (change === 0n) {
       if (
@@ -245,13 +278,13 @@ async function checkAssets(
           (log) => sameAddress(log.address, asset) && log.topics[0] === vaultAbi.getEvent("FeeAllocated")?.topicHash,
         )
       )
-        throw new Error("Skipped child charged a fee.");
+        return err({ code: "DELIVERY_MISMATCH", message: "Skipped child charged a fee." });
       continue;
     }
-    if (nested) throw new Error("Unexpected nested strategy depth.");
+    if (nested) return err({ code: "REGISTRATION_MISMATCH", message: "Unexpected nested strategy depth." });
     vaults.push(asset);
     const limit = deposit ? transferred(receipt, token, address, asset) : 1n;
-    const result = await checkStrategyFill(
+    const fill = await checkStrategyFill(
       context,
       asset,
       address,
@@ -260,10 +293,11 @@ async function checkAssets(
       undefined,
       true,
     );
-    childTotal += result.total;
-    children.push(result.commitment);
+    if (fill.kind === "error") return fill;
+    childTotal += fill.value.total;
+    children.push(fill.value.commitment);
   }
-  return { childTotal, settlementDelta, children, vaults };
+  return ok({ childTotal, settlementDelta, children, vaults });
 }
 
 /** Verify the parent and each direct leaf independently. A child emits the same fee and share events.
@@ -280,18 +314,20 @@ export async function checkStrategyFill(
   purchase: Purchase,
   review?: StrategyReview,
   nested = false,
-): Promise<{ total: bigint; commitment: string }> {
+): Promise<Checked<{ total: bigint; commitment: string }>> {
   const { manifest, provider, receipt } = context;
   const block = receipt.blockNumber,
     at = { blockTag: block },
     token = manifest.settlementToken;
   const created = purchase.kind === "create",
     deposit = purchase.kind !== "redeem";
-  const fill = event(receipt, address, vaultAbi, deposit ? "Deposited" : "Redeemed");
+  const delivery = event(receipt, address, vaultAbi, deposit ? "Deposited" : "Redeemed");
+  if (delivery.kind === "error") return delivery;
+  const fill = delivery.value;
   const vault = new Contract(address, STRATEGY_VAULT_ABI, provider);
   const registry = new Contract(manifest.contracts.factory, STRATEGY_FACTORY_ABI, provider);
   const usdc = new Contract(token, INDEX_ERC20_ABI, provider);
-  const [registered, owner, factory, executor, settlement, funded, closed, supply, assets, config, binding] =
+  const [registered, owner, factory, executor, settlement, funded, closed, supply, assets, config, allocator] =
     await Promise.all([
       registry.isVault(address, at),
       registry.vaultOf(address, at),
@@ -305,6 +341,8 @@ export async function checkStrategyFill(
       vault.fees(at),
       readStrategyAllocator(provider, manifest, address, vault, block),
     ]);
+  if (allocator.kind === "error") return allocator;
+  const binding = allocator.value;
   if (
     !registered ||
     !sameAddress(owner, address) ||
@@ -322,10 +360,13 @@ export async function checkStrategyFill(
     assets.length > 10 ||
     assets.length !== fill.amounts.length
   )
-    throw new Error("Strategy vault registration or delivery mismatch.");
-  const gross: bigint = event(receipt, address, vaultAbi, "FeeCharged").gross;
+    return err({ code: "REGISTRATION_MISMATCH", message: "Strategy vault registration or delivery mismatch." });
+  const charge = event(receipt, address, vaultAbi, "FeeCharged");
+  if (charge.kind === "error") return charge;
+  const gross: bigint = charge.value.gross;
   const fee = strategyFeeQuote(gross, deposit ? config.depositRate : config.withdrawalRate, binding.weights, closed);
-  checkFeeEvents(receipt, address, holder, deposit, fee);
+  const fees = checkFeeEvents(receipt, address, holder, deposit, fee);
+  if (fees.kind === "error") return fees;
   const net = gross - fee.total;
   const repriced = !context.seedBatch && !!review && gross !== review.gross;
   if (
@@ -342,7 +383,7 @@ export async function checkStrategyFill(
     transferred(receipt, token, address, holder) !== (deposit ? purchase.limit - gross : net) ||
     transferred(receipt, address, deposit ? ZeroAddress : holder, deposit ? holder : ZeroAddress) !== shares
   )
-    throw new Error("Strategy spend, refund or share delivery mismatch.");
+    return err({ code: "DELIVERY_MISMATCH", message: "Strategy spend, refund or share delivery mismatch." });
   const tokens: Address[] = Array.from(assets, asAddress);
   if (
     review &&
@@ -350,9 +391,9 @@ export async function checkStrategyFill(
       review.assetsHash !== hashValue([tokens.map((asset) => asset.toLowerCase()), fill.amounts]) ||
       binding.weights.some((weight, i) => weight !== review.weights[i]))
   )
-    throw new Error("The strategy receipt differs from the reviewed quote.");
+    return err({ code: "REVIEW_MISMATCH", message: "The strategy receipt differs from the reviewed quote." });
   const shareChange = deposit ? shares : -shares;
-  const [supplyChange, holderChange, cash, principalCash, funding, backing] = await Promise.all([
+  const [supplyChange, holderChange, cash, principalCash, funding, basket, escrow, credits] = await Promise.all([
     delta(block, (tag) => vault.totalSupply(tag), created),
     delta(block, (tag) => vault.balanceOf(holder, tag), created),
     delta(block, (tag) => vault.cashBalance(tag), created),
@@ -362,29 +403,44 @@ export async function checkStrategyFill(
     checkEscrow(context, address, vault, fee, created),
     checkCredits(context, address, binding, fee, purchase),
   ]);
+  if (basket.kind === "error") return basket;
+  if (escrow.kind === "error") return escrow;
+  if (credits.kind === "error") return credits;
+  const backing = basket.value;
+  const unmatched: Checked<never> = err({
+    code: "DELIVERY_MISMATCH",
+    message: "Strategy shares, basket cash or nested fees do not match the receipt.",
+  });
   if (
     supplyChange !== shareChange ||
     holderChange !== shareChange ||
     funding !== backing.settlementDelta + cash ||
     cash !== fee.accumulation + (deposit ? principalCash : -principalCash) ||
-    (review && !repriced && backing.childTotal !== review.childTotal) ||
-    (!nested && (await holderChangeAtBlock(context, holder, usdc)) !== (deposit ? -gross : net))
+    (review && !repriced && backing.childTotal !== review.childTotal)
   )
-    throw new Error("Strategy shares, basket cash or nested fees do not match the receipt.");
+    return unmatched;
+  if (!nested) {
+    const paid = await holderChangeAtBlock(context, holder, usdc);
+    if (paid.kind === "error") return paid;
+    if (paid.value !== (deposit ? -gross : net)) return unmatched;
+  }
   if (review?.settlement) {
     // Block deltas cannot isolate concurrent trades, even if their changes happen to cancel.
     const logs = await provider.getLogs({ address: backing.vaults, fromBlock: block, toBlock: block });
     if (!logs.length || logs.some((log) => log.transactionHash !== receipt.hash || log.blockHash !== receipt.blockHash))
-      throw Object.assign(
-        new Error("Unable to isolate this vault transaction in its block. Reconciliation required."),
-        { code: "INCOMPLETE_RECEIPT" },
-      );
+      return err({
+        code: "INCOMPLETE_RECEIPT",
+        message: "Unable to isolate this vault transaction in its block. Reconciliation required.",
+      });
   }
   // Child fees follow the child's cost, which checkAssets has verified against the child's own receipt.
   if (review?.settlement && !repriced && review.settlement.hash !== hashValue([principalCash, backing.children]))
-    throw new Error("Individual child vault terms or retained cash differ from the reviewed quote.");
-  return {
+    return err({
+      code: "REVIEW_MISMATCH",
+      message: "Individual child vault terms or retained cash differ from the reviewed quote.",
+    });
+  return ok({
     total: fee.total,
     commitment: childCommitment(address, shares, principalCash, fee, tokens, Array.from(fill.amounts)),
-  };
+  });
 }

@@ -15,6 +15,7 @@ import { repairApproval, stageRecoveryEnabled } from "./localApprovalRepair";
 import { locateReceipt, nonceGap, retryRead } from "./receiptLookup";
 import { publishLaunchEvidence, type LaunchEvidence } from "./launchReceipt";
 import { verifyOutcome, type MinedOutcome } from "./receiptChecks";
+import { receiptError } from "./receiptFailure";
 import { errorMessage, hashValue, sameAddress } from "./units";
 import type { Address, Progress } from "./types";
 
@@ -67,8 +68,15 @@ function activity(entry: Entry) {
   );
 }
 
+/** The steps of this module still report by throwing, so a refused receipt stops them here. */
+async function verifiedOutcome(...args: Parameters<typeof verifyOutcome>): Promise<MinedOutcome> {
+  const outcome = await verifyOutcome(...args);
+  if (outcome.kind === "error") throw receiptError(outcome.error);
+  return outcome.value;
+}
+
 async function settle(reader: Reader, entry: Entry, receipt: TransactionReceipt) {
-  const result = await retryRead(() => verifyOutcome(reader, entry, receipt));
+  const result = await retryRead(() => verifiedOutcome(reader, entry, receipt));
   if ((await retryRead(() => journalScope(reader, entry.account))) !== entry.scope)
     throw new Error("The deployment changed during confirmation.");
   appendHash(entry, receipt.hash);
@@ -167,7 +175,7 @@ export async function retryLaunch(
     if (restored && evidence) {
       // A persisted summary alone is insufficient evidence for a restored V6 launch.
       const receipt = await retryRead(() => locateReceipt(reader, entry));
-      const checked = receipt && receipt.hash === evidence.hash && (await verifyOutcome(reader, entry, receipt));
+      const checked = receipt && receipt.hash === evidence.hash && (await verifiedOutcome(reader, entry, receipt));
       if (!checked || !checked.evidence)
         throw new Error("Waiting for the verified launch receipt. Check again shortly.");
       return checked.evidence;

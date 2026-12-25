@@ -1,8 +1,10 @@
-import { Interface, keccak256, type TransactionReceipt } from "ethers";
+import { err, ok } from "@fusion/catalog-contracts";
+import { Interface, keccak256, type Result as EventArgs, type TransactionReceipt } from "ethers";
 import { FEE_VAULT_ABI, INDEX_VAULT_ABI, STRATEGY_FACTORY_ABI } from "../index/abi";
 import { ERC20_ABI } from "./abi";
 import type { Entry, Reader } from "./journal";
 import { checkIndexLaunchReceipt, type LaunchEvidence } from "./launchReceipt";
+import type { Checked } from "./receiptFailure";
 import { validNonce } from "./receiptLookup";
 import { checkStrategyFill } from "./strategyReceipt";
 import { verifyStrategyWiring } from "../../../../packages/fusion-read/src/strategyWiring";
@@ -17,24 +19,32 @@ const index = new Interface(INDEX_VAULT_ABI);
 const feeVault = new Interface(FEE_VAULT_ABI);
 const strategyFactory = new Interface(STRATEGY_FACTORY_ABI);
 
-function verifyFill(reader: Reader, entry: Entry, receipt: TransactionReceipt, data: string): void {
+function verifyFill(reader: Reader, entry: Entry, receipt: TransactionReceipt, data: string): Checked<void> {
   const { step, target, account } = entry;
-  const event = (abi: Interface, name: string) => {
+  const event = (abi: Interface, name: string): Checked<EventArgs> => {
     const topic = abi.getEvent(name)?.topicHash;
     const logs = receipt.logs.filter((l) => sameAddress(l.address, target) && l.topics[0] === topic);
-    if (logs.length !== 1) throw new Error("Receipt is missing a unique " + name + " event.");
-    return abi.decodeEventLog(name, logs[0].data, logs[0].topics);
+    if (logs.length !== 1)
+      return err({ code: "EVENT_MISSING", message: "Receipt is missing a unique " + name + " event." });
+    return ok(abi.decodeEventLog(name, logs[0].data, logs[0].topics));
   };
-  const requireMatch = (match: boolean) => {
-    if (!match) throw new Error("Transaction mined, but its receipt does not verify the reviewed delivery.");
-  };
+  const checkMatch = (match: boolean): Checked<void> =>
+    match
+      ? ok(undefined)
+      : err({
+          code: "DELIVERY_MISMATCH",
+          message: "Transaction mined, but its receipt does not verify the reviewed delivery.",
+        });
   switch (step) {
     case "approval":
     case "reset": {
       const [spender, amount] = erc20.decodeFunctionData("approve", data);
-      const fill = event(erc20, "Approval");
-      requireMatch(sameAddress(fill.owner, account) && sameAddress(fill.spender, spender) && fill.amount === amount);
-      return;
+      const approval = event(erc20, "Approval");
+      if (approval.kind === "error") return approval;
+      const fill = approval.value;
+      return checkMatch(
+        sameAddress(fill.owner, account) && sameAddress(fill.spender, spender) && fill.amount === amount,
+      );
     }
     case "deposit":
     case "redeem":
@@ -44,11 +54,16 @@ function verifyFill(reader: Reader, entry: Entry, receipt: TransactionReceipt, d
       const withFee = reader.manifest.executionVersion === 5;
       const abi = withFee ? feeVault : index;
       const call = abi.decodeFunctionData(deposit ? "depositQuote" : inKind ? step : "redeemQuote", data);
-      const fill = event(abi, deposit ? "Deposited" : "Redeemed");
-      requireMatch(sameAddress(fill.holder, account) && fill.shares === call[0]);
+      const delivery = event(abi, deposit ? "Deposited" : "Redeemed");
+      if (delivery.kind === "error") return delivery;
+      const fill = delivery.value;
+      const delivered = checkMatch(sameAddress(fill.holder, account) && fill.shares === call[0]);
+      if (delivered.kind === "error") return delivered;
       if (withFee) {
-        const fee = event(abi, "FeeCharged");
-        requireMatch(
+        const charge = event(abi, "FeeCharged");
+        if (charge.kind === "error") return charge;
+        const fee = charge.value;
+        const charged = checkMatch(
           !inKind &&
             sameAddress(fee.holder, account) &&
             fee.isDeposit === deposit &&
@@ -57,14 +72,14 @@ function verifyFill(reader: Reader, entry: Entry, receipt: TransactionReceipt, d
             fee.totalFee === fee.protocolFee + fee.creatorFee + fee.accumulationFee &&
             (deposit ? fee.gross === fill.spentQuote : fee.gross === fill.receivedQuote + fee.totalFee),
         );
+        if (charged.kind === "error") return charged;
       }
-      if (inKind) requireMatch(fill.receivedQuote === 0n && fill.amounts.length > 0);
-      else if (deposit) requireMatch(fill.spentQuote > 0n && fill.spentQuote <= call[1]);
-      else requireMatch(fill.receivedQuote >= call[1] && call[1] > 0n);
-      return;
+      if (inKind) return checkMatch(fill.receivedQuote === 0n && fill.amounts.length > 0);
+      if (deposit) return checkMatch(fill.spentQuote > 0n && fill.spentQuote <= call[1]);
+      return checkMatch(fill.receivedQuote >= call[1] && call[1] > 0n);
     }
     case "create":
-      throw new Error("A launch requires registration evidence.");
+      return err({ code: "REVIEW_MISMATCH", message: "A launch requires registration evidence." });
   }
 }
 
@@ -73,7 +88,12 @@ export interface MinedOutcome {
   block: BlockRef;
   evidence?: LaunchEvidence;
 }
-export async function verifyOutcome(reader: Reader, entry: Entry, receipt: TransactionReceipt): Promise<MinedOutcome> {
+/** A refused receipt is an error to handle. A failed RPC read rejects, so that the caller can retry it. */
+export async function verifyOutcome(
+  reader: Reader,
+  entry: Entry,
+  receipt: TransactionReceipt,
+): Promise<Checked<MinedOutcome>> {
   const { manifest, provider } = reader;
   const [tx, network] = await Promise.all([provider.getTransaction(receipt.hash), provider.getNetwork()]);
   if (
@@ -93,12 +113,15 @@ export async function verifyOutcome(reader: Reader, entry: Entry, receipt: Trans
     (entry.nonce !== undefined && tx.nonce !== entry.nonce) ||
     (receipt.status !== 0 && receipt.status !== 1)
   )
-    throw new Error("Waiting for matching transaction and receipt evidence.");
+    return err({
+      code: "WAITING_FOR_EVIDENCE",
+      message: "Waiting for matching transaction and receipt evidence.",
+    });
   let status: TransactionStatus = receipt.status === 1 ? "confirmed" : "reverted";
   let evidence: LaunchEvidence | undefined;
   if (!sameAddress(tx.to, entry.target) || tx.value !== entry.value || keccak256(tx.data) !== entry.dataHash) {
     if (entry.nonce === undefined || receipt.hash === entry.hashes[0])
-      throw new Error("The mined call differs from the reviewed transaction.");
+      return err({ code: "CALL_MISMATCH", message: "The mined call differs from the reviewed transaction." });
     status = sameAddress(tx.to, tx.from) && tx.data === "0x" && tx.value === 0n ? "cancelled" : "replaced";
   } else if (status === "confirmed") {
     if (manifest.executionVersion === 6) {
@@ -111,7 +134,7 @@ export async function verifyOutcome(reader: Reader, entry: Entry, receipt: Trans
         (await provider.getBlock(review.quoteBlock.number))?.hash !== review.quoteBlock.hash ||
         (await provider.getBlock(entry.block.number))?.hash !== entry.block.hash
       )
-        throw new Error("Missing or replaced strategy review block.");
+        return err({ code: "REVIEW_MISMATCH", message: "Missing or replaced strategy review block." });
       await verifyStrategyWiring(provider, manifest, receipt.blockNumber);
       if (entry.step === "create") {
         const [creation] = strategyFactory.decodeFunctionData("createPortfolio", tx.data);
@@ -120,7 +143,7 @@ export async function verifyOutcome(reader: Reader, entry: Entry, receipt: Trans
           creation.deadline !== BigInt(entry.expiresAt) ||
           creation.maxQuote !== review.maxUsdc
         )
-          throw new Error("Strategy launch intent mismatch.");
+          return err({ code: "CALL_MISMATCH", message: "Strategy launch intent mismatch." });
       } else if (entry.step === "deposit" || entry.step === "redeem") {
         const method = entry.step === "deposit" ? "depositQuote" : "redeemQuote";
         const args = feeVault.decodeFunctionData(method, tx.data);
@@ -129,8 +152,8 @@ export async function verifyOutcome(reader: Reader, entry: Entry, receipt: Trans
           args[2] !== BigInt(entry.expiresAt) ||
           (entry.step === "deposit" && args[1] !== review.maxUsdc)
         )
-          throw new Error("The strategy trade does not match the reviewed limits.");
-        await checkStrategyFill(
+          return err({ code: "CALL_MISMATCH", message: "The strategy trade does not match the reviewed limits." });
+        const fill = await checkStrategyFill(
           { manifest, provider, receipt },
           entry.target,
           entry.account,
@@ -138,20 +161,21 @@ export async function verifyOutcome(reader: Reader, entry: Entry, receipt: Trans
           { kind: entry.step, limit: args[1] },
           review,
         );
+        if (fill.kind === "error") return fill;
       } else if (
         entry.step !== "approval" ||
         review.kind === "redeem" ||
         !sameAddress(entry.target, manifest.settlementToken) ||
         erc20.encodeFunctionData("approve", [review.target, review.maxUsdc]) !== tx.data
       ) {
-        throw new Error("Strategy approval does not match the reviewed purchase.");
+        return err({ code: "CALL_MISMATCH", message: "Strategy approval does not match the reviewed purchase." });
       }
     }
     if (entry.step === "create") {
-      if (!entry.launch) throw new Error("Missing reviewed launch identity.");
+      if (!entry.launch) return err({ code: "REVIEW_MISMATCH", message: "Missing reviewed launch identity." });
       // The exact calldata hash above commits the reviewed basket, routes, seed and
       // creator minimum. Decode those same terms on first submission and after reload.
-      evidence = await checkIndexLaunchReceipt(
+      const launch = await checkIndexLaunchReceipt(
         { manifest, provider },
         receipt,
         entry.account,
@@ -159,19 +183,26 @@ export async function verifyOutcome(reader: Reader, entry: Entry, receipt: Trans
         tx,
         entry.strategy,
       );
+      if (launch.kind === "error") return launch;
+      evidence = launch.value;
       if (!sameAddress(evidence.share, entry.launch.share) || !sameAddress(evidence.vault, entry.launch.vault))
-        throw new Error("The registered launch differs from the reviewed prediction.");
-    } else if (manifest.executionVersion !== 6 || entry.step === "approval")
-      verifyFill(reader, entry, receipt, tx.data);
+        return err({
+          code: "REVIEW_MISMATCH",
+          message: "The registered launch differs from the reviewed prediction.",
+        });
+    } else if (manifest.executionVersion !== 6 || entry.step === "approval") {
+      const fill = verifyFill(reader, entry, receipt, tx.data);
+      if (fill.kind === "error") return fill;
+    }
   }
   const canonical = evidence?.block ?? (await provider.getBlock(receipt.blockNumber));
   if (!canonical?.hash || canonical.hash !== receipt.blockHash || canonical.number !== receipt.blockNumber)
-    throw new Error("Waiting for the canonical transaction block.");
+    return err({ code: "WAITING_FOR_EVIDENCE", message: "Waiting for the canonical transaction block." });
   // Immediate receipts skip pending nonce discovery. Save the verified nonce with the block for reorg recovery.
   entry.nonce = tx.nonce;
-  return {
+  return ok({
     status,
     block: { number: canonical.number, timestamp: canonical.timestamp, hash: canonical.hash },
     evidence,
-  };
+  });
 }

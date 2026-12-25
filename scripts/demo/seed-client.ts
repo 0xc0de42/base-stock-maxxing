@@ -9,6 +9,7 @@ import { IndexClient } from "../../frontend/src/fusion/index/client";
 import { IndexReadCache } from "../../frontend/src/fusion/index/readCache";
 import type { IndexMarket, IndexRoute, IndexQuote } from "../../frontend/src/fusion/index/types";
 import { checkIndexLaunchReceipt } from "../../frontend/src/fusion/live/indexReceipt";
+import { receiptError } from "../../frontend/src/fusion/live/receiptFailure";
 import { checkStrategyFill } from "../../frontend/src/fusion/live/strategyReceipt";
 import { strategyReview, validWeights } from "../../frontend/src/fusion/live/strategyReview";
 import { asAddress, sameAddress } from "../../frontend/src/fusion/live/units";
@@ -155,11 +156,13 @@ export async function verifySeedReceipt(client: IndexClient, receipt: Transactio
       tx.hash !== receipt.hash || tx.data !== data || !sameAddress(tx.from, account) || !sameAddress(tx.to, strategy.target))
     throw new Error("Seed transaction differs from the canonical reviewed call.");
   if (strategy.kind === "create") {
-    await checkIndexLaunchReceipt({ provider, manifest, seedBatch: batch?.transfers ?? true }, receipt, account, address, tx, strategy);
+    const launch = await checkIndexLaunchReceipt({ provider, manifest, seedBatch: batch?.transfers ?? true }, receipt, account, address, tx, strategy);
+    if (launch.kind === "error") throw receiptError(launch.error);
   } else {
     if (!sameAddress(address, strategy.target)) throw new Error("Seed vault mismatch.");
     const method = strategy.kind === "deposit" ? "depositQuote" : "redeemQuote";
     const [shares, limit] = vault.decodeFunctionData(method, data);
-    await checkStrategyFill({ manifest, provider, receipt, seedBatch: batch?.transfers ?? true }, address, account, shares, { kind: strategy.kind, limit }, strategy);
+    const fill = await checkStrategyFill({ manifest, provider, receipt, seedBatch: batch?.transfers ?? true }, address, account, shares, { kind: strategy.kind, limit }, strategy);
+    if (fill.kind === "error") throw receiptError(fill.error);
   }
 }

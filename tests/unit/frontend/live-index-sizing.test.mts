@@ -4,7 +4,7 @@ import { nestedActionSchema } from "@fusion/catalog-contracts";
 import { BASE_POOL_MANAGER } from "../../../frontend/src/fusion/live/valuation.ts";
 import { muiHoldings, muiLaunch } from "../../fixtures/frontend/mui.mts";
 import { Interface, ZeroAddress, keccak256, toBeHex, toQuantity, type JsonRpcProvider, type JsonRpcSigner, type Signer, type TransactionReceipt } from "ethers";
-import { SeedClient } from "../../../scripts/demo/seed-client.ts";
+import { SeedClient, seedEvidence, verifySeedReceipt } from "../../../scripts/demo/seed-client.ts";
 import { testDouble } from "../../helpers/test-double.cts";
 import { FEE_VAULT_ABI, FEE_VAULT_FACTORY_ABI, STRATEGY_VAULT_ABI, STRATEGY_FACTORY_ABI,
   ALLOCATOR_ABI, INDEX_ERC20_ABI } from "../../../frontend/src/fusion/index/abi.ts";
@@ -12,6 +12,7 @@ import { IndexClient, quoteFingerprint, strategyCreationMatches } from "../../..
 import { checkStrategyLiquidity } from "../../../frontend/src/fusion/index/strategyLiquidity.ts";
 import { asAddress, hashValue } from "../../../frontend/src/fusion/live/units.ts";
 import { strategyFeeQuote } from "../../../frontend/src/fusion/index/feePolicy.ts";
+import type { Checked } from "../../../frontend/src/fusion/live/receiptFailure.ts";
 import { checkStrategyFill } from "../../../frontend/src/fusion/live/strategyReceipt.ts";
 import { vaultFeeInput, VAULT_FEE_DEFAULTS } from "../../../frontend/src/fusion/index/vaultFees.ts";
 import { checkIndexLaunchReceipt } from "../../../frontend/src/fusion/live/indexReceipt.ts";
@@ -555,6 +556,12 @@ test("a rejected V6 prompt releases the review and a lost approval response bloc
   assert.equal(sends, 2);
 });
 
+/** What a receipt check answered: "accepted", or the code and the message of its refusal. */
+async function answer(check: Promise<Checked<unknown>>): Promise<string> {
+  const checked = await check;
+  return checked.kind === "ok" ? "accepted" : checked.error.code + ": " + checked.error.message;
+}
+
 /** A mined launch that cost `gross`, whatever its quote said. The quote itself costs 4.9 USDC.
  * A multiple of 2,000 keeps every fee share whole. */
 async function minedLaunch(gross = 4_900_000n) {
@@ -616,51 +623,73 @@ async function minedLaunch(gross = 4_900_000n) {
   const check = (events = logs, review = strategyReview(q), seedBatch?: true) => checkIndexLaunchReceipt(
     { provider: client.provider, manifest: client.manifest, seedBatch },
     testDouble<TransactionReceipt>({ ...tx, status: 1, logs: events }), account, vault, undefined, review);
-  return { client, q, vault, escrow, mined, log, logs, own, balances, state, check };
+  return { client, q, vault, escrow, mined, tx, log, logs, own, balances, state, check };
 }
+
+test("a seed run stops at a refused receipt, and an incomplete one keeps the code that its journal records", async () => {
+  const { client, q, mined, tx, logs, own } = await minedLaunch();
+  const verify = (events = logs) => verifySeedReceipt(client, testDouble<TransactionReceipt>({ ...tx, status: 1, logs: events }), seedEvidence(q), {
+    parent: testDouble(block), mined: testDouble(mined), tx: testDouble(tx),
+    transfers: async usdc => logs.filter(row => row.address === usdc).map(row => testDouble({ ...row, ...own })),
+  });
+  await verify();
+  await assert.rejects(verify(logs.slice(0, -1)), (error: unknown) => {
+    assert(error instanceof Error);
+    assert.equal(error.message, "Strategy spend, refund or share delivery mismatch.");
+    return !("code" in error);
+  });
+  client.provider.getLogs = async () => [];
+  await assert.rejects(verify(), { code: "INCOMPLETE_RECEIPT", message: /Reconciliation required/ });
+});
 
 test("V6 creation receipts verify the exact emitters, refund, backing, escrow and allocator credits at the mined block", async () => {
   const { client, q, vault, escrow, mined, log, logs, own, balances, state, check } = await minedLaunch();
-  assert.equal((await check()).vault, vault);
+  const launched = await check();
+  assert.equal(launched.kind === "ok" && launched.value.vault, vault);
   client.provider.getLogs = async () => [testDouble(own), testDouble({ ...own, transactionHash: keccak256("0xabab") })];
-  await assert.rejects(check(), { code: "INCOMPLETE_RECEIPT" });
+  assert.match(await answer(check()), /^INCOMPLETE_RECEIPT: Unable to isolate this vault transaction/);
   client.provider.getLogs = async () => [testDouble(own)];
-  await assert.rejects(check(logs, { ...strategyReview(q), settlement: { version: 1, hash: keccak256("0xabcd") } }),
-    /Individual child/);
-  await assert.rejects(check(logs.filter(row => row !== logs[6])), /unique strategy FeeAllocated/);
-  await assert.rejects(check(logs.filter(row => row !== logs[1])), /unique strategy Configured/);
-  await assert.rejects(check(logs.slice(0, -1)), /refund/);
+  assert.match(await answer(check(logs, { ...strategyReview(q), settlement: { version: 1, hash: keccak256("0xabcd") } })),
+    /^REVIEW_MISMATCH: Individual child/);
+  assert.match(await answer(check(logs.filter(row => row !== logs[6]))), /^EVENT_MISSING: .*unique strategy FeeAllocated/);
+  assert.match(await answer(check(logs.filter(row => row !== logs[1]))), /^EVENT_MISSING: .*unique strategy Configured/);
+  assert.match(await answer(check(logs.slice(0, -1))), /^DELIVERY_MISMATCH: .*refund/);
   const combined = log(vault, v6Vault, "FeeCharged", [account, true, 4_900_000n, 98_000n, 24_500n, 44_100n, 29_400n]);
-  await assert.rejects(check(logs.map(row => row === logs[4] ? combined : row)), /fee allocation/);
+  assert.match(await answer(check(logs.map(row => row === logs[4] ? combined : row))), /^DELIVERY_MISMATCH: .*fee allocation/);
   state.stored = [4000, 5000, 1000, 0, 0];
-  await assert.rejects(check(), /fee allocation/);
+  assert.match(await answer(check()), /^DELIVERY_MISMATCH: .*fee allocation/);
+  state.stored = [4000, 5000, 999, 0, 0];
+  assert.equal(await answer(check()), "ALLOCATOR_MISMATCH: Vault allocator configuration mismatch.");
   state.stored = [...weights];
   state.idle = [11_025n, 14_700n, 11_025n];
-  await assert.rejects(check(), /allocator credit/);
+  assert.match(await answer(check()), /^DELIVERY_MISMATCH: .*allocator credit/);
   state.idle = [36_750n, 0n, 0n];
   balances.set(escrow, 31_849n);
-  await assert.rejects(check(), /escrow funding/);
+  assert.match(await answer(check()), /^DELIVERY_MISMATCH: .*escrow funding/);
   balances.set(escrow, 31_850n);
   client.provider.getBlock = async () => testDouble({ ...mined, hash: block.hash });
-  await assert.rejects(check(), /receipt block changed/);
+  assert.match(await answer(check()), /^BLOCK_CHANGED: .*receipt block changed/);
+  client.provider.getBlock = async () => { throw new Error("RPC unavailable"); };
+  await assert.rejects(check(), /RPC unavailable/, "a failed read stays a rejection, so that the caller can retry it");
 });
 
 test("a page launch may cost anything up to the signed limit, while its basket, weights, fees and refund stay exact", async () => {
   // Cheaper, dearer, and past the 1% headroom that only the quote needs.
   for (const gross of [4_898_000n, 4_902_000n, 4_990_000n]) {
     const launch = await minedLaunch(gross);
-    assert.equal((await launch.check()).vault, launch.vault);
+    const launched = await launch.check();
+    assert.equal(launched.kind === "ok" && launched.value.vault, launch.vault);
     const review = strategyReview(launch.q);
-    await assert.rejects(launch.check(launch.logs, { ...review, assetsHash: keccak256("0xabcd") }), /differs from the reviewed quote/);
-    await assert.rejects(launch.check(launch.logs, { ...review, weights: [4000, 5000, 1000, 0, 0] }), /differs from the reviewed quote/);
-    await assert.rejects(launch.check(launch.logs.slice(0, -1)), /refund/);
+    assert.match(await answer(launch.check(launch.logs, { ...review, assetsHash: keccak256("0xabcd") })), /^REVIEW_MISMATCH: .*differs from the reviewed quote/);
+    assert.match(await answer(launch.check(launch.logs, { ...review, weights: [4000, 5000, 1000, 0, 0] })), /^REVIEW_MISMATCH: .*differs from the reviewed quote/);
+    assert.match(await answer(launch.check(launch.logs.slice(0, -1))), /^DELIVERY_MISMATCH: .*refund/);
     launch.client.provider.getLogs = async () => [testDouble(launch.own), testDouble({ ...launch.own, transactionHash: keccak256("0xabab") })];
-    await assert.rejects(launch.check(), { code: "INCOMPLETE_RECEIPT" });
+    assert.match(await answer(launch.check()), /^INCOMPLETE_RECEIPT: /);
   }
   // Seed batches hold the quoted time, so a moved cost there is a defect.
   const seeded = await minedLaunch(4_902_000n);
-  await assert.rejects(seeded.check(seeded.logs, strategyReview(seeded.q), true), /differs from the reviewed quote/);
-  await assert.rejects(minedLaunch(5_002_000n).then(launch => launch.check()), /funding mismatch/);
+  assert.match(await answer(seeded.check(seeded.logs, strategyReview(seeded.q), true)), /^REVIEW_MISMATCH: .*differs from the reviewed quote/);
+  assert.match(await answer(minedLaunch(5_002_000n).then(launch => launch.check())), /^DELIVERY_MISMATCH: .*funding mismatch/);
 });
 
 /** A mined buy or sale of one share in an existing vault that settled at `gross`, whatever its quote said.
@@ -725,24 +754,25 @@ test("a buy or sale may settle anywhere inside the signed limit, while its share
   for (const kind of ["deposit", "redeem"] as const) {
     for (const gross of [1_000_000n, 998_000n, 1_004_000n]) {
       const trade = minedTrade(kind, gross);
-      assert.equal((await trade.check()).total, trade.fee.total);
-      await assert.rejects(trade.check({ ...trade.review, assetsHash: keccak256("0xabcd") }), /differs from the reviewed quote/);
-      await assert.rejects(trade.check({ ...trade.review, weights: [4000, 5000, 1000, 0, 0] }), /differs from the reviewed quote/);
-      await assert.rejects(trade.check(trade.review, trade.logs, trade.shares + 1n), /delivery mismatch/);
-      await assert.rejects(trade.check(trade.review, trade.logs.slice(0, -1)), /share delivery mismatch/);
+      const settled = await trade.check();
+      assert.equal(settled.kind === "ok" && settled.value.total, trade.fee.total);
+      assert.match(await answer(trade.check({ ...trade.review, assetsHash: keccak256("0xabcd") })), /^REVIEW_MISMATCH: .*differs from the reviewed quote/);
+      assert.match(await answer(trade.check({ ...trade.review, weights: [4000, 5000, 1000, 0, 0] })), /^REVIEW_MISMATCH: .*differs from the reviewed quote/);
+      assert.match(await answer(trade.check(trade.review, trade.logs, trade.shares + 1n)), /^REGISTRATION_MISMATCH: .*delivery mismatch/);
+      assert.match(await answer(trade.check(trade.review, trade.logs.slice(0, -1))), /^DELIVERY_MISMATCH: .*share delivery mismatch/);
       trade.changes.set(account, 0n);
-      await assert.rejects(trade.check(), /do not match the receipt/);
+      assert.match(await answer(trade.check()), /^DELIVERY_MISMATCH: .*do not match the receipt/);
       const mixed = minedTrade(kind, gross);
       mixed.client.provider.getLogs = async () => [testDouble({ transactionHash: keccak256("0xabab"), blockHash: mixed.mined.hash })];
-      await assert.rejects(mixed.check(), { code: "INCOMPLETE_RECEIPT" });
+      assert.match(await answer(mixed.check()), /^INCOMPLETE_RECEIPT: /);
     }
     // One step past the limit: dearer than the buyer allowed, or less than the seller accepted.
-    await assert.rejects(minedTrade(kind, kind === "deposit" ? 1_012_000n : 988_000n).check(), /spend, refund or share delivery mismatch/);
+    assert.match(await answer(minedTrade(kind, kind === "deposit" ? 1_012_000n : 988_000n).check()), /^DELIVERY_MISMATCH: .*spend, refund or share delivery mismatch/);
   }
   // The same price still has to match every quoted term.
   const exact = minedTrade("deposit", 1_000_000n);
-  await assert.rejects(exact.check({ ...exact.review, feesHash: keccak256("0xabcd") }), /differs from the reviewed quote/);
-  await assert.rejects(exact.check({ ...exact.review, settlement: { version: 1, hash: keccak256("0xabcd") } }), /Individual child/);
+  assert.match(await answer(exact.check({ ...exact.review, feesHash: keccak256("0xabcd") })), /^REVIEW_MISMATCH: .*differs from the reviewed quote/);
+  assert.match(await answer(exact.check({ ...exact.review, settlement: { version: 1, hash: keccak256("0xabcd") } })), /^REVIEW_MISMATCH: Individual child/);
 });
 
 test("funded creation uses exact-output pricing without the round-trip preview and rejects edited authorizations", async () => {

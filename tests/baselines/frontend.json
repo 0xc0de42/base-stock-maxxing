@@ -49,6 +49,7 @@
     "preview-runtime.test",
     "public-config.test",
     "public-env.test",
+    "receipt-checks.test",
     "saved-settings.test",
     "server-request-body.test",
     "service-routes.test",
@@ -1288,6 +1289,13 @@
     },
     {
       "file": "live-index-sizing.test",
+      "name": "a seed run stops at a refused receipt, and an incomplete one keeps the code that its journal records",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index-sizing.test",
       "name": "creation cannot loosen the cap or reduce the allowance to fit the basket",
       "nesting": 0,
       "skip": false,
@@ -1583,6 +1591,13 @@
     {
       "file": "live-recovery.test",
       "name": "a normal retry reconciles a mined approval despite a temporary receipt outage",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-recovery.test",
+      "name": "a refused receipt keeps its message, leaves the step unresolved and never leads to another signature",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -2087,6 +2102,34 @@
     {
       "file": "public-env.test",
       "name": "only the configured origin may recover a stage approval",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "receipt-checks.test",
+      "name": "a failed read during a receipt check rejects with its own error, so that the caller can retry it",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "receipt-checks.test",
+      "name": "a receipt that matches the review confirms the step and records its nonce",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "receipt-checks.test",
+      "name": "a refusal that is thrown keeps its message, and only an incomplete receipt carries its code",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "receipt-checks.test",
+      "name": "each refused receipt answers with a stable code and the visitor's message, and records no nonce",
       "nesting": 0,
       "skip": false,
       "todo": false

@@ -373,6 +373,28 @@ test("an unrelated pending creation never becomes a status retry or a success fo
   assert.equal(state.sends, 2);
 });
 
+test("a refused receipt keeps its message, leaves the step unresolved and never leads to another signature", async () => {
+  const wrongAmount = [{ address: token, ...erc.encodeEventLog("Approval", [account, factory, 49n]) }];
+  for (const [logs, reason] of [
+    [wrongAmount, "Transaction mined, but its receipt does not verify the reviewed delivery."],
+    [[], "Receipt is missing a unique Approval event."],
+  ] as const) {
+    const { state, submit, history } = harness(approve, [...logs]);
+    await assert.rejects(submit(), { message: `${reason} Tracking continues. Check ${transactionHash} before retrying.` });
+    await assert.rejects(submit(), { message: reason });
+    await assert.rejects(submit({ ...approve, review: id("fresh review") }), { message: reason });
+    assert.equal(state.sends, 1);
+    assert.equal((await history())[0].status, "pending");
+  }
+
+  const { reader, state, launch, history } = depositLaunch({ minted: 1n });
+  const pending: unknown = await launch().catch((error: unknown) => error);
+  assert.ok(pending instanceof PendingLaunch);
+  await assert.rejects(retryLaunch(reader, account, pending), { message: "Index launch funding mismatch." });
+  assert.equal(state.sends, 1);
+  assert.equal((await history())[0].status, "pending");
+});
+
 test("the creation lock covers pre-sign funding and a failed preparation makes no reservation", async () => {
   const { reader, review, signer, state, history, launch } = depositLaunch();
   const attempt = trackedOutcome(reader, review, signer, () => {}, undefined, undefined, undefined, async () => {

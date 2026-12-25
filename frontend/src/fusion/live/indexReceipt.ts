@@ -1,9 +1,11 @@
+import { err, ok } from "@fusion/catalog-contracts";
 import type { SeedBatch } from "./strategyReceipt";
 import {
   Contract,
   Interface,
   ZeroAddress,
   type AbstractProvider,
+  type Result as EventArgs,
   type TransactionReceipt,
   type TransactionResponse,
 } from "ethers";
@@ -22,6 +24,7 @@ import type { StrategyReview } from "./strategyReview";
 import { decodeExecutionRoute } from "./executionRoutes";
 import { asAddress, hashValue, sameAddress } from "./units";
 import type { LaunchEvidence } from "./launchReceipt";
+import type { Checked } from "./receiptFailure";
 import type { Address } from "./types";
 
 const registry = new Interface(INDEX_FACTORY_ABI);
@@ -40,7 +43,7 @@ export async function checkIndexLaunchReceipt(
   predictedVault: Address,
   supplied?: TransactionResponse,
   review?: StrategyReview,
-): Promise<LaunchEvidence> {
+): Promise<Checked<LaunchEvidence>> {
   const { provider, manifest } = reader,
     { factory } = manifest.contracts;
   const withFee = manifest.executionVersion !== 2;
@@ -63,24 +66,34 @@ export async function checkIndexLaunchReceipt(
     tx.chainId !== BigInt(manifest.chainId) ||
     tx.value !== 0n
   )
-    throw new Error("Index launch transaction identity mismatch.");
+    return err({ code: "CALL_MISMATCH", message: "Index launch transaction identity mismatch." });
   const call = registryAbi.parseTransaction({ data: tx.data });
-  if (call?.name !== "createPortfolio") throw new Error("Expected an index portfolio creation.");
+  if (call?.name !== "createPortfolio")
+    return err({ code: "CALL_MISMATCH", message: "Expected an index portfolio creation." });
   const config = call.args[0];
-  const unique = (abi: Interface, name: string, address: Address) => {
+  const unique = (abi: Interface, name: string, address: Address): Checked<EventArgs> => {
     const topic = abi.getEvent(name)?.topicHash;
     const matches = receipt.logs.filter((l) => sameAddress(l.address, address) && l.topics[0] === topic);
-    if (matches.length !== 1) throw new Error("A unique index launch event is required.");
-    return abi.decodeEventLog(name, matches[0].data, matches[0].topics);
+    if (matches.length !== 1)
+      return err({ code: "EVENT_MISSING", message: "A unique index launch event is required." });
+    return ok(abi.decodeEventLog(name, matches[0].data, matches[0].topics));
   };
-  const created = unique(registryAbi, "PortfolioCreated", factory);
+  const creation = unique(registryAbi, "PortfolioCreated", factory);
+  if (creation.kind === "error") return creation;
+  const created = creation.value;
   // A later transfer in this block can change balanceOf. The vault's own mint
   // event identifies exactly how many shares the creator received at launch.
-  const mint = unique(shareToken, "Transfer", predictedVault);
+  const minting = unique(shareToken, "Transfer", predictedVault);
+  if (minting.kind === "error") return minting;
+  const mint = minting.value;
   if (mint.from !== ZeroAddress || !sameAddress(mint.to, account) || mint.amount !== created.shares)
-    throw new Error("Index launch funding mismatch.");
-  const deposited = unique(vaultAbi, "Deposited", predictedVault);
-  const fee = withFee ? unique(vaultAbi, "FeeCharged", predictedVault) : undefined;
+    return err({ code: "DELIVERY_MISMATCH", message: "Index launch funding mismatch." });
+  const funding = unique(vaultAbi, "Deposited", predictedVault);
+  if (funding.kind === "error") return funding;
+  const deposited = funding.value;
+  const charge = withFee ? unique(vaultAbi, "FeeCharged", predictedVault) : ok(undefined);
+  if (charge.kind === "error") return charge;
+  const fee = charge.value;
   if (fee && manifest.executionVersion === 5) {
     const expected = vaultFeeQuote(created.spent, config.fees.depositRate, config.fees.accumulationBps);
     if (
@@ -92,7 +105,7 @@ export async function checkIndexLaunchReceipt(
       fee.creatorFee !== expected.creator ||
       fee.accumulationFee !== expected.accumulation
     )
-      throw new Error("Vault launch fee mismatch.");
+      return err({ code: "DELIVERY_MISMATCH", message: "Vault launch fee mismatch." });
   }
   if (
     !sameAddress(created.creator, account) ||
@@ -106,7 +119,7 @@ export async function checkIndexLaunchReceipt(
     deposited.spentQuote !== created.spent ||
     hashValue(deposited.amounts) !== hashValue(config.amounts)
   )
-    throw new Error("Index launch funding mismatch.");
+    return err({ code: "DELIVERY_MISMATCH", message: "Index launch funding mismatch." });
   const f = new Contract(factory, registryAbi, provider);
   const v = new Contract(predictedVault, vaultAbi, provider);
   const [predicted, registered, owner, creator, parent, quote, executor, assets] = await Promise.all([
@@ -131,7 +144,7 @@ export async function checkIndexLaunchReceipt(
     assets.length > 10 ||
     hashValue(assets) !== hashValue(config.assets)
   )
-    throw new Error("Index registration mismatch.");
+    return err({ code: "REGISTRATION_MISMATCH", message: "Index registration mismatch." });
   if (withFee) {
     const stored = await v.fees(at);
     if (
@@ -139,11 +152,11 @@ export async function checkIndexLaunchReceipt(
       stored.withdrawalRate !== config.fees.withdrawalRate ||
       stored.accumulationBps !== config.fees.accumulationBps
     )
-      throw new Error("Vault launch fee policy changed.");
+      return err({ code: "REGISTRATION_MISMATCH", message: "Vault launch fee policy changed." });
     if (manifest.executionVersion === 6) {
       if (strategyRegistry.encodeFunctionData("createPortfolio", call.args) !== tx.data)
-        throw new Error("Invalid strategy launch calldata.");
-      await checkStrategyFill(
+        return err({ code: "CALL_MISMATCH", message: "Invalid strategy launch calldata." });
+      const fill = await checkStrategyFill(
         { provider, manifest, receipt, seedBatch: reader.seedBatch },
         predictedVault,
         account,
@@ -151,18 +164,19 @@ export async function checkIndexLaunchReceipt(
         { kind: "create", weights: call.args[1], limit: config.maxQuote },
         review,
       );
+      if (fill.kind === "error") return fill;
     }
   } else {
     const routes = await Promise.all(
       Array.from(assets, async (asset) => decodeExecutionRoute(await v.executionRoute(asset, at))),
     );
     if (routes.some((route, i) => hashValue(route) !== hashValue(decodeExecutionRoute(config.routes[i]))))
-      throw new Error("Index launch routes changed.");
+      return err({ code: "REGISTRATION_MISMATCH", message: "Index launch routes changed." });
   }
   const block = await provider.getBlock(receipt.blockNumber);
   if (!block?.hash || block.hash !== receipt.blockHash || block.number !== receipt.blockNumber)
-    throw new Error("Index launch receipt block changed.");
-  return {
+    return err({ code: "BLOCK_CHANGED", message: "Index launch receipt block changed." });
+  return ok({
     issuanceModel: "deposit",
     vault: asAddress(predictedVault),
     share: asAddress(predictedVault),
@@ -171,5 +185,5 @@ export async function checkIndexLaunchReceipt(
     chainId: manifest.chainId,
     hash: receipt.hash,
     block: { number: receipt.blockNumber, hash: block.hash, timestamp: block.timestamp },
-  };
+  });
 }

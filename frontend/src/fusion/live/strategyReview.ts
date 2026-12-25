@@ -1,8 +1,10 @@
+import { err, ok } from "@fusion/catalog-contracts";
 import { Contract, ZeroAddress, type AbstractProvider } from "ethers";
 import type { StrategyDeployment } from "../../../../packages/fusion-read/src/indexDeployment";
 import { ALLOCATOR_ABI } from "../index/abi";
 import { strategyFeeQuote } from "../index/feePolicy";
 import type { IndexFeeQuote, IndexQuote, StrategyWeights } from "../index/types";
+import { receiptError, type Checked } from "./receiptFailure";
 import type { Address, BlockRef } from "./types";
 import { asAddress, hashValue, sameAddress } from "./units";
 
@@ -85,16 +87,22 @@ export function strategyReview(q: IndexQuote): StrategyReview {
   };
 }
 
+export interface StrategyAllocator {
+  allocator: Contract;
+  target: Address;
+  weights: StrategyWeights;
+}
+
 export async function readStrategyAllocator(
   provider: AbstractProvider,
   manifest: StrategyDeployment,
   address: Address,
   vault: Contract,
   blockNumber: number,
-) {
+): Promise<Checked<StrategyAllocator>> {
   const at = { blockTag: blockNumber };
   const target = asAddress(await vault.allocator(at));
-  if (target === ZeroAddress) throw new Error("Missing vault allocator.");
+  if (target === ZeroAddress) return err({ code: "ALLOCATOR_MISMATCH", message: "Missing vault allocator." });
   const allocator = new Contract(target, ALLOCATOR_ABI, provider);
   const [owner, settlement, routeHash, weights] = await Promise.all([
     allocator.vault(at),
@@ -108,8 +116,8 @@ export async function readStrategyAllocator(
     routeHash !== manifest.routeConfigHash ||
     !validWeights(weights)
   )
-    throw new Error("Vault allocator configuration mismatch.");
-  return { allocator, target, weights };
+    return err({ code: "ALLOCATOR_MISMATCH", message: "Vault allocator configuration mismatch." });
+  return ok({ allocator, target, weights });
 }
 
 export async function previewStrategyFees(
@@ -124,10 +132,12 @@ export async function previewStrategyFees(
   finalExit: boolean,
   config: { depositRate: bigint; withdrawalRate: bigint; accumulationBps: bigint },
 ): Promise<IndexFeeQuote> {
-  const [{ weights }, [fee, amounts]] = await Promise.all([
+  const [allocator, [fee, amounts]] = await Promise.all([
     readStrategyAllocator(provider, manifest, address, vault, blockNumber),
     vault.previewAllocation(gross, deposit, shares, { blockTag: blockNumber }),
   ]);
+  if (allocator.kind === "error") throw receiptError(allocator.error);
+  const { weights } = allocator.value;
   const expected = strategyFeeQuote(gross, deposit ? config.depositRate : config.withdrawalRate, weights, finalExit);
   const legs = expected.strategy;
   if (
