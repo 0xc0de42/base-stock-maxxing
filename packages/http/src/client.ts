@@ -14,7 +14,8 @@ export type HttpRequest = {
   signal?: AbortSignal;
 } & Pick<RequestInit, "method" | "headers" | "body" | "credentials" | "redirect" | "cache" | "mode">;
 
-export type HttpReply = { status: number; bytes: Uint8Array };
+/** The bytes can be the body of a `Response`, which passes a reply on unchanged. */
+export type HttpReply = { status: number; bytes: Uint8Array<ArrayBuffer> };
 
 /** How far a failed exchange got: `request` is before the reply started, `body` is in the middle of it. */
 export type ExchangePart = "request" | "body";

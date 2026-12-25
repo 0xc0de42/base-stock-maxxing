@@ -7,7 +7,7 @@ export type JsonError = { code: "INVALID_BODY"; cause: unknown };
 export async function readBytes(
   body: ReadableStream<Uint8Array> | null,
   maxBytes: number,
-): Promise<Result<Uint8Array, BodyError>> {
+): Promise<Result<Uint8Array<ArrayBuffer>, BodyError>> {
   const chunks: Uint8Array[] = [];
   let size = 0;
   try {

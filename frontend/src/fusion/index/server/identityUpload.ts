@@ -1,7 +1,12 @@
+import { z } from "zod";
 import { parseIdentityOrigin } from "@fusion/catalog-contracts";
-import { ANVIL_CHAIN_ID, IDENTITY_UPSTREAM_TIMEOUT_MS } from "../../../config/constants";
+import {
+  ANVIL_CHAIN_ID,
+  IDENTITY_STORED_UPSTREAM_MAX_BYTES,
+  IDENTITY_UPSTREAM_TIMEOUT_MS,
+} from "../../../config/constants";
 import { frontendEnv, type FrontendEnvSource } from "../../../config/env";
-import { serviceFetch } from "../../catalog/service";
+import { serviceClient } from "../../catalog/service";
 import { loadApplicationConfiguration } from "../../live/server/config";
 import { jsonResponse, limitedJson } from "../../live/server/http";
 import { MAX_IDENTITY_BYTES, storeIdentity } from "./identityStore";
@@ -28,15 +33,25 @@ export function createIdentityUpload(
       if (config.APP_ENV !== undefined) {
         if (request.headers.get("origin") !== publicOrigin) return jsonResponse({ code: "INVALID_ORIGIN" }, 403);
         const body = await limitedJson(request, MAX_IDENTITY_BYTES, publicOrigin);
-        const options = {
-          method: "POST",
-          headers: { "content-type": "application/json", origin: publicOrigin },
-          body: JSON.stringify(body),
-          signal: AbortSignal.any([request.signal, AbortSignal.timeout(IDENTITY_UPSTREAM_TIMEOUT_MS)]),
-        };
-        const response = await serviceFetch(fetch, "/api/v1/identity", options, settings);
-        if (!response.ok) return jsonResponse({ code: "IDENTITY_UNAVAILABLE" }, response.status);
-        const result: unknown = await response.json();
+        const reply = await serviceClient(fetch, settings).read(
+          {
+            url: "/api/v1/identity",
+            method: "POST",
+            headers: { "content-type": "application/json", origin: publicOrigin },
+            body: JSON.stringify(body),
+            timeoutMs: IDENTITY_UPSTREAM_TIMEOUT_MS,
+            maxBytes: IDENTITY_STORED_UPSTREAM_MAX_BYTES,
+            signal: request.signal,
+          },
+          // Any JSON is accepted here, because a wrong address has its own answer below.
+          z.unknown(),
+        );
+        if (reply.kind === "error")
+          return jsonResponse(
+            { code: "IDENTITY_UNAVAILABLE" },
+            reply.error.code === "STATUS" ? reply.error.status : 503,
+          );
+        const result = reply.value;
         if (
           !result ||
           typeof result !== "object" ||

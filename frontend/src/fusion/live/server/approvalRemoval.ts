@@ -1,10 +1,15 @@
 import { readFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { isHexString } from "ethers";
+import { z } from "zod";
 import { baseFork } from "../../../../../packages/fusion-read/src/baseFork";
-import { APPROVAL_PROOF_UPSTREAM_TIMEOUT_MS, STRATEGY_RPC } from "../../../config/constants";
+import {
+  APPROVAL_PROOF_UPSTREAM_MAX_BYTES,
+  APPROVAL_PROOF_UPSTREAM_TIMEOUT_MS,
+  STRATEGY_RPC,
+} from "../../../config/constants";
 import { frontendEnv, type FrontendEnv, type FrontendEnvSource, type LocalFrontendEnv } from "../../../config/env";
-import { serviceFetch } from "../../catalog/service";
+import { serviceClient } from "../../catalog/service";
 import { evidenceName, inspectApproval, validRemoval, validStageRemoval } from "../approvalProof";
 import { loadApplicationConfiguration } from "./config";
 import { jsonResponse } from "./http";
@@ -41,17 +46,23 @@ async function stageRemoval(
   )
     return new Response(null, { status: 403 });
   if (url.searchParams.size !== 1 || !isHexString(hash, 32)) return new Response(null, { status: 400 });
-  try {
-    const target = "/api/v1/approval-removal/" + hash;
-    const options = { method: "GET", signal: AbortSignal.timeout(APPROVAL_PROOF_UPSTREAM_TIMEOUT_MS) };
-    const response = await serviceFetch(fetch, target, options, settings);
-    if (!response.ok) return new Response(null, { status: response.status === 404 ? 404 : 409 });
-    const proof: unknown = await response.json();
-    if (!validStageRemoval(proof) || proof.hash !== hash) return new Response(null, { status: 409 });
-    return jsonResponse(proof);
-  } catch {
-    return new Response(null, { status: 503 });
+  const reply = await serviceClient(fetch, settings).read(
+    {
+      url: "/api/v1/approval-removal/" + hash,
+      method: "GET",
+      timeoutMs: APPROVAL_PROOF_UPSTREAM_TIMEOUT_MS,
+      maxBytes: APPROVAL_PROOF_UPSTREAM_MAX_BYTES,
+    },
+    // Any JSON is accepted here, because a wrong proof has its own answer below.
+    z.unknown(),
+  );
+  if (reply.kind === "error") {
+    if (reply.error.code !== "STATUS") return new Response(null, { status: 503 });
+    return new Response(null, { status: reply.error.status === 404 ? 404 : 409 });
   }
+  const proof = reply.value;
+  if (!validStageRemoval(proof) || proof.hash !== hash) return new Response(null, { status: 409 });
+  return jsonResponse(proof);
 }
 
 /** Checks the operator's evidence file against the local fork before it reports the approval as removed. */

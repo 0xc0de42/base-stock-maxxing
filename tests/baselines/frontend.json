@@ -12,6 +12,7 @@
     "deployment-choice.test",
     "fee-mechanisms.test",
     "frontend-env.test",
+    "gateway-routes.test",
     "http-client.test",
     "index-basket-eligibility.test",
     "injected-wallet.test",
@@ -617,6 +618,69 @@
     {
       "file": "frontend-env.test",
       "name": "the server settings of the local app are typed and leave the publishing secret out",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "gateway-routes.test",
+      "name": "a reply over the route's size limit is refused, and the largest one is read to the last byte",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "gateway-routes.test",
+      "name": "approval proof: nothing but the proof of this approval releases it",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "gateway-routes.test",
+      "name": "approval proof: the gateway is asked once for at most 14 seconds, with the token from Vercel",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "gateway-routes.test",
+      "name": "approval proof: without a token from Vercel nothing is sent",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "gateway-routes.test",
+      "name": "identity read: a document that breaks off is 503 instead of half a document",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "gateway-routes.test",
+      "name": "identity read: a refusal keeps its status without its text, and no answer is 503",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "gateway-routes.test",
+      "name": "identity read: the gateway is asked once for at most 25 seconds, and its text is passed on as it is",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "gateway-routes.test",
+      "name": "identity upload: every failure of the gateway keeps its own status and code, and nothing is sent twice",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "gateway-routes.test",
+      "name": "identity upload: the document is sent once with the app's origin, and only its address comes back",
       "nesting": 0,
       "skip": false,
       "todo": false

@@ -29,6 +29,12 @@ export const ASSET_UPSTREAM_MAX_BYTES = 8_000_000;
 export const CATALOG_UPSTREAM_MAX_BYTES = 2_000_000;
 /** The deployment that the catalog server runs with. */
 export const RUNTIME_UPSTREAM_MAX_BYTES = 1_000_000;
+/** An index's name and picture. The gateway stores at most 5 MiB and passes on at most 8 MB. */
+export const IDENTITY_UPSTREAM_MAX_BYTES = 8_000_000;
+/** The answer to an upload: the address of the stored identity, about 150 bytes. */
+export const IDENTITY_STORED_UPSTREAM_MAX_BYTES = 16_384;
+/** The proof that an approval was removed, about 700 bytes. */
+export const APPROVAL_PROOF_UPSTREAM_MAX_BYTES = 16_384;
 
 // Page requests: how long the browser waits. The first three outlast `CATALOG_UPSTREAM_TIMEOUT_MS`, so that the
 // route's own answer arrives before the page gives up.
