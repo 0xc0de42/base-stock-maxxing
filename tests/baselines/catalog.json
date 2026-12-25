@@ -999,6 +999,13 @@
     },
     {
       "file": "clanker-index.test",
+      "name": "a provider page keeps what its request threw, and an error status has no cause",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "clanker-index.test",
       "name": "a storage failure carries its cause, also when SQLite has already rolled the write back",
       "nesting": 0,
       "skip": false,
@@ -1384,6 +1391,13 @@
     },
     {
       "file": "fusion-images.test",
+      "name": "an identity that can't be read logs the file system's code, and a missing one logs nothing",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "fusion-images.test",
       "name": "configured local identities are bounded, origin-scoped and cached for sixty seconds",
       "nesting": 0,
       "skip": false,
@@ -1658,6 +1672,13 @@
     {
       "file": "native-aggregation.test",
       "name": "native spot supply uses total token supply and retains distinct backing NAV",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "nested-catalog.test",
+      "name": "a basket page logs why a basket's eligibility or the whole page couldn't be read",
       "nesting": 0,
       "skip": false,
       "todo": false

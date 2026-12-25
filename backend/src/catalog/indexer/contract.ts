@@ -30,7 +30,6 @@ export type IndexError =
         | "INVALID_RESPONSE"
         | "WRONG_CHAIN"
         | "THROTTLED"
-        | "RPC_FAILURE"
         | "TIMEOUT"
         | "REORG"
         | "CONFLICTING_EVENT"
@@ -39,6 +38,8 @@ export type IndexError =
         | "INCOMPLETE_RECEIPTS";
     }
   | { code: "RANGE_LIMIT"; limit: Option<number> }
+  /** A request failed. The cause is what the launch provider's request threw, if it threw. */
+  | { code: "RPC_FAILURE"; cause?: unknown }
   /** The database failed or holds a row that doesn't decode, with the reason. */
   | { code: "STORAGE"; cause: unknown }
   /** A defect in a background job, with what it threw. */

@@ -170,7 +170,7 @@ export function createNativeFusionReader(
     logger,
     now = Date.now,
     approved = [],
-    images = createImageReader({ chainId: manifest.chainId }),
+    images = createImageReader({ chainId: manifest.chainId }, { logger }),
     storage,
   }: NativeReaderOptions,
 ): FusionRead {

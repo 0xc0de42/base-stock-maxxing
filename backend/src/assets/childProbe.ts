@@ -9,7 +9,7 @@ import {
   parseUnits,
   type JsonRpcProvider,
 } from "ethers";
-import type { AssetRow } from "@fusion/catalog-contracts";
+import { err, ok, type AssetRow, type Result } from "@fusion/catalog-contracts";
 import { ALLOCATOR_ABI, STRATEGY_FACTORY_ABI, STRATEGY_VAULT_ABI } from "../../../packages/fusion-read/src/indexAbi";
 import type { StrategyDeployment } from "../../../packages/fusion-read/src/indexDeployment";
 import { asAddress, sameAddress } from "../../../packages/fusion-read/src/readAddress";
@@ -26,6 +26,11 @@ const preview = new Interface([
 ]);
 const budget = 5_000_000n;
 export type Admission = "eligible" | "unavailable" | "unknown";
+/** A read that failed, or a revert that the preview doesn't declare, with what was thrown. */
+interface ProbeFailure {
+  code: "PROBE_FAILED";
+  cause: unknown;
+}
 
 /** Discarded launch, deposit and sale in one eth_call. Never register routes during discovery. */
 export async function probeChild(
@@ -35,7 +40,7 @@ export async function probeChild(
   block: BlockRef,
   count: number,
   signal: AbortSignal,
-): Promise<Admission> {
+): Promise<Result<Admission, ProbeFailure>> {
   const ext = row.extension;
   if (
     ext.kind !== "fusion" ||
@@ -45,9 +50,9 @@ export async function probeChild(
     ext.basket.supply.kind !== "some" ||
     !sameAddress(BASE_USDC, manifest.settlementToken)
   )
-    return "unknown";
+    return ok("unknown");
   const supply = BigInt(ext.basket.supply.value);
-  if (!supply) return "unavailable";
+  if (!supply) return ok("unavailable");
   const address = row.identity.address;
   const at = { blockTag: block.number };
   const vault = new Contract(address, STRATEGY_VAULT_ABI, provider);
@@ -57,7 +62,7 @@ export async function probeChild(
       vault.closed(at),
       vault.allocator(at),
     ]);
-    if (funded !== true || closed !== false || !isHexString(allocatorAddress, 20)) return "unavailable";
+    if (funded !== true || closed !== false || !isHexString(allocatorAddress, 20)) return ok("unavailable");
     const allocator = new Contract(allocatorAddress, ALLOCATOR_ABI, provider);
     const [owner, settlement, hash] = await Promise.all([
       allocator.vault(at),
@@ -65,9 +70,9 @@ export async function probeChild(
       allocator.routeConfigHash(at),
     ]);
     if (!sameAddress(owner, address) || !sameAddress(settlement, BASE_USDC) || hash !== manifest.routeConfigHash)
-      return "unknown";
+      return ok("unknown");
     for (const holding of ext.basket.holdings) {
-      if (signal.aborted) return "unknown";
+      if (signal.aborted) return ok("unknown");
       if (holding.kind !== "token" || sameAddress(holding.address, BASE_USDC)) continue;
       const token = asAddress(holding.address);
       const route = await readVaultRoute(
@@ -78,9 +83,9 @@ export async function probeChild(
         token,
         block,
       );
-      if (route.kind === "index") return "unknown";
+      if (route.kind === "index") return ok("unknown");
       const price = await vaultMarketRatio(provider, BASE_USDC, token, route, block);
-      if (!price || price.numerator <= 0n || price.denominator <= 0n) return "unavailable";
+      if (!price || price.numerator <= 0n || price.denominator <= 0n) return ok("unavailable");
     }
     const limit = (budget * 10000n) / 10100n / BigInt(count);
     const tvl =
@@ -89,7 +94,7 @@ export async function probeChild(
         : 0n;
     let amount = tvl ? (supply * limit * 10n ** 12n * 9n) / (10n * tvl) : 10n ** 17n;
     for (let i = 0; i < 5 && amount > 0n; i++, amount /= 2n) {
-      if (signal.aborted) return "unknown";
+      if (signal.aborted) return ok("unknown");
       const creation = factory.encodeFunctionData("createPortfolio", [
         {
           name: "Eligibility",
@@ -107,7 +112,7 @@ export async function probeChild(
       const data = preview.encodeFunctionData("simulate", [creation]);
       try {
         const raw = await provider.call({ ...at, from: ZeroAddress, to: manifest.preview, data });
-        if (!isHexString(raw, 192)) return "unknown";
+        if (!isHexString(raw, 192)) return ok("unknown");
         const out = preview.decodeFunctionResult("simulate", raw);
         const principal = out.shares / 10n ** 12n;
         if (
@@ -120,15 +125,15 @@ export async function probeChild(
           out.deposited > budget ||
           out.received <= 0n
         )
-          return "unknown";
-        if (out.spent <= limit) return "eligible";
+          return ok("unknown");
+        if (out.spent <= limit) return ok("eligible");
       } catch (error) {
         if (!isError(error, "CALL_EXCEPTION") || !isHexString(error.data, 4) || !preview.parseError(error.data))
-          return "unknown";
+          return err({ code: "PROBE_FAILED", cause: error });
       }
     }
-    return "unavailable";
-  } catch {
-    return "unknown";
+    return ok("unavailable");
+  } catch (cause) {
+    return err({ code: "PROBE_FAILED", cause });
   }
 }

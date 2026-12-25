@@ -217,7 +217,7 @@ export function createFusionReader(
     pin,
     logger,
     now = Date.now,
-    images = createImageReader({ chainId: manifest.chainId }),
+    images = createImageReader({ chainId: manifest.chainId }, { logger }),
     storage,
     snapshots,
   }: FusionReaderOptions,

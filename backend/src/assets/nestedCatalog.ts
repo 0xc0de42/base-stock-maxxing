@@ -4,6 +4,7 @@ import {
   none,
   nestedCatalogRequestSchema,
   nestedCatalogResponseSchema,
+  ok,
   type AssetRow,
   type NestedCatalogRequest,
   type NestedCatalogResponse,
@@ -177,6 +178,7 @@ export function createNestedCatalogService(
               basket(row)?.composition === "standard",
           )
           .values();
+        const unread: { vault: string; error: unknown }[] = [];
         await Promise.all(
           Array.from({ length: 2 }, async () => {
             for (const row of candidates) {
@@ -186,12 +188,21 @@ export function createNestedCatalogService(
               }
               const count = selected.size + (selected.has(key(row)) ? 0 : 1);
               const probeKey = count + ":" + key(row);
-              const result = probes.get(probeKey) ?? (await probeChild(row, manifest, provider, block, count, signal));
+              const saved = probes.get(probeKey);
+              const probed = saved ? ok(saved) : await probeChild(row, manifest, provider, block, count, signal);
+              if (probed.kind === "error") unread.push({ vault: key(row), error: probed.error.cause });
+              const result = probed.kind === "ok" ? probed.value : "unknown";
               if (result !== "unknown" && probes.size < 20000) probes.set(probeKey, result);
               admissions.set(key(row), result);
             }
           }),
         );
+        if (unread.length)
+          logger.warn("catalog.admission.partial", {
+            factory: manifest.contracts.factory,
+            count: unread.length,
+            ...unread[0],
+          });
       }
       if (
         (await provider.getBlock("latest"))?.hash !== block.hash ||
@@ -200,7 +211,8 @@ export function createNestedCatalogService(
         return stale;
       lastPage = { query, collection, admissions, tokens };
       return catalogPage(q, collection, admissions, tokens);
-    } catch {
+    } catch (error) {
+      logger.warn("catalog.nested.failed", { kind: q.kind, error });
       return unavailable;
     } finally {
       busy = false;

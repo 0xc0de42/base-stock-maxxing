@@ -77,8 +77,8 @@ export function priorityLaunches(index: ClankerIndex, rpc: BaseRpc, fetcher: typ
       if (next && query.kind !== "exact" && query.cursor.kind === "some" && query.cursor.value === next)
         return err({ code: "INVALID_RESPONSE" });
       return ok(next ? some(next) : none());
-    } catch {
-      return err({ code: "RPC_FAILURE" });
+    } catch (cause) {
+      return err({ code: "RPC_FAILURE", cause });
     }
   }
   function lookup(token: string): Result<Option<ClankerLaunch>, IndexError> {

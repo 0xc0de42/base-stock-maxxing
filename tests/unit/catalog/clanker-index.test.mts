@@ -253,3 +253,20 @@ test("exact discovery shares in-flight hints, ignores unrelated records, respect
     assert.equal(calls, 2);
   } finally { await hints.drain(); success(index.close()); }
 });
+
+test("a provider page keeps what its request threw, and an error status has no cause", async () => {
+  const { priorityLaunches } = await import("../../../backend/src/catalog/priorityLaunches.ts");
+  const index = success(openClankerIndex(":memory:", earliestDeploymentBlock));
+  const cause = new TypeError("fetch failed");
+  let offline = true;
+  const hints = priorityLaunches(index, baseRpc(settings, basePin), async () => {
+    if (offline) throw cause;
+    return new Response(null, { status: 500 });
+  });
+  try {
+    const failed = await hints.ingest({ kind: "recent", cursor: none() });
+    assert.deepEqual(failed, err({ code: "RPC_FAILURE", cause }));
+    offline = false;
+    assert.deepEqual(await hints.ingest({ kind: "recent", cursor: none() }), err({ code: "RPC_FAILURE" }));
+  } finally { success(index.close()); }
+});

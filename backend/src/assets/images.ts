@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { assetImageSchema, parseIdentityOrigin, none, some, type Option } from "@fusion/catalog-contracts";
 import { setBounded } from "../boundedMap";
 import { ANVIL_CHAIN_ID, IPFS_GATEWAY_URL } from "../config/constants";
+import type { Logger } from "../config/logger";
 import { parseJson, tryDecode } from "../decode";
 const INLINE_LIMIT = 256 * 1024,
   LOCAL_LIMIT = 5 * 1024 * 1024;
@@ -10,6 +11,10 @@ export interface ImageContext {
   chainId: number;
   identityOrigin?: string;
   identityDirectory?: string;
+}
+interface ImageReaderOptions {
+  logger: Logger;
+  now?: () => number;
 }
 export type ImageRead = (uri: unknown) => Promise<Option<string>>;
 function imageFromMetadata(input: unknown, chainId: number): Option<string> {
@@ -29,7 +34,7 @@ function parseMetadata(json: string, chainId: number): Option<string> {
   return metadata.kind === "some" ? imageFromMetadata(metadata.value, chainId) : none();
 }
 /** No remote metadata fetches. Local identities require explicitly configured origin and directory. */
-export function createImageReader(context: ImageContext, now: () => number = Date.now): ImageRead {
+export function createImageReader(context: ImageContext, { logger, now = Date.now }: ImageReaderOptions): ImageRead {
   const identityOrigin = parseIdentityOrigin(context.identityOrigin);
   const cache = new Map<string, { expires: number; image: Promise<Option<string>> }>();
   const read = async (uri: string): Promise<Option<string>> => {
@@ -64,7 +69,10 @@ export function createImageReader(context: ImageContext, now: () => number = Dat
       } finally {
         await file.close();
       }
-    } catch {
+    } catch (error) {
+      // The file system's message names the directory, which is a setting's value, so only its code is logged.
+      const failed = error instanceof Error && "code" in error ? { code: error.code } : { error };
+      if (failed.code !== "ENOENT") logger.error("identity.io", failed);
       return none();
     }
   };

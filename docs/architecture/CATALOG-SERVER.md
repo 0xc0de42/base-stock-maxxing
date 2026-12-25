@@ -116,15 +116,23 @@ the cause is logged:
 | `catalog.fusion.partial` | One or more index reads or prices in a valuation, with a `count` and the first `vault` and error | An index that can't be read is left out. One without a quantity or price has a partial value |
 | `catalog.history.failed` | The read of an index's trades and past values, from the RPC or the history database | The indexes have no history, volume or returns in this answer |
 | `catalog.image.failed` (`debug`) | The read of an index's image | The index has no image |
+| `identity.io` | The read of a local identity file for an index's image, with the file system's `code`. A missing file isn't logged | The index has no image |
 | `catalog.identity.unverified` | One or more registered indexes, with a `count` and the first error | They stay pending until a later read |
 | `catalog.rows.invalid` | One or more provider rows, with a `count` and the first error | They are left out, and the source reports invalid data |
 | `catalog.source.failed` | A source, through a defect | That source is unavailable |
 | `catalog.registry.warm.failed` | The background registry read, through a defect | The next read stays scheduled |
 
+The nested basket catalog logs its own reads:
+
+| Log event | What failed | Result |
+| --- | --- | --- |
+| `catalog.admission.partial` | One or more eligibility checks for the picker, with a `count` and the first `vault` and error | Those baskets are `unknown` and the page is partial |
+| `catalog.nested.failed` | The page, with its `kind` | The request answers 503 `UNAVAILABLE` |
+
 The launch index's background jobs log `catalog.index.retry` with a `code` and the job as `source`: `history`,
 `approved`, `pairs`, `priority` or `routes`. The code `UNEXPECTED` is a defect in that job, and `STORAGE` is a failure
-of the index's database. Both lines also have the `error`, and the job runs again later. The same code from the same job
-is logged at most once a minute.
+of the index's database. Both lines also have the `error`, and so does `RPC_FAILURE` when the launch provider's request
+threw. The job runs again later. The same code from the same job is logged at most once a minute.
 
 `catalog.route.read.failed` has the `error` of a failed route read and its name as `read`. After `registered`,
 already registered routes aren't checked first. After `onChain`, the saved route checks aren't used in this run.

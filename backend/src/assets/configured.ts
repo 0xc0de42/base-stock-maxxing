@@ -140,11 +140,14 @@ function configuredReader(
   const { RPC_URL: endpoint, RPC_REQUEST_TIMEOUT_MS: timeoutMs, FUSION_VALUATION_INTERVAL_MS: intervalMs } = config;
   if (!localRpc(endpoint) || manifest.chainId !== ANVIL_CHAIN_ID || (strategy && !isStrategyEndpoint(endpoint, config)))
     return async () => err({ code: "UNSUPPORTED_DEPLOYMENT" });
-  const images = createImageReader({
-    chainId: manifest.chainId,
-    identityOrigin: config.FUSION_IDENTITY_ORIGIN,
-    identityDirectory: config.FUSION_IDENTITY_DIRECTORY,
-  });
+  const images = createImageReader(
+    {
+      chainId: manifest.chainId,
+      identityOrigin: config.FUSION_IDENTITY_ORIGIN,
+      identityDirectory: config.FUSION_IDENTITY_DIRECTORY,
+    },
+    { logger },
+  );
   const provider = rpcProvider(config);
   const validate = async (collection: FusionCollection, requireHead: boolean): Promise<boolean> => {
     try {
