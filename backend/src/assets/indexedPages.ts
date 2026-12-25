@@ -5,7 +5,6 @@ import {
   ok,
   some,
   type AssetLoadError,
-  type AssetLoadQuery,
   type AssetRow,
   type AssetSourceHealth,
   type ExecutionContext,
