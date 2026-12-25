@@ -34,6 +34,22 @@
       "reason": "The value called stale is gross, which is not a balance: it adds up the holder's part of cashBalance, computed before any call, and the USDC that each _sell has checked against the balances before and after. redeemQuote is nonReentrant, and so is every other function that writes cashBalance."
     },
     {
+      "check": "reentrancy-balance",
+      "impact": "High",
+      "in": "ClankerVaultExecution.exactOutput(address,uint256,uint256,address,uint256)",
+      "count": 6,
+      "verdict": "false-positive",
+      "reason": "The old balances are kept on purpose: after the swap, this contract's USDC must equal the old balance plus the refund and the recipient's asset balance must have grown by exactly amount, or BalanceMismatch reverts the trade. A nested call that moves either balance can only cause that revert. exactOutput and sell are both nonReentrant, so no second trade can run in between. The approval cannot be used by anyone else: AeroStockExecutor and V4Executor/FusionExecutor pull tokens only from their own caller, their swap functions are nonReentrant too, and the approval is reset to 0."
+    },
+    {
+      "check": "reentrancy-balance",
+      "impact": "High",
+      "in": "ClankerVaultExecution.sell(address,uint256,uint256,address,uint256)",
+      "count": 6,
+      "verdict": "false-positive",
+      "reason": "The old balances are kept on purpose: after the swap, this contract's asset balance must be back at its old value and the recipient's USDC must have grown by exactly the reported amount, or BalanceMismatch reverts the trade. A nested call that moves either balance can only cause that revert. exactOutput and sell are both nonReentrant, so no second trade can run in between. The approval cannot be used by anyone else: AeroStockExecutor and V4Executor/FusionExecutor pull tokens only from their own caller, their swap functions are nonReentrant too, and the approval is reset to 0."
+    },
+    {
       "check": "reentrancy-no-eth",
       "impact": "Medium",
       "in": "ClankerVault._buy(uint256[],uint256,uint256)",
@@ -72,6 +88,14 @@
       "count": 1,
       "verdict": "accepted",
       "reason": "cashBalance falls after the purchases. maxCash is checked against it before the first call, _buy cannot spend more than maxCash, and every function that writes cashBalance is nonReentrant, so the same cash cannot be spent or paid out twice. Only the creator can call this. Only a view such as previewCash can show the old value during a trade, and no contract reads it."
+    },
+    {
+      "check": "unused-return",
+      "impact": "Medium",
+      "in": "ClankerVaultExecution._registerMarket(ClankerVaultExecution.ClankerMarket)",
+      "count": 1,
+      "verdict": "accepted",
+      "reason": "The hook's poolConfig getter returns 13 fields. The three that identify the pool (initialized, token, quoteToken) are checked. The token order is already fixed: _clankerRoute sorts the two addresses and the pool id is the hash of that key, which must match the factory's creatorRights. The other fields are creator, fee, tax and launch settings. They only change the price of a trade, which maxUSDC and minUSDC limit in exactOutput and sell. Only the constructor calls this function."
     }
   ]
 }
