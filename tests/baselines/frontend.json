@@ -2220,6 +2220,13 @@
     },
     {
       "file": "server-request-body.test",
+      "name": "a body that breaks off or is not JSON is refused with the error that says why",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "server-request-body.test",
       "name": "a refused identity upload answers 400 with its own text and stores nothing",
       "nesting": 0,
       "skip": false,
@@ -2249,6 +2256,13 @@
     {
       "file": "server-request-body.test",
       "name": "the site, the type and the size of a request are checked in this order before its body",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "server-request-body.test",
+      "name": "without a usable deployment an upload stores nothing and an RPC request never reaches the node",
       "nesting": 0,
       "skip": false,
       "todo": false

@@ -69,27 +69,10 @@ const runtimeSchema: ReplySchema<PublicRuntime> = {
   },
 };
 
-/** What to throw when the runtime can't be read. `/api/config` answers with the message. */
-function runtimeFailure(error: HttpError): unknown {
-  switch (error.code) {
-    case "NETWORK":
-    case "INVALID_BODY":
-      return error.cause;
-    case "TIMEOUT":
-      return new Error("The operation was aborted due to timeout");
-    case "BODY_TOO_LARGE":
-      return new Error("Body limit exceeded");
-    case "STATUS":
-    case "CANCELLED":
-      return new Error("Runtime unavailable");
-  }
-}
-
-export async function remoteRuntime(settings: FrontendEnvSource): Promise<PublicRuntime> {
-  const runtime = await serviceClient(fetch, settings).read(
+/** Asks the gateway of a split deployment for the deployment it serves. */
+export function remoteRuntime(settings: FrontendEnvSource): Promise<Result<PublicRuntime, HttpError>> {
+  return serviceClient(fetch, settings).read(
     { url: "/api/v1/runtime", timeoutMs: RUNTIME_UPSTREAM_TIMEOUT_MS, maxBytes: RUNTIME_UPSTREAM_MAX_BYTES },
     runtimeSchema,
   );
-  if (runtime.kind === "error") throw runtimeFailure(runtime.error);
-  return runtime.value;
 }

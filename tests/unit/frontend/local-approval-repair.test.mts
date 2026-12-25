@@ -209,6 +209,12 @@ test("only exact queued removals produce evidence and each same-origin GET indep
   assert.equal(result.value.mode, "hash");
   await writeFile(file, JSON.stringify({ ...result.value, mode: undefined }));
   assert.equal((await GET(request())).status, 200);
+  const deployment = process.env.FUSION_DEPLOYMENT_FILE;
+  process.env.FUSION_DEPLOYMENT_FILE = join(directory, "missing.json");
+  const undeployed = await GET(request());
+  assert.equal(undeployed.status, 503);
+  assert.deepEqual(await undeployed.json(), { code: "EVIDENCE_UNAVAILABLE" });
+  process.env.FUSION_DEPLOYMENT_FILE = deployment;
   for (const [method, value] of Object.entries({
     eth_getTransactionByHash: tx, eth_getTransactionReceipt: {}, eth_getTransactionCount: "0x19",
     txpool_content: { pending: {}, queued: { [sender]: { 24: { ...tx, hash: id("replacement") } } } },

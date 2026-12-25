@@ -156,6 +156,8 @@ test("identity upload: every failure of the gateway keeps its own status and cod
   }
   service.reply = () => brokenReply(507);
   await failed(507, "IDENTITY_UNAVAILABLE", "a refusal whose text breaks off");
+  service.reply = () => new Response(null, { status: 304 });
+  await failed(503, "IDENTITY_UNAVAILABLE", "a status that is no refusal");
   for (const body of [null, "text", {}, { uri: 1 }, { uri: "https://other.example" + "/api/identity/" + hash }, { uri: stored.uri + "0" }]) {
     service.reply = () => Response.json(body);
     await failed(502, "INVALID_RESPONSE", JSON.stringify(body));
