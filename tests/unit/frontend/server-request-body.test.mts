@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test, { after, before } from "node:test";
 import { err, ok } from "@fusion/catalog-contracts";
+import { createIdentityRead } from "../../../frontend/src/fusion/index/server/identityRead.ts";
 import { createIdentityUpload } from "../../../frontend/src/fusion/index/server/identityUpload.ts";
 import { limitedJson } from "../../../frontend/src/fusion/live/server/http.ts";
 import { createRpcProxy } from "../../../frontend/src/fusion/live/server/rpcProxy.ts";
@@ -132,6 +133,24 @@ test("a refused identity upload answers 400 with its own text and stores nothing
   const document = JSON.stringify({ name: "Basket", symbol: "BSK", description: "Text" });
   assert.equal((await upload(plain(document.padEnd(identityLimit)))).status, 200);
   assert.equal((await readdir(identities)).length, 1);
+});
+
+test("with a file in place of the identity folder an upload answers 400 with the reason, and a read answers 404", async () => {
+  const file = path.join(directory, "no-folder");
+  await writeFile(file, "");
+  const unusable = settingsFrom({
+    ...localEnvironment, FUSION_DEPLOYMENT_FILE: path.join(directory, "deployment.json"), FUSION_IDENTITY_DIRECTORY: file,
+    PUBLIC_APP_ORIGIN: origin, FUSION_IDENTITY_ORIGIN: origin,
+  });
+  const document = JSON.stringify({ name: "Basket", symbol: "BSK", description: "Text" });
+  const upload = await createIdentityUpload(unusable)(plain(document));
+  assert.equal(upload.status, 400);
+  assert.match((await upload.json()).error, /^EEXIST: /);
+  const hash = "a".repeat(64);
+  const read = await createIdentityRead(unusable)(
+    new Request(origin + "/api/identity/" + hash), { params: Promise.resolve({ hash }) });
+  assert.equal(read.status, 404);
+  assert.equal(await read.text(), "Metadata not found");
 });
 
 test("without a usable deployment an upload stores nothing and an RPC request never reaches the node", async (t) => {

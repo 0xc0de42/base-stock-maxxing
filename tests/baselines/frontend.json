@@ -1218,6 +1218,13 @@
       "todo": false
     },
     {
+      "file": "live-index-identity.test",
+      "name": "the same identity is stored once, and a full or unusable folder is refused with its reason",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
       "file": "live-index-original-host.test",
       "name": "index detail renders the verified block's totals, retaining quantities without prices and isolating wallet shares",
       "nesting": 0,
@@ -2256,6 +2263,13 @@
     {
       "file": "server-request-body.test",
       "name": "the site, the type and the size of a request are checked in this order before its body",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "server-request-body.test",
+      "name": "with a file in place of the identity folder an upload answers 400 with the reason, and a read answers 404",
       "nesting": 0,
       "skip": false,
       "todo": false

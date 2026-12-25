@@ -64,7 +64,7 @@ The routes for identities and the approval check use `serviceClient` too. `/api/
 
 `/api/rpc` and the identity upload read what the browser sent with `limitedJson` in [`http.ts`](../../frontend/src/fusion/live/server/http.ts). It refuses another site, another content type and a body over the route's limit.
 
-The settings, the deployment and the request body reach these routes as a `Result`. A refusal has a code and either its own message or the cause ([`failure.ts`](../../frontend/src/fusion/live/server/failure.ts)). `/api/config` and the uploads of the local app answer with that text. The other routes answer with their own code.
+The settings, the deployment, the request body and the local app's stored identities reach these routes as a `Result`. A refusal has a code and either its own message or the cause ([`failure.ts`](../../frontend/src/fusion/live/server/failure.ts)). `/api/config` and the uploads of the local app answer with that text. The other routes answer with their own code.
 
 ## When part of the page fails
 

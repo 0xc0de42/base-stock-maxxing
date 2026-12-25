@@ -75,11 +75,8 @@ export function createIdentityUpload(
     if (origin.kind === "error") return invalidOrigin(origin.error.code);
     const identity = await limitedJson(request, MAX_IDENTITY_BYTES, publicOrigin);
     if (identity.kind === "error") return refused(identity.error);
-    try {
-      const hash = await storeIdentity(identity.value, config.FUSION_IDENTITY_DIRECTORY);
-      return jsonResponse({ uri: `${origin.value}/api/identity/${hash}` });
-    } catch (cause) {
-      return refused({ code: "NOT_STORED", cause });
-    }
+    const stored = await storeIdentity(identity.value, config.FUSION_IDENTITY_DIRECTORY);
+    if (stored.kind === "error") return refused(stored.error);
+    return jsonResponse({ uri: `${origin.value}/api/identity/${stored.value}` });
   };
 }

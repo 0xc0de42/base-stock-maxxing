@@ -2,10 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { buildSync } from "esbuild";
 import { createRequire } from "node:module";
-import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, readdir, writeFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { ok } from "@fusion/catalog-contracts";
+import { err, none, ok } from "@fusion/catalog-contracts";
 import { localEnvironment, localSettings, settingsFrom, splitEnvironment } from "../../helpers/frontend-settings.mts";
 const compiled = buildSync({
   stdin: {
@@ -45,24 +45,59 @@ test("large uploaded identity round trips without losing image or description; s
       image: "data:image/png;base64," + "AAAA".repeat(10000),
       links: { twitter: "https://x.com/example" },
     };
-    const hash = await storeIdentity(identity, directory);
+    const stored = await storeIdentity(identity, directory);
+    assert(stored.kind === "ok");
+    const hash = stored.value;
     assert.match(hash, /^[a-f0-9]{64}$/);
-    assert.equal(await storeIdentity(identity, directory), hash);
-    assert.deepEqual(JSON.parse(await readIdentity(hash, directory)), identity);
-    await assert.rejects(readIdentity("../../anything", directory), /Invalid metadata identifier/);
-    await assert.rejects(storeIdentity(identity, "relative"), /Invalid identity directory/);
-    assert.throws(() =>
-      serializeIdentity({ ...identity, image: "javascript:alert(1)" }),
-    );
-    assert.throws(() =>
+    assert.deepEqual(await storeIdentity(identity, directory), ok(hash));
+    const read = await readIdentity(hash, directory);
+    assert(read.kind === "ok" && read.value.kind === "some");
+    assert.deepEqual(JSON.parse(read.value.value), identity);
+    assert.deepEqual(await readIdentity("a".repeat(64), directory), ok(none()));
+    assert.deepEqual(await readIdentity("../../anything", directory),
+      err({ code: "INVALID_IDENTIFIER", message: "Invalid metadata identifier." }));
+    const relative = err({ code: "INVALID_DIRECTORY", message: "Invalid identity directory." });
+    assert.deepEqual(await storeIdentity(identity, "relative"), relative);
+    assert.deepEqual(await readIdentity(hash, "relative"), relative);
+    const invalid = err({ code: "INVALID_METADATA", message: "Invalid identity metadata." });
+    assert.deepEqual(serializeIdentity({ ...identity, image: "javascript:alert(1)" }), invalid);
+    assert.deepEqual(
       serializeIdentity({
         ...identity,
         description: "a".repeat(6 * 1024 * 1024),
       }),
+      invalid,
     );
   } finally {
     process.chdir(cwd);
     await rm(directory, { recursive: true, force: true });
+  }
+});
+test("the same identity is stored once, and a full or unusable folder is refused with its reason",async t => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "identity-folder-test-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const identity = { name: "Basket", symbol: "BSK", description: "Local" };
+  const folder = path.join(directory, "identities");
+  const [first, second] = await Promise.all([storeIdentity(identity, folder), storeIdentity(identity, folder)]);
+  assert(first.kind === "ok");
+  assert.deepEqual(second, first);
+  assert.deepEqual(await readdir(folder), [first.value + ".json"]);
+
+  await Promise.all(Array.from({ length: 255 }, (_, index) => writeFile(path.join(folder, `other-${index}`), "")));
+  assert.deepEqual(await storeIdentity({ ...identity, name: "Other" }, folder),
+    err({ code: "STORAGE_FULL", message: "Local metadata storage is full." }));
+  assert.equal((await readdir(folder)).length, 256);
+  assert.deepEqual(await storeIdentity(identity, folder), first);
+
+  const file = path.join(directory, "file");
+  await writeFile(file, "");
+  for (const [failed, code] of [
+    [await storeIdentity(identity, file), "EEXIST"],
+    [await readIdentity(first.value, file), "ENOTDIR"],
+  ] as const) {
+    assert(failed.kind === "error" && "cause" in failed.error && failed.error.cause instanceof Error);
+    assert.equal(failed.error.code, "STORAGE_FAILED");
+    assert.equal("code" in failed.error.cause && failed.error.cause.code, code);
   }
 });
 test("HTTP metadata URIs are limited to the fork and content-addressed metadata path", () => {
@@ -153,10 +188,11 @@ test("the local app serves a stored identity from the folder in its settings", a
   t.after(() => rm(directory, { recursive: true, force: true }));
   const identity = { name: "Basket", symbol: "BSK", description: "Local" };
   const stored = await storeIdentity(identity, directory);
+  assert(stored.kind === "ok");
   const read = mod.exports.createIdentityRead(settingsFrom({ ...localEnvironment, FUSION_IDENTITY_DIRECTORY: directory }));
   const get = (hash: string) =>
     read(new Request("http://127.0.0.1:3000/api/identity/" + hash), { params: Promise.resolve({ hash }) });
-  const found = await get(stored);
+  const found = await get(stored.value);
   assert.equal(found.status, 200);
   assert.deepEqual(await found.json(), identity);
   assert.equal(found.headers.get("content-type"), "application/json");
