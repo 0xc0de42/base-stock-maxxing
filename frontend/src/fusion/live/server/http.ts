@@ -1,4 +1,5 @@
 /** Shared request limits for the small read-only BFF. Production edge rate limiting is also recommended. */
+import { readBytes } from "../../../../../packages/http/src/body";
 
 /** The app's own origin, from the loaded settings. A request can't choose it: its URL and forwarded hosts don't count. */
 export function appOrigin(publicOrigin: string): string {
@@ -24,31 +25,18 @@ export function checkOrigin(request: Request, publicOrigin: string): void {
   if (origin && origin !== appOrigin(publicOrigin)) throw new Error("Cross-origin requests are not accepted.");
 }
 
+/** Reads the JSON that a browser on the app's own site sent, up to `maximum` bytes. */
 export async function limitedJson(request: Request, maximum: number, publicOrigin: string): Promise<unknown> {
   checkOrigin(request, publicOrigin);
   if (!request.headers.get("content-type")?.includes("application/json")) throw new Error("Expected application/json.");
   if (Number(request.headers.get("content-length") || 0) > maximum) throw new Error("Request is too large.");
-  const reader = request.body?.getReader();
-  if (!reader) throw new Error("Request body is missing.");
-  let size = 0;
-  const parts: Uint8Array[] = [];
-  while (true) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    size += value.byteLength;
-    if (size > maximum) {
-      await reader.cancel();
-      throw new Error("Request is too large.");
-    }
-    parts.push(value);
+  if (!request.body) throw new Error("Request body is missing.");
+  const bytes = await readBytes(request.body, maximum);
+  if (bytes.kind === "error") {
+    throw bytes.error.code === "BODY_TOO_LARGE" ? new Error("Request is too large.") : bytes.error.cause;
   }
-  const all = new Uint8Array(size);
-  let offset = 0;
-  for (const part of parts) {
-    all.set(part, offset);
-    offset += part.length;
-  }
-  return JSON.parse(new TextDecoder().decode(all));
+  // Unlike `parseJson`, this accepts bytes that are not UTF-8 and replaces them.
+  return JSON.parse(new TextDecoder().decode(bytes.value));
 }
 
 export function jsonResponse(data: unknown, status = 200): Response {

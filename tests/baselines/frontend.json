@@ -50,6 +50,7 @@
     "public-config.test",
     "public-env.test",
     "saved-settings.test",
+    "server-request-body.test",
     "service-routes.test",
     "startup.test",
     "storage.test",
@@ -2106,6 +2107,41 @@
     {
       "file": "saved-settings.test",
       "name": "quick buy: saved settings are used as they are, and a missing one gets its default",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "server-request-body.test",
+      "name": "a refused identity upload answers 400 with its own text and stores nothing",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "server-request-body.test",
+      "name": "a request over its limit is refused, and the rest of its body is not read",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "server-request-body.test",
+      "name": "a request's JSON is read to the last byte of its limit, across pieces and with broken characters replaced",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "server-request-body.test",
+      "name": "an RPC request whose body can't be read answers 400 and never reaches the node",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "server-request-body.test",
+      "name": "the site, the type and the size of a request are checked in this order before its body",
       "nesting": 0,
       "skip": false,
       "todo": false

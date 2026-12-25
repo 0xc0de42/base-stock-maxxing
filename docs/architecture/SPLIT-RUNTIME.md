@@ -62,6 +62,8 @@ The routes for identities and the approval check use `serviceClient` too. `/api/
 
 `/api/rpc` uses `serviceClient` in a split deployment and a plain client for the node of the local app. It waits `RPC_REQUEST_TIMEOUT_MS` and answers 504 `RPC_TIMEOUT` when that passes, when the connection times out first, or on a 408 or 504. A 429 stays 429 `RPC_CAPACITY`. Everything else, including a reply that doesn't answer every call of the request, is 502 `RPC_UNAVAILABLE`.
 
+`/api/rpc` and the identity upload read what the browser sent with `limitedJson` in [`http.ts`](../../frontend/src/fusion/live/server/http.ts). It refuses another site, another content type and a body over the route's limit.
+
 ## When part of the page fails
 
 No single failure may blank the page. [`ErrorBoundary`](../../frontend/src/fusion/shell/ErrorBoundary.tsx) catches what throws while a component renders or in an effect, and logs `section.failed` with the section's name and the error.
