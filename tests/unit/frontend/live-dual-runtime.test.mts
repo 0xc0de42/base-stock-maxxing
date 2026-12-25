@@ -9,7 +9,7 @@ import type {
 } from "../../../frontend/src/fusion/live/types.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { validateConfiguration } from "../../../frontend/src/fusion/live/server/config.ts";
+import { validateConfiguration } from "../../../frontend/src/fusion/live/deploymentConfiguration.ts";
 import { originalHost } from "../../../frontend/src/fusion/live/originalHost.ts";
 import { executionEnabled } from "../../../frontend/src/fusion/live/deployment.ts";
 const a = (n: number): Address => `0x${n.toString(16).padStart(40, "0")}`;

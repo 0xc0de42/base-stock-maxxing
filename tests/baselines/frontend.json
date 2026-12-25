@@ -1,6 +1,7 @@
 {
   "version": 1,
   "files": [
+    "app-configuration.test",
     "asset-copy.test",
     "asset-data.test",
     "clanker-prepare.test",
@@ -67,6 +68,41 @@
     "vault-fees.test"
   ],
   "cases": [
+    {
+      "file": "app-configuration.test",
+      "name": "a native deployment is incomplete, so the page doesn't start and the reason is typed",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "app-configuration.test",
+      "name": "a single manifest without a bundle starts the page, and so does an index",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "app-configuration.test",
+      "name": "an answer without a deployment gives the server's reason, or says that it is missing",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "app-configuration.test",
+      "name": "an index deployment is incomplete, alone or next to a native one",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "app-configuration.test",
+      "name": "the page starts with the deployment exactly as the server checked it",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
     {
       "file": "asset-copy.test",
       "name": "a stale value is marked without a word beside it, and a missing one explains itself in the title",

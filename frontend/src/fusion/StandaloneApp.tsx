@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { err, type Result } from "@fusion/catalog-contracts";
 import { JsonRpcProvider } from "ethers";
 import { ANVIL_CHAIN_ID } from "../config/constants";
 import { logger } from "../config/logger";
@@ -10,13 +11,13 @@ import { originalHost } from "./live/originalHost";
 import { QuickBuyAlerts, useListQuickBuy } from "./live/QuickBuyAlerts";
 import { useWallet } from "./live/wallet";
 import { errorMessage } from "./live/units";
-import type { DeploymentConfiguration, Venue } from "./live/types";
 import { IndexClient } from "./index/client";
-import { parseIndexDeployment, type IndexDeployment } from "./index/types";
+import type { IndexDeployment } from "./index/types";
 import { combinedIndexHost } from "./index/combinedHost";
 import { indexOriginalHost } from "./index/originalHost";
 import { indexDeploymentHost } from "./index/deployments";
 import type { FusionRuntime } from "./ports";
+import { readAppConfiguration, type AppConfiguration, type AppConfigurationError } from "./shell/appConfiguration";
 import { AppLoaderPage } from "./shell/AppLoader";
 import { startupStatusKey } from "./shell/navigation";
 import { PageBoundary } from "./shell/PageFailure";
@@ -36,50 +37,37 @@ export default function StandaloneApp() {
 
 /** Loads the deployment configuration, then the app for it. */
 function StartedApp() {
-  const [configuration, setConfiguration] = useState<
-    (DeploymentConfiguration | { index: IndexDeployment }) & { localWalletRpc?: string }
-  >();
+  const [configuration, setConfiguration] = useState<AppConfiguration>();
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
     setError("");
-    const loadConfiguration = async () => {
+    const loadConfiguration = async (): Promise<Result<AppConfiguration, AppConfigurationError>> => {
       const response = await fetch("/api/config", {
         cache: "no-store",
         signal: AbortSignal.any([controller.signal, AbortSignal.timeout(CONFIGURATION_TIMEOUT_MS)]),
       });
-      if (!response.ok) throw new Error("Unable to load deployment configuration.");
-      const config = await response.json();
-      if (!config.configured || !config.manifest)
-        throw new Error(config.message || "Deployment configuration is missing.");
-      if (config.manifest.issuanceModel === "deposit" || config.manifest.issuanceModel === "clanker-vault")
-        return {
-          index: parseIndexDeployment(config.manifest),
-          localWalletRpc: config.localWalletRpc as string | undefined,
-        };
-      return {
-        schemaVersion: 2 as const,
-        defaultVenue: (config.defaultVenue ?? config.manifest.venue) as Venue,
-        deployments: config.deployments ?? { [config.manifest.venue]: config.manifest },
-        indexDeployment: config.indexDeployment ? parseIndexDeployment(config.indexDeployment) : undefined,
-        localWalletRpc: config.localWalletRpc as string | undefined,
-      };
+      if (!response.ok) return err({ code: "CONFIG_UNAVAILABLE", message: "Unable to load deployment configuration." });
+      return readAppConfiguration(await response.json());
+    };
+    // The cause is for operators. A visitor can only check the connection and try again.
+    const failed = (cause: unknown) => {
+      logger.error("config.failed", { reason: errorMessage(cause) });
+      setError(messages.en["load.startFailed"]);
     };
     void loadConfiguration()
-      .then((deployment) => {
-        if (!controller.signal.aborted) setConfiguration(deployment);
+      .then((loaded) => {
+        if (controller.signal.aborted) return;
+        if (loaded.kind === "ok") setConfiguration(loaded.value);
+        else failed(loaded.error);
       })
       .catch((cause) => {
-        if (controller.signal.aborted) return;
-        // The cause is for operators. A visitor can only check the connection and try again.
-        logger.error("config.failed", { reason: errorMessage(cause) });
-        setError(messages.en["load.startFailed"]);
+        if (!controller.signal.aborted) failed(cause);
       });
     return () => controller.abort();
   }, [attempt]);
-  if (configuration && "index" in configuration)
-    return <ConfiguredIndexApp manifest={configuration.index} localWalletRpc={configuration.localWalletRpc} />;
+  if (configuration?.kind === "index") return <ConfiguredIndexApp {...configuration} />;
   if (configuration) return <ConfiguredApp {...configuration} />;
   return (
     <main>
@@ -232,13 +220,12 @@ function ConfiguredIndexApp({ manifest, localWalletRpc }: { manifest: IndexDeplo
 }
 
 function ConfiguredApp({
+  manifest,
   deployments,
-  defaultVenue,
   indexDeployment,
   localWalletRpc,
-}: DeploymentConfiguration & { localWalletRpc?: string }) {
+}: Extract<AppConfiguration, { kind: "native" }>) {
   const manifests = useMemo(() => Object.values(deployments), [deployments]);
-  const manifest = deployments[defaultVenue]!;
   const wallet = useWallet(manifest.chainId, localWalletRpc);
   const [locale] = useState<"en" | "zh">("en");
   const marketScope = useRef<MarketScope>("all");
@@ -292,7 +279,7 @@ function ConfiguredApp({
         ),
     );
   }, [manifests, provider, session, signer]);
-  const liveBackend = backends.find((b) => b.manifest.venue === defaultVenue);
+  const liveBackend = backends.find((b) => b.manifest.venue === manifest.venue);
   const indexClient = useMemo(
     () => (provider && indexDeployment ? new IndexClient(indexDeployment, provider) : undefined),
     [provider, indexDeployment],

@@ -10,7 +10,8 @@ import { frontend, frontendRequire } from "../helpers/paths.cts";
 const DEFECT = "injected defect";
 const SECTION_FAILED = "This section couldn't be shown.";
 const PAGE_FAILED = "This page couldn't be shown.";
-const DRAFT_NOT_SAVED = "Draft kept for this session only";
+const START_FAILED = "Fusion couldn't start.";
+const DRAFT_NOT_SAVED ="Draft kept for this session only";
 /** Loopback, because the preview needs a secure context. Every request is answered by the test. */
 const origin = "http://localhost";
 
@@ -110,6 +111,11 @@ const deployment = {
     assets: [{ address: usdc, label: "USDC" }],
   },
 };
+
+/** A native deployment without its contracts. */
+const incomplete = { schemaVersion: 1, venue: "clanker", chainId: 31337, settlementToken: usdc, maxSupply: "100", deploymentBlock: 1 };
+const nativeContracts = { factory: address("4"), implementation: address("5"), executor: address("6"), adapter: address("7"),
+  guard: address("8"), inventory: address("9") };
 
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_EXECUTABLE });
 
@@ -352,6 +358,22 @@ async function combinedLaunchWithoutStorage() {
   await close([]);
 }
 
+/** An incomplete deployment stops the start with the usual message, and a retry starts the app once it is complete. */
+async function deploymentIsIncomplete(answer: object) {
+  const { page, close } = await open(app);
+  await expect(navigation(page)).toBeVisible();
+  let served = answer;
+  await page.route("**/api/config", (route) => route.fulfill({ json: served }));
+  await page.reload();
+  await expect(page.getByRole("alert").filter({ hasText: START_FAILED })).toBeVisible();
+  await expect(page.getByText(PAGE_FAILED)).toHaveCount(0);
+  served = { configured: true, manifest: { ...incomplete, contracts: nativeContracts } };
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(navigation(page)).toBeVisible();
+  await expect(page.getByText(START_FAILED)).toHaveCount(0);
+  await close([]);
+}
+
 /** A shell that fails leaves the full-page message. `section` tells which boundary caught it. */
 async function shellFails(component: string, section: string) {
   const { page, breakNow, close } = await open(app, [component]);
@@ -397,6 +419,9 @@ const cases: Record<string, () => Promise<void>> = {
   "saved settings are damaged": savedSettingsAreDamaged,
   "storage is blocked": storageIsBlocked,
   "storage is blocked for a combined launch": combinedLaunchWithoutStorage,
+  "deployment without contracts": () => deploymentIsIncomplete({ configured: true, manifest: incomplete }),
+  "deployment without its default launchpad": () => deploymentIsIncomplete({ configured: true, manifest: incomplete,
+    schemaVersion: 2, defaultVenue: "clanker", deployments: {} }),
   "shell": () => shellFails("FusionView", "shell"),
   "app": () => shellFails("QuickBuyAlerts", "app"),
   "page outside the app": () => documentFails(pageError, "page"),

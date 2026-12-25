@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { validateManifest } from "../../../frontend/src/fusion/live/server/config.ts";
+import { validateManifest } from "../../../frontend/src/fusion/live/deploymentConfiguration.ts";
 import type { DeploymentManifest } from "../../../frontend/src/fusion/live/types.ts";
 export type FixtureManifest = DeploymentManifest & { deploymentBlock: number };
 export function fixtureManifest(raw: unknown): FixtureManifest {
