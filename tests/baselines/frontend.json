@@ -1223,6 +1223,13 @@
     },
     {
       "file": "live-index-identity.test",
+      "name": "a split deployment reads an identity from the gateway, and refused settings read nothing",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index-identity.test",
       "name": "an identity upload with refused settings, or without a reachable gateway, is unavailable and stores nothing",
       "nesting": 0,
       "skip": false,
@@ -1245,6 +1252,13 @@
     {
       "file": "live-index-identity.test",
       "name": "large uploaded identity round trips without losing image or description; storage is deterministic",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index-identity.test",
+      "name": "the local app serves a stored identity from the folder in its settings",
       "nesting": 0,
       "skip": false,
       "todo": false

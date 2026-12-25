@@ -49,7 +49,8 @@ export function createIdentityUpload(
       }
       const origin = parseIdentityOrigin(config.FUSION_IDENTITY_ORIGIN);
       if (origin.kind === "error") return invalidOrigin(origin.error.code);
-      const hash = await storeIdentity(await limitedJson(request, MAX_IDENTITY_BYTES, publicOrigin));
+      const identity = await limitedJson(request, MAX_IDENTITY_BYTES, publicOrigin);
+      const hash = await storeIdentity(identity, config.FUSION_IDENTITY_DIRECTORY);
       return jsonResponse({ uri: `${origin.value}/api/identity/${hash}` });
     } catch (error) {
       if (config.APP_ENV !== undefined) return jsonResponse({ code: "IDENTITY_UNAVAILABLE" }, 503);

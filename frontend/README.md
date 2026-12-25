@@ -35,7 +35,7 @@ Set `BASE_RPC_URL` in root `.env` and restart. The server reads `frontend/config
 | Native launch/reward/route adapter | `src/fusion/live/venues/` |
 | Active pool spot valuation (V3 and V4) | `src/fusion/live/valuation.ts` |
 | Fixed deployment and read-only RPC | `app/api/config/` with `src/fusion/live/server/publicConfig.ts`, `app/api/rpc/` with `rpcProxy.ts` |
-| Local identity uploads | `app/api/identity/` with `src/fusion/index/server/identityUpload.ts` |
+| Local identity uploads and reads | `app/api/identity/` with `src/fusion/index/server/identityUpload.ts` and `identityRead.ts` |
 | Removed approval check | `app/api/local-approval-repair/` with `src/fusion/live/server/approvalRemoval.ts` |
 | Read-only native launch preparation | `app/api/clanker/prepare/` and `src/fusion/live/server/` |
 | Local vault route registration | `app/api/v1/assets/route-check/` and `src/fusion/index/routeCheck.ts` |

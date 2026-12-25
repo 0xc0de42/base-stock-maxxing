@@ -24,7 +24,7 @@ GET /api/v1/runtime rechecks fork and deployment evidence. Its version 1 payload
 
 `loadFrontendEnv` in [`frontend/src/config/env.ts`](../../frontend/src/config/env.ts) checks the settings of the Next.js server. Any `APP_ENV` selects the split deployment's settings, and without one the local app's apply. `frontendEnv` loads them on the first request that needs them and keeps them, so a changed setting needs a restart. If a setting is missing or invalid, nothing is sent to the service and the request counts as answered with 503 `INVALID_SERVICE_CONFIG`. The read-only RPC proxy then sends nothing either and answers 502 `RPC_UNAVAILABLE`.
 
-`/api/config`, launch preparation, metadata publishing, identity uploads and the approval check take their settings and the deployment from the same place. With refused settings, `/api/config` answers `configured: false`, identity uploads answer 503 `IDENTITY_UNAVAILABLE` (500 `INVALID_IDENTITY_ORIGIN` if `FUSION_IDENTITY_ORIGIN` is the refused one), and the approval check releases nothing.
+`/api/config`, launch preparation, metadata publishing, identity uploads and the approval check take their settings and the deployment from the same place. With refused settings, `/api/config` answers `configured: false`, identity uploads answer 503 `IDENTITY_UNAVAILABLE` (500 `INVALID_IDENTITY_ORIGIN` if `FUSION_IDENTITY_ORIGIN` is the refused one), and the approval check releases nothing. `/api/identity/<sha256>` reads the local app's `FUSION_IDENTITY_DIRECTORY` or the gateway, and answers 503 with refused settings.
 
 ## Gateway settings
 
