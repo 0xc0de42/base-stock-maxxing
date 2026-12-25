@@ -111,7 +111,7 @@ test("only the wallet gateway accepts browser calls from the block explorer", as
   const explorer = "https://explorer.ethui.dev";
   let upstream = 0;
   async function start(role: "wallet" | "service") {
-    const server = gatewayListener(config, role, async () => {
+    const server = gatewayListener(config, role, silentLogger, async () => {
       upstream++;
       return Response.json({ jsonrpc: "2.0", id: 1, result: "0x7a69" });
     });
