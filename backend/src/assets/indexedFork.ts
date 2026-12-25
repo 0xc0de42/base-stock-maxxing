@@ -23,7 +23,8 @@ export function isStrategyEndpoint(
   );
 }
 const metadata = z.object({ chainId: z.literal(ANVIL_CHAIN_ID), instanceId: hashSchema });
-export async function matchesStrategyInstance(provider: JsonRpcProvider, instance?: string): Promise<boolean> {
+/** A deployment file without an instance id passes, because the id changes with each restart of a saved chain. */
+export async function matchesForkInstance(provider: JsonRpcProvider, instance?: string): Promise<boolean> {
   if (instance === undefined) return true;
   const response: unknown = await provider.send("anvil_metadata", []);
   const parsed = metadata.safeParse(response);

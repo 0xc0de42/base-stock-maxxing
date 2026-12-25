@@ -143,8 +143,9 @@ async function main() {
         ...(expanded && !indexed ? [{ address: ax1, label: "AX1" }] : []),
         ...olderMarkets.map(({ asset, label }) => ({ address: asset, label }))],
       receipts, demoVaults,
-      ...(indexed && { routePolicyVersion: 1 }),
-      ...(allocation && { routeConfigHash: routeHash(allocation), fork: { chainId: fork.upstreamChainId, blockNumber: fork.blockNumber, blockHash: fork.blockHash } }),
+      ...(indexed && { routePolicyVersion: 1,
+        fork: { chainId: fork.upstreamChainId, blockNumber: fork.blockNumber, blockHash: fork.blockHash } }),
+      ...(allocation && { routeConfigHash: routeHash(allocation) }),
       ...(previousVaultDeployments.length && { previousVaultDeployments }),
       ...(previousIndexDeployment && { previousIndexDeployment }),
     };

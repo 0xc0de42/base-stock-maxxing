@@ -63,8 +63,8 @@ indexed_demo_compose exec -T anvil test ! -e "$DEMO_VAULT_MANIFEST" && \
 ```
 
 `--indexed-markets` includes all 14 stock pools, starts with no Clanker routes
-and skips new demo seeds. The manifest carries the v2 registry and up to six
-previous v5 factories. Keep the staged file for restarts. The indexed override
+and skips new demo seeds. The manifest carries the fork pin, the v2 registry and
+up to six previous v5 factories. Keep the staged file for restarts. The indexed override
 sets `CLANKER_INDEX_FILE=/var/lib/fusion/clanker.sqlite` on the separate
 `demo-catalog` volume. The scanner uses the verified local `RPC_URL` and caps history at the Base pin.
 `FUSION_LOCAL_ROUTE_REGISTRATION=1` enables

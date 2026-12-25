@@ -16,7 +16,7 @@ import { encodeExecutionRoute } from "../../../../packages/fusion-read/src/execu
 import { VaultWiringError, verifyVaultWiring } from "../../../../packages/fusion-read/src/vaultWiring";
 import type { BasePin } from "../../../../packages/fusion-read/src/baseFork";
 import type { BlockRef } from "../../../../packages/fusion-read/src/types";
-import { matchesStrategyInstance, isStrategyEndpoint } from "../../assets/indexedFork";
+import { matchesForkInstance, isStrategyEndpoint } from "../../assets/indexedFork";
 import { loadDepositDeployment, type DeploymentError } from "../../assets/deployment";
 import { ANVIL_CHAIN_ID, BASE_CHAIN_ID } from "../../config/constants";
 import type { BackendEnv } from "../../config/env";
@@ -111,7 +111,7 @@ export async function localRouteService(
       !same(await routes.verifier(at), signer.address)
     )
       return false;
-    if (manifest.executionVersion === 6 && !(await matchesStrategyInstance(provider, manifest.instance))) return false;
+    if (!(await matchesForkInstance(provider, manifest.instance))) return false;
     await verifyVaultWiring(provider, manifest, blockTag);
     return true;
   };

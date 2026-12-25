@@ -1,4 +1,4 @@
-import { pinnedBlock, matchesStrategyInstance, isStrategyEndpoint } from "./indexedFork";
+import { pinnedBlock, matchesForkInstance, isStrategyEndpoint } from "./indexedFork";
 import { err, hashSchema, none, ok, some, type ExecutionContext, type Option } from "@fusion/catalog-contracts";
 import { createProviderReader } from "../catalog/providers";
 import { ANVIL_CHAIN_ID, BASE_CHAIN_ID } from "../config/constants";
@@ -7,7 +7,7 @@ import type { Logger } from "../config/logger";
 import { createAssetCollection, REGISTRY_TTL_MS, type CollectionRead } from "./collection";
 import { withinDeadline } from "../deadline";
 import { assetsUnavailable } from "./sourceHealth";
-import { loadReadDeployments, type DepositDeployment, type ReadDeployment } from "./deployment";
+import { loadReadDeployments, type ForkedVaultDeployment, type ReadDeployment } from "./deployment";
 import { createNativeFusionReader } from "./native";
 import { projectBasketHistory } from "./basketHistory";
 import { createFusionReader, rpcProvider, type FusionCollection, type FusionRead } from "./fusion";
@@ -134,13 +134,17 @@ export function activeRegistry(
 function configuredReader(
   deployment: ReadDeployment,
   { config, pin, logger }: { config: BackendEnv; pin: BasePin; logger: Logger },
-  strategy?: Extract<DepositDeployment, { executionVersion: 6 }>,
+  primary?: ForkedVaultDeployment,
 ): CollectionRead {
   const manifest = deployment.manifest,
     deploymentId = manifest.contracts.factory.toLowerCase();
   // The local node serializes requests with wallet submissions and valuation batches.
   const { RPC_URL: endpoint, RPC_REQUEST_TIMEOUT_MS: timeoutMs, FUSION_VALUATION_INTERVAL_MS: intervalMs } = config;
-  if (!localRpc(endpoint) || manifest.chainId !== ANVIL_CHAIN_ID || (strategy && !isStrategyEndpoint(endpoint, config)))
+  if (
+    !localRpc(endpoint) ||
+    manifest.chainId !== ANVIL_CHAIN_ID ||
+    (primary?.executionVersion === 6 && !isStrategyEndpoint(endpoint, config))
+  )
     return async () => err({ code: "UNSUPPORTED_DEPLOYMENT" });
   const images = createImageReader(
     {
@@ -262,11 +266,11 @@ function configuredReader(
         provider.getBlock(pin.blockNumber),
       ]);
       if (!origin || pinned?.hash !== pin.blockHash) return none();
-      if (strategy) {
-        if (!(await matchesStrategyInstance(provider, strategy.instance))) return none();
+      if (primary) {
+        if (!(await matchesForkInstance(provider, primary.instance))) return none();
         const head = await provider.getBlock("latest");
         if (!head?.hash) return none();
-        await verifyVaultWiring(provider, strategy, head.number);
+        await verifyVaultWiring(provider, primary, head.number);
         if ((await provider.getBlock(head.number))?.hash !== head.hash) return none();
       }
       return some({
@@ -303,9 +307,9 @@ export function createConfiguredCollection(config: BackendEnv, pin: BasePin, log
       if (!active) return err({ code: "UNSUPPORTED_DEPLOYMENT" });
       // Earlier factory lookups must use the same verified fork as the selected deployment.
       const primary = configured.value.find((entry) => entry.kind === "deposit")?.manifest;
-      read =
-        readers.get(scope.deploymentId) ??
-        configuredReader(active, { config, pin, logger }, primary?.executionVersion === 6 ? primary : undefined);
+      const indexed =
+        primary?.issuanceModel === "clanker-vault" && primary.routePolicyVersion === 1 ? primary : undefined;
+      read = readers.get(scope.deploymentId) ?? configuredReader(active, { config, pin, logger }, indexed);
       readers.set(scope.deploymentId, read);
     }
     return read(request);

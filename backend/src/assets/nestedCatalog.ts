@@ -15,7 +15,7 @@ import type { BasePin } from "../../../packages/fusion-read/src/baseFork";
 import { probeChild, type Admission } from "./childProbe";
 import { loadDepositDeployment } from "./deployment";
 import { createFusionReader, rpcProvider, type FusionCollection, type SpotCache } from "./fusion";
-import { isStrategyEndpoint, matchesStrategyInstance } from "./indexedFork";
+import { isStrategyEndpoint, matchesForkInstance } from "./indexedFork";
 import { usdc } from "./spotBacking";
 
 const unavailable = { status: 503, body: { code: "UNAVAILABLE" } };
@@ -128,7 +128,7 @@ export function createNestedCatalogService(
       )
         return unavailable;
       const manifest = loaded.value;
-      if (!(await matchesStrategyInstance(provider, manifest.instance))) return stale;
+      if (!(await matchesForkInstance(provider, manifest.instance))) return stale;
       const head = await provider.getBlock("latest");
       if (!head?.hash || (q.block && head.hash !== q.block.hash)) return stale;
       const identity = JSON.stringify([manifest, head.hash]);
@@ -206,7 +206,7 @@ export function createNestedCatalogService(
       }
       if (
         (await provider.getBlock("latest"))?.hash !== block.hash ||
-        !(await matchesStrategyInstance(provider, manifest.instance))
+        !(await matchesForkInstance(provider, manifest.instance))
       )
         return stale;
       lastPage = { query, collection, admissions, tokens };

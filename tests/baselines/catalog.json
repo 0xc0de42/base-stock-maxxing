@@ -1321,7 +1321,35 @@
     },
     {
       "file": "deployment-selection.test",
-      "name": "V6 configuration and catalog retain the strategy identity and resolve each earlier factory separately",
+      "name": "V5 catalog publishes no factory, active or earlier, until the fork and the active deployment match the file",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "deployment-selection.test",
+      "name": "V5 configuration and catalog retain the fork identity and resolve each earlier factory separately",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "deployment-selection.test",
+      "name": "V5 route admission checks the selected factory, instance and head before serving a cached result",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "deployment-selection.test",
+      "name": "V6 catalog publishes no factory, active or earlier, until the fork and the active deployment match the file",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "deployment-selection.test",
+      "name": "V6 configuration and catalog retain the fork identity and resolve each earlier factory separately",
       "nesting": 0,
       "skip": false,
       "todo": false
