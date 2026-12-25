@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import type { DiscoverTotals, Option } from "@fusion/catalog-contracts";
+import { logger } from "../../config/logger";
 import { assetSession } from "./useAssetData";
 import type { AssetViewQuery } from "./views";
 
@@ -19,24 +20,33 @@ export function useDiscoverTotals(query: Option<AssetViewQuery>, revision: strin
     if (!scope) return;
     const controller = new AbortController();
     let reading = false;
+    const fail = () =>
+      setState((previous) =>
+        previous?.key === key && previous.read.status === "ready" ? previous : { key, read: { status: "failed" } },
+      );
     const load = async () => {
-      if (reading || document.hidden) return;
-      reading = true;
       const result = await assetSession(scope, chainId).client.read(
         { version: 2, kind: "totals", scope },
         controller.signal,
       );
-      reading = false;
       if (controller.signal.aborted) return;
-      setState((previous) => {
-        if (result.kind === "ok" && result.value.kind === "totals")
-          return { key, read: { status: "ready", totals: result.value.totals } };
-        return previous?.key === key && previous.read.status === "ready"
-          ? previous
-          : { key, read: { status: "failed" } };
-      });
+      if (result.kind === "ok" && result.value.kind === "totals")
+        setState({ key, read: { status: "ready", totals: result.value.totals } });
+      else fail();
     };
-    const refresh = () => void load();
+    const refresh = () => {
+      if (reading || document.hidden) return;
+      reading = true;
+      load()
+        .catch((error: unknown) => {
+          // The client answers an expected failure with a result; a throw here is a defect. Surface it, don't hang.
+          logger.error("assets.totals.defect", { error });
+          if (!controller.signal.aborted) fail();
+        })
+        .finally(() => {
+          reading = false;
+        });
+    };
     refresh();
     const timer = setInterval(refresh, REFRESH_MS);
     document.addEventListener("visibilitychange", refresh);

@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import type { AssetLoadQuery, AssetRow, AssetSourceHealth, Option } from "@fusion/catalog-contracts";
 import { BASE_CHAIN_ID } from "../../config/constants";
+import { logger } from "../../config/logger";
 import type { AssetInfo } from "../core";
 import { assetQueryKey, createAssetClient, type AssetClientError } from "./client";
 import { createAssetCatalog, type AssetCatalog } from "./catalog";
@@ -58,22 +59,28 @@ function useAssetLookup(query: AssetViewQuery | undefined, addresses: string[]) 
     if (!scope || !executionChainId || !addresses.length) return;
     const controller = new AbortController();
     const { client } = assetSession(scope, executionChainId);
-    void client.read({ version: 2, kind: "lookup", scope, addresses }, controller.signal).then((response) => {
-      if (controller.signal.aborted) return;
-      if (response.kind === "ok" && response.value.kind === "lookup") {
-        const { rows, sources } = response.value;
-        setRead({ key, attempt, status: "received", rows, sources });
-      } else {
-        const error: AssetClientError = response.kind === "error" ? response.error : { code: "INVALID_CONTRACT" };
-        setRead((previous) => ({
-          key,
-          attempt,
-          status: "failed",
-          error,
-          rows: previous?.key === key ? previous.rows : [],
-        }));
-      }
-    });
+    const fail = (error: AssetClientError) =>
+      setRead((previous) => ({
+        key,
+        attempt,
+        status: "failed",
+        error,
+        rows: previous?.key === key ? previous.rows : [],
+      }));
+    client
+      .read({ version: 2, kind: "lookup", scope, addresses }, controller.signal)
+      .then((response) => {
+        if (controller.signal.aborted) return;
+        if (response.kind === "ok" && response.value.kind === "lookup") {
+          const { rows, sources } = response.value;
+          setRead({ key, attempt, status: "received", rows, sources });
+        } else fail(response.kind === "error" ? response.error : { code: "INVALID_CONTRACT" });
+      })
+      .catch((error: unknown) => {
+        // The client answers an expected failure with a result; a throw here is a defect. Surface it, don't hang.
+        logger.error("assets.lookup.defect", { error });
+        if (!controller.signal.aborted) fail({ code: "INVALID_CONTRACT" });
+      });
     return () => controller.abort();
   }, [key, attempt]);
   return { read: read?.key === key ? read : undefined, attempt, retry: () => setAttempt((value) => value + 1) };
