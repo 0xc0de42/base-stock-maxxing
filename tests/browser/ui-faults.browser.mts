@@ -31,6 +31,9 @@ const BREAKABLE: Record<string, string> = {
   QuickBuyAlerts: "live/QuickBuyAlerts.tsx",
 };
 
+/** The launch form's check of a picked asset. A case can break it like a component; it then rejects. */
+const ASSET_CHECK = "checkIndexBasketEligibility";
+
 /** Wraps each component, so that it throws while it renders for as long as the page names it in `brokenComponents`. */
 const breakable: Plugin = {
   name: "breakable-components",
@@ -50,6 +53,17 @@ export function ${component}(props: any) {
         return { contents, loader: "tsx" };
       });
     }
+    bundler.onLoad({ filter: /[\\/]index[\\/]basketEligibility\.ts$/ }, async ({ path: source }) => {
+      const text = await readFile(source, "utf8");
+      const declaration = `export async function ${ASSET_CHECK}(`;
+      assert(text.includes(declaration), `${source} no longer exports ${ASSET_CHECK}`);
+      const contents = `${text.replace(declaration, `async function ${ASSET_CHECK}Kept(`)}
+export async function ${ASSET_CHECK}(...args: Parameters<typeof ${ASSET_CHECK}Kept>) {
+  if ((window as any).brokenComponents?.includes("${ASSET_CHECK}")) throw new TypeError("${DEFECT}");
+  return ${ASSET_CHECK}Kept(...args);
+}`;
+      return { contents, loader: "ts" };
+    });
   },
 };
 
@@ -187,6 +201,28 @@ async function composeLaunch(page: Page) {
   await picker.locator("tbody tr[data-row-key]").first().click();
   await press("Spread 100%");
   await press(/^04 /);
+}
+
+/** An asset whose check fails unexpectedly says so, the other picks are checked too, and "Check again" repeats the check. */
+async function assetCheckFailsUnexpectedly() {
+  const { page, breakNow, close } = await open(preview, [ASSET_CHECK], "/launch");
+  const logged = new Set<string>();
+  page.on("console", (message) => { if (message.text().includes('"basket.eligibility.defect"')) logged.add(JSON.parse(message.text()).error.message); });
+  await launchName(page).fill("Mix");
+  await page.locator("#fusion-create-symbol").fill("MIX");
+  await page.getByRole("button", { name: /^02 / }).first().click();
+  const picker = page.locator("#launch-assets");
+  await picker.getByRole("button", { name: "Stocks", exact: true }).click();
+  // One more than the two checks that run at a time.
+  for (const row of [0, 1, 2]) await picker.locator("tbody tr[data-row-key]").nth(row).click();
+  const checks = page.getByRole("list", { name: "Selected asset funding routes" }).getByRole("listitem");
+  await expect(checks).toHaveText(Array(3).fill(/Couldn’t check this asset right now\.$/));
+  assert.deepEqual([...logged], [DEFECT]);
+  await breakNow();
+  await page.getByRole("button", { name: "Check again" }).click();
+  await expect(checks).toHaveText(Array(3).fill(/: Ready$/));
+  await expect(page.getByRole("button", { name: "Check again" })).toHaveCount(0);
+  await close([]);
 }
 
 /** The section shows the message and logs its name, the navigation stays, and a retry brings the section back. */
@@ -508,6 +544,7 @@ const cases: Record<string, () => Promise<void>> = {
   "wallet announces no address": walletAnnouncesNoAddress,
   "wallet actions fail": walletActionsFail,
   "a retry fails unexpectedly": retryFailsUnexpectedly,
+  "an asset check fails unexpectedly": assetCheckFailsUnexpectedly,
   "copy buttons fail": copyButtonsFail,
   "saved settings are damaged": savedSettingsAreDamaged,
   "storage is blocked": storageIsBlocked,
