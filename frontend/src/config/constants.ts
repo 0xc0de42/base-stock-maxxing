@@ -58,6 +58,8 @@ export const ASSET_LOAD_MAX_BYTES = 16_000_000;
 export const NESTED_REPLY_MAX_BYTES = 16_000_000;
 /** The route check: a status with a block or a reason, about 100 bytes. */
 export const ROUTE_CHECK_MAX_BYTES = 16_000;
+/** The approval proof, about 700 bytes. The route reads at most 16,384 bytes from the gateway. */
+export const APPROVAL_PROOF_MAX_BYTES = 64_000;
 
 // Polling: how often the page reads again
 /** Transactions that were sent and still have no result. */

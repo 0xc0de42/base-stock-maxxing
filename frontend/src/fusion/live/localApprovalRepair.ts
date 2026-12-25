@@ -1,7 +1,15 @@
-import { ANVIL_CHAIN_ID, LOCAL_REPAIR_TIMEOUT_MS, STAGE_REPAIR_TIMEOUT_MS } from "../../config/constants";
+import type { Result } from "@fusion/catalog-contracts";
+import { z } from "zod";
+import { createHttpClient, type HttpError } from "../../../../packages/http/src/client";
+import {
+  ANVIL_CHAIN_ID,
+  APPROVAL_PROOF_MAX_BYTES,
+  LOCAL_REPAIR_TIMEOUT_MS,
+  STAGE_REPAIR_TIMEOUT_MS,
+} from "../../config/constants";
 import { logger } from "../../config/logger";
 import { isStageRecoveryOrigin } from "../../config/publicEnv";
-import { validRemoval, validStageRemoval } from "./approvalProof";
+import { validRemoval, validStageRemoval, type ApprovalRemoval, type StageRemoval } from "./approvalProof";
 import { saveEntry, type Entry, type Reader } from "./journal";
 import { sameAddress } from "./units";
 
@@ -10,6 +18,21 @@ export function stageRecoveryEnabled(): boolean {
     typeof window !== "undefined" &&
     window.location.protocol === "https:" &&
     isStageRecoveryOrigin(window.location.origin)
+  );
+}
+
+/** Asks the app's own server for the proof. The hosted demo and a local fork each accept only their own kind. */
+function requestRemoval(hash: string, stage: boolean): Promise<Result<ApprovalRemoval | StageRemoval, HttpError>> {
+  return createHttpClient({ fetcher: fetch }).read<ApprovalRemoval | StageRemoval>(
+    {
+      url: "/api/local-approval-repair?hash=" + encodeURIComponent(hash),
+      timeoutMs: stage ? STAGE_REPAIR_TIMEOUT_MS : LOCAL_REPAIR_TIMEOUT_MS,
+      maxBytes: APPROVAL_PROOF_MAX_BYTES,
+      mode: "same-origin",
+      cache: "no-store",
+      redirect: "error",
+    },
+    stage ? z.custom<StageRemoval>(validStageRemoval) : z.custom<ApprovalRemoval>(validRemoval),
   );
 }
 
@@ -34,18 +57,15 @@ export async function repairApproval({ manifest, provider }: Reader, entry: Entr
   )
     return false;
   const [hash] = entry.hashes;
+  const reply = await requestRemoval(hash, stage);
+  if (reply.kind === "error") {
+    // A refusal is the usual answer: the operator has not removed this transaction.
+    if (reply.error.code !== "STATUS") logger.warn("approval.verify.deferred", { code: reply.error.code });
+    return false;
+  }
+  const proof = reply.value;
   try {
-    const response = await fetch("/api/local-approval-repair?hash=" + encodeURIComponent(hash), {
-      mode: "same-origin",
-      cache: "no-store",
-      redirect: "error",
-      signal: AbortSignal.timeout(stage ? STAGE_REPAIR_TIMEOUT_MS : LOCAL_REPAIR_TIMEOUT_MS),
-    });
-    if (!response.ok) return false;
-    const raw: unknown = await response.json();
-    const proof = stage ? (validStageRemoval(raw) ? raw : undefined) : validRemoval(raw) ? raw : undefined;
     if (
-      !proof ||
       proof.hash !== hash ||
       proof.deploymentBlock !== deploymentBlock ||
       proof.blockNumber < entry.block.number ||

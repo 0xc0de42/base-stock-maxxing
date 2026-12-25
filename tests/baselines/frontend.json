@@ -2,6 +2,7 @@
   "version": 1,
   "files": [
     "app-configuration.test",
+    "approval-proof-request.test",
     "asset-copy.test",
     "asset-data.test",
     "clanker-requests.test",
@@ -79,6 +80,34 @@
     {
       "file": "app-configuration.test",
       "name": "the page starts with the deployment exactly as the server checked it",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "approval-proof-request.test",
+      "name": "hosted demo: the page asks its own server once for the proof, uncached and with its own time limit",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "approval-proof-request.test",
+      "name": "hosted demo: without a usable proof the approval stays pending and the chain is not asked",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "approval-proof-request.test",
+      "name": "local fork: the page asks its own server once for the proof, uncached and with its own time limit",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "approval-proof-request.test",
+      "name": "local fork: without a usable proof the approval stays pending and the chain is not asked",
       "nesting": 0,
       "skip": false,
       "todo": false
