@@ -4,6 +4,7 @@ import { Layers, Lock, Star, Wallet } from "lucide-react";
 import { assetDeployment } from "../assetTable/deployment";
 import { type Address, low, shortAddress } from "../core";
 import type { DiscoverContext } from "../shell/context";
+import { SectionBoundary } from "../shell/SectionBoundary";
 import { readFusionStorage } from "../shell/storage";
 import { Button } from "../ui/Button";
 import { cx } from "../ui/classNames";
@@ -171,31 +172,33 @@ export function DiscoverView({
             </button>
           </div>
         )}
-        {scope === "favorites" && !wallet.isConnected ? (
-          <div className="mt-3 flex flex-col items-start gap-3 border-t border-white/[0.06] p-4">
-            <Star aria-hidden="true" className={cx("h-6 w-6", ACCENT_TEXT)} />
-            <h3 className="text-lg font-black">{ui.t("favs.guestTitle")}</h3>
-            <p className="text-sm leading-6 text-[#9BA19A]">{ui.t("favs.guestBody")}</p>
-            <Button data-fusion-btn="primary" onClick={ctx.connect}>
-              <Wallet aria-hidden="true" className="h-4 w-4" />
-              {ui.t("favorites.connect")}
-            </Button>
-          </div>
-        ) : scope === "holdings" ? (
-          <div className="mt-3">
-            {ctx.snap !== null && (
-              <PortfolioView
-                ctx={ctx}
-                embedded
-                positionSource={deployment.kind === "some" ? "per-market" : "snapshot"}
-              />
-            )}
-          </div>
-        ) : deployment.kind === "some" ? (
-          <MarketList ctx={ctx} {...listProps} deployment={deployment.value} scope={scope} />
-        ) : (
-          ctx.snap !== null && <LegacyMarketList ctx={ctx} {...listProps} scope={scope} />
-        )}
+        <SectionBoundary t={ui.t} section={scope === "holdings" ? "holdings" : "market-list"} resetKey={scope} inset>
+          {scope === "favorites" && !wallet.isConnected ? (
+            <div className="mt-3 flex flex-col items-start gap-3 border-t border-white/[0.06] p-4">
+              <Star aria-hidden="true" className={cx("h-6 w-6", ACCENT_TEXT)} />
+              <h3 className="text-lg font-black">{ui.t("favs.guestTitle")}</h3>
+              <p className="text-sm leading-6 text-[#9BA19A]">{ui.t("favs.guestBody")}</p>
+              <Button data-fusion-btn="primary" onClick={ctx.connect}>
+                <Wallet aria-hidden="true" className="h-4 w-4" />
+                {ui.t("favorites.connect")}
+              </Button>
+            </div>
+          ) : scope === "holdings" ? (
+            <div className="mt-3">
+              {ctx.snap !== null && (
+                <PortfolioView
+                  ctx={ctx}
+                  embedded
+                  positionSource={deployment.kind === "some" ? "per-market" : "snapshot"}
+                />
+              )}
+            </div>
+          ) : deployment.kind === "some" ? (
+            <MarketList ctx={ctx} {...listProps} deployment={deployment.value} scope={scope} />
+          ) : (
+            ctx.snap !== null && <LegacyMarketList ctx={ctx} {...listProps} scope={scope} />
+          )}
+        </SectionBoundary>
       </section>
     </div>
   );

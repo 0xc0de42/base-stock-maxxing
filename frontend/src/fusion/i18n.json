@@ -41,6 +41,8 @@
     "load.error": "Couldn't load market data.",
     "load.retry": "Try again",
     "load.startFailed": "Fusion couldn't start. Check your connection, then try again.",
+    "load.pageFailed": "This page couldn't be shown.",
+    "load.sectionFailed": "This section couldn't be shown.",
     "load.starting": "Loading…",
     "load.launch": "Preparing your launch…",
     "load.slow": "This is taking longer than usual…",
@@ -935,6 +937,8 @@
   },
   "zh": {
     "load.startFailed": "Fusion 无法启动。请检查网络后重试。",
+    "load.pageFailed": "无法显示此页面。",
+    "load.sectionFailed": "无法显示此部分。",
     "load.starting": "加载中…",
     "load.launch": "正在准备发行…",
     "load.slow": "加载时间比平时更长…",

@@ -32,6 +32,20 @@ The page and the Next.js server log through `createLogger` in [`frontend/src/con
 
 The server writes warnings and errors to stderr and the rest to stdout. Its optional setting `LOG_LEVEL` is `debug`, `info` (the default), `warn` or `error`; any other value is refused like every other setting. When the server starts, [`startup.ts`](../../frontend/src/config/startup.ts) loads the settings. If one is refused, it logs one `config.invalid` line with the error `code` and the setting's name in `field`, and the server keeps running, so its routes answer as described above. With `LOG_LEVEL=debug` it logs `config.loaded` when they are accepted.
 
+## When part of the page fails
+
+No single failure may blank the page. [`ErrorBoundary`](../../frontend/src/fusion/shell/ErrorBoundary.tsx) catches what throws while a component renders or in an effect, and logs `section.failed` with the section's name and the error.
+
+| What fails | What the visitor sees | Section in the log |
+| --- | --- | --- |
+| A section: ticker, hero, stats, Discover, its list or holdings, launch, launch review, portfolio | A message and "Try again" in its place. The navigation and the other sections keep working | `ticker`, `hero`, `stats`, `discover`, `market-list`, `holdings`, `launch`, `launch-review`, `portfolio` |
+| The Quick Buy review | The same message in the dialog. The buy can be cancelled, and nothing is signed without the review | `quick-buy-review` |
+| The shell around the sections | The full-page failure screen with a retry. Transaction alerts stay | `shell` |
+| Anything else in the app | The full-page failure screen with a retry | `app` |
+| The page or the layout outside the app (`app/error.tsx`, `app/global-error.tsx`) | The same screen. The retry loads the document again | `page`, `layout` |
+
+A failed section is also tried again when the visitor opens another page, or another list in Discover. A failed launch review takes its launch button with it. Boundaries don't catch errors in event handlers and promises. `npm run test:faults` breaks each of these in a real browser, except the holdings list.
+
 ## Gateway settings
 
 `loadGatewayEnv` in [`backend/src/config/env.ts`](../../backend/src/config/env.ts) reads the gateway's settings once at start. The shapes shared with the frontend come from [`splitConfig.ts`](../../packages/fusion-read/src/splitConfig.ts).

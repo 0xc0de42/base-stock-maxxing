@@ -1,7 +1,6 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { JsonRpcProvider } from "ethers";
-import { RefreshCw } from "lucide-react";
 import { ANVIL_CHAIN_ID } from "../config/constants";
 import { logger } from "../config/logger";
 import { FusionView, type MarketScope } from "./FusionView";
@@ -20,13 +19,23 @@ import { indexDeploymentHost } from "./index/deployments";
 import type { FusionRuntime } from "./ports";
 import { AppLoaderPage } from "./shell/AppLoader";
 import { startupStatusKey } from "./shell/navigation";
-import { Button } from "./ui/Button";
+import { PageBoundary } from "./shell/PageFailure";
+import { RetryButton } from "./ui/RetryButton";
 import messages from "./i18n.json";
 
 /** Configuration is a small same-origin read; past this it has failed. */
 const CONFIGURATION_TIMEOUT_MS = 20_000;
 
 export default function StandaloneApp() {
+  return (
+    <PageBoundary section="app">
+      <StartedApp />
+    </PageBoundary>
+  );
+}
+
+/** Loads the deployment configuration, then the app for it. */
+function StartedApp() {
   const [configuration, setConfiguration] = useState<
     (DeploymentConfiguration | { index: IndexDeployment }) & { localWalletRpc?: string }
   >();
@@ -79,7 +88,7 @@ export default function StandaloneApp() {
           name={messages.en["app.name"]}
           state="failed"
           message={error}
-          action={<RetryButton onClick={() => setAttempt((value) => value + 1)} />}
+          action={<RetryButton label={messages.en["load.retry"]} onClick={() => setAttempt((value) => value + 1)} />}
         />
       ) : (
         <StartupLoader key={attempt} onRetry={() => setAttempt((value) => value + 1)} />
@@ -98,17 +107,11 @@ function StartupLoader({ onRetry }: { onRetry?: () => void }) {
       name={messages.en["app.name"]}
       state="loading"
       status={messages.en[status]}
-      slow={{ status: messages.en["load.slow"], action: onRetry && <RetryButton onClick={onRetry} /> }}
+      slow={{
+        status: messages.en["load.slow"],
+        action: onRetry && <RetryButton label={messages.en["load.retry"]} onClick={onRetry} />,
+      }}
     />
-  );
-}
-
-function RetryButton({ onClick }: { onClick: () => void }) {
-  return (
-    <Button data-fusion-btn="secondary" variant="outline" onClick={onClick} className="w-full sm:w-auto">
-      <RefreshCw aria-hidden="true" className="h-4 w-4" />
-      {messages.en["load.retry"]}
-    </Button>
   );
 }
 
@@ -204,12 +207,14 @@ function ConfiguredIndexApp({ manifest, localWalletRpc }: { manifest: IndexDeplo
   };
   return (
     <>
-      <FusionView
-        key={manifest.chainId + ":" + manifest.contracts.factory}
-        walletScope={scope}
-        runtime={runtime}
-        marketScope={marketScope}
-      />
+      <PageBoundary section="shell">
+        <FusionView
+          key={manifest.chainId + ":" + manifest.contracts.factory}
+          walletScope={scope}
+          runtime={runtime}
+          marketScope={marketScope}
+        />
+      </PageBoundary>
       <QuickBuyAlerts alerts={alerts} dismiss={dismiss} />
       {notice && (
         <div
@@ -373,19 +378,21 @@ function ConfiguredApp({
   };
   return (
     <>
-      <FusionView
-        key={
-          manifest.chainId +
-          ":" +
-          manifests
-            .map((m) => m.contracts.factory)
-            .sort()
-            .join(":")
-        }
-        walletScope={scope}
-        runtime={runtime}
-        marketScope={marketScope}
-      />
+      <PageBoundary section="shell">
+        <FusionView
+          key={
+            manifest.chainId +
+            ":" +
+            manifests
+              .map((m) => m.contracts.factory)
+              .sort()
+              .join(":")
+          }
+          walletScope={scope}
+          runtime={runtime}
+          marketScope={marketScope}
+        />
+      </PageBoundary>
       <QuickBuyAlerts alerts={alerts} dismiss={dismiss} />
       {notice && (
         <div

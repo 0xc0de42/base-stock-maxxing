@@ -44,6 +44,7 @@ import { AppLoader, AppLoaderPage } from "./AppLoader";
 import type { Ctx, DiscoverContext, Ui, WalletView } from "./context";
 import { createFormat } from "./format";
 import { matchesPortfolioScope, parseFusionRoute, portfolioPath } from "./navigation";
+import { SectionBoundary } from "./SectionBoundary";
 import { useFusionNavigation } from "./useFusionNavigation";
 import { useShellSnapshot } from "./useShellSnapshot";
 import { useTokenDetail } from "./useTokenDetail";
@@ -98,6 +99,8 @@ export function FusionView({
   ].flatMap((client) => (client ? [client.manifest] : []));
   const route = parseFusionRoute(location, [...indexDeployments, ...nativeDeployments]);
   const tab = route.kind === "launch" ? "launch" : "discover";
+  /** A section that failed on one page is tried again on the next. */
+  const pageKey = location.pathname;
   const detail = route.kind === "portfolio" ? route : null;
   const tick = useNow();
   const account = wallet.isConnected && !wallet.isWrongNetwork ? wallet.address : undefined;
@@ -431,6 +434,11 @@ export function FusionView({
   ) : tokenDetail.detail.status === "closed" ? null : (
     <DetailReadState ui={ui} state={tokenDetail.detail} row={marketRow} onBack={closeDetail} onRetry={retryDetail} />
   );
+  const portfolio = (
+    <SectionBoundary t={t} section="portfolio" resetKey={pageKey}>
+      {detailView}
+    </SectionBoundary>
+  );
 
   const [moreOpen, setMoreOpen] = useState(false);
   // Discover stays a section of the home page: the nav link returns there and scrolls to it.
@@ -549,15 +557,17 @@ export function FusionView({
       <style>{BASE_CSS + "\n" + BUTTON_CSS + "\n" + FUSION_MOTION_CSS}</style>
       {skinOn ? <style>{FUSION_CSS + "\n" + SWATCH_CSS}</style> : null}
       {skinOn ? <div data-hz-band="" aria-hidden="true" /> : null}
-      {design.ticker && unified ? (
-        <AssetTicker
-          ui={ui}
-          data={summary}
-          open={chainReady ? (row) => openDetail(rowAddress(row), row.identity) : undefined}
-        />
-      ) : design.ticker && ctx ? (
-        <TrendingNewsBar ctx={ctx} />
-      ) : null}
+      <SectionBoundary t={t} section="ticker" resetKey={pageKey} inset>
+        {design.ticker && unified ? (
+          <AssetTicker
+            ui={ui}
+            data={summary}
+            open={chainReady ? (row) => openDetail(rowAddress(row), row.identity) : undefined}
+          />
+        ) : design.ticker && ctx ? (
+          <TrendingNewsBar ctx={ctx} />
+        ) : null}
+      </SectionBoundary>
       <div className="mx-auto w-full max-w-[1200px] space-y-4 px-3 pb-28 pt-4 sm:px-5 lg:pb-6 lg:pr-20 min-[1360px]:pr-5">
         {snap?.live?.warnings.length ? (
           <div className="text-xs text-neutral-400">
@@ -585,31 +595,37 @@ export function FusionView({
         ) : discoverCtx && tab === "discover" && !((ctx || unified) && hasDetail && design.navStyle !== "sheet") ? (
           <div className="space-y-4 lg:space-y-6">
             <div className={cx(R_PANEL, "border border-white/[0.08] bg-[#0A0C0B]")}>
-              <Hero
-                ui={ui}
-                onLaunch={chainReady ? () => goTab("launch") : undefined}
-                connecting={!chainReady && !loadError}
-              />
-              {unified ? (
-                <AssetDiscoverStats
+              <SectionBoundary t={t} section="hero" inset>
+                <Hero
                   ui={ui}
-                  data={summary}
-                  read={totals}
-                  onOpen={chainReady ? (token) => openDetail(token) : undefined}
+                  onLaunch={chainReady ? () => goTab("launch") : undefined}
+                  connecting={!chainReady && !loadError}
                 />
-              ) : (
-                ctx && <DiscoverStats ctx={ctx} />
-              )}
+              </SectionBoundary>
+              <SectionBoundary t={t} section="stats" inset>
+                {unified ? (
+                  <AssetDiscoverStats
+                    ui={ui}
+                    data={summary}
+                    read={totals}
+                    onOpen={chainReady ? (token) => openDetail(token) : undefined}
+                  />
+                ) : (
+                  ctx && <DiscoverStats ctx={ctx} />
+                )}
+              </SectionBoundary>
             </div>
-            <DiscoverView
-              ctx={discoverCtx}
-              onLaunch={() => goTab("launch")}
-              sectionRef={marketsRef}
-              marketScope={marketScope}
-            />
+            <SectionBoundary t={t} section="discover">
+              <DiscoverView
+                ctx={discoverCtx}
+                onLaunch={() => goTab("launch")}
+                sectionRef={marketsRef}
+                marketScope={marketScope}
+              />
+            </SectionBoundary>
           </div>
         ) : hasDetail && design.navStyle !== "sheet" && (ctx || unified) ? (
-          detailView
+          portfolio
         ) : !ctx ? (
           chainFailed ? (
             <AppLoader name={t("app.name")} state="failed" message={t("load.chainFailed")} action={retryButton} />
@@ -622,7 +638,9 @@ export function FusionView({
             />
           )
         ) : (
-          <CreateView key={walletScope} ctx={ctx} onBack={() => goTab("discover")} />
+          <SectionBoundary t={t} section="launch" resetKey={pageKey}>
+            <CreateView key={walletScope} ctx={ctx} onBack={() => goTab("discover")} />
+          </SectionBoundary>
         )}
       </div>
       <nav
@@ -810,7 +828,7 @@ export function FusionView({
                 <X aria-hidden="true" className="h-5 w-5" />
               </button>
             </div>
-            {detailView}
+            {portfolio}
           </div>
         </div>
       ) : null}

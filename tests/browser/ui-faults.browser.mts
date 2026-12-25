@@ -1,0 +1,291 @@
+/** No single failure may blank the page. Each case breaks one component of the real UI, checks that a message and a
+ * retry take its place while the rest keeps working, then repairs it and tries again. The market is the preview's. */
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+import { chromium, expect, type Page } from "@playwright/test";
+import { build, type Plugin } from "esbuild";
+import { frontend, frontendRequire } from "../helpers/paths.cts";
+
+const DEFECT = "injected defect";
+const SECTION_FAILED = "This section couldn't be shown.";
+const PAGE_FAILED = "This page couldn't be shown.";
+/** Loopback, because the preview needs a secure context. Every request is answered by the test. */
+const origin = "http://localhost";
+
+/** The components a case can break, by file. */
+const BREAKABLE: Record<string, string> = {
+  AssetTicker: "discover/AssetTicker.tsx",
+  AssetDiscoverStats: "discover/AssetDiscoverStats.tsx",
+  Hero: "discover/Hero.tsx",
+  DiscoverView: "discover/DiscoverView.tsx",
+  MarketList: "discover/MarketList.tsx",
+  QuickBuyReviewDialog: "discover/QuickBuyReviewDialog.tsx",
+  CreateView: "create/CreateView.tsx",
+  OriginalIndexLaunchReview: "index/OriginalIndexLaunchReview.tsx",
+  OriginalIndexDetail: "index/OriginalIndexDetail.tsx",
+  FusionView: "shell/FusionView.tsx",
+  QuickBuyAlerts: "live/QuickBuyAlerts.tsx",
+};
+
+/** Wraps each component, so that it throws while it renders for as long as the page names it in `brokenComponents`. */
+const breakable: Plugin = {
+  name: "breakable-components",
+  setup(bundler) {
+    for (const [component, file] of Object.entries(BREAKABLE)) {
+      const source = path.join(frontend, "src/fusion", file);
+      const pattern = new RegExp(source.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "$");
+      bundler.onLoad({ filter: pattern }, async () => {
+        const text = await readFile(source, "utf8");
+        const declaration = `export function ${component}(`;
+        assert(text.includes(declaration), `${file} no longer exports ${component}`);
+        const contents = `${text.replace(declaration, `function ${component}Kept(`)}
+export function ${component}(props: any) {
+  if ((window as any).brokenComponents?.includes("${component}")) throw new TypeError("${DEFECT}");
+  return <${component}Kept {...props} />;
+}`;
+        return { contents, loader: "tsx" };
+      });
+    }
+  },
+};
+
+async function script(contents: string): Promise<string> {
+  const built = await build({
+    stdin: { contents, resolveDir: frontend, loader: "tsx" },
+    tsconfig: path.join(frontend, "tsconfig.json"),
+    bundle: true, platform: "browser", format: "iife", jsx: "automatic", target: "es2022", write: false,
+    plugins: [breakable], loader: { ".css": "empty" },
+    define: { "process.env.NODE_ENV": '"production"', "process.env.ENV": '"PREVIEW"', "process.env.NEXT_PUBLIC_FUSION_ENV": '"PREVIEW"',
+      "process.env.NEXT_PUBLIC_UNIFIED_ASSET_DATA": '"true"', "process.env.NEXT_PUBLIC_STAGE_RECOVERY_ORIGIN": '""' },
+  });
+  return built.outputFiles[0].text;
+}
+const mount = `import { createRoot } from "react-dom/client"; const root = document.getElementById("fusion-preview-root");`;
+const failure = `Object.assign(new Error("${DEFECT}"), { digest: "42" })`;
+const [preview, app, pageError, layoutError] = await Promise.all([
+  script(`import "./src/fusion/preview/entry";`),
+  script(`${mount} import App from "./src/fusion/StandaloneApp"; createRoot(root).render(<App />);`),
+  script(`${mount} import Failed from "./app/error"; createRoot(root).render(<Failed error={${failure}} />);`),
+  script(`import { createRoot } from "react-dom/client"; import Failed from "./app/global-error";
+    createRoot(document).render(<Failed error={${failure}} />);`),
+]);
+
+// The real styles matter: without them a dialog is not fixed, and reaching it scrolls its row out of the list.
+const postcss = frontendRequire("postcss"), tailwind = frontendRequire("tailwindcss");
+const styles = path.join(frontend, "app/globals.css");
+const { css } = await postcss([tailwind({ content: [path.join(frontend, "{src,app}/**/*.{ts,tsx}")] })])
+  .process(await readFile(styles, "utf8"), { from: styles });
+
+const address = (digit: string) => "0x" + digit.repeat(40);
+const usdc = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
+const deployment = {
+  configured: true,
+  manifest: {
+    schemaVersion: 1, chainId: 31337, issuanceModel: "clanker-vault", executionVersion: 6, routePolicyVersion: 1, deploymentBlock: 1,
+    settlementToken: usdc, preview: address("2"), routeConfigHash: "0x" + "3".repeat(64),
+    contracts: { factory: address("4"), implementation: address("5"), executor: address("6") },
+    assets: [{ address: usdc, label: "USDC" }],
+  },
+};
+
+const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_EXECUTABLE });
+
+/** Opens a page with `broken` components. Closing it checks what was logged and that nothing escaped. */
+async function open(contents: string, broken: string[] = [], pathname = "/") {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  page.setDefaultTimeout(10_000);
+  const escaped: string[] = [], failed: string[] = [];
+  page.on("pageerror", (error) => escaped.push(error.message));
+  page.on("console", (message) => {
+    const text = message.text();
+    if (!text.startsWith("{")) return;
+    const { event, section, error } = JSON.parse(text);
+    if (event !== "section.failed") return;
+    assert.equal(error.message, DEFECT);
+    if (!failed.includes(section)) failed.push(section);
+  });
+  await page.addInitScript((names) => Object.assign(window, { brokenComponents: names }), broken);
+  await page.route("**/*", (route) => {
+    const url = new URL(route.request().url());
+    if (url.origin !== origin) return route.abort();
+    if (url.pathname === "/api/config") return route.fulfill({ json: deployment });
+    if (url.pathname.startsWith("/api/")) return route.fulfill({ status: 503, json: { code: "UNAVAILABLE" } });
+    if (url.pathname === "/script.js") return route.fulfill({ contentType: "text/javascript", body: contents });
+    if (path.extname(url.pathname)) return route.fulfill({ status: 404 });
+    return route.fulfill({ contentType: "text/html",
+      body: `<!doctype html><html><head><style>${css}</style></head><body><div id="fusion-preview-root"></div><script src="/script.js"></script></body></html>` });
+  });
+  await page.goto(origin + pathname);
+  return {
+    page,
+    breakNow: (...names: string[]) => page.evaluate((next) => void Object.assign(window, { brokenComponents: next }), names),
+    async close(sections: string[]) {
+      assert.deepEqual(failed, sections, "each failed section is logged by its name");
+      assert.deepEqual(escaped, [], "nothing escapes as an uncaught error");
+      await page.close();
+    },
+  };
+}
+type Opened = Awaited<ReturnType<typeof open>>;
+
+const notice = (page: Page) => page.locator("[data-fusion-notice=danger]").filter({ hasText: SECTION_FAILED });
+const navigation = (page: Page) => page.getByRole("navigation").first();
+const goTo = (page: Page, name: string) => navigation(page).getByRole("button", { name, exact: true }).click();
+const launchName = (page: Page) => page.locator("#fusion-create-name");
+const markets = (page: Page) => page.locator("#markets [data-row-key]");
+const buyButton = (page: Page) => page.locator("#markets button[data-fusion-qb]:visible").first();
+const review = (page: Page) => page.getByRole("dialog", { name: "Quick Buy review" });
+
+async function openPortfolio(page: Page) {
+  await page.locator("#markets").getByRole("textbox").first().fill("GRAD7");
+  await page.getByRole("button", { name: "Open GRAD7", exact: true }).first().click();
+}
+
+/** Fills in a launch with one stock and opens its review. */
+async function composeLaunch(page: Page) {
+  const press = (name: string | RegExp) => page.getByRole("button", { name, exact: true }).first().click();
+  await launchName(page).fill("Mix");
+  await page.locator("#fusion-create-symbol").fill("MIX");
+  await press(/^02 /);
+  const picker = page.locator("#launch-assets");
+  await picker.getByRole("button", { name: "Stocks", exact: true }).click();
+  await picker.locator("tbody tr[data-row-key]").first().click();
+  await press("Spread 100%");
+  await press(/^04 /);
+}
+
+/** The section shows the message and logs its name, the navigation stays, and a retry brings the section back. */
+async function failsInPlace(component: string, section: string, content: (page: Page) => ReturnType<Page["locator"]>,
+  reach: { pathname?: string; act?: (page: Page) => Promise<void> } = {}) {
+  const { page, breakNow, close } = await open(preview, [component], reach.pathname);
+  await reach.act?.(page);
+  await expect(notice(page)).toHaveCount(1);
+  await expect(navigation(page)).toBeVisible();
+  await expect(content(page)).toHaveCount(0);
+  // A retry that fails again keeps the message.
+  await notice(page).getByRole("button", { name: "Try again" }).click();
+  await expect(notice(page)).toHaveCount(1);
+  await breakNow();
+  await notice(page).getByRole("button", { name: "Try again" }).click();
+  await expect(content(page).first()).toBeVisible();
+  await expect(notice(page)).toHaveCount(0);
+  await close([section]);
+}
+
+async function otherSectionsKeepWorking() {
+  const { page, close } = await open(preview, ["AssetTicker", "AssetDiscoverStats", "Hero"]);
+  await expect(notice(page)).toHaveCount(3);
+  await openPortfolio(page);
+  await expect(page.getByRole("heading", { name: "GRAD7" })).toBeVisible();
+  await close(["ticker", "hero", "stats"]);
+}
+
+async function anotherPageStartsAgain() {
+  const { page, breakNow, close } = await open(preview, ["OriginalIndexDetail"]);
+  await openPortfolio(page);
+  await expect(notice(page)).toBeVisible();
+  // Portfolio and launch take the same place in the shell. The failure of one must not stay for the other.
+  await goTo(page, "Launch a market");
+  await expect(launchName(page)).toBeVisible();
+  await expect(notice(page)).toHaveCount(0);
+  await breakNow("CreateView");
+  await expect(notice(page)).toBeVisible();
+  await breakNow();
+  await goTo(page, "Markets");
+  await expect(markets(page).first()).toBeVisible();
+  await expect(notice(page)).toHaveCount(0);
+  await close(["portfolio", "launch"]);
+}
+
+async function failedLaunchReviewCannotLaunch() {
+  const { page, breakNow, close } = await open(preview, [], "/launch");
+  await composeLaunch(page);
+  const launch = page.locator("button[data-fusion-mega]").filter({ hasText: /^Launch portfolio$/ });
+  await expect(launch).toBeVisible();
+  await breakNow("OriginalIndexLaunchReview");
+  await expect(notice(page)).toBeVisible();
+  await expect(launch).toHaveCount(0);
+  await close(["launch-review"]);
+}
+
+async function failedBuyReviewCanBeCancelled() {
+  const { page, breakNow, close } = await open(preview, ["QuickBuyReviewDialog"]);
+  await buyButton(page).click();
+  await expect(review(page)).toContainText(SECTION_FAILED);
+  await expect(review(page).getByRole("button", { name: "Confirm buy" })).toHaveCount(0);
+  await expect(markets(page).first()).toBeVisible();
+  await review(page).getByRole("button", { name: "Cancel" }).click();
+  await expect(page.getByText("Quick Buy cancelled before signing.").first()).toBeVisible();
+  await expect(review(page)).toHaveCount(0);
+  await expect(buyButton(page)).toBeEnabled();
+  // The next buy can be reviewed again after a retry, and its alert outlives the list it came from.
+  await buyButton(page).click();
+  await expect(review(page)).toContainText(SECTION_FAILED);
+  await breakNow();
+  await review(page).getByRole("button", { name: "Try again" }).click();
+  await review(page).getByRole("button", { name: "Confirm buy" }).click();
+  const alerts = page.getByRole("region", { name: "Transaction alerts" });
+  await expect(alerts).toBeVisible();
+  await breakNow("MarketList");
+  await expect(notice(page)).toBeVisible();
+  await expect(alerts).toBeVisible();
+  await close(["quick-buy-review", "market-list"]);
+}
+
+/** A shell that fails leaves the full-page message. `section` tells which boundary caught it. */
+async function shellFails(component: string, section: string) {
+  const { page, breakNow, close } = await open(app, [component]);
+  await expect(page.getByRole("alert").filter({ hasText: PAGE_FAILED })).toBeVisible();
+  await breakNow();
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(navigation(page)).toBeVisible();
+  await expect(page.getByText(PAGE_FAILED)).toHaveCount(0);
+  await close([section]);
+}
+
+/** What Next.js shows when a failure is outside the app: the same screen, and a retry that loads the document again. */
+async function documentFails(contents: string, section: string) {
+  const { page, close }: Opened = await open(contents);
+  await expect(page.getByRole("alert").filter({ hasText: PAGE_FAILED })).toBeVisible();
+  const loaded = page.waitForEvent("load");
+  await page.getByRole("button", { name: "Try again" }).click();
+  await loaded;
+  await expect(page.getByText(PAGE_FAILED)).toBeVisible();
+  await close([section]);
+}
+
+const cases: Record<string, () => Promise<void>> = {
+  "ticker": () => failsInPlace("AssetTicker", "ticker", (page) => page.getByLabel("Latest markets", { exact: true })),
+  "stats": () => failsInPlace("AssetDiscoverStats", "stats", (page) => page.locator("[data-fusion-vault-total]")),
+  "hero": () => failsInPlace("Hero", "hero", (page) => page.locator("[data-fusion-hero]")),
+  "discover": () => failsInPlace("DiscoverView", "discover", markets),
+  "market list": () => failsInPlace("MarketList", "market-list", markets),
+  "launch": () => failsInPlace("CreateView", "launch", launchName, { pathname: "/launch" }),
+  "launch review": () => failsInPlace("OriginalIndexLaunchReview", "launch-review",
+    (page) => page.locator("button[data-fusion-mega]").filter({ hasText: /^Launch portfolio$/ }), { pathname: "/launch", act: composeLaunch }),
+  "portfolio": () => failsInPlace("OriginalIndexDetail", "portfolio",
+    (page) => page.getByRole("heading", { name: "GRAD7" }), { act: openPortfolio }),
+  "other sections keep working": otherSectionsKeepWorking,
+  "another page starts again": anotherPageStartsAgain,
+  "a failed launch review cannot launch": failedLaunchReviewCannotLaunch,
+  "a failed buy review can be cancelled": failedBuyReviewCanBeCancelled,
+  "shell": () => shellFails("FusionView", "shell"),
+  "app": () => shellFails("QuickBuyAlerts", "app"),
+  "page outside the app": () => documentFails(pageError, "page"),
+  "layout": () => documentFails(layoutError, "layout"),
+};
+const failures: string[] = [];
+const waiting = Object.entries(cases);
+try {
+  await Promise.all(Array.from({ length: 4 }, async () => {
+    for (let next = waiting.shift(); next; next = waiting.shift()) {
+      const [name, run] = next;
+      try { await run(); } catch (error) { failures.push(`${name}: ${error instanceof Error ? error.message : String(error)}`); }
+    }
+  }));
+} finally {
+  await browser.close();
+}
+assert.deepEqual(failures, []);
+console.log(`Passed ${Object.keys(cases).length} UI fault cases: sections, dialogs, shell and document fail in place and recover.`);

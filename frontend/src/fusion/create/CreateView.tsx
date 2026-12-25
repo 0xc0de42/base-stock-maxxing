@@ -67,6 +67,7 @@ import { useBasketEligibility } from "../live/useBasketEligibility";
 import { registryAssets, configuredAssets } from "../registryAssets";
 import type { Ctx } from "../shell/context";
 import { assetName } from "../shell/labels";
+import { SectionBoundary } from "../shell/SectionBoundary";
 import { txBusy, txLabel, useTx } from "../shell/tx";
 import { BrandTile } from "../ui/BrandTile";
 import { Button, TxButton } from "../ui/Button";
@@ -1714,155 +1715,161 @@ function CreateFlow({
                   </button>
                 </>
               )}
-              {indexMode && ctx.indexClient && ctx.indexSigner && ctx.indexSession ? (
-                <OriginalIndexLaunchReview
-                  client={ctx.indexClient}
-                  form={form}
-                  total={total}
-                  account={wallet.address}
-                  wrongNetwork={wallet.isWrongNetwork}
-                  assetSymbols={Object.fromEntries(
-                    Object.entries(snap.assets).map(([address, asset]) => [address.toLowerCase(), asset.symbol]),
-                  )}
-                  signer={ctx.indexSigner}
-                  session={ctx.indexSession}
-                  onAction={setLiveLaunch}
-                  addLocalNetwork={wallet.addLocalNetwork}
-                  localWalletRpc={wallet.localWalletRpc}
-                  onConfirmed={onConfirmed}
-                />
-              ) : liveMode ? (
-                live && ctx.liveBackend ? (
-                  <OriginalLaunchReview
-                    backend={ctx.liveBackend}
-                    snapshot={reviewSnapshot!}
+              <SectionBoundary t={ui.t} section="launch-review">
+                {indexMode && ctx.indexClient && ctx.indexSigner && ctx.indexSession ? (
+                  <OriginalIndexLaunchReview
+                    client={ctx.indexClient}
                     form={form}
+                    total={total}
+                    account={wallet.address}
+                    wrongNetwork={wallet.isWrongNetwork}
                     assetSymbols={Object.fromEntries(
                       Object.entries(snap.assets).map(([address, asset]) => [address.toLowerCase(), asset.symbol]),
                     )}
-                    account={wallet.address}
-                    wrongNetwork={wallet.isWrongNetwork}
+                    signer={ctx.indexSigner}
+                    session={ctx.indexSession}
                     onAction={setLiveLaunch}
+                    addLocalNetwork={wallet.addLocalNetwork}
+                    localWalletRpc={wallet.localWalletRpc}
                     onConfirmed={onConfirmed}
                   />
+                ) : liveMode ? (
+                  live && ctx.liveBackend ? (
+                    <OriginalLaunchReview
+                      backend={ctx.liveBackend}
+                      snapshot={reviewSnapshot!}
+                      form={form}
+                      assetSymbols={Object.fromEntries(
+                        Object.entries(snap.assets).map(([address, asset]) => [address.toLowerCase(), asset.symbol]),
+                      )}
+                      account={wallet.address}
+                      wrongNetwork={wallet.isWrongNetwork}
+                      onAction={setLiveLaunch}
+                      onConfirmed={onConfirmed}
+                    />
+                  ) : (
+                    <Alert tone="warning">Live launch review is unavailable.</Alert>
+                  )
                 ) : (
-                  <Alert tone="warning">Live launch review is unavailable.</Alert>
-                )
-              ) : (
-                plan && (
-                  <>
-                    <dl className="border-t border-white/[0.06] pt-2 text-sm">
-                      <Row
-                        label={ui.t("launch.sum.youPay")}
-                        value={ui.f.usd(toNum(plan.total))}
-                        valueClass={ACCENT_TEXT}
-                      />
-                      <Row
-                        label={ui.t("launch.sum.youGet")}
-                        value={`${ui.f.shares(toNum(plan.creatorShares))} ${ticker}`}
-                      />
-                      <Row label={ui.t("launch.sum.start")} value={ui.f.price(plan.launchNav)} />
-                      <Row
-                        label={ui.t("launch.sum.tax")}
-                        value={ui.t("launch.sum.taxValue", {
-                          buy: ui.f.bps(pctToBps(form.buyTax)),
-                          sell: ui.f.bps(pctToBps(form.sellTax)),
-                          days: form.taxDays,
-                        })}
-                      />
-                    </dl>
-                    <button type="button" onClick={() => goSection("fees")} className="block w-full text-left">
-                      <SplitBar
-                        parts={[
-                          ...FEE_KEYS.map((key, i) => ({
-                            bps: feeValues[i],
-                            className: SPLIT_COLORS[key],
-                          })),
-                          { bps: creatorBps, className: SPLIT_COLORS.creator },
-                        ]}
-                      />
-                      <span className="mt-1.5 block text-xs text-[#9BA19A]">
-                        {ui.t("create.reviewSplitValue", {
-                          d: ui.f.bps(feeValues[0]),
-                          lp: ui.f.bps(feeValues[1]),
-                          a: ui.f.bps(feeValues[2]),
-                          r: ui.f.bps(feeValues[3]),
-                          c: ui.f.bps(creatorBps),
-                        })}
-                      </span>
-                    </button>
-                    <div className="flex items-center justify-between gap-2 border-t border-white/[0.06] pt-2 text-xs">
-                      <span className="text-[#9BA19A]">{ui.t("launch.sum.address")}</span>
-                      {mining.state === "found" && mining.address ? (
-                        <span className="font-mono">
-                          {mining.address.slice(0, 6)}…<span className={ACCENT_TEXT}>{mining.address.slice(-4)}</span>{" "}
-                          <Check aria-hidden="true" className={cx("inline h-3.5 w-3.5", ACCENT_TEXT)} />
+                  plan && (
+                    <>
+                      <dl className="border-t border-white/[0.06] pt-2 text-sm">
+                        <Row
+                          label={ui.t("launch.sum.youPay")}
+                          value={ui.f.usd(toNum(plan.total))}
+                          valueClass={ACCENT_TEXT}
+                        />
+                        <Row
+                          label={ui.t("launch.sum.youGet")}
+                          value={`${ui.f.shares(toNum(plan.creatorShares))} ${ticker}`}
+                        />
+                        <Row label={ui.t("launch.sum.start")} value={ui.f.price(plan.launchNav)} />
+                        <Row
+                          label={ui.t("launch.sum.tax")}
+                          value={ui.t("launch.sum.taxValue", {
+                            buy: ui.f.bps(pctToBps(form.buyTax)),
+                            sell: ui.f.bps(pctToBps(form.sellTax)),
+                            days: form.taxDays,
+                          })}
+                        />
+                      </dl>
+                      <button type="button" onClick={() => goSection("fees")} className="block w-full text-left">
+                        <SplitBar
+                          parts={[
+                            ...FEE_KEYS.map((key, i) => ({
+                              bps: feeValues[i],
+                              className: SPLIT_COLORS[key],
+                            })),
+                            { bps: creatorBps, className: SPLIT_COLORS.creator },
+                          ]}
+                        />
+                        <span className="mt-1.5 block text-xs text-[#9BA19A]">
+                          {ui.t("create.reviewSplitValue", {
+                            d: ui.f.bps(feeValues[0]),
+                            lp: ui.f.bps(feeValues[1]),
+                            a: ui.f.bps(feeValues[2]),
+                            r: ui.f.bps(feeValues[3]),
+                            c: ui.f.bps(creatorBps),
+                          })}
                         </span>
-                      ) : null}
-                      {mining.state === "mining" ? (
-                        <span className="font-mono text-[#9BA19A]">
-                          {ui.t("create.mining", { n: ui.f.int(mining.tried) })}
-                        </span>
-                      ) : null}
-                      {mining.state === "unavailable" || mining.state === "idle" ? (
-                        <span className="flex items-center gap-2">
-                          <span className="text-[#F0B90B]">
-                            {ui.t(
-                              mining.state === "unavailable"
-                                ? "launch.sum.addressUnavailable"
-                                : "launch.sum.addressIdle",
-                            )}
+                      </button>
+                      <div className="flex items-center justify-between gap-2 border-t border-white/[0.06] pt-2 text-xs">
+                        <span className="text-[#9BA19A]">{ui.t("launch.sum.address")}</span>
+                        {mining.state === "found" && mining.address ? (
+                          <span className="font-mono">
+                            {mining.address.slice(0, 6)}…<span className={ACCENT_TEXT}>{mining.address.slice(-4)}</span>{" "}
+                            <Check aria-hidden="true" className={cx("inline h-3.5 w-3.5", ACCENT_TEXT)} />
                           </span>
-                          <button type="button" onClick={() => void startMining()} className="font-semibold underline">
-                            {ui.t("launch.sum.retry")}
-                          </button>
-                        </span>
-                      ) : null}
-                    </div>
-                    {plan.errors.length ? (
-                      <div className="space-y-1.5 border-t border-white/[0.06] pt-2">
-                        <p className="text-xs font-semibold text-[#F0B90B]">
-                          {ui.t("launch.sum.fix", { n: plan.errors.length })}
-                        </p>
-                        <ul className="space-y-1">
-                          {errorsBySection.map((item) => (
-                            <li key={item.code}>
-                              <button
-                                type="button"
-                                onClick={() => goSection(item.section)}
-                                className="flex w-full items-start gap-2 text-left text-xs leading-5 text-[#D4D4D4] hover:text-white"
-                              >
-                                <ChevronRight
-                                  aria-hidden="true"
-                                  className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#F0B90B]"
-                                />
-                                {ui.t(item.code)}
-                              </button>
-                            </li>
-                          ))}
-                        </ul>
+                        ) : null}
+                        {mining.state === "mining" ? (
+                          <span className="font-mono text-[#9BA19A]">
+                            {ui.t("create.mining", { n: ui.f.int(mining.tried) })}
+                          </span>
+                        ) : null}
+                        {mining.state === "unavailable" || mining.state === "idle" ? (
+                          <span className="flex items-center gap-2">
+                            <span className="text-[#F0B90B]">
+                              {ui.t(
+                                mining.state === "unavailable"
+                                  ? "launch.sum.addressUnavailable"
+                                  : "launch.sum.addressIdle",
+                              )}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => void startMining()}
+                              className="font-semibold underline"
+                            >
+                              {ui.t("launch.sum.retry")}
+                            </button>
+                          </span>
+                        ) : null}
                       </div>
-                    ) : (
-                      <p className={cx("border-t border-white/[0.06] pt-2 text-xs font-semibold", ACCENT_TEXT)}>
-                        {ui.t("launch.sum.ready")}
-                      </p>
-                    )}
-                    {plan.warnings.length ? <Issues ui={ui} codes={plan.warnings} tone="warning" /> : null}
-                    {ready ? (
-                      <TxButton
-                        data-fusion-mega=""
-                        state={tx.state}
-                        idleLabel={launchLabel}
-                        className="h-auto min-h-[56px] w-full whitespace-normal py-2 text-base font-black"
-                        disabled={launchDisabled}
-                        onClick={launch}
-                      >
-                        {txLabel(ui, tx.state, launchLabel)}
-                      </TxButton>
-                    ) : null}
-                  </>
-                )
-              )}
+                      {plan.errors.length ? (
+                        <div className="space-y-1.5 border-t border-white/[0.06] pt-2">
+                          <p className="text-xs font-semibold text-[#F0B90B]">
+                            {ui.t("launch.sum.fix", { n: plan.errors.length })}
+                          </p>
+                          <ul className="space-y-1">
+                            {errorsBySection.map((item) => (
+                              <li key={item.code}>
+                                <button
+                                  type="button"
+                                  onClick={() => goSection(item.section)}
+                                  className="flex w-full items-start gap-2 text-left text-xs leading-5 text-[#D4D4D4] hover:text-white"
+                                >
+                                  <ChevronRight
+                                    aria-hidden="true"
+                                    className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#F0B90B]"
+                                  />
+                                  {ui.t(item.code)}
+                                </button>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      ) : (
+                        <p className={cx("border-t border-white/[0.06] pt-2 text-xs font-semibold", ACCENT_TEXT)}>
+                          {ui.t("launch.sum.ready")}
+                        </p>
+                      )}
+                      {plan.warnings.length ? <Issues ui={ui} codes={plan.warnings} tone="warning" /> : null}
+                      {ready ? (
+                        <TxButton
+                          data-fusion-mega=""
+                          state={tx.state}
+                          idleLabel={launchLabel}
+                          className="h-auto min-h-[56px] w-full whitespace-normal py-2 text-base font-black"
+                          disabled={launchDisabled}
+                          onClick={launch}
+                        >
+                          {txLabel(ui, tx.state, launchLabel)}
+                        </TxButton>
+                      ) : null}
+                    </>
+                  )
+                )}
+              </SectionBoundary>
             </div>
           </Section>
         ) : null}

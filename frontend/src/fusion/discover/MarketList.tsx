@@ -24,6 +24,7 @@ import { SEARCH_DELAY_MS, useDebouncedValue } from "../assetTable/useDebouncedVa
 import { useInfiniteRows, type RowViewport } from "../assetTable/useInfiniteRows";
 import { type Address, DAY, low, same } from "../core";
 import type { DiscoverContext } from "../shell/context";
+import { ErrorBoundary } from "../shell/ErrorBoundary";
 import { Button } from "../ui/Button";
 import { ChipRow } from "../ui/ChipRow";
 import { cx } from "../ui/classNames";
@@ -35,6 +36,7 @@ import { useDismiss } from "../ui/useDismiss";
 import type { ViewMode } from "../ui/viewMode";
 import { QuickBuyMenu, type QuickBuySettings, ViewToggle } from "./MarketToolbar";
 import { QuickBuyReviewDialog, type QuickBuyReview } from "./QuickBuyReviewDialog";
+import { QuickBuyReviewFailure } from "./QuickBuyReviewFailure";
 
 /** Rank leads the row and Quick Buy sits between the asset and its figures. */
 const METRIC_COLUMNS = metricColumns("discover");
@@ -609,12 +611,18 @@ export function MarketList({
         />
       ) : null}
       {review && review !== answered ? (
-        <QuickBuyReviewDialog
-          ui={ui}
-          review={review}
-          onConfirm={() => answer(review, true)}
-          onCancel={() => answer(review, false)}
-        />
+        <ErrorBoundary
+          section="quick-buy-review"
+          resetKey={review}
+          fallback={(retry) => <QuickBuyReviewFailure ui={ui} onRetry={retry} onCancel={() => answer(review, false)} />}
+        >
+          <QuickBuyReviewDialog
+            ui={ui}
+            review={review}
+            onConfirm={() => answer(review, true)}
+            onCancel={() => answer(review, false)}
+          />
+        </ErrorBoundary>
       ) : null}
     </>
   );

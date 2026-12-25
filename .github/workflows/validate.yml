@@ -202,6 +202,9 @@ jobs:
       - name: Browser hydration
         id: hydration
         run: npm --prefix frontend run test:hydration 2>&1 | tee "$RUNNER_TEMP/fusion-ci/hydration.log"
+      - name: UI faults
+        id: ui-faults
+        run: npm run test:faults 2>&1 | tee "$RUNNER_TEMP/fusion-ci/ui-faults.log"
       - name: Record step outcomes for the CI report
         if: always()
         env:

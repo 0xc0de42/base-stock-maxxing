@@ -52,6 +52,7 @@ export const CHECKS: readonly CheckDefinition[] = [
   suite("fe", "integration", "frontend:test:native-chain", "Frontend native-chain integration"),
   suite("fe", "frontend", "frontend:build", "Frontend production build"),
   step("fe", "frontend", "hydration", "Browser hydration (Chromium, Firefox)"),
+  step("fe", "frontend", "ui-faults", "UI faults stay in their section"),
   job("fe", "preview", "Fixture preview (desktop and mobile)", prOnly),
   suite("sc", "contracts", "contracts:export", "Contract compile and ABI export"),
   suite("sc", "contracts", "contracts:test", "Contract unit tests (Hardhat)"),
