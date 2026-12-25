@@ -1,0 +1,77 @@
+{
+  "slither": "0.11.6",
+  "findings": [
+    {
+      "check": "reentrancy-balance",
+      "impact": "High",
+      "in": "ClankerVault._buy(uint256[],uint256,uint256)",
+      "count": 1,
+      "verdict": "false-positive",
+      "reason": "The values called stale are not balances: amount comes from a memory array that is filled before the first call, and cost is this purchase's own result, which _buyAsset has just checked against the vault's USDC balance before and after. All three callers (initialize, depositQuote, reinvestCash) are nonReentrant."
+    },
+    {
+      "check": "reentrancy-balance",
+      "impact": "High",
+      "in": "ClankerVault._buyAsset(address,uint256,uint256,uint256)",
+      "count": 4,
+      "verdict": "false-positive",
+      "reason": "The old balances are kept on purpose: after the call, the USDC spent and the asset received must match them exactly, or BalanceMismatch reverts the trade. A nested call that moves either balance can only cause that revert. The approved target, a nested vault or the immutable executor, pulls USDC only from its own caller, and the approval is reset to 0. The vault's only callers of _buy (initialize, depositQuote, reinvestCash) are nonReentrant."
+    },
+    {
+      "check": "reentrancy-balance",
+      "impact": "High",
+      "in": "ClankerVault._sell(address,uint256,uint256)",
+      "count": 4,
+      "verdict": "false-positive",
+      "reason": "The old balances are kept on purpose: after the call, the asset sold and the USDC received must match them exactly, or BalanceMismatch reverts the trade. A nested call that moves either balance can only cause that revert. The immutable executor pulls the asset only from its own caller, and the approval is reset to 0; a nested vault burns its caller's shares without an approval. The only caller, redeemQuote, is nonReentrant."
+    },
+    {
+      "check": "reentrancy-balance",
+      "impact": "High",
+      "in": "ClankerVault.redeemQuote(uint256,uint256,uint256)",
+      "count": 1,
+      "verdict": "false-positive",
+      "reason": "The value called stale is gross, which is not a balance: it adds up the holder's part of cashBalance, computed before any call, and the USDC that each _sell has checked against the balances before and after. redeemQuote is nonReentrant, and so is every other function that writes cashBalance."
+    },
+    {
+      "check": "reentrancy-no-eth",
+      "impact": "Medium",
+      "in": "ClankerVault._buy(uint256[],uint256,uint256)",
+      "count": 1,
+      "verdict": "accepted",
+      "reason": "collateral is raised after each purchase. Every function that writes it is nonReentrant (initialize, depositQuote, redeemQuote, reinvestCash), so no second trade can use the old value, not even through another vault that holds this one. Only a view such as previewRedeem can show it during a trade, and no contract that moves money reads those views of another vault."
+    },
+    {
+      "check": "reentrancy-no-eth",
+      "impact": "Medium",
+      "in": "ClankerVault.depositQuote(uint256,uint256,uint256)",
+      "count": 1,
+      "verdict": "accepted",
+      "reason": "cashBalance rises after the purchases and after VaultFeeEscrow.credit. The buyer's part of the cash and the assets is computed before the first call, and every function that writes cashBalance or the share supply is nonReentrant. The escrow only moves USDC and never calls the vault. Only a view such as previewCash can show the old value during a trade, and no contract reads it."
+    },
+    {
+      "check": "reentrancy-no-eth",
+      "impact": "Medium",
+      "in": "ClankerVault.initialize(address,ClankerVault.Creation)",
+      "count": 1,
+      "verdict": "false-positive",
+      "reason": "Until funded is set, the active modifier refuses every trade and preview. A second initialize is stopped by nonReentrant and by the check that the caller is the factory, whose createPortfolio is nonReentrant too. The factory sets isVault only after initialize returns, so no other vault can take this one as a nested vault before that."
+    },
+    {
+      "check": "reentrancy-no-eth",
+      "impact": "Medium",
+      "in": "ClankerVault.redeemQuote(uint256,uint256,uint256)",
+      "count": 2,
+      "verdict": "accepted",
+      "reason": "The shares are burned and all amounts are computed before the first call; collateral, cashBalance and closed follow during the sales. Every function that writes them is nonReentrant. A new vault that sees closed too early in _admit still has to buy this vault's shares, and that depositQuote reverts on the guard. Views can show values from the middle of a sale, but no contract that moves money reads the previews of another vault."
+    },
+    {
+      "check": "reentrancy-no-eth",
+      "impact": "Medium",
+      "in": "ClankerVault.reinvestCash(uint256,uint256,uint256)",
+      "count": 1,
+      "verdict": "accepted",
+      "reason": "cashBalance falls after the purchases. maxCash is checked against it before the first call, _buy cannot spend more than maxCash, and every function that writes cashBalance is nonReentrant, so the same cash cannot be spent or paid out twice. Only the creator can call this. Only a view such as previewCash can show the old value during a trade, and no contract reads it."
+    }
+  ]
+}
