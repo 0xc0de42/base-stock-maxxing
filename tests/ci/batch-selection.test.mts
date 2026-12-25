@@ -38,7 +38,7 @@ test("every file bundled into the batch job counts, except shared application co
   const counted = new Set(batchChanges(inputs));
   const application = /^(?:frontend\/src\/fusion|packages\/[a-z-]+\/src|scripts\/lib)\/(?!.*demo)/i;
   // Named one by one: another settings file could decide what a batch mints. The approval check in live/ reads the browser's settings.
-  // The server's settings only reach the frontend's requests to its backend, and a batch asks the running app over HTTP instead.
+  // The server's settings only reach the frontend's own routes. A batch asks the running app over HTTP and names its deployment files itself.
   const settings = ["frontend/src/config/publicEnv.ts", "frontend/src/config/env.ts"];
   assert.deepEqual(inputs.filter(file => !counted.has(file) && !application.test(file) && !settings.includes(file)), [],
     "a new demo input needs a rule in scripts/deploy/batch-selection.mts");

@@ -16,7 +16,7 @@ import { demoIndexDeployment } from "../../frontend/src/fusion/live/demoConfigur
 import { LiveBackend } from "../../frontend/src/fusion/live/backend";
 import { demoPortfolio } from "../../frontend/src/fusion/live/demoPopulation";
 import { executeDemoPortfolio } from "../../frontend/src/fusion/live/demoExecution";
-import { loadDeployment } from "../../frontend/src/fusion/live/server/config";
+import { nativeDeployment, readApplicationConfiguration } from "../../frontend/src/fusion/live/server/config";
 import { asAddress, hashValue } from "../../frontend/src/fusion/live/units";
 import {
   ClankerPreparationError,
@@ -109,7 +109,8 @@ async function main() {
   if (workflow === "seed") throw new Error("Fast population requires the local V6 deployment.");
   if (!/^(ipfs|https):\/\/[^\s]+$/.test(uri) || uri.length > 2040)
     throw new Error("Native demo requires a finalized --metadata-uri.");
-  const manifest = await loadDeployment();
+  const { FUSION_DEPLOYMENT_FILE, FUSION_INDEX_DEPLOYMENT_FILE } = process.env;
+  const manifest = nativeDeployment(await readApplicationConfiguration(FUSION_DEPLOYMENT_FILE, FUSION_INDEX_DEPLOYMENT_FILE));
   if (
     !response.ok ||
     !record(config) ||

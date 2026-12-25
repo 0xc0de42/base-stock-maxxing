@@ -1,0 +1,62 @@
+import { parseIdentityOrigin } from "@fusion/catalog-contracts";
+import { frontendEnv, type FrontendEnvSource } from "../../../config/env";
+import { serviceFetch } from "../../catalog/service";
+import { loadApplicationDeployment } from "../../live/server/config";
+import { jsonResponse, limitedJson } from "../../live/server/http";
+import { MAX_IDENTITY_BYTES, storeIdentity } from "./identityStore";
+
+const invalidOrigin = (code: string) =>
+  jsonResponse({ error: "Invalid FUSION_IDENTITY_ORIGIN configuration.", code }, 500);
+
+/** Stores a portfolio's name, text and image for the development fork: in the local app's folder or at the gateway. */
+export function createIdentityUpload(
+  settings: FrontendEnvSource = frontendEnv,
+): (request: Request) => Promise<Response> {
+  return async (request) => {
+    const loaded = settings();
+    if (loaded.kind === "error") {
+      return loaded.error.field === "FUSION_IDENTITY_ORIGIN"
+        ? invalidOrigin("INVALID_IDENTITY_ORIGIN")
+        : jsonResponse({ code: "IDENTITY_UNAVAILABLE" }, 503);
+    }
+    const config = loaded.value;
+    try {
+      if ((await loadApplicationDeployment(config)).chainId !== 31337)
+        return jsonResponse({ error: "Local metadata storage is available only on the development fork." }, 403);
+      const publicOrigin = config.PUBLIC_APP_ORIGIN;
+      if (config.APP_ENV !== undefined) {
+        if (request.headers.get("origin") !== publicOrigin) return jsonResponse({ code: "INVALID_ORIGIN" }, 403);
+        const body = await limitedJson(request, MAX_IDENTITY_BYTES, publicOrigin);
+        const options = {
+          method: "POST",
+          headers: { "content-type": "application/json", origin: publicOrigin },
+          body: JSON.stringify(body),
+          signal: AbortSignal.any([request.signal, AbortSignal.timeout(25000)]),
+        };
+        const response = await serviceFetch(fetch, "/api/v1/identity", options, settings);
+        if (!response.ok) return jsonResponse({ code: "IDENTITY_UNAVAILABLE" }, response.status);
+        const result: unknown = await response.json();
+        if (
+          !result ||
+          typeof result !== "object" ||
+          !("uri" in result) ||
+          typeof result.uri !== "string" ||
+          !result.uri.startsWith(publicOrigin + "/api/identity/") ||
+          !/^\/api\/identity\/[a-f0-9]{64}$/.test(result.uri.slice(publicOrigin.length))
+        )
+          return jsonResponse({ code: "INVALID_RESPONSE" }, 502);
+        return jsonResponse({ uri: result.uri });
+      }
+      const origin = parseIdentityOrigin(config.FUSION_IDENTITY_ORIGIN);
+      if (origin.kind === "error") return invalidOrigin(origin.error.code);
+      const hash = await storeIdentity(await limitedJson(request, MAX_IDENTITY_BYTES, publicOrigin));
+      return jsonResponse({ uri: `${origin.value}/api/identity/${hash}` });
+    } catch (error) {
+      if (config.APP_ENV !== undefined) return jsonResponse({ code: "IDENTITY_UNAVAILABLE" }, 503);
+      return jsonResponse(
+        { error: error instanceof Error ? error.message : "Unable to store identity metadata." },
+        400,
+      );
+    }
+  };
+}

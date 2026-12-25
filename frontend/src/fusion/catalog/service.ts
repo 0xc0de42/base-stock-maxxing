@@ -27,8 +27,8 @@ export async function serviceFetch(
   return fetcher(url, { ...options, headers, redirect: "error", credentials: "omit", cache: "no-store" });
 }
 
-export async function remoteRuntime() {
-  const response = await serviceFetch(fetch, "/api/v1/runtime", { signal: AbortSignal.timeout(25000) });
+export async function remoteRuntime(settings: FrontendEnvSource) {
+  const response = await serviceFetch(fetch, "/api/v1/runtime", { signal: AbortSignal.timeout(25000) }, settings);
   if (!response.ok) throw new Error("Runtime unavailable");
   const { readJson } = await import("./load-proxy.js");
   const result = decodeRuntime(await readJson(response, 1_000_000));

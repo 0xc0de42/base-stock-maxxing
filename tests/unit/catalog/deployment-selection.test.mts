@@ -15,7 +15,7 @@ import { parseIndexDeployment } from "../../../packages/fusion-read/src/indexDep
 import { backendSettings, basePin } from "../../helpers/backend-settings.mts";
 import { recordedLog, silentLogger } from "../../helpers/log.mts";
 import { strategyFixture } from "./fixtures/strategy.mts";
-import { loadApplicationConfiguration } from "../../../frontend/src/fusion/live/server/config.ts";
+import { readApplicationConfiguration } from "../../../frontend/src/fusion/live/server/config.ts";
 
 const address = (digit: string) => "0x" + digit.repeat(40);
 const settlementToken = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
@@ -58,7 +58,11 @@ async function files(t: TestContext) {
   return { root, main, sibling: path.join(config, "index-deployment.json"), fallback: path.join(config, "deployments.json") };
 }
 
-/** The catalog's settings for the files that Next reads from the environment. */
+/** Next's reading of the files that a test names in the environment. */
+const loadApplicationConfiguration = () =>
+  readApplicationConfiguration(process.env.FUSION_DEPLOYMENT_FILE, process.env.FUSION_INDEX_DEPLOYMENT_FILE);
+
+/** The catalog's settings for the same files. */
 const catalogFiles = () => backendSettings({
   FUSION_DEPLOYMENT_FILE: process.env.FUSION_DEPLOYMENT_FILE ?? "",
   FUSION_INDEX_DEPLOYMENT_FILE: process.env.FUSION_INDEX_DEPLOYMENT_FILE,

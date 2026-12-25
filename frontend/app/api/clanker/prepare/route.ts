@@ -1,5 +1,5 @@
 import { FetchRequest, JsonRpcProvider } from "ethers";
-import { loadDeployment, configuredRpc } from "../../../../src/fusion/live/server/config";
+import { configuredRpc, loadDeployment, serverSettings } from "../../../../src/fusion/live/server/config";
 import { jsonResponse } from "../../../../src/fusion/live/server/http";
 import { buildPlan } from "../../../../src/fusion/live/server/clanker-planner.cjs";
 import abis from "../../../../src/fusion/live/server/clanker-planner-abis.json";
@@ -24,11 +24,12 @@ export async function POST(request: Request): Promise<Response> {
   try {
     release = clankerLimiter.acquire(request.headers.get("x-forwarded-for")?.split(",")[0].trim() || "direct");
     const body = await readClankerJson(request);
-    const manifest = await loadDeployment("clanker");
+    const config = serverSettings();
+    const manifest = await loadDeployment(config, "clanker");
     const parsed = parseClankerPrepareRequest(body, manifest);
-    const rpc = new FetchRequest(configuredRpc());
-    rpc.timeout = Number(process.env.RPC_REQUEST_TIMEOUT_MS);
-    provider = new JsonRpcProvider(rpc, undefined, { batchMaxCount: Number(process.env.CLANKER_BATCH_MAX_COUNT) });
+    const rpc = new FetchRequest(configuredRpc(config));
+    rpc.timeout = config.RPC_REQUEST_TIMEOUT_MS;
+    provider = new JsonRpcProvider(rpc, undefined, { batchMaxCount: config.CLANKER_BATCH_MAX_COUNT });
     let cancelled = false;
     let rejectAbort: (reason: Error) => void = () => undefined;
     const abortPromise = new Promise<never>((_, reject) => {
@@ -46,7 +47,7 @@ export async function POST(request: Request): Promise<Response> {
       provider?.destroy();
     };
     request.signal.addEventListener("abort", listener, { once: true });
-    timer = setTimeout(listener, Number(process.env.CLANKER_PREPARE_TIMEOUT_MS));
+    timer = setTimeout(listener, config.CLANKER_PREPARE_TIMEOUT_MS);
     if (request.signal.aborted) listener();
     task = buildPlan({
       provider,

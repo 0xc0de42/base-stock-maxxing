@@ -7,7 +7,15 @@ import { AbiCoder, id, Interface, keccak256, toQuantity } from "ethers";
 import { STRATEGY_FACTORY_ABI, STRATEGY_ROUTES } from "../../../packages/fusion-read/src/indexAbi.ts";
 import fork from "../../../contracts/config/base-fork.json" with { type: "json" };
 import { repair, repairCli } from "../../../scripts/demo/approval-repair.cts";
-import { GET } from "../../../frontend/app/api/local-approval-repair/route.ts";
+import { loadFrontendEnv } from "../../../frontend/src/config/env.ts";
+import { createApprovalRemoval } from "../../../frontend/src/fusion/live/server/approvalRemoval.ts";
+import { localEnvironment, settingsFrom, splitEnvironment, stageEnvironment } from "../../helpers/frontend-settings.mts";
+
+/** The route with the settings a test puts in the environment, completed from `.env.example`. */
+const GET = createApprovalRemoval(() => {
+  const { DEMO_STATE_DIR, FUSION_DEPLOYMENT_FILE, FUSION_BASE_FORK_FILE, RPC_URL } = process.env;
+  return loadFrontendEnv({ ...localEnvironment, DEMO_STATE_DIR, FUSION_DEPLOYMENT_FILE, FUSION_BASE_FORK_FILE, RPC_URL });
+});
 
 const sender = "0x" + "1".repeat(40);
 const factory = "0x" + "2".repeat(40);
@@ -39,9 +47,11 @@ async function fixture(t: TestContext, endpoint = rpc) {
   const deployment = join(directory, "indexed.json");
   const file = join(directory, "approval-removal-" + hash + ".json");
   await writeFile(deployment, JSON.stringify(manifest));
+  const pin = join(directory, "fork.json");
+  await writeFile(pin, JSON.stringify({ chainId: 8453, blockNumber: fork.blockNumber, blockHash: fork.blockHash }));
   const previous = process.env;
-  process.env = { ...previous, DEMO_STATE_DIR: directory, FUSION_DEPLOYMENT_FILE: deployment, RPC_URL: endpoint };
-  delete process.env.FUSION_BASE_FORK_FILE;
+  process.env = { ...previous, DEMO_STATE_DIR: directory, FUSION_DEPLOYMENT_FILE: deployment, FUSION_BASE_FORK_FILE: pin,
+    RPC_URL: endpoint };
   t.after(async () => {
     process.env = previous;
     await rm(root, { recursive: true, force: true });
@@ -143,6 +153,27 @@ test("V6 local approval repair checks the factory version and exact route hash b
   await writeFile(path, JSON.stringify(deployment));
   state.version = 5;
   assert.equal((await GET(request("localhost:3100"))).status, 409);
+});
+
+test("the approval check answers by deployment, and refused settings release nothing", async t => {
+  t.mock.method(globalThis, "fetch", async () => assert.fail("must not send"));
+  const dev = createApprovalRemoval(settingsFrom(splitEnvironment));
+  assert.equal((await dev(request())).status, 404);
+
+  const stage = createApprovalRemoval(settingsFrom(stageEnvironment));
+  const origin = stageEnvironment.PUBLIC_APP_ORIGIN;
+  const ask = (query: string, site: string) =>
+    stage(new Request(origin + "/api/local-approval-repair?hash=" + query, { headers: { "sec-fetch-site": site } }));
+  assert.equal((await stage(request())).status, 403);
+  assert.equal((await ask(hash, "cross-site")).status, 403);
+  assert.equal((await ask("0x12", "same-origin")).status, 400);
+
+  const refused = createApprovalRemoval(settingsFrom({ ...localEnvironment, DEMO_STATE_DIR: "relative" }));
+  assert.equal((await refused(request("example.org"))).status, 403);
+  assert.equal((await refused(request("localhost:3000", "same-origin", "0x12"))).status, 400);
+  const response = await refused(request());
+  assert.equal(response.status, 409);
+  assert.deepEqual(await response.json(), { code: "WRONG_BROWSER_FIXTURE" });
 });
 
 test("only exact queued removals produce evidence and each same-origin GET independently rechecks the fork", async t => {

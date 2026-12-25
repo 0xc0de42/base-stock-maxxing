@@ -51,6 +51,7 @@
     "navigation.test",
     "nested-interface.test",
     "preview-runtime.test",
+    "public-config.test",
     "public-env.test",
     "ranked-assets.test",
     "v6-concurrency.test",
@@ -1222,6 +1223,13 @@
     },
     {
       "file": "live-index-identity.test",
+      "name": "an identity upload with refused settings, or without a reachable gateway, is unavailable and stores nothing",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index-identity.test",
       "name": "HTTP metadata URIs are limited to the fork and content-addressed metadata path",
       "nesting": 0,
       "skip": false,
@@ -2202,6 +2210,13 @@
     },
     {
       "file": "local-approval-repair.test",
+      "name": "the approval check answers by deployment, and refused settings release nothing",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "local-approval-repair.test",
       "name": "V6 local approval repair checks the factory version and exact route hash before releasing the operation",
       "nesting": 0,
       "skip": false,
@@ -2294,6 +2309,20 @@
     {
       "file": "preview-runtime.test",
       "name": "trades keep a vault's value per share for other holders and never lower it",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "public-config.test",
+      "name": "refused settings and an unreadable deployment are reported as not configured, without a setting's value",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "public-config.test",
+      "name": "the local app offers its fork to the wallet, and metadata uploads only for a native deployment that publishes",
       "nesting": 0,
       "skip": false,
       "todo": false

@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { buildSync } from "esbuild";
+import { localEnvironment, settingsFrom } from "../../helpers/frontend-settings.mts";
 
 const bundle = buildSync({
   entryPoints: [
@@ -28,7 +29,12 @@ new Function("require", "module", "exports", bundle.outputFiles[0].text)(
   module,
   module.exports,
 );
-const { loadApplicationDeployment, loadDeployment } = module.exports;
+const { readApplicationConfiguration, serverSettings } = module.exports;
+const env = { ...localEnvironment };
+const config = () => serverSettings(settingsFrom(env));
+const loadApplicationDeployment = async () => module.exports.loadApplicationDeployment(config());
+const loadApplicationConfiguration = async () => module.exports.loadApplicationConfiguration(config());
+const loadDeployment = async () => module.exports.loadDeployment(config());
 
 test("application config dispatches deposit manifests and prevents native launch API use", async () => {
   const previous = process.cwd(),
@@ -67,7 +73,7 @@ test("application config dispatches deposit manifests and prevents native launch
   try {
     await mkdir(path.join(directory, "config"));
     process.chdir(directory);
-    process.env.FUSION_DEPLOYMENT_FILE=path.join(directory,"config/deployment.json");
+    env.FUSION_DEPLOYMENT_FILE=path.join(directory,"config/deployment.json");
     const save = (data: {
       schemaVersion: number;
       issuanceModel?: string;
@@ -102,22 +108,16 @@ test("application config dispatches deposit manifests and prevents native launch
       explicit,
       JSON.stringify({ ...fixture, deploymentBlock: 456 }),
     );
-    const originalSetting = process.env.FUSION_DEPLOYMENT_FILE;
-    try {
-      process.env.FUSION_DEPLOYMENT_FILE = explicit;
-      assert.equal((await loadApplicationDeployment()).deploymentBlock, 456);
-      process.env.FUSION_DEPLOYMENT_FILE = explicit + ".missing";
-      await assert.rejects(
-        loadApplicationDeployment(),
-        /Configured deployment file is unavailable/,
-      );
-      process.env.FUSION_DEPLOYMENT_FILE = "relative.json";
-      await assert.rejects(loadApplicationDeployment(), /must be absolute/);
-    } finally {
-      if (originalSetting === undefined)
-        delete process.env.FUSION_DEPLOYMENT_FILE;
-      else process.env.FUSION_DEPLOYMENT_FILE = originalSetting;
-    }
+    const originalSetting = env.FUSION_DEPLOYMENT_FILE;
+    env.FUSION_DEPLOYMENT_FILE = explicit;
+    assert.equal((await loadApplicationDeployment()).deploymentBlock, 456);
+    env.FUSION_DEPLOYMENT_FILE = explicit + ".missing";
+    await assert.rejects(
+      loadApplicationDeployment(),
+      /Configured deployment file is unavailable/,
+    );
+    await assert.rejects(readApplicationConfiguration("relative.json", undefined), /must be absolute/);
+    env.FUSION_DEPLOYMENT_FILE = originalSetting;
     await assert.rejects(loadDeployment(), /Native launch endpoints/);
     await save({ ...fixture, issuanceModel: "unknown" });
     await assert.rejects(
@@ -139,12 +139,12 @@ test("application config dispatches deposit manifests and prevents native launch
       ...fixture,
       contracts: { ...fixture.contracts, factory: addr(20) },
     };
-    process.env.FUSION_INDEX_DEPLOYMENT_FILE=path.join(directory,"config/index-deployment.json");
+    env.FUSION_INDEX_DEPLOYMENT_FILE=path.join(directory,"config/index-deployment.json");
     await writeFile(
       path.join(directory, "config/index-deployment.json"),
       JSON.stringify(additive),
     );
-    const combined = await module.exports.loadApplicationConfiguration();
+    const combined = await loadApplicationConfiguration();
     assert(
       "deployments" in combined &&
         combined.indexDeployment &&
@@ -163,12 +163,10 @@ test("application config dispatches deposit manifests and prevents native launch
       JSON.stringify({ ...additive, chainId: 8453 }),
     );
     await assert.rejects(
-      module.exports.loadApplicationConfiguration(),
+      loadApplicationConfiguration(),
       /share a chain/,
     );
   } finally {
-    delete process.env.FUSION_DEPLOYMENT_FILE;
-    delete process.env.FUSION_INDEX_DEPLOYMENT_FILE;
     process.chdir(previous);
     await rm(directory, { recursive: true, force: true });
   }

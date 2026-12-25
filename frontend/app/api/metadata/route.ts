@@ -1,19 +1,20 @@
 import { getAddress, keccak256, toUtf8Bytes, verifyMessage } from "ethers";
-import { loadDeployment } from "@/src/fusion/live/server/config";
-import { externalRequestOrigin, limitedJson, jsonResponse } from "@/src/fusion/live/server/http";
+import { loadDeployment, serverSettings } from "@/src/fusion/live/server/config";
+import { limitedJson, jsonResponse } from "@/src/fusion/live/server/http";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 const used = new Map<string, number>();
 let lastUpload = 0;
 export async function POST(request: Request) {
   try {
-    await loadDeployment();
+    const config = serverSettings();
+    await loadDeployment(config);
     if (!process.env.PINATA_JWT)
       return jsonResponse(
         { error: "Metadata publishing is not configured. Supply an existing IPFS metadata URI." },
         503,
       );
-    const body = (await limitedJson(request, 16_384)) as {
+    const body = (await limitedJson(request, 16_384, config.PUBLIC_APP_ORIGIN)) as {
       account: string;
       timestamp: number;
       nonce: string;
@@ -44,7 +45,7 @@ export async function POST(request: Request) {
         throw new Error("Metadata links must use HTTPS or IPFS.");
     }
     const digest = keccak256(toUtf8Bytes(JSON.stringify(body.metadata)));
-    const message = `Fusion metadata upload\nOrigin: ${externalRequestOrigin(request)}\nAccount: ${account}\nTimestamp: ${body.timestamp}\nNonce: ${body.nonce}\nHash: ${digest}`;
+    const message = `Fusion metadata upload\nOrigin: ${config.PUBLIC_APP_ORIGIN}\nAccount: ${account}\nTimestamp: ${body.timestamp}\nNonce: ${body.nonce}\nHash: ${digest}`;
     if (getAddress(verifyMessage(message, body.signature)) !== account) throw new Error("Invalid upload signature.");
     for (const [key, expiry] of used) if (expiry < now) used.delete(key);
     const key = `${account}:${body.nonce}`;

@@ -13,6 +13,8 @@ export const splitEnvironment: Record<string, string | undefined> = {
   ...example("deploy/env/dev/frontend.env.example"),
   BACKEND_SERVICE_TOKEN: "x".repeat(32),
 };
+/** The raw settings of the split stage deployment. */
+export const stageEnvironment: Record<string, string | undefined> = example("deploy/env/stage/frontend.env.example");
 
 /** Settings for code under test, checked by the real loader on every read. */
 export const settingsFrom = (env: unknown): FrontendEnvSource => () => loadFrontendEnv(env);
