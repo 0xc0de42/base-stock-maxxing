@@ -14,6 +14,7 @@
     "fork-observation.test",
     "frontend-env.test",
     "index-basket-eligibility.test",
+    "injected-wallet.test",
     "live-basket-eligibility.test",
     "live-basket-routes.test",
     "live-catalog.test",
@@ -704,6 +705,48 @@
     {
       "file": "index-basket-eligibility.test",
       "name": "only current leaf shares reach a simulated parent purchase at the two-pick size",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "injected-wallet.test",
+      "name": "a wallet extension throws on every listener: each is logged and nothing escapes",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "injected-wallet.test",
+      "name": "a wallet extension throws on one listener: the others still listen and are removed",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "injected-wallet.test",
+      "name": "a wallet extension throws or rejects when asked: it is logged and no value is used",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "injected-wallet.test",
+      "name": "a wallet without events is watched without a warning",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "injected-wallet.test",
+      "name": "a wallet's answer is used, and an answer that can't be used is logged",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "injected-wallet.test",
+      "name": "announced accounts that are not all addresses count as no account",
       "nesting": 0,
       "skip": false,
       "todo": false

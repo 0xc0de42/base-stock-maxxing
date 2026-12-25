@@ -92,8 +92,9 @@ const deployment = {
 
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_EXECUTABLE });
 
-/** Opens a page with `broken` components. Closing it checks what was logged and that nothing escaped. */
-async function open(contents: string, broken: string[] = [], pathname = "/") {
+/** Opens a page with `broken` components and the extension in `wallet`. Closing it checks what was logged and that
+ * nothing escaped. */
+async function open(contents: string, broken: string[] = [], pathname = "/", wallet = "undefined") {
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
   page.setDefaultTimeout(10_000);
   const escaped: string[] = [], failed: string[] = [], uncaught: string[] = [];
@@ -108,6 +109,7 @@ async function open(contents: string, broken: string[] = [], pathname = "/") {
     if (!failed.includes(section)) failed.push(section);
   });
   await page.addInitScript((names) => Object.assign(window, { brokenComponents: names }), broken);
+  await page.addInitScript(`window.ethereum = ${wallet};`);
   await page.route("**/*", (route) => {
     const url = new URL(route.request().url());
     if (url.origin !== origin) return route.abort();
@@ -251,6 +253,29 @@ async function uncaughtErrorsLeaveThePage() {
   await close([], [`error: ${DEFECT}`, `unhandledrejection: ${DEFECT}`]);
 }
 
+/** An extension that throws when the page listens to it or asks it something leaves the page as it is without a wallet. */
+async function walletThrows(wallet: string) {
+  const { page, close } = await open(app, [], "/", wallet);
+  await expect(navigation(page)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Connect wallet" }).first()).toBeVisible();
+  await expect(page.getByText(PAGE_FAILED)).toHaveCount(0);
+  await close([]);
+}
+
+/** After a change to something that is not an address, the previous account must not stay in use. */
+async function walletAnnouncesNoAddress() {
+  const { page, close } = await open(app, [], "/", `{
+    on(name, handler) { if (name === "accountsChanged") window.announceAccounts = handler; }, removeListener() {},
+    request: async ({ method }) => method === "eth_chainId" ? "0x7a69" : ["${usdc}"] }`);
+  const connected = page.getByRole("button", { name: /0x8335…2913/ });
+  await expect(connected.first()).toBeVisible();
+  await page.evaluate(() => (window as any).announceAccounts(["nope"]));
+  await expect(connected).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Connect wallet" }).first()).toBeVisible();
+  await expect(navigation(page)).toBeVisible();
+  await close([]);
+}
+
 /** A shell that fails leaves the full-page message. `section` tells which boundary caught it. */
 async function shellFails(component: string, section: string) {
   const { page, breakNow, close } = await open(app, [component]);
@@ -289,6 +314,10 @@ const cases: Record<string, () => Promise<void>> = {
   "a failed launch review cannot launch": failedLaunchReviewCannotLaunch,
   "a failed buy review can be cancelled": failedBuyReviewCanBeCancelled,
   "uncaught errors leave the page": uncaughtErrorsLeaveThePage,
+  "wallet refuses listeners": () => walletThrows(`{ on() { throw new Error("${DEFECT}"); }, removeListener() {}, request: async () => [] }`),
+  "wallet refuses requests": () => walletThrows(`{ on() {}, removeListener() {}, request() { throw new Error("${DEFECT}"); } }`),
+  "wallet without a request function": () => walletThrows("{}"),
+  "wallet announces no address": walletAnnouncesNoAddress,
   "shell": () => shellFails("FusionView", "shell"),
   "app": () => shellFails("QuickBuyAlerts", "app"),
   "page outside the app": () => documentFails(pageError, "page"),

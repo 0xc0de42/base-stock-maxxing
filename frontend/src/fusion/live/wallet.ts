@@ -1,15 +1,12 @@
 "use client";
-import { BrowserProvider, getAddress, type Eip1193Provider, type Signer } from "ethers";
+import { BrowserProvider, getAddress, type Signer } from "ethers";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ANVIL_CHAIN_ID, BASE_CHAIN_ID } from "../../config/constants";
+import { announcedAccounts, readWallet, watchWallet, type InjectedProvider } from "./injectedWallet";
 import type { Address } from "./types";
 
 const ACTIVE_ACCOUNT_KEY = "fusion.wallet.active";
 
-type InjectedProvider = Eip1193Provider & {
-  on?: (name: string, handler: (...args: unknown[]) => void) => void;
-  removeListener?: (name: string, handler: (...args: unknown[]) => void) => void;
-};
 export class QuickBuyWalletChanged extends Error {
   constructor() {
     super("Wallet account or network changed. Select Buy again.");
@@ -68,7 +65,7 @@ export function useWallet(chainId = BASE_CHAIN_ID, localWalletRpc?: string): Wal
     let active = true;
     const accounts = (value: unknown) => {
       versions.current.accounts++;
-      if (active && !disconnected.current) publishAccount(value);
+      if (active && !disconnected.current) publishAccount(announcedAccounts(value));
     };
     const chain = (value: unknown) => {
       versions.current.chain++;
@@ -82,36 +79,26 @@ export function useWallet(chainId = BASE_CHAIN_ID, localWalletRpc?: string): Wal
         publishChain(undefined);
       }
     };
-    ethereum.on?.("accountsChanged", accounts);
-    ethereum.on?.("chainChanged", chain);
-    ethereum.on?.("disconnect", disconnect);
+    const stopWatching = watchWallet(ethereum, { accountsChanged: accounts, chainChanged: chain, disconnect });
     const initial = { ...versions.current };
-    void ethereum
-      .request({ method: "eth_accounts" })
-      .then((value) => {
-        if (!active || initial.accounts !== versions.current.accounts || disconnected.current) return;
-        let preferred: string | undefined;
-        try {
-          const saved = JSON.parse(sessionStorage.getItem(ACTIVE_ACCOUNT_KEY) ?? "null");
-          if (Array.isArray(value) && value[0] && Array.isArray(saved) && saved[0] === getAddress(value[0]))
-            preferred = saved[1];
-        } catch {
-          /* Use the wallet’s current account. */
-        }
-        publishAccount(value, preferred);
-      })
-      .catch(() => {});
-    void ethereum
-      .request({ method: "eth_chainId" })
-      .then((value) => {
-        if (active && initial.chain === versions.current.chain) chain(value);
-      })
-      .catch(() => {});
+    readWallet(ethereum, "eth_accounts", (value) => {
+      if (!active || initial.accounts !== versions.current.accounts || disconnected.current) return;
+      let preferred: string | undefined;
+      try {
+        const saved = JSON.parse(sessionStorage.getItem(ACTIVE_ACCOUNT_KEY) ?? "null");
+        if (Array.isArray(value) && value[0] && Array.isArray(saved) && saved[0] === getAddress(value[0]))
+          preferred = saved[1];
+      } catch {
+        /* Use the wallet’s current account. */
+      }
+      publishAccount(value, preferred);
+    });
+    readWallet(ethereum, "eth_chainId", (value) => {
+      if (active && initial.chain === versions.current.chain) chain(value);
+    });
     return () => {
       active = false;
-      ethereum.removeListener?.("accountsChanged", accounts);
-      ethereum.removeListener?.("chainChanged", chain);
-      ethereum.removeListener?.("disconnect", disconnect);
+      stopWatching();
     };
   }, [publishAccount, publishChain]);
   const connectAccount = useCallback(async () => {

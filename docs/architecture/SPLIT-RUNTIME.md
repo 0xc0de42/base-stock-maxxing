@@ -48,6 +48,8 @@ No single failure may blank the page. [`ErrorBoundary`](../../frontend/src/fusio
 
 A failed section is also tried again when the visitor opens another page, or another list in Discover. A failed launch review takes its launch button with it. Boundaries don't catch errors in event handlers, timers and promises. Catch those where they happen. What nobody caught is logged as `page.fatal` with its `source` (`error` or `unhandledrejection`), and the page stays. `npm run test:faults` breaks each of these in a real browser, except the holdings list.
 
+A wallet extension can throw whenever the page calls it. [`injectedWallet.ts`](../../frontend/src/fusion/live/injectedWallet.ts) logs that and the page goes on: `wallet.listener.failed` when it refuses a listener, `wallet.read.failed` when it doesn't answer at page start, and `wallet.accounts.invalid` when it announces accounts that are not addresses. In the last case the page has no account until the wallet names a valid one.
+
 ## Gateway settings
 
 `loadGatewayEnv` in [`backend/src/config/env.ts`](../../backend/src/config/env.ts) reads the gateway's settings once at start. The shapes shared with the frontend come from [`splitConfig.ts`](../../packages/fusion-read/src/splitConfig.ts).
