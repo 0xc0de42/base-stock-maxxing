@@ -14,9 +14,9 @@ function parsed(text: string): unknown {
 }
 
 /** The fields saved under `key`. Text that isn't a JSON object is logged, and counts as nothing saved. */
-export function savedFields(key: string, text: string | null): Option<SavedFields> {
-  if (!text) return none();
-  const value = parsed(text);
+export function savedFields(key: string, text: Option<string>): Option<SavedFields> {
+  if (text.kind === "none") return none();
+  const value = parsed(text.value);
   if (typeof value === "object" && value !== null && !Array.isArray(value)) return some({ ...value });
   logger.warn("settings.invalid", { key });
   return none();

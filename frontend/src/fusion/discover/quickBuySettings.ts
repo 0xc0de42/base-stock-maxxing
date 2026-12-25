@@ -1,3 +1,4 @@
+import type { Option } from "@fusion/catalog-contracts";
 import { restoreSettings, savedFields } from "../shell/savedSettings";
 
 export type QuickBuySettings = { amount: string; slippage: string };
@@ -11,7 +12,7 @@ const READABLE: Record<keyof QuickBuySettings, RegExp> = { amount: /^[\d.]*$/, s
 const isReadable = <K extends keyof QuickBuySettings>(field: K, value: unknown): value is QuickBuySettings[K] =>
   typeof value === "string" && READABLE[field].test(value);
 
-export function savedQuickBuySettings(text: string | null): QuickBuySettings {
+export function savedQuickBuySettings(text: Option<string>): QuickBuySettings {
   const saved = savedFields(QUICK_BUY_KEY, text);
   return saved.kind === "some"
     ? restoreSettings(QUICK_BUY_KEY, saved.value, QUICK_BUY_DEFAULTS, isReadable)

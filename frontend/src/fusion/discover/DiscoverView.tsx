@@ -5,7 +5,7 @@ import { assetDeployment } from "../assetTable/deployment";
 import { type Address, low, shortAddress } from "../core";
 import type { DiscoverContext } from "../shell/context";
 import { SectionBoundary } from "../shell/SectionBoundary";
-import { readFusionStorage } from "../shell/storage";
+import { readSaved, saveText } from "../shell/storage";
 import { Button } from "../ui/Button";
 import { cx } from "../ui/classNames";
 import { SecNo } from "../ui/SectionTitle";
@@ -17,6 +17,8 @@ import { PortfolioView } from "./PortfolioView";
 import { type Scope, SCOPES } from "./scope";
 import { useFavorites } from "./useFavorites";
 import { useQuickBuySettings } from "./useQuickBuySettings";
+
+const VIEW_KEY = "fusion.view";
 
 export function DiscoverView({
   ctx,
@@ -37,19 +39,12 @@ export function DiscoverView({
     if (marketScope) marketScope.current = requestedScope;
   }, [marketScope, requestedScope]);
   const [view, setViewState] = useState<ViewMode>(() => {
-    try {
-      return readFusionStorage("fusion.view") === "grid" ? "grid" : "list";
-    } catch {
-      return "list";
-    }
+    const saved = readSaved(VIEW_KEY);
+    return saved.kind === "some" && saved.value === "grid" ? "grid" : "list";
   });
   const setView = (next: ViewMode) => {
     setViewState(next);
-    try {
-      window.localStorage.setItem("fusion.view", next);
-    } catch {
-      /* session only */
-    }
+    saveText(VIEW_KEY, next);
   };
   const [qb, setQb] = useQuickBuySettings();
   const listRef = useRef<HTMLElement | null>(null);

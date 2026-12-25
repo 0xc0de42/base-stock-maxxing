@@ -1,7 +1,7 @@
 import { assetSourceSchema } from "@fusion/catalog-contracts";
 import type { Address, AssetInfo, CreateForm } from "../core";
 import { parseFeeMix } from "../index/feeMechanisms";
-import { readFusionStorage } from "../shell/storage";
+import { readSaved, removeSaved, saveJson } from "../shell/storage";
 
 export const LAUNCH_DRAFT = "fusion.launch.draft.v1";
 
@@ -15,32 +15,17 @@ export interface LaunchDraft {
   symbolEdited: boolean;
 }
 
-function writeDraft(key: string, draft: LaunchDraft): boolean {
-  try {
-    window.localStorage.setItem(key, JSON.stringify(draft));
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 export function persistLaunchDraft(key: string, draft: LaunchDraft): "saved" | "session" {
-  if (writeDraft(key, draft)) return "saved";
+  if (saveJson(key, draft)) return "saved";
   // A local image can be the only source for the identity URI and launch
   // salt. For V6, only cached labels can be dropped without changing intent.
   const strategy = key.endsWith(":vault-v6");
   const compact = strategy
     ? { ...draft, selectedAssets: undefined }
     : { ...draft, form: { ...draft.form, imagePreview: "" } };
-  if (writeDraft(key, compact)) return "saved";
+  if (saveJson(key, compact)) return "saved";
   // Avoid restoring a previous revision of this draft as the signed one.
-  if (strategy && draft.form.draftId && readLaunchDraft(key)?.form.draftId === draft.form.draftId) {
-    try {
-      window.localStorage.removeItem(key);
-    } catch {
-      return "session";
-    }
-  }
+  if (strategy && draft.form.draftId && readLaunchDraft(key)?.form.draftId === draft.form.draftId) removeSaved(key);
   return "session";
 }
 
@@ -150,11 +135,11 @@ export function readLaunchDraft(key: string, executionVersion?: number): StoredD
   const suffix = /:vault-v(\d+)$/.exec(key);
   const keyVersion = suffix ? Number(suffix[1]) : undefined;
   if (executionVersion !== undefined && keyVersion !== undefined && executionVersion !== keyVersion) return null;
+  const text = readSaved(key);
+  if (text.kind === "none") return null;
   let saved: unknown;
   try {
-    const raw = readFusionStorage(key);
-    if (!raw) return null;
-    saved = JSON.parse(raw);
+    saved = JSON.parse(text.value);
   } catch {
     return null;
   }

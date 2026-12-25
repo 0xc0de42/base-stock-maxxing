@@ -1,3 +1,4 @@
+import type { Option } from "@fusion/catalog-contracts";
 import { restoreSettings, savedFields, type SavedFields } from "../shell/savedSettings";
 import { DESIGN_DEFAULTS, type DesignConfig } from "./config";
 import { DESIGN_KNOBS } from "./knobs";
@@ -45,7 +46,7 @@ function withCurrentColours(saved: SavedFields): SavedFields {
   return { ...saved, shadowColor, glow, hazardColors };
 }
 
-function restore(key: string, text: string, upgrade: (saved: SavedFields) => SavedFields): DesignConfig {
+function restore(key: string, text: Option<string>, upgrade: (saved: SavedFields) => SavedFields): DesignConfig {
   const saved = savedFields(key, text);
   return saved.kind === "some"
     ? restoreSettings(key, upgrade(saved.value), DESIGN_DEFAULTS, fitsKnob)
@@ -53,9 +54,9 @@ function restore(key: string, text: string, upgrade: (saved: SavedFields) => Sav
 }
 
 /** The saved design, brought up to date. The first version counts only while nothing newer is saved. */
-export function savedDesign(read: (key: string) => string | null): DesignConfig {
+export function savedDesign(read: (key: string) => Option<string>): DesignConfig {
   const current = read(DESIGN_STORE);
-  if (current) return restore(DESIGN_STORE, current, withCurrentMotion);
-  const first = read(DESIGN_STORE_V1);
-  return first ? restore(DESIGN_STORE_V1, first, withCurrentColours) : DESIGN_DEFAULTS;
+  return current.kind === "some"
+    ? restore(DESIGN_STORE, current, withCurrentMotion)
+    : restore(DESIGN_STORE_V1, read(DESIGN_STORE_V1), withCurrentColours);
 }

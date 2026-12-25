@@ -16,7 +16,7 @@ const labels = { [nvda]: { address: nvda, symbol: "NVDAc", name: "NVIDIA", logoU
 const stored = (value: CombinedDraft, keepPreview = true) => JSON.parse(serializeCombinedDraft(value, labels, { keepPreview })) as unknown;
 
 test("a combined draft round-trips through storage, including the chosen quote and symbolic defaults", () => {
-  const restored = restoreCombinedDraft(serializeCombinedDraft(draft, labels, { keepPreview: true }));
+  const restored = restoreCombinedDraft(some(serializeCombinedDraft(draft, labels, { keepPreview: true })));
   assert.equal(restored.restored, "restored");
   assert.deepEqual(restored.draft, draft);
   assert.deepEqual(restored.labels, labels);
@@ -31,9 +31,9 @@ test("dropping the image preview for storage quota keeps the published image", (
 
 test("legacy drafts, other versions and malformed values are discarded rather than migrated", () => {
   const legacy = JSON.stringify({ form: { name: "Old", picks: [] }, total: "850", poolPct: 20, symbolEdited: false });
-  assert.deepEqual(restoreCombinedDraft(legacy), { draft: emptyCombinedDraft(), labels: {}, restored: "discarded" });
+  assert.deepEqual(restoreCombinedDraft(some(legacy)), { draft: emptyCombinedDraft(), labels: {}, restored: "discarded" });
   assert.deepEqual(parseCombinedDraft({ version: 2, draft }), { kind: "error", error: { code: "UNSUPPORTED_VERSION", version: 2 } });
-  assert.equal(restoreCombinedDraft("{").restored, "discarded");
+  assert.equal(restoreCombinedDraft(some("{")).restored, "discarded");
   const bad = (patch: Record<string, unknown>) => parseCombinedDraft({ version: 1, draft: { ...draft, ...patch } }).kind;
   assert.equal(bad({ stocks: [{ address: "0x1234", weightBps: 100 }] }), "error");
   assert.equal(bad({ stocks: [{ address: nvda, weightBps: 10_001 }] }), "error");
@@ -51,7 +51,7 @@ test("display labels are hints: a bad label is dropped without discarding the dr
   const raw = stored(draft) as { labels: Record<string, unknown> };
   raw.labels[nvda] = { address: aapl, symbol: "NVDAc", name: "NVIDIA" };
   raw.labels[aapl] = { address: aapl, symbol: "AAPLc", name: "Apple", logoURI: "javascript:alert(1)" };
-  const restored = restoreCombinedDraft(JSON.stringify(raw));
+  const restored = restoreCombinedDraft(some(JSON.stringify(raw)));
   assert.equal(restored.restored, "restored");
   assert.deepEqual(restored.labels, { [aapl]: { address: aapl, symbol: "AAPLc", name: "Apple" } });
 });

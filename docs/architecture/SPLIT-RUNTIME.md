@@ -50,7 +50,9 @@ A failed section is also tried again when the visitor opens another page, or ano
 
 A wallet extension can throw whenever the page calls it. [`injectedWallet.ts`](../../frontend/src/fusion/live/injectedWallet.ts) logs that and the page goes on: `wallet.listener.failed` when it refuses a listener, `wallet.read.failed` when it doesn't answer at page start, and `wallet.accounts.invalid` when it announces accounts that are not addresses. In the last case the page has no account until the wallet names a valid one.
 
-Browser storage can hold anything. [`savedSettings.ts`](../../frontend/src/fusion/shell/savedSettings.ts) checks each saved field of the quick buy and design settings. One that can't be used gets its default, and `settings.invalid` is logged with the storage `key` and the `field`, or only the `key` when nothing in it is readable. What was saved is never logged.
+A browser can block its storage, and storage can be full. The settings, favourites and drafts go through [`storage.ts`](../../frontend/src/fusion/shell/storage.ts), which never throws: what can't be read counts as not saved, and what can't be saved lasts for the visit. The launch page then says that the draft is kept for this session only. The wallet's active account and the transaction history have their own handling in `live/`.
+
+Browser storage can also hold anything. [`savedSettings.ts`](../../frontend/src/fusion/shell/savedSettings.ts) checks each saved field of the quick buy and design settings. One that can't be used gets its default, and `settings.invalid` is logged with the storage `key` and the `field`, or only the `key` when nothing in it is readable. What was saved is never logged.
 
 ## Gateway settings
 

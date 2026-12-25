@@ -68,6 +68,7 @@ import { registryAssets, configuredAssets } from "../registryAssets";
 import type { Ctx } from "../shell/context";
 import { assetName } from "../shell/labels";
 import { SectionBoundary } from "../shell/SectionBoundary";
+import { removeSaved } from "../shell/storage";
 import { txBusy, txLabel, useTx } from "../shell/tx";
 import { BrandTile } from "../ui/BrandTile";
 import { Button, TxButton } from "../ui/Button";
@@ -591,11 +592,7 @@ function CreateFlow({
   const onConfirmed = (evidence: LaunchEvidence) => {
     if (!openVerifiedLaunch(currentHost.current, evidence)) return;
     setCreated(evidence.share);
-    try {
-      window.localStorage.removeItem(draftKey);
-    } catch {
-      /* Storage is optional. */
-    }
+    removeSaved(draftKey);
   };
   const launch = () => {
     if (!wallet.isConnected) return ctx.connect();
@@ -605,11 +602,7 @@ function CreateFlow({
     void tx.run(
       async (onStep) => {
         setCreated(await ctx.backend.create(plan, form, salt, onStep));
-        try {
-          window.localStorage.removeItem(draftKey);
-        } catch {
-          /* nothing to clear */
-        }
+        removeSaved(draftKey);
       },
       "toast.created",
       { ticker },

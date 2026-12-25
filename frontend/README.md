@@ -33,6 +33,7 @@ Set `BASE_RPC_URL` in root `.env` and restart. The server reads `frontend/config
 | Server start: reports refused settings, and later each request that throws | `instrumentation.ts` with `src/config/startup.ts` |
 | Page start: reports the errors nobody catches | `instrumentation-client.ts` with `src/config/uncaught.ts` |
 | [Error boundaries](../docs/architecture/SPLIT-RUNTIME.md#when-part-of-the-page-fails) of the sections, the page and the document | `src/fusion/shell/ErrorBoundary.tsx`, `SectionBoundary.tsx`, `PageFailure.tsx`, `app/error.tsx`, `app/global-error.tsx` |
+| Browser storage for settings, favourites and drafts, which may be blocked or full | `src/fusion/shell/storage.ts` |
 | Saved quick buy and design settings, checked field by field | `src/fusion/shell/savedSettings.ts` with `discover/quickBuySettings.ts` and `design/savedDesign.ts` |
 | Live views | `src/fusion/StandaloneApp.tsx`, `FusionView.tsx`, `live/OriginalLaunchReview.tsx` |
 | Wallet session and signing | `src/fusion/live/wallet.ts`; `injectedWallet.ts` for the extension's events and first answers |

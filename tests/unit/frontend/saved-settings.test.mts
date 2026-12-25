@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
+import { none, some } from "@fusion/catalog-contracts";
 import { DESIGN_DEFAULTS, type DesignConfig } from "../../../frontend/src/fusion/design/config.ts";
 import { designVars } from "../../../frontend/src/fusion/design/designVars.ts";
 import { DESIGN_TIMING_REV, savedDesign } from "../../../frontend/src/fusion/design/savedDesign.ts";
@@ -9,7 +10,7 @@ const defaults = { amount: "10", slippage: "1" };
 const V1 = "fusion.design.v1";
 const V2 = "fusion.design.v2";
 const design = (stored: Record<string, unknown>) =>
-  savedDesign((key) => (key in stored ? JSON.stringify(stored[key]) : null));
+  savedDesign((key) => (key in stored ? some(JSON.stringify(stored[key])) : none()));
 
 /** The warnings logged from now on, without their time and level. */
 function warnings(t: TestContext) {
@@ -23,8 +24,8 @@ function warnings(t: TestContext) {
 
 test("quick buy: saved settings are used as they are, and a missing one gets its default", (t) => {
   const lines = warnings(t);
-  const saved = (value: unknown) => savedQuickBuySettings(JSON.stringify(value));
-  assert.deepEqual(savedQuickBuySettings(null), defaults);
+  const saved = (value: unknown) => savedQuickBuySettings(some(JSON.stringify(value)));
+  assert.deepEqual(savedQuickBuySettings(none()), defaults);
   assert.deepEqual(saved({ amount: "250", slippage: "0.5" }), { amount: "250", slippage: "0.5" });
   assert.deepEqual(saved({ amount: "25" }), { amount: "25", slippage: "1" });
   // The amount field can be left empty or half typed. That must not turn into an amount the visitor didn't choose.
@@ -36,11 +37,14 @@ test("quick buy: saved settings are used as they are, and a missing one gets its
 test("quick buy: saved settings are damaged in one field, so only that one gets its default", (t) => {
   const lines = warnings(t);
   for (const amount of [{}, [], null, 25, true, "ten", "-5", "1e3"])
-    assert.deepEqual(savedQuickBuySettings(JSON.stringify({ amount, slippage: "2" })), { amount: "10", slippage: "2" });
+    assert.deepEqual(savedQuickBuySettings(some(JSON.stringify({ amount, slippage: "2" }))), {
+      amount: "10",
+      slippage: "2",
+    });
   assert.equal(lines.length, 8);
   lines.length = 0;
   for (const slippage of [{}, null, 5, "", ".", "all"])
-    assert.deepEqual(savedQuickBuySettings(JSON.stringify({ amount: "25", slippage })), {
+    assert.deepEqual(savedQuickBuySettings(some(JSON.stringify({ amount: "25", slippage }))), {
       amount: "25",
       slippage: "1",
     });
@@ -53,7 +57,7 @@ test("quick buy: saved settings are damaged in one field, so only that one gets 
 test("quick buy: saved settings are damaged as a whole, so the defaults apply and the text isn't logged", (t) => {
   const lines = warnings(t);
   const damaged = ["secret words", '{"amount":"25"', "null", "7", '"25"', '["25"]'];
-  for (const text of damaged) assert.deepEqual(savedQuickBuySettings(text), defaults);
+  for (const text of damaged) assert.deepEqual(savedQuickBuySettings(some(text)), defaults);
   assert.deepEqual(
     lines,
     damaged.map(() => ({ event: "settings.invalid", key: "fusion.quickbuy" })),

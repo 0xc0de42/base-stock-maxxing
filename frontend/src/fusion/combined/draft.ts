@@ -196,12 +196,12 @@ type Restored = {
 };
 
 /** Restores a stored draft, or a fresh one when nothing usable is stored. */
-export function restoreCombinedDraft(stored: string | null): Restored {
+export function restoreCombinedDraft(stored: Option<string>): Restored {
   const fresh = (restored: Restored["restored"]): Restored => ({ draft: emptyCombinedDraft(), labels: {}, restored });
-  if (stored === null) return fresh("none");
+  if (stored.kind === "none") return fresh("none");
   let raw: unknown;
   try {
-    raw = JSON.parse(stored);
+    raw = JSON.parse(stored.value);
   } catch {
     return fresh("discarded");
   }

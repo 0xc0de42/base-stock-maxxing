@@ -10,7 +10,7 @@ import { LAUNCH_STEP_CSS, LaunchFooter, LaunchStepBar, MEGA_BUTTON, stepAnimatio
 import { Section } from "../create/Section";
 import { pickerMetadata } from "../create/picker";
 import type { Ctx } from "../shell/context";
-import { readFusionStorage } from "../shell/storage";
+import { readSaved, removeSaved, saveText } from "../shell/storage";
 import { BrandTile } from "../ui/BrandTile";
 import { cx } from "../ui/classNames";
 import { StateNotice } from "../ui/StateNotice";
@@ -59,15 +59,8 @@ export function CombinedCreateView({ ctx, port, onBack }: { ctx: Ctx; port: Comb
 }
 
 function saveDraft(key: string, draft: CombinedDraft, labels: Record<string, StockLabel>): boolean {
-  for (const keepPreview of [true, false]) {
-    try {
-      window.localStorage.setItem(key, serializeCombinedDraft(draft, labels, { keepPreview }));
-      return true;
-    } catch {
-      /* A large image preview can exceed the quota; retry without it, then keep the session copy. */
-    }
-  }
-  return false;
+  // A large image preview can exceed the quota; retry without it, then keep the session copy.
+  return [true, false].some((keepPreview) => saveText(key, serializeCombinedDraft(draft, labels, { keepPreview })));
 }
 
 const IN_FLIGHT = new Set<ReviewFlow["step"]>(["signing", "confirming", "verifying"]);
@@ -86,7 +79,7 @@ function CombinedFlow({
 }) {
   const { ui } = ctx;
   const draftKey = combinedDraftKey(ctx.snap.scope);
-  const [initial] = useState(() => restoreCombinedDraft(readFusionStorage(draftKey)));
+  const [initial] = useState(() => restoreCombinedDraft(readSaved(draftKey)));
   const [draft, setDraft] = useState(initial.draft);
   const [labels, setLabels] = useState(initial.labels);
   const [draftSession, setDraftSession] = useState(false);
@@ -139,11 +132,7 @@ function CombinedFlow({
   const openLaunch = () => {
     if (ready?.review.step !== "verified") return;
     const { launch } = ready.review;
-    try {
-      window.localStorage.removeItem(draftKey);
-    } catch {
-      /* Storage is optional. */
-    }
+    removeSaved(draftKey);
     ctx.open(launch.portfolio, { chainId: launch.chainId, address: launch.portfolio });
     void ctx.refresh().catch((error) => logger.warn("launch.refresh.deferred", { error }));
   };

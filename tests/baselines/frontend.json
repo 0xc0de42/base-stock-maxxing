@@ -60,6 +60,7 @@
     "ranked-assets.test",
     "saved-settings.test",
     "startup.test",
+    "storage.test",
     "uncaught.test",
     "v6-concurrency.test",
     "v6-receipt-nonce.test",
@@ -2603,6 +2604,69 @@
     {
       "file": "startup.test",
       "name": "the server logs from LOG_LEVEL up",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "storage.test",
+      "name": "a value that JSON can't hold isn't saved: a launch draft with pool reserves lasts for this visit",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "storage.test",
+      "name": "full storage keeps what it had, and saving says that it failed",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "storage.test",
+      "name": "storage is blocked because every call throws: drafts start fresh and settings get their defaults",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "storage.test",
+      "name": "storage is blocked because every call throws: nothing counts as saved, and saving says that it failed",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "storage.test",
+      "name": "storage is blocked because the property throws: drafts start fresh and settings get their defaults",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "storage.test",
+      "name": "storage is blocked because the property throws: nothing counts as saved, and saving says that it failed",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "storage.test",
+      "name": "storage is blocked because there is no storage: drafts start fresh and settings get their defaults",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "storage.test",
+      "name": "storage is blocked because there is no storage: nothing counts as saved, and saving says that it failed",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "storage.test",
+      "name": "what is saved is read again until it is removed, and empty text counts as nothing",
       "nesting": 0,
       "skip": false,
       "todo": false

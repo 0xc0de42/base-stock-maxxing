@@ -10,6 +10,7 @@ import { frontend, frontendRequire } from "../helpers/paths.cts";
 const DEFECT = "injected defect";
 const SECTION_FAILED = "This section couldn't be shown.";
 const PAGE_FAILED = "This page couldn't be shown.";
+const DRAFT_NOT_SAVED = "Draft kept for this session only";
 /** Loopback, because the preview needs a secure context. Every request is answered by the test. */
 const origin = "http://localhost";
 
@@ -63,10 +64,30 @@ async function script(contents: string): Promise<string> {
 }
 const mount = `import { createRoot } from "react-dom/client"; const root = document.getElementById("fusion-preview-root");`;
 const failure = `Object.assign(new Error("${DEFECT}"), { digest: "42" })`;
-const [preview, app, pageError, layoutError] = await Promise.all([
+const factory = "0x" + "4".repeat(40);
+/** The shell with the combined launch, which no deployment offers yet. Its port is the fixture of `combined-ui`. */
+const combinedApp = `${mount}
+  import { useEffect, useState } from "react";
+  import { FusionView } from "./src/fusion/FusionView";
+  import messages from "./src/fusion/i18n.json";
+  import { createFixturePort, DEFAULT_SCENARIO } from ${JSON.stringify(path.resolve("tests/browser/fixtures/combined-port.ts"))};
+  const now = Math.floor(Date.now() / 1000), notify = () => {};
+  const live = { factory: "${factory}", chainId: 31337, block: { number: 1, hash: "0x" + "1".repeat(64), timestamp: now }, warnings: [], markets: [] };
+  const runtime = {
+    backend: { mode: "live", loadShell: async () => ({ kind: "ok", value: { now, indexes: [], scope: "fixture", live } }) },
+    liveBackend: { manifest: { chainId: 31337, contracts: { factory: "${factory}" } } },
+    combined: createFixturePort({ useState, useEffect }, [], () => DEFAULT_SCENARIO),
+    wallet: { available: true, isConnected: false, isWrongNetwork: false, connect() {}, async switchChain() {} },
+    i18n: { locale: "en", t: (key) => messages.en[key] ?? key },
+    quickBuy: { busy: false, confirmations: 0, supports: () => true, buy() {} },
+    notify: { success: notify, error: notify, warning: notify, info: notify },
+  };
+  createRoot(root).render(<FusionView runtime={runtime} />);`;
+const [preview, app, combined, pageError, layoutError] = await Promise.all([
   // Next.js runs the first import before the page. The preview does it here.
   script(`import "./instrumentation-client"; import "./src/fusion/preview/entry";`),
   script(`${mount} import App from "./src/fusion/StandaloneApp"; createRoot(root).render(<App />);`),
+  script(combinedApp),
   script(`${mount} import Failed from "./app/error"; createRoot(root).render(<Failed error={${failure}} />);`),
   script(`import { createRoot } from "react-dom/client"; import Failed from "./app/global-error";
     createRoot(document).render(<Failed error={${failure}} />);`),
@@ -293,6 +314,44 @@ async function savedSettingsAreDamaged() {
   await close([]);
 }
 
+/** What a browser that blocks all cookies does. The error differs from `DEFECT`, so a section that fails on it is reported. */
+const blockStorage = (page: Page) => page.addInitScript(() => {
+  for (const name of ["localStorage", "sessionStorage"])
+    Object.defineProperty(window, name, { get() { throw new DOMException("denied", "SecurityError"); } });
+});
+
+/** Without storage the page works with its defaults, and what the visitor changes lasts for the visit. */
+async function storageIsBlocked() {
+  const { page, close } = await open(preview);
+  await blockStorage(page);
+  await page.reload();
+  await expect(markets(page).first()).toBeVisible();
+  await expect(buyButton(page)).toContainText("10");
+  await buyButton(page).click();
+  await expect(review(page)).toContainText("10 USDC");
+  await review(page).getByRole("button", { name: "Cancel" }).click();
+  await goTo(page, "Launch a market");
+  await launchName(page).fill("Mix");
+  await expect(launchName(page)).toHaveValue("Mix");
+  await expect(page.getByText(DRAFT_NOT_SAVED)).toBeVisible();
+  await expect(notice(page)).toHaveCount(0);
+  await close([]);
+}
+
+/** The combined launch reads its draft while it renders. */
+async function combinedLaunchWithoutStorage() {
+  const { page, close } = await open(combined, [], "/launch");
+  await expect(launchName(page)).toBeVisible();
+  await expect(page.getByText(DRAFT_NOT_SAVED)).toHaveCount(0);
+  await blockStorage(page);
+  await page.reload();
+  await launchName(page).fill("Robot");
+  await expect(launchName(page)).toHaveValue("Robot");
+  await expect(page.getByText(DRAFT_NOT_SAVED)).toBeVisible();
+  await expect(notice(page)).toHaveCount(0);
+  await close([]);
+}
+
 /** A shell that fails leaves the full-page message. `section` tells which boundary caught it. */
 async function shellFails(component: string, section: string) {
   const { page, breakNow, close } = await open(app, [component]);
@@ -336,6 +395,8 @@ const cases: Record<string, () => Promise<void>> = {
   "wallet without a request function": () => walletThrows("{}"),
   "wallet announces no address": walletAnnouncesNoAddress,
   "saved settings are damaged": savedSettingsAreDamaged,
+  "storage is blocked": storageIsBlocked,
+  "storage is blocked for a combined launch": combinedLaunchWithoutStorage,
   "shell": () => shellFails("FusionView", "shell"),
   "app": () => shellFails("QuickBuyAlerts", "app"),
   "page outside the app": () => documentFails(pageError, "page"),
