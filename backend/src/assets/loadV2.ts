@@ -174,7 +174,8 @@ export function createAssetLoadServiceV2(
       const snapshot = snapshots.get(result.value.id, query);
       if (!snapshot || (snapshot.stillEligible && !(await snapshot.stillEligible())))
         return { status: "failed", error: stale };
-      const batch = pages(snapshot, 0, ASSET_BOOTSTRAP_PAGES[query.view], dictionary, result.value.sources);
+      const { sources } = result.value;
+      const batch = pages(snapshot, { start: 0, count: ASSET_BOOTSTRAP_PAGES[query.view], dictionary, sources });
       return batch.kind === "ok"
         ? { status: "ready", snapshot: batch.value }
         : { status: "failed", error: batch.error };
@@ -242,11 +243,13 @@ export function createAssetLoadServiceV2(
         registry: { requireHead: true },
       });
       if (read.kind === "error") return failure(read.error);
+      const { addresses } = request;
+      const { deploymentId } = request.scope;
       const collection =
         read.value.requiresRouteProbe || (index && read.value.execution.kind === "fork")
-          ? ok(await eligibleCollection(read.value, index, request.scope.deploymentId, "", request.addresses))
+          ? ok(await eligibleCollection(read.value, { reader: index, deploymentId, search: "", addresses }))
           : index
-            ? indexedLookup(index, read.value, request.scope.deploymentId, request.addresses)
+            ? indexedLookup(index, read.value, deploymentId, addresses)
             : read;
       if (collection.kind === "error") return failure(collection.error);
       const { rows, sources, execution, launchHints } = collection.value;
@@ -269,7 +272,7 @@ export function createAssetLoadServiceV2(
         if (snapshot.stillEligible && !(await snapshot.stillEligible())) return failure(stale);
         const start = cursorPage(snapshot, request.cursor);
         if (start.kind === "error") return failure(start.error);
-        const batch = pages(snapshot, start.value, request.count, dictionary);
+        const batch = pages(snapshot, { start: start.value, count: request.count, dictionary });
         return batch.kind === "error"
           ? failure(batch.error)
           : reply({ ...common, kind: "continue", dictionary, snapshot: batch.value });
@@ -325,7 +328,7 @@ export function createAssetLoadServiceV2(
       request.kind === "refresh" && request.includeTicker && start.value > 0
         ? rowRefs(snapshot, snapshot.rows.slice(0, DISCOVER_TICKER_SIZE), dictionary)
         : undefined;
-    const batch = pages(snapshot, start.value, count, dictionary, saved.value.sources);
+    const batch = pages(snapshot, { start: start.value, count, dictionary, sources: saved.value.sources });
     if (batch.kind === "error") return failure(batch.error);
     return reply({
       ...common,

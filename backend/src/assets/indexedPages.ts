@@ -169,14 +169,20 @@ function interleaved(rows: AssetRow[], indexed: number, preferred: AssetRow[]): 
   ].sort((a, b) => a.position - b.position);
 }
 
+interface Placement {
+  view: AssetView;
+  filter: LaunchFilter;
+  /** Rows owned by the other sources, which are placed between the indexed launches. */
+  rows: AssetRow[];
+  /** How many launches the filter matches. */
+  indexed: number;
+  positions: AssetCollection["registrationPositions"];
+  preferred: AssetRow[];
+}
+
 function localSlots(
   reader: ClankerReader,
-  view: AssetView,
-  filter: LaunchFilter,
-  rows: AssetRow[],
-  indexed: number,
-  positions: AssetCollection["registrationPositions"],
-  preferred: AssetRow[],
+  { view, filter, rows, indexed, positions, preferred }: Placement,
 ): Read<Slot[]> {
   if (view.query.sort === "interleaved-discovery") return ok(interleaved(rows, indexed, preferred));
   const slots: Slot[] = [];
@@ -250,7 +256,14 @@ export function indexedView(reader: AssetLaunchIndex, view: AssetView, collectio
   };
   const count = search ? reader.count(filter) : ok(total - exclude.length);
   if (count.kind === "error") return err(indexError(count.error, sources));
-  const placed = localSlots(reader, view, filter, local, count.value, collection.registrationPositions, preferred);
+  const placed = localSlots(reader, {
+    view,
+    filter,
+    rows: local,
+    indexed: count.value,
+    positions: collection.registrationPositions,
+    preferred,
+  });
   if (placed.kind === "error") return placed;
   const slots = placed.value;
   const byAddress = new Map(slots.map((slot) => [key(slot.row), slot]));

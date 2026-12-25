@@ -182,7 +182,8 @@ export async function readAssetView(
   if (collection.kind === "error") return collection;
   let data: CheckedCollection = collection.value;
   if (picker && (data.requiresRouteProbe || (reader && data.execution.kind === "fork"))) {
-    data = await eligibleCollection(data, reader, query.scope.deploymentId, query.filters.search);
+    const { deploymentId } = query.scope;
+    data = await eligibleCollection(data, { reader, deploymentId, search: query.filters.search });
     index = undefined;
   }
   const { execution, clankerRanking, dataRevision, stillEligible } = data;

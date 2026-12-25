@@ -213,12 +213,19 @@ export function cursorPage(snapshot: Retained, token: string): Result<number, As
   return Number.isSafeInteger(index) && index >= 0 && cursor(snapshot, index) === token ? ok(index) : err(stale);
 }
 
+interface PageRequest {
+  /** Index of the first page. */
+  start: number;
+  count: number;
+  /** The reply's dictionary, which receives the rows of these pages. */
+  dictionary: Record<string, AssetRow>;
+  /** Source health to report. Defaults to the health saved with the snapshot. */
+  sources?: AssetView["sources"];
+}
+
 export function pages(
   snapshot: Retained,
-  start: number,
-  count: number,
-  dictionary: Record<string, AssetRow>,
-  sources = snapshot.response.sources,
+  { start, count, dictionary, sources = snapshot.response.sources }: PageRequest,
 ): Result<AssetWireSnapshotV2, AssetLoadError> {
   const { response, execution, orderRevision, rows, indexed } = snapshot;
   const length = indexed?.length ?? rows.length;

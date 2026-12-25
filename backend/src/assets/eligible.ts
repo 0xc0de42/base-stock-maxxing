@@ -7,14 +7,20 @@ export interface CheckedCollection extends AssetCollection {
   stillEligible?: () => Promise<boolean>;
 }
 
+interface EligibilityRequest {
+  /** Absent when indexing is disabled. Clanker is then reported as unavailable. */
+  reader: AssetLaunchIndex | undefined;
+  deploymentId: string;
+  search: string;
+  /** Tokens to check first, unless a text search supplies them. */
+  addresses?: string[];
+}
+
 /** The historical inventory is never itself a basket list. Join the (much
  * smaller) set of successful checks back to verified launches before sorting. */
 export async function eligibleCollection(
   collection: AssetCollection,
-  reader: AssetLaunchIndex | undefined,
-  deploymentId: string,
-  search: string,
-  addresses?: string[],
+  { reader, deploymentId, search, addresses }: EligibilityRequest,
 ): Promise<CheckedCollection> {
   const { execution } = collection;
   const local = collection.rows.filter((row) => !row.provenance.includes("clanker"));
