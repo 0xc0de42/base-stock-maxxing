@@ -1,4 +1,5 @@
 import {
+  assertNever,
   err,
   executionContextSchema,
   nestedCatalogRequestSchema,
@@ -16,7 +17,8 @@ import {
   type Option,
   type Result,
 } from "@fusion/catalog-contracts";
-import { NESTED_REQUEST_TIMEOUT_MS } from "../../config/constants";
+import { createHttpClient, type HttpError } from "../../../../packages/http/src/client";
+import { NESTED_REPLY_MAX_BYTES, NESTED_REQUEST_TIMEOUT_MS } from "../../config/constants";
 
 type Scope = { factory: string; execution: ExecutionContext; search: string; limit: number };
 export type BasketQuery =
@@ -70,44 +72,46 @@ export async function requestCatalogPage(
   const input = nestedCatalogRequestSchema.safeParse(page.request);
   const execution = executionContextSchema.safeParse(page.execution);
   if (!input.success || !execution.success) return err({ code: "INVALID_QUERY" });
-  const timeout = AbortSignal.timeout(NESTED_REQUEST_TIMEOUT_MS);
   const body = JSON.stringify(input.data);
-  let data: unknown;
-  try {
-    const response = await fetcher("/api/v1/nested/catalog", {
+  const reply = await createHttpClient({ fetcher }).read(
+    {
+      url: "/api/v1/nested/catalog",
       method: "POST",
       headers: { "content-type": "application/json" },
       body,
+      timeoutMs: NESTED_REQUEST_TIMEOUT_MS,
+      maxBytes: NESTED_REPLY_MAX_BYTES,
+      signal,
       cache: "no-store",
       redirect: "error",
       credentials: "same-origin",
-      signal: AbortSignal.any([signal, timeout]),
-    });
-    if (!response.ok)
-      return err({
-        code: response.status === 409 ? "STALE_DRAFT" : response.status === 400 ? "INVALID_QUERY" : "UNAVAILABLE",
-      });
-    data = await response.json();
-  } catch (error) {
-    return err({
-      code: signal.aborted
-        ? "CANCELLED"
-        : timeout.aborted
-          ? "TIMEOUT"
-          : error instanceof SyntaxError
-            ? "INVALID_RESPONSE"
-            : "UNAVAILABLE",
-    });
-  }
-  if (signal.aborted) return err({ code: "CANCELLED" });
-  const result = nestedCatalogResponseSchema.safeParse(data);
-  if (!result.success) return err({ code: "INVALID_RESPONSE" });
+    },
+    nestedCatalogResponseSchema,
+  );
+  if (reply.kind === "error") return err({ code: catalogFailure(reply.error) });
   if (
-    JSON.stringify(result.data.request) !== body ||
-    JSON.stringify(result.data.execution) !== JSON.stringify(execution.data)
+    JSON.stringify(reply.value.request) !== body ||
+    JSON.stringify(reply.value.execution) !== JSON.stringify(execution.data)
   )
     return err({ code: "STALE_DRAFT" });
-  return ok(result.data);
+  return ok(reply.value);
+}
+
+function catalogFailure(error: HttpError): CatalogFailure["code"] {
+  switch (error.code) {
+    case "CANCELLED":
+    case "TIMEOUT":
+      return error.code;
+    case "NETWORK":
+      return "UNAVAILABLE";
+    case "STATUS":
+      return error.status === 409 ? "STALE_DRAFT" : error.status === 400 ? "INVALID_QUERY" : "UNAVAILABLE";
+    case "BODY_TOO_LARGE":
+    case "INVALID_BODY":
+      return "INVALID_RESPONSE";
+    default:
+      return assertNever(error);
+  }
 }
 
 type BasketRoute = AssetRow["identity"] & { execution: ExecutionContext; factory: string };

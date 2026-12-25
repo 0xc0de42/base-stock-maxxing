@@ -31,6 +31,14 @@ export const STAGE_REPAIR_TIMEOUT_MS = 15_000;
 /** The approval proof on a local fork. */
 export const LOCAL_REPAIR_TIMEOUT_MS = 5_000;
 
+// Page requests: the largest reply the browser reads, well above what the app's own routes send
+/** Asset data. The route reads at most 8 MB from the service behind it. */
+export const ASSET_LOAD_MAX_BYTES = 16_000_000;
+/** The nested index catalog and its simulation. The route reads at most 8 MB here too. */
+export const NESTED_REPLY_MAX_BYTES = 16_000_000;
+/** The route check: a status with a block or a reason, about 100 bytes. */
+export const ROUTE_CHECK_MAX_BYTES = 16_000;
+
 // Polling: how often the page reads again
 /** Transactions that were sent and still have no result. */
 export const TRANSACTION_RECOVERY_POLL_MS = 15_000;

@@ -19,7 +19,7 @@
 | `backend/src/nested/` | Nested basket reads and simulation |
 | `frontend/src/config/env.ts` | Typed settings of the Next.js server, loaded once per process: the local app's or a [split deployment's](SPLIT-RUNTIME.md#frontend-settings). Routes take them from here and pass them down, and no other server module reads the environment |
 | `frontend/src/config/publicEnv.ts` | The settings the browser may see (`NEXT_PUBLIC_*` and `NODE_ENV`), each with its rule. No other browser module reads the environment |
-| `frontend/src/config/constants.ts` | Named fixed values that are not settings, and that the browser may see: the chain ids, request timeouts, polling times and external addresses |
+| `frontend/src/config/constants.ts` | Named fixed values that are not settings, and that the browser may see: the chain ids, request timeouts, reply size limits, polling times and external addresses |
 | `frontend/src/config/logger.ts` | [Structured logger](SPLIT-RUNTIME.md#frontend-logging) of the page and the Next.js server: one JSON line per event. No other frontend module writes to `console` |
 | `frontend/instrumentation.ts` and `frontend/src/config/startup.ts` | What the Next.js server does when it starts: it reports refused settings and keeps running. They also log each request that throws |
 | `frontend/instrumentation-client.ts` and `frontend/src/config/uncaught.ts` | What the browser runs before the page: it logs the [errors nobody catches](SPLIT-RUNTIME.md#when-part-of-the-page-fails) |
@@ -31,6 +31,7 @@
 | `packages/catalog-contracts/` | Shared wire contracts, runtime validation, `Option`, and `Result` |
 | `packages/catalog-domain/` | Shared domain logic |
 | `packages/fusion-read/` | Chain readers, ABIs, deployment files, and runtime configuration; this package includes runtime-specific code |
+| `packages/http/` | [HTTP client](SPLIT-RUNTIME.md#frontend-requests) with a time limit, a size limit and typed errors. It runs in the browser and on the server |
 
 The directory named `frontend` contains both browser and server code. Moving a
 module across that boundary requires checking its callers and runtime dependencies;

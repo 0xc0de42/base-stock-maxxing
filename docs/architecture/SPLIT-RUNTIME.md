@@ -34,6 +34,26 @@ The server writes warnings and errors to stderr and the rest to stdout. Its opti
 
 When a page or a route throws, Next.js answers the request itself and the server logs `request.failed` with the `route`, its `type`, the `method`, the error and its `digest`. The browser gets only that digest, and logs it with the failure of the page. The requested address and the headers are left out.
 
+## Frontend requests
+
+[`createHttpClient`](../../packages/http/src/client.ts) sends a request once and returns a `Result`. It never throws. Each request names its time limit, which includes reading the reply, and the largest reply it accepts. Both are in [`constants.ts`](../../frontend/src/config/constants.ts).
+
+| Call | Gives |
+| --- | --- |
+| `send` | Any status with the bytes of its body, for contracts that describe their errors in the body |
+| `read` | A 2xx reply that matches a schema |
+
+| Error | Meaning |
+| --- | --- |
+| `CANCELLED` | The caller's signal ended the request |
+| `TIMEOUT` | The time limit passed. `during` says whether the reply had started |
+| `NETWORK` | The request or the connection failed. It has the `cause` and `during` too |
+| `STATUS` | `read` got another status. It has the `status` and the time from `Retry-After`, if there was one |
+| `BODY_TOO_LARGE` | The reply is over the size limit, and the rest was not read |
+| `INVALID_BODY` | The reply is not JSON or doesn't match the schema |
+
+Each caller turns these into its own codes. The page's requests for asset lists, the nested catalog, simulations and route checks use this client. The other requests of the page and those of the server routes don't yet.
+
 ## When part of the page fails
 
 No single failure may blank the page. [`ErrorBoundary`](../../frontend/src/fusion/shell/ErrorBoundary.tsx) catches what throws while a component renders or in an effect, and logs `section.failed` with the section's name and the error.

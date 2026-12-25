@@ -12,6 +12,7 @@
     "deployment-choice.test",
     "fee-mechanisms.test",
     "frontend-env.test",
+    "http-client.test",
     "index-basket-eligibility.test",
     "injected-wallet.test",
     "live-basket-routes.test",
@@ -39,6 +40,7 @@
     "logger.test",
     "navigation.test",
     "nested-interface.test",
+    "page-requests.test",
     "preview-runtime.test",
     "public-config.test",
     "public-env.test",
@@ -614,6 +616,55 @@
     {
       "file": "frontend-env.test",
       "name": "the server settings of the local app are typed and leave the publishing secret out",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "http-client.test",
+      "name": "a reply that matches its schema is read, and the request's own options reach the fetcher",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "http-client.test",
+      "name": "a request is cancelled before it is sent, while it waits and in the middle of the reply",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "http-client.test",
+      "name": "a request times out before the reply starts and in the middle of it",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "http-client.test",
+      "name": "a response is not JSON, is empty, or is JSON of another shape",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "http-client.test",
+      "name": "a response is too large when it is over the limit, and the rest is not read",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "http-client.test",
+      "name": "the network fails before the reply starts and in the middle of it, and the cause is kept",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "http-client.test",
+      "name": "the status is not ok: read gives the status and the retry time, send gives the body",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1650,6 +1701,62 @@
     {
       "file": "nested-interface.test",
       "name": "token tab, changed weight, search and fork cannot reuse basket results",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "page-requests.test",
+      "name": "asset lists: each way to fail keeps its own answer",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "page-requests.test",
+      "name": "asset lists: the page asks its own origin once, with the session, uncached and with its own time limit",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "page-requests.test",
+      "name": "nested catalog: each way to fail keeps its own answer",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "page-requests.test",
+      "name": "nested catalog: the page asks its own origin once, with the session, uncached and with its own time limit",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "page-requests.test",
+      "name": "route check: each way to fail keeps its own answer",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "page-requests.test",
+      "name": "route check: the page asks its own origin once, with the session, uncached and with its own time limit",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "page-requests.test",
+      "name": "simulation: each way to fail keeps its own answer",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "page-requests.test",
+      "name": "simulation: the page asks its own origin once, with the session, uncached and with its own time limit",
       "nesting": 0,
       "skip": false,
       "todo": false
