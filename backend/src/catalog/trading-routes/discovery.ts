@@ -31,11 +31,14 @@ import { vaultMarketRatio } from "../../../../packages/fusion-read/src/vaultRout
 import type { ClankerLaunch } from "../indexer/contract";
 import { ANVIL_CHAIN_ID, BASE_CHAIN_ID } from "../../config/constants";
 
-type Failure = Exclude<RouteStatus, { status: "ready" }>;
-type Discovery<T> = Result<T, Failure>;
-type Registration = { route: ExecutionRoute; positionId: bigint };
+export type RouteFailure = Exclude<RouteStatus, { status: "ready" }>;
+/** An RPC read that threw. It isn't a `RouteStatus`, so a caller has to handle the cause before it answers. */
+type ReadFailure = { status: "failed"; cause: unknown };
+type Discovery<T> = Result<T, RouteFailure | ReadFailure>;
+export type Registration = { route: ExecutionRoute; positionId: bigint };
 type Candidate = Registration & { ratio: SpotRatio };
-const unavailable = (reason: Extract<Failure, { status: "unavailable" }>["reason"]): Discovery<never> =>
+const readFailed = (cause: unknown): Discovery<never> => err({ status: "failed", cause });
+const unavailable = (reason: Extract<RouteFailure, { status: "unavailable" }>["reason"]): Discovery<never> =>
   err({ status: "unavailable", reason });
 const unsupported = unavailable("UNSUPPORTED_POOL");
 const illiquid = unavailable("INSUFFICIENT_LIQUIDITY");
@@ -228,8 +231,7 @@ async function verifyQuotes(
       return unavailable("SALE_FAILED");
     return ok({ route, positionId });
   } catch (error) {
-    if (contractReverted(error)) return unavailable("SALE_FAILED");
-    throw error;
+    return contractReverted(error) ? unavailable("SALE_FAILED") : readFailed(error);
   }
 }
 
@@ -271,12 +273,11 @@ export async function discoverRoute(
             return illiquid;
         }
       }
-      if (contractReverted(error)) return illiquid;
-      throw error;
+      return contractReverted(error) ? illiquid : readFailed(error);
     });
+    if (result.kind === "error" && result.error.status === "failed") return result;
     return (await provider.getBlock(block.number))?.hash === block.hash ? result : replaced;
   } catch (error) {
-    if (error instanceof InvalidRegistration || contractReverted(error)) return unsupported;
-    return err({ status: "retry", reason: "RPC_FAILURE" });
+    return error instanceof InvalidRegistration || contractReverted(error) ? unsupported : readFailed(error);
   }
 }

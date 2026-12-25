@@ -136,6 +136,7 @@ threw. The job runs again later. The same code from the same job is logged at mo
 
 `catalog.route.read.failed` has the `error` of a failed route read and its name as `read`. After `registered`,
 already registered routes aren't checked first. After `onChain`, the saved route checks aren't used in this run.
+After `probe`, the launch's route couldn't be checked: a request answers `retry`, and the background job tries again.
 
 ## Read-only POST /api/rpc
 

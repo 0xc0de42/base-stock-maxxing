@@ -1307,6 +1307,13 @@
     },
     {
       "file": "deployment-selection.test",
+      "name": "a route check that can't read the chain is a retry without the cause, which is logged",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "deployment-selection.test",
       "name": "both servers require explicit paths to load deployments.json and preserve the explicit default venue and native factories",
       "nesting": 0,
       "skip": false,

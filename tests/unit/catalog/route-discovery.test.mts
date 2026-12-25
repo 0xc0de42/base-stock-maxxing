@@ -123,8 +123,11 @@ test("sale failures and zero net proceeds differ from RPC outages, post-fork ass
   for (const rpc of [v3Fixture({ fail: "sale" }).rpc, v3Fixture({ sale: 0n }).rpc, v3Fixture({ sale: 2n }).rpc]) {
     assert.deepEqual(await discoverRoute(rpc, legacy, block), err({status:"unavailable",reason:"SALE_FAILED"}));
   }
-  for (const fail of ["network", "upstream"] as const)
-    assert.deepEqual(await discoverRoute(v3Fixture({fail}).rpc, legacy, block), err({status:"retry",reason:"RPC_FAILURE"}));
+  for (const [fail, message] of [["network", "offline"], ["upstream", "missing revert data"]] as const) {
+    const result = await discoverRoute(v3Fixture({fail}).rpc, legacy, block);
+    assert(result.kind === "error" && result.error.status === "failed" && result.error.cause instanceof Error);
+    assert.equal(result.error.cause.message, message);
+  }
   assert.deepEqual(await discoverRoute(v3Fixture({replaced:true}).rpc, legacy, block), err({status:"retry",reason:"BLOCK_REPLACED"}));
   assert.deepEqual(await discoverRoute(v3Fixture().rpc, {...legacy,blockNumber:block.number+1}, block),
     err({status:"unavailable",reason:"NOT_ON_FORK"}));
@@ -190,7 +193,11 @@ test("probe failures remove a verified token from fork browse, search and lookup
   let rpc = v3Fixture().rpc;
   const sweep = startRouteSweep(index.reader, {
     forkBlock: block.number, busy: () => false, registered: async () => ok(new Set<string>()), head: async () => ok(head), onChain: async () => ok(true),
-    probe: (entry, local) => discoverRoute(rpc, entry, local),
+    probe: async (entry, local) => {
+      const found = await discoverRoute(rpc, entry, local);
+      if (found.kind === "ok") return found;
+      return err(found.error.status === "failed" ? { status: "retry", reason: "RPC_FAILURE" } : found.error);
+    },
   }, error => assert.fail(error.code));
   t.after(async () => { await sweep.stop(); index.close(); });
   const service = createAssetLoadServiceV2(async () => ok({

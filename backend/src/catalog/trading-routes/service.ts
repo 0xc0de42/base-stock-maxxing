@@ -23,7 +23,7 @@ import type { BackendEnv } from "../../config/env";
 import type { Logger } from "../../config/logger";
 import type { ClankerLaunch, IndexResult } from "../indexer/contract";
 import { contractReverted } from "./revert";
-import { discoverRoute } from "./discovery";
+import { discoverRoute, type Registration, type RouteFailure } from "./discovery";
 import type { RouteReads } from "./sweep";
 
 const policyAbi = [
@@ -130,10 +130,11 @@ export async function localRouteService(
   }
   // Only share the in-flight, read-only work. The provider, deployment, policy
   // and probe amount are fixed for this service. Registration remains interactive.
-  const probing = new Map<string, ReturnType<typeof discoverRoute>>();
-  async function checkedRoute(launch: ClankerLaunch, block: BlockRef): ReturnType<typeof discoverRoute> {
+  const probing = new Map<string, ReturnType<typeof checkedRoute>>();
+  async function checkedRoute(launch: ClankerLaunch, block: BlockRef): Promise<Result<Registration, RouteFailure>> {
     const candidate = await discoverRoute(provider, launch, block);
-    if (candidate.kind === "error") return candidate;
+    if (candidate.kind === "error")
+      return candidate.error.status === "failed" ? readFailed("probe", candidate.error.cause) : err(candidate.error);
     const route = encodeExecutionRoute(candidate.value.route);
     const at = { blockTag: block.number };
     const unsupported = { status: "unavailable", reason: "UNSUPPORTED_POOL" } as const;
@@ -157,7 +158,7 @@ export async function localRouteService(
         return err({ status: "retry", reason: "BLOCK_REPLACED" });
       return candidate;
     } catch (error) {
-      return contractReverted(error) ? err(unsupported) : err(retry);
+      return contractReverted(error) ? err(unsupported) : readFailed("probe", error);
     }
   }
   function probe(launch: ClankerLaunch, block: BlockRef) {
@@ -182,7 +183,7 @@ export async function localRouteService(
       return err(retry);
     }
   }
-  function readFailed(read: "registered" | "onChain", error: unknown) {
+  function readFailed(read: "registered" | "onChain" | "probe", error: unknown) {
     logger.warn("catalog.route.read.failed", { read, error });
     return err(retry);
   }

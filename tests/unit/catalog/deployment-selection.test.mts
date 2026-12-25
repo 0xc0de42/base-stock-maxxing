@@ -10,6 +10,7 @@ import { decodeDepositDeployment, loadDepositDeployment, loadReadDeployments } f
 import { createConfiguredCollection } from "../../../backend/src/assets/configured.ts";
 import { localRouteService } from "../../../backend/src/catalog/trading-routes/service.ts";
 import { verifyRuntime } from "../../../backend/src/startup.ts";
+import { BASE_CLANKER_DEPLOYMENTS } from "../../../packages/catalog-domain/src/clanker-deployments.ts";
 import { parseIndexDeployment } from "../../../packages/fusion-read/src/indexDeployment.ts";
 import { backendSettings, basePin } from "../../helpers/backend-settings.mts";
 import { recordedLog, silentLogger } from "../../helpers/log.mts";
@@ -303,6 +304,32 @@ test("a failed read of registered routes or of a block is a retry, and its cause
   assert.deepEqual(await reads.onChain(block.value), retry);
   const error = { name: "Error", message: "connection refused", stack: down.stack };
   assert.deepEqual(lines, ["registered", "onChain"].map(read => ({ level: "warn", event: "catalog.route.read.failed", read, error })));
+});
+
+test("a route check that can't read the chain is a retry without the cause, which is logged", async t => {
+  const { main } = await files(t);
+  const { provider, manifest, state, clanker } = strategyFixture();
+  await save(main, { ...manifest, instance: state.instance });
+  const { logger, lines } = recordedLog();
+  const config = backendSettings({ FUSION_DEPLOYMENT_FILE: main, RPC_URL: "http://127.0.0.1:18546", FUSION_LOCAL_ROUTE_REGISTRATION: "1" });
+  const started = await localRouteService(config, basePin, logger, { lookup: async () => ok(none()), openProvider: () => provider });
+  assert(started.kind === "ok" && started.value.kind === "some");
+  const { reads, stop } = started.value.value;
+  t.after(() => stop());
+  const block = await reads.head();
+  assert(block.kind === "ok");
+  const deployment = BASE_CLANKER_DEPLOYMENTS.find(({ version }) => version === "v5");
+  assert(deployment);
+  const launch = {
+    chainId: 8453, token: clanker, factory: deployment.factory, version: deployment.version, blockNumber: basePin.blockNumber,
+    blockHash: basePin.blockHash, transactionHash: toBeHex(1, 32), transactionIndex: 0, logIndex: 0,
+    name: none(), symbol: none(), positionId: none(), pairType: none(),
+  } as const;
+  const down = new Error("connection refused");
+  t.mock.method(provider, "getCode", async () => { throw down; });
+  assert.deepEqual(await reads.probe(launch, block.value), err({ status: "retry", reason: "RPC_FAILURE" }));
+  const error = { name: "Error", message: "connection refused", stack: down.stack };
+  assert.deepEqual(lines, [{ level: "warn", event: "catalog.route.read.failed", read: "probe", error }]);
 });
 
 test("V6 route admission checks the selected factory, instance and head before serving a cached result", async t => {
