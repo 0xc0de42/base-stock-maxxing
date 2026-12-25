@@ -56,7 +56,9 @@ Each caller turns these into its own codes. The page's requests for asset lists,
 
 On the server, `serviceClient` in [`service.ts`](../../frontend/src/fusion/catalog/service.ts) is the same client for the backend service. It sends through `serviceFetch`, which adds the address and the service token. The routes under `/api/v1` for asset lists, assets, health, nested indexes and route checks use it, and so does the read of the runtime. They read what the browser sent with `readRequestJson` in [`requestBody.ts`](../../frontend/src/net/requestBody.ts), which has a size limit too. Any failure of the service gets the route's own answer, for example 503 `ASSETS_UNAVAILABLE`.
 
-The routes for identities and the approval check use `serviceClient` too. `/api/identity/<sha256>` passes on the stored bytes unchanged, and reads and uploads keep the status of a refusal. The approval check answers 404 without evidence and 409 for any other refusal or a proof that doesn't match. All three answer 503 if the gateway gives no usable reply. `/api/rpc` doesn't use the client yet.
+The routes for identities and the approval check use `serviceClient` too. `/api/identity/<sha256>` passes on the stored bytes unchanged, and reads and uploads keep the status of a refusal. The approval check answers 404 without evidence and 409 for any other refusal or a proof that doesn't match. All three answer 503 if the gateway gives no usable reply.
+
+`/api/rpc` uses `serviceClient` in a split deployment and a plain client for the node of the local app. It waits `RPC_REQUEST_TIMEOUT_MS` and answers 504 `RPC_TIMEOUT` when that passes, when the connection times out first, or on a 408 or 504. A 429 stays 429 `RPC_CAPACITY`. Everything else, including a reply that doesn't answer every call of the request, is 502 `RPC_UNAVAILABLE`.
 
 ## When part of the page fails
 

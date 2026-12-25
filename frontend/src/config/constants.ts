@@ -35,6 +35,8 @@ export const IDENTITY_UPSTREAM_MAX_BYTES = 8_000_000;
 export const IDENTITY_STORED_UPSTREAM_MAX_BYTES = 16_384;
 /** The proof that an approval was removed, about 700 bytes. */
 export const APPROVAL_PROOF_UPSTREAM_MAX_BYTES = 16_384;
+/** A batch of chain reads. The gateway passes on at most 8 MB, and the local app's node has no limit of its own. */
+export const RPC_UPSTREAM_MAX_BYTES = 32_000_000;
 
 // Page requests: how long the browser waits. The first three outlast `CATALOG_UPSTREAM_TIMEOUT_MS`, so that the
 // route's own answer arrives before the page gives up.

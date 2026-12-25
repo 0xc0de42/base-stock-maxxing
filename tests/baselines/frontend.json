@@ -1527,6 +1527,20 @@
     },
     {
       "file": "live-rpc-proxy.test",
+      "name": "a browser that leaves ends its read, and the slot is free again",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-rpc-proxy.test",
+      "name": "a reply over the size limit or with broken text answers 502",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-rpc-proxy.test",
       "name": "a split deployment reads through the gateway and accepts only its own origin",
       "nesting": 0,
       "skip": false,
@@ -1576,6 +1590,13 @@
     },
     {
       "file": "live-rpc-proxy.test",
+      "name": "only a failure that is a timeout answers 504, before the reply and in the middle of it",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-rpc-proxy.test",
       "name": "out-of-order replies preserve pending receipts and simulation revert data",
       "nesting": 0,
       "skip": false,
@@ -1591,6 +1612,13 @@
     {
       "file": "live-rpc-proxy.test",
       "name": "the configured read budget counts every call of a batch",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-rpc-proxy.test",
+      "name": "the read request sent to the node and to the gateway keeps its options",
       "nesting": 0,
       "skip": false,
       "todo": false
