@@ -2,6 +2,7 @@
 import { useState } from "react";
 import type { Option, Result } from "@fusion/catalog-contracts";
 import { LaunchImageField, LaunchLinkFields } from "../create/LaunchFrame";
+import { readImagePreview, startImagePick } from "../create/launchImage";
 import { suggestTicker } from "../create/suggestTicker";
 import type { Ui } from "../shell/context";
 import { cx } from "../ui/classNames";
@@ -105,21 +106,18 @@ export function IdentityStep({
         ? draft.image.text
         : "";
 
+  const imageFailed = () => setImage({ status: "error", message: ui.t("launch.image.failed") });
   const pick = async (file: File) => {
     if (uploadBlocked)
       return setImage({ status: "error", message: ui.t("combined.identity.imageBlocked", { reason: uploadBlocked }) });
     if (!IMAGE_TYPES.test(file.type)) return setImage({ status: "error", message: ui.t("launch.image.badType") });
     if (file.size > MAX_IMAGE_BYTES) return setImage({ status: "error", message: ui.t("launch.image.tooBig") });
-    const local = await new Promise<string>((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(String(reader.result));
-      reader.onerror = () => reject(reader.error);
-      reader.readAsDataURL(file);
-    });
+    const local = await readImagePreview(file);
+    if (local.kind === "error") return imageFailed();
     setImage({ status: "uploading" });
     const result = await upload(file);
     if (result.kind === "error") return setImage({ status: "error", message: result.error.message });
-    patch({ image: { kind: "published", uri: result.value.uri, preview: local } });
+    patch({ image: { kind: "published", uri: result.value.uri, preview: local.value } });
     setImage({ status: "idle" });
   };
   const hasLinks = Object.values(draft.links).some(Boolean);
@@ -145,7 +143,7 @@ export function IdentityStep({
           }
           done={draft.image.kind === "published"}
           hint={ui.t("combined.identity.hint")}
-          onPick={(file) => void pick(file)}
+          onPick={(file) => startImagePick(() => pick(file), imageFailed)}
           onRemove={() => {
             patch({ image: { kind: "none" } });
             setImage({ status: "idle" });

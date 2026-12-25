@@ -52,6 +52,7 @@ import {
   MEGA_BUTTON,
 } from "./LaunchFrame";
 import { LAUNCH_DRAFT, type LaunchDraft, persistLaunchDraft, readLaunchDraft } from "./launchDraft";
+import { readImagePreview, startImagePick } from "./launchImage";
 import { openVerifiedLaunch } from "./openVerifiedLaunch";
 import { LAUNCH_STEPS, type LaunchSection, scrollToSection, STAGE_OF } from "./launchSections";
 import { pickerMetadata } from "./picker";
@@ -211,6 +212,7 @@ function CreateFlow({
   useEffect(() => {
     if (!created) setDraftState(saveDraft());
   }, [created, form, total, symbolEdited, snap.assets]); // eslint-disable-line react-hooks/exhaustive-deps
+  const imageFailed = () => setImage({ status: "error", error: "launch.image.failed" });
   // The launch review stores the image with the portfolio's identity.
   const pickImage = async (file: File) => {
     if (!/^image\/(png|jpeg|gif|webp)$/.test(file.type)) {
@@ -221,13 +223,9 @@ function CreateFlow({
       setImage({ status: "error", error: "launch.image.tooBig" });
       return;
     }
-    const preview = await new Promise<string>((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(String(reader.result));
-      reader.onerror = () => reject(reader.error);
-      reader.readAsDataURL(file);
-    });
-    set({ imagePreview: preview, image: "" });
+    const preview = await readImagePreview(file);
+    if (preview.kind === "error") return imageFailed();
+    set({ imagePreview: preview.value, image: "" });
     setImage({ status: "done" });
   };
 
@@ -417,7 +415,7 @@ function CreateFlow({
                 error={image.status === "error" ? ui.t(image.error ?? "launch.image.failed") : undefined}
                 done={!!form.image}
                 hint={ui.t("launch.image.portfolioHint")}
-                onPick={(file) => void pickImage(file)}
+                onPick={(file) => startImagePick(() => pickImage(file), imageFailed)}
                 onRemove={() => {
                   set({ image: "", imagePreview: "" });
                   setImage({ status: "idle" });

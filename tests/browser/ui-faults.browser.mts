@@ -92,7 +92,7 @@ const combinedApp = `${mount}
   const runtime = {
     backend: { loadShell: async () => ({ kind: "ok", value: { now, indexes: [], scope: "fixture", live } }), ...window.fixtureBackend },
     indexClient: { manifest: { chainId: 31337, contracts: { factory: "${factory}" } } },
-    combined: createFixturePort({ useState, useEffect }, [], () => DEFAULT_SCENARIO),
+    combined: { ...createFixturePort({ useState, useEffect }, [], () => DEFAULT_SCENARIO), ...window.fixturePort },
     wallet: { available: true, isConnected: false, isWrongNetwork: false, connect() {}, async switchChain() {}, ...window.fixtureWallet },
     i18n: { locale: "en", t: (key) => messages.en[key] ?? key },
     quickBuy: { busy: false, confirmations: 0, supports: () => true, buy() {} },
@@ -429,7 +429,55 @@ async function copyButtonsFail() {
   await close([]);
 }
 
-/** A saved value that can't be shown is replaced by its default. The other one is kept, and the list keeps working. */
+const IMAGE_FAILED = "Upload failed. Try again.";
+const pickImage = (page: Page, input: string) => page.locator(input).setInputFiles({ name: "logo.png", mimeType: "image/png",
+  buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64") });
+
+/** An image the browser can't read is a message, the form keeps the image it had, and the next pick works. */
+async function imageIsUnreadable(contents: string, input: string) {
+  const { page, close } = await open(contents, [], "/launch");
+  const logged: string[] = [];
+  page.on("console", (message) => { if (message.text().includes('"launch.image.')) logged.push(JSON.parse(message.text()).event); });
+  await page.evaluate(`{ const read = FileReader.prototype.readAsDataURL;
+    FileReader.prototype.readAsDataURL = function (file) {
+      if (!window.imageUnreadable) return read.call(this, file);
+      Object.defineProperty(this, "error", { value: new DOMException("${DEFECT}", "NotReadableError") });
+      setTimeout(() => this.dispatchEvent(new ProgressEvent("error")));
+    }; }`);
+  const setUnreadable = (value: boolean) => page.evaluate((next) => void Object.assign(window, { imageUnreadable: next }), value);
+  const shown = page.locator(`label[for="${input.slice(1)}"] img`);
+
+  await setUnreadable(true);
+  await pickImage(page, input);
+  await expect(page.getByText(IMAGE_FAILED)).toBeVisible();
+  await expect(shown).toHaveCount(0);
+  await setUnreadable(false);
+  await pickImage(page, input);
+  await expect(shown).toHaveAttribute("src", /^data:image\/png;base64,/);
+  await expect(page.getByText(IMAGE_FAILED)).toHaveCount(0);
+  await setUnreadable(true);
+  await pickImage(page, input);
+  await expect(page.getByText(IMAGE_FAILED)).toBeVisible();
+  await expect(shown).toHaveCount(1);
+  assert.deepEqual(logged, ["launch.image.unreadable", "launch.image.unreadable"]);
+  await close([]);
+}
+
+/** An upload answers its expected failures with a result. One that rejects must not stay at "Uploading". */
+async function imageUploadFailsUnexpectedly() {
+  const { page, close } = await open(combined);
+  const logged: string[] = [];
+  page.on("console", (message) => { if (message.text().includes('"launch.image.defect"')) logged.push(JSON.parse(message.text()).error.message); });
+  await page.addInitScript(`window.fixturePort = { async uploadImage() { throw new Error("${DEFECT}"); } };`);
+  await page.goto(origin + "/launch");
+  await pickImage(page, "#combined-launch-image");
+  await expect(page.getByText(IMAGE_FAILED)).toBeVisible();
+  await expect(page.locator('label[for="combined-launch-image"]').first()).toHaveText("Choose image");
+  assert.deepEqual(logged, [DEFECT]);
+  await close([]);
+}
+
+/** A saved value that can't be shown is replaced by its default.The other one is kept, and the list keeps working. */
 async function savedSettingsAreDamaged() {
   const { page, close } = await open(preview);
   const invalid: string[] = [];
@@ -546,6 +594,9 @@ const cases: Record<string, () => Promise<void>> = {
   "a retry fails unexpectedly": retryFailsUnexpectedly,
   "an asset check fails unexpectedly": assetCheckFailsUnexpectedly,
   "copy buttons fail": copyButtonsFail,
+  "an image can't be read": () => imageIsUnreadable(preview, "#launch-image"),
+  "an image can't be read for a combined launch": () => imageIsUnreadable(combined, "#combined-launch-image"),
+  "an image upload fails unexpectedly": imageUploadFailsUnexpectedly,
   "saved settings are damaged": savedSettingsAreDamaged,
   "storage is blocked": storageIsBlocked,
   "storage is blocked for a combined launch": combinedLaunchWithoutStorage,
