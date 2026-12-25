@@ -404,7 +404,7 @@ export class IndexClient {
       }
     }
     if (!route) {
-      const discovery = await discoverV3BasketRoutes(this.provider, address, block);
+      const discovery = acceptedInput(await discoverV3BasketRoutes(this.provider, address, block));
       const candidate = discovery.candidates[0];
       if (!candidate) throw new Error(`No liquid USDC route for ${address}.`);
       route = candidate.route;
@@ -476,11 +476,13 @@ export class IndexClient {
         amount,
         block,
       );
-    const result = await quoteV3BasketCandidates(
-      this.provider,
-      { candidates: [{ route, pools: [], spotRatio: { numerator: 1n, denominator: 1n } }], issues: [] },
-      amount,
-      block,
+    const result = acceptedInput(
+      await quoteV3BasketCandidates(
+        this.provider,
+        { candidates: [{ route, pools: [], spotRatio: { numerator: 1n, denominator: 1n } }], issues: [] },
+        amount,
+        block,
+      ),
     );
     if (result.status !== "available") throw new Error(`This deposit amount cannot be quoted for ${address}.`);
     return result.amountIn;
@@ -894,8 +896,8 @@ export class IndexClient {
       if (r.route.kind === "index") return 0n;
       // A fee vault commits its exact path at deployment. Only v2 accepts a new path in calldata.
       if (r.route.kind === "v3" && !this.feeEnabled) {
-        const discovery = await discoverV3BasketRoutes(this.provider, r.token.address, block);
-        const result = await quoteV3BasketCandidates(this.provider, discovery, r.amount, block);
+        const discovery = acceptedInput(await discoverV3BasketRoutes(this.provider, r.token.address, block));
+        const result = acceptedInput(await quoteV3BasketCandidates(this.provider, discovery, r.amount, block));
         if (result.status !== "available")
           throw new Error(`No executable USDC quote for ${r.token.symbol} at this amount.`);
         r.route = result.route;

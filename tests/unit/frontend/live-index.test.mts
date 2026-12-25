@@ -7,6 +7,7 @@ import type { JsonRpcProvider, Signer, BlockTag } from "ethers";
 import type {
   IndexDeployment,
   IndexQuote,
+  IndexRoute,
 } from "../../../frontend/src/fusion/index/types.ts";
 import { recordValue } from "../../helpers/assert-values.cts";
 import test from "node:test";
@@ -133,6 +134,31 @@ test("indexed launch review requires a pinned simulation of the exact creation a
     A, keccak256(creation), 5_000_000n, 4_900_000n * 10n ** 12n, 2_500_000n, 2_300_000n,
   ]);
   await assert.rejects(prepare(indexed), /slippage allowance/);
+});
+test("a refused V3 route stops a launch and a price before there is anything to sign", async () => {
+  let chainId = 31337n, hash = block.hash;
+  const calls: string[] = [];
+  const client = new IndexClient(manifest, testDouble<JsonRpcProvider>({
+    getNetwork: async () => ({ chainId }),
+    getBlock: async (tag: BlockTag) => ({ ...block, hash: tag === "latest" ? block.hash : hash }),
+    call: async (tx: { data: string }) => { calls.push(tx.data); throw new Error("No contract may be read"); },
+  }));
+  const route: IndexRoute = { kind: "v3", tokens: [USDC, A], fees: [500] };
+  client.validate = async () => {};
+  client.token = async address => ({ name: "Asset", symbol: "ABC", decimals: 6, address });
+  client.route = async () => ({ route: { ...route }, ratio: { numerator: 1n, denominator: 1n } });
+  const launch = () => client.prepareCreate(B, {
+    name: "Basket", symbol: "B", description: "", budgetUsdc: "5", slippagePercent: "1", picks: [{ address: A, weight: "100" }],
+  });
+  const price = () => client.cost(A, route, 100n, block);
+  chainId = 1n;
+  for (const refused of [launch, price])
+    await assert.rejects(refused(), { message: "Basket routing requires Base or its local fork." });
+  chainId = 31337n;
+  hash = ZeroHash;
+  for (const refused of [launch, price])
+    await assert.rejects(refused(), { message: "Basket quote block changed or is unavailable." });
+  assert.deepEqual(calls, []);
 });
 test("basket weights are strict, duplicate assets rejected, quantities remain integer based", () => {
   const refused = (code: string, message: string) => ({ kind: "error", error: { code, message } });

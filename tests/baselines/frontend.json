@@ -974,6 +974,27 @@
     },
     {
       "file": "live-basket-routes.test",
+      "name": "a basket route is refused with a code before any pool or quote is read",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-basket-routes.test",
+      "name": "a failed read of the block or the quoter still rejects with its own error",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-basket-routes.test",
+      "name": "a pool or a path that is left out keeps its reason",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-basket-routes.test",
       "name": "discovery reads canonical active pools and selects the cheapest actual amount quote",
       "nesting": 0,
       "skip": false,
@@ -1458,6 +1479,13 @@
     {
       "file": "live-index-sizing.test",
       "name": "V6 requires ordered evidence for shared parent and leaf liquidity on launch, buy, sale and pre-approval recheck",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index.test",
+      "name": "a refused V3 route stops a launch and a price before there is anything to sign",
       "nesting": 0,
       "skip": false,
       "todo": false
