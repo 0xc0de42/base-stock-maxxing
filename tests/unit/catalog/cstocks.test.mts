@@ -98,11 +98,11 @@ test("When market feeds fail, Stocks keeps local search and continuation across 
   for (const row of first.value.rows) {
     const image = rowImage(row);
     if (row.metadata.image.kind === "none") {
-      assert.equal(image, undefined);
-    } else if (image?.startsWith("/cstocks/")) {
-      const bytes = readFileSync(new URL("../../../frontend/public" + image, import.meta.url));
+      assert.deepEqual(image, none());
+    } else if (image.kind === "some" && image.value.startsWith("/cstocks/")) {
+      const bytes = readFileSync(new URL("../../../frontend/public" + image.value, import.meta.url));
       const hash = createHash("sha256").update(bytes).digest("hex");
-      assert.equal(image, "/cstocks/" + hash + ".png");
+      assert.equal(image.value, "/cstocks/" + hash + ".png");
       assert.equal(row.metadata.image.value, "https://metadata.coinbase.com/equity_icons/" + hash + ".png");
     }
   }

@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { Interface, type Signer } from "ethers";
-import type { AssetRow } from "@fusion/catalog-contracts";
+import { none, type AssetRow } from "@fusion/catalog-contracts";
 import { BASE_CHAIN_ID, BLOCK_EXPLORER_URL, CLANKER_TOKEN_PAGE_URL } from "../../config/constants";
 import { rowImage } from "../assetTable/cells";
 import { BackButton } from "../detail/BackButton";
@@ -250,7 +250,8 @@ export function OriginalIndexDetail({
   );
   const image = (address: string) => {
     const row = assets?.get(address.toLowerCase());
-    return row && rowImage(row);
+    const listed = row ? rowImage(row) : none<string>();
+    return listed.kind === "some" ? listed.value : undefined;
   };
   const fork =
     snapshot.chainId !== BASE_CHAIN_ID || [...(assets?.values() ?? [])].some((row) => row.execution.kind === "fork");

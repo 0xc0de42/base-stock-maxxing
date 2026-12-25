@@ -144,11 +144,14 @@ export function MarketList({
     setSort(DISCOVER_DEFAULT_SORT);
   };
   const nowMs = ctx.now * 1000;
+  const notice = staleNotice(ui, rows, nowMs);
 
   const buyBtn = (row: AssetRow, size: "row" | "card") => {
     const address = rowAddress(row),
       symbol = row.metadata.symbol,
-      factory = rowDeploymentAddress(row);
+      owner = rowDeploymentAddress(row),
+      factory = owner.kind === "some" ? owner.value : undefined,
+      blocked = blockedText(ui, row);
     const label = ui.t("qb.buyAria", { amount: qb.amount, ticker: symbol });
     // Unavailable rows and rows verified without funding cannot be bought; unverified rows are checked in review.
     const capability = row.capabilities;
@@ -158,7 +161,9 @@ export function MarketList({
       ? ui.t("load.connecting")
       : !ctx.quickBuy || !supported
         ? ui.t("table.qb.notConfigured")
-        : (blockedText(ui, row) ?? label);
+        : blocked.kind === "some"
+          ? blocked.value
+          : label;
     return (
       <button
         type="button"
@@ -349,7 +354,7 @@ export function MarketList({
         ui={ui}
         data={data}
         subject="markets"
-        notice={staleNotice(ui, rows, nowMs)}
+        notice={notice.kind === "some" ? notice.value : undefined}
         className="px-4 pt-3"
       />
       {scope === "favorites" && favs.size > rows.length && !loading ? (
@@ -480,7 +485,10 @@ export function MarketList({
                 symbol = row.metadata.symbol,
                 name = row.metadata.name;
               const image = rowImage(row),
+                src = image.kind === "some" ? image.value : undefined,
                 position = rank.get(row.identity.address) ?? 0;
+              const creator = creatorTitle(ui, row),
+                creatorText = creator.kind === "some" ? creator.value : undefined;
               const unit = metricCell(ui, row, "unitValue"),
                 backing = metricCell(ui, row, "backing");
               const type = typeSourceText(ui, row),
@@ -493,7 +501,7 @@ export function MarketList({
                   <li
                     key={row.identity.address}
                     data-row-key={row.identity.address}
-                    title={creatorTitle(ui, row)}
+                    title={creatorText}
                     className="group relative"
                   >
                     <button
@@ -505,7 +513,7 @@ export function MarketList({
                         R_CTRL,
                       )}
                     >
-                      <TokenAvatar seed={address} symbol={symbol} src={image} size="lg" />
+                      <TokenAvatar seed={address} symbol={symbol} src={src} size="lg" />
                       <span className="flex w-full flex-1 flex-col gap-1.5 p-3">
                         <span className="flex flex-wrap items-center gap-1.5">
                           <span className="truncate text-sm font-black">{symbol}</span>
@@ -543,7 +551,7 @@ export function MarketList({
                     type="button"
                     disabled={!ctx.snap}
                     onClick={open}
-                    title={creatorTitle(ui, row)}
+                    title={creatorText}
                     aria-label={ui.t("discover.open", { market: symbol })}
                     className="absolute inset-0 z-[1]"
                   />
@@ -556,7 +564,7 @@ export function MarketList({
                     {position}
                   </span>
                   <span className="flex min-w-0 items-center gap-3">
-                    <TokenAvatar seed={address} symbol={symbol} src={image} size="sm" />
+                    <TokenAvatar seed={address} symbol={symbol} src={src} size="sm" />
                     <span className="min-w-0">
                       <span className="flex items-center gap-1.5 overflow-hidden whitespace-nowrap lg:flex-wrap">
                         <span className="text-sm font-bold">{symbol}</span>

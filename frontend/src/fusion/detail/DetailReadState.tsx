@@ -1,5 +1,5 @@
 "use client";
-import type { AssetRow } from "@fusion/catalog-contracts";
+import { none, type AssetRow } from "@fusion/catalog-contracts";
 import { RefreshCw } from "lucide-react";
 import { rowAddress, rowImage, unitValueCell } from "../assetTable/cells";
 import type { Ui } from "../shell/context";
@@ -61,6 +61,7 @@ const caption = "font-mono text-[11px] font-bold uppercase tracking-wider text-[
 /** The opened market's layout with what the list already knows; everything else holds its place. */
 function LoadingMarket({ ui, row }: { ui: Ui; row?: AssetRow }) {
   const unit = row && unitValueCell(ui, row);
+  const image = row ? rowImage(row) : none<string>();
   const price = row?.valuation.primary;
   // Only a value on the same basis may stand under this caption.
   const backing =
@@ -78,7 +79,12 @@ function LoadingMarket({ ui, row }: { ui: Ui; row?: AssetRow }) {
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="flex min-w-0 items-start gap-3">
             {row ? (
-              <TokenAvatar seed={rowAddress(row)} symbol={row.metadata.symbol} size="md" src={rowImage(row)} />
+              <TokenAvatar
+                seed={rowAddress(row)}
+                symbol={row.metadata.symbol}
+                size="md"
+                src={image.kind === "some" ? image.value : undefined}
+              />
             ) : (
               <span aria-hidden="true" className={cx(block, "h-12 w-12 shrink-0")} />
             )}

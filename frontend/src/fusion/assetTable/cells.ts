@@ -1,9 +1,12 @@
 import bundledIcons from "../../../config/cstock-icons.json";
 import {
   assertNever,
+  none,
+  some,
   type AssetObservationContext,
   type AssetRow,
   type AssetSource,
+  type Option,
   type ReturnValue,
 } from "@fusion/catalog-contracts";
 import type { Address, Params } from "../core";
@@ -393,48 +396,50 @@ export function typeSourceText(ui: CellUi, row: AssetRow): string {
 
 /** How old the listed prices are, when any of them is stale: one line for the list instead of a note per value.
  * The oldest stale measurement is named, so the line never makes a price look newer than it is. */
-export function staleNotice(ui: CellUi, rows: readonly AssetRow[], nowMs: number): string | undefined {
+export function staleNotice(ui: CellUi, rows: readonly AssetRow[], nowMs: number): Option<string> {
   const present = rows
     .map((row) => row.valuation.primary)
     .filter((price) => price.status === "available" || price.status === "stale");
   const stale = present.filter((price) => price.status === "stale");
-  if (!stale.length) return undefined;
+  if (!stale.length) return none();
   const measured = stale.flatMap(({ context }) =>
     context.measuredAtMs.kind === "some" ? [context.measuredAtMs.value] : [],
   );
   const age = nowMs - Math.min(...measured);
-  if (measured.length !== stale.length || age < 0) return ui.t("table.pricesOutdated");
-  return ui.t(stale.length === present.length ? "table.pricesUpdated" : "table.somePricesUpdated", {
-    ago: ui.f.duration(age / 1000),
-  });
+  if (measured.length !== stale.length || age < 0) return some(ui.t("table.pricesOutdated"));
+  return some(
+    ui.t(stale.length === present.length ? "table.pricesUpdated" : "table.somePricesUpdated", {
+      ago: ui.f.duration(age / 1000),
+    }),
+  );
 }
 
 /** Display source for a schema-validated image: https, relative demo images or inline raster data.
  * Plain http is not loaded on the secure page. */
 const cStockIcons = new Set(bundledIcons);
-export function rowImage(row: AssetRow): string | undefined {
-  if (row.metadata.image.kind === "none") return undefined;
+export function rowImage(row: AssetRow): Option<string> {
+  if (row.metadata.image.kind === "none") return none();
   const src = row.metadata.image.value;
   if (row.classification === "stock-token" && row.provenance.includes("stocks")) {
     const hash = /^https:\/\/metadata\.coinbase\.com\/equity_icons\/([a-f0-9]{64})\.png$/.exec(src)?.[1];
-    if (hash && cStockIcons.has(hash)) return `/cstocks/${hash}.png`;
+    if (hash && cStockIcons.has(hash)) return some(`/cstocks/${hash}.png`);
   }
   return src.startsWith("https://") || src.startsWith("/demo-images/") || src.startsWith("data:image/")
-    ? src
-    : undefined;
+    ? some(src)
+    : none();
 }
 
-/** A reason this row cannot be acted on, or nothing when transaction review decides. Verified and
+/** A reason this row cannot be acted on, or none when transaction review decides. Verified and
  * unverified capability are both rechecked in review, so neither repeats per row. */
-export function blockedText(ui: CellUi, row: AssetRow): string | undefined {
+export function blockedText(ui: CellUi, row: AssetRow): Option<string> {
   const capability = row.capabilities;
   switch (capability.status) {
     case "verified":
-      return capability.funding && capability.redemption ? undefined : capabilityText(ui, row);
+      return capability.funding && capability.redemption ? none() : some(capabilityText(ui, row));
     case "unverified":
-      return undefined;
+      return none();
     case "unavailable":
-      return capabilityText(ui, row);
+      return some(capabilityText(ui, row));
     default:
       return assertNever(capability);
   }
@@ -464,7 +469,8 @@ export function capabilityText(ui: CellUi, row: AssetRow): string {
   }
 }
 
-export function creatorTitle(ui: CellUi, row: AssetRow): string | undefined {
+/** Who created the asset and when, as far as either is known. */
+export function creatorTitle(ui: CellUi, row: AssetRow): Option<string> {
   const { creator, createdAtMs } = row.metadata;
   const parts = [
     ...(creator.kind === "some" ? [`${ui.t(`table.creator.${creator.value.role}`)} ${creator.value.address}`] : []),
@@ -472,15 +478,15 @@ export function creatorTitle(ui: CellUi, row: AssetRow): string | undefined {
       ? [ui.t("table.title.created", { time: new Date(createdAtMs.value).toUTCString() })]
       : []),
   ];
-  return parts.length ? parts.join(" · ") : undefined;
+  return parts.length ? some(parts.join(" · ")) : none();
 }
 
 export const assetRowKey = (row: AssetRow) => `${row.identity.chainId}:${row.identity.address.toLowerCase()}`;
 /** Token address; a fork keeps the source-chain address. */
 export const rowAddress = (row: AssetRow): Address => `0x${row.identity.address.slice(2)}`;
 /** The deployment that verified this row's registry identity, when it is an address. */
-export function rowDeploymentAddress(row: AssetRow): Address | undefined {
+export function rowDeploymentAddress(row: AssetRow): Option<Address> {
   const id = (row.extension.kind === "fusion" ? row.extension.factory : undefined) ?? row.capabilities.deploymentId;
-  return /^0x[0-9a-fA-F]{40}$/.test(id) ? `0x${id.slice(2)}` : undefined;
+  return /^0x[0-9a-fA-F]{40}$/.test(id) ? some<Address>(`0x${id.slice(2)}`) : none();
 }
 export const shortAddress = (address: string) => `${address.slice(0, 6)}…${address.slice(-4)}`;

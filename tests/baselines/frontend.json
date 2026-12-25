@@ -149,6 +149,13 @@
     },
     {
       "file": "asset-copy.test",
+      "name": "a row without an image, creator, blocked reason or owning deployment says none, and each known one is shown",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "asset-copy.test",
       "name": "a stale value is marked without a word beside it, and a missing one explains itself in the title",
       "nesting": 0,
       "skip": false,
