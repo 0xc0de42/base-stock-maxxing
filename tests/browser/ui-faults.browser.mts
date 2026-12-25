@@ -76,7 +76,7 @@ const combinedApp = `${mount}
   const now = Math.floor(Date.now() / 1000), notices = window.notices = [], notify = (message) => { notices.push(message); };
   const live = { factory: "${factory}", chainId: 31337, block: { number: 1, hash: "0x" + "1".repeat(64), timestamp: now }, warnings: [], markets: [] };
   const runtime = {
-    backend: { loadShell: async () => ({ kind: "ok", value: { now, indexes: [], scope: "fixture", live } }) },
+    backend: { loadShell: async () => ({ kind: "ok", value: { now, indexes: [], scope: "fixture", live } }), ...window.fixtureBackend },
     indexClient: { manifest: { chainId: 31337, contracts: { factory: "${factory}" } } },
     combined: createFixturePort({ useState, useEffect }, [], () => DEFAULT_SCENARIO),
     wallet: { available: true, isConnected: false, isWrongNetwork: false, connect() {}, async switchChain() {}, ...window.fixtureWallet },
@@ -332,6 +332,26 @@ async function walletActionsFail() {
   await close([]);
 }
 
+/** A console that an extension replaced can throw, and then the read can't even report its failure. The retry still ends. */
+async function retryFailsUnexpectedly() {
+  const { page, close } = await open(combined);
+  const logged: string[] = [];
+  page.on("console", (message) => { if (message.text().includes('"shell.refresh.defect"')) logged.push(JSON.parse(message.text()).error.message); });
+  await page.addInitScript(`window.fixtureBackend = { loadShell: async () => ({ kind: "error", error: { code: "READ_FAILED", message: "${DEFECT}" } }) };`);
+  await page.reload();
+  const retry = page.locator("[data-fusion-notice]").filter({ hasText: "Couldn’t load on-chain data" }).getByRole("button", { name: "Try again" });
+  await expect(retry).toBeEnabled();
+  await page.evaluate((message) => {
+    const write = console.error;
+    console.error = (line: string) => { if (line.includes('"shell.read.')) throw new Error(message); write(line); };
+  }, DEFECT);
+  await retry.click();
+  await expect.poll(() => logged).toEqual([DEFECT]);
+  await expect(retry).toBeEnabled();
+  await expect(navigation(page)).toBeVisible();
+  await close([]);
+}
+
 /** A saved value that can't be shown is replaced by its default. The other one is kept, and the list keeps working. */
 async function savedSettingsAreDamaged() {
   const { page, close } = await open(preview);
@@ -446,6 +466,7 @@ const cases: Record<string, () => Promise<void>> = {
   "wallet without a request function": () => walletThrows("{}"),
   "wallet announces no address": walletAnnouncesNoAddress,
   "wallet actions fail": walletActionsFail,
+  "a retry fails unexpectedly": retryFailsUnexpectedly,
   "saved settings are damaged": savedSettingsAreDamaged,
   "storage is blocked": storageIsBlocked,
   "storage is blocked for a combined launch": combinedLaunchWithoutStorage,

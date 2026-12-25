@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { none, some } from "@fusion/catalog-contracts";
 import { ArrowUp, Compass, Layers, Menu, RefreshCw, Rocket, Send, Star, Twitter, Wallet, X } from "lucide-react";
 import { CLOCK_TICK_MS } from "../../config/constants";
+import { logger } from "../../config/logger";
 import { assetViewQuery } from "../assets/views";
 import { useDiscoverTotals } from "../assets/useDiscoverTotals";
 import { useAssetData, useMarketRow, usePortfolioAssets } from "../assets/useAssetData";
@@ -56,6 +57,11 @@ function useNow() {
     return () => clearInterval(timer);
   }, []);
   return now;
+}
+
+/** Starts a refresh that nobody waits for. The hooks show a failed read themselves, so only a defect arrives here. */
+function startRefresh(run: () => Promise<void>): void {
+  run().catch((error: unknown) => logger.error("shell.refresh.defect", { error }));
 }
 
 interface NavItem {
@@ -140,23 +146,27 @@ export function FusionView({
   useEffect(() => {
     if (confirmations !== lastConfirmation.current) {
       lastConfirmation.current = confirmations;
-      void refresh();
+      startRefresh(refresh);
     }
   }, [confirmations, refresh]);
   const [retrying, setRetrying] = useState(false);
   const retry = async () => {
     setRetrying(true);
-    // Keep the icon turning long enough to read as feedback, even when the load fails instantly.
-    await Promise.all([refresh(), new Promise((resolve) => setTimeout(resolve, 600))]);
-    setRetrying(false);
+    try {
+      // Keep the icon turning long enough to read as feedback, even when the load fails instantly.
+      await Promise.all([refresh(), new Promise((resolve) => setTimeout(resolve, 600))]);
+    } finally {
+      setRetrying(false);
+    }
   };
+  const startRetry = () => startRefresh(retry);
   const retryButton = (
     <Button
       data-fusion-btn="secondary"
       variant="outline"
       disabled={retrying}
       aria-busy={retrying}
-      onClick={() => void retry()}
+      onClick={startRetry}
       className="w-full sm:w-auto"
     >
       <RefreshCw aria-hidden="true" className={cx("h-4 w-4", retrying && "animate-spin")} />
@@ -328,7 +338,7 @@ export function FusionView({
         onSwitchNetwork={switchNetwork}
       />
     ) : null;
-  const retryDetail = () => void tokenDetail.refresh();
+  const retryDetail = () => startRefresh(refreshDetail);
   const detailView = invalidLink ? (
     <StateNotice
       tone="danger"
@@ -361,7 +371,7 @@ export function FusionView({
       state={loadError ? { status: "failed", error: { code: "READ_FAILED" } } : { status: "loading" }}
       row={marketRow}
       onBack={closeDetail}
-      onRetry={() => void retry()}
+      onRetry={startRetry}
     />
   ) : !ctx || !detail ? (
     marketView
