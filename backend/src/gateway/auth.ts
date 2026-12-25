@@ -29,6 +29,7 @@ export function serviceAuth(config: GatewayEnv, logger: Logger, keys?: JWTVerify
         config.STAGE_DEPLOYMENT_IDS.includes(payload.deployment_id)
       );
     } catch (error) {
+      // defect: a refused token and a failed key request both reject with an Error
       if (!(error instanceof Error)) throw error;
       logger.warn("gateway.oidc.reject", { name: error.name });
       return false;

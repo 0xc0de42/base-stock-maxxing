@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { readFile, readdir, rename, unlink, writeFile } from "node:fs/promises";
+import { readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import type { IncomingMessage } from "node:http";
 import { join } from "node:path";
 import { identityJson, MAX_IDENTITY_BYTES } from "../../packages/fusion-read/src/identityDocument";
@@ -29,9 +29,9 @@ export function identityHandler(directory: string, origin: string, logger: Logge
         await writeFile(pending, json, { flag: "wx", flush: true });
         try {
           await rename(pending, target);
-        } catch (error) {
-          await unlink(pending);
-          throw error;
+        } finally {
+          // Only a failed rename leaves the pending file behind.
+          await rm(pending, { force: true });
         }
       }
       return Response.json({ uri: origin + "/api/identity/" + hash });
@@ -60,6 +60,7 @@ export function identityHandler(directory: string, origin: string, logger: Logge
       if (parsed.kind === "error") return failure(400, parsed.error);
       return await publish(parsed.value);
     } catch (error) {
+      // defect: the file system and the request stream only fail with an error that has a code
       if (!(error instanceof Error && "code" in error)) throw error;
       if (req.method === "GET" && error.code === "ENOENT") return failure(404, "IDENTITY_NOT_FOUND");
       logger.error("identity.io", { code: error.code });

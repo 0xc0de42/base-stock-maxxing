@@ -139,6 +139,7 @@ export function createSimulator(config: Config) {
       // Ethers can throw on malformed ABI results, including deferred array decoding.
       if (cause instanceof Error && ("code" in cause || cause.message.includes("deferred error")))
         return failure("INCOMPLETE");
+      // defect: the RPC reads return their failures, and malformed chain data only throws the ethers errors above
       throw cause;
     } finally {
       active--;

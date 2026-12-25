@@ -22,6 +22,7 @@
     "exhaustive.test",
     "fusion-images.test",
     "gateway-config.test",
+    "identity-store.test",
     "index-start.test",
     "indexed-pages.test",
     "launch-hints.test",
@@ -1442,6 +1443,20 @@
     {
       "file": "gateway-config.test",
       "name": "the gateway prints one config.invalid line and exits 1 before it listens",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "identity-store.test",
+      "name": "a defect while publishing an identity isn't answered as an unavailable store",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "identity-store.test",
+      "name": "an identity that can't be published leaves no pending file, and the next attempt succeeds",
       "nesting": 0,
       "skip": false,
       "todo": false
