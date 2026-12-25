@@ -110,12 +110,22 @@ export function validEntry(x: unknown): x is Entry {
   );
 }
 
-/** Fork resets can reuse the chain ID and every contract address. Include the canonical deployment block. */
-export async function journalScope({ manifest, provider }: Reader, account: Address): Promise<string> {
+/** Why the saved operations of a wallet can't be told apart from those of another deployment. */
+export interface ScopeFailure {
+  code: "DEPLOYMENT_UNVERIFIED";
+  message: string;
+}
+
+/** Fork resets can reuse the chain ID and every contract address. Include the canonical deployment block.
+ * A failed read of that block still rejects with its own error. */
+export async function journalScope(
+  { manifest, provider }: Reader,
+  account: Address,
+): Promise<Result<string, ScopeFailure>> {
   const { chainId, contracts, settlementToken, deploymentBlock, executionVersion } = manifest;
   const anchor = deploymentBlock === undefined ? undefined : await provider.getBlock(deploymentBlock);
   if (deploymentBlock !== undefined && (!anchor?.hash || anchor.number !== deploymentBlock))
-    throw new Error("The RPC cannot verify this deployment block yet.");
+    return err({ code: "DEPLOYMENT_UNVERIFIED", message: "The RPC cannot verify this deployment block yet." });
   const identity = [
     chainId,
     contracts,
@@ -127,7 +137,7 @@ export async function journalScope({ manifest, provider }: Reader, account: Addr
     account.toLowerCase(),
   ];
   if (manifest.executionVersion === 6) identity.push(manifest.routeConfigHash, manifest.preview);
-  return hashValue(identity);
+  return ok(hashValue(identity));
 }
 
 const table = "operations";
@@ -152,6 +162,7 @@ function open(): Promise<IDBDatabase> {
       request.onerror = () => reject(request.error);
       request.onblocked = () => reject(new Error("Transaction journal is blocked."));
     });
+    // expected: whoever opened the journal handles this error. Here it only lets the next call open it again.
     database.catch(() => {
       database = undefined;
     });
@@ -181,7 +192,8 @@ function expired(entries: Iterable<Entry>, scope: string): Entry[] {
     .sort((a, b) => b.started - a.started)
     .slice(50);
 }
-export type JournalIssue = { code: "DUPLICATE" | "STALE" | "UNAVAILABLE" };
+/** `UNAVAILABLE` carries what the browser reported, if it reported anything. */
+type JournalIssue = { code: "DUPLICATE" | "STALE" } | { code: "UNAVAILABLE"; cause?: unknown };
 type WriteMode = "claim" | "update" | "reject";
 
 function blocksStrategyClaim(row: unknown): boolean {
@@ -271,48 +283,89 @@ export async function saveEntry(
         };
       }
       tx.oncomplete = () => resolve(issue ? err(issue) : ok(undefined));
-      tx.onabort = () => resolve(err({ code: tx.error?.name === "ConstraintError" ? "DUPLICATE" : "UNAVAILABLE" }));
+      tx.onabort = () =>
+        resolve(
+          err(tx.error?.name === "ConstraintError" ? { code: "DUPLICATE" } : { code: "UNAVAILABLE", cause: tx.error }),
+        );
     });
     if (result.kind === "ok") entry.revision = next.revision;
     if (result.kind === "error" && result.error.code === "UNAVAILABLE" && mode === "update")
       cache.set(entry.id, structuredClone(entry));
     else cache.delete(entry.id);
     return result;
-  } catch {
+  } catch (cause) {
     if (mode === "update") cache.set(entry.id, structuredClone(entry));
-    return err({ code: "UNAVAILABLE" });
+    return err({ code: "UNAVAILABLE", cause });
   }
 }
 
-export async function readEntries(
-  provider: AbstractProvider,
-  scope: string,
-  required: boolean | "strategy" = false,
-): Promise<Entry[]> {
-  const rows = new Map<string, Entry>();
-  if (required === "strategy" && typeof window !== "undefined" && typeof indexedDB === "undefined")
-    throw new Error("Transaction journal unavailable. Try again before signing.");
-  if (typeof indexedDB !== "undefined") {
-    try {
-      const db = await open();
-      const stored = await new Promise<unknown[]>((resolve, reject) => {
+/** Everything the browser saved under this scope, unchecked. Without IndexedDB nothing was saved there. */
+async function storedRows(scope: string): Promise<Result<unknown[], { cause: unknown }>> {
+  if (typeof indexedDB === "undefined") return ok([]);
+  try {
+    const db = await open();
+    return ok(
+      await new Promise<unknown[]>((resolve, reject) => {
         const request = db.transaction(table, "readonly").objectStore(table).index("byScope").getAll(scope);
         request.onsuccess = () => resolve(request.result);
         request.onerror = () => reject(request.error);
-      });
-      for (const row of stored) {
-        if (validEntry(row) && row.scope === scope && (required !== "strategy" || row.strategy)) rows.set(row.id, row);
-        else if (required === "strategy" || (required && record(row) && row.step === "create"))
-          throw new Error("Invalid transaction record.");
-      }
-    } catch (error) {
-      if (required) throw new Error("Transaction journal unavailable. Try again before signing.");
-      logger.warn("journal.read.failed", { name: error instanceof Error ? error.name : "storage" });
-    }
+      }),
+    );
+  } catch (cause) {
+    return err({ cause });
   }
+}
+
+/** The stored operations plus those that this tab could only keep in memory, newest first. */
+function withUnsaved(provider: AbstractProvider, scope: string, saved: Entry[]): Entry[] {
+  const rows = new Map(saved.map((row) => [row.id, row]));
   for (const row of memory(provider).values()) {
     const stored = rows.get(row.id);
     if (row.scope === scope && (!stored || stored.revision === row.revision)) rows.set(row.id, structuredClone(row));
   }
   return [...rows.values()].sort((a, b) => b.started - a.started);
+}
+
+/** The operations to show or to check again. What can't be read is left out. A launch and a strategy step need
+ * `entriesBeforeSigning`. For any other step the claim in `saveEntry` still refuses when the journal can't be opened. */
+export async function readEntries(provider: AbstractProvider, scope: string): Promise<Entry[]> {
+  const stored = await storedRows(scope);
+  if (stored.kind === "error") {
+    const { cause } = stored.error;
+    logger.warn("journal.read.failed", { name: cause instanceof Error ? cause.name : "storage" });
+    return withUnsaved(provider, scope, []);
+  }
+  const saved = stored.value.filter(validEntry).filter((row) => row.scope === scope);
+  return withUnsaved(provider, scope, saved);
+}
+
+interface EntriesFailure {
+  code: "RECORD_UNAVAILABLE";
+  message: string;
+  cause?: unknown;
+}
+
+/** The operations to check before a launch or a strategy step is signed. Refused when one that matters can't be read:
+ * for a launch every saved launch, for a strategy step everything saved under this scope. */
+export async function entriesBeforeSigning(
+  provider: AbstractProvider,
+  scope: string,
+  next: "create" | "strategy",
+): Promise<Result<Entry[], EntriesFailure>> {
+  const unavailable = (cause?: unknown) =>
+    err({
+      code: "RECORD_UNAVAILABLE" as const,
+      message: "Transaction journal unavailable. Try again before signing.",
+      cause,
+    });
+  if (next === "strategy" && typeof window !== "undefined" && typeof indexedDB === "undefined") return unavailable();
+  const stored = await storedRows(scope);
+  if (stored.kind === "error") return unavailable(stored.error.cause);
+  const saved: Entry[] = [];
+  for (const row of stored.value) {
+    if (validEntry(row) && row.scope === scope && (next !== "strategy" || row.strategy)) saved.push(row);
+    else if (next === "strategy" || (record(row) && row.step === "create"))
+      return unavailable(new Error("Invalid transaction record."));
+  }
+  return ok(withUnsaved(provider, scope, saved));
 }

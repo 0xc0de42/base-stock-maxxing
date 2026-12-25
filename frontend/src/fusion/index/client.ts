@@ -695,7 +695,7 @@ export class IndexClient {
     await this.validate(block);
     // A reload may change prices and the deadline. Keep the factory salt stable
     // only for the same draft, creator, deployment and requested launch terms.
-    const scope = input.draftId || strategy ? await journalScope(this, account) : undefined;
+    const scope = input.draftId || strategy ? acceptedInput(await journalScope(this, account)) : undefined;
     const manifestHash = hashValue(this.manifest);
     const intentId =
       scope &&
@@ -980,7 +980,7 @@ export class IndexClient {
       deadline,
     };
     if (this.manifest.executionVersion !== 6) return binding;
-    const scope = await journalScope(this, account);
+    const scope = acceptedInput(await journalScope(this, account));
     await this.unchanged(block);
     return { ...binding, scope, manifestHash: hashValue(this.manifest) };
   }
@@ -1210,7 +1210,7 @@ export class IndexClient {
       throw new Error("Wallet changed. Prepare the quote again.");
     if (
       this.manifest.executionVersion === 6 &&
-      (!q.binding.manifestHash || q.binding.scope !== (await journalScope(this, q.binding.account)))
+      (!q.binding.manifestHash || q.binding.scope !== acceptedInput(await journalScope(this, q.binding.account)))
     )
       throw new Error("Strategy deployment changed. Prepare the quote again.");
     const block = await this.block();

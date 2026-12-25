@@ -44,6 +44,7 @@ const bundle = await build({
     import {QuickBuyAlerts, useListQuickBuy} from "./src/fusion/live/QuickBuyAlerts";
     import {activityKey} from "./src/fusion/live/activity";
     import {journalScope} from "./src/fusion/live/journal";
+    import {trackedValue} from "./src/fusion/live/stepFailure";
     const manifest = {chainId: 31337, deploymentBlock: 5, issuanceModel: "deposit", executionVersion: 2, contracts: {factory: "${token}"}, settlementToken: "${first}"};
     const other = {...manifest, contracts: {factory: "${address(9)}"}};
     const provider = {
@@ -52,7 +53,7 @@ const bundle = await build({
       getTransactionReceipt: async () => null,
     };
     const client = {manifest, provider}, earlier = {manifest: other, provider};
-    journalScope({manifest: other, provider}, "${second}").then(scope => sessionStorage.setItem("secondKey", activityKey(scope)));
+    journalScope({manifest: other, provider}, "${second}").then(scope => sessionStorage.setItem("secondKey", activityKey(trackedValue(scope))));
     function App() {
       const wallet = useWallet(31337);
       const {quickBuy, alerts, dismiss} = useListQuickBuy(manifest, provider, wallet, undefined, client, [earlier]);

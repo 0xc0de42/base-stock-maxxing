@@ -1,13 +1,13 @@
 import { err, none, ok, some, type Option, type Result } from "@fusion/catalog-contracts";
 import { logger } from "../../config/logger";
-import { journalScope, type Reader } from "./journal";
+import { journalScope, type Reader, type ScopeFailure } from "./journal";
 import type { Address, TransactionStatus } from "./types";
 import { sameAddress } from "./units";
 
 /** Why the history can't be used for the next step. The message is the text the visitor sees.
  * A failed read of the chain is not among these: it still rejects with its own error. */
 interface ActivityFailure {
-  code: "WRONG_NETWORK" | "PURCHASE_PENDING" | "DEPLOYMENT_CHANGED";
+  code: ScopeFailure["code"] | "WRONG_NETWORK" | "PURCHASE_PENDING" | "DEPLOYMENT_CHANGED";
   message: string;
 }
 
@@ -152,9 +152,10 @@ export function upsertActivity(
 /** A long-lived provider can start serving a different local fork between clicks or polls. */
 export async function activityScope(reader: Reader, account: Address): Promise<Result<string, ActivityFailure>> {
   const [network, scope] = await Promise.all([reader.provider.getNetwork(), journalScope(reader, account)]);
+  if (scope.kind === "error") return scope;
   if (network.chainId !== BigInt(reader.manifest.chainId))
     return err({ code: "WRONG_NETWORK", message: "The RPC network changed. Refresh and try again." });
-  return ok(scope);
+  return scope;
 }
 
 /** The scope a Quick Buy of `token` may start in. Refused while an earlier one has no receipt yet. */

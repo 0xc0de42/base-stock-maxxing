@@ -11,7 +11,15 @@ import {
 } from "ethers";
 import { logger } from "../../config/logger";
 import { activityKey, readActivity, upsertActivity } from "./activity";
-import { journalScope, readEntries, saveEntry, type Entry, type Reader, type ReviewedStep } from "./journal";
+import {
+  entriesBeforeSigning,
+  journalScope,
+  readEntries,
+  saveEntry,
+  type Entry,
+  type Reader,
+  type ReviewedStep,
+} from "./journal";
 import { repairApproval, stageRecoveryEnabled } from "./localApprovalRepair";
 import { locateReceipt, nonceGap, retryRead } from "./receiptLookup";
 import { publishLaunchEvidence, type LaunchEvidence } from "./launchReceipt";
@@ -78,8 +86,9 @@ interface SettledStep extends MinedOutcome {
 async function settle(reader: Reader, entry: Entry, receipt: TransactionReceipt): Promise<Tracked<SettledStep>> {
   const outcome = await retryRead(() => verifyOutcome(reader, entry, receipt));
   if (outcome.kind === "error") return outcome;
-  if ((await retryRead(() => journalScope(reader, entry.account))) !== entry.scope)
-    return refuse("DEPLOYMENT_CHANGED", "The deployment changed during confirmation.");
+  const scope = await retryRead(() => journalScope(reader, entry.account));
+  if (scope.kind === "error") return scope;
+  if (scope.value !== entry.scope) return refuse("DEPLOYMENT_CHANGED", "The deployment changed during confirmation.");
   const recorded = appendHash(entry, receipt.hash);
   if (recorded.kind === "error") return recorded;
   const { status, block, evidence } = outcome.value;
@@ -149,9 +158,11 @@ export async function retryLaunch(
   account: Address,
   { operation }: PendingLaunch,
 ): Promise<Tracked<LaunchEvidence>> {
-  const [scope, network] = await retryRead(() =>
+  const [verified, network] = await retryRead(() =>
     Promise.all([journalScope(reader, account), reader.provider.getNetwork()]),
   );
+  if (verified.kind === "error") return verified;
+  const scope = verified.value;
   if (
     !sameAddress(operation.account, account) ||
     scope !== operation.scope ||
@@ -198,13 +209,17 @@ export async function retryLaunch(
   }
 }
 
-export async function recoverTransactions(reader: Reader, account: Address): Promise<void> {
-  const scope = await retryRead(() => journalScope(reader, account));
-  if (recovering.has(scope)) return;
+/** Refused only when the deployment can't be verified. An operation that can't be checked is logged and stays as it was. */
+export async function recoverTransactions(reader: Reader, account: Address): Promise<Tracked<void>> {
+  const verified = await retryRead(() => journalScope(reader, account));
+  if (verified.kind === "error") return verified;
+  const scope = verified.value;
+  if (recovering.has(scope)) return ok(undefined);
   recovering.add(scope);
   try {
     const entries = (await readEntries(reader.provider, scope)).filter((row) => sameAddress(row.account, account));
-    if (!entries.length || (await reader.provider.getNetwork()).chainId !== BigInt(reader.manifest.chainId)) return;
+    if (!entries.length || (await reader.provider.getNetwork()).chainId !== BigInt(reader.manifest.chainId))
+      return ok(undefined);
     // Older journal entries already carry the verified execution even when their v1 summaries do not.
     if (typeof window !== "undefined") {
       const existing = readActivity(activityKey(scope));
@@ -225,6 +240,7 @@ export async function recoverTransactions(reader: Reader, account: Address): Pro
         logger.warn("receipt.verify.deferred", { reason: errorMessage(error) });
       }
     }
+    return ok(undefined);
   } finally {
     recovering.delete(scope);
   }
@@ -232,9 +248,12 @@ export async function recoverTransactions(reader: Reader, account: Address): Pro
 
 export function resumeTransactions(reader: Reader, account: Address): void {
   if (typeof window === "undefined") return;
-  void recoverTransactions(reader, account).catch((error) =>
-    logger.warn("transactions.recover.deferred", { reason: errorMessage(error) }),
-  );
+  const deferred = (reason: string) => logger.warn("transactions.recover.deferred", { reason });
+  void recoverTransactions(reader, account)
+    .then((recovered) => {
+      if (recovered.kind === "error") deferred(recovered.error.message);
+    })
+    .catch((error) => deferred(errorMessage(error)));
 }
 
 export async function trackedTransaction(
@@ -315,7 +334,9 @@ export async function trackedOutcome(
 ): Promise<Tracked<{ receipt: TransactionReceipt; evidence?: LaunchEvidence }>> {
   const { provider, manifest } = reader;
   const { call, ...review } = structuredClone(intent);
-  const scope = await retryRead(() => journalScope(reader, review.account));
+  const verified = await retryRead(() => journalScope(reader, review.account));
+  if (verified.kind === "error") return verified;
+  const scope = verified.value;
 
   const active = stepKey(scope, review.step, call.to);
   const entry: Entry = {
@@ -335,7 +356,12 @@ export async function trackedOutcome(
     const strategy = manifest.executionVersion === 6;
     if (creation || strategy) checkCurrent(scope);
     if (strategy && !entry.strategy) return refuse("REVIEW_INCOMPLETE", "Missing strategy review.");
-    const rows = await readEntries(provider, scope, strategy ? "strategy" : creation);
+    const saved =
+      creation || strategy
+        ? await entriesBeforeSigning(provider, scope, strategy ? "strategy" : "create")
+        : ok(await readEntries(provider, scope));
+    if (saved.kind === "error") return refuse(saved.error.code, saved.error.message);
+    const rows = saved.value;
     const existing =
       rows.find((row) => row.active === active) ??
       rows.find((row) => creation && row.step === "create" && !row.mined && sameAddress(row.target, entry.target)) ??
@@ -477,8 +503,9 @@ export async function trackedOutcome(
           "REVIEW_OUTDATED",
           "The wallet, deployment or review block changed, or this review expired. Review again.",
         );
-      if ((await retryRead(() => journalScope(reader, entry.account))) !== scope)
-        return await release("DEPLOYMENT_CHANGED", "The deployment changed. Review again.");
+      const current = await retryRead(() => journalScope(reader, entry.account));
+      if (current.kind === "error") return await release(current.error.code, current.error.message);
+      if (current.value !== scope) return await release("DEPLOYMENT_CHANGED", "The deployment changed. Review again.");
       await beforeSign?.();
       checkCurrent(scope);
       signing = true;

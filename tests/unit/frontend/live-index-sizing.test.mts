@@ -19,6 +19,7 @@ import { checkIndexLaunchReceipt } from "../../../frontend/src/fusion/live/index
 import { checkIndexBasketEligibility } from "../../../frontend/src/fusion/index/basketEligibility.ts";
 import { runIndexQuickBuy } from "../../../frontend/src/fusion/index/quickBuy.ts";
 import { journalScope, readEntries, validEntry } from "../../../frontend/src/fusion/live/journal.ts";
+import { trackedValue } from "../../../frontend/src/fusion/live/stepFailure.ts";
 import { strategyReview, type StrategyReview } from "../../../frontend/src/fusion/live/strategyReview.ts";
 import type { IndexCreateInput, IndexQuote } from "../../../frontend/src/fusion/index/types.ts";
 
@@ -438,9 +439,9 @@ test("V6 binds the entire allocation to the simulated bytes, draft, review and d
   await assert.rejects(client.execute(swapped, signer), /differs from the reviewed creation/);
   assert.equal(client.manifest.executionVersion, 6);
   const otherFork = { ...client.manifest, routeConfigHash: keccak256("0xabcd") };
-  assert.notEqual(quote.binding.scope, await journalScope({ manifest: otherFork, provider: client.provider }, account));
+  assert.notEqual(quote.binding.scope, trackedValue(await journalScope({ manifest: otherFork, provider: client.provider }, account)));
   await assert.rejects(new IndexClient(otherFork, client.provider).execute(quote, signer), /Quote changed/);
-  assert.equal((await readEntries(client.provider, await journalScope(client, account))).length, 0);
+  assert.equal((await readEntries(client.provider, trackedValue(await journalScope(client, account)))).length, 0);
 });
 
 test("V6 never signs a resized purchase or substitutes a default split, and V5 rejects strategy weights", async () => {
@@ -552,13 +553,13 @@ test("an incomplete V6 fee review is refused with a code, and neither a launch n
     const changed = { ...incomplete, fingerprint: quoteFingerprint(incomplete) };
     await assert.rejects(client.execute(changed, signer), { message: refused.error.message });
   }
-  assert.equal((await readEntries(client.provider, await journalScope(client, account))).length, 0);
+  assert.equal((await readEntries(client.provider, trackedValue(await journalScope(client, account)))).length, 0);
 });
 
 test("a rejected V6 prompt releases the review and a lost approval response blocks every subsequent write", async () => {
   const { client } = strategyInput();
   const q = await client.prepareCreate(account, draft);
-  const scope = await journalScope(client, account);
+  const scope = trackedValue(await journalScope(client, account));
   const token = new Interface(INDEX_ERC20_ABI);
   let sends = 0;
   client.provider.getTransactionCount = async () => 3;

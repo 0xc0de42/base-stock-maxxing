@@ -35,6 +35,7 @@
     "live-index-quick-buy.test",
     "live-index-sizing.test",
     "live-index.test",
+    "live-journal.test",
     "live-nested-transport.test",
     "live-original-index-launch.test",
     "live-recovery.test",
@@ -1617,6 +1618,27 @@
       "todo": false
     },
     {
+      "file": "live-journal.test",
+      "name": "a browser without IndexedDB can't sign a strategy step",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-journal.test",
+      "name": "a damaged launch stops the next launch, and any damaged or unreviewed row stops a strategy step",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-journal.test",
+      "name": "a journal that can't be opened or read is refused before signing, and only the history to show goes on without it",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
       "file": "live-nested-transport.test",
       "name": "simulation errors remain distinguishable from unusable evidence",
       "nesting": 0,
@@ -1640,6 +1662,13 @@
     {
       "file": "live-recovery.test",
       "name": "a delayed launch is retried read-only against the original wallet and fork, even after background recovery",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-recovery.test",
+      "name": "a deployment block that can't be verified stops every step with its reason, and a sent step stays tracked",
       "nesting": 0,
       "skip": false,
       "todo": false

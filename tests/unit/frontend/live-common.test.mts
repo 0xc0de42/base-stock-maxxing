@@ -314,7 +314,9 @@ test("wallet activity imports only provable legacy hashes and renews pending gua
   assert.deepEqual(await loadActivityKeys([reader], wallet), []);
   network = 31337n;
   fork = "";
-  await assert.rejects(quickBuyScope(reader, wallet, token), /deployment block/);
+  assert.deepEqual(await quickBuyScope(reader, wallet, token), { kind: "error", error: {
+    code: "DEPLOYMENT_UNVERIFIED", message: "The RPC cannot verify this deployment block yet.",
+  } });
   assert.deepEqual(await loadActivityKeys([reader], wallet), []);
 });
 

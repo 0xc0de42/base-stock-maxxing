@@ -9,6 +9,7 @@ declare global {
   interface Window {
     recoveryTest: typeof import("../../frontend/src/fusion/live/journal.ts")
       & typeof import("../../frontend/src/fusion/live/recovery.ts")
+      & typeof import("../../frontend/src/fusion/live/stepFailure.ts")
       & typeof import("../../frontend/src/fusion/live/units.ts");
   }
 }
@@ -17,7 +18,7 @@ const stage = "https://stage.example.test";
 const bundle = await build({
   define: { "process.env.NEXT_PUBLIC_STAGE_RECOVERY_ORIGIN": JSON.stringify(stage) },
   stdin: { resolveDir: new URL("../../frontend/src/fusion/live/", import.meta.url).pathname,
-    contents: 'export * from "./journal"; export * from "./recovery"; export * from "./units";' },
+    contents: 'export * from "./journal"; export * from "./recovery"; export * from "./stepFailure"; export * from "./units";' },
   bundle: true, platform: "browser", format: "iife", globalName: "recoveryTest", write: false,
 });
 const origin = "http://localhost:3000";
@@ -56,7 +57,7 @@ try {
     await page.goto(site + "/?forgetLocalApproval=" + hash);
     await page.addScriptTag({ content: bundle.outputFiles[0].text });
     const result = await page.evaluate(async ({ scenario, account, token, factory, data, hash, block, proof }) => {
-      const { journalScope, saveEntry, readEntries, hashValue, trackedTransaction } = window.recoveryTest;
+      const { journalScope, saveEntry, readEntries, hashValue, trackedTransaction, trackedValue } = window.recoveryTest;
       const chainId = scenario === "public-chain" ? 8453 : 31337;
       const provider = {
         getNetwork: async () => ({ chainId: BigInt(chainId) }),
@@ -67,7 +68,7 @@ try {
       } as unknown as AbstractProvider;
       const reader: Reader = { provider, manifest: { schemaVersion: 1, executionVersion: 2, issuanceModel: "deposit",
         chainId, deploymentBlock: block.number, contracts: { factory, executor: factory, implementation: token }, settlementToken: token } };
-      const scope = await journalScope(reader, account);
+      const scope = trackedValue(await journalScope(reader, account));
       const active = hashValue([scope, "approval", token]);
       const row: Entry = { id: hashValue("old"), scope, account, review: hashValue("previous"), step: "approval",
         block, expiresAt: 100, started: 1, target: token, dataHash: proof.dataHash, value: 0n, nonceHint: 1,

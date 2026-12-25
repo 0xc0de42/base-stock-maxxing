@@ -1,5 +1,5 @@
 import { err, type Result } from "@fusion/catalog-contracts";
-import type { Entry } from "./journal";
+import type { Entry, ScopeFailure } from "./journal";
 import { receiptError, type ReceiptFailure } from "./receiptFailure";
 
 /** The saved launch that a later status check must match exactly. */
@@ -10,6 +10,7 @@ type LaunchOperation = Pick<Entry, "id" | "scope" | "account" | "launch" | "data
 export interface StepFailure {
   code:
     | ReceiptFailure["code"]
+    | ScopeFailure["code"]
     | "BUSY"
     | "WALLET_CHANGED"
     | "DEPLOYMENT_CHANGED"

@@ -58,7 +58,7 @@ function harness(review = approve, logs = approvalLogs) {
     schemaVersion: 1, issuanceModel: "deposit", executionVersion: 2, chainId: 31337, deploymentBlock: 5,
     settlementToken: token, contracts: { factory, executor: factory, implementation: share },
   } };
-  const history = async () => readEntries(provider, await journalScope(reader, account));
+  const history = async () => readEntries(provider, trackedValue(await journalScope(reader, account)));
   const signer = testDouble<Signer>({
     getAddress: async () => state.account, provider, sendTransaction: async () => {
       state.sends++;
@@ -367,6 +367,42 @@ test("deployment scope retries timeouts but rejects deterministic failures immed
     assert.equal(failures, 1);
     assert.equal(state.sends, timeout ? 1 : 0);
   }
+});
+
+/** The RPC stops returning the deployment block after `good` reads of it. */
+function loseDeployment({ provider }: Reader, good: number) {
+  const read = provider.getBlock;
+  let reads = 0;
+  provider.getBlock = async (tag, prefetch) => tag === 5 && reads++ >= good ? null : read(tag, prefetch);
+  return { reads: () => reads, restore: () => { provider.getBlock = read; } };
+}
+
+test("a deployment block that can't be verified stops every step with its reason, and a sent step stays tracked", async () => {
+  const unverified = { code: "DEPLOYMENT_UNVERIFIED", message: "The RPC cannot verify this deployment block yet." };
+  // Before anything else, and as the last check before the wallet is asked.
+  for (const good of [0, 1]) {
+    const { reader, state, track, history } = harness();
+    const deployment = loseDeployment(reader, good);
+    assert.deepEqual(refusal(await track()), unverified);
+    assert.equal(deployment.reads(), good + 1, "A refusal is not read again");
+    deployment.restore();
+    assert.equal(state.sends, 0);
+    assert.deepEqual(await history(), []);
+  }
+
+  // The start, the last check and the wallet's own look at the history can read it. The confirmation can't.
+  const { reader, state, launch, history } = depositLaunch();
+  const confirming = loseDeployment(reader, 3);
+  const pending: unknown = await launch().catch((error: unknown) => error);
+  assert.ok(pending instanceof PendingLaunch);
+  assert.equal(pending.message, `${unverified.message} Tracking continues. Check ${transactionHash} before retrying.`);
+  assert.deepEqual(refusal(await retryLaunch(reader, account, pending)), unverified);
+  assert.deepEqual(refusal(await recoverTransactions(reader, account)), unverified);
+  confirming.restore();
+  assert.equal((await history())[0].status, "pending");
+  assert.deepEqual(await recoverTransactions(reader, account), { kind: "ok", value: undefined });
+  assert.equal((await history())[0].status, "confirmed");
+  assert.equal(state.sends, 1);
 });
 
 test("an unrelated pending creation never becomes a status retry or a success for the next review", async () => {

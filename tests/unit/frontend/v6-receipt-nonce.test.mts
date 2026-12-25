@@ -3,6 +3,7 @@ import test from "node:test";
 import { Interface, id, keccak256, toBeHex } from "ethers";
 import { journalScope, readEntries, saveEntry, type Entry } from "../../../frontend/src/fusion/live/journal.ts";
 import { recoverTransactions } from "../../../frontend/src/fusion/live/recovery.ts";
+import { trackedValue } from "../../../frontend/src/fusion/live/stepFailure.ts";
 import { testDouble } from "../../helpers/test-double.cts";
 import { strategyFixture } from "../catalog/fixtures/strategy.mts";
 
@@ -15,7 +16,7 @@ test("an immediately mined V6 approval keeps its actual nonce to recover an iden
   const maxUsdc = 5_000_000n, data = token.encodeFunctionData("approve", [spender, maxUsdc]);
   const logs = [{ address: target, ...token.encodeEventLog("Approval", [account, spender, maxUsdc]) }];
   const block = { number: head - 1, hash: toBeHex(head - 1, 32), timestamp: 100 };
-  const scope = await journalScope(reader, account);
+  const scope = trackedValue(await journalScope(reader, account));
   const entry: Entry = {
     id: id("approval"), scope, account, review: id("review"), step: "approval", block, expiresAt: 200,
     started: 100, active: id("active"), status: "pending", hashes: [id("original")], nonceHint: 5,

@@ -22,7 +22,7 @@ async function main() {
   const loaded = { exports: {} as typeof import("../../frontend/src/fusion/index/client") &
     typeof import("../../frontend/src/fusion/live/journal") & typeof import("../../frontend/src/fusion/live/recovery") };
   new Function("require", "module", "exports", bundle.outputFiles[0].text)(contractRequire, loaded, loaded.exports);
-  const { IndexClient, readEntries, journalScope, recoverTransactions } = loaded.exports;
+  const { IndexClient, acceptedInput, readEntries, journalScope, recoverTransactions } = loaded.exports;
   const [owner] = await ethers.getSigners();
   const manager = "0x498581fF718922c3f8e6A244956aF099B2652b2b";
   const v3Factory = "0x33128a8fC17869897dcE68Ed026d694621f6FDfD";
@@ -68,7 +68,7 @@ async function main() {
   const inKind = await client.prepareRedeem(owner.address, create.predictedVault, "5", "1", true);
   await client.execute(inKind, owner);
   assert.equal(await vault.balanceOf(owner.address), created + deposit.shares - 10n ** 19n);
-  const scope = await journalScope(client, owner.address);
+  const scope = acceptedInput(await journalScope(client, owner.address));
   const entries = await readEntries(client.provider, scope);
   assert.deepEqual(entries.map(row => row.step).sort(), ["approval", "approval", "create", "deposit", "redeem", "redeemInKind"].sort());
   assert.ok(entries.every(row => row.status === "confirmed" && row.hashes.length === 1 && !row.active));
