@@ -6,6 +6,7 @@ import { type Address, shortAddress } from "../core";
 import type { DiscoverContext } from "../shell/context";
 import { SectionBoundary } from "../shell/SectionBoundary";
 import { readSaved, saveText } from "../shell/storage";
+import { startWalletAction } from "../shell/walletAction";
 import { Button } from "../ui/Button";
 import { cx } from "../ui/classNames";
 import { SecNo } from "../ui/SectionTitle";
@@ -34,6 +35,16 @@ export function DiscoverView({
   const [requestedScope, setScope] = useState<Scope>(marketScope?.current ?? "all");
   const scope = requestedScope === "holdings" && !snap ? "all" : requestedScope;
   const [switchingAccount, setSwitchingAccount] = useState(false);
+  const requestAccounts = async () => {
+    setSwitchingAccount(true);
+    try {
+      await wallet.requestAccounts?.();
+    } finally {
+      setSwitchingAccount(false);
+    }
+  };
+  const selectAccount = (address: Address) =>
+    startWalletAction("select-account", async () => wallet.selectAccount?.(address));
   useEffect(() => {
     if (marketScope) marketScope.current = requestedScope;
   }, [marketScope, requestedScope]);
@@ -125,7 +136,7 @@ export function DiscoverView({
                 value={wallet.address}
                 disabled={switchingAccount}
                 className="max-w-full bg-neutral-900 p-2 font-mono text-sm text-white"
-                onChange={(event) => void wallet.selectAccount?.(event.target.value as Address)}
+                onChange={(event) => selectAccount(event.target.value as Address)}
               >
                 {wallet.accounts?.map((address) => (
                   <option key={address} value={address}>
@@ -142,14 +153,7 @@ export function DiscoverView({
               type="button"
               className={toolBtn}
               disabled={switchingAccount}
-              onClick={async () => {
-                setSwitchingAccount(true);
-                try {
-                  await wallet.requestAccounts?.();
-                } finally {
-                  setSwitchingAccount(false);
-                }
-              }}
+              onClick={() => startWalletAction("request-accounts", requestAccounts)}
             >
               {ui.t("wallet.switchAccount")}
             </button>

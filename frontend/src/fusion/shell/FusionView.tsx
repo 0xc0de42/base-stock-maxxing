@@ -43,6 +43,7 @@ import { useFusionNavigation } from "./useFusionNavigation";
 import { useShellSnapshot } from "./useShellSnapshot";
 import { useTokenDetail } from "./useTokenDetail";
 import { useTransactionRecovery } from "./useTransactionRecovery";
+import { startWalletAction } from "./walletAction";
 
 /** Fusion's community channels for the side menu. A channel without an account yet has no button. */
 const COMMUNITY_URLS: { x?: string; telegram?: string } = {};
@@ -187,7 +188,7 @@ export function FusionView({
   };
   const connectionPending = useRef(false);
   const [connecting, setConnecting] = useState(false);
-  const connect = async () => {
+  const connectWallet = async () => {
     if (connectionPending.current) return;
     connectionPending.current = true;
     setConnecting(true);
@@ -200,13 +201,15 @@ export function FusionView({
       setConnecting(false);
     }
   };
-  const switchNetwork = async () => {
+  const switchWalletNetwork = async () => {
     try {
       await wallet.switchChain();
     } catch {
       notify.warning(t("wallet.switchUnavailable"));
     }
   };
+  const connect = () => startWalletAction("connect", connectWallet);
+  const switchNetwork = () => startWalletAction("switch-network", switchWalletNetwork);
   const goTab = (next: Tab) => {
     navigate(next === "launch" ? "/launch" : "/");
   };
@@ -236,7 +239,7 @@ export function FusionView({
         now: tick ?? snap.now,
         refresh,
         connect,
-        switchNetwork: () => void switchNetwork(),
+        switchNetwork,
         open: openDetail,
         quickBuy: runtime.quickBuy,
         navStyle: design.navStyle,
@@ -320,9 +323,9 @@ export function FusionView({
         assets={portfolioAssets.rows}
         assetsPending={portfolioAssets.pending}
         onOpen={openDetail}
-        onConnect={() => void connect()}
+        onConnect={connect}
         connecting={connecting}
-        onSwitchNetwork={() => void switchNetwork()}
+        onSwitchNetwork={switchNetwork}
       />
     ) : null;
   const retryDetail = () => void tokenDetail.refresh();

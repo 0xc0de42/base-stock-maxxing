@@ -73,13 +73,13 @@ const combinedApp = `${mount}
   import { FusionView } from "./src/fusion/FusionView";
   import messages from "./src/fusion/i18n.json";
   import { createFixturePort, DEFAULT_SCENARIO } from ${JSON.stringify(path.resolve("tests/browser/fixtures/combined-port.ts"))};
-  const now = Math.floor(Date.now() / 1000), notify = () => {};
+  const now = Math.floor(Date.now() / 1000), notices = window.notices = [], notify = (message) => { notices.push(message); };
   const live = { factory: "${factory}", chainId: 31337, block: { number: 1, hash: "0x" + "1".repeat(64), timestamp: now }, warnings: [], markets: [] };
   const runtime = {
     backend: { loadShell: async () => ({ kind: "ok", value: { now, indexes: [], scope: "fixture", live } }) },
     indexClient: { manifest: { chainId: 31337, contracts: { factory: "${factory}" } } },
     combined: createFixturePort({ useState, useEffect }, [], () => DEFAULT_SCENARIO),
-    wallet: { available: true, isConnected: false, isWrongNetwork: false, connect() {}, async switchChain() {} },
+    wallet: { available: true, isConnected: false, isWrongNetwork: false, connect() {}, async switchChain() {}, ...window.fixtureWallet },
     i18n: { locale: "en", t: (key) => messages.en[key] ?? key },
     quickBuy: { busy: false, confirmations: 0, supports: () => true, buy() {} },
     notify: { success: notify, error: notify, warning: notify, info: notify },
@@ -304,6 +304,34 @@ async function walletAnnouncesNoAddress() {
   await close([]);
 }
 
+/** A refused connection is a message, and a wallet action that fails unexpectedly is logged. Its button works again. */
+async function walletActionsFail() {
+  const { page, close } = await open(combined);
+  const logged: string[] = [];
+  page.on("console", (message) => { if (message.text().includes('"wallet.action.defect"')) logged.push(JSON.parse(message.text()).action); });
+  await page.addInitScript(`window.fixtureWallet = { async connect() { throw new Error("${DEFECT}"); } };`);
+  await page.reload();
+  const connect = navigation(page).getByRole("button", { name: "Connect wallet" });
+  await connect.click();
+  await expect.poll(() => page.evaluate(() => (window as any).notices)).toEqual(["Unable to connect your wallet."]);
+  await expect(connect).toBeEnabled();
+  assert.deepEqual(logged, []);
+
+  await page.addInitScript(`{ const fail = async () => { throw new Error("${DEFECT}"); };
+    window.fixtureWallet = { isConnected: true, address: "${address("5")}", accounts: ["${address("5")}", "${address("6")}"],
+      selectAccount: fail, requestAccounts: fail }; }`);
+  await page.reload();
+  await page.locator("#markets").getByRole("button", { name: "Favorites" }).click();
+  await page.getByRole("combobox", { name: "Active account" }).selectOption(address("6"));
+  await expect.poll(() => logged).toEqual(["select-account"]);
+  const switchAccount = page.getByRole("button", { name: "Switch account" });
+  await switchAccount.click();
+  await expect.poll(() => logged).toEqual(["select-account", "request-accounts"]);
+  await expect(switchAccount).toBeEnabled();
+  await expect(navigation(page)).toBeVisible();
+  await close([]);
+}
+
 /** A saved value that can't be shown is replaced by its default. The other one is kept, and the list keeps working. */
 async function savedSettingsAreDamaged() {
   const { page, close } = await open(preview);
@@ -417,6 +445,7 @@ const cases: Record<string, () => Promise<void>> = {
   "wallet refuses requests": () => walletThrows(`{ on() {}, removeListener() {}, request() { throw new Error("${DEFECT}"); } }`),
   "wallet without a request function": () => walletThrows("{}"),
   "wallet announces no address": walletAnnouncesNoAddress,
+  "wallet actions fail": walletActionsFail,
   "saved settings are damaged": savedSettingsAreDamaged,
   "storage is blocked": storageIsBlocked,
   "storage is blocked for a combined launch": combinedLaunchWithoutStorage,
