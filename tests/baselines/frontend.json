@@ -15,6 +15,7 @@
     "frontend-env.test",
     "gateway-routes.test",
     "http-client.test",
+    "identity-request.test",
     "index-basket-eligibility.test",
     "injected-wallet.test",
     "live-basket-routes.test",
@@ -766,6 +767,34 @@
     {
       "file": "http-client.test",
       "name": "the status is not ok: read gives the status and the retry time, send gives the body",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "identity-request.test",
+      "name": "a failed upload stops the launch with the text the visitor sees, and is not sent again",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "identity-request.test",
+      "name": "a long identity is stored once and the launch uses the stored address",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "identity-request.test",
+      "name": "an identity that can't or needn't be stored sends nothing",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "identity-request.test",
+      "name": "an upload ends when the visitor leaves the review",
       "nesting": 0,
       "skip": false,
       "todo": false

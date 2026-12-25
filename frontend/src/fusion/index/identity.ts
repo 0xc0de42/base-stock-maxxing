@@ -1,4 +1,7 @@
-import { ANVIL_CHAIN_ID } from "../../config/constants";
+import { assertNever } from "@fusion/catalog-contracts";
+import { parseJson } from "../../../../packages/http/src/body";
+import { createHttpClient, type HttpError } from "../../../../packages/http/src/client";
+import { ANVIL_CHAIN_ID, IDENTITY_STORED_MAX_BYTES, IDENTITY_UPLOAD_TIMEOUT_MS } from "../../config/constants";
 import type { IndexCreateInput } from "./types";
 
 const identityPath = /^\/api\/identity\/[a-f0-9]{64}$/;
@@ -41,6 +44,25 @@ export function isForkMetadataUri(uri: string, chainId: number): boolean {
     return false;
   }
 }
+
+/** The launch review shows this error's text. A lost connection and a reply that isn't JSON keep the browser's own. */
+function uploadFailure(error: HttpError): unknown {
+  switch (error.code) {
+    case "NETWORK":
+    case "INVALID_BODY":
+      return error.cause;
+    case "BODY_TOO_LARGE":
+      return new Error("Invalid metadata storage response.");
+    case "CANCELLED":
+    case "TIMEOUT":
+    case "STATUS":
+      return new Error("Unable to store identity metadata.");
+    default:
+      return assertNever(error);
+  }
+}
+
+/** Stores an identity that is too long for the chain and gives the launch its address instead. */
 export async function resolveIndexIdentity(
   input: IndexCreateInput,
   chainId: number,
@@ -52,16 +74,26 @@ export async function resolveIndexIdentity(
     throw new Error("Publish this identity metadata to HTTPS or IPFS before launching on a public network.");
   const prefix = "data:application/json,";
   if (!uri.startsWith(prefix)) throw new Error("Metadata URL is too long.");
-  const response = await fetch("/api/identity", {
+  const reply = await createHttpClient({ fetcher: fetch }).send({
+    url: "/api/identity",
     method: "POST",
     headers: { "content-type": "application/json" },
     body: decodeURIComponent(uri.slice(prefix.length)),
+    timeoutMs: IDENTITY_UPLOAD_TIMEOUT_MS,
+    maxBytes: IDENTITY_STORED_MAX_BYTES,
     signal,
   });
-  const result: unknown = await response.json();
+  if (reply.kind === "error") {
+    signal?.throwIfAborted();
+    throw uploadFailure(reply.error);
+  }
+  const { status, bytes } = reply.value;
+  const json = parseJson(bytes);
+  if (json.kind === "error") throw uploadFailure(json.error);
+  const result = json.value;
   if (!result || typeof result !== "object") throw new Error("Invalid metadata storage response.");
   const value = result as Record<string, unknown>;
-  if (!response.ok)
+  if (status < 200 || status > 299)
     throw new Error(typeof value.error === "string" ? value.error : "Unable to store identity metadata.");
   if (!validStoredIdentity(value.uri, window.location.origin, chainId)) throw new Error("Invalid stored metadata URL.");
   return { ...input, metadataURI: value.uri };
