@@ -466,9 +466,10 @@ async function copyButtonsFail() {
   assert.equal(`Copy address ${await copiedText()}`, await copyAddress.getAttribute("aria-label"));
 
   await review(page).getByRole("button", { name: "Confirm buy" }).click();
-  const alerts = page.getByRole("region", { name: "Transaction alerts" });
-  const copyHash = alerts.getByRole("button", { name: "Copy transaction hash" });
-  const hash = await alerts.getByLabel("Transaction hash", { exact: true }).textContent();
+  // The approval has an alert of its own, which can still be there when the buy's alert appears.
+  const alert = page.getByRole("region", { name: "Transaction alerts" }).getByRole("article", { name: /^Quick Buy / });
+  const copyHash = alert.getByRole("button", { name: "Copy transaction hash" });
+  const hash = await alert.getByLabel("Transaction hash", { exact: true }).textContent();
   await page.evaluate(() => void Object.assign(window, { copyRefused: true }));
   await copyHash.click();
   await expect.poll(() => page.evaluate(() => String(window.getSelection()))).toBe(hash);
