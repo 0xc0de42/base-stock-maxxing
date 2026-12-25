@@ -14,7 +14,7 @@ import { BASE_CLANKER_DEPLOYMENTS } from "../../../packages/catalog-domain/src/c
 import { parseIndexDeployment } from "../../../packages/fusion-read/src/indexDeployment.ts";
 import { backendSettings, basePin } from "../../helpers/backend-settings.mts";
 import { recordedLog, silentLogger } from "../../helpers/log.mts";
-import { strategyFixture } from "./fixtures/strategy.mts";
+import { vaultFixture } from "./fixtures/vault.mts";
 import { readApplicationConfiguration } from "../../../frontend/src/fusion/live/server/config.ts";
 
 const address = (digit: string) => "0x" + digit.repeat(40);
@@ -266,7 +266,7 @@ test("incomplete, downgraded and nonlocal V6 manifests never select the V5 fallb
 
 test("route registration refuses a deployment or fork it can't verify with a code, and closes its RPC client", async t => {
   const { main } = await files(t);
-  const { provider, manifest, state } = strategyFixture();
+  const { provider, manifest, state } = vaultFixture();
   const destroy = t.mock.method(provider, "destroy");
   const config = backendSettings({ FUSION_DEPLOYMENT_FILE: main, RPC_URL: "http://127.0.0.1:18546", FUSION_LOCAL_ROUTE_REGISTRATION: "1" });
   const start = (settings = config) => localRouteService(settings, basePin, silentLogger, {
@@ -294,9 +294,28 @@ test("route registration refuses a deployment or fork it can't verify with a cod
   assert.equal(destroy.mock.callCount(), 4);
 });
 
+test("route registration starts for a plain vault only while its launch cap, preview and funding match", async t => {
+  const { main } = await files(t);
+  const { provider, manifest, state } = vaultFixture(5);
+  await save(main, manifest);
+  const config = backendSettings({ FUSION_DEPLOYMENT_FILE: main, RPC_URL: "http://127.0.0.1:18546", FUSION_LOCAL_ROUTE_REGISTRATION: "1" });
+  const start = () => localRouteService(config, basePin, silentLogger, {
+    lookup: async () => assert.fail("no route lookup"), openProvider: () => provider,
+  });
+  const valid = { ...state };
+  for (const patch of [{ launchCap: 5_000_001n }, { code: "0x" }, { allowance: 0n }, { balance: 9_999_999n }]) {
+    Object.assign(state, valid, patch);
+    assert.deepEqual(await start(), err("ROUTE_DEPLOYMENT_UNVERIFIED"));
+  }
+  Object.assign(state, valid);
+  const started = await start();
+  assert(started.kind === "ok" && started.value.kind === "some");
+  await started.value.value.stop();
+});
+
 test("a failed read of registered routes or of a block is a retry, and its cause is logged", async t => {
   const { main } = await files(t);
-  const { provider, manifest, state, clanker } = strategyFixture();
+  const { provider, manifest, state, clanker } = vaultFixture();
   await save(main, { ...manifest, instance: state.instance });
   const { logger, lines } = recordedLog();
   const config = backendSettings({ FUSION_DEPLOYMENT_FILE: main, RPC_URL: "http://127.0.0.1:18546", FUSION_LOCAL_ROUTE_REGISTRATION: "1" });
@@ -319,7 +338,7 @@ test("a failed read of registered routes or of a block is a retry, and its cause
 
 test("a route check that can't read the chain is a retry without the cause, which is logged", async t => {
   const { main } = await files(t);
-  const { provider, manifest, state, clanker } = strategyFixture();
+  const { provider, manifest, state, clanker } = vaultFixture();
   await save(main, { ...manifest, instance: state.instance });
   const { logger, lines } = recordedLog();
   const config = backendSettings({ FUSION_DEPLOYMENT_FILE: main, RPC_URL: "http://127.0.0.1:18546", FUSION_LOCAL_ROUTE_REGISTRATION: "1" });
@@ -345,7 +364,7 @@ test("a route check that can't read the chain is a retry without the cause, whic
 
 test("V6 route admission checks the selected factory, instance and head before serving a cached result", async t => {
   const { main } = await files(t);
-  const { provider, manifest, state, head, clanker, oldFactory } = strategyFixture();
+  const { provider, manifest, state, head, clanker, oldFactory } = vaultFixture();
   await save(main, { ...manifest, instance: state.instance });
   const config = backendSettings({ FUSION_DEPLOYMENT_FILE: main, RPC_URL: "http://127.0.0.1:18546", FUSION_LOCAL_ROUTE_REGISTRATION: "1" });
   let lookups = 0;

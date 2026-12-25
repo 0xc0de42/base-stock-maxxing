@@ -10,7 +10,7 @@ import { createFusionReader } from "../../../backend/src/assets/fusion.ts";
 import { basePin } from "../../helpers/backend-settings.mts";
 import { silentLogger } from "../../helpers/log.mts";
 import { catalogPage } from "../../../backend/src/assets/nestedCatalog.ts";
-import { strategyFixture } from "../catalog/fixtures/strategy.mts";
+import { vaultFixture } from "../catalog/fixtures/vault.mts";
 
 function present<T>(option: Option<T>) {
   assert.equal(option.kind, "some");
@@ -44,7 +44,7 @@ test("token tab, changed weight, search and fork cannot reuse basket results", a
 });
 
 test("pinned market pages and detail links retain block, deployment and partial ownership", async () => {
-  const { manifest, provider, child, parent } = strategyFixture();
+  const { manifest, provider, child, parent } = vaultFixture();
   const read = await createFusionReader(manifest, provider, { pin: basePin, logger: silentLogger })(undefined, "metrics");
   assert.equal(read.kind, "ok");
   const query = { factory: manifest.contracts.factory, execution: read.value.execution, kind: "markets",
@@ -99,7 +99,7 @@ test("review shows child fees, refund and calldata minimum, refusing incomplete 
 
 test("quoted draft combines proportional child cash and overlapping tokens at the same block", async () => {
   const { draftExposure } = await import("../../../frontend/src/fusion/index/draftExposure.ts");
-  const { manifest, provider, child } = strategyFixture();
+  const { manifest, provider, child } = vaultFixture();
   const read = await createFusionReader(manifest, provider, { pin: basePin, logger: silentLogger })(undefined, "metrics");
   assert.equal(read.kind, "ok");
   const execution = read.value.execution;

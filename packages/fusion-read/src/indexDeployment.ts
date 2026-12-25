@@ -13,18 +13,20 @@ interface IndexDeploymentBase {
 }
 type PreviousIndexDeployment = IndexDeploymentBase & { issuanceModel: "deposit"; executionVersion: 2 };
 type LocalVault = IndexDeploymentBase & { issuanceModel: "clanker-vault"; chainId: 31337 };
-type VaultDeployment = LocalVault & { executionVersion: 5; routePolicyVersion?: 1; preview?: Address };
+/** Launches under the indexed route policy are simulated by the preview, so one never comes without the other. */
+interface IndexedPolicy { routePolicyVersion: 1; preview: Address }
+interface FixedRoutes { routePolicyVersion?: undefined; preview?: undefined }
+type VaultDeployment = LocalVault & { executionVersion: 5 } & (IndexedPolicy | FixedRoutes);
 interface VaultHistory {
   previousIndexDeployment?: PreviousIndexDeployment;
   previousVaultDeployments?: VaultDeployment[];
 }
-export type StrategyDeployment = LocalVault & VaultHistory & {
+export type StrategyDeployment = LocalVault & VaultHistory & IndexedPolicy & {
   executionVersion: 6;
-  routePolicyVersion: 1;
-  preview: Address;
   routeConfigHash: string;
 };
 export type IndexDeployment = PreviousIndexDeployment | (VaultDeployment & VaultHistory) | StrategyDeployment;
+export type IndexedVaultDeployment = Extract<IndexDeployment, IndexedPolicy>;
 const record = (v: unknown): Record<string, unknown> => {
   if (!v || typeof v !== "object" || Array.isArray(v)) throw new Error("Invalid index deployment.");
   return v as Record<string, unknown>;
@@ -98,7 +100,7 @@ export function parseIndexDeployment(value: unknown): IndexDeployment {
     return { ...local, executionVersion: 6, routePolicyVersion: 1, preview: address(v.preview),
       routeConfigHash: v.routeConfigHash.toLowerCase() };
   }
-  return { ...local, executionVersion: 5,
-    ...(v.routePolicyVersion === 1 && { routePolicyVersion: 1 as const }),
-    ...(v.preview !== undefined && { preview: address(v.preview) }) };
+  return v.routePolicyVersion === 1
+    ? { ...local, executionVersion: 5, routePolicyVersion: 1, preview: address(v.preview) }
+    : { ...local, executionVersion: 5 };
 }

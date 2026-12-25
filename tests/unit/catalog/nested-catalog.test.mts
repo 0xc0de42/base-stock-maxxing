@@ -15,7 +15,7 @@ import { createFusionReader } from "../../../backend/src/assets/fusion.ts";
 import { probeChild } from "../../../backend/src/assets/childProbe.ts";
 import { backendSettings, basePin } from "../../helpers/backend-settings.mts";
 import { recordedLog, silentLogger } from "../../helpers/log.mts";
-import { strategyFixture } from "./fixtures/strategy.mts";
+import { vaultFixture } from "./fixtures/vault.mts";
 
 const addr = (n: number) => toBeHex(n, 20);
 const block = { number: "1", hash: toBeHex(10, 32) };
@@ -73,7 +73,7 @@ test("draft counts repeated underlying legs independently and enforces leaf dept
 });
 const rpcRequest = z.object({ id: z.number(), method: z.string(), params: z.array(z.unknown()) });
 test("a basket page logs why a basket's eligibility or the whole page couldn't be read", async (t) => {
-  const { manifest, provider, child } = strategyFixture();
+  const { manifest, provider, child } = vaultFixture();
   const simulate = id("simulate(bytes)").slice(0, 10);
   let failing: "simulate" | "blocks" = "simulate";
   async function answer({ method, params }: z.infer<typeof rpcRequest>): Promise<unknown> {
@@ -132,7 +132,8 @@ test("a basket page logs why a basket's eligibility or the whole page couldn't b
   assert.match(JSON.stringify(lines[0].error), /could not coalesce error/);
 });
 test("fixture V6 preview admission requires funded round trip, owning factory and capacity before pagination", async () => {
-  const { manifest, provider, state, child, parent } = strategyFixture();
+  const { manifest, provider, state, child, parent } = vaultFixture();
+  assert(manifest.executionVersion === 6);
   const snapshot = await createFusionReader(manifest,provider,{ pin: basePin, logger: silentLogger })(undefined,"metrics");
   assert.equal(snapshot.kind,"ok");
   const { rows, checkpoint } = snapshot.value;

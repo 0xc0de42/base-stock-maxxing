@@ -7,7 +7,7 @@ import { checkIndexLaunchReceipt, type LaunchEvidence } from "./launchReceipt";
 import type { Checked } from "./receiptFailure";
 import { validNonce } from "./receiptLookup";
 import { checkStrategyFill } from "./strategyReceipt";
-import { verifyStrategyWiring } from "../../../../packages/fusion-read/src/strategyWiring";
+import { verifyVaultWiring } from "../../../../packages/fusion-read/src/vaultWiring";
 import { sameAddress } from "./units";
 import type { BlockRef, TransactionStatus } from "./types";
 
@@ -135,7 +135,7 @@ export async function verifyOutcome(
         (await provider.getBlock(entry.block.number))?.hash !== entry.block.hash
       )
         return err({ code: "REVIEW_MISMATCH", message: "Missing or replaced strategy review block." });
-      await verifyStrategyWiring(provider, manifest, receipt.blockNumber);
+      await verifyVaultWiring(provider, manifest, receipt.blockNumber);
       if (entry.step === "create") {
         const [creation] = strategyFactory.decodeFunctionData("createPortfolio", tx.data);
         if (

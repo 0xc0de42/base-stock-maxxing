@@ -11,9 +11,9 @@ import {
   type RouteRequest,
   type RouteStatus,
 } from "@fusion/catalog-contracts";
-import { INDEX_FACTORY_ABI, ROUTE_TUPLE } from "../../../../packages/fusion-read/src/indexAbi";
+import { ROUTE_TUPLE } from "../../../../packages/fusion-read/src/indexAbi";
 import { encodeExecutionRoute } from "../../../../packages/fusion-read/src/executionRoutes";
-import { StrategyWiringError, verifyStrategyWiring } from "../../../../packages/fusion-read/src/strategyWiring";
+import { VaultWiringError, verifyVaultWiring } from "../../../../packages/fusion-read/src/vaultWiring";
 import type { BasePin } from "../../../../packages/fusion-read/src/baseFork";
 import type { BlockRef } from "../../../../packages/fusion-read/src/types";
 import { matchesStrategyInstance, isStrategyEndpoint } from "../../assets/indexedFork";
@@ -28,7 +28,6 @@ import type { RouteReads } from "./sweep";
 
 const policyAbi = [
   "event RouteRegistered(address indexed asset,address indexed issuer,bytes32 indexed digest,uint256 positionId)",
-  "function routePolicyVersion() view returns(uint256)",
   "function verifier() view returns(address)",
   "function routeDigest(address) view returns(bytes32)",
   "function assetKind(address) view returns(uint8)",
@@ -85,13 +84,12 @@ export async function localRouteService(
     return err("ROUTE_DEPLOYMENT_UNSUPPORTED");
   if (manifest.executionVersion === 6 && !isStrategyEndpoint(endpoint.value, config))
     return err("ROUTE_RPC_NOT_STRATEGY");
-  const { factory, executor, implementation } = manifest.contracts;
+  const { factory, executor } = manifest.contracts;
   const provider = openProvider(endpoint.value, config.ROUTE_POLL_INTERVAL_MS);
   function refuse(code: RouteStartError) {
     provider.destroy();
     return err(code);
   }
-  const registry = new Contract(factory, INDEX_FACTORY_ABI, provider);
   const routes = new Contract(executor, policyAbi, provider);
   const signer = await provider.getSigner(16);
   const node = nodeInfo.safeParse(await provider.send("anvil_nodeInfo", []));
@@ -105,7 +103,7 @@ export async function localRouteService(
   const failed = new Map<string, { until: number; status: RouteStatus }>();
   let stopped = false;
   let writes = Promise.resolve();
-  async function valid(blockTag: number) {
+  const valid = async (blockTag: number) => {
     const at = { blockTag };
     if (
       (await provider.getBlock(manifest.deploymentBlock))?.hash !== pinned?.hash ||
@@ -113,21 +111,10 @@ export async function localRouteService(
       !same(await routes.verifier(at), signer.address)
     )
       return false;
-    if (manifest.executionVersion === 6) {
-      if (!(await matchesStrategyInstance(provider, manifest.instance))) return false;
-      await verifyStrategyWiring(provider, manifest, blockTag);
-      return true;
-    }
-    return (
-      (await provider.getNetwork()).chainId === BigInt(manifest.chainId) &&
-      (await registry.issuanceModel(at)) === manifest.issuanceModel &&
-      same(await registry.executor(at), executor) &&
-      same(await registry.implementation(at), implementation) &&
-      same(await registry.settlementToken(at), manifest.settlementToken) &&
-      (await registry.executionVersion(at)) === BigInt(manifest.executionVersion) &&
-      (await routes.routePolicyVersion(at)) === 1n
-    );
-  }
+    if (manifest.executionVersion === 6 && !(await matchesStrategyInstance(provider, manifest.instance))) return false;
+    await verifyVaultWiring(provider, manifest, blockTag);
+    return true;
+  };
   // Only share the in-flight, read-only work. The provider, deployment, policy
   // and probe amount are fixed for this service. Registration remains interactive.
   const probing = new Map<string, ReturnType<typeof checkedRoute>>();
@@ -178,8 +165,7 @@ export async function localRouteService(
         return err({ status: "retry", reason: "BLOCK_REPLACED" });
       return ok({ number: current.number, hash: current.hash, timestamp: current.timestamp });
     } catch (error) {
-      if (error instanceof StrategyWiringError || isError(error, "BAD_DATA") || contractReverted(error))
-        return err(wrong);
+      if (error instanceof VaultWiringError || isError(error, "BAD_DATA") || contractReverted(error)) return err(wrong);
       return err(retry);
     }
   }

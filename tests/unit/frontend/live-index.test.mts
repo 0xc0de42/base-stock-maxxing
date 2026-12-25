@@ -121,7 +121,9 @@ test("indexed launch review requires a pinned simulation of the exact creation a
   assert.deepEqual(calls, [created.data]);
   assert.equal(created.fees?.gross, 4_900_000n);
   assert.equal(created.shares, 4_802_000n * 10n ** 12n);
-  await assert.rejects(prepare({ ...indexed, preview: undefined }), /simulation is unavailable/);
+  assert.throws(() => parseIndexDeployment({ ...indexed, preview: undefined }), /Missing deployment address/);
+  response = () => { throw new Error("connection refused"); };
+  await assert.rejects(prepare(indexed), /simulation is unavailable/);
   for (const patch of [{ target: B }, { hash: ZeroHash }, { received: 0n }, { deposit: 0n }]) {
     response = creation => abi.encodeFunctionResult("simulate", [
       patch.target ?? A, patch.hash ?? keccak256(creation), 4_900_000n, 4_802_000n * 10n ** 12n,

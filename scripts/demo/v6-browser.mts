@@ -6,7 +6,7 @@ import { isDeepStrictEqual, parseArgs } from "node:util";
 import { JsonRpcProvider } from "ethers";
 import { z } from "zod";
 import { parseIndexDeployment } from "../../packages/fusion-read/src/indexDeployment.js";
-import { verifyStrategyWiring } from "../../packages/fusion-read/src/strategyWiring.js";
+import { verifyVaultWiring } from "../../packages/fusion-read/src/vaultWiring.js";
 import { strategyPin } from "../contracts/strategy-fork.cts";
 import { hash, save } from "../contracts/strategy-journal.mts";
 import { prepareBaseAnvil } from "./base-anvil.cts";
@@ -78,7 +78,7 @@ async function main() {
       throw new Error("Expected the V6 deployment for the funded fork.");
     const block = await provider.getBlock("latest");
     if (!block?.hash) throw new Error("Missing fork head.");
-    await verifyStrategyWiring(provider, expected, block.number);
+    await verifyVaultWiring(provider, expected, block.number);
     if ((await provider.getBlock(block.number))?.hash !== block.hash) throw new Error("Fork changed during validation.");
     if (start) {
       compose(project, "build", "backend");

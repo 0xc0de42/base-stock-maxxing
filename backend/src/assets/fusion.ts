@@ -29,7 +29,7 @@ import {
   STRATEGY_FACTORY_ABI,
   STRATEGY_VAULT_ABI,
 } from "../../../packages/fusion-read/src/indexAbi";
-import { StrategyWiringError, verifyStrategyWiring } from "../../../packages/fusion-read/src/strategyWiring";
+import { VaultWiringError, verifyVaultWiring } from "../../../packages/fusion-read/src/vaultWiring";
 import { decodeExecutionRoute } from "../../../packages/fusion-read/src/executionRoutes";
 import { readVaultRoute, vaultMarketRatio } from "../../../packages/fusion-read/src/vaultRoutes";
 import type { BasePin } from "../../../packages/fusion-read/src/baseFork";
@@ -254,9 +254,9 @@ export function createFusionReader(
       // Resolve one head and one fork identity for the entire discovery snapshot.
       // Each registry still checks its own wiring and uses its own ABI and scan range.
       const results = await Promise.all(readers.map((read) => read({ block, execution, signal, phase, priority })));
-      // An unavailable primary must never turn a V6 deployment into a history-only catalog.
-      if (manifest.executionVersion === 6 && results[0].kind === "error") return results[0];
-      if (results.length === 1 && manifest.executionVersion !== 6) return results[0];
+      // An unavailable primary must never turn an indexed deployment into a history-only catalog.
+      if (indexed && results[0].kind === "error") return results[0];
+      if (results.length === 1 && !indexed) return results[0];
       if (
         results.some((result) => result.kind === "error" && result.error.code === "BLOCK_REPLACED") ||
         (await provider.getBlock(block.number))?.hash !== block.hash
@@ -369,8 +369,10 @@ function createFactoryReader(
       if (block.number < manifest.deploymentBlock) return err({ code: "RPC_INVALID_DATA" });
       const at = { blockTag: block.number };
       const factory = new Contract(manifest.contracts.factory, factoryInterface, provider);
-      if (manifest.executionVersion === 6) {
-        await verifyStrategyWiring(provider, manifest, block.number);
+      // An earlier factory takes no launches, so its preview may be out of date or no longer funded.
+      const active = manifest.contracts.factory.toLowerCase() === deploymentId;
+      if (active && manifest.issuanceModel === "clanker-vault" && manifest.routePolicyVersion === 1) {
+        await verifyVaultWiring(provider, manifest, block.number);
       } else {
         const [model, version, implementation, settlement, executor] = await Promise.all([
           factory.issuanceModel(at),
@@ -654,7 +656,7 @@ function createFactoryReader(
       const invalid =
         error instanceof TypeError ||
         error instanceof SyntaxError ||
-        error instanceof StrategyWiringError ||
+        error instanceof VaultWiringError ||
         isError(error, "BAD_DATA") ||
         isError(error, "CALL_EXCEPTION");
       return err({ code: invalid ? "RPC_INVALID_DATA" : "RPC_UNAVAILABLE" });

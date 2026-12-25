@@ -16,7 +16,7 @@ import type { BasePin } from "../../../packages/fusion-read/src/baseFork";
 import { localRpc } from "../../../packages/fusion-read/src/runtimeConfig";
 import { publicRegistry } from "./registration";
 import { approvedVaultClankerAssets } from "./approvedVaultAssets";
-import { verifyStrategyWiring } from "../../../packages/fusion-read/src/strategyWiring";
+import { verifyVaultWiring } from "../../../packages/fusion-read/src/vaultWiring";
 
 type Origin = { chainId: bigint; number: number; hash: string | null; sourceBlock?: ReturnType<typeof pinnedBlock> };
 interface ReaderOptions {
@@ -266,7 +266,7 @@ function configuredReader(
         if (!(await matchesStrategyInstance(provider, strategy.instance))) return none();
         const head = await provider.getBlock("latest");
         if (!head?.hash) return none();
-        await verifyStrategyWiring(provider, strategy, head.number);
+        await verifyVaultWiring(provider, strategy, head.number);
         if ((await provider.getBlock(head.number))?.hash !== head.hash) return none();
       }
       return some({

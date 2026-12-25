@@ -61,6 +61,13 @@
     },
     {
       "file": "aggregation.test",
+      "name": "a missing earlier registry remains partial while a mismatched V5 primary cannot publish V5 history",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "aggregation.test",
       "name": "a missing earlier registry remains partial while a mismatched V6 primary cannot publish V5 history",
       "nesting": 0,
       "skip": false,
@@ -75,6 +82,13 @@
     },
     {
       "file": "aggregation.test",
+      "name": "a vault deployment names its preview exactly when it uses the indexed route policy",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "aggregation.test",
       "name": "an exhausted valuation budget is not logged as a failure",
       "nesting": 0,
       "skip": false,
@@ -83,6 +97,13 @@
     {
       "file": "aggregation.test",
       "name": "approved Clanker identities remain selectable when the provider fails without creating a market mark or rank",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "aggregation.test",
+      "name": "both vault versions check the compiled preview, policy, factory, launch cap and both funded caps at one block",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -243,7 +264,14 @@
     },
     {
       "file": "aggregation.test",
-      "name": "V6 checks the compiled preview, policy, factory routes and both funded caps at one block",
+      "name": "V5 registry, approved Clanker identities and nested NAV use their owning factories and the indexed fork",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "aggregation.test",
+      "name": "V6 checks its allocator routes and the preview's copy of them",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1259,6 +1287,13 @@
     {
       "file": "deployment-selection.test",
       "name": "route registration refuses a deployment or fork it can't verify with a code, and closes its RPC client",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "deployment-selection.test",
+      "name": "route registration starts for a plain vault only while its launch cap, preview and funding match",
       "nesting": 0,
       "skip": false,
       "todo": false

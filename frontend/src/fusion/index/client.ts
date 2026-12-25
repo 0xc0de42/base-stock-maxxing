@@ -37,7 +37,7 @@ import {
   VAULT_EXECUTION_ABI,
   vaultMarketRatio,
 } from "../../../../packages/fusion-read/src/vaultRoutes";
-import { verifyStrategyWiring } from "../../../../packages/fusion-read/src/strategyWiring";
+import { verifyVaultWiring } from "../../../../packages/fusion-read/src/vaultWiring";
 import {
   nestedVaultFees,
   strategyFeeQuote,
@@ -275,7 +275,7 @@ export class IndexClient {
     await this.unchanged(block);
   }
   private async validateWiring(block: BlockRef): Promise<void> {
-    if (this.manifest.executionVersion === 6) return verifyStrategyWiring(this.provider, this.manifest, block.number);
+    if (this.manifest.executionVersion === 6) return verifyVaultWiring(this.provider, this.manifest, block.number);
     const f = new Contract(this.manifest.contracts.factory, INDEX_FACTORY_ABI, this.provider),
       at = { blockTag: block.number };
     const [model, version, implementation, quote, executor] = await Promise.all([

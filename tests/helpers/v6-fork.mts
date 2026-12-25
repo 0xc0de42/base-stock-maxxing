@@ -6,7 +6,7 @@ import { err, ok, type Result } from "@fusion/catalog-contracts";
 import { baseFork, type BasePin } from "../../packages/fusion-read/src/baseFork.js";
 import { INDEX_ERC20_ABI, STRATEGY_FACTORY_ABI, STRATEGY_VAULT_ABI } from "../../packages/fusion-read/src/indexAbi.js";
 import { parseIndexDeployment } from "../../packages/fusion-read/src/indexDeployment.js";
-import { verifyStrategyWiring } from "../../packages/fusion-read/src/strategyWiring.js";
+import { verifyVaultWiring } from "../../packages/fusion-read/src/vaultWiring.js";
 import { VAULT_EXECUTION_ABI } from "../../packages/fusion-read/src/vaultRoutes.js";
 import { address, hash, instanceId } from "../../scripts/contracts/strategy-journal.mts";
 import { addressValue, arrayValue, bigintValue, recordValue, stringValue } from "./assert-values.cts";
@@ -85,7 +85,7 @@ export async function preflight(rpc: JsonRpcProvider, app: JsonRpcProvider, pin:
   }
 
   const start = await head();
-  await verifyStrategyWiring(rpc, manifest, start.number);
+  await verifyVaultWiring(rpc, manifest, start.number);
   assert.equal(await rpc.getCode(contracts.factory, deployment.number - 1), "0x");
   assert.equal(await rpc.getCode(contracts.factory, deployment.number), await rpc.getCode(contracts.factory, start.number));
   const [creator, buyer] = arrayValue(await rpc.send("eth_accounts", [])).slice(0, 2).map(addressValue);

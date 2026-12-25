@@ -117,6 +117,8 @@ normalized observations, scope and source health, independently of view queries.
 
 The deposit reader validates factory model/version/wiring and every admitted
 vault, reads supply and backing at a single block number, then confirms its hash.
+For the active factory with the indexed route policy, the wiring includes the
+launch cap, the route verifier, and the preview's code, factory and funding.
 It incrementally enumerates up to 64 log windows of up to 2,000 blocks per pass
 and retains all canonical registrations. The [registry scanner](SOURCE-REFRESH.md#bounds-and-canonicality)
 persists verified windows when the indexed catalog is enabled. Unscanned ranges

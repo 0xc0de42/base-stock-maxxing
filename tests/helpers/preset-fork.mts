@@ -5,7 +5,7 @@ import { z } from "zod";
 import { parseBasePin } from "../../packages/fusion-read/src/baseFork.js";
 import { INDEX_ERC20_ABI, ROUTE_TUPLE, STRATEGY_FACTORY_ABI } from "../../packages/fusion-read/src/indexAbi.js";
 import { parseIndexDeployment, type StrategyDeployment } from "../../packages/fusion-read/src/indexDeployment.js";
-import { verifyStrategyWiring } from "../../packages/fusion-read/src/strategyWiring.js";
+import { verifyVaultWiring } from "../../packages/fusion-read/src/vaultWiring.js";
 import { address, hash, instanceId } from "../../scripts/contracts/strategy-journal.mts";
 import { addressValue, arrayValue, bigintValue, recordValue, stringValue } from "./assert-values.cts";
 import { cap } from "./v6-fork.mts";
@@ -73,7 +73,7 @@ export async function presetFork(rpc: JsonRpcProvider, app: JsonRpcProvider, tok
     return canonical("latest");
   };
   const start = await head();
-  await verifyStrategyWiring(rpc, manifest, start.number);
+  await verifyVaultWiring(rpc, manifest, start.number);
   const factory = new Contract(contracts.factory, STRATEGY_FACTORY_ABI, rpc);
   const cash = new Contract(manifest.settlementToken, INDEX_ERC20_ABI, rpc);
   const executor = new Contract(contracts.executor, [

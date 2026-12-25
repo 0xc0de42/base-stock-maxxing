@@ -10,10 +10,15 @@ import { ALLOCATOR_ABI, INDEX_ERC20_ABI, STRATEGY_VAULT_ABI } from "../../../../
 import { parseIndexDeployment } from "../../../../packages/fusion-read/src/indexDeployment.ts";
 import { testDouble } from "../../../helpers/test-double.cts";
 
-// The test-only preview is not in contracts/dist. Compile in memory on clean checkouts.
-function previewCode(): string {
+type Version = 5 | 6;
+const previews = { 5: "LocalVaultPreview", 6: "LocalStrategyVaultPreview" };
+const runtimes = new Map<Version, string>();
+// The test-only previews are not in contracts/dist. Compile in memory on clean checkouts.
+function previewCode(version: Version): string {
+  const compiled = runtimes.get(version);
+  if (compiled) return compiled;
   const root = new URL("../../../../contracts/", import.meta.url);
-  const file = "contracts/test/LocalStrategyVaultPreview.sol", name = "LocalStrategyVaultPreview";
+  const name = previews[version], file = `contracts/test/${name}.sol`;
   const read = (path: string) => readFileSync(new URL(path, root), "utf8");
   const solc = createRequire(new URL("package.json", root))("solc");
   const input = { language: "Solidity", sources: { [file]: { content: read(file) } },
@@ -23,11 +28,12 @@ function previewCode(): string {
     import: (path: string) => ({ contents: read(path.startsWith("@") ? "node_modules/" + path : path) }),
   }));
   const contract = z.object({ evm: z.object({ deployedBytecode: z.object({ object: z.string().regex(/^[a-f0-9]+$/) }) }) });
-  return "0x" + z.object({ contracts: z.object({ [file]: z.object({ [name]: contract }) }) })
+  const runtime = "0x" + z.object({ contracts: z.object({ [file]: z.object({ [name]: contract }) }) })
     .parse(output).contracts[file][name].evm.deployedBytecode.object;
+  runtimes.set(version, runtime);
+  return runtime;
 }
 
-let runtime: string | undefined;
 const factoryAbi = new Interface(artifact.abi);
 const shareAbi = new Interface(STRATEGY_VAULT_ABI);
 const executionAbi = new Interface([
@@ -44,7 +50,8 @@ const previewAbi = new Interface([
 const tokenAbi = new Interface([...INDEX_ERC20_ABI, "function isLaunchToken(address) view returns(bool)"]);
 const poolAbi = new Interface(["function slot0() view returns(uint160)", "function liquidity() view returns(uint128)"]);
 
-export function strategyFixture() {
+/** An indexed deployment with an earlier version 5 factory, a leaf basket and a nested one, all read at one head. */
+export function vaultFixture(version: Version = 6) {
   const account = (i: number) => toBeHex(i, 20);
   const [factory, implementation, executor, preview, funder, verifier, child, parent, stock, pool, clanker, oldFactory, oldShare] =
     Array.from({ length: 13 }, (_, i) => account(100 + i));
@@ -55,15 +62,15 @@ export function strategyFixture() {
   const routeConfigHash = keccak256(AbiCoder.defaultAbiCoder().encode(["address", ...output.outputs], [settlementToken, routes]));
   const deploymentBlock = basePin.blockNumber + 1, head = deploymentBlock + 3;
   const base = { schemaVersion: 1, issuanceModel: "clanker-vault", chainId: 31337, deploymentBlock, settlementToken };
-  const manifest = parseIndexDeployment({ ...base, executionVersion: 6, routePolicyVersion: 1, preview,
-    contracts: { factory, implementation, executor }, routeConfigHash, assets: [{ address: clanker }],
+  const manifest = parseIndexDeployment({ ...base, executionVersion: version, routePolicyVersion: 1, preview,
+    contracts: { factory, implementation, executor }, assets: [{ address: clanker }], ...(version === 6 && { routeConfigHash }),
     previousVaultDeployment: { ...base, executionVersion: 5, contracts: { factory: oldFactory, implementation, executor } },
   });
-  assert.equal(manifest.executionVersion, 6);
+  assert(manifest.executionVersion !== 2 && manifest.routePolicyVersion === 1);
   const nativeFactory = BASE_CLANKER_DEPLOYMENTS.find(entry => entry.version === "v5")?.factory;
   const state = {
-    code: runtime ??= previewCode(), factoryVersion: 6n, priorVersion: 5n, previewVersion: 6n, policy: 1n,
-    previewFactory: factory, previewHash: routeConfigHash, balance: 10_000_000n, allowance: 10_000_000n,
+    code: previewCode(version), factoryVersion: BigInt(version), priorVersion: 5n, previewVersion: 6n, policy: 1n,
+    implementation, executor, launchCap: 5_000_000n, verifier, funder, previewFactory: factory, previewHash: routeConfigHash, balance: 10_000_000n, allowance: 10_000_000n,
     funded: true, received: 1n, probes: 0, liquidity: 10n, routes, pin: basePin.blockHash, instance: toBeHex(600, 32), chainId: 31337n,
     headHash: toBeHex(head, 32), clankerKind: 2n,
   };
@@ -114,11 +121,11 @@ export function strategyFixture() {
       }
       const values: Record<string, unknown> = {
         allocator: account(200), funded: state.funded, closed: false, vault: child, settlement: settlementToken,
-        issuanceModel: "clanker-vault", settlementToken, implementation, executor, MAX_LAUNCH_USDC: 5_000_000n,
+        issuanceModel: "clanker-vault", settlementToken, implementation: state.implementation, executor: state.executor, MAX_LAUNCH_USDC: state.launchCap,
         executionVersion: target === preview ? state.previewVersion : target === factory ? state.factoryVersion : state.priorVersion,
-        routePolicyVersion: state.policy, verifier, routeConfig: state.routes, routeConfigHash: state.previewHash,
+        routePolicyVersion: state.policy, verifier: state.verifier, routeConfig: state.routes, routeConfigHash: state.previewHash,
         factory: target === preview ? state.previewFactory : target === oldShare ? oldFactory : factory,
-        funder, balanceOf: state.balance, allowance: state.allowance, nativeFactory, isLaunchToken: arg === clanker,
+        funder: state.funder, balanceOf: state.balance, allowance: state.allowance, nativeFactory, isLaunchToken: arg === clanker,
         assetKind: arg === clanker ? state.clankerKind : arg === stock ? 1n : 0n, stockPool: pool, liquidity: state.liquidity, slot0: 1n << 96n,
         isVault: target === oldFactory ? arg === oldShare : arg === child || arg === parent, vaultOf: arg,
         creator: funder, name: "Portfolio", symbol: target === child ? "LEAF" : target === oldShare ? "FIVE" : "MIX",

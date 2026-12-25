@@ -3,7 +3,7 @@ import { assetRowSchema, none, type AssetRow, type ExecutionContext } from "@fus
 import { localV3Markets, localV4Markets } from "../../../packages/catalog-domain/src/local-clanker-markets";
 import { BASE_CLANKER_DEPLOYMENTS } from "../../../packages/catalog-domain/src/clanker-deployments";
 import { INDEX_ERC20_ABI, INDEX_FACTORY_ABI } from "../../../packages/fusion-read/src/indexAbi";
-import { verifyStrategyWiring } from "../../../packages/fusion-read/src/strategyWiring";
+import { verifyVaultWiring } from "../../../packages/fusion-read/src/vaultWiring";
 import type { DepositDeployment } from "./deployment";
 import { missing } from "./normalize";
 import { ANVIL_CHAIN_ID, BASE_CHAIN_ID } from "../config/constants";
@@ -35,9 +35,9 @@ export function approvedVaultClankerAssets(
     const at = { blockTag: head.number };
     const factory = new Contract(contracts.factory, INDEX_FACTORY_ABI, provider);
     const router = new Contract(contracts.executor, routerAbi, provider);
-    if (manifest.executionVersion === 6) {
+    if (manifest.routePolicyVersion === 1) {
       if (execution.kind !== "fork" || execution.chainId !== manifest.chainId) return [];
-      await verifyStrategyWiring(provider, manifest, head.number);
+      await verifyVaultWiring(provider, manifest, head.number);
     } else {
       const [model, version, executor, settlement] = await Promise.all([
         factory.issuanceModel(at),

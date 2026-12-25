@@ -4,10 +4,10 @@ import { Interface, id, keccak256, toBeHex } from "ethers";
 import { journalScope, readEntries, saveEntry, type Entry } from "../../../frontend/src/fusion/live/journal.ts";
 import { recoverTransactions } from "../../../frontend/src/fusion/live/recovery.ts";
 import { testDouble } from "../../helpers/test-double.cts";
-import { strategyFixture } from "../catalog/fixtures/strategy.mts";
+import { vaultFixture } from "../catalog/fixtures/vault.mts";
 
 test("an immediately mined V6 approval keeps its actual nonce to recover an identical replacement after a reorg", async () => {
-  const reader = strategyFixture();
+  const reader = vaultFixture();
   const { provider, manifest, head, state } = reader;
   const account = toBeHex(200, 20), target = manifest.settlementToken, spender = manifest.contracts.factory;
   const token = new Interface(["function approve(address,uint256)",
