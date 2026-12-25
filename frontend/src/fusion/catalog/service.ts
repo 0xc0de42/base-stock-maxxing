@@ -1,6 +1,12 @@
-import { RUNTIME_UPSTREAM_TIMEOUT_MS } from "../../config/constants";
+import { RUNTIME_UPSTREAM_MAX_BYTES, RUNTIME_UPSTREAM_TIMEOUT_MS } from "../../config/constants";
 import { frontendEnv, type FrontendEnvSource } from "../../config/env";
-import { decodeRuntime } from "../../../../packages/fusion-read/src/publicRuntime";
+import { decodeRuntime, type PublicRuntime } from "../../../../packages/fusion-read/src/publicRuntime";
+import {
+  createHttpClient,
+  type HttpClient,
+  type HttpError,
+  type ReplySchema,
+} from "../../../../packages/http/src/client";
 
 const refused = () => Response.json({ code: "INVALID_SERVICE_CONFIG" }, { status: 503 });
 
@@ -28,12 +34,41 @@ export async function serviceFetch(
   return fetcher(url, { ...options, headers, redirect: "error", credentials: "omit", cache: "no-store" });
 }
 
-export async function remoteRuntime(settings: FrontendEnvSource) {
-  const options = { signal: AbortSignal.timeout(RUNTIME_UPSTREAM_TIMEOUT_MS) };
-  const response = await serviceFetch(fetch, "/api/v1/runtime", options, settings);
-  if (!response.ok) throw new Error("Runtime unavailable");
-  const { readJson } = await import("./load-proxy.js");
-  const result = decodeRuntime(await readJson(response, 1_000_000));
-  if (result.kind === "error") throw new Error("Invalid runtime");
-  return result.value;
+/** The HTTP client for the backend service. It sends every request through `serviceFetch`. */
+export function serviceClient(fetcher: typeof fetch, settings: FrontendEnvSource = frontendEnv): HttpClient {
+  return createHttpClient({ fetcher: (url, options) => serviceFetch(fetcher, url, options, settings) });
+}
+
+const runtimeSchema: ReplySchema<PublicRuntime> = {
+  safeParse(value) {
+    const runtime = decodeRuntime(value);
+    return runtime.kind === "ok"
+      ? { success: true, data: runtime.value }
+      : { success: false, error: new Error("Invalid runtime") };
+  },
+};
+
+/** What to throw when the runtime can't be read. `/api/config` answers with the message. */
+function runtimeFailure(error: HttpError): unknown {
+  switch (error.code) {
+    case "NETWORK":
+    case "INVALID_BODY":
+      return error.cause;
+    case "TIMEOUT":
+      return new Error("The operation was aborted due to timeout");
+    case "BODY_TOO_LARGE":
+      return new Error("Body limit exceeded");
+    case "STATUS":
+    case "CANCELLED":
+      return new Error("Runtime unavailable");
+  }
+}
+
+export async function remoteRuntime(settings: FrontendEnvSource): Promise<PublicRuntime> {
+  const runtime = await serviceClient(fetch, settings).read(
+    { url: "/api/v1/runtime", timeoutMs: RUNTIME_UPSTREAM_TIMEOUT_MS, maxBytes: RUNTIME_UPSTREAM_MAX_BYTES },
+    runtimeSchema,
+  );
+  if (runtime.kind === "error") throw runtimeFailure(runtime.error);
+  return runtime.value;
 }

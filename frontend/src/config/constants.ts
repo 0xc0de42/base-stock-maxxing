@@ -18,6 +18,18 @@ export const IDENTITY_UPSTREAM_TIMEOUT_MS = 25_000;
 /** The proof that an approval was removed. The page waits `STAGE_REPAIR_TIMEOUT_MS`, one second longer. */
 export const APPROVAL_PROOF_UPSTREAM_TIMEOUT_MS = 14_000;
 
+// Server routes: the largest body a route reads, from the browser and from the service behind it
+/** A query of the asset lists, or a request about nested indexes. */
+export const CATALOG_REQUEST_MAX_BYTES = 16_384;
+/** A route check, which names three addresses, and the answer to it. */
+export const ROUTE_CHECK_UPSTREAM_MAX_BYTES = 1_024;
+/** Asset lists, and nested indexes with their simulation. */
+export const ASSET_UPSTREAM_MAX_BYTES = 8_000_000;
+/** The older catalog and the health check. */
+export const CATALOG_UPSTREAM_MAX_BYTES = 2_000_000;
+/** The deployment that the catalog server runs with. */
+export const RUNTIME_UPSTREAM_MAX_BYTES = 1_000_000;
+
 // Page requests: how long the browser waits. The first three outlast `CATALOG_UPSTREAM_TIMEOUT_MS`, so that the
 // route's own answer arrives before the page gives up.
 /** Asset data from `/api/v1/load`. */

@@ -45,6 +45,7 @@
     "public-config.test",
     "public-env.test",
     "saved-settings.test",
+    "service-routes.test",
     "startup.test",
     "storage.test",
     "uncaught.test",
@@ -1890,6 +1891,139 @@
     {
       "file": "saved-settings.test",
       "name": "quick buy: saved settings are used as they are, and a missing one gets its default",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "service-routes.test",
+      "name": "a health reply that is not UTF-8 is refused instead of repaired",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "service-routes.test",
+      "name": "asset lists: a request the route can't read is refused and nothing is sent",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "service-routes.test",
+      "name": "asset lists: every failure of the service gets the route's own answer",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "service-routes.test",
+      "name": "asset lists: the route asks the service once, without the browser's credentials, uncached and for at most 45 seconds",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "service-routes.test",
+      "name": "assets: every failure of the service gets the route's own answer",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "service-routes.test",
+      "name": "assets: the route asks the service once, without the browser's credentials, uncached and for at most 45 seconds",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "service-routes.test",
+      "name": "health: every failure of the service gets the route's own answer",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "service-routes.test",
+      "name": "health: the route asks the service once, without the browser's credentials, uncached and for at most 45 seconds",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "service-routes.test",
+      "name": "nested catalog: a request the route can't read is refused and nothing is sent",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "service-routes.test",
+      "name": "nested catalog: every failure of the service gets the route's own answer",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "service-routes.test",
+      "name": "nested catalog: the route asks the service once, without the browser's credentials, uncached and for at most 45 seconds",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "service-routes.test",
+      "name": "route check: a request the route can't read is refused and nothing is sent",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "service-routes.test",
+      "name": "route check: every failure of the service gets the route's own answer",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "service-routes.test",
+      "name": "route check: the route asks the service once, without the browser's credentials, uncached and for at most 45 seconds",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "service-routes.test",
+      "name": "simulation: a request the route can't read is refused and nothing is sent",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "service-routes.test",
+      "name": "simulation: every failure of the service gets the route's own answer",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "service-routes.test",
+      "name": "simulation: the route asks the service once, without the browser's credentials, uncached and for at most 45 seconds",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "service-routes.test",
+      "name": "the configuration names why the runtime can't be read, and waits 25 seconds for it",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "service-routes.test",
+      "name": "the nested catalog passes on an expired page without reading the rest of the reply",
       "nesting": 0,
       "skip": false,
       "todo": false

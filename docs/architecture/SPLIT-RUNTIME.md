@@ -52,7 +52,9 @@ When a page or a route throws, Next.js answers the request itself and the server
 | `BODY_TOO_LARGE` | The reply is over the size limit, and the rest was not read |
 | `INVALID_BODY` | The reply is not JSON or doesn't match the schema |
 
-Each caller turns these into its own codes. The page's requests for asset lists, the nested catalog, simulations and route checks use this client. The other requests of the page and those of the server routes don't yet.
+Each caller turns these into its own codes. The page's requests for asset lists, the nested catalog, simulations and route checks use this client. The other requests of the page don't yet.
+
+On the server, `serviceClient` in [`service.ts`](../../frontend/src/fusion/catalog/service.ts) is the same client for the backend service. It sends through `serviceFetch`, which adds the address and the service token. The routes under `/api/v1` for asset lists, assets, health, nested indexes and route checks use it, and so does the read of the runtime. They read what the browser sent with `readRequestJson` in [`requestBody.ts`](../../frontend/src/net/requestBody.ts), which has a size limit too. Any failure of the service gets the route's own answer, for example 503 `ASSETS_UNAVAILABLE`. The routes for identities, the approval check and `/api/rpc` don't use the client yet.
 
 ## When part of the page fails
 

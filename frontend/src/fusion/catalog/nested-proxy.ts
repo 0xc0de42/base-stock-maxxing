@@ -1,13 +1,18 @@
-import { CATALOG_UPSTREAM_TIMEOUT_MS } from "../../config/constants";
+import {
+  ASSET_UPSTREAM_MAX_BYTES,
+  CATALOG_REQUEST_MAX_BYTES,
+  CATALOG_UPSTREAM_TIMEOUT_MS,
+} from "../../config/constants";
 import { frontendEnv, type FrontendEnvSource } from "../../config/env";
-import { serviceFetch } from "./service";
+import { readRequestJson } from "../../net/requestBody";
+import type { HttpRequest } from "../../../../packages/http/src/client";
+import { serviceClient } from "./service";
 import {
   nestedActionSchema,
   nestedCatalogRequestSchema,
   nestedCatalogResponseSchema,
   decodeNestedResult,
 } from "@fusion/catalog-contracts";
-import { readJson } from "./load-proxy";
 
 function reply(body: unknown, status: number) {
   return Response.json(body, { status, headers: { "cache-control": "no-store" } });
@@ -28,34 +33,37 @@ export async function proxyNested(
     request.headers.get("sec-fetch-site") === "cross-site"
   )
     return invalid();
-  let input: unknown;
-  try {
-    input = await readJson(request, 16_384);
-  } catch {
-    return invalid();
-  }
+  const input = await readRequestJson(request, CATALOG_REQUEST_MAX_BYTES);
+  if (input.kind === "error") return invalid();
   const schema = operation === "simulate" ? nestedActionSchema : nestedCatalogRequestSchema;
-  const parsed = schema.safeParse(input);
+  const parsed = schema.safeParse(input.value);
   if (!parsed.success) return invalid();
-  try {
-    const options: RequestInit = {
-      method: "POST",
-      body: JSON.stringify(parsed.data),
-      headers: { "content-type": "application/json" },
-      credentials: "omit",
-      redirect: "error",
-      cache: "no-store",
-      signal: AbortSignal.any([request.signal, AbortSignal.timeout(CATALOG_UPSTREAM_TIMEOUT_MS)]),
-    };
-    const upstream = await serviceFetch(fetcher, "/api/v1/nested/" + operation, options, settings);
-    if (operation === "catalog" && upstream.status === 409) return reply({ code: "STALE_CURSOR" }, 409);
-    if (!upstream.ok) return unavailable();
-    const result = await readJson(upstream, 8_000_000);
-    if ("sender" in parsed.data) return reply(decodeNestedResult(parsed.data, result), 200);
-    const decoded = nestedCatalogResponseSchema.safeParse(result);
-    if (!decoded.success || JSON.stringify(decoded.data.request) !== JSON.stringify(parsed.data)) return unavailable();
-    return reply(decoded.data, 200);
-  } catch {
-    return unavailable();
+  const http = serviceClient(fetcher, settings);
+  const upstream: HttpRequest = {
+    url: "/api/v1/nested/" + operation,
+    method: "POST",
+    body: JSON.stringify(parsed.data),
+    headers: { "content-type": "application/json" },
+    credentials: "omit",
+    redirect: "error",
+    cache: "no-store",
+    timeoutMs: CATALOG_UPSTREAM_TIMEOUT_MS,
+    maxBytes: ASSET_UPSTREAM_MAX_BYTES,
+    signal: request.signal,
+  };
+  if ("sender" in parsed.data) {
+    const action = parsed.data;
+    // A reply that doesn't belong to the action becomes the simulation's own error, so every JSON value is accepted.
+    const simulation = await http.read(upstream, {
+      safeParse: (value) => ({ success: true, data: decodeNestedResult(action, value) }),
+    });
+    return simulation.kind === "ok" ? reply(simulation.value, 200) : unavailable();
   }
+  const page = await http.read(upstream, nestedCatalogResponseSchema);
+  if (page.kind === "error") {
+    const expired = page.error.code === "STATUS" && page.error.status === 409;
+    return expired ? reply({ code: "STALE_CURSOR" }, 409) : unavailable();
+  }
+  if (JSON.stringify(page.value.request) !== JSON.stringify(parsed.data)) return unavailable();
+  return reply(page.value, 200);
 }
