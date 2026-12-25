@@ -1324,6 +1324,13 @@
     },
     {
       "file": "live-index-sizing.test",
+      "name": "an incomplete V6 fee review is refused with a code, and neither a launch nor a buy with one is saved or signed",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index-sizing.test",
       "name": "creation cannot loosen the cap or reduce the allowance to fit the basket",
       "nesting": 0,
       "skip": false,

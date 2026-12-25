@@ -96,7 +96,7 @@ function typedRoute(route: IndexRoute): ExecutionRoute {
     throw new Error("Route is not supported by the legacy index executor.");
   return route;
 }
-/** The quote methods still reject with a message. A refused input stops them here, before they go on. */
+/** The client's methods still reject with a message. A refused input or review stops them here, before they go on. */
 export function acceptedInput<T>(input: Result<T, InputFailure<string>>): T {
   if (input.kind === "error") throw new Error(input.error.message);
   return input.value;
@@ -510,17 +510,19 @@ export class IndexClient {
       v = this.vault(address),
       at = { blockTag: block.number };
     if (this.manifest.executionVersion === 6)
-      return previewStrategyFees(
-        this.provider,
-        this.manifest,
-        address,
-        v,
-        block.number,
-        gross,
-        deposit,
-        shares,
-        !deposit && shares === supply,
-        config,
+      return acceptedInput(
+        await previewStrategyFees(
+          this.provider,
+          this.manifest,
+          address,
+          v,
+          block.number,
+          gross,
+          deposit,
+          shares,
+          !deposit && shares === supply,
+          config,
+        ),
       );
     const fee = deposit ? await v.previewFee(gross, true, at) : await v.previewExitFee(gross, shares, at);
     return {
@@ -1344,7 +1346,7 @@ export class IndexClient {
       const args = this.creationInterface.decodeFunctionData("createPortfolio", q.data);
       const [config] = args;
       if (strategy) {
-        const review = strategyReview(q);
+        const review = acceptedInput(strategyReview(q));
         if (
           !q.intentId ||
           config.fees.accumulationBps !== BigInt(review.weights[0]) ||
@@ -1443,7 +1445,7 @@ export class IndexClient {
         call: tx,
         block: ready?.block ?? base.block,
         intentId: q.intentId,
-        ...(strategy && { strategy: strategyReview(q) }),
+        ...(strategy && { strategy: acceptedInput(strategyReview(q)) }),
         ...(q.predictedVault && { launch: { vault: q.predictedVault, share: q.predictedVault } }),
       },
       signer,
@@ -1477,7 +1479,7 @@ export class IndexClient {
       account: q.binding.account,
       expiresAt: Number(q.binding.deadline),
       review: q.fingerprint,
-      ...(strategy && { strategy: strategyReview(q) }),
+      ...(strategy && { strategy: acceptedInput(strategyReview(q)) }),
     };
     let minimumBlock = q.binding.block.number;
     if (q.spender) {
