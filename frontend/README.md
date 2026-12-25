@@ -99,6 +99,8 @@ npm run test:native-chain
 npm run build
 ```
 
+From the repository root, `npm run format:check:frontend` checks the formatting with Prettier and `frontend/.prettierrc.json`.
+
 The chain runners use only local test contracts, including explicit native fixtures. They do not establish production native launch access, liquidity or funding. The root `npm run validate` runs the contract suite, frontend checks and production build together.
 
 Optional live browser check, after the production build:

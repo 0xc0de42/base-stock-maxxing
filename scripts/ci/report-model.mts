@@ -46,6 +46,7 @@ export const CHECKS: readonly CheckDefinition[] = [
   job("be", "infrastructure", "Terraform validation"),
   job("be", "deployment-access", "Vercel and Base archive access", masterOnly),
   suite("fe", "frontend", "frontend:typecheck", "Frontend type check"),
+  suite("fe", "frontend", "format:check:frontend", "Frontend format check"),
   suite("fe", "frontend", "frontend:test", "Frontend unit tests"),
   suite("fe", "integration", "frontend:test:chain", "Frontend local-chain integration"),
   suite("fe", "integration", "frontend:test:native-chain", "Frontend native-chain integration"),

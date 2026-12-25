@@ -45,21 +45,21 @@ test("a failed or missing check fails the report instead of reading as passed", 
 });
 
 test("checks of jobs skipped by change selection read as skipped and do not fail the report", () => {
-  const { "frontend:typecheck": _, "frontend:test": __, "frontend:build": ___, ...withoutFrontend } = passedSuites;
+  const { "frontend:typecheck": _, "format:check:frontend": _f, "frontend:test": __, "frontend:build": ___, ...withoutFrontend } = passedSuites;
   const { hydration: _h, ...withoutHydration } = passedSteps;
   const inputs: ReportInputs = { ...pr, previewUrl: none(), suites: withoutFrontend, steps: withoutHydration,
     jobs: { ...prJobs, frontend: "skipped", preview: "skipped" } };
   const results = checkResults(inputs);
   assert.deepEqual(results.filter(result => result.status === "skipped").map(result => result.label), [
-    "Frontend type check", "Frontend unit tests", "Frontend production build", "Browser hydration (Chromium, Firefox)",
+    "Frontend type check", "Frontend format check", "Frontend unit tests", "Frontend production build", "Browser hydration (Chromium, Firefox)",
     "Fixture preview (desktop and mobile)",
   ]);
   const body = renderReport(inputs);
-  assert.match(body, /^## ✅ Fusion CI: 22 of 22 checks passed, 5 skipped$/m);
+  assert.match(body, /^## ✅ Fusion CI: 22 of 22 checks passed, 6 skipped$/m);
   assert.match(body, /⏭️ Frontend type check/);
   // A job that ran but left a suite unrecorded is still a failure, not a skip.
   const { "test:catalog": _c, ...withoutCatalog } = withoutFrontend;
-  assert.match(renderReport({ ...inputs, suites: withoutCatalog }), /^## ❌ Fusion CI: 21 of 22 checks passed, 5 skipped$/m);
+  assert.match(renderReport({ ...inputs, suites: withoutCatalog }), /^## ❌ Fusion CI: 21 of 22 checks passed, 6 skipped$/m);
 });
 
 test("a selected job skipped after a failed dependency reads as not run, not as an intended skip", () => {
