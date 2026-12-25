@@ -1,4 +1,5 @@
 import { SUPPORTED_CHAIN_IDS } from "../../config/constants";
+import { logger } from "../../config/logger";
 import type { Address, BlockRef, ExecutionRoute, UnsignedCall } from "./types";
 export { checkIndexLaunchReceipt } from "./indexReceipt";
 import { decodeExecutionRoute, parseExecutionRoute } from "./executionRoutes";
@@ -33,7 +34,7 @@ export function publishLaunchEvidence(event: LaunchEvent): void {
     try {
       listener(structuredClone(event));
     } catch (error) {
-      console.error("Launch subscriber failed", error);
+      logger.error("launch.subscriber.failed", { error });
     }
   }
 }

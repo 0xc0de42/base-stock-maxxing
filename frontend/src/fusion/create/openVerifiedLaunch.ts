@@ -1,3 +1,4 @@
+import { logger } from "../../config/logger";
 import type { LaunchEvidence } from "../live/launchReceipt";
 import type { Ctx } from "../shell/context";
 
@@ -19,6 +20,6 @@ export function openVerifiedLaunch(
   )
     return false;
   host.open(evidence.share, { chainId: evidence.chainId, address: evidence.share });
-  void host.refresh().catch((error) => console.warn("Launch refresh deferred.", error));
+  void host.refresh().catch((error) => logger.warn("launch.refresh.deferred", { error }));
   return true;
 }

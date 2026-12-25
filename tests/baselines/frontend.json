@@ -49,6 +49,7 @@
     "live-v4-basket-quote.test",
     "live-valuation.test",
     "local-approval-repair.test",
+    "logger.test",
     "metadata-upload.test",
     "navigation.test",
     "nested-interface.test",
@@ -56,6 +57,7 @@
     "public-config.test",
     "public-env.test",
     "ranked-assets.test",
+    "startup.test",
     "v6-concurrency.test",
     "v6-receipt-nonce.test",
     "vault-fees.test"
@@ -638,6 +640,13 @@
     {
       "file": "frontend-env.test",
       "name": "the local app's service requests go to the catalog as they are",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "frontend-env.test",
+      "name": "the log level is an optional setting of both deployments, with four values",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -2267,6 +2276,48 @@
       "todo": false
     },
     {
+      "file": "logger.test",
+      "name": "a log line goes to the console at the same level",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "logger.test",
+      "name": "logging an unusual value never throws",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "logger.test",
+      "name": "the frontend logger describes an error and a wallet's plain rejection",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "logger.test",
+      "name": "the frontend logger leaves out events below its level, and starts at info",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "logger.test",
+      "name": "the frontend logger never logs an address or a signature",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "logger.test",
+      "name": "the frontend logger writes one JSON line per event at its own level",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
       "file": "metadata-upload.test",
       "name": "a metadata upload sends nothing without a token, valid settings, the app's origin and the account's signature",
       "nesting": 0,
@@ -2430,6 +2481,34 @@
     {
       "file": "ranked-assets.test",
       "name": "the ranked mint reads Clanker's order from the backend and keeps the requested count",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "startup.test",
+      "name": "a server without settings starts and names the first missing one",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "startup.test",
+      "name": "accepted settings are only reported at debug",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "startup.test",
+      "name": "refused settings are reported once at start, with the code and field but not the value",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "startup.test",
+      "name": "the server logs from LOG_LEVEL up",
       "nesting": 0,
       "skip": false,
       "todo": false

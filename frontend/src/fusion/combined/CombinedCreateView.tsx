@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Check, ExternalLink, RefreshCw, Rocket, Wallet } from "lucide-react";
 import { none, some } from "@fusion/catalog-contracts";
+import { logger } from "../../config/logger";
 import type { AssetDeploymentScope } from "../assets/views";
 import { assetDeployment } from "../assetTable/deployment";
 import { type Address, type AssetInfo, low } from "../core";
@@ -144,7 +145,7 @@ function CombinedFlow({
       /* Storage is optional. */
     }
     ctx.open(launch.portfolio, { chainId: launch.chainId, address: launch.portfolio });
-    void ctx.refresh().catch((error) => console.warn("Launch refresh deferred.", error));
+    void ctx.refresh().catch((error) => logger.warn("launch.refresh.deferred", { error }));
   };
 
   const toggle = (asset: AssetInfo) => {

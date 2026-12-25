@@ -2,6 +2,7 @@
 import { assertNever, err, none, some, type Option } from "@fusion/catalog-contracts";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BASE_CHAIN_ID } from "../../config/constants";
+import { logger } from "../../config/logger";
 import { type Address, type Backend, same, type Snapshot } from "../core";
 import type { HostReadError, HostReadResult, TokenSnapshotIdentity } from "../live/hostReads";
 import type { LiveMarket, LiveSnapshot } from "../live/types";
@@ -73,7 +74,7 @@ export function useTokenDetail(
       const live = result.value.live;
       const market = live?.markets.length === 1 ? live.markets[0] : undefined;
       if (!live || !market || !same(market.token.address, target.address)) {
-        console.error("Fusion detail read returned a different market");
+        logger.error("detail.read.failed", { code: "DIFFERENT_MARKET" });
         fail({ code: "READ_FAILED", message: "The market could not be verified." });
         return;
       }
@@ -81,7 +82,7 @@ export function useTokenDetail(
     } catch (defect) {
       // Adapters translate expected failures into results; a throw here is a defect. Surface it, don't hang.
       if (!isCurrent()) return;
-      console.error("Fusion detail read defect", defect);
+      logger.error("detail.read.defect", { error: defect });
       fail({ code: "READ_FAILED", message: "The market could not be verified." });
     } finally {
       if (scope.controller === controller) scope.controller = undefined;

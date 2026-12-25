@@ -1,5 +1,6 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { logger } from "../../config/logger";
 import type { Address, Backend, Snapshot } from "../core";
 import { subscribeLaunchEvidence, type LaunchEvidence } from "../live/launchReceipt";
 import { reconcileAssetLaunch } from "../assets/useAssetData";
@@ -44,7 +45,7 @@ export function useShellSnapshot(backend: Backend, account: Address | undefined,
       }));
     try {
       if (!backend.loadShell) {
-        console.error("Fusion shell read failed", "UNSUPPORTED");
+        logger.error("shell.read.failed", { code: "UNSUPPORTED" });
         fail();
         return;
       }
@@ -66,13 +67,13 @@ export function useShellSnapshot(backend: Backend, account: Address | undefined,
         refreshScope.launch = undefined;
         setState({ scope: refreshScope, snap: result.value, loadError: false });
       } else if (result.error.code !== "CANCELLED") {
-        console.error("Fusion shell read failed", result.error.code);
+        logger.error("shell.read.failed", { code: result.error.code });
         fail();
       }
     } catch (defect) {
       // Adapters translate expected failures into results; a throw here is a defect. Surface it, don't hang.
       if (!isCurrent()) return;
-      console.error("Fusion shell read defect", defect);
+      logger.error("shell.read.defect", { error: defect });
       fail();
     } finally {
       if (refreshScope.controller === controller) refreshScope.controller = undefined;

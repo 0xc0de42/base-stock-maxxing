@@ -37,6 +37,19 @@ test("a refused server setting is named without its value", () => {
     assert.deepEqual(loadFrontendEnv(input), refused("INVALID_SETTING", "ENVIRONMENT"));
 });
 
+test("the log level is an optional setting of both deployments, with four values", () => {
+  for (const environment of [localEnvironment, splitEnvironment]) {
+    const unset = loadFrontendEnv(environment);
+    assert(unset.kind === "ok" && !("LOG_LEVEL" in unset.value));
+    for (const LOG_LEVEL of ["debug", "info", "warn", "error"] as const) {
+      const loaded = loadFrontendEnv({ ...environment, LOG_LEVEL });
+      assert(loaded.kind === "ok");
+      assert.equal(loaded.value.LOG_LEVEL, LOG_LEVEL);
+    }
+    assert.deepEqual(loadFrontendEnv({ ...environment, LOG_LEVEL: "verbose" }), refused("INVALID_SETTING", "LOG_LEVEL"));
+  }
+});
+
 test("the server loads its settings once and keeps them", (t) => {
   const previous = process.env;
   t.after(() => {

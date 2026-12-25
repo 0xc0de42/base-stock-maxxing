@@ -1,4 +1,5 @@
 import { ANVIL_CHAIN_ID, LOCAL_REPAIR_TIMEOUT_MS, STAGE_REPAIR_TIMEOUT_MS } from "../../config/constants";
+import { logger } from "../../config/logger";
 import { isStageRecoveryOrigin } from "../../config/publicEnv";
 import { validRemoval, validStageRemoval } from "./approvalProof";
 import { saveEntry, type Entry, type Reader } from "./journal";
@@ -88,7 +89,7 @@ export async function repairApproval({ manifest, provider }: Reader, entry: Entr
     delete entry.active;
     return true;
   } catch (error) {
-    console.warn("Local approval verification deferred.", error instanceof Error ? error.name : "RPC");
+    logger.warn("approval.verify.deferred", { name: error instanceof Error ? error.name : "RPC" });
     return false;
   }
 }

@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { JsonRpcProvider } from "ethers";
 import { RefreshCw } from "lucide-react";
 import { ANVIL_CHAIN_ID } from "../config/constants";
+import { logger } from "../config/logger";
 import { FusionView, type MarketScope } from "./FusionView";
 import { LiveBackend } from "./live/backend";
 import { venueAdapter } from "./live/selectedVenue";
@@ -63,7 +64,7 @@ export default function StandaloneApp() {
       .catch((cause) => {
         if (controller.signal.aborted) return;
         // The cause is for operators. A visitor can only check the connection and try again.
-        console.error("Fusion configuration failed", errorMessage(cause));
+        logger.error("config.failed", { reason: errorMessage(cause) });
         setError(messages.en["load.startFailed"]);
       });
     return () => controller.abort();

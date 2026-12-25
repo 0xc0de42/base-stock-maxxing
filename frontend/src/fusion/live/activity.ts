@@ -1,3 +1,4 @@
+import { logger } from "../../config/logger";
 import { journalScope, type Reader } from "./journal";
 import { recoverLaunchReceipt } from "./launchReceipt";
 import type { Address, TransactionStatus } from "./types";
@@ -53,8 +54,8 @@ function activityChanged(key: ReturnType<typeof activityKey>) {
   for (const listener of activityListeners) {
     try {
       listener(key);
-    } catch {
-      console.warn("Transaction activity subscriber failed.");
+    } catch (error) {
+      logger.warn("activity.subscriber.failed", { error });
     }
   }
 }

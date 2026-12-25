@@ -22,9 +22,15 @@ GET /api/v1/runtime rechecks fork and deployment evidence. Its version 1 payload
 
 ## Frontend settings
 
-`loadFrontendEnv` in [`frontend/src/config/env.ts`](../../frontend/src/config/env.ts) checks the settings of the Next.js server. Any `APP_ENV` selects the split deployment's settings, and without one the local app's apply. `frontendEnv` loads them on the first request that needs them and keeps them, so a changed setting needs a restart. If a setting is missing or invalid, nothing is sent to the service and the request counts as answered with 503 `INVALID_SERVICE_CONFIG`. The read-only RPC proxy then sends nothing either and answers 502 `RPC_UNAVAILABLE`.
+`loadFrontendEnv` in [`frontend/src/config/env.ts`](../../frontend/src/config/env.ts) checks the settings of the Next.js server. Any `APP_ENV` selects the split deployment's settings, and without one the local app's apply. `frontendEnv` loads them when the server starts and keeps them, so a changed setting needs a restart. If a setting is missing or invalid, nothing is sent to the service and the request counts as answered with 503 `INVALID_SERVICE_CONFIG`. The read-only RPC proxy then sends nothing either and answers 502 `RPC_UNAVAILABLE`.
 
 `/api/config`, launch preparation, metadata publishing, identity uploads and the approval check take their settings and the deployment from the same place. With refused settings, `/api/config` answers `configured: false`, identity uploads answer 503 `IDENTITY_UNAVAILABLE` (500 `INVALID_IDENTITY_ORIGIN` if `FUSION_IDENTITY_ORIGIN` is the refused one), and the approval check releases nothing. `/api/identity/<sha256>` reads the local app's `FUSION_IDENTITY_DIRECTORY` or the gateway, and answers 503 with refused settings. The publishing secret `PINATA_JWT` is not part of the shared settings: `metadataToken` in the same file gives it to the metadata upload only.
+
+## Frontend logging
+
+The page and the Next.js server log through `createLogger` in [`frontend/src/config/logger.ts`](../../frontend/src/config/logger.ts). Each event is one JSON line with `time`, `level`, `event` and the event's own fields. An `error` field holds the error's `name`, `message` and `stack`. The logger leaves out addresses and hex longer than a hash, such as a signature, but never put a secret or a setting's value in a field. The page writes to the browser's console from `info` up, and nothing is sent to a server.
+
+The server writes warnings and errors to stderr and the rest to stdout. Its optional setting `LOG_LEVEL` is `debug`, `info` (the default), `warn` or `error`; any other value is refused like every other setting. When the server starts, [`startup.ts`](../../frontend/src/config/startup.ts) loads the settings. If one is refused, it logs one `config.invalid` line with the error `code` and the setting's name in `field`, and the server keeps running, so its routes answer as described above. With `LOG_LEVEL=debug` it logs `config.loaded` when they are accepted.
 
 ## Gateway settings
 

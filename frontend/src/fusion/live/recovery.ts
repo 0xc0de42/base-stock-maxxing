@@ -8,6 +8,7 @@ import {
   type TransactionReceipt,
   type TransactionResponse,
 } from "ethers";
+import { logger } from "../../config/logger";
 import { activityKey, readActivity, upsertActivity } from "./activity";
 import { journalScope, readEntries, saveEntry, type Entry, type Reader, type ReviewedStep } from "./journal";
 import { repairApproval, stageRecoveryEnabled } from "./localApprovalRepair";
@@ -205,7 +206,7 @@ export async function recoverTransactions(reader: Reader, account: Address): Pro
       try {
         await reconcile(reader, entry);
       } catch (error) {
-        console.warn("Receipt verification deferred.", errorMessage(error));
+        logger.warn("receipt.verify.deferred", { reason: errorMessage(error) });
       }
     }
   } finally {
@@ -216,7 +217,7 @@ export async function recoverTransactions(reader: Reader, account: Address): Pro
 export function resumeTransactions(reader: Reader, account: Address): void {
   if (typeof window === "undefined") return;
   void recoverTransactions(reader, account).catch((error) =>
-    console.warn("Transaction recovery deferred.", errorMessage(error)),
+    logger.warn("transactions.recover.deferred", { reason: errorMessage(error) }),
   );
 }
 

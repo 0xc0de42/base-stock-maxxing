@@ -55,7 +55,7 @@ The example values are explicit inputs. The application does not copy them into 
 | Catalog | FUSION_VALUATION_INTERVAL_MS, FUSION_HISTORY_FILE | 15000 through 120000 ms, absolute path with writable parent |
 | Catalog | CLANKER_INDEX_ENABLED, FUSION_LOCAL_ROUTE_REGISTRATION | Registration requires indexing. Only enabled indexing accepts CLANKER_INDEX_FILE |
 | Catalog (optional) | CATALOG_INDEX_FROM_BLOCK | Integer from the earliest Clanker deployment through the fork pin. Unset indexes the full history. See [index start block](CLANKER-INDEX.md#index-start-block) |
-| Catalog (optional) | LOG_LEVEL | `debug`, `info`, `warn` or `error`. Unset logs from `info` up. See [logging](CATALOG-SERVER.md#logging) |
+| Both servers (optional) | LOG_LEVEL | `debug`, `info`, `warn` or `error`. Unset logs from `info` up. See logging of the [catalog](CATALOG-SERVER.md#logging) and the [frontend](SPLIT-RUNTIME.md#frontend-logging) |
 | Catalog (split only) | APP_ENV | `dev` or `stage`. Requires CATALOG_HOST 127.0.0.1 and an identity origin on 127.0.0.1 (`dev`) or HTTPS (`stage`). See [split runtime](SPLIT-RUNTIME.md) |
 | Next | APP_HOST, PORT, PUBLIC_APP_ORIGIN, CATALOG_BACKEND_URL, DEMO_STATE_DIR | Bind host, TCP port, canonical origins, absolute state path. Public and identity origins must agree |
 | Next | RPC_READS_PER_MINUTE, RPC_MAX_IN_FLIGHT, CLANKER_BATCH_MAX_COUNT, CLANKER_PREPARE_TIMEOUT_MS | Explicit read budget, concurrency, batch count and preparation deadline |

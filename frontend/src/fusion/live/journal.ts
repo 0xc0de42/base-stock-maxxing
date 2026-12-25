@@ -1,5 +1,6 @@
 import { err, ok, type Result } from "@fusion/catalog-contracts";
 import { hexlify, randomBytes, type AbstractProvider } from "ethers";
+import { logger } from "../../config/logger";
 import type { IndexDeployment } from "../index/types";
 import { validWeights, type StrategyReview } from "./strategyReview";
 import type { Address, BlockRef, DeploymentManifest, PreparedAction, TransactionStatus } from "./types";
@@ -335,7 +336,7 @@ export async function readEntries(
       }
     } catch (error) {
       if (required) throw new Error("Transaction journal unavailable. Try again before signing.");
-      console.warn("Transaction history is temporarily unavailable.", error instanceof Error ? error.name : "storage");
+      logger.warn("journal.read.failed", { name: error instanceof Error ? error.name : "storage" });
     }
   }
   for (const row of memory(provider).values()) {

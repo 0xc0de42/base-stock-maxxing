@@ -1,6 +1,7 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { MARKET_SNAPSHOT_POLL_MS } from "../config/constants";
+import { logger } from "../config/logger";
 import type { Address, Backend, Snapshot } from "./core";
 /** Disable aggregate reads when unified tables own public data; wallet/detail adapters stay independent. */
 export function useFusionSnapshot(backend: Backend, account?: Address, enabled = true) {
@@ -28,7 +29,7 @@ export function useFusionSnapshot(backend: Backend, account?: Address, enabled =
       setLoadError(false);
     } catch (error) {
       if (!isCurrent()) return;
-      console.error("Fusion backend load failed", error);
+      logger.error("snapshot.read.failed", { error });
       setLoadError(true);
     } finally {
       if (refreshScope.controller === controller) refreshScope.controller = undefined;
