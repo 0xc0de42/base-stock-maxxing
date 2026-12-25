@@ -1,5 +1,6 @@
 import { none, some, type Option } from "@fusion/catalog-contracts";
-import { UNIFIED_ASSET_DATA_ENABLED, type AssetDeploymentScope } from "../assets/views";
+import { unifiedAssetDataEnabled } from "../../config/publicEnv";
+import type { AssetDeploymentScope } from "../assets/views";
 import type { FusionRuntime } from "../ports";
 
 /** The deployment whose unified asset tables this runtime shows: the configured deposit index when present,
@@ -8,7 +9,7 @@ import type { FusionRuntime } from "../ports";
 export function assetDeployment(
   runtime: Pick<FusionRuntime, "indexClient" | "liveBackend">,
 ): Option<AssetDeploymentScope> {
-  if (!UNIFIED_ASSET_DATA_ENABLED) return none();
+  if (!unifiedAssetDataEnabled()) return none();
   const manifest = runtime.indexClient?.manifest ?? runtime.liveBackend?.manifest;
   return manifest ? some({ chainId: manifest.chainId, contracts: { factory: manifest.contracts.factory } }) : none();
 }

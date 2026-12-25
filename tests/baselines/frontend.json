@@ -50,6 +50,7 @@
     "navigation.test",
     "nested-interface.test",
     "preview-runtime.test",
+    "public-env.test",
     "ranked-assets.test",
     "v6-concurrency.test",
     "v6-receipt-nonce.test",
@@ -2229,6 +2230,41 @@
     {
       "file": "preview-runtime.test",
       "name": "trades keep a vault's value per share for other holders and never lower it",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "public-env.test",
+      "name": "a development server shows developer tools unless its deployment is production",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "public-env.test",
+      "name": "a page loads when its build left out a setting it does not ask for",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "public-env.test",
+      "name": "a page without a process never counts as the development server",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "public-env.test",
+      "name": "only the configured origin may recover a stage approval",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "public-env.test",
+      "name": "only the value false turns the unified asset data off",
       "nesting": 0,
       "skip": false,
       "todo": false

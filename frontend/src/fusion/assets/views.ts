@@ -12,8 +12,6 @@ import {
 import type { AssetInfo } from "../core";
 import type { PickerScope } from "../catalog/selection";
 
-/** Explicit rollback switch; no silent legacy fallback on backend outages. */
-export const UNIFIED_ASSET_DATA_ENABLED = process.env.NEXT_PUBLIC_UNIFIED_ASSET_DATA !== "false";
 export interface AssetDeploymentScope {
   chainId: number;
   contracts: { factory: string };

@@ -1,3 +1,4 @@
+import { isStageRecoveryOrigin } from "../../config/publicEnv";
 import { validRemoval, validStageRemoval } from "./approvalProof";
 import { saveEntry, type Entry, type Reader } from "./journal";
 import { sameAddress } from "./units";
@@ -6,7 +7,7 @@ export function stageRecoveryEnabled(): boolean {
   return (
     typeof window !== "undefined" &&
     window.location.protocol === "https:" &&
-    window.location.origin === process.env.NEXT_PUBLIC_STAGE_RECOVERY_ORIGIN
+    isStageRecoveryOrigin(window.location.origin)
   );
 }
 
