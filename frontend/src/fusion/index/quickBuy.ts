@@ -67,11 +67,13 @@ export async function runIndexQuickBuy(
   report({ kind: "swap", stage: "validating", message: "Quoting proportional backing and newly issued shares…" });
   const q = await client.prepareDeposit(input.account, input.token, input.amount, input.slippage);
   current();
+  const amount = parseTokenAmount(input.amount, 6);
   if (
     q.kind !== "deposit" ||
     !sameAddress(q.to, input.token) ||
     !sameAddress(q.binding.account, input.account) ||
-    q.maxUsdc !== parseTokenAmount(input.amount, 6)
+    amount.kind === "error" ||
+    q.maxUsdc !== amount.value
   )
     return err("INVALID_TERMS");
   if (version !== 2) {

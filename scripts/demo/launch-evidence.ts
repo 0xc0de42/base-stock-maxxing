@@ -29,7 +29,9 @@ function raw(value: unknown) {
 }
 
 export function verifyWeights(slot: DemoPortfolio, legs: unknown, amounts: readonly bigint[]) {
-  const picks = normalizePicks(slot.form.picks.map(p => ({ address: p.asset, weight: p.weight })));
+  const selection = normalizePicks(slot.form.picks.map(p => ({ address: p.asset, weight: p.weight })));
+  assert(selection.kind === "ok", selection.kind === "error" ? selection.error.message : undefined);
+  const picks = selection.value;
   assert(Array.isArray(legs) && legs.length === picks.length && amounts.length === picks.length);
   const values = picks.map(({ address }, i) => {
     const leg: unknown = legs[i];

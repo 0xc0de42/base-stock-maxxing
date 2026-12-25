@@ -54,6 +54,7 @@
     "service-routes.test",
     "startup.test",
     "storage.test",
+    "typed-input.test",
     "uncaught.test",
     "v6-concurrency.test",
     "v6-receipt-nonce.test",
@@ -2394,6 +2395,41 @@
     {
       "file": "storage.test",
       "name": "what is saved is read again until it is removed, and empty text counts as nothing",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "typed-input.test",
+      "name": "a quick buy needs a positive USDC amount and at most 20% slippage",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "typed-input.test",
+      "name": "a quick buy whose amount can't be read never asks for a signer",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "typed-input.test",
+      "name": "a refused input stops every quote with its message, before a call is prepared",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "typed-input.test",
+      "name": "a typed amount becomes raw units, or says why it was refused",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "typed-input.test",
+      "name": "vault fees are refused outside the contract's limits, and the fixed terms match their text",
       "nesting": 0,
       "skip": false,
       "todo": false

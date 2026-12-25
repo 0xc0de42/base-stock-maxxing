@@ -45,11 +45,16 @@ export function originalSources(naming: Release, records: ReadonlyMap<string, un
     if (planned.kind === "error") return planned;
     const { form } = planned.value;
     const record = records.get(form.symbol);
+    let targets: OriginalSource["targets"] = none();
+    if (resolvable) {
+      const picks = normalizePicks(form.picks.map(p => ({ address: p.asset, weight: p.weight })));
+      if (picks.kind === "error") return err("BATCH_EVIDENCE_INVALID");
+      targets = some(new Map(picks.value.map(pick => [pick.address.toLowerCase(), Number(pick.weight)])));
+    }
     sources.push({
       serial: i + 1, symbol: form.symbol, name: form.name,
       record: record === undefined ? none() : some(record),
-      targets: resolvable ? some(new Map(normalizePicks(form.picks.map(p => ({ address: p.asset, weight: p.weight })))
-        .map(pick => [pick.address.toLowerCase(), Number(pick.weight)]))) : none(),
+      targets,
     });
   }
   return ok(sources);

@@ -14,7 +14,8 @@ import { activityKey, quickBuyScope, recoveredActivity, subscribeActivity, upser
 import { startTransactionAction } from "./transactionAction";
 import type { QuickBuyProgress } from "./types";
 import type { Address, TransactionStatus } from "./types";
-import { errorMessage, formatTokenAmount, parseTokenAmount, requireRaw, sameAddress } from "./units";
+import { checkQuickBuyTerms } from "./quickBuyTerms";
+import { errorMessage, formatTokenAmount, sameAddress } from "./units";
 import { QuickBuyWalletChanged, type WalletPort } from "./wallet";
 
 export interface SubmittedTransaction {
@@ -150,9 +151,8 @@ export function useListQuickBuy(
     try {
       const index = clientFor(factory);
       if (!index || !supports(factory)) throw new Error("The portfolio’s owning deployment is unavailable.");
-      requireRaw(parseTokenAmount(amount, 6), "USDC amount");
-      const slippageBps = Number(parseTokenAmount(slippage, 2));
-      if (slippageBps > 2000) throw new Error("Slippage must be 20% or less.");
+      const terms = checkQuickBuyTerms(intent);
+      if (terms.kind === "error") return show(terms.error.message, true);
       show(wallet.connected ? "Checking wallet and network…" : "Connect your wallet to continue this buy…");
       const binding = await wallet.prepareQuickBuy();
       account = binding.account;

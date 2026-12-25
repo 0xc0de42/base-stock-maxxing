@@ -1,24 +1,47 @@
+import { err, ok, type Result } from "@fusion/catalog-contracts";
 import { getAddress, Interface, keccak256, toUtf8Bytes } from "ethers";
 import { EXECUTOR_ABI, FACTORY_ABI, GUARD_ABI, VAULT_ABI } from "./abi";
 import type { Address } from "./types";
 
+/** Why a typed value was refused. The message is the text the visitor sees. */
+export interface InputFailure<Code extends string> {
+  code: Code;
+  message: string;
+}
+export type AmountFailure = InputFailure<
+  "UNSUPPORTED_DECIMALS" | "INVALID_AMOUNT" | "TOO_MANY_DECIMALS" | "AMOUNT_OUT_OF_RANGE"
+>;
+
 export function asAddress(value: string): Address {
   return getAddress(value) as Address;
+}
+export function parseAddress(text: string): Result<Address, InputFailure<"INVALID_ADDRESS">> {
+  try {
+    return ok(asAddress(text));
+  } catch (error) {
+    return err({ code: "INVALID_ADDRESS", message: errorMessage(error) });
+  }
 }
 export function sameAddress(a: string, b: string): boolean {
   return a.toLowerCase() === b.toLowerCase();
 }
-export function requireRaw(value: bigint, label = "amount", allowZero = false): bigint {
+export function checkRawAmount(value: bigint, label = "amount", allowZero = false): Result<bigint, AmountFailure> {
   if (typeof value !== "bigint" || value < 0n || (!allowZero && value === 0n) || value >= 1n << 256n)
-    throw new Error(`${label} must be ${allowZero ? "a nonnegative" : "a positive"} raw-unit bigint`);
-  return value;
+    return err({
+      code: "AMOUNT_OUT_OF_RANGE",
+      message: `${label} must be ${allowZero ? "a nonnegative" : "a positive"} raw-unit bigint`,
+    });
+  return ok(value);
 }
-export function parseTokenAmount(text: string, decimals: number): bigint {
-  if (!Number.isInteger(decimals) || decimals < 0 || decimals > 18) throw new Error("Unsupported token decimals");
-  if (!/^(?:\d+)(?:\.\d+)?$/.test(text.trim())) throw new Error("Enter a nonnegative decimal amount");
+export function parseTokenAmount(text: string, decimals: number): Result<bigint, AmountFailure> {
+  if (!Number.isInteger(decimals) || decimals < 0 || decimals > 18)
+    return err({ code: "UNSUPPORTED_DECIMALS", message: "Unsupported token decimals" });
+  if (!/^(?:\d+)(?:\.\d+)?$/.test(text.trim()))
+    return err({ code: "INVALID_AMOUNT", message: "Enter a nonnegative decimal amount" });
   const [whole, fraction = ""] = text.trim().split(".");
-  if (fraction.length > decimals) throw new Error(`This token supports at most ${decimals} decimal places`);
-  return requireRaw(
+  if (fraction.length > decimals)
+    return err({ code: "TOO_MANY_DECIMALS", message: `This token supports at most ${decimals} decimal places` });
+  return checkRawAmount(
     BigInt(whole) * 10n ** BigInt(decimals) + BigInt(fraction.padEnd(decimals, "0") || "0"),
     "amount",
     true,

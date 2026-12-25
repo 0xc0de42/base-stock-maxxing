@@ -1,4 +1,4 @@
-import type { NestedSimulation } from "@fusion/catalog-contracts";
+import { err, ok, type NestedSimulation, type Result } from "@fusion/catalog-contracts";
 import { ANVIL_CHAIN_ID } from "../../config/constants";
 import { checkEnvelope, checkInvocation, type OrderedCall } from "./orderedQuote";
 import { requestSimulation, simulationReasons } from "./requestSimulation";
@@ -45,13 +45,22 @@ import {
   vaultFeeQuote,
   vaultGross,
   vaultPrincipal,
+  type VaultFeePolicy,
 } from "./feePolicy";
-import { VAULT_FIRST_PURCHASE, type VaultFeeInput } from "./vaultFees";
+import { VAULT_FIRST_PURCHASE_RAW, type VaultFeeInput } from "./vaultFees";
 import { previewBasket } from "./basketPreview";
 import { checkBasketWeights, type BasketLeg } from "./basketSizing";
 import { checkStrategyLiquidity } from "./strategyLiquidity";
 import type { Address, BlockRef, ExecutionRoute, TokenMeta } from "../live/types";
-import { asAddress, hashValue, parseTokenAmount, sameAddress } from "../live/units";
+import {
+  asAddress,
+  hashValue,
+  parseAddress,
+  parseTokenAmount,
+  sameAddress,
+  type AmountFailure,
+  type InputFailure,
+} from "../live/units";
 import { decodeExecutionRoute, encodeExecutionRoute } from "../live/executionRoutes";
 import { discoverV3BasketRoutes, quoteV3BasketCandidates, BASKET_V3_QUOTER } from "../live/basketRoutes";
 import {
@@ -86,19 +95,37 @@ function typedRoute(route: IndexRoute): ExecutionRoute {
     throw new Error("Route is not supported by the legacy index executor.");
   return route;
 }
-export function parseSlippage(text: string): bigint {
-  const value = parseTokenAmount(text, 2);
-  if (value < 1n || value > 1000n) throw new Error("Slippage must be between 0.01% and 10%.");
-  return value;
+/** The quote methods still reject with a message. A refused input stops them here, before they go on. */
+export function acceptedInput<T>(input: Result<T, InputFailure<string>>): T {
+  if (input.kind === "error") throw new Error(input.error.message);
+  return input.value;
 }
-export function normalizePicks(picks: IndexCreateInput["picks"]) {
-  if (picks.length < 1 || picks.length > 10) throw new Error("Choose one to ten basket assets.");
-  const rows = picks.map((p) => ({ address: asAddress(p.address), weight: parseTokenAmount(p.weight, 2) }));
+export function parseSlippage(text: string): Result<bigint, AmountFailure | InputFailure<"SLIPPAGE_OUT_OF_RANGE">> {
+  const slippage = parseTokenAmount(text, 2);
+  if (slippage.kind === "ok" && (slippage.value < 1n || slippage.value > 1000n))
+    return err({ code: "SLIPPAGE_OUT_OF_RANGE", message: "Slippage must be between 0.01% and 10%." });
+  return slippage;
+}
+type PicksFailure =
+  AmountFailure | InputFailure<"INVALID_ADDRESS" | "ASSET_COUNT" | "WEIGHTS_NOT_WHOLE" | "DUPLICATE_ASSET">;
+export function normalizePicks(
+  picks: IndexCreateInput["picks"],
+): Result<Array<{ address: Address; weight: bigint }>, PicksFailure> {
+  if (picks.length < 1 || picks.length > 10)
+    return err({ code: "ASSET_COUNT", message: "Choose one to ten basket assets." });
+  const rows: Array<{ address: Address; weight: bigint }> = [];
+  for (const pick of picks) {
+    const address = parseAddress(pick.address);
+    if (address.kind === "error") return address;
+    const weight = parseTokenAmount(pick.weight, 2);
+    if (weight.kind === "error") return weight;
+    rows.push({ address: address.value, weight: weight.value });
+  }
   if (rows.some((r) => r.weight <= 0n) || rows.reduce((n, r) => n + r.weight, 0n) !== BPS)
-    throw new Error("Positive basket weights must total 100%.");
+    return err({ code: "WEIGHTS_NOT_WHOLE", message: "Positive basket weights must total 100%." });
   if (new Set(rows.map((r) => r.address.toLowerCase())).size !== rows.length)
-    throw new Error("Choose each basket asset once.");
-  return rows.sort((a, b) => (BigInt(a.address) < BigInt(b.address) ? -1 : 1));
+    return err({ code: "DUPLICATE_ASSET", message: "Choose each basket asset once." });
+  return ok(rows.sort((a, b) => (BigInt(a.address) < BigInt(b.address) ? -1 : 1)));
 }
 export function quoteFingerprint(quote: Omit<IndexQuote, "fingerprint"> | IndexQuote): string {
   const { fingerprint: _ignored, ...rest } = quote as IndexQuote;
@@ -116,8 +143,10 @@ export function strategyCreationMatches(quote: IndexQuote, selected: VaultFeeInp
     typeof selected.accumulationPercent !== "string"
   )
     return false;
+  const fees = vaultFeeConfig(selected);
+  if (fees.kind === "error") return false;
+  const policy = fees.value;
   try {
-    const policy = vaultFeeConfig(selected);
     const [config] = strategyFactoryInterface.decodeFunctionData("createPortfolio", quote.data);
     const { weights } = selected;
     return (
@@ -125,8 +154,8 @@ export function strategyCreationMatches(quote: IndexQuote, selected: VaultFeeInp
       config.salt === quote.intentId &&
       config.deadline === quote.binding.deadline &&
       config.maxQuote === quote.maxUsdc &&
-      quote.maxUsdc === parseTokenAmount(VAULT_FIRST_PURCHASE.budgetUsdc, 6) &&
-      quote.fees.gross * (BPS + parseSlippage(VAULT_FIRST_PURCHASE.slippagePercent)) <= quote.maxUsdc * BPS &&
+      quote.maxUsdc === VAULT_FIRST_PURCHASE_RAW.budget &&
+      quote.fees.gross * (BPS + VAULT_FIRST_PURCHASE_RAW.slippageBps) <= quote.maxUsdc * BPS &&
       quote.fees.gross - quote.fees.total === quote.estimatedUsdc &&
       quote.shares === quote.estimatedUsdc * 10n ** 12n &&
       quote.rows.length === config.assets.length &&
@@ -142,7 +171,7 @@ export function strategyCreationMatches(quote: IndexQuote, selected: VaultFeeInp
       hashValue(quote.fees) === hashValue(strategyFeeQuote(quote.fees.gross, policy.depositRate, weights))
     );
   } catch {
-    // Malformed calldata and invalid restored fee fields cannot authorize confirmation.
+    // Malformed calldata cannot authorize confirmation.
     return false;
   }
 }
@@ -180,7 +209,7 @@ interface Backing {
   rows: IndexQuote["rows"];
   cash: bigint;
   supply: bigint;
-  config: ReturnType<typeof vaultFeeConfig>;
+  config: VaultFeePolicy;
 }
 function resizeReverted(error: unknown): undefined {
   if (error instanceof Error && "simulationCode" in error && error.simulationCode === "REVERTED") return undefined;
@@ -641,16 +670,15 @@ export class IndexClient {
       throw new Error(
         "Identity metadata is too long to store inline. Use a published image URL and shorten the description.",
       );
-    const picks = normalizePicks(input.picks),
-      budget = parseTokenAmount(input.budgetUsdc, 6),
-      slip = parseSlippage(input.slippagePercent);
+    const picks = acceptedInput(normalizePicks(input.picks)),
+      budget = acceptedInput(parseTokenAmount(input.budgetUsdc, 6)),
+      slip = acceptedInput(parseSlippage(input.slippagePercent));
     if (
       this.feeEnabled &&
-      (budget !== parseTokenAmount(VAULT_FIRST_PURCHASE.budgetUsdc, 6) ||
-        slip !== parseSlippage(VAULT_FIRST_PURCHASE.slippagePercent))
+      (budget !== VAULT_FIRST_PURCHASE_RAW.budget || slip !== VAULT_FIRST_PURCHASE_RAW.slippageBps)
     )
       throw new Error("Review the fixed first purchase before launching this vault.");
-    const policy = this.feeEnabled ? vaultFeeConfig(input.fees) : undefined;
+    const policy = this.feeEnabled ? acceptedInput(vaultFeeConfig(input.fees)) : undefined;
     const weights = input.fees?.weights;
     const strategy = this.manifest.executionVersion === 6;
     if (strategy ? !validWeights(weights) || BigInt(weights[0]) !== policy?.accumulationBps : weights !== undefined)
@@ -983,8 +1011,8 @@ export class IndexClient {
       block = market.block;
     if (market.closed || !market.backingUsdc || market.supply === 0n)
       throw new Error("Portfolio is closed or cannot be valued.");
-    const budget = parseTokenAmount(budgetText, 6),
-      slip = parseSlippage(slippage);
+    const budget = acceptedInput(parseTokenAmount(budgetText, 6)),
+      slip = acceptedInput(parseSlippage(slippage));
     if (budget <= 0n) throw new Error("Enter a positive deposit.");
     if (this.feeEnabled) {
       let shares = (((budget * market.supply) / market.backingUsdc) * BPS) / (BPS + slip);
@@ -1106,13 +1134,13 @@ export class IndexClient {
     inKind = false,
   ): Promise<IndexQuote> {
     const market = await this.market(address, account),
-      shares = parseTokenAmount(sharesText, 18),
+      shares = acceptedInput(parseTokenAmount(sharesText, 18)),
       block = market.block;
     if (!shares || shares > market.userShares) throw new Error("Enter shares within your wallet balance.");
     if (this.feeEnabled) {
       if (inKind) throw new Error("This vault settles withdrawals in USDC.");
       const deadline = await this.quoteDeadline(block),
-        slip = parseSlippage(slippage);
+        slip = acceptedInput(parseSlippage(slippage));
       const sale = (minimum: bigint) => this.tradeCall("redeem", account, address, shares, minimum, deadline, block);
       const probe = await this.quoteBacking(market, shares, false, sale(1n));
       const estimatedUsdc = probe.fees.gross - probe.fees.total;
@@ -1144,7 +1172,7 @@ export class IndexClient {
     const rows = market.holdings.map((h, i) => ({ token: h.token, route: h.route, amount: amounts[i] }));
     let estimated = 0n;
     if (!inKind) for (const r of rows) estimated += await this.proceeds(r.token.address, r.route, r.amount, block);
-    const min = (estimated * (BPS - parseSlippage(slippage))) / BPS,
+    const min = (estimated * (BPS - acceptedInput(parseSlippage(slippage)))) / BPS,
       deadline = BigInt(block.timestamp + 300);
     if (!inKind && min === 0n) throw new Error("Redemption is too small for a USDC quote. Use return basket assets.");
     await this.unchanged(block);
@@ -1284,7 +1312,7 @@ export class IndexClient {
       blockNumber: block.number,
       budget: q.maxUsdc,
       rate: config.fees.depositRate,
-      slippageBps: parseSlippage(VAULT_FIRST_PURCHASE.slippagePercent),
+      slippageBps: VAULT_FIRST_PURCHASE_RAW.slippageBps,
     });
     if (result.kind === "error") throw new Error(result.error.message);
     const { childTotal, children, ordered } = await this.quoteChildren(q.rows, block, "create", call);
@@ -1331,7 +1359,7 @@ export class IndexClient {
         !q.spender ||
         !sameAddress(q.to, this.manifest.contracts.factory) ||
         (q.intentId !== undefined && (!q.binding.scope || config.salt !== q.intentId)) ||
-        (this.feeEnabled && q.maxUsdc !== parseTokenAmount(VAULT_FIRST_PURCHASE.budgetUsdc, 6)) ||
+        (this.feeEnabled && q.maxUsdc !== VAULT_FIRST_PURCHASE_RAW.budget) ||
         !sameAddress(q.spender, q.to) ||
         config.maxQuote !== q.maxUsdc ||
         config.deadline !== deadline ||

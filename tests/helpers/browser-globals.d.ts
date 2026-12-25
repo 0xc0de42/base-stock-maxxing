@@ -81,6 +81,7 @@ declare global {
     calls: number;
     runIndexQuickBuy: typeof import("../../frontend/src/fusion/index/quickBuy").runIndexQuickBuy;
     buy(): Promise<unknown>;
+    buyWith(amount: string, slippage: string): void;
     confirmApproval(value?: unknown): void;
     replace(value?: unknown): void;
     revokeSecond(): void;

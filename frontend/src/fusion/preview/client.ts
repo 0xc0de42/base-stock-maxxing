@@ -2,7 +2,7 @@ import { Interface, TransactionReceipt, ZeroHash } from "ethers";
 import { BASE_USDC } from "../../../../packages/fusion-read/src/routeQuotes";
 import { demoAddr } from "../demo";
 import { INDEX_VAULT_ABI, STRATEGY_FACTORY_ABI } from "../index/abi";
-import { IndexClient, normalizePicks, parseSlippage, quoteFingerprint } from "../index/client";
+import { acceptedInput, IndexClient, normalizePicks, parseSlippage, quoteFingerprint } from "../index/client";
 import { nestedVaultFees, strategyFeeQuote, vaultFeeConfig, vaultPrincipal } from "../index/feePolicy";
 import { isForkMetadataUri } from "../index/identity";
 import type { IndexCreateInput, IndexDeployment, IndexMarket, IndexQuote, IndexRoute } from "../index/types";
@@ -114,10 +114,10 @@ export class PreviewIndexClient extends IndexClient {
       !metadataURI.startsWith("https://")
     )
       throw new Error("Unsupported metadata URI.");
-    const picks = normalizePicks(input.picks),
-      budget = parseTokenAmount(input.budgetUsdc, 6),
-      slippage = parseSlippage(input.slippagePercent);
-    const fees = vaultFeeConfig(input.fees),
+    const picks = acceptedInput(normalizePicks(input.picks)),
+      budget = acceptedInput(parseTokenAmount(input.budgetUsdc, 6)),
+      slippage = acceptedInput(parseSlippage(input.slippagePercent));
+    const fees = acceptedInput(vaultFeeConfig(input.fees)),
       weights = input.fees?.weights;
     if (!validWeights(weights) || BigInt(weights[0]) !== fees.accumulationBps)
       throw new Error("The reviewed fee weights do not match this deployment.");
@@ -183,8 +183,8 @@ export class PreviewIndexClient extends IndexClient {
     slippageText: string,
   ): Promise<IndexQuote> {
     const vault = this.vaultAt(address),
-      budget = parseTokenAmount(budgetText, 6),
-      slippage = parseSlippage(slippageText);
+      budget = acceptedInput(parseTokenAmount(budgetText, 6)),
+      slippage = acceptedInput(parseSlippage(slippageText));
     if (vault.supply === 0n) throw new Error("Portfolio is closed or cannot be valued.");
     if (budget <= 0n) throw new Error("Enter a positive deposit.");
     if (budget > this.world.usdc) throw new Error("Your USDC balance is too low for this transaction.");
@@ -218,8 +218,8 @@ export class PreviewIndexClient extends IndexClient {
     slippageText: string,
   ): Promise<IndexQuote> {
     const vault = this.vaultAt(address),
-      shares = parseTokenAmount(sharesText, 18),
-      slippage = parseSlippage(slippageText);
+      shares = acceptedInput(parseTokenAmount(sharesText, 18)),
+      slippage = acceptedInput(parseSlippage(slippageText));
     if (!shares || shares > this.world.shares(address)) throw new Error("Enter shares within your wallet balance.");
     const gross =
       (vault.holdings.reduce((sum, { asset, amount }) => sum + this.world.proceeds(asset, amount), vault.cash) *

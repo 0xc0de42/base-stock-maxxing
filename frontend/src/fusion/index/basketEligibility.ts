@@ -3,14 +3,14 @@ import { BASE_USDC, BASKET_WETH } from "../../../../packages/fusion-read/src/rou
 import { UnregisteredVaultAsset } from "../../../../packages/fusion-read/src/vaultRoutes";
 import { isRetryableConstituentError } from "../live/constituentAvailability";
 import type { Address, BlockRef } from "../live/types";
-import { errorMessage, parseTokenAmount, sameAddress } from "../live/units";
+import { errorMessage, sameAddress } from "../live/units";
 import { FEE_VAULT_FACTORY_ABI, STRATEGY_FACTORY_ABI } from "./abi";
 import { previewBasket } from "./basketPreview";
 import type { IndexClient } from "./client";
-import { vaultFeeConfig, vaultPrincipal } from "./feePolicy";
+import { DEFAULT_VAULT_FEES, vaultPrincipal } from "./feePolicy";
 import { requestVaultRoute, retryReasons, unavailableReasons } from "./routeCheck";
 import type { IndexRoute } from "./types";
-import { VAULT_FIRST_PURCHASE } from "./vaultFees";
+import { VAULT_FIRST_PURCHASE_RAW } from "./vaultFees";
 
 export type BasketEligibility =
   | { status: "checking" }
@@ -21,9 +21,8 @@ type Eligibility = Exclude<BasketEligibility, { status: "checking" }>;
 type Resolved = Awaited<ReturnType<IndexClient["route"]>>;
 const factory = new Interface(FEE_VAULT_FACTORY_ABI);
 const strategyFactory = new Interface(STRATEGY_FACTORY_ABI);
-const budget = parseTokenAmount(VAULT_FIRST_PURCHASE.budgetUsdc, 6);
-const slippageBps = parseTokenAmount(VAULT_FIRST_PURCHASE.slippagePercent, 2);
-const fees = vaultFeeConfig();
+const { budget, slippageBps } = VAULT_FIRST_PURCHASE_RAW;
+const fees = DEFAULT_VAULT_FEES;
 const retry = (reason: string): Eligibility => ({ status: "error", reason });
 const unavailable = (reason: string): Eligibility => ({ status: "unavailable", reason });
 const snapshotChanged = () => retry("The route confirmation changed. Refresh eligibility.");

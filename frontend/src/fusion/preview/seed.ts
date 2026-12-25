@@ -2,7 +2,7 @@ import demoImages from "../../../config/demo-images.json";
 import { buildDemoChain, DEMO_ASSETS, demoAddr, demoAssetAddress } from "../demo";
 import messages from "../i18n.json";
 import type { StrategyWeights } from "../index/types";
-import { vaultFeeConfig } from "../index/feePolicy";
+import { DEFAULT_VAULT_FEES } from "../index/feePolicy";
 import type { Address } from "../live/types";
 import { asAddress } from "../live/units";
 import { WAD, type PreviewHolding, type PreviewSeed, type PreviewToken, type PreviewVault } from "./market";
@@ -23,7 +23,7 @@ const STOCK_ICONS: Record<string, string> = {
 };
 const CLANKER_SUPPLY = 1_000_000_000;
 const PREVIEW_WEIGHTS: StrategyWeights = [7_000, 3_000, 0, 0, 0];
-const { depositRate, withdrawalRate } = vaultFeeConfig();
+const { depositRate, withdrawalRate } = DEFAULT_VAULT_FEES;
 const terms = { depositRate, withdrawalRate, weights: PREVIEW_WEIGHTS };
 
 /** A repeatable number from 0 to 1, so every visit shows the same figures. */

@@ -56,7 +56,8 @@ const bundle = await build({
     function App() {
       const wallet = useWallet(31337);
       const {quickBuy, alerts, dismiss} = useListQuickBuy(manifest, provider, wallet, undefined, client, [earlier]);
-      window.buy = () => quickBuy.buy({factory: other.contracts.factory, token: "${token}", symbol: "TEST", amount: "10", slippage: "1"});
+      window.buyWith = (amount, slippage) => quickBuy.buy({factory: other.contracts.factory, token: "${token}", symbol: "TEST", amount, slippage});
+      window.buy = () => window.buyWith("10", "1");
       return <><div key={wallet.account}><button onClick={window.buy} disabled={quickBuy.busy}>Buy</button><p>{quickBuy.feedback?.message}</p></div>
         <QuickBuyAlerts alerts={alerts} dismiss={dismiss}/></>;
     }
@@ -163,6 +164,23 @@ try {
   await page.waitForFunction(() =>
     window.quickBuyRequests.includes("eth_accounts"),
   );
+  // Refused terms show their message and never reach the wallet. The next buy still works.
+  for (const [amount, slippage, message] of [
+    ["0", "1", "USDC amount must be a positive raw-unit bigint"],
+    ["1.2.3", "1", "Enter a nonnegative decimal amount"],
+    ["10", "20.01", "Slippage must be 20% or less."],
+  ]) {
+    await page.evaluate(([amount, slippage]) => window.buyWith(amount, slippage), [amount, slippage]);
+    await expect(page.getByText(message, { exact: true })).toBeVisible();
+    await expect(buy).toBeEnabled();
+  }
+  assert.equal(await page.evaluate(() => window.calls), 0);
+  assert.deepEqual(
+    await page.evaluate(() =>
+      window.quickBuyRequests.filter((x: string) => x === "eth_requestAccounts" || x.startsWith("wallet_")),
+    ),
+    [],
+  );
   await page.evaluate(() => {
     window.buy();
     window.buy();
@@ -262,7 +280,7 @@ try {
   await expect(page.getByText("Previous Quick Buy transaction is awaiting confirmation: " + hash(4))).toBeVisible();
   assert.equal(await page.evaluate(() => window.calls), 3);
   console.log(
-    "Passed foreign factory ownership, fork-scoped pending buy and legacy isolation, wallet continuation, duplicate clicks, account cancellation, independent dismissal and fee replacement.",
+    "Passed refused terms, foreign factory ownership, fork-scoped pending buy and legacy isolation, wallet continuation, duplicate clicks, account cancellation, independent dismissal and fee replacement.",
   );
 } finally {
   await browser.close();

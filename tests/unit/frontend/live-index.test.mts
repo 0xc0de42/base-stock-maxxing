@@ -135,24 +135,31 @@ test("indexed launch review requires a pinned simulation of the exact creation a
   await assert.rejects(prepare(indexed), /slippage allowance/);
 });
 test("basket weights are strict, duplicate assets rejected, quantities remain integer based", () => {
+  const refused = (code: string, message: string) => ({ kind: "error", error: { code, message } });
   assert.deepEqual(
     normalizePicks([
       { address: B, weight: "33.33" },
       { address: A, weight: "66.67" },
-    ]).map((r) => r.weight),
-    [6667n, 3333n],
+    ]),
+    { kind: "ok", value: [{ address: A, weight: 6667n }, { address: B, weight: 3333n }] },
   );
-  assert.throws(() => normalizePicks([{ address: A, weight: "99.99" }]));
-  assert.throws(() =>
+  assert.deepEqual(normalizePicks([{ address: A, weight: "99.99" }]),
+    refused("WEIGHTS_NOT_WHOLE", "Positive basket weights must total 100%."));
+  assert.deepEqual(
     normalizePicks([
       { address: A, weight: "50" },
       { address: A, weight: "50" },
     ]),
+    refused("DUPLICATE_ASSET", "Choose each basket asset once."),
   );
-  assert.throws(() => normalizePicks([{ address: A, weight: "1e2" }]));
-  assert.equal(parseSlippage("1"), 100n);
-  assert.throws(() => parseSlippage("0"));
-  assert.throws(() => parseSlippage("10.01"));
+  assert.deepEqual(normalizePicks([{ address: A, weight: "1e2" }]),
+    refused("INVALID_AMOUNT", "Enter a nonnegative decimal amount"));
+  assert.deepEqual(normalizePicks([]), refused("ASSET_COUNT", "Choose one to ten basket assets."));
+  assert.deepEqual(normalizePicks([{ address: "0x12", weight: "100" }]), refused("INVALID_ADDRESS", "invalid address"));
+  assert.deepEqual(parseSlippage("1"), { kind: "ok", value: 100n });
+  for (const text of ["0", "10.01"])
+    assert.deepEqual(parseSlippage(text), refused("SLIPPAGE_OUT_OF_RANGE", "Slippage must be between 0.01% and 10%."));
+  assert.deepEqual(parseSlippage("0.001"), refused("TOO_MANY_DECIMALS", "This token supports at most 2 decimal places"));
 });
 test("quote fingerprint binds amounts, account, calldata, chain and route review", () => {
   const q = quote();

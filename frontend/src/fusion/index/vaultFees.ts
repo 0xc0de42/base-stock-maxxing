@@ -36,6 +36,8 @@ export const VAULT_FEE_DEFAULTS: VaultFeeForm = { buyTax: "2", sellTax: "2", fee
 
 /** The launch purchase is capped separately from subsequent user-entered buys. */
 export const VAULT_FIRST_PURCHASE = { budgetUsdc: "5", slippagePercent: "1" } as const;
+/** The same terms in raw USDC and basis points, for checks against a quote. */
+export const VAULT_FIRST_PURCHASE_RAW = { budget: 5_000_000n, slippageBps: 100n } as const;
 
 /** Input bounds in basis points. The vault contract enforces the same limits. */
 export const VAULT_FEE_LIMITS: Record<VaultFeeRate, { minBps: number; maxBps: number }> = {

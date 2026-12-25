@@ -1,14 +1,36 @@
-import { parseTokenAmount } from "../live/units";
+import { err, ok, type Result } from "@fusion/catalog-contracts";
+import { parseTokenAmount, type AmountFailure, type InputFailure } from "../live/units";
 import type { IndexCreateInput, IndexFeeQuote, NestedIndexFees, StrategyWeights } from "./types";
 
 const SCALE = 100_000_000n;
 const ceilDiv = (amount: bigint, divisor: bigint) => (amount + divisor - 1n) / divisor;
 
-export function vaultFeeConfig(input?: IndexCreateInput["fees"]) {
-  const config = {
-    depositRate: parseTokenAmount(input?.depositPercent ?? "2", 2) * 10_000n,
-    withdrawalRate: parseTokenAmount(input?.withdrawalPercent ?? "2", 2) * 10_000n,
-    accumulationBps: parseTokenAmount(input?.accumulationPercent ?? "70", 2),
+/** The fee settings as the vault contract stores them. */
+export interface VaultFeePolicy {
+  depositRate: bigint;
+  withdrawalRate: bigint;
+  accumulationBps: bigint;
+}
+/** 2% to buy, 2% to sell and 70% accumulation: what `vaultFeeConfig` answers without an input. */
+export const DEFAULT_VAULT_FEES: VaultFeePolicy = {
+  depositRate: 2_000_000n,
+  withdrawalRate: 2_000_000n,
+  accumulationBps: 7_000n,
+};
+
+export function vaultFeeConfig(
+  input?: IndexCreateInput["fees"],
+): Result<VaultFeePolicy, AmountFailure | InputFailure<"FEES_OUT_OF_RANGE">> {
+  const deposit = parseTokenAmount(input?.depositPercent ?? "2", 2);
+  if (deposit.kind === "error") return deposit;
+  const withdrawal = parseTokenAmount(input?.withdrawalPercent ?? "2", 2);
+  if (withdrawal.kind === "error") return withdrawal;
+  const accumulation = parseTokenAmount(input?.accumulationPercent ?? "70", 2);
+  if (accumulation.kind === "error") return accumulation;
+  const config: VaultFeePolicy = {
+    depositRate: deposit.value * 10_000n,
+    withdrawalRate: withdrawal.value * 10_000n,
+    accumulationBps: accumulation.value,
   };
   if (
     config.depositRate < 1_000_000n ||
@@ -18,8 +40,8 @@ export function vaultFeeConfig(input?: IndexCreateInput["fees"]) {
     config.accumulationBps < 0n ||
     config.accumulationBps > 10_000n
   )
-    throw new Error("Fees must be 1–10% and accumulation must be 0–100%.");
-  return config;
+    return err({ code: "FEES_OUT_OF_RANGE", message: "Fees must be 1–10% and accumulation must be 0–100%." });
+  return ok(config);
 }
 
 export const vaultGross = (principal: bigint, rate: bigint) => ceilDiv(principal * SCALE, SCALE - rate);
