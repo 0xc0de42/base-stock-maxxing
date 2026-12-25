@@ -1058,6 +1058,13 @@
     },
     {
       "file": "live-common.test",
+      "name": "a chain that changes while receipts are read leaves the saved history as it was",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-common.test",
       "name": "known revert data yields actionable messages without inventing an oracle cause",
       "nesting": 0,
       "skip": false,

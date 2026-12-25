@@ -1,7 +1,15 @@
+import { err, none, ok, some, type Option, type Result } from "@fusion/catalog-contracts";
 import { logger } from "../../config/logger";
 import { journalScope, type Reader } from "./journal";
 import type { Address, TransactionStatus } from "./types";
 import { sameAddress } from "./units";
+
+/** Why the history can't be used for the next step. The message is the text the visitor sees.
+ * A failed read of the chain is not among these: it still rejects with its own error. */
+interface ActivityFailure {
+  code: "WRONG_NETWORK" | "PURCHASE_PENDING" | "DEPLOYMENT_CHANGED";
+  message: string;
+}
 
 export interface SavedTransaction {
   hash: string;
@@ -67,10 +75,20 @@ function savedState(key: string): Record<string, unknown> {
   try {
     const saved: unknown = JSON.parse(localStorage.getItem(key) || "{}");
     if (saved && typeof saved === "object" && !Array.isArray(saved)) return { ...saved };
-  } catch {
-    /* Invalid or unavailable browser storage. */
-  }
+    // expected: storage can be blocked and its text damaged. Either way there is no saved history to use.
+  } catch {}
   return {};
+}
+
+/** Subscribers only hear about a history that was saved. */
+function saveState(key: ReturnType<typeof activityKey>, state: Record<string, unknown>) {
+  try {
+    localStorage.setItem(key, JSON.stringify(state));
+    // expected: storage is optional. When it is blocked or full, it keeps the history it had.
+  } catch {
+    return;
+  }
+  activityChanged(key);
 }
 
 export function readActivity(key: string): SavedTransaction[] {
@@ -81,7 +99,7 @@ export function readActivity(key: string): SavedTransaction[] {
 export function recoveredActivity(
   key: ReturnType<typeof activityKey>,
   hash: string,
-): (SavedTransaction & { status: TransactionStatus; block: number }) | undefined {
+): Option<SavedTransaction & { status: TransactionStatus; block: number }> {
   const original = hash.toLowerCase();
   const row = readActivity(key).find(
     (item) => item.tracked && (item.hash.toLowerCase() === original || item.replacedHash?.toLowerCase() === original),
@@ -96,8 +114,8 @@ export function recoveredActivity(
     !Number.isSafeInteger(row.block) ||
     row.block < 0
   )
-    return;
-  return { ...row, status: row.status, block: row.block };
+    return none();
+  return some({ ...row, status: row.status, block: row.block });
 }
 
 /** Persist under the execution captured before signing, even if the RPC or wallet has since changed. */
@@ -107,46 +125,47 @@ export function upsertActivity(
   replacedHash?: string,
 ) {
   if (!validTransactions([transaction]).length) return;
-  try {
-    const saved = savedState(key);
-    const previous = validTransactions(saved.transactions);
-    const superseded = new Set([transaction.hash.toLowerCase(), replacedHash?.toLowerCase()]);
-    const existing = previous.find((row) => superseded.has(row.hash.toLowerCase()));
-    // A late presentation callback cannot downgrade canonical journal evidence.
-    if (
-      existing?.tracked &&
-      !transaction.tracked &&
-      existing.status !== "pending" &&
-      existing.status !== transaction.status
-    )
-      return;
-    const original = existing?.replacedHash ?? replacedHash ?? transaction.replacedHash;
-    const entry = {
-      ...transaction,
-      marketToken: transaction.marketToken ?? existing?.marketToken,
-      ...(!transaction.tracked && existing?.tracked && { block: existing.block }),
-      ...(original && { replacedHash: original }),
-      ...(existing?.tracked && { tracked: true }),
-    };
-    const transactions = [entry, ...previous.filter((row) => !superseded.has(row.hash.toLowerCase()))].slice(0, 50);
-    localStorage.setItem(key, JSON.stringify({ ...saved, transactions }));
-    activityChanged(key);
-  } catch {
-    /* Browser storage is optional. */
-  }
+  const saved = savedState(key);
+  const previous = validTransactions(saved.transactions);
+  const superseded = new Set([transaction.hash.toLowerCase(), replacedHash?.toLowerCase()]);
+  const existing = previous.find((row) => superseded.has(row.hash.toLowerCase()));
+  // A late presentation callback cannot downgrade canonical journal evidence.
+  if (
+    existing?.tracked &&
+    !transaction.tracked &&
+    existing.status !== "pending" &&
+    existing.status !== transaction.status
+  )
+    return;
+  const original = existing?.replacedHash ?? replacedHash ?? transaction.replacedHash;
+  const entry = {
+    ...transaction,
+    marketToken: transaction.marketToken ?? existing?.marketToken,
+    ...(!transaction.tracked && existing?.tracked && { block: existing.block }),
+    ...(original && { replacedHash: original }),
+    ...(existing?.tracked && { tracked: true }),
+  };
+  const transactions = [entry, ...previous.filter((row) => !superseded.has(row.hash.toLowerCase()))].slice(0, 50);
+  saveState(key, { ...saved, transactions });
 }
 
 /** A long-lived provider can start serving a different local fork between clicks or polls. */
-export async function activityScope(reader: Reader, account: Address) {
+export async function activityScope(reader: Reader, account: Address): Promise<Result<string, ActivityFailure>> {
   const [network, scope] = await Promise.all([reader.provider.getNetwork(), journalScope(reader, account)]);
   if (network.chainId !== BigInt(reader.manifest.chainId))
-    throw new Error("The RPC network changed. Refresh and try again.");
-  return scope;
+    return err({ code: "WRONG_NETWORK", message: "The RPC network changed. Refresh and try again." });
+  return ok(scope);
 }
 
-export async function quickBuyScope(reader: Reader, account: Address, token: Address) {
+/** The scope a Quick Buy of `token` may start in. Refused while an earlier one has no receipt yet. */
+export async function quickBuyScope(
+  reader: Reader,
+  account: Address,
+  token: Address,
+): Promise<Result<string, ActivityFailure>> {
   const scope = await activityScope(reader, account);
-  for (const row of readActivity(activityKey(scope))) {
+  if (scope.kind === "error") return scope;
+  for (const row of readActivity(activityKey(scope.value))) {
     if (row.status !== "pending" || !row.marketToken || !sameAddress(row.marketToken, token)) continue;
     const receipt = await reader.provider.getTransactionReceipt(row.hash);
     if (
@@ -155,14 +174,21 @@ export async function quickBuyScope(reader: Reader, account: Address, token: Add
       !sameAddress(receipt.from, account) ||
       (receipt.status !== 0 && receipt.status !== 1)
     )
-      throw new Error("Previous Quick Buy transaction is awaiting confirmation: " + row.hash);
+      return err({
+        code: "PURCHASE_PENDING",
+        message: "Previous Quick Buy transaction is awaiting confirmation: " + row.hash,
+      });
   }
   return scope;
 }
 
 /** Only canonical receipts may import v1 history. Unresolved v1 hashes never reserve a buy.
  * Journal-backed operations are restored by their own scoped recovery path. */
-export async function reconcileActivity(reader: Reader, account: Address, scope: string) {
+export async function reconcileActivity(
+  reader: Reader,
+  account: Address,
+  scope: string,
+): Promise<Result<void, ActivityFailure>> {
   const { manifest, provider } = reader;
   const factory = manifest.contracts.factory;
   const legacyKey = legacyActivityKey(manifest.chainId, factory, account);
@@ -192,15 +218,18 @@ export async function reconcileActivity(reader: Reader, account: Address, scope:
         // Only the journal verifies a creation. An untracked one keeps its last known state.
         else if (row.kind === "create") return;
         return { row, status, block: receipt.blockNumber };
+        // expected: a row that can't be read keeps its status, and the next refresh reads it again.
       } catch {
         return;
-      } // Retry on the next refresh.
+      }
     }),
   );
-  if (!updates.length) return;
-  if ((await activityScope(reader, account)) !== scope)
-    throw new Error("The deployment changed during history recovery.");
-  if (!updates.some(Boolean)) return;
+  if (!updates.length) return ok(undefined);
+  const afterReads = await activityScope(reader, account);
+  if (afterReads.kind === "error") return afterReads;
+  if (afterReads.value !== scope)
+    return err({ code: "DEPLOYMENT_CHANGED", message: "The deployment changed during history recovery." });
+  if (!updates.some(Boolean)) return ok(undefined);
   // A wallet callback can replace or complete a hash while the RPC reads are outstanding.
   const saved = savedState(key);
   const transactions = validTransactions(saved.transactions);
@@ -220,15 +249,8 @@ export async function reconcileActivity(reader: Reader, account: Address, scope:
       transactions.push({ ...row, status, block });
     }
   }
-  try {
-    localStorage.setItem(
-      key,
-      JSON.stringify({ ...saved, transactions: transactions.sort((a, b) => b.at - a.at).slice(0, 50) }),
-    );
-    activityChanged(key);
-  } catch {
-    /* Browser storage is optional. */
-  }
+  saveState(key, { ...saved, transactions: transactions.sort((a, b) => b.at - a.at).slice(0, 50) });
+  return ok(undefined);
 }
 
 /** Resolve history on each wallet snapshot. An unavailable deployment must not hide wallet balances. */
@@ -237,9 +259,12 @@ export async function loadActivityKeys(readers: Reader[], account?: Address) {
   const results = await Promise.allSettled(
     readers.map(async (reader) => {
       const scope = await activityScope(reader, account);
-      await reconcileActivity(reader, account, scope);
-      return activityKey(scope);
+      if (scope.kind === "error") return scope;
+      const reconciled = await reconcileActivity(reader, account, scope.value);
+      return reconciled.kind === "error" ? reconciled : ok(activityKey(scope.value));
     }),
   );
-  return results.flatMap((result) => (result.status === "fulfilled" ? [result.value] : []));
+  return results.flatMap((result) =>
+    result.status === "fulfilled" && result.value.kind === "ok" ? [result.value.value] : [],
+  );
 }

@@ -87,8 +87,9 @@ export function useListQuickBuy(
       if (alert.status !== "unknown") return [];
       const binding = activityBindings.current.get(alert.id);
       if (!binding) return [];
-      const transaction = recoveredActivity(binding.key, alert.hash);
-      if (!transaction) return [];
+      const saved = recoveredActivity(binding.key, alert.hash);
+      if (saved.kind === "none") return [];
+      const transaction = saved.value;
       const key = `${alert.id}:${transaction.hash}:${transaction.status}`;
       if (recovered.current.has(key)) return [];
       recovered.current.add(key);
@@ -175,7 +176,9 @@ export function useListQuickBuy(
       const binding = session.value;
       account = binding.account;
       currentWallet = binding.isCurrent;
-      const scope = await quickBuyScope(index, binding.account, token);
+      const opened = await quickBuyScope(index, binding.account, token);
+      if (opened.kind === "error") return binding.isCurrent() ? showFailure(opened.error.message) : showWalletChanged();
+      const scope = opened.value;
       const isCurrent = (execution?: string) =>
         active.current &&
         binding.isCurrent() &&

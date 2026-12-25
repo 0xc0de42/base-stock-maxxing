@@ -47,7 +47,7 @@ const bundle = await build({
     const manifest = {chainId: 31337, deploymentBlock: 5, issuanceModel: "deposit", executionVersion: 2, contracts: {factory: "${token}"}, settlementToken: "${first}"};
     const other = {...manifest, contracts: {factory: "${address(9)}"}};
     const provider = {
-      getNetwork: async () => ({chainId: 31337n}),
+      getNetwork: async () => ({chainId: BigInt(window.nodeChain ?? 31337)}),
       getBlock: async number => ({number, hash: sessionStorage.getItem("fork") ?? "${hash(20)}"}),
       getTransactionReceipt: async () => null,
     };
@@ -121,10 +121,13 @@ async function walletRefusalsStopTheBuy() {
     "Add chain 31337 to your wallet with your local node's RPC URL, then switch network.",
     `{ wallet_switchEthereumChain: { refuse: { code: 4902, message: "Unknown chain." } } }`,
   );
+  const ready = `{ wallet_switchEthereumChain: null, eth_chainId: "0x7a69", eth_accounts: ["${first}"] }`;
+  await page.evaluate("window.nodeChain = 1");
+  await stopsWith("The RPC network changed. Refresh and try again.", ready);
+  await page.evaluate("window.nodeChain = undefined");
   assert.deepEqual(await calls(), [0, 0]);
 
   // Right before signing: the wallet is asked again, also when it announced nothing.
-  const ready = `{ wallet_switchEthereumChain: null, eth_chainId: "0x7a69", eth_accounts: ["${first}"] }`;
   await stopsWith("Wallet is on the wrong network.", ready, `{ eth_chainId: "0x1" }`);
   await stopsWith("Wallet account changed. Refresh and prepare again.", ready, `{ eth_accounts: ["${second}"] }`);
   await stopsWith("invalid address", ready, `{ eth_accounts: ["nope"] }`);

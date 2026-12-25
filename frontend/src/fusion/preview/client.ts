@@ -134,7 +134,7 @@ export class PreviewIndexClient extends IndexClient {
       }),
     );
     const deadline = this.deadline();
-    const scope = await activityScope(this, account);
+    const scope = acceptedInput(await activityScope(this, account));
     const intentId = hashValue([
       scope,
       input.draftId,
@@ -395,7 +395,7 @@ export class PreviewIndexClient extends IndexClient {
     );
   }
   private async record(q: IndexQuote, hash: string): Promise<void> {
-    const scope = await activityScope(this, q.binding.account);
+    const scope = acceptedInput(await activityScope(this, q.binding.account));
     upsertActivity(activityKey(scope), {
       hash,
       kind: q.kind,

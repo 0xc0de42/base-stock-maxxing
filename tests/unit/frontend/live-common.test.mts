@@ -1,3 +1,4 @@
+import type { Result } from "@fusion/catalog-contracts";
 import { present } from "../../../scripts/lib/values.cts";
 import type { IndexDeployment } from "../../../frontend/src/fusion/index/types.ts";
 import { asAddress } from "../../../frontend/src/fusion/live/units.ts";
@@ -53,6 +54,10 @@ function bundled<K extends keyof BundledModules>(name: K): BundledModules[K] {
   return m.exports;
 }
 const { errorMessage } = bundled("units");
+function accepted<T>(result: Result<T, { message: string }>): T {
+  if (result.kind === "error") assert.fail(result.error.message);
+  return result.value;
+}
 const address = (n: BigNumberish) => getAddress(toBeHex(n, 20));
 const manifest: IndexDeployment = {
   schemaVersion: 1, issuanceModel: "deposit", executionVersion: 2, chainId: 31337, deploymentBlock: 1,
@@ -121,8 +126,8 @@ test("original entry reload reconciles only scoped pending hashes, preserving un
     manifest,
     provider: { getNetwork: async () => ({ chainId: BigInt(chain) }), getBlock: async (height: number) => block(height) },
   });
-  const scope = activityKey(await activityScope(reader, asAddress(account)));
-  const otherScope = activityKey(await activityScope(reader, asAddress(other)));
+  const scope = activityKey(accepted(await activityScope(reader, asAddress(account))));
+  const otherScope = activityKey(accepted(await activityScope(reader, asAddress(other))));
   data.set(scope, JSON.stringify({ favorites: [address(4)] }));
   const names = [
     "created",
@@ -214,16 +219,20 @@ test("receipt recovery notifies the submitting tab and restores only scoped jour
   const hash = id("interrupted-quick-buy"), replacement = id("replaced-quick-buy"), marketToken = address(4);
   const pending = { hash, kind: "depositQuote", status: "pending" as const, at: 1, marketToken };
   const observed: Array<[string, string | undefined]> = [];
-  const unsubscribe = subscribeActivity(key => observed.push([key, recoveredActivity(key, hash)?.status]));
+  const found = (key: ReturnType<typeof activityKey>) => {
+    const saved = recoveredActivity(key, hash);
+    return saved.kind === "some" ? saved.value : undefined;
+  };
+  const unsubscribe = subscribeActivity(key => observed.push([key, found(key)?.status]));
   t.after(unsubscribe);
   upsertActivity(scope, pending);
-  assert.equal(recoveredActivity(scope, hash), undefined);
+  assert.deepEqual(recoveredActivity(scope, hash), { kind: "none" });
   upsertActivity(scope, { ...pending, status: "confirmed", block: 102 });
-  assert.equal(recoveredActivity(scope, hash), undefined, "Untracked presentation history is not canonical receipt evidence");
+  assert.deepEqual(recoveredActivity(scope, hash), { kind: "none" }, "Untracked presentation history is not canonical receipt evidence");
   upsertActivity(other, { ...pending, status: "confirmed", block: 102, tracked: true });
-  assert.equal(recoveredActivity(scope, hash), undefined, "A different wallet or fork cannot resolve the original alert");
+  assert.deepEqual(recoveredActivity(scope, hash), { kind: "none" }, "A different wallet or fork cannot resolve the original alert");
   upsertActivity(scope, { ...pending, status: "confirmed", block: 102, tracked: true });
-  const recovered = recoveredActivity(scope, hash);
+  const recovered = found(scope);
   assert.equal(recovered?.status, "confirmed");
   assert.equal(recovered?.hash, hash);
   assert.equal(recovered?.block, 102);
@@ -232,17 +241,17 @@ test("receipt recovery notifies the submitting tab and restores only scoped jour
   const count = observed.length;
   upsertActivity(scope, pending);
   assert.equal(observed.length, count, "A stale callback cannot replace or repeat the canonical result");
-  assert.equal(recoveredActivity(scope, hash)?.status, "confirmed");
+  assert.equal(found(scope)?.status, "confirmed");
   for (const status of ["pending", "mined", "reorged"] as const) {
     upsertActivity(scope, { ...pending, status, block: 102, tracked: true });
-    assert.equal(recoveredActivity(scope, hash), undefined, "Unresolved or reorganized receipts cannot restore success");
+    assert.deepEqual(recoveredActivity(scope, hash), { kind: "none" }, "Unresolved or reorganized receipts cannot restore success");
   }
   upsertActivity(scope, { ...pending, status: "confirmed", tracked: true });
-  assert.equal(recoveredActivity(scope, hash), undefined, "A terminal label without a verified block is insufficient");
+  assert.deepEqual(recoveredActivity(scope, hash), { kind: "none" }, "A terminal label without a verified block is insufficient");
   for (const status of ["reverted", "replaced", "cancelled", "confirmed"] as const) {
     upsertActivity(scope, { ...pending, hash: replacement, status, block: 103, tracked: true }, hash);
-    assert.equal(recoveredActivity(scope, hash)?.hash, replacement);
-    assert.equal(recoveredActivity(scope, hash)?.status, status, "Recovery preserves the actual terminal outcome");
+    assert.equal(found(scope)?.hash, replacement);
+    assert.equal(found(scope)?.status, status, "Recovery preserves the actual terminal outcome");
   }
   unsubscribe();
   const stopped = observed.length;
@@ -279,27 +288,84 @@ test("wallet activity imports only provable legacy hashes and renews pending gua
   const unavailable = { ...reader, provider: testDouble<import("ethers").AbstractProvider>({
     getNetwork: async () => ({ chainId: network }), getBlock: async () => null,
   }) };
-  const first = activityKey(await quickBuyScope(reader, wallet, token));
+  const awaiting = { kind: "error", error: {
+    code: "PURCHASE_PENDING", message: "Previous Quick Buy transaction is awaiting confirmation: " + unresolved,
+  } };
+  const first = activityKey(accepted(await quickBuyScope(reader, wallet, token)));
   assert.deepEqual(await loadActivityKeys([unavailable, reader], wallet), [first]);
   assert.deepEqual(readActivity(first).map(row => [row.hash, row.status]), [[proven, "confirmed"]]);
   assert.equal(readActivity(legacy).length, 3);
   upsertActivity(first, pending);
-  await assert.rejects(quickBuyScope(reader, wallet, token), /awaiting confirmation/);
-  await quickBuyScope(reader, wallet, other);
-  assert.notEqual(activityKey(await quickBuyScope(reader, other, token)), first);
-  assert.notEqual(activityKey(await quickBuyScope(wrongFactory, wallet, token)), first);
+  assert.deepEqual(await quickBuyScope(reader, wallet, token), awaiting);
+  assert.equal(activityKey(accepted(await quickBuyScope(reader, wallet, other))), first);
+  assert.notEqual(activityKey(accepted(await quickBuyScope(reader, other, token))), first);
+  assert.notEqual(activityKey(accepted(await quickBuyScope(wrongFactory, wallet, token))), first);
   fork = "b";
   const [second] = await loadActivityKeys([reader], wallet);
   assert.notEqual(first, second);
-  assert.equal(activityKey(await quickBuyScope(reader, wallet, token)), second);
+  assert.equal(activityKey(accepted(await quickBuyScope(reader, wallet, token))), second);
   assert.deepEqual(readActivity(second), []);
   fork = "a";
-  await assert.rejects(quickBuyScope(reader, wallet, token), /awaiting confirmation/);
+  assert.deepEqual(await quickBuyScope(reader, wallet, token), awaiting);
   network = 1n;
-  await assert.rejects(quickBuyScope(reader, wallet, token), /network changed/);
+  assert.deepEqual(await quickBuyScope(reader, wallet, token), { kind: "error", error: {
+    code: "WRONG_NETWORK", message: "The RPC network changed. Refresh and try again.",
+  } });
   assert.deepEqual(await loadActivityKeys([reader], wallet), []);
   network = 31337n;
   fork = "";
   await assert.rejects(quickBuyScope(reader, wallet, token), /deployment block/);
   assert.deepEqual(await loadActivityKeys([reader], wallet), []);
+});
+
+test("a chain that changes while receipts are read leaves the saved history as it was", async t => {
+  const { activityKey, activityScope, loadActivityKeys, readActivity, reconcileActivity, subscribeActivity, upsertActivity } = bundled("activity");
+  const wallet = asAddress(address(2)), data = new Map<string, string>();
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: {
+    getItem: (key: string) => data.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      if (full) throw new Error("Storage is full");
+      data.set(key, value);
+    },
+  } });
+  t.after(() => previous ? Object.defineProperty(globalThis, "localStorage", previous) : Reflect.deleteProperty(globalThis, "localStorage"));
+  let full = false, fork = "a", network = 31337n, whileReading = () => {};
+  const reader = {
+    manifest,
+    provider: testDouble<import("ethers").AbstractProvider>({
+      getNetwork: async () => ({ chainId: network }),
+      getBlock: async (height: number) => block(height, height === 1 ? fork : "a"),
+      getTransactionReceipt: async (hash: string) => {
+        whileReading();
+        return { hash, status: 1, from: wallet, blockNumber: 2, blockHash: block(2).hash };
+      },
+    }),
+  };
+  const scope = accepted(await activityScope(reader, wallet)), key = activityKey(scope);
+  upsertActivity(key, { hash: id("bought"), kind: "quickBuy", status: "pending", at: 1 });
+  const statuses = () => readActivity(key).map(row => row.status);
+  let notified = 0;
+  t.after(subscribeActivity(() => notified++));
+
+  whileReading = () => { fork = "b"; };
+  assert.deepEqual(await reconcileActivity(reader, wallet, scope), { kind: "error", error: {
+    code: "DEPLOYMENT_CHANGED", message: "The deployment changed during history recovery.",
+  } });
+  fork = "a";
+  assert.deepEqual(await loadActivityKeys([reader], wallet), [], "The page isn't given a history of the replaced chain");
+  fork = "a";
+  whileReading = () => { network = 1n; };
+  assert.deepEqual(await reconcileActivity(reader, wallet, scope), { kind: "error", error: {
+    code: "WRONG_NETWORK", message: "The RPC network changed. Refresh and try again.",
+  } });
+  network = 31337n;
+  whileReading = () => {};
+  full = true;
+  assert.deepEqual(await reconcileActivity(reader, wallet, scope), { kind: "ok", value: undefined });
+  assert.deepEqual([statuses(), notified], [["pending"], 0]);
+
+  full = false;
+  assert.deepEqual(await loadActivityKeys([reader], wallet), [key]);
+  assert.deepEqual([statuses(), notified], [["confirmed"], 1]);
 });
