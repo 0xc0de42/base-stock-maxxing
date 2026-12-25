@@ -20,7 +20,7 @@ export function QuickBuyReviewFailure({
         <StateNotice
           tone="danger"
           live="assertive"
-          title={ui.t("load.sectionFailed")}
+          title={ui.t("qb.reviewFailed")}
           action={
             <div className="flex flex-wrap gap-2">
               <Button data-fusion-btn="secondary" variant="outline" autoFocus onClick={onCancel}>
