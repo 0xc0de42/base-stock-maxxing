@@ -91,9 +91,13 @@ export function useTokenDetail(
   useEffect(() => {
     if (!scope.identity) return;
     scope.active = true;
-    void refresh();
+    /** Nobody waits for these reads. `refresh` shows a failed read itself, so only a defect in `refresh` arrives here. */
+    const startRefresh = () => {
+      refresh().catch((error: unknown) => logger.error("detail.refresh.defect", { error }));
+    };
+    startRefresh();
     const poll = () => {
-      if (!scope.controller && document.visibilityState !== "hidden" && navigator.onLine !== false) void refresh();
+      if (!scope.controller && document.visibilityState !== "hidden" && navigator.onLine !== false) startRefresh();
     };
     const timer = setInterval(poll, DETAIL_POLL_MS);
     document.addEventListener("visibilitychange", poll);
@@ -113,7 +117,7 @@ export function useTokenDetail(
         scope.controller?.abort();
         setState({ scope, value: { status: "loading" } });
       }
-      void refresh();
+      startRefresh();
     });
     return () => {
       unsubscribe();

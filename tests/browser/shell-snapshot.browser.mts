@@ -12,14 +12,24 @@ const bundle = await build({
     contents: `
 import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
+import { some } from '@fusion/catalog-contracts';
 import { useShellSnapshot } from './src/fusion/shell/useShellSnapshot';
+import { useTokenDetail } from './src/fusion/shell/useTokenDetail';
 import { publishLaunchEvidence } from './src/fusion/live/launchReceipt';
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const pending = [];
-const first = { loadShell: (account, signal) => new Promise(resolve => pending.push({ account, signal, resolve })) };
+const first = { loadShell: (account, signal) => new Promise((resolve, reject) => pending.push({ account, signal, resolve, reject })) };
 const second = { loadShell: first.loadShell };
 const renders = [];
 let current;
+const market = { token: { address: '0x' + '03'.repeat(20) } };
+const opened = some({ chainId: 31337, address: market.token.address });
+const details = { loadTokenSnapshot: (identity, account, signal) => first.loadShell(account, signal) };
+let selected;
+function DetailProbe() {
+ selected = useTokenDetail(details, opened, undefined);
+ return null;
+}
 function Probe({ backend, account }) {
  current = useShellSnapshot(backend, account);
  renders.push({ account, snap: current.snap?.scope ?? null, failed: current.loadError });
@@ -70,10 +80,23 @@ const finish = async (request, scope) => act(async () => request.resolve({ kind:
  check(current.snap.scope === 'live' && current.loadError, 'older reads must not supersede the verified block');
  await act(async () => publishLaunchEvidence({state:'reorged', evidence:confirmed}));
  check(current.snap === null, 'reorg invalidates the previously verified snapshot immediately');
+ await act(async () => pending.shift().reject(new Error('defect')));
+ check(current.snap === null && current.loadError, 'a background read that throws must expose the failure');
  const disconnected = await render(second, undefined);
  check(disconnected.every(value => value.snap === null && !value.failed), 'disconnect must hide wallet snapshot');
+ pending.length = 0;
+ await act(async () => root.render(createElement(DetailProbe)));
+ check(selected.detail.status === 'loading', 'an opened market must load first');
+ await act(async () => pending.shift().reject(new Error('defect')));
+ check(selected.detail.status === 'failed' && selected.detail.error.code === 'READ_FAILED', 'a first market read that throws must expose the failure');
+ await act(async () => { selected.refresh(); });
+ await act(async () => pending.shift().resolve({ kind: 'ok', value: { live: { markets: [market] } } }));
+ check(selected.detail.status === 'ready' && selected.detail.refreshError.kind === 'none', 'a retry must open the market');
+ await act(async () => window.dispatchEvent(new Event('online')));
+ await act(async () => pending.shift().reject(new Error('defect')));
+ check(selected.detail.status === 'ready' && selected.detail.refreshError.kind === 'some', 'a background read that throws must keep the opened market and expose the failure');
  await act(async () => root.unmount());
- document.documentElement.dataset.result = JSON.stringify({ passed: true, cases: 10 });
+ document.documentElement.dataset.result = JSON.stringify({ passed: true, cases: 14 });
 })().catch(error => { document.documentElement.dataset.result = JSON.stringify({ passed: false, message: String(error) }); });
 `,
   },
@@ -239,13 +262,15 @@ const reader = {
 const browser = await chromium.launch();
 try {
   const page = await browser.newPage();
-  page.on("pageerror", error => console.error(error.message));
+  const unhandled: string[] = [];
+  page.on("pageerror", error => unhandled.push(error.message));
   await page.setContent('<!doctype html><div id="root"></div>');
   await page.addScriptTag({ content: source.text });
   await page.waitForFunction(() => document.documentElement.dataset.result !== undefined);
   const result = await page.evaluate(() => document.documentElement.dataset.result);
-  assert.equal(result, JSON.stringify({ passed: true, cases: 10 }));
-  console.log("PASS shell snapshot ownership: account, backend, late read, same-scope refresh, verified launch, RPC lag and disconnect.");
+  assert.equal(result, JSON.stringify({ passed: true, cases: 14 }));
+  assert.deepEqual(unhandled, []);
+  console.log("PASS shell snapshot ownership: account, backend, late read, same-scope refresh, verified launch, RPC lag, disconnect and reads that throw.");
   await page.close();
   const recoverySource = await recoveryBundle();
   const recovery = await browser.newPage();

@@ -73,16 +73,20 @@ export function useShellSnapshot(backend: Backend, account: Address | undefined)
       if (refreshScope.controller === controller) refreshScope.controller = undefined;
     }
   }, [backend, account, refreshScope]);
+  /** Starts a read that nobody waits for. `load` shows a failed read itself, so only a defect in `load` arrives here. */
+  const startLoad = useCallback(() => {
+    load().catch((error: unknown) => logger.error("shell.load.defect", { error }));
+  }, [load]);
   // The confirmed-launch callback awaits refresh. Share the in-flight read and
   // release that callback immediately once the verified receipt supplies the destination.
   const refresh = useCallback(async () => {
     if (refreshScope.releaseUntil > Date.now()) {
       refreshScope.releaseUntil = 0;
-      if (refreshScope.launch && !refreshScope.controller) void load();
+      if (refreshScope.launch && !refreshScope.controller) startLoad();
       return;
     }
     await load();
-  }, [refreshScope, load]);
+  }, [refreshScope, load, startLoad]);
   const live = state?.scope === refreshScope ? state.snap?.live : undefined;
   useEffect(() => {
     if (!account) return;
@@ -99,20 +103,20 @@ export function useShellSnapshot(backend: Backend, account: Address | undefined)
       refreshScope.launch = state === "verified" ? evidence : undefined;
       if (state === "reorged") setState({ scope: refreshScope, snap: null, loadError: false });
       refreshScope.releaseUntil = state === "verified" ? Date.now() + 15_000 : 0;
-      void load();
+      startLoad();
       clearTimeout(refreshScope.retry);
       refreshScope.retry = setTimeout(() => {
         if (refreshScope.active && document.visibilityState !== "hidden") {
-          if (refreshScope.launch && !refreshScope.controller) void load();
+          if (refreshScope.launch && !refreshScope.controller) startLoad();
         }
       }, 5_500);
     });
-  }, [account, live, refreshScope, load]);
+  }, [account, live, refreshScope, startLoad]);
   useEffect(() => {
     refreshScope.active = true;
     const poll = () => {
       if (document.visibilityState === "hidden" || navigator.onLine === false) return;
-      if (!refreshScope.controller) void load();
+      if (!refreshScope.controller) startLoad();
     };
     poll();
     const timer = setInterval(poll, SHELL_POLL_MS);
@@ -126,7 +130,7 @@ export function useShellSnapshot(backend: Backend, account: Address | undefined)
       refreshScope.controller?.abort();
       clearInterval(timer);
     };
-  }, [load, refreshScope]);
+  }, [startLoad, refreshScope]);
   const current = state?.scope === refreshScope ? state : null;
   return { snap: current?.snap ?? null, loadError: current?.loadError ?? false, refresh };
 }
