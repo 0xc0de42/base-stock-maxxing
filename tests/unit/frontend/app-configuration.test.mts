@@ -41,6 +41,28 @@ test("an incomplete, native or unreadable deployment doesn't start the page, and
     assert.deepEqual(refused({ configured: true, manifest: unreadable }), invalid("Invalid deployment configuration."));
 });
 
+test("a deployment is incomplete without any one of its required fields, and the page doesn't start with it", () => {
+  const vault = { ...manifest, issuanceModel: "clanker-vault", executionVersion: 5 };
+  const strategy = { ...vault, executionVersion: 6, routePolicyVersion: 1, preview: address(17), routeConfigHash: "0x" + "1".repeat(64) };
+  const without = (fields: object, name: string) => Object.fromEntries(Object.entries(fields).filter(([key]) => key !== name));
+  for (const complete of [manifest, vault, strategy]) {
+    const kind = `${complete.issuanceModel} ${complete.executionVersion}`;
+    assert.equal(readAppConfiguration({ configured: true, manifest: complete }).kind, "ok", kind);
+    for (const name of Object.keys(complete))
+      assert.equal(refused({ configured: true, manifest: without(complete, name) }).code, "INVALID_DEPLOYMENT", `${kind} without ${name}`);
+    for (const name of Object.keys(complete.contracts)) {
+      const contracts = without(complete.contracts, name);
+      assert.deepEqual(refused({ configured: true, manifest: { ...complete, contracts } }), invalid("Missing deployment address."),
+        `${kind} without ${name}`);
+    }
+  }
+  // An earlier deployment is opened too, so it has to be complete as well.
+  const earlier = { ...manifest, contracts: { ...manifest.contracts, factory: address(18) } };
+  const answer = (previousIndexDeployment: object) => ({ configured: true, manifest: { ...strategy, previousIndexDeployment } });
+  assert.equal(readAppConfiguration(answer(earlier)).kind, "ok");
+  assert.deepEqual(refused(answer({ ...earlier, contracts: without(earlier.contracts, "executor") })), invalid("Missing deployment address."));
+});
+
 test("an answer without a deployment gives the server's reason, or says that it is missing", () => {
   const missing = { code: "NOT_CONFIGURED", message: "Deployment configuration is missing." };
   assert.deepEqual(refused({ configured: false, message: "Runtime unavailable" }), { ...missing, message: "Runtime unavailable" });

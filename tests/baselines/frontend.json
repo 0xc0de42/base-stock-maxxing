@@ -53,6 +53,13 @@
   "cases": [
     {
       "file": "app-configuration.test",
+      "name": "a deployment is incomplete without any one of its required fields, and the page doesn't start with it",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "app-configuration.test",
       "name": "an answer without a deployment gives the server's reason, or says that it is missing",
       "nesting": 0,
       "skip": false,
