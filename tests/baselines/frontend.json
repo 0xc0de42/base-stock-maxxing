@@ -2027,6 +2027,13 @@
     },
     {
       "file": "live-rpc-proxy.test",
+      "name": "a split deployment reads through the gateway and accepts only its own origin",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-rpc-proxy.test",
       "name": "a stalled node exhausts capacity, times out before or after headers and releases all slots",
       "nesting": 0,
       "skip": false,
@@ -2070,6 +2077,20 @@
     {
       "file": "live-rpc-proxy.test",
       "name": "out-of-order replies preserve pending receipts and simulation revert data",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-rpc-proxy.test",
+      "name": "refused settings answer 502 and nothing is sent",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-rpc-proxy.test",
+      "name": "the configured read budget counts every call of a batch",
       "nesting": 0,
       "skip": false,
       "todo": false

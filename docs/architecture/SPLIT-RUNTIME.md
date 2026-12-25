@@ -22,7 +22,7 @@ GET /api/v1/runtime rechecks fork and deployment evidence. Its version 1 payload
 
 ## Frontend settings
 
-`loadFrontendEnv` in [`frontend/src/config/env.ts`](../../frontend/src/config/env.ts) checks the settings of the Next.js server. Any `APP_ENV` selects the split deployment's settings, and without one the local app's apply. `frontendEnv` loads them on the first request to the backend service and keeps them, so a changed setting needs a restart. If a setting is missing or invalid, nothing is sent to the service and the request counts as answered with 503 `INVALID_SERVICE_CONFIG`.
+`loadFrontendEnv` in [`frontend/src/config/env.ts`](../../frontend/src/config/env.ts) checks the settings of the Next.js server. Any `APP_ENV` selects the split deployment's settings, and without one the local app's apply. `frontendEnv` loads them on the first request that needs them and keeps them, so a changed setting needs a restart. If a setting is missing or invalid, nothing is sent to the service and the request counts as answered with 503 `INVALID_SERVICE_CONFIG`. The read-only RPC proxy then sends nothing either and answers 502 `RPC_UNAVAILABLE`.
 
 ## Gateway settings
 

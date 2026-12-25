@@ -34,7 +34,7 @@ Set `BASE_RPC_URL` in root `.env` and restart. The server reads `frontend/config
 | Registry and raw reads | `src/fusion/live/discovery.ts`, `useLiveSnapshot.ts` |
 | Native launch/reward/route adapter | `src/fusion/live/venues/` |
 | Active pool spot valuation (V3 and V4) | `src/fusion/live/valuation.ts` |
-| Fixed deployment and read-only RPC | `app/api/config/`, `app/api/rpc/` |
+| Fixed deployment and read-only RPC | `app/api/config/`, `app/api/rpc/` with `src/fusion/live/server/rpcProxy.ts` |
 | Read-only native launch preparation | `app/api/clanker/prepare/` and `src/fusion/live/server/` |
 | Local vault route registration | `app/api/v1/assets/route-check/` and `src/fusion/index/routeCheck.ts` |
 | Native asset search | `app/api/v1/load/` and `src/fusion/assets/`; only the backend requests Clanker |

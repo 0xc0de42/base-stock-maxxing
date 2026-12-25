@@ -137,16 +137,15 @@ export function validateConfiguration(value: DeploymentConfiguration | Deploymen
   };
 }
 
-/** The existing active file can select an index, a single native venue, or a native bundle. */
-export async function loadApplicationConfiguration(): Promise<DeploymentConfiguration | IndexDeployment> {
-  if (process.env.APP_ENV !== undefined) {
-    const { remoteRuntime } = await import("../../catalog/service.js");
-    return (await remoteRuntime()).manifest;
-  }
-  const loaded = await readDeploymentFiles(
-    process.env.FUSION_DEPLOYMENT_FILE,
-    process.env.FUSION_INDEX_DEPLOYMENT_FILE,
-  );
+/**
+ * Reads and checks the local app's deployment files. The active file can select an index, a single native venue, or a
+ * native bundle. The companion adds an index to a native deployment.
+ */
+export async function readApplicationConfiguration(
+  file: string | undefined,
+  companion: string | undefined,
+): Promise<DeploymentConfiguration | IndexDeployment> {
+  const loaded = await readDeploymentFiles(file, companion);
   if (loaded.kind === "error") throw new Error(loaded.error.message);
   const value = loaded.value;
   if ("issuanceModel" in value) {
@@ -156,6 +155,15 @@ export async function loadApplicationConfiguration(): Promise<DeploymentConfigur
   }
   // The legacy validator takes the decoded type but checks the input at runtime.
   return validateConfiguration(value as DeploymentConfiguration | DeploymentManifest);
+}
+
+/** The deployment this process serves: from the gateway on a split deployment, from files in the local app. */
+export async function loadApplicationConfiguration(): Promise<DeploymentConfiguration | IndexDeployment> {
+  if (process.env.APP_ENV !== undefined) {
+    const { remoteRuntime } = await import("../../catalog/service.js");
+    return (await remoteRuntime()).manifest;
+  }
+  return readApplicationConfiguration(process.env.FUSION_DEPLOYMENT_FILE, process.env.FUSION_INDEX_DEPLOYMENT_FILE);
 }
 export async function loadDeploymentConfiguration(): Promise<DeploymentConfiguration> {
   const result = await loadApplicationConfiguration();

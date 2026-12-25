@@ -17,7 +17,7 @@
 | `backend/src/catalog/indexer/` | Blockchain event discovery and persistent indexing |
 | `backend/src/catalog/trading-routes/` | Trading path discovery, verification, and background sweeps; these are not HTTP routes |
 | `backend/src/nested/` | Nested basket reads and simulation |
-| `frontend/src/config/env.ts` | Typed settings of the Next.js server, loaded once per process: the local app's or a [split deployment's](SPLIT-RUNTIME.md#frontend-settings). Requests to the backend service take them from here. The other server modules still read the environment themselves |
+| `frontend/src/config/env.ts` | Typed settings of the Next.js server, loaded once per process: the local app's or a [split deployment's](SPLIT-RUNTIME.md#frontend-settings). Requests to the backend service and the read-only RPC proxy take them from here. The other server modules still read the environment themselves |
 | `frontend/src/config/publicEnv.ts` | The settings the browser may see (`NEXT_PUBLIC_*` and `NODE_ENV`), each with its rule. No other browser module reads the environment |
 | `frontend/app/api/` | Next.js server endpoints, including proxies to the dedicated backend |
 | `frontend/src/fusion/live/server/` | Remaining Next.js server configuration, RPC proxy, and transaction adapters |

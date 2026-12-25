@@ -5,40 +5,31 @@ import { createServer, type RequestListener } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test, { after, before, type TestContext } from "node:test";
-import { POST } from "../../../frontend/app/api/rpc/route.ts";
+import { createRpcProxy } from "../../../frontend/src/fusion/live/server/rpcProxy.ts";
+import { localEnvironment, settingsFrom, splitEnvironment } from "../../helpers/frontend-settings.mts";
 
 const call = { jsonrpc: "2.0", id: 0, method: "eth_chainId", params: [] };
 const success = { jsonrpc: "2.0", id: 0, result: "0x7a69" };
 const origin = "http://localhost:3000";
-const previous = {
-  RPC_URL: process.env.RPC_URL,
-  FUSION_DEPLOYMENT_FILE: process.env.FUSION_DEPLOYMENT_FILE,
-  PUBLIC_APP_ORIGIN: process.env.PUBLIC_APP_ORIGIN,
-  RPC_READS_PER_MINUTE: process.env.RPC_READS_PER_MINUTE,
-  RPC_REQUEST_TIMEOUT_MS: process.env.RPC_REQUEST_TIMEOUT_MS,
-};
 const directory = await mkdtemp(path.join(tmpdir(), "rpc-proxy-"));
+const env: Record<string, string | undefined> & { FUSION_DEPLOYMENT_FILE: string } = {
+  ...localEnvironment,
+  FUSION_DEPLOYMENT_FILE: path.join(directory, "deployment.json"),
+  PUBLIC_APP_ORIGIN: origin,
+  FUSION_IDENTITY_ORIGIN: origin,
+  RPC_REQUEST_TIMEOUT_MS: "3000",
+};
+const proxy = createRpcProxy(settingsFrom(env));
 
 before(async () => {
-  const deployment = path.join(directory, "deployment.json");
-  await writeFile(deployment, JSON.stringify({
+  await writeFile(env.FUSION_DEPLOYMENT_FILE, JSON.stringify({
     schemaVersion: 1, issuanceModel: "deposit", executionVersion: 2, chainId: 31337,
     settlementToken: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", deploymentBlock: 123,
     contracts: { factory: "0x" + "1".repeat(40), implementation: "0x" + "2".repeat(40), executor: "0x" + "3".repeat(40) },
   }));
-  process.env.FUSION_DEPLOYMENT_FILE = deployment;
-  process.env.PUBLIC_APP_ORIGIN = origin;
-  process.env.RPC_READS_PER_MINUTE = "24000";
-  process.env.RPC_REQUEST_TIMEOUT_MS = "3000";
 });
 
-after(async () => {
-  for (const [key, value] of Object.entries(previous)) {
-    if (value === undefined) delete process.env[key];
-    else process.env[key] = value;
-  }
-  await rm(directory, { recursive: true, force: true });
-});
+after(() => rm(directory, { recursive: true, force: true }));
 
 async function upstream(t: TestContext, respond: RequestListener) {
   const server = createServer(respond);
@@ -50,11 +41,11 @@ async function upstream(t: TestContext, respond: RequestListener) {
   });
   const address = server.address();
   assert(address && typeof address === "object");
-  process.env.RPC_URL = `http://127.0.0.1:${address.port}`;
+  env.RPC_URL = `http://127.0.0.1:${address.port}`;
 }
 
-function post(body: unknown, requestOrigin = origin) {
-  return POST(new Request(origin + "/api/rpc", {
+function post(body: unknown, requestOrigin = origin, handler = proxy) {
+  return handler(new Request(origin + "/api/rpc", {
     method: "POST", headers: { origin: requestOrigin, "content-type": "application/json" },
     body: typeof body === "string" ? body : JSON.stringify(body),
   }));
@@ -148,17 +139,51 @@ test("connection loss, upstream HTTP errors, throttling and timeouts retain dist
   await expectFailure(await post(call), 429, "RPC_CAPACITY");
   status = 504;
   await expectFailure(await post(call), 504, "RPC_TIMEOUT");
-  const file = process.env.FUSION_DEPLOYMENT_FILE;
+  const file = env.FUSION_DEPLOYMENT_FILE;
   assert(file);
-  process.env.FUSION_DEPLOYMENT_FILE = path.join(directory, "missing.json");
+  env.FUSION_DEPLOYMENT_FILE = path.join(directory, "missing.json");
   await expectFailure(await post(call), 502, "RPC_UNAVAILABLE");
-  process.env.FUSION_DEPLOYMENT_FILE = file;
-  delete process.env.RPC_URL;
+  env.FUSION_DEPLOYMENT_FILE = file;
+  delete env.RPC_URL;
   await expectFailure(await post(call), 502, "RPC_UNAVAILABLE");
 });
 
+test("refused settings answer 502 and nothing is sent", async t => {
+  const sent = t.mock.method(globalThis, "fetch", async () => Response.json(success));
+  for (const refused of [
+    {}, { ...env, RPC_URL: "http://127.0.0.1:1", RPC_MAX_IN_FLIGHT: "private-key" }, { ...splitEnvironment, BACKEND_URL: undefined },
+  ]) await expectFailure(await post(call, origin, createRpcProxy(settingsFrom(refused))), 502, "RPC_UNAVAILABLE");
+  assert.equal(sent.mock.callCount(), 0);
+});
+
+test("a split deployment reads through the gateway and accepts only its own origin", async t => {
+  const targets: string[] = [];
+  t.mock.method(globalThis, "fetch", async (target: string | URL | Request, options?: RequestInit) => {
+    targets.push(String(target));
+    assert.equal(new Headers(options?.headers).get("authorization"), "Bearer " + splitEnvironment.BACKEND_SERVICE_TOKEN);
+    assert.deepEqual(JSON.parse(String(options?.body)), call);
+    return Response.json(success);
+  });
+  const split = createRpcProxy(settingsFrom(splitEnvironment));
+  const response = await post(call, splitEnvironment.PUBLIC_APP_ORIGIN, split);
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), success);
+  await expectFailure(await post(call, "https://unrelated.example", split), 400, "INVALID_REQUEST");
+  assert.deepEqual(targets, ["http://gateway:8080/api/v1/rpc"]);
+});
+
+test("the configured read budget counts every call of a batch", async t => {
+  await upstream(t, (_, response) => response.end(JSON.stringify(success)));
+  const limited = createRpcProxy(settingsFrom({ ...env, RPC_READS_PER_MINUTE: "1000" }));
+  const batch = Array.from({ length: 80 }, (_, id) => ({ ...call, id }));
+  for (let sent = 0; sent < 960; sent += 80)
+    await expectFailure(await post(batch, origin, limited), 502, "RPC_UNAVAILABLE");
+  await expectFailure(await post(batch, origin, limited), 429, "RPC_CAPACITY");
+  assert.equal((await post(call, origin, limited)).status, 200);
+});
+
 test("a transport timeout before the proxy deadline also returns 504", async t => {
-  process.env.RPC_URL = "http://127.0.0.1:1";
+  env.RPC_URL = "http://127.0.0.1:1";
   t.mock.method(globalThis, "fetch", async () => {
     throw new TypeError("fetch failed", { cause: { code: "UND_ERR_CONNECT_TIMEOUT" } });
   });
@@ -167,8 +192,8 @@ test("a transport timeout before the proxy deadline also returns 504", async t =
 
 test("a stalled node exhausts capacity, times out before or after headers and releases all slots",
   { timeout: 5000 }, async t => {
-    process.env.RPC_REQUEST_TIMEOUT_MS = "500";
-    t.after(() => { process.env.RPC_REQUEST_TIMEOUT_MS = "3000"; });
+    env.RPC_REQUEST_TIMEOUT_MS = "500";
+    t.after(() => { env.RPC_REQUEST_TIMEOUT_MS = "3000"; });
     let received = 0;
     let stalled = true;
     await upstream(t, (request, response) => {

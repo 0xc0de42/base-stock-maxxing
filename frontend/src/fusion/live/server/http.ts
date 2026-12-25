@@ -17,13 +17,15 @@ export function externalRequestOrigin(request: Request): string {
   throw new Error("Missing PUBLIC_APP_ORIGIN configuration.");
 }
 
-export function checkOrigin(request: Request): void {
+/** Refuses a browser on another site. `publicOrigin` is the app's own origin, from the loaded settings. */
+export function checkOrigin(request: Request, publicOrigin?: string): void {
   const origin = request.headers.get("origin");
-  if (origin && origin !== externalRequestOrigin(request)) throw new Error("Cross-origin requests are not accepted.");
+  if (origin && origin !== (publicOrigin ?? externalRequestOrigin(request)))
+    throw new Error("Cross-origin requests are not accepted.");
 }
 
-export async function limitedJson(request: Request, maximum = 65536): Promise<unknown> {
-  checkOrigin(request);
+export async function limitedJson(request: Request, maximum = 65536, publicOrigin?: string): Promise<unknown> {
+  checkOrigin(request, publicOrigin);
   if (!request.headers.get("content-type")?.includes("application/json")) throw new Error("Expected application/json.");
   if (Number(request.headers.get("content-length") || 0) > maximum) throw new Error("Request is too large.");
   const reader = request.body?.getReader();
