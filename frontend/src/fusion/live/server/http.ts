@@ -1,8 +1,9 @@
 /** Shared request limits for the small read-only BFF. Production edge rate limiting is also recommended. */
-export function externalRequestOrigin(request: Request): string {
-  const configured = process.env.PUBLIC_APP_ORIGIN;
-  if (configured) {
-    const url = new URL(configured);
+
+/** The app's own origin, from the loaded settings. A request can't choose it: its URL and forwarded hosts don't count. */
+export function appOrigin(publicOrigin: string): string {
+  if (publicOrigin) {
+    const url = new URL(publicOrigin);
     if (
       !["http:", "https:"].includes(url.protocol) ||
       url.username ||
@@ -18,13 +19,12 @@ export function externalRequestOrigin(request: Request): string {
 }
 
 /** Refuses a browser on another site. `publicOrigin` is the app's own origin, from the loaded settings. */
-export function checkOrigin(request: Request, publicOrigin?: string): void {
+export function checkOrigin(request: Request, publicOrigin: string): void {
   const origin = request.headers.get("origin");
-  if (origin && origin !== (publicOrigin ?? externalRequestOrigin(request)))
-    throw new Error("Cross-origin requests are not accepted.");
+  if (origin && origin !== appOrigin(publicOrigin)) throw new Error("Cross-origin requests are not accepted.");
 }
 
-export async function limitedJson(request: Request, maximum = 65536, publicOrigin?: string): Promise<unknown> {
+export async function limitedJson(request: Request, maximum: number, publicOrigin: string): Promise<unknown> {
   checkOrigin(request, publicOrigin);
   if (!request.headers.get("content-type")?.includes("application/json")) throw new Error("Expected application/json.");
   if (Number(request.headers.get("content-length") || 0) > maximum) throw new Error("Request is too large.");

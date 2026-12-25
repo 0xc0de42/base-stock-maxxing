@@ -41,10 +41,15 @@ export function createClankerLimiter() {
   };
 }
 
-/** Read a bounded body with a deadline, including stalled streams. */
-export async function readClankerJson(request: Request, maximum = 65_536, timeoutMs = 5_000): Promise<unknown> {
+/** Read a bounded body with a deadline, including stalled streams. Refuses a browser on another site than `publicOrigin`. */
+export async function readClankerJson(
+  request: Request,
+  publicOrigin: string,
+  maximum = 65_536,
+  timeoutMs = 5_000,
+): Promise<unknown> {
   try {
-    checkOrigin(request);
+    checkOrigin(request, publicOrigin);
   } catch {
     throw new ClankerLimitError("Cross-origin requests are not accepted.", 403, 0);
   }

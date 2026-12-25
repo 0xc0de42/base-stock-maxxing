@@ -37,7 +37,7 @@ Set `BASE_RPC_URL` in root `.env` and restart. The server reads `frontend/config
 | Fixed deployment and read-only RPC | `app/api/config/` with `src/fusion/live/server/publicConfig.ts`, `app/api/rpc/` with `rpcProxy.ts` |
 | Local identity uploads and reads | `app/api/identity/` with `src/fusion/index/server/identityUpload.ts` and `identityRead.ts` |
 | Removed approval check | `app/api/local-approval-repair/` with `src/fusion/live/server/approvalRemoval.ts` |
-| Read-only native launch preparation | `app/api/clanker/prepare/` and `src/fusion/live/server/` |
+| Read-only native launch preparation | `app/api/clanker/prepare/` with `src/fusion/live/server/clankerPrepare.ts` |
 | Local vault route registration | `app/api/v1/assets/route-check/` and `src/fusion/index/routeCheck.ts` |
 | Native asset search | `app/api/v1/load/` and `src/fusion/assets/`; only the backend requests Clanker |
 | Optional signed IPFS metadata publication | `app/api/metadata/` with `src/fusion/live/server/metadataUpload.ts` |

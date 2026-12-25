@@ -3,6 +3,7 @@
   "files": [
     "asset-copy.test",
     "asset-data.test",
+    "clanker-prepare.test",
     "clanker-requests.test",
     "combined-capability.test",
     "combined-draft.test",
@@ -301,6 +302,20 @@
     {
       "file": "asset-data.test",
       "name": "with no readers a verified launch warms only default Markets and preserves a cached search",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "clanker-prepare.test",
+      "name": "launch preparation accepts the configured origin only",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "clanker-prepare.test",
+      "name": "launch preparation with refused settings names only a refused RPC address",
       "nesting": 0,
       "skip": false,
       "todo": false

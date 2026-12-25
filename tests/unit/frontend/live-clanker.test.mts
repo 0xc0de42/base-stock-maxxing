@@ -562,25 +562,33 @@ test("Preparation admission has concurrency, rate, body size, origin and stalled
       headers: { "content-type": "application/json", ...headers },
       body,
     });
-  assert.deepEqual(await limits.readClankerJson(request('{"ok":true}')), {
-    ok: true,
-  });
+  const origin = "https://fusion.test";
+  assert.deepEqual(
+    await limits.readClankerJson(request('{"ok":true}'), origin),
+    { ok: true },
+  );
   await assert.rejects(
     () =>
-      limits.readClankerJson(request("{}", { origin: "https://other.test" })),
+      limits.readClankerJson(
+        request("{}", { origin: "https://other.test" }),
+        origin,
+      ),
     /Cross-origin/,
   );
   await assert.rejects(
     () =>
-      limits.readClankerJson(request("{}", { "content-type": "text/plain" })),
+      limits.readClankerJson(
+        request("{}", { "content-type": "text/plain" }),
+        origin,
+      ),
     /application\/json/,
   );
   await assert.rejects(
-    () => limits.readClankerJson(request("12345"), 4),
+    () => limits.readClankerJson(request("12345"), origin, 4),
     /too large/,
   );
   await assert.rejects(
-    () => limits.readClankerJson(request("{")),
+    () => limits.readClankerJson(request("{"), origin),
     /Invalid JSON/,
   );
   const stream = new ReadableStream({ start() {} });
@@ -591,7 +599,7 @@ test("Preparation admission has concurrency, rate, body size, origin and stalled
     duplex: "half",
   });
   await assert.rejects(
-    () => limits.readClankerJson(stalled, 100, 15),
+    () => limits.readClankerJson(stalled, origin, 100, 15),
     /timed out/,
   );
 });
