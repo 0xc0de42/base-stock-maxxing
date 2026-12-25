@@ -34,6 +34,10 @@ const BREAKABLE: Record<string, string> = {
 /** The launch form's check of a picked asset. A case can break it like a component; it then rejects. */
 const ASSET_CHECK = "checkIndexBasketEligibility";
 
+/** The preview wallet's signer. A case can break it: it then rejects with an object that throws when it is read, as one
+ * from an extension can, so the button that asked for it can't show the failure. */
+const SIGNER = "signer";
+
 /** Wraps each component, so that it throws while it renders for as long as the page names it in `brokenComponents`. */
 const breakable: Plugin = {
   name: "breakable-components",
@@ -62,6 +66,14 @@ export async function ${ASSET_CHECK}(...args: Parameters<typeof ${ASSET_CHECK}Ke
   if ((window as any).brokenComponents?.includes("${ASSET_CHECK}")) throw new TypeError("${DEFECT}");
   return ${ASSET_CHECK}Kept(...args);
 }`;
+      return { contents, loader: "ts" };
+    });
+    bundler.onLoad({ filter: /[\\/]preview[\\/]runtime\.ts$/ }, async ({ path: source }) => {
+      const text = await readFile(source, "utf8");
+      const declaration = `${SIGNER}: async () => `;
+      assert(text.includes(declaration), `${source} no longer has a ${SIGNER}`);
+      const contents = text.replace(declaration, `${declaration}(window as any).brokenComponents?.includes("${SIGNER}")
+      ? Promise.reject({ get message() { throw new TypeError("${DEFECT}"); } }) : `);
       return { contents, loader: "ts" };
     });
   },
@@ -222,6 +234,48 @@ async function assetCheckFailsUnexpectedly() {
   await page.getByRole("button", { name: "Check again" }).click();
   await expect(checks).toHaveText(Array(3).fill(/: Ready$/));
   await expect(page.getByRole("button", { name: "Check again" })).toHaveCount(0);
+  await close([]);
+}
+
+/** A quick buy, a trade and a launch that fail in a way they can't show are logged once and send nothing. Their buttons
+ * work again. */
+async function transactionButtonsFailUnexpectedly() {
+  const { page, breakNow, close } = await open(preview, [SIGNER]);
+  const logged: string[] = [];
+  page.on("console", (message) => {
+    if (!message.text().includes('"transaction.action.defect"')) return;
+    const { action, error } = JSON.parse(message.text());
+    logged.push(`${action}: ${error.message}`);
+  });
+  const expected: string[] = [];
+  const failsOnce = async (action: string, button: ReturnType<Page["locator"]>) => {
+    expected.push(`${action}: ${DEFECT}`);
+    await expect.poll(() => logged).toEqual(expected);
+    await expect(button).toBeEnabled();
+    await expect(page.getByText(/Confirmed 0x/)).toHaveCount(0);
+  };
+
+  await buyButton(page).click();
+  await review(page).getByRole("button", { name: "Confirm buy" }).click();
+  await failsOnce("quick-buy", buyButton(page));
+  await expect(page.getByRole("region", { name: "Transaction alerts" })).toHaveCount(0);
+
+  await openPortfolio(page);
+  await page.getByRole("button", { name: "Review quote" }).click();
+  const trade = page.getByRole("button", { name: "Confirm buy" });
+  await trade.click();
+  await failsOnce("portfolio-trade", trade);
+
+  await goTo(page, "Launch a market");
+  await composeLaunch(page);
+  const launch = page.locator("button[data-fusion-mega]").filter({ hasText: /^Launch portfolio$/ });
+  await launch.click();
+  await failsOnce("launch", launch);
+  await expect(page).toHaveURL(`${origin}/launch`);
+  await breakNow();
+  await launch.click();
+  await expect(page).not.toHaveURL(`${origin}/launch`);
+  assert.deepEqual(logged, expected);
   await close([]);
 }
 
@@ -593,6 +647,7 @@ const cases: Record<string, () => Promise<void>> = {
   "wallet actions fail": walletActionsFail,
   "a retry fails unexpectedly": retryFailsUnexpectedly,
   "an asset check fails unexpectedly": assetCheckFailsUnexpectedly,
+  "transaction buttons fail unexpectedly": transactionButtonsFailUnexpectedly,
   "copy buttons fail": copyButtonsFail,
   "an image can't be read": () => imageIsUnreadable(preview, "#launch-image"),
   "an image can't be read for a combined launch": () => imageIsUnreadable(combined, "#combined-launch-image"),

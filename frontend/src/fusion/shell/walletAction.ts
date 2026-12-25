@@ -1,6 +1,6 @@
 import { logger } from "../../config/logger";
 
-type WalletAction = "connect" | "switch-network" | "select-account" | "request-accounts";
+type WalletAction = "connect" | "switch-network" | "select-account" | "request-accounts" | "add-local-network";
 
 /**
  * Starts a wallet action from a button, where nobody waits for it. The host or the action itself tells the visitor

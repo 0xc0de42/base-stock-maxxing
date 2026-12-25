@@ -6,6 +6,7 @@ import { BASE_CHAIN_ID, BLOCK_EXPLORER_URL, CLANKER_TOKEN_PAGE_URL } from "../..
 import { rowImage } from "../assetTable/cells";
 import { BackButton } from "../detail/BackButton";
 import { MEGA_BUTTON } from "../create/LaunchFrame";
+import { startTransactionAction } from "../live/transactionAction";
 import { marketMark } from "../live/valuation";
 import type { QuickBuyProgress } from "../live/types";
 import type { Address, LiveMarket, LiveSnapshot } from "../live/types";
@@ -233,7 +234,10 @@ export function OriginalIndexDetail({
           : {
               label: quote ? copy[side].confirm : "Review quote",
               disabled: feesMissing,
-              run: () => void (quote ? execute() : prepare()),
+              run: () =>
+                quote
+                  ? startTransactionAction("portfolio-trade", execute)
+                  : startTransactionAction("portfolio-quote", prepare),
             };
   const usdc = (raw?: bigint, up = false, places?: number) => (
     <Amount raw={raw} token={snapshot.quote} up={up} places={places} />

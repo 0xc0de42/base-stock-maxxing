@@ -8,7 +8,9 @@ import { pctToBps, type CreateForm } from "../core";
 import type { Address } from "../live/types";
 import type { LaunchEvidence } from "../live/launchReceipt";
 import { PendingLaunch, retryLaunch } from "../live/recovery";
+import { startTransactionAction } from "../live/transactionAction";
 import { errorMessage, hashValue, sameAddress } from "../live/units";
+import { startWalletAction } from "../shell/walletAction";
 import { Amount } from "../ui/Amount";
 import { strategyCreationMatches, WalletForkError, type IndexClient } from "./client";
 import type { IndexQuote } from "./types";
@@ -187,12 +189,23 @@ function Review({
       }
     }
   };
+  const setUpLocalNetwork = async (add: () => Promise<void>) => {
+    setBusy(true);
+    try {
+      await add();
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      if (alive.current) setBusy(false);
+    }
+  };
   const runRef = useRef(run);
   runRef.current = run;
   const statusOnly = !!pending;
   const disabled = busy || ((!quote || feesMissing) && !statusOnly) || !account || wrongNetwork;
   useEffect(() => {
-    onAction({ run: () => void runRef.current(), disabled, busy, statusOnly });
+    const start = () => startTransactionAction("launch", () => runRef.current());
+    onAction({ run: start, disabled, busy, statusOnly });
   }, [onAction, disabled, busy, statusOnly]);
   useEffect(() => () => onAction(undefined), [onAction]);
   const money = (v: bigint) => <Amount raw={v} token={{ symbol: "USDC", decimals: 6 }} />;
@@ -324,16 +337,7 @@ function Review({
         <button
           type="button"
           className="text-xs underline"
-          onClick={async () => {
-            setBusy(true);
-            try {
-              await addLocalNetwork();
-            } catch (e) {
-              setError(errorMessage(e));
-            } finally {
-              if (alive.current) setBusy(false);
-            }
-          }}
+          onClick={() => startWalletAction("add-local-network", () => setUpLocalNetwork(addLocalNetwork))}
         >
           Set up app’s local network
         </button>

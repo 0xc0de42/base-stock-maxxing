@@ -40,7 +40,7 @@ Set `BASE_RPC_URL` in root `.env` and restart. The server reads `frontend/config
 | Browser storage for settings, favourites and drafts, which may be blocked or full | `src/fusion/shell/storage.ts` |
 | Saved quick buy and design settings, checked field by field | `src/fusion/shell/savedSettings.ts` with `discover/quickBuySettings.ts` and `design/savedDesign.ts` |
 | Live views | `src/fusion/StandaloneApp.tsx`, `shell/FusionView.tsx` |
-| Wallet session and signing | `src/fusion/live/wallet.ts`; `injectedWallet.ts` for the extension's events and first answers; `src/fusion/shell/walletAction.ts` for the shell's and Discover's wallet buttons |
+| Wallet session and signing | `src/fusion/live/wallet.ts`; `injectedWallet.ts` for the extension's events and first answers; `src/fusion/shell/walletAction.ts` for the wallet buttons of the shell, Discover and the launch review; `src/fusion/live/transactionAction.ts` for the buttons that launch, trade and quick-buy |
 | Reads, quotes and calls of an index portfolio | `src/fusion/index/client.ts`; `deployments.ts` finds the deployment that owns a portfolio |
 | Transaction journal, receipts and recovery | `src/fusion/live/journal.ts`, `recovery.ts`, `receiptChecks.ts` |
 | Fixed deployment and read-only RPC | `app/api/config/` with `src/fusion/live/server/publicConfig.ts`, `app/api/rpc/` with `rpcProxy.ts` |

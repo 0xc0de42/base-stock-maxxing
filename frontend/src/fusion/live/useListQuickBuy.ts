@@ -11,6 +11,7 @@ import { formatUnits } from "../core";
 import { amountText } from "../ui/Amount";
 import { ERC20_ABI } from "./abi";
 import { activityKey, quickBuyScope, recoveredActivity, subscribeActivity, upsertActivity } from "./activity";
+import { startTransactionAction } from "./transactionAction";
 import type { QuickBuyProgress } from "./types";
 import type { Address, TransactionStatus } from "./types";
 import { errorMessage, formatTokenAmount, parseTokenAmount, requireRaw, sameAddress } from "./units";
@@ -137,7 +138,7 @@ export function useListQuickBuy(
     setAlerts((rows) => rows.filter((row) => row.id !== id));
   };
 
-  const buy = async (intent: QuickBuyIntent) => {
+  const runQuickBuy = async (intent: QuickBuyIntent) => {
     const { token, factory, symbol, amount, slippage } = intent;
     if (locked.current || !provider) return;
     locked.current = true;
@@ -312,6 +313,7 @@ export function useListQuickBuy(
       setBusy(false);
     }
   };
+  const buy = (intent: QuickBuyIntent) => startTransactionAction("quick-buy", () => runQuickBuy(intent));
   return {
     quickBuy: { buy, supports, review, busy, feedback, confirmations, lastFill } satisfies QuickBuyPort,
     alerts,
