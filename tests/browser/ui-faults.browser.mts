@@ -37,6 +37,9 @@ const ASSET_CHECK = "checkIndexBasketEligibility";
 /** The preview wallet's signer. A case can break it: it then rejects with an object that throws when it is read, as one
  * from an extension can, so the button that asked for it can't show the failure. */
 const SIGNER = "signer";
+/** What the preview wallet answers while the page names it in `brokenComponents`: a refusal, before anything is signed. */
+const REFUSALS = { signer: "refused signer", prepareQuickBuy: "refused session" };
+const REFUSED = "Wallet is on the wrong network.";
 
 /** Wraps each component, so that it throws while it renders for as long as the page names it in `brokenComponents`. */
 const breakable: Plugin = {
@@ -69,7 +72,13 @@ export async function ${ASSET_CHECK}(...args: Parameters<typeof ${ASSET_CHECK}Ke
       return { contents, loader: "ts" };
     });
     bundler.onLoad({ filter: /[\\/]preview[\\/]runtime\.ts$/ }, async ({ path: source }) => {
-      const text = await readFile(source, "utf8");
+      let text = await readFile(source, "utf8");
+      for (const [answer, refusal] of Object.entries(REFUSALS)) {
+        const declaration = `${answer}: async () => `;
+        assert(text.includes(declaration), `${source} no longer has a ${answer}`);
+        text = text.replace(declaration, `${declaration}(window as any).brokenComponents?.includes("${refusal}")
+      ? err({ code: "WRONG_NETWORK" as const, message: "${REFUSED}" }) : `);
+      }
       const declaration = `${SIGNER}: async () => `;
       assert(text.includes(declaration), `${source} no longer has a ${SIGNER}`);
       const contents = text.replace(declaration, `${declaration}(window as any).brokenComponents?.includes("${SIGNER}")
@@ -279,6 +288,41 @@ async function transactionButtonsFailUnexpectedly() {
   await close([]);
 }
 
+/** A quick buy, a trade and a launch that the wallet refuses show its message and send nothing. */
+async function walletRefusesTransactions(refusal: string) {
+  const { page, breakNow, close } = await open(preview, [refusal]);
+  const refused = page.getByText(REFUSED, { exact: true }).first();
+  const nothingSent = async () => {
+    await expect(refused).toBeVisible();
+    await expect(page.getByText(/Confirmed 0x/)).toHaveCount(0);
+    await expect(page.getByRole("region", { name: "Transaction alerts" })).toHaveCount(0);
+  };
+
+  await buyButton(page).click();
+  // A refused session stops the buy before its review.
+  if (refusal === REFUSALS.signer) await review(page).getByRole("button", { name: "Confirm buy" }).click();
+  await nothingSent();
+  await expect(review(page)).toHaveCount(0);
+  await expect(buyButton(page)).toBeEnabled();
+
+  await openPortfolio(page);
+  await page.getByRole("button", { name: "Review quote" }).click();
+  await page.getByRole("button", { name: "Confirm buy" }).click();
+  await nothingSent();
+  // The refused quote is gone, so the next one is reviewed again.
+  await expect(page.getByRole("button", { name: "Review quote" })).toBeEnabled();
+
+  await goTo(page, "Launch a market");
+  await composeLaunch(page);
+  const launch = page.locator("button[data-fusion-mega]").filter({ hasText: /^Launch portfolio$/ });
+  await launch.click();
+  await nothingSent();
+  await expect(launch).toBeDisabled();
+  await expect(page).toHaveURL(`${origin}/launch`);
+  await breakNow();
+  await close([]);
+}
+
 /** The section shows the message and logs its name, the navigation stays, and a retry brings the section back. */
 async function failsInPlace(component: string, section: string, content: (page: Page) => ReturnType<Page["locator"]>,
   reach: { pathname?: string; act?: (page: Page) => Promise<void> } = {}) {
@@ -391,6 +435,28 @@ async function walletAnnouncesNoAddress() {
   await expect(connected).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Connect wallet" }).first()).toBeVisible();
   await expect(navigation(page)).toBeVisible();
+  await close([]);
+}
+
+/** What the extension answers to the wallet buttons is shown in its own words, and the button can be used again. */
+async function walletRefusesToConnect() {
+  const { page, close } = await open(app);
+  const connect = navigation(page).getByRole("button", { name: "Connect wallet" });
+  const shows = async (message: string | RegExp) => {
+    await connect.click();
+    await expect(page.getByRole("status").filter({ hasText: message })).toBeVisible();
+    await expect(connect).toBeEnabled();
+  };
+  await shows("Open this app in a wallet browser, or install an Ethereum wallet extension.");
+  await page.addInitScript(`window.ethereum = { on() {}, removeListener() {}, async request({ method }) {
+    if (method === "eth_requestAccounts") throw { code: 4001, message: "User rejected the request." };
+    return method === "eth_chainId" ? "0x7a69" : []; } };`);
+  await page.reload();
+  await shows("User rejected the request.");
+  await page.addInitScript(`window.ethereum.request = async ({ method }) => method === "eth_chainId" ? "0x7a69"
+    : method === "eth_requestAccounts" ? ["nope"] : [];`);
+  await page.reload();
+  await shows("invalid address");
   await close([]);
 }
 
@@ -644,6 +710,9 @@ const cases: Record<string, () => Promise<void>> = {
   "wallet refuses requests": () => walletThrows(`{ on() {}, removeListener() {}, request() { throw new Error("${DEFECT}"); } }`),
   "wallet without a request function": () => walletThrows("{}"),
   "wallet announces no address": walletAnnouncesNoAddress,
+  "wallet refuses to connect": walletRefusesToConnect,
+  "wallet refuses the session of a transaction": () => walletRefusesTransactions(REFUSALS.prepareQuickBuy),
+  "wallet refuses to sign": () => walletRefusesTransactions(REFUSALS.signer),
   "wallet actions fail": walletActionsFail,
   "a retry fails unexpectedly": retryFailsUnexpectedly,
   "an asset check fails unexpectedly": assetCheckFailsUnexpectedly,

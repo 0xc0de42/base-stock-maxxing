@@ -11,6 +11,7 @@ import { retryLaunch } from "../live/recovery";
 import { PendingLaunch } from "../live/stepFailure";
 import { startTransactionAction } from "../live/transactionAction";
 import { errorMessage, hashValue, sameAddress } from "../live/units";
+import type { WalletAnswer, WalletSession } from "../live/walletFailure";
 import { startWalletAction } from "../shell/walletAction";
 import { Amount } from "../ui/Amount";
 import { strategyCreationMatches, WalletForkError, type IndexClient } from "./client";
@@ -40,8 +41,8 @@ interface Props {
   localWalletRpc?: string;
   assetSymbols?: Record<string, string>;
   addLocalNetwork?(): Promise<void>;
-  signer(): Promise<Signer>;
-  session(): Promise<{ account: Address; isCurrent(): boolean }>;
+  signer(): Promise<WalletAnswer<Signer>>;
+  session(): Promise<WalletAnswer<WalletSession>>;
   onAction(action: LaunchAction | undefined): void;
   onConfirmed(evidence: LaunchEvidence): Promise<void> | void;
 }
@@ -156,24 +157,29 @@ function Review({
     setBusy(true);
     setError("");
     setForkError(undefined);
+    const stop = (message: string) => {
+      if (!activeReview()) return;
+      setError(message);
+      setQuote(undefined);
+    };
     try {
       if (pending) {
         const checked = await retryLaunch(client, account, pending);
-        if (!activeReview()) return;
-        if (checked.kind === "ok") await onConfirmed(checked.value);
-        else {
-          setError(checked.error.message);
-          setQuote(undefined);
-        }
+        if (checked.kind === "error") return stop(checked.error.message);
+        if (activeReview()) await onConfirmed(checked.value);
         return;
       }
       if (!quote || feesMissing) return;
       const current = await session();
-      const isCurrent = () => activeReview() && current.isCurrent() && sameAddress(current.account, account);
-      if (!isCurrent()) throw new Error("Wallet changed. Refresh the launch quote.");
+      if (current.kind === "error") return stop(current.error.message);
+      const isCurrent = () =>
+        activeReview() && current.value.isCurrent() && sameAddress(current.value.account, account);
+      if (!isCurrent()) return stop("Wallet changed. Refresh the launch quote.");
+      const wallet = await signer();
+      if (wallet.kind === "error") return stop(wallet.error.message);
       const evidence = await client.executeLaunch(
         quote,
-        await signer(),
+        wallet.value,
         (message) => {
           if (isCurrent()) setProgress(message);
         },

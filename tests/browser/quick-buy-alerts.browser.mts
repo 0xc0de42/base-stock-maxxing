@@ -66,6 +66,75 @@ const bundle = await build({
   },
 });
 const browser = await chromium.launch();
+
+/** The real wallet session in front of a wallet that refuses. Its message is shown, and no signer is handed out. */
+async function walletRefusalsStopTheBuy() {
+  const page = await browserPage(browser.newPage());
+  await page.route("http://localhost/quick-buy-test", (route) =>
+    route.fulfill({ contentType: "text/html", body: "<!doctype html><main></main>" }),
+  );
+  await page.goto("http://localhost/quick-buy-test");
+  // `refuse` marks an answer that the wallet rejects with. `signing` is what it answers once the buy asks for a signer.
+  await page.evaluate(`{
+    const events = {}, answers = window.answers = { eth_accounts: [], eth_chainId: "0x1" };
+    window.signers = window.calls = 0;
+    window.announce = (name, value) => events[name](value);
+    window.ethereum = {
+      on: (name, listener) => { events[name] = listener; }, removeListener() {},
+      async request({ method }) {
+        const answer = answers[method];
+        if (answer?.refuse) throw answer.refuse;
+        return typeof answer === "function" ? answer() : answer;
+      },
+    };
+    window.runIndexQuickBuy = async (_client, _input, signer) => {
+      window.calls++;
+      Object.assign(answers, window.signing);
+      const signed = await signer();
+      if (signed.kind === "ok") window.signers++;
+      return signed.kind === "ok" ? { kind: "error", error: "CANCELLED" } : signed;
+    };
+  }`);
+  await page.addScriptTag({ content: bundle.outputFiles[0].text });
+  const buy = page.getByRole("button", { name: "Buy", exact: true });
+  const stopsWith = async (message: string | RegExp, answers: string, signing = "{}") => {
+    await page.evaluate(`Object.assign(window.answers, ${answers}); window.signing = ${signing};`);
+    await buy.click();
+    await expect(page.getByText(message, { exact: true })).toBeVisible();
+    await expect(buy).toBeEnabled();
+  };
+  const calls = () => page.evaluate("[window.calls, window.signers]");
+
+  // Before the buy starts: the account, then the network.
+  await stopsWith("User rejected the request.", `{ eth_requestAccounts: { refuse: { code: 4001, message: "User rejected the request." } } }`);
+  await stopsWith("Connect a wallet to buy this token.", "{ eth_requestAccounts: [] }");
+  await stopsWith(
+    "Quick Buy stopped after your wallet account or network changed.",
+    `{ eth_requestAccounts: () => { window.announce("accountsChanged", ["${second}"]); return ["${first}"]; } }`,
+  );
+  await page.evaluate(`window.announce("accountsChanged", [])`);
+  await stopsWith(
+    "Switch declined.",
+    `{ eth_requestAccounts: ["${first}"], wallet_switchEthereumChain: { refuse: { code: 4001, message: "Switch declined." } } }`,
+  );
+  await stopsWith(
+    "Add chain 31337 to your wallet with your local node's RPC URL, then switch network.",
+    `{ wallet_switchEthereumChain: { refuse: { code: 4902, message: "Unknown chain." } } }`,
+  );
+  assert.deepEqual(await calls(), [0, 0]);
+
+  // Right before signing: the wallet is asked again, also when it announced nothing.
+  const ready = `{ wallet_switchEthereumChain: null, eth_chainId: "0x7a69", eth_accounts: ["${first}"] }`;
+  await stopsWith("Wallet is on the wrong network.", ready, `{ eth_chainId: "0x1" }`);
+  await stopsWith("Wallet account changed. Refresh and prepare again.", ready, `{ eth_accounts: ["${second}"] }`);
+  await stopsWith("invalid address", ready, `{ eth_accounts: ["nope"] }`);
+  await stopsWith("Wallet is locked.", ready, `{ eth_accounts: { refuse: { code: -32603, message: "Wallet is locked." } } }`);
+  assert.deepEqual(await calls(), [4, 0]);
+  await stopsWith("Quick Buy cancelled before signing.", ready);
+  assert.deepEqual(await calls(), [5, 1]);
+  await page.close();
+}
+
 try {
   const page = await browserPage(browser.newPage());
   await page.route("http://localhost/quick-buy-test", (route) =>
@@ -279,8 +348,9 @@ try {
   await buy.click();
   await expect(page.getByText("Previous Quick Buy transaction is awaiting confirmation: " + hash(4))).toBeVisible();
   assert.equal(await page.evaluate(() => window.calls), 3);
+  await walletRefusalsStopTheBuy();
   console.log(
-    "Passed refused terms, foreign factory ownership, fork-scoped pending buy and legacy isolation, wallet continuation, duplicate clicks, account cancellation, independent dismissal and fee replacement.",
+    "Passed wallet refusals, refused terms, foreign factory ownership, fork-scoped pending buy and legacy isolation, wallet continuation, duplicate clicks, account cancellation, independent dismissal and fee replacement.",
   );
 } finally {
   await browser.close();

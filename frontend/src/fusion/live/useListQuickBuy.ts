@@ -16,7 +16,7 @@ import type { QuickBuyProgress } from "./types";
 import type { Address, TransactionStatus } from "./types";
 import { checkQuickBuyTerms } from "./quickBuyTerms";
 import { errorMessage, formatTokenAmount, sameAddress } from "./units";
-import { QuickBuyWalletChanged, type WalletPort } from "./wallet";
+import type { WalletPort } from "./wallet";
 
 export interface SubmittedTransaction {
   id: string;
@@ -148,13 +148,31 @@ export function useListQuickBuy(
     let currentWallet: (() => boolean) | undefined;
     let pending: SubmittedTransaction | undefined;
     const show = (message: string, error = false) => setFeedback({ token, account, message, error });
+    const showWalletChanged = () => {
+      const message = "Quick Buy stopped after your wallet account or network changed.";
+      setFeedback({
+        token,
+        error: true,
+        message: pending ? message + " Check submitted transactions in Transaction alerts." : message,
+      });
+    };
+    const showFailure = (message: string) =>
+      show(
+        localWalletRpc && message.startsWith("Wallet RPC is temporarily unavailable.")
+          ? `${message} Check that chain ${manifest.chainId} in your wallet uses ${localWalletRpc}.`
+          : message,
+        true,
+      );
     try {
       const index = clientFor(factory);
-      if (!index || !supports(factory)) throw new Error("The portfolio’s owning deployment is unavailable.");
+      if (!index || !supports(factory)) return showFailure("The portfolio’s owning deployment is unavailable.");
       const terms = checkQuickBuyTerms(intent);
       if (terms.kind === "error") return show(terms.error.message, true);
       show(wallet.connected ? "Checking wallet and network…" : "Connect your wallet to continue this buy…");
-      const binding = await wallet.prepareQuickBuy();
+      const session = await wallet.prepareQuickBuy();
+      if (session.kind === "error")
+        return session.error.code === "WALLET_CHANGED" ? showWalletChanged() : showFailure(session.error.message);
+      const binding = session.value;
       account = binding.account;
       currentWallet = binding.isCurrent;
       const scope = await quickBuyScope(index, binding.account, token);
@@ -242,7 +260,9 @@ export function useListQuickBuy(
         requestReview,
       );
       if (outcome.kind === "error") {
-        if (!isCurrent()) throw new QuickBuyWalletChanged();
+        if (typeof outcome.error !== "string")
+          return binding.isCurrent() ? showFailure(outcome.error.message) : showWalletChanged();
+        if (!isCurrent()) return showWalletChanged();
         const messages = {
           CANCELLED: "Quick Buy cancelled before signing.",
           INVALID_TERMS: "Incomplete or mismatched deposit terms. Request a fresh review.",
@@ -292,22 +312,8 @@ export function useListQuickBuy(
         const id = pending.id;
         setAlerts((rows) => rows.map((row) => (row.id === id ? { ...row, status: "unknown" } : row)));
       }
-      if (error instanceof QuickBuyWalletChanged || (currentWallet && !currentWallet())) {
-        const message = "Quick Buy stopped after your wallet account or network changed.";
-        setFeedback({
-          token,
-          error: true,
-          message: pending ? message + " Check submitted transactions in Transaction alerts." : message,
-        });
-      } else {
-        const message = errorMessage(error);
-        show(
-          localWalletRpc && message.startsWith("Wallet RPC is temporarily unavailable.")
-            ? `${message} Check that chain ${manifest.chainId} in your wallet uses ${localWalletRpc}.`
-            : message,
-          true,
-        );
-      }
+      if (currentWallet && !currentWallet()) showWalletChanged();
+      else showFailure(errorMessage(error));
     } finally {
       locked.current = false;
       setBusy(false);

@@ -3,12 +3,18 @@ import { test, type TestContext } from "node:test";
 import { setImmediate as settled } from "node:timers/promises";
 import {
   announcedAccounts,
+  askWallet,
+  authorizedAccounts,
+  hasWalletCode,
+  offersAccount,
   readWallet,
+  WALLET_CODE,
   watchWallet,
   type InjectedProvider,
 } from "../../../frontend/src/fusion/live/injectedWallet.ts";
 
 const account = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
+const other = "0x1111111111111111111111111111111111111111";
 const events = { accountsChanged() {}, chainChanged() {}, disconnect() {} };
 const refuse = (): never => {
   throw new Error("extension conflict");
@@ -95,6 +101,46 @@ test("a wallet's answer is used, and an answer that can't be used is logged", as
   await settled();
   assert.deepEqual(used, ["0x2105"]);
   assert.deepEqual(lines, [{ event: "wallet.read.failed", method: "eth_accounts", message: "extension conflict" }]);
+});
+
+test("a wallet that refuses a request answers with its message and code", async () => {
+  const requests: unknown[] = [];
+  const answers: InjectedProvider = { request: async (request) => (requests.push(request), "0x2105") };
+  assert.deepEqual(await askWallet(answers, "eth_chainId"), { kind: "ok", value: "0x2105" });
+  await askWallet(answers, "wallet_switchEthereumChain", [{ chainId: "0x7a69" }]);
+  assert.deepEqual(requests, [
+    { method: "eth_chainId" },
+    { method: "wallet_switchEthereumChain", params: [{ chainId: "0x7a69" }] },
+  ]);
+
+  // A wallet rejects with a plain object as often as with an error.
+  const declined = { code: 4001, message: "User rejected the request." };
+  const refused = await askWallet({ request: () => Promise.reject(declined) }, "eth_requestAccounts");
+  assert.deepEqual(refused, {
+    kind: "error",
+    error: { code: "REQUEST_FAILED", message: declined.message, cause: declined },
+  });
+  if (refused.kind !== "error") return assert.fail();
+  assert.equal(hasWalletCode(refused.error, WALLET_CODE.unauthorized, WALLET_CODE.rejectedByUser), true);
+  assert.equal(hasWalletCode(refused.error, WALLET_CODE.unknownChain), false);
+
+  for (const wallet of [{ request: refuse }, {} as InjectedProvider]) {
+    const failed = await askWallet(wallet, "eth_chainId");
+    assert.equal(failed.kind === "error" && failed.error.code, "REQUEST_FAILED");
+    assert.equal(failed.kind === "error" && hasWalletCode(failed.error, WALLET_CODE.rejectedByUser), false);
+  }
+});
+
+test("a wallet's accounts are used only when they can be read", () => {
+  assert.deepEqual(authorizedAccounts([account.toLowerCase(), other]), { kind: "ok", value: [account, other] });
+  assert.deepEqual(authorizedAccounts(null), { kind: "ok", value: [] });
+  const unreadable = authorizedAccounts([account, "nope"]);
+  assert.equal(unreadable.kind === "error" && unreadable.error.code, "REQUEST_FAILED");
+
+  assert.deepEqual(offersAccount([other, account.toLowerCase()], account), { kind: "ok", value: true });
+  assert.deepEqual(offersAccount([other], account), { kind: "ok", value: false });
+  assert.deepEqual(offersAccount(null, account), { kind: "ok", value: false });
+  assert.equal(offersAccount(["nope", account], account).kind, "error");
 });
 
 test("announced accounts that are not all addresses count as no account", (t) => {

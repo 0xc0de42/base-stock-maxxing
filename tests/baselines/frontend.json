@@ -939,7 +939,21 @@
     },
     {
       "file": "injected-wallet.test",
+      "name": "a wallet that refuses a request answers with its message and code",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "injected-wallet.test",
       "name": "a wallet without events is watched without a warning",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "injected-wallet.test",
+      "name": "a wallet's accounts are used only when they can be read",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1220,6 +1234,13 @@
     {
       "file": "live-index-original-host.test",
       "name": "unpriced and closed portfolios never synthesize a NAV or executable pool price",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index-quick-buy.test",
+      "name": "a quick buy that the wallet refuses answers with its failure and signs nothing",
       "nesting": 0,
       "skip": false,
       "todo": false

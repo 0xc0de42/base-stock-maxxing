@@ -11,6 +11,7 @@ import { marketMark } from "../live/valuation";
 import type { QuickBuyProgress } from "../live/types";
 import type { Address, LiveMarket, LiveSnapshot } from "../live/types";
 import { errorMessage, formatTokenAmount } from "../live/units";
+import type { WalletAnswer, WalletSession } from "../live/walletFailure";
 import { portfolioPath } from "../shell/navigation";
 import { AddressText } from "../ui/AddressText";
 import { Amount } from "../ui/Amount";
@@ -77,8 +78,8 @@ export interface OriginalIndexDetailProps {
   market: LiveMarket;
   account?: Address;
   wrongNetwork: boolean;
-  signer(): Promise<Signer>;
-  session(): Promise<{ account: Address; isCurrent(): boolean }>;
+  signer(): Promise<WalletAnswer<Signer>>;
+  session(): Promise<WalletAnswer<WalletSession>>;
   onBack(): void;
   onConfirmed(): Promise<void>;
   /** Optional decoration for the portfolio and its backing assets, keyed by lowercase token address. */
@@ -183,20 +184,25 @@ export function OriginalIndexDetail({
     lock.current = true;
     setPhase("checking");
     setError("");
+    const stop = (message: string) => {
+      setError(message);
+      setQuote(undefined);
+    };
     try {
       try {
         const active = await session();
-        if (active.account.toLowerCase() !== quote.binding.account.toLowerCase())
-          throw new Error("Wallet changed. Review this action again.");
-        await client.execute(quote, await signer(), setProgress, active.isCurrent, (update) =>
+        if (active.kind === "error") return stop(active.error.message);
+        if (active.value.account.toLowerCase() !== quote.binding.account.toLowerCase())
+          return stop("Wallet changed. Review this action again.");
+        const wallet = await signer();
+        if (wallet.kind === "error") return stop(wallet.error.message);
+        await client.execute(quote, wallet.value, setProgress, active.value.isCurrent, (update) =>
           setPhase(actionPhase(update.stage)),
         );
       } catch (e) {
         // Not confirmed: clear any stale approval or signing prompt along with the reviewed quote.
         setProgress("");
-        setError(errorMessage(e));
-        setQuote(undefined);
-        return;
+        return stop(errorMessage(e));
       }
       // Confirmed: keep the confirmed hash in progress even if the refresh below fails.
       setQuote(undefined);

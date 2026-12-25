@@ -23,6 +23,10 @@ const setup = () => {
   const vault = (symbol: string) => [...preview.market.vaults.values()].find(item => item.symbol === symbol) ?? assert.fail(symbol);
   return { ...preview, read, assetScope: scope, vault };
 };
+const previewSigner = async (wallet: ReturnType<typeof createPreview>["wallet"]) => {
+  const signer = await wallet.signer();
+  return signer.kind === "ok" ? signer.value : assert.fail(signer.error.message);
+};
 const fees = { depositPercent: "2", withdrawalPercent: "2", accumulationPercent: "70", weights: [7_000, 3_000, 0, 0, 0] as const };
 const launch = { name: "My mix", symbol: "MIX", description: "", metadataURI: "data:application/json,%7B%7D", budgetUsdc: "5", slippagePercent: "1", draftId: "draft", fees };
 
@@ -50,7 +54,7 @@ test("every launch tab and Discover start with sample rows, and scrolling reache
 
 test("a launch spends the reviewed amount, joins every list first and can be bought and sold out", async () => {
   const { market, client, wallet, read, assetScope: scope, vault } = setup();
-  const account = market.account, signer = await wallet.signer(), before = market.usdc;
+  const account = market.account, signer = await previewSigner(wallet), before = market.usdc;
   const picks = [{ address: [...market.tokens.values()][0]!.address, weight: "60" }, { address: vault("LEAD5").address, weight: "40" }];
   for (const { address } of picks)
     assert.equal((await checkIndexBasketEligibility(client, market.block, address, 2, new AbortController().signal)).status, "available");
@@ -91,10 +95,10 @@ test("a quick buy passes the app's own review and receipt checks and updates the
 test("trades keep a vault's value per share for other holders and never lower it", async () => {
   const { market, client, wallet, vault } = setup();
   const target = vault("GRAD7"), nav = () => market.backing(target) * 10n ** 18n / target.supply, start = nav();
-  await client.execute(await client.prepareDeposit(market.account, target.address, "5000", "1"), await wallet.signer());
+  await client.execute(await client.prepareDeposit(market.account, target.address, "5000", "1"), await previewSigner(wallet));
   const bought = nav();
   assert.ok(bought >= start);
-  await client.execute(await client.prepareRedeem(market.account, target.address, "100", "1"), await wallet.signer());
+  await client.execute(await client.prepareRedeem(market.account, target.address, "100", "1"), await previewSigner(wallet));
   assert.ok(nav() >= bought);
 });
 
@@ -112,7 +116,7 @@ test("the preview never sends a request", async context => {
   const network = context.mock.method(globalThis, "fetch", async () => { throw new Error("Unexpected request"); });
   const { market, client, wallet, vault } = setup();
   const previewFetch = createPreviewFetch(market, ORIGIN);
-  await client.execute(await client.prepareDeposit(market.account, vault("GRAD7").address, "10", "1"), await wallet.signer());
+  await client.execute(await client.prepareDeposit(market.account, vault("GRAD7").address, "10", "1"), await previewSigner(wallet));
   assert.equal(await client.provider.getBalance(market.account), market.eth);
   await assert.rejects(client.provider.getLogs({}), /does not answer/);
   for (const url of ["/api/rpc", "/api/config", "https://example.com/"]) await assert.rejects(previewFetch(new URL(url, ORIGIN)), TypeError);

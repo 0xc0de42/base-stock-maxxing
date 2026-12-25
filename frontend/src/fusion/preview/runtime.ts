@@ -62,7 +62,7 @@ function previewBackend(client: PreviewIndexClient, market: PreviewMarket): Back
 /** A connected sample wallet. It holds no key: its signer cannot sign anything. */
 function previewWallet(client: PreviewIndexClient, market: PreviewMarket): WalletPort {
   const { account } = market,
-    done = async () => {};
+    done = async () => ok(undefined);
   return {
     account,
     chainId: client.manifest.chainId,
@@ -75,8 +75,8 @@ function previewWallet(client: PreviewIndexClient, market: PreviewMarket): Walle
     connect: done,
     disconnect() {},
     switchChain: done,
-    prepareQuickBuy: async () => ({ account, isCurrent: () => true }),
-    signer: async () => new VoidSigner(account, client.provider),
+    prepareQuickBuy: async () => ok({ account, isCurrent: () => true }),
+    signer: async () => ok(new VoidSigner(account, client.provider)),
   };
 }
 

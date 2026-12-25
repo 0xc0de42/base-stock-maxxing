@@ -1,3 +1,4 @@
+import { err, ok } from "@fusion/catalog-contracts";
 import { present } from "../../../scripts/lib/values.cts";
 import type { IndexQuote } from "../../../frontend/src/fusion/index/types.ts";
 import type { Signer, TransactionReceipt } from "ethers";
@@ -138,7 +139,7 @@ test("row adapter preserves the preset, exact quote and session checks", async (
       import("../../../frontend/src/fusion/index/client.ts").IndexClient
     >(client),
     { account: a, token: v, amount: "100", slippage: "1" },
-    async () => testDouble<Signer>({}),
+    async () => ok(testDouble<Signer>({})),
     (p) => progress.push(p),
     () => true,
   );
@@ -157,7 +158,7 @@ test("row adapter preserves the preset, exact quote and session checks", async (
         import("../../../frontend/src/fusion/index/client.ts").IndexClient
       >(client),
       { account: a, token: v, amount: "100", slippage: "1" },
-      async () => testDouble<Signer>({}),
+      async () => ok(testDouble<Signer>({})),
       () => {},
       () => active,
     ),
@@ -178,7 +179,7 @@ test("unverified index deposit is never reported as successful", async () => {
         import("../../../frontend/src/fusion/index/client.ts").IndexClient
       >(client),
       { account: a, token: v, amount: "100", slippage: "1" },
-      async () => testDouble<Signer>({}),
+      async () => ok(testDouble<Signer>({})),
       (p) => progress.push(p),
       () => true,
     ),
@@ -189,6 +190,19 @@ test("unverified index deposit is never reported as successful", async () => {
     progress.some((p) => p.transactionStatus === "confirmed"),
     false,
   );
+});
+
+test("a quick buy that the wallet refuses answers with its failure and signs nothing", async () => {
+  const progress: QuickBuyProgress[] = [];
+  const client = testDouble<import("../../../frontend/src/fusion/index/client.ts").IndexClient>({
+    manifest: { executionVersion: 2 },
+    prepareDeposit: async () => q,
+    execute: async () => assert.fail("Nothing may be signed"),
+  });
+  const failure = { code: "ACCOUNT_CHANGED" as const, message: "Wallet account changed. Refresh and prepare again." };
+  assert.deepEqual(await runIndexQuickBuy(client, { account: a, token: v, amount: "100", slippage: "1" },
+    async () => err(failure), (p) => progress.push(p), () => true), { kind: "error", error: failure });
+  assert.deepEqual(progress.map(({ stage }) => stage), ["validating"]);
 });
 
 test("fee vaults require an explicit review before a wallet prompt", async () => {
@@ -215,7 +229,7 @@ test("V6 review binds fees, owning deployment, wallet and exact quote before req
       },
     });
     return runIndexQuickBuy(client, { account: a, token: v, amount: "100", slippage: "1" },
-      async () => { prompts++; return testDouble<Signer>({}); }, () => {}, () => current,
+      async () => { prompts++; return ok(testDouble<Signer>({})); }, () => {}, () => current,
       async shown => {
         assert.equal(shown, valid);
         reviews++;

@@ -7,6 +7,7 @@ import { createChainProvider } from "../net/chainProvider";
 import { FusionView, type MarketScope } from "./FusionView";
 import { QuickBuyAlerts, useListQuickBuy } from "./live/QuickBuyAlerts";
 import { useWallet } from "./live/wallet";
+import type { WalletAnswer } from "./live/walletFailure";
 import { errorMessage } from "./live/units";
 import { IndexClient } from "./index/client";
 import { indexDeploymentHost } from "./index/deployments";
@@ -128,12 +129,9 @@ function ConfiguredApp({ manifest, localWalletRpc }: AppConfiguration) {
     ...previousVaultClients,
   ]);
   if (!backend || !client) return <StartupLoader />;
-  const act = async (action: () => Promise<void>) => {
-    try {
-      await action();
-    } catch (e) {
-      setNotice(errorMessage(e));
-    }
+  const act = async (action: () => Promise<WalletAnswer<void>>) => {
+    const done = await action();
+    if (done.kind === "error") setNotice(done.error.message);
   };
   const runtime: FusionRuntime = {
     backend,

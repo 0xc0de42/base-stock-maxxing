@@ -4,6 +4,7 @@ import { Interface, type Signer, type TransactionReceipt } from "ethers";
 import type { Address } from "../live/types";
 import type { QuickBuyProgress } from "../live/types";
 import { parseTokenAmount, sameAddress } from "../live/units";
+import type { WalletAnswer, WalletFailure } from "../live/walletFailure";
 import { INDEX_VAULT_ABI } from "./abi";
 import type { IndexClient } from "./client";
 import type { IndexQuote } from "./types";
@@ -48,12 +49,14 @@ export function indexDepositFill(q: IndexQuote, receipt: TransactionReceipt) {
   };
 }
 
-type DepositResult = Result<ReturnType<typeof indexDepositFill>, "CANCELLED" | "INVALID_TERMS" | "REVIEW_REQUIRED">;
+/** Why nothing was signed: the terms or the review stopped the buy, or the wallet did. */
+type DepositRefusal = "CANCELLED" | "INVALID_TERMS" | "REVIEW_REQUIRED" | WalletFailure;
+type DepositResult = Result<ReturnType<typeof indexDepositFill>, DepositRefusal>;
 
 export async function runIndexQuickBuy(
   client: IndexClient,
   input: { account: Address; token: Address; amount: string; slippage: string },
-  signer: () => Promise<Signer>,
+  signer: () => Promise<WalletAnswer<Signer>>,
   report: (p: QuickBuyProgress) => void,
   isCurrent: (scope?: string) => boolean,
   review?: (quote: IndexQuote) => Promise<"confirm" | "cancel">,
@@ -93,9 +96,11 @@ export async function runIndexQuickBuy(
     current();
   }
   const details = { minOut: q.shares, expectedOut: q.shares, decimals: 18, route: "Proportional vault issuance" };
+  const wallet = await signer();
+  if (wallet.kind === "error") return wallet;
   const receipt = await client.execute(
     q,
-    await signer(),
+    wallet.value,
     (message) => report({ ...details, kind: "swap", stage: "validating", message }),
     isCurrent,
     (p) => report({ ...details, ...p }),
