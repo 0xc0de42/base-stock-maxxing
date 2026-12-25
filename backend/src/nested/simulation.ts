@@ -45,10 +45,10 @@ async function simulate(config: Config, action: NestedAction, rpc: Rpc): Promise
   if (!snapshot || snapshot.hash !== action.blockHash) return failure("STALE_HASH");
   const { read, positions, poolResolver, approval } = atBlock(rpc, snapshot.number, factory);
   const [version, code, quote, executor] = await Promise.all([
-    read(factory, factoryAbi, "executionVersion", z.bigint()),
-    read(factory, factoryAbi, "implementation", address),
-    read(factory, factoryAbi, "settlementToken", address),
-    read(factory, factoryAbi, "executor", address),
+    read({ to: factory, abi: factoryAbi, method: "executionVersion", schema: z.bigint() }),
+    read({ to: factory, abi: factoryAbi, method: "implementation", schema: address }),
+    read({ to: factory, abi: factoryAbi, method: "settlementToken", schema: address }),
+    read({ to: factory, abi: factoryAbi, method: "executor", schema: address }),
   ]);
   if (version.kind === "error") return version;
   if (code.kind === "error") return code;
@@ -58,20 +58,33 @@ async function simulate(config: Config, action: NestedAction, rpc: Rpc): Promise
   const { sender } = action;
   let vault: string;
   if (action.kind === "create") {
-    const prediction = await read(factory, factoryAbi, "predictVault", address, [sender, action.salt]);
+    const prediction = await read({
+      to: factory,
+      abi: factoryAbi,
+      method: "predictVault",
+      schema: address,
+      args: [sender, action.salt],
+    });
     if (prediction.kind === "error") return prediction;
     vault = prediction.value;
   } else {
     vault = action.vault.toLowerCase();
-    const registered = await read(factory, factoryAbi, "isVault", z.boolean(), [vault]);
+    const registered = await read({
+      to: factory,
+      abi: factoryAbi,
+      method: "isVault",
+      schema: z.boolean(),
+      args: [vault],
+    });
     if (registered.kind === "error") return registered;
     if (!registered.value) return failure("WRONG_FACTORY");
   }
   const target = action.kind === "create" ? factory : vault;
+  const balanceOf = { abi: tokenAbi, method: "balanceOf", schema: z.bigint(), args: [sender] };
   const [balance, shares, allowance] = await Promise.all([
-    read(usdc, tokenAbi, "balanceOf", z.bigint(), [sender]),
-    action.kind === "create" ? ok(0n) : read(vault, tokenAbi, "balanceOf", z.bigint(), [sender]),
-    read(usdc, tokenAbi, "allowance", z.bigint(), [sender, target]),
+    read({ ...balanceOf, to: usdc }),
+    action.kind === "create" ? ok(0n) : read({ ...balanceOf, to: vault }),
+    read({ to: usdc, abi: tokenAbi, method: "allowance", schema: z.bigint(), args: [sender, target] }),
   ]);
   if (balance.kind === "error") return balance;
   if (shares.kind === "error") return shares;

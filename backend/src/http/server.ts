@@ -115,7 +115,9 @@ export function createCatalogServer(
       );
     }
     const nested = nestedOperation(url.pathname);
-    if (nested) return serveNested(request, response, nested, body.value, handlers.nested);
+    if (nested) {
+      return serveNested(request, response, { operation: nested, body: body.value, handler: handlers.nested });
+    }
     if (url.pathname === ROUTE_CHECK_PATH) return serveRouteCheck(request, response, body.value, index);
     const handler = url.pathname === TRENDING_PATH ? handlers.trending : handlers.load;
     return serveAssetLoad(response, url, body.value, handler, index);

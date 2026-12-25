@@ -6,17 +6,18 @@ import { sendJson } from "../reply";
 type NestedHandler = ReturnType<typeof createNestedHandler>;
 type NestedOperation = NonNullable<ReturnType<typeof nestedOperation>>;
 
+interface NestedCall {
+  operation: NestedOperation;
+  body: Buffer;
+  handler: NestedHandler;
+}
+
 /**
  * POST /api/v1/nested/catalog and /api/v1/nested/simulate. The work is
  * cancelled when the client disconnects.
  */
-export async function serveNested(
-  request: IncomingMessage,
-  response: ServerResponse,
-  operation: NestedOperation,
-  body: Buffer,
-  nested: NestedHandler,
-): Promise<void> {
+export async function serveNested(request: IncomingMessage, response: ServerResponse, call: NestedCall): Promise<void> {
+  const { operation, body, handler } = call;
   const controller = new AbortController();
   response.once("close", () => controller.abort());
   const input = parseJson(body.toString("utf8"));
@@ -25,7 +26,7 @@ export async function serveNested(
     request.headers["sec-fetch-site"] !== "cross-site" &&
     input.kind === "some";
   const result = valid
-    ? await nested(operation, input.value, controller.signal)
+    ? await handler(operation, input.value, controller.signal)
     : { status: 400, body: { code: "INVALID_QUERY" } };
   sendJson(response, result.status, result.body);
 }

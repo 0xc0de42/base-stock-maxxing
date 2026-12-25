@@ -81,14 +81,21 @@ const tradeSelectors = [
   "sell(address,uint256,uint256,address,uint256)",
 ].map((signature) => id(signature).slice(0, 10));
 
+/** What the caller of a vault asked for. */
+interface Terms {
+  holder: string;
+  /** The most USDC a deposit may cost, or the least a redemption must return. */
+  cap: bigint;
+  shares: bigint;
+}
+
 async function invocation(
   review: Review,
   call: Frame,
-  holder: string,
-  cap: bigint,
-  shares: bigint,
+  terms: Terms,
   children: Invocation[],
 ): Promise<Proof<Invocation>> {
+  const { holder, cap, shares } = terms;
   const vault = call.to;
   const position = review.positions.get(vault);
   const delegates = call.calls.filter((c) => c.type === "DELEGATECALL" && c.to === review.implementation);
@@ -141,7 +148,7 @@ async function invocation(
           operation.input,
         );
         if (quantity !== amount || deadline !== BigInt(review.action.deadline)) return failure("INCOMPLETE");
-        const child = await invocation(review, operation, vault, limit, quantity, children);
+        const child = await invocation(review, operation, { holder: vault, cap: limit, shares: quantity }, children);
         if (child.kind === "error") return child;
         children.push(child.value);
       } else {
@@ -215,14 +222,16 @@ export async function reconcileTrace(
       lower(getAddress(root.output.slice(-40))) !== vault
     )
       return failure("INCOMPLETE");
-    parent = await invocation(review, initializations[0], root.from, BigInt(action.limit), created[0].shares, children);
+    const terms = { holder: root.from, cap: BigInt(action.limit), shares: created[0].shares };
+    parent = await invocation(review, initializations[0], terms, children);
     if (
       parent.kind === "ok" &&
       (parent.value.gross !== String(created[0].spent) || BigInt(parent.value.net) * 10n ** 12n !== created[0].shares)
     )
       return failure("INCOMPLETE");
   } else {
-    parent = await invocation(review, root, root.from, BigInt(action.limit), BigInt(action.shares), children);
+    const terms = { holder: root.from, cap: BigInt(action.limit), shares: BigInt(action.shares) };
+    parent = await invocation(review, root, terms, children);
   }
   if (parent.kind === "error") return parent;
   return ok({ parent: parent.value, children, gasUsed: String(BigInt(root.gasUsed)) });
