@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, ArrowUpDown } from "lucide-react";
 import { assertNever, type CatalogRow } from "@fusion/catalog-contracts";
+import { BASE_CHAIN_ID } from "../config/constants";
 import type { Address, AssetInfo } from "./core";
 import {
   freshCatalogMetrics,
@@ -320,7 +321,7 @@ export function ClankerTrendingTable({
               return (
                 <tr
                   ref={index === Math.max(0, rows.length - 8) ? end : undefined}
-                  key={`${asset.chainId ?? 8453}:${asset.address.toLowerCase()}`}
+                  key={`${asset.chainId ?? BASE_CHAIN_ID}:${asset.address.toLowerCase()}`}
                   tabIndex={disabled ? undefined : 0}
                   aria-selected={browsing ? undefined : picked}
                   aria-disabled={disabled || undefined}

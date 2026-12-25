@@ -1,6 +1,7 @@
 "use client";
 import { BrowserProvider, getAddress, type Eip1193Provider, type Signer } from "ethers";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { ANVIL_CHAIN_ID, BASE_CHAIN_ID } from "../../config/constants";
 import type { Address } from "./types";
 
 const ACTIVE_ACCOUNT_KEY = "fusion.wallet.active";
@@ -29,7 +30,7 @@ export interface WalletPort {
   switchChain(addFirst?: boolean): Promise<void>;
   signer(): Promise<Signer>;
 }
-export function useWallet(chainId = 8453, localWalletRpc?: string): WalletPort {
+export function useWallet(chainId = BASE_CHAIN_ID, localWalletRpc?: string): WalletPort {
   const [accounts, setAccounts] = useState<Address[]>([]);
   const [account, setAccount] = useState<Address>();
   const [connectedChain, setConnectedChain] = useState<number>();
@@ -167,7 +168,7 @@ export function useWallet(chainId = 8453, localWalletRpc?: string): WalletPort {
     async (addFirst = false) => {
       const ethereum = injected.current;
       if (!ethereum) throw new Error("Connect an Ethereum wallet first.");
-      if (chainId !== 31337) throw new Error("Expected the local Base fork.");
+      if (chainId !== ANVIL_CHAIN_ID) throw new Error("Expected the local Base fork.");
       const id = `0x${chainId.toString(16)}`;
       const switchNetwork = () => ethereum.request({ method: "wallet_switchEthereumChain", params: [{ chainId: id }] });
       const addNetwork = async () => {

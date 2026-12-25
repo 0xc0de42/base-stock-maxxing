@@ -1,3 +1,4 @@
+import { ANVIL_CHAIN_ID } from "../../../config/constants";
 import { frontendEnv, type FrontendEnvSource } from "../../../config/env";
 import { loadApplicationConfiguration, selectedVenue, serverSettings } from "./config";
 import { jsonResponse } from "./http";
@@ -22,7 +23,7 @@ export function createPublicConfig(settings: FrontendEnvSource = frontendEnv): (
       const rpc = new URL(config.RPC_URL);
       // Only a bare loopback origin is suitable for adding a local wallet network.
       const localWalletRpc =
-        manifest.chainId === 31337 &&
+        manifest.chainId === ANVIL_CHAIN_ID &&
         ["localhost", "127.0.0.1", "[::1]"].includes(rpc.hostname) &&
         !rpc.username &&
         !rpc.password &&

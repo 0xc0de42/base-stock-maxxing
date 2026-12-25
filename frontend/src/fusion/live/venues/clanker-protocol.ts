@@ -1,3 +1,4 @@
+import { ANVIL_CHAIN_ID } from "../../../config/constants";
 import { encodeExecutionRoute, parseExecutionRoute } from "../executionRoutes";
 import { AbiCoder, getAddress, isHexString, keccak256, toUtf8Bytes, ZeroAddress } from "ethers";
 import type { Address, DeploymentManifest, Hex, LaunchDraft, NativeLaunchPlan, ReadinessIssue } from "../types";
@@ -301,10 +302,10 @@ export function nativePlanFromClankerPlanner(
   const snapshot = object(raw.snapshot, "planner snapshot");
   const economics = object(raw.economics, "planner economics");
   const blockers = (raw.blockers as ReadinessIssue[]).filter(
-    (issue) => !deferred.has(issue.code) && !(manifest.chainId === 31337 && issue.code === "NOT_BASE"),
+    (issue) => !deferred.has(issue.code) && !(manifest.chainId === ANVIL_CHAIN_ID && issue.code === "NOT_BASE"),
   );
   const warnings = [...(raw.warnings as ReadinessIssue[]), ...((raw.strategyBlockers as ReadinessIssue[]) ?? [])];
-  if (manifest.chainId === 31337)
+  if (manifest.chainId === ANVIL_CHAIN_ID)
     warnings.push({
       code: "LOCAL_MOCK_ONLY",
       message: "Local development network; this plan is not a Base mainnet launch.",

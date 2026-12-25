@@ -2,6 +2,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Signer } from "ethers";
 import { Alert } from "@/src/ui";
+import { ANVIL_CHAIN_ID, BASE_CHAIN_ID } from "../../config/constants";
 import { bpsText } from "../create/bps";
 import { pctToBps, type CreateForm } from "../core";
 import type { Address } from "../live/types";
@@ -303,7 +304,7 @@ function Review({
       {(!account || wrongNetwork) && <Alert tone="info">Connect your wallet on Base to review this launch.</Alert>}
       {error && <Alert tone="danger">{error}</Alert>}
       {/* Chain internals help testers on a fork. On Base itself the message above is enough. */}
-      {forkError && client.manifest.chainId !== 8453 && (
+      {forkError && client.manifest.chainId !== BASE_CHAIN_ID && (
         <details className="break-all text-xs text-[#9BA19A]">
           <summary>Connection details</summary>
           <p>
@@ -331,7 +332,7 @@ function Review({
           Set up app’s local network
         </button>
       )}
-      {forkError && client.manifest.chainId === 31337 && (
+      {forkError && client.manifest.chainId === ANVIL_CHAIN_ID && (
         <p className="text-xs text-[#9BA19A]">
           If your wallet already has chain 31337, edit its RPC URL to match the app’s local network
           {localWalletRpc ? ` (${localWalletRpc})` : ""}. Then refresh the launch quote.

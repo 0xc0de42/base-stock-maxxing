@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Interface, type Signer } from "ethers";
 import type { AssetRow } from "@fusion/catalog-contracts";
+import { BASE_CHAIN_ID } from "../../config/constants";
 import { rowImage } from "../assetTable/cells";
 import { BackButton } from "../detail/BackButton";
 import { MEGA_BUTTON } from "../create/LaunchFrame";
@@ -241,7 +242,8 @@ export function OriginalIndexDetail({
     const row = assets?.get(address.toLowerCase());
     return row && rowImage(row);
   };
-  const fork = snapshot.chainId !== 8453 || [...(assets?.values() ?? [])].some((row) => row.execution.kind === "fork");
+  const fork =
+    snapshot.chainId !== BASE_CHAIN_ID || [...(assets?.values() ?? [])].some((row) => row.execution.kind === "fork");
   /** Fork-only addresses have no public page, so nothing unrecognized is ever linked out from a fork. */
   const link = (address: Address) => {
     const row = assets?.get(address.toLowerCase());

@@ -1,5 +1,6 @@
 import { ok } from "@fusion/catalog-contracts";
 import { readDeploymentFiles } from "../../../../../packages/fusion-read/src/deploymentFiles";
+import { ANVIL_CHAIN_ID, SUPPORTED_CHAIN_IDS } from "../../../config/constants";
 import { frontendEnv, type FrontendEnv, type FrontendEnvSource } from "../../../config/env";
 import { parseIndexDeployment, type IndexDeployment } from "../../index/types";
 import { getAddress, ZeroAddress } from "ethers";
@@ -17,7 +18,7 @@ const address = (input: unknown): Address => {
 
 export function validateManifest(value: DeploymentManifest): DeploymentManifest {
   if (!value || !VENUES.includes(value.venue)) throw new Error("Deployment venue must be clanker.");
-  if (![8453, 31337].includes(value.chainId))
+  if (!SUPPORTED_CHAIN_IDS.includes(value.chainId))
     throw new Error("Only Base and local development deployments are supported.");
   if (typeof value.maxSupply !== "string" || !/^\d+$/.test(value.maxSupply) || BigInt(value.maxSupply) === 0n)
     throw new Error("Invalid fixed share supply.");
@@ -76,7 +77,8 @@ export function validateManifest(value: DeploymentManifest): DeploymentManifest 
     venue: value.venue,
     chainId: value.chainId,
     contracts,
-    executionEnabled: value.executionEnabled === true || (value.chainId === 31337 && value.executionEnabled !== false),
+    executionEnabled:
+      value.executionEnabled === true || (value.chainId === ANVIL_CHAIN_ID && value.executionEnabled !== false),
     settlementToken: address(value.settlementToken),
     maxSupply: value.maxSupply,
     deploymentBlock,

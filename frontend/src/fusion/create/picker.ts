@@ -1,5 +1,6 @@
 import { Activity, ArrowDownUp, Landmark } from "lucide-react";
 import { assertNever, none, type AssetRow, type CatalogQuery, type CatalogRow } from "@fusion/catalog-contracts";
+import { ANVIL_CHAIN_ID, BASE_CHAIN_ID } from "../../config/constants";
 import { catalogRowToAsset, type CatalogPickerAsset } from "../catalog/projection";
 import { sourcesForScope, type PickerScope } from "../catalog/selection";
 import type { AssetInfo, Group } from "../core";
@@ -23,8 +24,6 @@ export const NO_PICK_FILTERS = {
 const CATALOG_PAGE_SIZE = 20;
 /** Typing pause before a search is sent, so a typed query issues one request per page. */
 export const CATALOG_SEARCH_DELAY_MS = 250;
-const BASE_CHAIN_ID = 8453;
-const LOCAL_CHAIN_ID = 31337;
 
 /** Scopes backed by the public catalog. Selected and Fusion list local rows only. */
 export type CatalogPickerScope = Exclude<PickerScope, "selected" | "fusion">;
@@ -54,8 +53,8 @@ export function pickerCatalogAsset(row: CatalogRow, liveChainId: number | undefi
     case "fork":
       return { ...asset, chainId: row.execution.chainId };
     case "source-chain":
-      return liveChainId === LOCAL_CHAIN_ID && row.identity.chainId === BASE_CHAIN_ID
-        ? { ...asset, chainId: LOCAL_CHAIN_ID }
+      return liveChainId === ANVIL_CHAIN_ID && row.identity.chainId === BASE_CHAIN_ID
+        ? { ...asset, chainId: ANVIL_CHAIN_ID }
         : asset;
     default:
       return assertNever(row.execution);

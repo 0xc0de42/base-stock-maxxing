@@ -1,3 +1,4 @@
+import { SUPPORTED_CHAIN_IDS } from "../../config/constants";
 import type { Address, BlockRef, ExecutionRoute, UnsignedCall } from "./types";
 export { checkIndexLaunchReceipt } from "./indexReceipt";
 import { decodeExecutionRoute, parseExecutionRoute } from "./executionRoutes";
@@ -189,7 +190,7 @@ export async function recoverLaunchReceipt(
   const tx = supplied ?? (await provider.getTransaction(receipt.hash));
   if (
     manifest.venue !== "clanker" ||
-    ![31337, 8453].includes(manifest.chainId) ||
+    !SUPPORTED_CHAIN_IDS.includes(manifest.chainId) ||
     !tx ||
     tx.chainId !== BigInt(manifest.chainId) ||
     tx.hash !== receipt.hash ||

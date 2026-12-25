@@ -1,3 +1,4 @@
+import { ANVIL_CHAIN_ID } from "../../config/constants";
 import { isStageRecoveryOrigin } from "../../config/publicEnv";
 import { validRemoval, validStageRemoval } from "./approvalProof";
 import { saveEntry, type Entry, type Reader } from "./journal";
@@ -19,7 +20,7 @@ export async function repairApproval({ manifest, provider }: Reader, entry: Entr
   if (
     typeof window === "undefined" ||
     (!stage && !["localhost", "127.0.0.1"].includes(window.location.hostname)) ||
-    manifest.chainId !== 31337 ||
+    manifest.chainId !== ANVIL_CHAIN_ID ||
     deploymentBlock === undefined ||
     entry.step !== "approval" ||
     entry.value !== 0n ||

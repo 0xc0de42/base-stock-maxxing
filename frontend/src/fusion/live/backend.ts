@@ -1,4 +1,5 @@
 import { err, ok } from "@fusion/catalog-contracts";
+import { BASE_CHAIN_ID, SUPPORTED_CHAIN_IDS } from "../../config/constants";
 import {
   hostRead,
   validHostAddress,
@@ -113,7 +114,7 @@ export class LiveBackend {
     venue?: VenueAdapter,
     deployments: DeploymentManifest[] = [manifest],
   ) {
-    if (![8453, 31337].includes(manifest.chainId))
+    if (!SUPPORTED_CHAIN_IDS.includes(manifest.chainId))
       throw new Error("Only Base or explicit local development deployments are supported");
     if (manifest.venue !== "clanker" || (venue && venue.venue !== manifest.venue))
       throw new Error("Venue module does not match deployment");
@@ -185,7 +186,7 @@ export class LiveBackend {
       venue !== expectedVenue
     )
       throw new Error("Deployment guard, inventory, manager or native venue mismatch");
-    if (this.manifest.chainId === 8453 && !sameAddress(manager1, "0x498581fF718922c3f8e6A244956aF099B2652b2b"))
+    if (this.manifest.chainId === BASE_CHAIN_ID && !sameAddress(manager1, "0x498581fF718922c3f8e6A244956aF099B2652b2b"))
       throw new Error("Unexpected Base PoolManager");
   }
   async readToken(address: Address, block?: BlockRef): Promise<TokenMeta> {

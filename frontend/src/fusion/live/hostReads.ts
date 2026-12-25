@@ -1,4 +1,5 @@
 import { err, ok, type Result } from "@fusion/catalog-contracts";
+import { ANVIL_CHAIN_ID, BASE_CHAIN_ID } from "../../config/constants";
 import type { Snapshot } from "../core";
 import type { Address, LiveSnapshot } from "./types";
 
@@ -13,7 +14,7 @@ export interface HostReadError {
 export type HostReadResult<T> = Result<T, HostReadError>;
 export function validHostIdentity(identity: TokenSnapshotIdentity, chainId: number): boolean {
   return (
-    (identity.chainId === chainId || (chainId === 31337 && identity.chainId === 8453)) &&
+    (identity.chainId === chainId || (chainId === ANVIL_CHAIN_ID && identity.chainId === BASE_CHAIN_ID)) &&
     validHostAddress(identity.address)
   );
 }

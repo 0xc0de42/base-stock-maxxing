@@ -1,4 +1,5 @@
 import type { LaunchHints } from "../../../../../packages/fusion-read/src/launchHints";
+import { BASE_CHAIN_ID } from "../../../config/constants";
 import { createAssetClient } from "../../assets/client";
 import type { AssetDeploymentScope } from "../../assets/views";
 import type { Address } from "../types";
@@ -14,7 +15,7 @@ let queue: Promise<void> = Promise.resolve();
 
 /** Undefined means the backend reached its Clanker source and knows no early launch of this token. */
 async function readLaunchHint(token: Address, deployment: AssetDeploymentScope): Promise<LaunchHint | undefined> {
-  const scope = { chainId: 8453, deploymentId: deployment.contracts.factory.toLowerCase() };
+  const scope = { chainId: BASE_CHAIN_ID, deploymentId: deployment.contracts.factory.toLowerCase() };
   const result = await createAssetClient().read(
     { version: 2, kind: "lookup", scope, addresses: [token] },
     AbortSignal.timeout(LOOKUP_TIMEOUT_MS),

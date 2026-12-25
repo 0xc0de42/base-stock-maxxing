@@ -9,6 +9,7 @@ import {
   type AssetSource,
   type Result,
 } from "@fusion/catalog-contracts";
+import { BASE_CHAIN_ID, SUPPORTED_CHAIN_IDS } from "../../config/constants";
 import type { AssetInfo } from "../core";
 import type { PickerScope } from "../catalog/selection";
 
@@ -28,12 +29,12 @@ export function assetViewQuery(
   if (
     !/^0x[0-9a-f]{40}$/i.test(deployment.contracts.factory) ||
     /^0x0{40}$/i.test(deployment.contracts.factory) ||
-    ![8453, 31337].includes(deployment.chainId)
+    !SUPPORTED_CHAIN_IDS.includes(deployment.chainId)
   )
     return err({ code: "INVALID_QUERY" });
   const parsed = assetLoadQuerySchema.safeParse({
     view,
-    scope: { chainId: 8453, deploymentId: deployment.contracts.factory.toLowerCase() },
+    scope: { chainId: BASE_CHAIN_ID, deploymentId: deployment.contracts.factory.toLowerCase() },
     filters: { search, sources: sources ?? assetDestinationSources(view === "discover" ? "discover" : "all") },
     sort,
   });
@@ -49,7 +50,7 @@ export function assetPickerQuery(
   search = "",
   sort?: AssetLoadQuery["sort"],
 ) {
-  const defaults = assetDestinationQuery({ chainId: 8453, deploymentId: deployment.contracts.factory }, scope);
+  const defaults = assetDestinationQuery({ chainId: BASE_CHAIN_ID, deploymentId: deployment.contracts.factory }, scope);
   const order = scope === "trending" || sort === "provider-trending" ? defaults.sort : (sort ?? defaults.sort);
   return assetViewQuery(deployment, "picker", search, defaults.filters.sources, order);
 }

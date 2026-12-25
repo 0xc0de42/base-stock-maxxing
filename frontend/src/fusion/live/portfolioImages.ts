@@ -1,3 +1,4 @@
+import { ANVIL_CHAIN_ID } from "../../config/constants";
 import type { LiveMarket } from "./types";
 
 const MAX_METADATA_BYTES = 256 * 1024;
@@ -37,7 +38,7 @@ function metadataImage(
   // Bundled demo artwork is relative to the viewing app, including localhost/127.0.0.1 aliases.
   if (
     embedded &&
-    context?.chainId === 31337 &&
+    context?.chainId === ANVIL_CHAIN_ID &&
     context.origin &&
     typeof image === "string" &&
     /^\/demo-images\/[a-f0-9]{64}\.(png|jpg|gif|webp)$/.test(image)
@@ -80,7 +81,7 @@ export async function readPortfolioImage(
   try {
     const url = new URL(metadataURI);
     local =
-      context?.chainId === 31337 &&
+      context?.chainId === ANVIL_CHAIN_ID &&
       url.origin === context.origin &&
       !url.search &&
       !url.hash &&

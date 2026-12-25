@@ -13,6 +13,7 @@ import {
   X,
   Zap,
 } from "lucide-react";
+import { BASE_CHAIN_ID } from "../../config/constants";
 import { type Address, DAY, low, same } from "../core";
 import { isFeeVault, needsFeeReview } from "../index/vaultFees";
 import { h0Rows, marketMark, type H0Token } from "../live/h0";
@@ -462,7 +463,7 @@ export function LegacyMarketList({
           const valuationTitle = mark?.missingContract
             ? ui.t("discover.noTokenCode")
             : mark?.error && ui.t("table.degraded");
-          const rowKey = `${snap.live?.chainId ?? 8453}:${index.token}`;
+          const rowKey = `${snap.live?.chainId ?? BASE_CHAIN_ID}:${index.token}`;
           const change = index.change;
           const fresh = index.launchedAt > 0 && now - index.launchedAt < 3 * DAY;
           const tags = (

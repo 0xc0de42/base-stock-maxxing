@@ -1,6 +1,7 @@
 "use client";
 import { assertNever, err, none, some, type Option } from "@fusion/catalog-contracts";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { BASE_CHAIN_ID } from "../../config/constants";
 import { type Address, type Backend, same, type Snapshot } from "../core";
 import type { HostReadError, HostReadResult, TokenSnapshotIdentity } from "../live/hostReads";
 import type { LiveMarket, LiveSnapshot } from "../live/types";
@@ -104,7 +105,7 @@ export function useTokenDetail(
         target.address.toLowerCase() !== evidence.share.toLowerCase() ||
         !account ||
         !same(account, evidence.account) ||
-        (target.chainId !== 8453 && target.chainId !== evidence.chainId)
+        (target.chainId !== BASE_CHAIN_ID && target.chainId !== evidence.chainId)
       )
         return;
       if (state === "reorged") {

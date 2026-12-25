@@ -1,5 +1,6 @@
 import { Contract, Interface, ZeroAddress, type AbstractProvider, type Log, type TransactionReceipt } from "ethers";
 import type { StrategyDeployment } from "../../../../packages/fusion-read/src/indexDeployment";
+import { ANVIL_CHAIN_ID } from "../../config/constants";
 import { ALLOCATOR_ABI, INDEX_ERC20_ABI, STRATEGY_FACTORY_ABI, STRATEGY_VAULT_ABI } from "../index/abi";
 import { strategyFeeQuote } from "../index/feePolicy";
 import type { IndexFeeQuote } from "../index/types";
@@ -65,7 +66,7 @@ async function holderChangeAtBlock(context: Context, holder: Address, usdc: Cont
   const { receipt, provider, manifest } = context;
   const block = receipt.blockNumber;
   const change = await delta(block, (tag) => usdc.balanceOf(holder, tag));
-  if (!context.seedBatch || manifest.chainId !== 31337) return change;
+  if (!context.seedBatch || manifest.chainId !== ANVIL_CHAIN_ID) return change;
   const topic = transfers.getEvent("Transfer")?.topicHash;
   if (!topic) throw new Error("Missing settlement transfer ABI.");
   const logs =

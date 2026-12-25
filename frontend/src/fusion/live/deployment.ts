@@ -1,8 +1,9 @@
+import { ANVIL_CHAIN_ID, SUPPORTED_CHAIN_IDS } from "../../config/constants";
 import type { DeploymentManifest } from "./types";
 export function executionEnabled(manifest: DeploymentManifest): boolean {
   return (
-    [31337, 8453].includes(manifest.chainId) &&
-    (manifest.executionEnabled === true || (manifest.chainId === 31337 && manifest.executionEnabled !== false))
+    SUPPORTED_CHAIN_IDS.includes(manifest.chainId) &&
+    (manifest.executionEnabled === true || (manifest.chainId === ANVIL_CHAIN_ID && manifest.executionEnabled !== false))
   );
 }
 export function requireExecution(manifest: DeploymentManifest): void {

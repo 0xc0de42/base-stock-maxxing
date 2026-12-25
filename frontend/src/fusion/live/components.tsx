@@ -1,6 +1,7 @@
 "use client";
 import type { ReactNode } from "react";
 import { Alert, Button, Input, StatusBadge } from "@/src/ui";
+import { ANVIL_CHAIN_ID, BASE_CHAIN_ID } from "../../config/constants";
 import { Amount } from "../ui/Amount";
 import type { LiveSnapshot, PreparedAction, Progress, TokenMeta } from "./types";
 
@@ -94,7 +95,7 @@ function Stat({ label, value, detail }: { label: string; value: ReactNode; detai
   );
 }
 function ExplorerLink({ chainId, hash, children }: { chainId: number; hash: string; children?: ReactNode }) {
-  return chainId === 8453 ? (
+  return chainId === BASE_CHAIN_ID ? (
     <a
       className="break-all text-lime-300 underline underline-offset-4"
       href={`https://basescan.org/${hash.length === 66 ? "tx" : "address"}/${hash}`}
@@ -132,7 +133,7 @@ export function PlanReview({
 }) {
   const market = snapshot.markets.find((m) => m.vault.toLowerCase() === plan.request?.vault.toLowerCase());
   const outstandingApprovals = plan.approvals.filter((a) => a.allowance < a.amount);
-  const reviewTime = snapshot.chainId === 31337 ? snapshot.block.timestamp : Math.floor(Date.now() / 1000);
+  const reviewTime = snapshot.chainId === ANVIL_CHAIN_ID ? snapshot.block.timestamp : Math.floor(Date.now() / 1000);
   const expired = plan.binding.expiresAt <= reviewTime;
   return (
     <Panel title="Review transaction" className="space-y-4 border-lime-400/30">

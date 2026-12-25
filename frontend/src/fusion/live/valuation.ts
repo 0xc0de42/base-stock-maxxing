@@ -1,5 +1,6 @@
 import { AbiCoder, Contract, getAddress, keccak256, toBeHex, ZeroAddress, type AbstractProvider } from "ethers";
 import baseRoute from "../../../config/base-usdt-route.json";
+import { BASE_CHAIN_ID } from "../../config/constants";
 import type {
   Address,
   BlockRef,
@@ -133,7 +134,7 @@ export async function readSpotValuation(
     return fail("VALUATION_CHAIN_UNAVAILABLE", "RPC chain could not be verified; no valuation was produced.");
   }
   try {
-    if (!manager || (manifest.chainId === 8453 && !same(manager, BASE_POOL_MANAGER)))
+    if (!manager || (manifest.chainId === BASE_CHAIN_ID && !same(manager, BASE_POOL_MANAGER)))
       throw new Error("PoolManager is not the configured supported deployment");
     states = await readV4SpotStates(provider, manager, keys, block);
   } catch {

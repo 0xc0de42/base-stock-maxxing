@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import type { AssetLoadQuery, AssetRow, AssetSourceHealth, Option } from "@fusion/catalog-contracts";
+import { BASE_CHAIN_ID } from "../../config/constants";
 import type { AssetInfo } from "../core";
 import { assetQueryKey, createAssetClient, type AssetClientError } from "./client";
 import { createAssetCatalog, type AssetCatalog } from "./catalog";
@@ -14,7 +15,7 @@ let current: { key: string; catalog: AssetCatalog } | undefined;
 
 /** Public discovery belongs to the deployment, independently of wallet shell readiness. */
 export function reconcileAssetLaunch({ state, evidence }: LaunchEvent) {
-  const key = JSON.stringify([8453, evidence.factory.toLowerCase(), evidence.chainId]);
+  const key = JSON.stringify([BASE_CHAIN_ID, evidence.factory.toLowerCase(), evidence.chainId]);
   if (current?.key === key) current.catalog.launch(evidence.share, state);
 }
 /** One catalog per deployment, shared by every hook that reads it. */

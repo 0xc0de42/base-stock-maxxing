@@ -1,3 +1,4 @@
+import { ANVIL_CHAIN_ID } from "../../config/constants";
 import type { IndexCreateInput } from "./types";
 
 const identityPath = /^\/api\/identity\/[a-f0-9]{64}$/;
@@ -5,7 +6,7 @@ const localHosts = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
 /** The local store issues a single canonical URI even when the browser uses a loopback alias. */
 export function validStoredIdentity(uri: unknown, origin: string, chainId: number): uri is string {
-  if (chainId !== 31337 || typeof uri !== "string") return false;
+  if (chainId !== ANVIL_CHAIN_ID || typeof uri !== "string") return false;
   try {
     const stored = new URL(uri);
     const app = new URL(origin);
@@ -25,7 +26,7 @@ export function validStoredIdentity(uri: unknown, origin: string, chainId: numbe
 
 /** Only the fork may use the app's HTTP metadata storage. Public deployments require HTTPS/IPFS. */
 export function isForkMetadataUri(uri: string, chainId: number): boolean {
-  if (chainId !== 31337) return false;
+  if (chainId !== ANVIL_CHAIN_ID) return false;
   try {
     const url = new URL(uri);
     return (
@@ -47,7 +48,7 @@ export async function resolveIndexIdentity(
 ): Promise<IndexCreateInput> {
   const uri = input.metadataURI;
   if (!uri || new TextEncoder().encode(uri).length <= 2048) return input;
-  if (chainId !== 31337)
+  if (chainId !== ANVIL_CHAIN_ID)
     throw new Error("Publish this identity metadata to HTTPS or IPFS before launching on a public network.");
   const prefix = "data:application/json,";
   if (!uri.startsWith(prefix)) throw new Error("Metadata URL is too long.");

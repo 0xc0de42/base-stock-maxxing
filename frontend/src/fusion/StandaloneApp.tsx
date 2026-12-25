@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { JsonRpcProvider } from "ethers";
 import { RefreshCw } from "lucide-react";
+import { ANVIL_CHAIN_ID } from "../config/constants";
 import { FusionView, type MarketScope } from "./FusionView";
 import { LiveBackend } from "./live/backend";
 import { venueAdapter } from "./live/selectedVenue";
@@ -181,7 +182,7 @@ function ConfiguredIndexApp({ manifest, localWalletRpc }: { manifest: IndexDeplo
       selectAccount: (address) => act(() => wallet.selectAccount(address)),
       requestAccounts: () => act(wallet.requestAccounts),
       addLocalNetwork:
-        manifest.chainId === 31337 && localWalletRpc && wallet.available
+        manifest.chainId === ANVIL_CHAIN_ID && localWalletRpc && wallet.available
           ? () => act(() => wallet.switchChain(true))
           : undefined,
       connect: () => act(wallet.connect),
@@ -345,7 +346,7 @@ function ConfiguredApp({
       selectAccount: (address) => act(() => wallet.selectAccount(address)),
       requestAccounts: () => act(wallet.requestAccounts),
       addLocalNetwork:
-        manifest.chainId === 31337 && localWalletRpc && wallet.available
+        manifest.chainId === ANVIL_CHAIN_ID && localWalletRpc && wallet.available
           ? () =>
               act(async () => {
                 await wallet.switchChain(true);

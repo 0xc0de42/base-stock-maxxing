@@ -1,4 +1,5 @@
 import type { NestedSimulation } from "@fusion/catalog-contracts";
+import { ANVIL_CHAIN_ID } from "../../config/constants";
 import { checkEnvelope, checkInvocation, type OrderedCall } from "./orderedQuote";
 import { requestSimulation, simulationReasons } from "./requestSimulation";
 import type { ChildSettlement } from "./types";
@@ -233,7 +234,7 @@ export class IndexClient {
   private async quoteDeadline(block: BlockRef): Promise<bigint> {
     // A local Anvil fork only advances the canonical timestamp when it mines.
     // The approval can mine at the pending timestamp after a long idle period.
-    if (this.feeEnabled && this.manifest.chainId === 31337) {
+    if (this.feeEnabled && this.manifest.chainId === ANVIL_CHAIN_ID) {
       const pending = await this.provider.getBlock("pending");
       if (pending) return BigInt(Math.max(block.timestamp, pending.timestamp) + 300);
     }
@@ -521,7 +522,7 @@ export class IndexClient {
         kind,
       );
       if (checked.kind === "ok") return;
-      const response = call && this.manifest.chainId === 31337 ? await this.simulate(call.action) : undefined;
+      const response = call && this.manifest.chainId === ANVIL_CHAIN_ID ? await this.simulate(call.action) : undefined;
       if (!response || response.kind === "error") {
         const cause = response?.error.code;
         throw Object.assign(new Error(cause ? simulationReasons[cause] : checked.error.message), {
@@ -697,7 +698,7 @@ export class IndexClient {
     const principalLimit = (principalCap * BPS) / (BPS + slip);
     // Nested vaults round each child's underlying token amounts up. Resizing
     // exactly to the cap can keep producing the same debit one raw unit over.
-    const funded = this.creationPricing === "funded" && strategy && indexed && this.manifest.chainId === 31337;
+    const funded = this.creationPricing === "funded" && strategy && indexed && this.manifest.chainId === ANVIL_CHAIN_ID;
     const resizeTarget = funded ? (principalLimit * (BPS - 1n)) / BPS : principalLimit;
     const spendLimit = (budget * BPS) / (BPS + slip);
     const maxAttempts = 5;
@@ -1534,7 +1535,7 @@ export class IndexClient {
    * the unchanged fork head may reuse its original economic simulation. */
   protected async prepareFundedForkCall(original: IndexQuote, signer: Signer) {
     if (
-      this.manifest.chainId !== 31337 ||
+      this.manifest.chainId !== ANVIL_CHAIN_ID ||
       this.manifest.executionVersion !== 6 ||
       this.strategyFingerprints.get(original) !== original.fingerprint ||
       !original.settlement

@@ -1,3 +1,4 @@
+import { BASE_CHAIN_ID } from "../../config/constants";
 import type { AssetInfo } from "../core";
 
 export type CatalogSource = "clanker" | "stocks";
@@ -8,7 +9,7 @@ export const TRENDING_COVERAGE =
 
 /** Lowercase addresses are local map keys only after the chain is pinned. */
 export function assetId(asset: Pick<AssetInfo, "address" | "chainId">): string {
-  return `${asset.chainId ?? 8453}:${asset.address.toLowerCase()}`;
+  return `${asset.chainId ?? BASE_CHAIN_ID}:${asset.address.toLowerCase()}`;
 }
 
 /** Registry fields retain authority; optional catalog fields only enrich them. */
