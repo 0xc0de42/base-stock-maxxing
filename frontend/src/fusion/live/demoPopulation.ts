@@ -1,5 +1,4 @@
 import { defaultForm, type CreateForm } from "../core";
-import { originalV5FixedFields, type LaunchFunding } from "./originalLaunch";
 import type { Address } from "./types";
 
 // Direct USDC pools and token identities at the repository's pinned Base block.
@@ -28,12 +27,11 @@ export type DemoPhase = { kind: "history"; offsetSeconds: number } | { kind: "li
 export interface DemoPortfolio {
   phase: DemoPhase;
   form: CreateForm;
-  funding: LaunchFunding;
   buyUsdcRaw: bigint;
 }
 
 /** Pure and deterministic. The caller owns RPC, wallet, time and persistence. */
-export function demoPortfolio(index: number, historySize: number, metadataURI: string): DemoPortfolio {
+export function demoPortfolio(index: number, historySize: number): DemoPortfolio {
   if (
     !Number.isSafeInteger(index) ||
     index < 0 ||
@@ -56,7 +54,12 @@ export function demoPortfolio(index: number, historySize: number, metadataURI: s
   const symbol = "D" + serial.padStart(4, "0");
   const form: CreateForm = {
     ...defaultForm(null),
-    ...originalV5FixedFields,
+    taxDays: "0",
+    antiFarmerMinutes: "0",
+    lp: "0",
+    poolUsd: "0",
+    poolShares: "0",
+    dividendToken: "usd",
     name: profile.name + " " + (series + 1),
     symbol,
     picks,
@@ -71,13 +74,6 @@ export function demoPortfolio(index: number, historySize: number, metadataURI: s
     minHold: "0",
     slippage: "3",
   };
-  const funding: LaunchFunding = {
-    mode: "withQuote",
-    reserveBudget: "10",
-    minimumCreatorShares: "1",
-    antiSnipeEnabled: false,
-    metadataURI: metadataURI.replaceAll("{symbol}", symbol),
-  };
   // Concentrate the final quarter in the last twelve hours of simulated history.
   const recent = Math.max(1, Math.floor(historySize / 4));
   const older = historySize - recent;
@@ -88,7 +84,6 @@ export function demoPortfolio(index: number, historySize: number, metadataURI: s
   return {
     phase: index < historySize ? { kind: "history", offsetSeconds } : { kind: "live" },
     form,
-    funding,
     buyUsdcRaw: BigInt(1 + (index % 5)) * 1_000_000n,
   };
 }

@@ -22,12 +22,6 @@ function inPage(settings: Record<string, string>): PublicEnv {
   return module.exports;
 }
 
-test("only the value false turns the unified asset data off", () => {
-  const enabled = (value: string) => inPage({ NEXT_PUBLIC_UNIFIED_ASSET_DATA: value }).unifiedAssetDataEnabled();
-  assert.equal(enabled("false"), false);
-  for (const value of ["true", "", "0", "FALSE"]) assert.equal(enabled(value), true, value);
-});
-
 test("a page without a process never counts as the development server", () => {
   assert.equal(inPage({ NODE_ENV: "development", NEXT_PUBLIC_FUSION_ENV: "" }).isDevelopmentBuild(), false);
 });
@@ -61,5 +55,5 @@ test("only the configured origin may recover a stage approval", () => {
 });
 
 test("a page loads when its build left out a setting it does not ask for", () => {
-  assert.equal(inPage({ NEXT_PUBLIC_UNIFIED_ASSET_DATA: "false" }).unifiedAssetDataEnabled(), false);
+  assert.equal(inPage({ NODE_ENV: "production" }).isDevelopmentBuild(), false);
 });

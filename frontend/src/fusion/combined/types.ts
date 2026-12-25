@@ -9,11 +9,7 @@ import type { Address, LinkKey } from "../core";
  * combined surfaces stay unreachable. Fields marked "pending contract" depend on Plan B evidence. */
 
 /** The launch flow a runtime supports, declared by the runtime rather than inferred from optional clients. */
-export type LaunchCapability =
-  | { kind: "combined"; port: CombinedPort }
-  | { kind: "legacy-deposit" }
-  | { kind: "legacy-native" }
-  | { kind: "legacy-demo" };
+export type LaunchCapability = { kind: "combined"; port: CombinedPort } | { kind: "deposit" };
 
 export interface TokenAmount {
   amount: bigint;

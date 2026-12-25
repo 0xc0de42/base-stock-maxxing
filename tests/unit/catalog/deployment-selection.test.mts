@@ -68,6 +68,9 @@ const catalogFiles = () => backendSettings({
   FUSION_INDEX_DEPLOYMENT_FILE: process.env.FUSION_INDEX_DEPLOYMENT_FILE,
 });
 
+/** Next no longer serves a native deployment, while the catalog still reads one. */
+const refusesNative = () => assert.rejects(loadApplicationConfiguration(), /Native deployments are no longer supported/);
+
 async function rejected(code: string, message: RegExp) {
   const expected = { kind: "error", error: { code } };
   await Promise.all([
@@ -93,14 +96,11 @@ test("Next and catalog reject different embedded and sibling indexes, including 
   }
 });
 
-test("Next and catalog accept the embedded index, an equivalent sibling and a sibling alone", async t => {
+test("the catalog accepts the embedded index, an equivalent sibling and a sibling alone, and Next refuses the native file", async t => {
   const { main, sibling } = await files(t);
   await save(main, { ...clanker, indexDeployment: index });
   const check = async () => {
-    const [app, catalog] = await Promise.all([loadApplicationConfiguration(), loadReadDeployments(catalogFiles(), basePin)]);
-    assert("deployments" in app);
-    assert.equal(app.indexDeployment?.contracts.factory.toLowerCase(), index.contracts.factory);
-    assert.equal(app.deployments.clanker?.contracts.factory, clanker.contracts.factory);
+    const [, catalog] = await Promise.all([refusesNative(), loadReadDeployments(catalogFiles(), basePin)]);
     assert.equal(catalog.kind, "ok");
     assert.deepEqual(catalog.value.map(item => item.manifest.contracts.factory.toLowerCase()),
       [clanker.contracts.factory, index.contracts.factory]);
@@ -128,7 +128,7 @@ test("malformed duplicates and duplicate factory scopes cannot be hidden by anot
   await rejected("DEPLOYMENT_INVALID", /Invalid index/);
   await save(main, clanker);
   await save(sibling, { ...index, contracts: clanker.contracts });
-  await rejected("DEPLOYMENT_INVALID", /distinct factories/);
+  await rejected("DEPLOYMENT_INVALID", /no longer supported/);
 });
 
 test("standalone index selection ignores unrelated siblings and missing explicit files never fall back", async t => {
@@ -154,7 +154,7 @@ test("the catalog reads the deployment that its settings name, whatever the envi
   assert.deepEqual(await loadDepositDeployment(config, basePin), ok(index));
 });
 
-test("both servers require explicit paths to load deployments.json and preserve the explicit default venue and native factories", async t => {
+test("both servers require explicit paths to load deployments.json, and the catalog keeps the native factories", async t => {
   const { root, fallback, sibling } = await files(t);
   await save(fallback, { schemaVersion: 2, defaultVenue: "clanker", deployments: { clanker } });
   await save(sibling, index);
@@ -164,11 +164,7 @@ test("both servers require explicit paths to load deployments.json and preserve 
   process.chdir(root);
   const catalog = await loadReadDeployments(catalogFiles(), basePin);
   process.chdir(path.join(root, "frontend"));
-  const app = await loadApplicationConfiguration();
-  assert("deployments" in app);
-  assert.equal(app.defaultVenue, "clanker");
-  assert.equal(app.deployments[app.defaultVenue]?.contracts.factory, clanker.contracts.factory);
-  assert.equal(app.indexDeployment?.contracts.factory.toLowerCase(), index.contracts.factory);
+  await refusesNative();
   assert.equal(catalog.kind, "ok");
   assert.deepEqual(catalog.value.map(item => item.manifest.contracts.factory),
     [clanker.contracts.factory, index.contracts.factory]);

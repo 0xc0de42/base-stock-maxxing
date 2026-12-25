@@ -1,5 +1,5 @@
-import { DAY, HOUR, type Params, UTC8 } from "../core";
-import type { Format, Ui } from "./context";
+import { DAY, HOUR, type Params } from "../core";
+import type { Format } from "./context";
 
 export function createFormat(zh: boolean, t: (key: string, params?: Params) => string): Format {
   const nf = (max: number, min = 0) =>
@@ -65,10 +65,3 @@ export function createFormat(zh: boolean, t: (key: string, params?: Params) => s
     bps: (value: number) => `${nf(2).format(value / 100)}%`,
   };
 }
-
-export const dateLabel = (seconds: number) => {
-  const date = new Date((seconds + UTC8) * 1000);
-  return `${String(date.getUTCMonth() + 1).padStart(2, "0")}/${String(date.getUTCDate()).padStart(2, "0")}`;
-};
-
-export const toneText = (ui: Ui, value: number) => (value > 0 ? ui.upText : value < 0 ? ui.downText : "text-[#9BA19A]");

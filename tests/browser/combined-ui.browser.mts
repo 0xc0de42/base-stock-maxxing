@@ -27,7 +27,7 @@ const bundle = await build({
     const port = createFixturePort({ useState, useEffect }, ${JSON.stringify(stocks)}, scenario);
     const factory = ${JSON.stringify(config.manifest.contracts.factory)}, chainId = ${config.manifest.chainId};
     const account = "0x000000000000000000000000000000000000bEEF";
-    const backend = { mode: "live", async loadShell() {
+    const backend = { async loadShell() {
       return { kind: "ok", value: { now: Math.floor(Date.now() / 1000), indexes: [], scope: "fixture:" + factory,
         live: { factory, chainId, block: { number: 1, hash: "0x" + "1".repeat(64), timestamp: Math.floor(Date.now() / 1000) }, warnings: [], markets: [] } } };
     } };
@@ -35,7 +35,7 @@ const bundle = await build({
       const [wallet, setWallet] = useState(scenario().wallet);
       useEffect(() => { const update = () => setWallet(scenario().wallet); window.addEventListener("combined:scenario", update); return () => window.removeEventListener("combined:scenario", update); }, []);
       return <FusionView runtime={{
-        backend, liveBackend: { manifest: { chainId, contracts: { factory } } }, combined: port,
+        backend, indexClient: { manifest: { chainId, contracts: { factory } } }, combined: port,
         wallet: { available: true, address: wallet === "disconnected" ? undefined : account, isConnected: wallet !== "disconnected", isWrongNetwork: wallet === "wrong-network",
           connect() { window.__walletPrompts = (window.__walletPrompts ?? 0) + 1; }, async switchChain() { window.__walletPrompts = (window.__walletPrompts ?? 0) + 1; } },
         i18n: { locale: "en", t: (key, _, params) => Object.entries(params ?? {}).reduce((text, [name, value]) => text.replaceAll("{" + name + "}", String(value)), messages.en[key] ?? key) },
@@ -47,7 +47,7 @@ const bundle = await build({
   ` },
   tsconfig: path.join(frontend, "tsconfig.json"),
   bundle: true, platform: "browser", format: "iife", jsx: "automatic", write: false,
-  define: { "process.env.NODE_ENV": '"production"', "process.env.NEXT_PUBLIC_UNIFIED_ASSET_DATA": '"true"' },
+  define: { "process.env.NODE_ENV": '"production"' },
 });
 const postcss = frontendRequire("postcss"), tailwind = frontendRequire("tailwindcss");
 const styles = path.join(frontend, "app/globals.css");

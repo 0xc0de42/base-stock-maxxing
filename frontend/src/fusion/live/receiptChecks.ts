@@ -1,30 +1,21 @@
 import { Interface, keccak256, type TransactionReceipt } from "ethers";
 import { FEE_VAULT_ABI, INDEX_VAULT_ABI, STRATEGY_FACTORY_ABI } from "../index/abi";
-import { ERC20_ABI, EXECUTOR_ABI, VAULT_ABI } from "./abi";
+import { ERC20_ABI } from "./abi";
 import type { Entry, Reader } from "./journal";
-import { checkIndexLaunchReceipt, recoverLaunchReceipt, type LaunchEvidence } from "./launchReceipt";
+import { checkIndexLaunchReceipt, type LaunchEvidence } from "./launchReceipt";
 import { validNonce } from "./receiptLookup";
 import { checkStrategyFill } from "./strategyReceipt";
 import { verifyStrategyWiring } from "../../../../packages/fusion-read/src/strategyWiring";
-import { usdtInterface } from "./usdt";
 import { sameAddress } from "./units";
 import type { BlockRef, TransactionStatus } from "./types";
 
 const erc20 = new Interface([
   ...ERC20_ABI,
   "event Approval(address indexed owner,address indexed spender,uint256 amount)",
-  "event Transfer(address indexed from,address indexed to,uint256 amount)",
 ]);
-const vault = new Interface(VAULT_ABI);
 const index = new Interface(INDEX_VAULT_ABI);
 const feeVault = new Interface(FEE_VAULT_ABI);
 const strategyFactory = new Interface(STRATEGY_FACTORY_ABI);
-const executor = new Interface(EXECUTOR_ABI);
-const router = new Interface([
-  "event DepositedUsdt(address indexed user,address indexed vault,uint256 shares,uint256 usdtSpent,uint256 usdcSpent)",
-  "event RedeemedUsdt(address indexed user,address indexed vault,uint256 shares,uint256 usdtReceived,uint256 usdcReceived)",
-  "event QuickBuy(address indexed buyer,address indexed token,uint256 amountIn,uint256 received)",
-]);
 
 function verifyFill(reader: Reader, entry: Entry, receipt: TransactionReceipt, data: string): void {
   const { step, target, account } = entry;
@@ -45,65 +36,15 @@ function verifyFill(reader: Reader, entry: Entry, receipt: TransactionReceipt, d
       requireMatch(sameAddress(fill.owner, account) && sameAddress(fill.spender, spender) && fill.amount === amount);
       return;
     }
-    case "quickBuy": {
-      const fill = event(router, "QuickBuy");
-      requireMatch(
-        !!entry.fill &&
-          sameAddress(fill.buyer, account) &&
-          sameAddress(fill.token, entry.fill.token) &&
-          fill.amountIn === entry.fill.input &&
-          fill.received >= entry.fill.minimum,
-      );
-      return;
-    }
-    case "depositUsdt":
-    case "redeemUsdt": {
-      const deposit = step === "depositUsdt";
-      const call = usdtInterface.decodeFunctionData(step, data);
-      const fill = event(router, deposit ? "DepositedUsdt" : "RedeemedUsdt");
-      requireMatch(
-        sameAddress(fill.user, account) &&
-          sameAddress(fill.vault, call[0]) &&
-          fill.shares === call[1] &&
-          (deposit ? fill.usdtSpent <= call[3] && fill.usdcSpent <= call[2] : fill.usdtReceived >= call[2]),
-      );
-      return;
-    }
-    case "poolBuy":
-    case "poolSell": {
-      const [, , output, , minimum, recipient] = executor.decodeFunctionData("exactInput", data);
-      const received = receipt.logs
-        .filter((l) => sameAddress(l.address, output) && l.topics[0] === erc20.getEvent("Transfer")?.topicHash)
-        .reduce((sum, log) => {
-          const transfer = erc20.decodeEventLog("Transfer", log.data, log.topics);
-          return sameAddress(transfer.to, recipient) ? sum + BigInt(transfer.amount) : sum;
-        }, 0n);
-      requireMatch(sameAddress(account, recipient) && minimum > 0n && received >= minimum);
-      return;
-    }
-    case "accumulate":
-    case "retire": {
-      if (step === "accumulate")
-        requireMatch(event(vault, "Accumulated").scaleWad === vault.decodeFunctionData("executeAccumulation", data)[0]);
-      else requireMatch(event(vault, "Retired").cashUsed === vault.decodeFunctionData("executeRetirement", data)[0]);
-      return;
-    }
     case "deposit":
     case "redeem":
-    case "redeemInKind":
-    case "depositInKind":
-    case "depositQuote":
-    case "redeemQuote": {
-      const deposit = step.startsWith("deposit"),
-        inKind = step.endsWith("InKind");
-      const isIndex = "issuanceModel" in reader.manifest;
-      const withFee = isIndex && reader.manifest.executionVersion === 5;
-      const abi = withFee ? feeVault : isIndex ? index : vault;
-      const call = abi.decodeFunctionData(
-        step === "deposit" ? "depositQuote" : step === "redeem" ? "redeemQuote" : step,
-        data,
-      );
-      const fill = event(abi, (deposit ? "Deposited" : "Redeemed") + (isIndex ? "" : inKind ? "InKind" : "Quote"));
+    case "redeemInKind": {
+      const deposit = step === "deposit",
+        inKind = step === "redeemInKind";
+      const withFee = reader.manifest.executionVersion === 5;
+      const abi = withFee ? feeVault : index;
+      const call = abi.decodeFunctionData(deposit ? "depositQuote" : inKind ? step : "redeemQuote", data);
+      const fill = event(abi, deposit ? "Deposited" : "Redeemed");
       requireMatch(sameAddress(fill.holder, account) && fill.shares === call[0]);
       if (withFee) {
         const fee = event(abi, "FeeCharged");
@@ -117,46 +58,11 @@ function verifyFill(reader: Reader, entry: Entry, receipt: TransactionReceipt, d
             (deposit ? fee.gross === fill.spentQuote : fee.gross === fill.receivedQuote + fee.totalFee),
         );
       }
-      if (inKind) {
-        if (isIndex) requireMatch(fill.receivedQuote === 0n && fill.amounts.length > 0);
-        else {
-          requireMatch(
-            fill.amounts.length === call[1].length &&
-              fill.amounts.every((amount: bigint, i: number) =>
-                deposit ? amount <= call[1][i] : amount >= call[1][i],
-              ),
-          );
-          if (deposit) requireMatch(fill.strategyQuote <= call[2]);
-          else {
-            // minQuote covers strategy cash plus any settlement-token basket
-            // constituent, while the event reports strategy cash separately.
-            const deliveredQuote = receipt.logs
-              .filter(
-                (log) =>
-                  sameAddress(log.address, reader.manifest.settlementToken) &&
-                  log.topics[0] === erc20.getEvent("Transfer")?.topicHash,
-              )
-              .reduce((total, log) => {
-                const transfer = erc20.decodeEventLog("Transfer", log.data, log.topics);
-                return sameAddress(transfer.from, target) && sameAddress(transfer.to, account)
-                  ? total + BigInt(transfer.amount)
-                  : total;
-              }, 0n);
-            requireMatch(deliveredQuote >= call[2]);
-          }
-        }
-      } else if (deposit) {
-        const spent = isIndex ? fill.spentQuote : fill.spent;
-        requireMatch(spent > 0n && spent <= call[1]);
-      } else requireMatch((isIndex ? fill.receivedQuote : fill.received) >= call[1] && call[1] > 0n);
+      if (inKind) requireMatch(fill.receivedQuote === 0n && fill.amounts.length > 0);
+      else if (deposit) requireMatch(fill.spentQuote > 0n && fill.spentQuote <= call[1]);
+      else requireMatch(fill.receivedQuote >= call[1] && call[1] > 0n);
       return;
     }
-    // Some revenue actions can legitimately transfer zero and emit no event.
-    case "claimRevenue":
-    case "claimRewards":
-    case "forwardRevenue":
-    case "forwardNativeRevenue":
-      return;
     case "create":
       throw new Error("A launch requires registration evidence.");
   }
@@ -245,17 +151,14 @@ export async function verifyOutcome(reader: Reader, entry: Entry, receipt: Trans
       if (!entry.launch) throw new Error("Missing reviewed launch identity.");
       // The exact calldata hash above commits the reviewed basket, routes, seed and
       // creator minimum. Decode those same terms on first submission and after reload.
-      evidence =
-        "issuanceModel" in manifest
-          ? await checkIndexLaunchReceipt(
-              { manifest, provider },
-              receipt,
-              entry.account,
-              entry.launch.vault,
-              tx,
-              entry.strategy,
-            )
-          : await recoverLaunchReceipt({ manifest, provider }, receipt, entry.account, tx);
+      evidence = await checkIndexLaunchReceipt(
+        { manifest, provider },
+        receipt,
+        entry.account,
+        entry.launch.vault,
+        tx,
+        entry.strategy,
+      );
       if (!sameAddress(evidence.share, entry.launch.share) || !sameAddress(evidence.vault, entry.launch.vault))
         throw new Error("The registered launch differs from the reviewed prediction.");
     } else if (manifest.executionVersion !== 6 || entry.step === "approval")

@@ -4,7 +4,6 @@ import { UnregisteredVaultAsset } from "../../../../packages/fusion-read/src/vau
 import { isRetryableConstituentError } from "../live/constituentAvailability";
 import type { Address, BlockRef } from "../live/types";
 import { errorMessage, parseTokenAmount, sameAddress } from "../live/units";
-import type { BasketEligibility } from "../live/useBasketEligibility";
 import { FEE_VAULT_FACTORY_ABI, STRATEGY_FACTORY_ABI } from "./abi";
 import { previewBasket } from "./basketPreview";
 import type { IndexClient } from "./client";
@@ -13,6 +12,11 @@ import { requestVaultRoute, retryReasons, unavailableReasons } from "./routeChec
 import type { IndexRoute } from "./types";
 import { VAULT_FIRST_PURCHASE } from "./vaultFees";
 
+export type BasketEligibility =
+  | { status: "checking" }
+  | { status: "available"; description: string }
+  | { status: "unavailable"; reason: string }
+  | { status: "error"; reason: string };
 type Eligibility = Exclude<BasketEligibility, { status: "checking" }>;
 type Resolved = Awaited<ReturnType<IndexClient["route"]>>;
 const factory = new Interface(FEE_VAULT_FACTORY_ABI);

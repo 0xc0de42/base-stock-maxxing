@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { frontendEnv, loadFrontendEnv, metadataToken } from "../../../frontend/src/config/env.ts";
+import { frontendEnv, loadFrontendEnv } from "../../../frontend/src/config/env.ts";
 import { serviceFetch } from "../../../frontend/src/fusion/catalog/service.ts";
 import { localEnvironment, localSettings, settingsFrom, splitEnvironment } from "../../helpers/frontend-settings.mts";
 
@@ -60,19 +60,6 @@ test("the server loads its settings once and keeps them", (t) => {
   assert.equal(first.kind, "ok");
   process.env = {};
   assert.equal(frontendEnv(), first);
-});
-
-test("the publishing secret is an option: a missing or empty one is none", (t) => {
-  const previous = process.env;
-  t.after(() => {
-    process.env = previous;
-  });
-  process.env = { ...localEnvironment, PINATA_JWT: "private" };
-  assert.deepEqual(metadataToken(), { kind: "some", value: "private" });
-  for (const PINATA_JWT of [undefined, ""]) {
-    process.env = { ...localEnvironment, PINATA_JWT };
-    assert.deepEqual(metadataToken(), { kind: "none" });
-  }
 });
 
 test("the local app's service requests go to the catalog as they are", async () => {

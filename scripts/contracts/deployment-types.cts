@@ -1,4 +1,4 @@
-import type { Venue } from "../../frontend/src/fusion/live/types";
+import type { Venue } from "../../packages/fusion-read/src/types";
 export interface DeploymentReceipt {
   contract: string;
   address: string;

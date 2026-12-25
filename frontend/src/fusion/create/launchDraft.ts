@@ -11,7 +11,6 @@ export interface LaunchDraft {
   selectedAssets?: Record<string, AssetInfo>;
   form: CreateForm;
   total: string;
-  poolPct: number;
   symbolEdited: boolean;
 }
 
@@ -126,7 +125,6 @@ export function restoreLaunchDraft(value: unknown, executionVersion?: number): S
     selectedAssets,
     ...(value.executionVersion === targetVersion && { executionVersion: targetVersion }),
     ...(typeof value.total === "string" && { total: value.total }),
-    ...(typeof value.poolPct === "number" && Number.isFinite(value.poolPct) && { poolPct: value.poolPct }),
     ...(typeof value.symbolEdited === "boolean" && { symbolEdited: value.symbolEdited }),
   };
 }

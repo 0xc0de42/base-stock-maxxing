@@ -27,7 +27,7 @@ import type {
   DeploymentRecord,
   DeploymentReceipt,
 } from "./deployment-types.cts";
-import type { Venue } from "../../frontend/src/fusion/live/types";
+import type { Venue } from "../../packages/fusion-read/src/types";
 const json = (value: unknown) =>
   JSON.stringify(
     value,

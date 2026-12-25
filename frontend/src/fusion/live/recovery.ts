@@ -60,7 +60,7 @@ function activity(entry: Entry) {
       kind: entry.step === "reset" ? "approval" : entry.step,
       block: entry.mined?.number,
       at: entry.started,
-      marketToken: entry.launch?.share ?? entry.fill?.token,
+      marketToken: entry.launch?.share,
       tracked: true,
     },
     replacedHash,
@@ -87,17 +87,15 @@ async function settle(reader: Reader, entry: Entry, receipt: TransactionReceipt)
 function confirmedLaunch({ manifest }: Reader, entry: Entry): LaunchEvidence | undefined {
   const hash = lastHash(entry);
   if (!hash || !entry.launch || !entry.mined || entry.status !== "confirmed") return;
-  const deposit = "issuanceModel" in manifest;
   return {
     ...entry.launch,
     factory: manifest.contracts.factory,
     chainId: manifest.chainId,
     account: entry.account,
     hash,
-    issuanceModel: deposit ? "deposit" : "inventory",
+    issuanceModel: "deposit",
     block: entry.mined,
     poolId: entry.poolId,
-    ...(!deposit && manifest.venue === "clanker" && { clankerToken: entry.launch.share }),
   };
 }
 

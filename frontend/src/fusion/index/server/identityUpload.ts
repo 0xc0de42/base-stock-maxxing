@@ -2,7 +2,7 @@ import { parseIdentityOrigin } from "@fusion/catalog-contracts";
 import { ANVIL_CHAIN_ID, IDENTITY_UPSTREAM_TIMEOUT_MS } from "../../../config/constants";
 import { frontendEnv, type FrontendEnvSource } from "../../../config/env";
 import { serviceFetch } from "../../catalog/service";
-import { loadApplicationDeployment } from "../../live/server/config";
+import { loadApplicationConfiguration } from "../../live/server/config";
 import { jsonResponse, limitedJson } from "../../live/server/http";
 import { MAX_IDENTITY_BYTES, storeIdentity } from "./identityStore";
 
@@ -22,7 +22,7 @@ export function createIdentityUpload(
     }
     const config = loaded.value;
     try {
-      if ((await loadApplicationDeployment(config)).chainId !== ANVIL_CHAIN_ID)
+      if ((await loadApplicationConfiguration(config)).chainId !== ANVIL_CHAIN_ID)
         return jsonResponse({ error: "Local metadata storage is available only on the development fork." }, 403);
       const publicOrigin = config.PUBLIC_APP_ORIGIN;
       if (config.APP_ENV !== undefined) {

@@ -12,8 +12,7 @@ const RULES: readonly ((file: string) => boolean)[] = [
   under("contracts/", "scripts/contracts/"),
   under("scripts/demo/"),
   // The original portfolios' definitions, kept beside the frontend client that launches them.
-  exactly("frontend/src/fusion/live/demoPopulation.ts", "frontend/src/fusion/live/demoConfiguration.ts",
-    "frontend/src/fusion/live/demoExecution.ts"),
+  exactly("frontend/src/fusion/live/demoPopulation.ts", "frontend/src/fusion/live/demoConfiguration.ts"),
   // The job never imports the approved launches, but the backend registers a curated token's route only once it is indexed.
   exactly("backend/src/catalog/approvedLaunches.json", "backend/src/catalog/cstockPools.json",
     "frontend/config/base-usdt-route.json", "frontend/config/demo-images.json"),

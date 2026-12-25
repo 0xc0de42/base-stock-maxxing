@@ -6,7 +6,7 @@ import { APPROVAL_PROOF_UPSTREAM_TIMEOUT_MS, STRATEGY_RPC } from "../../../confi
 import { frontendEnv, type FrontendEnv, type FrontendEnvSource, type LocalFrontendEnv } from "../../../config/env";
 import { serviceFetch } from "../../catalog/service";
 import { evidenceName, inspectApproval, validRemoval, validStageRemoval } from "../approvalProof";
-import { loadApplicationDeployment } from "./config";
+import { loadApplicationConfiguration } from "./config";
 import { jsonResponse } from "./http";
 
 type StageFrontendEnv = Extract<FrontendEnv, { APP_ENV: "stage" }>;
@@ -69,7 +69,7 @@ async function localRemoval(hash: string, config: LocalFrontendEnv): Promise<Res
     const file = join(directory, evidenceName(hash));
     const proof: unknown = JSON.parse(await readFile(file, "utf8"));
     if (!validRemoval(proof) || proof.hash !== hash) return jsonResponse({ code: "INVALID_EVIDENCE" }, 409);
-    const deployment = await loadApplicationDeployment(config);
+    const deployment = await loadApplicationConfiguration(config);
     if (!("issuanceModel" in deployment)) return jsonResponse({ code: "NOT_LOCAL" }, 403);
     const indexedPreset =
       config.DEMO_INDEXED_PRESET === "1" &&

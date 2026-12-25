@@ -3,14 +3,14 @@ import { hexlify, randomBytes, type AbstractProvider } from "ethers";
 import { logger } from "../../config/logger";
 import type { IndexDeployment } from "../index/types";
 import { validWeights, type StrategyReview } from "./strategyReview";
-import type { Address, BlockRef, DeploymentManifest, PreparedAction, TransactionStatus } from "./types";
+import type { Address, BlockRef, TransactionStatus } from "./types";
 import { hashValue } from "./units";
 
 export interface Reader {
-  manifest: DeploymentManifest | IndexDeployment;
+  manifest: IndexDeployment;
   provider: AbstractProvider;
 }
-export type Step = PreparedAction["kind"] | "approval" | "reset" | "deposit" | "redeem" | "quickBuy";
+export type Step = "create" | "approval" | "reset" | "deposit" | "redeem" | "redeemInKind";
 export interface ReviewedStep {
   account: Address;
   review: string;
@@ -21,7 +21,6 @@ export interface ReviewedStep {
   launch?: { share: Address; vault: Address };
   intentId?: string;
   strategy?: StrategyReview;
-  fill?: { token: Address; input: bigint; minimum: bigint };
 }
 export type TrackingState = "unknown" | "pending" | "reorged" | TransactionStatus;
 export interface Entry extends Omit<ReviewedStep, "call"> {
@@ -47,28 +46,7 @@ const address = (x: unknown): x is Address => typeof x === "string" && /^0x[\da-
 const record = (x: unknown): x is Record<string, unknown> => typeof x === "object" && x !== null;
 const uint = (x: unknown): x is number => Number.isSafeInteger(x) && Number(x) >= 0;
 const block = (x: unknown): x is BlockRef => record(x) && uint(x.number) && uint(x.timestamp) && hash(x.hash);
-const steps = new Set<Step>([
-  "create",
-  "approval",
-  "reset",
-  "deposit",
-  "redeem",
-  "quickBuy",
-  "depositQuote",
-  "redeemQuote",
-  "depositInKind",
-  "redeemInKind",
-  "depositUsdt",
-  "redeemUsdt",
-  "poolBuy",
-  "poolSell",
-  "claimRevenue",
-  "forwardRevenue",
-  "forwardNativeRevenue",
-  "accumulate",
-  "retire",
-  "claimRewards",
-]);
+const steps = new Set<Step>(["create", "approval", "reset", "deposit", "redeem", "redeemInKind"]);
 const states = ["unknown", "pending", "confirmed", "reorged", "reverted", "replaced", "cancelled"];
 export function validEntry(x: unknown): x is Entry {
   return (
@@ -128,14 +106,7 @@ export function validEntry(x: unknown): x is Entry {
           (record(x.strategy.settlement) && x.strategy.settlement.version === 1 && hash(x.strategy.settlement.hash))) &&
         hash(x.strategy.assetsHash) &&
         hash(x.strategy.feesHash) &&
-        block(x.strategy.quoteBlock))) &&
-    (x.fill === undefined ||
-      (record(x.fill) &&
-        address(x.fill.token) &&
-        typeof x.fill.input === "bigint" &&
-        x.fill.input > 0n &&
-        typeof x.fill.minimum === "bigint" &&
-        x.fill.minimum > 0n))
+        block(x.strategy.quoteBlock)))
   );
 }
 
@@ -152,7 +123,7 @@ export async function journalScope({ manifest, provider }: Reader, account: Addr
     deploymentBlock,
     anchor?.hash,
     executionVersion,
-    "issuanceModel" in manifest ? manifest.issuanceModel : manifest.venue,
+    manifest.issuanceModel,
     account.toLowerCase(),
   ];
   if (manifest.executionVersion === 6) identity.push(manifest.routeConfigHash, manifest.preview);

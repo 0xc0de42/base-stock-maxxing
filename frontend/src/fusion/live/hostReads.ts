@@ -1,4 +1,4 @@
-import { err, ok, type Result } from "@fusion/catalog-contracts";
+import { err, type Result } from "@fusion/catalog-contracts";
 import { ANVIL_CHAIN_ID, BASE_CHAIN_ID } from "../../config/constants";
 import type { Snapshot } from "../core";
 import type { Address, LiveSnapshot } from "./types";
@@ -58,11 +58,4 @@ export function hostSnapshot(live: LiveSnapshot, scope: string, maxSupply: bigin
     dividendsLive: false,
     routerReady: false,
   };
-}
-export function projectHostSnapshot(
-  result: HostReadResult<LiveSnapshot>,
-  scope: string,
-  maxSupply: bigint,
-): HostReadResult<Snapshot> {
-  return result.kind === "error" ? result : ok(hostSnapshot(result.value, scope, maxSupply));
 }

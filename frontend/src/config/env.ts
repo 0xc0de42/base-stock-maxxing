@@ -31,12 +31,3 @@ export function frontendEnv(): Result<FrontendEnv, ConfigError> {
   loaded = some(result);
   return result;
 }
-
-/**
- * The secret for publishing metadata, or none if this server doesn't publish. `FrontendEnv` leaves it out, so only the
- * metadata upload has it. `loadFrontendEnv` checks that it is there exactly when `METADATA_PUBLISHING` is on.
- */
-export function metadataToken(): Option<string> {
-  const token = process.env.PINATA_JWT;
-  return token ? some(token) : none();
-}

@@ -62,7 +62,7 @@ test("only links name clanker.world in frontend runtime code and the packages it
     readdirSync(path.join(root, directory), { recursive: true, encoding: "utf8" })
       .filter(file => /\.(?:[cm]?[jt]sx?|json)$/.test(file) && !file.split(path.sep).includes("node_modules"))
       .map(file => path.join(directory, file)));
-  for (const known of ["frontend/app/page.tsx", "frontend/src/fusion/live/venues/clanker-launch-hints.ts"])
+  for (const known of ["frontend/app/page.tsx", "frontend/src/fusion/live/venues/clanker-deployments.ts"])
     assert(files.includes(path.normalize(known)), `${known} was not scanned`);
   assert.deepEqual(files.flatMap(file => clankerAddresses(file, readFileSync(path.join(root, file), "utf8"))), [],
     "Only the backend may request Clanker. Read tokens through /api/v1.");

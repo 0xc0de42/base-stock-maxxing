@@ -16,7 +16,7 @@ export type SourceError = "INVALID_BATCH_SERIAL" | "BATCH_EVIDENCE_INVALID";
 
 /** The population file name of an original slot (`<symbol>.json`), as the seed runner writes it. */
 export function originalSymbol(naming: Release, index: number): Result<string, "INVALID_BATCH_SERIAL"> {
-  const named = namedSlot(naming, index, demoPortfolio(index, naming.originals, ""));
+  const named = namedSlot(naming, index, demoPortfolio(index, naming.originals));
   return named.kind === "error" ? named : ok(named.value.form.symbol);
 }
 
@@ -33,13 +33,13 @@ export function originalSources(naming: Release, records: ReadonlyMap<string, un
     const symbol = originalSymbol(naming, i);
     if (symbol.kind === "error") return symbol;
     const row = vaultOf.safeParse(records.get(symbol.value));
-    if (row.success) children.set(demoPortfolio(i, count, "").form.symbol, asAddress(row.data.vault));
+    if (row.success) children.set(demoPortfolio(i, count).form.symbol, asAddress(row.data.vault));
   }
   const sources: OriginalSource[] = [];
   for (let i = 0; i < count; i++) {
     const basket = showcase.baskets[i];
     const resolvable = !basket || basket.picks.every(([symbol]) => !/^D\d{4}$/.test(symbol) || children.has(symbol));
-    const fresh = demoPortfolio(i, count, "");
+    const fresh = demoPortfolio(i, count);
     const planned = namedSlot(naming, i, resolvable ? indexedSlot(i, count, children)
       : { ...fresh, form: { ...fresh.form, name: basket?.name ?? fresh.form.name } });
     if (planned.kind === "error") return planned;

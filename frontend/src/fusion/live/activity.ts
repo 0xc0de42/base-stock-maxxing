@@ -1,6 +1,5 @@
 import { logger } from "../../config/logger";
 import { journalScope, type Reader } from "./journal";
-import { recoverLaunchReceipt } from "./launchReceipt";
 import type { Address, TransactionStatus } from "./types";
 import { sameAddress } from "./units";
 
@@ -190,16 +189,8 @@ export async function reconcileActivity(reader: Reader, account: Address, scope:
         if (!block?.hash || block.number !== receipt.blockNumber || block.hash !== receipt.blockHash) return;
         let status: SavedTransaction["status"] = receipt.status === 0 ? "reverted" : "confirmed";
         if (row.status === "cancelled" || row.status === "replaced") status = row.status;
-        else if (row.kind === "create") {
-          if (!receipt.to || !sameAddress(receipt.to, factory) || !("venue" in manifest)) return;
-          if (receipt.status === 1) {
-            try {
-              await recoverLaunchReceipt({ manifest, provider }, receipt, account);
-            } catch {
-              status = "mined";
-            } // Retry missing calldata, unavailable history, or mismatched receipt-block state.
-          }
-        }
+        // Only the journal verifies a creation. An untracked one keeps its last known state.
+        else if (row.kind === "create") return;
         return { row, status, block: receipt.blockNumber };
       } catch {
         return;

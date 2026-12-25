@@ -24,13 +24,13 @@ const bundle = await build({
     {
       name: "controlled-quick-buy",
       setup(build) {
-        build.onResolve({ filter: /^\.\/quickBuy$/ }, () => ({
+        build.onResolve({ filter: /^\.\.\/index\/quickBuy$/ }, () => ({
           path: "quickBuy",
           namespace: "fixture",
         }));
         build.onLoad({ filter: /.*/, namespace: "fixture" }, () => ({
           contents:
-            "export const runQuickBuy = (...args) => window.runQuickBuy(...args);",
+            "export const runIndexQuickBuy = (...args) => window.runIndexQuickBuy(...args);",
         }));
       },
     },
@@ -44,18 +44,18 @@ const bundle = await build({
     import {QuickBuyAlerts, useListQuickBuy} from "./src/fusion/live/QuickBuyAlerts";
     import {activityKey} from "./src/fusion/live/activity";
     import {journalScope} from "./src/fusion/live/journal";
-    const manifest = {chainId: 31337, deploymentBlock: 5, venue: "clanker", contracts: {factory: "${token}"}, maxSupply: "100", settlementToken: "${first}"};
+    const manifest = {chainId: 31337, deploymentBlock: 5, issuanceModel: "deposit", executionVersion: 2, contracts: {factory: "${token}"}, settlementToken: "${first}"};
     const other = {...manifest, contracts: {factory: "${address(9)}"}};
-    const deployments = [manifest, other];
     const provider = {
       getNetwork: async () => ({chainId: 31337n}),
       getBlock: async number => ({number, hash: sessionStorage.getItem("fork") ?? "${hash(20)}"}),
       getTransactionReceipt: async () => null,
     };
+    const client = {manifest, provider}, earlier = {manifest: other, provider};
     journalScope({manifest: other, provider}, "${second}").then(scope => sessionStorage.setItem("secondKey", activityKey(scope)));
     function App() {
       const wallet = useWallet(31337);
-      const {quickBuy, alerts, dismiss} = useListQuickBuy(manifest, provider, wallet, undefined, deployments);
+      const {quickBuy, alerts, dismiss} = useListQuickBuy(manifest, provider, wallet, undefined, client, [earlier]);
       window.buy = () => quickBuy.buy({factory: other.contracts.factory, token: "${token}", symbol: "TEST", amount: "10", slippage: "1"});
       return <><div key={wallet.account}><button onClick={window.buy} disabled={quickBuy.busy}>Buy</button><p>{quickBuy.feedback?.message}</p></div>
         <QuickBuyAlerts alerts={alerts} dismiss={dismiss}/></>;
@@ -105,16 +105,11 @@ try {
         },
       };
       window.calls = 0;
-      window.runQuickBuy = async (_backend, _input, report, isCurrent) => {
-        if (
-          _backend.manifest.contracts.factory !== factory ||
-          _backend.manifest.venue !== "clanker" ||
-          _backend.venue?.venue !== "clanker" ||
-          _backend.deployments.length !== 2
-        )
+      window.runIndexQuickBuy = async (client, _input, _signer, report, isCurrent) => {
+        if (client.manifest.contracts.factory !== factory)
           throw new Error("Quick Buy lost the originating factory");
         window.calls++;
-        report!({
+        report({
           kind: "approval",
           stage: "approval_confirming",
           hash: approval,
@@ -122,38 +117,41 @@ try {
         await new Promise((resolve) => {
           window.confirmApproval = resolve;
         });
-        report!({
+        report({
           kind: "approval",
           stage: "success",
           hash: approval,
           transactionStatus: "confirmed",
         });
-        if (!isCurrent!()) throw new Error("Wallet changed");
-        report!({ kind: "swap", stage: "confirming", hash: swap });
+        if (!isCurrent()) throw new Error("Wallet changed");
+        report({ kind: "swap", stage: "confirming", hash: swap });
         await new Promise((resolve) => {
           window.replace = resolve;
         });
-        report!({
+        report({
           kind: "swap",
           stage: "replaced",
           hash: replacement,
           replacedHash: swap,
           transactionStatus: "confirmed",
         });
-        report!({
+        report({
           kind: "swap",
           stage: "success",
           hash: replacement,
           transactionStatus: "confirmed",
         });
         return {
-          received: 120n,
-          decimals: 2,
-          blockNumber: 3,
-          hash: replacement,
-          spent: 10_000_000n,
-          refund: 0n,
-          issuance: false,
+          kind: "ok",
+          value: {
+            received: 120n,
+            decimals: 2,
+            blockNumber: 3,
+            hash: replacement,
+            spent: 10_000_000n,
+            refund: 0n,
+            issuance: true,
+          },
         };
       };
     },
@@ -207,7 +205,7 @@ try {
     hash(3),
   );
   await expect(swap).toContainText("Original hash " + hash(2));
-  await expect(page.getByText(/Bought 1.2 TEST/)).toBeVisible();
+  await expect(page.getByText(/Issued 1.2 TEST/)).toBeVisible();
   await expect(page.getByRole("article")).toHaveCount(1);
   const scope = await page.evaluate(() => sessionStorage.getItem("secondKey"));
   assert(scope);

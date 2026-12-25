@@ -31,8 +31,6 @@ export const ACCENT_TEXT = "text-[var(--fusion-accent,#D0FF00)]";
 
 export const ACCENT_FILL = "bg-[var(--fusion-accent,#D0FF00)] text-[var(--fusion-on-accent,#070808)]";
 
-export const ACCENT_BORDER = "border-[var(--fusion-accent,#D0FF00)]";
-
 export const R_PANEL = "rounded-[var(--fusion-radius,14px)]";
 
 export const R_CTRL = "rounded-[var(--fusion-radius-sm,9px)]";

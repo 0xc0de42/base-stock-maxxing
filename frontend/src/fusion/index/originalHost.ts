@@ -1,19 +1,17 @@
 import { err, ok } from "@fusion/catalog-contracts";
 import { hostRead, hostSnapshot, validHostIdentity, validHostAddress } from "../live/hostReads";
-import { IndexReadCache } from "./readCache";
 import { loadActivityKeys } from "../live/activity";
 import type { Reader } from "../live/journal";
 import { resumeTransactions } from "../live/recovery";
-import { Contract, Interface } from "ethers";
-import type { Backend, Snapshot } from "../core";
-import type { Address, BlockRef, LiveMarket, LiveSnapshot, TokenMeta } from "../live/types";
+import { Contract } from "ethers";
+import type { Backend } from "../core";
+import type { Address, LiveMarket } from "../live/types";
 import { INDEX_ERC20_ABI, INDEX_FACTORY_ABI } from "./abi";
 import type { IndexClient } from "./client";
 import type { IndexMarket } from "./types";
-import { asAddress, hashValue } from "../live/units";
+import { asAddress } from "../live/units";
 
 const ZERO = "0x0000000000000000000000000000000000000000" as Address;
-const eventInterface = new Interface(INDEX_FACTORY_ABI);
 
 /** Read-only compatibility projection for the original Fusion presentation.
  * No native liquidity price, fixed cap, inventory or reward income is invented.
@@ -70,99 +68,8 @@ export function indexLiveMarket(market: IndexMarket, launchBlock: number, launch
   };
 }
 
-export type IndexHost = Backend & {
-  load(account?: Address, signal?: AbortSignal, supplied?: BlockRef): Promise<Snapshot>;
-};
-export function indexOriginalHost(client: IndexClient, scope: string, nativeReaders: Reader[] = []): IndexHost {
-  const unavailable = (): never => {
-    throw new Error("Use the reviewed deposit or redemption action for this portfolio.");
-  };
-  const snapshots = new IndexReadCache<Snapshot>(4);
-  const read = async (account: Address | undefined, block: BlockRef): Promise<Snapshot> => {
-    const quote: TokenMeta = await client.token(client.manifest.settlementToken, block);
-    const records = new Map<Address, number>();
-    for (let from = client.manifest.deploymentBlock; from <= block.number; from += 2000) {
-      const logs = await client.provider.getLogs({
-        address: client.manifest.contracts.factory,
-        fromBlock: from,
-        toBlock: Math.min(from + 1999, block.number),
-        topics: [eventInterface.getEvent("PortfolioCreated")!.topicHash],
-      });
-      for (const log of logs) {
-        const event = eventInterface.parseLog(log);
-        if (event?.name === "PortfolioCreated") records.set(asAddress(event.args.vault), log.blockNumber);
-      }
-    }
-    const launches = new Map<number, Promise<number | undefined>>();
-    const timestamp = (number: number) => {
-      let read = launches.get(number);
-      if (!read) {
-        read = client.provider.getBlock(number).then((b) => b?.timestamp);
-        launches.set(number, read);
-      }
-      return read;
-    };
-    const markets: LiveMarket[] = [],
-      warnings: LiveSnapshot["warnings"] = [];
-    const entries = [...records];
-    for (let i = 0; i < entries.length; i += 4) {
-      const batch = await Promise.allSettled(
-        entries
-          .slice(i, i + 4)
-          .map(async ([address, launchBlock]) =>
-            indexLiveMarket(await client.market(address, account, block), launchBlock, await timestamp(launchBlock)),
-          ),
-      );
-      for (const result of batch) {
-        if (result.status === "fulfilled")
-          markets.push({ ...result.value, factory: client.manifest.contracts.factory });
-        else warnings.push({ code: "MARKET_READ_FAILED", message: "A portfolio could not be verified at this block." });
-      }
-    }
-    const [quoteBalance, nativeBalance] = account
-      ? await Promise.all([
-          new Contract(quote.address, INDEX_ERC20_ABI, client.provider).balanceOf(account, {
-            blockTag: block.number,
-          }) as Promise<bigint>,
-          client.provider.getBalance(account, block.number),
-        ])
-      : [undefined, undefined];
-    await client.unchanged(block);
-    const live: LiveSnapshot = {
-      issuanceModel: "deposit",
-      venue: "clanker",
-      chainId: client.manifest.chainId,
-      factory: client.manifest.contracts.factory,
-      block,
-      quote,
-      markets,
-      account,
-      quoteBalance,
-      nativeBalance,
-      warnings,
-    };
-    return {
-      mode: "live",
-      live,
-      scope,
-      now: block.timestamp,
-      factory: {
-        address: live.factory,
-        usd: quote.address,
-        maxSupply: 0n,
-        minimumLiquidity: 0n,
-        identityReady: false,
-        candidates: [],
-      },
-      assets: {},
-      indexes: [],
-      user: null,
-      dividendsLive: false,
-      routerReady: false,
-    };
-  };
+export function indexOriginalHost(client: IndexClient, scope: string, earlier: Reader[] = []): Backend {
   return {
-    mode: "live",
     resumeTransactions(account) {
       resumeTransactions(client, account);
     },
@@ -184,7 +91,7 @@ export function indexOriginalHost(client: IndexClient, scope: string, nativeRead
             ])
           : [undefined, undefined];
         await client.unchanged(block);
-        const activityKeys = await loadActivityKeys([client, ...nativeReaders], account);
+        const activityKeys = await loadActivityKeys([client, ...earlier], account);
         return ok(
           hostSnapshot(
             {
@@ -263,39 +170,5 @@ export function indexOriginalHost(client: IndexClient, scope: string, nativeRead
         );
       });
     },
-    async load(account?: Address, signal?: AbortSignal, supplied?: BlockRef) {
-      const block = supplied ?? (await client.block());
-      await client.validate(block);
-      signal?.throwIfAborted();
-      const key = hashValue([client.manifest, block.number, block.hash, account?.toLowerCase()]);
-      // A caller's cancellation never aborts work shared by another subscriber.
-      const snapshot = await snapshots.read(
-        key,
-        () => read(account, block),
-        (snapshot) =>
-          snapshot.live !== undefined &&
-          snapshot.live.warnings.length === 0 &&
-          snapshot.live.markets.every(
-            (market) => market.valuation?.backingQuote !== undefined && market.launchedAt !== undefined,
-          ),
-      );
-      await client.unchanged(block);
-      signal?.throwIfAborted();
-      if (!snapshot.live || !account) return snapshot;
-      const activityKeys = await loadActivityKeys([client], account);
-      return { ...snapshot, live: { ...snapshot.live, activityKeys } };
-    },
-    mineSalt: unavailable,
-    predictToken: unavailable,
-    mint: unavailable,
-    redeem: unavailable,
-    poolTrade: unavailable,
-    claim: unavailable,
-    observe: unavailable,
-    accumulate: unavailable,
-    retire: unavailable,
-    forward: unavailable,
-    dispatch: unavailable,
-    create: unavailable,
   };
 }

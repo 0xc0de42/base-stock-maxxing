@@ -32,11 +32,9 @@ new Function("require", "module", "exports", bundle.outputFiles[0].text)(
 const { readApplicationConfiguration, serverSettings } = module.exports;
 const env = { ...localEnvironment };
 const config = () => serverSettings(settingsFrom(env));
-const loadApplicationDeployment = async () => module.exports.loadApplicationDeployment(config());
 const loadApplicationConfiguration = async () => module.exports.loadApplicationConfiguration(config());
-const loadDeployment = async () => module.exports.loadDeployment(config());
 
-test("application config dispatches deposit manifests and prevents native launch API use", async () => {
+test("the application reads deposit manifests from its explicit files and refuses native ones", async () => {
   const previous = process.cwd(),
     directory = await mkdtemp(path.join(tmpdir(), "index-config-"));
   const addr = (n: number) => "0x" + n.toString(16).padStart(40, "0");
@@ -100,7 +98,7 @@ test("application config dispatches deposit manifests and prevents native launch
         JSON.stringify(data),
       );
     await save(fixture);
-    const deployment = await loadApplicationDeployment();
+    const deployment = await loadApplicationConfiguration();
     assert("issuanceModel" in deployment);
     assert.equal(deployment.issuanceModel, "deposit");
     const explicit = path.join(directory, "runtime-deployment.json");
@@ -110,62 +108,26 @@ test("application config dispatches deposit manifests and prevents native launch
     );
     const originalSetting = env.FUSION_DEPLOYMENT_FILE;
     env.FUSION_DEPLOYMENT_FILE = explicit;
-    assert.equal((await loadApplicationDeployment()).deploymentBlock, 456);
+    assert.equal((await loadApplicationConfiguration()).deploymentBlock, 456);
     env.FUSION_DEPLOYMENT_FILE = explicit + ".missing";
     await assert.rejects(
-      loadApplicationDeployment(),
+      loadApplicationConfiguration(),
       /Configured deployment file is unavailable/,
     );
     await assert.rejects(readApplicationConfiguration("relative.json", undefined), /must be absolute/);
     env.FUSION_DEPLOYMENT_FILE = originalSetting;
-    await assert.rejects(loadDeployment(), /Native launch endpoints/);
     await save({ ...fixture, issuanceModel: "unknown" });
     await assert.rejects(
-      loadApplicationDeployment(),
+      loadApplicationConfiguration(),
       /Unsupported issuance model/,
     );
     await save({ ...fixture, executionVersion: 999 });
     await assert.rejects(
-      loadApplicationDeployment(),
+      loadApplicationConfiguration(),
       /Unsupported index deployment/,
     );
     await save(legacy);
-    assert.equal(
-      (await loadApplicationDeployment()).contracts.factory,
-      (await loadDeployment()).contracts.factory,
-    );
-    await save({ ...legacy, settlementToken: fixture.settlementToken });
-    const additive = {
-      ...fixture,
-      contracts: { ...fixture.contracts, factory: addr(20) },
-    };
-    env.FUSION_INDEX_DEPLOYMENT_FILE=path.join(directory,"config/index-deployment.json");
-    await writeFile(
-      path.join(directory, "config/index-deployment.json"),
-      JSON.stringify(additive),
-    );
-    const combined = await loadApplicationConfiguration();
-    assert(
-      "deployments" in combined &&
-        combined.indexDeployment &&
-        combined.deployments.clanker,
-    );
-    assert.equal(
-      combined.indexDeployment.contracts.factory,
-      additive.contracts.factory,
-    );
-    assert.equal(
-      combined.deployments.clanker.contracts.factory,
-      legacy.contracts.factory,
-    );
-    await writeFile(
-      path.join(directory, "config/index-deployment.json"),
-      JSON.stringify({ ...additive, chainId: 8453 }),
-    );
-    await assert.rejects(
-      loadApplicationConfiguration(),
-      /share a chain/,
-    );
+    await assert.rejects(loadApplicationConfiguration(), /Native deployments are no longer supported/);
   } finally {
     process.chdir(previous);
     await rm(directory, { recursive: true, force: true });

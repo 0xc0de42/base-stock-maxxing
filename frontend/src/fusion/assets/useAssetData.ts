@@ -84,14 +84,14 @@ const NO_ROWS: readonly AssetRow[] = [];
 /** The public row of one market, for showing its name, image and price while the verified read runs. A listed
  * row is used at once; otherwise it is looked up. It is decoration only and never authorizes an action. */
 export function useMarketRow(
-  deployment: Option<AssetDeploymentScope>,
+  deployment: AssetDeploymentScope,
   token: string | undefined,
   listed: readonly AssetRow[] = NO_ROWS,
 ): AssetRow | undefined {
   const address = token?.toLowerCase();
   const known = listed.find((row) => row.identity.address.toLowerCase() === address);
-  const query = deployment.kind === "some" ? assetPickerQuery(deployment.value, "all") : undefined;
-  const { read } = useAssetLookup(query?.kind === "ok" ? query.value : undefined, address && !known ? [address] : []);
+  const query = assetPickerQuery(deployment, "all");
+  const { read } = useAssetLookup(query.kind === "ok" ? query.value : undefined, address && !known ? [address] : []);
   return known ?? read?.rows.find((row) => row.identity.address.toLowerCase() === address);
 }
 
@@ -107,7 +107,7 @@ function listedHoldings(row: AssetRow | undefined): string[] {
  * Ten backing assets plus the portfolio itself require two lookups at the API limit. `pending` tells an image
  * that may still arrive from one that does not exist. */
 export function usePortfolioAssets(
-  deployment: Option<AssetDeploymentScope>,
+  deployment: AssetDeploymentScope,
   market: LiveMarket | undefined,
   listed: AssetRow | undefined,
 ): { rows: ReadonlyMap<string, AssetRow>; pending: boolean } {
@@ -117,8 +117,7 @@ export function usePortfolioAssets(
       : []
     : listedHoldings(listed);
   const portfolio = market?.token.address ?? listed?.identity.address;
-  const request =
-    deployment.kind === "some" && portfolio && holdings.length ? assetPickerQuery(deployment.value, "all") : undefined;
+  const request = portfolio && holdings.length ? assetPickerQuery(deployment, "all") : undefined;
   const query = request?.kind === "ok" ? request.value : undefined;
   // Sorted, so the verified market reuses the lookup its public row started.
   const addresses =

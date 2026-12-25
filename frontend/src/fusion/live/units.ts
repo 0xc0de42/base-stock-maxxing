@@ -102,10 +102,3 @@ export function errorMessage(error: unknown): string {
     .replace(/https?:\/\/\S+/g, "[RPC endpoint]")
     .slice(0, 600);
 }
-export function minOutput(quoted: bigint, slippageBps: number): bigint {
-  if (!Number.isInteger(slippageBps) || slippageBps < 0 || slippageBps > 2000)
-    throw new Error("Slippage must be between 0 and 2000 basis points");
-  const minimum = (requireRaw(quoted, "quoted output") * BigInt(10000 - slippageBps)) / 10000n;
-  if (minimum === 0n) throw new Error("Trade output is below one raw unit after slippage");
-  return minimum;
-}

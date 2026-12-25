@@ -11,11 +11,8 @@ import { formatUnits } from "../core";
 import { amountText } from "../ui/Amount";
 import { ERC20_ABI } from "./abi";
 import { activityKey, quickBuyScope, recoveredActivity, subscribeActivity, upsertActivity } from "./activity";
-import { LiveBackend } from "./backend";
-import { runQuickBuy, type QuickBuyProgress } from "./quickBuy";
-import { executionEnabled, requireExecution } from "./deployment";
-import { venueAdapter } from "./selectedVenue";
-import type { Address, DeploymentManifest, TransactionStatus } from "./types";
+import type { QuickBuyProgress } from "./types";
+import type { Address, TransactionStatus } from "./types";
 import { errorMessage, formatTokenAmount, parseTokenAmount, requireRaw, sameAddress } from "./units";
 import { QuickBuyWalletChanged, type WalletPort } from "./wallet";
 
@@ -30,30 +27,16 @@ export interface SubmittedTransaction {
   status: TransactionStatus | "submitted" | "unknown" | "unverified";
 }
 
-// Kept out of the parameter list: Next's compiler rejects a bare `in` in a parameter default, and Prettier removes the parentheses.
-const ownDeployments = (manifest: DeploymentManifest | IndexDeployment): DeploymentManifest[] =>
-  "venue" in manifest ? [manifest] : [];
-
 export function useListQuickBuy(
-  manifest: DeploymentManifest | IndexDeployment,
+  manifest: IndexDeployment,
   provider: JsonRpcProvider | undefined,
   wallet: WalletPort,
   localWalletRpc?: string,
-  deployments: DeploymentManifest[] = ownDeployments(manifest),
   indexClient?: IndexClient,
   previous: (IndexClient | undefined)[] = [],
 ) {
   const clientFor = (factory?: Address) => indexClientForFactory(factory, indexClient, ...previous);
-  const venueFor = (factory?: Address) =>
-    deployments.find(
-      (d) => d.chainId === manifest.chainId && (factory ? sameAddress(d.contracts.factory, factory) : d === manifest),
-    );
-  const supports = (factory?: Address) => {
-    const index = clientFor(factory);
-    if (index) return index.manifest.chainId === manifest.chainId;
-    const venue = venueFor(factory);
-    return !!venue && executionEnabled(venue);
-  };
+  const supports = (factory?: Address) => clientFor(factory)?.manifest.chainId === manifest.chainId;
   const [review, setReview] = useState<QuickBuyPort["review"]>();
   const cancelReview = useRef<(() => void) | undefined>(undefined);
   useEffect(() => () => cancelReview.current?.(), [manifest, indexClient, wallet.account, wallet.chainId]);
@@ -80,7 +63,7 @@ export function useListQuickBuy(
       {
         key: ReturnType<typeof activityKey>;
         token: Address;
-        manifest: DeploymentManifest | IndexDeployment;
+        manifest: IndexDeployment;
         indexClient: IndexClient | undefined;
       }
     >(),
@@ -165,37 +148,21 @@ export function useListQuickBuy(
     const show = (message: string, error = false) => setFeedback({ token, account, message, error });
     try {
       const index = clientFor(factory);
-      const venue = venueFor(factory);
-      const owner = index?.manifest ?? venue;
-      if (!owner || !supports(factory)) throw new Error("The portfolio’s owning deployment is unavailable.");
-      if (!index && venue) requireExecution(venue);
-      const amountIn = requireRaw(parseTokenAmount(amount, 6), "USDC amount");
+      if (!index || !supports(factory)) throw new Error("The portfolio’s owning deployment is unavailable.");
+      requireRaw(parseTokenAmount(amount, 6), "USDC amount");
       const slippageBps = Number(parseTokenAmount(slippage, 2));
       if (slippageBps > 2000) throw new Error("Slippage must be 20% or less.");
       show(wallet.connected ? "Checking wallet and network…" : "Connect your wallet to continue this buy…");
       const binding = await wallet.prepareQuickBuy();
       account = binding.account;
       currentWallet = binding.isCurrent;
-      const scope = await quickBuyScope(index ?? { manifest: owner, provider }, binding.account, token);
+      const scope = await quickBuyScope(index, binding.account, token);
       const isCurrent = (execution?: string) =>
         active.current &&
         binding.isCurrent() &&
         currentManifest.current === manifest &&
         currentIndex.current === indexClient &&
         (execution === undefined || execution === scope);
-      const backend =
-        index || !venue
-          ? undefined
-          : new LiveBackend(
-              venue,
-              provider,
-              async () => {
-                if (!isCurrent()) throw new Error("Wallet account or network changed. Select Buy again.");
-                return wallet.signer();
-              },
-              venueAdapter(venue.venue),
-              deployments,
-            );
       const report = (p: QuickBuyProgress) => {
         const approval = p.kind === "approval",
           settlement = p.kind === "settlement";
@@ -265,33 +232,25 @@ export function useListQuickBuy(
           cancelReview.current = cancel;
           setReview({ intent, quote, confirm: () => finish("confirm"), cancel });
         });
-      let result;
-      if (index) {
-        const outcome = await runIndexQuickBuy(
-          index,
-          { account, token, amount, slippage },
-          wallet.signer,
-          report,
-          isCurrent,
-          requestReview,
-        );
-        if (outcome.kind === "error") {
-          if (!isCurrent()) throw new QuickBuyWalletChanged();
-          const messages = {
-            CANCELLED: "Quick Buy cancelled before signing.",
-            INVALID_TERMS: "Incomplete or mismatched deposit terms. Request a fresh review.",
-            REVIEW_REQUIRED: "Open the portfolio to review its fees.",
-          };
-          show(messages[outcome.error], outcome.error !== "CANCELLED");
-          return;
-        }
-        result = outcome.value;
-      } else if (backend) {
-        result = await runQuickBuy(backend, { account, token, amountIn, slippageBps }, report, isCurrent);
-      } else {
-        show("The portfolio’s owning deployment is unavailable.", true);
+      const outcome = await runIndexQuickBuy(
+        index,
+        { account, token, amount, slippage },
+        wallet.signer,
+        report,
+        isCurrent,
+        requestReview,
+      );
+      if (outcome.kind === "error") {
+        if (!isCurrent()) throw new QuickBuyWalletChanged();
+        const messages = {
+          CANCELLED: "Quick Buy cancelled before signing.",
+          INVALID_TERMS: "Incomplete or mismatched deposit terms. Request a fresh review.",
+          REVIEW_REQUIRED: "Open the portfolio to review its fees.",
+        };
+        show(messages[outcome.error], outcome.error !== "CANCELLED");
         return;
       }
+      const result = outcome.value;
       const alertId = pending?.id;
       const usdc = (raw: bigint) => amountText({ raw, token: { symbol: "USDC", decimals: 6 } });
       if (result.issuance)
@@ -312,7 +271,7 @@ export function useListQuickBuy(
       const receipt = `${result.issuance ? "Issued" : "Bought"} ${amountText({ raw: result.received, token: { symbol, decimals: result.decimals } })} · ${usdc(result.spent)} spent${result.refund ? ` · ${usdc(result.refund)} refunded` : ""} · Confirmed in block ${result.blockNumber}`;
       show(receipt);
       const balances = await Promise.allSettled(
-        [owner.settlementToken, token].map(
+        [index.manifest.settlementToken, token].map(
           (address) =>
             new Contract(address, ERC20_ABI, provider).balanceOf(binding.account, {
               blockTag: result.blockNumber,

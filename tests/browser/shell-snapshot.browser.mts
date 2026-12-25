@@ -20,16 +20,16 @@ const first = { loadShell: (account, signal) => new Promise(resolve => pending.p
 const second = { loadShell: first.loadShell };
 const renders = [];
 let current;
-function Probe({ backend, account, enabled }) {
- current = useShellSnapshot(backend, account, enabled);
+function Probe({ backend, account }) {
+ current = useShellSnapshot(backend, account);
  renders.push({ account, snap: current.snap?.scope ?? null, failed: current.loadError });
  return null;
 }
 const root = createRoot(document.getElementById('root'));
 const check = (condition, message) => { if (!condition) throw new Error(message); };
-const render = async (backend, account, enabled = true) => {
+const render = async (backend, account) => {
  const start = renders.length;
- await act(async () => root.render(createElement(Probe, { backend, account, enabled })));
+ await act(async () => root.render(createElement(Probe, { backend, account })));
  return renders.slice(start);
 };
 const finish = async (request, scope) => act(async () => request.resolve({ kind: 'ok', value: { scope } }));
@@ -54,14 +54,9 @@ const finish = async (request, scope) => act(async () => request.resolve({ kind:
  const failed = pending.shift();
  await act(async () => { failed.resolve({ kind: 'error', error: { code: 'READ_FAILED', message: 'Unavailable' } }); await refreshing; });
  check(current.snap?.scope === 'b' && current.loadError, 'same-scope failed refresh must retain verified snapshot and expose failure');
- const disabled = await render(second, 'account-b', false);
- check(disabled.every(value => value.snap === null && !value.failed), 'disabled hook must synchronously hide snapshot and error');
- const reenabled = await render(second, 'account-b');
- check(reenabled.every(value => value.snap === null && !value.failed), 're-enabling must start without prior snapshot');
  const factory = '0x' + '01'.repeat(20);
  const account = '0x' + '02'.repeat(20);
  const live = { factory, chainId: 31337, block: { number: 10, hash: 'old' } };
- pending.shift();
  await render(second, account);
  await act(async () => pending.shift().resolve({kind:'ok', value:{ scope: 'live', live }}));
  const confirmed = { account, factory, chainId: 31337, block: { number: 12, hash: 'new' } };
@@ -78,7 +73,7 @@ const finish = async (request, scope) => act(async () => request.resolve({ kind:
  const disconnected = await render(second, undefined);
  check(disconnected.every(value => value.snap === null && !value.failed), 'disconnect must hide wallet snapshot');
  await act(async () => root.unmount());
- document.documentElement.dataset.result = JSON.stringify({ passed: true, cases: 12 });
+ document.documentElement.dataset.result = JSON.stringify({ passed: true, cases: 10 });
 })().catch(error => { document.documentElement.dataset.result = JSON.stringify({ passed: false, message: String(error) }); });
 `,
   },
@@ -86,17 +81,17 @@ const finish = async (request, scope) => act(async () => request.resolve({ kind:
   platform: "browser",
   format: "iife",
   write: false,
-  define: { "process.env.NODE_ENV": '"development"', "process.env.NEXT_PUBLIC_UNIFIED_ASSET_DATA": '"true"' },
+  define: { "process.env.NODE_ENV": '"development"' },
 });
 const source = bundle.outputFiles[0];
 assert(source, "Browser test bundle is required");
-/** Exercise the actual shell above the rollout switch. Both snapshot transports deliberately stall. */
-async function recoveryBundle(unified: boolean) {
+/** Exercise the actual shell. Its snapshot read deliberately stalls. */
+async function recoveryBundle() {
   const bundle = await build({
     stdin: { resolveDir: frontend, loader: "tsx", contents: `
 import { act, StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { id, keccak256 } from "ethers";
+import { Interface, id, keccak256 } from "ethers";
 import { FusionView } from "./src/fusion/FusionView";
 import { PortfolioView } from "./src/fusion/discover/PortfolioView";
 import messages from "./src/fusion/i18n.json";
@@ -110,23 +105,26 @@ const account = "0x" + "11".repeat(20), other = "0x" + "22".repeat(20), factory 
 const share = "0x" + "44".repeat(20), vault = "0x" + "55".repeat(20);
 const block = { number: 10, hash: id("deployment"), timestamp: 1000 };
 const mined = { number: 11, hash: id("confirmed"), timestamp: 1002 };
-const tx = { from: account, to: factory, data: "0x12345678", value: 0n, chainId: 31337n,
+const erc20 = new Interface(["function approve(address spender, uint256 amount)",
+  "event Approval(address indexed owner, address indexed spender, uint256 amount)"]);
+const approved = { address: other, ...erc20.encodeEventLog("Approval", [account, factory, 5n]) };
+const tx = { from: account, to: other, data: erc20.encodeFunctionData("approve", [factory, 5n]), nonce: 0, value: 0n, chainId: 31337n,
   hash: id("submitted"), blockNumber: mined.number, blockHash: mined.hash };
 const reader = {
-  manifest: { chainId: 31337, deploymentBlock: block.number, contracts: { factory }, venue: "clanker", settlementToken: other, executionVersion: 2 },
+  manifest: { chainId: 31337, deploymentBlock: block.number, contracts: { factory }, issuanceModel: "deposit", settlementToken: other, executionVersion: 2 },
   provider: {
     getNetwork: async () => ({ chainId: tx.chainId }),
     getBlock: async number => number === block.number ? block : mined,
-    getTransactionReceipt: async hash => hash === tx.hash ? { ...tx, status: 1, logs: [] } : null,
+    getTransactionReceipt: async hash => hash === tx.hash ? { ...tx, status: 1, logs: [approved] } : null,
     getTransaction: async hash => hash === tx.hash ? tx : null,
   },
 };
 (async () => {
   const scope = await journalScope(reader, account);
   if (!sessionStorage.seeded) {
-    const result = await saveEntry(reader.provider, { id: id("operation"), scope, account, step: "claimRevenue",
+    const result = await saveEntry(reader.provider, { id: id("operation"), scope, account, step: "approval",
       review: id("review"), started: Date.now(), block, expiresAt: 1100, active: id("reservation"),
-      target: factory, value: tx.value, dataHash: keccak256(tx.data), hashes: [tx.hash], status: "pending" });
+      target: tx.to, value: tx.value, dataHash: keccak256(tx.data), hashes: [tx.hash], status: "pending" });
     check(result.kind === "ok", "pending journal write failed");
     const launch = await saveEntry(reader.provider, { id: id("launch"), scope, account, step: "create",
       review: id("launch review"), started: Date.now(), block, expiresAt: 1100, launch: { share, vault },
@@ -142,14 +140,13 @@ const reader = {
   const request = method => prompts.push(method);
   window.ethereum = { request };
   const host = name => ({
-    load: () => { reads.add("aggregate"); return new Promise(() => {}); },
-    loadShell: () => { reads.add("unified"); return new Promise(() => {}); },
+    loadShell: () => { reads.add("shell"); return new Promise(() => {}); },
     resumeTransactions(address) { calls.push(name + address); resumeTransactions(reader, address); },
   });
   const first = host("first"), second = host("second");
   const root = createRoot(document.querySelector("main"));
   const render = (backend, address, isWrongNetwork = false) => act(async () => {
-    root.render(<StrictMode><FusionView runtime={{ backend, liveBackend: reader,
+    root.render(<StrictMode><FusionView runtime={{ backend, indexClient: reader,
       wallet: { address, isWrongNetwork, isConnected: !!address, connect: request, requestAccounts: request, switchChain: request },
       i18n: { locale: "en", t: key => key }, notify: {} }} /></StrictMode>);
   });
@@ -159,7 +156,7 @@ const reader = {
   const expectCalls = (...expected) => check(JSON.stringify(calls.splice(0)) === JSON.stringify(expected),
     "unexpected recovery calls, expected " + JSON.stringify(expected));
   await render(first, account);
-  check(reads.size === 1 && reads.has(${unified ? '"unified"' : '"aggregate"'}), "the wrong snapshot transport ran");
+  check(reads.size === 1 && reads.has("shell"), "the shell snapshot was not read");
   expectCalls("first" + account);
   for (let attempt = 0; attempt < 100 && await status() === "pending"; attempt++) {
     await new Promise(resolve => setTimeout(resolve, 10));
@@ -234,7 +231,7 @@ const reader = {
 ` },
     tsconfig: path.join(frontend, "tsconfig.json"),
     bundle: true, platform: "browser", format: "iife", jsx: "automatic", write: false,
-    define: { "process.env.NODE_ENV": '"development"', "process.env.NEXT_PUBLIC_UNIFIED_ASSET_DATA": JSON.stringify(String(unified)) },
+    define: { "process.env.NODE_ENV": '"development"' },
   });
   return bundle.outputFiles[0].text;
 }
@@ -247,28 +244,26 @@ try {
   await page.addScriptTag({ content: source.text });
   await page.waitForFunction(() => document.documentElement.dataset.result !== undefined);
   const result = await page.evaluate(() => document.documentElement.dataset.result);
-  assert.equal(result, JSON.stringify({ passed: true, cases: 12 }));
-  console.log("PASS shell snapshot ownership: account, backend, late read, same-scope refresh, disable, re-enable, verified launch, RPC lag and disconnect.");
+  assert.equal(result, JSON.stringify({ passed: true, cases: 10 }));
+  console.log("PASS shell snapshot ownership: account, backend, late read, same-scope refresh, verified launch, RPC lag and disconnect.");
   await page.close();
-  for (const unified of [false, true]) {
-    const source = await recoveryBundle(unified);
-    const recovery = await browser.newPage();
-    const errors: string[] = [];
-    recovery.on("pageerror", error => errors.push(error.message));
-    await recovery.route("http://shell.test/**", route => route.request().isNavigationRequest()
-      ? route.fulfill({ contentType: "text/html", body: "<!doctype html><main></main>" })
-      : route.fulfill({ status: 503 }));
-    await recovery.goto("http://shell.test/launch");
-    for (const expected of ["seeded", "confirmed"]) {
-      if (expected === "confirmed") await recovery.reload();
-      await recovery.addScriptTag({ content: source });
-      await recovery.waitForFunction(() => document.documentElement.dataset.result !== undefined);
-      assert.equal(await recovery.evaluate(() => document.documentElement.dataset.result), expected);
-    }
-    assert.deepEqual(errors, []);
-    await recovery.close();
-    console.log(`PASS automatic read-only journal recovery after reload, lifecycle and cleanup with unified catalog ${unified ? "on" : "off"}.`);
+  const recoverySource = await recoveryBundle();
+  const recovery = await browser.newPage();
+  const errors: string[] = [];
+  recovery.on("pageerror", error => errors.push(error.message));
+  await recovery.route("http://shell.test/**", route => route.request().isNavigationRequest()
+    ? route.fulfill({ contentType: "text/html", body: "<!doctype html><main></main>" })
+    : route.fulfill({ status: 503 }));
+  await recovery.goto("http://shell.test/launch");
+  for (const expected of ["seeded", "confirmed"]) {
+    if (expected === "confirmed") await recovery.reload();
+    await recovery.addScriptTag({ content: recoverySource });
+    await recovery.waitForFunction(() => document.documentElement.dataset.result !== undefined);
+    assert.equal(await recovery.evaluate(() => document.documentElement.dataset.result), expected);
   }
+  assert.deepEqual(errors, []);
+  await recovery.close();
+  console.log("PASS automatic read-only journal recovery after reload, lifecycle and cleanup.");
 } finally {
   await browser.close();
 }

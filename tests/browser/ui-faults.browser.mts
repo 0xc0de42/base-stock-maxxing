@@ -8,6 +8,7 @@ import { build, type Plugin } from "esbuild";
 import { frontend, frontendRequire } from "../helpers/paths.cts";
 
 const DEFECT = "injected defect";
+const REVIEW_FAILED = "The review couldn't be shown. Nothing was bought.";
 const SECTION_FAILED = "This section couldn't be shown.";
 const PAGE_FAILED = "This page couldn't be shown.";
 const START_FAILED = "Fusion couldn't start.";
@@ -59,7 +60,7 @@ async function script(contents: string): Promise<string> {
     bundle: true, platform: "browser", format: "iife", jsx: "automatic", target: "es2022", write: false,
     plugins: [breakable], loader: { ".css": "empty" },
     define: { "process.env.NODE_ENV": '"production"', "process.env.ENV": '"PREVIEW"', "process.env.NEXT_PUBLIC_FUSION_ENV": '"PREVIEW"',
-      "process.env.NEXT_PUBLIC_UNIFIED_ASSET_DATA": '"true"', "process.env.NEXT_PUBLIC_STAGE_RECOVERY_ORIGIN": '""' },
+      "process.env.NEXT_PUBLIC_STAGE_RECOVERY_ORIGIN": '""' },
   });
   return built.outputFiles[0].text;
 }
@@ -75,8 +76,8 @@ const combinedApp = `${mount}
   const now = Math.floor(Date.now() / 1000), notify = () => {};
   const live = { factory: "${factory}", chainId: 31337, block: { number: 1, hash: "0x" + "1".repeat(64), timestamp: now }, warnings: [], markets: [] };
   const runtime = {
-    backend: { mode: "live", loadShell: async () => ({ kind: "ok", value: { now, indexes: [], scope: "fixture", live } }) },
-    liveBackend: { manifest: { chainId: 31337, contracts: { factory: "${factory}" } } },
+    backend: { loadShell: async () => ({ kind: "ok", value: { now, indexes: [], scope: "fixture", live } }) },
+    indexClient: { manifest: { chainId: 31337, contracts: { factory: "${factory}" } } },
     combined: createFixturePort({ useState, useEffect }, [], () => DEFAULT_SCENARIO),
     wallet: { available: true, isConnected: false, isWrongNetwork: false, connect() {}, async switchChain() {} },
     i18n: { locale: "en", t: (key) => messages.en[key] ?? key },
@@ -112,10 +113,10 @@ const deployment = {
   },
 };
 
-/** A native deployment without its contracts. */
-const incomplete = { schemaVersion: 1, venue: "clanker", chainId: 31337, settlementToken: usdc, maxSupply: "100", deploymentBlock: 1 };
-const nativeContracts = { factory: address("4"), implementation: address("5"), executor: address("6"), adapter: address("7"),
-  guard: address("8"), inventory: address("9") };
+/** The same deployment without its contracts, and the older kind that the app no longer opens. */
+const { contracts: _contracts, ...incomplete } = deployment.manifest;
+const native = { schemaVersion: 1, venue: "clanker", chainId: 31337, settlementToken: usdc, maxSupply: "100", deploymentBlock: 1,
+  contracts: deployment.manifest.contracts };
 
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_EXECUTABLE });
 
@@ -245,7 +246,7 @@ async function failedLaunchReviewCannotLaunch() {
 async function failedBuyReviewCanBeCancelled() {
   const { page, breakNow, close } = await open(preview, ["QuickBuyReviewDialog"]);
   await buyButton(page).click();
-  await expect(review(page)).toContainText(SECTION_FAILED);
+  await expect(review(page)).toContainText(REVIEW_FAILED);
   await expect(review(page).getByRole("button", { name: "Confirm buy" })).toHaveCount(0);
   await expect(markets(page).first()).toBeVisible();
   await review(page).getByRole("button", { name: "Cancel" }).click();
@@ -254,7 +255,7 @@ async function failedBuyReviewCanBeCancelled() {
   await expect(buyButton(page)).toBeEnabled();
   // The next buy can be reviewed again after a retry, and its alert outlives the list it came from.
   await buyButton(page).click();
-  await expect(review(page)).toContainText(SECTION_FAILED);
+  await expect(review(page)).toContainText(REVIEW_FAILED);
   await breakNow();
   await review(page).getByRole("button", { name: "Try again" }).click();
   await review(page).getByRole("button", { name: "Confirm buy" }).click();
@@ -358,16 +359,16 @@ async function combinedLaunchWithoutStorage() {
   await close([]);
 }
 
-/** An incomplete deployment stops the start with the usual message, and a retry starts the app once it is complete. */
-async function deploymentIsIncomplete(answer: object) {
+/** A deployment the app can't use stops the start with the usual message, and a retry starts the app once it is usable. */
+async function deploymentIsRefused(manifest: object) {
   const { page, close } = await open(app);
   await expect(navigation(page)).toBeVisible();
-  let served = answer;
+  let served: object = { configured: true, manifest };
   await page.route("**/api/config", (route) => route.fulfill({ json: served }));
   await page.reload();
   await expect(page.getByRole("alert").filter({ hasText: START_FAILED })).toBeVisible();
   await expect(page.getByText(PAGE_FAILED)).toHaveCount(0);
-  served = { configured: true, manifest: { ...incomplete, contracts: nativeContracts } };
+  served = deployment;
   await page.getByRole("button", { name: "Try again" }).click();
   await expect(navigation(page)).toBeVisible();
   await expect(page.getByText(START_FAILED)).toHaveCount(0);
@@ -419,9 +420,8 @@ const cases: Record<string, () => Promise<void>> = {
   "saved settings are damaged": savedSettingsAreDamaged,
   "storage is blocked": storageIsBlocked,
   "storage is blocked for a combined launch": combinedLaunchWithoutStorage,
-  "deployment without contracts": () => deploymentIsIncomplete({ configured: true, manifest: incomplete }),
-  "deployment without its default launchpad": () => deploymentIsIncomplete({ configured: true, manifest: incomplete,
-    schemaVersion: 2, defaultVenue: "clanker", deployments: {} }),
+  "deployment without contracts": () => deploymentIsRefused(incomplete),
+  "native deployment": () => deploymentIsRefused(native),
   "shell": () => shellFails("FusionView", "shell"),
   "app": () => shellFails("QuickBuyAlerts", "app"),
   "page outside the app": () => documentFails(pageError, "page"),

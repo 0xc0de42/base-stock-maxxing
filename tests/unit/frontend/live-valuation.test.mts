@@ -1,12 +1,8 @@
 import { testDouble } from "../../helpers/test-double.cts";
-import {
-  marketFixture as completeMarket,
-  deploymentFixture,
-} from "../../helpers/fixtures.cts";
 import type {
   Address,
   PoolKey,
-} from "../../../frontend/src/fusion/live/types.ts";
+} from "../../../packages/fusion-read/src/types.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -20,7 +16,8 @@ import {
   ZeroAddress,
 } from "ethers";
 
-import * as api from "../../../frontend/src/fusion/live/valuation.ts";
+import * as api from "../../../packages/fusion-read/src/spot.ts";
+import { registeredLaunchSpot } from "../../../packages/fusion-read/src/registeredSpot.ts";
 const A = (n: number) => getAddress(`0x${n.toString(16).padStart(40, "0")}`);
 const coder = AbiCoder.defaultAbiCoder(),
   Q96 = 1n << 96n;
@@ -32,8 +29,7 @@ const block = {
 const manager = A(1),
   q = A(100),
   middle = A(150),
-  a = A(200),
-  shares = A(300);
+  a = A(200);
 const key = (x: Address, y: Address): PoolKey => ({
   currency0: BigInt(x) < BigInt(y) ? x : y,
   currency1: BigInt(x) < BigInt(y) ? y : x,
@@ -90,40 +86,6 @@ function providerFixture(
   };
   return { provider, calls };
 }
-const meta = (address: Address, decimals: number, symbol: string) => ({
-  address,
-  decimals,
-  symbol,
-  name: symbol,
-});
-const quote = meta(q, 6, "USDC");
-const manifest = deploymentFixture({
-  venue: "clanker",
-  settlementToken: q,
-  native: { poolManager: manager },
-});
-function marketFixture() {
-  return completeMarket({
-    token: meta(shares, 18, "BASK"),
-    assets: [meta(a, 18, "ASSET"), quote],
-    collateral: [5n * 10n ** 18n, 100_000_000n],
-    routes: { [a.toLowerCase()]: [key(q, a)], [q.toLowerCase()]: [] },
-    pool: key(q, shares),
-    outstanding: 100n * 10n ** 18n,
-    maxSupply: 1000n * 10n ** 18n,
-    inventory: 900n * 10n ** 18n,
-    accumulationCash: 2_000_000n,
-    retirementCash: 3_000_000n,
-    pending: {
-      accumulation: 500_000n,
-      retirement: 500_000n,
-      creator: 50_000_000_000n,
-    },
-    creatorCredit: 10_000_000_000n,
-    unclaimedRevenue: 9_999_000_000n,
-  });
-}
-
 test("V4 sparse storage uses canonical pool ID, slot 6 and liquidity offset 3 at one block", async () => {
   const k = key(q, a),
     sqrt = Q96 * 1_000_000n;
@@ -147,36 +109,6 @@ test("V4 sparse storage uses canonical pool ID, slot 6 and liquidity offset 3 at
   });
   const [slot0, slot3] = api.v4PoolStateSlots(k);
   assert.equal(BigInt(slot3) - BigInt(slot0), 3n);
-});
-
-test("Spot valuation respects 6/18 decimals, outstanding supply, and only treasury cash belonging to holders", async () => {
-  const m = marketFixture();
-  const f = providerFixture([
-    [key(q, a), Q96 * 1_000_000n],
-    [m.pool, Q96 * 2_000_000n],
-  ]);
-  const v = await api.readSpotValuation(
-    testDouble<import("ethers").AbstractProvider>(f.provider),
-    manifest,
-    quote,
-    m,
-    block,
-  );
-  assert.deepEqual(v.assetValuesQuote, [5_000_000n, 100_000_000n]);
-  assert.equal(v.strategyCashQuote, 6_000_000n);
-  assert.equal(v.backingQuote, 111_000_000n);
-  assert.equal(
-    v.navQuote,
-    1_110_000n,
-    "1.11 quote units per whole share, not per fixed cap",
-  );
-  assert.equal(v.poolPriceQuote, 250_000n, "0.25 quote units per whole share");
-  assert(
-    v.warnings.some(
-      (x: { code: string }) => x.code === "UNCLAIMED_FEES_EXCLUDED",
-    ),
-  );
-  assert.equal(v.basis, "v4-spot");
 });
 
 test("Both currency orientations and 6/18 decimal directions use raw-unit ratios without dollar assumptions", async () => {
@@ -228,95 +160,6 @@ test("Multihop spot ratios preserve precision until the final valuation and reje
   assert.equal(api.spotRatioForRoute(q, q, [first, first], states), undefined);
 });
 
-test("Missing pool, zero active liquidity or failed reads leave NAV unknown instead of pricing an asset at zero", async () => {
-  for (const rows of [
-    [],
-    [[key(q, a), Q96 * 1_000_000n, 0n]],
-    [[key(q, a), 0n, 1000n]],
-  ] satisfies [PoolKey, bigint, bigint?][][]) {
-    const f = providerFixture(rows),
-      m = marketFixture();
-    const v = await api.readSpotValuation(
-      testDouble<import("ethers").AbstractProvider>(f.provider),
-      manifest,
-      quote,
-      m,
-      block,
-    );
-    assert.equal(v.assetValuesQuote[0], undefined);
-    assert.equal(
-      v.assetValuesQuote[1],
-      100_000_000n,
-      "Known quote collateral remains exact",
-    );
-    assert.equal(v.backingQuote, undefined);
-    assert.equal(v.navQuote, undefined);
-  }
-  const failed = providerFixture([], { rpcFailure: true });
-  const v = await api.readSpotValuation(
-    testDouble<import("ethers").AbstractProvider>(failed.provider),
-    manifest,
-    quote,
-    marketFixture(),
-    block,
-  );
-  assert.equal(v.navQuote, undefined);
-  assert(
-    v.warnings.some(
-      (x: { code: string }) => x.code === "POOL_STATE_UNAVAILABLE",
-    ),
-  );
-});
-
-test("Zero outstanding supply has no per-share NAV; reorgs and wrong-chain reads invalidate marks", async () => {
-  const m = marketFixture(),
-    rows: [PoolKey, bigint, bigint?][] = [
-      [key(q, a), Q96 * 1_000_000n],
-      [m.pool, Q96 * 2_000_000n],
-    ];
-  const closed = await api.readSpotValuation(
-    testDouble<import("ethers").AbstractProvider>(
-      providerFixture(rows).provider,
-    ),
-    manifest,
-    quote,
-    { ...m, outstanding: 0n },
-    block,
-  );
-  assert.equal(closed.navQuote, undefined);
-  const reorg = await api.readSpotValuation(
-    testDouble<import("ethers").AbstractProvider>(
-      providerFixture(rows, { reorg: true }).provider,
-    ),
-    manifest,
-    quote,
-    m,
-    block,
-  );
-  assert.equal(reorg.backingQuote, undefined);
-  assert.equal(reorg.poolPriceQuote, undefined);
-  assert(
-    reorg.warnings.some(
-      (x: { code: string }) => x.code === "VALUATION_BLOCK_UNAVAILABLE",
-    ),
-  );
-  const chain = await api.readSpotValuation(
-    testDouble<import("ethers").AbstractProvider>(
-      providerFixture(rows, { chainId: 1n }).provider,
-    ),
-    manifest,
-    quote,
-    m,
-    block,
-  );
-  assert.equal(chain.navQuote, undefined);
-  assert(
-    chain.warnings.some(
-      (x: { code: string }) => x.code === "VALUATION_CHAIN_MISMATCH",
-    ),
-  );
-});
-
 test("Base fork V3 and V4 launch marks price WETH-paired assets in USDC", async () => {
   const f = JSON.parse(
     await readFile(
@@ -337,7 +180,7 @@ test("Base fork V3 and V4 launch marks price WETH-paired assets in USDC", async 
   };
   const amounts = [];
   for (const { token, pool } of f.pools) {
-    const ratio = await api.registeredLaunchSpot(
+    const ratio = await registeredLaunchSpot(
       testDouble<import("ethers").AbstractProvider>(provider),
       f.quote,
       token,
@@ -355,7 +198,7 @@ test("Base fork V3 and V4 launch marks price WETH-paired assets in USDC", async 
     [f.v4.key],
     f.block,
   );
-  const v4 = await api.registeredLaunchSpot(
+  const v4 = await registeredLaunchSpot(
     testDouble<import("ethers").AbstractProvider>(provider),
     f.quote,
     f.v4.token,
@@ -377,7 +220,7 @@ test("Base fork V3 and V4 launch marks price WETH-paired assets in USDC", async 
   const native = new Map([
     [poolId(ethPool), { sqrtPriceX96: Q96 / 2n, liquidity: 1n }],
   ]);
-  const ethMark = await api.registeredLaunchSpot(
+  const ethMark = await registeredLaunchSpot(
     testDouble<import("ethers").AbstractProvider>(provider),
     f.quote,
     f.v4.token,
@@ -386,7 +229,7 @@ test("Base fork V3 and V4 launch marks price WETH-paired assets in USDC", async 
     ethPool,
     native,
   );
-  const wethMark = await api.registeredLaunchSpot(
+  const wethMark = await registeredLaunchSpot(
     testDouble<import("ethers").AbstractProvider>(provider),
     f.quote,
     f.v4.token,
@@ -407,7 +250,7 @@ test("Base fork V3 and V4 launch marks price WETH-paired assets in USDC", async 
   assert(lookup);
   f.calls[lookup] = coder.encode(["address"], [ZeroAddress]);
   await assert.rejects(
-    api.registeredLaunchSpot(
+    registeredLaunchSpot(
       testDouble<import("ethers").AbstractProvider>(provider),
       f.quote,
       token,
@@ -418,62 +261,4 @@ test("Base fork V3 and V4 launch marks price WETH-paired assets in USDC", async 
     ),
     /Unregistered V3/,
   );
-});
-
-test("registered spot prices value in-kind backing and isolate missing constituent marks", async () => {
-  const m = marketFixture();
-  m.routes[a.toLowerCase()] = [];
-  const f = providerFixture([[m.pool, Q96]]);
-  const mark = () =>
-    Promise.resolve({ numerator: 10n ** 12n, denominator: 1n });
-  const v = await api.readSpotValuation(
-    testDouble<import("ethers").AbstractProvider>(f.provider),
-    manifest,
-    quote,
-    m,
-    block,
-    new Set(),
-    mark,
-  );
-  assert.equal(v.basis, "registered-pool-spot");
-  assert.deepEqual(v.assetValuesQuote, [5000000n, 100000000n]);
-  assert.equal(v.backingQuote, 111000000n);
-
-  m.executionRoutes = { [a.toLowerCase()]: { kind: "v4" as const, pools: [] } };
-  const typedInKind = await api.readSpotValuation(
-    testDouble<import("ethers").AbstractProvider>(f.provider),
-    { ...manifest, executionVersion: 2 },
-    quote,
-    m,
-    block,
-    new Set(),
-    mark,
-  );
-  assert.deepEqual(
-    typedInKind.assetValuesQuote,
-    v.assetValuesQuote,
-    "V2 in-kind-only collateral retains its registered spot mark",
-  );
-  assert.equal(typedInKind.navQuote, v.navQuote);
-
-  m.assets.push(meta(middle, 18, "UNPRICED"));
-  m.collateral.push(100n);
-  const incomplete = await api.readSpotValuation(
-    testDouble<import("ethers").AbstractProvider>(f.provider),
-    manifest,
-    quote,
-    m,
-    block,
-    new Set(),
-    async (token: string) => {
-      if (token === middle) throw new Error("unavailable");
-      return mark();
-    },
-  );
-  assert.deepEqual(incomplete.assetValuesQuote, [
-    5000000n,
-    100000000n,
-    undefined,
-  ]);
-  assert.equal(incomplete.navQuote, undefined);
 });

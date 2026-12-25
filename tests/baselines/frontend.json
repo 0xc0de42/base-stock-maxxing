@@ -4,7 +4,6 @@
     "app-configuration.test",
     "asset-copy.test",
     "asset-data.test",
-    "clanker-prepare.test",
     "clanker-requests.test",
     "combined-capability.test",
     "combined-draft.test",
@@ -12,23 +11,17 @@
     "core.test",
     "deployment-choice.test",
     "fee-mechanisms.test",
-    "fork-observation.test",
     "frontend-env.test",
     "index-basket-eligibility.test",
     "injected-wallet.test",
-    "live-basket-eligibility.test",
     "live-basket-routes.test",
-    "live-catalog.test",
     "live-clanker-v4.test",
-    "live-clanker.test",
     "live-common.test",
     "live-constituent-availability.test",
     "live-constituent.test",
     "live-demo-images.test",
     "live-demo-population.test",
-    "live-dual-runtime.test",
     "live-http.test",
-    "live-index-combined-host.test",
     "live-index-config.test",
     "live-index-discovery.test",
     "live-index-identity.test",
@@ -36,29 +29,19 @@
     "live-index-quick-buy.test",
     "live-index-sizing.test",
     "live-index.test",
-    "live-launch-readiness.test",
-    "live-market-stats.test",
     "live-nested-transport.test",
     "live-original-index-launch.test",
-    "live-original-launch.test",
-    "live-portfolio-images.test",
-    "live-quick-buy-routes.test",
-    "live-quick-buy.test",
     "live-recovery.test",
-    "live-registered-backing.test",
     "live-rpc-proxy.test",
-    "live-usdt.test",
     "live-v4-basket-quote.test",
     "live-valuation.test",
     "local-approval-repair.test",
     "logger.test",
-    "metadata-upload.test",
     "navigation.test",
     "nested-interface.test",
     "preview-runtime.test",
     "public-config.test",
     "public-env.test",
-    "ranked-assets.test",
     "saved-settings.test",
     "startup.test",
     "storage.test",
@@ -70,20 +53,6 @@
   "cases": [
     {
       "file": "app-configuration.test",
-      "name": "a native deployment is incomplete, so the page doesn't start and the reason is typed",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "app-configuration.test",
-      "name": "a single manifest without a bundle starts the page, and so does an index",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "app-configuration.test",
       "name": "an answer without a deployment gives the server's reason, or says that it is missing",
       "nesting": 0,
       "skip": false,
@@ -91,7 +60,7 @@
     },
     {
       "file": "app-configuration.test",
-      "name": "an index deployment is incomplete, alone or next to a native one",
+      "name": "an incomplete, native or unreadable deployment doesn't start the page, and the reason is typed",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -349,20 +318,6 @@
       "todo": false
     },
     {
-      "file": "clanker-prepare.test",
-      "name": "launch preparation accepts the configured origin only",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "clanker-prepare.test",
-      "name": "launch preparation with refused settings names only a refused RPC address",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
       "file": "clanker-requests.test",
       "name": "only links name clanker.world in frontend runtime code and the packages it bundles",
       "nesting": 0,
@@ -385,14 +340,7 @@
     },
     {
       "file": "combined-capability.test",
-      "name": "a combined port selects the combined launch even when a deposit client is also configured",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "combined-capability.test",
-      "name": "without a combined port, A3 runtimes keep their existing launch flows",
+      "name": "only an explicit combined port selects the combined launch",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -476,13 +424,6 @@
     },
     {
       "file": "core.test",
-      "name": "a disconnected demo account cannot transact",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "core.test",
       "name": "all demo portfolios reference existing synthetic assets",
       "nesting": 0,
       "skip": false,
@@ -496,8 +437,8 @@
       "todo": false
     },
     {
-      "file": "core.test",
-      "name": "demo mint updates in-memory balances and emits progress",
+      "file": "deployment-choice.test",
+      "name": "a portfolio is looked up in an older registry only when no newer one registered it",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -622,41 +563,6 @@
       "todo": false
     },
     {
-      "file": "fork-observation.test",
-      "name": "fork amount evidence rejects false zero and invalid sub-unit bounds",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "fork-observation.test",
-      "name": "fork amount evidence rejects mismatched units and unsupported precision",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "fork-observation.test",
-      "name": "fork amount evidence retains raw precision without accepting display overstatement",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "fork-observation.test",
-      "name": "fork observation preserves rendered receipt evidence across late immutable snapshot replies",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "fork-observation.test",
-      "name": "fork observation rejects stale, removed and noncanonical Discover evidence",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
       "file": "frontend-env.test",
       "name": "a refused server setting is named without its value",
       "nesting": 0,
@@ -687,13 +593,6 @@
     {
       "file": "frontend-env.test",
       "name": "the log level is an optional setting of both deployments, with four values",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "frontend-env.test",
-      "name": "the publishing secret is an option: a missing or empty one is none",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -790,41 +689,6 @@
       "todo": false
     },
     {
-      "file": "live-basket-eligibility.test",
-      "name": "cache separates backend and block hash, deduplicates tokens, and limits assessment concurrency",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-basket-eligibility.test",
-      "name": "legacy deployments fail closed for V3 and preserve existing V4 eligibility",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-basket-eligibility.test",
-      "name": "metadata without registered provenance cannot become eligible through an unrelated pool",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-basket-eligibility.test",
-      "name": "RPC errors are retriable at the same snapshot and explicit refresh invalidates cached results",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-basket-eligibility.test",
-      "name": "V2 requires both a discovered candidate and executor acceptance",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
       "file": "live-basket-routes.test",
       "name": "discovery reads canonical active pools and selects the cheapest actual amount quote",
       "nesting": 0,
@@ -847,13 +711,6 @@
     },
     {
       "file": "live-basket-routes.test",
-      "name": "invalid requested amounts stop before network reads",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-basket-routes.test",
       "name": "reorganized quote blocks are rejected",
       "nesting": 0,
       "skip": false,
@@ -862,62 +719,6 @@
     {
       "file": "live-basket-routes.test",
       "name": "V3 exact-output path reverses both token and fee order",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-catalog.test",
-      "name": "blended trending alternates source order and does not merge proprietary ranks",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-catalog.test",
-      "name": "Fusion discovery excludes every external catalog row and retains verified timestamp and venue",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-catalog.test",
-      "name": "identity dedup merges provenance and keeps stock classification independent of launch venue",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-catalog.test",
-      "name": "legacy stocks and trending request stock candidates without granting a venue or eligibility",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-catalog.test",
-      "name": "provider filters and sorting inspect loaded candidates before display slicing",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-catalog.test",
-      "name": "selected search uses retained metadata without remote sources and full-day filters exclude unknown periods",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-catalog.test",
-      "name": "Trending includes stock/operator candidates and registry-only Fusion portfolios with identity dedup",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-clanker-v4.test",
-      "name": "a launch lookup separates an unknown launch from an unavailable Clanker source",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -938,13 +739,6 @@
     },
     {
       "file": "live-clanker-v4.test",
-      "name": "ten legacy picks share bounded backend lookups, reuse located hints, and retry failed lookups",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-clanker-v4.test",
       "name": "V0 and V1 require a matching creation event on the canonical chain at the snapshot",
       "nesting": 0,
       "skip": false,
@@ -958,148 +752,8 @@
       "todo": false
     },
     {
-      "file": "live-clanker.test",
-      "name": "An initial suffix-search retry uses a fresh random range; explicit salt and nonce remain fixed",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-clanker.test",
-      "name": "automatic salt exhaustion gets three distinct ranges and fixed drafts get one attempt",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-clanker.test",
-      "name": "Catalog route comes from native registration and the actual active PoolManager pool",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-clanker.test",
-      "name": "Clanker allocation constraints reject impossible reserve or unsupported dividend plans",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-clanker.test",
-      "name": "Clanker request preserves raw amounts, exact metadata and fixed deployment",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-clanker.test",
-      "name": "Constituent provenance survives route failure and rejects inconsistent registry claims",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-clanker.test",
-      "name": "HTTP plan hydration binds economic inputs, creator, metadata and native revisions",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-clanker.test",
-      "name": "Launch identity validates Base V4 and V5 rows",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-clanker.test",
-      "name": "Legacy factory/type pairs decode to their launch generation on Base only",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-clanker.test",
-      "name": "Native fee policy is inclusive and divides only the post-protocol remainder",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-clanker.test",
-      "name": "Native rewards read six-decimal assets and encode only the wallet's real claim",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-clanker.test",
-      "name": "Native salt scopes bind creator-specific clones and exactly match CREATE2",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-clanker.test",
-      "name": "Preparation admission has concurrency, rate, body size, origin and stalled-stream bounds",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-clanker.test",
-      "name": "Rewards fail closed for redirected payout, excluded wallet, forged tracker or unregistered token",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-clanker.test",
-      "name": "Typed basket requests bind protocol paths and reject legacy deployments or malformed routes",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-clanker.test",
-      "name": "Vendored read-only planner and fixed ABI match the reviewed contract package",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-common.test",
-      "name": "a mined revert is terminal while an uncertain receipt remains pending",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-common.test",
-      "name": "a superseded original-entry snapshot stops before reading factory and market contracts",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
       "file": "live-common.test",
       "name": "known revert data yields actionable messages without inventing an oracle cause",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-common.test",
-      "name": "native shell has wallet context with zero enumeration and detail probes only the requested token",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-common.test",
-      "name": "native shell rejects wrong networks and cancellation before reading contracts",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1114,41 +768,6 @@
     {
       "file": "live-common.test",
       "name": "receipt recovery notifies the submitting tab and restores only scoped journal-verified terminal activity",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-common.test",
-      "name": "registry queues overlapping snapshots, bounds ranges and filters future events",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-common.test",
-      "name": "registry rescans a replaced chain and rejects a stale snapshot hash",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-common.test",
-      "name": "registry retains each verified launch time and keeps markets with unavailable history",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-common.test",
-      "name": "same-call fee replacement confirms while cancelling or changing the call never succeeds",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-common.test",
-      "name": "unavailable receipt status remains pending, including after repricing",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1197,13 +816,6 @@
     },
     {
       "file": "live-constituent.test",
-      "name": "Reward UI preserves Clanker exclusions, disabled dividends and recipient redirects despite displayed accrual",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-constituent.test",
       "name": "Stock catalogue labels alone do not admit collateral; reviewed direct routes expose only verified single-pool pricing",
       "nesting": 0,
       "skip": false,
@@ -1231,41 +843,6 @@
       "todo": false
     },
     {
-      "file": "live-dual-runtime.test",
-      "name": "a failed native registry cannot produce an empty successful snapshot",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-dual-runtime.test",
-      "name": "Base execution requires explicit readiness while imported read-only deployments remain usable",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-dual-runtime.test",
-      "name": "Clanker bundles and standalone native manifests share the same validated config",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-dual-runtime.test",
-      "name": "native discovery retains the originating factory and account scope for actions",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-dual-runtime.test",
-      "name": "unknown native venues cannot enter a deployment bundle",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
       "file": "live-http.test",
       "name": "browser-origin requests survive Next's localhost normalization without trusting arbitrary forwarded hosts",
       "nesting": 0,
@@ -1280,43 +857,15 @@
       "todo": false
     },
     {
-      "file": "live-index-combined-host.test",
-      "name": "combined discovery retains legacy actions and reads deposits at the identical block",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-index-combined-host.test",
-      "name": "missing index or wrong identity leaves legacy markets readable with explicit warning",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-index-combined-host.test",
-      "name": "unified shell and detail never invoke aggregate loads or fallback on read failure",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
       "file": "live-index-config.test",
-      "name": "application config dispatches deposit manifests and prevents native launch API use",
+      "name": "the application reads deposit manifests from its explicit files and refuses native ones",
       "nesting": 0,
       "skip": false,
       "todo": false
     },
     {
       "file": "live-index-discovery.test",
-      "name": "96-market host shares concurrent and warm reads and invalidates block, reorg, account and deployment",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-index-discovery.test",
-      "name": "deposit rows expose NAV/share and backing with explicit missing states, never trading statistics",
+      "name": "a market's mark counts only at the block of the snapshot that shows it",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1721,41 +1270,6 @@
       "todo": false
     },
     {
-      "file": "live-launch-readiness.test",
-      "name": "live selections report the missing launch integration without simulated zero-amount errors",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-market-stats.test",
-      "name": "block-pinned price, supply value and signed swap volume on chain 31337",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-market-stats.test",
-      "name": "block-pinned price, supply value and signed swap volume on chain 8453",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-market-stats.test",
-      "name": "missing volume history preserves the price, and a changed block invalidates the result",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-market-stats.test",
-      "name": "the same snapshot can recover volume when its window's first block becomes available",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
       "file": "live-nested-transport.test",
       "name": "simulation errors remain distinguishable from unusable evidence",
       "nesting": 0,
@@ -1777,253 +1291,22 @@
       "todo": false
     },
     {
-      "file": "live-original-launch.test",
-      "name": "approvals reprepare the exact reviewed basket, native salt and deadline without launching",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-original-launch.test",
-      "name": "five target weights convert to sorted raw quantities across token decimals",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-original-launch.test",
-      "name": "legacy and typed factory launches recover after reload only with matching receipt-block evidence",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-original-launch.test",
-      "name": "native launch preserves sorted mixed typed routes and reviewed basket amounts",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-original-launch.test",
-      "name": "native launches reject a zero native purchase budget",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-original-launch.test",
-      "name": "preparation rejects public chain manifests before reading or submitting",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-original-launch.test",
-      "name": "priced in-kind assets require no swap permission and keep reserve funding separate",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-original-launch.test",
-      "name": "unsupported economics, duplicate assets and unrepresentable allocations fail closed",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-portfolio-images.test",
-      "name": "bundled demo artwork resolves on the viewing origin only for local-fork metadata",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-portfolio-images.test",
-      "name": "cache identity separates chains, factories, same-symbol tokens and metadata updates",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-portfolio-images.test",
-      "name": "clanker metadata resolves https://example.org/ image",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-portfolio-images.test",
-      "name": "clanker metadata resolves ipfs://bafyfixture/ image",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-portfolio-images.test",
-      "name": "deposit inline and local identity preserve images without allowing foreign HTTP fetches",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-portfolio-images.test",
-      "name": "failures, unsupported URIs and oversized streaming metadata preserve fallback",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-portfolio-images.test",
-      "name": "H0 carries registered images to both portfolios without cross-chain or same-symbol leakage",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-quick-buy-routes.test",
-      "name": "an unavailable registered issuance cannot silently fall back to selling pool shares",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-quick-buy-routes.test",
-      "name": "Quick Buy rejects unexpected router code before resolving a route or asking for an approval",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-quick-buy-routes.test",
-      "name": "registered Fusion, V5, V4 and legacy routes quote before approval and settle the measured net fill",
-      "nesting": 0,
-      "skip": true,
-      "todo": false
-    },
-    {
-      "file": "live-quick-buy-routes.test",
-      "name": "registered vault issuance selects its vault without a secondary router and signs both limits",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-quick-buy.test",
-      "name": "a changed wallet context or excessive price move after approval stops the swap",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-quick-buy.test",
-      "name": "a cooldown returned by transaction submission never resubmits",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-quick-buy.test",
-      "name": "a quote RPC refusal releases Quick Buy for a manual retry",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-quick-buy.test",
-      "name": "a reverted collection or changed wallet stops before issuance or allowance",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-quick-buy.test",
-      "name": "a wallet block-read refusal returns immediately before signing",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-quick-buy.test",
-      "name": "a wallet on a different fork with the same chain ID never receives a signing request",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-quick-buy.test",
-      "name": "an approval reorg after confirmation prevents the funded Quick Buy",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-quick-buy.test",
-      "name": "approves the exact spend once, requotes and keeps the original slippage floor",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-quick-buy.test",
-      "name": "cancelled, different-call replaced, and reverted swaps never report a fill",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-quick-buy.test",
-      "name": "collection requires the full buyer budget and does not loop when new fees arrive",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-quick-buy.test",
-      "name": "collects pending portfolio fees once before quoting and keeps the signed deposit budget",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-quick-buy.test",
-      "name": "receipt output must reach the wallet minimum",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-quick-buy.test",
-      "name": "records both hashes of a repriced buy and verifies the replacement fill",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-quick-buy.test",
-      "name": "sufficient allowance skips approval and concurrent clicks cannot submit another buy",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-quick-buy.test",
-      "name": "vault issuance rejects overspend simulation, wrong recipient and incorrect share delivery",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-quick-buy.test",
-      "name": "vault issuance signs exact minimum shares and maximum spend, confirms refunds, and supports repeat buys",
+      "file": "live-recovery.test",
+      "name": "a delayed launch is retried read-only against the original wallet and fork, even after background recovery",
       "nesting": 0,
       "skip": false,
       "todo": false
     },
     {
       "file": "live-recovery.test",
-      "name": "a delayed launch is retried read-only against the original wallet and fork, even after background recovery",
+      "name": "a launch publishes its verified evidence once and rejects a wrong share delivery or an overspend",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-recovery.test",
+      "name": "a launch's evidence names the registered vault and canonical block, and a reorg invalidates it",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -2051,14 +1334,21 @@
     },
     {
       "file": "live-recovery.test",
-      "name": "an unrelated pending creation never becomes a status retry or a success for the next review",
+      "name": "a verified share opens before a stalled refresh, and a stale wallet or factory result is ignored",
       "nesting": 0,
       "skip": false,
       "todo": false
     },
     {
       "file": "live-recovery.test",
-      "name": "both launch models open the verified share before a stalled refresh and ignore stale wallet or factory results",
+      "name": "an in-kind redemption confirms only with collateral, without a USDC payout, for the reviewed shares",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-recovery.test",
+      "name": "an unrelated pending creation never becomes a status retry or a success for the next review",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -2079,35 +1369,7 @@
     },
     {
       "file": "live-recovery.test",
-      "name": "deposit launch verifies the registered vault, funding and canonical block, and invalidates on reorg",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-recovery.test",
       "name": "lost send response can be recovered after intervening unrelated nonces",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-recovery.test",
-      "name": "native in-kind receipt minimum includes both strategy cash and the settlement basket constituent",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-recovery.test",
-      "name": "native launch returns the published canonical evidence once and rejects wrong supply or creator delivery",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-recovery.test",
-      "name": "only the exact reset and allowance are exposed until a fully funded review exists",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -2136,34 +1398,6 @@
     {
       "file": "live-recovery.test",
       "name": "the recorded submitted nonce wins over the hint, and all recorded hashes remain recoverable",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-registered-backing.test",
-      "name": "a later A backing change revalues existing A collateral in B while both pool marks stay fixed",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-registered-backing.test",
-      "name": "full backing prices a holding even when A per-share NAV rounds to zero",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-registered-backing.test",
-      "name": "self and indirect cycles stop; four edges resolve and a fifth stays unknown",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-registered-backing.test",
-      "name": "unverified, stale, zero-supply, zero-backing and unpriced children propagate unknown",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -2239,13 +1473,6 @@
       "todo": false
     },
     {
-      "file": "live-usdt.test",
-      "name": "USDT uses the scoped router and canonical pool at one block",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
       "file": "live-v4-basket-quote.test",
       "name": "V4 exact-output quotes encode all pool inputs in forward path order and include execution cost",
       "nesting": 0,
@@ -2275,13 +1502,6 @@
     },
     {
       "file": "live-valuation.test",
-      "name": "Missing pool, zero active liquidity or failed reads leave NAV unknown instead of pricing an asset at zero",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-valuation.test",
       "name": "Multihop spot ratios preserve precision until the final valuation and reject disconnected routes",
       "nesting": 0,
       "skip": false,
@@ -2289,28 +1509,7 @@
     },
     {
       "file": "live-valuation.test",
-      "name": "registered spot prices value in-kind backing and isolate missing constituent marks",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-valuation.test",
-      "name": "Spot valuation respects 6/18 decimals, outstanding supply, and only treasury cash belonging to holders",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-valuation.test",
       "name": "V4 sparse storage uses canonical pool ID, slot 6 and liquidity offset 3 at one block",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-valuation.test",
-      "name": "Zero outstanding supply has no per-share NAV; reorgs and wrong-chain reads invalidate marks",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -2395,20 +1594,6 @@
     {
       "file": "logger.test",
       "name": "the frontend logger writes one JSON line per event at its own level",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "metadata-upload.test",
-      "name": "a metadata upload sends nothing without a token, valid settings, the app's origin and the account's signature",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "metadata-upload.test",
-      "name": "a signed metadata upload is published once with the server's token",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -2506,6 +1691,13 @@
     },
     {
       "file": "public-config.test",
+      "name": "a native deployment is refused with the way to correct it",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "public-config.test",
       "name": "refused settings and an unreadable deployment are reported as not configured, without a setting's value",
       "nesting": 0,
       "skip": false,
@@ -2513,7 +1705,7 @@
     },
     {
       "file": "public-config.test",
-      "name": "the local app offers its fork to the wallet, and metadata uploads only for a native deployment that publishes",
+      "name": "the local app sends its deployment and offers its fork to the wallet, without a setting's value",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -2542,27 +1734,6 @@
     {
       "file": "public-env.test",
       "name": "only the configured origin may recover a stage approval",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "public-env.test",
-      "name": "only the value false turns the unified asset data off",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "ranked-assets.test",
-      "name": "a short, stale or unreachable ranking is an error, never a partial basket",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "ranked-assets.test",
-      "name": "the ranked mint reads Clanker's order from the backend and keeps the requested count",
       "nesting": 0,
       "skip": false,
       "todo": false

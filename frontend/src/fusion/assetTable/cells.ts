@@ -464,29 +464,6 @@ export function capabilityText(ui: CellUi, row: AssetRow): string {
   }
 }
 
-/** Creator role exactly as reported, with the creation date. Absent metadata stays absent. */
-export function creatorText(ui: CellUi, row: AssetRow): string | undefined {
-  const { creator, createdAtMs } = row.metadata;
-  const parts = [
-    ...(creator.kind === "some"
-      ? [
-          `${ui.t(`table.creator.${creator.value.role}`)} ${creator.value.address.slice(0, 6)}…${creator.value.address.slice(-4)}`,
-        ]
-      : []),
-    ...(createdAtMs.kind === "some"
-      ? [
-          new Date(createdAtMs.value).toLocaleDateString(locale(ui), {
-            year: "numeric",
-            month: "short",
-            day: "numeric",
-            timeZone: "UTC",
-          }),
-        ]
-      : []),
-  ];
-  return parts.length ? parts.join(" · ") : undefined;
-}
-
 export function creatorTitle(ui: CellUi, row: AssetRow): string | undefined {
   const { creator, createdAtMs } = row.metadata;
   const parts = [

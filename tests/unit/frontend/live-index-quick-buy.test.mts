@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { buildSync } from "esbuild";
 import { createRequire } from "node:module";
 import { Interface } from "ethers";
-import { QuickBuyProgress } from "../../helpers/live-library.cts";
+import type { QuickBuyProgress } from "../../../frontend/src/fusion/live/types.ts";
 const compiled = buildSync({
   stdin: {
     contents:

@@ -57,7 +57,7 @@ export async function seedOriginals(input: Seed) {
     return result.value;
   };
   const slot = (i: number) => named(i, indexedSlot(i, count, children));
-  const file = (i: number) => named(i, demoPortfolio(i, count, "")).form.symbol + ".json";
+  const file = (i: number) => named(i, demoPortfolio(i, count)).form.symbol + ".json";
   const records = new Map<number, Entry>();
   function entry(i: number) {
     const row = records.get(i);
@@ -171,7 +171,7 @@ export async function seedOriginals(input: Seed) {
   for (const i of leaves.slice(0, 2)) {
     const row = entry(i);
     assert(row.creation);
-    children.set(demoPortfolio(i, count, "").form.symbol, row.vault);
+    children.set(demoPortfolio(i, count).form.symbol, row.vault);
   }
   await trade(parents, true);
   await approve(creator, [{ address: factory, amount: 0n }]);

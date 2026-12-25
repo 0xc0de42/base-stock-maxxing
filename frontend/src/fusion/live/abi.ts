@@ -16,11 +16,3 @@ export const ERC20_ABI = [
   "function allowance(address,address) view returns(uint256)",
   "function approve(address,uint256) returns(bool)",
 ] as const;
-export const ADAPTER_ABI = [
-  "function poolManager() view returns(address)",
-  "function venue() view returns(bytes32)",
-] as const;
-export const INVENTORY_ABI = [
-  "function manager() view returns(address)",
-  "function balanceOf(address,address) view returns(uint256)",
-] as const;

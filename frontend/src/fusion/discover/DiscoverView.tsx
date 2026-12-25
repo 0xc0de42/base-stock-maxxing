@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Layers, Lock, Star, Wallet } from "lucide-react";
 import { assetDeployment } from "../assetTable/deployment";
-import { type Address, low, shortAddress } from "../core";
+import { type Address, shortAddress } from "../core";
 import type { DiscoverContext } from "../shell/context";
 import { SectionBoundary } from "../shell/SectionBoundary";
 import { readSaved, saveText } from "../shell/storage";
@@ -11,7 +11,6 @@ import { cx } from "../ui/classNames";
 import { SecNo } from "../ui/SectionTitle";
 import { ACCENT_TEXT, R_PANEL, TOOL_BTN } from "../ui/tokens";
 import type { ViewMode } from "../ui/viewMode";
-import { LegacyMarketList } from "./LegacyMarketList";
 import { MarketList } from "./MarketList";
 import { PortfolioView } from "./PortfolioView";
 import { type Scope, SCOPES } from "./scope";
@@ -53,16 +52,6 @@ export function DiscoverView({
   const toggleFav = (token: Address) => (wallet.isConnected ? toggleFavRaw(token) : ctx.connect());
   const deployment = assetDeployment(ctx);
 
-  const user = wallet.isConnected ? snap?.user : undefined;
-  // Unified mode reads positions per market, so no holdings count is known for the scope chip.
-  const myMarkets =
-    !snap || deployment.kind === "some"
-      ? undefined
-      : snap.live
-        ? snap.live.markets.filter((market) => (market.userShares ?? 0n) > 0n).length
-        : user
-          ? snap.indexes.filter((index) => (user.shares[low(index.token)] ?? 0n) > 0n).length
-          : 0;
   const favoriteCount = favs.size;
 
   useEffect(() => {
@@ -121,7 +110,6 @@ export function DiscoverView({
                   />
                   {ui.t(`discover.scope.${id}`)}
                   {id === "favorites" && favoriteCount ? <span className="font-bold">{favoriteCount}</span> : null}
-                  {id === "holdings" && myMarkets ? <span className="font-bold">{myMarkets}</span> : null}
                   {needsWallet ? <Lock aria-hidden="true" className="h-3 w-3 opacity-70" /> : null}
                 </button>
               );
@@ -179,19 +167,9 @@ export function DiscoverView({
               </Button>
             </div>
           ) : scope === "holdings" ? (
-            <div className="mt-3">
-              {ctx.snap !== null && (
-                <PortfolioView
-                  ctx={ctx}
-                  embedded
-                  positionSource={deployment.kind === "some" ? "per-market" : "snapshot"}
-                />
-              )}
-            </div>
-          ) : deployment.kind === "some" ? (
-            <MarketList ctx={ctx} {...listProps} deployment={deployment.value} scope={scope} />
+            <div className="mt-3">{ctx.snap !== null && <PortfolioView ctx={ctx} embedded />}</div>
           ) : (
-            ctx.snap !== null && <LegacyMarketList ctx={ctx} {...listProps} scope={scope} />
+            <MarketList ctx={ctx} {...listProps} deployment={deployment} scope={scope} />
           )}
         </SectionBoundary>
       </section>

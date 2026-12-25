@@ -14,7 +14,7 @@ const {
   buildPlan,
   json,
 } = require("../../../scripts/contracts/plan-clanker.cjs");
-const abis = require("../../../frontend/src/fusion/live/server/clanker-planner-abis.json");
+const abis = require("../../../scripts/contracts/clanker-planner-abis.json");
 const source = "http://127.0.0.1:18547";
 const sourceBlock = 68001385;
 const sourceHash =

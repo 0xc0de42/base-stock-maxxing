@@ -9,7 +9,7 @@ import type { AssetCollection } from "../../../backend/src/assets/collection.js"
 import { createAssetClient, type AssetClient } from "../../../frontend/src/fusion/assets/client.js";
 import { createAssetStore, type AssetDataValue } from "../../../frontend/src/fusion/assets/store.js";
 import { createAssetCatalog } from "../../../frontend/src/fusion/assets/catalog.js";
-import { assetPickerQuery, assetPickerSources, assetViewQuery, assetRowToCandidate, assetCandidateRegistry } from "../../../frontend/src/fusion/assets/views.js";
+import { assetPickerQuery, assetViewQuery, assetRowToCandidate, assetCandidateRegistry } from "../../../frontend/src/fusion/assets/views.js";
 import { restoreLaunchDraft } from "../../../frontend/src/fusion/create/launchDraft.js";
 import { mergeWindow } from "../../../frontend/src/fusion/assets/window.js";
 import { silentLogger } from "../../helpers/log.mts";
@@ -453,7 +453,6 @@ test("picker destinations derive provider trending without sending source defaul
   const result = assetPickerQuery(deployment, "trending", "MSFTc", "newest");
   assert.equal(result.kind, "ok");
   assert.deepEqual(result.value.filters, { search: "MSFTc", sources: ["clanker", "stocks"] });
-  assert.deepEqual(assetPickerSources("trending"), result.value.filters.sources);
   assert.equal(result.value.sort, "provider-trending");
   const stocks = assetPickerQuery(deployment, "stocks", "", result.value.sort);
   assert.equal(stocks.kind, "ok");
@@ -465,7 +464,9 @@ test("picker destinations derive provider trending without sending source defaul
     assert.equal(picker.value.sort, tab === "stocks" ? "name" : tab === "trending" ? "provider-trending" : "newest");
     assert.equal(picker.value.sort, assetDestinationQuery(query.scope, tab).sort);
   }
-  assert.deepEqual(assetPickerSources("all"), ["fusion", "clanker", "stocks"]);
+  const all = assetPickerQuery(deployment, "all");
+  assert.equal(all.kind, "ok");
+  assert.deepEqual(all.value.filters.sources, ["fusion", "clanker", "stocks"]);
 });
 test("query scope preserves canonical chain while candidate selection preserves fork and retained metadata", () => {
   const factory = `0x${"A".repeat(40)}`;

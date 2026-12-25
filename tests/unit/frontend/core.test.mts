@@ -35,43 +35,15 @@ test("decimal amounts retain precision without a network SDK", () => {
   assert.equal(api.displayUnits(1234567n, 6, 2), "1.23");
   assert.equal(api.displayUnits(1234567n, 6, 2, true), "1.24");
 });
-test("all demo portfolios reference existing synthetic assets", async () => {
-  const backend = api.createDemoBackend(api.buildDemoChain(), () => undefined);
-  const snapshot = await backend.load();
-  assert.equal(snapshot.user, null);
-  assert(snapshot.indexes.length > 0);
+test("all demo portfolios reference existing synthetic assets", () => {
+  const chain = api.buildDemoChain();
+  assert(chain.indexes.length > 0);
   assert(
-    Object.values(snapshot.assets).every((a) =>
+    Object.values(chain.assets).every((a) =>
       stringValue(recordValue(a).name).endsWith("(demo)"),
     ),
   );
-  for (const market of snapshot.indexes)
+  for (const market of chain.indexes)
     for (const asset of market.assets)
-      assert(snapshot.assets[api.low(asset)], `Missing ${asset}`);
-});
-test("demo mint updates in-memory balances and emits progress", async () => {
-  const account = "0x0000000000000000000000000000000000000001";
-  const backend = api.createDemoBackend(api.buildDemoChain(), () => account);
-  const before = await backend.load(account),
-    market = before.indexes[0];
-  const balance = before.user.usd,
-    owned = before.user.shares[api.low(market.token)] ?? 0n;
-  const quote = api.quoteMint(before, market, api.WAD);
-  assert.equal(quote.issue, undefined);
-  const progress: string[] = [];
-  await backend.mint(market, api.WAD, quote.usd + api.WAD, (step: string) =>
-    progress.push(step),
-  );
-  const after = await backend.load(account);
-  assert(after.user.usd < balance);
-  assert.equal(after.user.shares[api.low(market.token)], owned + api.WAD);
-  assert(progress.includes("confirming"));
-});
-test("a disconnected demo account cannot transact", async () => {
-  const backend = api.createDemoBackend(api.buildDemoChain(), () => undefined);
-  const snapshot = await backend.load();
-  await assert.rejects(
-    backend.mint(snapshot.indexes[0], api.WAD, api.WAD, () => {}),
-    /err.connect/,
-  );
+      assert(chain.assets[api.low(asset)], `Missing ${asset}`);
 });

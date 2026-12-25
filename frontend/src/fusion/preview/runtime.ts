@@ -56,10 +56,6 @@ function previewBackend(client: PreviewIndexClient, market: PreviewMarket): Back
           ? ok(await snapshot([await live(identity.address, account)], account))
           : err({ code: "NOT_FOUND", message: "Token is not registered with this factory." }),
       ),
-    async load(account, signal) {
-      signal?.throwIfAborted();
-      return snapshot(await Promise.all([...market.vaults.keys()].map((address) => live(address, account))), account);
-    },
   };
 }
 

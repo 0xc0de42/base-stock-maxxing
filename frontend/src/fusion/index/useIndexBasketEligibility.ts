@@ -2,8 +2,7 @@
 import { useEffect, useState } from "react";
 import type { IndexClient } from "./client";
 import type { Address, BlockRef } from "../live/types";
-import type { BasketEligibility } from "../live/useBasketEligibility";
-import { checkIndexBasketEligibility } from "./basketEligibility";
+import { checkIndexBasketEligibility, type BasketEligibility } from "./basketEligibility";
 
 /** Limit concurrent picker checks and discard responses for stale selections. */
 export function useIndexBasketEligibility(

@@ -15,7 +15,7 @@ const native = {
 const index = {
   schemaVersion: 1, issuanceModel: "deposit", executionVersion: 2, chainId: 31337,
   settlementToken: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", deploymentBlock: 34,
-  contracts: { factory: address(8), implementation: address(9), executor: address(10) },
+  contracts: { factory: address(8), implementation: address(9), executor: address(16) },
 };
 const publishing = { METADATA_PUBLISHING: "1", PINATA_JWT: "private" };
 
@@ -35,24 +35,21 @@ async function answer(env: Record<string, string | undefined>) {
   return { ...body } as Record<string, unknown>;
 }
 
-test("the local app offers its fork to the wallet, and metadata uploads only for a native deployment that publishes", async t => {
-  const env = { ...localEnvironment, FUSION_DEPLOYMENT_FILE: await deployment(t, native) };
-  const quiet = await answer(env);
-  assert.equal(quiet.configured, true);
-  assert.equal(quiet.venue, "clanker");
-  assert.equal(quiet.localWalletRpc, "http://127.0.0.1:8545");
-  assert.equal(quiet.metadataUpload, false);
-  const open = await answer({ ...env, ...publishing });
-  assert.equal(open.metadataUpload, true);
-  assert.doesNotMatch(JSON.stringify(open), /private/);
+test("the local app sends its deployment and offers its fork to the wallet, without a setting's value", async t => {
+  const env = { ...localEnvironment, ...publishing, FUSION_DEPLOYMENT_FILE: await deployment(t, index) };
+  const { manifest, ...body } = await answer(env);
+  assert.deepEqual(body, { configured: true, venue: "index", localWalletRpc: "http://127.0.0.1:8545" });
+  assert.deepEqual(manifest, index);
+});
 
-  const indexed = await answer({ ...env, ...publishing, FUSION_DEPLOYMENT_FILE: await deployment(t, index) });
-  assert.equal(indexed.venue, "index");
-  assert.equal(indexed.metadataUpload, false);
+test("a native deployment is refused with the way to correct it", async t => {
+  const env = { ...localEnvironment, FUSION_DEPLOYMENT_FILE: await deployment(t, native) };
+  assert.deepEqual(await answer(env),
+    { configured: false, message: "Native deployments are no longer supported. Configure an index deployment." });
 });
 
 test("refused settings and an unreadable deployment are reported as not configured, without a setting's value", async t => {
-  const unconfigured = (message: string) => ({ configured: false, venue: "clanker", message });
+  const unconfigured = (message: string) => ({ configured: false, message });
   assert.deepEqual(await answer({ ...localEnvironment, RPC_URL: undefined }),
     unconfigured("RPC_URL is not configured on the server."));
   assert.deepEqual(await answer({ ...localEnvironment, RPC_URL: "https://private.invalid" }),

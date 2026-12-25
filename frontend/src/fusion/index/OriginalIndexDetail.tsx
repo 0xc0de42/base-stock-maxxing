@@ -6,8 +6,8 @@ import { BASE_CHAIN_ID, BLOCK_EXPLORER_URL, CLANKER_TOKEN_PAGE_URL } from "../..
 import { rowImage } from "../assetTable/cells";
 import { BackButton } from "../detail/BackButton";
 import { MEGA_BUTTON } from "../create/LaunchFrame";
-import { marketMark } from "../live/h0";
-import type { QuickBuyProgress } from "../live/quickBuy";
+import { marketMark } from "../live/valuation";
+import type { QuickBuyProgress } from "../live/types";
 import type { Address, LiveMarket, LiveSnapshot } from "../live/types";
 import { errorMessage, formatTokenAmount } from "../live/units";
 import { portfolioPath } from "../shell/navigation";

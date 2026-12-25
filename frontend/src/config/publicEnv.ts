@@ -6,11 +6,6 @@
  * still loads.
  */
 
-/** Explicit rollback switch: only `NEXT_PUBLIC_UNIFIED_ASSET_DATA=false` turns the unified asset data off. */
-export function unifiedAssetDataEnabled(): boolean {
-  return process.env.NEXT_PUBLIC_UNIFIED_ASSET_DATA !== "false";
-}
-
 /** True on the development server, unless the deployment calls itself production. */
 export function isDevelopmentBuild(): boolean {
   return (

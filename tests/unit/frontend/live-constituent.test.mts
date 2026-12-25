@@ -1,21 +1,17 @@
-import { present } from "../../../scripts/lib/values.cts";
 import type { AbstractProvider } from "ethers";
 import { addressBook, pick, fixtureValue } from "../../helpers/fixtures.cts";
 import type {
   DeploymentManifest,
-} from "../../../frontend/src/fusion/live/types.ts";
+} from "../../../packages/fusion-read/src/types.ts";
+import * as constituent from "../../../packages/fusion-read/src/constituent.ts";
+import type { LaunchHints } from "../../../packages/fusion-read/src/launchHints.ts";
+import { NATIVE_FACTORY_ABI, NATIVE_VAULT_ABI } from "../../../packages/fusion-read/src/nativeAbi.ts";
 import { testDouble } from "../../helpers/test-double.cts";
-type BundledModules = {
-  constituent: typeof import("../../../frontend/src/fusion/live/venues/constituent.ts");
-  RevenueMarketActions: typeof import("../../../frontend/src/fusion/live/RevenueMarketActions.tsx");
-};
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
-import { build } from "esbuild";
 import {
   Interface,
   ZeroAddress,
@@ -27,31 +23,6 @@ const root = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   "../../../frontend",
 );
-const require = createRequire(path.join(root, "package.json")),
-  Module = require("node:module");
-const built = await build({
-  entryPoints: [
-    "venues/constituent.ts",
-    "RevenueMarketActions.tsx",
-  ].map((p) => path.join(root, "src/fusion/live", p)),
-  bundle: true,
-  platform: "node",
-  format: "cjs",
-  external: ["ethers"],
-  write: false,
-  outdir: "/unused-constituent-tests",
-});
-function bundled<K extends keyof BundledModules>(name: K): BundledModules[K] {
-  const output = built.outputFiles.find((f) => f.path.endsWith(`/${name}.js`));
-  assert(output);
-  const m = new Module(path.join(root, `${name}.test.cjs`));
-  m.filename = path.join(root, `${name}.test.cjs`);
-  m.paths = Module._nodeModulePaths(root);
-  m._compile(output.text, m.filename);
-  return m.exports;
-}
-const constituent = bundled("constituent");
-const { holderRewardClaimBlocker } = bundled("RevenueMarketActions");
 const A = addressBook([
   "factory",
   "adapter",
@@ -71,8 +42,7 @@ const A = addressBook([
   "foreignAdapter",
   "foreignExecutor",
 ]);
-const W = 10n ** 18n,
-  Q = 10n ** 6n;
+const W = 10n ** 18n;
 const block = {
   number: 42,
   hash: id("clanker snapshot"),
@@ -106,10 +76,13 @@ const pool = {
   hooks: A.hook,
 };
 const interfaces = {
-  factory: new Interface(require("./src/fusion/live/abis/FusionFactory.json")),
+  factory: new Interface(NATIVE_FACTORY_ABI),
   adapter: new Interface(["function poolManager() view returns(address)"]),
-  executor: new Interface(require("./src/fusion/live/abis/V4Executor.json")),
-  vault: new Interface(require("./src/fusion/live/abis/FusionVault.json")),
+  executor: new Interface([
+    "function manager() view returns(address)",
+    "function validateRoute((address currency0,address currency1,uint24 fee,int24 tickSpacing,address hooks)[],address,address) view",
+  ]),
+  vault: new Interface(NATIVE_VAULT_ABI),
   manager: new Interface(["function extsload(bytes32[]) view returns(bytes32[])"]),
   token: new Interface(["function decimals() view returns(uint8)"]),
 };
@@ -201,6 +174,8 @@ function rpc(options: { rejectHook?: boolean; crossRegistered?: boolean; reorg?:
   return testDouble<AbstractProvider>(provider);
 }
 
+const noHints: LaunchHints = { lookup: async () => undefined, forget: () => undefined };
+
 test("Cross-factory Fusion registration requires an explicitly approved, correctly bound funded vault", async () => {
   const foreign = {
     ...manifest,
@@ -218,14 +193,15 @@ test("Cross-factory Fusion registration requires an explicitly approved, correct
     block,
     [],
     [foreign],
+    noHints,
   );
   assert.equal(result.source, "fusion");
   assert.equal(result.vault?.toLowerCase(), A.vault);
-  await assert.rejects(constituent.assessConstituent(rpc({ crossRegistered: true }), manifest, A.token, block, []));
+  await assert.rejects(constituent.assessConstituent(rpc({ crossRegistered: true }), manifest, A.token, block, [], [], noHints), /^(?!TypeError)/);
   await assert.rejects(constituent.assessConstituent(
-    rpc({ crossRegistered: true, foreignUnavailable: true }), manifest, A.token, block, [], [foreign]));
+    rpc({ crossRegistered: true, foreignUnavailable: true }), manifest, A.token, block, [], [foreign], noHints));
   await assert.rejects(constituent.assessConstituent(
-    rpc({ reorg: true }), manifest, A.token, block, [], [foreign]), /snapshot/);
+    rpc({ reorg: true }), manifest, A.token, block, [], [foreign], noHints), /snapshot/);
 });
 
 test("Stock catalogue labels alone do not admit collateral; reviewed direct routes expose only verified single-pool pricing", async () => {
@@ -241,7 +217,7 @@ test("Stock catalogue labels alone do not admit collateral; reviewed direct rout
     ],
   };
   await assert.rejects(
-    constituent.assessConstituent(rpc(), stock, A.token, block),
+    constituent.assessConstituent(rpc(), stock, A.token, block, undefined, [], noHints),
     /exact-transfer review/,
   );
   const reviewed = {
@@ -253,6 +229,9 @@ test("Stock catalogue labels alone do not admit collateral; reviewed direct rout
     reviewed,
     A.token,
     block,
+    undefined,
+    [],
+    noHints,
   );
   assert.equal(good.source, "stock");
   assert.deepEqual(good.pricingPool, pool);
@@ -262,6 +241,8 @@ test("Stock catalogue labels alone do not admit collateral; reviewed direct rout
     A.token,
     block,
     [],
+    [],
+    noHints,
   );
   assert.equal(inKind.route, null);
   assert.deepEqual(inKind.pricingPool, pool);
@@ -270,6 +251,9 @@ test("Stock catalogue labels alone do not admit collateral; reviewed direct rout
     reviewed,
     A.token,
     block,
+    undefined,
+    [],
+    noHints,
   );
   assert.equal(denied.route, null);
   assert.equal(denied.pricingPool, undefined);
@@ -279,46 +263,12 @@ test("Stock catalogue labels alone do not admit collateral; reviewed direct rout
       { ...reviewed, assets: [{ ...reviewed.assets[0], issuer: "" }] },
       A.token,
       block,
+      undefined,
+      [],
+      noHints,
     ),
     /issuer/,
   );
-});
-
-test("Reward UI preserves Clanker exclusions, disabled dividends and recipient redirects despite displayed accrual", () => {
-  const accrued = {
-    tracker: A.tracker,
-    eligible: false,
-    rewards: [
-      {
-        token: {
-          address: A.quote,
-          symbol: "QUOTE",
-          name: "Quote",
-          decimals: 6,
-        },
-        amount: Q,
-      },
-    ],
-  };
-  for (const code of [
-    "DIVIDENDS_DISABLED",
-    "DIVIDEND_EXCLUDED",
-    "DIVIDEND_REDIRECTED",
-  ])
-    assert.equal(
-      holderRewardClaimBlocker("clanker", {
-        ...accrued,
-        warnings: [{ code, message: code }],
-      }),
-      code,
-    );
-  assert.match(
-    present(
-      holderRewardClaimBlocker("clanker", { ...accrued, excluded: true }),
-    ),
-    /excludes/,
-  );
-  assert.equal(holderRewardClaimBlocker("clanker", accrued), undefined);
 });
 
 test("Generic assessor preserves the verified Clanker V4 registry and locker path", async () => {
@@ -348,6 +298,8 @@ test("Generic assessor preserves the verified Clanker V4 registry and locker pat
     fixture.token,
     fixture.block,
     [],
+    [],
+    noHints,
   );
   assert.equal(result.source, "clanker-v4");
   assert.equal(result.route, null);

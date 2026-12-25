@@ -221,14 +221,3 @@ export async function quoteV3BasketCandidates(
   );
   return quoted[0] ?? { status: "unavailable", block: { ...block }, issues };
 }
-
-export async function quoteV3BasketExactOutput(
-  provider: AbstractProvider,
-  token: Address,
-  amountOut: bigint,
-  block: BlockRef,
-): Promise<V3BasketQuote> {
-  if (typeof amountOut !== "bigint" || amountOut <= 0n || amountOut >= 1n << 127n)
-    throw new Error("Basket output amount must be positive and below the execution limit.");
-  return quoteV3BasketCandidates(provider, await discoverV3BasketRoutes(provider, token, block), amountOut, block);
-}

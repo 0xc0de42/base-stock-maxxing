@@ -159,7 +159,7 @@ test("V6 draft storage pressure never substitutes a launch without its identity 
   const key = LAUNCH_DRAFT + ":test:vault-v6";
   const form = { ...defaultForm(null), ...VAULT_FEE_DEFAULTS, draftId: crypto.randomUUID(),
     image: "", imagePreview: "data:image/png;base64,AABB" };
-  const draft = { form, selectedAssets: {}, total: "5", poolPct: 0, symbolEdited: true };
+  const draft = { form, selectedAssets: {}, total: "5", symbolEdited: true };
   const drafts = new Map<string, string>();
   let limit = JSON.stringify({ ...draft, selectedAssets: undefined }).length;
   Reflect.set(globalThis, "window", { localStorage: {

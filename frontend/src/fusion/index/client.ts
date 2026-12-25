@@ -7,14 +7,13 @@ import { IndexReadCache } from "./readCache";
 import { journalScope } from "../live/journal";
 import { trackedOutcome, trackedTransaction } from "../live/recovery";
 import { previewStrategyFees, strategyReview, validWeights } from "../live/strategyReview";
-import type { QuickBuyProgress } from "../live/quickBuy";
+import type { QuickBuyProgress } from "../live/types";
 import { requireConstituentAtSnapshot } from "../live/constituentAvailability";
 import { isForkMetadataUri } from "./identity";
 import {
   Contract,
   Interface,
   JsonRpcProvider,
-  ZeroAddress,
   formatUnits,
   hexlify,
   randomBytes,
@@ -51,7 +50,7 @@ import { VAULT_FIRST_PURCHASE, type VaultFeeInput } from "./vaultFees";
 import { previewBasket } from "./basketPreview";
 import { checkBasketWeights, type BasketLeg } from "./basketSizing";
 import { checkStrategyLiquidity } from "./strategyLiquidity";
-import type { Address, BlockRef, ExecutionRoute, TokenMeta, PoolKey } from "../live/types";
+import type { Address, BlockRef, ExecutionRoute, TokenMeta } from "../live/types";
 import { asAddress, hashValue, parseTokenAmount, sameAddress } from "../live/units";
 import { decodeExecutionRoute, encodeExecutionRoute } from "../live/executionRoutes";
 import { discoverV3BasketRoutes, quoteV3BasketCandidates, BASKET_V3_QUOTER } from "../live/basketRoutes";

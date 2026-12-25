@@ -67,7 +67,7 @@ export async function populateIndexDemo(
   const naming: Naming = options.batch?.naming ?? { kind: "fresh" };
   if (options.batch && !seed) throw new Error("Release batches use the direct V6 population.");
   const journalSymbol = (i: number) => {
-    const named = namedSlot(naming, i, demoPortfolio(i, options.history, ""));
+    const named = namedSlot(naming, i, demoPortfolio(i, options.history));
     if (named.kind === "error") throw new Error("Invalid batch slot " + i);
     return named.value.form.symbol;
   };
@@ -77,7 +77,7 @@ export async function populateIndexDemo(
   const children = new Map<string, Address>();
   function portfolio(index: number) {
     return indexed ? indexedSlot(index, options.history, mixed ? children : undefined)
-      : demoPortfolio(index, options.history, "");
+      : demoPortfolio(index, options.history);
   }
   const dir = resolve(options.state);
   mkdirSync(dir, { recursive: true });
@@ -166,7 +166,7 @@ export async function populateIndexDemo(
         for (const [i, slot] of slots.entries()) {
           if (!slot) creationBudget += cap;
           if (!slot?.deposit && !slot?.depositHash)
-            depositBudget += demoPortfolio(i, options.history, "").buyUsdcRaw;
+            depositBudget += demoPortfolio(i, options.history).buyUsdcRaw;
         }
         const checks = [() => checkSeedImages(artwork?.images ?? [], origin, options.history, options.readConcurrency)];
         if (client instanceof SeedClient && !existing) checks.push(() => client.warmStocks(head, options.readConcurrency));

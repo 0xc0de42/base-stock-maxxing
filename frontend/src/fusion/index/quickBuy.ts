@@ -2,7 +2,7 @@ import { ok, err, type Result } from "@fusion/catalog-contracts";
 import { strategyFeesComplete } from "./vaultFees";
 import { Interface, type Signer, type TransactionReceipt } from "ethers";
 import type { Address } from "../live/types";
-import type { QuickBuyProgress } from "../live/quickBuy";
+import type { QuickBuyProgress } from "../live/types";
 import { parseTokenAmount, sameAddress } from "../live/units";
 import { INDEX_VAULT_ABI } from "./abi";
 import type { IndexClient } from "./client";

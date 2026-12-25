@@ -2,25 +2,23 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { buildSync } from "esbuild";
-import { ZeroAddress, AbiCoder, encodeBytes32String, id, Interface, keccak256, type AbstractProvider, type Signer } from "ethers";
+import { ZeroAddress, id, Interface, type AbstractProvider, type Signer } from "ethers";
 import type { Reader, ReviewedStep } from "../../../frontend/src/fusion/live/journal.ts";
-import type { PreparedAction } from "../../../frontend/src/fusion/live/types.ts";
 import type { LaunchEvidence, LaunchEvent } from "../../../frontend/src/fusion/live/launchReceipt.ts";
 import { INDEX_FACTORY_ABI, INDEX_VAULT_ABI } from "../../../packages/fusion-read/src/indexAbi.ts";
-import { FACTORY_ABI, VAULT_ABI } from "../../../frontend/src/fusion/live/abi.ts";
 import { openVerifiedLaunch } from "../../../frontend/src/fusion/create/openVerifiedLaunch.ts";
 import { testDouble } from "../../helpers/test-double.cts";
 
 const compiled = buildSync({
   stdin: { resolveDir: new URL("../../../frontend/src/fusion/live/", import.meta.url).pathname,
-    contents: ["recovery", "journal", "review", "launchReceipt", "units"].map(name => 'export * from "./' + name + '";').join("\n") },
+    contents: ["recovery", "journal", "launchReceipt", "units"].map(name => 'export * from "./' + name + '";').join("\n") },
   platform: "node", bundle: true, format: "cjs", write: false, external: ["ethers"],
 });
 const loaded = { exports: {} as typeof import("../../../frontend/src/fusion/live/recovery.ts") &
-  typeof import("../../../frontend/src/fusion/live/journal.ts") & typeof import("../../../frontend/src/fusion/live/review.ts") &
+  typeof import("../../../frontend/src/fusion/live/journal.ts") &
   typeof import("../../../frontend/src/fusion/live/launchReceipt.ts") & typeof import("../../../frontend/src/fusion/live/units.ts") };
 new Function("require", "module", "exports", compiled.outputFiles[0].text)(createRequire(import.meta.url), loaded, loaded.exports);
-const { trackedTransaction, trackedOutcome, retryLaunch, PendingLaunch, readEntries, journalScope, hashValue, recoverTransactions, reviewAction,
+const { trackedTransaction, trackedOutcome, retryLaunch, PendingLaunch, readEntries, journalScope, recoverTransactions,
   subscribeLaunchEvidence, validEntry } = loaded.exports;
 const account = "0x1111111111111111111111111111111111111111";
 const factory = "0x2222222222222222222222222222222222222222";
@@ -74,31 +72,6 @@ function harness(review = approve, logs = approvalLogs) {
   return { reader, state, history, signer, review, submit: (step = review) => trackedTransaction(reader, step, signer, () => {}),
     launch: () => trackedOutcome(reader, review, signer, () => {}) };
 }
-
-test("only the exact reset and allowance are exposed until a fully funded review exists", () => {
-  const request = { kind: "depositQuote" as const, vault: share, shares: 9n, maxQuote: 50n } as const;
-  const abi = new Interface(["function depositQuote(uint256,uint256,uint256)"]);
-  const body: Omit<PreparedAction,"id"> = {
-    kind: request.kind, request, binding: { account, block, factory, chainId: 31337, requestHash: hashValue(request), expiresAt: 1150 },
-    transaction: { to: share, value: 0n, data: abi.encodeFunctionData(request.kind, [9n, 50n, 1150n]) as `0x${string}` },
-    approvals: [{ token: { address: token, decimals: 6, symbol: "T", name: "T" }, spender: share, amount: 50n, balance: 70n, allowance: 2n }],
-    simulation: "needs-approval", preview: {}, blockers: [], warnings: [],
-  };
-  assert.deepEqual(reviewAction({ ...body, id: hashValue(body) }), { kind: "approvalRequired", steps: [
-    { token, spender: share, kind: "reset", amount: 0n }, { token, spender: share, kind: "approve", amount: 50n },
-  ] });
-  body.approvals[0].allowance = 0n;
-  assert.deepEqual(reviewAction({ ...body, id: hashValue(body) }), { kind: "approvalRequired", steps: [
-    { token, spender: share, kind: "approve", amount: 50n },
-  ] });
-  body.approvals[0].allowance = 50n;
-  assert.equal(reviewAction({ ...body, id: hashValue(body) }).kind, "blocked");
-  body.simulation = "passed";
-  const prepared = { ...body, id: hashValue(body) };
-  assert.equal(reviewAction(prepared).kind, "readyToSubmit");
-  prepared.transaction.value = 5n;
-  assert.equal(reviewAction(prepared).kind, "blocked");
-});
 
 test("a rejected approval releases its reservation and an ambiguous send stays locked until reconciled", async () => {
   const { reader, state, history, submit } = harness();
@@ -174,47 +147,40 @@ test("changed account and lagging RPC reject before signing", async () => {
   assert.equal((await history()).length, 0);
 });
 
-test("native in-kind receipt minimum includes both strategy cash and the settlement basket constituent", async () => {
-  const vault = new Interface(VAULT_ABI);
-  const transfers = new Interface(["event Transfer(address indexed from,address indexed to,uint256 amount)"]);
-  for (const delivered of [25n, 24n]) {
+const transfers = new Interface(["event Transfer(address indexed from,address indexed to,uint256 amount)"]);
+
+test("an in-kind redemption confirms only with collateral, without a USDC payout, for the reviewed shares", async () => {
+  const vault = new Interface(INDEX_VAULT_ABI);
+  for (const [shares, payout, amounts, valid] of [
+    [9n, 0n, [20n], true], [9n, 1n, [20n], false], [9n, 0n, [], false], [8n, 0n, [20n], false],
+  ] as const) {
     const step: ReviewedStep = { ...approve, step: "redeemInKind", call: { to: share, value: 0n,
-      data: vault.encodeFunctionData("redeemInKind", [1n, [20n], 25n, 1150n]) } };
-    const logs = [{ address: share, ...vault.encodeEventLog("RedeemedInKind", [account, 1n, [20n], 5n]) },
-      { address: token, ...transfers.encodeEventLog("Transfer", [share, account, delivered]) }];
-    const { reader, submit, history } = harness(step, logs);
-    reader.manifest = testDouble<import("../../../frontend/src/fusion/live/types.ts").DeploymentManifest>({
-      chainId: 31337, venue: "clanker", contracts: { factory }, settlementToken: token, deploymentBlock: 5,
-    });
-    if (delivered === 25n) {
-      await submit();
-      assert.equal((await history())[0].status, "confirmed");
-    } else {
-      await assert.rejects(submit(), /does not verify the reviewed delivery/);
-      assert.equal((await history())[0].status, "pending");
-      assert.deepEqual((await history())[0].hashes, [transactionHash]);
-    }
+      data: vault.encodeFunctionData("redeemInKind", [9n, 1150n]) } };
+    const { submit, history } = harness(step, [{ address: share, ...vault.encodeEventLog("Redeemed", [account, shares, payout, [...amounts]]) }]);
+    if (valid) await submit();
+    else await assert.rejects(submit(), /does not verify the reviewed delivery/);
+    const [entry] = await history();
+    assert.equal(entry.status, valid ? "confirmed" : "pending");
+    assert.deepEqual(entry.hashes, [transactionHash]);
+    assert.equal(validEntry(entry), true);
   }
 });
 
-const nativeVault = "0x5555555555555555555555555555555555555555";
-function nativeLaunch(seed = 80n, creatorShares = 20n, cap = 100n) {
-  const registry = new Interface(FACTORY_ABI), vault = new Interface(VAULT_ABI);
-  const pool = [token, share, 0, 10, factory];
-  const poolId = keccak256(AbiCoder.defaultAbiCoder().encode(["address", "address", "uint24", "int24", "address"], pool));
-  const data = registry.encodeFunctionData("createVaultInKind", [
-    [[token], [45n], [[]]], ["Portfolio", "P", "ipfs://P", id("salt"), cap, 80n, 20n, 50n, 1150n, "0x"], [10000, 0, 0, 0n],
-  ]);
-  const fixture = harness({ ...approve, step: "create", launch: { vault: nativeVault, share }, call: { to: factory, value: 0n, data } },
-    [{ address: factory, ...registry.encodeEventLog("PortfolioLaunched",
-      [account, nativeVault, share, poolId, seed, creatorShares, encodeBytes32String("CLANKER_V5")]) }]);
-  fixture.reader.manifest = {
-    chainId: 31337, venue: "clanker", settlementToken: token, deploymentBlock: 5, maxSupply: "100", native: {},
-    contracts: { factory, executor: factory, adapter: factory, implementation: nativeVault, guard: factory, inventory: share },
-  };
+/** A creation of one portfolio with a single asset, bought for `spent` USDC of a 50 USDC maximum. */
+function depositLaunch({ minted = 45n * 10n ** 12n, spent = 45n } = {}) {
+  const registry = new Interface(INDEX_FACTORY_ABI), vault = new Interface(INDEX_VAULT_ABI);
+  const route = [0, [], [], []];
+  const shares = 45n * 10n ** 12n;
+  const data = registry.encodeFunctionData("createPortfolio", [["Portfolio", "P", "ipfs://P", id("salt"),
+    [token], [45n], [route], 50n, 1150n]]);
+  const logs = [{ address: share, ...transfers.encodeEventLog("Transfer", [ZeroAddress, account, minted]) },
+    { address: factory, ...registry.encodeEventLog("PortfolioCreated", [account, share, share, shares, spent]) },
+    { address: share, ...vault.encodeEventLog("Deposited", [account, shares, spent, [45n]]) }];
+  const fixture = harness({ ...approve, step: "create", launch: { vault: share, share },
+    call: { to: factory, value: 0n, data } }, logs);
   const reads = { registrations: 0, unavailable: false };
-  const replies: Record<string, unknown[]> = { predictVault: [nativeVault], isVault: [true], vaultOf: [nativeVault],
-    token: [share], constituents: [[token]], pool };
+  const replies = new Map<string, unknown>([["predictVault", share], ["isVault", true], ["vaultOf", share], ["creator", account],
+    ["factory", factory], ["executor", factory], ["settlementToken", token], ["constituents", [token]], ["executionRoute", route]]);
   fixture.reader.provider.call = async tx => {
     assert.equal(tx.blockTag, mined.number);
     const abi = tx.to === factory ? registry : vault;
@@ -224,26 +190,26 @@ function nativeLaunch(seed = 80n, creatorShares = 20n, cap = 100n) {
       reads.registrations++;
       if (reads.unavailable) throw new Error("Registration read unavailable.");
     }
-    return abi.encodeFunctionResult(parsed.name, replies[parsed.name]);
+    return abi.encodeFunctionResult(parsed.name, [replies.get(parsed.name)]);
   };
   return { ...fixture, reads };
 }
 
-test("native launch returns the published canonical evidence once and rejects wrong supply or creator delivery", async () => {
+test("a launch publishes its verified evidence once and rejects a wrong share delivery or an overspend", async () => {
   const events: LaunchEvent[] = [];
   const unsubscribe = subscribeLaunchEvidence(e => events.push(e));
   try {
-    for (const invalid of [nativeLaunch(79n), nativeLaunch(80n, 19n), nativeLaunch(80n, 80n), nativeLaunch(80n, 20n, 101n)]) {
-      await assert.rejects(invalid.launch(), /verification failed/);
+    for (const invalid of [depositLaunch({ minted: 1n }), depositLaunch({ spent: 51n })]) {
+      await assert.rejects(invalid.launch(), /Tracking continues/);
       assert.equal((await invalid.history())[0].status, "pending");
       assert.equal(events.length, 0);
     }
-    const { reader, launch, reads, state } = nativeLaunch();
+    const { reader, launch, reads, state } = depositLaunch();
     reader.provider.getTransactionReceipt = async () => { throw new Error("Unexpected duplicate receipt read."); };
     const { evidence } = await launch();
     assert.ok(evidence);
     assert.equal(evidence.share, share);
-    assert.equal(evidence.vault, nativeVault);
+    assert.equal(evidence.vault, share);
     assert.equal(evidence.block.hash, mined.hash);
     assert.deepEqual(events, [{ state: "verified", evidence }]);
     assert.equal(reads.registrations, 1);
@@ -253,7 +219,7 @@ test("native launch returns the published canonical evidence once and rejects wr
 
 test("a delayed launch is retried read-only against the original wallet and fork, even after background recovery", async () => {
   for (const automatic of [false, true]) {
-    const { reader, state, history, launch, reads } = nativeLaunch();
+    const { reader, state, history, launch, reads } = depositLaunch();
     reads.unavailable = true;
     const pending: unknown = await launch().catch((error: unknown) => error);
     assert.ok(pending instanceof PendingLaunch);
@@ -275,48 +241,25 @@ test("a delayed launch is retried read-only against the original wallet and fork
   }
 });
 
-test("both launch models open the verified share before a stalled refresh and ignore stale wallet or factory results", () => {
-  for (const issuanceModel of ["inventory", "deposit"] as const) {
-    const evidence: LaunchEvidence = { issuanceModel, account, chainId: 31337, factory, share, hash: transactionHash, block: mined,
-      vault: issuanceModel === "deposit" ? share : nativeVault };
-    const calls: string[] = [];
-    const reader = { manifest: { chainId: 31337, contracts: { factory } } };
-    const host: Parameters<typeof openVerifiedLaunch>[0] = {
-      wallet: { address: account, isConnected: true, isWrongNetwork: false },
-      indexClient: issuanceModel === "deposit" ? testDouble(reader) : undefined,
-      liveBackend: testDouble(reader),
-      open: destination => calls.push(destination),
-      refresh: () => { calls.push("refresh"); return new Promise<void>(() => {}); },
-    };
-    assert.equal(openVerifiedLaunch(host, { ...evidence, account: token }), false);
-    assert.equal(openVerifiedLaunch(host, { ...evidence, factory: token }), false);
-    assert.equal(openVerifiedLaunch(host, { ...evidence, chainId: 8453 }), false);
-    assert.equal(openVerifiedLaunch(host, evidence), true);
-    assert.deepEqual(calls, [share, "refresh"]);
-  }
+test("a verified share opens before a stalled refresh, and a stale wallet or factory result is ignored", () => {
+  const evidence: LaunchEvidence = { issuanceModel: "deposit", account, chainId: 31337, factory, share, hash: transactionHash,
+    block: mined, vault: share };
+  const calls: string[] = [];
+  const host: Parameters<typeof openVerifiedLaunch>[0] = {
+    wallet: { address: account, isConnected: true, isWrongNetwork: false },
+    indexClient: testDouble({ manifest: { chainId: 31337, contracts: { factory } } }),
+    open: destination => calls.push(destination),
+    refresh: () => { calls.push("refresh"); return new Promise<void>(() => {}); },
+  };
+  assert.equal(openVerifiedLaunch(host, { ...evidence, account: token }), false);
+  assert.equal(openVerifiedLaunch(host, { ...evidence, factory: token }), false);
+  assert.equal(openVerifiedLaunch(host, { ...evidence, chainId: 8453 }), false);
+  assert.equal(openVerifiedLaunch(host, evidence), true);
+  assert.deepEqual(calls, [share, "refresh"]);
 });
 
-test("deposit launch verifies the registered vault, funding and canonical block, and invalidates on reorg", async () => {
-  const registry = new Interface(INDEX_FACTORY_ABI), vault = new Interface(INDEX_VAULT_ABI);
-  const route = [0, [], [], []];
-  const data = registry.encodeFunctionData("createPortfolio", [["Portfolio", "P", "ipfs://P", id("salt"),
-    [token], [45n], [route], 50n, 1150n]]);
-  const shares = 45n * 10n ** 12n;
-  const mint = new Interface(["event Transfer(address indexed from,address indexed to,uint256 amount)"]);
-  const logs = [{ address: share, ...mint.encodeEventLog("Transfer", [ZeroAddress, account, shares]) },
-    { address: factory, ...registry.encodeEventLog("PortfolioCreated", [account, share, share, shares, 45n]) },
-    { address: share, ...vault.encodeEventLog("Deposited", [account, shares, 45n, [45n]]) }];
-  const { state, launch, history, reader } = harness({ ...approve, step: "create", launch: { vault: share, share },
-    call: { to: factory, value: 0n, data } }, logs);
-  const replies = new Map<string, unknown>([["predictVault", share], ["isVault", true], ["vaultOf", share], ["creator", account],
-    ["factory", factory], ["executor", factory], ["settlementToken", token], ["constituents", [token]], ["executionRoute", route]]);
-  reader.provider.call = async tx => {
-    assert.equal(tx.blockTag, mined.number);
-    const abi = tx.to === factory ? registry : vault;
-    const parsed = abi.parseTransaction({ data: String(tx.data) });
-    assert.ok(parsed);
-    return abi.encodeFunctionResult(parsed.name, [replies.get(parsed.name)]);
-  };
+test("a launch's evidence names the registered vault and canonical block, and a reorg invalidates it", async () => {
+  const { state, launch, history, reader } = depositLaunch();
   const events: LaunchEvent[] = [];
   const unsubscribe = subscribeLaunchEvidence(e => events.push(e));
   try {
@@ -333,7 +276,7 @@ test("deposit launch verifies the registered vault, funding and canonical block,
     assert.equal((await history())[0].status, "reorged");
     assert.equal(state.sends, 1);
   } finally { unsubscribe(); }
-})
+});
 
 test("a normal retry reconciles a mined approval despite a temporary receipt outage", async () => {
   const { reader, state, submit, history } = harness();
@@ -386,12 +329,12 @@ test("lost send response can be recovered after intervening unrelated nonces", a
 });
 
 test("a retry of a mined creation verifies the original launch without signing again", async () => {
-  const { state, launch } = nativeLaunch();
+  const { state, launch } = depositLaunch();
   state.available = false;
   await assert.rejects(launch(), PendingLaunch);
   state.available = true;
   const result = await launch();
-  assert.equal(result.evidence?.vault, nativeVault);
+  assert.equal(result.evidence?.vault, share);
   assert.equal(state.sends, 1);
 });
 
@@ -415,7 +358,7 @@ test("deployment scope retries timeouts but rejects deterministic failures immed
 });
 
 test("an unrelated pending creation never becomes a status retry or a success for the next review", async () => {
-  const { state, launch, submit, review, history } = nativeLaunch();
+  const { state, launch, submit, review, history } = depositLaunch();
   state.available = false;
   await assert.rejects(launch(), PendingLaunch);
   const next: typeof review = { ...review, review: id("next review"), launch: { vault: token, share: account } };
@@ -431,7 +374,7 @@ test("an unrelated pending creation never becomes a status retry or a success fo
 });
 
 test("the creation lock covers pre-sign funding and a failed preparation makes no reservation", async () => {
-  const { reader, review, signer, state, history, launch } = nativeLaunch();
+  const { reader, review, signer, state, history, launch } = depositLaunch();
   const attempt = trackedOutcome(reader, review, signer, () => {}, undefined, undefined, undefined, async () => {
     await assert.rejects(launch(), /another tab/);
     throw new Error("Expired review");

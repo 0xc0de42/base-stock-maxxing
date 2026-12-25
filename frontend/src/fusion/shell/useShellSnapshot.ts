@@ -7,10 +7,9 @@ import { reconcileAssetLaunch } from "../assets/useAssetData";
 
 const SHELL_POLL_MS = 15_000;
 
-/** Unified mode: factory, quote, block and wallet balances from `Backend.loadShell`. Its market
- * collections are empty by contract; tables read AssetRows instead. There is no aggregate fallback when
- * the host lacks the method or the read fails. Mirrors `useFusionSnapshot` so the shell can switch hooks. */
-export function useShellSnapshot(backend: Backend, account: Address | undefined, enabled: boolean) {
+/** Factory, quote, block and wallet balances from `Backend.loadShell`. Its market collections are empty by contract:
+ * tables read AssetRows instead. A failed read never falls back to loading every market. */
+export function useShellSnapshot(backend: Backend, account: Address | undefined) {
   // Each wallet/backend context owns its in-flight read; superseded reads cannot publish.
   const refreshScope = useMemo(
     () => ({
@@ -20,7 +19,7 @@ export function useShellSnapshot(backend: Backend, account: Address | undefined,
       launch: undefined as LaunchEvidence | undefined,
       retry: undefined as ReturnType<typeof setTimeout> | undefined,
     }),
-    [backend, account, enabled],
+    [backend, account],
   );
   const refreshScopeRef = useRef(refreshScope);
   refreshScopeRef.current = refreshScope;
@@ -32,7 +31,7 @@ export function useShellSnapshot(backend: Backend, account: Address | undefined,
     loadError: boolean;
   } | null>(null);
   const load = useCallback(async () => {
-    if (!enabled || !refreshScope.active || refreshScopeRef.current !== refreshScope) return;
+    if (!refreshScope.active || refreshScopeRef.current !== refreshScope) return;
     refreshScope.controller?.abort();
     const controller = new AbortController();
     refreshScope.controller = controller;
@@ -44,11 +43,6 @@ export function useShellSnapshot(backend: Backend, account: Address | undefined,
         loadError: true,
       }));
     try {
-      if (!backend.loadShell) {
-        logger.error("shell.read.failed", { code: "UNSUPPORTED" });
-        fail();
-        return;
-      }
       const result = await backend.loadShell(account, controller.signal);
       if (!isCurrent()) return;
       if (result.kind === "ok") {
@@ -78,7 +72,7 @@ export function useShellSnapshot(backend: Backend, account: Address | undefined,
     } finally {
       if (refreshScope.controller === controller) refreshScope.controller = undefined;
     }
-  }, [backend, account, refreshScope, enabled]);
+  }, [backend, account, refreshScope]);
   // The confirmed-launch callback awaits refresh. Share the in-flight read and
   // release that callback immediately once the verified receipt supplies the destination.
   const refresh = useCallback(async () => {
@@ -91,7 +85,7 @@ export function useShellSnapshot(backend: Backend, account: Address | undefined,
   }, [refreshScope, load]);
   const live = state?.scope === refreshScope ? state.snap?.live : undefined;
   useEffect(() => {
-    if (!enabled || !account) return;
+    if (!account) return;
     return subscribeLaunchEvidence(({ state, evidence }) => {
       if (
         !refreshScope.active ||
@@ -113,12 +107,8 @@ export function useShellSnapshot(backend: Backend, account: Address | undefined,
         }
       }, 5_500);
     });
-  }, [enabled, account, live, refreshScope, load]);
+  }, [account, live, refreshScope, load]);
   useEffect(() => {
-    if (!enabled) {
-      setState(null);
-      return;
-    }
     refreshScope.active = true;
     const poll = () => {
       if (document.visibilityState === "hidden" || navigator.onLine === false) return;
@@ -136,7 +126,7 @@ export function useShellSnapshot(backend: Backend, account: Address | undefined,
       refreshScope.controller?.abort();
       clearInterval(timer);
     };
-  }, [load, refreshScope, enabled]);
-  const current = enabled && state?.scope === refreshScope ? state : null;
+  }, [load, refreshScope]);
+  const current = state?.scope === refreshScope ? state : null;
   return { snap: current?.snap ?? null, loadError: current?.loadError ?? false, refresh };
 }

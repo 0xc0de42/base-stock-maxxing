@@ -1,4 +1,3 @@
-import { createCatalogClient } from "../../../frontend/src/fusion/catalog/snapshot-client.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { once } from "node:events";
@@ -62,11 +61,9 @@ test("same-origin proxy retains validated errors and bounds failures without for
     const unavailable = await createCatalogProxy("/api/v1/assets", fetcher, localSettings)(request);
     assert.equal(unavailable.status, 503);
     const body: unknown = await unavailable.json();
-    assert.equal(decodeCatalogResponse({ status: unavailable.status, body }).kind, "ok");
-    const client = createCatalogClient(async (url, options) => createCatalogProxy("/api/v1/assets", fetcher, localSettings)(new Request(new URL(String(url), "http://frontend.test"), options)));
-    const result = await client.read({ search: "", sources: ["stocks"], sort: "provider-ranking", pageSize: 20, cursor: none() }, new AbortController().signal);
-    assert.equal(result.kind, "error");
-    if (result.kind === "error") assert.equal(result.error.code, "CATALOG_UNAVAILABLE");
+    const result = decodeCatalogResponse({ status: unavailable.status, body });
+    if (result.kind !== "ok" || result.value.status !== 503) assert.fail("The proxy must answer with the service's own error");
+    assert.equal(result.value.body.code, "CATALOG_UNAVAILABLE");
   }
 });
 

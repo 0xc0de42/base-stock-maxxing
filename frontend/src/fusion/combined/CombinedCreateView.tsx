@@ -47,15 +47,7 @@ import {
 /** Launch wizard for the combined (Plan B) model: Identity → Basket → Fee → Review in the existing frame. */
 export function CombinedCreateView({ ctx, port, onBack }: { ctx: Ctx; port: CombinedPort; onBack: () => void }) {
   const deployment = assetDeployment(ctx);
-  if (deployment.kind === "none")
-    return (
-      <StateNotice
-        tone="warning"
-        title={ctx.ui.t("combined.unavailable.title")}
-        body={ctx.ui.t("combined.unavailable.data")}
-      />
-    );
-  return <CombinedFlow ctx={ctx} port={port} deployment={deployment.value} onBack={onBack} />;
+  return <CombinedFlow ctx={ctx} port={port} deployment={deployment} onBack={onBack} />;
 }
 
 function saveDraft(key: string, draft: CombinedDraft, labels: Record<string, StockLabel>): boolean {

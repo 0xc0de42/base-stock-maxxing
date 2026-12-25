@@ -6,7 +6,6 @@ import { ANVIL_CHAIN_ID, BASE_CHAIN_ID } from "../../config/constants";
 import { bpsText } from "../create/bps";
 import { pctToBps, type CreateForm } from "../core";
 import type { Address } from "../live/types";
-import type { LaunchAction } from "../live/OriginalLaunchReview";
 import type { LaunchEvidence } from "../live/launchReceipt";
 import { PendingLaunch, retryLaunch } from "../live/recovery";
 import { errorMessage, hashValue, sameAddress } from "../live/units";
@@ -22,6 +21,13 @@ import messages from "../i18n.json";
 import { feeMixSplit } from "./feeMechanisms";
 import { isFeeVault, VAULT_FIRST_PURCHASE, vaultFeeInput } from "./vaultFees";
 
+/** The step the wizard's last button runs. */
+export interface LaunchAction {
+  run(): void;
+  disabled: boolean;
+  busy: boolean;
+  statusOnly: boolean;
+}
 interface Props {
   client: IndexClient;
   form: CreateForm;

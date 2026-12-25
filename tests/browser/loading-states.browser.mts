@@ -40,7 +40,7 @@ const shell = `
     loadTokenSnapshot: () => new Promise(() => {}),
   };
   const wallet = { isConnected: false, isWrongNetwork: false, async connect() {}, async switchChain() {} };
-  const runtime = { backend, wallet, liveBackend: { manifest: { chainId: 8453, contracts: { factory } } },
+  const runtime = { backend, wallet, indexClient: { manifest: { chainId: 8453, contracts: { factory } } },
     i18n: { locale: "en", t: (key, _, params) => Object.entries(params ?? {})
       .reduce((text, [name, value]) => text.replaceAll("{" + name + "}", String(value)), messages.en[key] ?? key) }, notify: {} };
   createRoot(document.querySelector("main")).render(<FusionView runtime={runtime} />);
@@ -54,7 +54,7 @@ async function script(contents: string): Promise<string> {
   const result = await build({
     stdin: { resolveDir: frontend, loader: "tsx", contents }, tsconfig: path.join(frontend, "tsconfig.json"),
     bundle: true, platform: "browser", format: "iife", jsx: "automatic", write: false,
-    define: { "process.env.NODE_ENV": '"production"', "process.env.NEXT_PUBLIC_UNIFIED_ASSET_DATA": '"true"' },
+    define: { "process.env.NODE_ENV": '"production"' },
   });
   return result.outputFiles[0].text;
 }

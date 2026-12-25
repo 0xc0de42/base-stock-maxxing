@@ -42,7 +42,7 @@ const launchDraft = () => ({
   form: { ...defaultForm(null), name: "Mix", draftId: crypto.randomUUID() },
   selectedAssets: {},
   total: "5",
-  poolPct: 0,
+ 
   symbolEdited: true,
 });
 

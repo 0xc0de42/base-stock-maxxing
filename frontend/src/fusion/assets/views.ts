@@ -40,9 +40,6 @@ export function assetViewQuery(
   });
   return parsed.success ? ok({ ...parsed.data, executionChainId: deployment.chainId }) : err({ code: "INVALID_QUERY" });
 }
-export function assetPickerSources(scope: Exclude<PickerScope, "selected">): AssetSource[] {
-  return assetDestinationSources(scope);
-}
 /** A picker scope selects its source and default order together. */
 export function assetPickerQuery(
   deployment: AssetDeploymentScope,

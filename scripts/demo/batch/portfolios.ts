@@ -12,7 +12,7 @@ export const ORIGINAL_CREATOR = 2;
 
 /** An original slot in the curated vocabulary, so both kinds of portfolio lock the same pools. */
 function original(index: number, count: number): Basket {
-  const symbolOf = (slot: number) => demoPortfolio(slot, count, "").form.symbol;
+  const symbolOf = (slot: number) => demoPortfolio(slot, count).form.symbol;
   const planned = showcase.baskets.at(index)?.picks.map(([symbol, weight]) => ({ symbol, weight })) ??
     indexedSlot(index, count).form.picks.map(pick => {
       const stock = stocks.pools.find(pool => pool.address.toLowerCase() === pick.asset.toLowerCase());

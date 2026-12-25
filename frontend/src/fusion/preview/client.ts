@@ -8,7 +8,7 @@ import { isForkMetadataUri } from "../index/identity";
 import type { IndexCreateInput, IndexDeployment, IndexMarket, IndexQuote, IndexRoute } from "../index/types";
 import { activityKey, activityScope, upsertActivity } from "../live/activity";
 import { publishLaunchEvidence, type LaunchEvidence } from "../live/launchReceipt";
-import type { QuickBuyProgress } from "../live/quickBuy";
+import type { QuickBuyProgress } from "../live/types";
 import { validWeights } from "../live/strategyReview";
 import type { Address, BlockRef, TokenMeta } from "../live/types";
 import type { SpotRatio } from "../live/valuation";
