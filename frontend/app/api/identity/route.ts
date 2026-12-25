@@ -1,4 +1,4 @@
-import { serviceFetch, serviceOrigin } from "../../../src/fusion/catalog/service";
+import { serviceFetch } from "../../../src/fusion/catalog/service";
 import { parseIdentityOrigin } from "@fusion/catalog-contracts";
 import { loadApplicationDeployment } from "@/src/fusion/live/server/config";
 import { limitedJson, jsonResponse } from "@/src/fusion/live/server/http";
@@ -12,7 +12,7 @@ export async function POST(request: Request): Promise<Response> {
       const origin = process.env.PUBLIC_APP_ORIGIN;
       if (!origin || request.headers.get("origin") !== origin) return jsonResponse({ code: "INVALID_ORIGIN" }, 403);
       const body = await limitedJson(request, MAX_IDENTITY_BYTES);
-      const response = await serviceFetch(fetch, new URL("/api/v1/identity", serviceOrigin()), {
+      const response = await serviceFetch(fetch, "/api/v1/identity", {
         method: "POST",
         headers: { "content-type": "application/json", origin },
         body: JSON.stringify(body),

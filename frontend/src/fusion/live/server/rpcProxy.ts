@@ -1,4 +1,4 @@
-import { serviceFetch, serviceOrigin } from "../../catalog/service";
+import { serviceFetch } from "../../catalog/service";
 import { err, ok, type Result } from "@fusion/catalog-contracts";
 import { configuredRpc, loadApplicationDeployment } from "./config";
 import { limitedJson } from "./http";
@@ -34,13 +34,15 @@ function transportTimeout(error: unknown): boolean {
 }
 
 export async function forwardRpc(request: RpcRequest, client: AbortSignal): Promise<Result<unknown, UpstreamFailure>> {
-  let url: string;
+  // A split deployment reads through the gateway, the local app from its own fork.
+  let send: (options: RequestInit) => Promise<Response>;
   try {
     if (process.env.APP_ENV !== undefined) {
-      url = new URL("/api/v1/rpc", serviceOrigin()).href;
+      send = (options) => serviceFetch(fetch, "/api/v1/rpc", options);
     } else {
       await loadApplicationDeployment();
-      url = configuredRpc();
+      const url = new URL(configuredRpc());
+      send = (options) => fetch(url, options);
     }
   } catch {
     return err("RPC_UNAVAILABLE");
@@ -48,7 +50,7 @@ export async function forwardRpc(request: RpcRequest, client: AbortSignal): Prom
 
   const deadline = AbortSignal.timeout(timeoutMs());
   try {
-    const response = await serviceFetch(fetch, new URL(url), {
+    const response = await send({
       method: "POST",
       headers: { "content-type": "application/json" },
       body: request.body,

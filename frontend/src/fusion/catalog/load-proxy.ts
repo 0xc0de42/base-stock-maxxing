@@ -1,4 +1,5 @@
-import { serviceOrigin, serviceFetch } from "./service";
+import { frontendEnv, type FrontendEnvSource } from "../../config/env";
+import { serviceFetch } from "./service";
 import {
   decodeAssetLoadRequest,
   decodeAssetLoadHttpResponse,
@@ -37,6 +38,7 @@ export async function readJson(request: Request | Response, limit: number): Prom
 export function createAssetLoadProxy(
   fetcher: typeof fetch = fetch,
   endpoint: "/api/v1/load" | "/api/v1/assets/trending" = "/api/v1/load",
+  settings: FrontendEnvSource = frontendEnv,
 ) {
   return async (request: Request): Promise<Response> => {
     const respond = (body: unknown, status: number) =>
@@ -70,8 +72,7 @@ export function createAssetLoadProxy(
         503,
       );
     try {
-      const target = new URL(endpoint, serviceOrigin());
-      const upstream = await serviceFetch(fetcher, target, {
+      const options: RequestInit = {
         method: "POST",
         body: JSON.stringify(accepted),
         headers: { "content-type": "application/json", accept: "application/json" },
@@ -79,7 +80,8 @@ export function createAssetLoadProxy(
         credentials: "omit",
         cache: "no-store",
         signal: AbortSignal.any([request.signal, AbortSignal.timeout(45_000)]),
-      });
+      };
+      const upstream = await serviceFetch(fetcher, endpoint, options, settings);
       const wire = { status: upstream.status, body: await readJson(upstream, 8_000_000) };
       if ("version" in accepted) {
         const result = decodeAssetLoadHttpResponseV2(wire);

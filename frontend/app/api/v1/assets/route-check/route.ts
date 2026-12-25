@@ -1,4 +1,4 @@
-import { serviceOrigin, serviceFetch } from "../../../../../src/fusion/catalog/service";
+import { serviceFetch } from "../../../../../src/fusion/catalog/service";
 import { routeRequestSchema, routeStatusSchema, type RouteStatus } from "@fusion/catalog-contracts";
 import { readJson } from "../../../../../src/fusion/catalog/load-proxy";
 
@@ -15,8 +15,7 @@ export async function POST(request: Request) {
   const input = routeRequestSchema.safeParse(await readJson(request, 1024).catch(() => undefined));
   if (!input.success) return Response.json({ code: "INVALID_QUERY" }, { status: 400 });
   try {
-    const base = serviceOrigin();
-    const upstream = await serviceFetch(fetch, new URL("/api/v1/assets/route-check", base), {
+    const upstream = await serviceFetch(fetch, "/api/v1/assets/route-check", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(input.data),

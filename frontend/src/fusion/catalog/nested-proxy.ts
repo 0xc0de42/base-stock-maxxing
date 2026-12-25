@@ -1,4 +1,5 @@
-import { serviceOrigin, serviceFetch } from "./service";
+import { frontendEnv, type FrontendEnvSource } from "../../config/env";
+import { serviceFetch } from "./service";
 import {
   nestedActionSchema,
   nestedCatalogRequestSchema,
@@ -12,7 +13,12 @@ function reply(body: unknown, status: number) {
 }
 
 /** Allow only wallet-independent reads and typed V6 previews. Never forward browser credentials. */
-export async function proxyNested(request: Request, operation: string, fetcher: typeof fetch = fetch) {
+export async function proxyNested(
+  request: Request,
+  operation: string,
+  fetcher: typeof fetch = fetch,
+  settings: FrontendEnvSource = frontendEnv,
+) {
   const invalid = () => reply({ code: "INVALID_QUERY" }, 400);
   const unavailable = () => reply({ code: "UNAVAILABLE" }, 503);
   if (operation !== "simulate" && operation !== "catalog") return reply({ code: "NOT_FOUND" }, 404);
@@ -31,8 +37,7 @@ export async function proxyNested(request: Request, operation: string, fetcher: 
   const parsed = schema.safeParse(input);
   if (!parsed.success) return invalid();
   try {
-    const base = serviceOrigin();
-    const upstream = await serviceFetch(fetcher, new URL("/api/v1/nested/" + operation, base), {
+    const options: RequestInit = {
       method: "POST",
       body: JSON.stringify(parsed.data),
       headers: { "content-type": "application/json" },
@@ -40,7 +45,8 @@ export async function proxyNested(request: Request, operation: string, fetcher: 
       redirect: "error",
       cache: "no-store",
       signal: AbortSignal.any([request.signal, AbortSignal.timeout(45_000)]),
-    });
+    };
+    const upstream = await serviceFetch(fetcher, "/api/v1/nested/" + operation, options, settings);
     if (operation === "catalog" && upstream.status === 409) return reply({ code: "STALE_CURSOR" }, 409);
     if (!upstream.ok) return unavailable();
     const result = await readJson(upstream, 8_000_000);

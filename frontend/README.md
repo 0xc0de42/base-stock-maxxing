@@ -26,6 +26,7 @@ Set `BASE_RPC_URL` in root `.env` and restart. The server reads `frontend/config
 
 | Area | Implementation |
 | --- | --- |
+| Server settings, loaded once per process | `src/config/env.ts` |
 | Settings the browser may see | `src/config/publicEnv.ts` |
 | Live views | `src/fusion/StandaloneApp.tsx`, `FusionView.tsx`, `live/OriginalLaunchReview.tsx` |
 | Wallet session and signing | `src/fusion/live/wallet.ts` |

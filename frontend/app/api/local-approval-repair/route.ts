@@ -1,4 +1,4 @@
-import { serviceFetch, serviceOrigin } from "../../../src/fusion/catalog/service";
+import { serviceFetch } from "../../../src/fusion/catalog/service";
 import { baseFork } from "../../../../packages/fusion-read/src/baseFork";
 import { readFile } from "node:fs/promises";
 import { basename, isAbsolute, join } from "node:path";
@@ -38,7 +38,7 @@ export async function GET(request: Request): Promise<Response> {
       return new Response(null, { status: 403 });
     if (url.searchParams.size !== 1 || !isHexString(hash, 32)) return new Response(null, { status: 400 });
     try {
-      const target = new URL("/api/v1/approval-removal/" + hash, serviceOrigin());
+      const target = "/api/v1/approval-removal/" + hash;
       const response = await serviceFetch(fetch, target, { method: "GET", signal: AbortSignal.timeout(14000) });
       if (!response.ok) return new Response(null, { status: response.status === 404 ? 404 : 409 });
       const proof: unknown = await response.json();

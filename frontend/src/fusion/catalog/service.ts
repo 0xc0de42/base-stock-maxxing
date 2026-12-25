@@ -1,16 +1,24 @@
-import { splitFrontend } from "../../../../packages/fusion-read/src/splitConfig";
+import { frontendEnv, type FrontendEnvSource } from "../../config/env";
 import { decodeRuntime } from "../../../../packages/fusion-read/src/publicRuntime";
 
-export function serviceOrigin() {
-  return process.env.APP_ENV === undefined ? process.env.CATALOG_BACKEND_URL : process.env.BACKEND_URL;
-}
+const refused = () => Response.json({ code: "INVALID_SERVICE_CONFIG" }, { status: 503 });
 
-export async function serviceFetch(fetcher: typeof fetch, url: URL, options: RequestInit) {
-  if (process.env.APP_ENV === undefined) return fetcher(url, options);
-  const parsed = splitFrontend(process.env);
-  if (parsed.kind === "error" || parsed.value.BACKEND_URL !== url.origin || !url.pathname.startsWith("/api/v1/"))
-    return Response.json({ code: "INVALID_SERVICE_CONFIG" }, { status: 503 });
-  const config = parsed.value;
+/**
+ * Sends a request to the backend service: the catalog of the local app, or the gateway of a split deployment. The
+ * gateway gets the service token and never the browser's cookies. Refused settings answer 503, and nothing is sent.
+ */
+export async function serviceFetch(
+  fetcher: typeof fetch,
+  target: string | URL,
+  options: RequestInit,
+  settings: FrontendEnvSource = frontendEnv,
+): Promise<Response> {
+  const loaded = settings();
+  if (loaded.kind === "error") return refused();
+  const config = loaded.value;
+  if (config.APP_ENV === undefined) return fetcher(new URL(target, config.CATALOG_BACKEND_URL), options);
+  const url = new URL(target, config.BACKEND_URL);
+  if (url.origin !== config.BACKEND_URL || !url.pathname.startsWith("/api/v1/")) return refused();
   const token =
     config.APP_ENV === "dev" ? config.BACKEND_SERVICE_TOKEN : await (await import("@vercel/oidc")).getVercelOidcToken();
   const headers = new Headers(options.headers);
@@ -20,9 +28,7 @@ export async function serviceFetch(fetcher: typeof fetch, url: URL, options: Req
 }
 
 export async function remoteRuntime() {
-  const response = await serviceFetch(fetch, new URL("/api/v1/runtime", serviceOrigin()), {
-    signal: AbortSignal.timeout(25000),
-  });
+  const response = await serviceFetch(fetch, "/api/v1/runtime", { signal: AbortSignal.timeout(25000) });
   if (!response.ok) throw new Error("Runtime unavailable");
   const { readJson } = await import("./load-proxy.js");
   const result = decodeRuntime(await readJson(response, 1_000_000));

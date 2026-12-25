@@ -11,6 +11,7 @@
     "deployment-choice.test",
     "fee-mechanisms.test",
     "fork-observation.test",
+    "frontend-env.test",
     "index-basket-eligibility.test",
     "live-basket-eligibility.test",
     "live-basket-routes.test",
@@ -585,6 +586,48 @@
     {
       "file": "fork-observation.test",
       "name": "fork observation rejects stale, removed and noncanonical Discover evidence",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "frontend-env.test",
+      "name": "a refused server setting is named without its value",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "frontend-env.test",
+      "name": "any APP_ENV asks for a split deployment, which refuses the local app's settings",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "frontend-env.test",
+      "name": "refused settings answer 503 and send no service request",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "frontend-env.test",
+      "name": "the local app's service requests go to the catalog as they are",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "frontend-env.test",
+      "name": "the server loads its settings once and keeps them",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "frontend-env.test",
+      "name": "the server settings of the local app are typed and leave the publishing secret out",
       "nesting": 0,
       "skip": false,
       "todo": false

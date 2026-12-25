@@ -1,4 +1,4 @@
-import { serviceFetch, serviceOrigin } from "../../../../src/fusion/catalog/service";
+import { serviceFetch } from "../../../../src/fusion/catalog/service";
 import { readIdentity } from "@/src/fusion/index/server/identityStore";
 export const runtime = "nodejs";
 export async function GET(_request: Request, context: { params: Promise<{ hash: string }> }): Promise<Response> {
@@ -6,7 +6,7 @@ export async function GET(_request: Request, context: { params: Promise<{ hash: 
     const { hash } = await context.params;
     if (!/^[a-f0-9]{64}$/.test(hash)) return new Response(null, { status: 404 });
     try {
-      const response = await serviceFetch(fetch, new URL("/api/v1/identity/" + hash, serviceOrigin()), {
+      const response = await serviceFetch(fetch, "/api/v1/identity/" + hash, {
         signal: AbortSignal.any([_request.signal, AbortSignal.timeout(25000)]),
       });
       return new Response(response.ok ? response.body : null, {

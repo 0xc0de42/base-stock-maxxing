@@ -6,6 +6,7 @@ import { createAssetLoadService, SNAPSHOT_TTL_MS, SNAPSHOT_LIMIT } from "../../.
 import { createAssetLoadServiceV2 } from "../../../backend/src/assets/loadV2.js";
 import { createAssetLoadHandler } from "../../../backend/src/assets/http.js";
 import { backendSettings, basePin } from "../../helpers/backend-settings.mts";
+import { localSettings } from "../../helpers/frontend-settings.mts";
 import { silentLogger } from "../../helpers/log.mts";
 import { createCatalogServer } from "../../../backend/src/http/server.js";
 import { createAssetLoadProxy } from "../../../frontend/src/fusion/catalog/load-proxy.js";
@@ -77,10 +78,10 @@ test("native load POST and Next proxy preserve validation, body bounds and crede
     assert.equal((await fetch(url)).status, 405);
     assert.equal((await fetch(url, { method: "POST", body: " ".repeat(20_000) })).status, 400);
     assert.equal((await fetch(url, { method: "POST", body: "{" })).status, 400);
-    const proxy = createAssetLoadProxy(async (_url, init) => { assert.equal(init?.credentials, "omit"); assert.equal(new Headers(init?.headers).get("cookie"), null); return fetch(url, init); });
+    const proxy = createAssetLoadProxy(async (_url, init) => { assert.equal(init?.credentials, "omit"); assert.equal(new Headers(init?.headers).get("cookie"), null); return fetch(url, init); }, "/api/v1/load", localSettings);
     const response = await proxy(new Request("http://web/api/v1/load", { method: "POST", body: JSON.stringify({ kind: "initial", query }), headers: { cookie: "secret" } }));
     assert.equal(response.status, 200);
-    const invalidProxy = createAssetLoadProxy(async () => Response.json({ invalid: true }));
+    const invalidProxy = createAssetLoadProxy(async () => Response.json({ invalid: true }), "/api/v1/load", localSettings);
     assert.equal((await invalidProxy(new Request("http://web/api/v1/load", { method: "POST", body: JSON.stringify({ kind: "initial", query }) }))).status, 503);
   } finally { server.closeAllConnections(); await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())); }
 });
@@ -157,7 +158,7 @@ test("trending endpoint validates scope and isolates continuation from normal lo
     if (ordinary.status !== 200) assert.fail();
     assert.equal((await fetch(url, { method: "POST", body: JSON.stringify({ kind: "continue", snapshotId: ordinary.body.snapshotId, cursor: ordinary.body.pages[0]?.cursor }) })).status, 409);
     let targetPath = "";
-    const proxy = createAssetLoadProxy(async (target, init) => { targetPath = new URL(String(target)).pathname; return trending(new Request(url, init)); }, "/api/v1/assets/trending");
+    const proxy = createAssetLoadProxy(async (target, init) => { targetPath = new URL(String(target)).pathname; return trending(new Request(url, init)); }, "/api/v1/assets/trending", localSettings);
     assert.equal((await proxy(new Request(url, { method: "POST", body: JSON.stringify(request) }))).status, 200);
     assert.equal(targetPath, "/api/v1/assets/trending");
   } finally {

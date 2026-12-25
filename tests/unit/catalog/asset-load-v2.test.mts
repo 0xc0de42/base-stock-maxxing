@@ -15,6 +15,7 @@ import { decodeCandidate } from "../../../backend/src/catalog/providers.js";
 import { normalizeCatalog } from "../../../backend/src/assets/normalize.js";
 import { SNAPSHOT_TTL_MS } from "../../../backend/src/assets/load.js";
 import { backendSettings, basePin } from "../../helpers/backend-settings.mts";
+import { localSettings } from "../../helpers/frontend-settings.mts";
 import { recordedLog, silentLogger } from "../../helpers/log.mts";
 
 const scope = { chainId: 8453, deploymentId: "base" };
@@ -486,7 +487,7 @@ test("v2 lookup limits requested identities through the POST handler and same-or
     return ok({ ...records, launchHints: hints });
   };
   const handler = createAssetLoadHandler({ mode: "load", v1: createAssetLoadService(read), v2: createAssetLoadServiceV2(read, { logger: silentLogger }) });
-  const proxy = createAssetLoadProxy(async (url, init) => handler(new Request(url, init)));
+  const proxy = createAssetLoadProxy(async (url, init) => handler(new Request(url, init)), "/api/v1/load", localSettings);
   const send = (addresses: string[]) => proxy(new Request("http://example/api/v1/load", { method: "POST",
     body: JSON.stringify({ version: 2, kind: "lookup", scope, addresses }) }));
   const result = await send([address(3), address(1), address(4)]);
@@ -573,7 +574,7 @@ test("real Node listener and Next proxy preserve both versions, bounded continua
       assert.equal(init?.credentials, "omit");
       assert.equal(new Headers(init?.headers).has("cookie"), false);
       return fetch(new URL(new URL(String(target)).pathname, origin), init);
-    });
+    }, "/api/v1/load", localSettings);
     const send = (input: unknown) => proxy(new Request(`${origin}/api/v1/load`, {
       method: "POST", body: JSON.stringify(input), headers: { cookie: "private" },
     }));
@@ -603,7 +604,7 @@ test("real Node listener and Next proxy preserve both versions, bounded continua
       query: { ...query, filters: { ...query.filters, search: "Asset 250" } } })).json());
     if (searched.kind !== "ok" || searched.value.kind !== "query") assert.fail();
     assert.deepEqual(searched.value.snapshot.pages[0]?.rows.map(item => item.identity.address), [address(250)]);
-    const mismatchedProxy = createAssetLoadProxy(async () => Response.json(await (await send({ version: 2, kind: "query", query })).json()));
+    const mismatchedProxy = createAssetLoadProxy(async () => Response.json(await (await send({ version: 2, kind: "query", query })).json()), "/api/v1/load", localSettings);
     assert.equal((await mismatchedProxy(new Request(`${origin}/api/v1/load`, { method: "POST", body: JSON.stringify(bootstrap) }))).status, 503);
     time += SNAPSHOT_TTL_MS;
     assert.equal((await send(continuation)).status, 409);

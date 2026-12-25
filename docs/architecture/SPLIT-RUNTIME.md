@@ -20,6 +20,10 @@ The frontend has no mounts and calls gateway:8080 with a service credential. The
 
 GET /api/v1/runtime rechecks fork and deployment evidence. Its version 1 payload contains the pin, parsed manifest and a generation digest. A backend restart is required after a generation change. Identity documents live under /var/lib/fusion/metadata. POST /api/v1/identity requires the canonical origin. GET /api/v1/identity/{hash} verifies the stored digest. This fork-only service uses content addressing. External signed metadata publishing remains disabled.
 
+## Frontend settings
+
+`loadFrontendEnv` in [`frontend/src/config/env.ts`](../../frontend/src/config/env.ts) checks the settings of the Next.js server. Any `APP_ENV` selects the split deployment's settings, and without one the local app's apply. `frontendEnv` loads them on the first request to the backend service and keeps them, so a changed setting needs a restart. If a setting is missing or invalid, nothing is sent to the service and the request counts as answered with 503 `INVALID_SERVICE_CONFIG`.
+
 ## Gateway settings
 
 `loadGatewayEnv` in [`backend/src/config/env.ts`](../../backend/src/config/env.ts) reads the gateway's settings once at start. The shapes shared with the frontend come from [`splitConfig.ts`](../../packages/fusion-read/src/splitConfig.ts).

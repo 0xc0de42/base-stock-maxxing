@@ -1,9 +1,14 @@
-import { serviceOrigin, serviceFetch } from "./service";
+import { frontendEnv, type FrontendEnvSource } from "../../config/env";
+import { serviceFetch } from "./service";
 import { parseCatalogQuery } from "../../../../packages/catalog-domain/src/query";
 import { decodeCatalogResponse, none } from "@fusion/catalog-contracts";
 
 /** Server-only same-origin bridge. Never forward browser credentials to the backend. */
-export function createCatalogProxy(path: "/api/v1/assets" | "/api/v1/health", fetcher: typeof fetch = fetch) {
+export function createCatalogProxy(
+  path: "/api/v1/assets" | "/api/v1/health",
+  fetcher: typeof fetch = fetch,
+  settings: FrontendEnvSource = frontendEnv,
+) {
   return async (request: Request): Promise<Response> => {
     const query = parseCatalogQuery(new URL(request.url));
     if (path === "/api/v1/assets" && !query)
@@ -21,15 +26,14 @@ export function createCatalogProxy(path: "/api/v1/assets" | "/api/v1/health", fe
         { status: 503, headers: { "cache-control": "no-store" } },
       );
     try {
-      const target = new URL(path, serviceOrigin());
-      target.search = new URL(request.url).search;
-      const upstream = await serviceFetch(fetcher, target, {
+      const options: RequestInit = {
         headers: { accept: "application/json" },
         redirect: "error",
         credentials: "omit",
         cache: "no-store",
         signal: AbortSignal.any([request.signal, AbortSignal.timeout(45_000)]),
-      });
+      };
+      const upstream = await serviceFetch(fetcher, path + new URL(request.url).search, options, settings);
       const reader = upstream.body?.getReader();
       if (!reader) return unavailable();
       let length = 0;
