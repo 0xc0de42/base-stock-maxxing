@@ -7,19 +7,27 @@
     "asset-contracts.test",
     "asset-load-v2.test",
     "asset-load.test",
+    "backend-config.test",
     "backend.test",
     "basket-history.test",
+    "bootstrap.test",
+    "bounded-io.test",
     "catalog.test",
     "clanker-index.test",
     "client.test",
     "cstocks.test",
     "deadline.test",
+    "decode.test",
     "deployment-selection.test",
     "exhaustive.test",
     "fusion-images.test",
+    "gateway-config.test",
+    "identity-store.test",
     "index-start.test",
     "indexed-pages.test",
+    "launch-hints.test",
     "launch-pairs.test",
+    "logger.test",
     "native-aggregation.test",
     "nested-catalog.test",
     "nested-http.test",
@@ -34,7 +42,21 @@
   "cases": [
     {
       "file": "aggregation.test",
+      "name": "a deposit vault that can't be read or valued leaves the answer partial and logs why, once per pass",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "aggregation.test",
       "name": "a final wave interrupted mid-read gets a fresh deposit valuation budget",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "aggregation.test",
+      "name": "a fusion read that fails answers RPC_UNAVAILABLE and logs its cause",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -49,6 +71,13 @@
     {
       "file": "aggregation.test",
       "name": "a partial stock response keeps fresh fields, ages missing marks and expires old values in load V2",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "aggregation.test",
+      "name": "an exhausted valuation budget is not logged as a failure",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -335,6 +364,13 @@
     },
     {
       "file": "asset-load-v2.test",
+      "name": "v2 answers a collection that rejects as unavailable, logs its cause and reads it again next time",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "asset-load-v2.test",
       "name": "v2 binds empty snapshots and revision checks to their execution context",
       "nesting": 0,
       "skip": false,
@@ -551,8 +587,71 @@
       "todo": false
     },
     {
+      "file": "backend-config.test",
+      "name": "launch index and stock supply requests take their endpoint and timeout from the settings",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "backend-config.test",
+      "name": "the backend loader checks a split deployment before the RPC endpoint",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "backend-config.test",
+      "name": "the backend loader keeps its stable codes and names the setting without its value",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "backend-config.test",
+      "name": "the backend loader reports every indexing conflict as CLANKER_INDEX_FILE",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "backend-config.test",
+      "name": "the backend loader returns the settings that startup used to read from the raw environment",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "backend-config.test",
+      "name": "the backend prints one config.invalid line and exits 1 before it listens",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "backend-config.test",
+      "name": "the fork client takes its endpoint, timeout and batch limits from the settings",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "backend-config.test",
+      "name": "the frontend settings are checked against the publishing secret but leave it out",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
       "file": "backend.test",
       "name": "a failed provider continuation terminates an empty partial page",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "backend.test",
+      "name": "a provider read that can't be logged fails its own caller and doesn't hold up the next request",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -657,7 +756,28 @@
     },
     {
       "file": "backend.test",
+      "name": "simultaneous provider reads share one request, and a failed one is requested again",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "backend.test",
       "name": "USD supply valuation survives provider, handler, client and legacy minimum-cap filtering",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "basket-history.test",
+      "name": "a factory or basket log that doesn't decode makes the trade history invalid, not an exception",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "basket-history.test",
+      "name": "a history database or source that fails leaves the collection as it was and logs the cause",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -692,6 +812,13 @@
     },
     {
       "file": "basket-history.test",
+      "name": "reading the same block again scans no logs, keeps a known price and fills in a missing one",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "basket-history.test",
       "name": "restoring a fork with a clock behind its canonical event blocks cannot produce a quiet window",
       "nesting": 0,
       "skip": false,
@@ -700,6 +827,118 @@
     {
       "file": "basket-history.test",
       "name": "separate same-transaction fills, direct trading, unrelated emitters and cash reinvestment",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "bootstrap.test",
+      "name": "a defect during a signal's shutdown still exits 1, and the service stops once",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "bootstrap.test",
+      "name": "a gateway error with the headers already sent closes that connection, and the gateway keeps serving",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "bootstrap.test",
+      "name": "a port already in use is logged, the service stops and the process exits 1",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "bootstrap.test",
+      "name": "a signal exits 0 after the drain, and at the deadline when a request never ends",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "bootstrap.test",
+      "name": "a start that returns an unexpected error is logged by the error's name only and exits 1",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "bootstrap.test",
+      "name": "a start that throws is logged by the error's name only and exits 1",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "bootstrap.test",
+      "name": "an uncaught exception is logged, open requests finish, the service stops and the process exits 1",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "bootstrap.test",
+      "name": "an unhandled rejection is logged, open requests finish, the service stops and the process exits 1",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "bootstrap.test",
+      "name": "the gateway drains on SIGTERM: it refuses new connections, answers the open request and exits 0",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "bootstrap.test",
+      "name": "the gateway exits 1 with gateway.listen.failed when its service port is already in use",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "bootstrap.test",
+      "name": "when the index stop fails, its cause is logged and the process exits 1",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "bounded-io.test",
+      "name": "a bounded map evicts its oldest insertion only to admit a new key",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "bounded-io.test",
+      "name": "a bounded read accepts a body at its limit and stops reading past it",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "bounded-io.test",
+      "name": "a bounded read counts string chunks in bytes",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "bounded-io.test",
+      "name": "loads name launch tokens only through a lookup or a Clanker address search",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "bounded-io.test",
+      "name": "malformed JSON is absence, not an exception",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -777,6 +1016,20 @@
     {
       "file": "catalog.test",
       "name": "zero price and full uint256 supply round trip without loss",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "clanker-index.test",
+      "name": "a provider page keeps what its request threw, and an error status has no cause",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "clanker-index.test",
+      "name": "a storage failure carries its cause, also when SQLite has already rolled the write back",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1048,6 +1301,48 @@
       "todo": false
     },
     {
+      "file": "decode.test",
+      "name": "bytes that don't decode are absence, also when ethers reports them only as the value is read",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "decode.test",
+      "name": "the gateway forwards only a signed transaction for the local chain",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "deployment-selection.test",
+      "name": "a failed read of registered routes or of a block is a retry, and its cause is logged",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "deployment-selection.test",
+      "name": "a missing pin file has its own code, and a pin path that is a directory returns the unexpected error with its cause",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "deployment-selection.test",
+      "name": "a pin file that changes after start fails the health check, because the readers keep the pin from startup",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "deployment-selection.test",
+      "name": "a route check that can't read the chain is a retry without the cause, which is logged",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
       "file": "deployment-selection.test",
       "name": "both servers require explicit paths to load deployments.json and preserve the explicit default venue and native factories",
       "nesting": 0,
@@ -1084,7 +1379,21 @@
     },
     {
       "file": "deployment-selection.test",
+      "name": "route registration refuses a deployment or fork it can't verify with a code, and closes its RPC client",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "deployment-selection.test",
       "name": "standalone index selection ignores unrelated siblings and missing explicit files never fall back",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "deployment-selection.test",
+      "name": "the catalog reads the deployment that its settings name, whatever the environment says",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1119,6 +1428,13 @@
     },
     {
       "file": "fusion-images.test",
+      "name": "an identity that can't be read logs the file system's code, and a missing one logs nothing",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "fusion-images.test",
       "name": "configured local identities are bounded, origin-scoped and cached for sixty seconds",
       "nesting": 0,
       "skip": false,
@@ -1127,6 +1443,48 @@
     {
       "file": "fusion-images.test",
       "name": "missing, malformed and unsupported images retain meaningful absence",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "gateway-config.test",
+      "name": "the approval route answers 404 without an operator record and 409 for a malformed one",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "gateway-config.test",
+      "name": "the gateway loader names the refused setting without its value",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "gateway-config.test",
+      "name": "the gateway loader returns typed settings and leaves the approval record to its route",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "gateway-config.test",
+      "name": "the gateway prints one config.invalid line and exits 1 before it listens",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "identity-store.test",
+      "name": "a defect while publishing an identity isn't answered as an unavailable store",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "identity-store.test",
+      "name": "an identity that can't be published leaves no pending file, and the next attempt succeeds",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1162,6 +1520,13 @@
     {
       "file": "index-start.test",
       "name": "the index start block defaults to the earliest deployment and accepts only blocks from there through the pin",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "index-start.test",
+      "name": "the launch index scans through the pin it is given and refuses logs after it",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1223,6 +1588,27 @@
       "todo": false
     },
     {
+      "file": "launch-hints.test",
+      "name": "a launch is located only for the requested token on a V0 or V1 factory",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "launch-hints.test",
+      "name": "a launch lookup that can't be answered returns a typed error with its reason",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "launch-hints.test",
+      "name": "launch hints keep an answer until it is forgotten, and reject and retry a failed lookup",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
       "file": "launch-pairs.test",
       "name": "a file written before the pair column keeps its launches, and the backfill resumes after a restart",
       "nesting": 0,
@@ -1239,6 +1625,48 @@
     {
       "file": "launch-pairs.test",
       "name": "pair reads use the LP position on either side, reread v4 events and reject a foreign position",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "logger.test",
+      "name": "a closed log pipe does not stop the process",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "logger.test",
+      "name": "the logger leaves out events below its level",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "logger.test",
+      "name": "the logger leaves the RPC URL out of an ethers error",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "logger.test",
+      "name": "the logger prints an error's cause and never throws on an unusual value",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "logger.test",
+      "name": "the logger writes one JSON line per event, with warnings and errors on stderr",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "native-aggregation.test",
+      "name": "a native vault with a wrong binding is logged with its factory, and a failed read with its cause",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1322,6 +1750,13 @@
     },
     {
       "file": "nested-catalog.test",
+      "name": "a basket page logs why a basket's eligibility or the whole page couldn't be read",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "nested-catalog.test",
       "name": "draft counts repeated underlying legs independently and enforces leaf depth and weights",
       "nesting": 0,
       "skip": false,
@@ -1372,6 +1807,20 @@
     {
       "file": "nested-simulation.test",
       "name": "a mismatched head is rejected before any contract call",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "nested-simulation.test",
+      "name": "a redemption reads each contract at the pinned block and reports the proved quote",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "nested-simulation.test",
+      "name": "a simulated approval counts only when reads under its override confirm it",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1456,6 +1905,62 @@
     {
       "file": "registry.test",
       "name": "a previously blocked provider never delays the independent five-second registry refresh",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "registry.test",
+      "name": "a provider row that fails normalization is counted and logged once per read",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "registry.test",
+      "name": "a provider that rejects makes an exact lookup unavailable and logs its cause",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "registry.test",
+      "name": "a registration event that doesn't decode stops the scan before its window is saved, and a thrown cause is logged",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "registry.test",
+      "name": "a registration that can't be verified stays pending and logs one line per pass",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "registry.test",
+      "name": "a registry database that can't be read or written fails the scan and logs the cause",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "registry.test",
+      "name": "a source that rejects is unavailable, logs its cause and leaves the other sources alone",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "registry.test",
+      "name": "a warm registry read that rejects logs its cause and the job reschedules",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "registry.test",
+      "name": "an origin check that throws logs its cause and publishes nothing",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1602,6 +2107,13 @@
     },
     {
       "file": "route-sweep.test",
+      "name": "a defect during a sweep is reported with its cause, and the next sweep runs",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "route-sweep.test",
       "name": "a new block on every turn neither starves other launches nor discards a slow approved check",
       "nesting": 0,
       "skip": false,
@@ -1686,7 +2198,49 @@
     },
     {
       "file": "standalone-http.test",
+      "name": "a catalog error with the headers already sent closes the connection instead of adding an error body",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "standalone-http.test",
+      "name": "a launch index database that can't be opened or read is logged with its cause, without the file's path",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "standalone-http.test",
+      "name": "a load indexes the launch tokens it names before its handler runs, and hands the body on unchanged",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "standalone-http.test",
       "name": "an active index without a verifier reports disabled registration separately",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "standalone-http.test",
+      "name": "an unexpected error answers a generic 500 and logs its cause",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "standalone-http.test",
+      "name": "each index job logs the cause of a defect and runs again",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "standalone-http.test",
+      "name": "health, runtime and identity answer 503 while the fork is unverified, and a generic 500 when its check fails unexpectedly",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1708,6 +2262,13 @@
     {
       "file": "standalone-http.test",
       "name": "standalone HTTP serves health, validates query and preserves partial/error protocol",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "standalone-http.test",
+      "name": "the launch index is absent without its file and refuses a wrong setup with a code",
       "nesting": 0,
       "skip": false,
       "todo": false

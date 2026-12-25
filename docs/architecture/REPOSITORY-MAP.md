@@ -4,9 +4,14 @@
 
 | Location | Responsibility |
 | --- | --- |
-| `backend/src/main.ts` | Dedicated Node service lifecycle and shutdown |
-| `backend/src/startup.ts` | Configuration, deployment, and fork checks |
-| `backend/src/http.ts` | Service construction and HTTP dispatch |
+| `backend/src/main.ts` and `backend/src/gateway/main.ts` | Entry points of the catalog and the gateway. Each loads its settings and says how to build its service |
+| `backend/src/bootstrap.ts` | [Start, shutdown and crash policy](CATALOG-SERVER.md#start-shutdown-and-crash-policy) of both processes |
+| `backend/src/startup.ts` | Deployment and fork checks. They return the verified fork pin, which `main.ts` passes to the readers and the launch index |
+| `backend/src/config/env.ts` | Typed settings of both processes, loaded once at start: [catalog](FORK-RUNTIME.md#startup-configuration-by-owner) and [gateway](SPLIT-RUNTIME.md#gateway-settings). The entry points pass them down, and no other backend module reads the environment |
+| `backend/src/config/constants.ts` | Named fixed values that are not settings: chain ids, the gateway's ports, upstreams and shutdown limit, the Vercel issuer and audience, and external service addresses |
+| `backend/src/config/logger.ts` | [Structured logger](CATALOG-SERVER.md#logging) of both processes: one JSON line per event. `bootstrap.ts` creates it and passes it down |
+| `backend/src/decode.ts` | Decoding of untrusted text and bytes: JSON, ABI data and signed transactions that don't decode are absent (`Option`), never an exception |
+| `backend/src/http/` | Service construction, HTTP dispatch, per-route handlers and bounded body reads |
 | `backend/src/assets/` | Asset collection, normalization, loading, snapshots, registry, and history |
 | `backend/src/catalog/` | External catalog providers and catalog queries |
 | `backend/src/catalog/indexer/` | Blockchain event discovery and persistent indexing |
@@ -33,8 +38,8 @@ supports discovery and trading-route checks.
 
 Useful entry points, in reading order:
 
-1. [Service lifecycle](../../backend/src/main.ts)
-2. [HTTP dispatch](../../backend/src/http.ts)
+1. [Service construction](../../backend/src/main.ts) and [lifecycle](../../backend/src/bootstrap.ts)
+2. [HTTP dispatch](../../backend/src/http/server.ts)
 3. [Asset HTTP contract handling](../../backend/src/assets/http.ts)
 4. [Load v2 service](../../backend/src/assets/loadV2.ts)
 5. [Collection construction](../../backend/src/assets/configured.ts)

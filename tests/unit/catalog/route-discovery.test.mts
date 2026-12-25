@@ -12,6 +12,7 @@ import { BASE_POOL_MANAGER } from "../../../packages/fusion-read/src/spot.ts";
 import { POSITIONS } from "../../../packages/fusion-read/src/clankerRegistration.ts";
 import { testDouble } from "../../helpers/test-double.cts";
 import receipts from "./fixtures/clanker-logs.json" with { type: "json" };
+import { silentLogger } from "../../helpers/log.mts";
 
 const block = { number: 68_001_982, hash: toBeHex(42,32), timestamp: 123 };
 const launches = receipts.map(r => decodeClankerLaunch(r.log));
@@ -123,8 +124,11 @@ test("sale failures and zero net proceeds differ from RPC outages, post-fork ass
   for (const rpc of [v3Fixture({ fail: "sale" }).rpc, v3Fixture({ sale: 0n }).rpc, v3Fixture({ sale: 2n }).rpc]) {
     assert.deepEqual(await discoverRoute(rpc, legacy, block), err({status:"unavailable",reason:"SALE_FAILED"}));
   }
-  for (const fail of ["network", "upstream"] as const)
-    assert.deepEqual(await discoverRoute(v3Fixture({fail}).rpc, legacy, block), err({status:"retry",reason:"RPC_FAILURE"}));
+  for (const [fail, message] of [["network", "offline"], ["upstream", "missing revert data"]] as const) {
+    const result = await discoverRoute(v3Fixture({fail}).rpc, legacy, block);
+    assert(result.kind === "error" && result.error.status === "failed" && result.error.cause instanceof Error);
+    assert.equal(result.error.cause.message, message);
+  }
   assert.deepEqual(await discoverRoute(v3Fixture({replaced:true}).rpc, legacy, block), err({status:"retry",reason:"BLOCK_REPLACED"}));
   assert.deepEqual(await discoverRoute(v3Fixture().rpc, {...legacy,blockNumber:block.number+1}, block),
     err({status:"unavailable",reason:"NOT_ON_FORK"}));
@@ -188,10 +192,14 @@ test("probe failures remove a verified token from fork browse, search and lookup
   const scope = { deploymentId: "fixture", chainId: 8453 };
   let head = block;
   let rpc = v3Fixture().rpc;
-  const sweep = startRouteSweep(index.reader, {
+  const sweep = startRouteSweep(index.reader, { reads: {
     forkBlock: block.number, busy: () => false, registered: async () => ok(new Set<string>()), head: async () => ok(head), onChain: async () => ok(true),
-    probe: (entry, local) => discoverRoute(rpc, entry, local),
-  }, error => assert.fail(error.code));
+    probe: async (entry, local) => {
+      const found = await discoverRoute(rpc, entry, local);
+      if (found.kind === "ok") return found;
+      return err(found.error.status === "failed" ? { status: "retry", reason: "RPC_FAILURE" } : found.error);
+    },
+  }, onError: error => assert.fail(error.code) });
   t.after(async () => { await sweep.stop(); index.close(); });
   const service = createAssetLoadServiceV2(async () => ok({
     execution: { kind: "fork", chainId: 31337, sourceChainId: 8453, instanceId: "fixture",
@@ -199,7 +207,7 @@ test("probe failures remove a verified token from fork browse, search and lookup
     rows: [], dataRevision: "test", createdAtMs: 1,
     sources: [{ source: "clanker", status: "healthy", enumeration: "complete", refresh: "idle",
       fetchedAtMs: some(1), reason: none() }],
-  }), Date.now, undefined, { ...index.reader, eligibleRoutes: (_, hints) => sweep.current(hints) });
+  }), { logger: silentLogger, index: { ...index.reader, eligibleRoutes: (_, hints) => sweep.current(hints) } });
   const query = assetDestinationQuery(scope, "clanker");
   async function verify(expected: string[]) {
     for (const search of [token, "LIQ", "Liquidity Test", ""]) {

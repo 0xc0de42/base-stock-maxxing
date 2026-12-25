@@ -18,11 +18,19 @@ Legacy API routes, wallet flows, the read-only RPC proxy and metadata remain in 
 
 `npm run dev` supervises both processes; `npm run build` builds the backend bundle
 and Next; `npm run start` supervises both production processes. Backend-only commands
-are `dev:backend`, `build:backend`, `start:backend`, and `typecheck:backend`. Dependencies
+are `dev:backend`, `build:backend`, `start:backend`, `typecheck:backend`,
+`format:check:backend` (Prettier with `backend/.prettierrc.json`), and `lint:backend`
+(ESLint with `eslint.config.mjs`, which covers `backend/src` only). Dependencies
 are installed through the existing root setup, with no separate backend install.
 Set `CATALOG_PORT` and `CATALOG_HOST` explicitly as described in the [fork runtime guide](FORK-RUNTIME.md). Ports must differ from
 the frontend and fork ports. Standalone backend commands receive exported environment
-variables; the root workflow also loads the root `.env`.
+variables; the root workflow also loads the root `.env`. `main.ts` checks its settings with
+`loadBackendEnv` in `backend/src/config/env.ts` before it opens a file or contacts the fork.
+It passes the typed result to `createCatalogServer` and `startIndexedCatalog`, which hand it to
+the deployment loader, the fork readers, the stock supply read, the launch index's RPC client and
+route registration. `verifyRuntime` in `backend/src/startup.ts` then checks the pin file, the
+deployment files and the fork, and returns the verified pin. `main.ts` passes that pin to the same
+two functions. No module reads the pin file when it is imported.
 
 Compose adds a separate `backend` service sharing the existing Anvil network namespace.
 It reads the demo manifest and metadata from read-only mounts. The optional
@@ -32,14 +40,111 @@ that namespace. Rebuild/recreate backend and frontend without replacing Anvil or
 rerunning bootstrap/populate to retain the current seeded state. The backend can be
 restarted independently, though its process-local cursors become stale.
 
-`GET /api/v1/health` rechecks the local fork and reports catalog protocol version 1. Failed preflight returns HTTP 503. With indexing enabled, `clankerIndex` reports local
+`GET /api/v1/health` rechecks the local fork and reports catalog protocol version 1. Failed preflight returns HTTP 503.
+An error that no check has a code for is `UNEXPECTED` with its `cause` in `verifyRuntime`'s result. Health, runtime and
+identity then log that cause as `catalog.http.unexpected` and return the generic 500.
+With indexing enabled, `clankerIndex` reports local
 [coverage and gaps](CLANKER-INDEX.md#canonical-coverage) or an index error.
 Readiness alone cannot establish full coverage. Next proxies this response. Both endpoints
 disable downstream HTTP caches. Unsupported methods return 405; unknown backend
 paths return 404. Unexpected defects are logged at the Node request boundary and
 return a generic 500; expected provider/input failures retain the shared contract.
-On termination, the server stops accepting requests and closes remaining connections
-after five seconds. Root supervision terminates the sibling process if either exits.
+Root supervision terminates the sibling process if either exits.
+
+## Start, shutdown and crash policy
+
+Both backend processes start through `bootstrap` in `backend/src/bootstrap.ts`. It takes the loaded settings, creates
+the logger, installs the process handlers and starts the service. Each entry point says how to build its service.
+
+| What happens | Log event | Result |
+| --- | --- | --- |
+| A setting is missing or invalid | `config.invalid` | Exit 1 before listening |
+| A startup check fails | `catalog.start.failed` | Exit 1 before listening |
+| A port can't be opened | `catalog.listen.failed` or `gateway.listen.failed` | Shutdown, then exit 1 |
+| A catalog request fails unexpectedly | `catalog.http.unexpected` | That request answers 500 and the server keeps running |
+| A gateway request fails unexpectedly | `gateway.upstream` | That request answers 502 and the gateway keeps running |
+| An unhandled rejection or uncaught exception | `process.fatal`, with its `source` and `error` | Shutdown, then exit 1 |
+| SIGTERM or SIGINT | None | Shutdown, then exit 0 |
+| The launch index fails to stop | `catalog.shutdown.failed` | Exit 1 |
+
+`catalog.start.failed` has the `code` of the check that failed. If a start fails in another way, such as an RPC
+connection lost halfway or a configured path that is a directory, the line has only the error's `name`.
+The launch index and route registration check their own setup after `verifyRuntime`, and add these codes:
+
+| Code | What is wrong |
+| --- | --- |
+| `INDEX_OPEN_FAILED` | The launch index's database can't be opened. `catalog.index.open.failed`, on the line before, has the `error` |
+| `ROUTE_RPC_NOT_LOCAL` | Route registration is on, but `RPC_URL` isn't `http://127.0.0.1` with a port |
+| `ROUTE_RPC_NOT_STRATEGY` | The deployment is a strategy vault, but `RPC_URL` isn't the isolated strategy fork |
+| `ROUTE_DEPLOYMENT_UNSUPPORTED` | The deployment isn't a Clanker vault with route policy version 1 |
+| `ROUTE_FORK_MISMATCH` | The RPC isn't an Anvil fork of Base at the verified pin |
+| `ROUTE_DEPLOYMENT_BLOCK_MISSING` | The fork doesn't have the deployment's block |
+| `ROUTE_DEPLOYMENT_UNVERIFIED` | The contracts on the fork couldn't be checked, or don't match the deployment file |
+
+If a request fails after its response headers were sent, the server closes that connection instead of answering 500
+or 502, so the client sees a broken response rather than a complete one.
+
+An unhandled rejection or uncaught exception is a defect, and the process can't trust its state after one. On stage,
+Compose starts it again (`restart: unless-stopped` in `deploy/compose.stage.yaml`). The other launchers don't.
+
+A shutdown runs once, whatever asks for it first. It stops accepting connections, waits for the open requests, then
+stops the launch index and closes its database. `CATALOG_SHUTDOWN_TIMEOUT_MS` limits all of this for the catalog.
+The gateway's limit is fixed at 50 seconds (`GATEWAY_SHUTDOWN_TIMEOUT_MS` in `config/constants.ts`). At the limit
+the process exits without waiting further. A second signal of the same kind ends it at once.
+
+## Logging
+
+Both backend processes log through `createLogger` in `backend/src/config/logger.ts`. `bootstrap.ts`
+creates it and passes it down; no other backend module writes to `console`. Each event is one JSON line with `time`,
+`level`, `event` and the event's own fields, such as `code`. An `error` field holds the error's `name`,
+`message` and `stack`. For an ethers error it holds the short message, because the full one repeats the request with
+the RPC URL. Warnings and errors go to stderr, the rest to stdout. `LOG_LEVEL` is `debug`, `info`
+(the default), `warn` or `error`. Never put a secret or a setting's value in a field.
+
+Search by `event`. The catalog uses `config.invalid`, `identity.io`, `Fusion history RPC unavailable`,
+`Fusion valuation failed` and the `catalog.*` names, for example `catalog.start.failed` and
+`catalog.index.retry`. The gateway uses `config.invalid` and the `gateway.*` names, for example
+`gateway.upstream` and `gateway.oidc.reject`. Both log a defect as `process.fatal`.
+`catalog.provider.http` appears only at `debug`.
+
+A failed read inside the asset collection doesn't fail the request. The answer leaves out what couldn't be read, and
+the cause is logged:
+
+| Log event | What failed | Result |
+| --- | --- | --- |
+| `catalog.origin.failed` | The check that the RPC still serves the same fork | Every source is unavailable until a check passes |
+| `catalog.validation.failed` | The check that cached rows belong to canonical blocks | The rows count as not verified |
+| `catalog.approved.failed` | The read of approved Clanker assets | Those assets are left out |
+| `catalog.fusion.failed` | The read of a factory's registry or indexes | The Fusion source is stale or unavailable. If only an earlier factory failed, its indexes are left out |
+| `catalog.fusion.partial` | One or more index reads or prices in a valuation, with a `count` and the first `vault` and error | An index that can't be read is left out. One without a quantity or price has a partial value |
+| `catalog.history.failed` | The read of an index's trades and past values, from the RPC or the history database | The indexes have no history, volume or returns in this answer |
+| `catalog.image.failed` (`debug`) | The read of an index's image | The index has no image |
+| `identity.io` | The read of a local identity file for an index's image, with the file system's `code`. A missing file isn't logged | The index has no image |
+| `catalog.identity.unverified` | One or more registered indexes, with a `count` and the first error | They stay pending until a later read |
+| `catalog.rows.invalid` | One or more provider rows, with a `count` and the first error | They are left out, and the source reports invalid data |
+| `catalog.source.failed` | A source, through a defect | That source is unavailable |
+| `catalog.collection.failed` | The whole read for a version 2 load request, through a defect | Every requested source is unavailable |
+| `catalog.registry.warm.failed` | The background registry read, through a defect | The next read stays scheduled |
+
+Pricing a Clanker V0 or V1 constituent asks Clanker's public index for its launch transaction. If that request fails,
+the constituent has no price, and its error in `catalog.fusion.partial` reads `Launch locator failed:` with a code:
+`REQUEST_FAILED`, `HTTP_ERROR`, `BODY_TOO_LARGE` or `INVALID_RESPONSE`.
+
+The nested basket catalog logs its own reads:
+
+| Log event | What failed | Result |
+| --- | --- | --- |
+| `catalog.admission.partial` | One or more eligibility checks for the picker, with a `count` and the first `vault` and error | Those baskets are `unknown` and the page is partial |
+| `catalog.nested.failed` | The page, with its `kind` | The request answers 503 `UNAVAILABLE` |
+
+The launch index's background jobs log `catalog.index.retry` with a `code` and the job as `source`: `history`,
+`approved`, `pairs`, `priority` or `routes`. The code `UNEXPECTED` is a defect in that job, and `STORAGE` is a failure
+of the index's database. Both lines also have the `error`, and so does `RPC_FAILURE` when the launch provider's request
+threw. The job runs again later. The same code from the same job is logged at most once a minute.
+
+`catalog.route.read.failed` has the `error` of a failed route read and its name as `read`. After `registered`,
+already registered routes aren't checked first. After `onChain`, the saved route checks aren't used in this run.
+After `probe`, the launch's route couldn't be checked: a request answers `retry`, and the background job tries again.
 
 ## Read-only POST /api/rpc
 
@@ -234,7 +339,7 @@ default. This provider-body policy is separate from the ten-second application
 snapshot policy. Retry-After seconds/dates become absolute retry timestamps and
 pause that source until the advertised time. There are no automatic retries of
 failed network requests; the maximum four-page matching scan is pagination, not
-retry. Transport logs record source, outcome, cache/coalescing state, latency and
+retry. Transport logs (`catalog.provider.http`, at `debug`) record source, outcome, cache/coalescing state, latency and
 age without request search terms or payloads.
 
 Clanker identity validation reuses the existing Base deployment/type checks.

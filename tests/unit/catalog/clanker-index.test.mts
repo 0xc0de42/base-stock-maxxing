@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { toBeHex } from "ethers";
 import { err, none, ok, some } from "@fusion/catalog-contracts";
@@ -9,7 +10,10 @@ import { decodeClankerLaunch, openClankerIndex, type IndexResult } from "../../.
 import { deployments, earliestDeploymentBlock } from "../../../backend/src/catalog/indexer/events.ts";
 import { baseRpc } from "../../../backend/src/catalog/indexer/rpc.ts";
 import { createClankerScanner } from "../../../backend/src/catalog/indexer/worker.ts";
+import { backendSettings, basePin } from "../../helpers/backend-settings.mts";
 import receipts from "./fixtures/clanker-logs.json" with { type: "json" };
+
+const settings = backendSettings({ RPC_URL: "http://127.0.0.1:1" });
 
 function success<T>(result: IndexResult<T>): T {
   assert.equal(result.kind, "ok", JSON.stringify(result));
@@ -93,6 +97,34 @@ test("SQLite preserves explicit gaps and retry counts across restart, commits at
   } finally { rmSync(dir, { force: true, recursive: true }); }
 });
 
+test("a storage failure carries its cause, also when SQLite has already rolled the write back", () => {
+  const dir = mkdtempSync(join(tmpdir(), "clanker-index-"));
+  function cause(result: IndexResult<unknown>): string {
+    assert(result.kind === "error" && result.error.code === "STORAGE" && result.error.cause instanceof Error);
+    return result.error.cause.message;
+  }
+  try {
+    const path = join(dir, "catalog.sqlite");
+    const index = success(openClankerIndex(path, earliestDeploymentBlock));
+    const passes = index.routePasses("deployment");
+    success(index.record([token]));
+    const db = new DatabaseSync(path);
+    try {
+      db.exec("CREATE TRIGGER full BEFORE INSERT ON launches BEGIN SELECT RAISE(ROLLBACK, 'disk full'); END");
+      assert.equal(cause(index.record([{ ...token, logIndex: token.logIndex + 1 }])), "disk full");
+      assert.equal(success(index.reader.status()).total, 1);
+      db.exec("DROP TRIGGER full; UPDATE launches SET version='v9'; DROP TABLE routePasses");
+    } finally { db.close(); }
+    success(index.record([{ ...token, token: toBeHex(2, 20), logIndex: token.logIndex + 1 }]));
+    assert.match(cause(index.reader.lookup(success(index.reader.status()).revision, [token.token])), /unknown factory: v9/);
+    assert.match(cause(passes.all()), /no such table/);
+    success(index.close());
+    assert.match(cause(index.reader.status()), /finalized|not open/);
+    writeFileSync(path, "not a database ".repeat(100));
+    assert.equal(cause(openClankerIndex(path, earliestDeploymentBlock)), "file is not a database");
+  } finally { rmSync(dir, { force: true, recursive: true }); }
+});
+
 test("Indexed search handles literal substrings, aliases and revision-pinned navigation across 100,000 identities", () => {
   const index = success(openClankerIndex(":memory:", earliestDeploymentBlock));
   try {
@@ -131,7 +163,7 @@ test("Worker learns the Base RPC cap, keeps a gap during an outage, and rewinds 
   const requests: number[] = [];
   const height = Number(log.blockNumber);
   const index = success(openClankerIndex(":memory:", earliestDeploymentBlock));
-  const rpc = baseRpc("https://unused.invalid", async (_input,init) => {
+  const rpc = baseRpc(settings, basePin, async (_input,init) => {
     const request = JSON.parse(String(init?.body));
     const reply = (result: unknown) => Response.json({ jsonrpc: "2.0",id:request.id,result });
     if (request.method === "eth_chainId") return reply("0x7a69");
@@ -170,7 +202,7 @@ test("Worker learns the Base RPC cap, keeps a gap during an outage, and rewinds 
 });
 
 test("Base RPC rejects noncanonical receipts, wrong chains, and inconclusive block reconciliation", async () => {
-  const rpc = baseRpc("https://unused.invalid",async (_input,init) => {
+  const rpc = baseRpc(settings,basePin,async (_input,init) => {
     const request = JSON.parse(String(init?.body));
     const result = request.method === "eth_chainId" ? "0x2105" :
       request.method === "eth_getBlockReceipts" ? [] :
@@ -203,7 +235,7 @@ test("exact discovery shares in-flight hints, ignores unrelated records, respect
   const { priorityLaunches } = await import("../../../backend/src/catalog/priorityLaunches.ts");
   const index = success(openClankerIndex(":memory:", earliestDeploymentBlock));
   let calls = 0;
-  const hints = priorityLaunches(index, "unused", async url => {
+  const hints = priorityLaunches(index, baseRpc(settings, basePin), async url => {
     calls++;
     assert.equal(new URL(String(url)).searchParams.get("q"), token.token.toLowerCase());
     if (calls === 1) return Response.json({ data: [{ chain_id: 8453, contract_address: toBeHex(7,20),
@@ -220,4 +252,21 @@ test("exact discovery shares in-flight hints, ignores unrelated records, respect
     assert.deepEqual(await hints.exact(token.token), ok(some(token)));
     assert.equal(calls, 2);
   } finally { await hints.drain(); success(index.close()); }
+});
+
+test("a provider page keeps what its request threw, and an error status has no cause", async () => {
+  const { priorityLaunches } = await import("../../../backend/src/catalog/priorityLaunches.ts");
+  const index = success(openClankerIndex(":memory:", earliestDeploymentBlock));
+  const cause = new TypeError("fetch failed");
+  let offline = true;
+  const hints = priorityLaunches(index, baseRpc(settings, basePin), async () => {
+    if (offline) throw cause;
+    return new Response(null, { status: 500 });
+  });
+  try {
+    const failed = await hints.ingest({ kind: "recent", cursor: none() });
+    assert.deepEqual(failed, err({ code: "RPC_FAILURE", cause }));
+    offline = false;
+    assert.deepEqual(await hints.ingest({ kind: "recent", cursor: none() }), err({ code: "RPC_FAILURE" }));
+  } finally { success(index.close()); }
 });

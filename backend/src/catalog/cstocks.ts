@@ -3,16 +3,27 @@ import { selectCStocks } from "./cstockPools";
 import snapshot from "./cstocks.json";
 import { cStockManifestSchema, issuedAtSnapshot, type CStock } from "./cstockManifest";
 import type { Candidate, ProviderPage } from "./providers";
+import { BASE_CHAIN_ID } from "../config/constants";
 
 const missing = { status: "unavailable", reason: "not-reported" } as const;
 
 /** Map the issuer snapshot to discovery only. First mint and deployment are different events. */
 function candidate(token: CStock): Candidate {
   const row: CatalogRow = {
-    identity: { chainId: 8453, address: token.address }, execution: { kind: "source-chain" },
-    name: token.name, symbol: token.symbol, logoUrl: token.iconUrl ? some(token.iconUrl) : none(),
-    provenance: ["stocks"], creator: none(), launchedAtMs: none(), reportedChanges: [],
-    price: missing, supply: missing, supplyValueUsd: missing, volume: missing, change: missing,
+    identity: { chainId: BASE_CHAIN_ID, address: token.address },
+    execution: { kind: "source-chain" },
+    name: token.name,
+    symbol: token.symbol,
+    logoUrl: token.iconUrl ? some(token.iconUrl) : none(),
+    provenance: ["stocks"],
+    creator: none(),
+    launchedAtMs: none(),
+    reportedChanges: [],
+    price: missing,
+    supply: missing,
+    supplyValueUsd: missing,
+    volume: missing,
+    change: missing,
   };
   return { row, launchedAtMs: row.launchedAtMs };
 }

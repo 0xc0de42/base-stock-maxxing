@@ -1,12 +1,11 @@
 import { timingSafeEqual } from "node:crypto";
 import { createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey } from "jose";
-import type { SplitGateway } from "../../../packages/fusion-read/src/splitConfig";
+import { VERCEL_OIDC_AUDIENCE, VERCEL_OIDC_ISSUER } from "../config/constants";
+import type { GatewayEnv } from "../config/env";
+import type { Logger } from "../config/logger";
 
-const issuer = "https://oidc.vercel.com/gil7788s-projects";
-const audience = "https://vercel.com/gil7788s-projects";
-
-export function serviceAuth(config: SplitGateway, keys?: JWTVerifyGetKey) {
-  const jwks = keys ?? createRemoteJWKSet(new URL(issuer + "/.well-known/jwks"));
+export function serviceAuth(config: GatewayEnv, logger: Logger, keys?: JWTVerifyGetKey) {
+  const jwks = keys ?? createRemoteJWKSet(new URL(VERCEL_OIDC_ISSUER + "/.well-known/jwks"));
   return async (header: string | undefined): Promise<boolean> => {
     if (!header?.startsWith("Bearer ")) return false;
     const token = header.slice(7);
@@ -17,8 +16,8 @@ export function serviceAuth(config: SplitGateway, keys?: JWTVerifyGetKey) {
     }
     try {
       const { payload } = await jwtVerify(token, jwks, {
-        issuer,
-        audience,
+        issuer: VERCEL_OIDC_ISSUER,
+        audience: VERCEL_OIDC_AUDIENCE,
         algorithms: ["RS256"],
         requiredClaims: ["exp", "iat", "sub"],
       });
@@ -30,8 +29,9 @@ export function serviceAuth(config: SplitGateway, keys?: JWTVerifyGetKey) {
         config.STAGE_DEPLOYMENT_IDS.includes(payload.deployment_id)
       );
     } catch (error) {
+      // defect: a refused token and a failed key request both reject with an Error
       if (!(error instanceof Error)) throw error;
-      console.warn("gateway.oidc.reject", error.name);
+      logger.warn("gateway.oidc.reject", { name: error.name });
       return false;
     }
   };

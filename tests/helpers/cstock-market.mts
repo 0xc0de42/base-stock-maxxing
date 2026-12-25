@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { Interface, toBeHex, toQuantity } from "ethers";
+import { backendSettings } from "./backend-settings.mts";
 
 export const markets: { usdc: string; pools: {symbol: string; pool: string; address: string}[] } =
   JSON.parse(readFileSync(new URL("../../backend/src/catalog/cstockPools.json", import.meta.url), "utf8"));
@@ -23,7 +24,7 @@ export function stockFixture(now = Date.now) {
       assert.equal(url.href, "https://api.dexscreener.com/latest/dex/pairs/base/" + markets.pools.map(p => p.pool).join(","));
       return Response.json({ pairs: [...pairs].reverse() });
     }
-    assert.equal(url.origin, process.env.RPC_URL?.replace(/\/$/,""));
+    assert.equal(url.href, new URL(backendSettings().RPC_URL).href);
     const { method, params } = JSON.parse(String(init?.body));
     requests.push(method);
     const result = (value: unknown) => Response.json({ id: 1, jsonrpc: "2.0", result: value });

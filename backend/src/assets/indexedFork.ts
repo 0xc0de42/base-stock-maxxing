@@ -1,21 +1,28 @@
 import { hashSchema } from "@fusion/catalog-contracts";
 import type { JsonRpcProvider } from "ethers";
 import { z } from "zod";
-import { baseFork } from "../../../packages/fusion-read/src/baseFork";
+import type { BasePin } from "../../../packages/fusion-read/src/baseFork";
+import { ANVIL_CHAIN_ID, STRATEGY_RPC } from "../config/constants";
+import type { BackendEnv } from "../config/env";
 
-// The Base snapshot predates the local vault deployment. Its hash and number
-// remain constant through restarts of the same checkpoint.
-const fork = baseFork();
-export const indexedFork = { number: fork.blockNumber, hash: fork.blockHash };
-export const indexedForkBlock = { number: String(indexedFork.number), hash: indexedFork.hash };
-
-export const strategyRpc = "http://127.0.0.1:18546";
-export function isStrategyEndpoint(endpoint: string | undefined, env: NodeJS.ProcessEnv): boolean {
-  const preset = env.DEMO_INDEXED_PRESET === "1" && env.FUSION_BASE_FORK_FILE === "/demo/fork.json";
-  return endpoint === strategyRpc || endpoint === strategyRpc + "/" ||
-    (preset && !!endpoint && /^http:\/\/127\.0\.0\.1:[0-9]+\/?$/.test(endpoint));
+/** The pin as a block reference. The Base snapshot predates the local vault deployment. Its hash and number
+ * remain constant through restarts of the same checkpoint. */
+export function pinnedBlock(pin: BasePin): { number: string; hash: string } {
+  return { number: String(pin.blockNumber), hash: pin.blockHash };
 }
-const metadata = z.object({ chainId: z.literal(31337), instanceId: hashSchema });
+
+export function isStrategyEndpoint(
+  endpoint: string,
+  config: Pick<BackendEnv, "DEMO_INDEXED_PRESET" | "FUSION_BASE_FORK_FILE">,
+): boolean {
+  const preset = config.DEMO_INDEXED_PRESET === "1" && config.FUSION_BASE_FORK_FILE === "/demo/fork.json";
+  return (
+    endpoint === STRATEGY_RPC ||
+    endpoint === STRATEGY_RPC + "/" ||
+    (preset && /^http:\/\/127\.0\.0\.1:[0-9]+\/?$/.test(endpoint))
+  );
+}
+const metadata = z.object({ chainId: z.literal(ANVIL_CHAIN_ID), instanceId: hashSchema });
 export async function matchesStrategyInstance(provider: JsonRpcProvider, instance?: string): Promise<boolean> {
   if (instance === undefined) return true;
   const response: unknown = await provider.send("anvil_metadata", []);

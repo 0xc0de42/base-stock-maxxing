@@ -10,8 +10,10 @@ import { normalizeCatalog, decimal, mergeAssets } from "../../../backend/src/ass
 import { projectFusion, sumBacking } from "../../../backend/src/assets/fusion.ts";
 import { decodeDepositDeployment } from "../../../backend/src/assets/deployment.ts";
 import { approvedVaultClankerAssets } from "../../../backend/src/assets/approvedVaultAssets.ts";
-import { indexedForkBlock } from "../../../backend/src/assets/indexedFork.ts";
+import { pinnedBlock } from "../../../backend/src/assets/indexedFork.ts";
 import { StrategyWiringError, verifyStrategyWiring } from "../../../packages/fusion-read/src/strategyWiring.ts";
+import { basePin } from "../../helpers/backend-settings.mts";
+import { recordedLog, silentLogger } from "../../helpers/log.mts";
 import { strategyFixture } from "./fixtures/strategy.mts";
 const address = "0x1111111111111111111111111111111111111111";
 const block = { number: 25, hash: `0x${"ab".repeat(32)}`, timestamp: 100 };
@@ -51,9 +53,9 @@ test("approved Clanker identities remain selectable when the provider fails with
   const collection = createAssetCollection([{
     ...scope, execution, fusion: async () => ok({ rows: [], execution, enumeration: "complete", fetchedAtMs: 100_000 }),
     approvedClanker: async requested => !requested || requested === address ? [approved] : [],
-  }], async source => err({ source, code: "SOURCE_UNAVAILABLE", retryAtMs: none() }), () => 100_000);
+  }], async source => err({ source, code: "SOURCE_UNAVAILABLE", retryAtMs: none() }), { logger: silentLogger, now: () => 100_000 });
   for (const requested of [undefined, [address]]) {
-    const result = await collection(scope, ["clanker"], requested);
+    const result = await collection({ scope, sources: ["clanker"], addresses: requested });
     assert.equal(result.kind, "ok");
     assert.deepEqual(result.value.rows.map(row => row.metadata.symbol), ["APPROVED"]);
     assert.equal(result.value.rows[0].valuation.primary.status, "unavailable");
@@ -61,7 +63,7 @@ test("approved Clanker identities remain selectable when the provider fails with
     assert.equal(result.value.sources[0].enumeration, "partial");
     assert.deepEqual(result.value.clankerRanking, []);
   }
-  const stocks = await collection(scope, ["stocks"]);
+  const stocks = await collection({ scope, sources: ["stocks"] });
   assert.equal(stocks.kind, "error");
 });
 function stockRow(fetchedAtMs: number): CatalogRow {
@@ -112,8 +114,8 @@ test("a partial stock response keeps fresh fields, ages missing marks and expire
     return ok({ rows: [{ row, launchedAtMs: none() }], next: none(), fetchedAtMs: time,
       ...(time > start && { warning: { source, code: "SOURCE_RATE_LIMITED" as const, retryAtMs: none<number>() } }) });
   };
-  const collection = createAssetCollection([{ ...scope, execution, fusion: async () => err({ code: "RPC_UNAVAILABLE" }) }], read, () => time);
-  const service = createAssetLoadServiceV2(collection, () => time);
+  const collection = createAssetCollection([{ ...scope, execution, fusion: async () => err({ code: "RPC_UNAVAILABLE" }) }], read, { logger: silentLogger, now: () => time });
+  const service = createAssetLoadServiceV2(collection, { logger: silentLogger, now: () => time });
   const load = async () => {
     const result = decodeAssetLoadHttpResponseV2(await service({ version: 2, kind: "query", query: assetDestinationQuery(scope, "stocks") }));
     assert.equal(result.kind, "ok");
@@ -144,22 +146,22 @@ test("registry identity keeps NAV and USD alternative from duplicate provider", 
 test("collection coalesces views and preserves observations through cache; healthy source survives outage", async () => {
   let calls = 0, time = 100_000;
   const read: ProviderRead = async source => { calls++; return source === "clanker" ? ok({ rows: [launchCandidate(1)], next: none(), fetchedAtMs: 99_000 }) : err({ source, code: "SOURCE_UNAVAILABLE", retryAtMs: none() }); };
-  const collection = createAssetCollection([{ ...scope, execution, fusion: async () => ok({ rows: [fusion([10n])], execution, enumeration: "complete", fetchedAtMs: 98_000 }) }], read, () => time);
-  const [a, b] = await Promise.all([collection(scope), collection(scope)]);
+  const collection = createAssetCollection([{ ...scope, execution, fusion: async () => ok({ rows: [fusion([10n])], execution, enumeration: "complete", fetchedAtMs: 98_000 }) }], read, { logger: silentLogger, now: () => time });
+  const [a, b] = await Promise.all([collection({ scope }), collection({ scope })]);
   assert.deepEqual(a, b); assert.equal(calls, 2); assert.equal(a.kind, "ok");
   if (a.kind === "ok") { assert.equal(a.value.rows.length, 1); assert.equal(a.value.sources.find(s => s.source === "stocks")?.status, "unavailable"); }
-  time += 100; assert.deepEqual(await collection(scope), a); assert.equal(calls, 2);
-  assert.deepEqual(await collection({ ...scope, deploymentId: "unknown" }), err({ code: "UNSUPPORTED_DEPLOYMENT" }));
+  time += 100; assert.deepEqual(await collection({ scope }), a); assert.equal(calls, 2);
+  assert.deepEqual(await collection({ scope: { ...scope, deploymentId: "unknown" } }), err({ code: "UNSUPPORTED_DEPLOYMENT" }));
 });
 test("invalid deployment manifests are typed failures", () => {
-  assert.deepEqual(decodeDepositDeployment({ chainId: 31337 }), err({ code: "DEPLOYMENT_INVALID" }));
+  assert.deepEqual(decodeDepositDeployment({ chainId: 31337 }, basePin), err({ code: "DEPLOYMENT_INVALID" }));
   const feeVault = (id: number) => ({ ...manifest, executionVersion: 5, issuanceModel: "clanker-vault",
     contracts: { ...manifest.contracts, factory: toBeHex(id, 20) } });
   const current = { ...feeVault(5), previousIndexDeployment: manifest };
-  assert.equal(decodeDepositDeployment({ ...current, previousVaultDeployment: feeVault(6) }).kind, "ok");
+  assert.equal(decodeDepositDeployment({ ...current, previousVaultDeployment: feeVault(6) }, basePin).kind, "ok");
   for (const prior of [current, feeVault(5), manifest, { ...feeVault(6), chainId: 8453 },
     { ...feeVault(6), contracts: manifest.contracts }, { ...feeVault(6), previousVaultDeployment: feeVault(7) }]) {
-    assert.deepEqual(decodeDepositDeployment({ ...current, previousVaultDeployment: prior }), err({ code: "DEPLOYMENT_INVALID" }));
+    assert.deepEqual(decodeDepositDeployment({ ...current, previousVaultDeployment: prior }, basePin), err({ code: "DEPLOYMENT_INVALID" }));
   }
 });
 
@@ -210,12 +212,13 @@ const manifest = { schemaVersion: 1 as const, issuanceModel: "deposit" as const,
 test("registry adapter pins every contract read, isolates fork identity, and rejects replaced block", async () => {
   const provider = new RegistryProvider();
   try {
-    const read = createFusionReader(manifest, provider, () => 100_000);
+    const read = createFusionReader(manifest, provider, { pin: basePin, logger: silentLogger, now: () => 100_000 });
     const registered = await read(undefined, "registry");
     assert.equal(registered.kind, "ok");
     assert.equal(registered.value.rows[0].valuation.primary.status, "unavailable");
     assert.deepEqual(registered.value.rows[0].metadata.image, { kind: "some", value: "/demo-images/" + "a".repeat(64) + ".png" });
-    const brokenImage = createFusionReader(manifest, provider, () => 100_000, async () => { throw new Error("Unavailable metadata"); });
+    const brokenImage = createFusionReader(manifest, provider, { pin: basePin, logger: silentLogger, now: () => 100_000,
+      images: async () => { throw new Error("Unavailable metadata"); } });
     const fallback = await brokenImage(undefined, "registry");
     assert.equal(fallback.kind, "ok");
     assert.deepEqual(fallback.value.rows[0].metadata.image, none());
@@ -239,7 +242,7 @@ test("bounded deposit valuation reaches older vaults while registration continue
   provider.shares = Array.from({ length: 12 }, (_, i) => toBeHex(i + 1, 20));
   let gate = Promise.withResolvers<void>(), started = Promise.withResolvers<void>(), pendingImages = 4;
   t.after(() => gate.resolve());
-  const read = createFusionReader(manifest, provider, () => 200_000, async () => {
+  const read = createFusionReader(manifest, provider, { pin: basePin, logger: silentLogger, now: () => 200_000, images: async () => {
     // Hold exactly the four valuation workers; registry metadata stays independent.
     // Deadline behavior is covered separately and is not this test's clock.
     if (pendingImages > 0) {
@@ -247,7 +250,7 @@ test("bounded deposit valuation reaches older vaults while registration continue
       await gate.promise;
     }
     return none();
-  });
+  } });
   const valued = new Set<string>();
   for (let pass = 0; pass < 4; pass++) {
     const budget = new AbortController();
@@ -283,7 +286,7 @@ test("stalled metadata does not hold registry identities or completed valuations
   const provider = new RegistryProvider();
   t.after(() => provider.destroy());
   provider.shares = [toBeHex(1, 20)];
-  const read = createFusionReader(manifest, provider, () => 200_000, () => new Promise(() => undefined));
+  const read = createFusionReader(manifest, provider, { pin: basePin, logger: silentLogger, now: () => 200_000, images: () => new Promise(() => undefined) });
   for (const phase of ["registry", "metrics"] as const) {
     const result = await read(undefined, phase);
     assert.equal(result.kind, "ok");
@@ -305,7 +308,7 @@ test("a final wave interrupted mid-read gets a fresh deposit valuation budget", 
   }();
   t.after(() => provider.destroy());
   provider.shares = Array.from({ length: 8 }, (_, i) => toBeHex(i + 1, 20));
-  const read = createFusionReader(manifest, provider, () => 200_000);
+  const read = createFusionReader(manifest, provider, { pin: basePin, logger: silentLogger, now: () => 200_000 });
   const valued = new Set<string>();
   for (let pass = 0; pass < 2; pass++) {
     starts = 0;
@@ -319,19 +322,76 @@ test("a final wave interrupted mid-read gets a fresh deposit valuation budget", 
   assert.deepEqual(valued, new Set(provider.shares));
 });
 
+test("a deposit vault that can't be read or valued leaves the answer partial and logs why, once per pass", async t => {
+  const shares = [1, 2, 3].map(i => toBeHex(i, 20));
+  let failing = true;
+  const provider = new class extends RegistryProvider {
+    override async call(tx: TransactionRequest) {
+      const to = String(tx.to).toLowerCase();
+      if (failing && to === factoryAddress) {
+        const parsed = this.factory.parseTransaction({ data: String(tx.data) });
+        if (parsed?.name === "isVault" && String(parsed.args[0]).toLowerCase() === shares[0]) return this.factory.encodeFunctionResult("isVault", [false]);
+      }
+      if (failing && to === shares[1] && this.vault.parseTransaction({ data: String(tx.data) })?.name === "totalSupply") throw new Error("supply read failed");
+      return super.call(tx);
+    }
+  }();
+  t.after(() => provider.destroy());
+  provider.shares = shares;
+  const { logger, lines } = recordedLog();
+  const read = createFusionReader(manifest, provider, { pin: basePin, logger, now: () => 200_000 });
+  const result = await read(undefined, "metrics");
+  assert.equal(result.kind, "ok");
+  assert.equal(result.value.enumeration, "partial");
+  assert.deepEqual(result.value.rows.map(row => [row.identity.address.toLowerCase(), row.valuation.primary.status]),
+    [[shares[1], "unavailable"], [shares[2], "available"]]);
+  assert.deepEqual(lines.map(({ level, event, factory, count }) => ({ level, event, factory, count })),
+    [{ level: "warn", event: "catalog.fusion.partial", factory: factoryAddress, count: 2 }]);
+  assert.ok(lines[0].vault === shares[0] || lines[0].vault === shares[1]);
+  failing = false;
+  assert.equal((await read(undefined, "metrics")).kind, "ok");
+  assert.equal(lines.length, 1);
+});
+
+test("an exhausted valuation budget is not logged as a failure", async t => {
+  const provider = new RegistryProvider();
+  t.after(() => provider.destroy());
+  provider.shares = Array.from({ length: 8 }, (_, i) => toBeHex(i + 1, 20));
+  const budget = new AbortController();
+  const { logger, lines } = recordedLog();
+  const read = createFusionReader(manifest, provider, { pin: basePin, logger, now: () => 200_000,
+    images: async () => { budget.abort(); return none(); } });
+  const result = await read(budget.signal, "metrics");
+  assert.equal(result.kind, "ok");
+  assert.equal(result.value.enumeration, "partial");
+  assert.deepEqual(lines, []);
+});
+
+test("a fusion read that fails answers RPC_UNAVAILABLE and logs its cause", async t => {
+  const provider = new class extends RegistryProvider {
+    override async getNetwork(): Promise<Network> { throw new Error("connection refused"); }
+  }();
+  t.after(() => provider.destroy());
+  const { logger, lines } = recordedLog();
+  assert.deepEqual(await createFusionReader(manifest, provider, { pin: basePin, logger })(), err({ code: "RPC_UNAVAILABLE" }));
+  assert.equal(lines.length, 1);
+  assert.deepEqual([lines[0].level, lines[0].event, lines[0].factory], ["warn", "catalog.fusion.failed", factoryAddress]);
+  assert.match(JSON.stringify(lines[0].error), /connection refused/);
+});
+
 test("deposit Newest leads with BASK096, preserves accepted pages and signals the next registration", async t => {
   const provider = new RegistryProvider();
   t.after(() => provider.destroy());
   provider.shares = Array.from({ length: 96 }, (_, i) => toBeHex(i + 1, 20));
   let time = 200_000;
   const now = () => time;
-  const read = createFusionReader(manifest, provider, now);
+  const read = createFusionReader(manifest, provider, { pin: basePin, logger: silentLogger, now });
   const initial = await read(undefined, "registry");
   assert.equal(initial.kind, "ok");
   const scope = { chainId: 8453 as const, deploymentId: factoryAddress };
   const collection = createAssetCollection([{ ...scope, execution: initial.value.execution, fusion: signal => read(signal, "registry") }],
-    async () => ok({ rows: [], next: none(), fetchedAtMs: now() }), now);
-  const service = createAssetLoadServiceV2(collection, now);
+    async () => ok({ rows: [], next: none(), fetchedAtMs: now() }), { logger: silentLogger, now });
+  const service = createAssetLoadServiceV2(collection, { logger: silentLogger, now });
   const load = async (request: unknown) => {
     const decoded = decodeAssetLoadHttpResponseV2(await service(request));
     assert.equal(decoded.kind, "ok");
@@ -375,9 +435,9 @@ test("collection starts independent sources together and bounds a hung registry 
     } }], async source => {
       calls.push(source);
       return ok({ rows: source === "clanker" ? [launchCandidate(1)] : [], next: none(), fetchedAtMs: 100_000 });
-    }, () => 100_000, { scanMs: 10, deadlineMs: 30 });
+    }, { logger: silentLogger, now: () => 100_000, budgets: { scanMs: 10, deadlineMs: 30 } });
     const started = performance.now();
-    const result = await collection(scope);
+    const result = await collection({ scope });
     assert.ok(performance.now() - started < 500);
     assert.deepEqual(calls.sort(), ["clanker", "fusion", "stocks"]);
     assert.equal(result.kind, "ok");
@@ -395,8 +455,8 @@ test("collection retains completed pages and stops scheduling after its scan bud
     pages++;
     await new Promise(resolve => setTimeout(resolve, 20));
     return ok({ rows: [launchCandidate(1)], next: { kind: "some", value: "next" }, fetchedAtMs: 100_000 });
-  }, () => 100_000, { scanMs: 5, deadlineMs: 100 });
-  const result = await collection(scope);
+  }, { logger: silentLogger, now: () => 100_000, budgets: { scanMs: 5, deadlineMs: 100 } });
+  const result = await collection({ scope });
   assert.equal(pages, 1);
   assert.equal(result.kind, "ok");
   if (result.kind === "ok") {
@@ -421,8 +481,8 @@ test("schema-normalized fork execution survives collection and load equality che
   const row = assetRowSchema.parse({ ...fusion([10n]), execution });
   assert.notEqual(JSON.stringify(row.execution), JSON.stringify(execution));
   const collection = createAssetCollection([{ ...scope, execution, fusion: async () => ok({ rows: [row], execution, enumeration: "complete", fetchedAtMs: 100_000 }) }],
-    async () => ok({ rows: [], next: none(), fetchedAtMs: 100_000 }), () => 100_000);
-  const result = await collection(scope); assert.equal(result.kind, "ok");
+    async () => ok({ rows: [], next: none(), fetchedAtMs: 100_000 }), { logger: silentLogger, now: () => 100_000 });
+  const result = await collection({ scope }); assert.equal(result.kind, "ok");
   const { createAssetLoadService } = await import("../../../backend/src/assets/load.ts");
   const loaded = await createAssetLoadService(collection, () => 100_000)({ kind: "initial", query: { view: "discover", scope, filters: { search: "", sources: ["fusion"] }, sort: "name" } });
   assert.equal(loaded.status, 200);
@@ -433,10 +493,10 @@ test("failed refresh retains stale provider observations and expires the bounded
   const collection = createAssetCollection([{ ...scope, execution, fusion: async () => ok({ rows: [], execution, enumeration: "complete", fetchedAtMs: time }) }], async source => {
     if (failed) return err({ source, code: "SOURCE_UNAVAILABLE", retryAtMs: none() });
     return ok({ rows: source === "clanker" ? [launchCandidate(1)] : [], next: none(), fetchedAtMs: time });
-  }, () => time);
-  const first = await collection(scope); assert.equal(first.kind, "ok");
+  }, { logger: silentLogger, now: () => time });
+  const first = await collection({ scope }); assert.equal(first.kind, "ok");
   failed = true; time += 31_000;
-  const fallback = await collection(scope); assert.equal(fallback.kind, "ok");
+  const fallback = await collection({ scope }); assert.equal(fallback.kind, "ok");
   if (first.kind === "ok" && fallback.kind === "ok") {
     const before = first.value.rows[0].valuation.primary, after = fallback.value.rows[0].valuation.primary;
     assert.equal(after.status, "stale");
@@ -447,7 +507,7 @@ test("failed refresh retains stale provider observations and expires the bounded
     assert.equal(fallback.value.sources.find(source => source.source === "clanker")?.enumeration, "partial");
   }
   time += 300_000;
-  const expired = await collection(scope); assert.equal(expired.kind, "ok");
+  const expired = await collection({ scope }); assert.equal(expired.kind, "ok");
   if (expired.kind === "ok") assert.equal(expired.value.rows.length, 0);
 });
 
@@ -456,12 +516,12 @@ test("cache hits validate canonical Fusion blocks and rebuild without orphaned o
   const collection = createAssetCollection([{ ...scope, execution,
     fusion: async () => { reads++; return replaced ? err({ code: "BLOCK_REPLACED" }) : ok({ rows: [fusion([10n])], execution, enumeration: "complete", fetchedAtMs: 100_000 }); },
     validateFusion: async value => { checks++; assert.equal(value.rows.length, 1); return !replaced; },
-  }], async source => ok({ rows: source === "clanker" ? [launchCandidate(2)] : [], next: none(), fetchedAtMs: 100_000 }), () => 100_000);
-  assert.equal((await collection(scope)).kind, "ok");
-  assert.equal((await collection(scope)).kind, "ok");
+  }], async source => ok({ rows: source === "clanker" ? [launchCandidate(2)] : [], next: none(), fetchedAtMs: 100_000 }), { logger: silentLogger, now: () => 100_000 });
+  assert.equal((await collection({ scope })).kind, "ok");
+  assert.equal((await collection({ scope })).kind, "ok");
   assert.equal(reads, 1); assert.equal(checks, 1);
   replaced = true;
-  const rebuilt = await collection(scope); assert.equal(rebuilt.kind, "ok");
+  const rebuilt = await collection({ scope }); assert.equal(rebuilt.kind, "ok");
   assert.equal(reads, 2); assert.equal(checks, 2);
   if (rebuilt.kind === "ok") {
     assert.equal(rebuilt.value.rows[0].classification, "token");
@@ -475,10 +535,10 @@ test("Fusion refresh fallback requires canonical validation and keeps original b
   const collection = createAssetCollection([{ ...scope, execution,
     fusion: async () => failed ? err({ code: "RPC_UNAVAILABLE" }) : ok({ rows: [fusion([10n])], execution, enumeration: "complete", fetchedAtMs: 100_000 }),
     validateFusion: async () => valid,
-  }], async () => ok({ rows: [], next: none(), fetchedAtMs: time }), () => time);
-  const original = await collection(scope); assert.equal(original.kind, "ok");
+  }], async () => ok({ rows: [], next: none(), fetchedAtMs: time }), { logger: silentLogger, now: () => time });
+  const original = await collection({ scope }); assert.equal(original.kind, "ok");
   failed = true; time += 31_000;
-  const retained = await collection(scope); assert.equal(retained.kind, "ok");
+  const retained = await collection({ scope }); assert.equal(retained.kind, "ok");
   if (retained.kind === "ok" && original.kind === "ok") {
     const before = original.value.rows[0].valuation.primary, after = retained.value.rows[0].valuation.primary;
     assert.equal(after.status, "stale");
@@ -486,7 +546,7 @@ test("Fusion refresh fallback requires canonical validation and keeps original b
     assert.equal(retained.value.sources.find(source => source.source === "fusion")?.status, "stale");
   }
   valid = false;
-  const rejected = await collection(scope); assert.equal(rejected.kind, "ok");
+  const rejected = await collection({ scope }); assert.equal(rejected.kind, "ok");
   if (rejected.kind === "ok") assert.equal(rejected.value.rows.length, 0);
 });
 
@@ -502,8 +562,8 @@ test("collection retains Clanker provider order independently of normalized iden
   const first = makeCandidate("0x9999999999999999999999999999999999999999");
   const second = makeCandidate(address);
   const read: ProviderRead = async source => ok({ rows: source === "clanker" ? [first, second, first] : [], next: none(), fetchedAtMs: 100_000 });
-  const load = createAssetCollection([{ ...scope, execution, fusion: async () => ok({ rows: [], execution, enumeration: "complete", fetchedAtMs: 100_000 }) }], read, () => 100_000);
-  const result = await load(scope);
+  const load = createAssetCollection([{ ...scope, execution, fusion: async () => ok({ rows: [], execution, enumeration: "complete", fetchedAtMs: 100_000 }) }], read, { logger: silentLogger, now: () => 100_000 });
+  const result = await load({ scope });
   if (result.kind !== "ok") assert.fail();
   assert.deepEqual(result.value.clankerRanking, [first.row.identity.address.toLowerCase(), second.row.identity.address.toLowerCase()]);
 });
@@ -538,14 +598,15 @@ test("one local discovery scope pages both vault registries at the same head and
   t.after(() => provider.destroy());
   provider.shares = Array.from({ length: 96 }, (_, i) => toBeHex(i + 1, 20));
   const read = createFusionReader({ ...manifest, issuanceModel: "clanker-vault", executionVersion: 5,
-    contracts: { ...manifest.contracts, factory: primary }, deploymentBlock: 120, previousIndexDeployment: manifest }, provider);
+    contracts: { ...manifest.contracts, factory: primary }, deploymentBlock: 120, previousIndexDeployment: manifest }, provider, { pin: basePin, logger: silentLogger });
   const registry = await read(undefined, "registry");
   assert.equal(registry.kind, "ok");
   assert.equal(registry.value.enumeration, "complete");
   assert.ok(provider.pinned.every(tag => tag === 120));
   const scope = { chainId: 8453 as const, deploymentId: primary };
-  const collection = createAssetCollection([{ ...scope, execution: registry.value.execution, fusion: async () => registry }]);
-  const load = createAssetLoadServiceV2(collection);
+  const collection = createAssetCollection([{ ...scope, execution: registry.value.execution, fusion: async () => registry }],
+    async () => ok({ rows: [], next: none(), fetchedAtMs: 100_000 }), { logger: silentLogger });
+  const load = createAssetLoadServiceV2(collection, { logger: silentLogger });
   const query = { ...assetDestinationQuery(scope, "discover"), sort: "newest" };
   const reply = decodeAssetLoadHttpResponseV2(await load({ version: 2, kind: "query", query }));
   assert.equal(reply.kind, "ok");
@@ -596,12 +657,12 @@ test("V6 checks the compiled preview, policy, factory routes and both funded cap
 
 test("V6 registry, approved Clanker identities and nested NAV use their owning factories and the indexed fork", async () => {
   const { provider, manifest, state, oldFactory, oldShare, clanker } = strategyFixture();
-  const read = createFusionReader(manifest, provider, () => 100_000);
+  const read = createFusionReader(manifest, provider, { pin: basePin, logger: silentLogger, now: () => 100_000 });
   const registered = await read(undefined, "registry");
   assert.equal(registered.kind, "ok");
   const { execution, rows } = registered.value;
   assert.equal(execution.kind, "fork");
-  assert.deepEqual(execution.forkBlock, indexedForkBlock);
+  assert.deepEqual(execution.forkBlock, pinnedBlock(basePin));
   assert.equal(rows.length, 3);
   for (const row of rows) {
     assert.equal(row.extension.kind, "fusion");
@@ -632,7 +693,7 @@ test("V6 registry, approved Clanker identities and nested NAV use their owning f
 
 test("a missing earlier registry remains partial while a mismatched V6 primary cannot publish V5 history", async () => {
   const { provider, manifest, state } = strategyFixture();
-  const read = createFusionReader(manifest, provider);
+  const read = createFusionReader(manifest, provider, { pin: basePin, logger: silentLogger });
   state.priorVersion = 6n;
   const partial = await read(undefined, "registry");
   assert.equal(partial.kind, "ok");
@@ -651,10 +712,10 @@ test("deposit valuation gives priority to registered visible vaults while rotati
   t.after(() => provider.destroy());
   provider.shares = Array.from({ length: 12 }, (_, i) => toBeHex(i + 1, 20));
   let budget = new AbortController();
-  const read = createFusionReader(manifest, provider, () => 200_000, async () => {
+  const read = createFusionReader(manifest, provider, { pin: basePin, logger: silentLogger, now: () => 200_000, images: async () => {
     budget.abort();
     return none();
-  });
+  } });
   const visible = provider.shares.slice(0, 3);
   for (const index of [11, 10]) {
     budget = new AbortController();

@@ -1,79 +1,67 @@
+import { err, none, ok, some, type Option, type Result } from "@fusion/catalog-contracts";
+import type { PublicRuntime } from "../../packages/fusion-read/src/publicRuntime";
+import { bootstrap, type Service } from "./bootstrap";
 import { stageMaintenance } from "./catalog/maintenance";
+import { loadBackendEnv, type BackendEnv } from "./config/env";
+import type { Logger } from "./config/logger";
 import { identityHandler } from "./identity";
-import { configuredIndexStart, preflight, verifiedRuntime } from "./startup";
+import { configuredIndexStart, verifiedRuntime, verifyRuntime, type StartError, type UnexpectedError } from "./startup";
 
-async function start() {
-  const checked = await preflight("backend", process.env);
-  if (checked.kind === "error" || !("CATALOG_PORT" in checked.value)) {
-    console.error("catalog.start.failed", checked.kind === "error" ? checked.error : "INVALID_ROLE");
-    process.exitCode = 1;
-    return;
-  }
-  const {
-    CATALOG_PORT: port,
-    CATALOG_HOST: host,
-    CATALOG_SHUTDOWN_TIMEOUT_MS: shutdownTimeout,
-  } = checked.value;
-  const initial = process.env.APP_ENV === undefined ? undefined : await verifiedRuntime(process.env);
-  if (initial?.kind === "error") {
-    console.error("catalog.start.failed", initial.error);
-    process.exitCode = 1;
-    return;
-  }
+async function start(config: BackendEnv, logger: Logger): Promise<Result<Service, StartError>> {
+  const checked = await verifyRuntime(config);
+  if (checked.kind === "error") return checked;
+  const { pin } = checked.value;
+  const initial = config.APP_ENV === undefined ? undefined : await verifiedRuntime(config, pin);
+  if (initial?.kind === "error") return initial;
   const current =
     initial &&
-    (async () => {
-      const observed = await verifiedRuntime(process.env);
+    (async (): Promise<Result<Option<PublicRuntime>, UnexpectedError>> => {
+      const observed = await verifiedRuntime(config, pin);
       if (observed.kind === "error") {
-        console.warn("catalog.runtime.failed", observed.error);
-        return undefined;
+        if (typeof observed.error !== "string") return err(observed.error);
+        logger.warn("catalog.runtime.failed", { code: observed.error });
+        return ok(none());
       }
       if (observed.value.generation !== initial.value.generation) {
-        console.warn("catalog.runtime.failed", "GENERATION_CHANGED");
-        return undefined;
+        logger.warn("catalog.runtime.failed", { code: "GENERATION_CHANGED" });
+        return ok(none());
       }
-      return observed.value;
+      return ok(some(observed.value));
     });
-  const { createCatalogServer } = await import("./http.js");
-  const { startIndexedCatalog } = await import("./catalog/runtime.js");
-  const maintenance = process.env.APP_ENV === "stage" ? stageMaintenance() : undefined;
-  const index = await startIndexedCatalog(process.env, configuredIndexStart(checked.value), maintenance);
-  const server = createCatalogServer(
-    undefined,
-    undefined,
-    undefined,
-    index,
-    async () => (current ? !!(await current()) : (await preflight("backend", process.env)).kind === "ok"),
-    current,
-    current && identityHandler(checked.value.FUSION_IDENTITY_DIRECTORY, checked.value.FUSION_IDENTITY_ORIGIN),
-  );
-  if (maintenance) server.prependListener("request", (_request, response) => maintenance.track(response));
-  server.on("error", (error: Error) => {
-    console.error("catalog.listen.failed", error.message);
-    process.exitCode = 1;
-    void index?.stop();
-  });
-  server.listen(port, host, () => console.info(`Catalog backend listening on port ${port}`));
-  let closing = false;
-  function shutdown() {
-    if (closing) return;
-    closing = true;
-    // Drain outstanding requests and checkpoint the index before closing the database.
-    const deadline = setTimeout(() => {
-      server.closeAllConnections();
-      process.exit(process.exitCode ?? 0);
-    }, shutdownTimeout);
-    server.close(async (error) => {
-      await index?.stop();
-      clearTimeout(deadline);
-      if (error) console.error("catalog.shutdown.failed", error.message);
-      process.exit(error ? 1 : (process.exitCode ?? 0));
-    });
+  async function ready(): Promise<Result<boolean, UnexpectedError>> {
+    if (current) {
+      const observed = await current();
+      return observed.kind === "error" ? observed : ok(observed.value.kind === "some");
+    }
+    const verified = await verifyRuntime(config, pin);
+    if (verified.kind === "ok") return ok(true);
+    return typeof verified.error === "string" ? ok(false) : err(verified.error);
   }
-  process.once("SIGINT", shutdown);
-  process.once("SIGTERM", shutdown);
+  // These modules load node:sqlite, which prints a warning. A refused start prints only its own line.
+  const { createCatalogServer } = await import("./http/server.js");
+  const { startIndexedCatalog } = await import("./catalog/runtime.js");
+  const maintenance = config.APP_ENV === "stage" ? stageMaintenance() : undefined;
+  const indexed = await startIndexedCatalog(config, pin, logger, { from: configuredIndexStart(config), maintenance });
+  if (indexed.kind === "error") return indexed;
+  const index = indexed.value.kind === "some" ? indexed.value.value : undefined;
+  const server = createCatalogServer(config, pin, logger, {
+    index,
+    ready,
+    runtime: current,
+    identity: current && identityHandler(config.FUSION_IDENTITY_DIRECTORY, config.FUSION_IDENTITY_ORIGIN, logger),
+  });
+  if (maintenance) server.prependListener("request", (_request, response) => maintenance.track(response));
+  return ok({
+    servers: [server],
+    listen() {
+      server.listen(config.CATALOG_PORT, config.CATALOG_HOST, () => logger.info("catalog.listening"));
+    },
+    // Checkpoints the index and closes its database.
+    async stop() {
+      await index?.stop();
+    },
+    shutdownTimeoutMs: config.CATALOG_SHUTDOWN_TIMEOUT_MS,
+  });
 }
-void start().catch((error) => {
-  console.error("catalog.start.failed", error instanceof Error ? error.name : "Unexpected startup failure");
-  process.exitCode = 1;
-});
+
+bootstrap("catalog", loadBackendEnv(process.env), start);

@@ -20,6 +20,7 @@ async function main() {
     args.push("--hostname",split.value.APP_HOST,"--port",split.value.PORT);
   } else if (action !== "build") {
     const checked = await preflight("frontend", process.env);
+    if (checked.kind === "error" && typeof checked.error !== "string") throw checked.error.cause;
     if (checked.kind === "error" || !("PORT" in checked.value)) {
       console.error("frontend.start.failed", checked.kind === "error" ? checked.error : "INVALID_ROLE");
       process.exitCode = 1;

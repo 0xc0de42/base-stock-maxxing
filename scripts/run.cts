@@ -20,6 +20,7 @@ async function serve(action: "dev" | "start") {
   for (const role of ["backend","frontend"] as const) {
     const checked=await preflight(role,process.env);
     if (checked.kind==="error") {
+      if (typeof checked.error!=="string") throw checked.error.cause;
       console.error(role+".start.failed", checked.error);
       process.exitCode=1;
       return;
@@ -49,6 +50,8 @@ const suiteGroups: readonly SuiteGroup[] = ["backend", "contracts", "frontend", 
 interface Suite { id: string; group: SuiteGroup; directory: string; args: readonly string[] }
 const testSuites: readonly Suite[] = [
   { id: "typecheck:backend", group: "backend", directory: ".", args: ["run", "typecheck:backend"] },
+  { id: "format:check:backend", group: "backend", directory: ".", args: ["run", "format:check:backend"] },
+  { id: "lint:backend", group: "backend", directory: ".", args: ["run", "lint:backend"] },
   { id: "typecheck:catalog", group: "backend", directory: ".", args: ["run", "typecheck:catalog"] },
   { id: "test:catalog", group: "backend", directory: ".", args: ["run", "test:catalog"] },
   { id: "typecheck:tools", group: "tooling", directory: ".", args: ["run", "typecheck:tools"] },

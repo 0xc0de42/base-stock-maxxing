@@ -1,9 +1,14 @@
 import { stageApproval } from "./approval";
-import { createServer, type IncomingMessage } from "node:http";
+import { createServer, type IncomingMessage, type OutgoingHttpHeaders, type ServerResponse } from "node:http";
 import { matchesResponse, type RpcRequest } from "../../../packages/fusion-read/src/readRpc";
-import type { SplitGateway } from "../../../packages/fusion-read/src/splitConfig";
+import { BLOCK_EXPLORER_ORIGIN, CATALOG_UPSTREAM, RPC_UPSTREAM } from "../config/constants";
+import type { GatewayEnv } from "../config/env";
+import type { Logger } from "../config/logger";
 import { serviceAuth } from "./auth";
 import { gatewayCall } from "./rpc";
+import { parseJson } from "../decode";
+import { readBounded } from "../http/body";
+import { JSON_NO_STORE, send, sendEmpty, sendFailure, sendJson } from "../http/reply";
 
 const getRoutes = new Set(["/api/v1/assets", "/api/v1/health", "/api/v1/runtime"]);
 const postRoutes = new Set([
@@ -19,30 +24,28 @@ const postRoutes = new Set([
 // Lets the hosted block explorer read the wallet RPC from a browser. Browser
 // access only: the method allowlist and rate limits apply to every caller.
 const walletCors = {
-  "access-control-allow-origin": "https://explorer.ethui.dev",
+  "access-control-allow-origin": BLOCK_EXPLORER_ORIGIN,
   "access-control-allow-methods": "POST, OPTIONS",
   "access-control-allow-headers": "content-type",
   "access-control-max-age": "7200",
 };
 
-async function bounded(stream: AsyncIterable<Uint8Array>, limit: number) {
-  let size = 0;
-  const parts: Uint8Array[] = [];
-  for await (const part of stream) {
-    size += part.length;
-    if (size > limit) return undefined;
-    parts.push(part);
-  }
-  return Buffer.concat(parts).toString("utf8");
-}
+const RPC_BODY_LIMIT = 262_144;
+const SERVICE_BODY_LIMIT = 5_242_880;
+const UPSTREAM_BODY_LIMIT = 8_000_000;
+
+const REPLY_HEADERS: OutgoingHttpHeaders = { ...JSON_NO_STORE, "x-content-type-options": "nosniff" };
+const REJECTED = { code: "GATEWAY_REJECTED" };
 
 export function gatewayListener(
-  config: SplitGateway,
+  config: GatewayEnv,
   role: "wallet" | "service",
+  logger: Logger,
   transport: typeof fetch = fetch,
 ) {
   const wallet = role === "wallet";
-  const authorized = serviceAuth(config);
+  const replyHeaders = wallet ? { ...REPLY_HEADERS, ...walletCors } : REPLY_HEADERS;
+  const authorized = serviceAuth(config, logger);
   let inFlight = 0;
   let reset = Date.now() + 60000;
   let remaining = 2400;
@@ -61,22 +64,10 @@ export function gatewayListener(
     return true;
   }
 
-  const server = createServer(async (req, res) => {
-    const send = (status: number, body: string) => {
-      res.writeHead(status, {
-        "content-type": "application/json",
-        "cache-control": "no-store",
-        "x-content-type-options": "nosniff",
-        ...(wallet ? walletCors : {}),
-      });
-      res.end(body);
-    };
-    const fail = (status: number) => send(status, JSON.stringify({ code: "GATEWAY_REJECTED" }));
+  async function serve(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const fail = (status: number) => sendJson(res, status, REJECTED, replyHeaders);
     // Preflights never reach the node, so they do not spend the RPC budget.
-    if (wallet && req.method === "OPTIONS" && req.url === "/") {
-      res.writeHead(204, walletCors).end();
-      return;
-    }
+    if (wallet && req.method === "OPTIONS" && req.url === "/") return sendEmpty(res, 204, walletCors);
     if (inFlight >= 12 || !admit(req, 1)) return fail(429);
     inFlight++;
     try {
@@ -86,14 +77,16 @@ export function gatewayListener(
       if (!url || url.origin !== "http://gateway") return fail(400);
       const path = url.pathname;
       const post = req.method === "POST";
-      const catalog = "http://127.0.0.1:3001";
       const removal = /^\/api\/v1\/approval-removal\/(0x[0-9a-f]{64})$/.exec(path);
       if (!wallet && config.APP_ENV === "stage" && req.method === "GET" && removal && !url.search) {
-        const ready = await transport(catalog + "/api/v1/runtime", { signal: AbortSignal.timeout(8000), redirect: "error" });
+        const ready = await transport(CATALOG_UPSTREAM + "/api/v1/runtime", {
+          signal: AbortSignal.timeout(8000),
+          redirect: "error",
+        });
         if (!ready.ok) return fail(503);
-        const result = await stageApproval(removal[1], process.env.STAGE_APPROVAL_REMOVAL, await ready.json());
+        const result = await stageApproval(removal[1], config.STAGE_APPROVAL_REMOVAL, await ready.json());
         if (result.kind === "error") return fail(result.error === "NO_EVIDENCE" ? 404 : 409);
-        return send(200, JSON.stringify(result.value));
+        return sendJson(res, 200, result.value, replyHeaders);
       }
       if (wallet) {
         if (!post || path !== "/" || url.search) return fail(404);
@@ -111,16 +104,13 @@ export function gatewayListener(
       if (post) {
         if (req.headers["content-type"]?.split(";")[0] !== "application/json") return fail(415);
         headers.set("content-type", "application/json");
-        body = await bounded(req, rpc ? 262144 : 5242880);
-        if (body === undefined) return fail(413);
+        const received = await readBounded(req, rpc ? RPC_BODY_LIMIT : SERVICE_BODY_LIMIT);
+        if (received.kind === "error") return fail(413);
+        body = received.value.toString("utf8");
         if (rpc) {
-          let input: unknown;
-          try {
-            input = JSON.parse(body);
-          } catch {
-            return fail(400);
-          }
-          const parsed = gatewayCall(input, wallet);
+          const input = parseJson(body);
+          if (input.kind === "none") return fail(400);
+          const parsed = gatewayCall(input.value, wallet);
           if (parsed.kind === "error") return fail(400);
           call = parsed.value;
           if (!admit(req, call.ids.size - 1)) return fail(429);
@@ -133,11 +123,11 @@ export function gatewayListener(
 
       const signal = AbortSignal.timeout(rpc ? 25000 : 45000);
       if (rpc) {
-        const ready = await transport(catalog + "/api/v1/runtime", { signal, redirect: "error" });
+        const ready = await transport(CATALOG_UPSTREAM + "/api/v1/runtime", { signal, redirect: "error" });
         await ready.body?.cancel();
         if (!ready.ok) return fail(503);
       }
-      const response = await transport(rpc ? "http://127.0.0.1:8545" : catalog + path + url.search, {
+      const response = await transport(rpc ? RPC_UPSTREAM : CATALOG_UPSTREAM + path + url.search, {
         method: req.method,
         headers,
         body,
@@ -145,19 +135,24 @@ export function gatewayListener(
         redirect: "error",
       });
       if (!response.body || (rpc && !response.ok)) return fail(502);
-      const text = await bounded(response.body, 8000000);
-      if (text === undefined) return fail(502);
+      const upstream = await readBounded(response.body, UPSTREAM_BODY_LIMIT);
+      if (upstream.kind === "error") return fail(502);
+      const text = upstream.value.toString("utf8");
       if (call) {
         const reply: unknown = JSON.parse(text);
         if (!matchesResponse(call, reply)) return fail(502);
       }
-      return send(response.status, text);
-    } catch (error) {
-      console.warn("gateway.upstream", error instanceof Error ? error.name : "unknown");
-      return fail(502);
+      return send(res, response.status, text, replyHeaders);
     } finally {
       inFlight--;
     }
+  }
+
+  const server = createServer((req, res) => {
+    serve(req, res).catch((error: unknown) => {
+      logger.warn("gateway.upstream", { name: error instanceof Error ? error.name : "unknown" });
+      sendFailure(res, 502, REJECTED, replyHeaders);
+    });
   });
   server.requestTimeout = 30000;
   server.headersTimeout = 10000;

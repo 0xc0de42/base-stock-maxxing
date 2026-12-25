@@ -20,6 +20,26 @@ The frontend has no mounts and calls gateway:8080 with a service credential. The
 
 GET /api/v1/runtime rechecks fork and deployment evidence. Its version 1 payload contains the pin, parsed manifest and a generation digest. A backend restart is required after a generation change. Identity documents live under /var/lib/fusion/metadata. POST /api/v1/identity requires the canonical origin. GET /api/v1/identity/{hash} verifies the stored digest. This fork-only service uses content addressing. External signed metadata publishing remains disabled.
 
+## Gateway settings
+
+`loadGatewayEnv` in [`backend/src/config/env.ts`](../../backend/src/config/env.ts) reads the gateway's settings once at start. The shapes shared with the frontend come from [`splitConfig.ts`](../../packages/fusion-read/src/splitConfig.ts).
+
+| Setting | Dev | Stage |
+| --- | --- | --- |
+| `APP_ENV` | `dev` | `stage` |
+| `PUBLIC_APP_ORIGIN` | `http://127.0.0.1:<port>` | An HTTPS origin with a public hostname |
+| `BACKEND_AUTH_MODE` | `token` | `oidc` |
+| `BACKEND_SERVICE_TOKEN` | At least 32 characters without whitespace | Must be absent |
+| `VERCEL_OWNER_ID` | Not used | The Vercel team (`team_...`) |
+| `VERCEL_PROJECT_ID` | Not used | The Vercel project (`prj_...`) |
+| `STAGE_DEPLOYMENT_IDS` | Not used | Authorized deployments (`dpl_...`), separated by commas |
+| `LOG_LEVEL` | Optional; `debug`, `info` (default), `warn` or `error` | The same |
+| `STAGE_APPROVAL_REMOVAL` | Not used | Optional; see [below](#recovering-a-removed-stage-approval) |
+
+The gateway also refuses settings that belong to another role, such as `RPC_URL` or `PINATA_JWT`. On a missing or invalid setting it exits 1 before listening and prints one JSON line on stderr with `event` set to `config.invalid`, the error `code` and the setting's name in `field`. The line never contains the value. An invalid `STAGE_APPROVAL_REMOVAL` record does not stop the gateway; the recovery route answers 404 or 409 instead.
+
+On SIGTERM the gateway answers its open requests before it exits. If one of its ports is already in use, it exits 1. See the [crash policy](CATALOG-SERVER.md#start-shutdown-and-crash-policy).
+
 ## Checks and limits
 
 Run `npm run test:split` and `npm run test:fork-startup`. Keep the original Compose launcher for other scenarios. APP_ENV is absent on that launcher. The split role templates under deploy/env/stage describe an isolated Preview with OIDC. The stage overlay does not configure TLS; on Lightsail, the separate `compose.ingress.yaml` overlay adds Caddy for the fixed HTTPS origins (see LIGHTSAIL-DEPLOYMENT.md). Do not expose the dev listeners externally. Stage ingress, protected Preview authorization, recovery and real wallet flows require independent verification before rollout.
@@ -28,7 +48,7 @@ Run `npm run test:split` and `npm run test:fork-startup`. Keep the original Comp
 
 Only one catalog backend should share the VM's Anvil instance. In stage the backend starts at most one background operation at a time across the historical scanner, provider hints and route sweep. A tick that finds an HTTP request in progress or another background task running defers until a later tick. A new HTTP request can start immediately. Previously issued RPCs still run to completion, and the gateway and Anvil have separate request queues.
 
-Historical scans wait at least 15 seconds between completed scans. Route sweeps check every 12 seconds and provider hints refresh 90 seconds after a completed attempt. Backoff and persisted checkpoints still apply. The local demo retains its normal intervals. Check the source suffix on catalog.index.retry (history, priority or routes) before diagnosing an upstream error. A successful HTTP response from /api/v1/load can contain failed destinations. Check each destination and follow hydration tokens until no view is pending.
+Historical scans wait at least 15 seconds between completed scans. Route sweeps check every 12 seconds and provider hints refresh 90 seconds after a completed attempt. Backoff and persisted checkpoints still apply. The local demo retains its normal intervals. Check the `source` field on catalog.index.retry (history, priority or routes) before diagnosing an upstream error. A successful HTTP response from /api/v1/load can contain failed destinations. Check each destination and follow hydration tokens until no view is pending.
 
 Stage uses `ANVIL_STATE_INTERVAL_SECONDS=300`. Anvil also saves state on graceful shutdown. A crash can lose changes since the last completed save. Keep the instance running until the final write has completed before copying or restoring a checkpoint. Verify the fork pin, head, balances and deployment receipts before enabling the gateway after a restore.
 

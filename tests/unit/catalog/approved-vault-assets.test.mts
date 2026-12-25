@@ -9,6 +9,8 @@ import { createAssetLoadServiceV2 } from "../../../backend/src/assets/loadV2.ts"
 import { decodeCandidate, type ProviderRead } from "../../../backend/src/catalog/providers.ts";
 import { BASE_CLANKER_DEPLOYMENTS } from "../../../packages/catalog-domain/src/clanker-deployments.ts";
 import { INDEX_FACTORY_ABI, INDEX_ERC20_ABI } from "../../../packages/fusion-read/src/indexAbi.ts";
+import { basePin } from "../../helpers/backend-settings.mts";
+import { silentLogger } from "../../helpers/log.mts";
 import { testDouble } from "../../helpers/test-double.cts";
 
 const ranked = toBeHex(101, 20), extra = toBeHex(171, 20), wrongKind = toBeHex(102, 20), unregistered = toBeHex(103, 20);
@@ -23,7 +25,7 @@ const nativeFactory = native.factory;
 
 const lum = "0x0fd7a301b51d0a83fcaf6718628174d527b373b6";
 function vault(replaced = false, older: string[] = []) {
-  const manifest = depositDeploymentSchema.parse({
+  const manifest = depositDeploymentSchema(basePin).parse({
     schemaVersion: 1, issuanceModel: "clanker-vault", executionVersion: 5, chainId: 31337,
     settlementToken, deploymentBlock: 25, contracts: { factory: scope.deploymentId, implementation: toBeHex(2, 20), executor: toBeHex(3, 20) },
     assets: [ranked, extra, wrongKind, unregistered, settlementToken, extra, ...older].map(address => ({ address })),
@@ -57,8 +59,8 @@ function vault(replaced = false, older: string[] = []) {
 function catalog(read: ProviderRead) {
   const { approvedClanker, checked } = vault();
   const collection = createAssetCollection([{ ...scope, execution, approvedClanker,
-    fusion: async () => err({ code: "RPC_UNAVAILABLE" }) }], read, () => now);
-  const service = createAssetLoadServiceV2(collection, () => now);
+    fusion: async () => err({ code: "RPC_UNAVAILABLE" }) }], read, { logger: silentLogger, now: () => now });
+  const service = createAssetLoadServiceV2(collection, { logger: silentLogger, now: () => now });
   async function snapshot(destination: "clanker" | "trending") {
     const result = decodeAssetLoadHttpResponseV2(await service({ version: 2, kind: "query", query: assetDestinationQuery(scope, destination) }));
     assert.equal(result.kind, "ok");
@@ -89,7 +91,7 @@ test("v5 vault discovery fills a Clanker gap without altering provider observati
 
 test("v5 exact lookup checks only the requested approved identity and never fabricates market data", async () => {
   const { collection, checked } = catalog(async () => ok({ rows: [], next: none(), fetchedAtMs: now }));
-  const result = await collection(scope, ["clanker"], [extra.replace("ab", "AB"), toBeHex(999, 20)]);
+  const result = await collection({ scope, sources: ["clanker"], addresses: [extra.replace("ab", "AB"), toBeHex(999, 20)] });
   assert.equal(result.kind, "ok");
   assert.deepEqual(checked, [extra]);
   assert.equal(result.value.rows.length, 1);

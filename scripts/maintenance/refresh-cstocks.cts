@@ -5,7 +5,8 @@ import { rename, rm, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { z } from "zod";
 import { err, ok, type Result } from "@fusion/catalog-contracts";
-import { COINBASE_STOCKS, cStockManifestSchema, cStockSchema, issuedAtSnapshot, type CStock } from "../../backend/src/catalog/cstockManifest";
+import { COINBASE_STOCKS_URL } from "../../backend/src/config/constants";
+import { cStockManifestSchema, cStockSchema, issuedAtSnapshot, type CStock } from "../../backend/src/catalog/cstockManifest";
 
 // The endpoint is Base-only. Keep issuer decimal lexemes, omitting descriptions and volatile NAV data.
 const token = z.object({
@@ -55,7 +56,7 @@ async function fetchPage(url: URL, fetcher: typeof fetch): Promise<Result<z.infe
 }
 
 async function directory(issuedOnly: boolean, fetcher: typeof fetch): Promise<Result<Map<string, CStock>, Failure>> {
-  const url = new URL(COINBASE_STOCKS);
+  const url = new URL(COINBASE_STOCKS_URL);
   url.searchParams.set("page_size", "500");
   if (issuedOnly) url.searchParams.set("include_zero_supply", "false");
   const seen = new Set<string>(), tokens = new Map<string, CStock>();
@@ -87,7 +88,7 @@ export async function fetchCStocks(fetcher: typeof fetch = fetch): Promise<Resul
       return err({ code: "INCONSISTENT_CATALOG" });
   }
   const manifest = cStockManifestSchema.safeParse({ schemaVersion: 1, chainId: 8453, issuer: "Coinbase",
-    source: COINBASE_STOCKS, fetchedAt: new Date().toISOString(), count: all.value.size, issuedCount: issued.value.size, tokens });
+    source: COINBASE_STOCKS_URL, fetchedAt: new Date().toISOString(), count: all.value.size, issuedCount: issued.value.size, tokens });
   return manifest.success ? ok(manifest.data) : err({ code: "INCONSISTENT_CATALOG" });
 }
 

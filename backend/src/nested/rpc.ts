@@ -6,28 +6,30 @@ export const failure = (code: NestedSimulationError["code"]): Proof<never> => er
 const envelope = z.object({ id: z.literal(1), jsonrpc: z.literal("2.0"), result: z.json() });
 const rpcError = z.object({ error: z.object({ code: z.int(), message: z.string() }) });
 const methods = ["eth_chainId", "eth_getBlockByNumber", "debug_traceCall", "eth_call"] as const;
-export type Rpc = (method: typeof methods[number], params: unknown[]) => Promise<Proof<unknown>>;
+export type Rpc = (method: (typeof methods)[number], params: unknown[]) => Promise<Proof<unknown>>;
 
 export function readRpc(url: string, signal: AbortSignal): Rpc {
   let remaining = 8 * 1024 * 1024;
   return async (method, params) => {
     try {
       const response = await fetch(url, {
-        method: "POST", signal, redirect: "error", headers: { "Content-Type": "application/json" },
+        method: "POST",
+        signal,
+        redirect: "error",
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
       });
       if (!response.ok || !response.body) {
         await response.body?.cancel();
         return failure("RPC_UNAVAILABLE");
       }
+      // One byte budget is shared by every call of this simulation, including
+      // concurrent ones, so it is charged chunk by chunk rather than per body.
       const decoder = new TextDecoder();
       let body = "";
-      const reader = response.body.getReader();
-      while (true) {
-        const { done, value: bytes } = await reader.read();
-        if (done) break;
+      for await (const bytes of response.body) {
         remaining -= bytes.length;
-        if (remaining < 0) { await reader.cancel(); return failure("RESPONSE_LIMIT"); }
+        if (remaining < 0) return failure("RESPONSE_LIMIT");
         body += decoder.decode(bytes, { stream: true });
       }
       const raw: unknown = JSON.parse(body + decoder.decode());

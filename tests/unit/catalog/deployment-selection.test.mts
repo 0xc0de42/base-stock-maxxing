@@ -5,12 +5,15 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test, { type TestContext } from "node:test";
 import { getAddress, toBeHex, ZeroAddress, ZeroHash } from "ethers";
-import { none, ok } from "@fusion/catalog-contracts";
+import { err, none, ok } from "@fusion/catalog-contracts";
 import { decodeDepositDeployment, loadDepositDeployment, loadReadDeployments } from "../../../backend/src/assets/deployment.ts";
 import { createConfiguredCollection } from "../../../backend/src/assets/configured.ts";
-import { indexedFork } from "../../../backend/src/assets/indexedFork.ts";
 import { localRouteService } from "../../../backend/src/catalog/trading-routes/service.ts";
+import { verifyRuntime } from "../../../backend/src/startup.ts";
+import { BASE_CLANKER_DEPLOYMENTS } from "../../../packages/catalog-domain/src/clanker-deployments.ts";
 import { parseIndexDeployment } from "../../../packages/fusion-read/src/indexDeployment.ts";
+import { backendSettings, basePin } from "../../helpers/backend-settings.mts";
+import { recordedLog, silentLogger } from "../../helpers/log.mts";
 import { strategyFixture } from "./fixtures/strategy.mts";
 import { loadApplicationConfiguration } from "../../../frontend/src/fusion/live/server/config.ts";
 
@@ -30,7 +33,7 @@ const vault = { ...index, issuanceModel: "clanker-vault", executionVersion: 5,
   contracts: { ...index.contracts, factory: address("5") } };
 const strategy = { ...vault, executionVersion: 6, routePolicyVersion: 1, preview: address("7"),
   contracts: { ...vault.contracts, factory: address("6") }, routeConfigHash: "0x" + "ab".repeat(32),
-  deploymentBlock: indexedFork.number + 1 };
+  deploymentBlock: basePin.blockNumber + 1 };
 function save(file:string,data:unknown) {
   if(path.basename(file)==="index-deployment.json") process.env.FUSION_INDEX_DEPLOYMENT_FILE=file;
   return writeFile(file,JSON.stringify(data));
@@ -55,12 +58,18 @@ async function files(t: TestContext) {
   return { root, main, sibling: path.join(config, "index-deployment.json"), fallback: path.join(config, "deployments.json") };
 }
 
+/** The catalog's settings for the files that Next reads from the environment. */
+const catalogFiles = () => backendSettings({
+  FUSION_DEPLOYMENT_FILE: process.env.FUSION_DEPLOYMENT_FILE ?? "",
+  FUSION_INDEX_DEPLOYMENT_FILE: process.env.FUSION_INDEX_DEPLOYMENT_FILE,
+});
+
 async function rejected(code: string, message: RegExp) {
   const expected = { kind: "error", error: { code } };
   await Promise.all([
     assert.rejects(loadApplicationConfiguration(), message),
-    loadReadDeployments().then(value => assert.deepEqual(value, expected)),
-    loadDepositDeployment().then(value => assert.deepEqual(value, expected)),
+    loadReadDeployments(catalogFiles(), basePin).then(value => assert.deepEqual(value, expected)),
+    loadDepositDeployment(catalogFiles(), basePin).then(value => assert.deepEqual(value, expected)),
   ]);
 }
 
@@ -84,7 +93,7 @@ test("Next and catalog accept the embedded index, an equivalent sibling and a si
   const { main, sibling } = await files(t);
   await save(main, { ...clanker, indexDeployment: index });
   const check = async () => {
-    const [app, catalog] = await Promise.all([loadApplicationConfiguration(), loadReadDeployments()]);
+    const [app, catalog] = await Promise.all([loadApplicationConfiguration(), loadReadDeployments(catalogFiles(), basePin)]);
     assert("deployments" in app);
     assert.equal(app.indexDeployment?.contracts.factory.toLowerCase(), index.contracts.factory);
     assert.equal(app.deployments.clanker?.contracts.factory, clanker.contracts.factory);
@@ -121,7 +130,7 @@ test("malformed duplicates and duplicate factory scopes cannot be hidden by anot
 test("standalone index selection ignores unrelated siblings and missing explicit files never fall back", async t => {
   const { main, sibling, fallback } = await files(t);
   await Promise.all([save(main, index), save(sibling, { ...index, deploymentBlock: 35 }), save(fallback, clanker)]);
-  const [app, catalog] = await Promise.all([loadApplicationConfiguration(), loadReadDeployments()]);
+  const [app, catalog] = await Promise.all([loadApplicationConfiguration(), loadReadDeployments(catalogFiles(), basePin)]);
   assert("issuanceModel" in app);
   assert.equal(app.deploymentBlock, index.deploymentBlock);
   assert.equal(catalog.kind, "ok");
@@ -132,6 +141,15 @@ test("standalone index selection ignores unrelated siblings and missing explicit
   await rejected("DEPLOYMENT_INVALID", /must be absolute/);
 });
 
+test("the catalog reads the deployment that its settings name, whatever the environment says", async t => {
+  const { main, fallback } = await files(t);
+  await Promise.all([save(main, clanker), save(fallback, index)]);
+  assert.equal(process.env.FUSION_DEPLOYMENT_FILE, main);
+  const config = backendSettings({ FUSION_DEPLOYMENT_FILE: fallback });
+  assert.deepEqual(await loadReadDeployments(config, basePin), ok([{ kind: "deposit", manifest: index }]));
+  assert.deepEqual(await loadDepositDeployment(config, basePin), ok(index));
+});
+
 test("both servers require explicit paths to load deployments.json and preserve the explicit default venue and native factories", async t => {
   const { root, fallback, sibling } = await files(t);
   await save(fallback, { schemaVersion: 2, defaultVenue: "clanker", deployments: { clanker } });
@@ -140,7 +158,7 @@ test("both servers require explicit paths to load deployments.json and preserve 
   await rejected("DEPLOYMENT_INVALID", /must be absolute/);
   process.env.FUSION_DEPLOYMENT_FILE=fallback;
   process.chdir(root);
-  const catalog = await loadReadDeployments();
+  const catalog = await loadReadDeployments(catalogFiles(), basePin);
   process.chdir(path.join(root, "frontend"));
   const app = await loadApplicationConfiguration();
   assert("deployments" in app);
@@ -156,7 +174,7 @@ test("V6 configuration and catalog retain the strategy identity and resolve each
   const { main, sibling } = await files(t);
   const combined = { ...strategy, previousVaultDeployment: vault, previousIndexDeployment: index };
   const instance = "0x" + "12".repeat(32);
-  const fork = { chainId: 8453, blockNumber: indexedFork.number, blockHash: indexedFork.hash };
+  const fork = basePin;
   await save(main, { ...combined, instance, fork, receipts: [{ ignored: true }] });
   await save(sibling, vault);
   const app = await loadApplicationConfiguration();
@@ -166,29 +184,55 @@ test("V6 configuration and catalog retain the strategy identity and resolve each
   assert.equal(app.routeConfigHash, strategy.routeConfigHash);
   assert.equal("instance" in app || "receipts" in app, false);
   assert.deepEqual(app.previousVaultDeployments?.map(entry => entry.executionVersion), [5]);
-  const active = await loadDepositDeployment();
+  const active = await loadDepositDeployment(catalogFiles(), basePin);
   assert.equal(active.kind, "ok");
   assert.deepEqual(active.value, { ...app, instance });
-  const catalog = await loadReadDeployments();
+  const catalog = await loadReadDeployments(catalogFiles(), basePin);
   assert.equal(catalog.kind, "ok");
   assert.deepEqual(catalog.value.map(entry => entry.manifest.executionVersion), [6, 5, 2]);
 
   await save(main, { ...clanker, indexDeployment: combined });
   await rejected("DEPLOYMENT_CONFLICT", /conflicts/);
   await save(sibling, combined);
-  const bundle = await loadReadDeployments();
+  const bundle = await loadReadDeployments(catalogFiles(), basePin);
   assert.equal(bundle.kind, "ok");
   assert.deepEqual(bundle.value.map(entry => entry.manifest.executionVersion), [undefined, 6, 5, 2]);
   for (const patch of [{ instance: ZeroHash }, { fork: { ...fork, blockHash: instance } }])
-    assert.equal(decodeDepositDeployment({ ...strategy, ...patch }).kind, "error");
+    assert.equal(decodeDepositDeployment({ ...strategy, ...patch }, basePin).kind, "error");
+});
+
+test("a pin file that changes after start fails the health check, because the readers keep the pin from startup", async t => {
+  const { root, main } = await files(t);
+  const file = path.join(root, "pin.json");
+  const moved = { ...basePin, blockHash: "0x" + "34".repeat(32) };
+  const manifest = { ...strategy, fork: moved };
+  await Promise.all([save(file, moved), save(main, manifest)]);
+  assert.equal(decodeDepositDeployment(manifest, moved).kind, "ok");
+  assert.deepEqual(decodeDepositDeployment(manifest, basePin), err({ code: "DEPLOYMENT_INVALID" }));
+  const config = backendSettings({ RPC_URL: "http://127.0.0.1:1", FUSION_DEPLOYMENT_FILE: main, FUSION_BASE_FORK_FILE: file,
+    FUSION_HISTORY_FILE: path.join(root, "history.sqlite"), FUSION_IDENTITY_DIRECTORY: root });
+  assert.deepEqual(await verifyRuntime(config, basePin), err("DEPLOYMENT_INVALID"));
+  // A new process takes the pin from the file, so only the unreachable fork stops it.
+  assert.deepEqual(await verifyRuntime(config), err("RPC_UNREACHABLE"));
+});
+
+test("a missing pin file has its own code, and a pin path that is a directory returns the unexpected error with its cause", async t => {
+  const { root } = await files(t);
+  assert.deepEqual(await verifyRuntime(backendSettings({ FUSION_BASE_FORK_FILE: path.join(root, "missing.json") })),
+    err("CONFIGURATION_PATH_UNAVAILABLE"));
+  const checked = await verifyRuntime(backendSettings({ FUSION_BASE_FORK_FILE: root }));
+  assert(checked.kind === "error" && typeof checked.error === "object");
+  const { code, cause } = checked.error;
+  assert(cause instanceof Error && "code" in cause);
+  assert.deepEqual([code, cause.code], ["UNEXPECTED", "EISDIR"]);
 });
 
 test("incomplete, downgraded and nonlocal V6 manifests never select the V5 fallback", async t => {
   const { main, sibling, fallback } = await files(t);
-  const indexed = { DEMO_INDEXED_PRESET: "1", FUSION_BASE_FORK_FILE: "/demo/fork.json" };
+  const indexed = backendSettings({ DEMO_INDEXED_PRESET: "1", FUSION_BASE_FORK_FILE: "/demo/fork.json" });
   assert.equal(isStrategyEndpoint("http://127.0.0.1:8545", indexed), true);
   assert.equal(isStrategyEndpoint("https://mainnet.base.org", indexed), false);
-  assert.equal(isStrategyEndpoint("http://127.0.0.1:8545", {}), false);
+  assert.equal(isStrategyEndpoint("http://127.0.0.1:8545", backendSettings()), false);
   await Promise.all([save(fallback, vault), save(sibling, vault)]);
   for (const patch of [
     { executionVersion: 5 }, { executionVersion: 7 }, { issuanceModel: "deposit" }, { chainId: 8453 },
@@ -203,26 +247,113 @@ test("incomplete, downgraded and nonlocal V6 manifests never select the V5 fallb
     await rejected("DEPLOYMENT_INVALID", /./);
   }
   await save(main, { ...strategy, previousVaultDeployment: vault });
-  for (const endpoint of [undefined, "http://127.0.0.1:8545", "http://127.0.0.1:18545", "https://example.invalid"]) {
-    const env = { FUSION_VALUATION_INTERVAL_MS: "60000", FUSION_DEPLOYMENT_FILE: main, RPC_URL: endpoint, FUSION_LOCAL_ROUTE_REGISTRATION: "1" };
-    const read = createConfiguredCollection(env);
+  for (const [endpoint, code] of [
+    ["", "ROUTE_RPC_NOT_LOCAL"], ["http://127.0.0.1:8545", "ROUTE_RPC_NOT_STRATEGY"],
+    ["http://127.0.0.1:18545", "ROUTE_RPC_NOT_STRATEGY"], ["https://example.invalid", "ROUTE_RPC_NOT_LOCAL"],
+  ]) {
+    const config = backendSettings({ FUSION_DEPLOYMENT_FILE: main, RPC_URL: endpoint, FUSION_LOCAL_ROUTE_REGISTRATION: "1" });
+    const read = createConfiguredCollection(config, basePin, silentLogger);
     for (const { contracts } of [strategy, vault]) {
-      assert.deepEqual(await read({ chainId: 8453, deploymentId: contracts.factory }, ["fusion"]), {
+      assert.deepEqual(await read({ scope: { chainId: 8453, deploymentId: contracts.factory }, sources: ["fusion"] }), {
         kind: "error", error: { code: "UNSUPPORTED_DEPLOYMENT" },
       });
     }
-    await assert.rejects(localRouteService(env, async () => assert.fail("no route lookup")), /loopback|isolated/);
+    assert.deepEqual(await localRouteService(config, basePin, silentLogger, {
+      lookup: async () => assert.fail("no route lookup"), openProvider: () => assert.fail("no RPC client"),
+    }), err(code));
   }
+});
+
+test("route registration refuses a deployment or fork it can't verify with a code, and closes its RPC client", async t => {
+  const { main } = await files(t);
+  const { provider, manifest, state } = strategyFixture();
+  const destroy = t.mock.method(provider, "destroy");
+  const config = backendSettings({ FUSION_DEPLOYMENT_FILE: main, RPC_URL: "http://127.0.0.1:18546", FUSION_LOCAL_ROUTE_REGISTRATION: "1" });
+  const start = (settings = config) => localRouteService(settings, basePin, silentLogger, {
+    lookup: async () => assert.fail("no route lookup"), openProvider: () => provider,
+  });
+  assert.deepEqual(await start({ ...config, FUSION_LOCAL_ROUTE_REGISTRATION: "0" }), ok(none()));
+  assert.deepEqual(await start(), err("DEPLOYMENT_UNAVAILABLE"));
+  await save(main, vault);
+  assert.deepEqual(await start(), err("ROUTE_DEPLOYMENT_UNSUPPORTED"));
+  assert.equal(destroy.mock.callCount(), 0);
+
+  await save(main, { ...manifest, instance: state.instance });
+  state.pin = toBeHex(12, 32);
+  assert.deepEqual(await start(), err("ROUTE_FORK_MISMATCH"));
+  state.pin = basePin.blockHash;
+  const send = t.mock.method(provider, "send", async () => ({ forkConfig: {} }));
+  assert.deepEqual(await start(), err("ROUTE_FORK_MISMATCH"));
+  send.mock.restore();
+  const getBlock = provider.getBlock.bind(provider);
+  const missing = t.mock.method(provider, "getBlock", async (tag: string | number) => tag === manifest.deploymentBlock ? null : getBlock(tag));
+  assert.deepEqual(await start(), err("ROUTE_DEPLOYMENT_BLOCK_MISSING"));
+  missing.mock.restore();
+  state.factoryVersion = 5n;
+  assert.deepEqual(await start(), err("ROUTE_DEPLOYMENT_UNVERIFIED"));
+  assert.equal(destroy.mock.callCount(), 4);
+});
+
+test("a failed read of registered routes or of a block is a retry, and its cause is logged", async t => {
+  const { main } = await files(t);
+  const { provider, manifest, state, clanker } = strategyFixture();
+  await save(main, { ...manifest, instance: state.instance });
+  const { logger, lines } = recordedLog();
+  const config = backendSettings({ FUSION_DEPLOYMENT_FILE: main, RPC_URL: "http://127.0.0.1:18546", FUSION_LOCAL_ROUTE_REGISTRATION: "1" });
+  const started = await localRouteService(config, basePin, logger, { lookup: async () => ok(none()), openProvider: () => provider });
+  assert(started.kind === "ok" && started.value.kind === "some");
+  const { reads, stop } = started.value.value;
+  t.after(() => stop());
+  const block = await reads.head();
+  assert(block.kind === "ok");
+  const down = new Error("connection refused");
+  const fail = async () => { throw down; };
+  t.mock.method(provider, "getLogs", fail);
+  t.mock.method(provider, "getBlock", fail);
+  const retry = err({ status: "retry", reason: "RPC_FAILURE" });
+  assert.deepEqual(await reads.registered([clanker], block.value), retry);
+  assert.deepEqual(await reads.onChain(block.value), retry);
+  const error = { name: "Error", message: "connection refused", stack: down.stack };
+  assert.deepEqual(lines, ["registered", "onChain"].map(read => ({ level: "warn", event: "catalog.route.read.failed", read, error })));
+});
+
+test("a route check that can't read the chain is a retry without the cause, which is logged", async t => {
+  const { main } = await files(t);
+  const { provider, manifest, state, clanker } = strategyFixture();
+  await save(main, { ...manifest, instance: state.instance });
+  const { logger, lines } = recordedLog();
+  const config = backendSettings({ FUSION_DEPLOYMENT_FILE: main, RPC_URL: "http://127.0.0.1:18546", FUSION_LOCAL_ROUTE_REGISTRATION: "1" });
+  const started = await localRouteService(config, basePin, logger, { lookup: async () => ok(none()), openProvider: () => provider });
+  assert(started.kind === "ok" && started.value.kind === "some");
+  const { reads, stop } = started.value.value;
+  t.after(() => stop());
+  const block = await reads.head();
+  assert(block.kind === "ok");
+  const deployment = BASE_CLANKER_DEPLOYMENTS.find(({ version }) => version === "v5");
+  assert(deployment);
+  const launch = {
+    chainId: 8453, token: clanker, factory: deployment.factory, version: deployment.version, blockNumber: basePin.blockNumber,
+    blockHash: basePin.blockHash, transactionHash: toBeHex(1, 32), transactionIndex: 0, logIndex: 0,
+    name: none(), symbol: none(), positionId: none(), pairType: none(),
+  } as const;
+  const down = new Error("connection refused");
+  t.mock.method(provider, "getCode", async () => { throw down; });
+  assert.deepEqual(await reads.probe(launch, block.value), err({ status: "retry", reason: "RPC_FAILURE" }));
+  const error = { name: "Error", message: "connection refused", stack: down.stack };
+  assert.deepEqual(lines, [{ level: "warn", event: "catalog.route.read.failed", read: "probe", error }]);
 });
 
 test("V6 route admission checks the selected factory, instance and head before serving a cached result", async t => {
   const { main } = await files(t);
   const { provider, manifest, state, head, clanker, oldFactory } = strategyFixture();
   await save(main, { ...manifest, instance: state.instance });
-  const env = { FUSION_VALUATION_INTERVAL_MS: "60000", FUSION_DEPLOYMENT_FILE: main, RPC_URL: "http://127.0.0.1:18546", FUSION_LOCAL_ROUTE_REGISTRATION: "1" };
+  const config = backendSettings({ FUSION_DEPLOYMENT_FILE: main, RPC_URL: "http://127.0.0.1:18546", FUSION_LOCAL_ROUTE_REGISTRATION: "1" });
   let lookups = 0;
-  const service = await localRouteService(env, async () => { lookups++; return ok(none()); }, () => provider);
-  assert.ok(service);
+  const started = await localRouteService(config, basePin, silentLogger, {
+    lookup: async () => { lookups++; return ok(none()); }, openProvider: () => provider,
+  });
+  assert(started.kind === "ok" && started.value.kind === "some");
+  const service = started.value.value;
   t.after(() => service.stop());
   const { factory, executor } = manifest.contracts;
   const request = { chainId: manifest.chainId, factory, executor, token: clanker };

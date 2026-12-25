@@ -12,6 +12,7 @@ import { createAssetCatalog } from "../../../frontend/src/fusion/assets/catalog.
 import { assetPickerQuery, assetPickerSources, assetViewQuery, assetRowToCandidate, assetCandidateRegistry } from "../../../frontend/src/fusion/assets/views.js";
 import { restoreLaunchDraft } from "../../../frontend/src/fusion/create/launchDraft.js";
 import { mergeWindow } from "../../../frontend/src/fusion/assets/window.js";
+import { silentLogger } from "../../helpers/log.mts";
 const query = assetDestinationQuery({ chainId: 8453, deploymentId: "base" }, "clanker");
 const missing = { status: "unavailable", reason: "integration-missing" } as const;
 function row(index: number): AssetRow {
@@ -28,7 +29,7 @@ function fixture(count = 350) {
     dataRevision: "revision", createdAtMs: 10, execution: { kind: "source-chain" },
     clankerRanking: rows.map(item => item.identity.address).reverse(),
   };
-  const create = () => createAssetLoadServiceV2(async () => ok(source));
+  const create = () => createAssetLoadServiceV2(async () => ok(source), { logger: silentLogger });
   let load = create();
   const requests: AssetLoadRequestV2[] = [];
   const client = createAssetClient(async (url, init) => {
@@ -227,10 +228,10 @@ test("subscriptions share one bootstrap, cache inactive tabs and only replenish 
   source.sources.push({ ...source.sources[0], source: "fusion" });
   let release: (() => void) | undefined;
   const blocked = new Promise<void>(resolve => { release = resolve; });
-  const delayed = createAssetLoadServiceV2(async (_scope, sources) => {
+  const delayed = createAssetLoadServiceV2(async ({ sources }) => {
     if (sources?.includes("clanker")) await blocked;
     return ok(source);
-  }, Date.now, { readinessMs: 1, deadlineMs: 5_000 });
+  }, { logger: silentLogger, budgets: { readinessMs: 1, deadlineMs: 5_000 } });
   const calls: string[] = [];
   const pending = createAssetCatalog(query.scope, createAssetClient(async (_url, init) => {
     const result = await delayed(JSON.parse(String(init?.body)));

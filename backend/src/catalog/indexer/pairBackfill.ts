@@ -9,8 +9,12 @@ const deferral = 600_000;
 
 /** Reads the pair type of launches recorded without one: rows older than the column, and reads
  * that failed while indexing. Progress is the empty column itself, so a restart resumes. */
-export function startPairBackfill(index: ClankerIndex, rpc: BaseRpc, onError: (error: IndexError) => void,
-  maintenance?: StageMaintenance): { stop(): Promise<void> } {
+export function startPairBackfill(
+  index: ClankerIndex,
+  rpc: BaseRpc,
+  onError: (error: IndexError) => void,
+  maintenance?: StageMaintenance,
+): { stop(): Promise<void> } {
   const spacing = maintenance ? 3_000 : 1_000;
   const deferred = new Map<string, number>();
   let size = batchSize;
@@ -23,11 +27,17 @@ export function startPairBackfill(index: ClankerIndex, rpc: BaseRpc, onError: (e
     const now = Date.now();
     for (const [token, until] of deferred) if (until <= now) deferred.delete(token);
     const found = index.unpaired(size, [...deferred.keys()]);
-    if (found.kind === "error") { onError(found.error); return retryDelay; }
+    if (found.kind === "error") {
+      onError(found.error);
+      return retryDelay;
+    }
     const launches = found.value;
     if (!launches.length) return idleDelay;
     const chain = await rpc.checkChain();
-    if (chain.kind === "error") { onError(chain.error); return retryDelay; }
+    if (chain.kind === "error") {
+      onError(chain.error);
+      return retryDelay;
+    }
     const pairs = await rpc.pairTypes(launches);
     if (stopped) return idleDelay;
     if (pairs.kind === "error") {
@@ -47,7 +57,10 @@ export function startPairBackfill(index: ClankerIndex, rpc: BaseRpc, onError: (e
         continue;
       }
       const saved = index.savePair(launch, pair.value);
-      if (saved.kind === "error") { onError(saved.error); return retryDelay; }
+      if (saved.kind === "error") {
+        onError(saved.error);
+        return retryDelay;
+      }
     }
     return spacing;
   }
@@ -57,13 +70,27 @@ export function startPairBackfill(index: ClankerIndex, rpc: BaseRpc, onError: (e
     timer.unref();
   }
   async function turn(): Promise<void> {
-    if (!maintenance) { schedule(await step()); return; }
-    const ran = await maintenance.tryRun(async () => { schedule(await step()); });
+    if (!maintenance) {
+      schedule(await step());
+      return;
+    }
+    const ran = await maintenance.tryRun(async () => {
+      schedule(await step());
+    });
     if (!ran) schedule(spacing);
   }
   function run() {
-    active = turn().catch(() => { onError({ code: "UNEXPECTED" }); schedule(30_000); });
+    active = turn().catch((cause: unknown) => {
+      onError({ code: "UNEXPECTED", cause });
+      schedule(30_000);
+    });
   }
   schedule(spacing);
-  return { async stop() { stopped = true; clearTimeout(timer); await active; } };
+  return {
+    async stop() {
+      stopped = true;
+      clearTimeout(timer);
+      await active;
+    },
+  };
 }

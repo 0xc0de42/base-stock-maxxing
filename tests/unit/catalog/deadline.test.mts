@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { getEventListeners } from "node:events";
-import { withinDeadline, withinTimeout } from "../../../backend/src/assets/collection.ts";
+import { withinDeadline, withinTimeout } from "../../../backend/src/deadline.ts";
 
 test("owned timeout settles an otherwise idle pending operation", async () => {
   const result = await withinTimeout(new Promise<string>(() => undefined), 10, "unavailable");

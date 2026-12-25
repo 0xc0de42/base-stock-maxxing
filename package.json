@@ -44,6 +44,8 @@
     "build:gateway": "esbuild backend/src/gateway/main.ts --bundle --platform=node --target=node22 --outfile=backend/dist/gateway.cjs",
     "start:backend": "node backend/dist/server.cjs",
     "typecheck:backend": "tsc -p backend/tsconfig.json",
+    "format:check:backend": "prettier --check backend/src",
+    "lint:backend": "eslint backend/src",
     "test:recovery": "node --import ./scripts/register.mjs tests/browser/transaction-recovery.browser.mts",
     "test:shell": "node --import ./scripts/register.mjs tests/browser/shell-snapshot.browser.mts",
     "test:discover-rpc": "node --import ./scripts/register.mjs tests/browser/discover-rpc.browser.mts",
@@ -55,9 +57,12 @@
     "@playwright/test": "1.60.0",
     "@types/node": "22.20.8",
     "esbuild": "0.25.12",
+    "eslint": "10.16.0",
     "ethers": "6.17.0",
+    "prettier": "3.10.2",
     "tsx": "4.23.15",
-    "typescript": "5.9.3"
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.75.0"
   },
   "workspaces": [
     "packages/*"

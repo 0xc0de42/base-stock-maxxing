@@ -1,55 +1,102 @@
 import { isDeepStrictEqual } from "node:util";
 import { randomUUID } from "node:crypto";
-import { ASSET_BUFFER_PAGES, ASSET_PAGE_SIZE, decodeAssetLoadRequest, decodeAssetLoadResponse, err, none, ok, some,
-  type ExecutionContext, type Result,
-  type AssetLoadError, type AssetLoadHttpResponse, type AssetLoadQuery, type AssetLoadResponse, type AssetRow, type AssetSource } from "@fusion/catalog-contracts";
+import {
+  ASSET_BUFFER_PAGES,
+  ASSET_PAGE_SIZE,
+  decodeAssetLoadRequest,
+  decodeAssetLoadResponse,
+  err,
+  none,
+  ok,
+  some,
+  type ExecutionContext,
+  type Result,
+  type AssetLoadError,
+  type AssetLoadHttpResponse,
+  type AssetLoadQuery,
+  type AssetLoadResponse,
+  type AssetRow,
+  type AssetSource,
+} from "@fusion/catalog-contracts";
 import type { AssetCollection, CollectionRead, RegistryRequest } from "./collection";
 import { type AssetLaunchIndex, indexedView, type IndexedPages } from "./indexedPages";
 import { eligibleCollection, type CheckedCollection } from "./eligible";
 import { newestRegistration } from "./registry";
+import { unavailableSource } from "./sourceHealth";
+import { setBounded } from "../boundedMap";
 
 export const SNAPSHOT_TTL_MS = 300_000;
 export const SNAPSHOT_LIMIT = 32;
 const sorts = ["interleaved-discovery", "newest", "name"] as const;
-export interface Snapshot { stillEligible?: () => Promise<boolean>; response: Omit<AssetLoadResponse, "pages" | "nextCursor" | "exhausted">; rows: AssetRow[]; cursors: string[]; }
+export interface Snapshot {
+  stillEligible?: () => Promise<boolean>;
+  response: Omit<AssetLoadResponse, "pages" | "nextCursor" | "exhausted">;
+  rows: AssetRow[];
+  cursors: string[];
+}
 const identity = (row: AssetRow) => `${row.identity.chainId}:${row.identity.address.toLowerCase()}`;
-const compare = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
+const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 const bySymbol = (a: AssetRow, b: AssetRow) =>
   compare(a.metadata.symbol.toLowerCase(), b.metadata.symbol.toLowerCase()) || compare(identity(a), identity(b));
 
 /** Keep the original Clanker-only query available for existing callers. */
 export function isTrendingPickerQuery({ view, sort, filters: { sources } }: AssetLoadQuery): boolean {
-  return view === "picker" && sort === "provider-trending" && sources.includes("clanker") &&
-    sources.every(source => source === "clanker" || source === "stocks");
+  return (
+    view === "picker" &&
+    sort === "provider-trending" &&
+    sources.includes("clanker") &&
+    sources.every((source) => source === "clanker" || source === "stocks")
+  );
 }
 
-function orderedRows({ rows, clankerRanking = [], registrationPositions }: AssetCollection, query: AssetLoadQuery): AssetRow[] {
+function orderedRows(
+  { rows, clankerRanking = [], registrationPositions }: AssetCollection,
+  query: AssetLoadQuery,
+): AssetRow[] {
   const needle = query.filters.search.trim().toLowerCase();
   const exact = /^0x[0-9a-f]{40}$/.test(needle);
   const composition = query.filters.composition ?? "all";
-  const selected = rows.filter(row =>
-    (composition === "all" || (row.extension.kind === "fusion" && row.extension.basket?.composition === composition)) && (query.view !== "discover" || row.classification === "fusion-portfolio") &&
-    row.provenance.some(source => query.filters.sources.includes(source)) &&
-    (exact ? row.identity.address.toLowerCase() === needle : !needle || [row.identity.address, row.metadata.name, row.metadata.symbol, ...(row.classification === "stock-token" ? ["cstocks"] : [])].some(value => value.toLowerCase().includes(needle))));
+  const selected = rows.filter(
+    (row) =>
+      (composition === "all" ||
+        (row.extension.kind === "fusion" && row.extension.basket?.composition === composition)) &&
+      (query.view !== "discover" || row.classification === "fusion-portfolio") &&
+      row.provenance.some((source) => query.filters.sources.includes(source)) &&
+      (exact
+        ? row.identity.address.toLowerCase() === needle
+        : !needle ||
+          [
+            row.identity.address,
+            row.metadata.name,
+            row.metadata.symbol,
+            ...(row.classification === "stock-token" ? ["cstocks"] : []),
+          ].some((value) => value.toLowerCase().includes(needle))),
+  );
   if (query.sort === "provider-trending") {
-    const byAddress = new Map(selected.filter(row => row.provenance.includes("clanker"))
-      .map(row => [row.identity.address.toLowerCase(), row]));
-    const ranked = clankerRanking.flatMap(address => byAddress.get(address.toLowerCase()) ?? []);
+    const byAddress = new Map(
+      selected
+        .filter((row) => row.provenance.includes("clanker"))
+        .map((row) => [row.identity.address.toLowerCase(), row]),
+    );
+    const ranked = clankerRanking.flatMap((address) => byAddress.get(address.toLowerCase()) ?? []);
     // Reserve dual-listed identities for their Clanker slot so the stock queue cannot promote them.
     const reserved = new Set(ranked.map(identity));
     const stocks = query.filters.sources.includes("stocks")
-      ? selected.filter(row => row.provenance.includes("stocks") && !reserved.has(identity(row))).sort(bySymbol) : [];
+      ? selected.filter((row) => row.provenance.includes("stocks") && !reserved.has(identity(row))).sort(bySymbol)
+      : [];
     return interleave([ranked, stocks]);
   }
   const stocksOnly = query.filters.sources.length === 1 && query.filters.sources[0] === "stocks";
   selected.sort((a, b) => {
     if (stocksOnly && query.sort === "interleaved-discovery") return bySymbol(a, b);
-    if (query.sort === "name") return compare(a.metadata.name.toLowerCase(), b.metadata.name.toLowerCase()) || compare(identity(a), identity(b));
+    if (query.sort === "name")
+      return compare(a.metadata.name.toLowerCase(), b.metadata.name.toLowerCase()) || compare(identity(a), identity(b));
     if (query.sort === "newest") {
       const first = registrationPositions?.get(a.identity.address.toLowerCase());
       const second = registrationPositions?.get(b.identity.address.toLowerCase());
       if (first && second) return newestRegistration(first, second) || compare(identity(a), identity(b));
-      const left = a.metadata.createdAtMs, right = b.metadata.createdAtMs;
+      const left = a.metadata.createdAtMs,
+        right = b.metadata.createdAtMs;
       const time = (right.kind === "some" ? right.value : -1) - (left.kind === "some" ? left.value : -1);
       if (time) return time;
       // Keep a single block's ordered launches together when a provider reports the same time.
@@ -59,12 +106,15 @@ function orderedRows({ rows, clankerRanking = [], registrationPositions }: Asset
   });
   if (query.sort !== "interleaved-discovery") return selected;
   const sources: AssetSource[] = ["fusion", "clanker", "stocks"];
-  const queues = sources.filter(source => query.filters.sources.includes(source)).map(source => selected.filter(row => row.provenance.includes(source)));
+  const queues = sources
+    .filter((source) => query.filters.sources.includes(source))
+    .map((source) => selected.filter((row) => row.provenance.includes(source)));
   return interleave(queues);
 }
 
 function interleave(queues: AssetRow[][]): AssetRow[] {
-  const result: AssetRow[] = [], seen = new Set<string>();
+  const result: AssetRow[] = [],
+    seen = new Set<string>();
   const offsets = queues.map(() => 0);
   while (true) {
     let advanced = false;
@@ -72,18 +122,28 @@ function interleave(queues: AssetRow[][]): AssetRow[] {
       let offset = offsets[index] ?? 0;
       while (offset < queue.length) {
         const row = queue[offset++];
-        if (row && !seen.has(identity(row))) { seen.add(identity(row)); result.push(row); advanced = true; break; }
+        if (row && !seen.has(identity(row))) {
+          seen.add(identity(row));
+          result.push(row);
+          advanced = true;
+          break;
+        }
       }
       offsets[index] = offset;
     });
     if (!advanced) return result;
   }
 }
-export function failure(body: AssetLoadError): Exclude<AssetLoadHttpResponse, {status: 200}> {
+export function failure(body: AssetLoadError): Exclude<AssetLoadHttpResponse, { status: 200 }> {
   switch (body.code) {
-    case "INVALID_QUERY": case "UNSUPPORTED_DEPLOYMENT": case "UNSUPPORTED_SORT": return { status: 400, body };
-    case "STALE_CURSOR": return { status: 409, body };
-    case "ASSETS_UNAVAILABLE": return { status: 503, body };
+    case "INVALID_QUERY":
+    case "UNSUPPORTED_DEPLOYMENT":
+    case "UNSUPPORTED_SORT":
+      return { status: 400, body };
+    case "STALE_CURSOR":
+      return { status: 409, body };
+    case "ASSETS_UNAVAILABLE":
+      return { status: 503, body };
   }
 }
 export interface AssetView {
@@ -96,65 +156,118 @@ export interface AssetView {
   stillEligible?: () => Promise<boolean>;
 }
 export function invalidData(sources: AssetView["sources"]): AssetLoadError {
-  return { code: "ASSETS_UNAVAILABLE", sources: sources.map(source => ({ ...source, status: "unavailable", reason: some("invalid-data") })) };
+  return {
+    code: "ASSETS_UNAVAILABLE",
+    sources: sources.map((source) => ({ ...source, status: "unavailable", reason: some("invalid-data") })),
+  };
 }
 
 /** Same ordering and coverage rules on both sides of the migration. */
-export async function readAssetView(read: CollectionRead, query: AssetLoadQuery, reader?: AssetLaunchIndex, registry?: RegistryRequest): Promise<Result<AssetView, AssetLoadError>> {
+export async function readAssetView(
+  read: CollectionRead,
+  query: AssetLoadQuery,
+  reader?: AssetLaunchIndex,
+  registry?: RegistryRequest,
+): Promise<Result<AssetView, AssetLoadError>> {
   const trending = query.sort === "provider-trending";
   if (trending && !isTrendingPickerQuery(query)) return err({ code: "UNSUPPORTED_SORT" });
   const picker = query.view === "picker" && query.filters.sources.includes("clanker");
   let index = picker && !trending ? reader : undefined;
-  const collection = await read(query.scope, query.filters.sources, undefined, !!index, registry);
+  const collection = await read({
+    scope: query.scope,
+    sources: query.filters.sources,
+    allowMissingClanker: !!index,
+    registry,
+  });
   if (collection.kind === "error") return collection;
   let data: CheckedCollection = collection.value;
   if (picker && (data.requiresRouteProbe || (reader && data.execution.kind === "fork"))) {
-    data = await eligibleCollection(data, reader, query.scope.deploymentId, query.filters.search);
+    const { deploymentId } = query.scope;
+    data = await eligibleCollection(data, { reader, deploymentId, search: query.filters.search });
     index = undefined;
   }
   const { execution, clankerRanking, dataRevision, stillEligible } = data;
-  const sources = query.filters.sources.map(source => data.sources.find(health => health.source === source) ??
-    { source, status: "unavailable" as const, reason: some("integration-missing" as const), fetchedAtMs: none<number>(), enumeration: "unknown" as const, refresh: "idle" as const });
-  if (!index && sources.every(s => s.status === "unavailable")) return err({ code: "ASSETS_UNAVAILABLE", sources });
-  if (trending && clankerRanking === undefined && sources.some(s => s.source === "clanker" && s.status !== "unavailable"))
+  const sources = query.filters.sources.map(
+    (source) =>
+      data.sources.find((health) => health.source === source) ?? unavailableSource(source, "integration-missing"),
+  );
+  if (!index && sources.every((s) => s.status === "unavailable")) return err({ code: "ASSETS_UNAVAILABLE", sources });
+  if (
+    trending &&
+    clankerRanking === undefined &&
+    sources.some((s) => s.source === "clanker" && s.status !== "unavailable")
+  )
     return err({ code: "UNSUPPORTED_SORT" });
   // Keep observations available even if only the canonical launch name matches.
   const rows = orderedRows(data, index ? { ...query, filters: { ...query.filters, search: "" } } : query);
-  if (new Set(rows.map(identity)).size !== rows.length ||
-      rows.some(row => !isDeepStrictEqual(row.execution, execution) || row.identity.chainId !== query.scope.chainId ||
-        row.capabilities.deploymentId !== query.scope.deploymentId)) return err(invalidData(sources));
+  if (
+    new Set(rows.map(identity)).size !== rows.length ||
+    rows.some(
+      (row) =>
+        !isDeepStrictEqual(row.execution, execution) ||
+        row.identity.chainId !== query.scope.chainId ||
+        row.capabilities.deploymentId !== query.scope.deploymentId,
+    )
+  )
+    return err(invalidData(sources));
   const view = { query, execution, dataRevision, rows, sources, stillEligible };
   if (!index) return ok(view);
   const result = indexedView(index, view, collection.value);
-  if (result.kind === "ok" || result.error.code !== "ASSETS_UNAVAILABLE" ||
-      result.error.sources.every(source => source.status === "unavailable")) return result;
+  if (
+    result.kind === "ok" ||
+    result.error.code !== "ASSETS_UNAVAILABLE" ||
+    result.error.sources.every((source) => source.status === "unavailable")
+  )
+    return result;
   // A new mixed view can still show its other sources. Existing continuations
   // must instead retry the exact same pinned query when the store recovers.
-  const surviving = query.filters.sources.filter(source => source !== "clanker");
-  return ok({ ...view, sources: result.error.sources,
-    rows: orderedRows(data, { ...query, filters: { ...query.filters, sources: surviving } }) });
+  const surviving = query.filters.sources.filter((source) => source !== "clanker");
+  return ok({
+    ...view,
+    sources: result.error.sources,
+    rows: orderedRows(data, { ...query, filters: { ...query.filters, sources: surviving } }),
+  });
 }
 
 export function snapshotHeader(view: AssetView, createdAtMs: number): Snapshot["response"] {
   const { rows, query, dataRevision, sources } = view;
-  return { version: 1, query, snapshotId: randomUUID(), dataRevision, createdAtMs, expiresAtMs: createdAtMs + SNAPSHOT_TTL_MS,
-      policy: { pageSize: ASSET_PAGE_SIZE, bufferPages: ASSET_BUFFER_PAGES },
-      total: sources.every(source => source.enumeration === "complete" && source.status !== "unavailable") ? some(view.indexed?.length ?? rows.length) : none(),
-      capabilities: { supportedSorts: query.sort === "provider-trending" ? ["provider-trending"] : [...sorts], vaultColumns: query.view === "discover" },
-      sources: structuredClone(sources) };
+  return {
+    version: 1,
+    query,
+    snapshotId: randomUUID(),
+    dataRevision,
+    createdAtMs,
+    expiresAtMs: createdAtMs + SNAPSHOT_TTL_MS,
+    policy: { pageSize: ASSET_PAGE_SIZE, bufferPages: ASSET_BUFFER_PAGES },
+    total: sources.every((source) => source.enumeration === "complete" && source.status !== "unavailable")
+      ? some(view.indexed?.length ?? rows.length)
+      : none(),
+    capabilities: {
+      supportedSorts: query.sort === "provider-trending" ? ["provider-trending"] : [...sorts],
+      vaultColumns: query.view === "discover",
+    },
+    sources: structuredClone(sources),
+  };
 }
 
 function createSnapshot(view: AssetView, createdAtMs: number): Snapshot {
-  return { stillEligible: view.stillEligible, rows: structuredClone(view.rows), cursors: Array.from({ length: Math.max(1, Math.ceil(view.rows.length / ASSET_PAGE_SIZE)) }, () => randomUUID()),
-    response: snapshotHeader(view, createdAtMs) };
+  return {
+    stillEligible: view.stillEligible,
+    rows: structuredClone(view.rows),
+    cursors: Array.from({ length: Math.max(1, Math.ceil(view.rows.length / ASSET_PAGE_SIZE)) }, () => randomUUID()),
+    response: snapshotHeader(view, createdAtMs),
+  };
 }
 /** Snapshot membership and observations are immutable; cursors are server-owned random capabilities. */
 export function createAssetLoadService(read: CollectionRead, now: () => number = Date.now, reader?: AssetLaunchIndex) {
   const snapshots = new Map<string, Snapshot>();
   const pageResponse = (snapshot: Snapshot, start: number, count: number): AssetLoadHttpResponse => {
     const end = Math.min(snapshot.cursors.length, start + count);
-    const pages = snapshot.cursors.slice(start, end).map((cursor, offset) => ({ index: start + offset, cursor,
-      rows: snapshot.rows.slice((start + offset) * ASSET_PAGE_SIZE, (start + offset + 1) * ASSET_PAGE_SIZE) }));
+    const pages = snapshot.cursors.slice(start, end).map((cursor, offset) => ({
+      index: start + offset,
+      cursor,
+      rows: snapshot.rows.slice((start + offset) * ASSET_PAGE_SIZE, (start + offset + 1) * ASSET_PAGE_SIZE),
+    }));
     const next = snapshot.cursors[end];
     const body = { ...snapshot.response, pages, nextCursor: next ? some(next) : none<string>(), exhausted: !next };
     return { status: 200, body: structuredClone(body) };
@@ -167,9 +280,15 @@ export function createAssetLoadService(read: CollectionRead, now: () => number =
     if (request.kind === "continue") {
       const snapshot = snapshots.get(request.snapshotId);
       const index = snapshot?.cursors.indexOf(request.cursor) ?? -1;
-      return snapshot && index >= 0 && (!snapshot.stillEligible || await snapshot.stillEligible()) ? pageResponse(snapshot, index, 1) : failure({ code: "STALE_CURSOR" });
+      return snapshot && index >= 0 && (!snapshot.stillEligible || (await snapshot.stillEligible()))
+        ? pageResponse(snapshot, index, 1)
+        : failure({ code: "STALE_CURSOR" });
     }
-    const view = await readAssetView(scope => read(scope), request.query, reader?.eligibleRoutes ? reader : undefined);
+    const view = await readAssetView(
+      ({ scope }) => read({ scope }),
+      request.query,
+      reader?.eligibleRoutes ? reader : undefined,
+    );
     if (view.kind === "error") return failure(view.error);
     const snapshot = createSnapshot(view.value, now());
     const { snapshotId, sources } = snapshot.response;
@@ -179,8 +298,7 @@ export function createAssetLoadService(read: CollectionRead, now: () => number =
       const response = pageResponse(snapshot, index, 1);
       if (response.status !== 200 || decodeAssetLoadResponse(response.body).kind === "error") return invalid();
     }
-    if (snapshots.size >= SNAPSHOT_LIMIT) { const oldest = snapshots.keys().next(); if (!oldest.done) snapshots.delete(oldest.value); }
-    snapshots.set(snapshotId, snapshot);
+    setBounded(snapshots, snapshotId, snapshot, SNAPSHOT_LIMIT);
     return pageResponse(snapshot, 0, ASSET_BUFFER_PAGES);
   };
 }

@@ -8,6 +8,7 @@ import { none, ok, some } from "@fusion/catalog-contracts";
 import { projectFusion } from "../../backend/src/assets/fusion.js";
 import { createAssetLoadServiceV2 } from "../../backend/src/assets/loadV2.js";
 import { frontend, frontendRequire } from "../helpers/paths.cts";
+import { silentLogger } from "../helpers/log.mts";
 
 const factory = "0x" + "a".repeat(40);
 const execution = { kind: "source-chain" } as const;
@@ -22,7 +23,7 @@ const rows = [1, 2, 3, 4].map(index => projectFusion({
 const load = createAssetLoadServiceV2(async () => ok({
   rows, execution, createdAtMs: now, dataRevision: "test", clankerRanking: [],
   sources: [{ source: "fusion", status: "healthy", reason: none(), fetchedAtMs: some(now), enumeration: "complete", refresh: "idle" }],
-}));
+}), { logger: silentLogger });
 const bundle = await build({
   stdin: { resolveDir: frontend, loader: "tsx", contents: `
     import { createRoot } from "react-dom/client";

@@ -9,11 +9,14 @@ import { z } from "zod";
 import { err, none } from "@fusion/catalog-contracts";
 import { decodeClankerLaunch, openClankerIndex, type ApprovedLaunch, type ClankerIndex, type IndexError, type IndexResult } from "../../../backend/src/catalog/indexer/index.ts";
 import { earliestDeploymentBlock } from "../../../backend/src/catalog/indexer/events.ts";
+import { baseRpc } from "../../../backend/src/catalog/indexer/rpc.ts";
 import { ingestClankerReceipts } from "../../../backend/src/catalog/indexer/worker.ts";
 import { approvedLaunches, startApprovedIngestion } from "../../../backend/src/catalog/approvedLaunches.ts";
-import { indexedFork } from "../../../backend/src/assets/indexedFork.ts";
 import { clanker } from "../../../scripts/demo/curated/recipes.ts";
+import { backendSettings, basePin } from "../../helpers/backend-settings.mts";
 import receipts from "./fixtures/clanker-logs.json" with { type: "json" };
+
+const settings = backendSettings({ RPC_URL: "http://127.0.0.1:1" });
 
 function success<T>(result: IndexResult<T>): T {
   assert.equal(result.kind, "ok", JSON.stringify(result));
@@ -21,7 +24,7 @@ function success<T>(result: IndexResult<T>): T {
 }
 const hash = (n: number) => toBeHex(n, 32);
 const hex = (n: number) => "0x" + n.toString(16);
-const pin = indexedFork.number;
+const pin = basePin.blockNumber;
 const start = 66_837_943;
 const logs = receipts.map(entry => entry.log);
 const launches = logs.map(decodeClankerLaunch).flatMap(result => result.kind === "ok" ? [result.value] : [])
@@ -82,13 +85,13 @@ test("the index lists an approved launch below its start block and still rejects
     // Before the approval both receipts are remembered as below the start block.
     const before = success(openClankerIndex(path, start));
     cover(before);
-    assert.deepEqual(success(await ingestClankerReceipts(before, "http://127.0.0.1:1", [first.transactionHash, second.transactionHash])), []);
+    assert.deepEqual(success(await ingestClankerReceipts(before, baseRpc(settings, basePin), [first.transactionHash, second.transactionHash])), []);
     assert.deepEqual(listed(before), []);
     success(before.close());
 
     const index = success(openClankerIndex(path, start, [approve(first)]));
     const hashes = [first.transactionHash, second.transactionHash];
-    assert.deepEqual(success(await ingestClankerReceipts(index, "http://127.0.0.1:1", hashes)).map(launch => launch.token), [first.token]);
+    assert.deepEqual(success(await ingestClankerReceipts(index, baseRpc(settings, basePin), hashes)).map(launch => launch.token), [first.token]);
     assert.deepEqual(reads, [...hashes, first.transactionHash]);
     assert.deepEqual(index.record([second]), err({ code: "INVALID_QUERY" }));
     // The right token from another transaction is not the approved launch.
@@ -119,7 +122,7 @@ test("ingestion records approved launches once, retries failures last and report
   const approved = [approve(first), wrong, approve(second)];
   const index = success(openClankerIndex(":memory:", start, approved));
   async function run(steps: number) {
-    const worker = startApprovedIngestion(index, "http://127.0.0.1:1", approved, error => errors.push(error));
+    const worker = startApprovedIngestion(index, { rpc: baseRpc(settings, basePin), approved, onError: error => errors.push(error) });
     for (let i = 0; i < steps; i++) {
       t.mock.timers.tick(5_000);
       for (let turn = 0; turn < 50; turn++) await setImmediate();

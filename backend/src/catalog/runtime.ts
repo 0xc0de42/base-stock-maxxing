@@ -1,12 +1,30 @@
 import type { StageMaintenance } from "./maintenance";
-import {localRpc} from "../../../packages/fusion-read/src/runtimeConfig";
-import {indexedFork} from "../assets/indexedFork";
-import { none, type Option, type RouteRequest, type RouteStatus } from "@fusion/catalog-contracts";
-import { baseRpc, openClankerIndex, startClankerWorker, startPairBackfill, type ClankerReader, type IndexError } from "./indexer";
-import { indexStartBlock } from "./indexer/startBlock";
+import { localRpc } from "../../../packages/fusion-read/src/runtimeConfig";
+import type { BasePin } from "../../../packages/fusion-read/src/baseFork";
+import type { BackendEnv } from "../config/env";
+import type { Logger } from "../config/logger";
+import {
+  err,
+  none,
+  ok,
+  some,
+  type Option,
+  type Result,
+  type RouteRequest,
+  type RouteStatus,
+} from "@fusion/catalog-contracts";
+import {
+  baseRpc,
+  openClankerIndex,
+  startClankerWorker,
+  startPairBackfill,
+  type ClankerReader,
+  type IndexError,
+} from "./indexer";
+import { indexStartBlock, type IndexStartError } from "./indexer/startBlock";
 import { approvedLaunches, startApprovedIngestion } from "./approvedLaunches";
 import { priorityLaunches, providerPageRotation } from "./priorityLaunches";
-import { localRouteService } from "./trading-routes/service";
+import { localRouteService, type RouteService, type RouteStartError } from "./trading-routes/service";
 import { approvedRoutes, savedPasses } from "./trading-routes/approvedRoutes";
 import { startRouteSweep, type RouteCandidates } from "./trading-routes/sweep";
 
@@ -20,42 +38,70 @@ export interface IndexedCatalog {
   stop(): Promise<void>;
 }
 
-/** Source-chain evidence is scoped to the verified fork pin. */
-export async function startIndexedCatalog(env: NodeJS.ProcessEnv, indexFrom: Option<number>,
-  maintenance?: StageMaintenance): Promise<IndexedCatalog | undefined> {
-  const path = env.CLANKER_INDEX_FILE;
-  if (!path) return;
-  const rpc = env.RPC_URL;
-  if (!localRpc(rpc)) throw new Error("RPC_URL is required for launch indexing.");
-  // Preflight reports a stable code for an out-of-range setting before this point.
-  const start = indexStartBlock(indexFrom, indexedFork.number);
-  if (start.kind === "error") throw new Error("CATALOG_INDEX_FROM_BLOCK is outside the indexed range.");
-  const approved = approvedLaunches();
-  const result = openClankerIndex(path === ":memory:" ? path : path+"."+indexedFork.hash, start.value, approved);
-  if (result.kind === "error") throw new Error("Could not open the Clanker launch index.");
+/** Why the launch index can't start. The start of the process fails with this code. */
+type CatalogStartError = "RPC_URL_INVALID" | IndexStartError["code"] | "INDEX_OPEN_FAILED" | RouteStartError;
+
+/** The log field for what a failure threw, when its code has one. */
+const causeOf = (error: IndexError) => ("cause" in error ? { error: error.cause } : {});
+
+/** Source-chain evidence is scoped to the verified fork pin. Without an index file there is no launch index. */
+export async function startIndexedCatalog(
+  config: BackendEnv,
+  pin: BasePin,
+  logger: Logger,
+  { from, maintenance }: { from: Option<number>; maintenance?: StageMaintenance },
+): Promise<Result<Option<IndexedCatalog>, CatalogStartError>> {
+  const path = config.CLANKER_INDEX_FILE;
+  if (!path) return ok(none());
+  if (!localRpc(config.RPC_URL)) return err("RPC_URL_INVALID");
+  const rpc = baseRpc(config, pin);
+  const start = indexStartBlock(from, pin.blockNumber);
+  if (start.kind === "error") return err(start.error.code);
+  const approved = approvedLaunches(pin.blockNumber);
+  const result = openClankerIndex(path === ":memory:" ? path : path + "." + pin.blockHash, start.value, approved);
+  if (result.kind === "error") {
+    logger.error("catalog.index.open.failed", { code: result.error.code, ...causeOf(result.error) });
+    return err("INDEX_OPEN_FAILED");
+  }
   const index = result.value;
   const priority = priorityLaunches(index, rpc);
-  const routes = await localRouteService(env, priority.exact);
+  const registration = await localRouteService(config, pin, logger, { lookup: priority.exact });
+  if (registration.kind === "error") return registration;
+  const routes = registration.value.kind === "some" ? registration.value.value : undefined;
   const errors = new Map<string, number>();
   function report(error: IndexError, source = "priority") {
     const key = source + ":" + error.code;
     const now = Date.now();
     if ((errors.get(key) ?? 0) > now) return;
     errors.set(key, now + 60_000);
-    console.warn("catalog.index.retry", error.code, source);
+    logger.warn("catalog.index.retry", { code: error.code, source, ...causeOf(error) });
   }
-  const worker = startClankerWorker(index, rpc, error => report(error, "history"), indexedFork.number, maintenance);
-  const ingestion = startApprovedIngestion(index, rpc, approved, error => report(error, "approved"), maintenance);
-  const pairs = startPairBackfill(index, baseRpc(rpc), error => report(error, "pairs"), maintenance);
-  async function startSweep(service: NonNullable<typeof routes>) {
+  const worker = startClankerWorker(index, rpc, (error) => report(error, "history"), maintenance);
+  const ingestion = startApprovedIngestion(index, {
+    rpc,
+    approved,
+    onError: (error) => report(error, "approved"),
+    maintenance,
+  });
+  const pairs = startPairBackfill(index, rpc, (error) => report(error, "pairs"), maintenance);
+  async function startSweep(service: RouteService) {
     const onError = (error: IndexError) => report(error, "routes");
     const store = index.routePasses(service.deploymentId);
     const saved = await savedPasses(store, service.reads.onChain);
     if (saved.kind === "error") onError(saved.error);
-    return startRouteSweep(index.reader, service.reads, onError, maintenance,
-      approvedRoutes(approved.map(launch => launch.token), saved.kind === "ok" ? saved.value : [], store, onError));
+    return startRouteSweep(index.reader, {
+      reads: service.reads,
+      onError,
+      maintenance,
+      approved: approvedRoutes(
+        approved.map((launch) => launch.token),
+        saved.kind === "ok" ? saved.value : [],
+        store,
+        onError,
+      ),
+    });
   }
-  const sweep = routes && await startSweep(routes);
+  const sweep = routes && (await startSweep(routes));
   let stopped = false;
   let timer: NodeJS.Timeout | undefined;
   let active: Promise<void> = Promise.resolve();
@@ -64,7 +110,7 @@ export async function startIndexedCatalog(env: NodeJS.ProcessEnv, indexFrom: Opt
   let turn = 0;
   async function refresh() {
     const kind = rotation[turn++ % rotation.length];
-    const cursor = kind === "trending" ? none<string>() : cursors.get(kind) ?? none<string>();
+    const cursor = kind === "trending" ? none<string>() : (cursors.get(kind) ?? none<string>());
     const page = await priority.ingest({ kind, cursor });
     if (stopped) return;
     if (page.kind === "error") {
@@ -79,18 +125,32 @@ export async function startIndexedCatalog(env: NodeJS.ProcessEnv, indexFrom: Opt
     timer.unref();
   }
   function run() {
-    active = (maintenance ? maintenance.tryRun(refresh).then(ran => { if (!ran) schedule(5_000); }) : refresh())
-      .catch(() => { report({ code: "UNEXPECTED" }); schedule(30_000); });
+    active = (
+      maintenance
+        ? maintenance.tryRun(refresh).then((ran) => {
+            if (!ran) schedule(5_000);
+          })
+        : refresh()
+    ).catch((cause: unknown) => {
+      report({ code: "UNEXPECTED", cause });
+      schedule(30_000);
+    });
   }
   if (maintenance) schedule(25_000);
   else run();
-  return {
+  const catalog: IndexedCatalog = {
     reader: index.reader,
     async eligibleRoutes(deploymentId, hints) {
-      return sweep && (deploymentId === undefined || routes?.deploymentId === deploymentId) ? sweep.current(hints) : { block: none(), addresses: [] };
+      return sweep && (deploymentId === undefined || routes?.deploymentId === deploymentId)
+        ? sweep.current(hints)
+        : { block: none(), addresses: [] };
     },
-    routeCandidates: sweep && (deploymentId => deploymentId === undefined || deploymentId === routes?.deploymentId
-      ? sweep.candidates() : { block: none(), addresses: [] }),
+    routeCandidates:
+      sweep &&
+      ((deploymentId) =>
+        deploymentId === undefined || deploymentId === routes?.deploymentId
+          ? sweep.candidates()
+          : { block: none(), addresses: [] }),
     prioritizeRoutes(addresses, deploymentId) {
       if (deploymentId === routes?.deploymentId) sweep?.prioritize(addresses);
     },
@@ -113,4 +173,5 @@ export async function startIndexedCatalog(env: NodeJS.ProcessEnv, indexFrom: Opt
       if (closed.kind === "error") report(closed.error);
     },
   };
+  return ok(some(catalog));
 }

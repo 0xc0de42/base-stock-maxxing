@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Interface, toBeHex } from "ethers";
@@ -10,6 +10,7 @@ import { collectHistory } from "../../../backend/src/assets/basketHistory.ts";
 import { projectFusion, type FusionCollection } from "../../../backend/src/assets/fusion.ts";
 import { integer, valueVault } from "../../../backend/src/assets/spotBacking.ts";
 import { INDEX_FACTORY_ABI, INDEX_VAULT_ABI } from "../../../packages/fusion-read/src/indexAbi.ts";
+import { recordedLog, silentLogger } from "../../helpers/log.mts";
 
 const abi = new Interface([...INDEX_FACTORY_ABI,...INDEX_VAULT_ABI,
   "event CashReinvested(address indexed operator,uint256 proportionalShares,uint256 spentQuote,uint256[] amounts)"]);
@@ -55,6 +56,14 @@ test("separate same-transaction fills, direct trading, unrelated emitters and ca
   assert.equal(accountTrades([...seed,...buy,sell[0]],new Set([factory]),times,(now+1)*1000).kind,"error");
 });
 
+test("a factory or basket log that doesn't decode makes the trade history invalid, not an exception",()=>{
+  const [creation,deposit] = [seed[1],seed[0]], dirty = "0x" + "ff".repeat(32);
+  for (const logs of [[deposit,{ ...creation,data:"0x" }],[deposit,{ ...creation,topics:[creation.topics[0],dirty,dirty,dirty] }],
+    [{ ...deposit,data:"0x12" },creation],[{ ...deposit,topics:[deposit.topics[0],dirty] },creation]])
+    assert.deepEqual(accountTrades(logs,new Set([factory]),times,(now+1)*1000),
+      {kind:"error",error:{code:"INVALID_TRADE_HISTORY"}});
+});
+
 function snapshot(height:number,total:number,supply:number,salt=0,priced=true):FusionCollection {
   const block = header(height,salt), ref = { number:String(height),hash:block.hash };
   const leaf = { address:child,name:"Child",depth:0,legs:1,supply:shares(100),
@@ -83,7 +92,7 @@ function fixture(t:{after:(cb:()=>void)=>void}) {
         return fail ? null : [...seed,...buy,...(salt ? [] : sell.map(l=>({...l,blockNumber:4,blockHash:header(4).hash})))]
           .filter(l=>l.blockNumber>=from && l.blockNumber<=to);
       },
-    },join(dir,"history.sqlite"),instance,[factory],1);
+    },{ file:join(dir,"history.sqlite"),instance,factories:[factory],start:1,logger:silentLogger });
     const row = assetRowSchema.parse(data.rows[0]);
     assert.equal(row.extension.kind,"fusion");
     return { row, history:row.extension.history,volume:data.platformVolume24hUsdc };
@@ -123,6 +132,35 @@ test("checkpoint resume, reorg replay, quiet versus incomplete scan and instance
   assert.equal((await observe(snapshot(5,1500,150),"second",0,true)).volume,undefined);
 });
 
+test("reading the same block again scans no logs, keeps a known price and fills in a missing one", async t => {
+  const { observe, ranges } = fixture(t);
+  const prices = async (instance: string, priced: boolean) =>
+    (await observe(snapshot(2, 1000, 100, 0, priced), instance)).history?.points.map(p => p.navPerShareUsdc);
+  assert.deepEqual(await prices("first", true), ["10.0"]);
+  assert.deepEqual(await prices("first", false), ["10.0"]);
+  assert.deepEqual(await prices("second", false), []);
+  assert.deepEqual(await prices("second", true), ["10.0"]);
+  assert.deepEqual(ranges, [[1, 2], [1, 2]]);
+});
+
+test("a history database or source that fails leaves the collection as it was and logs the cause", async t => {
+  const dir = mkdtempSync(join(tmpdir(), "basket-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const broken = join(dir, "broken.sqlite");
+  writeFileSync(broken, "not a database ".repeat(100));
+  const { logger, lines } = recordedLog();
+  const scope = { instance: "first", factories: [factory], start: 1, logger };
+  const source = { block: async (height: number) => header(height), logs: async (): Promise<unknown> => [] };
+  const collection = snapshot(2, 1000, 100);
+  assert.equal(await collectHistory(collection, source, { ...scope, file: broken }), collection);
+  const offline = { ...source, logs: async () => { throw new Error("connection lost"); } };
+  assert.equal(await collectHistory(collection, offline, { ...scope, file: join(dir, "history.sqlite") }), collection);
+  assert.deepEqual(lines.map(({ level, event, error }) => {
+    assert.ok(error && typeof error === "object" && "message" in error);
+    return [level, event, error.message];
+  }), [["warn", "catalog.history.failed", "file is not a database"], ["warn", "catalog.history.failed", "connection lost"]]);
+});
+
 test("restoring a fork with a clock behind its canonical event blocks cannot produce a quiet window",()=>{
   assert.deepEqual(accountTrades([...seed,...buy],new Set([factory]),times,now*1000-1),
     {kind:"error",error:{code:"CLOCK_REGRESSION"}});
@@ -134,15 +172,16 @@ test("a slower registry refresh cannot erase a newer Markets checkpoint", async 
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const file = join(dir, "history.sqlite");
   const source = { block: async (n: number) => header(n), logs: async () => [] };
-  const slow = await readWindows(file, "scope", 1, header(2), {
+  const scan = { file, key: "scope", start: 1, sampled: [] };
+  const slow = await readWindows({
     ...source,
     logs: async () => {
-      const fresh = await readWindows(file, "scope", 1, header(3), source, []);
+      const fresh = await readWindows(source, { ...scan, head: header(3) });
       assert.equal(fresh.kind, "ok");
       return [];
     },
-  }, []);
+  }, { ...scan, head: header(2) });
   assert.deepEqual(slow, { kind: "error", error: { code: "HEAD_CHANGED" } });
-  const resumed = await readWindows(file, "scope", 1, header(3), { ...source, logs: async () => null }, []);
+  const resumed = await readWindows({ ...source, logs: async () => null }, { ...scan, head: header(3) });
   assert.equal(resumed.kind, "ok");
 });

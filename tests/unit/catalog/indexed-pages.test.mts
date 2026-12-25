@@ -10,6 +10,7 @@ import type { AssetCollection, CollectionRead } from "../../../backend/src/asset
 import type { ClankerLaunch, ClankerReader } from "../../../backend/src/catalog/indexer/contract.js";
 import { deployments, earliestDeploymentBlock } from "../../../backend/src/catalog/indexer/events.js";
 import { openClankerIndex } from "../../../backend/src/catalog/indexer/storage.js";
+import { silentLogger } from "../../helpers/log.mts";
 
 const scope = { chainId: 8453, deploymentId: "base" };
 const clanker: AssetLoadQuery = { ...assetDestinationQuery(scope, "clanker"), sort: "interleaved-discovery" };
@@ -65,9 +66,9 @@ test("indexed v2 pages pin 100,000 launches, search past 20,000 and recover a de
   const read: CollectionRead = async () => ok(source);
   const limits: number[] = [];
   const reader: ClankerReader = { ...db.reader, search(query) { limits.push(query.limit); return db.reader.search(query); } };
-  const service = createAssetLoadServiceV2(read, Date.now, undefined, reader);
+  const service = createAssetLoadServiceV2(read, { logger: silentLogger, index: reader });
   const baseline = performance.now();
-  await first(createAssetLoadServiceV2(read), clanker);
+  await first(createAssetLoadServiceV2(read, { logger: silentLogger }), clanker);
   const started = performance.now(), heap = process.memoryUsage().heapUsed;
   const initial = await first(service, clanker);
   t.diagnostic("First page with empty provider fixture " + (started - baseline).toFixed(1) + " ms, indexed " +
@@ -91,7 +92,7 @@ test("indexed v2 pages pin 100,000 launches, search past 20,000 and recover a de
   assert.equal(check.status, "replacement");
   assert.equal((await service({ ...next, query: all })).status, 409);
   assert.equal((await service({ ...next, cursor: next.cursor + "a" })).status, 409);
-  const restarted = createAssetLoadServiceV2(read, Date.now, undefined, reader);
+  const restarted = createAssetLoadServiceV2(read, { logger: silentLogger, index: reader });
   assert.equal((await restarted(next)).status, 409);
   for (const query of [all, clanker]) {
     const found = await first(restarted, query, "  QuArR  ");
@@ -122,9 +123,9 @@ test("All interleaves unique owners, uses ranked observations and preserves appr
     context: { source: "clanker", fetchedAtMs: 10, measuredAtMs: none(), block: none(), derivation: { kind: "reported" } } };
   const source = collection([local(99, "fusion"), local(98, "stocks"), observed, local(100, "clanker"), local(101, "clanker")]);
   source.approvedClankerAddresses = [address(101)];
-  const read: CollectionRead = async (_scope, requested) => ok({ ...source, rows: source.rows.filter(row =>
+  const read: CollectionRead = async ({ sources: requested }) => ok({ ...source, rows: source.rows.filter(row =>
     !requested || row.provenance.some(s => requested.includes(s))) });
-  const service = createAssetLoadServiceV2(read, Date.now, undefined, db.reader);
+  const service = createAssetLoadServiceV2(read, { logger: silentLogger, index: db.reader });
   const body = await load(service, { version: 2, kind: "bootstrap", scope });
   if (body.kind !== "bootstrap") assert.fail();
   const { all: mixed, trending } = body.destinations;
@@ -159,7 +160,7 @@ test("All interleaves unique owners, uses ranked observations and preserves appr
   if (changed.kind !== "check") assert.fail();
   assert.equal(changed.status, "metrics");
   assert.deepEqual(changed.rows[0].holders, absent);
-  const offline = createAssetLoadServiceV2(read, Date.now, undefined, { ...db.reader, status: () => err({ code: "STORAGE" }) });
+  const offline = createAssetLoadServiceV2(read, { logger: silentLogger, index: { ...db.reader, status: () => err({ code: "STORAGE", cause: new Error("disk I/O error") }) } });
   const partial = await first(offline, all);
   assert.deepEqual(partial.total, none());
   assert.equal(partial.sources.find(s => s.source === "clanker")?.status, "unavailable");
@@ -173,13 +174,13 @@ test("indexed lookup works during outages and failed continuations can retry wit
   success(db.record(Array.from({ length: 60 }, (_, i) => launch(i + 1))));
   const source = collection();
   source.sources = source.sources.map(item => ({ ...item, status: "unavailable", reason: some("upstream-failure") }));
-  const read: CollectionRead = async (_scope, _sources, _addresses, allowMissing) => allowMissing ? ok(source)
+  const read: CollectionRead = async ({ allowMissingClanker }) => allowMissingClanker ? ok(source)
     : err({ code: "ASSETS_UNAVAILABLE", sources: source.sources });
   let offline = false;
   const reader: ClankerReader = { ...db.reader, search(query) {
-    return offline ? err({ code: "STORAGE" }) : db.reader.search(query);
+    return offline ? err({ code: "STORAGE", cause: new Error("disk I/O error") }) : db.reader.search(query);
   } };
-  const service = createAssetLoadServiceV2(read, Date.now, undefined, reader);
+  const service = createAssetLoadServiceV2(read, { logger: silentLogger, index: reader });
   const lookup = await load(service, { version: 2, kind: "lookup", scope, addresses: [address(7), address(61)] });
   if (lookup.kind !== "lookup") assert.fail();
   assert.equal(lookup.rows.length, 1);
@@ -209,9 +210,11 @@ test("recent route candidates lead discovery once without overriding explicit so
   t.after(() => success(db.close()));
   success(db.record([launch(1), launch(2), launch(3)]));
   const hints: string[] = [];
-  const service = createAssetLoadServiceV2(async () => ok(collection([local(4, "fusion"), local(5, "stocks")])),
-    Date.now, undefined, { ...db.reader, preferredAddresses: () => [address(1), address(1), address(99)],
-      prioritizeRoutes: addresses => hints.push(...addresses) });
+  const service = createAssetLoadServiceV2(async () => ok(collection([local(4, "fusion"), local(5, "stocks")])), {
+    logger: silentLogger,
+    index: { ...db.reader, preferredAddresses: () => [address(1), address(1), address(99)],
+      prioritizeRoutes: addresses => hints.push(...addresses) },
+  });
   const page = (await first(service, all)).pages[0];
   assert.deepEqual(page.rows.map(row => row.identity.address), [4, 1, 5, 3, 2].map(address));
   assert.equal(page.rows[1].capabilities.status, "unverified");
@@ -232,9 +235,9 @@ test("fork picker joins current probes to verified compatible launches on every 
   source.rows.forEach(row => { row.execution = source.execution; });
   source.approvedClankerAddresses = [address(2)];
   let eligible = [1, 3, 4, 5];
-  const service = createAssetLoadServiceV2(async () => ok(source), Date.now, undefined, {
+  const service = createAssetLoadServiceV2(async () => ok(source), { logger: silentLogger, index: {
     ...db.reader, eligibleRoutes: async () => ({ block: some({ number: earliestDeploymentBlock + 10, hash: hash(10) }), addresses: eligible.map(address) }),
-  });
+  } });
   const trending = assetDestinationQuery(scope, "trending");
   for (const query of [clanker, all, trending, { ...clanker, sort: "name" as const }]) {
     const snapshot = await first(service, query);
@@ -255,7 +258,7 @@ test("fork picker joins current probes to verified compatible launches on every 
   assert.deepEqual((await first(service, clanker, "launch 3")).pages[0].rows, []);
   eligible = [2];
   assert.deepEqual((await first(service, clanker, address(2))).pages[0].rows.map(row => row.identity.address), [address(2)]);
-  const offline = createAssetLoadServiceV2(async () => ok(source));
+  const offline = createAssetLoadServiceV2(async () => ok(source), { logger: silentLogger });
   assert.equal((await offline({ version: 2, kind: "query", query: clanker })).status, 503);
   assert.deepEqual((await first(offline, all)).pages[0].rows, []);
 });
@@ -270,9 +273,9 @@ test("fork pagination pins successful probes, rejects a stale cursor, then enume
     forkBlock: { number: String(earliestDeploymentBlock + 300), hash: hash(300) } };
   let head = 301;
   const addresses = () => launches.filter(l => Number(BigInt(l.token)) % 2 === head % 2).map(l => l.token);
-  const service = createAssetLoadServiceV2(async () => ok(source), Date.now, undefined, {
+  const service = createAssetLoadServiceV2(async () => ok(source), { logger: silentLogger, index: {
     ...db.reader, eligibleRoutes: async () => ({ block: some({ number: earliestDeploymentBlock + head, hash: hash(head) }), addresses: addresses() }),
-  });
+  } });
   const old = await first(service, clanker);
   if (old.nextCursor.kind !== "some") assert.fail();
   head++;
@@ -290,7 +293,7 @@ test("picker rows and lookups carry the stored pair and omit one that has not be
   const db = success(openClankerIndex(":memory:", earliestDeploymentBlock));
   t.after(() => success(db.close()));
   success(db.record([{ ...launch(1), pairType: some("USDC") }, { ...launch(2), pairType: some("WETH") }, launch(3)]));
-  const service = createAssetLoadServiceV2(async () => ok(collection([local(2, "clanker")])), Date.now, undefined, db.reader);
+  const service = createAssetLoadServiceV2(async () => ok(collection([local(2, "clanker")])), { logger: silentLogger, index: db.reader });
   const expected = [[1, "USDC"], [2, "WETH"], [3, undefined]];
   const rows = (await first(service, clanker)).pages[0].rows;
   assert.deepEqual(rows.map(row => [Number(row.identity.address), row.pairType]).sort(), expected);
