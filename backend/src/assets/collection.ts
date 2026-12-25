@@ -102,6 +102,7 @@ export function createAssetCollection(
     budgets = { scanMs: COLLECTION_SCAN_BUDGET_MS, deadlineMs: COLLECTION_DEADLINE_MS },
   }: CollectionOptions,
 ): CollectionRead {
+  // defect: the server builds one collection per configured factory, each with a single deployment
   if (deployments.length > 8) throw new Error("At most eight asset deployments may be configured");
   const cache = new Map<string, { slice: Slice; until: number }>();
   const retained = new Map<string, { slice: Slice; until: number }>();

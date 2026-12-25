@@ -40,6 +40,7 @@ export const deployments = BASE_CLANKER_DEPLOYMENTS.map((deployment) => {
   const [firstBlock, abi] = events[deployment.version];
   const event = EventFragment.from(abi);
   if (event.topicHash !== deployment.tokenCreatedTopic)
+    // defect: the ABIs and their topics are both constants in this repository
     throw new Error("Inconsistent Clanker ABI for " + deployment.version);
   return { ...deployment, firstBlock, event };
 });
