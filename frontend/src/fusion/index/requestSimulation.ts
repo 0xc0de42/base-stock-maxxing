@@ -7,6 +7,7 @@ import {
   type NestedSimulationError,
   type Result,
 } from "@fusion/catalog-contracts";
+import { NESTED_REQUEST_TIMEOUT_MS } from "../../config/constants";
 
 /** Bind the wire response to the requested action. The quote builder checks its economics and calldata. */
 export async function requestSimulation(
@@ -16,7 +17,7 @@ export async function requestSimulation(
 ): Promise<Result<NestedSimulation, NestedSimulationError>> {
   const parsed = nestedActionSchema.safeParse(action);
   if (!parsed.success) return err({ code: "INVALID_ACTION" });
-  const timeout = AbortSignal.timeout(47_000);
+  const timeout = AbortSignal.timeout(NESTED_REQUEST_TIMEOUT_MS);
   try {
     const response = await fetcher("/api/v1/nested/simulate", {
       method: "POST",

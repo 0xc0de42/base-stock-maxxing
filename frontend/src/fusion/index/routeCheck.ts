@@ -1,4 +1,5 @@
 import { routeStatusSchema, type RouteRequest, type RouteStatus } from "@fusion/catalog-contracts";
+import { ROUTE_CHECK_TIMEOUT_MS } from "../../config/constants";
 
 /** The server accepts an identity only. The client subsequently re-reads the registered route at a canonical block. */
 export async function requestVaultRoute(request: RouteRequest, signal: AbortSignal): Promise<RouteStatus> {
@@ -7,7 +8,7 @@ export async function requestVaultRoute(request: RouteRequest, signal: AbortSign
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(request),
-      signal: AbortSignal.any([signal, AbortSignal.timeout(47_000)]),
+      signal: AbortSignal.any([signal, AbortSignal.timeout(ROUTE_CHECK_TIMEOUT_MS)]),
       credentials: "same-origin",
       redirect: "error",
       cache: "no-store",

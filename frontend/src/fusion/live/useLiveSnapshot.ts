@@ -1,5 +1,6 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { LIVE_SNAPSHOT_POLL_MS } from "../../config/constants";
 import type { Address, LiveSnapshot } from "./types";
 import type { LiveBackend } from "./backend";
 
@@ -47,7 +48,7 @@ export function useLiveSnapshot(backend: LiveBackend | undefined, account?: Addr
     const visibleRefresh = () => {
       if (document.visibilityState === "visible") void refresh();
     };
-    const timer = setInterval(visibleRefresh, 60_000);
+    const timer = setInterval(visibleRefresh, LIVE_SNAPSHOT_POLL_MS);
     document.addEventListener("visibilitychange", visibleRefresh);
     return () => {
       scope.active = false;

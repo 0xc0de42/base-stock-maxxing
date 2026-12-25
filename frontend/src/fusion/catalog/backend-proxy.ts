@@ -1,3 +1,4 @@
+import { CATALOG_UPSTREAM_TIMEOUT_MS } from "../../config/constants";
 import { frontendEnv, type FrontendEnvSource } from "../../config/env";
 import { serviceFetch } from "./service";
 import { parseCatalogQuery } from "../../../../packages/catalog-domain/src/query";
@@ -31,7 +32,7 @@ export function createCatalogProxy(
         redirect: "error",
         credentials: "omit",
         cache: "no-store",
-        signal: AbortSignal.any([request.signal, AbortSignal.timeout(45_000)]),
+        signal: AbortSignal.any([request.signal, AbortSignal.timeout(CATALOG_UPSTREAM_TIMEOUT_MS)]),
       };
       const upstream = await serviceFetch(fetcher, path + new URL(request.url).search, options, settings);
       const reader = upstream.body?.getReader();

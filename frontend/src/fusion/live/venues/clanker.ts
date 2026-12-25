@@ -1,4 +1,5 @@
 import { AbiCoder, Contract, getAddress, hexlify, Interface, randomBytes, ZeroAddress } from "ethers";
+import { LAUNCH_PREPARE_TIMEOUT_MS } from "../../../config/constants";
 import type {
   Address,
   BlockRef,
@@ -208,7 +209,7 @@ async function requestLaunchPlan(
         }
       : draft;
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 55_000);
+    const timer = setTimeout(() => controller.abort(), LAUNCH_PREPARE_TIMEOUT_MS);
     try {
       const response = await fetch(endpoint, {
         method: "POST",

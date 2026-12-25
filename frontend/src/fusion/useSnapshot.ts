@@ -1,5 +1,6 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { MARKET_SNAPSHOT_POLL_MS } from "../config/constants";
 import type { Address, Backend, Snapshot } from "./core";
 /** Disable aggregate reads when unified tables own public data; wallet/detail adapters stay independent. */
 export function useFusionSnapshot(backend: Backend, account?: Address, enabled = true) {
@@ -43,7 +44,7 @@ export function useFusionSnapshot(backend: Backend, account?: Address, enabled =
     void refresh();
     const timer = setInterval(() => {
       if (!refreshScope.controller) void refresh();
-    }, 15_000);
+    }, MARKET_SNAPSHOT_POLL_MS);
     return () => {
       refreshScope.active = false;
       refreshScope.controller?.abort();

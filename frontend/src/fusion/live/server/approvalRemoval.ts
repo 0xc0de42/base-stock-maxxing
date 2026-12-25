@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { isHexString } from "ethers";
 import { baseFork } from "../../../../../packages/fusion-read/src/baseFork";
+import { APPROVAL_PROOF_UPSTREAM_TIMEOUT_MS } from "../../../config/constants";
 import { frontendEnv, type FrontendEnv, type FrontendEnvSource, type LocalFrontendEnv } from "../../../config/env";
 import { serviceFetch } from "../../catalog/service";
 import { evidenceName, inspectApproval, validRemoval, validStageRemoval } from "../approvalProof";
@@ -42,7 +43,8 @@ async function stageRemoval(
   if (url.searchParams.size !== 1 || !isHexString(hash, 32)) return new Response(null, { status: 400 });
   try {
     const target = "/api/v1/approval-removal/" + hash;
-    const response = await serviceFetch(fetch, target, { method: "GET", signal: AbortSignal.timeout(14000) }, settings);
+    const options = { method: "GET", signal: AbortSignal.timeout(APPROVAL_PROOF_UPSTREAM_TIMEOUT_MS) };
+    const response = await serviceFetch(fetch, target, options, settings);
     if (!response.ok) return new Response(null, { status: response.status === 404 ? 404 : 409 });
     const proof: unknown = await response.json();
     if (!validStageRemoval(proof) || proof.hash !== hash) return new Response(null, { status: 409 });

@@ -19,7 +19,7 @@
 | `backend/src/nested/` | Nested basket reads and simulation |
 | `frontend/src/config/env.ts` | Typed settings of the Next.js server, loaded once per process: the local app's or a [split deployment's](SPLIT-RUNTIME.md#frontend-settings). Routes take them from here and pass them down, and no other server module reads the environment |
 | `frontend/src/config/publicEnv.ts` | The settings the browser may see (`NEXT_PUBLIC_*` and `NODE_ENV`), each with its rule. No other browser module reads the environment |
-| `frontend/src/config/constants.ts` | Named fixed values that are not settings, and that the browser may see: the chain ids |
+| `frontend/src/config/constants.ts` | Named fixed values that are not settings, and that the browser may see: the chain ids, request timeouts and polling times |
 | `frontend/app/api/` | Next.js server endpoints, including proxies to the dedicated backend |
 | `frontend/src/fusion/live/server/` | Remaining Next.js server configuration, RPC proxy, and transaction adapters |
 | `frontend/src/fusion/index/server/` | Index server operations, including identity persistence |

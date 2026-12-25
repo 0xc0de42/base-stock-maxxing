@@ -1,3 +1,4 @@
+import { CATALOG_UPSTREAM_TIMEOUT_MS } from "../../config/constants";
 import { frontendEnv, type FrontendEnvSource } from "../../config/env";
 import { serviceFetch } from "./service";
 import {
@@ -44,7 +45,7 @@ export async function proxyNested(
       credentials: "omit",
       redirect: "error",
       cache: "no-store",
-      signal: AbortSignal.any([request.signal, AbortSignal.timeout(45_000)]),
+      signal: AbortSignal.any([request.signal, AbortSignal.timeout(CATALOG_UPSTREAM_TIMEOUT_MS)]),
     };
     const upstream = await serviceFetch(fetcher, "/api/v1/nested/" + operation, options, settings);
     if (operation === "catalog" && upstream.status === 409) return reply({ code: "STALE_CURSOR" }, 409);

@@ -1,3 +1,4 @@
+import { RUNTIME_UPSTREAM_TIMEOUT_MS } from "../../config/constants";
 import { frontendEnv, type FrontendEnvSource } from "../../config/env";
 import { decodeRuntime } from "../../../../packages/fusion-read/src/publicRuntime";
 
@@ -28,7 +29,8 @@ export async function serviceFetch(
 }
 
 export async function remoteRuntime(settings: FrontendEnvSource) {
-  const response = await serviceFetch(fetch, "/api/v1/runtime", { signal: AbortSignal.timeout(25000) }, settings);
+  const options = { signal: AbortSignal.timeout(RUNTIME_UPSTREAM_TIMEOUT_MS) };
+  const response = await serviceFetch(fetch, "/api/v1/runtime", options, settings);
   if (!response.ok) throw new Error("Runtime unavailable");
   const { readJson } = await import("./load-proxy.js");
   const result = decodeRuntime(await readJson(response, 1_000_000));

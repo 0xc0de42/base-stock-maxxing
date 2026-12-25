@@ -1,4 +1,4 @@
-import { ANVIL_CHAIN_ID } from "../../config/constants";
+import { ANVIL_CHAIN_ID, TOKEN_METADATA_TIMEOUT_MS } from "../../config/constants";
 import type { LiveMarket } from "./types";
 
 const MAX_METADATA_BYTES = 256 * 1024;
@@ -95,7 +95,7 @@ export async function readPortfolioImage(
   const uri = local ? metadataURI : portfolioUri(metadataURI);
   if (!uri) return;
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 5000);
+  const timer = setTimeout(() => controller.abort(), TOKEN_METADATA_TIMEOUT_MS);
   try {
     const response = await fetcher(uri, {
       signal: controller.signal,

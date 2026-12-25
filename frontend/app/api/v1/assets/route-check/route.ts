@@ -1,3 +1,4 @@
+import { CATALOG_UPSTREAM_TIMEOUT_MS } from "../../../../../src/config/constants";
 import { serviceFetch } from "../../../../../src/fusion/catalog/service";
 import { routeRequestSchema, routeStatusSchema, type RouteStatus } from "@fusion/catalog-contracts";
 import { readJson } from "../../../../../src/fusion/catalog/load-proxy";
@@ -22,7 +23,7 @@ export async function POST(request: Request) {
       redirect: "error",
       credentials: "omit",
       cache: "no-store",
-      signal: AbortSignal.any([request.signal, AbortSignal.timeout(45_000)]),
+      signal: AbortSignal.any([request.signal, AbortSignal.timeout(CATALOG_UPSTREAM_TIMEOUT_MS)]),
     });
     const result = routeStatusSchema.safeParse(await readJson(upstream, 1024));
     if (upstream.ok && result.success) return reply(result.data);

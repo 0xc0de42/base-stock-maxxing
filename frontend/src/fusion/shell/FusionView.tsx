@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { none, some } from "@fusion/catalog-contracts";
 import { ArrowUp, Compass, Layers, Menu, RefreshCw, Rocket, Send, Star, Twitter, Wallet, X } from "lucide-react";
+import { CLOCK_TICK_MS } from "../../config/constants";
 import { assetViewQuery } from "../assets/views";
 import { useDiscoverTotals } from "../assets/useDiscoverTotals";
 import { useAssetData, useMarketRow, usePortfolioAssets } from "../assets/useAssetData";
@@ -55,7 +56,7 @@ function useNow() {
   const [now, setNow] = useState<number | null>(null);
   useEffect(() => {
     setNow(nowSeconds());
-    const timer = setInterval(() => setNow(nowSeconds()), 1000);
+    const timer = setInterval(() => setNow(nowSeconds()), CLOCK_TICK_MS);
     return () => clearInterval(timer);
   }, []);
   return now;

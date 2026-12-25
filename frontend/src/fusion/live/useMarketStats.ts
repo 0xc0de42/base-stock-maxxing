@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { MARKET_STATS_POLL_MS } from "../../config/constants";
 import type { LiveBackend } from "./backend";
 import type { Address, LiveSnapshot } from "./types";
 import { errorMessage } from "./units";
@@ -95,7 +96,7 @@ export function useMarketStats(
     // A fork or quiet chain can stay at the same head throughout an RPC outage.
     const timer = setInterval(() => {
       if (document.visibilityState === "visible") void run(true);
-    }, 10_000);
+    }, MARKET_STATS_POLL_MS);
     return () => clearInterval(timer);
   }, [backend, head, keys, limit, scope]);
   return useMemo(() => {

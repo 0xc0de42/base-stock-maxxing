@@ -1,5 +1,6 @@
 import { getAddress, keccak256, toUtf8Bytes, verifyMessage } from "ethers";
 import type { Option } from "@fusion/catalog-contracts";
+import { METADATA_PIN_TIMEOUT_MS } from "../../../config/constants";
 import { frontendEnv, metadataToken, type FrontendEnvSource } from "../../../config/env";
 import { loadDeployment, serverSettings } from "./config";
 import { jsonResponse, limitedJson } from "./http";
@@ -69,7 +70,7 @@ export function createMetadataUpload(
           pinataMetadata: { name: `Fusion-${body.metadata.symbol}.json` },
           pinataContent: body.metadata,
         }),
-        signal: AbortSignal.timeout(30_000),
+        signal: AbortSignal.timeout(METADATA_PIN_TIMEOUT_MS),
       });
       if (!response.ok) throw new Error("Metadata provider rejected the upload.");
       const result = await response.json();

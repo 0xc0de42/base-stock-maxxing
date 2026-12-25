@@ -1,4 +1,4 @@
-import { ANVIL_CHAIN_ID } from "../../config/constants";
+import { ANVIL_CHAIN_ID, LOCAL_REPAIR_TIMEOUT_MS, STAGE_REPAIR_TIMEOUT_MS } from "../../config/constants";
 import { isStageRecoveryOrigin } from "../../config/publicEnv";
 import { validRemoval, validStageRemoval } from "./approvalProof";
 import { saveEntry, type Entry, type Reader } from "./journal";
@@ -38,7 +38,7 @@ export async function repairApproval({ manifest, provider }: Reader, entry: Entr
       mode: "same-origin",
       cache: "no-store",
       redirect: "error",
-      signal: AbortSignal.timeout(stage ? 15000 : 5000),
+      signal: AbortSignal.timeout(stage ? STAGE_REPAIR_TIMEOUT_MS : LOCAL_REPAIR_TIMEOUT_MS),
     });
     if (!response.ok) return false;
     const raw: unknown = await response.json();

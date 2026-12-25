@@ -16,6 +16,7 @@ import {
   type Option,
   type Result,
 } from "@fusion/catalog-contracts";
+import { NESTED_REQUEST_TIMEOUT_MS } from "../../config/constants";
 
 type Scope = { factory: string; execution: ExecutionContext; search: string; limit: number };
 export type BasketQuery =
@@ -69,7 +70,7 @@ export async function requestCatalogPage(
   const input = nestedCatalogRequestSchema.safeParse(page.request);
   const execution = executionContextSchema.safeParse(page.execution);
   if (!input.success || !execution.success) return err({ code: "INVALID_QUERY" });
-  const timeout = AbortSignal.timeout(47_000);
+  const timeout = AbortSignal.timeout(NESTED_REQUEST_TIMEOUT_MS);
   const body = JSON.stringify(input.data);
   let data: unknown;
   try {

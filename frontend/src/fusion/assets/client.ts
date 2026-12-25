@@ -9,6 +9,7 @@ import {
   type AssetLoadResponseV2,
   type Result,
 } from "@fusion/catalog-contracts";
+import { ASSET_LOAD_TIMEOUT_MS } from "../../config/constants";
 
 export type AssetClientError = AssetLoadError | { code: "CANCELLED" | "NETWORK_ERROR" | "INVALID_CONTRACT" };
 export interface AssetClient {
@@ -30,7 +31,7 @@ export function createAssetClient(fetcher: typeof fetch = fetch): AssetClient {
           method: "POST",
           headers: { accept: "application/json", "content-type": "application/json" },
           body: JSON.stringify(input.value),
-          signal: AbortSignal.any([signal, AbortSignal.timeout(46_000)]),
+          signal: AbortSignal.any([signal, AbortSignal.timeout(ASSET_LOAD_TIMEOUT_MS)]),
           cache: "no-store",
           credentials: "same-origin",
           redirect: "error",

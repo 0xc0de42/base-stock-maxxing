@@ -1,5 +1,5 @@
 import { parseIdentityOrigin } from "@fusion/catalog-contracts";
-import { ANVIL_CHAIN_ID } from "../../../config/constants";
+import { ANVIL_CHAIN_ID, IDENTITY_UPSTREAM_TIMEOUT_MS } from "../../../config/constants";
 import { frontendEnv, type FrontendEnvSource } from "../../../config/env";
 import { serviceFetch } from "../../catalog/service";
 import { loadApplicationDeployment } from "../../live/server/config";
@@ -32,7 +32,7 @@ export function createIdentityUpload(
           method: "POST",
           headers: { "content-type": "application/json", origin: publicOrigin },
           body: JSON.stringify(body),
-          signal: AbortSignal.any([request.signal, AbortSignal.timeout(25000)]),
+          signal: AbortSignal.any([request.signal, AbortSignal.timeout(IDENTITY_UPSTREAM_TIMEOUT_MS)]),
         };
         const response = await serviceFetch(fetch, "/api/v1/identity", options, settings);
         if (!response.ok) return jsonResponse({ code: "IDENTITY_UNAVAILABLE" }, response.status);

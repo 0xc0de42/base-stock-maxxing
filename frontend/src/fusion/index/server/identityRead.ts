@@ -1,3 +1,4 @@
+import { IDENTITY_UPSTREAM_TIMEOUT_MS } from "../../../config/constants";
 import { frontendEnv, type FrontendEnvSource } from "../../../config/env";
 import { serviceFetch } from "../../catalog/service";
 import { readIdentity } from "./identityStore";
@@ -30,7 +31,7 @@ export function createIdentityRead(
 async function gatewayIdentity(request: Request, hash: string, settings: FrontendEnvSource): Promise<Response> {
   if (!/^[a-f0-9]{64}$/.test(hash)) return new Response(null, { status: 404 });
   try {
-    const options = { signal: AbortSignal.any([request.signal, AbortSignal.timeout(25000)]) };
+    const options = { signal: AbortSignal.any([request.signal, AbortSignal.timeout(IDENTITY_UPSTREAM_TIMEOUT_MS)]) };
     const response = await serviceFetch(fetch, "/api/v1/identity/" + hash, options, settings);
     return new Response(response.ok ? response.body : null, {
       status: response.status,

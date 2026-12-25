@@ -1,3 +1,4 @@
+import { CATALOG_UPSTREAM_TIMEOUT_MS } from "../../config/constants";
 import { frontendEnv, type FrontendEnvSource } from "../../config/env";
 import { serviceFetch } from "./service";
 import {
@@ -79,7 +80,7 @@ export function createAssetLoadProxy(
         redirect: "error",
         credentials: "omit",
         cache: "no-store",
-        signal: AbortSignal.any([request.signal, AbortSignal.timeout(45_000)]),
+        signal: AbortSignal.any([request.signal, AbortSignal.timeout(CATALOG_UPSTREAM_TIMEOUT_MS)]),
       };
       const upstream = await serviceFetch(fetcher, endpoint, options, settings);
       const wire = { status: upstream.status, body: await readJson(upstream, 8_000_000) };
