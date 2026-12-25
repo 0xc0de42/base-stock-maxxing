@@ -1,6 +1,6 @@
 import { none, some, type AssetLoadError, type AssetSource, type AssetSourceHealth } from "@fusion/catalog-contracts";
 
-export type UnavailableReason = "upstream-failure" | "invalid-data" | "integration-missing";
+type UnavailableReason = "upstream-failure" | "invalid-data" | "integration-missing";
 
 /** Health for a source that produced no rows and has no usable earlier observation. */
 export function unavailableSource(source: AssetSource, reason: UnavailableReason): AssetSourceHealth {

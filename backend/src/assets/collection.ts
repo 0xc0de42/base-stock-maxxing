@@ -36,7 +36,7 @@ export interface AssetCollection {
   createdAtMs: number;
   execution: ExecutionContext;
 }
-export interface CollectionDeployment {
+interface CollectionDeployment {
   deploymentId: string;
   chainId: typeof BASE_CHAIN_ID;
   execution: ExecutionContext;
@@ -58,12 +58,12 @@ export type CollectionRead = (
   allowMissingClanker?: boolean,
   registry?: RegistryRequest,
 ) => Promise<Result<AssetCollection, AssetLoadError>>;
-export const COLLECTION_TTL_MS = 30_000;
+const COLLECTION_TTL_MS = 30_000;
 export const REGISTRY_TTL_MS = 5_000;
-export const SOURCE_STALE_RETENTION_MS = 300_000;
-export const COLLECTION_PROVIDER_PAGE_LIMIT = 16;
-export const COLLECTION_SCAN_BUDGET_MS = 20_000;
-export const COLLECTION_DEADLINE_MS = 35_000;
+const SOURCE_STALE_RETENTION_MS = 300_000;
+const COLLECTION_PROVIDER_PAGE_LIMIT = 16;
+const COLLECTION_SCAN_BUDGET_MS = 20_000;
+const COLLECTION_DEADLINE_MS = 35_000;
 interface CollectionOptions {
   logger: Logger;
   now?: () => number;

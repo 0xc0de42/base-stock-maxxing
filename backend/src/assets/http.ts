@@ -25,7 +25,7 @@ function isVersion2(body: unknown): boolean {
 }
 
 /** The services behind one asset load endpoint. Only "load" serves protocol version 2. */
-export type AssetLoadServices =
+type AssetLoadServices =
   { mode: "load"; v1: AssetLoadService; v2: AssetLoadServiceV2 } | { mode: "trending"; v1: AssetLoadService };
 
 /**

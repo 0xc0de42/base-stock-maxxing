@@ -28,7 +28,7 @@ const windowSchema = z.object({
   blocks: z.array(header),
   marks: z.array(mark),
 });
-export type HistoryWindow = z.infer<typeof windowSchema>;
+type HistoryWindow = z.infer<typeof windowSchema>;
 export type Mark = z.infer<typeof mark>;
 export interface HistorySource {
   block(height: number): Promise<unknown>;

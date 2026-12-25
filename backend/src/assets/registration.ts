@@ -16,8 +16,8 @@ import type { InvalidRpcData } from "./rpcValues";
 import { BASE_CHAIN_ID } from "../config/constants";
 import type { Logger } from "../config/logger";
 
-export const VALUATION_INTERVAL_MS = 60_000;
-export const VALUATION_RETENTION_MS = 300_000;
+const VALUATION_INTERVAL_MS = 60_000;
+const VALUATION_RETENTION_MS = 300_000;
 type VerifiedShare = {
   address: string;
   name: string;

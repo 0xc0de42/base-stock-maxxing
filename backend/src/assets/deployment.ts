@@ -78,7 +78,7 @@ export async function loadDepositDeployment(
   return deposit ? ok(deposit.manifest) : err({ code: "DEPLOYMENT_UNSUPPORTED" });
 }
 
-export const nativeDeploymentSchema = z.object({
+const nativeDeploymentSchema = z.object({
   schemaVersion: z.literal(1).optional(),
   venue: z.literal("clanker"),
   chainId: z.union([z.literal(BASE_CHAIN_ID), z.literal(ANVIL_CHAIN_ID)]),

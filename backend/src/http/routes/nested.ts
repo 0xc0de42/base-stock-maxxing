@@ -4,7 +4,7 @@ import { parseJson } from "../../decode";
 import { sendJson } from "../reply";
 
 type NestedHandler = ReturnType<typeof createNestedHandler>;
-export type NestedOperation = NonNullable<ReturnType<typeof nestedOperation>>;
+type NestedOperation = NonNullable<ReturnType<typeof nestedOperation>>;
 
 /**
  * POST /api/v1/nested/catalog and /api/v1/nested/simulate. The work is

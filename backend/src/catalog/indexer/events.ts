@@ -52,7 +52,7 @@ export const quantity = z
   .regex(/^0x(0|[1-9a-fA-F][0-9a-fA-F]*)$/)
   .transform(Number)
   .pipe(z.number().int().nonnegative());
-export const rpcLog = z.object({
+const rpcLog = z.object({
   address: addressSchema.toLowerCase(),
   data: z
     .string()

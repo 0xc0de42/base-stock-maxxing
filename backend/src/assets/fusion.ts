@@ -199,7 +199,7 @@ type MarketError = InvalidRpcData | { code: "BUDGET_EXHAUSTED" };
 /** Only the serialized nested reader retains completed reads across partial scans. */
 export type SpotCache = Map<string, { hash: string; rows: Map<string, MarketSnapshot> }>;
 
-export interface FusionReaderOptions {
+interface FusionReaderOptions {
   /** The fork pin that startup verified. */
   pin: BasePin;
   logger: Logger;

@@ -23,9 +23,9 @@ import { serveNested } from "./routes/nested";
 import { serveRouteCheck } from "./routes/routeCheck";
 import { healthResponse, runtimeResponse } from "./routes/status";
 
-export type IdentityHandler = ReturnType<typeof identityHandler>;
+type IdentityHandler = ReturnType<typeof identityHandler>;
 
-export interface CatalogServerOptions {
+interface CatalogServerOptions {
   /** GET /api/v1/assets. Defaults to the provider-backed catalog. */
   catalog?: WebHandler;
   /** POST /api/v1/load. Defaults to a service over the configured collection. */

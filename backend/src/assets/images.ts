@@ -7,7 +7,7 @@ import type { Logger } from "../config/logger";
 import { parseJson, tryDecode } from "../decode";
 const INLINE_LIMIT = 256 * 1024,
   LOCAL_LIMIT = 5 * 1024 * 1024;
-export interface ImageContext {
+interface ImageContext {
   chainId: number;
   identityOrigin?: string;
   identityDirectory?: string;
