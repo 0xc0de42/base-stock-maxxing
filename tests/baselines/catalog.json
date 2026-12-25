@@ -812,6 +812,13 @@
     },
     {
       "file": "basket-history.test",
+      "name": "reading the same block again scans no logs, keeps a known price and fills in a missing one",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "basket-history.test",
       "name": "restoring a fork with a clock behind its canonical event blocks cannot produce a quiet window",
       "nesting": 0,
       "skip": false,

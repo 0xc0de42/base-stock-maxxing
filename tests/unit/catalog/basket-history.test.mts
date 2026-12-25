@@ -132,6 +132,17 @@ test("checkpoint resume, reorg replay, quiet versus incomplete scan and instance
   assert.equal((await observe(snapshot(5,1500,150),"second",0,true)).volume,undefined);
 });
 
+test("reading the same block again scans no logs, keeps a known price and fills in a missing one", async t => {
+  const { observe, ranges } = fixture(t);
+  const prices = async (instance: string, priced: boolean) =>
+    (await observe(snapshot(2, 1000, 100, 0, priced), instance)).history?.points.map(p => p.navPerShareUsdc);
+  assert.deepEqual(await prices("first", true), ["10.0"]);
+  assert.deepEqual(await prices("first", false), ["10.0"]);
+  assert.deepEqual(await prices("second", false), []);
+  assert.deepEqual(await prices("second", true), ["10.0"]);
+  assert.deepEqual(ranges, [[1, 2], [1, 2]]);
+});
+
 test("a history database or source that fails leaves the collection as it was and logs the cause", async t => {
   const dir = mkdtempSync(join(tmpdir(), "basket-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
