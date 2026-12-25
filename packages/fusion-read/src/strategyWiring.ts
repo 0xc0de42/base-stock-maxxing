@@ -6,7 +6,7 @@ import { sameAddress } from "./readAddress";
 const launchCap = 5_000_000n;
 // keccak256(LocalStrategyVaultPreview.deployedBytecode), solc 0.8.39, Cancun, via IR, 200 runs.
 // The preview stores its bindings in storage, so the runtime is identical across factories.
-export const STRATEGY_PREVIEW_RUNTIME_HASH = "0xf28715e9cd4915f03c76026fb2ed16a6a826db17f2b6d1721dd7a99c0e04b28a";
+export const STRATEGY_PREVIEW_RUNTIME_HASH = "0x4399fa8cadc7f58e5ef149211d82c0e6f088956ad05c5dcdf3e1b6af79e6c369";
 const policyAbi = [
   "function settlementToken() view returns(address)",
   "function routePolicyVersion() view returns(uint256)",
