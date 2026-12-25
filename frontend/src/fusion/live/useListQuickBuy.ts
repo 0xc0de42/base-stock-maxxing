@@ -30,12 +30,16 @@ export interface SubmittedTransaction {
   status: TransactionStatus | "submitted" | "unknown" | "unverified";
 }
 
+// Kept out of the parameter list: Next's compiler rejects a bare `in` in a parameter default, and Prettier removes the parentheses.
+const ownDeployments = (manifest: DeploymentManifest | IndexDeployment): DeploymentManifest[] =>
+  "venue" in manifest ? [manifest] : [];
+
 export function useListQuickBuy(
   manifest: DeploymentManifest | IndexDeployment,
   provider: JsonRpcProvider | undefined,
   wallet: WalletPort,
   localWalletRpc?: string,
-  deployments: DeploymentManifest[] = "venue" in manifest ? [manifest] : [],
+  deployments: DeploymentManifest[] = ownDeployments(manifest),
   indexClient?: IndexClient,
   previous: (IndexClient | undefined)[] = [],
 ) {
