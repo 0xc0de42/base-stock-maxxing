@@ -122,6 +122,10 @@ the cause is logged:
 | `catalog.source.failed` | A source, through a defect | That source is unavailable |
 | `catalog.registry.warm.failed` | The background registry read, through a defect | The next read stays scheduled |
 
+Pricing a Clanker V0 or V1 constituent asks Clanker's public index for its launch transaction. If that request fails,
+the constituent has no price, and its error in `catalog.fusion.partial` reads `Launch locator failed:` with a code:
+`REQUEST_FAILED`, `HTTP_ERROR`, `BODY_TOO_LARGE` or `INVALID_RESPONSE`.
+
 The nested basket catalog logs its own reads:
 
 | Log event | What failed | Result |

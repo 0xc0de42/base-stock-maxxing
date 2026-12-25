@@ -24,6 +24,7 @@
     "gateway-config.test",
     "index-start.test",
     "indexed-pages.test",
+    "launch-hints.test",
     "launch-pairs.test",
     "logger.test",
     "native-aggregation.test",
@@ -1539,6 +1540,27 @@
     {
       "file": "indexed-pages.test",
       "name": "recent route candidates lead discovery once without overriding explicit sorts, search or eligibility",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "launch-hints.test",
+      "name": "a launch is located only for the requested token on a V0 or V1 factory",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "launch-hints.test",
+      "name": "a launch lookup that can't be answered returns a typed error with its reason",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "launch-hints.test",
+      "name": "launch hints keep an answer until it is forgotten, and reject and retry a failed lookup",
       "nesting": 0,
       "skip": false,
       "todo": false
