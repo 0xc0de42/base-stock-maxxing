@@ -31,6 +31,7 @@ Set `BASE_RPC_URL` in root `.env` and restart. The server reads `frontend/config
 | Fixed values, such as the chain ids, request timeouts, reply size limits, polling times and external addresses | `src/config/constants.ts` |
 | [HTTP client](../docs/architecture/SPLIT-RUNTIME.md#frontend-requests) with a time limit, a size limit and typed errors | `packages/http/src/client.ts` and `body.ts` |
 | Server routes: the same client for the backend service, and the JSON a browser sent | `src/fusion/catalog/service.ts`, `src/net/requestBody.ts` |
+| The provider for the page's chain reads through `/api/rpc` | `src/net/chainProvider.ts` |
 | [Structured logger](../docs/architecture/SPLIT-RUNTIME.md#frontend-logging) of the page and the server | `src/config/logger.ts` |
 | Server start: reports refused settings, and later each request that throws | `instrumentation.ts` with `src/config/startup.ts` |
 | Page start: reports the errors nobody catches | `instrumentation-client.ts` with `src/config/uncaught.ts` |

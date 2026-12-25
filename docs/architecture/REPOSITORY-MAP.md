@@ -20,7 +20,7 @@
 | `frontend/src/config/env.ts` | Typed settings of the Next.js server, loaded once per process: the local app's or a [split deployment's](SPLIT-RUNTIME.md#frontend-settings). Routes take them from here and pass them down, and no other server module reads the environment |
 | `frontend/src/config/publicEnv.ts` | The settings the browser may see (`NEXT_PUBLIC_*` and `NODE_ENV`), each with its rule. No other browser module reads the environment |
 | `frontend/src/config/constants.ts` | Named fixed values that are not settings, and that the browser may see: the chain ids, request timeouts, request and reply size limits, polling times and external addresses |
-| `frontend/src/net/` | Reads the JSON a browser sent to a server route, with a size limit and typed errors |
+| `frontend/src/net/` | Builds the provider for the page's chain reads, and reads the JSON a browser sent to a server route, with a size limit and typed errors |
 | `frontend/src/fusion/catalog/service.ts` | The [client](SPLIT-RUNTIME.md#frontend-requests) with which server routes ask the backend service |
 | `frontend/src/config/logger.ts` | [Structured logger](SPLIT-RUNTIME.md#frontend-logging) of the page and the Next.js server: one JSON line per event. No other frontend module writes to `console` |
 | `frontend/instrumentation.ts` and `frontend/src/config/startup.ts` | What the Next.js server does when it starts: it reports refused settings and keeps running. They also log each request that throws |

@@ -6,6 +6,7 @@
     "approval-proof-request.test",
     "asset-copy.test",
     "asset-data.test",
+    "chain-provider.test",
     "clanker-requests.test",
     "combined-capability.test",
     "combined-draft.test",
@@ -383,6 +384,34 @@
     {
       "file": "asset-data.test",
       "name": "with no readers a verified launch warms only default Markets and preserves a cached search",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "chain-provider.test",
+      "name": "a destroyed provider reads nothing more",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "chain-provider.test",
+      "name": "the node says which chain it is on, and a node that changes chains is refused",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "chain-provider.test",
+      "name": "the page's chain reads go to its own server, at most 50 in one request",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "chain-provider.test",
+      "name": "the same chain read is asked again, so a balance is never an earlier answer",
       "nesting": 0,
       "skip": false,
       "todo": false

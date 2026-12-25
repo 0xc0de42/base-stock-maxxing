@@ -1,8 +1,9 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { JsonRpcProvider } from "ethers";
+import type { JsonRpcProvider } from "ethers";
 import { ANVIL_CHAIN_ID } from "../config/constants";
 import { logger } from "../config/logger";
+import { createChainProvider } from "../net/chainProvider";
 import { FusionView, type MarketScope } from "./FusionView";
 import { QuickBuyAlerts, useListQuickBuy } from "./live/QuickBuyAlerts";
 import { useWallet } from "./live/wallet";
@@ -91,10 +92,7 @@ function ConfiguredApp({ manifest, localWalletRpc }: AppConfiguration) {
   const [notice, setNotice] = useState("");
   const [provider, setProvider] = useState<JsonRpcProvider>();
   useEffect(() => {
-    const rpc = new JsonRpcProvider(new URL("/api/rpc", window.location.origin).href, undefined, {
-      batchMaxCount: 50,
-      cacheTimeout: -1,
-    });
+    const rpc = createChainProvider(window.location.origin);
     setProvider(rpc);
     return () => rpc.destroy();
   }, []);

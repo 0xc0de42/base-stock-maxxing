@@ -52,7 +52,9 @@ When a page or a route throws, Next.js answers the request itself and the server
 | `BODY_TOO_LARGE` | The reply is over the size limit, and the rest was not read |
 | `INVALID_BODY` | The reply is not JSON or doesn't match the schema |
 
-Each caller turns these into its own codes. The page's requests for asset lists, the nested catalog, simulations, route checks, identity uploads, the approval check and `/api/config` use this client. Its chain reads don't yet. Without a usable proof from the approval check, the approval stays pending.
+Each caller turns these into its own codes. The page's requests for asset lists, the nested catalog, simulations, route checks, identity uploads, the approval check and `/api/config` use this client. Without a usable proof from the approval check, the approval stays pending.
+
+The page's chain reads don't use this client. They go to `/api/rpc` through the ethers provider that [`chainProvider.ts`](../../frontend/src/net/chainProvider.ts) builds, with at most 50 reads in one request. It asks the node which chain it is on and never reuses an earlier answer. Wallet requests go through the wallet's own provider.
 
 On the server, `serviceClient` in [`service.ts`](../../frontend/src/fusion/catalog/service.ts) is the same client for the backend service. Before it sends, it adds the address and, for a split deployment, the service token. Refused settings count as a 503 of the service. The routes under `/api/v1` for asset lists, assets, health, nested indexes and route checks use it, and so does the read of the runtime. They read what the browser sent with `readRequestJson` in [`requestBody.ts`](../../frontend/src/net/requestBody.ts), which has a size limit too. Any failure of the service gets the route's own answer, for example 503 `ASSETS_UNAVAILABLE`.
 
