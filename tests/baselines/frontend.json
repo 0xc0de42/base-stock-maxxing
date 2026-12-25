@@ -58,6 +58,7 @@
     "public-env.test",
     "ranked-assets.test",
     "startup.test",
+    "uncaught.test",
     "v6-concurrency.test",
     "v6-receipt-nonce.test",
     "vault-fees.test"
@@ -2487,6 +2488,13 @@
     },
     {
       "file": "startup.test",
+      "name": "a failed request is logged with its route, but not its address or headers",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "startup.test",
       "name": "a server without settings starts and names the first missing one",
       "nesting": 0,
       "skip": false,
@@ -2509,6 +2517,20 @@
     {
       "file": "startup.test",
       "name": "the server logs from LOG_LEVEL up",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "uncaught.test",
+      "name": "an uncaught error is logged as page.fatal, also when the browser hides the error",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "uncaught.test",
+      "name": "an unhandled rejection is logged as page.fatal, whatever it was rejected with",
       "nesting": 0,
       "skip": false,
       "todo": false

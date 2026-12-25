@@ -21,7 +21,8 @@
 | `frontend/src/config/publicEnv.ts` | The settings the browser may see (`NEXT_PUBLIC_*` and `NODE_ENV`), each with its rule. No other browser module reads the environment |
 | `frontend/src/config/constants.ts` | Named fixed values that are not settings, and that the browser may see: the chain ids, request timeouts, polling times and external addresses |
 | `frontend/src/config/logger.ts` | [Structured logger](SPLIT-RUNTIME.md#frontend-logging) of the page and the Next.js server: one JSON line per event. No other frontend module writes to `console` |
-| `frontend/instrumentation.ts` and `frontend/src/config/startup.ts` | What the Next.js server does when it starts: it reports refused settings and keeps running |
+| `frontend/instrumentation.ts` and `frontend/src/config/startup.ts` | What the Next.js server does when it starts: it reports refused settings and keeps running. They also log each request that throws |
+| `frontend/instrumentation-client.ts` and `frontend/src/config/uncaught.ts` | What the browser runs before the page: it logs the [errors nobody catches](SPLIT-RUNTIME.md#when-part-of-the-page-fails) |
 | `frontend/src/fusion/shell/` | Navigation, the page around the sections, and the [error boundaries](SPLIT-RUNTIME.md#when-part-of-the-page-fails) |
 | `frontend/app/error.tsx` and `frontend/app/global-error.tsx` | What Next.js shows when a failure is outside the app |
 | `frontend/app/api/` | Next.js server endpoints, including proxies to the dedicated backend |

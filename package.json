@@ -46,7 +46,7 @@
     "typecheck:backend": "tsc -p backend/tsconfig.json",
     "format:check:backend": "prettier --check backend/src",
     "lint:backend": "eslint backend/src",
-    "format:check:frontend": "prettier --config frontend/.prettierrc.json --check frontend/src frontend/app frontend/instrumentation.ts",
+    "format:check:frontend": "prettier --config frontend/.prettierrc.json --check frontend/src frontend/app frontend/instrumentation.ts frontend/instrumentation-client.ts",
     "test:recovery": "node --import ./scripts/register.mjs tests/browser/transaction-recovery.browser.mts",
     "test:shell": "node --import ./scripts/register.mjs tests/browser/shell-snapshot.browser.mts",
     "test:discover-rpc": "node --import ./scripts/register.mjs tests/browser/discover-rpc.browser.mts",

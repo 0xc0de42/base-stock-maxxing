@@ -26,3 +26,20 @@ export async function register(): Promise<void> {
     reportSettings(frontendEnv);
   }
 }
+
+/**
+ * Next.js calls this when a page or a route throws, and then answers the request itself. The line names the route, not
+ * the requested address or its headers. `digest` is what the browser gets in place of the error. The parameters are the
+ * part used here of `Instrumentation.onRequestError`: importing that type would change `ProcessEnv` for the tools.
+ */
+export async function onRequestError(
+  error: unknown,
+  { method }: { method: string },
+  { routePath, routeType }: { routePath: string; routeType: string },
+): Promise<void> {
+  if (process.env.NEXT_RUNTIME === "nodejs") {
+    const { frontendEnv } = await import("./env.js");
+    const digest = typeof error === "object" && error !== null && "digest" in error ? error.digest : undefined;
+    serverLogger(frontendEnv).error("request.failed", { route: routePath, type: routeType, method, digest, error });
+  }
+}

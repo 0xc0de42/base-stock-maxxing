@@ -32,6 +32,8 @@ The page and the Next.js server log through `createLogger` in [`frontend/src/con
 
 The server writes warnings and errors to stderr and the rest to stdout. Its optional setting `LOG_LEVEL` is `debug`, `info` (the default), `warn` or `error`; any other value is refused like every other setting. When the server starts, [`startup.ts`](../../frontend/src/config/startup.ts) loads the settings. If one is refused, it logs one `config.invalid` line with the error `code` and the setting's name in `field`, and the server keeps running, so its routes answer as described above. With `LOG_LEVEL=debug` it logs `config.loaded` when they are accepted.
 
+When a page or a route throws, Next.js answers the request itself and the server logs `request.failed` with the `route`, its `type`, the `method`, the error and its `digest`. The browser gets only that digest, and logs it with the failure of the page. The requested address and the headers are left out.
+
 ## When part of the page fails
 
 No single failure may blank the page. [`ErrorBoundary`](../../frontend/src/fusion/shell/ErrorBoundary.tsx) catches what throws while a component renders or in an effect, and logs `section.failed` with the section's name and the error.
@@ -44,7 +46,7 @@ No single failure may blank the page. [`ErrorBoundary`](../../frontend/src/fusio
 | Anything else in the app | The full-page failure screen with a retry | `app` |
 | The page or the layout outside the app (`app/error.tsx`, `app/global-error.tsx`) | The same screen. The retry loads the document again | `page`, `layout` |
 
-A failed section is also tried again when the visitor opens another page, or another list in Discover. A failed launch review takes its launch button with it. Boundaries don't catch errors in event handlers and promises. `npm run test:faults` breaks each of these in a real browser, except the holdings list.
+A failed section is also tried again when the visitor opens another page, or another list in Discover. A failed launch review takes its launch button with it. Boundaries don't catch errors in event handlers, timers and promises. Catch those where they happen. What nobody caught is logged as `page.fatal` with its `source` (`error` or `unhandledrejection`), and the page stays. `npm run test:faults` breaks each of these in a real browser, except the holdings list.
 
 ## Gateway settings
 

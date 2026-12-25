@@ -1,1 +1,1 @@
-export { register } from "./src/config/startup";
+export { onRequestError, register } from "./src/config/startup";

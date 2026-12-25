@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
-import { register } from "../../../frontend/instrumentation.ts";
+import { onRequestError, register } from "../../../frontend/instrumentation.ts";
 import { LOG_LEVELS } from "../../../frontend/src/config/logger.ts";
 import { reportSettings, serverLogger } from "../../../frontend/src/config/startup.ts";
 import { localEnvironment, settingsFrom, splitEnvironment } from "../../helpers/frontend-settings.mts";
@@ -57,4 +57,29 @@ test("a server without settings starts and names the first missing one", async (
   process.env = { NEXT_RUNTIME: "nodejs" };
   await register();
   assert.deepEqual(lines, [{ level: "error", event: "config.invalid", code: "RPC_URL_MISSING", field: "RPC_URL" }]);
+});
+
+test("a failed request is logged with its route, but not its address or headers", async (t) => {
+  const lines = consoleLines(t);
+  const previous = process.env;
+  t.after(() => {
+    process.env = previous;
+  });
+  const error = Object.assign(new TypeError("no reply from https://rpc.example.test/secret-key"), { digest: "42" });
+  // What Next.js passes.
+  const received = { path: "/api/config?private=1", method: "GET", headers: { cookie: "private" } };
+  const context = { routerKind: "App Router", routePath: "/api/config", routeType: "route" };
+  const fail = (thrown: unknown) => onRequestError(thrown, received, context);
+  process.env = { NEXT_RUNTIME: "edge" };
+  await fail(error);
+  assert.deepEqual(lines, []);
+  process.env = { NEXT_RUNTIME: "nodejs" };
+  await fail(error);
+  await fail("refused");
+  const request = { level: "error", event: "request.failed", route: "/api/config", type: "route", method: "GET" };
+  const stack = error.stack?.replace(error.message, "no reply from [address]");
+  assert.deepEqual(lines, [
+    { ...request, digest: "42", error: { name: "TypeError", message: "no reply from [address]", stack } },
+    { ...request, error: "refused" },
+  ]);
 });

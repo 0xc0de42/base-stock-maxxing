@@ -30,7 +30,8 @@ Set `BASE_RPC_URL` in root `.env` and restart. The server reads `frontend/config
 | Settings the browser may see | `src/config/publicEnv.ts` |
 | Fixed values, such as the chain ids, request timeouts, polling times and external addresses | `src/config/constants.ts` |
 | [Structured logger](../docs/architecture/SPLIT-RUNTIME.md#frontend-logging) of the page and the server | `src/config/logger.ts` |
-| Server start: reports refused settings | `instrumentation.ts` with `src/config/startup.ts` |
+| Server start: reports refused settings, and later each request that throws | `instrumentation.ts` with `src/config/startup.ts` |
+| Page start: reports the errors nobody catches | `instrumentation-client.ts` with `src/config/uncaught.ts` |
 | [Error boundaries](../docs/architecture/SPLIT-RUNTIME.md#when-part-of-the-page-fails) of the sections, the page and the document | `src/fusion/shell/ErrorBoundary.tsx`, `SectionBoundary.tsx`, `PageFailure.tsx`, `app/error.tsx`, `app/global-error.tsx` |
 | Live views | `src/fusion/StandaloneApp.tsx`, `FusionView.tsx`, `live/OriginalLaunchReview.tsx` |
 | Wallet session and signing | `src/fusion/live/wallet.ts` |

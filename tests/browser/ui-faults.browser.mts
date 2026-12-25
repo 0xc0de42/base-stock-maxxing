@@ -64,7 +64,8 @@ async function script(contents: string): Promise<string> {
 const mount = `import { createRoot } from "react-dom/client"; const root = document.getElementById("fusion-preview-root");`;
 const failure = `Object.assign(new Error("${DEFECT}"), { digest: "42" })`;
 const [preview, app, pageError, layoutError] = await Promise.all([
-  script(`import "./src/fusion/preview/entry";`),
+  // Next.js runs the first import before the page. The preview does it here.
+  script(`import "./instrumentation-client"; import "./src/fusion/preview/entry";`),
   script(`${mount} import App from "./src/fusion/StandaloneApp"; createRoot(root).render(<App />);`),
   script(`${mount} import Failed from "./app/error"; createRoot(root).render(<Failed error={${failure}} />);`),
   script(`import { createRoot } from "react-dom/client"; import Failed from "./app/global-error";
@@ -95,12 +96,13 @@ const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_EXE
 async function open(contents: string, broken: string[] = [], pathname = "/") {
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
   page.setDefaultTimeout(10_000);
-  const escaped: string[] = [], failed: string[] = [];
+  const escaped: string[] = [], failed: string[] = [], uncaught: string[] = [];
   page.on("pageerror", (error) => escaped.push(error.message));
   page.on("console", (message) => {
     const text = message.text();
     if (!text.startsWith("{")) return;
-    const { event, section, error } = JSON.parse(text);
+    const { event, section, source, error } = JSON.parse(text);
+    if (event === "page.fatal") uncaught.push(`${source}: ${error?.message}`);
     if (event !== "section.failed") return;
     assert.equal(error.message, DEFECT);
     if (!failed.includes(section)) failed.push(section);
@@ -120,9 +122,11 @@ async function open(contents: string, broken: string[] = [], pathname = "/") {
   return {
     page,
     breakNow: (...names: string[]) => page.evaluate((next) => void Object.assign(window, { brokenComponents: next }), names),
-    async close(sections: string[]) {
+    uncaught,
+    async close(sections: string[], expected: string[] = []) {
       assert.deepEqual(failed, sections, "each failed section is logged by its name");
-      assert.deepEqual(escaped, [], "nothing escapes as an uncaught error");
+      assert.deepEqual(escaped, expected.map(() => DEFECT), "nothing else escapes as an uncaught error");
+      assert.deepEqual(uncaught, expected, "what nobody caught is logged");
       await page.close();
     },
   };
@@ -130,7 +134,7 @@ async function open(contents: string, broken: string[] = [], pathname = "/") {
 type Opened = Awaited<ReturnType<typeof open>>;
 
 const notice = (page: Page) => page.locator("[data-fusion-notice=danger]").filter({ hasText: SECTION_FAILED });
-const navigation = (page: Page) => page.getByRole("navigation").first();
+const navigation = (page: Page) => page.getByRole("navigation", { name: "Quick menu" });
 const goTo = (page: Page, name: string) => navigation(page).getByRole("button", { name, exact: true }).click();
 const launchName = (page: Page) => page.locator("#fusion-create-name");
 const markets = (page: Page) => page.locator("#markets [data-row-key]");
@@ -233,6 +237,20 @@ async function failedBuyReviewCanBeCancelled() {
   await close(["quick-buy-review", "market-list"]);
 }
 
+/** No boundary sees a failure outside rendering. It is logged, and the page keeps working. */
+async function uncaughtErrorsLeaveThePage() {
+  const { page, uncaught, close } = await open(preview);
+  await expect(markets(page).first()).toBeVisible();
+  await page.evaluate((message) => void setTimeout(() => { throw new Error(message); }), DEFECT);
+  await expect.poll(() => uncaught).toEqual([`error: ${DEFECT}`]);
+  await page.evaluate((message) => void setTimeout(() => Promise.reject(new Error(message))), DEFECT);
+  await expect.poll(() => uncaught.length).toBe(2);
+  await expect(markets(page).first()).toBeVisible();
+  await goTo(page, "Launch a market");
+  await expect(launchName(page)).toBeVisible();
+  await close([], [`error: ${DEFECT}`, `unhandledrejection: ${DEFECT}`]);
+}
+
 /** A shell that fails leaves the full-page message. `section` tells which boundary caught it. */
 async function shellFails(component: string, section: string) {
   const { page, breakNow, close } = await open(app, [component]);
@@ -270,6 +288,7 @@ const cases: Record<string, () => Promise<void>> = {
   "another page starts again": anotherPageStartsAgain,
   "a failed launch review cannot launch": failedLaunchReviewCannotLaunch,
   "a failed buy review can be cancelled": failedBuyReviewCanBeCancelled,
+  "uncaught errors leave the page": uncaughtErrorsLeaveThePage,
   "shell": () => shellFails("FusionView", "shell"),
   "app": () => shellFails("QuickBuyAlerts", "app"),
   "page outside the app": () => documentFails(pageError, "page"),
