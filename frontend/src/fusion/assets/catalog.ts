@@ -7,6 +7,7 @@ import {
   type AssetLoadResponseV2,
   type ExecutionContext,
 } from "@fusion/catalog-contracts";
+import { logger } from "../../config/logger";
 import { assetQueryKey, type AssetClient, type AssetClientError } from "./client";
 import { createAssetStore, type AssetStore } from "./store";
 
@@ -108,7 +109,14 @@ export function createAssetCatalog(scope: Scope, client: AssetClient, executionC
     seeded = true;
     if (error) for (const key of fixed.keys()) entries.get(key)?.store.seedFailed(error);
   }
-  async function hydrate(input: SeedRequest, controller: AbortController, remaining: number) {
+  function hydrate(input: SeedRequest, controller: AbortController, remaining: number) {
+    readSeed(input, controller, remaining).catch((error: unknown) => {
+      // The client answers an expected failure with a result; a throw here is a defect. Surface it, don't hang.
+      logger.error("assets.seed.defect", { kind: input.kind, error });
+      if (!controller.signal.aborted) finish({ code: "INVALID_CONTRACT" });
+    });
+  }
+  async function readSeed(input: SeedRequest, controller: AbortController, remaining: number) {
     const result = await scoped.read(input, controller.signal);
     if (controller.signal.aborted) return;
     if (result.kind === "error") return finish(result.error);
@@ -130,14 +138,14 @@ export function createAssetCatalog(scope: Scope, client: AssetClient, executionC
       }
       resumeHydration = undefined;
       if (expiresAtMs <= Date.now()) return finish({ code: "STALE_CURSOR" });
-      void hydrate({ version: 2, kind: "hydrate", scope, token }, controller, remaining - 1);
+      hydrate({ version: 2, kind: "hydrate", scope, token }, controller, remaining - 1);
     };
     hydration = setTimeout(retry, retryAfterMs);
   }
   function startSeed() {
     if (seed || seeded || !visible || !subscribers) return;
     seed = new AbortController();
-    void hydrate({ version: 2, kind: "bootstrap", scope }, seed, MAX_HYDRATION_ATTEMPTS);
+    hydrate({ version: 2, kind: "bootstrap", scope }, seed, MAX_HYDRATION_ATTEMPTS);
   }
   function schedule() {
     clearTimeout(poll);

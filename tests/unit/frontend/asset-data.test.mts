@@ -356,6 +356,75 @@ test("a successful metric check clears a preceding check failure", async () => {
   assert.equal(store.getSnapshot().state.status, "ready");
   store.pause();
 });
+/** The errors logged from now on, without their time and with only the message of an error. */
+function loggedErrors(t: TestContext) {
+  const lines: Record<string, unknown>[] = [];
+  t.mock.method(console, "error", (line: string) => {
+    const { time: _time, level: _level, error, ...rest } = JSON.parse(line);
+    lines.push({ ...rest, message: error.message });
+  });
+  return lines;
+}
+test("a read that throws shows a failure that a refresh clears, and keeps the rows it had", async t => {
+  const lines = loggedErrors(t);
+  const { client } = fixture();
+  let broken: AssetLoadRequestV2["kind"] | undefined = "query";
+  const store = createAssetStore(query, { async read(request, signal) {
+    if (request.kind === broken) throw new Error("defect");
+    return client.read(request, signal);
+  } });
+  const error = { code: "INVALID_CONTRACT" };
+  store.activate(); await settle();
+  assert.deepEqual(store.getSnapshot().state, { status: "failed", error });
+  broken = undefined;
+  store.getSnapshot().refresh(); await settle();
+  assert.equal(store.getSnapshot().state.status, "ready");
+  const { pages } = store.getSnapshot();
+  broken = "check";
+  store.check(); await settle();
+  assert.deepEqual(store.getSnapshot().state, { status: "retained-error", error });
+  assert.equal(store.getSnapshot().pages, pages);
+  broken = undefined;
+  store.check(); await settle();
+  assert.equal(store.getSnapshot().state.status, "ready");
+  assert.deepEqual(lines, ["query", "check"].map(kind => ({ event: "assets.read.defect", kind, message: "defect" })));
+  store.pause();
+});
+test("a superseded read that throws leaves the newer read alone", async t => {
+  const lines = loggedErrors(t);
+  const { client } = fixture();
+  const gate = Promise.withResolvers<void>();
+  let reads = 0;
+  const store = createAssetStore(query, { async read(request, signal) {
+    if (++reads === 1) { await gate.promise; throw new Error("defect"); }
+    return client.read(request, signal);
+  } });
+  store.activate();
+  store.getSnapshot().refresh();
+  gate.resolve(); await settle();
+  assert.equal(store.getSnapshot().state.status, "ready");
+  assert.equal(store.getSnapshot().pages.length, 4);
+  assert.equal(lines.length, 1);
+  store.pause();
+});
+test("a first load that throws shows a failure that a refresh clears", async t => {
+  const lines = loggedErrors(t);
+  const { client } = fixture();
+  let broken = true;
+  const catalog = createAssetCatalog(query.scope, { async read(request, signal) {
+    if (broken) throw new Error("defect");
+    return client.read(request, signal);
+  } });
+  const unsubscribe = catalog.subscribe(query, () => {});
+  try {
+    await settle();
+    assert.deepEqual(catalog.getSnapshot(query).state, { status: "failed", error: { code: "INVALID_CONTRACT" } });
+    assert.deepEqual(lines, [{ event: "assets.seed.defect", kind: "bootstrap", message: "defect" }]);
+    broken = false;
+    catalog.getSnapshot(query).refresh(); await settle();
+    assert.equal(catalog.getSnapshot(query).state.status, "ready");
+  } finally { unsubscribe(); }
+});
 test("rapid scrolling coalesces lookahead and refresh cancels the old continuation", async () => {
   const { client } = fixture(500);
   let release: (() => void) | undefined;

@@ -12,6 +12,7 @@ import {
   type AssetSnapshotV2,
   type Option,
 } from "@fusion/catalog-contracts";
+import { logger } from "../../config/logger";
 import { assetQueryKey, type AssetClient, type AssetClientError } from "./client";
 import {
   anchorCandidates,
@@ -283,10 +284,20 @@ export function createAssetStore({ scope, view, filters, sort }: AssetLoadQuery,
   function publishLoading() {
     publish({ status: value.snapshot.kind === "some" ? "refreshing" : "loading" });
   }
-  async function send(input: AssetLoadRequestV2, index: number) {
+  function send(input: AssetLoadRequestV2, index: number) {
     if (request || (!active && input.kind !== "query")) return;
     const controller = new AbortController();
     request = controller;
+    read(input, index, controller).catch((error: unknown) => {
+      // The client answers an expected failure with a result; a throw here is a defect. Surface it, don't hang.
+      logger.error("assets.read.defect", { kind: input.kind, error });
+      const superseded = request !== undefined && request !== controller;
+      if (superseded || controller.signal.aborted) return;
+      cancel();
+      fail(invalid, input.kind);
+    });
+  }
+  async function read(input: AssetLoadRequestV2, index: number, controller: AbortController) {
     if (!active) warmTimeout = setTimeout(cancel, LAUNCH_WARM_TIMEOUT_MS);
     if (input.kind === "continue") publish({ status: "navigating" });
     if (active && (input.kind === "refresh" || input.kind === "query")) publishLoading();
@@ -330,11 +341,11 @@ export function createAssetStore({ scope, view, filters, sort }: AssetLoadQuery,
     cancel();
     failedPage = undefined;
     target = visible;
-    if (launches.size || value.snapshot.kind === "none") void send({ version: 2, kind: "query", query }, 0);
+    if (launches.size || value.snapshot.kind === "none") send({ version: 2, kind: "query", query }, 0);
     else refreshAroundAnchor();
   }
   function refreshAroundAnchor() {
-    void send(
+    send(
       {
         version: 2,
         kind: "refresh",
@@ -370,7 +381,7 @@ export function createAssetStore({ scope, view, filters, sort }: AssetLoadQuery,
           }
         : undefined;
     const rows = ticker && visible === 0 ? value.page.value.rows.slice(DISCOVER_TICKER_SIZE) : value.page.value.rows;
-    void send(
+    send(
       {
         version: 2,
         kind: "check",
@@ -392,10 +403,7 @@ export function createAssetStore({ scope, view, filters, sort }: AssetLoadQuery,
     const count = target !== visible ? 1 : Math.min(ASSET_LOOKAHEAD_PAGES, visible + ASSET_LOOKAHEAD_PAGES - index + 1);
     const cursor = cursors.get(index);
     if (cursor && count > 0) {
-      void send(
-        { version: 2, kind: "continue", query, snapshotId: value.snapshot.value.snapshotId, cursor, count },
-        index,
-      );
+      send({ version: 2, kind: "continue", query, snapshotId: value.snapshot.value.snapshotId, cursor, count }, index);
     } else if (checkPending) check();
   }
   function move(page: AssetLoadPage, anchor = restoredAnchor(page, [], none())) {
@@ -429,7 +437,7 @@ export function createAssetStore({ scope, view, filters, sort }: AssetLoadQuery,
     }
     const cursor = cursors.get(first.index - 1);
     if (cursor && value.snapshot.kind === "some")
-      void send(
+      send(
         { version: 2, kind: "continue", query, snapshotId: value.snapshot.value.snapshotId, cursor, count: 1 },
         first.index - 1,
       );
@@ -439,7 +447,7 @@ export function createAssetStore({ scope, view, filters, sort }: AssetLoadQuery,
     if (!active || request || awaitingLaunch() || !last) return;
     const cursor = cursors.get(last.index + 1);
     if (cursor && value.snapshot.kind === "some")
-      void send(
+      send(
         { version: 2, kind: "continue", query, snapshotId: value.snapshot.value.snapshotId, cursor, count: 1 },
         last.index + 1,
       );
@@ -527,7 +535,7 @@ export function createAssetStore({ scope, view, filters, sort }: AssetLoadQuery,
     warmLaunch(share: string) {
       // A scrolled window needs a second, anchored read. Leave both reads to activation.
       if (active || request || launches.get(share.toLowerCase()) !== "verified" || needsAnchorRefresh()) return;
-      void send({ version: 2, kind: "query", query }, 0);
+      send({ version: 2, kind: "query", query }, 0);
     },
     seed(snapshot: AssetSnapshotV2, observed: Stamp) {
       if (!launches.size && value.snapshot.kind === "none" && !request && value.state.status === "loading")

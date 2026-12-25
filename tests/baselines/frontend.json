@@ -181,6 +181,13 @@
     },
     {
       "file": "asset-data.test",
+      "name": "a first load that throws shows a failure that a refresh clears",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "asset-data.test",
       "name": "a lagging launch retries without synthesizing a row, then a reorg rejects stale membership",
       "nesting": 0,
       "skip": false,
@@ -195,6 +202,13 @@
     },
     {
       "file": "asset-data.test",
+      "name": "a read that throws shows a failure that a refresh clears, and keeps the rows it had",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "asset-data.test",
       "name": "a successful metric check clears a preceding check failure",
       "nesting": 0,
       "skip": false,
@@ -203,6 +217,13 @@
     {
       "file": "asset-data.test",
       "name": "a superseded launch reply cannot resurrect a reorged share",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "asset-data.test",
+      "name": "a superseded read that throws leaves the newer read alone",
       "nesting": 0,
       "skip": false,
       "todo": false
