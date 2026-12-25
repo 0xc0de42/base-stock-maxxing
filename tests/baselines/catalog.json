@@ -1806,6 +1806,20 @@
     },
     {
       "file": "nested-simulation.test",
+      "name": "a redemption reads each contract at the pinned block and reports the proved quote",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "nested-simulation.test",
+      "name": "a simulated approval counts only when reads under its override confirm it",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "nested-simulation.test",
       "name": "a tiny redemption distinguishes retained cash, direct USDC and a skipped child",
       "nesting": 0,
       "skip": false,
