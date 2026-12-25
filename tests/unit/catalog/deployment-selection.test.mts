@@ -216,6 +216,17 @@ test("a pin file that changes after start fails the health check, because the re
   assert.deepEqual(await verifyRuntime(config), err("RPC_UNREACHABLE"));
 });
 
+test("a missing pin file has its own code, and a pin path that is a directory returns the unexpected error with its cause", async t => {
+  const { root } = await files(t);
+  assert.deepEqual(await verifyRuntime(backendSettings({ FUSION_BASE_FORK_FILE: path.join(root, "missing.json") })),
+    err("CONFIGURATION_PATH_UNAVAILABLE"));
+  const checked = await verifyRuntime(backendSettings({ FUSION_BASE_FORK_FILE: root }));
+  assert(checked.kind === "error" && typeof checked.error === "object");
+  const { code, cause } = checked.error;
+  assert(cause instanceof Error && "code" in cause);
+  assert.deepEqual([code, cause.code], ["UNEXPECTED", "EISDIR"]);
+});
+
 test("incomplete, downgraded and nonlocal V6 manifests never select the V5 fallback", async t => {
   const { main, sibling, fallback } = await files(t);
   const indexed = backendSettings({ DEMO_INDEXED_PRESET: "1", FUSION_BASE_FORK_FILE: "/demo/fork.json" });

@@ -1,4 +1,4 @@
-import { publicRuntime } from "../../packages/fusion-read/src/publicRuntime";
+import { publicRuntime, type PublicRuntime } from "../../packages/fusion-read/src/publicRuntime";
 import { readFile, access } from "node:fs/promises";
 import { constants } from "node:fs";
 import { dirname } from "node:path";
@@ -12,6 +12,16 @@ import { decodeReadDeployments } from "./assets/deployment";
 import { loadBackendEnv, type BackendEnv } from "./config/env";
 
 type RoleConfig = BackendEnv | FrontendConfig;
+
+/** An error that no check has a code for, such as a configured path that is a directory. */
+export interface UnexpectedError {
+  code: "UNEXPECTED";
+  cause: unknown;
+}
+
+/** Why a process can't start or its runtime can't be verified: the code of the check that failed, or an error
+ * without one. */
+export type StartError = string | UnexpectedError;
 
 const evidence = z.object({
   receipts: z.array(z.object({ blockNumber: z.int(), blockHash: hashSchema })).optional(),
@@ -29,7 +39,7 @@ export function configuredIndexStart(config: { CATALOG_INDEX_FROM_BLOCK?: number
 export async function verifyRuntime(
   config: RoleConfig,
   started?: BasePin,
-): Promise<Result<{ pin: BasePin; raw: object }, string>> {
+): Promise<Result<{ pin: BasePin; raw: object }, StartError>> {
   const backend = "CATALOG_PORT" in config ? config : undefined;
   try {
     const pin = parseBasePin(JSON.parse(await readFile(config.FUSION_BASE_FORK_FILE, "utf8")));
@@ -76,19 +86,22 @@ export async function verifyRuntime(
       ["ENOENT", "EACCES", "ENOTDIR", "EROFS"].includes(String(error.code))
     )
       return err("CONFIGURATION_PATH_UNAVAILABLE");
-    throw error;
+    return err({ code: "UNEXPECTED", cause: error });
   }
 }
 
 /** The launchers' check of one role's settings and fork before they start its process. */
-export async function preflight(role: "backend" | "frontend", env: unknown): Promise<Result<RoleConfig, string>> {
+export async function preflight(role: "backend" | "frontend", env: unknown): Promise<Result<RoleConfig, StartError>> {
   const settings = role === "backend" ? loadBackendEnv(env) : frontendConfig(env);
   if (settings.kind === "error") return err(settings.error.code + " " + settings.error.field);
   const verified = await verifyRuntime(settings.value);
   return verified.kind === "error" ? verified : settings;
 }
 
-export async function verifiedRuntime(config: BackendEnv, started: BasePin) {
+export async function verifiedRuntime(
+  config: BackendEnv,
+  started: BasePin,
+): Promise<Result<PublicRuntime, StartError>> {
   const result = await verifyRuntime(config, started);
   if (result.kind === "error") return result;
   return publicRuntime(result.value.pin, result.value.raw);

@@ -854,6 +854,13 @@
     },
     {
       "file": "bootstrap.test",
+      "name": "a start that returns an unexpected error is logged by the error's name only and exits 1",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "bootstrap.test",
       "name": "a start that throws is logged by the error's name only and exits 1",
       "nesting": 0,
       "skip": false,
@@ -1303,6 +1310,13 @@
     {
       "file": "deployment-selection.test",
       "name": "a failed read of registered routes or of a block is a retry, and its cause is logged",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "deployment-selection.test",
+      "name": "a missing pin file has its own code, and a pin path that is a directory returns the unexpected error with its cause",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -2192,6 +2206,13 @@
     {
       "file": "standalone-http.test",
       "name": "each index job logs the cause of a defect and runs again",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "standalone-http.test",
+      "name": "health, runtime and identity answer 503 while the fork is unverified, and a generic 500 when its check fails unexpectedly",
       "nesting": 0,
       "skip": false,
       "todo": false

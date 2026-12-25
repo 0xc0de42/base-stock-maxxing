@@ -20,6 +20,7 @@ async function serve(action: "dev" | "start") {
   for (const role of ["backend","frontend"] as const) {
     const checked=await preflight(role,process.env);
     if (checked.kind==="error") {
+      if (typeof checked.error!=="string") throw checked.error.cause;
       console.error(role+".start.failed", checked.error);
       process.exitCode=1;
       return;

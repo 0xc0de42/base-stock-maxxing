@@ -187,6 +187,43 @@ test("an unexpected error answers a generic 500 and logs its cause", async t => 
     error: { name: "Error", message: "private detail", stack: error.stack } }]);
 });
 
+test("health, runtime and identity answer 503 while the fork is unverified, and a generic 500 when its check fails unexpectedly", async t => {
+  const { logger, lines } = recordedLog();
+  const cause = new Error("private detail");
+  let unexpected = false;
+  const failure = err({ code: "UNEXPECTED" as const, cause });
+  const server = createCatalogServer(backendSettings(), basePin, logger, {
+    ready: async () => unexpected ? failure : ok(false),
+    runtime: async () => unexpected ? failure : ok(none()),
+    identity: async () => assert.fail("identity must stay behind the runtime check"),
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const address = server.address();
+  assert(address && typeof address !== "string");
+  const base = `http://127.0.0.1:${address.port}/api/v1/`;
+  async function answers() {
+    const found = [];
+    for (const route of ["health", "runtime", "identity"]) {
+      const response = await fetch(base + route);
+      assert.equal(response.headers.get("cache-control"), "no-store");
+      found.push([response.status, await response.json()]);
+    }
+    return found;
+  }
+  assert.deepEqual(await answers(), [
+    [503, { status: "unavailable", code: "FORK_UNAVAILABLE" }],
+    [503, { code: "FORK_UNAVAILABLE" }],
+    [503, { code: "FORK_UNAVAILABLE" }],
+  ]);
+  assert.deepEqual(lines, []);
+  unexpected = true;
+  assert.deepEqual(await answers(), Array(3).fill([500, { code: "INTERNAL_ERROR" }]));
+  assert.deepEqual(lines, Array(3).fill({ level: "error", event: "catalog.http.unexpected",
+    error: { name: "Error", message: "private detail", stack: cause.stack } }));
+});
+
 test("a catalog error with the headers already sent closes the connection instead of adding an error body", async t => {
   const { logger, lines } = recordedLog();
   const server = createCatalogServer(backendSettings(), basePin, logger, { catalog: async () => { throw new Error("late"); } });

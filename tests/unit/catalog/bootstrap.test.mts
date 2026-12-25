@@ -209,6 +209,14 @@ test("a start that throws is logged by the error's name only and exits 1", async
   assert.deepEqual([stderr.length, line], [1, { level: "error", event: "catalog.start.failed", name: "TypeError" }]);
 });
 
+test("a start that returns an unexpected error is logged by the error's name only and exits 1", async (t) => {
+  const { code, stdout, stderr } = await spawn(t, SERVICE, { TEST_START: "unexpected" }).ended();
+  assert.equal(code, 1);
+  assert.deepEqual(stdout, []);
+  const { time: _time, ...line } = stderr[0];
+  assert.deepEqual([stderr.length, line], [1, { level: "error", event: "catalog.start.failed", name: "TypeError" }]);
+});
+
 test("the gateway drains on SIGTERM: it refuses new connections, answers the open request and exits 0", async (t) => {
   const { child, ended } = spawn(t, GATEWAY);
   const port = await listening(child);

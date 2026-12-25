@@ -2,6 +2,7 @@ import type { Server } from "node:http";
 import { none, some, type Option, type Result } from "@fusion/catalog-contracts";
 import type { ConfigError } from "./config/env";
 import { createLogger, processWriter, type Logger, type LogLevel } from "./config/logger";
+import type { StartError } from "./startup";
 
 /** What a process runs once its settings and checks have passed. */
 export interface Service {
@@ -33,7 +34,7 @@ async function stopService(service: Service): Promise<void> {
 export function bootstrap<Config extends { LOG_LEVEL?: LogLevel }>(
   name: "catalog" | "gateway",
   loaded: Result<Config, ConfigError>,
-  start: (config: Config, logger: Logger) => Promise<Result<Service, string>>,
+  start: (config: Config, logger: Logger) => Promise<Result<Service, StartError>>,
 ): void {
   const write = processWriter();
   if (loaded.kind === "error") {
@@ -66,23 +67,27 @@ export function bootstrap<Config extends { LOG_LEVEL?: LogLevel }>(
     shutdown();
   }
 
+  /** Logs the name only: a client's message can hold the RPC URL. */
+  function failStart(error: unknown): void {
+    fail(`${name}.start.failed`, { name: error instanceof Error ? error.name : "unknown" });
+  }
+
   process.on("unhandledRejection", (error) => fail("process.fatal", { source: "unhandledRejection", error }));
   process.on("uncaughtException", (error) => fail("process.fatal", { source: "uncaughtException", error }));
   // Once each: a second signal ends a slow shutdown at once.
   process.once("SIGINT", shutdown);
   process.once("SIGTERM", shutdown);
 
-  start(loaded.value, logger).then(
-    (started) => {
-      if (started.kind === "error") return fail(`${name}.start.failed`, { code: started.error });
-      const service = started.value;
-      running = some(service);
-      for (const server of service.servers) {
-        server.on("error", (error) => fail(`${name}.listen.failed`, { error }));
-      }
-      service.listen();
-    },
-    // The name only: a client's message can hold the RPC URL.
-    (error: unknown) => fail(`${name}.start.failed`, { name: error instanceof Error ? error.name : "unknown" }),
-  );
+  start(loaded.value, logger).then((started) => {
+    if (started.kind === "error") {
+      if (typeof started.error !== "string") return failStart(started.error.cause);
+      return fail(`${name}.start.failed`, { code: started.error });
+    }
+    const service = started.value;
+    running = some(service);
+    for (const server of service.servers) {
+      server.on("error", (error) => fail(`${name}.listen.failed`, { error }));
+    }
+    service.listen();
+  }, failStart);
 }

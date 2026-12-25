@@ -40,7 +40,10 @@ that namespace. Rebuild/recreate backend and frontend without replacing Anvil or
 rerunning bootstrap/populate to retain the current seeded state. The backend can be
 restarted independently, though its process-local cursors become stale.
 
-`GET /api/v1/health` rechecks the local fork and reports catalog protocol version 1. Failed preflight returns HTTP 503. With indexing enabled, `clankerIndex` reports local
+`GET /api/v1/health` rechecks the local fork and reports catalog protocol version 1. Failed preflight returns HTTP 503.
+An error that no check has a code for is `UNEXPECTED` with its `cause` in `verifyRuntime`'s result. Health, runtime and
+identity then log that cause as `catalog.http.unexpected` and return the generic 500.
+With indexing enabled, `clankerIndex` reports local
 [coverage and gaps](CLANKER-INDEX.md#canonical-coverage) or an index error.
 Readiness alone cannot establish full coverage. Next proxies this response. Both endpoints
 disable downstream HTTP caches. Unsupported methods return 405; unknown backend
@@ -65,8 +68,8 @@ the logger, installs the process handlers and starts the service. Each entry poi
 | The launch index fails to stop | `catalog.shutdown.failed` | Exit 1 |
 
 `catalog.start.failed` has the `code` of the check that failed. If a start fails in another way, such as an RPC
-connection lost halfway, the line has only the error's `name`. The launch index and route registration check their
-own setup after `verifyRuntime`, and add these codes:
+connection lost halfway or a configured path that is a directory, the line has only the error's `name`.
+The launch index and route registration check their own setup after `verifyRuntime`, and add these codes:
 
 | Code | What is wrong |
 | --- | --- |

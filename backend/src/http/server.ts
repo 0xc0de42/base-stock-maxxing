@@ -1,4 +1,5 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { ok, type Option, type Result } from "@fusion/catalog-contracts";
 import type { BasePin } from "../../../packages/fusion-read/src/baseFork";
 import type { PublicRuntime } from "../../../packages/fusion-read/src/publicRuntime";
 import type { CollectionRead } from "../assets/collection";
@@ -14,6 +15,7 @@ import type { BackendEnv } from "../config/env";
 import type { Logger } from "../config/logger";
 import type { identityHandler } from "../identity";
 import { createNestedHandler, nestedOperation } from "../nested/http";
+import type { UnexpectedError } from "../startup";
 import { readBounded } from "./body";
 import { JSON_NO_STORE, relay, sendEmpty, sendFailure, sendJson } from "./reply";
 import { serveAssetLoad, type WebHandler } from "./routes/assetLoad";
@@ -33,9 +35,9 @@ export interface CatalogServerOptions {
   /** The persistent launch index, present when indexing is enabled. */
   index?: IndexedCatalog;
   /** Health readiness. Without it, health always reports ok. */
-  ready?: () => Promise<boolean>;
-  /** The verified public runtime. It enables GET /api/v1/runtime and gates identity. */
-  runtime?: () => Promise<PublicRuntime | undefined>;
+  ready?: () => Promise<Result<boolean, UnexpectedError>>;
+  /** The public runtime, or none while it can't be verified. It enables GET /api/v1/runtime and gates identity. */
+  runtime?: () => Promise<Result<Option<PublicRuntime>, UnexpectedError>>;
   /** Identity documents, served only when `runtime` is also given. */
   identity?: IdentityHandler;
 }
@@ -119,7 +121,12 @@ export function createCatalogServer(
     return serveAssetLoad(response, url, body.value, handler, index);
   }
 
-  async function getResponse(url: URL): Promise<Response> {
+  function failUnexpected(response: ServerResponse, error: unknown): void {
+    logger.error("catalog.http.unexpected", { error });
+    sendFailure(response, 500, { code: "INTERNAL_ERROR" });
+  }
+
+  async function getResponse(url: URL): Promise<Result<Response, UnexpectedError>> {
     switch (url.pathname) {
       case "/api/v1/runtime":
         if (runtime) return runtimeResponse(runtime);
@@ -127,32 +134,34 @@ export function createCatalogServer(
       case "/api/v1/health":
         return healthResponse(ready, index);
       case "/api/v1/assets":
-        return handlers.catalog(new Request(url));
+        return ok(await handlers.catalog(new Request(url)));
     }
-    return Response.json({ code: "NOT_FOUND" }, { status: 404 });
+    return ok(Response.json({ code: "NOT_FOUND" }, { status: 404 }));
   }
 
   async function dispatch(request: IncomingMessage, response: ServerResponse): Promise<void> {
     const url = new URL(request.url ?? "/", "http://catalog.local");
     const path = url.pathname;
     if (runtime && identity && (path === IDENTITY_PATH || path.startsWith(IDENTITY_PATH + "/"))) {
-      const result = (await runtime())
-        ? await identity(request, path)
-        : Response.json({ code: "FORK_UNAVAILABLE" }, { status: 503 });
+      const verified = await runtime();
+      if (verified.kind === "error") return failUnexpected(response, verified.error.cause);
+      const result =
+        verified.value.kind === "some"
+          ? await identity(request, path)
+          : Response.json({ code: "FORK_UNAVAILABLE" }, { status: 503 });
       return relay(response, result, { ...JSON_NO_STORE, "x-content-type-options": "nosniff" });
     }
     const post =
       path === LOAD_PATH || path === TRENDING_PATH || path === ROUTE_CHECK_PATH || nestedOperation(path) !== undefined;
     if (post) return servePost(request, response, url);
     if (request.method !== "GET") return sendEmpty(response, 405, { allow: "GET", "cache-control": "no-store" });
-    return relay(response, await getResponse(url));
+    const result = await getResponse(url);
+    if (result.kind === "error") return failUnexpected(response, result.error.cause);
+    return relay(response, result.value);
   }
 
   const server = createServer({ maxHeaderSize: 16_384 }, (request, response) => {
-    dispatch(request, response).catch((error: unknown) => {
-      logger.error("catalog.http.unexpected", { error });
-      sendFailure(response, 500, { code: "INTERNAL_ERROR" });
-    });
+    dispatch(request, response).catch((error: unknown) => failUnexpected(response, error));
   });
   server.headersTimeout = 10_000;
   server.requestTimeout = 55_000;
