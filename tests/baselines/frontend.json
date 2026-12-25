@@ -1590,6 +1590,13 @@
     },
     {
       "file": "live-recovery.test",
+      "name": "a lost response and an invalid hash both leave the outcome unknown and are never sent again",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-recovery.test",
       "name": "a normal retry reconciles a mined approval despite a temporary receipt outage",
       "nesting": 0,
       "skip": false,
@@ -1612,6 +1619,20 @@
     {
       "file": "live-recovery.test",
       "name": "a retry of a mined creation verifies the original launch without signing again",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-recovery.test",
+      "name": "a sent step that can't be confirmed says so, and only a launch can be checked again",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-recovery.test",
+      "name": "a step refused before the wallet is asked names its reason and leaves nothing reserved",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -2501,6 +2522,13 @@
     {
       "file": "v6-concurrency.test",
       "name": "V6 rechecks the journal when an approval response is lost during deposit preparation",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "v6-concurrency.test",
+      "name": "V6 signs no deposit while the receipt of the saved approval is refused",
       "nesting": 0,
       "skip": false,
       "todo": false

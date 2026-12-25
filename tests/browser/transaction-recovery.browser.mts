@@ -67,8 +67,9 @@ try {
           },
         } as unknown as Signer;
         try {
-          await trackedTransaction(reader, { ...review, review: mode === "conflict" ? block.hash : review.review }, signer,
-            p => { if (p.message) messages.push(p.message); });
+          const tracked = await trackedTransaction(reader, { ...review, review: mode === "conflict" ? block.hash : review.review },
+            signer, p => { if (p.message) messages.push(p.message); });
+          if (tracked.kind === "error") failure = tracked.error.message;
         } catch (error) { failure = error instanceof Error ? error.message : "unexpected error"; }
       } else await recoverTransactions(reader, account);
       const history = await readEntries(provider, await journalScope(reader, account));

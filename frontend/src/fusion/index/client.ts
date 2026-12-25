@@ -6,6 +6,7 @@ import type { ChildSettlement } from "./types";
 import { IndexReadCache } from "./readCache";
 import { journalScope } from "../live/journal";
 import { trackedOutcome, trackedTransaction } from "../live/recovery";
+import { trackedValue } from "../live/stepFailure";
 import { previewStrategyFees, strategyReview, validWeights } from "../live/strategyReview";
 import type { QuickBuyProgress } from "../live/types";
 import { requireConstituentAtSnapshot } from "../live/constituentAvailability";
@@ -1434,7 +1435,7 @@ export class IndexClient {
     };
     // Recover launches and V6 trades first, even if the allowance was spent or the review expired.
     const ready = q.kind === "create" || strategy ? undefined : await prepare();
-    const outcome = await trackedOutcome(
+    const tracked = await trackedOutcome(
       this,
       {
         ...base,
@@ -1455,6 +1456,7 @@ export class IndexClient {
       ready?.beforeSign,
       ready ? undefined : prepare,
     );
+    const outcome = trackedValue(tracked);
     current();
     progress(`Confirmed ${outcome.receipt.hash}`);
     return outcome;
@@ -1491,7 +1493,7 @@ export class IndexClient {
         };
         if (!(await token.approve.staticCall(q.spender, q.maxUsdc, { from: base.account })))
           throw new Error("USDC approval simulation failed.");
-        const receipt = await trackedTransaction(
+        const approval = await trackedTransaction(
           this,
           { ...base, block: reviewed, step: "approval", call },
           signer,
@@ -1510,6 +1512,7 @@ export class IndexClient {
               throw new Error("Quote changed. Prepare it again.");
           },
         );
+        const receipt = trackedValue(approval);
         current();
         minimumBlock = receipt.blockNumber;
         const block = await this.block();

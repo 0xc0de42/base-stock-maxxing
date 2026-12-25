@@ -7,7 +7,8 @@ import { bpsText } from "../create/bps";
 import { pctToBps, type CreateForm } from "../core";
 import type { Address } from "../live/types";
 import type { LaunchEvidence } from "../live/launchReceipt";
-import { PendingLaunch, retryLaunch } from "../live/recovery";
+import { retryLaunch } from "../live/recovery";
+import { PendingLaunch } from "../live/stepFailure";
 import { startTransactionAction } from "../live/transactionAction";
 import { errorMessage, hashValue, sameAddress } from "../live/units";
 import { startWalletAction } from "../shell/walletAction";
@@ -157,8 +158,13 @@ function Review({
     setForkError(undefined);
     try {
       if (pending) {
-        const evidence = await retryLaunch(client, account, pending);
-        if (activeReview()) await onConfirmed(evidence);
+        const checked = await retryLaunch(client, account, pending);
+        if (!activeReview()) return;
+        if (checked.kind === "ok") await onConfirmed(checked.value);
+        else {
+          setError(checked.error.message);
+          setQuote(undefined);
+        }
         return;
       }
       if (!quote || feesMissing) return;

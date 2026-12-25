@@ -3,6 +3,7 @@ import test from "node:test";
 import { id, type AbstractProvider, type Signer } from "ethers";
 import { journalScope, readEntries, type Reader, type ReviewedStep } from "../../../frontend/src/fusion/live/journal.ts";
 import { trackedOutcome } from "../../../frontend/src/fusion/live/recovery.ts";
+import { trackedValue } from "../../../frontend/src/fusion/live/stepFailure.ts";
 import { testDouble } from "../../helpers/test-double.cts";
 
 const account = "0x1111111111111111111111111111111111111111";
@@ -30,12 +31,14 @@ async function fixture() {
   const signer = testDouble<Signer>({
     provider, getAddress: async () => account, sendTransaction: async () => { prompts++; throw new Error("lost response"); },
   });
-  const submit = (step: ReviewedStep, duringPreparation?: () => Promise<void>) =>
+  const track = (step: ReviewedStep, duringPreparation?: () => Promise<void>) =>
     trackedOutcome(reader, step, signer, () => {}, undefined, undefined, undefined, async () => {
       await duringPreparation?.();
       return { block, gasLimit: 100_000n, beforeSign: async () => {} };
     });
-  return { provider, submit, prompts: () => prompts, history: () => readEntries(provider, scope) };
+  // Reports a refused step by throwing, as the index client does.
+  const submit = async (...args: Parameters<typeof track>) => trackedValue(await track(...args));
+  return { provider, track, submit, prompts: () => prompts, history: () => readEntries(provider, scope) };
 }
 
 test("V6 locks the wallet across steps and destinations before reading the pending nonce", async () => {
@@ -57,4 +60,27 @@ test("V6 rechecks the journal when an approval response is lost during deposit p
   }), /already submitted or unresolved/);
   assert.equal(prompts(), 1);
   assert.deepEqual((await history()).map(row => row.step), ["approval"]);
+});
+
+test("V6 signs no deposit while the receipt of the saved approval is refused", async () => {
+  const { provider, track, prompts, history } = await fixture();
+  const lost = await track(approval);
+  assert(lost.kind === "error");
+  assert.equal(lost.error.code, "OUTCOME_UNKNOWN");
+
+  // The approval is mined, but the RPC does not return the transaction that its receipt belongs to.
+  const mined = { hash: id("approval"), nonce: 0, from: account, to: token, value: 0n, data: approval.call.data };
+  provider.getTransactionCount = async () => 1;
+  provider.getBlockNumber = async () => block.number;
+  provider.getBlock = async () => testDouble({ ...block, prefetchedTransactions: [mined] });
+  provider.getTransactionReceipt = async hash =>
+    testDouble({ hash, blockNumber: block.number, blockHash: block.hash });
+  provider.getTransaction = async () => null;
+  let prepared = false;
+  const refused = await track(deposit, async () => { prepared = true; });
+  assert.deepEqual(refused, { kind: "error", error: { code: "WAITING_FOR_EVIDENCE",
+    message: "Waiting for matching transaction and receipt evidence." } });
+  assert.equal(prepared, false);
+  assert.equal(prompts(), 1);
+  assert.deepEqual((await history()).map(row => [row.step, row.status]), [["approval", "unknown"]]);
 });

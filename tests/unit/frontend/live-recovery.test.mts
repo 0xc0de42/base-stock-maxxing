@@ -5,20 +5,22 @@ import { buildSync } from "esbuild";
 import { ZeroAddress, id, Interface, type AbstractProvider, type Signer } from "ethers";
 import type { Reader, ReviewedStep } from "../../../frontend/src/fusion/live/journal.ts";
 import type { LaunchEvidence, LaunchEvent } from "../../../frontend/src/fusion/live/launchReceipt.ts";
+import type { Tracked } from "../../../frontend/src/fusion/live/stepFailure.ts";
 import { INDEX_FACTORY_ABI, INDEX_VAULT_ABI } from "../../../packages/fusion-read/src/indexAbi.ts";
 import { openVerifiedLaunch } from "../../../frontend/src/fusion/create/openVerifiedLaunch.ts";
 import { testDouble } from "../../helpers/test-double.cts";
 
 const compiled = buildSync({
   stdin: { resolveDir: new URL("../../../frontend/src/fusion/live/", import.meta.url).pathname,
-    contents: ["recovery", "journal", "launchReceipt", "units"].map(name => 'export * from "./' + name + '";').join("\n") },
+    contents: ["recovery", "stepFailure", "journal", "launchReceipt", "units"].map(name => 'export * from "./' + name + '";').join("\n") },
   platform: "node", bundle: true, format: "cjs", write: false, external: ["ethers"],
 });
 const loaded = { exports: {} as typeof import("../../../frontend/src/fusion/live/recovery.ts") &
+  typeof import("../../../frontend/src/fusion/live/stepFailure.ts") &
   typeof import("../../../frontend/src/fusion/live/journal.ts") &
   typeof import("../../../frontend/src/fusion/live/launchReceipt.ts") & typeof import("../../../frontend/src/fusion/live/units.ts") };
 new Function("require", "module", "exports", compiled.outputFiles[0].text)(createRequire(import.meta.url), loaded, loaded.exports);
-const { trackedTransaction, trackedOutcome, retryLaunch, PendingLaunch, readEntries, journalScope, recoverTransactions,
+const { trackedTransaction, trackedOutcome, trackedValue, retryLaunch, PendingLaunch, readEntries, journalScope, recoverTransactions,
   subscribeLaunchEvidence, validEntry } = loaded.exports;
 const account = "0x1111111111111111111111111111111111111111";
 const factory = "0x2222222222222222222222222222222222222222";
@@ -69,8 +71,17 @@ function harness(review = approve, logs = approvalLogs) {
       } };
     },
   });
-  return { reader, state, history, signer, review, submit: (step = review) => trackedTransaction(reader, step, signer, () => {}),
-    launch: () => trackedOutcome(reader, review, signer, () => {}) };
+  const track = (step = review) => trackedTransaction(reader, step, signer, () => {});
+  // `submit` and `launch` report a refused step by throwing, as the index client does.
+  return { reader, state, history, signer, review, track, submit: async (step = review) => trackedValue(await track(step)),
+    launch: async () => trackedValue(await trackedOutcome(reader, review, signer, () => {})) };
+}
+
+/** The refusal without its operation, for comparison with a code and a message. */
+function refusal(tracked: Tracked<unknown>) {
+  if (tracked.kind === "ok") return "not refused";
+  const { code, message } = tracked.error;
+  return { code, message };
 }
 
 test("a rejected approval releases its reservation and an ambiguous send stays locked until reconciled", async () => {
@@ -224,16 +235,17 @@ test("a delayed launch is retried read-only against the original wallet and fork
     const pending: unknown = await launch().catch((error: unknown) => error);
     assert.ok(pending instanceof PendingLaunch);
     assert.equal((await history())[0].status, "pending");
-    await assert.rejects(retryLaunch(reader, share, pending), /wallet and deployment/);
+    const elsewhere = { code: "WALLET_CHANGED", message: "Return to the wallet and deployment used for this launch." };
+    assert.deepEqual(refusal(await retryLaunch(reader, share, pending)), elsewhere);
     state.deployment = id("different fork");
-    await assert.rejects(retryLaunch(reader, account, pending), /wallet and deployment/);
+    assert.deepEqual(refusal(await retryLaunch(reader, account, pending)), elsewhere);
     state.deployment = id("factory");
     reads.unavailable = false;
     if (automatic) {
       await recoverTransactions(reader, account);
       reads.unavailable = true;
     }
-    const evidence = await retryLaunch(reader, account, pending);
+    const evidence = trackedValue(await retryLaunch(reader, account, pending));
     assert.equal(evidence.share, share);
     assert.equal((await history())[0].status, "confirmed");
     assert.equal(reads.registrations, 2);
@@ -390,15 +402,70 @@ test("a refused receipt keeps its message, leaves the step unresolved and never 
   const { reader, state, launch, history } = depositLaunch({ minted: 1n });
   const pending: unknown = await launch().catch((error: unknown) => error);
   assert.ok(pending instanceof PendingLaunch);
-  await assert.rejects(retryLaunch(reader, account, pending), { message: "Index launch funding mismatch." });
+  const retried = await retryLaunch(reader, account, pending);
+  assert(retried.kind === "error");
+  assert.equal(retried.error.message, "Index launch funding mismatch.");
   assert.equal(state.sends, 1);
   assert.equal((await history())[0].status, "pending");
+});
+
+test("a step refused before the wallet is asked names its reason and leaves nothing reserved", async () => {
+  const changed = { code: "REVIEW_OUTDATED",
+    message: "The wallet, deployment or review block changed, or this review expired. Review again." };
+  const { state, track, history } = harness();
+  state.account = share;
+  assert.deepEqual(refusal(await track()), changed);
+  state.account = account;
+  assert.deepEqual(refusal(await track({ ...approve, expiresAt: mined.timestamp })), changed);
+  assert.equal(state.sends, 0);
+  assert.deepEqual(await history(), []);
+});
+
+test("a sent step that can't be confirmed says so, and only a launch can be checked again", async () => {
+  const pending = `Tracking continues. Check ${transactionHash} before retrying.`;
+  const approval = harness();
+  approval.state.available = false;
+  const unconfirmed = await approval.track();
+  assert.deepEqual(unconfirmed, { kind: "error", error: { code: "UNCONFIRMED", message: `offline ${pending}` } });
+  const again = await approval.track();
+  assert(again.kind === "error");
+  assert.equal(again.error.code, "UNRESOLVED");
+  assert.equal(approval.state.sends, 1);
+
+  const creation = depositLaunch();
+  creation.state.available = false;
+  const launched = await creation.track();
+  assert(launched.kind === "error");
+  assert.equal(launched.error.code, "UNCONFIRMED");
+  assert.equal(launched.error.launch?.id, (await creation.history())[0].id);
+});
+
+test("a lost response and an invalid hash both leave the outcome unknown and are never sent again", async () => {
+  const unknown = "Wallet submission outcome unknown. Check wallet activity before retrying. ";
+  const lost = harness();
+  lost.state.outcome = "unknown";
+  lost.state.available = false;
+  assert.deepEqual(refusal(await lost.track()), { code: "OUTCOME_UNKNOWN", message: unknown + "lost response" });
+
+  const invalid = harness();
+  invalid.state.available = false;
+  let sends = 0;
+  invalid.signer.sendTransaction = async () => { sends++; return testDouble({ hash: "0x12", nonce: 5 }); };
+  assert.deepEqual(refusal(await invalid.track()),
+    { code: "OUTCOME_UNKNOWN", message: unknown + "The wallet returned an invalid transaction hash." });
+  for (const { track, history } of [lost, invalid]) {
+    const blocked = await track();
+    assert(blocked.kind === "error");
+    assert.equal(blocked.error.code, "UNRESOLVED");
+    assert.equal((await history())[0].status, "unknown");
+  }
+  assert.deepEqual([lost.state.sends, sends], [1, 1]);
 });
 
 test("the creation lock covers pre-sign funding and a failed preparation makes no reservation", async () => {
   const { reader, review, signer, state, history, launch } = depositLaunch();
   const attempt = trackedOutcome(reader, review, signer, () => {}, undefined, undefined, undefined, async () => {
-    await assert.rejects(launch(), /another tab/);
+    await assert.rejects(launch(), { message: "This step is unresolved in another tab." });
     throw new Error("Expired review");
   });
   await assert.rejects(attempt, /Expired review/);
