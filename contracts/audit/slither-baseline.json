@@ -108,6 +108,22 @@
     {
       "check": "reentrancy-balance",
       "impact": "High",
+      "in": "FusionClankerAdapter.claimRevenue(address,address,address)",
+      "count": 1,
+      "verdict": "false-positive",
+      "reason": "The old balance is kept on purpose: after the claim, the vault's balance must have grown by exactly the amount that the escrow owed it, or BalanceMismatch reverts the claim. A nested call that changes the balance by any other amount can only cause that revert. claimRevenue is nonReentrant, and the adapter neither holds the money nor approves anyone here: claimFor names the vault as recipient, and _binding accepts only the vault and quote token recorded at launch."
+    },
+    {
+      "check": "reentrancy-balance",
+      "impact": "High",
+      "in": "FusionClankerAdapter.launch(address,address,IFusionLaunchAdapter.LaunchConfig)",
+      "count": 1,
+      "verdict": "false-positive",
+      "reason": "quoteBefore is kept on purpose: it is what the adapter held before this launch. Afterwards everything above it goes back to the caller, and the balance must be exactly quoteBefore again, or BalanceMismatch reverts the launch. Extra quote tokens that arrive in between are only added to the refund. The refund is read after Clanker's call and checked against the caller's balance before and after. The approval is this launch's quoteBudget and is reset to 0. launch and claimRevenue, the only functions that change anything, are both nonReentrant."
+    },
+    {
+      "check": "reentrancy-balance",
+      "impact": "High",
       "in": "FusionFactory.createVaultWithQuote(FusionFactory.Basket,IFusionLaunchAdapter.LaunchConfig,FusionVault.RevenueConfig,uint256)",
       "count": 3,
       "verdict": "false-positive",
@@ -160,6 +176,14 @@
       "count": 2,
       "verdict": "false-positive",
       "reason": "received is not a balance: it adds up the holder's part of the recorded cash, computed in _takeRedemption before any swap, and the proceeds that each _sell has checked against the balances. The shares, collateral and cash are already taken off the books before the first sale. redeemQuote is nonReentrant, and so is every other function that writes those records."
+    },
+    {
+      "check": "reentrancy-eth",
+      "impact": "High",
+      "in": "FusionClankerAdapter.launch(address,address,IFusionLaunchAdapter.LaunchConfig)",
+      "count": 1,
+      "verdict": "false-positive",
+      "reason": "Only launch writes tokenOfVault and bindings, and it is nonReentrant, so no second launch for the same vault can run before the write. Only launch reads tokenOfVault; no other contract calls its getter. Until bindings is written, claimRevenue and pendingRevenue revert with InvalidBinding for the new token, and the vault itself refuses claims and trades until the factory has called finalize. The ETH sent is msg.value, which must equal the native launch fee, so no other ETH can leave."
     },
     {
       "check": "reentrancy-eth",
