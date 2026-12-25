@@ -55,6 +55,7 @@ import { checkStrategyLiquidity } from "./strategyLiquidity";
 import type { Address, BlockRef, ExecutionRoute, TokenMeta } from "../live/types";
 import {
   asAddress,
+  errorMessage,
   hashValue,
   parseAddress,
   parseTokenAmount,
@@ -96,10 +97,44 @@ function typedRoute(route: IndexRoute): ExecutionRoute {
     throw new Error("Route is not supported by the legacy index executor.");
   return route;
 }
-/** The client's methods still reject with a message. A refused input or review stops them here, before they go on. */
+/** The client's methods still reject with a message. A refused input or review stops them here, before they go on.
+ * Only `CHANGED_TERMS` stays on the error, because the demo's runner reports the code of an error that has one. */
 export function acceptedInput<T>(input: Result<T, InputFailure<string>>): T {
-  if (input.kind === "error") throw new Error(input.error.message);
-  return input.value;
+  if (input.kind === "ok") return input.value;
+  const { code, message } = input.error;
+  throw code === "CHANGED_TERMS" ? Object.assign(new Error(message), { code }) : new Error(message);
+}
+/** Why a reviewed quote must not be approved or signed. The message is the text the visitor sees.
+ * A failed read is not one of these: it still rejects with its own error. */
+interface ReviewFailure extends InputFailure<
+  | "DEPLOYMENT_MISMATCH"
+  | "REVIEW_INCOMPLETE"
+  | "UNREADABLE_CALL"
+  | "CALL_MISMATCH"
+  | "INSUFFICIENT_USDC"
+  | "SIMULATION_FAILED"
+  | "CHANGED_TERMS"
+  | "AMOUNTS_CHANGED"
+  | "QUOTE_CHANGED"
+  | "VAULT_CHANGED"
+> {
+  /** What ethers threw, for `UNREADABLE_CALL`. */
+  cause?: unknown;
+}
+type Reviewed<T = void> = Result<T, ReviewFailure>;
+function refuseReview(code: ReviewFailure["code"], message: string): Reviewed<never> {
+  return err({ code, message });
+}
+function decodeCall(
+  abi: Interface,
+  method: string,
+  data: string,
+): Reviewed<ReturnType<Interface["decodeFunctionData"]>> {
+  try {
+    return ok(abi.decodeFunctionData(method, data));
+  } catch (cause) {
+    return err({ code: "UNREADABLE_CALL", message: errorMessage(cause), cause });
+  }
 }
 export function parseSlippage(text: string): Result<bigint, AmountFailure | InputFailure<"SLIPPAGE_OUT_OF_RANGE">> {
   const slippage = parseTokenAmount(text, 2);
@@ -1254,8 +1289,9 @@ export class IndexClient {
     return block;
   }
 
-  private async checkFunding(q: IndexQuote, signer: Signer, block: BlockRef): Promise<boolean> {
-    if (!q.spender) return true;
+  /** Whether the allowance already covers the reviewed maximum. */
+  private async checkFunding(q: IndexQuote, signer: Signer, block: BlockRef): Promise<Reviewed<boolean>> {
+    if (!q.spender) return ok(true);
     const token = new Contract(this.manifest.settlementToken, INDEX_ERC20_ABI, signer);
     const at = { blockTag: block.number };
     const [balance, allowance]: [bigint, bigint] = await Promise.all([
@@ -1264,29 +1300,29 @@ export class IndexClient {
     ]);
     await this.unchanged(block);
     if (balance < q.maxUsdc)
-      throw new Error(
+      return refuseReview(
+        "INSUFFICIENT_USDC",
         `Insufficient USDC for the reviewed maximum. Account ${q.binding.account} has ${formatUnits(balance, 6)} USDC at block ${block.number}; ${formatUnits(q.maxUsdc, 6)} USDC required. Refresh the quote after funding.`,
       );
-    return allowance >= q.maxUsdc;
+    return ok(allowance >= q.maxUsdc);
   }
 
   /** Approval can advance the fork. Replay the reviewed calldata without resizing it. */
-  private async checkEconomics(q: IndexQuote, block: BlockRef): Promise<void> {
+  private async checkEconomics(q: IndexQuote, block: BlockRef): Promise<Reviewed> {
     const original = q.settlement?.ordered?.action;
     const call = original && { action: { ...original, blockHash: block.hash }, data: q.data };
-    const compare = (next: IndexQuote["settlement"]) => {
+    const compare = (next: IndexQuote["settlement"]): Reviewed => {
       // Approval can change allowance, gas and the head hash, never any settlement amount.
       const expected =
         call && q.settlement?.ordered
           ? { ...q.settlement, ordered: { ...q.settlement.ordered, action: call.action } }
           : q.settlement;
-      if (hashValue(next ?? null) !== hashValue(expected ?? null))
-        throw Object.assign(new Error("Vault amounts or fees changed. Prepare the quote again."), {
-          code: "CHANGED_TERMS",
-        });
+      return hashValue(next ?? null) === hashValue(expected ?? null)
+        ? ok(undefined)
+        : refuseReview("CHANGED_TERMS", "Vault amounts or fees changed. Prepare the quote again.");
     };
     if (q.kind !== "create") {
-      if (this.manifest.executionVersion !== 6) return;
+      if (this.manifest.executionVersion !== 6) return ok(undefined);
       const market = await this.market(q.to, undefined, block);
       const { rows, fees, nestedFees, settlement } = await this.quoteBacking(
         market,
@@ -1294,22 +1330,25 @@ export class IndexClient {
         q.kind === "deposit",
         call,
       );
-      compare(settlement);
+      const settled = compare(settlement);
+      if (settled.kind === "error") return settled;
       if (
         hashValue([rows, fees, nestedFees]) !== hashValue([q.rows, q.fees, q.nestedFees]) ||
         q.estimatedUsdc !== (q.kind === "deposit" ? fees.gross : fees.gross - fees.total)
       )
-        throw new Error("Vault amounts or fees changed. Prepare the quote again.");
+        return refuseReview("AMOUNTS_CHANGED", "Vault amounts or fees changed. Prepare the quote again.");
       await this.unchanged(block);
-      return;
+      return ok(undefined);
     }
     if (
       this.manifest.executionVersion === 2 ||
       this.manifest.routePolicyVersion !== 1 ||
       (this.manifest.executionVersion === 5 && block.hash === q.binding.block.hash)
     )
-      return;
-    const [config] = this.creationInterface.decodeFunctionData("createPortfolio", q.data);
+      return ok(undefined);
+    const decoded = decodeCall(this.creationInterface, "createPortfolio", q.data);
+    if (decoded.kind === "error") return decoded;
+    const [config] = decoded.value;
     const result = await previewBasket(this.provider, {
       address: this.manifest.preview,
       factory: q.to,
@@ -1319,15 +1358,18 @@ export class IndexClient {
       rate: config.fees.depositRate,
       slippageBps: VAULT_FIRST_PURCHASE_RAW.slippageBps,
     });
-    if (result.kind === "error") throw new Error(result.error.message);
+    if (result.kind === "error") return refuseReview("SIMULATION_FAILED", result.error.message);
     const { childTotal, children, ordered } = await this.quoteChildren(q.rows, block, "create", call);
-    if (this.manifest.executionVersion === 6) compare({ cash: 0n, children, ordered });
+    if (this.manifest.executionVersion === 6) {
+      const settled = compare({ cash: 0n, children, ordered });
+      if (settled.kind === "error") return settled;
+    }
     if (
       result.value.principal !== q.estimatedUsdc ||
       result.value.spent !== q.fees?.gross ||
       childTotal !== (q.nestedFees?.childTotal ?? 0n)
     )
-      throw new Error("Quote changed. Prepare it again.");
+      return refuseReview("QUOTE_CHANGED", "Quote changed. Prepare it again.");
     if (this.manifest.executionVersion === 6) {
       const predicted = await new Contract(q.to, STRATEGY_FACTORY_ABI, this.provider).predictVault(
         q.binding.account,
@@ -1335,20 +1377,24 @@ export class IndexClient {
         { blockTag: block.number },
       );
       if (!q.predictedVault || !sameAddress(predicted, q.predictedVault))
-        throw new Error("The predicted vault changed. Prepare the quote again.");
+        return refuseReview("VAULT_CHANGED", "The predicted vault changed. Prepare the quote again.");
       await this.unchanged(block);
     }
+    return ok(undefined);
   }
-  private verifyCall(q: IndexQuote): void {
+  private verifyCall(q: IndexQuote): Reviewed {
     const deadline = q.binding.deadline;
     const strategy = this.manifest.executionVersion === 6;
     if (strategy !== !!q.fees?.strategy || (strategy && q.kind === "redeemInKind"))
-      throw new Error("Fee review does not match the selected deployment.");
+      return refuseReview("DEPLOYMENT_MISMATCH", "Fee review does not match the selected deployment.");
     if (q.kind === "create") {
-      const args = this.creationInterface.decodeFunctionData("createPortfolio", q.data);
-      const [config] = args;
+      const decoded = decodeCall(this.creationInterface, "createPortfolio", q.data);
+      if (decoded.kind === "error") return decoded;
+      const [config] = decoded.value;
       if (strategy) {
-        const review = acceptedInput(strategyReview(q));
+        const accepted = strategyReview(q);
+        if (accepted.kind === "error") return accepted;
+        const review = accepted.value;
         if (
           !q.intentId ||
           config.fees.accumulationBps !== BigInt(review.weights[0]) ||
@@ -1357,7 +1403,7 @@ export class IndexClient {
           q.shares !== q.estimatedUsdc * 10n ** 12n ||
           config.amounts.length !== q.rows.length
         )
-          throw new Error("Strategy configuration differs from the reviewed creation.");
+          return refuseReview("CALL_MISMATCH", "Strategy configuration differs from the reviewed creation.");
       }
       if (
         !q.predictedVault ||
@@ -1376,11 +1422,13 @@ export class IndexClient {
             (!this.feeEnabled && hashValue(row.route) !== hashValue(decodeExecutionRoute(config.routes[i]))),
         )
       )
-        throw new Error("Index creation calldata differs from the reviewed basket.");
-      return;
+        return refuseReview("CALL_MISMATCH", "Index creation calldata differs from the reviewed basket.");
+      return ok(undefined);
     }
     const method = q.kind === "deposit" ? "depositQuote" : q.kind === "redeem" ? "redeemQuote" : "redeemInKind";
-    const args = vaultInterface.decodeFunctionData(method, q.data);
+    const decoded = decodeCall(vaultInterface, method, q.data);
+    if (decoded.kind === "error") return decoded;
+    const args = decoded.value;
     if (
       (strategy && vaultInterface.encodeFunctionData(method, args) !== q.data) ||
       q.shares <= 0n ||
@@ -1389,7 +1437,8 @@ export class IndexClient {
       (q.kind === "deposit" ? !q.spender || !sameAddress(q.spender, q.to) || args[1] !== q.maxUsdc : !!q.spender) ||
       (q.kind === "redeem" && args[1] <= 0n)
     )
-      throw new Error("Index call differs from the reviewed limits.");
+      return refuseReview("CALL_MISMATCH", "Index call differs from the reviewed limits.");
+    return ok(undefined);
   }
   async execute(
     q: IndexQuote,
@@ -1423,7 +1472,7 @@ export class IndexClient {
     current();
     if (q.kind === "create" || strategy) {
       await this.checkQuote(q, signer, "recover");
-      this.verifyCall(q);
+      acceptedInput(this.verifyCall(q));
       current();
     }
     const base = {
@@ -1474,8 +1523,8 @@ export class IndexClient {
     observe: (p: QuickBuyProgress) => void,
   ) {
     const reviewed = await this.checkQuote(q, signer);
-    this.verifyCall(q);
-    await this.checkEconomics(q, reviewed);
+    acceptedInput(this.verifyCall(q));
+    acceptedInput(await this.checkEconomics(q, reviewed));
     const strategy = this.manifest.executionVersion === 6;
     const base = {
       account: q.binding.account,
@@ -1486,7 +1535,7 @@ export class IndexClient {
     let minimumBlock = q.binding.block.number;
     if (q.spender) {
       const token = new Contract(this.manifest.settlementToken, INDEX_ERC20_ABI, signer);
-      if (!(await this.checkFunding(q, signer, reviewed))) {
+      if (!acceptedInput(await this.checkFunding(q, signer, reviewed))) {
         current();
         progress("Approve the USDC limit in your wallet.");
         observe({ kind: "approval", stage: "approving" });
@@ -1511,7 +1560,7 @@ export class IndexClient {
             const head = await this.checkQuote(q, signer);
             if (
               ((q.kind === "create" || strategy) && head.hash !== reviewed.hash) ||
-              (await this.checkFunding(q, signer, head))
+              acceptedInput(await this.checkFunding(q, signer, head))
             )
               throw new Error("Quote changed. Prepare it again.");
           },
@@ -1538,9 +1587,9 @@ export class IndexClient {
     const tx = { from: q.binding.account, to: q.to, data: q.data, value: 0n };
     if (funded.number < minimumBlock) throw new Error("The RPC is behind the confirmed approval.");
     if (funded.hash !== reviewed.hash) {
-      if (!(await this.checkFunding(q, signer, funded)))
+      if (!acceptedInput(await this.checkFunding(q, signer, funded)))
         throw new Error("Approval did not establish the reviewed allowance.");
-      await this.checkEconomics(q, funded);
+      acceptedInput(await this.checkEconomics(q, funded));
     }
     return this.simulateSubmission(q, signer, funded, progress, current, observe);
   }
@@ -1557,8 +1606,8 @@ export class IndexClient {
       throw new Error("Expected an unmodified local strategy quote.");
     const q = structuredClone(original);
     const funded = await this.checkQuote(q, signer);
-    this.verifyCall(q);
-    if (funded.hash !== q.binding.block.hash || !(await this.checkFunding(q, signer, funded)))
+    acceptedInput(this.verifyCall(q));
+    if (funded.hash !== q.binding.block.hash || !acceptedInput(await this.checkFunding(q, signer, funded)))
       throw new Error("Fork head or allowance changed before submission.");
     const ready = await this.simulateSubmission(
       q,
@@ -1616,7 +1665,7 @@ export class IndexClient {
       const head = await this.checkQuote(q, signer);
       if ((q.kind === "create" || strategy) && head.hash !== funded.hash)
         throw new Error("Quote changed. Prepare it again.");
-      if (!(await this.checkFunding(q, signer, head)))
+      if (!acceptedInput(await this.checkFunding(q, signer, head)))
         throw new Error("Approval did not establish the reviewed allowance.");
     };
     return { block: funded, gasLimit: (gas * 120n) / 100n, beforeSign };

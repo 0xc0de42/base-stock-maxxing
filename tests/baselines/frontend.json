@@ -1346,6 +1346,13 @@
     },
     {
       "file": "live-index-sizing.test",
+      "name": "a launch whose call, simulation or vault no longer matches its review is refused before the approval",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index-sizing.test",
       "name": "a page launch may cost anything up to the signed limit, while its basket, weights, fees and refund stay exact",
       "nesting": 0,
       "skip": false,
@@ -1508,6 +1515,13 @@
     {
       "file": "live-index-sizing.test",
       "name": "V6 requires ordered evidence for shared parent and leaf liquidity on launch, buy, sale and pre-approval recheck",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index.test",
+      "name": "a call that differs from its review is refused before the wallet is asked for anything",
       "nesting": 0,
       "skip": false,
       "todo": false

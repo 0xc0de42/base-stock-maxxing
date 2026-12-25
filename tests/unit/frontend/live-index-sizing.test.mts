@@ -211,6 +211,34 @@ function reviewed(quote: IndexQuote): StrategyReview {
   return review.value;
 }
 
+/** A wallet that may name its account and nothing else: a refused review must stop before the approval. */
+const untouchedSigner = (provider: JsonRpcProvider) => testDouble<Signer>({
+  getAddress: async () => account, provider,
+  call: () => assert.fail("A refused review reached the approval"),
+  sendTransaction: () => assert.fail("A refused review reached the wallet"),
+});
+
+test("a launch whose call, simulation or vault no longer matches its review is refused before the approval", async () => {
+  const { client } = strategyInput();
+  const quote = await client.prepareCreate(account, draft);
+  const cheaper = { ...quote, maxUsdc: quote.maxUsdc - 1n };
+  cheaper.fingerprint = quoteFingerprint(cheaper);
+  await assert.rejects(client.execute(cheaper, untouchedSigner(client.provider)),
+    { message: "Index creation calldata differs from the reviewed basket." });
+
+  const dearer = fixture(attempt => attempt === 1 ? 4_900_000n : 4_950_498n, false, 6);
+  const priced = await dearer.client.prepareCreate(account, draft);
+  await assert.rejects(dearer.client.execute(priced, untouchedSigner(dearer.client.provider)),
+    { message: "The combined trades leave too little room for the 1% slippage allowance." });
+  assert.equal(dearer.calls.length, 2);
+
+  const call = client.provider.call.bind(client.provider);
+  client.provider.call = async tx => tx.to === factory ? creation.encodeFunctionResult("predictVault", [toBeHex(109, 20)]) : call(tx);
+  await assert.rejects(client.execute(quote, untouchedSigner(client.provider)),
+    { message: "The predicted vault changed. Prepare the quote again." });
+  assert.equal((await readEntries(client.provider, trackedValue(await journalScope(client, account)))).length, 0);
+});
+
 test("V6 rejects MUI's repeated bridge before approval, separately from duplicate picks", async () => {
   const { client, calls } = strategyInput();
   const picks = muiHoldings.map(({ token }) => ({ address: token.address, weight: "10" }));
@@ -478,7 +506,7 @@ test("V6 buys, partial sales and final exits check previewAllocation at the quot
   const supply = 10n ** 18n;
   const directions: boolean[] = [];
   client.proceeds = async (_asset, _route, amount) => amount;
-  let wrong = false, owner = vault, linked: string = target;
+  let wrong = false, owner = vault, linked: string = target, basket = 4_802_000n;
   client.market = async () => ({
     address: vault, name: "Leaf", symbol: "L", creator: account, metadataURI: "", supply, userShares: supply,
     closed: false, block, backingUsdc: 4_802_000n,
@@ -497,7 +525,7 @@ test("V6 buys, partial sales and final exits check previewAllocation at the quot
       case "routeConfigHash": return result(routeConfigHash);
       case "weights": return result(weights[Number(call.args[0])]);
       case "previewRedeem": return result([4_900_000n]);
-      case "previewDeposit": return result([4_802_000n]);
+      case "previewDeposit": return result([basket]);
       case "previewCash": return result(0n);
       case "fees": return abi.encodeFunctionResult(call.name, [2_000_000n, 2_000_000n, 4000n]);
       case "previewAllocation": {
@@ -522,6 +550,11 @@ test("V6 buys, partial sales and final exits check previewAllocation at the quot
   assert.equal(close.fees?.creator, 36_750n);
   assert.equal(close.fees?.accumulation, 0n);
   assert.deepEqual(close.fees?.strategy, sale.fees?.strategy);
+  // The same price for one more raw unit is not the basket that was reviewed.
+  client.cost = async () => 4_802_000n;
+  basket = 4_802_001n;
+  await assert.rejects(client.execute(buy, untouchedSigner(client.provider)), { message: "Vault amounts or fees changed. Prepare the quote again." });
+  basket = 4_802_000n;
   wrong = true;
   await assert.rejects(client.prepareDeposit(account, vault, "5", "1"), /fee preview differs/);
   wrong = false;

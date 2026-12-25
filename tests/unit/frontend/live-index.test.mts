@@ -242,6 +242,40 @@ test("submission reads USDC and allowance at the current shared block before req
   await assert.rejects(client.execute(q, signer), /Insufficient USDC.*block 13/);
   assert.deepEqual(reads, [13, 13]);
 });
+test("a call that differs from its review is refused before the wallet is asked for anything", async () => {
+  const vault = new Interface(INDEX_VAULT_ABI);
+  const provider = testDouble<JsonRpcProvider>({ getBlock: async () => block, getNetwork: async () => ({ chainId: 31337n }) });
+  const client = new IndexClient(manifest, provider);
+  client.validate = async () => {};
+  const signer = testDouble<Signer>({
+    provider, getAddress: async () => A,
+    call: () => assert.fail("A refused review reached the approval"),
+    sendTransaction: () => assert.fail("A refused review reached the wallet"),
+  });
+  const reviewed = quote(), { shares, maxUsdc, binding: { deadline } } = reviewed;
+  const buy = (...args: bigint[]) => vault.encodeFunctionData("depositQuote", args);
+  const limits = "Index call differs from the reviewed limits.";
+  const fees = { gross: 99n, total: 0n, protocol: 0n, creator: 0n, accumulation: 0n,
+    strategy: { weights: [4000, 1000, 5000, 0, 0] as const, avantis: 0n } };
+  const unreadable = (() => {
+    try { vault.decodeFunctionData("depositQuote", "0x1234"); } catch (error) { return loaded.exports.errorMessage(error); }
+    return assert.fail("The call must be unreadable");
+  })();
+  const refused: Array<[Partial<IndexQuote>, string]> = [
+    [{ data: buy(shares, maxUsdc, deadline), fees }, "Fee review does not match the selected deployment."],
+    [{ data: "0x1234" }, unreadable],
+    [{ data: buy(shares + 1n, maxUsdc, deadline) }, limits],
+    [{ data: buy(shares, maxUsdc + 1n, deadline) }, limits],
+    [{ data: buy(shares, maxUsdc, deadline + 1n) }, limits],
+    [{ data: buy(shares, maxUsdc, deadline), spender: A }, limits],
+    [{ kind: "redeem", spender: undefined, data: vault.encodeFunctionData("redeemQuote", [shares, 0n, deadline]) }, limits],
+  ];
+  for (const [change, message] of refused) {
+    const q = { ...reviewed, ...change };
+    q.fingerprint = quoteFingerprint(q);
+    await assert.rejects(client.execute(q, signer), { message });
+  }
+});
 test("wallet change while approval is mined blocks the portfolio transaction", async () => {
   const erc = new Interface([
     "event Approval(address indexed owner,address indexed spender,uint256 amount)",
