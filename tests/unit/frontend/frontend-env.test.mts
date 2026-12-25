@@ -1,8 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { err, none, ok } from "@fusion/catalog-contracts";
+import { z } from "zod";
 import { frontendEnv, loadFrontendEnv } from "../../../frontend/src/config/env.ts";
-import { serviceFetch } from "../../../frontend/src/fusion/catalog/service.ts";
+import { serviceClient } from "../../../frontend/src/fusion/catalog/service.ts";
+import { parseJson } from "../../../packages/http/src/body.ts";
 import { localEnvironment, localSettings, settingsFrom, splitEnvironment } from "../../helpers/frontend-settings.mts";
+
+const limits = { timeoutMs: 1_000, maxBytes: 1_000 };
 
 const refused = (code: string, field: string) => ({ kind: "error", error: { code, field } });
 
@@ -63,23 +68,45 @@ test("the server loads its settings once and keeps them", (t) => {
 });
 
 test("the local app's service requests go to the catalog as they are", async () => {
-  const options: RequestInit = { method: "POST", body: "{}" };
+  const options = { method: "POST", body: "{}" };
   const sent: unknown[] = [];
-  const fetcher: typeof fetch = async (url, init) => {
+  const fetcher: typeof fetch = async (url, { signal, ...init } = {}) => {
+    assert(signal instanceof AbortSignal);
     sent.push(String(url), init);
     return new Response(null, { status: 204 });
   };
-  assert.equal((await serviceFetch(fetcher, "/api/v1/load?q=a%20b", options, localSettings)).status, 204);
+  const reply = await serviceClient(fetcher, localSettings).send({ url: "/api/v1/load?q=a%20b", ...options, ...limits });
+  assert.deepEqual(reply, ok({ status: 204, bytes: new Uint8Array() }));
   assert.deepEqual(sent, ["http://127.0.0.1:3001/api/v1/load?q=a%20b", options]);
 });
 
 test("refused settings answer 503 and send no service request", async () => {
-  const fetcher: typeof fetch = async () => assert.fail("must not send");
-  for (const env of [{}, { ...localEnvironment, CATALOG_BACKEND_URL: undefined }, { ...splitEnvironment, APP_ENV: "" }]) {
-    const response = await serviceFetch(fetcher, "/api/v1/health", {}, settingsFrom(env));
-    assert.equal(response.status, 503);
-    assert.deepEqual(await response.json(), { code: "INVALID_SERVICE_CONFIG" });
-  }
-  // A split deployment also refuses a path outside the service's API.
-  assert.equal((await serviceFetch(fetcher, "/internal", {}, settingsFrom(splitEnvironment))).status, 503);
+  let sent = 0;
+  const fetcher: typeof fetch = async () => { sent++; return Response.json({}); };
+  const assertRefused = async (env: unknown, url: string) => {
+    const http = serviceClient(fetcher, settingsFrom(env));
+    const reply = await http.send({ url, ...limits });
+    assert(reply.kind === "ok");
+    assert.equal(reply.value.status, 503);
+    assert.deepEqual(parseJson(reply.value.bytes), ok({ code: "INVALID_SERVICE_CONFIG" }));
+    const read = await http.read({ url, ...limits }, z.unknown());
+    assert.deepEqual(read, err({ code: "STATUS", status: 503, retryAtMs: none() }));
+  };
+  for (const env of [{}, { ...localEnvironment, CATALOG_BACKEND_URL: undefined }, { ...splitEnvironment, APP_ENV: "" }])
+    await assertRefused(env, "/api/v1/health");
+  // A split deployment also refuses a path outside the service's API, and another host.
+  await assertRefused(splitEnvironment, "/internal");
+  await assertRefused(splitEnvironment, "https://other.example.com/api/v1/health");
+  assert.equal(sent, 0);
+});
+
+test("a service request that can't be prepared is a failed request, and nothing is sent", async () => {
+  let sent = 0;
+  const fetcher: typeof fetch = async () => { sent++; return Response.json({}); };
+  const cause = new Error("no settings");
+  const http = serviceClient(fetcher, () => { throw cause; });
+  const failed = err({ code: "NETWORK", during: "request", cause });
+  assert.deepEqual(await http.send({ url: "/api/v1/health", ...limits }), failed);
+  assert.deepEqual(await http.read({ url: "/api/v1/health", ...limits }, z.unknown()), failed);
+  assert.equal(sent, 0);
 });

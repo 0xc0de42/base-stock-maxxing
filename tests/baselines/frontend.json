@@ -582,6 +582,13 @@
     },
     {
       "file": "frontend-env.test",
+      "name": "a service request that can't be prepared is a failed request, and nothing is sent",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "frontend-env.test",
       "name": "any APP_ENV asks for a split deployment, which refuses the local app's settings",
       "nesting": 0,
       "skip": false,

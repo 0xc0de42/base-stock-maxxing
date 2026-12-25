@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { serviceFetch } from "../../frontend/src/fusion/catalog/service.js";
+import { serviceClient } from "../../frontend/src/fusion/catalog/service.js";
 import { createCatalogProxy } from "../../frontend/src/fusion/catalog/backend-proxy.js";
 import { settingsFrom, splitEnvironment } from "../helpers/frontend-settings.mts";
 
@@ -22,10 +22,13 @@ test("split frontend uses only the configured service and does not leak browser 
   });
   const health = createCatalogProxy("/api/v1/health", fake, settings);
   assert.equal((await health(request)).status, 200);
-  assert.equal(
-    (await serviceFetch(fake, new URL("https://other.example.com/api/v1/health"), {}, settings)).status,
-    503,
-  );
+  const other = await serviceClient(fake, settings).send({
+    url: new URL("https://other.example.com/api/v1/health"),
+    timeoutMs: 1_000,
+    maxBytes: 1_000,
+  });
+  assert(other.kind === "ok");
+  assert.equal(other.value.status, 503);
   assert.equal(calls, 1);
   env.RPC_URL = "http://127.0.0.1:8545";
   assert.equal((await health(request)).status, 503);

@@ -1,7 +1,7 @@
 import { err, none, ok, some, type Option, type Result } from "@fusion/catalog-contracts";
 import { discard, parseJson, readBytes, type JsonError } from "./body";
 
-/** `fetch`, or a function that adds something to each request, such as a service token. */
+/** `fetch`, or a function that stands in for it in a test. */
 export type Fetcher = (url: string | URL, init: RequestInit) => Promise<Response>;
 
 export type HttpRequest = {
