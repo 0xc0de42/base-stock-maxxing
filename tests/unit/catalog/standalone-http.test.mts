@@ -13,6 +13,8 @@ import { createCatalogProxy } from "../../../frontend/src/fusion/catalog/backend
 import { decodeCatalogResponse, err, none, ok, some, type Option } from "@fusion/catalog-contracts";
 import { backendSettings, basePin } from "../../helpers/backend-settings.mts";
 import { recordedLog, silentLogger } from "../../helpers/log.mts";
+import { testDouble } from "../../helpers/test-double.cts";
+import type { IndexedCatalog } from "../../../backend/src/catalog/runtime.ts";
 
 test("standalone HTTP serves health, validates query and preserves partial/error protocol", async t => {
   const server = createCatalogServer(backendSettings(), basePin, silentLogger, { catalog: createCatalogHandler(createCatalogService(async source => source === "stocks"
@@ -86,6 +88,29 @@ test("route checks accept local identities only and report when the launch index
   assert.deepEqual(await response.json(), { status: "unavailable", reason: "INDEX_UNAVAILABLE" });
 });
 
+test("a load indexes the launch tokens it names before its handler runs, and hands the body on unchanged", async t => {
+  const events: string[] = [];
+  const index = testDouble<IndexedCatalog>({ prioritize: async (token: string) => { await setImmediate(); events.push(`indexed ${token}`); } });
+  const handler = (name: string) => async (request: Request) => {
+    events.push(`${name} ${request.method} ${new URL(request.url).pathname} ${await request.text()}`);
+    return Response.json({ name }, { status: 409 });
+  };
+  const server = createCatalogServer(backendSettings(), basePin, silentLogger, { index, load: handler("load"), trending: handler("trending") });
+  server.listen(0, "127.0.0.1"); await once(server, "listening");
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const address = server.address(); assert(address && typeof address !== "string");
+  const post = async (path: string, body: string) => {
+    events.length = 0;
+    const response = await fetch(`http://127.0.0.1:${address.port}${path}`, { method: "POST", body });
+    return { status: response.status, body: await response.json(), events: [...events] };
+  };
+  const token = "0x" + "ab".repeat(20);
+  const lookup = JSON.stringify({ version: 2, kind: "lookup", scope: { chainId: 8453, deploymentId: "base" }, addresses: [token] });
+  assert.deepEqual(await post("/api/v1/load", lookup),
+    { status: 409, body: { name: "load" }, events: [`indexed ${token}`, `load POST /api/v1/load ${lookup}`] });
+  assert.deepEqual(await post("/api/v1/assets/trending", "{"),
+    { status: 409, body: { name: "trending" }, events: ["trending POST /api/v1/assets/trending {"] });
+});
 
 test("an active index without a verifier reports disabled registration separately", async t => {
   const { startIndexedCatalog } = await import("../../../backend/src/catalog/runtime.ts");

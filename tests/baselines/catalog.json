@@ -2212,6 +2212,13 @@
     },
     {
       "file": "standalone-http.test",
+      "name": "a load indexes the launch tokens it names before its handler runs, and hands the body on unchanged",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "standalone-http.test",
       "name": "an active index without a verifier reports disabled registration separately",
       "nesting": 0,
       "skip": false,
