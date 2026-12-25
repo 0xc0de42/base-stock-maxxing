@@ -1776,6 +1776,13 @@
     },
     {
       "file": "nested-simulation.test",
+      "name": "a launch is encoded and proved with the terms of its version, and refused with those of the other",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "nested-simulation.test",
       "name": "a mismatched head is rejected before any contract call",
       "nesting": 0,
       "skip": false,
@@ -1811,6 +1818,13 @@
     },
     {
       "file": "nested-simulation.test",
+      "name": "each version proves its own fee event, and only version 6 reports an allocator amount",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "nested-simulation.test",
       "name": "incomplete, reverted and ambiguous evidence cannot authorize a quote",
       "nesting": 0,
       "skip": false,
@@ -1819,6 +1833,13 @@
     {
       "file": "nested-simulation.test",
       "name": "simulation refuses caller-supplied RPC options and oversized creation",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "nested-simulation.test",
+      "name": "the simulation endpoint serves an indexed plain vault on a local RPC and refuses other deployments",
       "nesting": 0,
       "skip": false,
       "todo": false

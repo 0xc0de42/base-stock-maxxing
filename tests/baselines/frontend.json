@@ -1548,6 +1548,13 @@
     },
     {
       "file": "live-nested-transport.test",
+      "name": "a proof matches a fee quote only when both or neither have an allocator amount",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-nested-transport.test",
       "name": "simulation errors remain distinguishable from unusable evidence",
       "nesting": 0,
       "skip": false,

@@ -88,7 +88,8 @@ export function checkInvocation(
     BigInt(value.protocol) !== fees.protocol ||
     BigInt(value.basket) !== fees.accumulation ||
     BigInt(value.creatorFee) !== fees.creator ||
-    BigInt(value.avantis) !== fees.strategy?.avantis ||
+    // Absent on both sides for the plain vault. An amount on one side only is a mismatch.
+    value.avantis !== fees.strategy?.avantis.toString() ||
     (buy && vaultGross(BigInt(value.net), depositRate) !== fees.gross)
   )
     return invalid();

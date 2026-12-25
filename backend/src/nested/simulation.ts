@@ -1,4 +1,4 @@
-import { isAddress, keccak256, toQuantity } from "ethers";
+import { Interface, isAddress, keccak256, toQuantity } from "ethers";
 import { z } from "zod";
 import {
   addressSchema,
@@ -11,16 +11,35 @@ import {
 } from "@fusion/catalog-contracts";
 import { readRpc, failure, type Proof, type Rpc } from "./rpc";
 import { atBlock } from "./read";
-import { factoryAbi, tokenAbi, vaultAbi, usdc, reconcileTrace } from "./trace";
+import { factoryAbi, tokenAbi, vaultAbi, usdc, reconcileTrace, type VaultVersion } from "./trace";
+import { STRATEGY_FACTORY_ABI } from "../../../packages/fusion-read/src/indexAbi";
 
-type Config = { rpcUrl: string; factory: string; implementation: string; baseHash: string; baseBlock: number };
+type Config = {
+  rpcUrl: string;
+  executionVersion: VaultVersion;
+  factory: string;
+  implementation: string;
+  baseHash: string;
+  baseBlock: number;
+};
+const strategyFactoryAbi = new Interface(STRATEGY_FACTORY_ABI);
 const block = z.object({ number: z.string().regex(/^0x[0-9a-f]+$/), hash: hashSchema });
 const address = addressSchema.transform((a) => a.toLowerCase());
 const gas = toQuantity(16_777_216);
 
-function encode(action: NestedAction): string {
-  if (action.kind === "create")
-    return factoryAbi.encodeFunctionData("createPortfolio", [{ ...action, maxQuote: action.limit }, action.weights]);
+type Creation = Extract<NestedAction, { kind: "create" }>;
+/** The launch call of each version, or nothing when the action doesn't state the terms of that version. */
+const encodeLaunch = {
+  5: ({ weights, ...creation }: Creation) =>
+    weights ? undefined : factoryAbi.encodeFunctionData("createPortfolio", [{ ...creation, maxQuote: creation.limit }]),
+  6: ({ weights, ...creation }: Creation) =>
+    weights
+      ? strategyFactoryAbi.encodeFunctionData("createPortfolio", [{ ...creation, maxQuote: creation.limit }, weights])
+      : undefined,
+} satisfies Record<VaultVersion, (action: Creation) => string | undefined>;
+
+function encode(executionVersion: VaultVersion, action: NestedAction): string | undefined {
+  if (action.kind === "create") return encodeLaunch[executionVersion](action);
   return vaultAbi.encodeFunctionData(action.kind === "deposit" ? "depositQuote" : "redeemQuote", [
     action.shares,
     action.limit,
@@ -29,6 +48,9 @@ function encode(action: NestedAction): string {
 }
 
 async function simulate(config: Config, action: NestedAction, rpc: Rpc): Promise<Proof<NestedSimulation>> {
+  const { executionVersion } = config;
+  const data = encode(executionVersion, action);
+  if (!data) return failure("INVALID_ACTION");
   const factory = config.factory.toLowerCase(),
     implementation = config.implementation.toLowerCase();
   const [chain, pin, head] = await Promise.all([
@@ -54,7 +76,8 @@ async function simulate(config: Config, action: NestedAction, rpc: Rpc): Promise
   if (code.kind === "error") return code;
   if (quote.kind === "error") return quote;
   if (executor.kind === "error") return executor;
-  if (version.value !== 6n || code.value !== implementation || quote.value !== usdc) return failure("WRONG_FACTORY");
+  if (version.value !== BigInt(executionVersion) || code.value !== implementation || quote.value !== usdc)
+    return failure("WRONG_FACTORY");
   const { sender } = action;
   let vault: string;
   if (action.kind === "create") {
@@ -101,10 +124,10 @@ async function simulate(config: Config, action: NestedAction, rpc: Rpc): Promise
     if (change.kind === "error") return change;
     options.stateOverrides = change.value;
   }
-  const data = encode(action);
   const trace = await rpc("debug_traceCall", [{ from: sender, to: target, data, gas }, snapshot.number, options]);
   if (trace.kind === "error") return trace;
   const proof = await reconcileTrace(trace.value, {
+    executionVersion,
     action,
     data,
     vault,

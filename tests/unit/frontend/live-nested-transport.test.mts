@@ -1,7 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { checkInvocation } from "../../../frontend/src/fusion/index/orderedQuote.ts";
 import { requestSimulation } from "../../../frontend/src/fusion/index/requestSimulation.ts";
-import { nestedActionSchema } from "@fusion/catalog-contracts";
+import type { IndexFeeQuote } from "../../../frontend/src/fusion/index/types.ts";
+import { asAddress } from "../../../frontend/src/fusion/live/units.ts";
+import { nestedActionSchema, type NestedSimulation } from "@fusion/catalog-contracts";
 
 const address = (byte: string) => "0x" + byte.repeat(20);
 const action = nestedActionSchema.parse({
@@ -22,6 +25,26 @@ test("simulation transport scopes successful responses to the exact action", asy
     const swapped = { ...proof, action: { ...action, ...patch } };
     assert.deepEqual(await request({ kind: "ok", value: swapped }), { kind: "error", error: { code: "INCOMPLETE" } });
   }
+});
+
+test("a proof matches a fee quote only when both or neither have an allocator amount", async () => {
+  const settlement = asAddress(address("44"));
+  const { avantis: _, ...plain } = { ...proof.parent, legs: [{ asset: settlement, amount: "10", usdc: "10", pools: [] }] };
+  // A reply without the amount passes the transport, and the amount stays absent.
+  const reply = await request({ kind: "ok", value: { ...proof, parent: plain } });
+  assert.equal(reply.kind, "ok");
+  assert.ok(!("avantis" in reply.value.parent));
+  const rows = [{ token: { address: settlement, name: "USD Coin", symbol: "USDC", decimals: 6 }, amount: 10n,
+    route: { kind: "index" as const, address: settlement } }];
+  const fees = { gross: 10n, total: 1n, protocol: 0n, creator: 1n, accumulation: 0n };
+  const strategy = { weights: [0, 10_000, 0, 0, 0] as const, avantis: 0n };
+  const check = (value: NestedSimulation["parent"], quote: IndexFeeQuote) =>
+    checkInvocation(value, rows, 0n, quote, 2_000_000n, settlement, false).kind;
+  assert.equal(check(plain, fees), "ok");
+  assert.equal(check({ ...plain, avantis: "0" }, { ...fees, strategy }), "ok");
+  assert.equal(check({ ...plain, avantis: "0" }, fees), "error");
+  assert.equal(check(plain, { ...fees, strategy }), "error");
+  assert.equal(check({ ...plain, avantis: "1" }, { ...fees, strategy }), "error");
 });
 
 test("simulation errors remain distinguishable from unusable evidence", async () => {

@@ -1,4 +1,8 @@
-# Nested basket reads on the indexed V6 preset
+# Nested basket reads
+
+Both endpoints serve the active vault deployment when it uses the indexed
+route policy, execution version 5 or 6. Version 5 may use any local RPC.
+Version 6 needs its own port or the preset.
 
 The populated preset uses the [V6 wallet and fork checks](PRESET-BROWSER.md).
 The Next.js bridge accepts JSON POST requests on two fixed paths. It checks
@@ -10,7 +14,7 @@ or referenced block changes.
 | Path | Request | Successful response |
 |---|---|---|
 | `/api/v1/nested/catalog` | [Catalog request](../../packages/catalog-contracts/src/nestedCatalog.ts) with factory, query, draft and pagination | Snapshot, coverage, filtered rows and selected-item status |
-| `/api/v1/nested/simulate` | [V6 action](../../packages/catalog-contracts/src/nestedSimulation.ts) with sender, canonical block hash, deadline, limit and operation-specific terms | Result with ordered vault evidence or a typed simulation error |
+| `/api/v1/nested/simulate` | [Vault action](../../packages/catalog-contracts/src/nestedSimulation.ts) with sender, canonical block hash, deadline, limit and operation-specific terms | Result with ordered vault evidence or a typed simulation error |
 
 The body limit is 16 KiB. Invalid queries return HTTP 400. A missing backend,
 an invalid response or an unsupported configuration must leave the action
@@ -21,8 +25,12 @@ a partial total can be distinguished from a complete zero.
 
 ## Execution boundary
 
-The server selects the configured V6 factory, implementation and local RPC
-from the indexed deployment. The browser cannot choose an RPC method, target
+The server selects the configured factory, implementation and local RPC
+from the indexed deployment, and refuses a factory of another execution
+version. The fee parts come from the vault's own fee event: `FeeCharged` for
+version 5, `FeeAllocated` for version 6. Only version 6 launches carry
+weights, and only its results have an allocator amount. For version 5 both
+are absent, not zero. The browser cannot choose an RPC method, target
 RPC server, raw transaction, trace options or state overrides. Simulation
 never broadcasts a transaction. A simulated allowance is useful only for
 review. The wallet must still authorize the cap and reproduce the reviewed

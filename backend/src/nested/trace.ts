@@ -1,11 +1,19 @@
 import { Interface, getAddress, id } from "ethers";
 import { z } from "zod";
 import { addressSchema, hashSchema, ok, type NestedSimulation, type NestedAction } from "@fusion/catalog-contracts";
-import { STRATEGY_FACTORY_ABI, STRATEGY_VAULT_ABI, INDEX_ERC20_ABI } from "../../../packages/fusion-read/src/indexAbi";
+import {
+  FEE_VAULT_ABI,
+  FEE_VAULT_FACTORY_ABI,
+  INDEX_ERC20_ABI,
+  STRATEGY_VAULT_ABI,
+} from "../../../packages/fusion-read/src/indexAbi";
+import type { IndexedVaultDeployment } from "../../../packages/fusion-read/src/indexDeployment";
 import { failure, type Proof } from "./rpc";
 
-export const factoryAbi = new Interface(STRATEGY_FACTORY_ABI);
-export const vaultAbi = new Interface(STRATEGY_VAULT_ABI);
+/** What both versions offer. Only the launch call and the fee event differ. */
+export const factoryAbi = new Interface(FEE_VAULT_FACTORY_ABI);
+export const vaultAbi = new Interface(FEE_VAULT_ABI);
+const strategyVaultAbi = new Interface(STRATEGY_VAULT_ABI);
 export const tokenAbi = new Interface(INDEX_ERC20_ABI);
 export const usdc = "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913";
 const execution = new Interface([
@@ -64,7 +72,37 @@ function events(call: Frame, name: string, abi = vaultAbi) {
     .map((l) => abi.decodeEventLog(name, l.data, l.topics));
 }
 
+export type VaultVersion = IndexedVaultDeployment["executionVersion"];
+/** The fee of one trade and its parts. Only version 6 has the part of its allocator. */
+interface Charge {
+  holder: string;
+  isDeposit: boolean;
+  gross: bigint;
+  totalFee: bigint;
+  protocol: bigint;
+  basket: bigint;
+  creatorFee: bigint;
+  avantis?: bigint;
+}
+
+/** The one fee event of a vault call. None, a second one or a part that the version doesn't have proves nothing. */
+const readCharge = {
+  5: (body: Frame) => {
+    const [fee, ...others] = events(body, "FeeCharged");
+    if (!fee || others.length) return undefined;
+    const { holder, isDeposit, gross, totalFee, protocolFee, creatorFee, accumulationFee } = fee;
+    return { holder, isDeposit, gross, totalFee, protocol: protocolFee, basket: accumulationFee, creatorFee };
+  },
+  6: (body: Frame) => {
+    const [fee, ...others] = events(body, "FeeAllocated", strategyVaultAbi);
+    if (!fee || others.length || fee.reserved1 !== 0n || fee.reserved2 !== 0n) return undefined;
+    const { holder, isDeposit, gross, totalFee, protocol, basket, creatorFee, avantis } = fee;
+    return { holder, isDeposit, gross, totalFee, protocol, basket, creatorFee, avantis };
+  },
+} satisfies Record<VaultVersion, (body: Frame) => Charge | undefined>;
+
 type Review = {
+  executionVersion: VaultVersion;
   action: NestedAction;
   data: string;
   target: string;
@@ -103,24 +141,21 @@ async function invocation(
   if (!position || delegates.length !== 1 || body.from !== vault || body.input !== call.input)
     return failure("INCOMPLETE");
   const buy = review.action.kind !== "redeem";
-  const fees = events(body, "FeeAllocated");
+  const fee: Charge | undefined = readCharge[review.executionVersion](body);
   const trades = events(body, buy ? "Deposited" : "Redeemed");
-  const fee = fees[0],
-    trade = trades[0];
+  const trade = trades[0];
   if (
-    fees.length !== 1 ||
+    !fee ||
     trades.length !== 1 ||
     lower(fee.holder) !== holder ||
     lower(trade.holder) !== holder ||
     fee.isDeposit !== buy ||
     trade.shares !== shares ||
-    fee.reserved1 !== 0n ||
-    fee.reserved2 !== 0n ||
-    fee.totalFee !== fee.protocol + fee.basket + fee.creatorFee + fee.avantis ||
+    fee.totalFee !== fee.protocol + fee.basket + fee.creatorFee + (fee.avantis ?? 0n) ||
     position.assets.length !== trade.amounts.length
   )
     return failure("INCOMPLETE");
-  const net = BigInt(fee.gross) - BigInt(fee.totalFee);
+  const net = fee.gross - fee.totalFee;
   const settlement = buy ? fee.gross : net;
   if (
     !call.output ||
@@ -184,7 +219,7 @@ async function invocation(
     protocol: String(fee.protocol),
     basket: String(fee.basket),
     creatorFee: String(fee.creatorFee),
-    avantis: String(fee.avantis),
+    ...(fee.avantis !== undefined && { avantis: String(fee.avantis) }),
     refund: String(buy ? cap - settlement : 0n),
     legs,
   });
