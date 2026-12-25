@@ -4,6 +4,7 @@ import type { IndexClient } from "../../../frontend/src/fusion/index/client.ts";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { buildSync } from "esbuild";
+import { Interface } from "ethers";
 
 const compiled = buildSync({
   stdin: {
@@ -21,7 +22,7 @@ type Module = typeof import("../../../frontend/src/fusion/index/deployments.ts")
   & Pick<typeof import("../../../frontend/src/fusion/index/vaultFees.ts"), "needsFeeReview">;
 const mod = { exports: {} as Module };
 new Function("require", "module", "exports", compiled.outputFiles[0].text)(createRequire(import.meta.url), mod, mod.exports);
-const { needsFeeReview, parseIndexDeployment, indexClientForFactory } = mod.exports;
+const { needsFeeReview, parseIndexDeployment, indexClientForFactory, indexDeploymentHost } = mod.exports;
 
 const address = (digit: string) => "0x" + digit.repeat(40);
 const base = (factory: string) => ({ schemaVersion: 1, chainId: 31337, settlementToken: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", deploymentBlock: 1,
@@ -73,4 +74,53 @@ test("only portfolios owned by a fee vault factory need a fee review before buyi
   assert.equal(needsFeeReview({ manifest: both }, undefined), false);
   assert.equal(needsFeeReview({ manifest: parseIndexDeployment(deposit) }, address("2")), false);
   assert.equal(needsFeeReview(undefined, undefined), false);
+});
+
+/** A client on its own chain state: `registered` is what its factory answers, and an unreachable one can't be read. */
+function registry(manifest: ReturnType<typeof parseIndexDeployment>, registered: boolean, reachable = true) {
+  const reads = { count: 0 };
+  const factory = new Interface(["function isVault(address) view returns(bool)"]);
+  const client = testDouble<IndexClient>({
+    manifest,
+    block: async () => {
+      reads.count++;
+      if (!reachable) throw new Error("RPC unavailable");
+      return { number: 9, hash: "0x9", timestamp: 1 };
+    },
+    validate: async () => {},
+    unchanged: async () => {},
+    token: async () => ({ address: address("8"), name: "USD Coin", symbol: "USDC", decimals: 6 }),
+    market: async () => ({ address: address("d"), name: "Mix", symbol: "MIX", metadataURI: "", creator: address("e"), supply: 1n,
+      userShares: 0n, holdings: [], backingUsdc: 1n, closed: false, block: { number: 9, hash: "0x9", timestamp: 1 } }),
+    provider: { call: async () => factory.encodeFunctionResult("isVault", [registered]) },
+  });
+  return { client, reads };
+}
+
+test("a portfolio is looked up in an older registry only when no newer one registered it", async () => {
+  assert(both.executionVersion === 5);
+  const [oldest] = both.previousVaultDeployments ?? [];
+  const previous = both.previousIndexDeployment;
+  assert(oldest && previous);
+  const identity = { chainId: 8453, address: address("d") };
+  const open = async (primary: boolean, primaryReachable = true) => {
+    const clients = [registry(both, primary, primaryReachable), registry(previous, false), registry(oldest, true)] as const;
+    const host = indexDeploymentHost(clients[0].client, "test", clients[1].client, undefined, clients[2].client);
+    const result = await host.loadTokenSnapshot(identity);
+    return { result, reads: clients.map((entry) => entry.reads.count) };
+  };
+  const newest = await open(true);
+  assert(newest.result.kind === "ok");
+  assert.equal(newest.result.value.live?.factory, both.contracts.factory);
+  assert.deepEqual(newest.reads, [1, 0, 0]);
+
+  const older = await open(false);
+  assert(older.result.kind === "ok");
+  assert.equal(older.result.value.live?.factory, oldest.contracts.factory);
+  assert.deepEqual(older.reads, [1, 1, 1]);
+
+  const failed = await open(true, false);
+  assert(failed.result.kind === "error");
+  assert.equal(failed.result.error.code, "READ_FAILED");
+  assert.deepEqual(failed.reads, [1, 0, 0], "A read failure is not an answer about registration");
 });

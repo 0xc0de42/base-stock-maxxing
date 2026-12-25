@@ -1,20 +1,25 @@
 import { routeStatusSchema, type RouteRequest, type RouteStatus } from "@fusion/catalog-contracts";
+import { createHttpClient } from "../../../../packages/http/src/client";
+import { ROUTE_CHECK_MAX_BYTES, ROUTE_CHECK_TIMEOUT_MS } from "../../config/constants";
 
 /** The server accepts an identity only. The client subsequently re-reads the registered route at a canonical block. */
 export async function requestVaultRoute(request: RouteRequest, signal: AbortSignal): Promise<RouteStatus> {
-  try {
-    const response = await fetch("/api/v1/assets/route-check", {
-      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(request),
-      signal: AbortSignal.any([signal, AbortSignal.timeout(47_000)]), credentials: "same-origin", redirect: "error", cache: "no-store",
-    });
-    if (response.ok) {
-      const status = routeStatusSchema.safeParse(await response.json());
-      if (status.success) return status.data;
-    }
-  } catch {
-    return { status: "retry", reason: "RPC_FAILURE" };
-  }
-  return { status: "retry", reason: "RPC_FAILURE" };
+  const status = await createHttpClient({ fetcher: fetch }).read(
+    {
+      url: "/api/v1/assets/route-check",
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(request),
+      timeoutMs: ROUTE_CHECK_TIMEOUT_MS,
+      maxBytes: ROUTE_CHECK_MAX_BYTES,
+      signal,
+      credentials: "same-origin",
+      redirect: "error",
+      cache: "no-store",
+    },
+    routeStatusSchema,
+  );
+  return status.kind === "ok" ? status.value : { status: "retry", reason: "RPC_FAILURE" };
 }
 
 export const unavailableReasons = {

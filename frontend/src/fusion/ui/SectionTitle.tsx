@@ -8,12 +8,15 @@ import { TEXT_DIM, TEXT_MUTED } from "./tokens";
 export function SecNo({ n, wide = n }: { n: number; wide?: number }) {
   const text = (value: number) => String(value).padStart(2, "0");
   return (
-    <span
-      aria-hidden="true"
-      data-fusion-secno=""
-      className={cx("mr-1.5 font-mono font-bold", TEXT_DIM)}
-    >
-      {wide === n ? <span>{text(n)}</span> : <><span className="lg:hidden">{text(n)}</span><span className="hidden lg:inline">{text(wide)}</span></>}
+    <span aria-hidden="true" data-fusion-secno="" className={cx("mr-1.5 font-mono font-bold", TEXT_DIM)}>
+      {wide === n ? (
+        <span>{text(n)}</span>
+      ) : (
+        <>
+          <span className="lg:hidden">{text(n)}</span>
+          <span className="hidden lg:inline">{text(wide)}</span>
+        </>
+      )}
       <span data-fusion-slash=""> /</span>
     </span>
   );
@@ -41,9 +44,7 @@ export function SectionTitle({
             {n ? <SecNo n={n} wide={wide} /> : null}
             {title}
           </h3>
-          {hint ? (
-            <p className={cx("mt-0.5 text-xs leading-5", TEXT_MUTED)}>{hint}</p>
-          ) : null}
+          {hint ? <p className={cx("mt-0.5 text-xs leading-5", TEXT_MUTED)}>{hint}</p> : null}
         </div>
       </div>
       {right}

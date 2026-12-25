@@ -72,7 +72,7 @@ together because existing clients validate exact bootstrap query bindings.
 
 | Entry point | Current consumers and compatibility |
 | --- | --- |
-| `POST /api/v1/load` | Unified asset data modules, native launch hints and `scripts/demo/mint-ranked-portfolios.mts`; supports unversioned rollback callers and v2 callers concurrently. |
+| `POST /api/v1/load` | Unified asset data modules and Clanker launch hints; supports unversioned rollback callers and v2 callers concurrently. |
 | `POST /api/v1/assets/trending` | Node and Next retain the existing unversioned contract. Picker and provider-trending sort are required. Clanker-only requests preserve rank. Clanker plus Stocks alternates ranked tokens with alphabetical cStocks. The route owns a separate v1 snapshot/cursor namespace, so ordinary load and v2 cursors cannot be reused here. Reads and ranking logic are shared with load. |
 | `GET /api/v1/assets` | Documented standalone catalog API and proxy/contract tests; retained. |
 | `POST /api/v1/assets/route-check` | [Local route registration](CLANKER-VAULT-EXECUTION.md#on-demand-registration) on the indexed demo. |

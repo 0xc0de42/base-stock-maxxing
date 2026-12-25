@@ -50,7 +50,7 @@ async function main(): Promise<Result<void, PreviewError>> {
       // Static previews do not have Next's public-environment replacement. Keep
       // these browser constants explicit; never copy the runner environment.
       define: { "process.env.NODE_ENV": '"production"', "process.env.ENV": '"PREVIEW"',
-        "process.env.NEXT_PUBLIC_FUSION_ENV": '"PREVIEW"', "process.env.NEXT_PUBLIC_UNIFIED_ASSET_DATA": '"true"',
+        "process.env.NEXT_PUBLIC_FUSION_ENV": '"PREVIEW"',
         "process.env.NEXT_PUBLIC_STAGE_RECOVERY_ORIGIN": '""' } });
   } catch { return err({ code: "PREVIEW_BROWSER_BUNDLE_FAILED" }); }
   const styles = await compileStyles(frontend, join(staticDirectory, "preview.css"));

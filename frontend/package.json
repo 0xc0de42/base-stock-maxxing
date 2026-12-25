@@ -12,10 +12,7 @@
     "test:hydration": "node --import ../scripts/register.mjs ../tests/browser/loader-hydration.test.mts",
     "test:integration": "node --import ../scripts/register.mjs ../scripts/testing/run-unit.cts frontend-live",
     "validate": "npm run typecheck && npm test && npm run build",
-    "test:chain": "node --import ../scripts/register.mjs ../tests/integration/live-engine.integration.cts",
     "test:browser:wallet": "node --import ../scripts/register.mjs ../tests/browser/original-wallet.browser.mts",
-    "test:browser:live": "node --import ../scripts/register.mjs ../tests/browser/live-browser.integration.cts",
-    "test:native-chain": "node --import ../scripts/register.mjs ../tests/integration/live-clanker.integration.cts",
     "test:browser": "node --import ../scripts/register.mjs ../tests/browser/browser.test.mts",
     "demo:populate": "esbuild ../scripts/demo/populate-demo.ts --bundle --platform=node --packages=external --outfile=node_modules/.cache/fusion-demo/bot.cjs && node --import ../scripts/register.mjs node_modules/.cache/fusion-demo/bot.cjs"
   },

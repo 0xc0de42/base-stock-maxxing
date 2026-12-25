@@ -79,8 +79,9 @@ declare global {
     w1Observation(): ScrollObservation;
     x1ActivityStates: string[];
     calls: number;
-    runQuickBuy: typeof import("../../frontend/src/fusion/live/quickBuy").runQuickBuy;
+    runIndexQuickBuy: typeof import("../../frontend/src/fusion/index/quickBuy").runIndexQuickBuy;
     buy(): Promise<unknown>;
+    buyWith(amount: string, slippage: string): void;
     confirmApproval(value?: unknown): void;
     replace(value?: unknown): void;
     revokeSecond(): void;

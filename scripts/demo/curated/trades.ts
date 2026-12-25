@@ -196,7 +196,7 @@ export async function processRecipe(ctx: Runtime, row: Recipe, picks: { address:
     assert(op.kind === "deposit" && op.account === buyer && op.vault === address && BigInt(op.amount) <= BigInt(order.budget) * 1_000_000n);
   }
   const buy = done(run.operations[row.key + "-buy"]);
-  const slot = demoPortfolio(row.id - 1, 96, "");
+  const slot = demoPortfolio(row.id - 1, 96);
   Object.assign(slot.form, { name, symbol, picks: picks.map(p => ({ asset: p.address, weight: p.weight })) });
   await verifyLaunch(rpc, factory, slot, { complete: true, symbol, vault: address, creation: creation.hash,
     deposit: buy.hash, creatorSpent: creation.amount, traderSpent: buy.amount, traderShares: buy.shares, review: creation.review },

@@ -1,7 +1,7 @@
 # Unified asset data v1
 
 The new `POST /api/v1/load` contract is independent of the existing catalog v1
-contract. Legacy catalog callers retain their existing meanings during rollout.
+contract. Catalog API callers retain their existing meanings.
 The [cStocks snapshot](CATALOG-SERVER.md#coinbase-cstocks) supplies stock identities.
 Prices and historical returns remain unavailable where
 no market observation exists. A valid reported zero volume remains a value.
@@ -68,8 +68,7 @@ load service implementation.
 
 The contracts live in `packages/catalog-contracts/src/asset.ts` and `load.ts`.
 All inputs enter as unknown and `decodeAsset*` returns the existing typed Result.
-The rollout is opt-in until Claude wires and verifies both components; public
-legacy catalog access remains supported throughout this period.
+The public catalog API remains supported next to it.
 
 ## HTTP load snapshots and query policy
 
@@ -182,11 +181,9 @@ Stored V3/V4 routes and registered-pool fallbacks use the extracted shared read
 adapters in `packages/fusion-read`. Registered Clanker V0–V5 and
 reviewed stock routes retain their provenance checks; these observations confer
 no execution capability. V0/V1 receipt locators come from a bounded public-index
-lookup and are independently verified against on-chain receipts. Frontend wallet
-readers reuse these shared adapters through nonvisual wrappers. No backend module
-imports frontend runtime code. Only the backend requests Clanker. The frontend
-reads a V0/V1 locator from the `launchHints` of an exact v2 `lookup` and still
-checks the launch receipt on the selected chain. An unhealthy Clanker source is
+lookup and are independently verified against on-chain receipts. No backend module
+imports frontend runtime code. Only the backend requests Clanker. An exact v2
+`lookup` returns the V0/V1 locators it used as `launchHints`. An unhealthy Clanker source is
 a retryable lookup failure, never proof that a token has no launch. History, holder indexing and unsupported/missing
 pool marks remain explicitly unavailable.
 
@@ -218,12 +215,7 @@ configured factory only on `NOT_FOUND`; they never invoke aggregate `load` as an
 outage fallback. Canonical Base token identities are accepted on configured local
 forks while RPC and signer checks remain bound to the execution chain.
 
-Native detail resolves `vaultOf(token)` and verifies the existing vault binding
-before exposing transaction fields. Its valuation reads only constituent
-dependencies, bounded to four nested edges and 64 token probes, using shared spot
-primitives and existing recursive backing rules. Unknown registration or failed
-child reads leave backing incomplete; no secondary share mark replaces unresolved
-registered backing. Deposit detail uses the validated index market reader. Detail
+Portfolio detail uses the validated index market reader. Detail
 snapshots remain read context: existing transaction preparation, approval, account,
 network and final-review safeguards remain authoritative.
 
@@ -279,5 +271,4 @@ three pages of lookahead. The separate unversioned
 `POST /api/v1/assets/trending` endpoint accepts either the mixed query or
 the original Clanker-only query. It retains its own cursor namespace and
 three-page initial buffer. Other source combinations are rejected for
-provider trending. The optional legacy picker keeps its older blended
-discovery order and reads cStock identities through the catalog backend.
+provider trending.

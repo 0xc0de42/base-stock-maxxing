@@ -2,7 +2,8 @@ import { keccak256, toUtf8Bytes } from "ethers";
 import { createPreviewAssetService } from "./assetService";
 import type { PreviewMarket } from "./market";
 
-const reply = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+const reply = (status: number, body: unknown) =>
+  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
 /** The image a launch put in its metadata. Only inline images can load: the page may not contact other sites. */
 export function metadataImage(json: string): string | undefined {
@@ -10,7 +11,9 @@ export function metadataImage(json: string): string | undefined {
     const value: unknown = JSON.parse(json);
     const image = value && typeof value === "object" && "image" in value ? value.image : undefined;
     return typeof image === "string" && image.startsWith("data:image/") ? image : undefined;
-  } catch { return undefined; }
+  } catch {
+    return undefined;
+  }
 }
 
 /** Stands in for the app's own API inside the page. Every other request fails, so the preview cannot reach a

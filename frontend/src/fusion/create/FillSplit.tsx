@@ -13,8 +13,7 @@ const RANGE_STYLE: CSSProperties = {
 };
 
 const FILLER_STYLE: CSSProperties = {
-  backgroundImage:
-    "repeating-linear-gradient(-45deg, currentColor 0 2px, transparent 2px 7px)",
+  backgroundImage: "repeating-linear-gradient(-45deg, currentColor 0 2px, transparent 2px 7px)",
 };
 
 /**
@@ -51,30 +50,15 @@ export function FillSplit({
   const capacity = 10_000 - (pinned?.bps ?? 0);
   const used = values.reduce((sum, v) => sum + v, 0);
   const filler = Math.max(0, capacity - used);
-  const lockedIdx = new Set(
-    rows.flatMap((row, i) => (locked?.has(row.id) ? [i] : [])),
-  );
+  const lockedIdx = new Set(rows.flatMap((row, i) => (locked?.has(row.id) ? [i] : [])));
   const setRow = (i: number, bps: number) =>
-    onChange(
-      values.map((v, j) =>
-        j === i ? Math.max(0, Math.min(v + filler, Math.round(bps))) : v,
-      ),
-    );
+    onChange(values.map((v, j) => (j === i ? Math.max(0, Math.min(v + filler, Math.round(bps))) : v)));
   // Every tick of a filler drag is computed from the values at drag start, so rounding never compounds and rows don't wobble.
   const dragBase = useRef<number[] | null>(null);
   const setFiller = (bps: number) => {
     const base = dragBase.current ?? values;
-    const baseFiller = Math.max(
-      0,
-      capacity - base.reduce((sum, v) => sum + v, 0),
-    );
-    onChange(
-      spreadBps(
-        base,
-        baseFiller - Math.max(0, Math.min(capacity, Math.round(bps))),
-        lockedIdx,
-      ),
-    );
+    const baseFiller = Math.max(0, capacity - base.reduce((sum, v) => sum + v, 0));
+    onChange(spreadBps(base, baseFiller - Math.max(0, Math.min(capacity, Math.round(bps))), lockedIdx));
   };
   const startDrag = () => {
     dragBase.current = values;
@@ -85,11 +69,7 @@ export function FillSplit({
   const canSpread = filler > 0 && rows.some((_, i) => !lockedIdx.has(i));
   return (
     <div className="mt-3 space-y-3">
-      <div
-        aria-hidden="true"
-        data-fusion-bar=""
-        className="flex h-4 w-full overflow-hidden border border-white/15"
-      >
+      <div aria-hidden="true" data-fusion-bar="" className="flex h-4 w-full overflow-hidden border border-white/15">
         {pinned ? <span className={pinned.swatch} style={{ width: `${pinned.bps / 100}%` }} /> : null}
         {rows.map((row, i) => (
           <span
@@ -130,18 +110,10 @@ export function FillSplit({
           const isLocked = lockedIdx.has(i);
           const label = row.name ?? (typeof row.label === "string" ? row.label : row.id);
           return (
-            <li
-              key={row.id}
-              className="flex flex-wrap items-center gap-x-3 gap-y-2 py-2.5"
-            >
+            <li key={row.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 py-2.5">
               <span className="flex min-w-[8rem] flex-1 items-center gap-2">
-                <span
-                  aria-hidden="true"
-                  className={cx("h-3 w-3 shrink-0", row.swatch)}
-                />
-                <span className="min-w-0 break-words text-sm font-semibold">
-                  {row.label}
-                </span>
+                <span aria-hidden="true" className={cx("h-3 w-3 shrink-0", row.swatch)} />
+                <span className="min-w-0 break-words text-sm font-semibold">{row.label}</span>
               </span>
               <input
                 type="range"
@@ -151,9 +123,7 @@ export function FillSplit({
                 step={50}
                 value={values[i]}
                 disabled={isLocked}
-                onChange={(event: { target: { value: string } }) =>
-                  setRow(i, Number(event.target.value))
-                }
+                onChange={(event: { target: { value: string } }) => setRow(i, Number(event.target.value))}
                 className="order-last w-full sm:order-none sm:w-40"
                 style={RANGE_STYLE}
               />
@@ -170,12 +140,7 @@ export function FillSplit({
                 >
                   −
                 </button>
-                <PctInput
-                  bps={values[i]}
-                  label={`${label} %`}
-                  disabled={isLocked}
-                  onCommit={(bps) => setRow(i, bps)}
-                />
+                <PctInput bps={values[i]} label={`${label} %`} disabled={isLocked} onCommit={(bps) => setRow(i, bps)} />
                 <button
                   type="button"
                   aria-label={`${label} +1%`}
@@ -197,10 +162,7 @@ export function FillSplit({
                   aria-label={`${ui.t(isLocked ? "launch.unlock" : "launch.lock")}: ${label}`}
                   title={ui.t(isLocked ? "launch.unlock" : "launch.lock")}
                   onClick={() => onToggleLock(row.id)}
-                  className={cx(
-                    "grid h-9 w-9 place-items-center border border-white/15 hover:border-white/30",
-                    R_CTRL,
-                  )}
+                  className={cx("grid h-9 w-9 place-items-center border border-white/15 hover:border-white/30", R_CTRL)}
                 >
                   <Lock aria-hidden="true" className="h-3.5 w-3.5" />
                 </button>
@@ -210,10 +172,7 @@ export function FillSplit({
                   type="button"
                   aria-label={`${ui.t("create.remove")}: ${label}`}
                   onClick={() => onRemove(row.id)}
-                  className={cx(
-                    "grid h-9 w-9 place-items-center border border-white/15 hover:border-white/30",
-                    R_CTRL,
-                  )}
+                  className={cx("grid h-9 w-9 place-items-center border border-white/15 hover:border-white/30", R_CTRL)}
                 >
                   <X aria-hidden="true" className="h-4 w-4" />
                 </button>
@@ -225,26 +184,16 @@ export function FillSplit({
           <span className="flex min-w-[8rem] flex-1 items-center gap-2">
             <span
               aria-hidden="true"
-              className={cx(
-                "h-3 w-3 shrink-0 border border-white/15",
-                mustFill ? "text-[#F0B90B]" : "text-[#7C827C]",
-              )}
+              className={cx("h-3 w-3 shrink-0 border border-white/15", mustFill ? "text-[#F0B90B]" : "text-[#7C827C]")}
               style={FILLER_STYLE}
             />
             <span className="min-w-0">
               <span
-                className={cx(
-                  "block text-sm font-semibold",
-                  mustFill && filler > 0 ? "text-[#F0B90B]" : undefined,
-                )}
+                className={cx("block text-sm font-semibold", mustFill && filler > 0 ? "text-[#F0B90B]" : undefined)}
               >
                 {fillerLabel}
               </span>
-              {fillerHint ? (
-                <span className="block text-xs leading-5 text-[#7C827C]">
-                  {fillerHint}
-                </span>
-              ) : null}
+              {fillerHint ? <span className="block text-xs leading-5 text-[#7C827C]">{fillerHint}</span> : null}
             </span>
           </span>
           <input
@@ -259,15 +208,11 @@ export function FillSplit({
             onPointerUp={endDrag}
             onPointerCancel={endDrag}
             onBlur={endDrag}
-            onChange={(event: { target: { value: string } }) =>
-              setFiller(Number(event.target.value))
-            }
+            onChange={(event: { target: { value: string } }) => setFiller(Number(event.target.value))}
             className="order-last w-full sm:order-none sm:w-40"
             style={RANGE_STYLE}
           />
-          <span className="font-mono text-sm font-bold">
-            {bpsText(filler)}%
-          </span>
+          <span className="font-mono text-sm font-bold">{bpsText(filler)}%</span>
           {mustFill ? (
             <Button
               data-fusion-btn={filler > 0 ? "primary" : "secondary"}

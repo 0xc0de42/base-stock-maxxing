@@ -1,4 +1,5 @@
-// Backend only. The frontend and tooling are not linted yet.
+// The backend, the frontend and packages/http. Tooling is not linted yet.
+import reactHooks from "eslint-plugin-react-hooks";
 import tseslint from "typescript-eslint";
 
 export default [
@@ -16,6 +17,23 @@ export default [
       "@typescript-eslint/no-non-null-assertion": "error",
       "@typescript-eslint/only-throw-error": "error",
       "@typescript-eslint/ban-ts-comment": "error",
+    },
+  },
+  {
+    files: ["frontend/src/**/*.{ts,tsx}", "frontend/app/**/*.{ts,tsx}", "frontend/instrumentation*.ts", "packages/http/src/**/*.ts"],
+    languageOptions: {
+      parser: tseslint.parser,
+      parserOptions: { project: "./frontend/tsconfig.json", tsconfigRootDir: import.meta.dirname, ecmaFeatures: { jsx: true } },
+    },
+    plugins: { "@typescript-eslint": tseslint.plugin, "react-hooks": reactHooks },
+    rules: {
+      "@typescript-eslint/no-floating-promises": ["error", { ignoreVoid: false }],
+      "@typescript-eslint/no-misused-promises": "error",
+      "@typescript-eslint/no-explicit-any": "error",
+      "@typescript-eslint/no-non-null-assertion": "error",
+      "@typescript-eslint/only-throw-error": "error",
+      "@typescript-eslint/ban-ts-comment": "error",
+      "react-hooks/rules-of-hooks": "error",
     },
   },
 ];

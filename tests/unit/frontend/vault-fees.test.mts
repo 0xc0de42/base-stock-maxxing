@@ -153,7 +153,9 @@ test("the same selection credits V5 previews to the creator and matches the V6 F
   const legacy = vaultFeeInput({ ...VAULT_FEE_DEFAULTS, feeMix: mix }, 5);
   assert.equal(legacy.kind, "ok");
   assert.equal("weights" in legacy.value, false);
-  const policy = mod.exports.vaultFeeConfig(legacy.value);
+  const config = mod.exports.vaultFeeConfig(legacy.value);
+  assert.equal(config.kind, "ok");
+  const policy = config.value;
   const v5 = mod.exports.vaultFeeQuote(gross, policy.depositRate, policy.accumulationBps);
   assert.deepEqual(v5, { gross, total: 100_000n, protocol: 25_000n, accumulation: 30_000n, creator: 45_000n });
   const v6 = strategyFeeQuote(gross, policy.depositRate, sample);

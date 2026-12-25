@@ -67,7 +67,7 @@ export function marketFixture(overrides: Partial<LiveMarket> = {}): LiveMarket {
   };
 }
 
-import type { DeploymentManifest } from "../../frontend/src/fusion/live/types";
+import type { DeploymentManifest } from "../../packages/fusion-read/src/types";
 export function deploymentFixture(
   overrides: Partial<DeploymentManifest> = {},
 ): DeploymentManifest {

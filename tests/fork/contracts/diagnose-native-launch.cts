@@ -18,7 +18,7 @@ const {
   buildPlan,
   json,
 } = require("../../../scripts/contracts/plan-clanker.cjs");
-const abis = require("../../../frontend/src/fusion/live/server/clanker-planner-abis.json");
+const abis = require("../../../scripts/contracts/clanker-planner-abis.json");
 const ERC20 = [
   "function decimals() view returns(uint8)",
   "function balanceOf(address) view returns(uint256)",

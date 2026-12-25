@@ -14,7 +14,6 @@
     "bounded-io.test",
     "catalog.test",
     "clanker-index.test",
-    "client.test",
     "cstocks.test",
     "deadline.test",
     "decode.test",
@@ -33,7 +32,6 @@
     "nested-http.test",
     "nested-simulation.test",
     "receipt-exclusions.test",
-    "refresh.test",
     "registry.test",
     "route-discovery.test",
     "route-sweep.test",
@@ -763,7 +761,7 @@
     },
     {
       "file": "backend.test",
-      "name": "USD supply valuation survives provider, handler, client and legacy minimum-cap filtering",
+      "name": "USD supply valuation survives the provider and the handler",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -959,6 +957,13 @@
     },
     {
       "file": "catalog.test",
+      "name": "contracts bundle for the browser without backend or UI dependencies",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "catalog.test",
       "name": "contradictory source coverage, cache failures and status/error pairings are rejected",
       "nesting": 0,
       "skip": false,
@@ -967,13 +972,6 @@
     {
       "file": "catalog.test",
       "name": "explicit observation states retain stale context and inapplicable absence",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "catalog.test",
-      "name": "frontend boundary bundles for the browser without backend or UI dependencies",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1086,118 +1084,6 @@
     {
       "file": "clanker-index.test",
       "name": "Worker learns the Base RPC cap, keeps a gap during an outage, and rewinds a replaced canonical block",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "client.test",
-      "name": "client rejects malformed, mismatched, network, invalid query and cancelled responses",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "client.test",
-      "name": "client rejects row provenance and observation sources outside the requested source set",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "client.test",
-      "name": "handler/client fixture cached preserves typed read outcome",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "client.test",
-      "name": "handler/client fixture empty preserves typed read outcome",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "client.test",
-      "name": "handler/client fixture failed preserves typed read outcome",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "client.test",
-      "name": "handler/client fixture partial preserves typed read outcome",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "client.test",
-      "name": "handler/client fixture partialEmpty preserves typed read outcome",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "client.test",
-      "name": "handler/client fixture populated preserves typed read outcome",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "client.test",
-      "name": "handler/client fixture singleCached preserves typed read outcome",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "client.test",
-      "name": "handler/client fixture singleEmpty preserves typed read outcome",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "client.test",
-      "name": "handler/client fixture singleFailed preserves typed read outcome",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "client.test",
-      "name": "paging requests once, deduplicates identities, preserves partial and resets stale cursor",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "client.test",
-      "name": "picker projection retains missing and zero observations without authorizing transactions",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "client.test",
-      "name": "poll replays loaded pages atomically, retains failures and never overlaps pagination",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "client.test",
-      "name": "poll retains degraded coverage and rejects repeated refreshed cursors",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "client.test",
-      "name": "superseded query, wallet scope and disposed reads cannot overwrite current rows",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1344,7 +1230,7 @@
     },
     {
       "file": "deployment-selection.test",
-      "name": "both servers require explicit paths to load deployments.json and preserve the explicit default venue and native factories",
+      "name": "both servers require explicit paths to load deployments.json, and the catalog keeps the native factories",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1359,13 +1245,6 @@
     {
       "file": "deployment-selection.test",
       "name": "malformed duplicates and duplicate factory scopes cannot be hidden by another valid file",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "deployment-selection.test",
-      "name": "Next and catalog accept the embedded index, an equivalent sibling and a sibling alone",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1387,6 +1266,13 @@
     {
       "file": "deployment-selection.test",
       "name": "standalone index selection ignores unrelated siblings and missing explicit files never fall back",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "deployment-selection.test",
+      "name": "the catalog accepts the embedded index, an equivalent sibling and a sibling alone, and Next refuses the native file",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1870,13 +1756,6 @@
     {
       "file": "receipt-exclusions.test",
       "name": "transient receipt failures and receipts missing from the fork are retried on every hint",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "refresh.test",
-      "name": "catalog polling pauses while hidden, bounds cadence and disposes scheduled work",
       "nesting": 0,
       "skip": false,
       "todo": false

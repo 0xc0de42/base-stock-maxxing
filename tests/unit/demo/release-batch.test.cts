@@ -54,10 +54,10 @@ test("batch symbols are D<sha4><serial>, seven characters and distinct from fres
   assert.deepEqual(batchSymbol(tag, 132), { kind: "ok", value: "DA1B23O" });
   assert.deepEqual(batchSymbol(tag, 1295), { kind: "ok", value: "DA1B2ZZ" });
   for (const serial of [0, 1296, 1.5]) assert.deepEqual(batchSymbol(tag, serial), { kind: "error", error: "INVALID_BATCH_SERIAL" });
-  const fresh = new Set(Array.from({ length: 96 }, (_, i) => demoPortfolio(i, 96, "").form.symbol));
+  const fresh = new Set(Array.from({ length: 96 }, (_, i) => demoPortfolio(i, 96).form.symbol));
   const naming = release();
   const symbols = [
-    ...Array.from({ length: 96 }, (_, i) => namedSlot(naming, i, demoPortfolio(i, 96, ""))),
+    ...Array.from({ length: 96 }, (_, i) => namedSlot(naming, i, demoPortfolio(i, 96))),
   ].map(result => { assert(result.kind === "ok"); return result.value.form.symbol; });
   const curated = recipes.map(row => identity(row, naming).symbol);
   const all = [...symbols, ...curated];
@@ -82,7 +82,7 @@ test("batch names carry the release suffix and stay within the factory name limi
 
 test("fresh naming leaves the original and curated identities unchanged", () => {
   const fresh: Naming = { kind: "fresh" };
-  const slot = demoPortfolio(0, 96, "");
+  const slot = demoPortfolio(0, 96);
   const named = namedSlot(fresh, 0, slot);
   assert(named.kind === "ok");
   assert.deepEqual(named.value, slot);

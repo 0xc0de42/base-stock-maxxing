@@ -2,41 +2,53 @@
 
 ## Deployment and ownership
 
-A confirmed deployment selects native Clanker, deposit-index or Clanker Vault
-issuance. The catalog reads configured registries at a common block. Each
-market uses its owning factory for transactions. The active deployment
-determines how new baskets can be purchased.
+A confirmed deployment selects deposit-index or Clanker Vault issuance. The app
+refuses any other deployment. Each market uses its owning factory for
+transactions. The active deployment determines how new baskets can be purchased,
+and portfolios of its earlier factories keep their original settlement client.
 
-The original frontend already separated demo networking and UI transformations, but its data model included simulated balances, constant-product estimates and dollar-valued numbers. Those are not a valid on-chain interface for native V4 pools. The integrated live views use a dedicated exact-amount model under `src/fusion/live`. Existing brand, components and the complete original demo remain available. This keeps the existing design reviewable without treating demo calculations as transaction quotes.
+The demo model holds simulated balances and dollar-valued numbers. It is not an
+interface for on-chain pools and supplies no live quotes or transactions.
 
-## Common read/write contract
+## Read and write contract
 
-`LiveBackend.load(account?)` returns a block-bound raw snapshot. It discovers creation events from the confirmed deployment block, checks factory registration and verifies factory/vault/implementation wiring. `loadMarket` supplies recorded collateral, issuance inventory, outstanding shares, account shares, native pool key, committed asset routes, creator credit, and shareholder cash.
+`Backend` in `src/fusion/core.ts` has three operations. `loadShell` returns the
+verified factory, quote and wallet context without listing markets.
+`loadTokenSnapshot` reads one selected portfolio, and tells a portfolio that does
+not exist from a read that failed. `resumeTransactions` continues recovery
+without asking the wallet for anything.
 
-`prepareAction`, `quoteAction` and `prepareLaunch` produce `PreparedAction`. The plan binds the account, chain, factory, block/hash, deadline, normalized request and exact unsigned call. It contains bounded token approvals and simulation status. `approve` handles only approvals. `execute` and `executeLaunch` re-check the signer, chain, allowances, balance, block identity, expiry and full simulation before submitting through the wallet.
-
-The executable plan is not serialized into browser storage. A JSON object copied from storage is not accepted as a retained engine plan. The minimum output from a pool trade or quote redemption is derived from a successful exact executor static call; a zero-minimum quote probe is never submitted. When allowance is needed to simulate, the flow returns an approval-only plan, then computes the final quote after approval.
-
-## Native ports
-
-The native venue module supplies launch preparation and holder reward reads/calls. It validates the server planner response again in the browser, including intent, native policy and the predicted token/vault. The planner server is read-only and uses a fixed operator configuration, never a client-selected RPC or artifact path.
-
-Clanker uses launch-and-buy semantics, protocol salt mining, reserve acquisition, fee escrow and its dividend tracker.
+`IndexClient` in `src/fusion/index/client.ts` prepares launches, deposits and
+redemptions. A review binds the account, chain, factory, block and hash, deadline
+and exact call. Before each wallet request, the signer, chain, allowance, block
+and expiry are checked again and the funded call is simulated.
+[Transaction recovery](../../docs/architecture/TRANSACTION-RECOVERY.md) describes
+the journal and the receipt checks.
 
 ## Assets and valuation
 
-The native public catalog supplies display candidates only. The frontend reads an added asset's actual decimals and validates a direct native settlement route on chain. Configured routes and routes of registered nested Fusion tokens are also available. Unsupported pairs return no route; in-kind funding remains available. Pool keys are never invented from index metadata. The common executor still validates the route and actual transfer behavior when preparing/executing.
+The catalog supplies display candidates only. The frontend reads an added asset's
+actual decimals and validates its route on chain. Pool keys are never invented
+from index metadata. Values are settlement-token amounts and display marks, not
+executable quotes or a USD peg assertion. Missing liquidity or routes stay
+unknown. The storage layout and source hashes are documented in
+[V4 spot valuation](V4-SPOT-VALUATION.md).
 
-`readSpotValuation` reads active V4 pool state at the same block as the vault snapshot. It uses exact rational route prices and includes shareholder strategy cash, excluding creator credit and fees not delivered yet. Values are settlement-token amounts per full share or for the whole backing. They are display marks, not executable quotes, a USD peg assertion, or the independent treasury oracle. Missing liquidity/routes remain unknown. The storage layout and source hashes are documented in `V4-SPOT-VALUATION.md`.
+## Clanker token data
 
-## Persistent user state and server state
+Only the backend requests `https://www.clanker.world`. The frontend, in the browser and on its server, reads tokens through `/api/v1`. The launch picker gets its rows, order and metadata from [the asset load API](../../docs/architecture/UNIFIED-ASSET-DATA.md). A unit test rejects any use of the Clanker address in frontend runtime code other than a link the visitor can open.
 
-Submitted transaction hashes are browser-local and scoped to chain, owning factory and account. Launch drafts use the configured deployment set and wallet scope so users can switch native venues without re-entering their baskets. Stored basket decimals/routes are re-read; authorization signatures are not persisted. Account switches unmount in-flight UI scopes and cannot apply their completion to another account. Receipt status is checked on reopening activity; full historical activity requires an indexer.
+Clanker V2 and later register each launch onchain. V0 and V1 do not, so the backend proves them from the launch transaction. The Clanker answer only locates that receipt. The receipt on the selected chain must still show the known factory, its creation event, the token and the position ID.
 
-The Node server holds no signing key. Its routes read deployment configuration, proxy bounded read RPC, prepare native launches, search the native catalog and optionally publish signed metadata JSON. Deploy it as a Node application; a static HTML export cannot serve these endpoints. Provider caching, distributed rate limits and historical indexing belong in the deployment's infrastructure layer.
+Fusion portfolios are discovered from the configured Fusion factory events and registry, never from Clanker.
 
-## Migration boundary
+## User state and server state
 
-This code establishes a new Base system. It is not an upgrade to an existing Fusion deployment, an asset bridge, or an automatic migration of holders/backing. Existing balances must be migrated through a separately specified reconciliation and funding process. No existing-holder snapshot, exchange ratio, bridge transaction or production deployment is asserted by these packages.
+Submitted transactions are browser-local and scoped to chain, owning factory and
+account. Launch drafts use the configured deployment and wallet scope. Account
+switches unmount in-flight UI scopes and cannot apply their completion to another
+account.
 
-Economic parity is limited by native launch rules: review the contract parity guide before choosing token supply, reserve fraction, pool allocation, revenue percentages and reference pools. There is no hidden fallback to the original native protocol when a chosen venue rejects the requested economics.
+The Node server holds no signing key. Its routes read deployment configuration,
+proxy bounded read RPC and store local identities. Deploy it as a Node
+application; a static HTML export cannot serve these endpoints.

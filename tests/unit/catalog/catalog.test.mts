@@ -99,9 +99,9 @@ export function consumeState(state: CatalogReadState): string {
   }
 }
 
-test("frontend boundary bundles for the browser without backend or UI dependencies", async () => {
+test("contracts bundle for the browser without backend or UI dependencies", async () => {
   const { build } = await import("esbuild");
-  const bundle = await build({ entryPoints: ["frontend/src/fusion/catalog/shared-contract.ts"],
+  const bundle = await build({ entryPoints: ["packages/catalog-contracts/src/index.ts"],
     bundle: true, platform: "browser", format: "esm", write: false, metafile: true });
   assert(bundle.outputFiles[0].text.length > 0);
   for (const input of Object.keys(bundle.metafile.inputs))

@@ -9,22 +9,47 @@ export const WAD = 10n ** 18n;
 const BLOCK_SECONDS = 2;
 
 export interface PreviewToken {
-  address: Address; symbol: string; name: string; source: "stocks" | "clanker";
+  address: Address;
+  symbol: string;
+  name: string;
+  source: "stocks" | "clanker";
   /** USDC base units for one whole token. */
   price: bigint;
-  supplyValueUsd: number; volumeUsd: number; change24h: number;
-  creator: Address; createdAt: number; image?: string;
+  supplyValueUsd: number;
+  volumeUsd: number;
+  change24h: number;
+  creator: Address;
+  createdAt: number;
+  image?: string;
 }
-export interface PreviewHolding { asset: Address; amount: bigint }
+export interface PreviewHolding {
+  asset: Address;
+  amount: bigint;
+}
 export interface PreviewVault {
-  address: Address; name: string; symbol: string; metadataURI: string; image?: string;
-  creator: Address; createdAt: number;
-  supply: bigint; cash: bigint; volume24h: bigint; holdings: PreviewHolding[];
-  depositRate: bigint; withdrawalRate: bigint; weights: StrategyWeights;
+  address: Address;
+  name: string;
+  symbol: string;
+  metadataURI: string;
+  image?: string;
+  creator: Address;
+  createdAt: number;
+  supply: bigint;
+  cash: bigint;
+  volume24h: bigint;
+  holdings: PreviewHolding[];
+  depositRate: bigint;
+  withdrawalRate: bigint;
+  weights: StrategyWeights;
 }
 export interface PreviewSeed {
-  now: number; account: Address; usdc: bigint; eth: bigint;
-  tokens: PreviewToken[]; vaults: PreviewVault[]; shares: Array<[vault: Address, amount: bigint]>;
+  now: number;
+  account: Address;
+  usdc: bigint;
+  eth: bigint;
+  tokens: PreviewToken[];
+  vaults: PreviewVault[];
+  shares: Array<[vault: Address, amount: bigint]>;
 }
 
 const key = (address: string) => address.toLowerCase();
@@ -56,42 +81,62 @@ export class PreviewMarket {
     for (const [vault, amount] of seed.shares) this.balances.set(key(vault), amount);
   }
 
-  get block(): BlockRef { return this.blockAt(this.head); }
+  get block(): BlockRef {
+    return this.blockAt(this.head);
+  }
   blockAt(number: number): BlockRef {
-    return { number, hash: keccak256(toUtf8Bytes(`fusion-preview:${this.start}:${number}`)), timestamp: this.start + (number - 1) * BLOCK_SECONDS };
+    return {
+      number,
+      hash: keccak256(toUtf8Bytes(`fusion-preview:${this.start}:${number}`)),
+      timestamp: this.start + (number - 1) * BLOCK_SECONDS,
+    };
   }
 
-  token(address: string): PreviewToken | undefined { return this.tokens.get(key(address)); }
-  vault(address: string): PreviewVault | undefined { return this.vaults.get(key(address)); }
-  shares(vault: string): bigint { return this.balances.get(key(vault)) ?? 0n; }
-  approved(spender: string): boolean { return this.approvals.has(key(spender)); }
+  token(address: string): PreviewToken | undefined {
+    return this.tokens.get(key(address));
+  }
+  vault(address: string): PreviewVault | undefined {
+    return this.vaults.get(key(address));
+  }
+  shares(vault: string): bigint {
+    return this.balances.get(key(vault)) ?? 0n;
+  }
+  approved(spender: string): boolean {
+    return this.approvals.has(key(spender));
+  }
   approve(spender: string): string {
     this.approvals.add(key(spender));
     return this.mine();
   }
 
   /** Images from launch metadata, by the URI the vault records. */
-  storeImage(uri: string, image: string): void { this.images.set(uri, image); }
-  imageFor(uri: string): string | undefined { return this.images.get(uri); }
+  storeImage(uri: string, image: string): void {
+    this.images.set(uri, image);
+  }
+  imageFor(uri: string): string | undefined {
+    return this.images.get(uri);
+  }
 
   /** Spot value in USDC base units. */
   value(asset: string, amount: bigint): bigint {
     const token = this.token(asset);
-    if (token) return amount * token.price / WAD;
+    if (token) return (amount * token.price) / WAD;
     const vault = this.requireVault(asset);
-    return vault.supply ? this.backing(vault) * amount / vault.supply : 0n;
+    return vault.supply ? (this.backing(vault) * amount) / vault.supply : 0n;
   }
   backing(vault: PreviewVault): bigint {
     return vault.holdings.reduce((sum, { asset, amount }) => sum + this.value(asset, amount), vault.cash);
   }
   /** USDC to buy an amount. A vault inside a basket adds its own buy fee. */
   cost(asset: string, amount: bigint): bigint {
-    const value = this.value(asset, amount), child = this.vault(asset);
+    const value = this.value(asset, amount),
+      child = this.vault(asset);
     return child ? vaultGross(value, child.depositRate) : value;
   }
   /** USDC from selling an amount. A vault inside a basket keeps its own sell fee. */
   proceeds(asset: string, amount: bigint): bigint {
-    const value = this.value(asset, amount), child = this.vault(asset);
+    const value = this.value(asset, amount),
+      child = this.vault(asset);
     return child ? vaultPrincipal(value, child.withdrawalRate) : value;
   }
 
@@ -112,7 +157,8 @@ export class PreviewMarket {
     return this.mine();
   }
   redeem(address: string, shares: bigint, fees: IndexFeeQuote): string {
-    const vault = this.requireVault(address), held = this.shares(address);
+    const vault = this.requireVault(address),
+      held = this.shares(address);
     if (shares > held) throw new Error("Enter shares within your wallet balance.");
     this.resize(vault, -shares);
     vault.cash += fees.accumulation;
@@ -134,7 +180,7 @@ export class PreviewMarket {
   /** Issue or burn shares with a proportional part of everything the vault holds. */
   private resize(vault: PreviewVault, shares: bigint): void {
     const { supply } = vault;
-    const part = (amount: bigint) => supply + shares === 0n ? -amount : amount * shares / supply;
+    const part = (amount: bigint) => (supply + shares === 0n ? -amount : (amount * shares) / supply);
     for (const holding of vault.holdings) {
       const change = part(holding.amount);
       holding.amount += change;

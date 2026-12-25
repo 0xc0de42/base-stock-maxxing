@@ -52,7 +52,7 @@ export const showcase = {
 export const recovery = "Journal does not match this fork/scenario. Keep the checkpoint and use its matching revision or run FORK_MODE=fresh npm run demo:preset to archive it and seed a new fork.";
 
 export function indexedSlot(index: number, history: number, children?: ReadonlyMap<string, Address>) {
-  const slot = demoPortfolio(index, history, "");
+  const slot = demoPortfolio(index, history);
   const basket = showcase.baskets[index];
   if (children && basket) {
     slot.form.name = basket.name;

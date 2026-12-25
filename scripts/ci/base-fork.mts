@@ -1,6 +1,6 @@
 /** GitHub-hosted, isolated Base fork acceptance. Never attaches to the AWS staging node. */
 import { spawn, execFileSync } from "node:child_process";
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, statSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseEnv } from "node:util";
@@ -8,24 +8,14 @@ import { FetchRequest, JsonRpcProvider } from "ethers";
 import { z } from "zod";
 import { err, ok, type Result } from "@fusion/catalog-contracts";
 import pin from "../../contracts/config/base-fork.json" with { type: "json" };
-import frontendInventory from "../../tests/baselines/frontend.json" with { type: "json" };
-import { parseBasePin } from "../../packages/fusion-read/src/baseFork.js";
 import { prepareBaseAnvil } from "../demo/base-anvil.cts";
-import { liveTapEvidence, publicEvidence, redactedDiagnostic, type LiveTapEvidence, type PublicEvidence } from "./fork-evidence.mts";
+import { publicEvidence, redactedDiagnostic, type PublicEvidence } from "./fork-evidence.mts";
 
 export interface ForkFailure { phase: string; code: string; }
 type Check = Result<true, ForkFailure>;
-const ids = "W1 T1 M1 W2 W3 T2 T3 M2 M3 L1 L2 L3 L4 I1 I2 I3 N1 N2 N3 R1 R2 R3 S1 S2 S3 X1 X2 X3 MX1 MX2 MX3 MX4 MX5".split(" ");
 const hash = z.string().regex(/^0x[0-9a-f]{64}$/i);
 const address = z.string().regex(/^0x[0-9a-f]{40}$/i);
 const fail = (phase: string, code: string): Check => err({ phase, code });
-
-/** Runtime pin files identify upstream Base, while the execution config stays chain 31337. */
-export function writeNativePin(file: string): void {
-  const runtime = parseBasePin({ chainId: pin.upstreamChainId, blockNumber: pin.blockNumber, blockHash: pin.blockHash });
-  if (runtime.kind === "error") throw new Error("INVALID_CI_BASE_PIN");
-  writeFileSync(file, JSON.stringify(runtime.value, null, 2) + "\n", { flag: "wx", mode: 0o600 });
-}
 
 /** Attempt both project removals after any setup, test, or cleanup failure. */
 export async function withDisposableForks(
@@ -34,7 +24,7 @@ export async function withDisposableForks(
   remove: (project: string) => Check | Promise<Check>,
 ): Promise<{ work: Check; cleanup: ForkFailure[] }> {
   if (projects.length !== 2 || new Set(projects).size !== 2 ||
-      !projects.every(project => /^fusion-ci-[1-9]\d*-[1-9]\d*-(native|v6)$/.test(project))) {
+      !projects.every(project => /^fusion-ci-[1-9]\d*-[1-9]\d*-(usdt|v6)$/.test(project))) {
     return { work: fail("preflight", "INVALID_DISPOSABLE_PROJECT"), cleanup: [] };
   }
   let outcome: Check;
@@ -146,48 +136,33 @@ async function main() {
   const { run: runId, attempt, upstream } = selected.value;
   const root = process.cwd();
   const base = "fusion-ci-" + runId + "-" + attempt;
-  const nativeProject = base + "-native";
+  const usdtProject = base + "-usdt";
   const v6Project = base + "-v6";
   const privateDir = resolve("test-results/base-fork-private", runId + "-" + attempt);
-  const nativeDir = resolve(privateDir, "native");
-  const caseDir = resolve(privateDir, "cases");
   const safeDir = resolve("test-results/base-fork-evidence");
-  const manifest = resolve(nativeDir, "manifest.json");
-  const nativePin = resolve(nativeDir, "base-pin.json");
   const v6Dir = resolve("test-results/v6-browser");
   if (existsSync(privateDir) || existsSync(safeDir) || existsSync(v6Dir)) {
     console.error("FRESH_RUNNER_CHECKOUT_REQUIRED");
     process.exitCode = 1;
     return;
   }
-  mkdirSync(nativeDir, { recursive: true, mode: 0o700 });
-  mkdirSync(caseDir, { recursive: true, mode: 0o700 });
+  mkdirSync(privateDir, { recursive: true, mode: 0o700 });
   mkdirSync(safeDir, { recursive: true, mode: 0o700 });
-  writeNativePin(nativePin);
   const env: NodeJS.ProcessEnv = {
     ...parseEnv(readFileSync(".env.example", "utf8")), ...process.env,
     ENV: "STAGING", BASE_FORK_UPSTREAM_RPC_URL: upstream,
-    COMPOSE_PROJECT_NAME: nativeProject, FUSION_CI_FIXTURE_DIR: nativeDir,
-    RPC_URL: "http://127.0.0.1:18545", FRONTEND_URL: "http://127.0.0.1:3102",
-    FUSION_BASE_FORK_FILE: nativePin,
-    FUSION_DEPLOYMENT_FILE: manifest,
+    COMPOSE_PROJECT_NAME: usdtProject,
     PATH: resolve(".demo-local/base-foundry") + ":" + (process.env.PATH ?? ""),
-    QA_EVIDENCE_DIR: caseDir, QA_CASE_TIMEOUT_MS: "600000",
-    ALTERNATE_WALLET_RPC_URL: "http://127.0.0.1:18548",
-    QA_PREPARE_ISSUANCE_INVENTORY: "1",
   };
-  // The native/V6 fixtures exercise the original local runtime. Split deployment
+  // The V6 fixture exercises the local runtime. Split deployment
   // selection is tested separately and must not leak in from a staging job.
   delete env.APP_ENV;
-  delete env.QUICK_BUY_TEST_FORK_PORT;
   delete env.USDT_TEST_FORK_PORT;
   const localEnv = { ...env };
   delete localEnv.BASE_FORK_UPSTREAM_RPC_URL;
   const revision = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
   if (!/^[0-9a-f]{40}$/.test(revision)) throw new Error("INVALID_REVISION");
-  const cases: Record<string, PublicEvidence> = Object.fromEntries(ids.map(id => [id, { status: "pending", receipts: [] }]));
   const checks: Record<string, PublicEvidence> = {};
-  const liveTests: Record<string, LiveTapEvidence> = {};
   const diagnostics: { phase: string; lines: string[] }[] = [];
   const phases: { phase: string; status: "passed" | "failed" }[] = [];
   let sequence = 0;
@@ -239,40 +214,8 @@ async function main() {
     if (!passed) diagnostics.push({ phase, lines: redactedDiagnostic(tail(file), upstream) });
     return passed ? ok(true) : fail(phase, timedOut ? "COMMAND_TIMEOUT" : "COMMAND_FAILED");
   }
-  const script = (phase: string, file: string, args: string[] = [], settings = localEnv, timeout?: number) =>
-    command(phase, process.execPath, ["--import", "./scripts/register.mjs", file, ...args], settings, timeout);
   const compose = (phase: string, project: string, file: string, args: string[]) =>
     command(phase, "docker", ["compose", "-p", project, "-f", file, ...args], env);
-  function collectCases(): Check {
-    const directories = readdirSync(caseDir).filter(name => name.startsWith("fork-"));
-    if (directories.length !== 1) return fail("native-cases", "SCENARIO_EVIDENCE_MISSING");
-    const directory = resolve(caseDir, directories[0]);
-    const summary = z.record(z.string(), z.enum(["passed", "failed", "blocked", "pending"])).safeParse(load(resolve(directory, "summary.json")));
-    if (!summary.success || Object.keys(summary.data).sort().join() !== [...ids].sort().join())
-      return fail("native-cases", "EXPECTED_33_SCENARIOS_REQUIRED");
-    let missing = false;
-    let mismatch = false;
-    for (const id of ids) {
-      const file = resolve(directory, id, id === "M1" ? "M1.json" : "result.json");
-      if (!existsSync(file)) {
-        cases[id] = { status: "unavailable", code: "CASE_EVIDENCE_MISSING", receipts: [] };
-        missing = true;
-      } else {
-        const raw = load(file);
-        cases[id] = publicEvidence(raw);
-        mismatch ||= cases[id].status !== summary.data[id];
-        const diagnostic = z.object({ error: z.string() }).safeParse(raw);
-        if (cases[id].status !== "passed" && diagnostic.success)
-          diagnostics.push({ phase: "case-" + id, lines: redactedDiagnostic(diagnostic.data.error, upstream) });
-      }
-      const runnerError = resolve(directory, id, "runner-error.txt");
-      if (existsSync(runnerError))
-        diagnostics.push({ phase: "runner-" + id, lines: redactedDiagnostic(tail(runnerError), upstream) });
-    }
-    if (missing) return fail("native-cases", "CASE_EVIDENCE_MISSING");
-    if (mismatch) return fail("native-cases", "SCENARIO_STATUS_MISMATCH");
-    return Object.values(cases).every(item => item.status === "passed") ? ok(true) : fail("native-cases", "SCENARIO_FAILED_OR_BLOCKED");
-  }
   async function work(): Promise<Check> {
     let result = await archiveCheck(upstream);
     if (result.kind === "error") return result;
@@ -280,15 +223,11 @@ async function main() {
     prepareBaseAnvil();
     result = await command("export-contracts", "npm", ["--prefix", "contracts", "run", "export"]);
     if (result.kind === "error") return result;
-    result = await compose("build-native", nativeProject, "docker/ci-fork.compose.yaml", ["build", "backend"]);
+    result = await compose("start-usdt-fork", usdtProject, "docker/ci-fork.compose.yaml",
+      ["up", "-d", "--wait", "--no-recreate", "usdt"]);
     if (result.kind === "error") return result;
-    result = await compose("start-forks", nativeProject, "docker/ci-fork.compose.yaml",
-      ["up", "-d", "--wait", "--no-recreate", "anvil", "usdt", "alternate"]);
+    result = await pristineFork("http://127.0.0.1:18547");
     if (result.kind === "error") return result;
-    for (const endpoint of ["http://127.0.0.1:18545", "http://127.0.0.1:18547"]) {
-      result = await pristineFork(endpoint);
-      if (result.kind === "error") return result;
-    }
     result = await command("usdt-live", "npm", ["--prefix", "contracts", "test", "--", "test/usdt-router-fork.js"],
       { ...localEnv, USDT_TEST_FORK_PORT: "18547" });
     if (result.kind === "error") return result;
@@ -309,53 +248,7 @@ async function main() {
     } catch { return fail("usdt-live", "LIVE_RECEIPT_UNAVAILABLE"); }
     finally { stableRpc.destroy(); }
 
-    result = await script("deploy-native", "scripts/contracts/deploy-local.cts", ["--venue", "clanker", "--typed-routes", "--manifest", manifest]);
-    if (result.kind === "error") return result;
-    result = await script("verify-native", "scripts/contracts/deploy-local.cts", ["--venue", "clanker", "--verify", "--manifest", manifest]);
-    if (result.kind === "error") return result;
-    const rpc = provider("http://127.0.0.1:18545");
-    try {
-      const wallets = z.array(address).min(20).parse(await rpc.send("eth_accounts", []));
-      for (const index of [2, 3]) {
-        result = await script("fund-account-" + index, "scripts/contracts/fund-local.cts", [
-          pin.settlementToken, "0x4e65fE4DbA92790696d040ac24Aa414708F5c0AB", "1000000", wallets[index],
-        ]);
-        if (result.kind === "error") return result;
-      }
-    } finally { rpc.destroy(); }
-    result = await compose("start-native-app", nativeProject, "docker/ci-fork.compose.yaml",
-      ["up", "-d", "--no-deps", "--no-build", "--wait", "backend", "frontend"]);
-    if (result.kind === "error") return result;
-    const configuration = await fetch("http://127.0.0.1:3102/api/config", { redirect: "error", signal: AbortSignal.timeout(30000) });
-    const selected = z.object({ configured: z.literal(true), localWalletRpc: z.literal("http://127.0.0.1:18545") })
-      .safeParse(await configuration.json());
-    if (!configuration.ok || !selected.success) return fail("native-config", "APP_WALLET_FORK_MISMATCH");
-    const markets = resolve(nativeDir, "markets.json");
-    const history = resolve(nativeDir, "history.json");
-    result = await script("seed-native", "tests/fork/seed-fork.mts", [markets]);
-    if (result.kind === "error") return result;
-    result = await script("seed-history", "tests/fork/seed-fork.mts", [history, markets]);
-    if (result.kind === "error") return result;
-    const market = z.object({ clanker: z.object({ token: address }) }).parse(load(markets));
-    const window = z.object({ clanker: z.object({ token: address, tradedToken: address }) }).parse(load(history));
-    const scenarioEnv: NodeJS.ProcessEnv = {
-      ...localEnv, CLANKER_TEST_MARKET_TOKEN: market.clanker.token,
-      CLANKER_TEST_TRADED_MARKET: window.clanker.tradedToken, CLANKER_TEST_EMPTY_MARKET: window.clanker.token,
-    };
-    result = await command("quick-buy-live", process.execPath,
-      ["--import", "./scripts/register.mjs", "--test", "--test-reporter=tap", "tests/unit/frontend/live-quick-buy-routes.test.mts"],
-      { ...scenarioEnv, QUICK_BUY_TEST_FORK_PORT: "18545", QUICK_BUY_TEST_MANIFEST: manifest });
-    if (result.kind === "error") return result;
-    const quickBuyNames = frontendInventory.cases.filter(item => item.file === "live-quick-buy-routes.test").map(item => item.name);
-    liveTests.quickBuy = liveTapEvidence(readFileSync(lastLog, "utf8"), quickBuyNames);
-    if (liveTests.quickBuy.status !== "passed")
-      return fail("quick-buy-live", "LIVE_TEST_DID_NOT_EXECUTE");
-    checks.quickBuy = { status: "passed", receipts: [] };
-    result = await command("native-cases", "npm", ["run", "qa:fork", "--", "ALL"], scenarioEnv, 75 * 60000);
-    const evidence = collectCases();
-    if (result.kind === "error") return result;
-    if (evidence.kind === "error") return evidence;
-    result = await compose("cleanup-native-after-cases", nativeProject, "docker/ci-fork.compose.yaml",
+    result = await compose("cleanup-usdt-after-test", usdtProject, "docker/ci-fork.compose.yaml",
       ["down", "--volumes", "--remove-orphans"]);
     if (result.kind === "error") return result;
 
@@ -382,17 +275,17 @@ async function main() {
     checks.v6Replay = { status: "passed", receipts: [] };
     return ok(true);
   }
-  const outcome = await withDisposableForks([nativeProject, v6Project], work, project =>
-    compose("cleanup-" + (project === nativeProject ? "native" : "v6"), project,
-      project === nativeProject ? "docker/ci-fork.compose.yaml" : "docker/v6-browser.compose.yaml",
+  const outcome = await withDisposableForks([usdtProject, v6Project], work, project =>
+    compose("cleanup-" + (project === usdtProject ? "usdt" : "v6"), project,
+      project === usdtProject ? "docker/ci-fork.compose.yaml" : "docker/v6-browser.compose.yaml",
       ["down", "--volumes", "--remove-orphans"]));
   process.off("SIGINT", cancel);
   process.off("SIGTERM", cancel);
   const passed = !cancelled && outcome.work.kind === "ok" && outcome.cleanup.length === 0;
   writeFileSync(resolve(safeDir, "summary.json"), JSON.stringify({
-    version: 1, revision, runId, attempt, environment: "STAGING", runner: "ubuntu-24.04", node: 22,
+    version: 2, revision, runId, attempt, environment: "STAGING", runner: "ubuntu-24.04", node: 22,
     pin: { chainId: pin.chainId, upstreamChainId: pin.upstreamChainId, blockNumber: pin.blockNumber, blockHash: pin.blockHash },
-    status: passed ? "passed" : "failed", cancelled, phases, checks, liveTests, cases,
+    status: passed ? "passed" : "failed", cancelled, phases, checks,
     ...(outcome.work.kind === "error" ? { failure: outcome.work.error } : {}), cleanup: outcome.cleanup,
     disclosure: "Disposable local forks only; V6 closeout tests snapshot restoration, not serialized staging restart.",
   }, null, 2) + "\n", { mode: 0o600 });

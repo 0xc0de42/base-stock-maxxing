@@ -60,13 +60,13 @@ const testSuites: readonly Suite[] = [
   { id: "contracts:test", group: "contracts", directory: "contracts", args: ["test"] },
   { id: "contracts:check:size", group: "contracts", directory: "contracts", args: ["run", "check:size"] },
   { id: "frontend:typecheck", group: "frontend", directory: "frontend", args: ["run", "typecheck"] },
+  { id: "format:check:frontend", group: "frontend", directory: ".", args: ["run", "format:check:frontend"] },
+  { id: "lint:frontend", group: "frontend", directory: ".", args: ["run", "lint:frontend"] },
   { id: "frontend:test", group: "frontend", directory: "frontend", args: ["test"] },
   { id: "test:tooling", group: "tooling", directory: ".", args: ["run", "test:tooling"] },
   { id: "build:backend", group: "backend", directory: ".", args: ["run", "build:backend"] },
   { id: "build:gateway", group: "backend", directory: ".", args: ["run", "build:gateway"] },
   { id: "repo:check", group: "tooling", directory: ".", args: ["run", "repo:check"] },
-  { id: "frontend:test:chain", group: "integration", directory: "frontend", args: ["run", "test:chain"] },
-  { id: "frontend:test:native-chain", group: "integration", directory: "frontend", args: ["run", "test:native-chain"] },
   { id: "test:index-chain", group: "integration", directory: ".", args: ["run", "test:index-chain"] },
 ];
 const frontendBuild: Suite = { id: "frontend:build", group: "frontend", directory: "frontend", args: ["run", "build"] };

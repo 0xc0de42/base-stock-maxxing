@@ -36,17 +36,7 @@ const AVATAR_EMOJI = [
   "🦖",
 ];
 
-const AVATAR_BG = [
-  "#C8F43C",
-  "#6A45FF",
-  "#FF7444",
-  "#FFC53D",
-  "#48B2FF",
-  "#3DD68C",
-  "#FF5C9A",
-  "#EEF1E2",
-  "#A792FF",
-];
+const AVATAR_BG = ["#C8F43C", "#6A45FF", "#FF7444", "#FFC53D", "#48B2FF", "#3DD68C", "#FF5C9A", "#EEF1E2", "#A792FF"];
 
 /** Placeholder token image: an emoji on a colour, fixed per address. Real token images replace it via src. */
 export function TokenAvatar({
@@ -65,8 +55,7 @@ export function TokenAvatar({
 }) {
   const [failedSource, setFailedSource] = useState<string>();
   let h = 0;
-  for (const ch of low(seed) + symbol)
-    h = (Math.imul(h, 31) + ch.charCodeAt(0)) >>> 0;
+  for (const ch of low(seed) + symbol) h = (Math.imul(h, 31) + ch.charCodeAt(0)) >>> 0;
   const dims = {
     xs: "h-7 w-7 text-sm",
     sm: "h-10 w-10 text-xl",

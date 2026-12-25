@@ -46,17 +46,18 @@ export const CHECKS: readonly CheckDefinition[] = [
   job("be", "infrastructure", "Terraform validation"),
   job("be", "deployment-access", "Vercel and Base archive access", masterOnly),
   suite("fe", "frontend", "frontend:typecheck", "Frontend type check"),
+  suite("fe", "frontend", "format:check:frontend", "Frontend format check"),
+  suite("fe", "frontend", "lint:frontend", "Frontend lint"),
   suite("fe", "frontend", "frontend:test", "Frontend unit tests"),
-  suite("fe", "integration", "frontend:test:chain", "Frontend local-chain integration"),
-  suite("fe", "integration", "frontend:test:native-chain", "Frontend native-chain integration"),
   suite("fe", "frontend", "frontend:build", "Frontend production build"),
   step("fe", "frontend", "hydration", "Browser hydration (Chromium, Firefox)"),
+  step("fe", "frontend", "ui-faults", "UI faults stay in their section"),
   job("fe", "preview", "Fixture preview (desktop and mobile)", prOnly),
   suite("sc", "contracts", "contracts:export", "Contract compile and ABI export"),
   suite("sc", "contracts", "contracts:test", "Contract unit tests (Hardhat)"),
   suite("sc", "contracts", "contracts:check:size", "Contract bytecode size"),
   suite("sc", "integration", "test:index-chain", "Index journal on a local chain"),
-  job("sc", "base-fork", "Base fork acceptance (33 scenarios and V6)", weeklyOnly),
+  job("sc", "base-fork", "Base fork acceptance (USDT router and V6)", weeklyOnly),
 ];
 
 /** validate.yml jobs that upload validation-<job>-<attempt> evidence (suites.jsonl and steps.json). */
@@ -68,12 +69,10 @@ const ICONS: Record<CheckStatus, string> = { passed: "✅", failed: "❌", cance
 
 export interface ForkEvidence {
   status: "passed" | "failed";
-  total: number;
   passed: readonly string[];
   failed: readonly string[];
   notRun: readonly string[];
   failure: Option<{ phase: string; code: string }>;
-  v6: CheckStatus;
 }
 
 export interface Commit { sha: string; author: string; subject: string; files: readonly string[] }
@@ -154,29 +153,22 @@ export function parseSuites(text: string): Result<Record<string, CheckStatus>, R
 }
 
 const evidenceStatus = z.enum(["passed", "failed", "blocked", "pending", "verified", "unavailable"]);
+const FORK_CHECKS = ["archive", "usdt", "v6Funding", "v6Browser", "v6Operator", "v6Closeout", "v6Replay"] as const;
 /** test-results/base-fork-evidence/summary.json from scripts/ci/base-fork.mts. */
 export function parseForkSummary(value: unknown): Result<ForkEvidence, ReportError> {
   const parsed = z.object({
     status: z.enum(["passed", "failed"]),
-    cases: z.record(z.string(), z.object({ status: evidenceStatus })),
     checks: z.record(z.string(), z.object({ status: evidenceStatus })),
     failure: z.object({ phase: z.string(), code: z.string() }).optional(),
   }).safeParse(value);
   if (!parsed.success) return err({ code: "REPORT_FORK_SUMMARY_INVALID" });
-  const cases = Object.entries(parsed.data.cases);
-  const ids = (match: (status: z.infer<typeof evidenceStatus>) => boolean) =>
-    cases.filter(([, entry]) => match(entry.status)).map(([id]) => id);
-  const v6Checks = ["v6Funding", "v6Browser", "v6Operator", "v6Closeout", "v6Replay"].map(id => parsed.data.checks[id]);
-  const v6: CheckStatus = v6Checks.every(entry => entry && (entry.status === "passed" || entry.status === "verified"))
-    ? "passed" : v6Checks.some(entry => entry) ? "failed" : "not-run";
+  const { status, checks, failure } = parsed.data;
+  const passed = FORK_CHECKS.filter(id => checks[id]?.status === "passed" || checks[id]?.status === "verified");
+  const notRun = FORK_CHECKS.filter(id => !checks[id] || checks[id].status === "pending");
   return ok({
-    status: parsed.data.status,
-    total: cases.length,
-    passed: ids(status => status === "passed"),
-    failed: ids(status => status === "failed" || status === "blocked" || status === "unavailable"),
-    notRun: ids(status => status === "pending"),
-    failure: parsed.data.failure ? some(parsed.data.failure) : none(),
-    v6,
+    status, passed, notRun,
+    failed: FORK_CHECKS.filter(id => !passed.includes(id) && !notRun.includes(id)),
+    failure: failure ? some(failure) : none(),
   });
 }
 
@@ -208,10 +200,9 @@ export function commitAreas(files: readonly string[]): readonly (Category | "oth
 }
 
 function forkDetail(fork: ForkEvidence): string {
-  const parts = [`${fork.passed.length}/${fork.total} scenarios passed`];
+  const parts = [`${fork.passed.length}/${FORK_CHECKS.length} checks passed`];
   if (fork.failed.length) parts.push(`failed: ${fork.failed.join(", ")}`);
   if (fork.notRun.length) parts.push(`${fork.notRun.length} not run`);
-  parts.push(`V6 ${fork.v6 === "not-run" ? "not run" : fork.v6}`);
   if (fork.failure.kind === "some") parts.push(`stopped at \`${fork.failure.value.phase}\` (${fork.failure.value.code})`);
   return parts.join(" · ");
 }

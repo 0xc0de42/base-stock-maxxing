@@ -16,6 +16,7 @@ RUN npm --prefix contracts run compile
 COPY frontend ./frontend
 COPY packages/catalog-domain ./packages/catalog-domain
 COPY packages/fusion-read ./packages/fusion-read
+COPY packages/http ./packages/http
 COPY backend ./backend
 COPY docker ./docker
 COPY scripts ./scripts

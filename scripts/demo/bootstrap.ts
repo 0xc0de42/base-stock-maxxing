@@ -121,7 +121,7 @@ async function verify(provider: JsonRpcProvider, raw: unknown) {
   )
     throw new Error("Index implementation wiring changed.");
   const assets = new Set(
-    Array.from({ length: 6 }, (_, i) => demoPortfolio(i, 6, "").form.picks)
+    Array.from({ length: 6 }, (_, i) => demoPortfolio(i, 6).form.picks)
       .flat()
       .map((p) => p.asset),
   );

@@ -1,6 +1,6 @@
 ("use strict");
 import { ethers } from "ethers";
-import type { Venue } from "../../frontend/src/fusion/live/types";
+import type { Venue } from "../../packages/fusion-read/src/types";
 const BASE = Object.freeze({
   poolManager: "0x498581fF718922c3f8e6A244956aF099B2652b2b",
   v3Factory: "0x33128a8fC17869897dcE68Ed026d694621f6FDfD",

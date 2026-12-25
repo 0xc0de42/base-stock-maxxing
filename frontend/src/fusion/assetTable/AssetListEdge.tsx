@@ -7,19 +7,37 @@ import { TEXT_WARNING, TOOL_BTN } from "../ui/tokens";
 
 /** An edge of the infinite list. Scrolling near it loads rows, so it only reports the position and what is
  * happening. The one control is Retry, because a failed read never repeats on its own. */
-export function AssetListEdge({ ui, data, edge, sentinel, className }: {
-  ui: Ui; data: AssetDataValue; edge: "start" | "end";
-  sentinel: (element: HTMLElement | null) => void; className?: string;
+export function AssetListEdge({
+  ui,
+  data,
+  edge,
+  sentinel,
+  className,
+}: {
+  ui: Ui;
+  data: AssetDataValue;
+  edge: "start" | "end";
+  sentinel: (element: HTMLElement | null) => void;
+  className?: string;
 }) {
   const { state, snapshot } = data;
   if (edge === "start") return <div ref={sentinel} className="h-px" />;
   if (snapshot.kind === "none") return <div ref={sentinel} className="h-px" />;
   const shown = data.pages.reduce((sum, page) => sum + page.rows.length, 0);
-  const from = data.startRow + (shown ? 1 : 0), to = data.startRow + shown;
-  const extent = snapshot.value.total.kind === "some" ? ui.t("table.pager.total", { n: ui.f.int(snapshot.value.total.value) })
-    : !data.canLoadNext && snapshot.value.exhausted ? ui.t("table.pager.end") : ui.t("table.pager.unknownTotal");
+  const from = data.startRow + (shown ? 1 : 0),
+    to = data.startRow + shown;
+  const extent =
+    snapshot.value.total.kind === "some"
+      ? ui.t("table.pager.total", { n: ui.f.int(snapshot.value.total.value) })
+      : !data.canLoadNext && snapshot.value.exhausted
+        ? ui.t("table.pager.end")
+        : ui.t("table.pager.unknownTotal");
   return (
-    <nav ref={sentinel} aria-label={ui.t("table.list.label")} className={cx("flex flex-wrap items-center justify-between gap-2", className)}>
+    <nav
+      ref={sentinel}
+      aria-label={ui.t("table.list.label")}
+      className={cx("flex flex-wrap items-center justify-between gap-2", className)}
+    >
       <p className="font-mono text-xs text-[#7C827C]">
         {ui.t("table.pager.rows", { from: ui.f.int(from), to: ui.f.int(to) })} · {extent}
       </p>
@@ -29,7 +47,9 @@ export function AssetListEdge({ ui, data, edge, sentinel, className }: {
           {ui.t("table.retry")}
         </button>
       ) : state.status === "navigating" ? (
-        <p role="status" className="font-mono text-xs text-[#9BA19A]">{ui.t("table.list.loadingMore")}</p>
+        <p role="status" className="font-mono text-xs text-[#9BA19A]">
+          {ui.t("table.list.loadingMore")}
+        </p>
       ) : null}
     </nav>
   );

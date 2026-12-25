@@ -40,7 +40,7 @@ const bundle = await build({
     function App() {
       const wallet = useWallet();
       return <FusionView runtime={{
-        backend, liveBackend: { manifest: { chainId: 8453, contracts: { factory } } },
+        backend, indexClient: { manifest: { chainId: 8453, contracts: { factory } } },
         wallet: { ...wallet, isConnected: wallet.connected, isWrongNetwork: wallet.wrongNetwork, address: wallet.account },
         i18n: { locale: "en", t: (key, _, params) => Object.entries(params ?? {})
           .reduce((text, [name, value]) => text.replaceAll("{" + name + "}", String(value)), messages.en[key] ?? key) },
@@ -52,7 +52,7 @@ const bundle = await build({
   ` },
   tsconfig: path.join(frontend, "tsconfig.json"),
   bundle: true, platform: "browser", format: "iife", jsx: "automatic", write: false,
-  define: { "process.env.NODE_ENV": '"development"', "process.env.NEXT_PUBLIC_UNIFIED_ASSET_DATA": '"true"' },
+  define: { "process.env.NODE_ENV": '"development"' },
 });
 const postcss = frontendRequire("postcss"), tailwind = frontendRequire("tailwindcss");
 const styles = path.join(frontend, "app/globals.css");

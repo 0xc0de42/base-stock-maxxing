@@ -21,7 +21,7 @@ export function supportedSorts(data: AssetDataValue, current: AssetSort): AssetS
 
 /** Discover offers Newest and A–Z only, of the orders the server advertised. */
 export function discoverSorts(data: AssetDataValue, current: AssetSort): AssetSort[] {
-  return supportedSorts(data, current).filter(sort => DISCOVER_SORTS.has(sort));
+  return supportedSorts(data, current).filter((sort) => DISCOVER_SORTS.has(sort));
 }
 
 /** Both menus expose the same server-supported subset. */

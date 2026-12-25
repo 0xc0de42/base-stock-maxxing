@@ -19,8 +19,7 @@ export function PctInput({
     if (draft === null) return;
     const parsed = Number(draft.replace(",", "."));
     setDraft(null);
-    if (draft.trim() !== "" && Number.isFinite(parsed))
-      onCommit(Math.round(parsed * 100));
+    if (draft.trim() !== "" && Number.isFinite(parsed)) onCommit(Math.round(parsed * 100));
   };
   return (
     <Input
@@ -29,12 +28,8 @@ export function PctInput({
       autoComplete="off"
       disabled={disabled}
       value={draft ?? bpsText(bps)}
-      onFocus={(event: { currentTarget: { select: () => void } }) =>
-        event.currentTarget.select()
-      }
-      onChange={(event: { target: { value: string } }) =>
-        setDraft(event.target.value)
-      }
+      onFocus={(event: { currentTarget: { select: () => void } }) => event.currentTarget.select()}
+      onChange={(event: { target: { value: string } }) => setDraft(event.target.value)}
       onBlur={commit}
       onKeyDown={(event: { key: string; preventDefault: () => void }) => {
         if (event.key === "Enter") {

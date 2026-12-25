@@ -15,6 +15,7 @@ import { createAssetLoadServiceV2 } from "../../backend/src/assets/loadV2.js";
 import { createCatalogServer } from "../../backend/src/http/server.js";
 import { createAssetLoadProxy } from "../../frontend/src/fusion/catalog/load-proxy.js";
 import { backendSettings, basePin } from "../helpers/backend-settings.mts";
+import { localSettings } from "../helpers/frontend-settings.mts";
 import { silentLogger } from "../helpers/log.mts";
 import { frontend } from "../helpers/paths.cts";
 
@@ -77,7 +78,8 @@ const bundle = await build({
   platform: "browser", format: "iife", bundle: true, write: false,
 });
 let backend = await launchCatalog();
-const proxy = createAssetLoadProxy((url, init) => fetch(new URL(new URL(String(url)).pathname, backend.origin), init));
+const proxy = createAssetLoadProxy((url, init) => fetch(new URL(new URL(String(url)).pathname, backend.origin), init),
+  "/api/v1/load", localSettings);
 let failures = 0;
 const web = createServer(async (req, res) => {
   if (req.url === "/api/v1/load") {

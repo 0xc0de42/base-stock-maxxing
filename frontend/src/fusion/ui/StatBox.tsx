@@ -15,21 +15,10 @@ export function StatBox({
   hint?: ReactNode;
 }) {
   return (
-    <div
-      className={cx("min-w-0 border border-white/10 bg-black/30 p-3", R_CTRL)}
-    >
+    <div className={cx("min-w-0 border border-white/10 bg-black/30 p-3", R_CTRL)}>
       <p className={cx("text-xs", TEXT_MUTED)}>{label}</p>
-      <p
-        className={cx(
-          "mt-1 break-words font-mono text-lg font-bold leading-tight",
-          valueClass,
-        )}
-      >
-        {value}
-      </p>
-      {hint ? (
-        <p className={cx("mt-1 text-xs leading-5", TEXT_MUTED)}>{hint}</p>
-      ) : null}
+      <p className={cx("mt-1 break-words font-mono text-lg font-bold leading-tight", valueClass)}>{value}</p>
+      {hint ? <p className={cx("mt-1 text-xs leading-5", TEXT_MUTED)}>{hint}</p> : null}
     </div>
   );
 }

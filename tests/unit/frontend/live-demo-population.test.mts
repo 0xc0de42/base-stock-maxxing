@@ -28,7 +28,6 @@ Function(
   built.outputFiles[0].text,
 )(createRequire(import.meta.url), mod, mod.exports);
 const { demoPortfolio, defaultHistorySize } = mod.exports;
-const uri = "ipfs://fixture/{symbol}";
 
 test("population selects standalone and combined index configuration, while keeping native dispatch", async () => {
   const compiled = await build({
@@ -69,7 +68,7 @@ test("population selects standalone and combined index configuration, while keep
 
 test("the historical cohort spans three years with a recent trading window and unique funded slots", () => {
   const history = Array.from({ length: defaultHistorySize }, (_, i) =>
-    demoPortfolio(i, defaultHistorySize, uri),
+    demoPortfolio(i, defaultHistorySize),
   );
   assert.equal(
     new Set(history.map((slot) => slot.form.symbol)).size,
@@ -89,7 +88,7 @@ test("the historical cohort spans three years with a recent trading window and u
   assert(
     new Set(history.map((slot) => JSON.stringify(slot.form.picks))).size >= 40,
   );
-  for (const { form, funding, buyUsdcRaw } of history) {
+  for (const { form, buyUsdcRaw } of history) {
     assert.equal(
       form.picks.reduce((sum, p) => sum + Number(p.weight), 0),
       100,
@@ -98,14 +97,13 @@ test("the historical cohort spans three years with a recent trading window and u
       new Set(form.picks.map((p) => p.asset)).size,
       form.picks.length,
     );
-    assert.equal(funding.metadataURI, uri.replace("{symbol}", form.symbol));
     assert(buyUsdcRaw >= 1000000n && buyUsdcRaw <= 5000000n);
   }
-  const next = demoPortfolio(defaultHistorySize, defaultHistorySize, uri);
+  const next = demoPortfolio(defaultHistorySize, defaultHistorySize);
   assert.equal(next.phase.kind, "live");
   assert.deepEqual(
     next,
-    demoPortfolio(defaultHistorySize, defaultHistorySize, uri),
+    demoPortfolio(defaultHistorySize, defaultHistorySize),
   );
-  assert.throws(() => demoPortfolio(-1, defaultHistorySize, uri));
+  assert.throws(() => demoPortfolio(-1, defaultHistorySize));
 });

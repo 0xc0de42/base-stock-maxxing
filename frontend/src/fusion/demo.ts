@@ -4,34 +4,18 @@ export const demoAddr = (n: number, tail = "") =>
   `0x${n.toString(16).padStart(40 - tail.length, "0")}${tail}` as Address;
 
 import {
-  accumulationPlan,
-  amountIn,
-  BPS,
   DAY,
-  FEED_SENTINEL,
   HOUR,
-  isUsd,
   low,
   MIN_HOLD_LOW,
-  mulDiv,
   nowSeconds,
-  quoteMint,
-  quotePool,
-  quoteRedeem,
-  retirementPlan,
-  same,
-  sleep,
   splitVaultRevenue,
   spotQ112,
   toNum,
-  TWAP_MAX_WINDOW,
-  TWAP_MIN_WINDOW,
-  twapState,
   WAD,
   ZERO_ADDRESS,
   type Address,
   type AssetInfo,
-  type Backend,
   type FactoryState,
   type Group,
   type IndexState,
@@ -39,12 +23,9 @@ import {
   type Observation,
   type Reserves,
   type RevenueCfg,
-  type Snapshot,
   type Trade,
-  type TransactionStep as TxButtonState,
   type UserState,
 } from "./core";
-import { mineSalt, predictToken } from "./demoIdentity";
 
 export interface DemoChain {
   now: number;
@@ -56,491 +37,64 @@ export interface DemoChain {
   nonce: number;
 }
 
-export const DEMO_ASSETS: Array<[string,string,Group,number,number,number,AssetInfo["issue"]?,string?]> = [
-  [
-    "asset01",
-    "NVDA",
-    "bluechip",
-    80,
-    2480000,
-    0.011,
-    undefined,
-    "NVIDIA (demo)"
-  ],
-  [
-    "asset02",
-    "TSLA",
-    "bluechip",
-    89,
-    2940000,
-    0.006,
-    undefined,
-    "Tesla (demo)"
-  ],
-  [
-    "asset03",
-    "MSFT",
-    "bluechip",
-    98,
-    2380000,
-    -0.004,
-    undefined,
-    "Microsoft (demo)"
-  ],
-  [
-    "asset04",
-    "AAPL",
-    "bluechip",
-    107,
-    1440000,
-    0.018,
-    undefined,
-    "Apple (demo)"
-  ],
-  [
-    "asset05",
-    "AMD",
-    "bluechip",
-    116,
-    600000,
-    -0.012,
-    undefined,
-    "AMD (demo)"
-  ],
-  [
-    "asset06",
-    "COIN",
-    "stock",
-    125,
-    216000,
-    0.022,
-    undefined,
-    "Coinbase (demo)"
-  ],
-  [
-    "asset07",
-    "GOOGL",
-    "stock",
-    134,
-    200000,
-    0.014,
-    undefined,
-    "Alphabet (demo)"
-  ],
-  [
-    "asset08",
-    "AMZN",
-    "stock",
-    143,
-    168000,
-    0.005,
-    undefined,
-    "Amazon (demo)"
-  ],
-  [
-    "asset09",
-    "META",
-    "graduate",
-    152,
-    189600,
-    0.042,
-    undefined,
-    "Meta (demo)"
-  ],
-  [
-    "asset10",
-    "NFLX",
-    "graduate",
-    161,
-    190000,
-    0.021,
-    undefined,
-    "Netflix (demo)"
-  ],
-  [
-    "asset11",
-    "ADBE",
-    "graduate",
-    170,
-    140000,
-    0.009,
-    undefined,
-    "Adobe (demo)"
-  ],
-  [
-    "asset12",
-    "CRM",
-    "graduate",
-    179,
-    113000,
-    0.017,
-    undefined,
-    "Salesforce (demo)"
-  ],
-  [
-    "asset13",
-    "ORCL",
-    "graduate",
-    188,
-    96000,
-    -0.018,
-    "transferTax",
-    "Oracle (demo)"
-  ],
-  [
-    "asset14",
-    "INTC",
-    "graduate",
-    197,
-    0,
-    0.063,
-    "unsupportedPair",
-    "Intel (demo)"
-  ],
-  [
-    "asset15",
-    "QCOM",
-    "graduate",
-    206,
-    0,
-    -0.024,
-    "unsupportedPair",
-    "Qualcomm (demo)"
-  ],
-  [
-    "asset16",
-    "AVGO",
-    "bluechip",
-    215,
-    420000,
-    0.013,
-    undefined,
-    "Broadcom (demo)"
-  ],
-  [
-    "asset17",
-    "PLTR",
-    "bluechip",
-    224,
-    510000,
-    -0.006,
-    undefined,
-    "Palantir (demo)"
-  ],
-  [
-    "asset18",
-    "NOW",
-    "bluechip",
-    233,
-    88000,
-    0.004,
-    undefined,
-    "ServiceNow (demo)"
-  ],
-  [
-    "asset19",
-    "SHOP",
-    "bluechip",
-    242,
-    460000,
-    0.021,
-    undefined,
-    "Shopify (demo)"
-  ],
-  [
-    "asset20",
-    "SPOT",
-    "bluechip",
-    251,
-    300000,
-    -0.009,
-    undefined,
-    "Spotify (demo)"
-  ],
-  [
-    "asset21",
-    "UBER",
-    "bluechip",
-    260,
-    880000,
-    0.031,
-    undefined,
-    "Uber (demo)"
-  ],
-  [
-    "asset22",
-    "TRIP",
-    "bluechip",
-    269,
-    330000,
-    -0.014,
-    undefined,
-    "Travel company (demo)"
-  ],
-  [
-    "asset23",
-    "DASH",
-    "bluechip",
-    278,
-    180000,
-    0.008,
-    undefined,
-    "DoorDash (demo)"
-  ],
-  [
-    "asset24",
-    "XYZ",
-    "bluechip",
-    287,
-    560000,
-    0.017,
-    undefined,
-    "Block (demo)"
-  ],
-  [
-    "asset25",
-    "PYPL",
-    "bluechip",
-    296,
-    410000,
-    -0.003,
-    undefined,
-    "PayPal (demo)"
-  ],
-  [
-    "asset26",
-    "V",
-    "bluechip",
-    305,
-    240000,
-    0.026,
-    undefined,
-    "Visa (demo)"
-  ],
-  [
-    "asset27",
-    "MA",
-    "bluechip",
-    314,
-    390000,
-    0.044,
-    undefined,
-    "Mastercard (demo)"
-  ],
-  [
-    "asset28",
-    "BRKA",
-    "bluechip",
-    323,
-    940000,
-    0.019,
-    undefined,
-    "Berkshire (demo)"
-  ],
-  [
-    "asset29",
-    "JPM",
-    "bluechip",
-    332,
-    120000,
-    -0.011,
-    undefined,
-    "JPMorgan (demo)"
-  ],
-  [
-    "asset30",
-    "GS",
-    "bluechip",
-    341,
-    350000,
-    0.009,
-    undefined,
-    "Goldman Sachs (demo)"
-  ],
-  [
-    "asset31",
-    "MS",
-    "bluechip",
-    350,
-    990000,
-    0.012,
-    undefined,
-    "Morgan Stanley (demo)"
-  ],
-  [
-    "asset32",
-    "BLK",
-    "bluechip",
-    359,
-    96000,
-    0.057,
-    undefined,
-    "BlackRock (demo)"
-  ],
-  [
-    "asset33",
-    "COST",
-    "bluechip",
-    368,
-    150000,
-    -0.032,
-    undefined,
-    "Costco (demo)"
-  ],
-  [
-    "asset34",
-    "WMT",
-    "bluechip",
-    377,
-    800000,
-    0,
-    undefined,
-    "Walmart (demo)"
-  ],
-  [
-    "asset35",
-    "TGT",
-    "bluechip",
-    386,
-    260000,
-    0.012,
-    undefined,
-    "Target (demo)"
-  ],
-  [
-    "asset36",
-    "NKE",
-    "bluechip",
-    395,
-    380000,
-    -0.003,
-    undefined,
-    "Nike (demo)"
-  ],
-  [
-    "asset37",
-    "SBUX",
-    "stock",
-    404,
-    120000,
-    0.018,
-    undefined,
-    "Starbucks (demo)"
-  ],
-  [
-    "asset38",
-    "MCD",
-    "stock",
-    413,
-    110000,
-    0.036,
-    undefined,
-    "McDonalds (demo)"
-  ],
-  [
-    "asset39",
-    "KO",
-    "stock",
-    422,
-    150000,
-    0.006,
-    undefined,
-    "Coca Cola (demo)"
-  ],
-  [
-    "asset40",
-    "PEP",
-    "stock",
-    431,
-    60000,
-    -0.021,
-    undefined,
-    "PepsiCo (demo)"
-  ],
-  [
-    "asset41",
-    "DIS",
-    "stock",
-    440,
-    140000,
-    0.011,
-    undefined,
-    "Disney (demo)"
-  ],
-  [
-    "asset42",
-    "SONY",
-    "stock",
-    449,
-    170000,
-    0.004,
-    undefined,
-    "Sony (demo)"
-  ],
-  [
-    "asset43",
-    "NTDOY",
-    "stock",
-    458,
-    90000,
-    0.048,
-    undefined,
-    "Nintendo (demo)"
-  ],
-  [
-    "asset44",
-    "ASML",
-    "stock",
-    467,
-    100000,
-    0.027,
-    undefined,
-    "ASML (demo)"
-  ],
-  [
-    "asset45",
-    "TSM",
-    "stock",
-    476,
-    70000,
-    -0.008,
-    undefined,
-    "TSMC (demo)"
-  ],
-  [
-    "asset46",
-    "ARM",
-    "stock",
-    485,
-    180000,
-    0.003,
-    undefined,
-    "Arm (demo)"
-  ],
-  [
-    "asset47",
-    "CSCO",
-    "stock",
-    494,
-    50000,
-    0.061,
-    undefined,
-    "Cisco (demo)"
-  ],
-  [
-    "asset48",
-    "IBM",
-    "stock",
-    503,
-    30000,
-    -0.015,
-    "transferTax",
-    "IBM (demo)"
-  ]
+export const DEMO_ASSETS: Array<[string, string, Group, number, number, number, AssetInfo["issue"]?, string?]> = [
+  ["asset01", "NVDA", "bluechip", 80, 2480000, 0.011, undefined, "NVIDIA (demo)"],
+  ["asset02", "TSLA", "bluechip", 89, 2940000, 0.006, undefined, "Tesla (demo)"],
+  ["asset03", "MSFT", "bluechip", 98, 2380000, -0.004, undefined, "Microsoft (demo)"],
+  ["asset04", "AAPL", "bluechip", 107, 1440000, 0.018, undefined, "Apple (demo)"],
+  ["asset05", "AMD", "bluechip", 116, 600000, -0.012, undefined, "AMD (demo)"],
+  ["asset06", "COIN", "stock", 125, 216000, 0.022, undefined, "Coinbase (demo)"],
+  ["asset07", "GOOGL", "stock", 134, 200000, 0.014, undefined, "Alphabet (demo)"],
+  ["asset08", "AMZN", "stock", 143, 168000, 0.005, undefined, "Amazon (demo)"],
+  ["asset09", "META", "graduate", 152, 189600, 0.042, undefined, "Meta (demo)"],
+  ["asset10", "NFLX", "graduate", 161, 190000, 0.021, undefined, "Netflix (demo)"],
+  ["asset11", "ADBE", "graduate", 170, 140000, 0.009, undefined, "Adobe (demo)"],
+  ["asset12", "CRM", "graduate", 179, 113000, 0.017, undefined, "Salesforce (demo)"],
+  ["asset13", "ORCL", "graduate", 188, 96000, -0.018, "transferTax", "Oracle (demo)"],
+  ["asset14", "INTC", "graduate", 197, 0, 0.063, "unsupportedPair", "Intel (demo)"],
+  ["asset15", "QCOM", "graduate", 206, 0, -0.024, "unsupportedPair", "Qualcomm (demo)"],
+  ["asset16", "AVGO", "bluechip", 215, 420000, 0.013, undefined, "Broadcom (demo)"],
+  ["asset17", "PLTR", "bluechip", 224, 510000, -0.006, undefined, "Palantir (demo)"],
+  ["asset18", "NOW", "bluechip", 233, 88000, 0.004, undefined, "ServiceNow (demo)"],
+  ["asset19", "SHOP", "bluechip", 242, 460000, 0.021, undefined, "Shopify (demo)"],
+  ["asset20", "SPOT", "bluechip", 251, 300000, -0.009, undefined, "Spotify (demo)"],
+  ["asset21", "UBER", "bluechip", 260, 880000, 0.031, undefined, "Uber (demo)"],
+  ["asset22", "TRIP", "bluechip", 269, 330000, -0.014, undefined, "Travel company (demo)"],
+  ["asset23", "DASH", "bluechip", 278, 180000, 0.008, undefined, "DoorDash (demo)"],
+  ["asset24", "XYZ", "bluechip", 287, 560000, 0.017, undefined, "Block (demo)"],
+  ["asset25", "PYPL", "bluechip", 296, 410000, -0.003, undefined, "PayPal (demo)"],
+  ["asset26", "V", "bluechip", 305, 240000, 0.026, undefined, "Visa (demo)"],
+  ["asset27", "MA", "bluechip", 314, 390000, 0.044, undefined, "Mastercard (demo)"],
+  ["asset28", "BRKA", "bluechip", 323, 940000, 0.019, undefined, "Berkshire (demo)"],
+  ["asset29", "JPM", "bluechip", 332, 120000, -0.011, undefined, "JPMorgan (demo)"],
+  ["asset30", "GS", "bluechip", 341, 350000, 0.009, undefined, "Goldman Sachs (demo)"],
+  ["asset31", "MS", "bluechip", 350, 990000, 0.012, undefined, "Morgan Stanley (demo)"],
+  ["asset32", "BLK", "bluechip", 359, 96000, 0.057, undefined, "BlackRock (demo)"],
+  ["asset33", "COST", "bluechip", 368, 150000, -0.032, undefined, "Costco (demo)"],
+  ["asset34", "WMT", "bluechip", 377, 800000, 0, undefined, "Walmart (demo)"],
+  ["asset35", "TGT", "bluechip", 386, 260000, 0.012, undefined, "Target (demo)"],
+  ["asset36", "NKE", "bluechip", 395, 380000, -0.003, undefined, "Nike (demo)"],
+  ["asset37", "SBUX", "stock", 404, 120000, 0.018, undefined, "Starbucks (demo)"],
+  ["asset38", "MCD", "stock", 413, 110000, 0.036, undefined, "McDonalds (demo)"],
+  ["asset39", "KO", "stock", 422, 150000, 0.006, undefined, "Coca Cola (demo)"],
+  ["asset40", "PEP", "stock", 431, 60000, -0.021, undefined, "PepsiCo (demo)"],
+  ["asset41", "DIS", "stock", 440, 140000, 0.011, undefined, "Disney (demo)"],
+  ["asset42", "SONY", "stock", 449, 170000, 0.004, undefined, "Sony (demo)"],
+  ["asset43", "NTDOY", "stock", 458, 90000, 0.048, undefined, "Nintendo (demo)"],
+  ["asset44", "ASML", "stock", 467, 100000, 0.027, undefined, "ASML (demo)"],
+  ["asset45", "TSM", "stock", 476, 70000, -0.008, undefined, "TSMC (demo)"],
+  ["asset46", "ARM", "stock", 485, 180000, 0.003, undefined, "Arm (demo)"],
+  ["asset47", "CSCO", "stock", 494, 50000, 0.061, undefined, "Cisco (demo)"],
+  ["asset48", "IBM", "stock", 503, 30000, -0.015, "transferTax", "IBM (demo)"],
 ];
 
-export const demoAssetAddress = (id: string) =>
-  demoAddr(0x1000 + DEMO_ASSETS.findIndex((row) => row[0] === id));
+export const demoAssetAddress = (id: string) => demoAddr(0x1000 + DEMO_ASSETS.findIndex((row) => row[0] === id));
+
+function demoAssetPrice(id: string): number {
+  const row = DEMO_ASSETS.find((asset) => asset[0] === id);
+  if (!row) throw new Error("A demo vault holds an unknown asset.");
+  return row[3];
+}
 
 export interface DemoIndexSpec {
   n: number;
@@ -573,21 +127,10 @@ export function buildDemoChain(now = nowSeconds()): DemoChain {
   const usd = demoAddr(0x55d3);
   const maxSupply = wei(10_000_000);
   const assets: Record<string, AssetInfo> = {};
-  for (const [
-    id,
-    symbol,
-    group,
-    price,
-    depth,
-    change,
-    issue,
-    name,
-  ] of DEMO_ASSETS) {
+  for (const [id, symbol, group, price, depth, change, issue, name] of DEMO_ASSETS) {
     const address = demoAssetAddress(id);
     // Demo market caps: pool depth scaled per group, enough for a believable ranking.
-    const marketCap =
-      (depth || 20_000) *
-      (group === "bluechip" ? 900 : group === "stock" ? 2_500 : 25);
+    const marketCap = (depth || 20_000) * (group === "bluechip" ? 900 : group === "stock" ? 2_500 : 25);
     assets[low(address)] = {
       address,
       symbol,
@@ -872,9 +415,7 @@ export function buildDemoChain(now = nowSeconds()): DemoChain {
   {
     let seed = 20_241;
     const r = () => (seed = (seed * 16_807) % 2_147_483_647) / 2_147_483_647;
-    const pool = DEMO_ASSETS.filter((row) => !row[6] && row[4] > 0).map(
-      (row) => row[0],
-    );
+    const pool = DEMO_ASSETS.filter((row) => !row[6] && row[4] > 0).map((row) => row[0]);
     const names: string[] = [
       "Degen Basket",
       "Moon Vault",
@@ -941,24 +482,22 @@ export function buildDemoChain(now = nowSeconds()): DemoChain {
       "Loud",
     ];
     const second = ["Vault", "Stack", "Pile", "Club", "Mix"];
-    for (let k = 0;k < 100;k++)
-      names.push(
-        `${first[k % first.length]} ${second[Math.floor(k / first.length) % second.length]}`,
-      );
+    for (let k = 0; k < 100; k++)
+      names.push(`${first[k % first.length]} ${second[Math.floor(k / first.length) % second.length]}`);
     names.forEach((name, k) => {
       const n = 100 + k;
       const symbol =
         k < 40
           ? name
-            .replace(/[^A-Za-z]/g, "")
-            .toUpperCase()
-            .slice(0, 4) + (k % 3 === 0 ? String(k % 10) : "")
+              .replace(/[^A-Za-z]/g, "")
+              .toUpperCase()
+              .slice(0, 4) + (k % 3 === 0 ? String(k % 10) : "")
           : name
-            .split(" ")
-            .map((w) => w.slice(0, 3))
-            .join("")
-            .toUpperCase()
-            .slice(0, 5) + String(k % 7);
+              .split(" ")
+              .map((w) => w.slice(0, 3))
+              .join("")
+              .toUpperCase()
+              .slice(0, 5) + String(k % 7);
       const count = 2 + Math.floor(r() * 4);
       const picked = [...pool].sort(() => r() - 0.5).slice(0, count);
       const raw = picked.map(() => 0.2 + r());
@@ -1001,10 +540,8 @@ export function buildDemoChain(now = nowSeconds()): DemoChain {
   const demoSpark = (n: number, change: number) => {
     const r = rng(n * 7919);
     const walk = [0];
-    for (let i = 1;i <= 24;i++) walk.push(walk[i - 1] + (r() - 0.5) * 0.06);
-    return walk.map((w, i) =>
-      Math.exp(w - (walk[24] * i) / 24 + (Math.log(1 + change) * i) / 24),
-    );
+    for (let i = 1; i <= 24; i++) walk.push(walk[i - 1] + (r() - 0.5) * 0.06);
+    return walk.map((w, i) => Math.exp(w - (walk[24] * i) / 24 + (Math.log(1 + change) * i) / 24));
   };
   const demoTape = (n: number, change: number, volume: number) => {
     const r = rng(n * 104729);
@@ -1012,9 +549,8 @@ export function buildDemoChain(now = nowSeconds()): DemoChain {
     const buyOdds = 0.55 + Math.max(-0.2, Math.min(0.2, change));
     const trades: Trade[] = [];
     let at = now - Math.floor(r() * 90);
-    for (let i = 0, count = 10 + Math.floor(r() * 8);i < count;i++) {
-      const trader =
-        `0x${Array.from({ length: 40 }, () => Math.floor(r() * 16).toString(16)).join("")}` as Address;
+    for (let i = 0, count = 10 + Math.floor(r() * 8); i < count; i++) {
+      const trader = `0x${Array.from({ length: 40 }, () => Math.floor(r() * 16).toString(16)).join("")}` as Address;
       trades.push({
         side: r() < buyOdds ? "buy" : "sell",
         trader,
@@ -1031,13 +567,9 @@ export function buildDemoChain(now = nowSeconds()): DemoChain {
     const strategy =
       spec.acc +
       spec.ret +
-      (cfg.accumulationBps + cfg.retirementBps > 0
-        ? toNum(pendingSplit.acc + pendingSplit.ret)
-        : 0);
+      (cfg.accumulationBps + cfg.retirementBps > 0 ? toNum(pendingSplit.acc + pendingSplit.ret) : 0);
     const collateralUsd = Math.max(0, spec.nav * spec.outstanding - strategy);
-    const sorted = [...spec.parts].sort((a, b) =>
-      low(demoAssetAddress(a[0])) < low(demoAssetAddress(b[0])) ? -1 : 1,
-    );
+    const sorted = [...spec.parts].sort((a, b) => (low(demoAssetAddress(a[0])) < low(demoAssetAddress(b[0])) ? -1 : 1));
     const token = demoAddr(0x7000 + spec.n, "a55e");
     const observations: Record<string, Observation> = {};
     const stamp = (key: string, pool: Reserves) => {
@@ -1066,9 +598,7 @@ export function buildDemoChain(now = nowSeconds()): DemoChain {
       kind: spec.kind,
       launchedAt: now - spec.ageDays * DAY,
       assets: sorted.map(([id]) => demoAssetAddress(id)),
-      collateral: sorted.map(([id, w]) =>
-        wei((collateralUsd * w) / DEMO_ASSETS.find((row) => row[0] === id)![3]),
-      ),
+      collateral: sorted.map(([id, w]) => wei((collateralUsd * w) / demoAssetPrice(id))),
       outstanding: wei(spec.outstanding),
       inventory: maxSupply - wei(spec.outstanding),
       maxSupply,
@@ -1114,469 +644,7 @@ export function buildDemoChain(now = nowSeconds()): DemoChain {
   };
 }
 
-export function demoUser(chain: DemoChain, address: Address): UserState {
-  const key = low(address);
-  if (!chain.users[key]) {
-    const s7 = chain.indexes.find((item) => item.symbol === "GRAD7");
-    const whale = chain.indexes.find((item) => item.symbol === "WHALE5");
-    const shares: Record<string, bigint> = {};
-    const dividends: Record<string, bigint> = {};
-    if (s7) {
-      shares[low(s7.token)] = wei(120);
-      dividends[low(s7.token)] = wei(3.82);
-    }
-    if (whale) {
-      shares[low(whale.token)] = wei(300);
-      dividends[low(whale.token)] = wei(9.4);
-    }
-    const t0 = nowSeconds();
-    chain.users[key] = {
-      address,
-      usd: wei(10_000),
-      shares,
-      dividends,
-      activity: [
-        ...(whale
-          ? [
-            {
-              kind: "mint" as const,
-              token: whale.token,
-              shares: wei(300),
-              usd: wei(441.2),
-              at: t0 - 9 * DAY,
-            },
-          ]
-          : []),
-        ...(s7
-          ? [
-            {
-              kind: "buy" as const,
-              token: s7.token,
-              shares: wei(120),
-              usd: wei(128.6),
-              at: t0 - 4 * DAY,
-            },
-          ]
-          : []),
-        ...(s7
-          ? [
-            {
-              kind: "claim" as const,
-              token: s7.token,
-              shares: 0n,
-              usd: wei(1.06),
-              at: t0 - 2 * DAY,
-            },
-          ]
-          : []),
-      ],
-    };
-  }
-  return chain.users[key];
-}
-
-export function snapshotOf(chain: DemoChain, account?: Address): Snapshot {
-  const user = account ? demoUser(chain, account) : null;
-  return structuredClone({
-    mode: "demo" as const,
-    now: nowSeconds(),
-    factory: chain.factory,
-    assets: chain.assets,
-    indexes: chain.indexes,
-    user,
-    dividendsLive: true,
-    routerReady: true,
-  });
-}
-
-export function demoFail(code: string): never {
-  throw new Error(code);
-}
-
-export async function demoTx(onStep: (step: TxButtonState) => void, approve: boolean) {
-  if (approve) {
-    onStep("approving");
-    await sleep(450);
-    onStep("approval_confirming");
-    await sleep(450);
-  }
-  onStep("simulating");
-  await sleep(250);
-  onStep("writing");
-  await sleep(450);
-  onStep("confirming");
-  await sleep(550);
-}
-
 // The vault's description(), as the alpha contract composes it.
 export function demoDisclosure(cfg: RevenueCfg, creator: Address) {
   return `Fusion demo portfolio. Buy/sell fee (bps): ${cfg.buyTaxBps}/${cfg.sellTaxBps}. Accumulation/retirement allocation (bps): ${cfg.accumulationBps}/${cfg.retirementBps}. Creator: ${creator}. All activity is simulated; these terms do not describe a deployed financial product.`;
 }
-
-// Tax from a pool trade is liquidated into the token's TaxProcessor at the pool price.
-export function demoAccrueTax(index: IndexState, taxShares: bigint) {
-  if (taxShares <= 0n || index.pool.share === 0n) return;
-  index.undispatched =
-    (index.undispatched ?? 0n) +
-    mulDiv(taxShares, index.pool.quote, index.pool.share);
-}
-
-// TaxProcessor.dispatch(): pays the fee slots. VAULT gets USD, dividends go to eligible holders.
-export function demoDispatch(chain: DemoChain, index: IndexState) {
-  const value = index.undispatched ?? 0n;
-  index.undispatched = 0n;
-  if (value === 0n) return;
-  const vaultPart =
-    (value * BigInt(10_000 - index.cfg.dividendBps - index.cfg.liquidityBps)) /
-    BPS;
-  const split = splitVaultRevenue(index.cfg, vaultPart);
-  index.pending = {
-    creator: index.pending.creator + split.creator,
-    acc: index.pending.acc + split.acc,
-    ret: index.pending.ret + split.ret,
-  };
-  index.revenue = (index.revenue ?? 0n) + vaultPart;
-  const dividendPart = (value * BigInt(index.cfg.dividendBps)) / BPS;
-  for (const user of Object.values(chain.users)) {
-    const held = user.shares[low(index.token)] ?? 0n;
-    if (
-      dividendPart === 0n ||
-      held < index.cfg.minimumShareBalance ||
-      held === 0n
-    )
-      continue;
-    const portion = mulDiv(dividendPart, held, index.outstanding);
-    const asShares = same(index.cfg.dividendToken, FEED_SENTINEL)
-      ? mulDiv(portion, index.pool.share, index.pool.quote)
-      : portion;
-    user.dividends[low(index.token)] =
-      (user.dividends[low(index.token)] ?? 0n) + asShares;
-  }
-}
-
-export function demoSync(index: IndexState) {
-  index.creatorCredit += index.pending.creator;
-  index.accCash += index.pending.acc;
-  index.retCash += index.pending.ret;
-  index.pending = { creator: 0n, acc: 0n, ret: 0n };
-}
-
-export function createDemoBackend(
-  chain: DemoChain,
-  account: () => Address | undefined,
-): Backend {
-  const findIndex = (token: Address) =>
-    chain.indexes.find((item) => same(item.token, token)) ??
-    demoFail("err.unknownIndex");
-  const me = () => {
-    const address = account();
-    if (!address) demoFail("err.connect");
-    return demoUser(chain, address);
-  };
-  const needsApproval = (
-    user: UserState,
-    token: Address,
-    spender: Address,
-    amount: bigint,
-  ) => {
-    const key = `${low(user.address)}:${low(token)}:${low(spender)}`;
-    const ok = (chain.allowances[key] ?? 0n) >= amount;
-    chain.allowances[key] = 0n; // bounded approvals are consumed by the call
-    return !ok;
-  };
-  const snap = () => snapshotOf(chain, account());
-  return {
-    mode: "demo",
-    predictToken, mineSalt,
-    uploadImage: demoImageUpload,
-    load: async (address) => snapshotOf(chain, address),
-    async mint(target, shares, maxUSD, onStep) {
-      const user = me();
-      const index = findIndex(target.token);
-      if (user.usd < maxUSD) demoFail("err.balanceUsd");
-      await demoTx(
-        onStep,
-        needsApproval(user, chain.factory.usd, index.vault, maxUSD),
-      );
-      demoSync(index);
-      const q = quoteMint(snap(), index, shares);
-      if (q.issue) demoFail(`err.${q.issue}`);
-      if (q.usd > maxUSD) demoFail("err.slippage");
-      q.legs.forEach((leg, i) => {
-        const pool = chain.assets[low(leg.asset)]?.pool;
-        if (pool && leg.usd !== null && !isUsd(snap(), leg.asset)) {
-          pool.quote += leg.usd;
-          pool.asset -= leg.amount;
-        }
-        index.collateral[i] += leg.amount;
-      });
-      index.accCash += q.acc;
-      index.retCash += q.ret;
-      index.outstanding += shares;
-      index.inventory -= shares;
-      user.usd -= q.usd;
-      user.shares[low(index.token)] =
-        (user.shares[low(index.token)] ?? 0n) + shares;
-      user.activity.unshift({
-        kind: "mint",
-        token: index.token,
-        shares,
-        usd: q.usd,
-        at: nowSeconds(),
-      });
-    },
-    async redeem(target, shares, minUSD, onStep) {
-      const user = me();
-      const index = findIndex(target.token);
-      if ((user.shares[low(index.token)] ?? 0n) < shares)
-        demoFail("err.balanceShares");
-      await demoTx(
-        onStep,
-        needsApproval(user, index.token, index.vault, shares),
-      );
-      demoSync(index);
-      const q = quoteRedeem(snap(), index, shares);
-      if (q.issue) demoFail(`err.${q.issue}`);
-      if (q.usd < minUSD) demoFail("err.slippage");
-      q.legs.forEach((leg, i) => {
-        const pool = chain.assets[low(leg.asset)]?.pool;
-        if (pool && leg.usd !== null && !isUsd(snap(), leg.asset)) {
-          pool.asset += leg.amount;
-          pool.quote -= leg.usd;
-        }
-        index.collateral[i] -= leg.amount;
-      });
-      index.accCash -= q.acc;
-      index.retCash -= q.ret;
-      index.outstanding -= shares;
-      index.inventory += shares;
-      user.usd += q.usd;
-      user.shares[low(index.token)] -= shares;
-      user.activity.unshift({
-        kind: "redeem",
-        token: index.token,
-        shares,
-        usd: q.usd,
-        at: nowSeconds(),
-      });
-    },
-    async poolTrade(target, side, amount, minOut, onStep) {
-      const user = me();
-      const index = findIndex(target.token);
-      if (
-        side === "buy"
-          ? user.usd < amount
-          : (user.shares[low(index.token)] ?? 0n) < amount
-      )
-        demoFail(side === "buy" ? "err.balanceUsd" : "err.balanceShares");
-      await demoTx(onStep, true);
-      const q = quotePool(snap(), index, side, amount);
-      if (q.issue) demoFail(`err.${q.issue}`);
-      if ((side === "buy" ? q.shares : q.usd) < minOut)
-        demoFail("err.slippage");
-      if (side === "buy") {
-        index.pool.quote += amount;
-        index.pool.share -= q.shares + q.tax;
-        user.usd -= amount;
-        user.shares[low(index.token)] =
-          (user.shares[low(index.token)] ?? 0n) + q.shares;
-      } else {
-        index.pool.share += amount - q.tax;
-        index.pool.quote -= q.usd;
-        user.shares[low(index.token)] -= amount;
-        user.usd += q.usd;
-      }
-      demoAccrueTax(index, q.tax);
-      index.tape = [
-        {
-          side,
-          trader: user.address,
-          usd: side === "buy" ? amount : q.usd,
-          at: nowSeconds(),
-        },
-        ...(index.tape ?? []),
-      ].slice(0, 40);
-      user.activity.unshift({
-        kind: side,
-        token: index.token,
-        shares: q.shares,
-        usd: q.usd,
-        at: nowSeconds(),
-      });
-    },
-    async claim(target, onStep) {
-      const user = me();
-      const index = findIndex(target.token);
-      const amount = user.dividends[low(index.token)] ?? 0n;
-      if (amount === 0n) demoFail("err.nothingToClaim");
-      await demoTx(onStep, false);
-      user.dividends[low(index.token)] = 0n;
-      if (same(index.cfg.dividendToken, FEED_SENTINEL))
-        user.shares[low(index.token)] =
-          (user.shares[low(index.token)] ?? 0n) + amount;
-      else user.usd += amount;
-      user.activity.unshift({
-        kind: "claim",
-        token: index.token,
-        shares: same(index.cfg.dividendToken, FEED_SENTINEL) ? amount : 0n,
-        usd: same(index.cfg.dividendToken, FEED_SENTINEL) ? 0n : amount,
-        at: nowSeconds(),
-      });
-    },
-    async observe(target, asset, onStep) {
-      me();
-      const index = findIndex(target.token);
-      const state = twapState(index, asset, nowSeconds());
-      if (state === "wait") demoFail("err.twapWait");
-      await demoTx(onStep, false);
-      const t = nowSeconds();
-      const pool = same(asset, index.token)
-        ? { asset: index.pool.share, quote: index.pool.quote }
-        : chain.assets[low(asset)]?.pool;
-      if (!pool) demoFail("err.liquidity");
-      const prev = index.observations[low(asset)];
-      const fresh =
-        prev &&
-        prev.timestamp > 0 &&
-        t - prev.timestamp >= TWAP_MIN_WINDOW &&
-        t - prev.timestamp <= TWAP_MAX_WINDOW;
-      index.observations[low(asset)] = {
-        price: fresh ? spotQ112(pool) : 0n,
-        priceTime: fresh ? t : 0,
-        timestamp: t,
-      };
-    },
-    async accumulate(target, scaleWad, onStep) {
-      me();
-      const index = findIndex(target.token);
-      const plan = accumulationPlan(snap(), index);
-      if (!plan.ready || scaleWad <= 0n) demoFail("err.notReady");
-      await demoTx(onStep, false);
-      demoSync(index);
-      let used = 0n;
-      index.assets.forEach((asset, i) => {
-        const q = mulDiv(index.collateral[i], scaleWad, WAD);
-        const pool = chain.assets[low(asset)]?.pool;
-        const cost = isUsd(snap(), asset)
-          ? q
-          : pool
-            ? (amountIn(q, pool.quote, pool.asset) ?? 0n)
-            : 0n;
-        if (pool && !isUsd(snap(), asset)) {
-          pool.quote += cost;
-          pool.asset -= q;
-        }
-        used += cost;
-        index.collateral[i] += q;
-      });
-      if (used > index.accCash) demoFail("err.slippage");
-      index.accCash -= used;
-      index.lastAcc = nowSeconds();
-    },
-    async retire(target, budget, onStep) {
-      me();
-      const index = findIndex(target.token);
-      const plan = retirementPlan(snap(), index);
-      if (!plan.ready || budget <= 0n || budget > plan.budget)
-        demoFail("err.notReady");
-      await demoTx(onStep, false);
-      demoSync(index);
-      const q = quotePool(snap(), index, "buy", budget);
-      index.pool.quote += budget;
-      index.pool.share -= q.shares + q.tax;
-      index.retCash -= budget;
-      index.outstanding -= q.shares;
-      index.inventory += q.shares;
-      demoAccrueTax(index, q.tax);
-      index.lastRet = nowSeconds();
-    },
-    async forward(target, onStep) {
-      me();
-      const index = findIndex(target.token);
-      await demoTx(onStep, false);
-      demoSync(index);
-      index.creatorCredit = 0n;
-    },
-    async dispatch(target, onStep) {
-      me();
-      const index = findIndex(target.token);
-      if (!index.undispatched) demoFail("err.nothingToDispatch");
-      await demoTx(onStep, false);
-      demoDispatch(chain, index);
-    },
-    async create(plan, form, salt, onStep) {
-      const user = me();
-      if (!plan.ok || !plan.cfg) demoFail("err.form");
-      if (user.usd < plan.total) demoFail("err.balanceUsd");
-      await demoTx(onStep, true);
-      const s = snap();
-      let spent = 0n;
-      plan.sorted.forEach((asset, i) => {
-        const pool = chain.assets[low(asset)]?.pool;
-        if (isUsd(s, asset)) {
-          spent += plan.amounts[i];
-          return;
-        }
-        if (!pool) demoFail("err.liquidity");
-        const cost = amountIn(plan.amounts[i], pool.quote, pool.asset);
-        if (cost === null) demoFail("err.liquidity");
-        pool.quote += cost;
-        pool.asset -= plan.amounts[i];
-        spent += cost;
-      });
-      if (spent > plan.maxUSD) demoFail("err.slippage");
-      chain.nonce += 1;
-      const token = predictToken(chain.factory, salt);
-      chain.indexes.push({
-        token,
-        vault: demoAddr(0xa000 + chain.nonce, "a017"),
-        creator: user.address,
-        name: form.name.trim(),
-        symbol: form.symbol.trim().toUpperCase(),
-        kind: "community",
-        launchedAt: nowSeconds(),
-        assets: plan.sorted,
-        collateral: [...plan.amounts],
-        outstanding: plan.seedShares,
-        inventory: chain.factory.maxSupply - plan.seedShares,
-        maxSupply: chain.factory.maxSupply,
-        cfg: plan.cfg,
-        creatorCredit: 0n,
-        accCash: 0n,
-        retCash: 0n,
-        pending: { creator: 0n, acc: 0n, ret: 0n },
-        lastAcc: 0,
-        lastRet: 0,
-        observations: {},
-        pool: { share: plan.poolShares, quote: plan.liquidity },
-        closed: false,
-        undispatched: 0n,
-        disclosure: demoDisclosure(plan.cfg, user.address),
-        holders: 1,
-        revenue: 0n,
-        change: 0,
-      });
-      user.usd -= spent + plan.liquidity;
-      user.shares[low(token)] = plan.creatorShares;
-      user.activity.unshift({
-        kind: "create",
-        token,
-        shares: plan.creatorShares,
-        usd: spent + plan.liquidity,
-        at: nowSeconds(),
-      });
-      return token;
-    },
-  };
-}
-
-/** Store an image locally for the current demonstration; no upload service is called. */
-export async function demoImageUpload(file: File): Promise<string> {
-  return new Promise((resolve,reject)=>{
-    const reader=new FileReader();
-    reader.onload=()=>resolve(String(reader.result));
-    reader.onerror=()=>reject(new Error("Image could not be read"));
-    reader.readAsDataURL(file);
-  });
-}
-

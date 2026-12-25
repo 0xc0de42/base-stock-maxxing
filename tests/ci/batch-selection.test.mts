@@ -22,8 +22,8 @@ test("contracts, demo code and the data a batch mints from call for a batch", ()
 
 test("backend, UI, shared, deployment, test and documentation changes alone do not", () => {
   assert.deepEqual(batchChanges(["backend/src/main.ts", "backend/src/catalog/approvedLaunches.ts", "frontend/src/fusion/index/client.ts",
-    "frontend/src/fusion/live/valuation.ts", "packages/fusion-read/src/spot.ts", "scripts/deploy/staging-release.mts",
-    "tests/unit/demo/release-batch.test.cts", "docs/contracts/notes.md", "docker/Dockerfile", ".github/workflows/validate.yml",
+    "frontend/src/fusion/live/valuation.ts", "frontend/src/config/publicEnv.ts", "frontend/src/config/env.ts", "packages/fusion-read/src/spot.ts", "scripts/deploy/staging-release.mts",
+    "frontend/src/config/constants.ts", "frontend/src/config/logger.ts", "tests/unit/demo/release-batch.test.cts", "docs/contracts/notes.md", "docker/Dockerfile", ".github/workflows/validate.yml",
     "package-lock.json"]), []);
   assert.deepEqual(batchChanges([]), []);
 });
@@ -37,7 +37,13 @@ test("every file bundled into the batch job counts, except shared application co
   assert.ok(inputs.includes("scripts/demo/batch/driver.ts") && inputs.includes("backend/src/catalog/cstockPools.json"));
   const counted = new Set(batchChanges(inputs));
   const application = /^(?:frontend\/src\/fusion|packages\/[a-z-]+\/src|scripts\/lib)\/(?!.*demo)/i;
-  assert.deepEqual(inputs.filter(file => !counted.has(file) && !application.test(file)), [],
+  // Named one by one: another settings file could decide what a batch mints. The approval check in live/ reads the browser's settings.
+  // The server's settings only reach the frontend's own routes. A batch asks the running app over HTTP and names its deployment files itself.
+  // The constants name what the application modules in live/ and index/ used to write themselves, and those don't count either.
+  // The logger only writes what happened.
+  const settings = ["frontend/src/config/publicEnv.ts", "frontend/src/config/env.ts", "frontend/src/config/constants.ts",
+    "frontend/src/config/logger.ts"];
+  assert.deepEqual(inputs.filter(file => !counted.has(file) && !application.test(file) && !settings.includes(file)), [],
     "a new demo input needs a rule in scripts/deploy/batch-selection.mts");
 });
 

@@ -1,19 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { readFileSync } from "node:fs";
-import { parseEnv } from "node:util";
-import { serviceFetch } from "../../frontend/src/fusion/catalog/service.js";
+import { serviceClient } from "../../frontend/src/fusion/catalog/service.js";
 import { createCatalogProxy } from "../../frontend/src/fusion/catalog/backend-proxy.js";
+import { settingsFrom, splitEnvironment } from "../helpers/frontend-settings.mts";
 
-test("split frontend uses only the configured service and does not leak browser credentials", async (t) => {
-  const saved = process.env;
-  t.after(() => {
-    process.env = saved;
-  });
-  process.env = {
-    ...parseEnv(readFileSync("deploy/env/dev/frontend.env.example", "utf8")),
-    BACKEND_SERVICE_TOKEN: "x".repeat(32),
-  };
+test("split frontend uses only the configured service and does not leak browser credentials", async () => {
+  const env = { ...splitEnvironment };
+  const settings = settingsFrom(env);
   let calls = 0;
   const fake: typeof fetch = async (target, options) => {
     calls++;
@@ -27,14 +20,17 @@ test("split frontend uses only the configured service and does not leak browser 
   const request = new Request("http://127.0.0.1:34177/api/v1/health", {
     headers: { cookie: "session=private", authorization: "Bearer bogus" },
   });
-  const health = createCatalogProxy("/api/v1/health", fake);
+  const health = createCatalogProxy("/api/v1/health", fake, settings);
   assert.equal((await health(request)).status, 200);
-  assert.equal(
-    (await serviceFetch(fake, new URL("https://other.example.com/api/v1/health"), {})).status,
-    503,
-  );
+  const other = await serviceClient(fake, settings).send({
+    url: new URL("https://other.example.com/api/v1/health"),
+    timeoutMs: 1_000,
+    maxBytes: 1_000,
+  });
+  assert(other.kind === "ok");
+  assert.equal(other.value.status, 503);
   assert.equal(calls, 1);
-  process.env.RPC_URL = "http://127.0.0.1:8545";
+  env.RPC_URL = "http://127.0.0.1:8545";
   assert.equal((await health(request)).status, 503);
   assert.equal(calls, 1);
 });

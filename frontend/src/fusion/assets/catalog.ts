@@ -1,7 +1,13 @@
 import {
-  ASSET_DESTINATIONS, assetDestinationQuery, err, type AssetLoadQuery, type AssetLoadRequestV2,
-  type AssetLoadResponseV2, type ExecutionContext,
+  ASSET_DESTINATIONS,
+  assetDestinationQuery,
+  err,
+  type AssetLoadQuery,
+  type AssetLoadRequestV2,
+  type AssetLoadResponseV2,
+  type ExecutionContext,
 } from "@fusion/catalog-contracts";
+import { logger } from "../../config/logger";
 import { assetQueryKey, type AssetClient, type AssetClientError } from "./client";
 import { createAssetStore, type AssetStore } from "./store";
 
@@ -25,7 +31,7 @@ function responseExecution(response: AssetLoadResponseV2): ExecutionContext | un
 /** A deployment owns one bootstrap, its hydration token, and a bounded cache shared across tabs. */
 export function createAssetCatalog(scope: Scope, client: AssetClient, executionChainId = scope.chainId) {
   const entries = new Map<string, Entry>();
-  const fixed = new Map(ASSET_DESTINATIONS.map(name => [assetQueryKey(assetDestinationQuery(scope, name)), name]));
+  const fixed = new Map(ASSET_DESTINATIONS.map((name) => [assetQueryKey(assetDestinationQuery(scope, name)), name]));
   let executionKey: string | undefined;
   let seed: AbortController | undefined;
   let seeded = false;
@@ -35,8 +41,10 @@ export function createAssetCatalog(scope: Scope, client: AssetClient, executionC
   let subscribers = 0;
   let visible = true;
   function available() {
-    return (typeof document === "undefined" || !document.hidden) &&
-      (typeof navigator === "undefined" || navigator.onLine !== false);
+    return (
+      (typeof document === "undefined" || !document.hidden) &&
+      (typeof navigator === "undefined" || navigator.onLine !== false)
+    );
   }
 
   function stopSeed() {
@@ -48,32 +56,39 @@ export function createAssetCatalog(scope: Scope, client: AssetClient, executionC
   function restart() {
     stopSeed();
     seeded = false;
-    for (const { store } of [...entries.values()]) { store.pause(); store.reset(); }
+    for (const { store } of [...entries.values()]) {
+      store.pause();
+      store.reset();
+    }
     if (subscribers && visible) {
       for (const [key, entry] of entries) if (entry.readers) entry.store.activate(fixed.has(key));
       startSeed();
     }
   }
   // A replacement fork invalidates even inactive queries. Never blend old pages into a new execution.
-  const scoped: AssetClient = { async read(request, signal) {
-    const claimed = "scope" in request ? request.scope : request.query.scope;
-    if (scope.deploymentId !== claimed.deploymentId || scope.chainId !== claimed.chainId) return err({ code: "UNSUPPORTED_DEPLOYMENT" });
-    const result = await client.read(request, signal);
-    if (signal.aborted) return err({ code: "CANCELLED" });
-    if (result.kind === "error") return result;
-    const execution = responseExecution(result.value);
-    if (execution) {
-      if ((execution.kind === "fork" ? execution.chainId : scope.chainId) !== executionChainId) return err({ code: "UNSUPPORTED_DEPLOYMENT" });
-      const key = JSON.stringify(execution);
-      if (executionKey && key !== executionKey) {
+  const scoped: AssetClient = {
+    async read(request, signal) {
+      const claimed = "scope" in request ? request.scope : request.query.scope;
+      if (scope.deploymentId !== claimed.deploymentId || scope.chainId !== claimed.chainId)
+        return err({ code: "UNSUPPORTED_DEPLOYMENT" });
+      const result = await client.read(request, signal);
+      if (signal.aborted) return err({ code: "CANCELLED" });
+      if (result.kind === "error") return result;
+      const execution = responseExecution(result.value);
+      if (execution) {
+        if ((execution.kind === "fork" ? execution.chainId : scope.chainId) !== executionChainId)
+          return err({ code: "UNSUPPORTED_DEPLOYMENT" });
+        const key = JSON.stringify(execution);
+        if (executionKey && key !== executionKey) {
+          executionKey = key;
+          restart();
+          return err({ code: "CANCELLED" });
+        }
         executionKey = key;
-        restart();
-        return err({ code: "CANCELLED" });
       }
-      executionKey = key;
-    }
-    return result;
-  } };
+      return result;
+    },
+  };
 
   function entryFor(query: AssetLoadQuery): Entry {
     const key = assetQueryKey(query);
@@ -94,7 +109,14 @@ export function createAssetCatalog(scope: Scope, client: AssetClient, executionC
     seeded = true;
     if (error) for (const key of fixed.keys()) entries.get(key)?.store.seedFailed(error);
   }
-  async function hydrate(input: SeedRequest, controller: AbortController, remaining: number) {
+  function hydrate(input: SeedRequest, controller: AbortController, remaining: number) {
+    readSeed(input, controller, remaining).catch((error: unknown) => {
+      // The client answers an expected failure with a result; a throw here is a defect. Surface it, don't hang.
+      logger.error("assets.seed.defect", { kind: input.kind, error });
+      if (!controller.signal.aborted) finish({ code: "INVALID_CONTRACT" });
+    });
+  }
+  async function readSeed(input: SeedRequest, controller: AbortController, remaining: number) {
     const result = await scoped.read(input, controller.signal);
     if (controller.signal.aborted) return;
     if (result.kind === "error") return finish(result.error);
@@ -110,17 +132,20 @@ export function createAssetCatalog(scope: Scope, client: AssetClient, executionC
     const { token, retryAfterMs, expiresAtMs } = response.hydration.value;
     if (!remaining || expiresAtMs <= Date.now() + retryAfterMs) return finish({ code: "STALE_CURSOR" });
     const retry = () => {
-      if (!visible) { resumeHydration = retry; return; }
+      if (!visible) {
+        resumeHydration = retry;
+        return;
+      }
       resumeHydration = undefined;
       if (expiresAtMs <= Date.now()) return finish({ code: "STALE_CURSOR" });
-      void hydrate({ version: 2, kind: "hydrate", scope, token }, controller, remaining - 1);
+      hydrate({ version: 2, kind: "hydrate", scope, token }, controller, remaining - 1);
     };
     hydration = setTimeout(retry, retryAfterMs);
   }
   function startSeed() {
     if (seed || seeded || !visible || !subscribers) return;
     seed = new AbortController();
-    void hydrate({ version: 2, kind: "bootstrap", scope }, seed, MAX_HYDRATION_ATTEMPTS);
+    hydrate({ version: 2, kind: "bootstrap", scope }, seed, MAX_HYDRATION_ATTEMPTS);
   }
   function schedule() {
     clearTimeout(poll);
@@ -191,7 +216,8 @@ export function createAssetCatalog(scope: Scope, client: AssetClient, executionC
     };
   }
   return {
-    subscribe, getSnapshot: (query: AssetLoadQuery) => entryFor(query).store.getSnapshot(),
+    subscribe,
+    getSnapshot: (query: AssetLoadQuery) => entryFor(query).store.getSnapshot(),
     launch(share: string, state: "verified" | "reorged") {
       for (const name of ["discover", "fusion", "all"] as const) {
         const entry = entryFor(assetDestinationQuery(scope, name));
@@ -206,7 +232,8 @@ export function createAssetCatalog(scope: Scope, client: AssetClient, executionC
         }
       }
     },
-    check: tick, client: scoped,
+    check: tick,
+    client: scoped,
   };
 }
 export type AssetCatalog = ReturnType<typeof createAssetCatalog>;

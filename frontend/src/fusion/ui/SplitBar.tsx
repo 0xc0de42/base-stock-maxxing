@@ -1,10 +1,6 @@
 "use client";
 
-export function SplitBar({
-  parts,
-}: {
-  parts: Array<{ bps: number; className: string }>;
-}) {
+export function SplitBar({ parts }: { parts: Array<{ bps: number; className: string }> }) {
   return (
     <div
       aria-hidden="true"
@@ -14,11 +10,7 @@ export function SplitBar({
       {parts
         .filter((part) => part.bps > 0)
         .map((part, i) => (
-          <div
-            key={i}
-            className={part.className}
-            style={{ width: `${part.bps / 100}%` }}
-          />
+          <div key={i} className={part.className} style={{ width: `${part.bps / 100}%` }} />
         ))}
     </div>
   );

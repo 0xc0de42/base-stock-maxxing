@@ -37,17 +37,9 @@ export interface QuickBuyPort {
   lastFill?: { token: Address; block: number };
 }
 export interface FusionRuntime {
-  launchpads?: {
-    selected: import("./live/types").Venue;
-    options: Array<{ venue: import("./live/types").Venue; label: string; available: boolean; reason?: string }>;
-    select(venue: import("./live/types").Venue): void;
-  };
-  resolveMarket?(market: import("./live/types").LiveMarket, snapshot: import("./live/types").LiveSnapshot):
-    { backend: import("./live/backend").LiveBackend; snapshot: import("./live/types").LiveSnapshot } | undefined;
   quickBuy?: QuickBuyPort;
   backend: Backend;
-  liveBackend?: import("./live/backend").LiveBackend;
-  indexClient?: import("./index/client").IndexClient;
+  indexClient: import("./index/client").IndexClient;
   /** Earlier portfolios retain their original settlement client. Launches use indexClient. */
   previousIndexClient?: import("./index/client").IndexClient;
   previousVaultClients?: readonly import("./index/client").IndexClient[];
@@ -64,4 +56,3 @@ export interface FusionRuntime {
     info(message: string): void;
   };
 }
-

@@ -292,24 +292,17 @@ test("mixed Clanker deployment pages retain admitted rows and the upstream conti
   }
 });
 
-test("USD supply valuation survives provider, handler, client and legacy minimum-cap filtering", async () => {
+test("USD supply valuation survives the provider and the handler", async () => {
   const now = Date.parse("2026-01-01T01:00:00Z");
-  const { createCatalogClient } = await import("../../../frontend/src/fusion/catalog/snapshot-client.ts");
-  const { catalogRowToAsset } = await import("../../../frontend/src/fusion/catalog/projection.ts");
-  const { pickerRows } = await import("../../../frontend/src/fusion/catalog/selection.ts");
-  const query = { search: "", sources: ["clanker"] as CatalogSource[], sort: "provider-ranking" as const, pageSize: 20, cursor: none<string>() };
   for (const value of [0, 5_000_000, null]) {
     const provider = createProviderReader(backendSettings(), silentLogger, async () => Response.json({ data: [{ ...launch, related: { market: { ...launch.related.market, marketCap: value } } }], cursor: null }), () => now);
     const handler = createCatalogHandler(createCatalogService(provider, () => now));
-    const client = createCatalogClient(async (input, init) => handler(new Request(new URL(String(input), "http://localhost"), init)));
-    const result = await client.read(query, new AbortController().signal);
-    assert.equal(result.kind, "ok");
-    if (result.kind !== "ok") continue;
-    const row = result.value.page.rows[0]; assert.ok(row);
-    assert.equal(row.supplyValueUsd.status, value === null ? "unavailable" : "available");
-    const asset = catalogRowToAsset(row);
-    assert.equal(asset.catalogMetrics?.supplyValueUsd, value ?? undefined);
-    assert.equal(pickerRows("clanker", [asset], [], [], "", { groups: [], minCap: 1_000_000, gainers: false, eligibleOnly: false }, now).length, value === 5_000_000 ? 1 : 0);
+    const response = await handler(new Request("http://localhost/api/v1/assets?sources=clanker"));
+    const result = decodeCatalogResponse({ status: response.status, body: await response.json() });
+    if (result.kind !== "ok" || result.value.status !== 200) return assert.fail("The handler must answer with a page");
+    const valuation = result.value.body.page.rows[0]?.supplyValueUsd; assert.ok(valuation);
+    assert.equal(valuation.status, value === null ? "unavailable" : "available");
+    if (valuation.status === "available") assert.equal(valuation.value.amount, value);
   }
   const malformed = decodeCandidate("clanker", { ...launch, related: { market: { marketCap: "100" } } }, now);
   assert.equal(malformed.kind, "error");
@@ -317,10 +310,7 @@ test("USD supply valuation survives provider, handler, client and legacy minimum
     factory_address: "0xE85A59c628F7d27878ACeB4bf3b35733630083a9", type: "clanker_v4",
     related: { market: { marketCap: 123, marketDataUpdatedAt: "2026-01-01T00:00:00Z" } } }, now);
   assert.equal(clanker.kind, "ok");
-  if (clanker.kind === "ok") {
-    assert.equal(clanker.value.row.supplyValueUsd.status, "stale");
-    assert.equal(catalogRowToAsset(clanker.value.row).catalogMetrics, undefined);
-  }
+  if (clanker.kind === "ok") assert.equal(clanker.value.row.supplyValueUsd.status, "stale");
 });
 
 test("live Clanker fields retain creator, launch and all provider windows without inventing complete history", async () => {
@@ -341,13 +331,8 @@ test("live Clanker fields retain creator, launch and all provider windows withou
     { windowHours: 12, amount: 12, unit: "percentage-points", coverage: "partial" },
     { windowHours: 24, amount: 24, unit: "percentage-points", coverage: "partial" },
   ]);
-  const { catalogRowToAsset } = await import("../../../frontend/src/fusion/catalog/projection.ts");
-  const projected = catalogRowToAsset(row);
-  assert.equal(projected.trending?.creator, launch.contract_address);
-  assert.equal(projected.trending?.createdAt, "2026-12-10T10:00:00.000Z");
-  assert.equal(projected.change, undefined, "Partial provider claims cannot become fixed-day returns");
-  assert.equal(projected.trending?.changes, undefined);
-  assert.deepEqual(projected.catalogRow.reportedChanges, row.reportedChanges);
+  assert(row.change.status === "available");
+  assert.notEqual(row.change.value.interval.coverage, "complete", "Partial provider claims cannot become fixed-day returns");
   const missingTime = decodeCandidate("clanker", { ...payload, admin: null, deployed_at: null,
     related: { market: { priceChangePercent1h: 0 } } }, fetched);
   if (missingTime.kind !== "ok") return assert.fail("Missing metadata should remain absent");

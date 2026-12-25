@@ -4,7 +4,7 @@ Run commands from the repository root unless stated otherwise.
 
 The application reads `FUSION_DEPLOYMENT_FILE`, defaulting to `frontend/config/deployment.json`. The **deposit-driven index** model (`issuanceModel: "deposit"`) buys basket backing with USDC and mints all initial shares to the funding wallet. Later deposits mint proportional shares; redemptions burn them. There is no fixed supply, reserve purchase or separate creator buy. Shares are ordinary ERC-20 tokens; native Clanker tax/reward settings and automatic DEX liquidity are not part of this model.
 
-Native Clanker, deposit-index and Clanker Vault deployments share the market list, asset picker and launch wizard.
+Deposit-index and Clanker Vault deployments share the market list, asset picker and launch wizard. The app refuses a native Clanker deployment with a message in the log: it can no longer be opened there. Its contracts, deployment scripts and backend registry reads remain.
 
 For a new isolated fork deployment, from `contracts/` run:
 
@@ -12,49 +12,13 @@ For a new isolated fork deployment, from `contracts/` run:
 RPC_URL=http://127.0.0.1:21886 node --import ../scripts/register.mjs ../scripts/contracts/deploy-index-local.cts --manifest /absolute/path/to/index-deployment.json
 ```
 
-For an existing native application, copy the confirmed index manifest to `frontend/config/index-deployment.json` in the running frontend. Keep its native `deployment.json` unchanged. The app defaults new creation to deposit-index shares and discovers both models; manifests must use the same chain and USDC. Set `RPC_URL` to the fork where both deployments exist and restart. For an index-only application, `npm run import:index-deployment -- /absolute/path/to/index-deployment.json --replace` selects the standalone model. See [deposit-index architecture](architecture/DEPOSIT-INDEX.md) for accounting and integration boundaries. Full redemption permanently closes a portfolio; donations outside its deposit methods are excluded from backing accounting.
+`npm run import:index-deployment -- /absolute/path/to/index-deployment.json --replace` selects it for the app. Set `RPC_URL` to the fork where it exists and restart. See [deposit-index architecture](architecture/DEPOSIT-INDEX.md) for accounting and integration boundaries. Full redemption permanently closes a portfolio; donations outside its deposit methods are excluded from backing accounting.
 
-Native Fusion deployment and launch support Clanker only. See the
+Fusion deployments support Clanker only. See the
 [deployment policy](architecture/clanker-only-launches.md). The
 [indexed local vault](architecture/CLANKER-VAULT-DEMO.md#indexed-local-deployment)
 uses `--indexed-markets` on a funded Base Anvil fork and preserves earlier
 registries through `--previous-manifest`.
-
-### Run the Clanker fork suite
-
-Use a fresh QA checkout and the pinned fork described below. Set
-`RPC_URL` to its loopback origin.
-
-```bash
-node --import ./scripts/register.mjs scripts/contracts/deploy-local.cts --venue clanker --typed-routes --manifest /tmp/qa-clanker.json
-npm run import:deployment -- /tmp/qa-clanker.json
-```
-
-Set the QA frontend’s `RPC_URL` to the same fork, start it and export its loopback origin as `FRONTEND_URL`. Fund creator account 2 and buyer account 3 with USDC using the funding instructions below. Run `node --import ./scripts/register.mjs tests/fork/seed-fork.mts /tmp/qa-markets.json` and export `CLANKER_TEST_MARKET_TOKEN` from `clanker.token` in the new file. Use a separate local node with another chain ID for `ALTERNATE_WALLET_RPC_URL`.
-
-Registered-row Quick Buy cases verify vault issuance and refunds. Reward, liquidity and history fixtures use explicit secondary pool trades. If a legacy seed has insufficient issuance inventory, set `QA_PREPARE_ISSUANCE_INVENTORY=1`: the runner performs a normal 90% creator in-kind redemption only inside each affected case’s snapshot, records its receipts, and restores afterward. This fixture does not establish 100% initial creator ownership. `QA_CASE_TIMEOUT_MS` bounds each case (default ten minutes).
-
-Use an isolated Anvil cache or `--no-storage-caching` when switching upstreams, especially when a previous fork used another local Anvil as its upstream. Before reusing an exported state, verify known token code and decimals against the pinned archive; a successful startup alone does not establish complete historical state.
-
-```bash
-npm run qa:fork -- W1 T1 M1
-npm run qa:fork -- MX1
-npm run qa:fork -- ALL
-```
-
-For M3, point `FRONTEND_URL` and `RPC_URL` at a disposable copy of
-the seeded head in a separate shell and run
-
-```bash
-node --import ./scripts/register.mjs tests/fork/seed-fork.mts /tmp/qa-history.json /tmp/qa-markets.json
-```
-
-The script creates a second pool, advances the local clock by 24 hours and
-one second, trades the original pool and verifies both windows. In the
-original shell, export `M3_FRONTEND_URL` and `M3_LOCAL_BASE_RPC_URL` for the
-copy. Use the history file's `clanker.token` for `CLANKER_TEST_EMPTY_MARKET`
-and `clanker.tradedToken` for `CLANKER_TEST_TRADED_MARKET`. The runner restores
-its snapshot after each case. `ALL` runs all 28 native and five mixed cases. See the [scenario matrix](testing/FORK-SCENARIOS.md).
 
 ### Local Base fork
 
@@ -82,8 +46,9 @@ anvil --silent --mnemonic-random --host 127.0.0.1 --port 8545 --chain-id 31337 \
 
 Deploy the six packaged infrastructure contracts and USDT router from a second terminal. The script checks the
 local chain, the pinned Base hash, native Clanker V5 wiring, and the deployed
-Fusion contracts before writing `frontend/config/deployment.json`. The new
-manifest records receipt hashes and block hashes.
+Fusion contracts before writing `frontend/config/deployment.json`. This native
+manifest is for contract work and the backend's registry reads. For the app,
+replace it with an index deployment as described above. The new manifest records receipt hashes and block hashes.
 
 ```bash
 node --import ./scripts/register.mjs scripts/contracts/deploy-local.cts
@@ -164,24 +129,7 @@ helper with token `0xfde4C96c8593536E31F229EA8f37b2ADa2699bb2` and fork holder
 
 ### Populated fork demo
 
-Run `npm run demo:populate` to preview the portfolio sequence. The [population scenario and bot instructions](../docs/testing/FORK-SCENARIOS.md#populated-venue-demo) cover funding, historical seeding, one-minute live launches and restart. The [fork case runner](../docs/testing/FORK-SCENARIOS.md#replaying-the-fork-cases) exercises the wallet, trading, vault, treasury and recovery paths on separate fixtures.
-
-### Quick Buy for legacy native deployments
-
-The discovery list buys the selected token with a preset USDC amount. Quick Buy
-quotes the registered Uniswap pool before requesting any necessary USDC approval,
-then simulates the swap before asking the wallet to submit it. Each submitted approval or swap gets its own
-dismissible alert with a copyable transaction hash.
-
-New Clanker deployments include `FusionQuickBuyRouter`. To add it to an existing
-local fork, configure the fork RPC and run
-
-```bash
-node --import ./scripts/register.mjs scripts/contracts/deploy-local.cts --add-quick-buy-router --manifest /path/to/deployment.json
-```
-
-Point the frontend at the updated manifest. The frontend checks the deployed router
-bytecode before requesting a signature.
+Run `npm run demo:populate` to preview the portfolio sequence. The [population guide](../docs/testing/FORK-SCENARIOS.md) covers funding, historical seeding, live launches and restart.
 
 ### Validation
 
@@ -189,20 +137,22 @@ bytecode before requesting a signature.
 npm run validate
 ```
 
-This compiles/tests the contracts, checks deployment sizes, checks TypeScript and frontend unit/integration tests, runs local common/native chain integrations, and builds the production frontend. No script in this validation command sends public-chain transactions.
+This compiles/tests the contracts, checks deployment sizes, checks TypeScript, runs the unit tests and the index journal on a local chain, and builds the production frontend. No script in this validation command sends public-chain transactions.
 
 ## What is included
 
 | Directory | Contents |
 | --- | --- |
 | `contracts/` | Independent Solidity implementation, Clanker adapter and factory, shared vault accounting, inventory custody, V4 executor, V3 treasury guard, tests and ABI/bytecode exports. |
-| `frontend/` | Live Next.js app, wallet integration, common Fusion adapter, venue-specific launch, reward and asset integrations, server RPC and metadata routes. |
+| `frontend/` | Live Next.js app, wallet integration, index client, asset integrations, and server RPC and identity routes. |
 | `scripts/` | Repository entrypoints, demo lifecycle, deployment and contract tooling. |
 | `tests/` | Unit, browser, integration and fork tests; historical investigations are archived. |
 
-The live frontend supports market discovery, wallet holdings/favorites, in-kind and settlement issuance/redemption, pool trades, creator revenue, treasury accumulation/retirement, holder rewards, basket creation, native asset search and spot valuation. It uses actual token decimals and real static-call previews. Approvals and final submission are separate wallet actions.
+The live frontend supports market discovery, wallet holdings/favorites, USDC deposits and redemptions, in-kind redemption, Quick Buy, basket creation, asset search and valuation. It uses actual token decimals and real static-call previews. Approvals and final submission are separate wallet actions.
 
 ## Configure Base
+
+These steps deploy the native contracts. The app doesn't open a native deployment.
 
 1. Edit `contracts/config/deploy.example.json` with the deployment account, fixed supply, settlement asset and required native configuration. Review `contracts/docs/PARITY.md` and the native guide first.
 2. From `contracts/`, set `BASE_RPC_URL` and run the read-only infrastructure planner:
@@ -221,7 +171,7 @@ npm run import:deployment -- /absolute/path/to/confirmed-deployment.json
 cp .env.example .env
 ```
 
-4. Set the read-only `BASE_RPC_URL` in root `.env`. Optional `PINATA_JWT` enables wallet-authorized metadata JSON publication. Restart the frontend. Use `npm run build` and `npm start` for a production Node server.
+4. Set the read-only `BASE_RPC_URL` in root `.env`. Restart the frontend. Use `npm run build` and `npm start` for a production Node server.
 
 Import the confirmed Clanker deployment into the native bundle. The importer derives the discovery start block from deployment receipts. The app verifies on-chain wiring. No private key goes in the frontend; users sign through their injected wallet. No actual deployment addresses or secrets are shipped.
 
@@ -240,7 +190,7 @@ No public-chain deployment or funding transaction was performed. Validation uses
 - [Frontend setup and interface](../frontend/README.md)
 - [Backend and tooling boundaries](../backend/README.md)
 - [Integration architecture and extension points](../frontend/docs/LIVE-INTEGRATION.md)
-- [Clanker frontend/native details](../frontend/docs/CLANKER-INTEGRATION.md)
+- [Clanker contract details](../contracts/docs/CLANKER.md)
 - [Contract feature parity](../contracts/docs/PARITY.md)
 - [Contract accounting and architecture](../contracts/docs/ARCHITECTURE.md)
 - [Contract source references](../contracts/docs/SOURCES.md)

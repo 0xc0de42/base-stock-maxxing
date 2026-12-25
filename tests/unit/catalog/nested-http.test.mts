@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { createCatalogServer } from "../../../backend/src/http/server.ts";
 import { proxyNested } from "../../../frontend/src/fusion/catalog/nested-proxy.ts";
 import { backendSettings, basePin } from "../../helpers/backend-settings.mts";
+import { localSettings } from "../../helpers/frontend-settings.mts";
 import { silentLogger } from "../../helpers/log.mts";
 
 const headers = { "content-type": "application/json" };
@@ -35,15 +36,15 @@ test("nested proxy rejects mismatched pages and sends no browser credentials", a
   const page = { request, execution: { kind: "source-chain" }, block: { number: "1", hash: "0x" + "01".repeat(32) },
     selected: [], total: 0, rows: [], platformTvlUsdc: "0", coverage: "complete" };
   let sent: RequestInit | undefined;
-  const good = await proxyNested(make(), "catalog", async (_, init) => { sent = init; return Response.json(page); });
+  const good = await proxyNested(make(), "catalog", async (_, init) => { sent = init; return Response.json(page); }, localSettings);
   assert.equal(good.status, 200);
   assert.equal(good.headers.get("cache-control"), "no-store");
   assert.equal(sent?.credentials, "omit");
   assert.equal(new Headers(sent?.headers).has("authorization"), false);
   const stale = await proxyNested(make(), "catalog", async () =>
-    Response.json({ ...page, request: { ...request, draftKey: "another draft" } }));
+    Response.json({ ...page, request: { ...request, draftKey: "another draft" } }), localSettings);
   assert.equal(stale.status, 503);
-  const expired = await proxyNested(make(), "catalog", async () => new Response(null, { status: 409 }));
+  const expired = await proxyNested(make(), "catalog", async () => new Response(null, { status: 409 }), localSettings);
   assert.equal(expired.status, 409);
   assert.equal((await proxyNested(make(), "simulate")).status, 400);
   assert.equal((await proxyNested(make(), "arbitrary")).status, 404);

@@ -5,10 +5,12 @@ import { createRequire } from "node:module";
 import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { ok } from "@fusion/catalog-contracts";
+import { localEnvironment, localSettings, settingsFrom, splitEnvironment } from "../../helpers/frontend-settings.mts";
 const compiled = buildSync({
   stdin: {
     contents:
-      'export * from "./src/fusion/index/server/identityStore"; export * from "./src/fusion/index/identity"; export { POST } from "./app/api/identity/route";',
+      'export * from "./src/fusion/index/server/identityStore"; export * from "./src/fusion/index/identity"; export * from "./src/fusion/index/server/identityUpload"; export * from "./src/fusion/index/server/identityRead";',
     resolveDir: new URL("../../../frontend/", import.meta.url).pathname,
   },
   bundle: true,
@@ -21,7 +23,8 @@ const mod = {
   exports:
     {} as typeof import("../../../frontend/src/fusion/index/server/identityStore.ts") &
       typeof import("../../../frontend/src/fusion/index/identity.ts") &
-      typeof import("../../../frontend/app/api/identity/route.ts"),
+      typeof import("../../../frontend/src/fusion/index/server/identityUpload.ts") &
+      typeof import("../../../frontend/src/fusion/index/server/identityRead.ts"),
 };
 new Function("require", "module", "exports", compiled.outputFiles[0].text)(
   createRequire(import.meta.url),
@@ -42,11 +45,12 @@ test("large uploaded identity round trips without losing image or description; s
       image: "data:image/png;base64," + "AAAA".repeat(10000),
       links: { twitter: "https://x.com/example" },
     };
-    const hash = await storeIdentity(identity);
+    const hash = await storeIdentity(identity, directory);
     assert.match(hash, /^[a-f0-9]{64}$/);
-    assert.equal(await storeIdentity(identity), hash);
-    assert.deepEqual(JSON.parse(await readIdentity(hash)), identity);
-    await assert.rejects(readIdentity("../../anything"));
+    assert.equal(await storeIdentity(identity, directory), hash);
+    assert.deepEqual(JSON.parse(await readIdentity(hash, directory)), identity);
+    await assert.rejects(readIdentity("../../anything", directory), /Invalid metadata identifier/);
+    await assert.rejects(storeIdentity(identity, "relative"), /Invalid identity directory/);
     assert.throws(() =>
       serializeIdentity({ ...identity, image: "javascript:alert(1)" }),
     );
@@ -75,15 +79,11 @@ test("HTTP metadata URIs are limited to the fork and content-addressed metadata 
 test("identity uploads issue the canonical origin across browser host aliases and reject invalid configuration", async () => {
   const cwd = process.cwd();
   const directory = await mkdtemp(path.join(os.tmpdir(), "identity-origin-test-"));
-  const previousOrigin = process.env.FUSION_IDENTITY_ORIGIN;
-  const previousDeployment = process.env.FUSION_DEPLOYMENT_FILE;
-  const previousPublicOrigin = process.env.PUBLIC_APP_ORIGIN;
+  const { createIdentityUpload } = mod.exports;
   try {
     process.chdir(directory);
-    process.env.PUBLIC_APP_ORIGIN="http://localhost:13000";
     await mkdir("config");
     const deployment = path.join(directory, "config/deployment.json");
-    process.env.FUSION_DEPLOYMENT_FILE = deployment;
     await writeFile(deployment, JSON.stringify({
       schemaVersion: 1, issuanceModel: "deposit", executionVersion: 2, chainId: 31337,
       settlementToken: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", deploymentBlock: 123,
@@ -93,8 +93,12 @@ test("identity uploads issue the canonical origin across browser host aliases an
       method: "POST", headers: { "content-type": "application/json", host: "localhost:13000", origin },
       body: JSON.stringify({ name: "Basket", symbol: "BSK", description: "Local image", image: "data:image/png;base64,AAAA" }),
     });
-    process.env.FUSION_IDENTITY_ORIGIN = "http://127.0.0.1:13000/";
-    const canonical = await mod.exports.POST(request());
+    const loaded = localSettings();
+    assert(loaded.kind === "ok" && loaded.value.APP_ENV === undefined);
+    // The loader accepts one spelling of one origin, so these go to the handler as they are.
+    const upload = createIdentityUpload(() => ok({ ...loaded.value, FUSION_DEPLOYMENT_FILE: deployment,
+      FUSION_IDENTITY_DIRECTORY: path.join(directory, "identities"), PUBLIC_APP_ORIGIN: "http://localhost:13000", FUSION_IDENTITY_ORIGIN: "http://127.0.0.1:13000/" }));
+    const canonical = await upload(request());
     assert.equal(canonical.status, 200);
     const responseBody: unknown = await canonical.json();
     assert(responseBody && typeof responseBody === "object" && "uri" in responseBody);
@@ -112,20 +116,83 @@ test("identity uploads issue the canonical origin across browser host aliases an
       uri.replace("127.0.0.1", "user@127.0.0.1"), uri.replace("127.0.0.1", "localhost.example"),
       uri.replace("/api/", "/other/../api/")])
       assert.equal(validStoredIdentity(invalid, local, 31337), false);
-    assert.equal((await mod.exports.POST(request("http://other.example"))).status, 400);
-    delete process.env.FUSION_IDENTITY_ORIGIN;
-    assert.equal((await mod.exports.POST(request())).status,500);
+    assert.equal((await upload(request("http://other.example"))).status, 400);
+    const configured = (FUSION_IDENTITY_ORIGIN: string | undefined) => createIdentityUpload(
+      settingsFrom({ ...localEnvironment, FUSION_DEPLOYMENT_FILE: deployment, FUSION_IDENTITY_ORIGIN }));
+    assert.equal((await configured(undefined)(request())).status,500);
     for (const invalid of ["", "invalid", "ftp://localhost", "http://user:pass@localhost", "http://localhost/path", "http://localhost/?x=1", "http://localhost/#x"]) {
-      process.env.FUSION_IDENTITY_ORIGIN = invalid;
-      const response = await mod.exports.POST(request());
+      const response = await configured(invalid)(request());
       assert.equal(response.status, 500, invalid);
       assert.equal((await response.json()).code, "INVALID_IDENTITY_ORIGIN");
     }
   } finally {
-    for (const [key, value] of [["FUSION_IDENTITY_ORIGIN", previousOrigin], ["FUSION_DEPLOYMENT_FILE", previousDeployment], ["PUBLIC_APP_ORIGIN", previousPublicOrigin]] as const) {
-      if (value === undefined) delete process.env[key]; else process.env[key] = value;
-    }
     process.chdir(cwd);
     await rm(directory, { recursive: true, force: true });
   }
+});
+
+test("an identity upload with refused settings, or without a reachable gateway, is unavailable and stores nothing", async t => {
+  const sent: string[] = [];
+  t.mock.method(globalThis, "fetch", async (url: URL) => {
+    sent.push(url.href);
+    return new Response(null, { status: 502 });
+  });
+  const request = () => new Request("http://127.0.0.1:34177/api/identity", {
+    method: "POST", headers: { "content-type": "application/json", origin: "http://127.0.0.1:34177" }, body: "{}",
+  });
+  for (const env of [{ ...localEnvironment, RPC_MAX_IN_FLIGHT: "0" }, splitEnvironment]) {
+    const response = await mod.exports.createIdentityUpload(settingsFrom(env))(request());
+    assert.equal(response.status, 503);
+    assert.deepEqual(await response.json(), { code: "IDENTITY_UNAVAILABLE" });
+  }
+  assert.deepEqual(sent, ["http://gateway:8080/api/v1/runtime"]);
+});
+
+test("the local app serves a stored identity from the folder in its settings", async t => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "identity-read-test-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const identity = { name: "Basket", symbol: "BSK", description: "Local" };
+  const stored = await storeIdentity(identity, directory);
+  const read = mod.exports.createIdentityRead(settingsFrom({ ...localEnvironment, FUSION_IDENTITY_DIRECTORY: directory }));
+  const get = (hash: string) =>
+    read(new Request("http://127.0.0.1:3000/api/identity/" + hash), { params: Promise.resolve({ hash }) });
+  const found = await get(stored);
+  assert.equal(found.status, 200);
+  assert.deepEqual(await found.json(), identity);
+  assert.equal(found.headers.get("content-type"), "application/json");
+  assert.equal(found.headers.get("x-content-type-options"), "nosniff");
+  assert.equal(found.headers.get("cache-control"), "public, max-age=31536000, immutable");
+  for (const hash of ["a".repeat(64), "../../anything"]) {
+    const missing = await get(hash);
+    assert.equal(missing.status, 404);
+    assert.equal(await missing.text(), "Metadata not found");
+  }
+});
+
+test("a split deployment reads an identity from the gateway, and refused settings read nothing", async t => {
+  const sent: string[] = [];
+  let reply = () => new Response('{"name":"Basket"}');
+  t.mock.method(globalThis, "fetch", async (url: URL) => {
+    sent.push(url.href);
+    return reply();
+  });
+  const get = (env: unknown, hash: string) =>
+    mod.exports.createIdentityRead(settingsFrom(env))(
+      new Request("http://127.0.0.1:34177/api/identity/" + hash), { params: Promise.resolve({ hash }) });
+  const hash = "a".repeat(64);
+  const found = await get(splitEnvironment, hash);
+  assert.equal(found.status, 200);
+  assert.equal(await found.text(), '{"name":"Basket"}');
+  assert.equal(found.headers.get("content-type"), "application/json");
+  assert.equal(found.headers.get("cache-control"), null);
+  reply = () => new Response("private detail", { status: 502 });
+  const failed = await get(splitEnvironment, hash);
+  assert.equal(failed.status, 502);
+  assert.equal(await failed.text(), "");
+  reply = () => { throw new Error("offline"); };
+  assert.equal((await get(splitEnvironment, hash)).status, 503);
+  assert.deepEqual(sent, Array(3).fill("http://gateway:8080/api/v1/identity/" + hash));
+  assert.equal((await get(splitEnvironment, "../runtime")).status, 404);
+  assert.equal((await get({ ...localEnvironment, RPC_MAX_IN_FLIGHT: "0" }, hash)).status, 503);
+  assert.equal(sent.length, 3);
 });

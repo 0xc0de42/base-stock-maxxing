@@ -352,7 +352,7 @@ For a local deployment use the [fork runtime guide](docs/architecture/FORK-RUNTI
 | `npm run test:unit` | Catalog, frontend, demo and tooling suites |
 | `npm --prefix contracts run validate` | Solidity compilation, exports, tests and contract size limits |
 | `npm run validate` | Broader validation including local chain integration and build |
-| `npm run qa:fork -- --help` | Available opt-in fork scenarios |
+| `npm run demo:v6 -- accept --project <name>` | V6 browser and operator acceptance on a [disposable fork](docs/architecture/V6-BROWSER.md) |
 
 Install Chromium with `npx playwright install chromium` for browser checks.
 Keep generated receipts, screenshots and logs in the ignored `test-results/`

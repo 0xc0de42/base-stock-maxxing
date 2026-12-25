@@ -26,19 +26,32 @@ Set `BASE_RPC_URL` in root `.env` and restart. The server reads `frontend/config
 
 | Area | Implementation |
 | --- | --- |
-| Live views | `src/fusion/StandaloneApp.tsx`, `FusionView.tsx`, `live/OriginalLaunchReview.tsx` |
-| Wallet session and signing | `src/fusion/live/wallet.ts` |
-| Common Fusion operations | `src/fusion/live/backend.ts`, `types.ts`, `units.ts`, `confirmation.ts` |
-| Registry and raw reads | `src/fusion/live/discovery.ts`, `useLiveSnapshot.ts` |
-| Native launch/reward/route adapter | `src/fusion/live/venues/` |
-| Active pool spot valuation (V3 and V4) | `src/fusion/live/valuation.ts` |
-| Fixed deployment and read-only RPC | `app/api/config/`, `app/api/rpc/` |
-| Read-only native launch preparation | `app/api/clanker/prepare/` and `src/fusion/live/server/` |
+| Server settings, loaded once per process | `src/config/env.ts` |
+| Settings the browser may see | `src/config/publicEnv.ts` |
+| Fixed values, such as the chain ids, request timeouts, reply size limits, polling times and external addresses | `src/config/constants.ts` |
+| [HTTP client](../docs/architecture/SPLIT-RUNTIME.md#frontend-requests) with a time limit, a size limit and typed errors | `packages/http/src/client.ts` and `body.ts` |
+| Server routes: the same client for the backend service, and the JSON a browser sent | `src/fusion/catalog/service.ts`, `src/net/requestBody.ts` |
+| The provider for the page's chain reads through `/api/rpc` | `src/net/chainProvider.ts` |
+| [Structured logger](../docs/architecture/SPLIT-RUNTIME.md#frontend-logging) of the page and the server | `src/config/logger.ts` |
+| Server start: reports refused settings, and later each request that throws | `instrumentation.ts` with `src/config/startup.ts` |
+| Page start: reports the errors nobody catches | `instrumentation-client.ts` with `src/config/uncaught.ts` |
+| [Error boundaries](../docs/architecture/SPLIT-RUNTIME.md#when-part-of-the-page-fails) of the sections, the page and the document | `src/fusion/shell/ErrorBoundary.tsx`, `SectionBoundary.tsx`, `PageFailure.tsx`, `app/error.tsx`, `app/global-error.tsx` |
+| The deployment the page starts with, checked like on the server | `src/fusion/shell/appConfiguration.ts` with `parseIndexDeployment` from `packages/fusion-read` |
+| Browser storage for settings, favourites and drafts, which may be blocked or full | `src/fusion/shell/storage.ts` |
+| Saved quick buy and design settings, checked field by field | `src/fusion/shell/savedSettings.ts` with `discover/quickBuySettings.ts` and `design/savedDesign.ts` |
+| Live views | `src/fusion/StandaloneApp.tsx`, `shell/FusionView.tsx` |
+| Wallet session and signing | `src/fusion/live/wallet.ts`; `injectedWallet.ts` for the extension's events and first answers; `src/fusion/shell/walletAction.ts` for the wallet buttons of the shell, Discover and the launch review; `src/fusion/live/transactionAction.ts` for the buttons that launch, trade and quick-buy |
+| Reads, quotes and calls of an index portfolio | `src/fusion/index/client.ts`; `deployments.ts` finds the deployment that owns a portfolio |
+| Checks of what a person typed, each with a `Result` that carries a code and the message to show | `parseTokenAmount` in `src/fusion/live/units.ts`, `live/quickBuyTerms.ts`, `vaultFeeConfig` in `index/feePolicy.ts`, `parseSlippage` and `normalizePicks` in `index/client.ts` |
+| Transaction journal and recovery | `src/fusion/live/journal.ts`, `recovery.ts` |
+| Checks of a mined transaction against its review, each with a `Result` that carries a code from `receiptFailure.ts` and the message to show. A failed read rejects, so that it can be retried | `src/fusion/live/receiptChecks.ts`, `indexReceipt.ts`, `strategyReceipt.ts` |
+| Fixed deployment and read-only RPC | `app/api/config/` with `src/fusion/live/server/publicConfig.ts`, `app/api/rpc/` with `rpcProxy.ts` |
+| Local identity uploads and reads | `app/api/identity/` with `src/fusion/index/server/identityUpload.ts` and `identityRead.ts` |
+| Removed approval check | `app/api/local-approval-repair/` with `src/fusion/live/server/approvalRemoval.ts` |
 | Local vault route registration | `app/api/v1/assets/route-check/` and `src/fusion/index/routeCheck.ts` |
-| Native asset search | `app/api/v1/load/` and `src/fusion/assets/`; only the backend requests Clanker |
-| Optional signed IPFS metadata publication | `app/api/metadata/` |
+| Asset search | `app/api/v1/load/` and `src/fusion/assets/`; only the backend requests Clanker |
 
-The live UI never obtains transaction amounts from the demo model. Amounts remain `bigint` values in each token's actual decimals. Spot values are in the settlement asset, not automatically dollars. Native search results are candidates; adding one re-reads ERC20 metadata and verifies its route against chain state. Factory registration determines which portfolios appear in Fusion discovery.
+The live UI never obtains transaction amounts from the demo model. Amounts remain `bigint` values in each token's actual decimals. Spot values are in the settlement asset, not automatically dollars. Search results are candidates; adding one re-reads ERC20 metadata and verifies its route against chain state. Factory registration determines which portfolios appear in Fusion discovery.
 
 ## Browsing during a read outage
 
@@ -67,21 +80,19 @@ Plans are short-lived, retained in memory and checked against the current signer
 ## Available live features
 
 - Factory-discovered markets, token search, basket backing, wallet holdings and favorites.
-- In-kind issuance/redemption and settlement-token issuance/redemption.
-- Native-pool buys/sells with real executor simulation and positive slippage bounds.
-- Creator fee collection/forwarding, guarded basket accumulation and share retirement.
-- Native holder reward balances and account-bound claims.
-- Basket construction, native asset lookup, verified direct routes, configured multihop routes, creator/native economics, metadata, bounded launch approvals and full creation simulation.
+- USDC deposits, USDC redemption and in-kind redemption, with reviewed limits and a funded simulation.
+- Quick Buy from the list.
+- Basket construction, asset lookup, verified direct and multihop routes, bounded launch approvals and full creation simulation.
 - Current pool spot price and basket NAV from the official PoolManager storage layout, with unknown values retained when coverage is incomplete.
 - Browser-local activity and drafts scoped to the deployment and account.
 
 ## Configuration and operational boundaries
 
-`BASE_RPC_URL` and optional `PINATA_JWT` are server-only. Metadata upload accepts a wallet-signed, origin-bound, expiring authorization; an existing IPFS/HTTPS metadata URI also works. Only the metadata JSON is uploaded; image upload/storage is outside this package.
+RPC addresses are server-only.
 
 The RPC route allows reads and simulations only. Wallet writes go through the user's injected EIP-1193 provider. `RPC_READS_PER_MINUTE` defaults to 24,000 individual JSON-RPC calls per server process; it must match the upstream provider plan. Public discovery checks for revisions every ten seconds while visible. The backend refreshes active registrations every five seconds and prices at a separate interval, normally sixty seconds. Native preparation and search have their own bounded concurrency.
 
-Set `PUBLIC_APP_ORIGIN` to the exact public origin, such as `https://fusion.example.com`, if a reverse proxy rewrites the incoming Host header. Origin checks and signed metadata authorizations use the same public origin. Without that setting, the server uses the request Host and forwarded HTTP/HTTPS protocol.
+Set `PUBLIC_APP_ORIGIN` to the exact public origin, such as `https://fusion.example.com`, if a reverse proxy rewrites the incoming Host header. Origin checks use the same public origin. Without that setting, the server uses the request Host and forwarded HTTP/HTTPS protocol.
 
 The complete factory registry is read for each snapshot. This implementation is suitable for integration and initial operation; a larger public deployment should add a shared indexed/cache-backed read service and pagination. The process-local quotas are not a distributed deployment's global rate limiter. API failures leave search/enrichment unavailable without inventing prices or routes.
 
@@ -93,19 +104,11 @@ From this directory:
 ```bash
 npm run typecheck
 npm test
-npm run test:integration
-npm run test:chain
-npm run test:native-chain
 npm run build
 ```
 
-The chain runners use only local test contracts, including explicit native fixtures. They do not establish production native launch access, liquidity or funding. The root `npm run validate` runs the contract suite, frontend checks and production build together.
+From the repository root, `npm run format:check:frontend` checks the formatting with Prettier and `frontend/.prettierrc.json`, and `npm run lint:frontend` checks the code with ESLint and `eslint.config.mjs`: handled promises, no non-null assertions and the rules of hooks.
 
-Optional live browser check, after the production build:
+From the repository root, `npm run test:index-chain` runs the transaction journal on a local test chain. The root `npm run validate` runs the contract suite, frontend checks and production build together.
 
-```bash
-npx playwright install chromium
-npm run test:browser:live
-```
-
-The runner starts its own local chain and frontend, uses public local test accounts, checks an actual bounded-approval-to-issuance flow, and restores the previous configuration afterwards. Unset `BASE_RPC_URL` when running this isolated test. Ports 8545 and 3097 must be free. An already installed browser can be used with `CHROMIUM_EXECUTABLE=/absolute/path/to/chromium`.
+From the repository root, `npx playwright install chromium` and then `npm run test:faults`, `test:loading`, `test:shell`, `test:recovery` or `test:discover-rpc` run the browser checks that need no running app.

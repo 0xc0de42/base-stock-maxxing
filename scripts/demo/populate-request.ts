@@ -12,7 +12,6 @@ export interface PopulateRun {
   history: number;
   /** Infinity keeps launching until the bot is stopped. */
   live: number;
-  uri: string;
   images: string | undefined;
   origin: URL;
   rpcUrl: URL;
@@ -23,7 +22,7 @@ export interface PopulateRun {
 }
 export type PopulateRequest =
   | { kind: "help" }
-  | { kind: "preview"; history: number; uri: string }
+  | { kind: "preview"; history: number }
   | PopulateRun;
 export interface PopulateRequestError { code: "INVALID_POPULATE_REQUEST"; detail: string }
 
@@ -49,7 +48,6 @@ function parse(argv: readonly string[]) {
       seed: { type: "boolean" },
       history: { type: "string" },
       "live-count": { type: "string" },
-      "metadata-uri": { type: "string" },
       images: { type: "string" },
       state: { type: "string" },
       batch: { type: "string" },
@@ -70,8 +68,7 @@ export function populateRequest(argv: readonly string[], env: Readonly<Record<st
   if (history.kind === "error") return history;
   const live = values["live-count"] === undefined ? ok(Infinity) : integer(values["live-count"], 0, 1_000_000);
   if (live.kind === "error") return live;
-  const uri = values["metadata-uri"] ?? "";
-  if (!values.run) return ok({ kind: "preview", history: history.value, uri });
+  if (!values.run) return ok({ kind: "preview", history: history.value });
   if (!values.state) return invalid("--run requires --state.");
   if (!env.FRONTEND_URL || !env.RPC_URL) return invalid("Missing demo URLs");
   if (values.seed && live.value !== 0) return invalid("Direct population seeds history only. Pass --live-count 0.");
@@ -80,7 +77,7 @@ export function populateRequest(argv: readonly string[], env: Readonly<Record<st
   const rpcUrl = loopback(env.RPC_URL);
   if (rpcUrl.kind === "error") return rpcUrl;
   const run = { kind: "run", workflow: values.seed ? "seed" : "e2e", state: resolve(values.state), history: history.value,
-    live: live.value, uri, images: values.images, rpcUrl: rpcUrl.value } as const;
+    live: live.value, images: values.images, rpcUrl: rpcUrl.value } as const;
   if (values.batch !== undefined) {
     // A release batch appends tagged launches to an existing fork through a validated app endpoint.
     const endpoint = batchEndpoint(env);

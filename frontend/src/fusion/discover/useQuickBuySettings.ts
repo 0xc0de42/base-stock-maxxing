@@ -1,31 +1,13 @@
 "use client";
 import { useState } from "react";
-import { readFusionStorage } from "../shell/storage";
+import { readSaved, saveJson } from "../shell/storage";
+import { QUICK_BUY_KEY, type QuickBuySettings, savedQuickBuySettings } from "./quickBuySettings";
 
-const QB_KEY = "fusion.quickbuy";
-
-export function useQuickBuySettings(): [
-  { amount: string; slippage: string },
-  (next: { amount: string; slippage: string }) => void,
-] {
-  const [value, setValue] = useState(() => {
-    try {
-      return {
-        amount: "10",
-        slippage: "1",
-        ...JSON.parse(readFusionStorage(QB_KEY) ?? "{}"),
-      };
-    } catch {
-      return { amount: "10", slippage: "1" };
-    }
-  });
-  const update = (next: { amount: string; slippage: string }) => {
+export function useQuickBuySettings(): [QuickBuySettings, (next: QuickBuySettings) => void] {
+  const [value, setValue] = useState(() => savedQuickBuySettings(readSaved(QUICK_BUY_KEY)));
+  const update = (next: QuickBuySettings) => {
     setValue(next);
-    try {
-      window.localStorage.setItem(QB_KEY, JSON.stringify(next));
-    } catch {
-      /* session only */
-    }
+    saveJson(QUICK_BUY_KEY, next);
   };
   return [value, update];
 }

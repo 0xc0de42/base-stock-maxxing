@@ -1,5 +1,6 @@
 "use client";
 import { useEffect } from "react";
+import { TRANSACTION_RECOVERY_POLL_MS } from "../../config/constants";
 import type { Address, Backend } from "../core";
 
 /** The connected wallet owns receipt checks independently of the catalog and snapshot reads. */
@@ -20,7 +21,7 @@ export function useTransactionRecovery(backend: Backend, account: Address | unde
       });
     };
     resume();
-    const timer = setInterval(resume, 15_000);
+    const timer = setInterval(resume, TRANSACTION_RECOVERY_POLL_MS);
     document.addEventListener("visibilitychange", resume);
     window.addEventListener("focus", resume);
     window.addEventListener("online", resume);

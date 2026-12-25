@@ -84,6 +84,6 @@ export function parseSplitSettings<T>(schema: z.ZodType<T>, env: unknown): Resul
     : err({ code: "INVALID_SETTING", field: String(result.error.issues[0]?.path[0] ?? "ORIGIN") });
 }
 
-export function splitFrontend(env: NodeJS.ProcessEnv): Result<SplitFrontend, SplitConfigError> {
+export function splitFrontend(env: unknown): Result<SplitFrontend, SplitConfigError> {
   return parseSplitSettings(client, env);
 }

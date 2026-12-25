@@ -1,7 +1,7 @@
 # Browser transaction recovery
 
-Wallet writes use a browser IndexedDB journal shared by native portfolio operations,
-index operations and Quick Buy. Each reviewed step records its account, deployment
+Wallet writes use a browser IndexedDB journal shared by portfolio
+operations and Quick Buy. Each reviewed step records its account, deployment
 scope, canonical review block, deadline, call destination/value/calldata hash and
 expected launch or swap identity before requesting a signature. The scope includes
 the canonical deployment-block hash, so a fork reset cannot reuse another execution
@@ -28,8 +28,8 @@ hashes. Reverts, replacements and cancellations never count as successful delive
 
 A confirmed status requires matching chain, account, destination, value, calldata,
 nonce when known, receipt identity and canonical block. Operation-specific events
-verify approvals, bounded spending, recipient and minimum delivery. Native and index
-creation additionally verify registration and immutable vault configuration at the
+verify approvals, bounded spending, recipient and minimum delivery. Portfolio
+creation additionally verifies registration and immutable vault configuration at the
 receipt block. A reorg invalidates the journal outcome and publishes invalidation to
 shell/detail readers. The shell discards its previous verified snapshot immediately;
 reads behind a verified launch receipt cannot supersede that receipt's required view.
@@ -41,8 +41,7 @@ age limit. Confirmed draft identifiers remain available for reconciliation.
 Other settled history retains fifty entries per scope. A connected wallet on
 the correct network resumes read-only recovery every fifteen seconds while
 visible and online. It also resumes on focus, reconnect and visibility changes.
-This applies with unified discovery enabled or disabled, independently of any
-pending shell read. No recovery path retries a wallet submission automatically.
+This does not depend on any pending shell read. No recovery path retries a wallet submission automatically.
 
 Activity summaries and pending Quick Buy checks use the journal scope, including
 the deployment-block hash. A previous fork's pending summary cannot lock a buy
@@ -113,15 +112,10 @@ reset nonces, authorize an automatic resend or clear history by URL.
 ## Review and output guarantees
 
 Account/network/factory binding, canonical review blocks, deadlines, exact bounded
-approvals and funded simulation remain required before sending. Native approvals
-invalidate the prepared action so execution requires a fresh review. Index and Quick
+approvals and funded simulation remain required before sending. Index and Quick
 Buy flows retain their original multi-step consent, recheck the approval block and
 allowance, and simulate the funded call before its separate wallet confirmation.
 Quick Buy also rejects route changes and loss of its original slippage floor.
-
-Native in-kind redemption signs per-constituent minima and a settlement-token minimum.
-That settlement minimum includes both strategy cash and any settlement-token basket
-constituent; its receipt check verifies the actual settlement-token transfers.
 
 Index `redeemInKind(shares, deadline)` has no per-asset minimum arguments. The client
 checks the reviewed basket against a fresh `previewRedeem` before sending, and the
@@ -164,11 +158,6 @@ node --import ./scripts/register.mjs tests/browser/local-approval-recovery.brows
   simulated RPC responses.
 - `npm run test:shell`: hook ownership, stale responses, launch receipt readiness,
   lagging RPC and immediate reorg invalidation.
-- `npm --prefix frontend run test:chain`: a funded isolated Clanker
-  lifecycle, including native bounded approvals, creation, basket/pool operations
-  and Quick Buy issuance. Native launch pricing is explicitly mocked.
-- `npm --prefix frontend run test:native-chain`: isolated native Clanker integration
-  using production calldata and real PoolManager custody; native pricing is mocked.
 - `npm run test:index-chain`: isolated funded index approval, creation, deposit,
   quote/in-kind redemption, read-only recovery and local chain reorg invalidation.
   Its settlement-only basket uses local fixture infrastructure and no upstream RPC.

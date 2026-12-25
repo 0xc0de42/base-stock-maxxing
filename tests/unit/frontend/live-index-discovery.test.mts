@@ -6,76 +6,23 @@ import { Interface, type JsonRpcProvider } from "ethers";
 import { testDouble } from "../../helpers/test-double.cts";
 import type { IndexMarket, IndexDeployment } from "../../../frontend/src/fusion/index/types.ts";
 import type { BlockRef, Address, LiveSnapshot } from "../../../frontend/src/fusion/live/types.ts";
-const compiled = buildSync({ stdin: { contents: 'export * from "./src/fusion/index/originalHost"; export * from "./src/fusion/index/client"; export * from "./src/fusion/live/h0"; export * from "./src/fusion/index/abi";', resolveDir: new URL("../../../frontend/", import.meta.url).pathname }, bundle: true, platform: "node", format: "cjs", write: false, packages: "external" });
-const loaded = { exports: {} as typeof import("../../../frontend/src/fusion/index/originalHost.ts") & typeof import("../../../frontend/src/fusion/index/client.ts") & typeof import("../../../frontend/src/fusion/live/h0.ts") & typeof import("../../../frontend/src/fusion/index/abi.ts") };
+const compiled = buildSync({ stdin: { contents: 'export * from "./src/fusion/index/originalHost"; export * from "./src/fusion/index/client"; export * from "./src/fusion/live/valuation"; export * from "./src/fusion/index/abi";', resolveDir: new URL("../../../frontend/", import.meta.url).pathname }, bundle: true, platform: "node", format: "cjs", write: false, packages: "external" });
+const loaded = { exports: {} as typeof import("../../../frontend/src/fusion/index/originalHost.ts") & typeof import("../../../frontend/src/fusion/index/client.ts") & typeof import("../../../frontend/src/fusion/live/valuation.ts") & typeof import("../../../frontend/src/fusion/index/abi.ts") };
 new Function("require", "module", "exports", compiled.outputFiles[0].text)(createRequire(import.meta.url), loaded, loaded.exports);
-const { IndexClient, indexOriginalHost, indexLiveMarket, h0Rows, INDEX_FACTORY_ABI, INDEX_ERC20_ABI } = loaded.exports;
+const { IndexClient, indexOriginalHost, indexLiveMarket, marketMark, INDEX_FACTORY_ABI, INDEX_ERC20_ABI } = loaded.exports;
 const address = (n: number): Address => `0x${n.toString(16).padStart(40, "0")}`;
 const manifest: IndexDeployment = { schemaVersion: 1, issuanceModel: "deposit", executionVersion: 2, chainId: 31337, deploymentBlock: 1, settlementToken: address(1), contracts: { factory: address(2), implementation: address(3), executor: address(4) } };
 const block: BlockRef = { number: 12, hash: "0x" + "ab".repeat(32), timestamp: 100 };
 const quote = { address: address(1), name: "USD Coin", symbol: "USDC", decimals: 6 };
 const market: IndexMarket = { address: address(10), name: "Portfolio", symbol: "PORT", metadataURI: "", creator: address(5), supply: 6n * 10n ** 18n, userShares: 0n, holdings: [], backingUsdc: 12000000n, closed: false, block };
 
-test("deposit rows expose NAV/share and backing with explicit missing states, never trading statistics", () => {
+test("a market's mark counts only at the block of the snapshot that shows it", () => {
   const live = indexLiveMarket(market, 1);
   const snapshot: LiveSnapshot = { issuanceModel: "deposit", venue: "clanker", chainId: 31337, factory: address(2), block, quote, markets: [live], warnings: [] };
-  const stats = { [market.address.toLowerCase()]: { price: 7, supplyValue: 42, volume: 99, change: 120 } };
-  const row = h0Rows(snapshot, [], stats)[0];
-  assert.deepEqual(row.metrics, { basis: "deposit-nav", navPerShare: "2 USDC", backing: "12 USDC", navPerShareQuote: { kind: "some", value: 2000000n }, backingQuote: { kind: "some", value: 12000000n }, quote });
-  assert.equal(row.price, null); assert.equal(row.mcap, null); assert.equal(row.volume, null); assert.equal(row.index.change, undefined);
-  for (const unavailable of [indexLiveMarket({ ...market, backingUsdc: undefined }, 1), indexLiveMarket({ ...market, supply: 0n, backingUsdc: 0n }, 1)]) {
-    const metrics = h0Rows({ ...snapshot, markets: [unavailable] }, [])[0].metrics;
-    assert.equal(metrics.basis, "deposit-nav");
-    if (metrics.basis === "deposit-nav") assert.deepEqual(metrics.navPerShareQuote, { kind: "none" });
-  }
-  const stale = h0Rows({ ...snapshot, block: { ...block, hash: "other" } }, [])[0].metrics;
-  if (stale.basis === "deposit-nav") assert.deepEqual(stale.backingQuote, { kind: "none" });
-  const native = h0Rows({ ...snapshot, markets: [{ ...live, issuanceModel: undefined }] }, [], stats)[0];
-  assert.deepEqual(native.metrics, { basis: "native-spot" });
-  assert.equal(native.price, 7); assert.equal(native.mcap, 42); assert.equal(native.volume, 99); assert.equal(native.index.change, 1.2);
-});
-
-test("96-market host shares concurrent and warm reads and invalidates block, reorg, account and deployment", async () => {
-  const deployment = { ...manifest, contracts: { ...manifest.contracts } };
-  const factory = new Interface(INDEX_FACTORY_ABI), erc = new Interface(INDEX_ERC20_ABI);
-  let reads = 0, logs = 0, checks = 0, fail = false, current = block;
-  let marketGate: Promise<void> | undefined;
-  const event = factory.getEvent("PortfolioCreated"); assert.ok(event);
-  const provider = testDouble<JsonRpcProvider>({
-    getLogs: async () => { logs++; return Array.from({ length: 96 }, (_, i) => {
-      const encoded = factory.encodeEventLog(event, [address(5), address(i + 10), address(i + 10), 1n, 1n]);
-      return { ...encoded, blockNumber: 1 };
-    }); },
-    getBlock: async () => current,
-    getBalance: async () => 0n,
-    call: async () => erc.encodeFunctionResult("balanceOf", [0n]),
-  });
-  const client = testDouble<InstanceType<typeof IndexClient>>({ manifest: deployment, provider, block: async () => current,
-    validate: async () => { checks++; }, unchanged: async (expected: BlockRef) => { if (expected.hash !== current.hash) throw new Error("reorg"); }, token: async () => quote,
-    market: async (vault: Address, account: Address | undefined, at: BlockRef) => { reads++; await marketGate; if (fail) throw new Error("temporary"); return { ...market, address: vault, block: at, userShares: account ? 3n : 0n }; },
-  });
-  const host = indexOriginalHost(client, "test");
-  await Promise.all([host.load(), host.load()]); assert.equal(reads, 96); assert.equal(logs, 1);
-  await host.load(); assert.equal(reads, 96); assert.equal(checks, 3);
-  await host.load(address(7)); assert.equal(reads, 192);
-  current = { ...block, number: 13 }; await host.load(); assert.equal(reads, 288);
-  current = { ...current, hash: "replacement" }; await host.load(); assert.equal(reads, 384);
-  await assert.rejects(host.load(undefined, undefined, block), /reorg/);
-  deployment.contracts = { ...deployment.contracts, factory: address(8) }; await host.load(); assert.equal(reads, 480);
-  current = { ...current, number: 14 }; fail = true; const partial = await host.load(); assert.equal(partial.live?.warnings.length, 96);
-  fail = false; await host.load(); assert.equal(reads, 672); await host.load(); assert.equal(reads, 672);
-  current = { ...current, number: 15 };
-  let release: () => void = () => { throw new Error("Gate was not initialized"); };
-  marketGate = new Promise<void>(resolve => { release = resolve; });
-  const cancelled = new AbortController();
-  const rejected = assert.rejects(host.load(undefined, cancelled.signal), { name: "AbortError" });
-  const active = host.load();
-  await new Promise<void>(resolve => setImmediate(resolve));
-  cancelled.abort(); release();
-  await rejected;
-  assert.equal((await active).live?.markets.length, 96);
-  assert.equal(reads, 768);
-  await host.load(); assert.equal(reads, 768);
+  assert.equal(marketMark(snapshot, live)?.navQuote, 2000000n);
+  assert.equal(marketMark(snapshot, live)?.backingQuote, 12000000n);
+  assert.equal(marketMark({ ...snapshot, block: { ...block, hash: "other" } }, live), undefined);
+  assert.equal(marketMark({ ...snapshot, block: { ...block, number: 13 } }, live), undefined);
 });
 
 test("token RPC reads coalesce across markets and retry failures with exact block hash isolation", async () => {
@@ -146,7 +93,6 @@ test("shell never enumerates; detail reads only selected identity and preserves 
     },
   });
   const host = indexOriginalHost(client, "scoped");
-  assert.ok(host.loadShell && host.loadTokenSnapshot);
   const shell = await host.loadShell(address(7)); assert.equal(shell.kind, "ok");
   if (shell.kind === "ok") { assert.deepEqual(shell.value.live?.markets, []); assert.equal(shell.value.live?.quoteBalance, 23n); assert.equal(shell.value.live?.nativeBalance, 17n); }
   assert.equal(reads.length, 0);

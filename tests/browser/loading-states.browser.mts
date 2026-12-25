@@ -40,7 +40,7 @@ const shell = `
     loadTokenSnapshot: () => new Promise(() => {}),
   };
   const wallet = { isConnected: false, isWrongNetwork: false, async connect() {}, async switchChain() {} };
-  const runtime = { backend, wallet, liveBackend: { manifest: { chainId: 8453, contracts: { factory } } },
+  const runtime = { backend, wallet, indexClient: { manifest: { chainId: 8453, contracts: { factory } } },
     i18n: { locale: "en", t: (key, _, params) => Object.entries(params ?? {})
       .reduce((text, [name, value]) => text.replaceAll("{" + name + "}", String(value)), messages.en[key] ?? key) }, notify: {} };
   createRoot(document.querySelector("main")).render(<FusionView runtime={runtime} />);
@@ -50,15 +50,41 @@ const startup = `
   import StandaloneApp from "./src/fusion/StandaloneApp";
   createRoot(document.querySelector("main")).render(<StandaloneApp />);
 `;
+/** The hooks behind the Discover totals and the selected assets. Every read throws until the page sets `repaired`. */
+const throwingReads = `
+  import { createRoot } from "react-dom/client";
+  import { some } from "@fusion/catalog-contracts";
+  import { assetSession, useSelectedAssets } from "./src/fusion/assets/useAssetData";
+  import { useDiscoverTotals } from "./src/fusion/assets/useDiscoverTotals";
+  import { assetPickerQuery } from "./src/fusion/assets/views";
+  const query = assetPickerQuery({ chainId: 8453, contracts: { factory: ${JSON.stringify(factory)} } }, "all").value;
+  const { client } = assetSession(query.scope, 8453);
+  const read = client.read;
+  client.read = async (request, signal) => {
+    if (!window.repaired) throw new Error("defect");
+    return read(request, signal);
+  };
+  const selected = [{ address: ${JSON.stringify(market)}, name: "Draft name" }];
+  function Probe() {
+    const totals = useDiscoverTotals(some(query), undefined);
+    const lookup = useSelectedAssets(query, selected);
+    return <>
+      <p id="totals">{totals.status}</p>
+      <p id="lookup">{[lookup.status, lookup.error?.code, lookup.selected[0].name].filter(Boolean).join(" ")}</p>
+      <button onClick={lookup.retry}>Try again</button>
+    </>;
+  }
+  createRoot(document.querySelector("main")).render(<Probe />);
+`;
 async function script(contents: string): Promise<string> {
   const result = await build({
     stdin: { resolveDir: frontend, loader: "tsx", contents }, tsconfig: path.join(frontend, "tsconfig.json"),
     bundle: true, platform: "browser", format: "iife", jsx: "automatic", write: false,
-    define: { "process.env.NODE_ENV": '"production"', "process.env.NEXT_PUBLIC_UNIFIED_ASSET_DATA": '"true"' },
+    define: { "process.env.NODE_ENV": '"production"' },
   });
   return result.outputFiles[0].text;
 }
-const [shellScript, startupScript] = await Promise.all([script(shell), script(startup)]);
+const [shellScript, startupScript, throwingScript] = await Promise.all([script(shell), script(startup), script(throwingReads)]);
 const postcss = frontendRequire("postcss"), tailwind = frontendRequire("tailwindcss");
 const styles = path.join(frontend, "app/globals.css");
 const { css } = await postcss([tailwind({ content: [path.join(frontend, "src/**/*.{ts,tsx}")] })])
@@ -199,10 +225,25 @@ async function startupEnds() {
   await close();
 }
 
+/** `close` also proves that no rejection was left unhandled. */
+async function throwingReadsEndTheirWait() {
+  const { page, markets, close } = await open("/", throwingScript);
+  const totals = page.locator("#totals"), lookup = page.locator("#lookup");
+  await expect(totals).toHaveText("failed");
+  await expect(lookup).toHaveText("failed INVALID_CONTRACT Draft name");
+  markets.open();
+  await page.evaluate(() => { Object.assign(window, { repaired: true }); });
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(lookup).toHaveText("ready Portfolio 1");
+  await page.clock.runFor(60_000);
+  await expect(totals).toHaveText("ready");
+  await close();
+}
+
 try {
   await Promise.all([marketsWaitForRows(false), marketsWaitForRows(true), failedMarketsEndTheLoader(), chainWaitStaysOnItsControls(),
-    marketLinkNeverShowsTheHomepage(), failedMarketLinkOffersRetry(), launchNamesItsOwnWait(), startupEnds()]);
-  console.log("PASS loading states: loader held until rows, failures end it, chain waits stay on their buttons, market links never show the homepage, startup ends.");
+    marketLinkNeverShowsTheHomepage(), failedMarketLinkOffersRetry(), launchNamesItsOwnWait(), startupEnds(), throwingReadsEndTheirWait()]);
+  console.log("PASS loading states: loader held until rows, failures end it, chain waits stay on their buttons, market links never show the homepage, startup ends, reads that throw end their wait.");
 } finally {
   await browser.close();
 }

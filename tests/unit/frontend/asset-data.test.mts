@@ -9,7 +9,7 @@ import type { AssetCollection } from "../../../backend/src/assets/collection.js"
 import { createAssetClient, type AssetClient } from "../../../frontend/src/fusion/assets/client.js";
 import { createAssetStore, type AssetDataValue } from "../../../frontend/src/fusion/assets/store.js";
 import { createAssetCatalog } from "../../../frontend/src/fusion/assets/catalog.js";
-import { assetPickerQuery, assetPickerSources, assetViewQuery, assetRowToCandidate, assetCandidateRegistry } from "../../../frontend/src/fusion/assets/views.js";
+import { assetPickerQuery, assetViewQuery, assetRowToCandidate, assetCandidateRegistry } from "../../../frontend/src/fusion/assets/views.js";
 import { restoreLaunchDraft } from "../../../frontend/src/fusion/create/launchDraft.js";
 import { mergeWindow } from "../../../frontend/src/fusion/assets/window.js";
 import { silentLogger } from "../../helpers/log.mts";
@@ -356,6 +356,75 @@ test("a successful metric check clears a preceding check failure", async () => {
   assert.equal(store.getSnapshot().state.status, "ready");
   store.pause();
 });
+/** The errors logged from now on, without their time and with only the message of an error. */
+function loggedErrors(t: TestContext) {
+  const lines: Record<string, unknown>[] = [];
+  t.mock.method(console, "error", (line: string) => {
+    const { time: _time, level: _level, error, ...rest } = JSON.parse(line);
+    lines.push({ ...rest, message: error.message });
+  });
+  return lines;
+}
+test("a read that throws shows a failure that a refresh clears, and keeps the rows it had", async t => {
+  const lines = loggedErrors(t);
+  const { client } = fixture();
+  let broken: AssetLoadRequestV2["kind"] | undefined = "query";
+  const store = createAssetStore(query, { async read(request, signal) {
+    if (request.kind === broken) throw new Error("defect");
+    return client.read(request, signal);
+  } });
+  const error = { code: "INVALID_CONTRACT" };
+  store.activate(); await settle();
+  assert.deepEqual(store.getSnapshot().state, { status: "failed", error });
+  broken = undefined;
+  store.getSnapshot().refresh(); await settle();
+  assert.equal(store.getSnapshot().state.status, "ready");
+  const { pages } = store.getSnapshot();
+  broken = "check";
+  store.check(); await settle();
+  assert.deepEqual(store.getSnapshot().state, { status: "retained-error", error });
+  assert.equal(store.getSnapshot().pages, pages);
+  broken = undefined;
+  store.check(); await settle();
+  assert.equal(store.getSnapshot().state.status, "ready");
+  assert.deepEqual(lines, ["query", "check"].map(kind => ({ event: "assets.read.defect", kind, message: "defect" })));
+  store.pause();
+});
+test("a superseded read that throws leaves the newer read alone", async t => {
+  const lines = loggedErrors(t);
+  const { client } = fixture();
+  const gate = Promise.withResolvers<void>();
+  let reads = 0;
+  const store = createAssetStore(query, { async read(request, signal) {
+    if (++reads === 1) { await gate.promise; throw new Error("defect"); }
+    return client.read(request, signal);
+  } });
+  store.activate();
+  store.getSnapshot().refresh();
+  gate.resolve(); await settle();
+  assert.equal(store.getSnapshot().state.status, "ready");
+  assert.equal(store.getSnapshot().pages.length, 4);
+  assert.equal(lines.length, 1);
+  store.pause();
+});
+test("a first load that throws shows a failure that a refresh clears", async t => {
+  const lines = loggedErrors(t);
+  const { client } = fixture();
+  let broken = true;
+  const catalog = createAssetCatalog(query.scope, { async read(request, signal) {
+    if (broken) throw new Error("defect");
+    return client.read(request, signal);
+  } });
+  const unsubscribe = catalog.subscribe(query, () => {});
+  try {
+    await settle();
+    assert.deepEqual(catalog.getSnapshot(query).state, { status: "failed", error: { code: "INVALID_CONTRACT" } });
+    assert.deepEqual(lines, [{ event: "assets.seed.defect", kind: "bootstrap", message: "defect" }]);
+    broken = false;
+    catalog.getSnapshot(query).refresh(); await settle();
+    assert.equal(catalog.getSnapshot(query).state.status, "ready");
+  } finally { unsubscribe(); }
+});
 test("rapid scrolling coalesces lookahead and refresh cancels the old continuation", async () => {
   const { client } = fixture(500);
   let release: (() => void) | undefined;
@@ -453,7 +522,6 @@ test("picker destinations derive provider trending without sending source defaul
   const result = assetPickerQuery(deployment, "trending", "MSFTc", "newest");
   assert.equal(result.kind, "ok");
   assert.deepEqual(result.value.filters, { search: "MSFTc", sources: ["clanker", "stocks"] });
-  assert.deepEqual(assetPickerSources("trending"), result.value.filters.sources);
   assert.equal(result.value.sort, "provider-trending");
   const stocks = assetPickerQuery(deployment, "stocks", "", result.value.sort);
   assert.equal(stocks.kind, "ok");
@@ -465,7 +533,9 @@ test("picker destinations derive provider trending without sending source defaul
     assert.equal(picker.value.sort, tab === "stocks" ? "name" : tab === "trending" ? "provider-trending" : "newest");
     assert.equal(picker.value.sort, assetDestinationQuery(query.scope, tab).sort);
   }
-  assert.deepEqual(assetPickerSources("all"), ["fusion", "clanker", "stocks"]);
+  const all = assetPickerQuery(deployment, "all");
+  assert.equal(all.kind, "ok");
+  assert.deepEqual(all.value.filters.sources, ["fusion", "clanker", "stocks"]);
 });
 test("query scope preserves canonical chain while candidate selection preserves fork and retained metadata", () => {
   const factory = `0x${"A".repeat(40)}`;

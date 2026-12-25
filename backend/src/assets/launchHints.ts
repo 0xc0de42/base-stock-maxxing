@@ -80,7 +80,7 @@ function lookupError(error: LocateError): Error {
 
 /**
  * A public index supplies only a receipt locator; shared readers prove provenance on chain.
- * The frontend implements `LaunchHints` too, and its contract is that a failed lookup rejects. A failure isn't kept.
+ * A failed lookup rejects, and the failure isn't kept.
  */
 export function createLaunchHints(signal?: AbortSignal): LaunchHints {
   const cache = new Map<string, Option<LaunchHint>>();

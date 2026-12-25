@@ -21,8 +21,9 @@ export function strategyFeesComplete(fees: VaultFeeQuote | undefined): boolean {
 export const needsFeeReview = (client: Pick<IndexClient, "manifest"> | undefined, factory: string | undefined) => {
   const manifest = client?.manifest;
   if (!factory || (manifest?.executionVersion !== 5 && manifest?.executionVersion !== 6)) return false;
-  return [manifest, ...(manifest.previousVaultDeployments ?? [])].some(entry =>
-    entry?.contracts.factory.toLowerCase() === factory.toLowerCase());
+  return [manifest, ...(manifest.previousVaultDeployments ?? [])].some(
+    (entry) => entry?.contracts.factory.toLowerCase() === factory.toLowerCase(),
+  );
 };
 
 /** The wizard keeps vault fee rates in its existing tax fields and the net-fee destinations in the fee mix. */
@@ -35,6 +36,8 @@ export const VAULT_FEE_DEFAULTS: VaultFeeForm = { buyTax: "2", sellTax: "2", fee
 
 /** The launch purchase is capped separately from subsequent user-entered buys. */
 export const VAULT_FIRST_PURCHASE = { budgetUsdc: "5", slippagePercent: "1" } as const;
+/** The same terms in raw USDC and basis points, for checks against a quote. */
+export const VAULT_FIRST_PURCHASE_RAW = { budget: 5_000_000n, slippageBps: 100n } as const;
 
 /** Input bounds in basis points. The vault contract enforces the same limits. */
 export const VAULT_FEE_LIMITS: Record<VaultFeeRate, { minBps: number; maxBps: number }> = {
@@ -58,8 +61,12 @@ export function vaultFeeInput(form: VaultFeeForm, executionVersion = 5): Result<
   const withdrawal = vaultFeeBps("sellTax", form.sellTax);
   const split = form.feeMix ? feeMixSplit(form.feeMix, executionVersion) : undefined;
   if (deposit.kind === "none" || withdrawal.kind === "none" || split?.kind !== "ok") return err("INVALID_VAULT_FEES");
-  return ok({ depositPercent: bpsText(deposit.value), withdrawalPercent: bpsText(withdrawal.value),
-    accumulationPercent: bpsText(split.value.accumulationBps), ...(split.value.weights && { weights: split.value.weights }) });
+  return ok({
+    depositPercent: bpsText(deposit.value),
+    withdrawalPercent: bpsText(withdrawal.value),
+    accumulationPercent: bpsText(split.value.accumulationBps),
+    ...(split.value.weights && { weights: split.value.weights }),
+  });
 }
 
 /** Illustrates the launch settings on a round amount. Reviews always use the fees in the prepared quote. */
