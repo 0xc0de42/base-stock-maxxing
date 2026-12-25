@@ -9,7 +9,6 @@
   },
   "scripts": {
     "setup": "node scripts/run.cjs setup",
-    "mint:ranked": "node --import ./scripts/register.mjs scripts/demo/mint-ranked-portfolios.mts",
     "compile": "node scripts/run.cjs compile",
     "dev": "node scripts/run.cjs dev",
     "build": "node scripts/run.cjs build",
@@ -23,7 +22,6 @@
     "test:split": "node --import ./scripts/register.mjs --test tests/integration/split-*.test.mts",
     "test:split:live": "node --import ./scripts/register.mjs tests/integration/split-dev.mts",
     "demo:split": "node --import ./scripts/register.mjs scripts/demo/split.cts",
-    "qa:fork": "node --import ./scripts/register.mjs tests/fork/run-fork-cases.mts",
     "demo:local": "node --import ./scripts/register.mjs scripts/demo/demo-local.cts",
     "demo:smoke": "node --import ./scripts/register.mjs scripts/demo/preset.cts smoke",
     "demo:preset": "node --import ./scripts/register.mjs scripts/demo/preset.cts",

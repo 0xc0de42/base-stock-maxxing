@@ -30,7 +30,7 @@ test("a passing PR lists every applicable check, links the preview and staging, 
   assert.match(body, /\[Test preview\]\(https:\/\/fusion-abc\.vercel\.app\)/);
   assert.ok(body.includes(`[fusion-stg](${STAGING_URL})`));
   assert.match(body, /PR #7 · Tested commit \[`aaaaaaa`\]/);
-  assert.ok(!body.includes("Base fork acceptance (33"));
+  assert.ok(!body.includes("Base fork acceptance (USDT"));
   assert.ok(checkResults(pr).every(result => result.status === "passed"));
 });
 
@@ -55,11 +55,11 @@ test("checks of jobs skipped by change selection read as skipped and do not fail
     "UI faults stay in their section", "Fixture preview (desktop and mobile)",
   ]);
   const body = renderReport(inputs);
-  assert.match(body, /^## ✅ Fusion CI: 22 of 22 checks passed, 7 skipped$/m);
+  assert.match(body, /^## ✅ Fusion CI: 20 of 20 checks passed, 7 skipped$/m);
   assert.match(body, /⏭️ Frontend type check/);
   // A job that ran but left a suite unrecorded is still a failure, not a skip.
   const { "test:catalog": _c, ...withoutCatalog } = withoutFrontend;
-  assert.match(renderReport({ ...inputs, suites: withoutCatalog }), /^## ❌ Fusion CI: 21 of 22 checks passed, 7 skipped$/m);
+  assert.match(renderReport({ ...inputs, suites: withoutCatalog }), /^## ❌ Fusion CI: 19 of 20 checks passed, 7 skipped$/m);
 });
 
 test("a selected job skipped after a failed dependency reads as not run, not as an intended skip", () => {
@@ -81,22 +81,23 @@ test("vendor access is reported only for master merges", () => {
   for (const run of ["pull_request", "weekly", "manual"] as const) assert.ok(!labels(run).includes("Vercel and Base archive access"));
 });
 
-test("weekly runs report the fork suite with scenario detail and no preview; master runs omit it", () => {
+test("weekly runs report the fork suite with check detail and no preview; master runs omit it", () => {
   const fork = parseForkSummary({
-    status: "failed", failure: { phase: "native-cases", code: "COMMAND_FAILED" },
-    cases: { W1: { status: "failed" }, T1: { status: "passed" }, I1: { status: "pending" } },
-    checks: { usdt: { status: "passed" } },
+    status: "failed", failure: { phase: "v6-acceptance", code: "VERIFIED_V6_EVIDENCE_REQUIRED" },
+    checks: { archive: { status: "passed" }, usdt: { status: "passed" }, v6Funding: { status: "passed" }, v6Browser: { status: "failed" },
+      v6Operator: { status: "verified" } },
   });
   assert.equal(fork.kind, "ok");
   if (fork.kind !== "ok") return;
-  assert.deepEqual([fork.value.passed, fork.value.failed, fork.value.notRun, fork.value.v6], [["T1"], ["W1"], ["I1"], "not-run"]);
+  assert.deepEqual([fork.value.passed, fork.value.failed, fork.value.notRun],
+    [["archive", "usdt", "v6Funding", "v6Operator"], ["v6Browser"], ["v6Closeout", "v6Replay"]]);
   const body = renderReport({ ...pr, run: "weekly", pullRequest: none(), previewUrl: none(),
     jobs: { ...prJobs, preview: "skipped", "base-fork": "failed" }, fork: some(fork.value),
     changes: some({ since: "2026-12-15", until: "2026-12-22", commits: [] }) });
   const master = renderReport({ ...pr, run: "master", pullRequest: none(), previewUrl: none(),
     jobs: { ...prJobs, preview: "skipped" } });
-  assert.ok(!master.includes("Base fork acceptance (33"));
-  assert.match(body, /❌ Base fork acceptance \(33 scenarios and V6\) · 1\/3 scenarios passed · failed: W1 · 1 not run · V6 not run · stopped at `native-cases` \(COMMAND_FAILED\)/);
+  assert.ok(!master.includes("Base fork acceptance (USDT"));
+  assert.match(body, /❌ Base fork acceptance \(USDT router and V6\) · 4\/7 checks passed · failed: v6Browser · 2 not run · stopped at `v6-acceptance` \(VERIFIED_V6_EVIDENCE_REQUIRED\)/);
   assert.ok(!body.includes("Test preview") && !body.includes("Fixture preview"));
 });
 
