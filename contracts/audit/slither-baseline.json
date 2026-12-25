@@ -108,6 +108,22 @@
     {
       "check": "reentrancy-balance",
       "impact": "High",
+      "in": "FusionFactory.createVaultWithQuote(FusionFactory.Basket,IFusionLaunchAdapter.LaunchConfig,FusionVault.RevenueConfig,uint256)",
+      "count": 3,
+      "verdict": "false-positive",
+      "reason": "The old balances are kept on purpose and read again for each asset: after the swap the vault must hold exactly amount more of the asset, and no more than spent may be gone from the factory, or Slippage reverts the creation. Extra USDC that arrives during the swap is allowed and _refund pays it to the creator. It cannot hide a higher cost, because V4Executor and FusionExecutor check the exact amount they take. They pull tokens only from their own caller, the approval is at most what is left of this creator's budget, and it is reset to 0. All three creation functions are nonReentrant."
+    },
+    {
+      "check": "reentrancy-balance",
+      "impact": "High",
+      "in": "FusionFactory.createVaultWithRoutes(FusionFactory.BasketV2,IFusionLaunchAdapter.LaunchConfig,FusionVault.RevenueConfig,uint256)",
+      "count": 3,
+      "verdict": "false-positive",
+      "reason": "The old balances are kept on purpose and read again for each asset: after the swap the vault must hold exactly amount more of the asset and the factory exactly spent less USDC, or Slippage reverts the creation. A nested call that moves either balance can only cause that revert. The executor pulls tokens only from its own caller, the approval is at most what is left of this creator's budget, and it is reset to 0. All three creation functions are nonReentrant."
+    },
+    {
+      "check": "reentrancy-balance",
+      "impact": "High",
       "in": "FusionVault._buy(address,uint256,uint256,uint256)",
       "count": 4,
       "verdict": "false-positive",
@@ -144,6 +160,14 @@
       "count": 2,
       "verdict": "false-positive",
       "reason": "received is not a balance: it adds up the holder's part of the recorded cash, computed in _takeRedemption before any swap, and the proceeds that each _sell has checked against the balances. The shares, collateral and cash are already taken off the books before the first sale. redeemQuote is nonReentrant, and so is every other function that writes those records."
+    },
+    {
+      "check": "reentrancy-eth",
+      "impact": "High",
+      "in": "FusionFactory._launch(FusionVault,IFusionLaunchAdapter.LaunchConfig)",
+      "count": 1,
+      "verdict": "false-positive",
+      "reason": "Only _launch writes vaultOf, and its three callers (createVaultInKind, createVaultWithQuote, createVaultWithRoutes) are nonReentrant, so no second creation can run before the write. A direct call to FusionClankerAdapter.launch cannot take the entry: the adapter accepts a vault only from that vault's own factory and only once, and the token address depends on the vault. Until the write, vaultOf is 0 and FusionUsdtRouter, the only contract that reads it, refuses the vault. The ETH sent is msg.value, which the adapter requires to equal the native launch fee."
     },
     {
       "check": "reentrancy-no-eth",
