@@ -2,6 +2,7 @@
 import { useState, type CSSProperties } from "react";
 import { DESIGN_DEFAULTS, type DesignConfig } from "./config";
 import { DESIGN_KNOBS } from "./knobs";
+import { copyText } from "../ui/copyText";
 
 // Team-facing tool, hidden in release, so its labels are not translated.
 export function DesignPanel({ value, onChange }: { value: DesignConfig; onChange: (next: DesignConfig) => void }) {
@@ -20,15 +21,14 @@ export function DesignPanel({ value, onChange }: { value: DesignConfig; onChange
     return `${v}${knob.unit}`;
   };
   const json = `const DESIGN_DEFAULTS: DesignConfig = ${JSON.stringify(value, null, 2)};`;
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(json);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1600);
-    } catch {
-      setShowJson(true);
-    }
-  };
+  const copy = () =>
+    copyText(json, {
+      onCopied: () => {
+        setCopied(true);
+        setTimeout(() => setCopied(false), 1600);
+      },
+      onRefused: () => setShowJson(true),
+    });
   const mono = "'JetBrains Mono', ui-monospace, monospace";
   const chip: CSSProperties = {
     display: "inline-flex",
@@ -325,7 +325,7 @@ export function DesignPanel({ value, onChange }: { value: DesignConfig; onChange
             <div style={{ display: "flex", gap: 8 }}>
               <button
                 type="button"
-                onClick={() => void copy()}
+                onClick={copy}
                 style={{
                   ...action,
                   background: "var(--fusion-accent)",

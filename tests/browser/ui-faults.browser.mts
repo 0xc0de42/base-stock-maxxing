@@ -352,6 +352,47 @@ async function retryFailsUnexpectedly() {
   await close([]);
 }
 
+/** A refused copy leaves the address as it is and selects the transaction hash. When that fails too, it is logged. */
+async function copyButtonsFail() {
+  const { page, close } = await open(preview);
+  const logged: string[] = [];
+  page.on("console", (message) => { if (message.text().includes('"clipboard.')) logged.push(JSON.parse(message.text()).event); });
+  await page.evaluate(`window.copyRefused = true;
+    Object.defineProperty(navigator, "clipboard", { value: { async writeText(text) {
+      if (window.copyRefused) throw new Error("${DEFECT}");
+      window.copiedText = text;
+    } } });`);
+  const allowCopy = () => page.evaluate(() => void Object.assign(window, { copyRefused: false }));
+  const copiedText = () => page.evaluate(() => (window as any).copiedText);
+
+  await buyButton(page).click();
+  const copyAddress = review(page).getByRole("button", { name: /^Copy address 0x/ });
+  await copyAddress.click();
+  await expect.poll(() => logged).toEqual(["clipboard.write.failed"]);
+  await expect(review(page).getByText("Address copied")).toHaveCount(0);
+  await allowCopy();
+  await copyAddress.click();
+  await expect(review(page).getByText("Address copied")).toHaveCount(1);
+  assert.equal(`Copy address ${await copiedText()}`, await copyAddress.getAttribute("aria-label"));
+
+  await review(page).getByRole("button", { name: "Confirm buy" }).click();
+  const alerts = page.getByRole("region", { name: "Transaction alerts" });
+  const copyHash = alerts.getByRole("button", { name: "Copy transaction hash" });
+  const hash = await alerts.getByLabel("Transaction hash", { exact: true }).textContent();
+  await page.evaluate(() => void Object.assign(window, { copyRefused: true }));
+  await copyHash.click();
+  await expect.poll(() => page.evaluate(() => String(window.getSelection()))).toBe(hash);
+  await expect(copyHash).toHaveText("Copy");
+  await page.evaluate((message) => { window.getSelection = () => { throw new Error(message); }; }, DEFECT);
+  await copyHash.click();
+  await expect.poll(() => logged.at(-1)).toBe("clipboard.copy.defect");
+  await allowCopy();
+  await copyHash.click();
+  await expect(copyHash).toHaveText("Copied");
+  assert.equal(await copiedText(), hash);
+  await close([]);
+}
+
 /** A saved value that can't be shown is replaced by its default. The other one is kept, and the list keeps working. */
 async function savedSettingsAreDamaged() {
   const { page, close } = await open(preview);
@@ -467,6 +508,7 @@ const cases: Record<string, () => Promise<void>> = {
   "wallet announces no address": walletAnnouncesNoAddress,
   "wallet actions fail": walletActionsFail,
   "a retry fails unexpectedly": retryFailsUnexpectedly,
+  "copy buttons fail": copyButtonsFail,
   "saved settings are damaged": savedSettingsAreDamaged,
   "storage is blocked": storageIsBlocked,
   "storage is blocked for a combined launch": combinedLaunchWithoutStorage,

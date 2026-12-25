@@ -1,6 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
+import { copyText } from "../ui/copyText";
 import type { SubmittedTransaction } from "./useListQuickBuy";
 
 export { useListQuickBuy } from "./useListQuickBuy";
@@ -18,6 +19,15 @@ const statusText: Record<SubmittedTransaction["status"], string> = {
 function HashField({ hash }: { hash: string }) {
   const field = useRef<HTMLElement>(null);
   const [copied, setCopied] = useState(false);
+  /** Without the clipboard, the visitor can copy the selected hash. */
+  const selectHash = () => {
+    const selection = window.getSelection();
+    if (!selection || !field.current) return;
+    const range = document.createRange();
+    range.selectNodeContents(field.current);
+    selection.removeAllRanges();
+    selection.addRange(range);
+  };
   return (
     <div className="mt-2 flex items-start gap-2">
       <code
@@ -31,20 +41,7 @@ function HashField({ hash }: { hash: string }) {
         type="button"
         aria-label="Copy transaction hash"
         className="text-xs underline"
-        onClick={async () => {
-          try {
-            await navigator.clipboard.writeText(hash);
-            setCopied(true);
-          } catch {
-            const selection = window.getSelection();
-            if (selection && field.current) {
-              const range = document.createRange();
-              range.selectNodeContents(field.current);
-              selection.removeAllRanges();
-              selection.addRange(range);
-            }
-          }
-        }}
+        onClick={() => copyText(hash, { onCopied: () => setCopied(true), onRefused: selectHash })}
       >
         {copied ? "Copied" : "Copy"}
       </button>

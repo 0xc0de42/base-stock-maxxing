@@ -2,20 +2,20 @@
 import { useState, type MouseEvent } from "react";
 import { Check, Copy } from "lucide-react";
 import { shortAddress } from "../core";
+import { copyText } from "./copyText";
 import { TEXT_DIM } from "./tokens";
 
 /** A shortened address with copy, linked only when the caller knows a page exists for it. */
 export function AddressText({ address, href, onOpen }: { address: string; href?: string; onOpen?: () => void }) {
   const [copied, setCopied] = useState(false);
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(address);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
-    } catch {
-      setCopied(false);
-    }
-  };
+  const copy = () =>
+    copyText(address, {
+      onCopied: () => {
+        setCopied(true);
+        setTimeout(() => setCopied(false), 1500);
+      },
+      onRefused: () => setCopied(false),
+    });
   const external = !!href && href.startsWith("https:");
   const open =
     onOpen &&
@@ -41,7 +41,7 @@ export function AddressText({ address, href, onOpen }: { address: string; href?:
       )}
       <button
         type="button"
-        onClick={() => void copy()}
+        onClick={copy}
         aria-label={`Copy address ${address}`}
         className="grid h-7 w-7 place-items-center hover:text-white"
       >
