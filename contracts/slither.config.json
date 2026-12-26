@@ -1,5 +1,5 @@
 {
-  "filter_paths": "node_modules|contracts/test/|forge/|vault/(FusionStrategyFactory|FusionStrategyVault|FusionFeeAllocator|AvantisStrategy|VaultSavingsRecipient)\\.sol",
+  "filter_paths": "node_modules|contracts/test/|forge/",
   "exclude_informational": true,
   "exclude_optimization": true,
   "exclude_low": true
