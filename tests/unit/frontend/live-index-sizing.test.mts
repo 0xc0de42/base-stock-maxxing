@@ -875,7 +875,7 @@ async function minedLaunch(gross = 4_900_000n, version: 5 | 6 = 6) {
 }
 
 test("a seed run stops at a refused receipt, and an incomplete one keeps the code that its journal records", async () => {
-  const { client, q, mined, tx, logs, own } = await minedLaunch();
+  const { client, q, mined, tx, logs, own } = await minedLaunch(4_900_000n, 5);
   const verify = (events = logs) => verifySeedReceipt(client, testDouble<TransactionReceipt>({ ...tx, status: 1, logs: events }), seedEvidence(q), {
     parent: testDouble(block), mined: testDouble(mined), tx: testDouble(tx),
     transfers: async usdc => logs.filter(row => row.address === usdc).map(row => testDouble({ ...row, ...own })),

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { Contract, Interface, type JsonRpcProvider, type TransactionReceipt } from "ethers";
-import { INDEX_ERC20_ABI, INDEX_FACTORY_ABI, STRATEGY_VAULT_ABI } from "../../packages/fusion-read/src/indexAbi";
+import { INDEX_ERC20_ABI, INDEX_FACTORY_ABI, FEE_VAULT_ABI } from "../../packages/fusion-read/src/indexAbi";
 import { normalizePicks, type IndexClient } from "../../frontend/src/fusion/index/client";
 import type { IndexQuote } from "../../frontend/src/fusion/index/types";
 import type { DemoPortfolio } from "../../frontend/src/fusion/live/demoPopulation";
@@ -9,7 +9,7 @@ import { asAddress } from "../../frontend/src/fusion/live/units";
 import { record } from "./records.cts";
 
 const factoryAbi = new Interface(INDEX_FACTORY_ABI);
-const vaultAbi = new Interface(STRATEGY_VAULT_ABI);
+const vaultAbi = new Interface(FEE_VAULT_ABI);
 
 // A restored Anvil checkpoint keeps receipts but can lose historical eth_call
 // state. Preserve exact review prices while the quote block is still available.
@@ -90,7 +90,7 @@ export async function verifyLaunch(provider: JsonRpcProvider, factory: string, s
   assert.equal(buy.spentQuote, raw(saved.traderSpent));
   assert.equal(buy.shares, raw(saved.traderShares));
   const assets = verifyWeights(slot, saved.review.legs, launch.amounts);
-  const vault = new Contract(address, STRATEGY_VAULT_ABI, provider);
+  const vault = new Contract(address, FEE_VAULT_ABI, provider);
   const [name, symbol, owner, funded, closed, constituents] = await Promise.all([
     vault.name(), vault.symbol(), vault.factory(), vault.funded(), vault.closed(), vault.constituents(),
   ]);

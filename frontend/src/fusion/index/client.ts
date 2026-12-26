@@ -748,7 +748,7 @@ export class IndexClient {
     const principalLimit = (principalCap * BPS) / (BPS + slip);
     // Nested vaults round each child's underlying token amounts up. Resizing
     // exactly to the cap can keep producing the same debit one raw unit over.
-    const funded = this.creationPricing === "funded" && strategy && indexed && this.manifest.chainId === ANVIL_CHAIN_ID;
+    const funded = this.creationPricing === "funded" && indexed && this.manifest.chainId === ANVIL_CHAIN_ID;
     const resizeTarget = funded ? (principalLimit * (BPS - 1n)) / BPS : principalLimit;
     const spendLimit = (budget * BPS) / (BPS + slip);
     const maxAttempts = 5;
@@ -1548,12 +1548,12 @@ export class IndexClient {
     return this.simulateSubmission(q, signer, funded, progress, current, observe);
   }
 
-  /** The caller already approved the cap. Only the exact validated V6 quote at
+  /** The caller already approved the cap. Only the exact validated indexed quote at
    * the unchanged fork head may reuse its original economic simulation. */
   protected async prepareFundedForkCall(original: IndexQuote, signer: Signer) {
     if (
       this.manifest.chainId !== ANVIL_CHAIN_ID ||
-      this.manifest.executionVersion !== 6 ||
+      !this.indexed ||
       this.preparedFingerprints.get(original) !== original.fingerprint ||
       !original.settlement
     )

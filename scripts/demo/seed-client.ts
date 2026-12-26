@@ -4,14 +4,14 @@ import { readStocks, type Stock } from "./seed/stocks";
 import type { Address, BlockRef } from "../../frontend/src/fusion/live/types";
 import { z } from "zod";
 import { addressSchema, hashSchema, err, ok, type Result } from "@fusion/catalog-contracts";
-import { INDEX_ERC20_ABI, STRATEGY_VAULT_ABI } from "../../packages/fusion-read/src/indexAbi";
+import { INDEX_ERC20_ABI, FEE_VAULT_ABI } from "../../packages/fusion-read/src/indexAbi";
 import { IndexClient } from "../../frontend/src/fusion/index/client";
 import { IndexReadCache } from "../../frontend/src/fusion/index/readCache";
 import type { IndexMarket, IndexRoute, IndexQuote } from "../../frontend/src/fusion/index/types";
 import { checkIndexLaunchReceipt } from "../../frontend/src/fusion/live/indexReceipt";
 import { receiptError } from "../../frontend/src/fusion/live/receiptFailure";
 import { checkStrategyFill } from "../../frontend/src/fusion/live/strategyReceipt";
-import { strategyReview, validWeights } from "../../frontend/src/fusion/live/strategyReview";
+import { strategyReview } from "../../frontend/src/fusion/live/strategyReview";
 import { asAddress, sameAddress } from "../../frontend/src/fusion/live/units";
 
 export function seedForkMetadata(blockNumber: number) {
@@ -39,7 +39,7 @@ export async function seedWallet(rpc: JsonRpcProvider, usdc: string, account: st
   return ready;
 }
 
-const vault = new Interface(STRATEGY_VAULT_ABI);
+const vault = new Interface(FEE_VAULT_ABI);
 const units = z.union([z.bigint().nonnegative(), z.string().regex(/^\d+$/).transform(BigInt)]);
 const evidence = z.object({
   account: addressSchema.transform(asAddress), vault: addressSchema.transform(asAddress),
@@ -49,7 +49,7 @@ const evidence = z.object({
     maxUsdc: units, gross: units, shares: units, childTotal: units, feesHash: hashSchema, assetsHash: hashSchema,
     quoteBlock: z.object({ number: z.int(), hash: hashSchema, timestamp: z.int() }),
     settlement: z.object({ version: z.literal(1), hash: hashSchema }),
-    weights: z.tuple([z.int(), z.int(), z.int(), z.literal(0), z.literal(0)]),
+    weights: z.undefined(),
   }),
 });
 
@@ -148,7 +148,7 @@ export async function verifySeedReceipt(client: IndexClient, receipt: Transactio
   const [tx, quoteBlock, mined] = batch ? [batch.tx, batch.parent, batch.mined] : await Promise.all([
     provider.getTransaction(receipt.hash), provider.getBlock(strategy.quoteBlock.number), provider.getBlock(receipt.blockNumber),
   ]);
-  if (manifest.executionVersion !== 6 || manifest.chainId !== 31337 || !validWeights(strategy.weights) ||
+  if (manifest.executionVersion !== 5 || manifest.chainId !== 31337 || manifest.routePolicyVersion !== 1 ||
       quoteBlock?.hash !== strategy.quoteBlock.hash || quoteBlock.number !== strategy.quoteBlock.number ||
       mined?.hash !== receipt.blockHash || mined.number !== receipt.blockNumber ||
       receipt.blockNumber <= strategy.quoteBlock.number || receipt.status !== 1 ||

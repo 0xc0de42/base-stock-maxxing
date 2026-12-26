@@ -92,8 +92,8 @@ async function execute(mode: "plan" | "add" | "verify" | "preflight" | "seed", o
   const response = await fetch(new URL("/api/config", origin), { redirect: "error", signal: AbortSignal.timeout(12_000) });
   const active = config.parse(await response.json());
   const manifest = parseIndexDeployment(active.manifest);
-  assert(active.localWalletRpc === scope.wallet && manifest.executionVersion === 6 &&
-    manifest.chainId === 31337 && manifest.routePolicyVersion === 1, "Expected the local V6 preset");
+  assert(active.localWalletRpc === scope.wallet && manifest.executionVersion === 5 &&
+    manifest.chainId === 31337 && manifest.routePolicyVersion === 1, "Expected the local indexed vault preset");
   assert.deepEqual(manifest, parseIndexDeployment(json(join(root, "indexed.json"))));
   const info = seedForkMetadata(pin.blockNumber).parse(await rpc.send("anvil_metadata", []));
   assert.equal((await rpc.getBlock(pin.blockNumber))?.hash, pin.blockHash);

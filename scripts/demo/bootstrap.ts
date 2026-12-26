@@ -60,7 +60,7 @@ async function verify(provider: JsonRpcProvider, raw: unknown) {
   const manifest = parseIndexDeployment(raw);
   record(raw);
   if (indexed) {
-    if ((manifest.executionVersion !== 5 && manifest.executionVersion !== 6) || manifest.routePolicyVersion !== 1 ||
+    if (manifest.executionVersion !== 5 || manifest.routePolicyVersion !== 1 ||
         !manifest.preview || manifest.settlementToken.toLowerCase() !== fork.settlementToken.toLowerCase() ||
         await provider.getCode(manifest.preview) === "0x") {
       throw new Error("Expected the indexed local factory, Base USDC and a deployed preview.");
@@ -164,7 +164,7 @@ async function main() {
         throw new Error(
           "Accounts, scenario, funding ceiling or chain checkpoint changed. Restore matching settings or reset the demo.",
         );
-      if (indexed && manifest.executionVersion === 6) {
+      if (indexed && manifest.executionVersion === 5 && manifest.contracts.factory === ready.factory) {
         if (ready.scenario !== showcase.version) throw new Error(recovery);
         const route = await ensureAx1(provider, manifest.contracts.executor, false);
         if (route.kind === "error") throw new Error("Base and Big Tech blocked: " + route.error);
@@ -214,11 +214,11 @@ async function main() {
     save(pendingFile, { phase: "deploy", accounts, settings, initialization });
     const deploy = indexed ? "deploy-clanker-vault-local.cts" : "deploy-index-local.cts";
     await run(path.join(repo, "scripts/contracts", deploy), [
-      ...(indexed ? ["--strategy-markets"] : []),
+      ...(indexed ? ["--indexed-markets"] : []),
       "--manifest", deploymentFile,
     ]);
     const manifest = await verify(provider, read(deploymentFile));
-    if (indexed && manifest.executionVersion === 6) {
+    if (indexed) {
       const route = await ensureAx1(provider, manifest.contracts.executor, true);
       if (route.kind === "error") throw new Error("Base and Big Tech blocked: " + route.error);
     }
@@ -228,7 +228,7 @@ async function main() {
     if (!head?.hash) throw new Error("No confirmed bootstrap block.");
     save(readyFile, {
       ...settings,
-      ...(indexed && manifest.executionVersion === 6 && { scenario: showcase.version }),
+      ...(indexed && { scenario: showcase.version }),
       accounts,
       factory: manifest.contracts.factory,
       block: head.number,

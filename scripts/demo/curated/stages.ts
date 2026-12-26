@@ -28,7 +28,7 @@ export async function stageCurated(ctx: Runtime, rows: Recipe[], wallets: Addres
   const { rpc, client, run } = ctx;
   const { settlementToken: usdc, contracts: { factory } } = client.manifest;
   const payment = new Contract(usdc, INDEX_ERC20_ABI, rpc);
-  const fees = vaultFeeInput(VAULT_FEE_DEFAULTS, 6);
+  const fees = vaultFeeInput(VAULT_FEE_DEFAULTS);
   assert(fees.kind === "ok");
   const children = new Map<string, Address>();
   const cap = parseUnits(VAULT_FIRST_PURCHASE.budgetUsdc, 6);

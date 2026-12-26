@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { Contract, Interface, formatUnits, type TransactionReceipt } from "ethers";
 import { z } from "zod";
 import { addressSchema } from "@fusion/catalog-contracts";
-import { INDEX_ERC20_ABI, STRATEGY_VAULT_ABI } from "../../../packages/fusion-read/src/indexAbi";
+import { INDEX_ERC20_ABI, FEE_VAULT_ABI } from "../../../packages/fusion-read/src/indexAbi";
 import { type SeedClient, verifySeedReceipt } from "../seed-client";
 import { approval, type Call, type Prepared } from "../seed/batches";
 import type { IndexQuote } from "../../../frontend/src/fusion/index/types";
@@ -20,7 +20,7 @@ import type { Naming } from "../batch/naming";
 
 const token = new Interface([...INDEX_ERC20_ABI, "event Transfer(address indexed from,address indexed to,uint256 value)",
   "event Approval(address indexed owner,address indexed spender,uint256 value)"]);
-const vault = new Interface(STRATEGY_VAULT_ABI);
+const vault = new Interface(FEE_VAULT_ABI);
 const approvalReview = z.object({ spender: addressSchema });
 export function evidence(value: unknown) {
   const review: unknown = JSON.parse(JSON.stringify(value, (_, v) => typeof v === "bigint" ? String(v) : v));
@@ -178,7 +178,7 @@ export async function processRecipe(ctx: Runtime, row: Recipe, picks: { address:
   const creation = done(run.operations[key]);
   assert(creation.kind === "create" && creation.account === creator && creation.to === factory);
   const address = asAddress(creation.vault);
-  const contract = new Contract(address, STRATEGY_VAULT_ABI, rpc);
+  const contract = new Contract(address, FEE_VAULT_ABI, rpc);
   assert.equal(await contract.creator(), creator);
   assert.equal(await contract.metadataURI(), metadataURI);
   const schedule = activity(row.id);
