@@ -266,7 +266,7 @@
     },
     {
       "file": "aggregation.test",
-      "name": "V6 still accepts the preview deployed with 14 stocks, which differs only in its embedded source hashes",
+      "name": "V5 still accepts the preview deployed with 14 stocks, which differs only in its embedded source hashes",
       "nesting": 0,
       "skip": false,
       "todo": false

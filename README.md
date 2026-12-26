@@ -45,7 +45,7 @@ token while the vault handles the underlying trades.
   for share backing and a separate creator claim.
   The vault records the split from the first purchase.
 
-### On the roadmap
+### Stock coverage
 
 The app lists all 136 stocks on [Base's list](https://www.base.org/markets/stocks).
 [41 of them](backend/src/catalog/cstockPools.json) have a reviewed market. Each deployment decides which it can trade, and the rest are shown but can't be bought.

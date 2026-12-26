@@ -61,7 +61,10 @@ test("sample rows show only images served by the preview itself, including the n
   for (let i = 0; i < addresses.length; i += 10) {
     const found = await read({ version: 2, kind: "lookup", scope, addresses: addresses.slice(i, i + 10) });
     if (found.kind !== "lookup") return assert.fail();
-    images.push(...found.rows.flatMap(row => rowImage(row) ?? []));
+    for (const row of found.rows) {
+      const image = rowImage(row);
+      if (image.kind === "some") images.push(image.value);
+    }
   }
   assert.deepEqual(images.filter(image => !/^\/(cstocks|demo-images)\//.test(image)), []);
   assert.equal(images.filter(image => image.startsWith("/cstocks/")).length, 9);

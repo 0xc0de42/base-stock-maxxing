@@ -447,7 +447,9 @@ export function blockedText(ui: CellUi, row: AssetRow): Option<string> {
 
 /** Why a listed stock can't be picked: the deployed executor doesn't trade it. Other rows are left to review. */
 export function stockBlockedText(ui: CellUi, row: AssetRow): Option<string> {
-  return row.classification === "stock-token" && row.capabilities.status === "unavailable" ? some(capabilityText(ui, row)) : none();
+  return row.classification === "stock-token" && row.capabilities.status === "unavailable"
+    ? some(capabilityText(ui, row))
+    : none();
 }
 
 /** Deployment-scoped capability. Even a verified capability is rechecked during transaction review. */

@@ -299,7 +299,7 @@ the list. Review the three files and the local icons, build and restart the serv
 Run `npm run refresh:stock-pools` to look for new markets. It needs a Base RPC and only appends Aerodrome
 CL10 USDC pools with in-range liquidity and at least 50,000 USDC. After reviewing them, regenerate
 `A3StockPools.sol` with the contracts package's export script, update the accepted preview hash in
-`strategyWiring.ts`, and redeploy.
+`vaultWiring.ts`, and redeploy.
 
 Run `npm run test:catalog` and `npm run build`. Against a configured running app,
 `npm run test:cstocks` checks the real provider logic, picker, exact market

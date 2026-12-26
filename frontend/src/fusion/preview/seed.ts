@@ -30,8 +30,12 @@ function sample(seed: number): number {
 }
 const usdcPrice = (dollars: number) => BigInt(Math.max(1, Math.round(dollars * 1e6)));
 
-const sampleAddresses = new Map(DEMO_ASSETS.map(([id, symbol]) =>
-  [demoAssetAddress(id).toLowerCase(), asAddress(LISTED_STOCKS[symbol] ?? demoAssetAddress(id))]));
+const sampleAddresses = new Map(
+  DEMO_ASSETS.map(([id, symbol]) => [
+    demoAssetAddress(id).toLowerCase(),
+    asAddress(LISTED_STOCKS[symbol] ?? demoAssetAddress(id)),
+  ]),
+);
 const sampleAddress = (demoAddress: string) => sampleAddresses.get(demoAddress.toLowerCase()) ?? asAddress(demoAddress);
 
 function stocks(now: number): PreviewToken[] {
@@ -82,9 +86,7 @@ function vaults(now: number, tokens: readonly PreviewToken[]): PreviewVault[] {
       const asset = sampleAddress(demoAsset);
       const amount = index.collateral[position] ?? 0n;
       const token = swap ? memes[(i * 7 + position * 13) % memes.length] : undefined;
-      return token
-        ? { asset: token.address, amount: (amount * priceOf(asset)) / token.price }
-        : { asset, amount };
+      return token ? { asset: token.address, amount: (amount * priceOf(asset)) / token.price } : { asset, amount };
     });
     return {
       address,
