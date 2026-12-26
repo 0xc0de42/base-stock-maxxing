@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { Interface, toBeHex, type JsonRpcProvider } from "ethers";
-import { FEE_VAULT_ABI } from "../../../frontend/src/fusion/index/abi.ts";
+import { VAULT_EXECUTION_ABI } from "../../../packages/fusion-read/src/vaultRoutes.ts";
+import { FEE_VAULT_ABI, INDEX_ERC20_ABI, INDEX_FACTORY_ABI } from "../../../frontend/src/fusion/index/abi.ts";
 import { IndexClient, parseSlippage } from "../../../frontend/src/fusion/index/client.ts";
 import { DEFAULT_VAULT_FEES, vaultFeeConfig } from "../../../frontend/src/fusion/index/feePolicy.ts";
 import { runIndexQuickBuy } from "../../../frontend/src/fusion/index/quickBuy.ts";
@@ -208,6 +209,80 @@ test("a deposit or withdrawal that breaks a rule gets its exact message and no q
       async () => assert.fail("Quick Buy must not request a signer"), () => {}, () => true,
       async () => assert.fail("There is no quote to review")), message);
   }
+});
+
+test("a portfolio that is unknown, wired elsewhere or nested too deep is refused, and an unreadable price stays unknown", async () => {
+  const usdc = asAddress("0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913");
+  const factory = asAddress(toBeHex(5, 20)), implementation = asAddress(toBeHex(6, 20)), executor = asAddress(toBeHex(7, 20));
+  const child = asAddress(toBeHex(8, 20)), grandchild = asAddress(toBeHex(9, 20)), pool = asAddress(toBeHex(10, 20));
+  const abi = new Interface([...INDEX_FACTORY_ABI, ...FEE_VAULT_ABI, ...INDEX_ERC20_ABI, ...VAULT_EXECUTION_ABI]);
+  const block = { number: 1, hash: toBeHex(1, 32), timestamp: 1 };
+  const manifest: IndexDeployment = {
+    schemaVersion: 1, chainId: 31337, issuanceModel: "clanker-vault", executionVersion: 5, deploymentBlock: 1,
+    settlementToken: usdc, contracts: { factory, implementation, executor },
+  };
+  const clientFor = (holdings: Record<string, string[]>, change: Record<string, string> = {}) => {
+    const provider = testDouble<JsonRpcProvider>({
+      getBlock: async () => block,
+      getNetwork: async () => ({ chainId: 31337n }),
+      getCode: async () => "0x01",
+      call: async (tx: { to: string; data: string }) => {
+        if (tx.to === pool) throw new Error("RPC unavailable");
+        const call = abi.parseTransaction(tx);
+        assert.ok(call);
+        const held = holdings[tx.to] ?? [];
+        const answers: Record<string, unknown> = {
+          issuanceModel: "clanker-vault", executionVersion: 5n, implementation, factory, executor, settlementToken: usdc,
+          name: "Fixture", symbol: "FIX", decimals: 6n, metadataURI: "", creator: account, closed: false,
+          totalSupply: 10n ** 18n, balanceOf: 10n ** 18n, constituents: held, collateralBalance: 500_000n, cashBalance: 100n,
+          assetKind: 1n, stockPool: pool, previewRedeem: held.map(() => 500_000n), previewCash: 0n, fees: [0n, 0n, 0n],
+          ...(tx.to === vault && change),
+          ...(call.name === "isVault" && { isVault: String(call.args[0]) in holdings }),
+        };
+        assert.ok(call.name in answers, call.name);
+        const answer = answers[call.name];
+        return abi.encodeFunctionResult(call.name, call.name === "fees" && Array.isArray(answer) ? answer : [answer]);
+      },
+    });
+    return new IndexClient(manifest, provider);
+  };
+  const stopped = async (refusal: Promise<unknown>, message: string) =>
+    assert.rejects(refusal, (error) => {
+      assert(error instanceof Error);
+      assert.deepEqual([error.message, "code" in error], [message, false]);
+      return true;
+    });
+
+  // Without a broken rule the same fixture does reach a valued portfolio, also through a vault it holds.
+  const read = await clientFor({ [vault]: [usdc] }).market(vault, account);
+  assert.deepEqual([read.backingUsdc, read.cashUsdc, read.userShares], [500_100n, 100n, 10n ** 18n]);
+  const nested = await clientFor({ [vault]: [usdc, child], [child]: [usdc] }).market(vault);
+  assert.deepEqual(nested.holdings.map(({ route }) => route.kind), ["v4", "index"]);
+  assert.notEqual(nested.backingUsdc, undefined);
+
+  const refusals: Array<[IndexClient, string]> = [
+    [clientFor({}), "Unregistered portfolio."],
+    ...["factory", "executor", "settlementToken"].map((field): [IndexClient, string] =>
+      [clientFor({ [vault]: [usdc] }, { [field]: asset }), "Portfolio wiring mismatch."]),
+  ];
+  for (const [client, message] of refusals) {
+    await stopped(client.market(vault), message);
+    await stopped(client.prepareRedeem(account, vault, "1", "1"), message);
+    await stopped(runIndexQuickBuy(client, { account, token: vault, amount: "1", slippage: "1" },
+      async () => assert.fail("Quick Buy must not request a signer"), () => {}, () => true,
+      async () => assert.fail("There is no quote to review")), message);
+  }
+
+  const deep = clientFor({ [vault]: [child], [child]: [grandchild, usdc], [grandchild]: [usdc] });
+  await stopped(deep.market(child, undefined, block, false), "Invalid nested vault depth.");
+  await stopped(deep.prepareRedeem(account, vault, "1", "1"), "Invalid nested vault depth.");
+  assert.deepEqual((await deep.market(vault)).holdings.map(({ valueUsdc }) => valueUsdc), [undefined]);
+
+  const unpriced = clientFor({ [vault]: [usdc, asset] });
+  const partial = await unpriced.market(vault);
+  assert.deepEqual(partial.holdings.map(({ amount, valueUsdc }) => [amount, valueUsdc]), [[500_000n, 500_000n], [500_000n, undefined]]);
+  assert.equal(partial.backingUsdc, undefined);
+  await stopped(unpriced.prepareDeposit(account, vault, "1", "1"), "Portfolio is closed or cannot be valued.");
 });
 
 test("a quick buy whose amount can't be read never asks for a signer", async () => {

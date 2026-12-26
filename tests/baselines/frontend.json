@@ -2676,6 +2676,13 @@
     },
     {
       "file": "typed-input.test",
+      "name": "a portfolio that is unknown, wired elsewhere or nested too deep is refused, and an unreadable price stays unknown",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "typed-input.test",
       "name": "a quick buy needs a positive USDC amount and at most 20% slippage",
       "nesting": 0,
       "skip": false,

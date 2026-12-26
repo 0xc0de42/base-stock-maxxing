@@ -280,6 +280,10 @@ function checkLaunchTerms(manifest: IndexDeployment, input: IndexCreateInput): R
   if (budget.value <= 0n) return err({ code: "BUDGET_NOT_POSITIVE", message: "Enter a positive USDC backing budget." });
   return ok({ metadataURI, picks: picks.value, budget: budget.value, slip: slip.value, policy, weights });
 }
+type Holding = IndexMarket["holdings"][number];
+/** Why an address is not a portfolio this deployment can show or trade. The message is the text the visitor sees.
+ * A failed read is not one of these: it still rejects with its own error. */
+type MarketFailure = InputFailure<"UNREGISTERED_PORTFOLIO" | "PORTFOLIO_MISMATCH" | "NESTED_TOO_DEEP">;
 /** What a person typed to buy or sell shares of one portfolio. `amount` is USDC for a deposit and shares for a sale. */
 interface TradeInput {
   account: Address;
@@ -1072,11 +1076,20 @@ export class IndexClient {
     return { principal, childTotal, ordered, children };
   }
   async market(address: Address, account?: Address, supplied?: BlockRef, allowChildren = true): Promise<IndexMarket> {
+    return acceptedInput(await this.readMarket(address, account, supplied, allowChildren));
+  }
+  private async readMarket(
+    address: Address,
+    account: Address | undefined,
+    supplied: BlockRef | undefined,
+    allowChildren: boolean,
+  ): Promise<Result<IndexMarket, MarketFailure>> {
     const block = supplied ?? (await this.block());
     await this.validate(block);
     const at = { blockTag: block.number },
       f = new Contract(this.manifest.contracts.factory, INDEX_FACTORY_ABI, this.provider);
-    if (!(await f.isVault(address, at))) throw new Error("Unregistered portfolio.");
+    if (!(await f.isVault(address, at)))
+      return err({ code: "UNREGISTERED_PORTFOLIO", message: "Unregistered portfolio." });
     const v = this.vault(address);
     const [name, symbol, metadataURI, creator, supply, userShares, assets, closed, factory, executor, settlement] =
       await Promise.all([
@@ -1097,10 +1110,12 @@ export class IndexClient {
       !sameAddress(executor, this.manifest.contracts.executor) ||
       !sameAddress(settlement, this.manifest.settlementToken)
     )
-      throw new Error("Portfolio wiring mismatch.");
+      return err({ code: "PORTFOLIO_MISMATCH", message: "Portfolio wiring mismatch." });
     const rawAssets: unknown = assets;
+    // defect: the vault's ABI declares `constituents` as address[], which ethers decodes to an array or rejects
     if (!Array.isArray(rawAssets)) throw new Error("Invalid constituent list.");
-    const holdings = await this.independent<unknown, IndexMarket["holdings"][number]>(rawAssets, async (raw) => {
+    const readings = await this.independent<unknown, Result<Holding, MarketFailure>>(rawAssets, async (raw) => {
+      // defect: ethers decodes each item of an address[] to a string
       if (typeof raw !== "string") throw new Error("Invalid constituent address.");
       const asset = asAddress(raw);
       const [token, route, rawAmount] = await Promise.all([
@@ -1109,17 +1124,26 @@ export class IndexClient {
         v.collateralBalance(asset, at),
       ]);
       const amount: unknown = rawAmount;
+      // defect: the ABI declares `collateralBalance` as uint256, which ethers decodes to a bigint that is never negative
       if (typeof amount !== "bigint" || amount < 0n) throw new Error("Invalid collateral balance.");
-      if (!allowChildren && route.kind === "index") throw new Error("Invalid nested vault depth.");
+      if (!allowChildren && route.kind === "index")
+        return err({ code: "NESTED_TOO_DEEP", message: "Invalid nested vault depth." });
+      // expected: a price that can't be read leaves this value and the portfolio's backing unknown, never zero.
       const ratio = await this.ratio(asset, route, block).catch(() => undefined);
-      return { token, amount, route, valueUsdc: ratio ? (amount * ratio.denominator) / ratio.numerator : undefined };
+      const valueUsdc = ratio ? (amount * ratio.denominator) / ratio.numerator : undefined;
+      return ok({ token, amount, route, valueUsdc });
     });
+    const holdings: Holding[] = [];
+    for (const reading of readings) {
+      if (reading.kind === "error") return reading;
+      holdings.push(reading.value);
+    }
     const cashUsdc: bigint | undefined = this.feeEnabled ? await v.cashBalance(at) : undefined;
     const backingUsdc = holdings.every((h) => h.valueUsdc !== undefined)
       ? holdings.reduce((n, h) => n + (h.valueUsdc ?? 0n), cashUsdc ?? 0n)
       : undefined;
     await this.unchanged(block);
-    return {
+    return ok({
       address,
       name,
       symbol,
@@ -1132,7 +1156,7 @@ export class IndexClient {
       cashUsdc,
       closed,
       block,
-    };
+    });
   }
   private async tradeBinding(account: Address, block: BlockRef, deadline: bigint) {
     const binding = {
