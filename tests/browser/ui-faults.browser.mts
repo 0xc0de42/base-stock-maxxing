@@ -132,8 +132,8 @@ const usdc = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
 const deployment = {
   configured: true,
   manifest: {
-    schemaVersion: 1, chainId: 31337, issuanceModel: "clanker-vault", executionVersion: 6, routePolicyVersion: 1, deploymentBlock: 1,
-    settlementToken: usdc, preview: address("2"), routeConfigHash: "0x" + "3".repeat(64),
+    schemaVersion: 1, chainId: 31337, issuanceModel: "clanker-vault", executionVersion: 5, routePolicyVersion: 1, deploymentBlock: 1,
+    settlementToken: usdc, preview: address("2"),
     contracts: { factory: address("4"), implementation: address("5"), executor: address("6") },
     assets: [{ address: usdc, label: "USDC" }],
   },
