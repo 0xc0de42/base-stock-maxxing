@@ -7,7 +7,10 @@
     "compile": "hardhat compile",
     "test": "node --import ../scripts/register.mjs node_modules/hardhat/internal/cli/cli.js test",
     "check:size": "node --import ../scripts/register.mjs ../scripts/contracts/check-size.cts",
-    "validate": "npm run export && npm test && npm run check:size",
+    "audit:slither": "node --import ../scripts/register.mjs ../scripts/contracts/slither-gate.mts",
+    "test:forge": "forge test",
+    "check:abi": "hardhat compile && node --import ../scripts/register.mjs ../scripts/contracts/export-artifacts.cts --check",
+    "validate": "npm run check:abi && npm run export && npm test && npm run check:size",
     "plan": "node --import ../scripts/register.mjs ../scripts/contracts/plan-clanker.cjs",
     "deploy:plan": "node --import ../scripts/register.mjs ../scripts/contracts/deploy.cts",
     "export": "hardhat compile && node --import ../scripts/register.mjs ../scripts/contracts/export-artifacts.cts"
@@ -17,6 +20,7 @@
     "@nomicfoundation/hardhat-ethers": "3.1.4",
     "chai": "4.5.0",
     "ethers": "6.17.0",
+    "forge-std": "github:foundry-rs/forge-std#429be6ed31a005436cf769b5919680a53d3cefac",
     "hardhat": "2.30.0",
     "solc": "0.8.39"
   },

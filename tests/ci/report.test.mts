@@ -9,7 +9,7 @@ import {
 const sha = "a".repeat(40);
 const passedSuites = Object.fromEntries(CHECKS.filter(c => c.source.kind === "suite").map(c => [c.source.id, "passed" as const]));
 const passedSteps = Object.fromEntries(CHECKS.filter(c => c.source.kind === "step").map(c => [c.source.id, "passed" as const]));
-const prJobs = { changes: "passed", backend: "passed", frontend: "passed", contracts: "passed", tooling: "passed",
+const prJobs = { changes: "passed", backend: "passed", frontend: "passed", contracts: "passed", audit: "passed", tooling: "passed",
   integration: "passed", image: "passed", infrastructure: "passed", "deployment-access": "skipped",
   preview: "passed", "base-fork": "skipped", gate: "passed" } as const;
 const pr: ReportInputs = {
@@ -55,11 +55,11 @@ test("checks of jobs skipped by change selection read as skipped and do not fail
     "UI faults stay in their section", "Fixture preview (desktop and mobile)",
   ]);
   const body = renderReport(inputs);
-  assert.match(body, /^## ✅ Fusion CI: 20 of 20 checks passed, 8 skipped$/m);
+  assert.match(body, /^## ✅ Fusion CI: 22 of 22 checks passed, 8 skipped$/m);
   assert.match(body, /⏭️ Frontend type check/);
   // A job that ran but left a suite unrecorded is still a failure, not a skip.
   const { "test:catalog": _c, ...withoutCatalog } = withoutFrontend;
-  assert.match(renderReport({ ...inputs, suites: withoutCatalog }), /^## ❌ Fusion CI: 19 of 20 checks passed, 8 skipped$/m);
+  assert.match(renderReport({ ...inputs, suites: withoutCatalog }), /^## ❌ Fusion CI: 21 of 22 checks passed, 8 skipped$/m);
 });
 
 test("a selected job skipped after a failed dependency reads as not run, not as an intended skip", () => {
@@ -73,6 +73,15 @@ test("a selected job skipped after a failed dependency reads as not run, not as 
   const { "test:index-chain": _, ...withoutIndex } = passedSuites;
   const results = checkResults({ ...pr, suites: withoutIndex, jobs: { ...prJobs, integration: "not-run" } });
   assert.equal(results.find(result => result.label === "Index journal on a local chain")?.status, "not-run");
+});
+
+test("a failed audit blocks the report and an audit skipped despite selection counts as missing", () => {
+  const failed = renderReport({ ...pr, jobs: { ...prJobs, audit: "failed" } });
+  assert.match(failed, /^## ❌ Fusion CI/m);
+  assert.match(failed, /❌ Slither and Foundry audit/);
+  const needs = parseNeeds({ changes: { result: "success", outputs: { contracts: "true" } }, audit: { result: "skipped" } });
+  assert.equal(needs.kind, "ok");
+  if (needs.kind === "ok") assert.equal(needs.value.jobs.audit, "not-run");
 });
 
 test("vendor access is reported only for master merges", () => {

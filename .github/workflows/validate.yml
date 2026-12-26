@@ -165,6 +165,55 @@ jobs:
             contracts/test-results/
           retention-days: 7
           if-no-files-found: error
+  audit:
+    name: SC · Audit
+    needs: changes
+    if: needs.changes.outputs.contracts == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      FOUNDRY_PROFILE: ${{ (github.event_name == 'schedule' || inputs.weekly_report) && 'weekly' || 'default' }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Prepare validation evidence
+        run: |
+          mkdir -p "$RUNNER_TEMP/fusion-ci"
+          printf 'revision=%s\nevent=%s\nrun=%s\njob=%s\n' "$GITHUB_SHA" "$GITHUB_EVENT_NAME" "$GITHUB_RUN_ID" "$GITHUB_JOB" > "$RUNNER_TEMP/fusion-ci/revision.txt"
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            contracts/package-lock.json
+      - name: Install locked dependencies
+        run: |
+          npm ci
+          npm --prefix contracts ci
+          python3.12 -m venv "$RUNNER_TEMP/slither"
+          "$RUNNER_TEMP/slither/bin/python" -m pip install --require-hashes -r contracts/audit/requirements.txt
+          echo "$RUNNER_TEMP/slither/bin" >> "$GITHUB_PATH"
+      - uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1.9.2
+        with:
+          version: v1.5.1
+      - name: Check reviewed Slither findings
+        run: npm --prefix contracts run audit:slither 2>&1 | tee "$RUNNER_TEMP/fusion-ci/slither.log"
+      - name: Run Foundry fuzz and invariant tests
+        run: npm --prefix contracts run test:forge 2>&1 | tee "$RUNNER_TEMP/fusion-ci/forge.log"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: always()
+        with:
+          name: validation-audit-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/fusion-ci/
+          retention-days: 7
+
   frontend:
     name: FE · Frontend
     needs: changes
@@ -534,7 +583,7 @@ jobs:
   gate:
     name: Release checks
     if: always()
-    needs: [changes, backend, frontend, contracts, tooling, integration, image, infrastructure, deployment-access, base-fork, preview]
+    needs: [changes, backend, frontend, contracts, audit, tooling, integration, image, infrastructure, deployment-access, base-fork, preview]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
@@ -546,6 +595,7 @@ jobs:
           BACKEND: ${{ needs.backend.result }}:${{ needs.changes.outputs.backend }}
           FRONTEND: ${{ needs.frontend.result }}:${{ needs.changes.outputs.frontend }}
           CONTRACTS: ${{ needs.contracts.result }}:${{ needs.changes.outputs.contracts }}
+          AUDIT: ${{ needs.audit.result }}:${{ needs.changes.outputs.contracts }}
           TOOLING: ${{ needs.tooling.result }}:${{ needs.changes.outputs.tooling }}
           INTEGRATION: ${{ needs.integration.result }}:${{ needs.changes.outputs.integration }}
           IMAGE: ${{ needs.image.result }}:${{ needs.changes.outputs.image }}
@@ -558,7 +608,7 @@ jobs:
         run: |
           test "$CHANGES" = success || { echo "::error::Validation job selection did not succeed: $CHANGES"; exit 1; }
           failed=0
-          for name in BACKEND FRONTEND CONTRACTS TOOLING INTEGRATION IMAGE INFRASTRUCTURE PREVIEW DEPLOYMENT_ACCESS BASE_FORK; do
+          for name in BACKEND FRONTEND CONTRACTS AUDIT TOOLING INTEGRATION IMAGE INFRASTRUCTURE PREVIEW DEPLOYMENT_ACCESS BASE_FORK; do
             result="${!name%%:*}" selected="${!name#*:}"
             case "$selected" in
               true) expected=success ;;
@@ -573,7 +623,7 @@ jobs:
           exit "$failed"
   report:
     name: CI report
-    needs: [changes, backend, frontend, contracts, tooling, integration, image, infrastructure, deployment-access, base-fork, preview, gate]
+    needs: [changes, backend, frontend, contracts, audit, tooling, integration, image, infrastructure, deployment-access, base-fork, preview, gate]
     # Reports every outcome. Fork PRs receive no write token, so they get no comment.
     if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-24.04

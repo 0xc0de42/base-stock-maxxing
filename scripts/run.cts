@@ -56,6 +56,7 @@ const testSuites: readonly Suite[] = [
   { id: "test:catalog", group: "backend", directory: ".", args: ["run", "test:catalog"] },
   { id: "typecheck:tools", group: "tooling", directory: ".", args: ["run", "typecheck:tools"] },
   // The contracts package's validate script, one reported step at a time.
+  { id: "contracts:check:abi", group: "contracts", directory: "contracts", args: ["run", "check:abi"] },
   { id: "contracts:export", group: "contracts", directory: "contracts", args: ["run", "export"] },
   { id: "contracts:test", group: "contracts", directory: "contracts", args: ["test"] },
   { id: "contracts:check:size", group: "contracts", directory: "contracts", args: ["run", "check:size"] },
