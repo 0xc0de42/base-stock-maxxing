@@ -53,9 +53,11 @@ export const CHECKS: readonly CheckDefinition[] = [
   step("fe", "frontend", "hydration", "Browser hydration (Chromium, Firefox)"),
   step("fe", "frontend", "ui-faults", "UI faults stay in their section"),
   job("fe", "preview", "Fixture preview (desktop and mobile)", prOnly),
+  suite("sc", "contracts", "contracts:check:abi", "Committed contract artifacts match the build"),
   suite("sc", "contracts", "contracts:export", "Contract compile and ABI export"),
   suite("sc", "contracts", "contracts:test", "Contract unit tests (Hardhat)"),
   suite("sc", "contracts", "contracts:check:size", "Contract bytecode size"),
+  job("sc", "audit", "Slither and Foundry audit"),
   suite("sc", "integration", "test:index-chain", "Index journal on a local chain"),
   job("sc", "base-fork", "Base fork acceptance (USDT router and vault smoke)", weeklyOnly),
 ];
@@ -117,7 +119,7 @@ export function parseNeeds(value: unknown): Result<{ jobs: Record<string, CheckS
   const selection = parsed.data.changes?.outputs ?? {};
   const jobs = Object.fromEntries(Object.entries(parsed.data).map(([id, need]) => {
     const status = fromActions(need.result);
-    return [id, status === "skipped" && selection[id] === "true" ? "not-run" : status];
+    return [id, status === "skipped" && selection[id === "audit" ? "contracts" : id] === "true" ? "not-run" : status];
   }));
   const url = parsed.data.preview?.outputs?.preview_url;
   return ok({ jobs, previewUrl: url && previewUrlAllowed(url) ? some(url) : none() });

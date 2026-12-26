@@ -6,3 +6,4 @@ coverage/
 *.local.json
 deployment-plan.json
 launch-plan.json
+.forge/

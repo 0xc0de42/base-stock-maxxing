@@ -11,7 +11,8 @@
     "local-rpc.test",
     "modules.test",
     "population.test",
-    "runtime.test"
+    "runtime.test",
+    "slither-gate.test"
   ],
   "cases": [
     {
@@ -423,6 +424,27 @@
     {
       "file": "runtime.test",
       "name": "smoke command refuses to rotate the normal demo project",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "slither-gate.test",
+      "name": "Slither accepts reviewed locations independently of their current line number",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "slither-gate.test",
+      "name": "Slither rejects an untrusted report, duplicate review or mismatched tool version",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "slither-gate.test",
+      "name": "Slither reports a missing location without cancelling a new location or count increase",
       "nesting": 0,
       "skip": false,
       "todo": false

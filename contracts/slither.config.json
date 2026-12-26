@@ -1,0 +1,6 @@
+{
+  "filter_paths": "node_modules|contracts/test/|forge/",
+  "exclude_informational": true,
+  "exclude_optimization": true,
+  "exclude_low": true
+}
