@@ -8,7 +8,7 @@ export type FeeMechanismId = (typeof FEE_MECHANISM_IDS)[number];
 export type FeeMechanismStatus = "live" | "preview" | "allocation" | "unsupported";
 
 /** V5 credits all previews to the creator. */
-export const FEE_MECHANISM_STATUS: Record<FeeMechanismId, "live" | "preview"> = {
+const FEE_MECHANISM_STATUS: Record<FeeMechanismId, "live" | "preview"> = {
   acc: "live",
   creator: "live",
   buyback: "preview",
@@ -29,7 +29,7 @@ export function feeMechanismStatus(id: FeeMechanismId, executionVersion = 5): Fe
 }
 
 /** Pausing a route blocks operator actions but leaves accrued credit intact. */
-export type StrategyCreditState =
+type StrategyCreditState =
   | { status: "unsupported" }
   | { status: "loading" }
   | { status: "unavailable" }
@@ -49,7 +49,7 @@ export function strategyCreditState(
 }
 
 /** One selected mechanism and its share of the net fee, in basis points. Order is the creator's selection order. */
-export interface FeeMixEntry {
+interface FeeMixEntry {
   id: FeeMechanismId;
   bps: number;
 }
@@ -60,15 +60,15 @@ export const DEFAULT_FEE_MIX: FeeMix = [
   { id: "creator", bps: 3_000 },
 ];
 
-export const isFeeMechanismId = (value: unknown): value is FeeMechanismId =>
+const isFeeMechanismId = (value: unknown): value is FeeMechanismId =>
   FEE_MECHANISM_IDS.some((id) => id === value);
 
 /** Only the V5 creator claim can include a preview allocation. */
-export type FeeMixSplit = { accumulationBps: number; creatorClaimBps: number } & (
+type FeeMixSplit = { accumulationBps: number; creatorClaimBps: number } & (
   { previewBps: number; weights?: never } | { previewBps: 0; weights: StrategyWeights }
 );
 
-export type FeeMixError = "FEE_MIX_INVALID" | "FEE_MIX_INCOMPLETE";
+type FeeMixError = "FEE_MIX_INVALID" | "FEE_MIX_INCOMPLETE";
 
 /** A draft can still be incomplete. Reject invalid entries before filling any omitted legs. */
 export function parseFeeMix(value: unknown, executionVersion = 5): FeeMix | undefined {

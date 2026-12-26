@@ -4,8 +4,8 @@ import type { AmountChoice, CombinedDraft, FeeChoice, ImageChoice } from "./type
 
 /** Combined drafts use their own key. Legacy `fusion.launch.draft.v1` drafts are never read or migrated:
  * their budgets, pool and tax settings have no combined meaning. */
-export const COMBINED_DRAFT_KEY = "fusion.launch.combined";
-export const COMBINED_DRAFT_VERSION = 1;
+const COMBINED_DRAFT_KEY = "fusion.launch.combined";
+const COMBINED_DRAFT_VERSION = 1;
 /** Selection limit for stored drafts. The policy decides the valid count; this only bounds untrusted input. */
 const MAX_STORED_STOCKS = 32;
 
@@ -17,7 +17,7 @@ export interface StockLabel {
   logoURI?: string;
 }
 
-export type DraftReadError = { code: "MALFORMED" } | { code: "UNSUPPORTED_VERSION"; version: unknown };
+type DraftReadError = { code: "MALFORMED" } | { code: "UNSUPPORTED_VERSION"; version: unknown };
 
 export function combinedDraftKey(scope: string | undefined): string {
   return scope ? `${COMBINED_DRAFT_KEY}:${scope}` : COMBINED_DRAFT_KEY;
@@ -164,7 +164,7 @@ export function parseCombinedDraft(raw: unknown): Result<CombinedDraft, DraftRea
 }
 
 /** Labels are display hints: an invalid entry is dropped on its own, and only selected stocks keep one. */
-export function parseStockLabels(raw: unknown, draft: CombinedDraft): Record<string, StockLabel> {
+function parseStockLabels(raw: unknown, draft: CombinedDraft): Record<string, StockLabel> {
   const labels: Record<string, StockLabel> = {};
   const stored = isRecord(raw) && isRecord(raw.labels) ? raw.labels : {};
   for (const { address } of draft.stocks) {

@@ -5,7 +5,7 @@ import { cx } from "../ui/classNames";
 const PIXELS_PER_SECOND = 45;
 const TOUCH_RESUME_MS = 2000;
 
-export type NewsItem = { key: string; open?: () => void; content: ReactNode };
+type NewsItem = { key: string; open?: () => void; content: ReactNode };
 
 /** Looping news strip. It moves the native scroll position, so touch, wheel, keyboard
  * and focus scrolling all act on the same viewport as the automatic slide. Hover, keyboard

@@ -1,6 +1,6 @@
 import { err, ok, type Result } from "@fusion/catalog-contracts";
 
-export type BodyError = { code: "BODY_TOO_LARGE" } | { code: "UNREADABLE"; cause: unknown };
+type BodyError = { code: "BODY_TOO_LARGE" } | { code: "UNREADABLE"; cause: unknown };
 export type JsonError = { code: "INVALID_BODY"; cause: unknown };
 
 /** Reads the body of a request or a reply and stops once it is over `maxBytes`. A missing body has no bytes. */

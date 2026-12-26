@@ -79,7 +79,7 @@ function moneyAmount(ui: CellUi, amount: string): string {
 }
 
 /** Exact raw token quantity with decimals, without floating point. */
-export function rawUnits(raw: string, decimals: number): string {
+function rawUnits(raw: string, decimals: number): string {
   if (decimals === 0) return raw;
   const padded = raw.padStart(decimals + 1, "0");
   const whole = padded.slice(0, -decimals),
@@ -201,7 +201,7 @@ function returnCoverage(ui: CellUi, change: ReturnValue): { qualified: boolean; 
 }
 
 /** A percentage-point change in a compatible unit-value or backing series, with its actual coverage. */
-export function returnCell(ui: CellUi, observation: ReturnObservation): AssetCell {
+function returnCell(ui: CellUi, observation: ReturnObservation): AssetCell {
   switch (observation.status) {
     case "available":
     case "stale": {
@@ -243,7 +243,7 @@ export function returnCell(ui: CellUi, observation: ReturnObservation): AssetCel
 }
 
 /** Supply valuation with its supply basis. A provider valuation is never presented as circulating market cap. */
-export function supplyValueCell(ui: CellUi, observation: AssetRow["supplyValue"]): AssetCell {
+function supplyValueCell(ui: CellUi, observation: AssetRow["supplyValue"]): AssetCell {
   switch (observation.status) {
     case "available":
     case "stale": {
@@ -285,7 +285,7 @@ export function supplyValueCell(ui: CellUi, observation: AssetRow["supplyValue"]
 }
 
 /** Trading volume over its reported interval and venues. Anything other than a complete 24h window is qualified. */
-export function volumeCell(ui: CellUi, observation: AssetRow["volume24h"]): AssetCell {
+function volumeCell(ui: CellUi, observation: AssetRow["volume24h"]): AssetCell {
   switch (observation.status) {
     case "available":
     case "stale": {
@@ -324,7 +324,7 @@ export function volumeCell(ui: CellUi, observation: AssetRow["volume24h"]): Asse
 }
 
 /** Vault backing at a chain block. Partial valuation stays visibly partial. */
-export function backingCell(ui: CellUi, observation: FusionExtension["backing"]): AssetCell {
+function backingCell(ui: CellUi, observation: FusionExtension["backing"]): AssetCell {
   switch (observation.status) {
     case "available":
     case "stale": {
@@ -446,7 +446,7 @@ export function blockedText(ui: CellUi, row: AssetRow): Option<string> {
 }
 
 /** Deployment-scoped capability. Even a verified capability is rechecked during transaction review. */
-export function capabilityText(ui: CellUi, row: AssetRow): string {
+function capabilityText(ui: CellUi, row: AssetRow): string {
   const capability = row.capabilities;
   switch (capability.status) {
     case "verified":

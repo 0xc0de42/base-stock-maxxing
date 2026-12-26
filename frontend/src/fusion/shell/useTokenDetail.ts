@@ -17,7 +17,7 @@ export interface DetailError {
 }
 
 /** One selected market, read on demand. Never derived from table rows. */
-export type TokenDetail =
+type TokenDetail =
   | { status: "closed" }
   | { status: "loading" }
   | { status: "ready"; live: LiveSnapshot; market: LiveMarket; refreshError: Option<DetailError> }

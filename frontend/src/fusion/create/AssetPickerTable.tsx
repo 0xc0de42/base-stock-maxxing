@@ -23,7 +23,7 @@ import { cx } from "../ui/classNames";
 export type PickerTableRow = { kind: "row"; row: AssetRow } | { kind: "retained"; asset: AssetInfo };
 
 /** Server rows load at both edges of the retained window; local rows (Selected) are a short draft list. */
-export type PickerTableList = { kind: "infinite"; data: AssetDataValue; resetKey: string } | { kind: "local" };
+type PickerTableList = { kind: "infinite"; data: AssetDataValue; resetKey: string } | { kind: "local" };
 
 /** L2 columns: the shared data columns only. Vault backing never appears here. */
 const COLUMNS = assetColumns("picker");

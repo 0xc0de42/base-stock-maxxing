@@ -91,8 +91,7 @@ import { BASE_V4_QUOTER, quoteV4BasketExactOutput } from "../live/v4BasketQuote"
 import { EXECUTOR_ABI } from "../live/abi";
 import nativeAbi from "../live/venues/clanker-route-abis.json";
 
-const WAD = 10n ** 18n,
-  BPS = 10000n;
+const BPS = 10000n;
 const NATIVE_FACTORY = "0x572e88D3cD7f23E4241EB6ceDD96667271bF09A0";
 const NATIVE_HOOK = "0x5E320eA6278107968C119942E57d876c5F922AcC";
 const V3_FACTORY = "0x33128a8fC17869897dcE68Ed026d694621f6FDfD";

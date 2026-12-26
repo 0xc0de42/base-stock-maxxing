@@ -18,7 +18,7 @@ export {
   encodeV3ExactOutputPath,
 } from "../../../../packages/fusion-read/src/routeQuotes";
 type V3Route = Extract<ExecutionRoute, { kind: "v3" }>;
-export interface BasketRouteIssue {
+interface BasketRouteIssue {
   code: "POOL_UNAVAILABLE" | "READ_FAILED" | "QUOTE_FAILED";
   message: string;
   tokens: Address[];
@@ -33,17 +33,17 @@ type BlockFailure = InputFailure<"INVALID_BLOCK" | "WRONG_NETWORK" | "BLOCK_CHAN
  * A failed read of the block or of the quoter's wiring is not among these: it still rejects with its own error. */
 export type BasketRouteFailure =
   BlockFailure | InputFailure<"UNSUPPORTED_TOKEN" | "AMOUNT_OUT_OF_RANGE" | "QUOTER_MISMATCH">;
-export interface V3BasketCandidate {
+interface V3BasketCandidate {
   route: V3Route;
   pools: Address[];
   /** Output token raw units per USDC raw unit, before execution fees and price impact. */
   spotRatio: SpotRatio;
 }
-export interface V3BasketDiscovery {
+interface V3BasketDiscovery {
   candidates: V3BasketCandidate[];
   issues: BasketRouteIssue[];
 }
-export type V3BasketQuote =
+type V3BasketQuote =
   | {
       status: "available";
       route: V3Route;

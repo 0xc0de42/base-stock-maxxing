@@ -2,7 +2,7 @@ import { err, none, ok, some, type Option, type Result } from "@fusion/catalog-c
 import { discard, parseJson, readBytes, type JsonError } from "./body";
 
 /** `fetch`, or a function that stands in for it in a test. */
-export type Fetcher = (url: string | URL, init: RequestInit) => Promise<Response>;
+type Fetcher = (url: string | URL, init: RequestInit) => Promise<Response>;
 
 export type HttpRequest = {
   url: string | URL;
@@ -15,10 +15,10 @@ export type HttpRequest = {
 } & Pick<RequestInit, "method" | "headers" | "body" | "credentials" | "redirect" | "cache" | "mode">;
 
 /** The bytes can be the body of a `Response`, which passes a reply on unchanged. */
-export type HttpReply = { status: number; bytes: Uint8Array<ArrayBuffer> };
+type HttpReply = { status: number; bytes: Uint8Array<ArrayBuffer> };
 
 /** How far a failed exchange got: `request` is before the reply started, `body` is in the middle of it. */
-export type ExchangePart = "request" | "body";
+type ExchangePart = "request" | "body";
 
 export type HttpError =
   | { code: "CANCELLED" }

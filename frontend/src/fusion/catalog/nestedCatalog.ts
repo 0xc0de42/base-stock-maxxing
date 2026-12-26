@@ -21,7 +21,7 @@ import { createHttpClient, type HttpError } from "../../../../packages/http/src/
 import { NESTED_REPLY_MAX_BYTES, NESTED_REQUEST_TIMEOUT_MS } from "../../config/constants";
 
 type Scope = { factory: string; execution: ExecutionContext; search: string; limit: number };
-export type BasketQuery =
+type BasketQuery =
   | { kind: "tokens" }
   | (Scope &
       (
@@ -29,7 +29,7 @@ export type BasketQuery =
         | { kind: "markets"; composition: NestedCatalogRequest["composition"]; block?: BlockReference }
       ));
 export type CatalogPage = { request: NestedCatalogRequest; execution: ExecutionContext };
-export type CatalogFailure = {
+type CatalogFailure = {
   code: "INVALID_QUERY" | "INVALID_RESPONSE" | "STALE_DRAFT" | "UNAVAILABLE" | "TIMEOUT" | "CANCELLED";
 };
 
@@ -115,7 +115,7 @@ function catalogFailure(error: HttpError): CatalogFailure["code"] {
 }
 
 type BasketRoute = AssetRow["identity"] & { execution: ExecutionContext; factory: string };
-export interface BasketDetail {
+interface BasketDetail {
   route: BasketRoute;
   composition: BasketSnapshot["composition"] | "unknown";
   backing: Extract<AssetRow["extension"], { kind: "fusion" }>["backing"];

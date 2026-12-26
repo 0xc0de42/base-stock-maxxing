@@ -9,8 +9,8 @@ import {
 } from "@fusion/catalog-contracts";
 import { assetQueryKey } from "./client";
 
-export const RETAINED_ROWS = 1_000;
-export const CURSOR_LIMIT = 256;
+const RETAINED_ROWS = 1_000;
+const CURSOR_LIMIT = 256;
 export type AssetAnchor = { address: string; offsetPx: number };
 export type AssetMetadata = Omit<AssetSnapshotV2, "pages">;
 const address = (row: AssetRow) => row.identity.address.toLowerCase();

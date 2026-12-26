@@ -24,7 +24,7 @@ import {
   type AssetMetadata,
 } from "./window";
 
-export type AssetReadState =
+type AssetReadState =
   | { status: "loading" }
   | { status: "failed"; error: AssetClientError }
   | { status: "ready" | "refreshing" | "navigating" }

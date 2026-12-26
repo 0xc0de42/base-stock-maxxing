@@ -22,7 +22,7 @@ export interface ReviewedStep {
   intentId?: string;
   strategy?: StrategyReview;
 }
-export type TrackingState = "unknown" | "pending" | "reorged" | TransactionStatus;
+type TrackingState = "unknown" | "pending" | "reorged" | TransactionStatus;
 export interface Entry extends Omit<ReviewedStep, "call"> {
   id: string;
   scope: string;

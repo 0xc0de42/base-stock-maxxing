@@ -11,7 +11,7 @@ export interface AppConfiguration {
   localWalletRpc?: string;
 }
 /** The messages are for the log. A visitor reads the same text for each of them. */
-export interface AppConfigurationError {
+interface AppConfigurationError {
   code: "CONFIG_UNAVAILABLE" | "NOT_CONFIGURED" | "INVALID_DEPLOYMENT";
   message: string;
 }

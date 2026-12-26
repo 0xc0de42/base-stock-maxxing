@@ -27,7 +27,7 @@ const vaultInterface = new Interface(INDEX_VAULT_ABI),
 const inlineMetadata = "data:application/json,";
 
 const contract = (n: number) => asAddress(demoAddr(0xf0510 + n));
-export const PREVIEW_MANIFEST: IndexDeployment = {
+const PREVIEW_MANIFEST: IndexDeployment = {
   schemaVersion: 1,
   chainId: 31337,
   issuanceModel: "clanker-vault",

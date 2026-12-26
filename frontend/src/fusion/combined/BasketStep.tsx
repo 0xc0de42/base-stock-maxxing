@@ -26,10 +26,10 @@ import type { CombinedDraft, CombinedPolicy, DerivedLaunch, DraftIssue, StockEli
 import { issuesFor, resolvedQuote, type QuoteView } from "./view";
 
 /** Combined launches browse the curated stock list and the current selection only. */
-export const COMBINED_PICK_SCOPES = ["stocks", "selected"] as const satisfies readonly PickerScope[];
+const COMBINED_PICK_SCOPES = ["stocks", "selected"] as const satisfies readonly PickerScope[];
 type CombinedScope = (typeof COMBINED_PICK_SCOPES)[number];
 
-export interface StockPicker {
+interface StockPicker {
   scope: CombinedScope;
   setScope: (scope: PickerScope) => void;
   query: string;

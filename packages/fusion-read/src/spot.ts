@@ -63,7 +63,6 @@ export function multiply(a: SpotRatio, numerator: bigint, denominator: bigint): 
   return { numerator: (a.numerator / x) * (numerator / y), denominator: (a.denominator / y) * (denominator / x) };
 }
 
-const BASE_WETH = "0x4200000000000000000000000000000000000006";
 const V3_FACTORY_ABI = ["function getPool(address,address,uint24) view returns(address)"];
 const V3_POOL_ABI = [
   "function token0() view returns(address)", "function token1() view returns(address)",

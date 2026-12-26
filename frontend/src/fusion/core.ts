@@ -36,8 +36,6 @@ export const HOUR = 3_600;
 
 export const DAY = 86_400;
 
-export const UTC8 = 8 * HOUR;
-
 export const MIN_HOLD_LOW = 100_000n;
 // minimumShareBalance <= maxSupply / 1000
 export const ZERO_ADDRESS = `0x${"0".repeat(40)}` as Address;
@@ -290,14 +288,14 @@ export const same = (a?: string, b?: string) => !!a && !!b && low(a) === low(b);
 
 export const ceilDiv = (a: bigint, b: bigint) => (a === 0n ? 0n : (a - 1n) / b + 1n);
 
-export const mulDiv = (a: bigint, b: bigint, c: bigint, up = false) =>
+const mulDiv = (a: bigint, b: bigint, c: bigint, up = false) =>
   c === 0n ? 0n : up ? ceilDiv(a * b, c) : (a * b) / c;
 
 export const toNum = (value: bigint, decimals = 18) => parseFloat(formatUnits(value, decimals));
 
 export const nowSeconds = () => Math.floor(Date.now() / 1000);
 
-export const smallInt = (value: bigint) => parseInt(value.toString(), 10);
+const smallInt = (value: bigint) => parseInt(value.toString(), 10);
 
 // demo AMM router math, 0.25% fee.
 export function amountOut(amountIn: bigint, reserveIn: bigint, reserveOut: bigint) {
@@ -328,7 +326,7 @@ export const isUsd = (snap: Snapshot, asset: Address) => same(asset, snap.factor
 
 export const spotQ112 = (pool: Reserves) => (pool.asset === 0n ? 0n : (pool.quote << 112n) / pool.asset);
 
-export const assetValue = (snap: Snapshot, asset: Address, amount: bigint) => {
+const assetValue = (snap: Snapshot, asset: Address, amount: bigint) => {
   if (isUsd(snap, asset)) return amount;
   const pool = snap.assets[low(asset)]?.pool;
   return pool && pool.asset > 0n ? mulDiv(amount, pool.quote, pool.asset) : 0n;
@@ -403,15 +401,15 @@ export function defaultForm(snap: Snapshot | null): CreateForm {
   };
 }
 
-export const LAUNCH_SIZE_DEFAULT = "1000";
+const LAUNCH_SIZE_DEFAULT = "1000";
 
-export const LAUNCH_POOL_DEFAULT = 15;
+const LAUNCH_POOL_DEFAULT = 15;
 
-export type FeePreset = "accumulator" | "dividends" | "balanced";
+type FeePreset = "accumulator" | "dividends" | "balanced";
 
-export type FeeFields = Pick<CreateForm, "buyTax" | "sellTax" | "taxDays" | "dividends" | "lp" | "acc" | "ret">;
+type FeeFields = Pick<CreateForm, "buyTax" | "sellTax" | "taxDays" | "dividends" | "lp" | "acc" | "ret">;
 
-export const FEE_PRESETS: Record<FeePreset, FeeFields> = {
+const FEE_PRESETS: Record<FeePreset, FeeFields> = {
   accumulator: {
     buyTax: "2",
     sellTax: "2",
@@ -447,10 +445,10 @@ export const LINK_KEYS: LinkKey[] = ["website", "twitter", "telegram", "github",
 
 export const linkBad = (value: string) => !!value.trim() && !/^https?:\/\/[^\s/.]+\.[^\s]+$/i.test(value.trim());
 
-export const trimNum = (n: number, places = 4) => String(Math.round(n * 10 ** places) / 10 ** places);
+const trimNum = (n: number, places = 4) => String(Math.round(n * 10 ** places) / 10 ** places);
 
 /** One "how much do I put in" number → the four supply fields, with the pool priced at backing. */
-export function sizeFields(
+function sizeFields(
   total: string,
   poolPct: number,
   nav: string,

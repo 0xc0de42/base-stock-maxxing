@@ -20,7 +20,7 @@ export interface PoolKey {
   hooks: Address;
 }
 export type ExecutionRoute = { kind: "v4"; pools: PoolKey[] } | { kind: "v3"; tokens: Address[]; fees: number[] };
-export interface RevenueConfig {
+interface RevenueConfig {
   denominator: number;
   accumulation: number;
   retirement: number;
@@ -30,7 +30,7 @@ export interface ReadinessIssue {
   code: string;
   message: string;
 }
-export interface RevenueAmounts {
+interface RevenueAmounts {
   creator: bigint;
   accumulation: bigint;
   retirement: bigint;
@@ -84,7 +84,7 @@ export interface LiveSnapshot {
   nativeBalance?: bigint;
   warnings: ReadinessIssue[];
 }
-export type ProgressStage =
+type ProgressStage =
   | "validating"
   | "approving"
   | "approval_confirming"
