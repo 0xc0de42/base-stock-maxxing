@@ -69,8 +69,9 @@ docker compose -p "${FUSION_PRESET_PROJECT:-fusion-demo-indexed}" \
 
 The CLI uses the preset's direct loopback RPC and `/demo/indexed.json`. It checks
 Anvil chain 31337, the saved Base pin in `/demo/fork.json` and its hash, the deployment
-anchor, factory code, the receipt and transaction lookups, both pool sections
-and their combined count. It requires a nonce above the next pending nonce,
+anchor, factory code, the factory's version, implementation, executor and
+settlement token, the receipt and transaction lookups, both pool sections and
+their combined count. It requires a nonce above the next pending nonce,
 zero ETH and exactly 5 USDC approved to the active factory. The `--drop` mode
 requires the exact hash back from `anvil_dropTransaction` and successful
 absence checks. On Base Anvil v1.5.1 this call can return null and leave a

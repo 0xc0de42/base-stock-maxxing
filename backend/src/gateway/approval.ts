@@ -16,8 +16,9 @@ export async function stageApproval(
   const proof = decoded.value;
   if (!validStageRemoval(proof) || proof.hash !== hash) return err("NO_EVIDENCE");
   const parsed = decodeRuntime(runtime);
-  if (parsed.kind === "error" || parsed.value.manifest.executionVersion !== 6) return err("UNVERIFIED");
+  if (parsed.kind === "error") return err("UNVERIFIED");
   const { manifest, pin } = parsed.value;
+  // This refuses a deployment without a vault, and a factory other than the one of the manifest.
   const checked = await inspectApproval(RPC_UPSTREAM, manifest, proof, { kind: "removed", proof }, pin);
   if (checked.kind === "error") return err("UNVERIFIED");
   return ok({ ...checked.value, status: "removed", mode: "operator", poolBefore: 1, poolAfter: 0 });

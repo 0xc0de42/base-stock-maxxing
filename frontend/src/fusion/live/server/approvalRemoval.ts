@@ -86,10 +86,8 @@ async function localRemoval(hash: string, config: LocalFrontendEnv): Promise<Res
       config.DEMO_INDEXED_PRESET === "1" &&
       config.FUSION_BASE_FORK_FILE === "/demo/fork.json" &&
       config.FUSION_DEPLOYMENT_FILE === "/demo/indexed.json";
-    if (
-      (browserFixture && deployment.executionVersion !== 6) ||
-      (deployment.executionVersion === 6 && !browserFixture && !indexedPreset)
-    )
+    const indexed = deployment.executionVersion !== 2 && deployment.routePolicyVersion === 1;
+    if (browserFixture ? !indexed : deployment.executionVersion === 6 && !indexedPreset)
       return jsonResponse({ code: "WRONG_BROWSER_FIXTURE" }, 409);
     const pin = baseFork(config.FUSION_BASE_FORK_FILE);
     const checked = await inspectApproval(config.RPC_URL, deployment, proof, { kind: "removed", proof }, pin);

@@ -7,6 +7,9 @@ import { AbiCoder, id, Interface, keccak256, toQuantity } from "ethers";
 import { STRATEGY_FACTORY_ABI, STRATEGY_ROUTES } from "../../../packages/fusion-read/src/indexAbi.ts";
 import fork from "../../../contracts/config/base-fork.json" with { type: "json" };
 import { repair, repairCli } from "../../../scripts/demo/approval-repair.cts";
+import { stageApproval } from "../../../backend/src/gateway/approval.ts";
+import { parseBasePin } from "../../../packages/fusion-read/src/baseFork.ts";
+import { publicRuntime } from "../../../packages/fusion-read/src/publicRuntime.ts";
 import { loadFrontendEnv } from "../../../frontend/src/config/env.ts";
 import { createApprovalRemoval } from "../../../frontend/src/fusion/live/server/approvalRemoval.ts";
 import { localEnvironment, settingsFrom, splitEnvironment, stageEnvironment } from "../../helpers/frontend-settings.mts";
@@ -33,6 +36,13 @@ const tx = { hash, from: sender, nonce: "0x18", value: "0x0", chainId: "0x7a69",
   input, blockNumber: null, blockHash: null };
 const strategy = new Interface(STRATEGY_FACTORY_ABI);
 const routes = [sender, factory, sender, Array(3).fill("0x" + "00".repeat(20)), [10, 0, 0], [100, 0, 0], [0, 0]];
+const pinned = { chainId: 8453, blockNumber: fork.blockNumber, blockHash: fork.blockHash };
+const indexed = { ...manifest, routePolicyVersion: 1, preview: sender };
+const deployments = {
+  5: indexed,
+  6: { ...indexed, executionVersion: 6,
+    routeConfigHash: keccak256(AbiCoder.defaultAbiCoder().encode(["address", STRATEGY_ROUTES], [fork.settlementToken, routes])) },
+};
 
 function request(host = "localhost:3000", site = "same-origin", query: string = hash) {
   return new Request("http://" + host + "/api/local-approval-repair?hash=" + query, {
@@ -48,7 +58,7 @@ async function fixture(t: TestContext, endpoint = rpc) {
   const file = join(directory, "approval-removal-" + hash + ".json");
   await writeFile(deployment, JSON.stringify(manifest));
   const pin = join(directory, "fork.json");
-  await writeFile(pin, JSON.stringify({ chainId: 8453, blockNumber: fork.blockNumber, blockHash: fork.blockHash }));
+  await writeFile(pin, JSON.stringify(pinned));
   const previous = process.env;
   process.env = { ...previous, DEMO_STATE_DIR: directory, FUSION_DEPLOYMENT_FILE: deployment, FUSION_BASE_FORK_FILE: pin,
     RPC_URL: endpoint };
@@ -57,7 +67,14 @@ async function fixture(t: TestContext, endpoint = rpc) {
     await rm(root, { recursive: true, force: true });
   });
 
-  const state = { present: true, inspections: 0, version: 5 };
+  const state = { present: true, inspections: 0 };
+  const onChain: Record<string, unknown> = { executionVersion: 5, implementation: sender, executor: sender,
+    settlementToken: fork.settlementToken, routeConfig: routes };
+  const answer = (data: string) => {
+    const read = strategy.parseTransaction({ data });
+    assert(read);
+    return strategy.encodeFunctionResult(read.name, [onChain[read.name]]);
+  };
   const changes = new Map<number, Record<string, unknown>>();
   const senderDrops: unknown[] = [];
   const overrides: Record<string, unknown> = {};
@@ -76,9 +93,7 @@ async function fixture(t: TestContext, endpoint = rpc) {
       [advancedHead.number]: advancedHead,
     };
     const results: Record<string, unknown> = {
-      eth_call: method !== "eth_call" ? undefined : params[0].data === strategy.encodeFunctionData("executionVersion")
-        ? strategy.encodeFunctionResult("executionVersion", [state.version])
-        : strategy.encodeFunctionResult("routeConfig", [routes]),
+      eth_call: method === "eth_call" ? answer(params[0].data) : undefined,
       eth_chainId: "0x7a69", anvil_nodeInfo: { forkConfig: { forkBlockNumber: fork.blockNumber } },
       eth_getBlockByNumber: blocks[params[0]],
       eth_getCode: "0x1234", eth_getTransactionCount: params[1] === head.number ? change?.pinnedNonce ?? "0x1" : "0x1",
@@ -99,21 +114,20 @@ async function fixture(t: TestContext, endpoint = rpc) {
     return Response.json({ jsonrpc: "2.0", id: 1, result: results[method] });
   });
 
-  return { root, directory, file, state, overrides, changes, drops, senderDrops };
+  return { root, directory, file, state, onChain, overrides, changes, drops, senderDrops };
 }
 
-test("V6 local approval repair checks the factory version and exact route hash before releasing the operation", async t => {
-  const { root, directory, file, state, drops } = await fixture(t, browserRpc);
+for (const version of [5, 6] as const)
+test(`V${version} local approval repair checks the factory version and its bindings before releasing the operation`, async t => {
+  const { root, directory, file, state, onChain, drops } = await fixture(t, browserRpc);
   const path = join(directory, "manifest.json");
   const pinPath = join(directory, "base-pin.json");
-  const pin = { chainId: 8453, blockNumber: fork.blockNumber, blockHash: fork.blockHash };
   const env = { DISPOSABLE_VAULT_FORK: "1", RPC_URL:browserRpc };
   const run = (overrides: NodeJS.ProcessEnv = {}) => repairCli(["--v6", ...args], { ...env, ...overrides }, root);
   process.env.FUSION_DEPLOYMENT_FILE = path;
   process.env.FUSION_BASE_FORK_FILE = pinPath;
-  const routeConfigHash = keccak256(AbiCoder.defaultAbiCoder().encode(["address", STRATEGY_ROUTES], [fork.settlementToken, routes]));
-  const deployment = { ...manifest, executionVersion: 6, routePolicyVersion: 1, preview: sender, routeConfigHash };
-  // A valid indexed.json is deliberately present. No V6 failure may select it.
+  const deployment = deployments[version];
+  // A valid indexed.json is deliberately present. No failure of the browser fixture may select it.
   assert.deepEqual(await repairCli(args, { ...env, DEMO_STATE_DIR: directory, RPC_URL: browserRpc }, root),
     { kind: "error", error: "WRONG_BROWSER_FIXTURE" });
   assert.deepEqual(await run(), { kind: "error", error: "DEPLOYMENT_UNAVAILABLE" });
@@ -121,19 +135,28 @@ test("V6 local approval repair checks the factory version and exact route hash b
   assert.deepEqual(await run(), { kind: "error", error: "WRONG_BROWSER_FIXTURE" });
   await writeFile(path, JSON.stringify(deployment));
   assert.deepEqual(await run(), { kind: "error", error: "WRONG_PIN" });
-  await writeFile(pinPath, JSON.stringify({ ...pin, blockHash: id("other fork") }));
+  await writeFile(pinPath, JSON.stringify({ ...pinned, blockHash: id("other fork") }));
   assert.deepEqual(await run(), { kind: "error", error: "WRONG_PIN" });
-  await writeFile(pinPath, JSON.stringify(pin));
+  await writeFile(pinPath, JSON.stringify(pinned));
   for (const override of [
     { DISPOSABLE_VAULT_FORK: "0" }, { RPC_URL: "http://127.0.0.1:8545" },
     { RPC_URL: "http://127.0.0.1:18545" }, { DEMO_STATE_DIR: "/demo" },
     { FUSION_DEPLOYMENT_FILE: join(directory, "indexed.json") }, { FUSION_BASE_FORK_FILE: "/demo/fork.json" },
   ]) assert.deepEqual(await run(override), { kind: "error", error: "WRONG_BROWSER_FIXTURE" });
   assert.equal(state.inspections, 0);
-  assert.deepEqual(await run(), { kind: "error", error: "WRONG_FORK" });
-  state.version = 6;
-  await writeFile(path, JSON.stringify({ ...deployment, routeConfigHash: id("wrong routes") }));
-  assert.deepEqual(await run(), { kind: "error", error: "WRONG_FORK" });
+  onChain.executionVersion = version;
+  for (const [name, value] of Object.entries({
+    executionVersion: version === 5 ? 6 : 5, implementation: factory, executor: factory, settlementToken: factory,
+  })) {
+    const correct = onChain[name];
+    onChain[name] = value;
+    assert.deepEqual(await run(), { kind: "error", error: "WRONG_FORK" }, name);
+    onChain[name] = correct;
+  }
+  if (version === 6) {
+    await writeFile(path, JSON.stringify({ ...deployment, routeConfigHash: id("wrong routes") }));
+    assert.deepEqual(await run(), { kind: "error", error: "WRONG_FORK" });
+  }
   assert.deepEqual(drops, []);
   await writeFile(path, JSON.stringify(deployment));
   const result = await run();
@@ -151,8 +174,34 @@ test("V6 local approval repair checks the factory version and exact route hash b
   await writeFile(path, JSON.stringify(manifest));
   assert.equal((await GET(request("localhost:3100"))).status, 409);
   await writeFile(path, JSON.stringify(deployment));
-  state.version = 5;
+  assert.equal((await GET(request("localhost:3100"))).status, 200);
+  onChain.executor = factory;
   assert.equal((await GET(request("localhost:3100"))).status, 409);
+});
+
+for (const version of [5, 6] as const)
+test(`stage confirms a removed approval of a V${version} vault only while its factory matches the deployment`, async t => {
+  const { state, onChain } = await fixture(t, "http://127.0.0.1:8545");
+  state.present = false;
+  onChain.executionVersion = version;
+  const removal = { hash, sender, nonce: 24, chainId: 31337, target: fork.settlementToken, dataHash: keccak256(input),
+    deploymentBlock, deploymentHash: id("deployment"), blockNumber: deploymentBlock + 1, blockHash: head.hash,
+    nextNonce: 1, status: "removed", mode: "operator", poolBefore: 1, poolAfter: 0 };
+  const evidence = JSON.stringify(removal);
+  const pin = parseBasePin(pinned);
+  assert(pin.kind === "ok");
+  const runtime = (raw: unknown) => {
+    const result = publicRuntime(pin.value, raw);
+    assert(result.kind === "ok");
+    return result.value;
+  };
+  const unverified = { kind: "error", error: "UNVERIFIED" };
+  const current = runtime(deployments[version]);
+  assert.deepEqual(await stageApproval(hash, evidence, current), { kind: "ok", value: removal });
+  const deposit = runtime({ ...manifest, issuanceModel: "deposit", executionVersion: 2 });
+  assert.deepEqual(await stageApproval(hash, evidence, deposit), unverified);
+  onChain.implementation = factory;
+  assert.deepEqual(await stageApproval(hash, evidence, current), unverified);
 });
 
 test("the approval check answers by deployment, and refused settings release nothing", async t => {

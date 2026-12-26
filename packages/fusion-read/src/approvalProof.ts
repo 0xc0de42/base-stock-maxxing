@@ -164,13 +164,18 @@ export async function inspectApproval(url: string, manifest: IndexDeployment, id
       || !isHexString(code, true) || code === "0x") return err("WRONG_FORK");
     const blockNumber = quantity(block.number);
     if (blockNumber === undefined || blockNumber < manifest.deploymentBlock) return err("WRONG_FORK");
+    // The approval names this factory, so it must be the one of the deployment file.
+    const factory = new Interface(STRATEGY_FACTORY_ABI);
+    const call = (name: string) => read("eth_call",
+      { to: manifest.contracts.factory, data: factory.encodeFunctionData(name) }, toQuantity(blockNumber));
+    const expected = { executionVersion: manifest.executionVersion, implementation: manifest.contracts.implementation,
+      executor: manifest.contracts.executor, settlementToken: manifest.settlementToken };
+    const bindings = await Promise.all(Object.entries(expected).map(async ([name, value]) =>
+      await call(name) === factory.encodeFunctionResult(name, [value])));
+    if (bindings.includes(false)) return err("WRONG_FORK");
     if (manifest.executionVersion === 6) {
-      const factory = new Interface(STRATEGY_FACTORY_ABI);
-      const call = (name: string) => read("eth_call",
-        { to: manifest.contracts.factory, data: factory.encodeFunctionData(name) }, toQuantity(blockNumber));
-      const [version, config] = await Promise.all([call("executionVersion"), call("routeConfig")]);
-      if (version !== factory.encodeFunctionResult("executionVersion", [6]) || !isHexString(config, true))
-        return err("WRONG_FORK");
+      const config = await call("routeConfig");
+      if (!isHexString(config, true)) return err("WRONG_FORK");
       const [routes] = factory.decodeFunctionResult("routeConfig", config);
       const encoded = AbiCoder.defaultAbiCoder().encode(["address", STRATEGY_ROUTES], [manifest.settlementToken, routes]);
       if (keccak256(encoded) !== manifest.routeConfigHash) return err("WRONG_FORK");
