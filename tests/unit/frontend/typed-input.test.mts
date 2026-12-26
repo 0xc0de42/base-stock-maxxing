@@ -85,7 +85,7 @@ test("a refused input stops every quote with its message, before a call is prepa
   });
   await assert.rejects(client.prepareDeposit(account, vault, "1e2", "1"), { message: notDecimal });
   await assert.rejects(client.prepareDeposit(account, vault, "5", "11"), { message: slippageRange });
-  await assert.rejects(client.prepareRedeem(account, vault, "half", "1"), { message: notDecimal });
+  await assert.rejects(client.prepareRedeem({ account, address: vault, sharesText: "half", slippage: "1" }), { message: notDecimal });
 });
 
 test("a launch that breaks a rule is refused with its exact message before the chain is read", async () => {
@@ -170,9 +170,9 @@ test("a deposit or withdrawal that breaks a rule gets its exact message and no q
   // Without a broken rule the same fixture does reach a quote.
   for (const manifest of [v2, v5]) {
     assert.equal((await clientFor(manifest).prepareDeposit(account, vault, "1", "1")).estimatedUsdc, 500_000n);
-    assert.equal((await clientFor(manifest).prepareRedeem(account, vault, "1", "1")).estimatedUsdc, 500_000n);
+    assert.equal((await clientFor(manifest).prepareRedeem({ account, address: vault, sharesText: "1", slippage: "1" })).estimatedUsdc, 500_000n);
   }
-  assert.equal((await clientFor(v2).prepareRedeem(account, vault, "1", "1", true)).kind, "redeemInKind");
+  assert.equal((await clientFor(v2).prepareRedeem({ account, address: vault, sharesText: "1", slippage: "1", inKind: true })).kind, "redeemInKind");
 
   const unavailable = "Portfolio is closed or cannot be valued.", balance = "Enter shares within your wallet balance.";
   const stopped = async (refusal: Promise<unknown>, message: string) =>
@@ -188,16 +188,16 @@ test("a deposit or withdrawal that breaks a rule gets its exact message and no q
     await stopped(clientFor(manifest).prepareDeposit(account, vault, "x", "0"), notDecimal);
     await stopped(clientFor(manifest).prepareDeposit(account, vault, "0", "0"), slippageRange);
     await stopped(clientFor(manifest).prepareDeposit(account, vault, "0", "1"), "Enter a positive deposit.");
-    await stopped(clientFor(manifest).prepareRedeem(account, vault, "0", "0"), balance);
-    await stopped(clientFor(manifest).prepareRedeem(account, vault, "1.1", "1"), balance);
-    await stopped(clientFor(manifest).prepareRedeem(account, vault, "1", "0"), slippageRange);
+    await stopped(clientFor(manifest).prepareRedeem({ account, address: vault, sharesText: "0", slippage: "0" }), balance);
+    await stopped(clientFor(manifest).prepareRedeem({ account, address: vault, sharesText: "1.1", slippage: "1" }), balance);
+    await stopped(clientFor(manifest).prepareRedeem({ account, address: vault, sharesText: "1", slippage: "0" }), slippageRange);
   }
-  await stopped(clientFor(v5).prepareRedeem(account, vault, "1", "1", true), "This vault settles withdrawals in USDC.");
+  await stopped(clientFor(v5).prepareRedeem({ account, address: vault, sharesText: "1", slippage: "1", inKind: true }), "This vault settles withdrawals in USDC.");
   await stopped(clientFor(v2, { supply: 1n }).prepareDeposit(account, vault, "0.5", "1"), "Deposit is too small.");
 
   backing = 0n;
-  await stopped(clientFor(v5).prepareRedeem(account, vault, "1", "1"), "Redemption is too small for a USDC quote.");
-  await stopped(clientFor(v2).prepareRedeem(account, vault, "1", "1"),
+  await stopped(clientFor(v5).prepareRedeem({ account, address: vault, sharesText: "1", slippage: "1" }), "Redemption is too small for a USDC quote.");
+  await stopped(clientFor(v2).prepareRedeem({ account, address: vault, sharesText: "1", slippage: "1" }),
     "Redemption is too small for a USDC quote. Use return basket assets.");
 
   backing = 2_000_000n;
@@ -207,9 +207,9 @@ test("a deposit or withdrawal that breaks a rule gets its exact message and no q
   for (const [manifest, message] of overLimit) {
     await stopped(clientFor(manifest).prepareDeposit(account, vault, "1", "1"), message);
     // Quick Buy stops there too: nothing to review, and no signer.
-    await stopped(runIndexQuickBuy(clientFor(manifest), { account, token: vault, amount: "1", slippage: "1" },
-      async () => assert.fail("Quick Buy must not request a signer"), () => {}, () => true,
-      async () => assert.fail("There is no quote to review")), message);
+    await stopped(runIndexQuickBuy({ client: clientFor(manifest), input: { account, token: vault, amount: "1", slippage: "1" },
+      signer: async () => assert.fail("Quick Buy must not request a signer"), report: () => {}, isCurrent: () => true,
+      review: async () => assert.fail("There is no quote to review") }), message);
   }
 });
 
@@ -269,15 +269,15 @@ test("a portfolio that is unknown, wired elsewhere or nested too deep is refused
   ];
   for (const [client, message] of refusals) {
     await stopped(client.market(vault), message);
-    await stopped(client.prepareRedeem(account, vault, "1", "1"), message);
-    await stopped(runIndexQuickBuy(client, { account, token: vault, amount: "1", slippage: "1" },
-      async () => assert.fail("Quick Buy must not request a signer"), () => {}, () => true,
-      async () => assert.fail("There is no quote to review")), message);
+    await stopped(client.prepareRedeem({ account, address: vault, sharesText: "1", slippage: "1" }), message);
+    await stopped(runIndexQuickBuy({ client, input: { account, token: vault, amount: "1", slippage: "1" },
+      signer: async () => assert.fail("Quick Buy must not request a signer"), report: () => {}, isCurrent: () => true,
+      review: async () => assert.fail("There is no quote to review") }), message);
   }
 
   const deep = clientFor({ [vault]: [child], [child]: [grandchild, usdc], [grandchild]: [usdc] });
   await stopped(deep.market(child, undefined, block, false), "Invalid nested vault depth.");
-  await stopped(deep.prepareRedeem(account, vault, "1", "1"), "Invalid nested vault depth.");
+  await stopped(deep.prepareRedeem({ account, address: vault, sharesText: "1", slippage: "1" }), "Invalid nested vault depth.");
   assert.deepEqual((await deep.market(vault)).holdings.map(({ valueUsdc }) => valueUsdc), [undefined]);
 
   const unpriced = clientFor({ [vault]: [usdc, asset] });
@@ -351,7 +351,7 @@ test("an asset without a usable route, price or quote is refused with its messag
   for (const [client, address, message] of refusals) {
     await stopped(client.route(address, block), message);
     await stopped(client.prepareCreate(account, { ...input, picks: [{ address, weight: "100" }] }), message);
-    assert.deepEqual(await checkIndexBasketEligibility(client, block, address, 1, new AbortController().signal),
+    assert.deepEqual(await checkIndexBasketEligibility({ client, block, token: address, count: 1, signal: new AbortController().signal }),
       { status: "unavailable", reason: message });
   }
   // A read that fails is not a refusal: it keeps its own error.
@@ -366,9 +366,9 @@ test("an asset without a usable route, price or quote is refused with its messag
       address: vault, closed: false, supply: 10n ** 18n, backingUsdc: 1_000_000n, userShares: 0n, block,
       holdings: [{ token: { address: asset, name: "Fixture", symbol: "FIX", decimals: 6 }, amount: 1_000_000n, route: v3 }],
     });
-    await stopped(runIndexQuickBuy(client, { account, token: vault, amount: "1", slippage: "1" },
-      async () => assert.fail("Quick Buy must not request a signer"), () => {}, () => true,
-      async () => assert.fail("There is no quote to review")), message);
+    await stopped(runIndexQuickBuy({ client, input: { account, token: vault, amount: "1", slippage: "1" },
+      signer: async () => assert.fail("Quick Buy must not request a signer"), report: () => {}, isCurrent: () => true,
+      review: async () => assert.fail("There is no quote to review") }), message);
   }
 });
 
@@ -379,7 +379,7 @@ test("a quick buy whose amount can't be read never asks for a signer", async () 
     prepareDeposit: async () => quote,
     execute: async () => assert.fail("Nothing may be signed"),
   });
-  const result = await runIndexQuickBuy(client, { account, token: vault, amount: "1e2", slippage: "1" },
-    async () => assert.fail("Quick Buy must not request a signer"), () => {}, () => true);
+  const result = await runIndexQuickBuy({ client, input: { account, token: vault, amount: "1e2", slippage: "1" },
+    signer: async () => assert.fail("Quick Buy must not request a signer"), report: () => {}, isCurrent: () => true });
   assert.deepEqual(result, { kind: "error", error: "INVALID_TERMS" });
 });

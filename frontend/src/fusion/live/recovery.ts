@@ -322,16 +322,25 @@ async function awaitSent(
 /** Sign exactly once. Browser wallets return their hash before ethers performs its first receipt lookup.
  * A refused step is an error to handle. A failed read before signing, a refusal in the wallet and a callback that
  * throws reject with their own error. */
-export async function trackedOutcome(
-  reader: Reader,
-  intent: ReviewedStep,
-  signer: Signer,
-  progress: (p: Progress) => void,
-  checkCurrent: (scope: string) => void = () => {},
-  gasLimit?: bigint,
-  beforeSign?: () => Promise<void>,
-  prepare?: () => Promise<{ block: ReviewedStep["block"]; gasLimit: bigint; beforeSign(): Promise<void> }>,
-): Promise<Tracked<{ receipt: TransactionReceipt; evidence?: LaunchEvidence }>> {
+export async function trackedOutcome({
+  reader,
+  intent,
+  signer,
+  progress,
+  checkCurrent = () => {},
+  gasLimit,
+  beforeSign,
+  prepare,
+}: {
+  reader: Reader;
+  intent: ReviewedStep;
+  signer: Signer;
+  progress: (p: Progress) => void;
+  checkCurrent?: (scope: string) => void;
+  gasLimit?: bigint;
+  beforeSign?: () => Promise<void>;
+  prepare?: () => Promise<{ block: ReviewedStep["block"]; gasLimit: bigint; beforeSign(): Promise<void> }>;
+}): Promise<Tracked<{ receipt: TransactionReceipt; evidence?: LaunchEvidence }>> {
   const { provider, manifest } = reader;
   const { call, ...review } = structuredClone(intent);
   const verified = await retryRead(() => journalScope(reader, review.account));

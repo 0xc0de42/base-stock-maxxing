@@ -36,9 +36,9 @@ import { namedSlot } from "./batch/slots";
 import { describeRunLockError, holdRunLock } from "./run-lock";
 
 async function submit(client: IndexClient, q: IndexQuote, signer: JsonRpcSigner, onHash: (hash: string) => void) {
-  return client.execute(q, signer, () => {}, () => true, event => {
+  return client.execute({ q, signer, progress: () => {}, isCurrent: () => true, observe: event => {
     if (event.kind === "swap" && event.hash) onHash(event.hash);
-  });
+  } });
 }
 
 export async function populateIndexDemo(

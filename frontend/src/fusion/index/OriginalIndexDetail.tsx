@@ -170,7 +170,13 @@ export function OriginalIndexDetail({
       const next =
         mode === "deposit"
           ? await client.prepareDeposit(account, vault, amount, slippage)
-          : await client.prepareRedeem(account, vault, amount, slippage, mode === "redeemInKind");
+          : await client.prepareRedeem({
+              account,
+              address: vault,
+              sharesText: amount,
+              slippage,
+              inKind: mode === "redeemInKind",
+            });
       if (current === generation.current) setQuote(next);
     } catch (e) {
       if (current === generation.current) setError(errorMessage(e));
@@ -196,9 +202,13 @@ export function OriginalIndexDetail({
           return stop("Wallet changed. Review this action again.");
         const wallet = await signer();
         if (wallet.kind === "error") return stop(wallet.error.message);
-        await client.execute(quote, wallet.value, setProgress, active.value.isCurrent, (update) =>
-          setPhase(actionPhase(update.stage)),
-        );
+        await client.execute({
+          q: quote,
+          signer: wallet.value,
+          progress: setProgress,
+          isCurrent: active.value.isCurrent,
+          observe: (update) => setPhase(actionPhase(update.stage)),
+        });
       } catch (e) {
         // Not confirmed: clear any stale approval or signing prompt along with the reviewed quote.
         setProgress("");

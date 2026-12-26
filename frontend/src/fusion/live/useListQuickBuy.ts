@@ -29,14 +29,21 @@ export interface SubmittedTransaction {
   status: TransactionStatus | "submitted" | "unknown" | "unverified";
 }
 
-export function useListQuickBuy(
-  manifest: IndexDeployment,
-  provider: JsonRpcProvider | undefined,
-  wallet: WalletPort,
-  localWalletRpc?: string,
-  indexClient?: IndexClient,
-  previous: (IndexClient | undefined)[] = [],
-) {
+export function useListQuickBuy({
+  manifest,
+  provider,
+  wallet,
+  localWalletRpc,
+  indexClient,
+  previous = [],
+}: {
+  manifest: IndexDeployment;
+  provider: JsonRpcProvider | undefined;
+  wallet: WalletPort;
+  localWalletRpc?: string;
+  indexClient?: IndexClient;
+  previous?: (IndexClient | undefined)[];
+}) {
   const clientFor = (factory?: Address) => indexClientForFactory(factory, indexClient, ...previous);
   const supports = (factory?: Address) => clientFor(factory)?.manifest.chainId === manifest.chainId;
   const [review, setReview] = useState<QuickBuyPort["review"]>();
@@ -254,14 +261,14 @@ export function useListQuickBuy(
           cancelReview.current = cancel;
           setReview({ intent, quote, confirm: () => finish("confirm"), cancel });
         });
-      const outcome = await runIndexQuickBuy(
-        index,
-        { account, token, amount, slippage },
-        wallet.signer,
+      const outcome = await runIndexQuickBuy({
+        client: index,
+        input: { account, token, amount, slippage },
+        signer: wallet.signer,
         report,
         isCurrent,
-        requestReview,
-      );
+        review: requestReview,
+      });
       if (outcome.kind === "error") {
         if (typeof outcome.error !== "string")
           return binding.isCurrent() ? showFailure(outcome.error.message) : showWalletChanged();

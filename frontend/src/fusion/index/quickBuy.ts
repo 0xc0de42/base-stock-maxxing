@@ -83,14 +83,21 @@ type DepositResult = Result<DepositFill, DepositRefusal | FillFailure>;
 
 const walletChanged = () => refuseWallet("WALLET_CHANGED", "Wallet account or network changed. Select Buy again.");
 
-export async function runIndexQuickBuy(
-  client: IndexClient,
-  input: { account: Address; token: Address; amount: string; slippage: string },
-  signer: () => Promise<WalletAnswer<Signer>>,
-  report: (p: QuickBuyProgress) => void,
-  isCurrent: (scope?: string) => boolean,
-  review?: (quote: IndexQuote) => Promise<"confirm" | "cancel">,
-): Promise<DepositResult> {
+export async function runIndexQuickBuy({
+  client,
+  input,
+  signer,
+  report,
+  isCurrent,
+  review,
+}: {
+  client: IndexClient;
+  input: { account: Address; token: Address; amount: string; slippage: string };
+  signer: () => Promise<WalletAnswer<Signer>>;
+  report: (p: QuickBuyProgress) => void;
+  isCurrent: (scope?: string) => boolean;
+  review?: (quote: IndexQuote) => Promise<"confirm" | "cancel">;
+}): Promise<DepositResult> {
   const version = client.manifest.executionVersion;
   if (version !== 2 && (!review || (version !== 5 && version !== 6))) return err("REVIEW_REQUIRED");
   if (!isCurrent()) return walletChanged();
@@ -125,13 +132,13 @@ export async function runIndexQuickBuy(
   const details = { minOut: q.shares, expectedOut: q.shares, decimals: 18, route: "Proportional vault issuance" };
   const wallet = await signer();
   if (wallet.kind === "error") return wallet;
-  const receipt = await client.execute(
+  const receipt = await client.execute({
     q,
-    wallet.value,
-    (message) => report({ ...details, kind: "swap", stage: "validating", message }),
+    signer: wallet.value,
+    progress: (message) => report({ ...details, kind: "swap", stage: "validating", message }),
     isCurrent,
-    (p) => report({ ...details, ...p }),
-  );
+    observe: (p) => report({ ...details, ...p }),
+  });
   const fill = indexDepositFill(q, receipt);
   if (fill.kind === "error") {
     report({ ...details, kind: "swap", stage: "failed", hash: receipt.hash });

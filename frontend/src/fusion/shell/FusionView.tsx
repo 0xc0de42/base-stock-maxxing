@@ -125,7 +125,13 @@ export function FusionView({
     await Promise.all([refreshSnapshot(), refreshDetail()]);
   }, [refreshSnapshot, refreshDetail]);
   // Section 01 and the ticker summarize the default Discover snapshot; the market list owns its own query.
-  const summaryQuery = assetViewQuery(deployment, "discover", "", ["fusion"], DISCOVER_DEFAULT_SORT);
+  const summaryQuery = assetViewQuery({
+    deployment,
+    view: "discover",
+    search: "",
+    sources: ["fusion"],
+    sort: DISCOVER_DEFAULT_SORT,
+  });
   const summary = useAssetData(summaryQuery.kind === "ok" ? some(summaryQuery.value) : none());
   const totals = useDiscoverTotals(
     summaryQuery.kind === "ok" ? some(summaryQuery.value) : none(),

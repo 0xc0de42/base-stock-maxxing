@@ -99,7 +99,7 @@ export async function stageCurated(ctx: Runtime, rows: Recipe[], wallets: Addres
       }, 0n) - (step === "exit" ? acquired / 2n : 0n);
       const shares = new Contract(vault(row), INDEX_ERC20_ABI, rpc);
       assert.equal(await shares.balanceOf(buy.account), expected, "Unexpected buyer shares");
-      const q = await reviewRead(() => client.prepareRedeem(asAddress(buy.account), vault(row), formatUnits(quantity, 18), "1"));
+      const q = await reviewRead(() => client.prepareRedeem({ account: asAddress(buy.account), address: vault(row), sharesText: formatUnits(quantity, 18), slippage: "1" }));
       return prepareTrade(ctx, row.key + "-" + step, q);
     });
   }

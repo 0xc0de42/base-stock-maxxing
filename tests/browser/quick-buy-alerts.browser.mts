@@ -56,7 +56,7 @@ const bundle = await build({
     journalScope({manifest: other, provider}, "${second}").then(scope => sessionStorage.setItem("secondKey", activityKey(trackedValue(scope))));
     function App() {
       const wallet = useWallet(31337);
-      const {quickBuy, alerts, dismiss} = useListQuickBuy(manifest, provider, wallet, undefined, client, [earlier]);
+      const {quickBuy, alerts, dismiss} = useListQuickBuy({ manifest, provider, wallet, indexClient: client, previous: [earlier] });
       window.buyWith = (amount, slippage) => quickBuy.buy({factory: other.contracts.factory, token: "${token}", symbol: "TEST", amount, slippage});
       window.buy = () => window.buyWith("10", "1");
       return <><div key={wallet.account}><button onClick={window.buy} disabled={quickBuy.busy}>Buy</button><p>{quickBuy.feedback?.message}</p></div>
@@ -88,7 +88,7 @@ async function walletRefusalsStopTheBuy() {
         return typeof answer === "function" ? answer() : answer;
       },
     };
-    window.runIndexQuickBuy = async (_client, _input, signer, report) => {
+    window.runIndexQuickBuy = async ({ signer, report }) => {
       window.calls++;
       if (window.mined) {
         report({ kind: "swap", stage: "confirming", hash: window.mined.hash });
@@ -192,7 +192,7 @@ try {
         },
       };
       window.calls = 0;
-      window.runIndexQuickBuy = async (client, _input, _signer, report, isCurrent) => {
+      window.runIndexQuickBuy = async ({ client, report, isCurrent }) => {
         if (client.manifest.contracts.factory !== factory)
           throw new Error("Quick Buy lost the originating factory");
         window.calls++;

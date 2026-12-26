@@ -221,7 +221,7 @@ export async function processRecipe(ctx: Runtime, row: Recipe, picks: { address:
     }
   } else if (write && !run.exits[row.key]) {
     // Check a full USDC exit without consuming this holder's position.
-    const exit = await reviewRead(() => client.prepareRedeem(buyer, address, formatUnits(acquired, 18), "1"));
+    const exit = await reviewRead(() => client.prepareRedeem({ account: buyer, address, sharesText: formatUnits(acquired, 18), slippage: "1" }));
     assert(exit.estimatedUsdc > 0n);
     const data = await rpc.call({ to: exit.to, from: buyer, data: exit.data, blockTag: exit.binding.block.number });
     assert.equal(vault.decodeFunctionResult("redeemQuote", data)[0], exit.estimatedUsdc);

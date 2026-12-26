@@ -42,14 +42,21 @@ export function restoredAnchor(
 }
 
 /** The server validates contiguous pages within a reply. Here check the join to the retained range. */
-export function fitsWindow(
-  previous: AssetMetadata,
-  received: AssetSnapshotV2,
-  pages: AssetLoadPage[],
-  cursors: ReadonlyMap<number, string>,
-  index: number,
-  ticker: AssetRow[],
-): boolean {
+export function fitsWindow({
+  previous,
+  received,
+  pages,
+  cursors,
+  index,
+  ticker,
+}: {
+  previous: AssetMetadata;
+  received: AssetSnapshotV2;
+  pages: AssetLoadPage[];
+  cursors: ReadonlyMap<number, string>;
+  index: number;
+  ticker: AssetRow[];
+}): boolean {
   if (
     received.snapshotId !== previous.snapshotId ||
     received.dataRevision !== previous.dataRevision ||

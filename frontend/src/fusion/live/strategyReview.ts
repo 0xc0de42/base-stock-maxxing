@@ -35,14 +35,21 @@ export interface StrategyReview {
   settlement?: { version: 1; hash: string };
 }
 
-export function childCommitment(
-  vault: Address,
-  shares: bigint,
-  cash: bigint,
-  fees: IndexFeeQuote,
-  assets: Address[],
-  amounts: bigint[],
-): string {
+export function childCommitment({
+  vault,
+  shares,
+  cash,
+  fees,
+  assets,
+  amounts,
+}: {
+  vault: Address;
+  shares: bigint;
+  cash: bigint;
+  fees: IndexFeeQuote;
+  assets: Address[];
+  amounts: bigint[];
+}): string {
   return hashValue([vault.toLowerCase(), shares, cash, fees, assets.map((asset) => asset.toLowerCase()), amounts]);
 }
 
@@ -72,14 +79,14 @@ export function strategyReview(q: IndexQuote): Result<StrategyReview, InputFailu
         hash: hashValue([
           q.settlement.cash,
           q.settlement.children.map((child) =>
-            childCommitment(
-              child.vault,
-              child.shares,
-              child.cash,
-              child.fees,
-              child.rows.map((row) => row.token.address),
-              child.rows.map((row) => row.amount),
-            ),
+            childCommitment({
+              vault: child.vault,
+              shares: child.shares,
+              cash: child.cash,
+              fees: child.fees,
+              assets: child.rows.map((row) => row.token.address),
+              amounts: child.rows.map((row) => row.amount),
+            }),
           ),
         ]),
       },
@@ -94,13 +101,19 @@ export interface StrategyAllocator {
   weights: StrategyWeights;
 }
 
-export async function readStrategyAllocator(
-  provider: AbstractProvider,
-  manifest: StrategyDeployment,
-  address: Address,
-  vault: Contract,
-  blockNumber: number,
-): Promise<Checked<StrategyAllocator>> {
+export async function readStrategyAllocator({
+  provider,
+  manifest,
+  address,
+  vault,
+  blockNumber,
+}: {
+  provider: AbstractProvider;
+  manifest: StrategyDeployment;
+  address: Address;
+  vault: Contract;
+  blockNumber: number;
+}): Promise<Checked<StrategyAllocator>> {
   const at = { blockTag: blockNumber };
   const target = asAddress(await vault.allocator(at));
   if (target === ZeroAddress) return err({ code: "ALLOCATOR_MISMATCH", message: "Missing vault allocator." });
@@ -121,20 +134,31 @@ export async function readStrategyAllocator(
   return ok({ allocator, target, weights });
 }
 
-export async function previewStrategyFees(
-  provider: AbstractProvider,
-  manifest: StrategyDeployment,
-  address: Address,
-  vault: Contract,
-  blockNumber: number,
-  gross: bigint,
-  deposit: boolean,
-  shares: bigint,
-  finalExit: boolean,
-  config: { depositRate: bigint; withdrawalRate: bigint; accumulationBps: bigint },
-): Promise<Result<IndexFeeQuote, ReceiptFailure | InputFailure<"FEE_PREVIEW_MISMATCH">>> {
+export async function previewStrategyFees({
+  provider,
+  manifest,
+  address,
+  vault,
+  blockNumber,
+  gross,
+  deposit,
+  shares,
+  finalExit,
+  config,
+}: {
+  provider: AbstractProvider;
+  manifest: StrategyDeployment;
+  address: Address;
+  vault: Contract;
+  blockNumber: number;
+  gross: bigint;
+  deposit: boolean;
+  shares: bigint;
+  finalExit: boolean;
+  config: { depositRate: bigint; withdrawalRate: bigint; accumulationBps: bigint };
+}): Promise<Result<IndexFeeQuote, ReceiptFailure | InputFailure<"FEE_PREVIEW_MISMATCH">>> {
   const [allocator, [fee, amounts]] = await Promise.all([
-    readStrategyAllocator(provider, manifest, address, vault, blockNumber),
+    readStrategyAllocator({ provider, manifest, address, vault, blockNumber }),
     vault.previewAllocation(gross, deposit, shares, { blockTag: blockNumber }),
   ]);
   if (allocator.kind === "error") return allocator;

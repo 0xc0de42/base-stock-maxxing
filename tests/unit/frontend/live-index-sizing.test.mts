@@ -333,18 +333,18 @@ test("a launch whose call, simulation or vault no longer matches its review is r
   const quote = await client.prepareCreate(account, draft);
   const cheaper = { ...quote, maxUsdc: quote.maxUsdc - 1n };
   cheaper.fingerprint = quoteFingerprint(cheaper);
-  await assert.rejects(client.execute(cheaper, untouchedSigner(client.provider)),
+  await assert.rejects(client.execute({ q: cheaper, signer: untouchedSigner(client.provider) }),
     { message: "Index creation calldata differs from the reviewed basket." });
 
   const dearer = fixture(attempt => attempt === 1 ? 4_900_000n : 4_950_498n, false, 6);
   const priced = await dearer.client.prepareCreate(account, draft);
-  await assert.rejects(dearer.client.execute(priced, untouchedSigner(dearer.client.provider)),
+  await assert.rejects(dearer.client.execute({ q: priced, signer: untouchedSigner(dearer.client.provider) }),
     { message: "The combined trades leave too little room for the 1% slippage allowance." });
   assert.equal(dearer.calls.length, 2);
 
   const call = client.provider.call.bind(client.provider);
   client.provider.call = async tx => tx.to === factory ? creation.encodeFunctionResult("predictVault", [toBeHex(109, 20)]) : call(tx);
-  await assert.rejects(client.execute(quote, untouchedSigner(client.provider)),
+  await assert.rejects(client.execute({ q: quote, signer: untouchedSigner(client.provider) }),
     { message: "The predicted vault changed. Prepare the quote again." });
   assert.equal((await readEntries(client.provider, trackedValue(await journalScope(client, account)))).length, 0);
 });
@@ -459,19 +459,19 @@ test("V6 requires ordered evidence for shared parent and leaf liquidity on launc
   const conflict = { code: "SHARED_LIQUIDITY" };
   await assert.rejects(client.prepareCreate(account, { ...draft, picks }), conflict);
   await assert.rejects(client.prepareDeposit(account, parent, "5", "1"), conflict);
-  await assert.rejects(client.prepareRedeem(account, parent, "0.5", "1"), conflict);
+  await assert.rejects(client.prepareRedeem({ account, address: parent, sharesText: "0.5", slippage: "1" }), conflict);
   assert.equal(calls.length, 0);
   leafAsset = underlying;
   const quote = await client.prepareCreate(account, { ...draft, picks });
   assert.equal(quote.nestedFees?.childTotal, 48_999n);
   const buy = await client.prepareDeposit(account, parent, "5", "1");
-  const sale = await client.prepareRedeem(account, parent, "0.5", "1");
+  const sale = await client.prepareRedeem({ account, address: parent, sharesText: "0.5", slippage: "1" });
   assert.equal(buy.nestedFees?.childTotal, 48_999n);
   assert.equal(sale.nestedFees?.childTotal, 48_999n);
   assert.equal(calls.length, 1);
   leafAsset = stock;
   const signer = testDouble<Signer>({ getAddress: async () => account, provider: client.provider });
-  await assert.rejects(client.execute(quote, signer), conflict);
+  await assert.rejects(client.execute({ q: quote, signer }), conflict);
   // Ordered evidence must stand on its own even if all independent quotes fail.
   client.cost = client.proceeds = async () => assert.fail("independent liquidity quote");
   const requests: string[] = [];
@@ -508,7 +508,7 @@ test("V6 requires ordered evidence for shared parent and leaf liquidity on launc
   });
   const launch = await client.prepareCreate(account, { ...draft, picks });
   const orderedBuy = await client.prepareDeposit(account, parent, "5", "1");
-  const orderedSale = await client.prepareRedeem(account, parent, "0.5", "1");
+  const orderedSale = await client.prepareRedeem({ account, address: parent, sharesText: "0.5", slippage: "1" });
   assert.deepEqual(requests, ["5000000", "5000000", "1", "4753980"]);
   for (const candidate of [launch, orderedBuy, orderedSale]) {
     assert.equal(candidate.settlement?.children[0].fees.total, 48_999n);
@@ -518,7 +518,7 @@ test("V6 requires ordered evidence for shared parent and leaf liquidity on launc
   assert.equal(orderedSale.estimatedUsdc, 4_802_000n);
   assert.equal(orderedSale.nestedFees?.effectiveBps, 297n);
   corrupt = "changed";
-  await assert.rejects(client.execute(launch, signer), { code: "CHANGED_TERMS" });
+  await assert.rejects(client.execute({ q: launch, signer }), { code: "CHANGED_TERMS" });
   for (const tamper of ["order", "fee", "split"] as const) {
     corrupt = tamper;
     await assert.rejects(client.prepareDeposit(account, parent, "5", "1"), { code: "INCOMPLETE" });
@@ -564,21 +564,21 @@ test("V6 binds the entire allocation to the simulated bytes, draft, review and d
     const changed = { ...quote, data };
     changed.fingerprint = quoteFingerprint(changed);
     assert.equal(strategyCreationMatches(changed, terms), false);
-    await assert.rejects(client.execute(changed, signer));
+    await assert.rejects(client.execute({ q: changed, signer }));
   }
   assert.equal((await client.prepareCreate(account, draft)).intentId, quote.intentId);
   const other = await client.prepareCreate(account, { ...draft, fees: { ...terms, weights: [4000, 5000, 1000, 0, 0] } });
   assert.notEqual(other.intentId, quote.intentId);
   assert.notEqual(other.fingerprint, quote.fingerprint);
   const swapped = { ...quote, data: v6Factory.encodeFunctionData("createPortfolio", [config, other.fees?.strategy?.weights]) };
-  await assert.rejects(client.execute(swapped, signer), /Quote changed/);
+  await assert.rejects(client.execute({ q: swapped, signer }), /Quote changed/);
   swapped.fingerprint = quoteFingerprint(swapped);
   assert.equal(strategyCreationMatches(swapped, terms), false);
-  await assert.rejects(client.execute(swapped, signer), /differs from the reviewed creation/);
+  await assert.rejects(client.execute({ q: swapped, signer }), /differs from the reviewed creation/);
   assert.equal(client.manifest.executionVersion, 6);
   const otherFork = { ...client.manifest, routeConfigHash: keccak256("0xabcd") };
   assert.notEqual(quote.binding.scope, trackedValue(await journalScope({ manifest: otherFork, provider: client.provider }, account)));
-  await assert.rejects(new IndexClient(otherFork, client.provider).execute(quote, signer), /Quote changed/);
+  await assert.rejects(new IndexClient(otherFork, client.provider).execute({ q: quote, signer }), /Quote changed/);
   assert.equal((await readEntries(client.provider, trackedValue(await journalScope(client, account)))).length, 0);
 });
 
@@ -594,16 +594,16 @@ test("V6 never signs a resized purchase or substitutes a default split, and V5 r
   assert.equal(q.data, calls[1]);
   assert.equal(q.fees?.gross, 4_950_495n);
   const signer = testDouble<Signer>({ getAddress: async () => account, provider: client.provider });
-  await assert.rejects(client.execute(q, signer), /Quote changed/);
+  await assert.rejects(client.execute({ q, signer }), /Quote changed/);
   assert.equal(calls.length, 3);
   assert.equal(calls[2], q.data);
-  assert.deepEqual(await runIndexQuickBuy(client, { account, token: first, amount: "5", slippage: "1" },
-    async () => assert.fail("unexpected wallet request"), () => {}, () => true), { kind: "error", error: "REVIEW_REQUIRED" });
+  assert.deepEqual(await runIndexQuickBuy({ client, input: { account, token: first, amount: "5", slippage: "1" },
+    signer: async () => assert.fail("unexpected wallet request"), report: () => {}, isCurrent: () => true }), { kind: "error", error: "REVIEW_REQUIRED" });
 });
 
 test("V6 picker probes use a complete two-argument simulation without selecting any strategy route", async () => {
   const { client, calls } = strategyInput();
-  const eligibility = await checkIndexBasketEligibility(client, block, first, 1, new AbortController().signal);
+  const eligibility = await checkIndexBasketEligibility({ client, block, token: first, count: 1, signal: new AbortController().signal });
   assert.equal(eligibility.status, "available");
   const [config, split] = v6Factory.decodeFunctionData("createPortfolio", calls[0]);
   assert.equal(config.assets[0], first);
@@ -653,8 +653,8 @@ test("V6 buys, partial sales and final exits check previewAllocation at the quot
     }
   };
   const buy = await client.prepareDeposit(account, vault, "5", "1");
-  const sale = await client.prepareRedeem(account, vault, "0.4", "1");
-  const close = await client.prepareRedeem(account, vault, "1", "1");
+  const sale = await client.prepareRedeem({ account, address: vault, sharesText: "0.4", slippage: "1" });
+  const close = await client.prepareRedeem({ account, address: vault, sharesText: "1", slippage: "1" });
   assert.deepEqual(directions, [true, false, false]);
   assert.equal(buy.fees?.creator, 7_350n);
   assert.equal(sale.estimatedUsdc, 4_802_000n);
@@ -662,12 +662,12 @@ test("V6 buys, partial sales and final exits check previewAllocation at the quot
   assert.equal(close.fees?.accumulation, 0n);
   assert.deepEqual(close.fees?.strategy, sale.fees?.strategy);
   // One unit less than the review promised is not the trade that was reviewed.
-  await assert.rejects(client.execute(sale, untouchedSigner(client.provider)),
+  await assert.rejects(client.execute({ q: sale, signer: untouchedSigner(client.provider) }),
     { message: "The simulated trade differs from the reviewed amount. Prepare the quote again." });
   // The same price for one more raw unit is not the basket that was reviewed.
   client.cost = async () => 4_802_000n;
   basket = 4_802_001n;
-  await assert.rejects(client.execute(buy, untouchedSigner(client.provider)), { message: "Vault amounts or fees changed. Prepare the quote again." });
+  await assert.rejects(client.execute({ q: buy, signer: untouchedSigner(client.provider) }), { message: "Vault amounts or fees changed. Prepare the quote again." });
   basket = 4_802_000n;
   wrong = true;
   await assert.rejects(client.prepareDeposit(account, vault, "5", "1"), /fee preview differs/);
@@ -675,7 +675,7 @@ test("V6 buys, partial sales and final exits check previewAllocation at the quot
   owner = first;
   await assert.rejects(client.prepareDeposit(account, vault, "5", "1"), { message: "Vault allocator configuration mismatch." });
   linked = ZeroAddress;
-  await assert.rejects(client.prepareRedeem(account, vault, "0.4", "1"), { message: "Missing vault allocator." });
+  await assert.rejects(client.prepareRedeem({ account, address: vault, sharesText: "0.4", slippage: "1" }), { message: "Missing vault allocator." });
 });
 
 test("an incomplete V6 fee review is refused with a code, and neither a launch nor a buy with one is saved or signed", async () => {
@@ -698,7 +698,7 @@ test("an incomplete V6 fee review is refused with a code, and neither a launch n
   });
   for (const incomplete of [uneven, buy]) {
     const changed = { ...incomplete, fingerprint: quoteFingerprint(incomplete) };
-    await assert.rejects(client.execute(changed, signer), { message: refused.error.message });
+    await assert.rejects(client.execute({ q: changed, signer }), { message: refused.error.message });
   }
   assert.equal((await readEntries(client.provider, trackedValue(await journalScope(client, account)))).length, 0);
 });
@@ -725,9 +725,9 @@ test("a rejected V6 prompt releases the review and a lost approval response bloc
       throw new Error("Response lost");
     },
   });
-  await assert.rejects(client.execute(q, signer), /rejected/);
+  await assert.rejects(client.execute({ q, signer }), /rejected/);
   assert.equal((await readEntries(client.provider, scope)).length, 0);
-  await assert.rejects(client.execute(q, signer), /outcome unknown/);
+  await assert.rejects(client.execute({ q, signer }), /outcome unknown/);
   const [approval] = await readEntries(client.provider, scope);
   assert.deepEqual(approval.strategy, reviewed(q));
   assert.equal(validEntry(approval), true);
@@ -735,7 +735,7 @@ test("a rejected V6 prompt releases the review and a lost approval response bloc
   assert.equal(validEntry({ ...approval, strategy: { ...approval.strategy, settlement: { version: 1, hash: "broken" } } }), false);
   assert.equal(approval.status, "unknown");
   assert.equal(approval.nonceHint, 3);
-  await assert.rejects(client.execute(q, signer), /previous wallet operation/);
+  await assert.rejects(client.execute({ q, signer }), /previous wallet operation/);
   assert.equal(sends, 2);
 });
 
@@ -803,9 +803,9 @@ async function minedLaunch(gross = 4_900_000n) {
   };
   const own = { transactionHash: tx.hash, blockHash: mined.hash };
   client.provider.getLogs = async () => [testDouble(own)];
-  const check = (events = logs, review = reviewed(q), seedBatch?: true) => checkIndexLaunchReceipt(
-    { provider: client.provider, manifest: client.manifest, seedBatch },
-    testDouble<TransactionReceipt>({ ...tx, status: 1, logs: events }), account, vault, undefined, review);
+  const check = (events = logs, review = reviewed(q), seedBatch?: true) => checkIndexLaunchReceipt({
+    reader: { provider: client.provider, manifest: client.manifest, seedBatch },
+    receipt: testDouble<TransactionReceipt>({ ...tx, status: 1, logs: events }), account, predictedVault: vault, supplied: undefined, review });
   return { client, q, vault, escrow, mined, tx, log, logs, own, balances, state, check };
 }
 
@@ -927,9 +927,9 @@ function minedTrade(kind: "deposit" | "redeem", gross: bigint) {
     feesHash: hashValue(quoted), assetsHash: hashValue([[first.toLowerCase()], [amount]]),
     quoteBlock: block, settlement: { version: 1, hash: hashValue([principal, []]) },
   };
-  const check = (terms = review, events = logs, bought = shares) => checkStrategyFill({ provider: client.provider, manifest,
+  const check = (terms = review, events = logs, bought = shares) => checkStrategyFill({ context: { provider: client.provider, manifest,
     receipt: testDouble<TransactionReceipt>({ hash, blockNumber: mined.number, blockHash: mined.hash, status: 1, logs: events }) },
-    vault, account, bought, { kind, limit }, terms);
+    address: vault, holder: account, shares: bought, purchase: { kind, limit }, review: terms });
   return { client, review, logs, hash, mined, fee, shares, changes, check };
 }
 

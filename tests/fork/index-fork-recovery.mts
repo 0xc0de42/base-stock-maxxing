@@ -128,8 +128,8 @@ try {
       picks,
     });
     const progress: string[] = [];
-    const receipt = await client.execute(q, signer, (message) =>
-      progress.push(message),
+    const receipt = await client.execute({ q, signer, progress: (message) =>
+      progress.push(message), }
     );
     assert.equal(receipt.status, 1);
     assert(progress.some((s) => s.startsWith("Approve")));

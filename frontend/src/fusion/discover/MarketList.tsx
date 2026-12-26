@@ -99,7 +99,7 @@ export function MarketList({
   const [search, setSearch] = useState("");
   const [sort, setSort] = useState<AssetSort>(DISCOVER_DEFAULT_SORT);
   const settledSearch = useDebouncedValue(search.trim(), search.trim() ? SEARCH_DELAY_MS : 0);
-  const query = assetViewQuery(deployment, "discover", settledSearch, ["fusion"], sort);
+  const query = assetViewQuery({ deployment, view: "discover", search: settledSearch, sources: ["fusion"], sort });
   const data = useAssetData(query.kind === "ok" ? some(query.value) : none());
   const [menu, setMenu] = useState<"filter" | "qb" | null>(null);
   const toolbarRef = useRef<HTMLDivElement | null>(null);

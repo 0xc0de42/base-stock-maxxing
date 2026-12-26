@@ -157,13 +157,13 @@ export async function verifySeedReceipt(client: IndexClient, receipt: Transactio
       tx.hash !== receipt.hash || tx.data !== data || !sameAddress(tx.from, account) || !sameAddress(tx.to, strategy.target))
     throw new Error("Seed transaction differs from the canonical reviewed call.");
   if (strategy.kind === "create") {
-    const launch = await checkIndexLaunchReceipt({ provider, manifest, seedBatch: batch?.transfers ?? true }, receipt, account, address, tx, strategy);
+    const launch = await checkIndexLaunchReceipt({ reader: { provider, manifest, seedBatch: batch?.transfers ?? true }, receipt, account, predictedVault: address, supplied: tx, review: strategy });
     if (launch.kind === "error") throw receiptError(launch.error);
   } else {
     if (!sameAddress(address, strategy.target)) throw new Error("Seed vault mismatch.");
     const method = strategy.kind === "deposit" ? "depositQuote" : "redeemQuote";
     const [shares, limit] = vault.decodeFunctionData(method, data);
-    const fill = await checkStrategyFill({ manifest, provider, receipt, seedBatch: batch?.transfers ?? true }, address, account, shares, { kind: strategy.kind, limit }, strategy);
+    const fill = await checkStrategyFill({ context: { manifest, provider, receipt, seedBatch: batch?.transfers ?? true }, address, holder: account, shares, purchase: { kind: strategy.kind, limit }, review: strategy });
     if (fill.kind === "error") throw receiptError(fill.error);
   }
 }

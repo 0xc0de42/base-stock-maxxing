@@ -211,12 +211,12 @@ export class PreviewIndexClient extends IndexClient {
       true,
     );
   }
-  override async prepareRedeem(
-    account: Address,
-    address: Address,
-    sharesText: string,
-    slippageText: string,
-  ): Promise<IndexQuote> {
+  override async prepareRedeem({
+    account,
+    address,
+    sharesText,
+    slippage: slippageText,
+  }: Parameters<IndexClient["prepareRedeem"]>[0]): Promise<IndexQuote> {
     const vault = this.vaultAt(address),
       shares = acceptedInput(parseTokenAmount(sharesText, 18)),
       slippage = acceptedInput(parseSlippage(slippageText));
@@ -247,13 +247,12 @@ export class PreviewIndexClient extends IndexClient {
     );
   }
 
-  override async execute(
-    q: IndexQuote,
-    _signer: unknown,
-    progress: (message: string) => void = () => {},
-    isCurrent: (scope?: string) => boolean = () => true,
-    observe: (p: QuickBuyProgress) => void = () => {},
-  ): Promise<TransactionReceipt> {
+  override async execute({
+    q,
+    progress = () => {},
+    isCurrent = () => true,
+    observe = () => {},
+  }: Parameters<IndexClient["execute"]>[0]): Promise<TransactionReceipt> {
     if (q.spender) await this.approve(q.spender, progress, isCurrent, observe);
     progress("Confirm the portfolio transaction in your wallet.");
     observe({ kind: "swap", stage: "writing" });
@@ -276,12 +275,12 @@ export class PreviewIndexClient extends IndexClient {
   }
   override async executeLaunch(
     q: IndexQuote,
-    signer: unknown,
+    signer: Parameters<IndexClient["executeLaunch"]>[1],
     progress: (message: string) => void,
     isCurrent: () => boolean,
   ): Promise<LaunchEvidence> {
     if (q.kind !== "create" || !q.predictedVault) throw new Error("Expected an index launch quote.");
-    const { hash } = await this.execute(q, signer, progress, isCurrent);
+    const { hash } = await this.execute({ q, signer, progress, isCurrent });
     const evidence: LaunchEvidence = {
       share: q.predictedVault,
       vault: q.predictedVault,

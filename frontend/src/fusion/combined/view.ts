@@ -137,13 +137,19 @@ export function quoteUpdate(
 }
 
 /** Next is available only when every earlier step is clear: no issues, all stocks supported, a quote resolved. */
-export function stepReady(
-  step: CombinedStep,
-  issues: readonly DraftIssue[],
-  draft: Pick<CombinedDraft, "stocks" | "quote">,
-  eligibility: Readonly<Record<string, StockEligibility>>,
-  quote: QuoteView,
-): boolean {
+export function stepReady({
+  step,
+  issues,
+  draft,
+  eligibility,
+  quote,
+}: {
+  step: CombinedStep;
+  issues: readonly DraftIssue[];
+  draft: Pick<CombinedDraft, "stocks" | "quote">;
+  eligibility: Readonly<Record<string, StockEligibility>>;
+  quote: QuoteView;
+}): boolean {
   const index = COMBINED_STEPS.indexOf(step);
   if (issues.some((issue) => issueStep(issue) === index)) return false;
   if (step !== "basket") return true;

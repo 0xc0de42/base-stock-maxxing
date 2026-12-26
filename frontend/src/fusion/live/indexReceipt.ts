@@ -36,14 +36,21 @@ const strategyVault = new Interface(STRATEGY_VAULT_ABI);
 const shareToken = new Interface(["event Transfer(address indexed from,address indexed to,uint256 amount)"]);
 
 /** Match the initial funding event, since a later deposit in this block may already have changed the holdings. */
-export async function checkIndexLaunchReceipt(
-  reader: { provider: AbstractProvider; manifest: IndexDeployment; seedBatch?: SeedBatch },
-  receipt: TransactionReceipt,
-  account: Address,
-  predictedVault: Address,
-  supplied?: TransactionResponse,
-  review?: StrategyReview,
-): Promise<Checked<LaunchEvidence>> {
+export async function checkIndexLaunchReceipt({
+  reader,
+  receipt,
+  account,
+  predictedVault,
+  supplied,
+  review,
+}: {
+  reader: { provider: AbstractProvider; manifest: IndexDeployment; seedBatch?: SeedBatch };
+  receipt: TransactionReceipt;
+  account: Address;
+  predictedVault: Address;
+  supplied?: TransactionResponse;
+  review?: StrategyReview;
+}): Promise<Checked<LaunchEvidence>> {
   const { provider, manifest } = reader,
     { factory } = manifest.contracts;
   const withFee = manifest.executionVersion !== 2;
@@ -156,14 +163,14 @@ export async function checkIndexLaunchReceipt(
     if (manifest.executionVersion === 6) {
       if (strategyRegistry.encodeFunctionData("createPortfolio", call.args) !== tx.data)
         return err({ code: "CALL_MISMATCH", message: "Invalid strategy launch calldata." });
-      const fill = await checkStrategyFill(
-        { provider, manifest, receipt, seedBatch: reader.seedBatch },
-        predictedVault,
-        account,
-        created.shares,
-        { kind: "create", weights: call.args[1], limit: config.maxQuote },
+      const fill = await checkStrategyFill({
+        context: { provider, manifest, receipt, seedBatch: reader.seedBatch },
+        address: predictedVault,
+        holder: account,
+        shares: created.shares,
+        purchase: { kind: "create", weights: call.args[1], limit: config.maxQuote },
         review,
-      );
+      });
       if (fill.kind === "error") return fill;
     }
   } else {

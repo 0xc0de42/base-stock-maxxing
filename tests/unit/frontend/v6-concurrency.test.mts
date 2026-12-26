@@ -32,10 +32,10 @@ async function fixture() {
     provider, getAddress: async () => account, sendTransaction: async () => { prompts++; throw new Error("lost response"); },
   });
   const track = (step: ReviewedStep, duringPreparation?: () => Promise<void>) =>
-    trackedOutcome(reader, step, signer, () => {}, undefined, undefined, undefined, async () => {
+    trackedOutcome({ reader, intent: step, signer, progress: () => {}, checkCurrent: undefined, gasLimit: undefined, beforeSign: undefined, prepare: async () => {
       await duringPreparation?.();
       return { block, gasLimit: 100_000n, beforeSign: async () => {} };
-    });
+    } });
   // Reports a refused step by throwing, as the index client does.
   const submit = async (...args: Parameters<typeof track>) => trackedValue(await track(...args));
   return { provider, track, submit, prompts: () => prompts, history: () => readEntries(provider, scope) };

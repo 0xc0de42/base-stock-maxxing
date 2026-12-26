@@ -703,13 +703,19 @@ export class IndexClient {
   protected callAt(tx: TransactionRequest, block: BlockRef): Promise<string> {
     return this.provider.call({ ...tx, blockTag: block.number });
   }
-  private async stockQuote(
-    method: "quoteExactInputSingleV3" | "quoteExactOutputSingleV3",
-    pool: Address,
-    token: Address,
-    amount: bigint,
-    block: BlockRef,
-  ): Promise<bigint> {
+  private async stockQuote({
+    method,
+    pool,
+    token,
+    amount,
+    block,
+  }: {
+    method: "quoteExactInputSingleV3" | "quoteExactOutputSingleV3";
+    pool: Address;
+    token: Address;
+    amount: bigint;
+    block: BlockRef;
+  }): Promise<bigint> {
     const data = AERO_QUOTES.encodeFunctionData(method, [pool, token, amount, 0]);
     return AERO_QUOTES.decodeFunctionResult(method, await this.callAt({ to: AERO_QUOTER, data }, block))[0];
   }
@@ -728,7 +734,9 @@ export class IndexClient {
     if (sameAddress(address, usdc)) return ok(amount);
     switch (route.kind) {
       case "aerodrome":
-        return ok(await this.stockQuote("quoteExactOutputSingleV3", route.pool, usdc, amount, block));
+        return ok(
+          await this.stockQuote({ method: "quoteExactOutputSingleV3", pool: route.pool, token: usdc, amount, block }),
+        );
       case "index": {
         const market = await this.market(route.address, undefined, block, false);
         return ok((await this.quoteBacking(market, amount, true)).fees.gross);
@@ -775,18 +783,18 @@ export class IndexClient {
       at = { blockTag: block.number };
     if (this.manifest.executionVersion === 6)
       return acceptedInput(
-        await previewStrategyFees(
-          this.provider,
-          this.manifest,
+        await previewStrategyFees({
+          provider: this.provider,
+          manifest: this.manifest,
           address,
-          v,
-          block.number,
+          vault: v,
+          blockNumber: block.number,
           gross,
           deposit,
           shares,
-          !deposit && shares === supply,
+          finalExit: !deposit && shares === supply,
           config,
-        ),
+        }),
       );
     const fee = deposit ? await v.previewFee(gross, true, at) : await v.previewExitFee(gross, shares, at);
     return {
@@ -847,8 +855,15 @@ export class IndexClient {
       if (!deposit && gross <= fees.total) invalidProof();
       if (
         invocation &&
-        checkInvocation(invocation, rows, cash, fees, config.depositRate, this.manifest.settlementToken, deposit)
-          .kind === "error"
+        checkInvocation({
+          value: invocation,
+          rows,
+          cash,
+          fees,
+          depositRate: config.depositRate,
+          settlement: this.manifest.settlementToken,
+          buy: deposit,
+        }).kind === "error"
       )
         invalidProof();
       children.push({ vault: address, shares, rows, cash, fees });
@@ -889,17 +904,17 @@ export class IndexClient {
     const fees = await this.allocation(position, block, deposit, gross);
     if (
       ordered &&
-      checkInvocation(
-        ordered.parent,
+      checkInvocation({
+        value: ordered.parent,
         rows,
         cash,
         fees,
-        config.depositRate,
-        this.manifest.settlementToken,
-        deposit,
-        ordered.children,
-        BigInt(ordered.action.limit),
-      ).kind === "error"
+        depositRate: config.depositRate,
+        settlement: this.manifest.settlementToken,
+        buy: deposit,
+        children: ordered.children,
+        cap: BigInt(ordered.action.limit),
+      }).kind === "error"
     )
       invalidProof();
     const settlement = this.manifest.executionVersion === 6 ? { cash, children, ordered } : undefined;
@@ -1089,17 +1104,17 @@ export class IndexClient {
         (!fees ||
           !policy ||
           !sameAddress(ordered.parent.vault, predictedVault) ||
-          checkInvocation(
-            ordered.parent,
+          checkInvocation({
+            value: ordered.parent,
             rows,
-            0n,
+            cash: 0n,
             fees,
-            policy.depositRate,
-            this.manifest.settlementToken,
-            true,
-            ordered.children,
-            budget,
-          ).kind === "error")
+            depositRate: policy.depositRate,
+            settlement: this.manifest.settlementToken,
+            buy: true,
+            children: ordered.children,
+            cap: budget,
+          }).kind === "error")
       )
         invalidProof();
       await this.unchanged(block);
@@ -1256,15 +1271,23 @@ export class IndexClient {
     await this.unchanged(block);
     return { ...binding, scope, manifestHash: hashValue(this.manifest) };
   }
-  private tradeCall(
-    kind: "deposit" | "redeem",
-    account: Address,
-    vault: Address,
-    shares: bigint,
-    limit: bigint,
-    deadline: bigint,
-    block: BlockRef,
-  ): OrderedCall {
+  private tradeCall({
+    kind,
+    account,
+    vault,
+    shares,
+    limit,
+    deadline,
+    block,
+  }: {
+    kind: "deposit" | "redeem";
+    account: Address;
+    vault: Address;
+    shares: bigint;
+    limit: bigint;
+    deadline: bigint;
+    block: BlockRef;
+  }): OrderedCall {
     const data = vaultInterface.encodeFunctionData(kind === "deposit" ? "depositQuote" : "redeemQuote", [
       shares,
       limit,
@@ -1302,7 +1325,15 @@ export class IndexClient {
       let shares = (((budget * market.supply) / market.backingUsdc) * BPS) / (BPS + slip);
       const deadline = await this.quoteDeadline(block);
       for (let attempt = 0; attempt < 5 && shares > 0n; ++attempt) {
-        const call = this.tradeCall("deposit", account, address, shares, budget, deadline, block);
+        const call = this.tradeCall({
+          kind: "deposit",
+          account,
+          vault: address,
+          shares,
+          limit: budget,
+          deadline,
+          block,
+        });
         const candidate = await this.quoteBacking(market, shares, true, call).catch(resizeReverted);
         if (!candidate) {
           await this.unchanged(block);
@@ -1366,7 +1397,7 @@ export class IndexClient {
     if (!amount) return 0n;
     if (sameAddress(address, this.manifest.settlementToken)) return amount;
     if (route.kind === "aerodrome")
-      return this.stockQuote("quoteExactInputSingleV3", route.pool, address, amount, block);
+      return this.stockQuote({ method: "quoteExactInputSingleV3", pool: route.pool, token: address, amount, block });
     if (route.kind === "index") {
       const { fees } = await this.quoteBacking(
         await this.market(route.address, undefined, block, false),
@@ -1412,13 +1443,19 @@ export class IndexClient {
       )
     ).amountOut;
   }
-  async prepareRedeem(
-    account: Address,
-    address: Address,
-    sharesText: string,
-    slippage: string,
+  async prepareRedeem({
+    account,
+    address,
+    sharesText,
+    slippage,
     inKind = false,
-  ): Promise<IndexQuote> {
+  }: {
+    account: Address;
+    address: Address;
+    sharesText: string;
+    slippage: string;
+    inKind?: boolean;
+  }): Promise<IndexQuote> {
     return acceptedInput(await this.quoteRedeem({ account, address, amount: sharesText, slippage }, inKind));
   }
   private async quoteRedeem({ account, address, amount, slippage }: TradeInput, inKind: boolean): Promise<Quoted> {
@@ -1435,7 +1472,8 @@ export class IndexClient {
         parsedSlippage = parseSlippage(slippage);
       if (parsedSlippage.kind === "error") return parsedSlippage;
       const slip = parsedSlippage.value;
-      const sale = (minimum: bigint) => this.tradeCall("redeem", account, address, shares, minimum, deadline, block);
+      const sale = (minimum: bigint) =>
+        this.tradeCall({ kind: "redeem", account, vault: address, shares, limit: minimum, deadline, block });
       const probe = await this.quoteBacking(market, shares, false, sale(1n));
       const estimatedUsdc = probe.fees.gross - probe.fees.total;
       const minimum = (estimatedUsdc * (BPS - slip)) / BPS;
@@ -1688,28 +1726,40 @@ export class IndexClient {
       return refuseReview("CALL_MISMATCH", "Index call differs from the reviewed limits.");
     return ok(undefined);
   }
-  async execute(
-    q: IndexQuote,
-    signer: Signer,
-    progress: (message: string) => void = () => {},
-    isCurrent: (scope?: string) => boolean = () => true,
-    observe: (p: QuickBuyProgress) => void = () => {},
-  ): Promise<TransactionReceipt> {
-    return (await this.submit(q, signer, progress, isCurrent, observe)).receipt;
+  async execute({
+    q,
+    signer,
+    progress = () => {},
+    isCurrent = () => true,
+    observe = () => {},
+  }: {
+    q: IndexQuote;
+    signer: Signer;
+    progress?: (message: string) => void;
+    isCurrent?: (scope?: string) => boolean;
+    observe?: (p: QuickBuyProgress) => void;
+  }): Promise<TransactionReceipt> {
+    return (await this.submit({ q, signer, progress, isCurrent, observe })).receipt;
   }
   async executeLaunch(q: IndexQuote, signer: Signer, progress: (message: string) => void, isCurrent: () => boolean) {
     if (q.kind !== "create") throw new Error("Expected an index launch quote.");
-    const { evidence } = await this.submit(q, signer, progress, isCurrent, () => {});
+    const { evidence } = await this.submit({ q, signer, progress, isCurrent, observe: () => {} });
     if (!evidence) throw new Error("Missing verified launch evidence.");
     return evidence;
   }
-  private async submit(
-    q: IndexQuote,
-    signer: Signer,
-    progress: (message: string) => void,
-    isCurrent: (scope?: string) => boolean,
-    observe: (p: QuickBuyProgress) => void,
-  ) {
+  private async submit({
+    q,
+    signer,
+    progress,
+    isCurrent,
+    observe,
+  }: {
+    q: IndexQuote;
+    signer: Signer;
+    progress: (message: string) => void;
+    isCurrent: (scope?: string) => boolean;
+    observe: (p: QuickBuyProgress) => void;
+  }) {
     const strategy = this.manifest.executionVersion === 6;
     const preparedFingerprint = this.strategyFingerprints.get(q);
     if (strategy) q = structuredClone(q);
@@ -1736,15 +1786,15 @@ export class IndexClient {
       const { block, gasLimit, beforeSign } = acceptedInput(
         edited
           ? refuseReview("QUOTE_CHANGED", "Quote changed. Prepare it again.")
-          : await this.prepareSubmission(q, signer, progress, current, observe),
+          : await this.prepareSubmission({ q, signer, progress, current, observe }),
       );
       return { block, gasLimit, beforeSign: async () => acceptedInput(await beforeSign()) };
     };
     // Recover launches and V6 trades first, even if the allowance was spent or the review expired.
     const ready = q.kind === "create" || strategy ? undefined : await prepare();
-    const tracked = await trackedOutcome(
-      this,
-      {
+    const tracked = await trackedOutcome({
+      reader: this,
+      intent: {
         ...base,
         step: q.kind,
         call: tx,
@@ -1754,15 +1804,15 @@ export class IndexClient {
         ...(q.predictedVault && { launch: { vault: q.predictedVault, share: q.predictedVault } }),
       },
       signer,
-      (p) => {
+      progress: (p) => {
         if (p.message || p.hash) progress(p.message ?? "Confirming " + p.hash);
         observe({ ...p, kind: "swap" });
       },
-      current,
-      ready?.gasLimit,
-      ready?.beforeSign,
-      ready ? undefined : prepare,
-    );
+      checkCurrent: current,
+      gasLimit: ready?.gasLimit,
+      beforeSign: ready?.beforeSign,
+      prepare: ready ? undefined : prepare,
+    });
     const outcome = trackedValue(tracked);
     current();
     progress(`Confirmed ${outcome.receipt.hash}`);
@@ -1781,13 +1831,19 @@ export class IndexClient {
 
   /** Every check of the quote, the approval if one is needed, and the simulation. A failed read, a refused or failed
    * approval transaction and a changed session still reject with their own error. */
-  private async prepareSubmission(
-    q: IndexQuote,
-    signer: Signer,
-    progress: (message: string) => void,
-    current: (scope?: string) => void,
-    observe: (p: QuickBuyProgress) => void,
-  ): Promise<Submittable<ReadyCall>> {
+  private async prepareSubmission({
+    q,
+    signer,
+    progress,
+    current,
+    observe,
+  }: {
+    q: IndexQuote;
+    signer: Signer;
+    progress: (message: string) => void;
+    current: (scope?: string) => void;
+    observe: (p: QuickBuyProgress) => void;
+  }): Promise<Submittable<ReadyCall>> {
     const checked = await this.checkQuote(q, signer);
     if (checked.kind === "error") return checked;
     const reviewed = checked.value;
@@ -1819,17 +1875,17 @@ export class IndexClient {
         };
         if (!(await token.approve.staticCall(q.spender, q.maxUsdc, { from: base.account })))
           return refuseReview("APPROVAL_REFUSED", "USDC approval simulation failed.");
-        const approval = await trackedTransaction(
-          this,
-          { ...base, block: reviewed, step: "approval", call },
+        const approval = await trackedTransaction({
+          reader: this,
+          intent: { ...base, block: reviewed, step: "approval", call },
           signer,
-          (p) => {
+          progress: (p) => {
             observe({ ...p, kind: "approval" });
             if (p.message || p.hash) progress(p.message ?? "Confirming USDC approval " + p.hash);
           },
-          current,
-          undefined,
-          async () => {
+          checkCurrent: current,
+          gasLimit: undefined,
+          beforeSign: async () => {
             const again = await this.checkAgain(q, signer, reviewed);
             // An allowance that appeared since the review means this approval is no longer the reviewed step.
             acceptedInput(
@@ -1838,7 +1894,7 @@ export class IndexClient {
                 : again,
             );
           },
-        );
+        });
         const receipt = trackedValue(approval);
         current();
         minimumBlock = receipt.blockNumber;
@@ -1872,7 +1928,7 @@ export class IndexClient {
       const repriced = await this.checkEconomics(q, funded);
       if (repriced.kind === "error") return repriced;
     }
-    return this.simulateSubmission(q, signer, funded, progress, current, observe);
+    return this.simulateSubmission({ q, signer, funded, progress, current, observe });
   }
 
   /** The caller already approved the cap. Only the exact validated V6 quote at
@@ -1897,28 +1953,35 @@ export class IndexClient {
     const covered = sameHead ? await this.checkFunding(q, signer, funded.value) : ok(false);
     if (covered.kind === "error") return covered;
     if (!covered.value) return refuseReview("FORK_CHANGED", "Fork head or allowance changed before submission.");
-    const ready = await this.simulateSubmission(
+    const ready = await this.simulateSubmission({
       q,
       signer,
-      funded.value,
-      () => {},
-      () => {},
-      () => {},
-    );
+      funded: funded.value,
+      progress: () => {},
+      current: () => {},
+      observe: () => {},
+    });
     if (ready.kind === "error") return ready;
     const signable = await ready.value.beforeSign();
     if (signable.kind === "error") return signable;
     return ok({ from: q.binding.account, to: q.to, data: q.data, value: 0n, gasLimit: ready.value.gasLimit });
   }
 
-  private async simulateSubmission(
-    q: IndexQuote,
-    signer: Signer,
-    funded: BlockRef,
-    progress: (message: string) => void,
-    current: () => void,
-    observe: (p: QuickBuyProgress) => void,
-  ): Promise<Submittable<ReadyCall>> {
+  private async simulateSubmission({
+    q,
+    signer,
+    funded,
+    progress,
+    current,
+    observe,
+  }: {
+    q: IndexQuote;
+    signer: Signer;
+    funded: BlockRef;
+    progress: (message: string) => void;
+    current: () => void;
+    observe: (p: QuickBuyProgress) => void;
+  }): Promise<Submittable<ReadyCall>> {
     const strategy = this.manifest.executionVersion === 6;
     const tx = { from: q.binding.account, to: q.to, data: q.data, value: 0n };
     if (q.kind === "redeemInKind") {

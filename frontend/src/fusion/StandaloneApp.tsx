@@ -124,10 +124,14 @@ function ConfiguredApp({ manifest, localWalletRpc }: AppConfiguration) {
     () => (client ? indexDeploymentHost(client, scope, previousIndexClient, ...previousVaultClients) : undefined),
     [client, scope, previousIndexClient, previousVaultClients],
   );
-  const { quickBuy, alerts, dismiss } = useListQuickBuy(manifest, provider, wallet, localWalletRpc, client, [
-    previousIndexClient,
-    ...previousVaultClients,
-  ]);
+  const { quickBuy, alerts, dismiss } = useListQuickBuy({
+    manifest,
+    provider,
+    wallet,
+    localWalletRpc,
+    indexClient: client,
+    previous: [previousIndexClient, ...previousVaultClients],
+  });
   if (!backend || !client) return <StartupLoader />;
   const act = async (action: () => Promise<WalletAnswer<void>>) => {
     const done = await action();

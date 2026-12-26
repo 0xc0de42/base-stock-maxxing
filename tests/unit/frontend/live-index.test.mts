@@ -209,11 +209,11 @@ test("execution rejects a changed wallet session before any provider or signer a
     return { kind: "ok", value: block };
   };
   await assert.rejects(
-    client.execute(
-      quote(),
-      testDouble<import("ethers").Signer>({}),
-      () => {},
-      () => false,
+    client.execute({
+      q: quote(),
+      signer: testDouble<import("ethers").Signer>({}),
+      progress: () => {},
+      isCurrent: () => false, }
     ),
     /Wallet account or network changed/,
   );
@@ -240,7 +240,7 @@ test("submission reads USDC and allowance at the current shared block before req
   q.data = new Interface(["function depositQuote(uint256,uint256,uint256)"])
     .encodeFunctionData("depositQuote", [q.shares, q.maxUsdc, q.binding.deadline]);
   q.fingerprint = quoteFingerprint(q);
-  await assert.rejects(client.execute(q, signer), /Insufficient USDC.*block 13/);
+  await assert.rejects(client.execute({ q, signer }), /Insufficient USDC.*block 13/);
   assert.deepEqual(reads, [13, 13]);
 });
 test("a call that differs from its review is refused before the wallet is asked for anything", async () => {
@@ -274,7 +274,7 @@ test("a call that differs from its review is refused before the wallet is asked 
   for (const [change, message] of refused) {
     const q = { ...reviewed, ...change };
     q.fingerprint = quoteFingerprint(q);
-    await assert.rejects(client.execute(q, signer), { message });
+    await assert.rejects(client.execute({ q, signer }), { message });
   }
 });
 test("wallet change while approval is mined blocks the portfolio transaction", async () => {
@@ -337,11 +337,11 @@ test("wallet change while approval is mined blocks the portfolio transaction", a
     .encodeFunctionData("depositQuote", [prepared.shares, prepared.maxUsdc, prepared.binding.deadline]);
   prepared.fingerprint = quoteFingerprint(prepared);
   await assert.rejects(
-    client.execute(
-      prepared,
-      testDouble<import("ethers").Signer>(signer),
-      () => {},
-      () => active,
+    client.execute({
+      q: prepared,
+      signer: testDouble<import("ethers").Signer>(signer),
+      progress: () => {},
+      isCurrent: () => active, }
     ),
     /Wallet account or network changed/,
   );
@@ -403,7 +403,7 @@ test("a purchase stops at every refusal between its review and the wallet's prom
     const q = quote();
     q.data = vault.encodeFunctionData("depositQuote", [q.shares, q.maxUsdc, q.binding.deadline]);
     q.fingerprint = quoteFingerprint(q);
-    const message = await client.execute(q, signer).then(() => "accepted", loaded.exports.errorMessage);
+    const message = await client.execute({ q, signer }).then(() => "accepted", loaded.exports.errorMessage);
     return { message, sent, simulations };
   }
   const offline = "Wallet submission outcome unknown. Check wallet activity before retrying. offline";
@@ -453,11 +453,11 @@ test("a withdrawal of basket assets stops when the vault would now return less",
   q.fingerprint = quoteFingerprint(q);
   for (const fewer of [[99n], []]) {
     amounts = fewer;
-    await assert.rejects(client.execute(q, signer), { message: "Redemption amounts changed. Review the basket again." });
+    await assert.rejects(client.execute({ q, signer }), { message: "Redemption amounts changed. Review the basket again." });
   }
   assert.equal(sends, 0);
   amounts = [100n];
-  await assert.rejects(client.execute(q, signer), /outcome unknown/);
+  await assert.rejects(client.execute({ q, signer }), /outcome unknown/);
   assert.equal(sends, 1);
 });
 test("a launch stops when its simulation returns another vault or the chain moves before the signature", async () => {
@@ -489,14 +489,14 @@ test("a launch stops when its simulation returns another vault or the chain move
     sendTransaction: async () => { sends++; throw new Error("offline"); },
   });
   vault = A;
-  await assert.rejects(client.execute(quoted, signer), { message: "Index creation simulation returned a different vault." });
+  await assert.rejects(client.execute({ q: quoted, signer }), { message: "Index creation simulation returned a different vault." });
   vault = B;
   moves = true;
-  await assert.rejects(client.execute(quoted, signer), { message: "Quote changed. Prepare it again." });
+  await assert.rejects(client.execute({ q: quoted, signer }), { message: "Quote changed. Prepare it again." });
   assert.equal(sends, 0);
   moves = false;
   head = block;
-  await assert.rejects(client.execute(quoted, signer), /outcome unknown/);
+  await assert.rejects(client.execute({ q: quoted, signer }), /outcome unknown/);
   assert.equal(sends, 1);
 });
 test("quote check rejects expired, changed chain, signer and fork bindings", async () => {
@@ -559,14 +559,14 @@ test("a quote that no longer belongs to the wallet or the chain never reaches th
     call: () => assert.fail("A refused quote reached the approval"),
     sendTransaction: () => assert.fail("A refused quote reached the wallet"),
   });
-  await assert.rejects(client.execute(quote(), wallet(B)), { message: "Wallet changed. Prepare the quote again." });
-  await assert.rejects(client.execute({ ...quote(), maxUsdc: 101n }, wallet(A)), { message: "Quote changed. Prepare it again." });
+  await assert.rejects(client.execute({ q: quote(), signer: wallet(B) }), { message: "Wallet changed. Prepare the quote again." });
+  await assert.rejects(client.execute({ q: { ...quote(), maxUsdc: 101n }, signer: wallet(A) }), { message: "Quote changed. Prepare it again." });
   const fork = testDouble<JsonRpcProvider>({
     getNetwork: async () => ({ chainId: 31337n }), getBlock: async () => ({ ...block, hash: ZeroHash }),
   });
-  await assert.rejects(client.execute(quote(), wallet(A, fork)), loaded.exports.WalletForkError);
+  await assert.rejects(client.execute({ q: quote(), signer: wallet(A, fork) }), loaded.exports.WalletForkError);
   head = { ...block, timestamp: 1301 };
-  await assert.rejects(client.execute(quote(), wallet(A)), { message: "Quote expired. Prepare it again." });
+  await assert.rejects(client.execute({ q: quote(), signer: wallet(A) }), { message: "Quote expired. Prepare it again." });
 });
 test("a strategy quote is refused when its deployment changed or the chain moved on", async () => {
   let anchored = true, pending: { timestamp: number } | null = { timestamp: 1001 }, anchorReads = 0;
@@ -668,7 +668,7 @@ test("confirmed fork mismatch stops before any approval or submission", async ()
   });
   signer.sendTransaction = async () => assert.fail("Must not send");
   await assert.rejects(
-    client.execute(quote(), signer),
+    client.execute({ q: quote(), signer }),
     (e) =>
       recordValue(e).forkReason === "mismatch" && !!recordValue(e).walletHash,
   );
@@ -812,7 +812,7 @@ test("a restored launch recovers only its original purchase before expiry, fundi
       return { hash, nonce: 0, wait: async () => { throw new Error("receipt offline"); } };
     },
   });
-  await assert.rejects(client.execute(original, signer), /Tracking continues/);
+  await assert.rejects(client.execute({ q: original, signer }), /Tracking continues/);
   const initial = { ...calls };
   assert.equal(initial.sends, 1);
   head = latest;
@@ -825,18 +825,18 @@ test("a restored launch recovers only its original purchase before expiry, fundi
   assert.notEqual(another.intentId, original.intentId);
   const edited = await client.prepareCreate(A, { ...input, symbol: "NEW" });
   assert.notEqual(edited.intentId, original.intentId);
-  await assert.rejects(client.execute(another, signer), /unresolved/);
-  await assert.rejects(client.execute(original, signer), /unresolved/);
+  await assert.rejects(client.execute({ q: another, signer }), /unresolved/);
+  await assert.rejects(client.execute({ q: original, signer }), /unresolved/);
   available = true;
-  await assert.rejects(client.execute({ ...original, shares: 1n }, signer), /Quote changed/);
-  await assert.rejects(client.execute(original, testDouble<Signer>({ provider, getAddress: async () => B })), /Wallet changed/);
+  await assert.rejects(client.execute({ q: { ...original, shares: 1n }, signer }), /Quote changed/);
+  await assert.rejects(client.execute({ q: original, signer: testDouble<Signer>({ provider, getAddress: async () => B }) }), /Wallet changed/);
   const changed = new IndexClient({ ...manifest, contracts: { ...manifest.contracts, executor: B } }, provider);
-  await assert.rejects(changed.execute(original, signer), /Quote changed/);
+  await assert.rejects(changed.execute({ q: original, signer }), /Quote changed/);
   assert.equal((await client.executeLaunch(restored, signer, () => {}, () => true)).hash, hash);
-  assert.equal((await client.execute(original, signer)).hash, hash);
-  assert.equal((await client.execute(restored, signer)).hash, hash);
+  assert.equal((await client.execute({ q: original, signer })).hash, hash);
+  assert.equal((await client.execute({ q: restored, signer })).hash, hash);
   assert.deepEqual(calls, initial);
-  for (const fresh of [another, edited]) await assert.rejects(client.execute(fresh, signer), /Insufficient USDC/);
+  for (const fresh of [another, edited]) await assert.rejects(client.execute({ q: fresh, signer }), /Insufficient USDC/);
   assert.ok(calls.funding > initial.funding);
   assert.equal(calls.sends, 1);
 });

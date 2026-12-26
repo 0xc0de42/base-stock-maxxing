@@ -71,10 +71,10 @@ function harness(review = approve, logs = approvalLogs) {
       } };
     },
   });
-  const track = (step = review) => trackedTransaction(reader, step, signer, () => {});
+  const track = (step = review) => trackedTransaction({ reader, intent: step, signer, progress: () => {} });
   // `submit` and `launch` report a refused step by throwing, as the index client does.
   return { reader, state, history, signer, review, track, submit: async (step = review) => trackedValue(await track(step)),
-    launch: async () => trackedValue(await trackedOutcome(reader, review, signer, () => {})) };
+    launch: async () => trackedValue(await trackedOutcome({ reader, intent: review, signer, progress: () => {} })) };
 }
 
 /** The refusal without its operation, for comparison with a code and a message. */
@@ -529,10 +529,10 @@ test("a lost response and an invalid hash both leave the outcome unknown and are
 
 test("the creation lock covers pre-sign funding and a failed preparation makes no reservation", async () => {
   const { reader, review, signer, state, history, launch } = depositLaunch();
-  const attempt = trackedOutcome(reader, review, signer, () => {}, undefined, undefined, undefined, async () => {
+  const attempt = trackedOutcome({ reader, intent: review, signer, progress: () => {}, checkCurrent: undefined, gasLimit: undefined, beforeSign: undefined, prepare: async () => {
     await assert.rejects(launch(), { message: "This step is unresolved in another tab." });
     throw new Error("Expired review");
-  });
+  } });
   await assert.rejects(attempt, /Expired review/);
   assert.equal(state.sends, 0);
   assert.deepEqual(await history(), []);

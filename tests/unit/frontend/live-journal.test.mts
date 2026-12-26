@@ -53,7 +53,7 @@ function wallet(executionVersion: 2 | 6) {
     : { ...common, issuanceModel: "deposit", executionVersion } };
   const signer = testDouble<Signer>({ provider, getAddress: async () => account,
     sendTransaction: () => assert.fail("A step reached the wallet without a readable journal") });
-  return { provider, sign: (step: ReviewedStep) => trackedOutcome(reader, step, signer, () => {}) };
+  return { provider, sign: (step: ReviewedStep) => trackedOutcome({ reader, intent: step, signer, progress: () => {} }) };
 }
 
 test("a journal that can't be opened or read is refused before signing, and only the history to show goes on without it", async t => {

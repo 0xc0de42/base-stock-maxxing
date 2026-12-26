@@ -83,7 +83,7 @@ try {
         prompts++;
         throw Object.assign(new Error("rejected"), { code: 4001 });
       } } as unknown as Signer;
-      await trackedTransaction(reader, request, signer, () => {}).catch((error: unknown) => {
+      await trackedTransaction({ reader, intent: request, signer, progress: () => {} }).catch((error: unknown) => {
         if (!(error instanceof Error)) throw error;
       });
       const rows = await readEntries(provider, scope);

@@ -68,8 +68,8 @@ try {
           },
         } as unknown as Signer;
         try {
-          const tracked = await trackedTransaction(reader, { ...review, review: mode === "conflict" ? block.hash : review.review },
-            signer, p => { if (p.message) messages.push(p.message); });
+          const tracked = await trackedTransaction({ reader, intent: { ...review, review: mode === "conflict" ? block.hash : review.review },
+            signer, progress: p => { if (p.message) messages.push(p.message); } });
           if (tracked.kind === "error") failure = tracked.error.message;
         } catch (error) { failure = error instanceof Error ? error.message : "unexpected error"; }
       } else trackedValue(await recoverTransactions(reader, account));
