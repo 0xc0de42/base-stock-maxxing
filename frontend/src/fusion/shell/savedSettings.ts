@@ -6,9 +6,8 @@ export type SavedFields = Readonly<Record<string, unknown>>;
 
 function parsed(text: string): unknown {
   try {
-    return JSON.parse(text);
+    return JSON.parse(text); // expected: The caller logs damaged JSON without the parser message, which may quote stored text.
   } catch {
-    // expected: the text is damaged. The caller logs that without this error, because its message quotes the text.
     return undefined;
   }
 }

@@ -80,7 +80,7 @@ function fixture() {
     assert.deepEqual(at, block);
     return settings.cost * amount;
   };
-  const check = (token: Address, count = 1) => checkIndexBasketEligibility(client, block, token, count, new AbortController().signal);
+  const check = (token: Address, count = 1) => checkIndexBasketEligibility({ client, block, token, count, signal: new AbortController().signal });
   return { check, settings, simulated, client };
 }
 

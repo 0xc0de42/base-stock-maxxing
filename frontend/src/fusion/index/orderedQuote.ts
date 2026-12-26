@@ -68,17 +68,27 @@ export function checkEnvelope(proof: NestedSimulation, call: OrderedCall, factor
   return ok(undefined);
 }
 
-export function checkInvocation(
-  value: Invocation,
-  rows: IndexQuote["rows"],
-  cash: bigint,
-  fees: IndexFeeQuote,
-  depositRate: bigint,
-  settlement: string,
-  buy: boolean,
-  children: Invocation[] = [],
+export function checkInvocation({
+  value,
+  rows,
+  cash,
+  fees,
+  depositRate,
+  settlement,
+  buy,
+  children = [],
   cap = 0n,
-): Result<void, Failure> {
+}: {
+  value: Invocation;
+  rows: IndexQuote["rows"];
+  cash: bigint;
+  fees: IndexFeeQuote;
+  depositRate: bigint;
+  settlement: string;
+  buy: boolean;
+  children?: Invocation[];
+  cap?: bigint;
+}): Result<void, Failure> {
   if (
     value.legs.length !== rows.length ||
     BigInt(value.cash) !== cash ||

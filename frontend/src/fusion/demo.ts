@@ -27,7 +27,7 @@ import {
   type UserState,
 } from "./core";
 
-export interface DemoChain {
+interface DemoChain {
   now: number;
   factory: FactoryState;
   assets: Record<string, AssetInfo>;
@@ -96,7 +96,7 @@ function demoAssetPrice(id: string): number {
   return row[3];
 }
 
-export interface DemoIndexSpec {
+interface DemoIndexSpec {
   n: number;
   symbol: string;
   key: string;
@@ -645,6 +645,6 @@ export function buildDemoChain(now = nowSeconds()): DemoChain {
 }
 
 // The vault's description(), as the alpha contract composes it.
-export function demoDisclosure(cfg: RevenueCfg, creator: Address) {
+function demoDisclosure(cfg: RevenueCfg, creator: Address) {
   return `Fusion demo portfolio. Buy/sell fee (bps): ${cfg.buyTaxBps}/${cfg.sellTaxBps}. Accumulation/retirement allocation (bps): ${cfg.accumulationBps}/${cfg.retirementBps}. Creator: ${creator}. All activity is simulated; these terms do not describe a deployed financial product.`;
 }

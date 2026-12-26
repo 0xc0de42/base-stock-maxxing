@@ -37,7 +37,11 @@ type Discover = typeof discoverV3BasketRoutes;
 /** Discovery and quote together, the way the index client runs them. */
 async function quoteV3BasketExactOutput(provider: Parameters<Discover>[0], token: Parameters<Discover>[1], amount: bigint,
   at: Parameters<Discover>[2]) {
-  return quoteV3BasketCandidates(provider, await discoverV3BasketRoutes(provider, token, at), amount, at);
+  return accepted(await quoteV3BasketCandidates(provider, accepted(await discoverV3BasketRoutes(provider, token, at)), amount, at));
+}
+function accepted<T>(result: { kind: "ok"; value: T } | { kind: "error"; error: { message: string } }): T {
+  assert(result.kind === "ok", result.kind === "error" ? result.error.message : undefined);
+  return result.value;
 }
 const USDC = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
 const FACTORY = "0x33128a8fC17869897dcE68Ed026d694621f6FDfD";
@@ -59,6 +63,11 @@ function fixture({
   failAll = false,
   stale = false,
   empty = false,
+  chainId = 31337n,
+  factory = FACTORY,
+  liquidity = 1000n,
+  unreadable = false,
+  amountIn = 50n,
 } = {}) {
   const pools = new Map(),
     calls: string[] = [],
@@ -74,7 +83,7 @@ function fixture({
     add(BASKET_WETH, TOKEN, 10000);
   }
   const provider = {
-    getNetwork: async () => ({ chainId: 31337n }),
+    getNetwork: async () => ({ chainId }),
     getBlock: async () => ({
       ...block,
       hash: stale && ++headerReads > 1 ? "0x" + "cd".repeat(32) : block.hash,
@@ -93,7 +102,7 @@ function fixture({
             p.fee === Number(fee),
         );
         values = [match?.[0] ?? ZeroAddress];
-      } else if (call!.name === "factory") values = [FACTORY];
+      } else if (call!.name === "factory") values = [factory];
       else if (call!.name === "WETH9") values = [BASKET_WETH];
       else if (call!.name === "quoteExactOutput") {
         paths.push(call!.args[0]);
@@ -101,8 +110,9 @@ function fixture({
         const direct = call!.args[0].length === 88;
         if (failAll || (failDirect && direct))
           throw new Error("quote reverted");
-        values = [direct ? 60n : 50n, [], [], 30000n];
+        values = [direct ? 60n : amountIn, [], [], 30000n];
       } else {
+        if (unreadable) throw new Error("node unavailable");
         const pool = pools.get(tx.to.toLowerCase());
         assert(pool);
         const [a, b] = [pool.a, pool.b].sort((a, b) =>
@@ -112,7 +122,7 @@ function fixture({
           token0: [a],
           token1: [b],
           fee: [pool.fee],
-          liquidity: [1000n],
+          liquidity: [liquidity],
           slot0: [1n << 96n, 0, 0, 0, 0, 0, true],
         }[call!.name];
       }
@@ -137,11 +147,11 @@ test("V3 exact-output path reverses both token and fee order", () => {
 });
 test("discovery reads canonical active pools and selects the cheapest actual amount quote", async () => {
   const f = fixture();
-  const discovery = await discoverV3BasketRoutes(
+  const discovery = accepted(await discoverV3BasketRoutes(
     testDouble<import("ethers").AbstractProvider>(f.provider),
     TOKEN,
     block,
-  );
+  ));
   assert.equal(discovery.candidates.length, 2);
   assert(
     discovery.candidates.every(
@@ -198,16 +208,78 @@ test("failed quotes and absent pools produce explicit unavailable results", asyn
   assert.equal(b.status, "unavailable");
   assert(b.issues.some((i: { code: string }) => i.code === "POOL_UNAVAILABLE"));
 });
+const provided = (options?: Parameters<typeof fixture>[0]) =>
+  testDouble<import("ethers").AbstractProvider>(fixture(options).provider);
+const refused = (code: string, message: string) => ({ kind: "error", error: { code, message } });
+const blockChanged = refused("BLOCK_CHANGED", "Basket quote block changed or is unavailable.");
+
 test("reorganized quote blocks are rejected", async () => {
-  await assert.rejects(
-    quoteV3BasketExactOutput(
-      testDouble<import("ethers").AbstractProvider>(
-        fixture({ stale: true }).provider,
-      ),
-      TOKEN,
-      100n,
-      block,
-    ),
-    /block changed/,
+  // The block is replaced while the pools, or the quotes, are being read.
+  assert.deepEqual(await discoverV3BasketRoutes(provided({ stale: true }), TOKEN, block), blockChanged);
+  const discovery = accepted(await discoverV3BasketRoutes(provided(), TOKEN, block));
+  assert.deepEqual(await quoteV3BasketCandidates(provided({ stale: true }), discovery, 100n, block), blockChanged);
+  // It was replaced before.
+  const replaced = { ...block, hash: "0x" + "cd".repeat(32) };
+  assert.deepEqual(await discoverV3BasketRoutes(provided(), TOKEN, replaced), blockChanged);
+  assert.deepEqual(await quoteV3BasketCandidates(provided(), discovery, 100n, replaced), blockChanged);
+});
+test("a basket route is refused with a code before any pool or quote is read", async () => {
+  const discovery = accepted(await discoverV3BasketRoutes(provided(), TOKEN, block));
+  const f = fixture(), elsewhere = fixture({ chainId: 1n });
+  const provider = testDouble<import("ethers").AbstractProvider>(f.provider);
+  const other = testDouble<import("ethers").AbstractProvider>(elsewhere.provider);
+  for (const token of [USDC, "0x0000000000000000000000000000000000000000"] as const)
+    assert.deepEqual(await discoverV3BasketRoutes(provider, token, block),
+      refused("UNSUPPORTED_TOKEN", "Select a non-USDC basket token."));
+  for (const amount of [0n, -1n, 1n << 127n])
+    assert.deepEqual(await quoteV3BasketCandidates(provider, discovery, amount, block),
+      refused("AMOUNT_OUT_OF_RANGE", "Basket output amount must be positive and below the execution limit."));
+  for (const invalid of [{ ...block, number: -1 }, { ...block, number: 1.5 }, { ...block, hash: "0x12" }]) {
+    const expected = refused("INVALID_BLOCK", "Invalid basket quote block.");
+    assert.deepEqual(await discoverV3BasketRoutes(provider, TOKEN, invalid), expected);
+    assert.deepEqual(await quoteV3BasketCandidates(provider, discovery, 100n, invalid), expected);
+  }
+  const wrongNetwork = refused("WRONG_NETWORK", "Basket routing requires Base or its local fork.");
+  assert.deepEqual(await discoverV3BasketRoutes(other, TOKEN, block), wrongNetwork);
+  assert.deepEqual(await quoteV3BasketCandidates(other, discovery, 100n, block), wrongNetwork);
+  assert.deepEqual([...f.calls, ...elsewhere.calls], []);
+
+  const rewired = fixture({ factory: TOKEN });
+  assert.deepEqual(
+    await quoteV3BasketCandidates(testDouble<import("ethers").AbstractProvider>(rewired.provider), discovery, 100n, block),
+    refused("QUOTER_MISMATCH", "Unexpected Base V3 quoter wiring."),
   );
+  assert.deepEqual(rewired.paths, []);
+});
+test("a pool or a path that is left out keeps its reason", async () => {
+  const causes = (issues: { code: string; cause?: unknown }[], code: string) =>
+    issues.filter((issue) => issue.code === code).map((issue) => issue.cause);
+  const drained = accepted(await discoverV3BasketRoutes(provided({ liquidity: 0n }), TOKEN, block));
+  const invalid = { code: "POOL_INVALID", message: "Pool identity or active liquidity is unavailable." };
+  assert.deepEqual(drained.candidates, []);
+  assert.deepEqual(causes(drained.issues, "READ_FAILED"), [invalid, invalid, invalid]);
+  assert.equal(causes(drained.issues, "POOL_UNAVAILABLE").length, 1);
+
+  const silent = accepted(await discoverV3BasketRoutes(provided({ unreadable: true }), TOKEN, block));
+  const unread = { code: "CALL_FAILED", cause: new Error("node unavailable") };
+  assert.deepEqual(silent.candidates, []);
+  assert.deepEqual(causes(silent.issues, "READ_FAILED"), [unread, unread, unread]);
+
+  // A path that costs nothing is no quote. The dearer valid path wins.
+  const free = await quoteV3BasketExactOutput(provided({ amountIn: 0n }), TOKEN, 100n, block);
+  assert(free.status === "available");
+  assert.equal(free.amountIn, 60n);
+  assert.deepEqual(causes(free.issues, "QUOTE_FAILED"), [{ code: "QUOTE_INVALID", message: "Invalid quote result." }]);
+});
+test("a failed read of the block or the quoter still rejects with its own error", async () => {
+  const discovery = accepted(await discoverV3BasketRoutes(provided(), TOKEN, block));
+  const offline = testDouble<import("ethers").AbstractProvider>({
+    ...fixture().provider, getBlock: async () => { throw new Error("node unavailable"); },
+  });
+  await assert.rejects(discoverV3BasketRoutes(offline, TOKEN, block), /^Error: node unavailable$/);
+  await assert.rejects(quoteV3BasketCandidates(offline, discovery, 100n, block), /^Error: node unavailable$/);
+  const silent = testDouble<import("ethers").AbstractProvider>({
+    ...fixture().provider, call: async () => { throw new Error("node unavailable"); },
+  });
+  await assert.rejects(quoteV3BasketCandidates(silent, discovery, 100n, block), /^Error: node unavailable$/);
 });

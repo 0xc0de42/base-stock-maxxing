@@ -1,4 +1,5 @@
 import type { Address, Backend, Params } from "./core";
+import type { WalletAnswer, WalletSession } from "./live/walletFailure";
 
 /** Host services required by the view; no chain SDK or provider types cross this boundary. */
 export interface Wallet {
@@ -45,8 +46,8 @@ export interface FusionRuntime {
   previousVaultClients?: readonly import("./index/client").IndexClient[];
   /** Plan B combined launch and portfolio reads. Absent in A3 runtimes. */
   combined?: import("./combined/types").CombinedPort;
-  indexSigner?: () => Promise<import("ethers").Signer>;
-  indexSession?: () => Promise<{ account: Address; isCurrent(): boolean }>;
+  indexSigner?: () => Promise<WalletAnswer<import("ethers").Signer>>;
+  indexSession?: () => Promise<WalletAnswer<WalletSession>>;
   wallet: Wallet;
   i18n: { locale?: string; t(key: string, fallback?: string, params?: Params): string };
   notify: {

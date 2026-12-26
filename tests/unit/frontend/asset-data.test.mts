@@ -539,7 +539,7 @@ test("picker destinations derive provider trending without sending source defaul
 });
 test("query scope preserves canonical chain while candidate selection preserves fork and retained metadata", () => {
   const factory = `0x${"A".repeat(40)}`;
-  const queryResult = assetViewQuery({ chainId: 31337, contracts: { factory } }, "discover"); assert.ok(queryResult.kind === "ok");
+  const queryResult = assetViewQuery({ deployment: { chainId: 31337, contracts: { factory } }, view: "discover" }); assert.ok(queryResult.kind === "ok");
   assert.equal(queryResult.value.scope.chainId, 8453); assert.equal(queryResult.value.scope.deploymentId, factory.toLowerCase());
   assert.deepEqual(queryResult.value.filters.sources, ["fusion"]);
   const asset = row(1); asset.execution = { kind: "fork", chainId: 31337, sourceChainId: 8453, instanceId: "fork", forkBlock: { number: "1", hash: `0x${"a".repeat(64)}` } };

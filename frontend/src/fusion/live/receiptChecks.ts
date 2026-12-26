@@ -153,14 +153,14 @@ export async function verifyOutcome(
           (entry.step === "deposit" && args[1] !== review.maxUsdc)
         )
           return err({ code: "CALL_MISMATCH", message: "The strategy trade does not match the reviewed limits." });
-        const fill = await checkStrategyFill(
-          { manifest, provider, receipt },
-          entry.target,
-          entry.account,
-          args[0],
-          { kind: entry.step, limit: args[1] },
+        const fill = await checkStrategyFill({
+          context: { manifest, provider, receipt },
+          address: entry.target,
+          holder: entry.account,
+          shares: args[0],
+          purchase: { kind: entry.step, limit: args[1] },
           review,
-        );
+        });
         if (fill.kind === "error") return fill;
       } else if (
         entry.step !== "approval" ||
@@ -175,14 +175,14 @@ export async function verifyOutcome(
       if (!entry.launch) return err({ code: "REVIEW_MISMATCH", message: "Missing reviewed launch identity." });
       // The exact calldata hash above commits the reviewed basket, routes, seed and
       // creator minimum. Decode those same terms on first submission and after reload.
-      const launch = await checkIndexLaunchReceipt(
-        { manifest, provider },
+      const launch = await checkIndexLaunchReceipt({
+        reader: { manifest, provider },
         receipt,
-        entry.account,
-        entry.launch.vault,
-        tx,
-        entry.strategy,
-      );
+        account: entry.account,
+        predictedVault: entry.launch.vault,
+        supplied: tx,
+        review: entry.strategy,
+      });
       if (launch.kind === "error") return launch;
       evidence = launch.value;
       if (!sameAddress(evidence.share, entry.launch.share) || !sameAddress(evidence.vault, entry.launch.vault))

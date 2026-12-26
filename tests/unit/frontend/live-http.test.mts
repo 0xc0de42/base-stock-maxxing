@@ -24,6 +24,10 @@ vm.runInNewContext(output.outputFiles[0].text, {
   Uint8Array,
 });
 const { appOrigin, checkOrigin, limitedJson } = module.exports;
+/** The bundle has its own realm, so its results are compared as plain data. */
+const plain = (value: unknown): unknown => JSON.parse(JSON.stringify(value));
+const refusal = (code: string, message: string) => ({ kind: "error", error: { code, message } });
+const crossOrigin = refusal("CROSS_ORIGIN", "Cross-origin requests are not accepted.");
 
 test("browser-origin requests survive Next's localhost normalization without trusting arbitrary forwarded hosts", async () => {
   const request = new Request("http://localhost:3097/api/rpc", {
@@ -41,13 +45,16 @@ test("browser-origin requests survive Next's localhost normalization without tru
       params: [],
     }),
   });
-  assert.throws(() => checkOrigin(request, ""), /Missing PUBLIC_APP_ORIGIN/);
+  assert.deepEqual(plain(checkOrigin(request, "")),
+    refusal("ORIGIN_NOT_CONFIGURED", "Missing PUBLIC_APP_ORIGIN configuration."));
   const origin = "http://127.0.0.1:3097";
-  assert.equal(appOrigin(origin), "http://127.0.0.1:3097");
-  assert.doesNotThrow(() => checkOrigin(request, origin));
-  assert.equal(recordValue(await limitedJson(request, 65536, origin)).method, "eth_chainId");
-  assert.throws(
-    () =>
+  assert.deepEqual(plain(appOrigin(origin)), { kind: "ok", value: "http://127.0.0.1:3097" });
+  assert.equal(checkOrigin(request, origin).kind, "ok");
+  const body = await limitedJson(request, 65536, origin);
+  assert(body.kind === "ok");
+  assert.equal(recordValue(body.value).method, "eth_chainId");
+  assert.deepEqual(
+    plain(
       checkOrigin(
         new Request("http://localhost:3097/api/rpc", {
           headers: {
@@ -58,7 +65,8 @@ test("browser-origin requests survive Next's localhost normalization without tru
         }),
         origin,
       ),
-    /Cross-origin/,
+    ),
+    crossOrigin,
   );
 });
 
@@ -71,20 +79,20 @@ test("public deployment origin binds metadata authorizations consistently behind
       "x-forwarded-proto": "http",
     },
   });
-  assert.equal(appOrigin(origin), "https://fusion.example.com");
-  assert.doesNotThrow(() => checkOrigin(request, origin));
-  assert.throws(
-    () =>
+  assert.deepEqual(plain(appOrigin(origin)), { kind: "ok", value: "https://fusion.example.com" });
+  assert.equal(checkOrigin(request, origin).kind, "ok");
+  assert.deepEqual(
+    plain(
       checkOrigin(
         new Request(request, {
           headers: { origin: "https://another.example" },
         }),
         origin,
       ),
-    /Cross-origin/,
+    ),
+    crossOrigin,
   );
-  assert.throws(
-    () => checkOrigin(request, "https://fusion.example.com/invalid-path"),
-    /Invalid PUBLIC_APP_ORIGIN/,
-  );
+  for (const invalid of ["https://fusion.example.com/invalid-path", "ftp://fusion.example.com", "fusion"])
+    assert.deepEqual(plain(checkOrigin(request, invalid)),
+      refusal("ORIGIN_NOT_CONFIGURED", "Invalid PUBLIC_APP_ORIGIN configuration."));
 });

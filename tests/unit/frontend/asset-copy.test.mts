@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { none, some, type AssetRow } from "@fusion/catalog-contracts";
 import { projectFusion } from "../../../backend/src/assets/fusion.js";
-import { metricCell, staleNotice, typeSourceText, type CellUi } from "../../../frontend/src/fusion/assetTable/cells.ts";
+import { blockedText, creatorTitle, metricCell, rowDeploymentAddress, rowImage, staleNotice, typeSourceText,
+  type CellUi } from "../../../frontend/src/fusion/assetTable/cells.ts";
 import { createFormat } from "../../../frontend/src/fusion/shell/format.ts";
 import { startupStatusKey } from "../../../frontend/src/fusion/shell/navigation.ts";
 import messages from "../../../frontend/src/fusion/i18n.json" with { type: "json" };
@@ -34,13 +35,46 @@ function portfolio(index: number, ageMs?: number, stale = false): AssetRow {
 }
 
 test("one line dates the listed prices by their oldest stale measurement", () => {
-  assert.equal(staleNotice(ui, [], now), undefined);
-  assert.equal(staleNotice(ui, [portfolio(1, 0)], now), undefined);
+  assert.deepEqual(staleNotice(ui, [], now), none());
+  assert.deepEqual(staleNotice(ui, [portfolio(1, 0)], now), none());
   const old = [portfolio(1, 2 * DAY, true), portfolio(2, 3 * DAY, true)];
-  assert.equal(staleNotice(ui, old, now), `Prices last updated ${ui.f.duration(3 * DAY / 1000)} ago`);
-  assert.match(staleNotice(ui, [...old, portfolio(3, 0)], now) ?? "", /^Some prices last updated/);
+  assert.deepEqual(staleNotice(ui, old, now), some(`Prices last updated ${ui.f.duration(3 * DAY / 1000)} ago`));
+  const mixed = staleNotice(ui, [...old, portfolio(3, 0)], now);
+  assert(mixed.kind === "some");
+  assert.match(mixed.value, /^Some prices last updated/);
   // An unknown time is never replaced by a guess.
-  assert.equal(staleNotice(ui, [...old, portfolio(4, undefined, true)], now), "Some prices may be out of date");
+  assert.deepEqual(staleNotice(ui, [...old, portfolio(4, undefined, true)], now), some("Some prices may be out of date"));
+});
+
+test("a row without an image, creator, blocked reason or owning deployment says none, and each known one is shown", () => {
+  const row = portfolio(1, 0), creator = "0x" + "b".repeat(40), deploymentId = "0x" + "a".repeat(40);
+  const metadata = (patch: Partial<AssetRow["metadata"]>): AssetRow => ({ ...row, metadata: { ...row.metadata, ...patch } });
+  const capable = (capabilities: AssetRow["capabilities"]): AssetRow => ({ ...row, capabilities });
+
+  assert.deepEqual(rowImage(row), none());
+  // The page is served over https, so an http image would not load.
+  assert.deepEqual(rowImage(metadata({ image: some("http://images.example/a.png") })), none());
+  for (const image of ["https://images.example/a.png", "/demo-images/a.png", "data:image/png;base64,AA=="])
+    assert.deepEqual(rowImage(metadata({ image: some(image) })), some(image));
+
+  assert.deepEqual(creatorTitle(ui, metadata({ creator: none() })), none());
+  assert.deepEqual(creatorTitle(ui, row), some(`Creator ${creator}`));
+  const created = `Created ${new Date(now).toUTCString()}`;
+  assert.deepEqual(creatorTitle(ui, metadata({ creator: none(), createdAtMs: some(now) })), some(created));
+  assert.deepEqual(creatorTitle(ui, metadata({ createdAtMs: some(now) })), some(`Creator ${creator} · ${created}`));
+
+  const verified = { status: "verified", deploymentId, block: { number: "25", hash: "0x" + "1".repeat(64) } } as const;
+  assert.deepEqual(blockedText(ui, row), none());
+  assert.deepEqual(blockedText(ui, capable({ ...verified, funding: true, redemption: true })), none());
+  assert.deepEqual(blockedText(ui, capable({ ...verified, funding: true, redemption: false })), some("Funding verified, redemption unavailable"));
+  assert.deepEqual(blockedText(ui, capable({ status: "unavailable", deploymentId, reason: "route-unavailable" })), some("No route available"));
+
+  // Quick Buy picks its transaction service by this address, so a name is never passed off as one.
+  assert.deepEqual(rowDeploymentAddress(row), some(deploymentId));
+  assert.deepEqual(rowDeploymentAddress(capable({ status: "unverified", deploymentId: "stocks-test" })), none());
+  assert(row.extension.kind === "fusion");
+  const factory = "0x" + "c".repeat(40);
+  assert.deepEqual(rowDeploymentAddress({ ...row, extension: { ...row.extension, factory } }), some(factory));
 });
 
 test("a stale value is marked without a word beside it, and a missing one explains itself in the title", () => {

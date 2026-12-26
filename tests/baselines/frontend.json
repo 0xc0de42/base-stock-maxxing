@@ -35,6 +35,7 @@
     "live-index-quick-buy.test",
     "live-index-sizing.test",
     "live-index.test",
+    "live-journal.test",
     "live-nested-transport.test",
     "live-original-index-launch.test",
     "live-recovery.test",
@@ -142,6 +143,13 @@
     {
       "file": "approval-proof-request.test",
       "name": "local fork: without a usable proof the approval stays pending and the chain is not asked",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "asset-copy.test",
+      "name": "a row without an image, creator, blocked reason or owning deployment says none, and each known one is shown",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -939,7 +947,21 @@
     },
     {
       "file": "injected-wallet.test",
+      "name": "a wallet that refuses a request answers with its message and code",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "injected-wallet.test",
       "name": "a wallet without events is watched without a warning",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "injected-wallet.test",
+      "name": "a wallet's accounts are used only when they can be read",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -954,6 +976,27 @@
     {
       "file": "injected-wallet.test",
       "name": "announced accounts that are not all addresses count as no account",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-basket-routes.test",
+      "name": "a basket route is refused with a code before any pool or quote is read",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-basket-routes.test",
+      "name": "a failed read of the block or the quoter still rejects with its own error",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-basket-routes.test",
+      "name": "a pool or a path that is left out keeps its reason",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1017,6 +1060,13 @@
     {
       "file": "live-clanker-v4.test",
       "name": "V2, V3 and V3.1 registry positions identify pricing pools independently from execution",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-common.test",
+      "name": "a chain that changes while receipts are read leaves the saved history as it was",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1204,6 +1254,13 @@
       "todo": false
     },
     {
+      "file": "live-index-identity.test",
+      "name": "the same identity is stored once, and a full or unusable folder is refused with its reason",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
       "file": "live-index-original-host.test",
       "name": "index detail renders the verified block's totals, retaining quantities without prices and isolating wallet shares",
       "nesting": 0,
@@ -1220,6 +1277,27 @@
     {
       "file": "live-index-original-host.test",
       "name": "unpriced and closed portfolios never synthesize a NAV or executable pool price",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index-quick-buy.test",
+      "name": "a deposit event that can't be decoded is a failed purchase with the decoder's text",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index-quick-buy.test",
+      "name": "a quick buy that the wallet refuses answers with its failure and signs nothing",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index-quick-buy.test",
+      "name": "a quick buy whose wallet already changed asks for no quote and no signer",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1268,6 +1346,20 @@
     },
     {
       "file": "live-index-sizing.test",
+      "name": "a launch that can't be priced, sized or simulated is refused with its exact message and code, and never quoted",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index-sizing.test",
+      "name": "a launch whose call, simulation or vault no longer matches its review is refused before the approval",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index-sizing.test",
       "name": "a page launch may cost anything up to the signed limit, while its basket, weights, fees and refund stay exact",
       "nesting": 0,
       "skip": false,
@@ -1290,6 +1382,13 @@
     {
       "file": "live-index-sizing.test",
       "name": "a seed run stops at a refused receipt, and an incomplete one keeps the code that its journal records",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index-sizing.test",
+      "name": "an incomplete V6 fee review is refused with a code, and neither a launch nor a buy with one is saved or signed",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1429,7 +1528,56 @@
     },
     {
       "file": "live-index.test",
+      "name": "a call that differs from its review is refused before the wallet is asked for anything",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index.test",
+      "name": "a launch stops when its simulation returns another vault or the chain moves before the signature",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index.test",
+      "name": "a purchase stops at every refusal between its review and the wallet's prompt",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index.test",
+      "name": "a quote that no longer belongs to the wallet or the chain never reaches the wallet",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index.test",
+      "name": "a refused V3 route stops a launch and a price before there is anything to sign",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index.test",
       "name": "a restored launch recovers only its original purchase before expiry, funding or simulation checks",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index.test",
+      "name": "a strategy quote is refused when its deployment changed or the chain moved on",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index.test",
+      "name": "a withdrawal of basket assets stops when the vault would now return less",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1547,6 +1695,27 @@
       "todo": false
     },
     {
+      "file": "live-journal.test",
+      "name": "a browser without IndexedDB can't sign a strategy step",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-journal.test",
+      "name": "a damaged launch stops the next launch, and any damaged or unreviewed row stops a strategy step",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-journal.test",
+      "name": "a journal that can't be opened or read is refused before signing, and only the history to show goes on without it",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
       "file": "live-nested-transport.test",
       "name": "simulation errors remain distinguishable from unusable evidence",
       "nesting": 0,
@@ -1576,6 +1745,13 @@
     },
     {
       "file": "live-recovery.test",
+      "name": "a deployment block that can't be verified stops every step with its reason, and a sent step stays tracked",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-recovery.test",
       "name": "a launch publishes its verified evidence once and rejects a wrong share delivery or an overspend",
       "nesting": 0,
       "skip": false,
@@ -1584,6 +1760,13 @@
     {
       "file": "live-recovery.test",
       "name": "a launch's evidence names the registered vault and canonical block, and a reorg invalidates it",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-recovery.test",
+      "name": "a lost response and an invalid hash both leave the outcome unknown and are never sent again",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1612,6 +1795,27 @@
     {
       "file": "live-recovery.test",
       "name": "a retry of a mined creation verifies the original launch without signing again",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-recovery.test",
+      "name": "a sent step that can't be confirmed says so, and only a launch can be checked again",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-recovery.test",
+      "name": "a sent step without a canonical receipt is never signed again, and the wallet's own count is only a detail",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-recovery.test",
+      "name": "a step refused before the wallet is asked names its reason and leaves nothing reserved",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -2178,6 +2382,13 @@
     },
     {
       "file": "server-request-body.test",
+      "name": "a body that breaks off or is not JSON is refused with the error that says why",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "server-request-body.test",
       "name": "a refused identity upload answers 400 with its own text and stores nothing",
       "nesting": 0,
       "skip": false,
@@ -2207,6 +2418,20 @@
     {
       "file": "server-request-body.test",
       "name": "the site, the type and the size of a request are checked in this order before its body",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "server-request-body.test",
+      "name": "with a file in place of the identity folder an upload answers 400 with the reason, and a read answers 404",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "server-request-body.test",
+      "name": "without a usable deployment an upload stores nothing and an RPC request never reaches the node",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -2444,6 +2669,27 @@
     },
     {
       "file": "typed-input.test",
+      "name": "a deposit or withdrawal that breaks a rule gets its exact message and no quote",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "typed-input.test",
+      "name": "a launch that breaks a rule is refused with its exact message before the chain is read",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "typed-input.test",
+      "name": "a portfolio that is unknown, wired elsewhere or nested too deep is refused, and an unreadable price stays unknown",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "typed-input.test",
       "name": "a quick buy needs a positive USDC amount and at most 20% slippage",
       "nesting": 0,
       "skip": false,
@@ -2466,6 +2712,13 @@
     {
       "file": "typed-input.test",
       "name": "a typed amount becomes raw units, or says why it was refused",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "typed-input.test",
+      "name": "an asset without a usable route, price or quote is refused with its message, and nothing is quoted or signed",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -2501,6 +2754,13 @@
     {
       "file": "v6-concurrency.test",
       "name": "V6 rechecks the journal when an approval response is lost during deposit preparation",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "v6-concurrency.test",
+      "name": "V6 signs no deposit while the receipt of the saved approval is refused",
       "nesting": 0,
       "skip": false,
       "todo": false

@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { integer as setting } from "./settings.cts";
 import { populateIndexDemo } from "./populate-index-demo";
 import { demoIndexDeployment } from "../../frontend/src/fusion/live/demoConfiguration";
-import { demoPortfolio } from "../../frontend/src/fusion/live/demoPopulation";
+import { demoPortfolio } from "./portfolio";
 import { hashValue } from "../../frontend/src/fusion/live/units";
 import { describeAppConfigError, networkCause, readAppConfig } from "./batch/app-config";
 import { failureExit } from "./batch/interruption";

@@ -44,7 +44,7 @@ function printable(value: unknown): unknown {
 /** An object from a wallet extension can throw when it is read. Logging it must not. */
 function printed(value: unknown): unknown {
   try {
-    return printable(value);
+    return printable(value); // expected: Avoid recursion if inspecting a diagnostic value itself fails.
   } catch {
     return "[unreadable]";
   }

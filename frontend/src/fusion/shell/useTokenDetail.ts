@@ -17,7 +17,7 @@ export interface DetailError {
 }
 
 /** One selected market, read on demand. Never derived from table rows. */
-export type TokenDetail =
+type TokenDetail =
   | { status: "closed" }
   | { status: "loading" }
   | { status: "ready"; live: LiveSnapshot; market: LiveMarket; refreshError: Option<DetailError> }
@@ -39,7 +39,7 @@ export function useTokenDetail(
       active: true,
       controller: undefined as AbortController | undefined,
     }),
-    [backend, account, key], // eslint-disable-line react-hooks/exhaustive-deps
+    [backend, account, key],
   );
   const scopeRef = useRef(scope);
   scopeRef.current = scope;

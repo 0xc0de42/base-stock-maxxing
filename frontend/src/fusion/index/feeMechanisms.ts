@@ -8,7 +8,7 @@ export type FeeMechanismId = (typeof FEE_MECHANISM_IDS)[number];
 export type FeeMechanismStatus = "live" | "preview" | "allocation" | "unsupported";
 
 /** V5 credits all previews to the creator. */
-export const FEE_MECHANISM_STATUS: Record<FeeMechanismId, "live" | "preview"> = {
+const FEE_MECHANISM_STATUS: Record<FeeMechanismId, "live" | "preview"> = {
   acc: "live",
   creator: "live",
   buyback: "preview",
@@ -29,7 +29,7 @@ export function feeMechanismStatus(id: FeeMechanismId, executionVersion = 5): Fe
 }
 
 /** Pausing a route blocks operator actions but leaves accrued credit intact. */
-export type StrategyCreditState =
+type StrategyCreditState =
   | { status: "unsupported" }
   | { status: "loading" }
   | { status: "unavailable" }
@@ -49,7 +49,7 @@ export function strategyCreditState(
 }
 
 /** One selected mechanism and its share of the net fee, in basis points. Order is the creator's selection order. */
-export interface FeeMixEntry {
+interface FeeMixEntry {
   id: FeeMechanismId;
   bps: number;
 }
@@ -60,24 +60,23 @@ export const DEFAULT_FEE_MIX: FeeMix = [
   { id: "creator", bps: 3_000 },
 ];
 
-export const isFeeMechanismId = (value: unknown): value is FeeMechanismId =>
-  FEE_MECHANISM_IDS.some((id) => id === value);
+const isFeeMechanismId = (value: unknown): value is FeeMechanismId => FEE_MECHANISM_IDS.some((id) => id === value);
 
 /** Only the V5 creator claim can include a preview allocation. */
-export type FeeMixSplit = { accumulationBps: number; creatorClaimBps: number } & (
+type FeeMixSplit = { accumulationBps: number; creatorClaimBps: number } & (
   { previewBps: number; weights?: never } | { previewBps: 0; weights: StrategyWeights }
 );
 
-export type FeeMixError = "FEE_MIX_INVALID" | "FEE_MIX_INCOMPLETE";
+type FeeMixError = "FEE_MIX_INVALID" | "FEE_MIX_INCOMPLETE";
 
 /** A draft can still be incomplete. Reject invalid entries before filling any omitted legs. */
-export function parseFeeMix(value: unknown, executionVersion = 5): FeeMix | undefined {
-  if (!Array.isArray(value) || (executionVersion !== 5 && executionVersion !== 6)) return undefined;
+export function parseFeeMix(value: unknown, executionVersion = 5): Result<FeeMix, "FEE_MIX_INVALID"> {
+  if (!Array.isArray(value) || (executionVersion !== 5 && executionVersion !== 6)) return err("FEE_MIX_INVALID");
   const mix: FeeMixEntry[] = [];
   const seen = new Set<FeeMechanismId>();
   let total = 0;
   for (const item of value) {
-    if (!item || typeof item !== "object" || Array.isArray(item)) return undefined;
+    if (!item || typeof item !== "object" || Array.isArray(item)) return err("FEE_MIX_INVALID");
     const id: unknown = "id" in item ? item.id : undefined;
     const bps: unknown = "bps" in item ? item.bps : undefined;
     if (
@@ -89,18 +88,19 @@ export function parseFeeMix(value: unknown, executionVersion = 5): FeeMix | unde
       total + bps > 10_000 ||
       (bps > 0 && feeMechanismStatus(id, executionVersion) === "unsupported")
     )
-      return undefined;
+      return err("FEE_MIX_INVALID");
     seen.add(id);
     total += bps;
     mix.push({ id, bps });
   }
-  return mix;
+  return ok(mix);
 }
 
 /** Only a fully assigned mix can be reviewed. V6 binds a fixed tuple independently of selection order. */
 export function feeMixSplit(mix: FeeMix, executionVersion = 5): Result<FeeMixSplit, FeeMixError> {
-  const entries = parseFeeMix(mix, executionVersion);
-  if (!entries) return err("FEE_MIX_INVALID");
+  const parsed = parseFeeMix(mix, executionVersion);
+  if (parsed.kind === "error") return parsed;
+  const entries = parsed.value;
   if (entries.reduce((sum, entry) => sum + entry.bps, 0) !== 10_000) return err("FEE_MIX_INCOMPLETE");
   const selected = new Map(entries.map(({ id, bps }) => [id, bps]));
   const accumulationBps = selected.get("acc") ?? 0;

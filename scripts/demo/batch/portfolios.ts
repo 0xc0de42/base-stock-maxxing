@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import stocks from "../../../backend/src/catalog/cstockPools.json";
-import { demoPortfolio } from "../../../frontend/src/fusion/live/demoPopulation";
+import { demoPortfolio } from "../portfolio";
 import { activity } from "../curated/collection";
 import type { Basket, Pick, Recipe } from "../curated/recipes";
 import { dependencies } from "../curated/stages";

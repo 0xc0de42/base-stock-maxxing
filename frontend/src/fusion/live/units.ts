@@ -48,6 +48,7 @@ export function parseTokenAmount(text: string, decimals: number): Result<bigint,
   );
 }
 export function formatTokenAmount(raw: bigint, decimals: number): string {
+  // defect: formatting requires validated token metadata or a fixed display precision.
   if (!Number.isInteger(decimals) || decimals < 0 || decimals > 36) throw new Error("Unsupported token decimals");
   const negative = raw < 0n;
   const digits = (negative ? -raw : raw).toString().padStart(decimals + 1, "0");
@@ -55,7 +56,7 @@ export function formatTokenAmount(raw: bigint, decimals: number): string {
   const fraction = digits.slice(-decimals).replace(/0+$/, "");
   return `${negative ? "-" : ""}${digits.slice(0, -decimals)}${fraction ? "." + fraction : ""}`;
 }
-export function stableStringify(value: unknown): string {
+function stableStringify(value: unknown): string {
   const canonical = (v: unknown): unknown => {
     if (typeof v === "bigint") return { $bigint: v.toString() };
     if (Array.isArray(v)) return v.map(canonical);
@@ -66,6 +67,7 @@ export function stableStringify(value: unknown): string {
           .sort(([a], [b]) => a.localeCompare(b))
           .map(([k, x]) => [k, canonical(x)]),
       );
+    // defect: a plan fingerprint can only contain serializable data and bigint values.
     if (typeof v === "function" || typeof v === "symbol") throw new Error("Plan contains unsupported data");
     return v;
   };
@@ -98,7 +100,7 @@ function decodeKnownError(value: unknown, depth = 0): string | undefined {
   if (typeof value === "string" && /^0x[0-9a-f]{8,}$/i.test(value)) {
     try {
       const parsed = knownErrors.parseError(value);
-      return parsed ? friendlyErrors[parsed.name] : undefined;
+      return parsed ? friendlyErrors[parsed.name] : undefined; // expected: Unknown revert bytes fall through to the provider message.
     } catch {
       return undefined;
     }

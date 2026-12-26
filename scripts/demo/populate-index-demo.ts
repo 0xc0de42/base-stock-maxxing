@@ -19,7 +19,7 @@ import {
   INDEX_FACTORY_ABI,
   INDEX_VAULT_ABI,
 } from "../../frontend/src/fusion/index/abi";
-import { demoPortfolio } from "../../frontend/src/fusion/live/demoPopulation";
+import { demoPortfolio } from "./portfolio";
 import { demoIndexDeployment } from "../../frontend/src/fusion/live/demoConfiguration";
 import { asAddress, hashValue } from "../../frontend/src/fusion/live/units";
 import { createHash } from "node:crypto";
@@ -36,9 +36,9 @@ import { namedSlot } from "./batch/slots";
 import { describeRunLockError, holdRunLock } from "./run-lock";
 
 async function submit(client: IndexClient, q: IndexQuote, signer: JsonRpcSigner, onHash: (hash: string) => void) {
-  return client.execute(q, signer, () => {}, () => true, event => {
+  return client.execute({ q, signer, progress: () => {}, isCurrent: () => true, observe: event => {
     if (event.kind === "swap" && event.hash) onHash(event.hash);
-  });
+  } });
 }
 
 export async function populateIndexDemo(

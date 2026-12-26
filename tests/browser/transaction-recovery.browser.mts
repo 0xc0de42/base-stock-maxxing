@@ -7,14 +7,15 @@ import type { Reader, ReviewedStep } from "../../frontend/src/fusion/live/journa
 
 declare global {
   interface Window {
-    tracked: typeof import("../../frontend/src/fusion/live/recovery.ts") & typeof import("../../frontend/src/fusion/live/journal.ts");
+    tracked: typeof import("../../frontend/src/fusion/live/recovery.ts") & typeof import("../../frontend/src/fusion/live/journal.ts")
+      & typeof import("../../frontend/src/fusion/live/stepFailure.ts");
   }
 }
 
 const bundle = await build({
   stdin: {
     resolveDir: new URL("../../frontend/src/fusion/live/", import.meta.url).pathname,
-    contents: 'export * from "./journal"; export * from "./recovery";',
+    contents: 'export * from "./journal"; export * from "./recovery"; export * from "./stepFailure";',
   },
   platform: "browser", bundle: true, format: "iife", globalName: "tracked", write: false,
 });
@@ -42,7 +43,7 @@ try {
   const inspect = async (pageToUse: typeof page, mode: "submit" | "conflict" | "recover" | "reorg" | "storage") => {
     await pageToUse.addScriptTag({ content: bundle.outputFiles[0].text });
     return pageToUse.evaluate(async ({ mode, review, factory, token, hash, encoded, mined }) => {
-      const { trackedTransaction, recoverTransactions, journalScope, readEntries } = window.tracked;
+      const { trackedTransaction, trackedValue, recoverTransactions, journalScope, readEntries } = window.tracked;
       const { account, block, call } = review;
       const tx = { ...call, nonce: 3, hash, chainId: 31337n, from: account, blockHash: mined.hash, blockNumber: mined.number };
       const receipt = { ...tx, status: 1, logs: [{ ...encoded, address: token }] };
@@ -67,11 +68,12 @@ try {
           },
         } as unknown as Signer;
         try {
-          await trackedTransaction(reader, { ...review, review: mode === "conflict" ? block.hash : review.review }, signer,
-            p => { if (p.message) messages.push(p.message); });
+          const tracked = await trackedTransaction({ reader, intent: { ...review, review: mode === "conflict" ? block.hash : review.review },
+            signer, progress: p => { if (p.message) messages.push(p.message); } });
+          if (tracked.kind === "error") failure = tracked.error.message;
         } catch (error) { failure = error instanceof Error ? error.message : "unexpected error"; }
-      } else await recoverTransactions(reader, account);
-      const history = await readEntries(provider, await journalScope(reader, account));
+      } else await trackedValue(await recoverTransactions(reader, account));
+      const history = await readEntries(provider, await trackedValue(await journalScope(reader, account)));
       return { writes: localStorage.getItem("writes"), failure, status: history[0]?.status, hashes: history[0]?.hashes, count: history.length,
         ...(mode === "storage" && { messages }) };
     }, { mode, review, factory, token, hash, encoded, mined } as const);

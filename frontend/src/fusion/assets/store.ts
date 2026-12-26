@@ -24,7 +24,7 @@ import {
   type AssetMetadata,
 } from "./window";
 
-export type AssetReadState =
+type AssetReadState =
   | { status: "loading" }
   | { status: "failed"; error: AssetClientError }
   | { status: "ready" | "refreshing" | "navigating" }
@@ -211,7 +211,14 @@ export function createAssetStore({ scope, view, filters, sort }: AssetLoadQuery,
   function append(snapshot: AssetSnapshotV2, index: number) {
     if (
       value.snapshot.kind === "none" ||
-      !fitsWindow(value.snapshot.value, snapshot, value.pages, cursors, index, value.ticker)
+      !fitsWindow({
+        previous: value.snapshot.value,
+        received: snapshot,
+        pages: value.pages,
+        cursors,
+        index,
+        ticker: value.ticker,
+      })
     )
       return fail(invalid, "continue");
     failedPage = undefined;

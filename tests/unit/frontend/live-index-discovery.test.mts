@@ -19,10 +19,11 @@ const market: IndexMarket = { address: address(10), name: "Portfolio", symbol: "
 test("a market's mark counts only at the block of the snapshot that shows it", () => {
   const live = indexLiveMarket(market, 1);
   const snapshot: LiveSnapshot = { issuanceModel: "deposit", venue: "clanker", chainId: 31337, factory: address(2), block, quote, markets: [live], warnings: [] };
-  assert.equal(marketMark(snapshot, live)?.navQuote, 2000000n);
-  assert.equal(marketMark(snapshot, live)?.backingQuote, 12000000n);
-  assert.equal(marketMark({ ...snapshot, block: { ...block, hash: "other" } }, live), undefined);
-  assert.equal(marketMark({ ...snapshot, block: { ...block, number: 13 } }, live), undefined);
+  const mark = marketMark(snapshot, live);assert.ok(mark.kind==="some");
+  assert.equal(mark.value.navQuote, 2000000n);
+  assert.equal(mark.value.backingQuote, 12000000n);
+  assert.equal(marketMark({ ...snapshot, block: { ...block, hash: "other" } }, live).kind, "none");
+  assert.equal(marketMark({ ...snapshot, block: { ...block, number: 13 } }, live).kind, "none");
 });
 
 test("token RPC reads coalesce across markets and retry failures with exact block hash isolation", async () => {

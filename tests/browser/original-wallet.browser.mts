@@ -1,5 +1,6 @@
 import { activityKey } from "../../frontend/src/fusion/live/activity.ts";
 import { journalScope } from "../../frontend/src/fusion/live/journal.ts";
+import { trackedValue } from "../../frontend/src/fusion/live/stepFailure.ts";
 import { asAddress } from "../../frontend/src/fusion/live/units.ts";
 import { installAssetLoadFixture } from "../helpers/asset-load-fixture.mts";
 import { emptyCatalogSnapshot } from "../helpers/catalog-snapshot.mts";
@@ -107,7 +108,7 @@ try {
   }, accounts);
   const firstHash = "0x" + "ab".repeat(32);
   const provider = new JsonRpcProvider(localWalletRpc);
-  const key = activityKey(await journalScope({ manifest, provider }, asAddress(accounts[0])));
+  const key = activityKey(await trackedValue(await journalScope({ manifest, provider }, asAddress(accounts[0]))));
   provider.destroy();
   await page.addInitScript(
     ({ key, hash }) => {

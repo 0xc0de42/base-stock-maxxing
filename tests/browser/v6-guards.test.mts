@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { Interface, getAddress, id, keccak256 } from "ethers";
+import { Interface, ZeroAddress, getAddress, id, keccak256 } from "ethers";
 import { parseIndexDeployment } from "../../packages/fusion-read/src/indexDeployment.js";
 import { executionFlows, swapFlows } from "../helpers/preset-swaps.mts";
 import { checkConfig, endpoint as presetEndpoint } from "../helpers/preset-fork.mts";
@@ -12,7 +12,7 @@ import { STRATEGY_FACTORY_ABI } from "../../packages/fusion-read/src/indexAbi.js
 import { feeOracle } from "../../scripts/contracts/strategy-fork-oracle.cts";
 import { strategyPin } from "../../scripts/contracts/strategy-fork.cts";
 import { testDouble } from "../helpers/test-double.cts";
-import { cap, endpoint, environment, origin, rate, weights, type Fork } from "../helpers/v6-fork.mts";
+import { cap, endpoint, environment, origin, rate, routeThresholds, weights, type Fork } from "../helpers/v6-fork.mts";
 import { broadcast, exclusive, inspectExisting, receiptOf } from "../helpers/v6-journal.mts";
 import { creation } from "../helpers/v6-wallet.mts";
 
@@ -35,6 +35,28 @@ test("browser writes require disposable mode and the dedicated loopback pair", t
 });
 
 const [from, to, asset] = [1, 2, 3].map(i => getAddress("0x" + String(i).repeat(40)));
+
+test("preflight checks all reserved route addresses and thresholds on a decoded factory response", () => {
+  const abi = new Interface(STRATEGY_FACTORY_ABI);
+  const empty = [ZeroAddress, ZeroAddress, ZeroAddress];
+  const decode = (reserved: string[], thresholds = [100n, 0n, 0n]) => {
+    const data = abi.encodeFunctionResult("routeConfig", [[from, to, asset, reserved, thresholds, [1n, 0n, 0n], [0n, 0n]]]);
+    return abi.decodeFunctionResult("routeConfig", data)[0];
+  };
+  const routes = decode(empty);
+  assert.deepEqual(routeThresholds(routes, from, to), [100n, 0n, 0n]);
+  assert.throws(() => routeThresholds(routes, to, from));
+  assert.throws(() => routeThresholds(routes, from, asset));
+  for (const i of empty.keys()) {
+    const reserved = empty.map((value, index) => index === i ? asset : value);
+    const changed = decode(reserved);
+    assert.throws(() => routeThresholds(changed, from, to));
+  }
+  for (const thresholds of [[0n, 0n, 0n], [100n, 1n, 0n], [100n, 0n, 1n]]) {
+    const changed = decode(empty, thresholds);
+    assert.throws(() => routeThresholds(changed, from, to));
+  }
+});
 
 test("a changed block or wallet nonce stops before the first transaction", async t => {
   const directory = temp(t);

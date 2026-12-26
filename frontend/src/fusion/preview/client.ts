@@ -27,7 +27,7 @@ const vaultInterface = new Interface(INDEX_VAULT_ABI),
 const inlineMetadata = "data:application/json,";
 
 const contract = (n: number) => asAddress(demoAddr(0xf0510 + n));
-export const PREVIEW_MANIFEST: IndexDeployment = {
+const PREVIEW_MANIFEST: IndexDeployment = {
   schemaVersion: 1,
   chainId: 31337,
   issuanceModel: "clanker-vault",
@@ -114,10 +114,10 @@ export class PreviewIndexClient extends IndexClient {
       !metadataURI.startsWith("https://")
     )
       throw new Error("Unsupported metadata URI.");
-    const picks = acceptedInput(normalizePicks(input.picks)),
-      budget = acceptedInput(parseTokenAmount(input.budgetUsdc, 6)),
-      slippage = acceptedInput(parseSlippage(input.slippagePercent));
-    const fees = acceptedInput(vaultFeeConfig(input.fees)),
+    const picks = await acceptedInput(normalizePicks(input.picks)),
+      budget = await acceptedInput(parseTokenAmount(input.budgetUsdc, 6)),
+      slippage = await acceptedInput(parseSlippage(input.slippagePercent));
+    const fees = await acceptedInput(vaultFeeConfig(input.fees)),
       weights = input.fees?.weights;
     if (!validWeights(weights) || BigInt(weights[0]) !== fees.accumulationBps)
       throw new Error("The reviewed fee weights do not match this deployment.");
@@ -134,7 +134,7 @@ export class PreviewIndexClient extends IndexClient {
       }),
     );
     const deadline = this.deadline();
-    const scope = await activityScope(this, account);
+    const scope = await acceptedInput(await activityScope(this, account));
     const intentId = hashValue([
       scope,
       input.draftId,
@@ -183,8 +183,8 @@ export class PreviewIndexClient extends IndexClient {
     slippageText: string,
   ): Promise<IndexQuote> {
     const vault = this.vaultAt(address),
-      budget = acceptedInput(parseTokenAmount(budgetText, 6)),
-      slippage = acceptedInput(parseSlippage(slippageText));
+      budget = await acceptedInput(parseTokenAmount(budgetText, 6)),
+      slippage = await acceptedInput(parseSlippage(slippageText));
     if (vault.supply === 0n) throw new Error("Portfolio is closed or cannot be valued.");
     if (budget <= 0n) throw new Error("Enter a positive deposit.");
     if (budget > this.world.usdc) throw new Error("Your USDC balance is too low for this transaction.");
@@ -211,15 +211,15 @@ export class PreviewIndexClient extends IndexClient {
       true,
     );
   }
-  override async prepareRedeem(
-    account: Address,
-    address: Address,
-    sharesText: string,
-    slippageText: string,
-  ): Promise<IndexQuote> {
+  override async prepareRedeem({
+    account,
+    address,
+    sharesText,
+    slippage: slippageText,
+  }: Parameters<IndexClient["prepareRedeem"]>[0]): Promise<IndexQuote> {
     const vault = this.vaultAt(address),
-      shares = acceptedInput(parseTokenAmount(sharesText, 18)),
-      slippage = acceptedInput(parseSlippage(slippageText));
+      shares = await acceptedInput(parseTokenAmount(sharesText, 18)),
+      slippage = await acceptedInput(parseSlippage(slippageText));
     if (!shares || shares > this.world.shares(address)) throw new Error("Enter shares within your wallet balance.");
     const gross =
       (vault.holdings.reduce((sum, { asset, amount }) => sum + this.world.proceeds(asset, amount), vault.cash) *
@@ -247,13 +247,12 @@ export class PreviewIndexClient extends IndexClient {
     );
   }
 
-  override async execute(
-    q: IndexQuote,
-    _signer: unknown,
-    progress: (message: string) => void = () => {},
-    isCurrent: (scope?: string) => boolean = () => true,
-    observe: (p: QuickBuyProgress) => void = () => {},
-  ): Promise<TransactionReceipt> {
+  override async execute({
+    q,
+    progress = () => {},
+    isCurrent = () => true,
+    observe = () => {},
+  }: Parameters<IndexClient["execute"]>[0]): Promise<TransactionReceipt> {
     if (q.spender) await this.approve(q.spender, progress, isCurrent, observe);
     progress("Confirm the portfolio transaction in your wallet.");
     observe({ kind: "swap", stage: "writing" });
@@ -276,12 +275,12 @@ export class PreviewIndexClient extends IndexClient {
   }
   override async executeLaunch(
     q: IndexQuote,
-    signer: unknown,
+    signer: Parameters<IndexClient["executeLaunch"]>[1],
     progress: (message: string) => void,
     isCurrent: () => boolean,
   ): Promise<LaunchEvidence> {
     if (q.kind !== "create" || !q.predictedVault) throw new Error("Expected an index launch quote.");
-    const { hash } = await this.execute(q, signer, progress, isCurrent);
+    const { hash } = await this.execute({ q, signer, progress, isCurrent });
     const evidence: LaunchEvidence = {
       share: q.predictedVault,
       vault: q.predictedVault,
@@ -343,7 +342,8 @@ export class PreviewIndexClient extends IndexClient {
         (buying ? this.world.cost(token.address, amount) - value : value - this.world.proceeds(token.address, amount))
       );
     }, 0n);
-    const quote = { ...terms, fees, nestedFees: nestedVaultFees(fees, childFees, buying) };
+    const nested = nestedVaultFees(fees, childFees, buying);
+    const quote = { ...terms, fees, nestedFees: nested.kind === "some" ? nested.value : undefined };
     return { ...quote, fingerprint: quoteFingerprint(quote) };
   }
 
@@ -395,7 +395,7 @@ export class PreviewIndexClient extends IndexClient {
     );
   }
   private async record(q: IndexQuote, hash: string): Promise<void> {
-    const scope = await activityScope(this, q.binding.account);
+    const scope = await acceptedInput(await activityScope(this, q.binding.account));
     upsertActivity(activityKey(scope), {
       hash,
       kind: q.kind,

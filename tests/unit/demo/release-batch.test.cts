@@ -19,7 +19,7 @@ import { namedSlot } from "../../../scripts/demo/batch/slots";
 import { runBatch, type BatchDependencies } from "../../../scripts/demo/batch/driver";
 import { holdRunLock } from "../../../scripts/demo/run-lock";
 import { indexedSlot } from "../../../scripts/demo/showcase";
-import { demoPortfolio } from "../../../frontend/src/fusion/live/demoPopulation";
+import { demoPortfolio } from "../../../scripts/demo/portfolio";
 import { identity, collection } from "../../../scripts/demo/curated/collection";
 import { artwork } from "../../../scripts/demo/curated/artwork";
 import { recipes } from "../../../scripts/demo/curated/recipes";

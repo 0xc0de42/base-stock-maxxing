@@ -1,3 +1,4 @@
+import { err, ok, type Result } from "@fusion/catalog-contracts";
 import { defaultForm, type CreateForm } from "../core";
 import type { Address } from "./types";
 
@@ -23,7 +24,7 @@ const profiles = [
 export const defaultHistorySize = 96;
 const span = 3 * 365 * 86400;
 
-export type DemoPhase = { kind: "history"; offsetSeconds: number } | { kind: "live" };
+type DemoPhase = { kind: "history"; offsetSeconds: number } | { kind: "live" };
 export interface DemoPortfolio {
   phase: DemoPhase;
   form: CreateForm;
@@ -31,7 +32,10 @@ export interface DemoPortfolio {
 }
 
 /** Pure and deterministic. The caller owns RPC, wallet, time and persistence. */
-export function demoPortfolio(index: number, historySize: number): DemoPortfolio {
+export function demoPortfolio(
+  index: number,
+  historySize: number,
+): Result<DemoPortfolio, { code: "INVALID_SLOT"; message: string }> {
   if (
     !Number.isSafeInteger(index) ||
     index < 0 ||
@@ -40,7 +44,7 @@ export function demoPortfolio(index: number, historySize: number): DemoPortfolio
     historySize < 2 ||
     historySize > 1000
   )
-    throw new Error("Expected a nonnegative slot and 2–1000 historical launches.");
+    return err({ code: "INVALID_SLOT", message: "Expected a nonnegative slot and 2–1000 historical launches." });
   const profile = profiles[index % profiles.length];
   const series = Math.floor(index / profiles.length);
   // Walk a permutation of the five constituents. Rotate weights and membership across series.
@@ -81,9 +85,9 @@ export function demoPortfolio(index: number, historySize: number): DemoPortfolio
     index < older
       ? Math.floor((index * (span - 43200)) / older)
       : span - Math.floor(((historySize - 1 - index) * 43200) / recent);
-  return {
+  return ok({
     phase: index < historySize ? { kind: "history", offsetSeconds } : { kind: "live" },
     form,
     buyUsdcRaw: BigInt(1 + (index % 5)) * 1_000_000n,
-  };
+  });
 }

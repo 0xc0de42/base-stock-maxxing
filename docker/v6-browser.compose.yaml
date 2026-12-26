@@ -27,8 +27,8 @@ services:
     command:
       - --base
       - --quiet
-      - --host=0.0.0.0
-      - --port=18546
+      - --host=127.0.0.1
+      - --port=18547
       - --chain-id=31337
       - --accounts=20
       - --fork-url=${BASE_FORK_UPSTREAM_RPC_URL:?required}
@@ -42,8 +42,24 @@ services:
     volumes:
       - ../.demo-local/base-foundry/anvil:/base-anvil:ro
       - /etc/ssl/certs/ca-certificates.crt:/etc/ssl/certs/ca-certificates.crt:ro
+  rpc:
+    <<: *app
+    depends_on:
+      - anvil
+    command:
+      - node
+      - -e
+      - |
+        const { createLocalRpcServer } = require("/app/scripts/demo/local-rpc.cts");
+        createLocalRpcServer(18547, { readConcurrency: 1, postWriteDelayMs: 400 }).listen(18546, "0.0.0.0");
     healthcheck:
-      test: ["CMD", "cast", "chain-id", "--rpc-url", "http://127.0.0.1:18546"]
+      test:
+        - CMD
+        - node
+        - -e
+        - |
+          fetch("http://127.0.0.1:18546", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({jsonrpc:"2.0",id:1,method:"eth_chainId",params:[]})})
+            .then(r=>r.json()).then(body=>process.exit(body.result==="0x7a69"?0:1)).catch(()=>process.exit(1));
       interval: 5s
       timeout: 10s
       retries: 12
@@ -59,15 +75,19 @@ services:
       ROUTE_POLL_INTERVAL_MS: ${ROUTE_POLL_INTERVAL_MS:?required}
       CATALOG_SHUTDOWN_TIMEOUT_MS: ${CATALOG_SHUTDOWN_TIMEOUT_MS:?required}
       CATALOG_HOST: 127.0.0.1
-      CLANKER_INDEX_ENABLED: "0"
-      FUSION_LOCAL_ROUTE_REGISTRATION: "0"
+      # The basket picker reads approved launches (including AX1) from the catalog.
+      # Limit historical scanning to the pin. Approved receipts below it are verified separately.
+      CLANKER_INDEX_ENABLED: "1"
+      CLANKER_INDEX_FILE: /tmp/clanker.sqlite
+      CATALOG_INDEX_FROM_BLOCK: "68001374"
+      FUSION_LOCAL_ROUTE_REGISTRATION: "1"
       FUSION_HISTORY_FILE: /tmp/history.sqlite
       FUSION_VALUATION_INTERVAL_MS: ${FUSION_VALUATION_INTERVAL_MS:?required}
     volumes:
       - ../test-results/v6-browser:/fixture:ro
       - metadata:/app/frontend/.fusion-metadata:ro
     depends_on:
-      anvil:
+      rpc:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "node", "/app/scripts/demo/runtime.cts", "health-backend"]

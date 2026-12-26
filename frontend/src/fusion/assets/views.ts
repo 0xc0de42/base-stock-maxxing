@@ -19,13 +19,19 @@ export interface AssetDeploymentScope {
 }
 export type AssetViewQuery = AssetLoadQuery & { executionChainId?: number };
 /** Canonical Base identity is retained even on a local fork; execution context comes from the backend. */
-export function assetViewQuery(
-  deployment: AssetDeploymentScope,
-  view: AssetLoadQuery["view"],
+export function assetViewQuery({
+  deployment,
+  view,
   search = "",
-  sources?: AssetSource[],
-  sort: AssetLoadQuery["sort"] = "interleaved-discovery",
-): Result<AssetViewQuery, { code: "INVALID_QUERY" }> {
+  sources,
+  sort = "interleaved-discovery",
+}: {
+  deployment: AssetDeploymentScope;
+  view: AssetLoadQuery["view"];
+  search?: string;
+  sources?: AssetSource[];
+  sort?: AssetLoadQuery["sort"];
+}): Result<AssetViewQuery, { code: "INVALID_QUERY" }> {
   if (
     !/^0x[0-9a-f]{40}$/i.test(deployment.contracts.factory) ||
     /^0x0{40}$/i.test(deployment.contracts.factory) ||
@@ -49,7 +55,7 @@ export function assetPickerQuery(
 ) {
   const defaults = assetDestinationQuery({ chainId: BASE_CHAIN_ID, deploymentId: deployment.contracts.factory }, scope);
   const order = scope === "trending" || sort === "provider-trending" ? defaults.sort : (sort ?? defaults.sort);
-  return assetViewQuery(deployment, "picker", search, defaults.filters.sources, order);
+  return assetViewQuery({ deployment, view: "picker", search, sources: defaults.filters.sources, sort: order });
 }
 export type AssetPickerCandidate = AssetInfo & { assetRow: AssetRow };
 /** Compatibility identity for selection/eligibility only. Render metrics from assetRow without numeric coercion.

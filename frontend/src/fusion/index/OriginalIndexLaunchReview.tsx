@@ -1,15 +1,18 @@
 "use client";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Signer } from "ethers";
+import { err, ok } from "@fusion/catalog-contracts";
 import { Alert } from "@/src/ui";
 import { ANVIL_CHAIN_ID, BASE_CHAIN_ID } from "../../config/constants";
 import { bpsText } from "../create/bps";
 import { pctToBps, type CreateForm } from "../core";
 import type { Address } from "../live/types";
 import type { LaunchEvidence } from "../live/launchReceipt";
-import { PendingLaunch, retryLaunch } from "../live/recovery";
+import { retryLaunch } from "../live/recovery";
+import { PendingLaunch } from "../live/stepFailure";
 import { startTransactionAction } from "../live/transactionAction";
 import { errorMessage, hashValue, sameAddress } from "../live/units";
+import type { WalletAnswer, WalletSession } from "../live/walletFailure";
 import { startWalletAction } from "../shell/walletAction";
 import { Amount } from "../ui/Amount";
 import { strategyCreationMatches, WalletForkError, type IndexClient } from "./client";
@@ -39,8 +42,8 @@ interface Props {
   localWalletRpc?: string;
   assetSymbols?: Record<string, string>;
   addLocalNetwork?(): Promise<void>;
-  signer(): Promise<Signer>;
-  session(): Promise<{ account: Address; isCurrent(): boolean }>;
+  signer(): Promise<WalletAnswer<Signer>>;
+  session(): Promise<WalletAnswer<WalletSession>>;
   onAction(action: LaunchAction | undefined): void;
   onConfirmed(evidence: LaunchEvidence): Promise<void> | void;
 }
@@ -123,13 +126,17 @@ function Review({
     setForkError(undefined);
     setQuote(undefined);
     setProgress("Quoting basket purchases…");
-    void resolveIndexIdentity(input, client.manifest.chainId, controller.signal)
-      .then((resolved) => {
-        if (!active) throw new Error("Launch review changed.");
-        return client.prepareCreate(account, fees ? { ...resolved, fees: fees.value } : resolved);
-      })
-      .then((q) => {
-        if (active) setQuote(q);
+    const prepare = async () => {
+      const resolved = await resolveIndexIdentity(input, client.manifest.chainId, controller.signal);
+      if (resolved.kind === "error") return resolved;
+      if (!active) return err({ code: "REVIEW_CHANGED", message: "Launch review changed." });
+      return ok(await client.prepareCreate(account, fees ? { ...resolved.value, fees: fees.value } : resolved.value));
+    };
+    void prepare()
+      .then((prepared) => {
+        if (!active) return;
+        if (prepared.kind === "error") setError(prepared.error.message);
+        else setQuote(prepared.value);
       })
       .catch((e) => {
         if (active) setError(errorMessage(e));
@@ -155,19 +162,29 @@ function Review({
     setBusy(true);
     setError("");
     setForkError(undefined);
+    const stop = (message: string) => {
+      if (!activeReview()) return;
+      setError(message);
+      setQuote(undefined);
+    };
     try {
       if (pending) {
-        const evidence = await retryLaunch(client, account, pending);
-        if (activeReview()) await onConfirmed(evidence);
+        const checked = await retryLaunch(client, account, pending);
+        if (checked.kind === "error") return stop(checked.error.message);
+        if (activeReview()) await onConfirmed(checked.value);
         return;
       }
       if (!quote || feesMissing) return;
       const current = await session();
-      const isCurrent = () => activeReview() && current.isCurrent() && sameAddress(current.account, account);
-      if (!isCurrent()) throw new Error("Wallet changed. Refresh the launch quote.");
+      if (current.kind === "error") return stop(current.error.message);
+      const isCurrent = () =>
+        activeReview() && current.value.isCurrent() && sameAddress(current.value.account, account);
+      if (!isCurrent()) return stop("Wallet changed. Refresh the launch quote.");
+      const wallet = await signer();
+      if (wallet.kind === "error") return stop(wallet.error.message);
       const evidence = await client.executeLaunch(
         quote,
-        await signer(),
+        wallet.value,
         (message) => {
           if (isCurrent()) setProgress(message);
         },

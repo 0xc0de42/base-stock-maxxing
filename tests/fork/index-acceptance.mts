@@ -281,27 +281,26 @@ try {
     );
     assert.equal(quote.maxUsdc, 850000000n);
     assert.deepEqual(quote.rows.map((r) => r.route.kind).sort(), ["v3", "v4"]);
-    await assert.rejects(
-      () => client.checkQuote(quote, depositor),
-      /Wallet changed/,
+    const walletChanged = {
+      kind: "error",
+      error: { code: "WALLET_CHANGED", message: "Wallet changed. Prepare the quote again." },
+    };
+    assert.deepEqual(await client.checkQuote(quote, depositor), walletChanged);
+    assert.deepEqual(
+      await client.checkQuote({ ...quote, maxUsdc: quote.maxUsdc + 1n }, creator),
+      { kind: "error", error: { code: "QUOTE_CHANGED", message: "Quote changed. Prepare it again." } },
     );
-    await assert.rejects(
-      () =>
-        client.checkQuote({ ...quote, maxUsdc: quote.maxUsdc + 1n }, creator),
-      /Quote changed/,
-    );
-    await assert.rejects(
-      () =>
-        client.checkQuote(
-          quote,
-          testDouble<Signer>({
-            getAddress: () => Promise.resolve(creator.address),
-            provider: testDouble<Provider>({
-              getNetwork: () => Promise.resolve(Network.from(8453)),
-            }),
+    assert.deepEqual(
+      await client.checkQuote(
+        quote,
+        testDouble<Signer>({
+          getAddress: () => Promise.resolve(creator.address),
+          provider: testDouble<Provider>({
+            getNetwork: () => Promise.resolve(Network.from(8453)),
           }),
-        ),
-      /Wallet changed/,
+        }),
+      ),
+      walletChanged,
     );
     await mined(
       "approve initial basket",
@@ -341,7 +340,7 @@ try {
     assert.equal(await rpc.getCode(present(quote.predictedVault)), "0x");
     assert.equal(await factory.isVault(quote.predictedVault), false);
     await clean(present(quote.predictedVault));
-    const launch = await client.execute(quote, creator);
+    const launch = await client.execute({ q: quote, signer: creator });
     await writeFile(
       path.join(dir, "create-receipt.json"),
       json(await rpc.send("eth_getTransactionReceipt", [launch.hash])),
@@ -392,7 +391,7 @@ try {
         tokens.map((t) => vault.collateralBalance(t.target)),
       ),
     };
-    const deposited = await client.execute(deposit, depositor);
+    const deposited = await client.execute({ q: deposit, signer: depositor });
     result.transactions.push({
       label: "deposit",
       hash: deposited.hash,
@@ -454,13 +453,13 @@ try {
     );
     assert.deepEqual(await balances(), beforeFailure);
     await clean(vault.target);
-    const redemption = await client.prepareRedeem(
-      addressValue(depositor.address),
-      addressValue(vault.target),
-      formatUnits(deposit.shares, 18),
-      "1",
+    const redemption = await client.prepareRedeem({
+      account: addressValue(depositor.address),
+      address: addressValue(vault.target),
+      sharesText: formatUnits(deposit.shares, 18),
+      slippage: "1", }
     );
-    const redeemed = await client.execute(redemption, depositor);
+    const redeemed = await client.execute({ q: redemption, signer: depositor });
     result.transactions.push({
       label: "redeem to USDC",
       hash: redeemed.hash,
@@ -474,14 +473,14 @@ try {
     assert.equal(await vault.totalSupply(), supply);
     assert.equal(await vault.balanceOf(depositor.address), 0n);
     await clean(vault.target);
-    const small = await client.prepareRedeem(
-      addressValue(creator.address),
-      addressValue(vault.target),
-      "1",
-      "1",
-      true,
+    const small = await client.prepareRedeem({
+      account: addressValue(creator.address),
+      address: addressValue(vault.target),
+      sharesText: "1",
+      slippage: "1",
+      inKind: true, }
     );
-    const smallReceipt = await client.execute(small, creator);
+    const smallReceipt = await client.execute({ q: small, signer: creator });
     result.transactions.push({
       label: "redeem basket assets",
       hash: smallReceipt.hash,
@@ -509,14 +508,14 @@ try {
       await Promise.all(tokens.map((t) => vault.collateralBalance(t.target))),
       beforeDonation.collateral,
     );
-    const finalQuote = await client.prepareRedeem(
-      addressValue(creator.address),
-      addressValue(vault.target),
-      formatUnits(await vault.balanceOf(creator.address), 18),
-      "1",
-      true,
+    const finalQuote = await client.prepareRedeem({
+      account: addressValue(creator.address),
+      address: addressValue(vault.target),
+      sharesText: formatUnits(await vault.balanceOf(creator.address), 18),
+      slippage: "1",
+      inKind: true, }
     );
-    const finalReceipt = await client.execute(finalQuote, creator);
+    const finalReceipt = await client.execute({ q: finalQuote, signer: creator });
     result.transactions.push({
       label: "redeem all and close",
       hash: finalReceipt.hash,
@@ -579,7 +578,7 @@ try {
       addressValue(creator.address),
       createInput("Deposit Index Demo", "DINDEX"),
     );
-    const demoReceipt = await demoClient.execute(demoQuote, creator);
+    const demoReceipt = await demoClient.execute({ q: demoQuote, signer: creator });
     await writeFile(
       path.join(dir, "live-demo.json"),
       json({

@@ -1,4 +1,4 @@
-export const MARKET_TONES = [
+const MARKET_TONES = [
   { bg: "bg-[#5B31FF]", text: "text-white" },
   { bg: "bg-[var(--fusion-accent,#D0FF00)]", text: "text-[#070808]" },
   { bg: "bg-[#F0B90B]", text: "text-[#070808]" },

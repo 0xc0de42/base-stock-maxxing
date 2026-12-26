@@ -47,12 +47,12 @@ test("the suggestion follows only wizard-set quotes; removing a quote requires a
 test("a step opens only when every earlier step is clear", () => {
   const fixed: QuoteView = { kind: "fixed", token: NVDA };
   const issues: DraftIssue[] = [{ field: "name", code: "REQUIRED", message: "Name is required." }];
-  assert.equal(stepReady("identity", issues, { stocks, quote: none() }, supported, fixed), false);
-  assert.equal(stepReady("identity", [], { stocks, quote: none() }, supported, fixed), true);
-  assert.equal(stepReady("basket", [], { stocks: [], quote: none() }, {}, { kind: "empty" }), false);
-  assert.equal(stepReady("basket", [], { stocks, quote: none() }, { ...supported, [AAPL.address]: { status: "unavailable", reason: "No route", retryable: false } }, fixed), false);
-  assert.equal(stepReady("basket", [], { stocks, quote: none() }, supported, { kind: "choose", candidates: [NVDA, AAPL], selected: none() }), false);
-  assert.equal(stepReady("basket", [], { stocks, quote: none() }, supported, fixed), true);
+  assert.equal(stepReady({ step: "identity", issues, draft: { stocks, quote: none() }, eligibility: supported, quote: fixed }), false);
+  assert.equal(stepReady({ step: "identity", issues: [], draft: { stocks, quote: none() }, eligibility: supported, quote: fixed }), true);
+  assert.equal(stepReady({ step: "basket", issues: [], draft: { stocks: [], quote: none() }, eligibility: {}, quote: { kind: "empty" } }), false);
+  assert.equal(stepReady({ step: "basket", issues: [], draft: { stocks, quote: none() }, eligibility: { ...supported, [AAPL.address]: { status: "unavailable", reason: "No route", retryable: false } }, quote: fixed }), false);
+  assert.equal(stepReady({ step: "basket", issues: [], draft: { stocks, quote: none() }, eligibility: supported, quote: { kind: "choose", candidates: [NVDA, AAPL], selected: none() } }), false);
+  assert.equal(stepReady({ step: "basket", issues: [], draft: { stocks, quote: none() }, eligibility: supported, quote: fixed }), true);
   assert.equal(canEnter(2, step => step !== "basket"), false);
   assert.equal(canEnter(1, step => step !== "basket"), true);
 });
