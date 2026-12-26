@@ -4,7 +4,7 @@ import { toBeHex, type JsonRpcProvider } from "ethers";
 import { IndexClient, parseSlippage } from "../../../frontend/src/fusion/index/client.ts";
 import { DEFAULT_VAULT_FEES, vaultFeeConfig } from "../../../frontend/src/fusion/index/feePolicy.ts";
 import { runIndexQuickBuy } from "../../../frontend/src/fusion/index/quickBuy.ts";
-import type { IndexCreateInput, IndexMarket, IndexQuote } from "../../../frontend/src/fusion/index/types.ts";
+import type { IndexCreateInput, IndexDeployment, IndexMarket, IndexQuote } from "../../../frontend/src/fusion/index/types.ts";
 import { VAULT_FIRST_PURCHASE, VAULT_FIRST_PURCHASE_RAW } from "../../../frontend/src/fusion/index/vaultFees.ts";
 import { checkQuickBuyTerms } from "../../../frontend/src/fusion/live/quickBuyTerms.ts";
 import { asAddress, parseTokenAmount } from "../../../frontend/src/fusion/live/units.ts";
@@ -82,6 +82,49 @@ test("a refused input stops every quote with its message, before a call is prepa
   await assert.rejects(client.prepareDeposit(account, vault, "1e2", "1"), { message: notDecimal });
   await assert.rejects(client.prepareDeposit(account, vault, "5", "11"), { message: slippageRange });
   await assert.rejects(client.prepareRedeem(account, vault, "half", "1"), { message: notDecimal });
+});
+
+test("a launch that breaks a rule is refused with its exact message before the chain is read", async () => {
+  const unused = async () => assert.fail("The chain must not be read for a refused launch");
+  const provider = testDouble<JsonRpcProvider>({ getBlock: unused, getNetwork: unused, call: unused });
+  const base = {
+    schemaVersion: 1, chainId: 31337, deploymentBlock: 1, settlementToken: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+    contracts: {
+      factory: asAddress(toBeHex(5, 20)), implementation: asAddress(toBeHex(6, 20)), executor: asAddress(toBeHex(7, 20)),
+    },
+  } as const;
+  const v2: IndexDeployment = { ...base, issuanceModel: "deposit", executionVersion: 2 };
+  const v5: IndexDeployment = { ...base, issuanceModel: "clanker-vault", executionVersion: 5 };
+  const input: IndexCreateInput = {
+    name: "Test", symbol: "TST", description: "", ...VAULT_FIRST_PURCHASE, picks: [{ address: asset, weight: "100" }],
+  };
+  const nameRule = "Enter a name up to 50 characters and symbol up to 25 characters.";
+  const metadataLimit = "Identity metadata is too long to store inline. Use a published image URL and shorten the description.";
+  const firstPurchase = "Review the fixed first purchase before launching this vault.";
+  const fees = { depositPercent: "2", withdrawalPercent: "2", accumulationPercent: "40" };
+  const refusals: Array<[IndexDeployment, Partial<IndexCreateInput>, string, string?]> = [
+    [v5, { name: " " }, nameRule],
+    [v5, { name: "n".repeat(51) }, nameRule],
+    [v5, { symbol: "" }, nameRule],
+    [v5, { symbol: "s".repeat(26) }, nameRule],
+    [v5, { metadataURI: "http://example.com/a.json" }, "Unsupported metadata URI."],
+    [v5, { metadataURI: "ipfs://" + "a".repeat(2042) }, metadataLimit],
+    [v5, { description: "d".repeat(2048) }, metadataLimit],
+    [v5, { budgetUsdc: "6" }, firstPurchase],
+    [v5, { slippagePercent: "2" }, firstPurchase],
+    [v5, { fees: { ...fees, weights: [4_000, 6_000, 0, 0, 0] } },
+      "The reviewed fee weights do not match this deployment.", "INVALID_VAULT_FEES"],
+    [v2, { budgetUsdc: "0" }, "Enter a positive USDC backing budget."],
+    // The first broken rule is the one that is shown.
+    [v5, { name: "", picks: [], budgetUsdc: "6" }, nameRule],
+    [v5, { picks: [], budgetUsdc: "6" }, "Choose one to ten basket assets."],
+  ];
+  for (const [manifest, change, message, code] of refusals)
+    await assert.rejects(new IndexClient(manifest, provider).prepareCreate(account, { ...input, ...change }), (error) => {
+      assert(error instanceof Error);
+      assert.deepEqual([error.message, "code" in error ? error.code : undefined], [message, code]);
+      return true;
+    });
 });
 
 test("a quick buy whose amount can't be read never asks for a signer", async () => {

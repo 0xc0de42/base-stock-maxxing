@@ -33,7 +33,15 @@ import {
   STRATEGY_FACTORY_ABI,
   STRATEGY_VAULT_ABI,
 } from "./abi";
-import type { IndexCreateInput, IndexDeployment, IndexFeeQuote, IndexMarket, IndexQuote, IndexRoute } from "./types";
+import type {
+  IndexCreateInput,
+  IndexDeployment,
+  IndexFeeQuote,
+  IndexMarket,
+  IndexQuote,
+  IndexRoute,
+  StrategyWeights,
+} from "./types";
 import {
   readVaultRoute,
   VAULT_EXECUTION_ABI,
@@ -99,13 +107,14 @@ function typedRoute(route: IndexRoute): ExecutionRoute {
   return route;
 }
 /** The client's methods still reject with a message. A refused input or review stops them here, before they go on.
- * Only `CHANGED_TERMS` stays on the error, because the demo's runner reports the code of an error that has one.
+ * Only the `reportedCodes` stay on the error, because the demo's runner reports the code of an error that has one.
  * A wallet on another fork rejects with its `WalletForkError`, which the launch review reads. */
 export function acceptedInput<T>(input: Result<T, InputFailure<string> & { fork?: WalletForkError }>): T {
   if (input.kind === "ok") return input.value;
   const { code, message, fork } = input.error;
-  throw fork ?? (code === "CHANGED_TERMS" ? Object.assign(new Error(message), { code }) : new Error(message));
+  throw fork ?? (reportedCodes.has(code) ? Object.assign(new Error(message), { code }) : new Error(message));
 }
+const reportedCodes: ReadonlySet<string> = new Set(["CHANGED_TERMS", "INVALID_VAULT_FEES"]);
 /** Why a quote no longer belongs to this wallet, deployment or chain. The message is the text the visitor sees.
  * A failed read of the app's own chain is not one of these: it still rejects with its own error. */
 type QuoteFailure =
@@ -175,6 +184,84 @@ export function normalizePicks(
   if (new Set(rows.map((r) => r.address.toLowerCase())).size !== rows.length)
     return err({ code: "DUPLICATE_ASSET", message: "Choose each basket asset once." });
   return ok(rows.sort((a, b) => (BigInt(a.address) < BigInt(b.address) ? -1 : 1)));
+}
+/** What a person asked to launch, in the units and order the factory takes. */
+interface LaunchTerms {
+  metadataURI: string;
+  picks: Array<{ address: Address; weight: bigint }>;
+  budget: bigint;
+  slip: bigint;
+  /** Absent for a version 2 deployment, which has no vault fees. */
+  policy?: VaultFeePolicy;
+  /** Present for a version 6 deployment only. */
+  weights?: StrategyWeights;
+}
+type LaunchFailure =
+  | PicksFailure
+  | InputFailure<
+      | "INVALID_NAME"
+      | "UNSUPPORTED_METADATA"
+      | "METADATA_TOO_LONG"
+      | "SLIPPAGE_OUT_OF_RANGE"
+      | "FIRST_PURCHASE_CHANGED"
+      | "FEES_OUT_OF_RANGE"
+      | "INVALID_VAULT_FEES"
+      | "BUDGET_NOT_POSITIVE"
+    >;
+/** The rules for a launch that need no chain read. The message is the text the visitor sees. */
+function checkLaunchTerms(manifest: IndexDeployment, input: IndexCreateInput): Result<LaunchTerms, LaunchFailure> {
+  const feeEnabled = manifest.executionVersion !== 2;
+  if (!input.name.trim() || input.name.length > 50 || !input.symbol.trim() || input.symbol.length > 25)
+    return err({
+      code: "INVALID_NAME",
+      message: "Enter a name up to 50 characters and symbol up to 25 characters.",
+    });
+  const metadataURI =
+    input.metadataURI ??
+    "data:application/json," +
+      encodeURIComponent(
+        JSON.stringify({
+          name: input.name.trim(),
+          symbol: input.symbol.trim(),
+          description: input.description.trim(),
+        }),
+      );
+  if (
+    !/^(data:application\/json,|https:\/\/|ipfs:\/\/)/.test(metadataURI) &&
+    !isForkMetadataUri(metadataURI, manifest.chainId)
+  )
+    return err({ code: "UNSUPPORTED_METADATA", message: "Unsupported metadata URI." });
+  if (new TextEncoder().encode(metadataURI).length > 2048)
+    return err({
+      code: "METADATA_TOO_LONG",
+      message: "Identity metadata is too long to store inline. Use a published image URL and shorten the description.",
+    });
+  const picks = normalizePicks(input.picks);
+  if (picks.kind === "error") return picks;
+  const budget = parseTokenAmount(input.budgetUsdc, 6);
+  if (budget.kind === "error") return budget;
+  const slip = parseSlippage(input.slippagePercent);
+  if (slip.kind === "error") return slip;
+  if (
+    feeEnabled &&
+    (budget.value !== VAULT_FIRST_PURCHASE_RAW.budget || slip.value !== VAULT_FIRST_PURCHASE_RAW.slippageBps)
+  )
+    return err({
+      code: "FIRST_PURCHASE_CHANGED",
+      message: "Review the fixed first purchase before launching this vault.",
+    });
+  const fees = feeEnabled ? vaultFeeConfig(input.fees) : ok(undefined);
+  if (fees.kind === "error") return fees;
+  const policy = fees.value;
+  const weights = input.fees?.weights;
+  if (
+    manifest.executionVersion === 6
+      ? !validWeights(weights) || BigInt(weights[0]) !== policy?.accumulationBps
+      : weights !== undefined
+  )
+    return err({ code: "INVALID_VAULT_FEES", message: "The reviewed fee weights do not match this deployment." });
+  if (budget.value <= 0n) return err({ code: "BUDGET_NOT_POSITIVE", message: "Enter a positive USDC backing budget." });
+  return ok({ metadataURI, picks: picks.value, budget: budget.value, slip: slip.value, policy, weights });
 }
 export function quoteFingerprint(quote: Omit<IndexQuote, "fingerprint"> | IndexQuote): string {
   const { fingerprint: _ignored, ...rest } = quote as IndexQuote;
@@ -723,43 +810,8 @@ export class IndexClient {
 
   async prepareCreate(account: Address, input: IndexCreateInput): Promise<IndexQuote> {
     if (this.manifest.executionVersion === 6) input = structuredClone(input);
-    if (!input.name.trim() || input.name.length > 50 || !input.symbol.trim() || input.symbol.length > 25)
-      throw new Error("Enter a name up to 50 characters and symbol up to 25 characters.");
-    const metadataURI =
-      input.metadataURI ??
-      "data:application/json," +
-        encodeURIComponent(
-          JSON.stringify({
-            name: input.name.trim(),
-            symbol: input.symbol.trim(),
-            description: input.description.trim(),
-          }),
-        );
-    if (
-      !/^(data:application\/json,|https:\/\/|ipfs:\/\/)/.test(metadataURI) &&
-      !isForkMetadataUri(metadataURI, this.manifest.chainId)
-    )
-      throw new Error("Unsupported metadata URI.");
-    if (new TextEncoder().encode(metadataURI).length > 2048)
-      throw new Error(
-        "Identity metadata is too long to store inline. Use a published image URL and shorten the description.",
-      );
-    const picks = acceptedInput(normalizePicks(input.picks)),
-      budget = acceptedInput(parseTokenAmount(input.budgetUsdc, 6)),
-      slip = acceptedInput(parseSlippage(input.slippagePercent));
-    if (
-      this.feeEnabled &&
-      (budget !== VAULT_FIRST_PURCHASE_RAW.budget || slip !== VAULT_FIRST_PURCHASE_RAW.slippageBps)
-    )
-      throw new Error("Review the fixed first purchase before launching this vault.");
-    const policy = this.feeEnabled ? acceptedInput(vaultFeeConfig(input.fees)) : undefined;
-    const weights = input.fees?.weights;
+    const { metadataURI, picks, budget, slip, policy, weights } = acceptedInput(checkLaunchTerms(this.manifest, input));
     const strategy = this.manifest.executionVersion === 6;
-    if (strategy ? !validWeights(weights) || BigInt(weights[0]) !== policy?.accumulationBps : weights !== undefined)
-      throw Object.assign(new Error("The reviewed fee weights do not match this deployment."), {
-        code: "INVALID_VAULT_FEES",
-      });
-    if (budget <= 0n) throw new Error("Enter a positive USDC backing budget.");
     const block = await this.block();
     await this.validate(block);
     // A reload may change prices and the deadline. Keep the factory salt stable

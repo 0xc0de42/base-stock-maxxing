@@ -2641,6 +2641,13 @@
     },
     {
       "file": "typed-input.test",
+      "name": "a launch that breaks a rule is refused with its exact message before the chain is read",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "typed-input.test",
       "name": "a quick buy needs a positive USDC amount and at most 20% slippage",
       "nesting": 0,
       "skip": false,
