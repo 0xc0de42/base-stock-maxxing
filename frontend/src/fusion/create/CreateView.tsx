@@ -139,12 +139,10 @@ function CreateFlow({
   setQuery,
   picker,
 }: { ctx: Ctx; onBack: () => void } & PickerControls) {
-  // Version 5 and 6 vaults add USDC entry and exit fees to the deposit launch.
   const feeVault = isFeeVault(ctx.indexClient);
   const executionVersion = ctx.indexClient.manifest.executionVersion;
   const live = ctx.snap.live;
   const { ui, wallet } = ctx;
-  // Drafts are kept per version, so a version 5 preview selection never becomes a binding version 6 allocation.
   const draftKey = `${ctx.snap.scope ? `${LAUNCH_DRAFT}:${ctx.snap.scope}` : LAUNCH_DRAFT}${feeVault ? `:vault-v${executionVersion}` : ":deposit"}`;
   const [saved] = useState(() => readLaunchDraft(draftKey));
   const [selectedMetadata, setSelectedMetadata] = useState<Record<string, AssetInfo>>(() =>

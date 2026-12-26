@@ -21,7 +21,7 @@ import { resolveIndexIdentity } from "./identity";
 import { LaunchReviewSummary } from "./LaunchReviewSummary";
 import { NestedVaultFeeNote, StrategyFeeDisclosure, VaultFeeBreakdown } from "./VaultFeeBreakdown";
 import messages from "../i18n.json";
-import { feeMixSplit } from "./feeMechanisms";
+
 import { isFeeVault, VAULT_FIRST_PURCHASE, vaultFeeInput } from "./vaultFees";
 
 /** The step the wizard's last button runs. */
@@ -212,8 +212,6 @@ function Review({
   }, [onAction, disabled, busy, statusOnly]);
   useEffect(() => () => onAction(undefined), [onAction]);
   const money = (v: bigint) => <Amount raw={v} token={{ symbol: "USDC", decimals: 6 }} />;
-  // The chosen mix is shown next to what the vault actually records, so preview mechanisms never read as connected.
-  const mix = feeVault && form.feeMix ? feeMixSplit(form.feeMix, executionVersion) : undefined;
   const mixText = form.feeMix
     ?.filter((entry) => entry.bps > 0)
     .map((entry) => `${bpsText(entry.bps)}% ${messages.en[`vaultFee.mech.${entry.id}.name`]}`)
@@ -235,13 +233,6 @@ function Review({
                 ] as [string, string],
               ]),
         ];
-  const previewNote =
-    mix?.kind === "ok" && mix.value.previewBps > 0
-      ? messages.en["vaultFee.mix.applied"]
-          .replace("{preview}", `${bpsText(mix.value.previewBps)}%`)
-          .replace("{acc}", `${bpsText(mix.value.accumulationBps)}%`)
-          .replace("{claim}", `${bpsText(mix.value.creatorClaimBps)}%`)
-      : undefined;
   // The version 5 summary shows identity and spend above the composition, and fee terms are grouped below.
   const identityRows: Array<[string, string]> = feeVault
     ? []
@@ -290,7 +281,7 @@ function Review({
           {feeRows.map(detail)}
         </dl>
       )}
-      {feeRows.length > 0 && previewNote && <p className="text-xs leading-5 text-[#9BA19A]">{previewNote}</p>}
+
       {strategyVault && <StrategyFeeDisclosure />}
       {reviewedFees && <VaultFeeBreakdown kind="create" fees={reviewedFees} />}
       {quote && <NestedVaultFeeNote quote={quote} />}

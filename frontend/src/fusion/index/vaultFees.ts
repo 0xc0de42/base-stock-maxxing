@@ -55,7 +55,6 @@ export function vaultFeeBps(field: VaultFeeRate, text: string): Option<number> {
   return bps >= minBps && bps <= maxBps ? some(bps) : none();
 }
 
-/** V5 takes just the accumulation percentage. V6 also requires every allocator weight. */
 export function vaultFeeInput(form: VaultFeeForm, executionVersion = 5): Result<VaultFeeInput, "INVALID_VAULT_FEES"> {
   const deposit = vaultFeeBps("buyTax", form.buyTax);
   const withdrawal = vaultFeeBps("sellTax", form.sellTax);
@@ -65,7 +64,6 @@ export function vaultFeeInput(form: VaultFeeForm, executionVersion = 5): Result<
     depositPercent: bpsText(deposit.value),
     withdrawalPercent: bpsText(withdrawal.value),
     accumulationPercent: bpsText(split.value.accumulationBps),
-    ...(split.value.weights && { weights: split.value.weights }),
   });
 }
 

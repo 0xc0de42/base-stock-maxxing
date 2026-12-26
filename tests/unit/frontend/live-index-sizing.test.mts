@@ -189,7 +189,7 @@ test("the reviewed net mix settles only accumulation and creator claims after pr
     [VAULT_FEE_DEFAULTS.feeMix, 51_450n, 22_050n],
     [[{ id: "creator", bps: 10_000 }], 0n, 73_500n],
     [[{ id: "acc", bps: 10_000 }], 73_500n, 0n],
-    [[{ id: "acc", bps: 6_000 }, { id: "creator", bps: 1_000 }, { id: "avantis", bps: 3_000 }], 44_100n, 29_400n],
+    [[{ id: "acc", bps: 6_000 }, { id: "creator", bps: 4_000 }], 44_100n, 29_400n],
   ] as const) {
     const fees = vaultFeeInput({ ...VAULT_FEE_DEFAULTS, feeMix });
     assert.equal(fees.kind, "ok");

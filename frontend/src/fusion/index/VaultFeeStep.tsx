@@ -8,15 +8,14 @@ import { cx } from "../ui/classNames";
 import { ACCENT_TEXT, R_CTRL, TEXT_DANGER, TEXT_MUTED } from "../ui/tokens";
 import {
   DEFAULT_FEE_MIX,
-  feeMechanismStatus,
   feeMixAmounts,
   feeMixSplit,
   toggleFeeMechanism,
   type FeeMechanismId,
   type FeeMix,
 } from "./feeMechanisms";
-import { FEE_MECHANISM_SWATCH, feeMechanismBadge, FeeMechanismPicker, feeMechanismName } from "./FeeMechanismPicker";
-import { StrategyFeeDisclosure } from "./VaultFeeBreakdown";
+import { FEE_MECHANISM_SWATCH, FeeMechanismPicker, feeMechanismName } from "./FeeMechanismPicker";
+
 import { VAULT_FEE_LIMITS, vaultFeeBps, vaultFeeExample, type VaultFeeForm, type VaultFeeRate } from "./vaultFees";
 
 const EXAMPLE_GROSS = 100_000_000n;
@@ -100,15 +99,11 @@ export function VaultFeeStep({
   onChange: (patch: Partial<VaultFeeForm>) => void;
 }) {
   const id = useId();
-  // A restored selection the deployment cannot settle is dropped, which leaves its share unassigned.
-  const mix: FeeMix = (form.feeMix ?? DEFAULT_FEE_MIX).filter(
-    (entry) => feeMechanismStatus(entry.id, executionVersion) !== "unsupported",
-  );
+  const mix: FeeMix = form.feeMix ?? DEFAULT_FEE_MIX;
   const split = feeMixSplit(mix, executionVersion);
   const [locked, setLocked] = useState<ReadonlySet<string>>(() => new Set());
   const setMix = (feeMix: FeeMix) => onChange({ feeMix });
   const toggle = (mechanism: FeeMechanismId) => {
-    if (feeMechanismStatus(mechanism, executionVersion) === "unsupported") return;
     setLocked((prev) => {
       const next = new Set(prev);
       next.delete(mechanism);
@@ -120,14 +115,13 @@ export function VaultFeeStep({
   const examples = (["buyTax", "sellTax"] as const).map((field) => {
     const rate = vaultFeeBps(field, form[field]);
     if (rate.kind === "none" || split.kind === "error") return undefined;
-    const quote = vaultFeeExample(rate.value, split.value.weights ?? split.value.accumulationBps, EXAMPLE_GROSS);
+    const quote = vaultFeeExample(rate.value, split.value.accumulationBps, EXAMPLE_GROSS);
     return { quote, byMechanism: feeMixAmounts(mix, quote) };
   });
   type Example = NonNullable<(typeof examples)[number]>;
   const exampleRows: Array<{
     key: string;
     label: string;
-    note?: string;
     swatch?: string;
     value: (fee: Example) => bigint;
     strong?: boolean;
@@ -139,7 +133,6 @@ export function VaultFeeStep({
       .map((entry) => ({
         key: entry.id,
         label: feeMechanismName(ui, entry.id),
-        note: feeMechanismBadge(ui, feeMechanismStatus(entry.id, executionVersion)),
         swatch: FEE_MECHANISM_SWATCH[entry.id],
         value: (fee: Example) => fee.byMechanism.get(entry.id) ?? 0n,
       })),
@@ -175,12 +168,7 @@ export function VaultFeeStep({
             {ui.t("vaultFee.mix.pick")}
           </h3>
           <p className={cx("text-xs leading-5", TEXT_MUTED)}>{ui.t("vaultFee.mix.pickHint")}</p>
-          <FeeMechanismPicker
-            ui={ui}
-            selected={new Set(mix.map((entry) => entry.id))}
-            executionVersion={executionVersion}
-            onToggle={toggle}
-          />
+          <FeeMechanismPicker ui={ui} selected={new Set(mix.map((entry) => entry.id))} onToggle={toggle} />
         </section>
 
         <section aria-labelledby={`${id}-weights`} className="border-t border-white/10 pt-4">
@@ -192,22 +180,11 @@ export function VaultFeeStep({
               ui={ui}
               rows={mix.map((entry) => {
                 const name = feeMechanismName(ui, entry.id);
-                const status = feeMechanismStatus(entry.id, executionVersion);
                 return {
                   id: entry.id,
                   name,
                   swatch: FEE_MECHANISM_SWATCH[entry.id],
-                  label:
-                    status === "preview" || status === "allocation" ? (
-                      <>
-                        <span className="block">{name}</span>
-                        <span className={cx("block text-xs font-normal leading-5", TEXT_MUTED)}>
-                          {ui.t(status === "preview" ? "vaultFee.mix.previewRow" : "vaultFee.v6.allocationRow")}
-                        </span>
-                      </>
-                    ) : (
-                      name
-                    ),
+                  label: name,
                 };
               })}
               values={mix.map((entry) => entry.bps)}
@@ -233,17 +210,7 @@ export function VaultFeeStep({
               {ui.t("vaultFee.mix.empty")}
             </p>
           )}
-          {split.kind === "ok" && split.value.previewBps > 0 ? (
-            <p className={cx("mt-2 text-xs leading-5", TEXT_MUTED)}>
-              {ui.t("vaultFee.mix.applied", {
-                preview: `${bpsText(split.value.previewBps)}%`,
-                acc: `${bpsText(split.value.accumulationBps)}%`,
-                claim: `${bpsText(split.value.creatorClaimBps)}%`,
-              })}
-            </p>
-          ) : null}
         </section>
-        {executionVersion === 6 ? <StrategyFeeDisclosure t={(key) => ui.t(key)} /> : null}
       </fieldset>
 
       <div className={cx("border border-white/10 p-3", R_CTRL)}>
@@ -261,7 +228,7 @@ export function VaultFeeStep({
             </tr>
           </thead>
           <tbody className="divide-y divide-white/[0.06]">
-            {exampleRows.map(({ key, label, note, swatch, value, strong }) => (
+            {exampleRows.map(({ key, label, swatch, value, strong }) => (
               <tr key={key}>
                 <th
                   scope="row"
@@ -269,10 +236,7 @@ export function VaultFeeStep({
                 >
                   <span className="flex items-center gap-2">
                     {swatch ? <span aria-hidden="true" className={cx("h-2 w-2 shrink-0", swatch)} /> : null}
-                    <span>
-                      {label}
-                      {note ? <span className="ml-1.5 text-[10px] uppercase tracking-wide">· {note}</span> : null}
-                    </span>
+                    <span>{label}</span>
                   </span>
                 </th>
                 {examples.map((fee, side) => (

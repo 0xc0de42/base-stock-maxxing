@@ -260,7 +260,7 @@ async function run() {
   const cases: Scenario[] = [
     { symbol: "QATST", assets: [tst], feeMix: VAULT_FEE_DEFAULTS.feeMix, accumulationBps: 7000n, nested: true },
     { symbol: "QAPAIR", assets: [tst, btrio], nested: true, accumulationBps: 6000n,
-      feeMix: [{ id: "acc", bps: 6000 }, { id: "creator", bps: 1000 }, { id: "avantis", bps: 3000 }] },
+      feeMix: [{ id: "acc", bps: 6000 }, { id: "creator", bps: 4000 }] },
     { symbol: "QASTOCK", assets: [pools[0].address], nested: false, accumulationBps: 0n, feeMix: [{ id: "creator", bps: 10000 }] },
     { symbol: "QATEN", assets: mixed, nested: false, accumulationBps: 10000n, feeMix: [{ id: "acc", bps: 10000 }] },
   ];

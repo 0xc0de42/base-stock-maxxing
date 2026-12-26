@@ -596,14 +596,7 @@
     },
     {
       "file": "fee-mechanisms.test",
-      "name": "a mix maps to the accumulation weight and a creator claim that includes every preview weight",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "fee-mechanisms.test",
-      "name": "allocator reads preserve zero credit and paused balances without inventing a missing amount",
+      "name": "a mix maps to the accumulation weight and the creator claim",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -624,14 +617,14 @@
     },
     {
       "file": "fee-mechanisms.test",
-      "name": "example amounts keep the contract's accumulation and divide the creator claim exactly by weight",
+      "name": "example amounts display the vault's exact basket and creator credits",
       "nesting": 0,
       "skip": false,
       "todo": false
     },
     {
       "file": "fee-mechanisms.test",
-      "name": "restored fee selections never change between V5 previews and V6 allocations implicitly",
+      "name": "incompatible saved fees require a new choice without losing the identity",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -645,7 +638,14 @@
     },
     {
       "file": "fee-mechanisms.test",
-      "name": "the selected deployment determines preview, allocation and unsupported mechanisms",
+      "name": "the picker offers only the two fee destinations supported by the plain vault",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "fee-mechanisms.test",
+      "name": "the vault preserves a work in progress but malformed draft fees cannot fall back to launch defaults",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -666,21 +666,7 @@
     },
     {
       "file": "fee-mechanisms.test",
-      "name": "V6 canonicalizes a complete mix and displays the quoted credits without dividing the creator fee again",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "fee-mechanisms.test",
-      "name": "V6 draft storage pressure never substitutes a launch without its identity image",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "fee-mechanisms.test",
-      "name": "V6 preserves a work in progress but malformed draft fees cannot fall back to launch defaults",
+      "name": "vault draft storage pressure never substitutes a launch without its identity image",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -2724,7 +2710,7 @@
     },
     {
       "file": "vault-fees.test",
-      "name": "the contract receives only the accumulation weight; preview mechanisms fold into the creator claim",
+      "name": "the contract receives only the accumulation weight and unsupported selections are refused",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -2738,28 +2724,21 @@
     },
     {
       "file": "vault-fees.test",
-      "name": "the same selection credits V5 previews to the creator and matches the V6 FeeAllocated seed event",
+      "name": "the launch binds the reviewed fee mix and preserves the draft identity",
       "nesting": 0,
       "skip": false,
       "todo": false
     },
     {
       "file": "vault-fees.test",
-      "name": "V6 fills omitted legs with zero and derives the exact accumulation percentage from the basket leg",
+      "name": "the vault derives the exact accumulation percentage from the basket leg",
       "nesting": 0,
       "skip": false,
       "todo": false
     },
     {
       "file": "vault-fees.test",
-      "name": "V6 refuses unsupported allocations, duplicate legs, incomplete totals and non-integral or invalid weights",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "vault-fees.test",
-      "name": "V6 uses canonical tuple bytes and launch identity across click orders and binds every non-basket change",
+      "name": "the vault refuses unsupported allocations, duplicate legs, incomplete totals and invalid weights",
       "nesting": 0,
       "skip": false,
       "todo": false

@@ -2,7 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { buildSync } from "esbuild";
-import { AbiCoder, type JsonRpcProvider } from "ethers";
+import { type JsonRpcProvider } from "ethers";
+import { parseFeeMix } from "../../../frontend/src/fusion/index/feeMechanisms.ts";
 import { defaultForm } from "../../../frontend/src/fusion/core.ts";
 import { IndexClient } from "../../../frontend/src/fusion/index/client.ts";
 import { indexInputFromOriginalForm } from "../../../frontend/src/fusion/index/originalIndexLaunch.ts";
@@ -48,14 +49,12 @@ test("vault fee inputs reject out-of-range, over-precise and malformed percentag
   }
 });
 
-test("the contract receives only the accumulation weight; preview mechanisms fold into the creator claim", () => {
+test("the contract receives only the accumulation weight and unsupported selections are refused", () => {
   assert.deepEqual(vaultFeeInput({ ...VAULT_FEE_DEFAULTS,
-    feeMix: [{ id: "acc", bps: 5_000 }, { id: "avantis", bps: 2_000 }, { id: "creator", bps: 1_000 }, { id: "buyback", bps: 2_000 }] }), {
+    feeMix: [{ id: "acc", bps: 5_000 }, { id: "creator", bps: 5_000 }] }), {
     kind: "ok", value: { depositPercent: "2", withdrawalPercent: "2", accumulationPercent: "50" },
   });
-  assert.deepEqual(vaultFeeInput({ ...VAULT_FEE_DEFAULTS, feeMix: [{ id: "avantis", bps: 10_000 }] }), {
-    kind: "ok", value: { depositPercent: "2", withdrawalPercent: "2", accumulationPercent: "0" },
-  });
+  assert.equal(vaultFeeInput({ ...VAULT_FEE_DEFAULTS, feeMix: parseFeeMix([{ id: "buyback", bps: 10_000 }]) }).kind, "error");
 });
 
 test("vault fee inputs reject a missing, empty, unfilled or malformed mix", () => {
@@ -95,74 +94,37 @@ test("nested vault fees use the full pre-fee USDC amount in either direction", (
 });
 
 const sample = [4_000, 1_000, 5_000, 0, 0] as const;
-const mix = [{ id: "creator", bps: 1_000 }, { id: "acc", bps: 4_000 }, { id: "avantis", bps: 5_000 }] as const;
-
-test("V6 uses canonical tuple bytes and launch identity across click orders and binds every non-basket change", () => {
-  const form = { ...defaultForm(null), ...VAULT_FEE_DEFAULTS, draftId: "8ed18c76-b522-4c48-af56-5b3dadcc7910", feeMix: mix };
-  const reversed = { ...form, feeMix: [...mix].reverse() };
-  const first = indexInputFromOriginalForm(form, "5", 6);
-  const second = indexInputFromOriginalForm(reversed, "5", 6);
+test("the launch binds the reviewed fee mix and preserves the draft identity", () => {
+  const form = { ...defaultForm(null), ...VAULT_FEE_DEFAULTS, draftId: "8ed18c76-b522-4c48-af56-5b3dadcc7910" };
+  const first = indexInputFromOriginalForm(form, "5", 5);
   assert.ok(first.draftId);
-  assert.deepEqual(first, second);
-  const coder = AbiCoder.defaultAbiCoder();
-  for (const selection of [form, reversed]) {
-    const fees = vaultFeeInput(selection, 6);
-    assert.equal(fees.kind, "ok");
-    assert.deepEqual(fees.value, { depositPercent: "2", withdrawalPercent: "2", accumulationPercent: "40", weights: sample });
-    assert.deepEqual(first.fees, fees.value);
-    assert.equal(coder.encode(["uint16[5]"], [fees.value.weights]), coder.encode(["uint16[5]"], [sample]));
-  }
-  const changed = indexInputFromOriginalForm({ ...form, feeMix: mix.map(entry => ({
-    ...entry, bps: entry.id === "creator" ? 999 : entry.id === "avantis" ? 5_001 : entry.bps,
-  })) }, "5", 6);
-  assert.equal(changed.fees?.accumulationPercent, first.fees?.accumulationPercent);
+  assert.equal(first.draftId, indexInputFromOriginalForm(form, "5").draftId);
+  assert.deepEqual(first.fees, { depositPercent: "2", withdrawalPercent: "2", accumulationPercent: "70" });
+  const changed = indexInputFromOriginalForm({ ...form, feeMix: [{ id: "acc", bps: 10_000 }] }, "5", 5);
+  assert.equal(changed.fees?.accumulationPercent, "100");
   assert.notEqual(changed.draftId, first.draftId);
-  assert.deepEqual(indexInputFromOriginalForm(form, "5", 5), indexInputFromOriginalForm(form, "5"));
-  assert.notEqual(indexInputFromOriginalForm(form, "5", 5).draftId, first.draftId);
 });
 
-test("V6 fills omitted legs with zero and derives the exact accumulation percentage from the basket leg", () => {
-  for (const [feeMix, weights, accumulationPercent] of [
-    [VAULT_FEE_DEFAULTS.feeMix, [7_000, 3_000, 0, 0, 0], "70"],
-    [[{ id: "acc", bps: 10_000 }], [10_000, 0, 0, 0, 0], "100"],
-    [[{ id: "avantis", bps: 10_000 }, { id: "buyback", bps: 0 }], [0, 0, 10_000, 0, 0], "0"],
-    [[{ id: "avantis", bps: 9_999 }, { id: "acc", bps: 1 }], [1, 0, 9_999, 0, 0], "0.01"],
-    [[{ id: "creator", bps: 77 }, { id: "acc", bps: 9_923 }], [9_923, 77, 0, 0, 0], "99.23"],
-  ] as const) {
-    assert.deepEqual(vaultFeeInput({ buyTax: "1.01", sellTax: "10", feeMix }, 6),
-      { kind: "ok", value: { depositPercent: "1.01", withdrawalPercent: "10", accumulationPercent, weights } });
+test("the vault derives the exact accumulation percentage from the basket leg", () => {
+  for (const [bps, accumulationPercent] of [[7000,"70"], [10000,"100"], [0,"0"], [1,"0.01"], [9923,"99.23"]] as const) {
+    const feeMix = [{id:"acc", bps}, {id:"creator", bps:10000-bps}] as const;
+    assert.deepEqual(vaultFeeInput({buyTax:"1.01", sellTax:"10", feeMix}),
+      { kind: "ok", value: {depositPercent:"1.01", withdrawalPercent:"10", accumulationPercent} });
   }
 });
 
-test("V6 refuses unsupported allocations, duplicate legs, incomplete totals and non-integral or invalid weights", () => {
+test("the vault refuses unsupported allocations, duplicate legs, incomplete totals and invalid weights", () => {
   const invalid = { kind: "error", error: "INVALID_VAULT_FEES" };
-  for (const version of [2, 4, 7]) assert.deepEqual(vaultFeeInput(VAULT_FEE_DEFAULTS, version), invalid);
+  for (const version of [2, 4, 6, 7]) assert.deepEqual(vaultFeeInput(VAULT_FEE_DEFAULTS, version), invalid);
   for (const feeMix of [undefined, [], [{ id: "buyback", bps: 1 }, { id: "creator", bps: 9_999 }],
-    [{ id: "avantis", bps: 10_000 }, { id: "avantis", bps: 0 }], [{ id: "acc", bps: 9_999 }],
+    [{ id: "creator", bps: 10_000 }, { id: "creator", bps: 0 }], [{ id: "acc", bps: 9_999 }],
     [{ id: "acc", bps: 5_000 }, { id: "creator", bps: 5_001 }], [{ id: "creator", bps: -1 }, { id: "acc", bps: 10_001 }],
-    [{ id: "acc", bps: 9_999.5 }, { id: "creator", bps: 0.5 }], [{ id: "avantis", bps: NaN }], [{ id: "acc", bps: Infinity }]] as const)
-    assert.deepEqual(vaultFeeInput({ ...VAULT_FEE_DEFAULTS, feeMix }, 6), invalid);
+    [{ id: "acc", bps: 9_999.5 }, { id: "creator", bps: 0.5 }], [{ id: "creator", bps: NaN }], [{ id: "acc", bps: Infinity }]] as const)
+    assert.deepEqual(vaultFeeInput({ ...VAULT_FEE_DEFAULTS, feeMix: parseFeeMix(feeMix) }, 5), invalid);
   for (const rate of ["0.99", "10.01", "4.555", "1e1", ""]) {
-    assert.deepEqual(vaultFeeInput({ ...VAULT_FEE_DEFAULTS, buyTax: rate }, 6), invalid);
-    assert.deepEqual(vaultFeeInput({ ...VAULT_FEE_DEFAULTS, sellTax: rate }, 6), invalid);
+    assert.deepEqual(vaultFeeInput({ ...VAULT_FEE_DEFAULTS, buyTax: rate }, 5), invalid);
+    assert.deepEqual(vaultFeeInput({ ...VAULT_FEE_DEFAULTS, sellTax: rate }, 5), invalid);
   }
-});
-
-test("the same selection credits V5 previews to the creator and matches the V6 FeeAllocated seed event", () => {
-  const gross = 5_000_000n;
-  const legacy = vaultFeeInput({ ...VAULT_FEE_DEFAULTS, feeMix: mix }, 5);
-  assert.equal(legacy.kind, "ok");
-  assert.equal("weights" in legacy.value, false);
-  const config = mod.exports.vaultFeeConfig(legacy.value);
-  assert.equal(config.kind, "ok");
-  const policy = config.value;
-  const v5 = mod.exports.vaultFeeQuote(gross, policy.depositRate, policy.accumulationBps);
-  assert.deepEqual(v5, { gross, total: 100_000n, protocol: 25_000n, accumulation: 30_000n, creator: 45_000n });
-  const v6 = strategyFeeQuote(gross, policy.depositRate, sample);
-  assert.deepEqual(v6, { ...v5, creator: 7_500n, strategy: { weights: sample, avantis: 37_500n } });
-  assert.deepEqual(vaultFeeExample(200, sample, gross), v6);
-  assert.deepEqual(mod.exports.nestedVaultFees(v6, 98_000n, true),
-    { childTotal: 98_000n, combinedTotal: 198_000n, effectiveBps: 396n });
 });
 
 test("strategy allocations agree with the independent oracle for rounding, sparse mixes, rate clamps and final exits", () => {
