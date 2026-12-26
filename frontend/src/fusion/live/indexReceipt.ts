@@ -1,5 +1,5 @@
 import { err, ok } from "@fusion/catalog-contracts";
-import type { SeedBatch } from "./strategyReceipt";
+import type { SeedBatch } from "./vaultReceipt";
 import {
   Contract,
   Interface,
@@ -12,8 +12,8 @@ import {
 import { vaultFeeQuote } from "../index/feePolicy";
 import type { IndexDeployment } from "../index/types";
 import { FACTORY_INTERFACES, FEE_VAULT_ABI, INDEX_VAULT_ABI } from "../index/abi";
-import { checkStrategyFill } from "./strategyReceipt";
-import type { StrategyReview } from "./strategyReview";
+import { checkVaultFill } from "./vaultReceipt";
+import type { VaultReview } from "./vaultReview";
 import { decodeExecutionRoute } from "./executionRoutes";
 import { asAddress, hashValue, sameAddress } from "./units";
 import type { LaunchEvidence } from "./launchReceipt";
@@ -31,7 +31,7 @@ export async function checkIndexLaunchReceipt(
   account: Address,
   predictedVault: Address,
   supplied?: TransactionResponse,
-  review?: StrategyReview,
+  review?: VaultReview,
 ): Promise<Checked<LaunchEvidence>> {
   const { provider, manifest } = reader,
     { factory } = manifest.contracts;
@@ -143,15 +143,15 @@ export async function checkIndexLaunchReceipt(
     )
       return err({ code: "REGISTRATION_MISMATCH", message: "Vault launch fee policy changed." });
     // Only a launch that was saved before the plain vault had reviewed terms comes without them.
-    if (review || manifest.executionVersion === 6) {
+    if (review) {
       if (registryAbi.encodeFunctionData("createPortfolio", call.args) !== tx.data)
-        return err({ code: "CALL_MISMATCH", message: "Invalid strategy launch calldata." });
-      const fill = await checkStrategyFill(
+        return err({ code: "CALL_MISMATCH", message: "Invalid vault launch calldata." });
+      const fill = await checkVaultFill(
         { provider, manifest, receipt, seedBatch: reader.seedBatch },
         predictedVault,
         account,
         created.shares,
-        { kind: "create", limit: config.maxQuote, ...(manifest.executionVersion === 6 && { weights: call.args[1] }) },
+        { kind: "create", limit: config.maxQuote },
         review,
       );
       if (fill.kind === "error") return fill;

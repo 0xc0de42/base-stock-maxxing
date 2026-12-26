@@ -21,7 +21,7 @@ import { R_PANEL } from "../ui/tokens";
 import type { IndexClient } from "./client";
 import type { IndexQuote } from "./types";
 import { INDEX_VAULT_ABI } from "./abi";
-import { NestedVaultFeeNote, StrategyFeeDisclosure, VaultFeeBreakdown } from "./VaultFeeBreakdown";
+import { NestedVaultFeeNote, VaultFeeBreakdown } from "./VaultFeeBreakdown";
 import { feesComplete, isFeeVault } from "./vaultFees";
 import messages from "../i18n.json";
 
@@ -357,7 +357,6 @@ export function OriginalIndexDetail({
                 <div className="mt-5 space-y-3">
                   <VaultFeeBreakdown kind={quote.kind} fees={reviewedFees} />
                   <NestedVaultFeeNote quote={quote} />
-                  {reviewedFees.strategy && <StrategyFeeDisclosure />}
                 </div>
               )}
               {feesMissing && (

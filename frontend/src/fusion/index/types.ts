@@ -23,8 +23,6 @@ export interface IndexMarket {
   closed: boolean;
   block: BlockRef;
 }
-/** Basis points in the allocator's immutable settlement order. */
-export type StrategyWeights = readonly [basket: number, creator: number, avantis: number, reserved1: 0, reserved2: 0];
 export interface IndexCreateInput {
   name: string;
   symbol: string;
@@ -34,7 +32,7 @@ export interface IndexCreateInput {
   slippagePercent: string;
   picks: Array<{ address: string; weight: string }>;
   draftId?: string;
-  fees?: { depositPercent: string; withdrawalPercent: string; accumulationPercent: string; weights?: StrategyWeights };
+  fees?: { depositPercent: string; withdrawalPercent: string; accumulationPercent: string };
 }
 interface FeeAmounts {
   gross: bigint;
@@ -43,9 +41,7 @@ interface FeeAmounts {
   creator: bigint;
   accumulation: bigint;
 }
-/** V5 includes preview destinations in creator. V6 records each allocator credit separately, even when zero. */
-export type IndexFeeQuote = FeeAmounts &
-  ({ strategy?: never } | { strategy: { weights: StrategyWeights; avantis: bigint } });
+export type IndexFeeQuote = FeeAmounts;
 export interface NestedIndexFees {
   childTotal: bigint;
   combinedTotal: bigint;
@@ -72,7 +68,7 @@ export interface IndexQuote {
   rows: Array<{ token: TokenMeta; amount: bigint; route: IndexRoute }>;
   fees?: IndexFeeQuote;
   nestedFees?: NestedIndexFees;
-  settlement?: StrategySettlement;
+  settlement?: VaultSettlement;
   slippageBps?: bigint;
   predictedVault?: Address;
   fingerprint: string;
@@ -87,7 +83,7 @@ export interface ChildSettlement {
   rows: IndexQuote["rows"];
   fees: IndexFeeQuote;
 }
-export interface StrategySettlement {
+export interface VaultSettlement {
   cash: bigint;
   children: ChildSettlement[];
   ordered?: Pick<import("@fusion/catalog-contracts").NestedSimulation, "action" | "parent" | "children">;

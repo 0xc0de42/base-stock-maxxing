@@ -50,32 +50,8 @@ export function NestedVaultFeeNote({ quote }: { quote: IndexQuote }) {
   );
 }
 
-const STRATEGY_DISCLOSURE = [
-  "vaultFee.v6.weights",
-  "vaultFee.v6.treasury",
-  "vaultFee.v6.operator",
-  "vaultFee.v6.finalExit",
-] as const;
-type StrategyDisclosureKey = (typeof STRATEGY_DISCLOSURE)[number];
-
-/** Version 6 only. Separates the binding allocation from later operator actions and unverified remote positions. */
-export function StrategyFeeDisclosure({
-  t = (key) => messages.en[key],
-}: {
-  t?: (key: StrategyDisclosureKey) => string;
-}) {
-  return (
-    <div role="note" className="space-y-2 text-xs leading-5 text-[#9BA19A]">
-      {STRATEGY_DISCLOSURE.map((key) => (
-        <p key={key}>{t(key)}</p>
-      ))}
-    </div>
-  );
-}
-
 /**
  * Gross, fee and net amounts of a prepared fee vault quote. Nothing here is recomputed from form values.
- * A version 6 creator amount excludes the strategy credits, so each credit is listed, including zero ones.
  */
 export function VaultFeeBreakdown({ kind, fees }: { kind: keyof typeof LABELS; fees: VaultFeeQuote }) {
   const label = LABELS[kind];
@@ -85,9 +61,6 @@ export function VaultFeeBreakdown({ kind, fees }: { kind: keyof typeof LABELS; f
     { label: "Protocol share", value: fees.protocol, level: "share" },
     { label: "Creator", value: fees.creator, level: "share" },
     { label: "Basket accumulation", value: fees.accumulation, level: "share" },
-    ...(fees.strategy
-      ? [{ label: messages.en["vaultFee.mech.avantis.name"], value: fees.strategy.avantis, level: "share" as const }]
-      : []),
     { label: label.net, value: fees.gross - fees.total, level: "total" },
   ];
   return (

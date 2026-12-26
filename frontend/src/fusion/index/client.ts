@@ -6,7 +6,7 @@ import type { ChildSettlement } from "./types";
 import { IndexReadCache } from "./readCache";
 import { journalScope } from "../live/journal";
 import { trackedOutcome, trackedTransaction } from "../live/recovery";
-import { previewStrategyFees, strategyReview, validWeights } from "../live/strategyReview";
+import { vaultReview } from "../live/vaultReview";
 import type { QuickBuyProgress } from "../live/types";
 import { requireConstituentAtSnapshot } from "../live/constituentAvailability";
 import { isForkMetadataUri } from "./identity";
@@ -22,23 +22,8 @@ import {
   type TransactionReceipt,
   type TransactionRequest,
 } from "ethers";
-import {
-  FACTORY_INTERFACES,
-  FEE_VAULT_ABI,
-  INDEX_ERC20_ABI,
-  INDEX_FACTORY_ABI,
-  INDEX_VAULT_ABI,
-  STRATEGY_VAULT_ABI,
-} from "./abi";
-import type {
-  IndexCreateInput,
-  IndexDeployment,
-  IndexFeeQuote,
-  IndexMarket,
-  IndexQuote,
-  IndexRoute,
-  StrategyWeights,
-} from "./types";
+import { FACTORY_INTERFACES, FEE_VAULT_ABI, INDEX_ERC20_ABI, INDEX_FACTORY_ABI, INDEX_VAULT_ABI } from "./abi";
+import type { IndexCreateInput, IndexDeployment, IndexFeeQuote, IndexMarket, IndexQuote, IndexRoute } from "./types";
 import { indexedVault } from "../../../../packages/fusion-read/src/indexDeployment";
 import {
   readVaultRoute,
@@ -48,7 +33,6 @@ import {
 import { verifyVaultWiring } from "../../../../packages/fusion-read/src/vaultWiring";
 import {
   nestedVaultFees,
-  strategyFeeQuote,
   vaultFeeConfig,
   vaultFeeQuote,
   vaultGross,
@@ -58,7 +42,7 @@ import {
 import { VAULT_FIRST_PURCHASE_RAW, type VaultFeeInput } from "./vaultFees";
 import { previewBasket } from "./basketPreview";
 import { checkBasketWeights, type BasketLeg } from "./basketSizing";
-import { checkStrategyLiquidity } from "./strategyLiquidity";
+import { checkVaultLiquidity } from "./vaultLiquidity";
 import type { Address, BlockRef, ExecutionRoute, TokenMeta } from "../live/types";
 import {
   asAddress,
@@ -133,10 +117,8 @@ export function normalizePicks(
   return ok(rows.sort((a, b) => (BigInt(a.address) < BigInt(b.address) ? -1 : 1)));
 }
 /** The fees of a launch, before there is a vault to ask. */
-function launchFees(gross: bigint, policy: VaultFeePolicy, weights?: StrategyWeights): IndexFeeQuote {
-  return weights
-    ? strategyFeeQuote(gross, policy.depositRate, weights)
-    : vaultFeeQuote(gross, policy.depositRate, policy.accumulationBps);
+function launchFees(gross: bigint, policy: VaultFeePolicy): IndexFeeQuote {
+  return vaultFeeQuote(gross, policy.depositRate, policy.accumulationBps);
 }
 export function quoteFingerprint(quote: Omit<IndexQuote, "fingerprint"> | IndexQuote): string {
   const { fingerprint: _ignored, ...rest } = quote as IndexQuote;
@@ -148,7 +130,7 @@ export function creationMatches(quote: IndexQuote, selected: VaultFeeInput): boo
   if (
     quote.kind !== "create" ||
     !quote.fees ||
-    (quote.fees.strategy ? !validWeights(selected.weights) : selected.weights !== undefined) ||
+    "weights" in selected ||
     typeof selected.depositPercent !== "string" ||
     typeof selected.withdrawalPercent !== "string" ||
     typeof selected.accumulationPercent !== "string"
@@ -157,8 +139,7 @@ export function creationMatches(quote: IndexQuote, selected: VaultFeeInput): boo
   const fees = vaultFeeConfig(selected);
   if (fees.kind === "error") return false;
   const policy = fees.value;
-  const { weights } = selected;
-  const factory = FACTORY_INTERFACES[weights ? 6 : 5];
+  const factory = FACTORY_INTERFACES[5];
   try {
     const [config] = factory.decodeFunctionData("createPortfolio", quote.data);
     return (
@@ -178,9 +159,8 @@ export function creationMatches(quote: IndexQuote, selected: VaultFeeInput): boo
       config.fees.depositRate === policy.depositRate &&
       config.fees.withdrawalRate === policy.withdrawalRate &&
       config.fees.accumulationBps === policy.accumulationBps &&
-      (!weights || BigInt(weights[0]) === policy.accumulationBps) &&
-      factory.encodeFunctionData("createPortfolio", weights ? [config, weights] : [config]) === quote.data &&
-      hashValue(quote.fees) === hashValue(launchFees(quote.fees.gross, policy, weights))
+      factory.encodeFunctionData("createPortfolio", [config]) === quote.data &&
+      hashValue(quote.fees) === hashValue(launchFees(quote.fees.gross, policy))
     );
   } catch {
     // Malformed calldata cannot authorize confirmation.
@@ -266,8 +246,7 @@ export class IndexClient {
     return FACTORY_INTERFACES[this.manifest.executionVersion];
   }
   private vault(address: Address) {
-    const abi =
-      this.manifest.executionVersion === 6 ? STRATEGY_VAULT_ABI : this.feeEnabled ? FEE_VAULT_ABI : INDEX_VAULT_ABI;
+    const abi = this.feeEnabled ? FEE_VAULT_ABI : INDEX_VAULT_ABI;
     return new Contract(address, abi, this.provider);
   }
   async block(): Promise<BlockRef> {
@@ -524,19 +503,6 @@ export class IndexClient {
     const { address, shares, config, supply } = position,
       v = this.vault(address),
       at = { blockTag: block.number };
-    if (this.manifest.executionVersion === 6)
-      return previewStrategyFees(
-        this.provider,
-        this.manifest,
-        address,
-        v,
-        block.number,
-        gross,
-        deposit,
-        shares,
-        !deposit && shares === supply,
-        config,
-      );
     const fee = deposit ? await v.previewFee(gross, true, at) : await v.previewExitFee(gross, shares, at);
     const quoted: IndexFeeQuote = {
       gross,
@@ -566,7 +532,7 @@ export class IndexClient {
     // Discover shared pools before requesting even one independent cost.
     const check = async () => {
       if (proof || !this.indexed) return;
-      const checked = checkStrategyLiquidity(
+      const checked = checkVaultLiquidity(
         rows,
         positions.flatMap((p) => p.rows),
         kind,
@@ -702,9 +668,7 @@ export class IndexClient {
     )
       throw new Error("Review the fixed first purchase before launching this vault.");
     const policy = this.feeEnabled ? acceptedInput(vaultFeeConfig(input.fees)) : undefined;
-    const weights = input.fees?.weights;
-    const strategy = this.manifest.executionVersion === 6;
-    if (strategy ? !validWeights(weights) || BigInt(weights[0]) !== policy?.accumulationBps : weights !== undefined)
+    if (input.fees && "weights" in input.fees)
       throw Object.assign(new Error("The reviewed fee weights do not match this deployment."), {
         code: "INVALID_VAULT_FEES",
       });
@@ -728,7 +692,6 @@ export class IndexClient {
         budget,
         slip,
         policy,
-        ...(weights ? [weights] : []),
         ...(indexed ? [manifestHash] : []),
       ]);
     const available = policy ? vaultPrincipal(budget, policy.depositRate) : budget;
@@ -771,10 +734,7 @@ export class IndexClient {
       const call: OrderedCall | undefined =
         indexed && policy
           ? {
-              data: this.creationInterface.encodeFunctionData("createPortfolio", [
-                { ...config, fees: policy },
-                ...(weights ? [weights] : []),
-              ]),
+              data: this.creationInterface.encodeFunctionData("createPortfolio", [{ ...config, fees: policy }]),
               action: {
                 kind: "create",
                 sender: account,
@@ -787,7 +747,6 @@ export class IndexClient {
                 salt,
                 assets: config.assets,
                 amounts: config.amounts.map(String),
-                ...(weights && { weights: [...weights] }),
                 fees: {
                   depositRate: Number(policy.depositRate),
                   withdrawalRate: Number(policy.withdrawalRate),
@@ -849,7 +808,7 @@ export class IndexClient {
         estimated = result.value.principal;
         gross = result.value.spent;
       }
-      const fees = policy && launchFees(gross, policy, weights);
+      const fees = policy && launchFees(gross, policy);
       const predictedVault = asAddress(
         await new Contract(this.manifest.contracts.factory, INDEX_FACTORY_ABI, this.provider).predictVault(
           account,
@@ -1345,21 +1304,17 @@ export class IndexClient {
   }
   private verifyCall(q: IndexQuote): void {
     const deadline = q.binding.deadline;
-    const strategy = this.manifest.executionVersion === 6;
-    if (strategy !== !!q.fees?.strategy || (this.indexed && q.kind === "redeemInKind"))
+    if (this.indexed && q.kind === "redeemInKind")
       throw new Error("Fee review does not match the selected deployment.");
     if (q.kind === "create") {
       const args = this.creationInterface.decodeFunctionData("createPortfolio", q.data);
       const [config] = args;
       if (this.indexed) {
-        const weights = strategy ? strategyReview(q).weights : undefined;
         if (
           !q.intentId ||
           !q.fees ||
-          (weights && config.fees.accumulationBps !== BigInt(weights[0])) ||
-          this.creationInterface.encodeFunctionData("createPortfolio", weights ? [config, weights] : [config]) !==
-            q.data ||
-          hashValue(q.fees) !== hashValue(launchFees(q.fees.gross, config.fees, weights)) ||
+          this.creationInterface.encodeFunctionData("createPortfolio", [config]) !== q.data ||
+          hashValue(q.fees) !== hashValue(launchFees(q.fees.gross, config.fees)) ||
           q.shares !== q.estimatedUsdc * 10n ** 12n ||
           config.amounts.length !== q.rows.length
         )
@@ -1453,7 +1408,7 @@ export class IndexClient {
         call: tx,
         block: ready?.block ?? base.block,
         intentId: q.intentId,
-        ...(indexed && { terms: strategyReview(q) }),
+        ...(indexed && { terms: vaultReview(q) }),
         ...(q.predictedVault && { launch: { vault: q.predictedVault, share: q.predictedVault } }),
       },
       signer,
@@ -1485,7 +1440,7 @@ export class IndexClient {
       account: q.binding.account,
       expiresAt: Number(q.binding.deadline),
       review: q.fingerprint,
-      ...(this.indexed && { terms: strategyReview(q) }),
+      ...(this.indexed && { terms: vaultReview(q) }),
     };
     let minimumBlock = q.binding.block.number;
     if (q.spender) {
@@ -1557,7 +1512,7 @@ export class IndexClient {
       this.preparedFingerprints.get(original) !== original.fingerprint ||
       !original.settlement
     )
-      throw new Error("Expected an unmodified local strategy quote.");
+      throw new Error("Expected an unmodified local vault quote.");
     const q = structuredClone(original);
     const funded = await this.checkQuote(q, signer);
     this.verifyCall(q);

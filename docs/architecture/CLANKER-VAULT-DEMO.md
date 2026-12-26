@@ -102,7 +102,7 @@ release below if missing and verifies the archive and executable checksums.
 
 ### Fusion Curated
 
-The indexed V6 preset defaults to 96 original portfolios followed by 36
+The indexed vault preset defaults to 96 original portfolios followed by 36
 curated slots (28 standalone and eight parents). Existing user creations
 are separate. Fresh starts use the collection unless `DEMO_CURATED=0`.
 The value affects fresh creation only. To inspect or expand a running
@@ -254,7 +254,7 @@ DEMO_SERIAL_RPC=0 selects the direct node in profiles that permit it.
 The indexed preset forces queued mode.
 
 A new fork funds the 20 public demo accounts before deploying the indexed
-V6 strategy factory and its local preview. Resuming an existing V5 checkpoint preserves its V5 vaults. A fresh run issues new V6 vaults. Account 2 launches the original 96 portfolios with bundled
+`LocalClankerVaultFactory` and its local preview. A fresh run issues version 5 vaults. Account 2 launches the original 96 portfolios with bundled
 artwork using the UI client's fixed 5 USDC
 first purchase and 1% slippage. Account 3 buys shares of each for a budget
 of 1–5 USDC. This preset uses actual local mint and deposit transactions.
@@ -488,7 +488,7 @@ with a registration timestamp show a launch date, since the demo advances
 the fork clock while seeding.
 
 Open `/launch` on the selected app origin. The four steps use
-the Strategy V4 layout with a single portfolio share. Set the name, symbol
+the existing layout with a single portfolio share. Set the name, symbol
 and artwork in Identity. On the Basket step,
 search for AAPLc in Stocks or AX1 in Clanker. USOV is also available.
 Indexed search uses verified launch evidence. On the fixed deployment, the

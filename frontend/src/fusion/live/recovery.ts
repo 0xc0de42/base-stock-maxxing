@@ -290,7 +290,7 @@ export async function trackedOutcome(
     const creation = entry.step === "create";
     const indexed = !!indexedVault(manifest);
     if (creation || indexed) checkCurrent(scope);
-    if (indexed && !entry.terms) throw new Error("Missing strategy review.");
+    if (indexed && !entry.terms) throw new Error("Missing vault review.");
     const rows = await readEntries(provider, scope, indexed ? "all" : creation);
     const existing =
       rows.find((row) => row.active === active) ??

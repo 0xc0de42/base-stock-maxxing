@@ -11,7 +11,6 @@ interface ReceiptFailure {
     | "EVENT_MISSING"
     | "DELIVERY_MISMATCH"
     | "REGISTRATION_MISMATCH"
-    | "ALLOCATOR_MISMATCH"
     | "INCOMPLETE_RECEIPT";
   message: string;
 }

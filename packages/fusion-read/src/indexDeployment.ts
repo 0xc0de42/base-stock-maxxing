@@ -1,4 +1,4 @@
-import { isHexString, ZeroAddress, ZeroHash } from "ethers";
+import { isHexString, ZeroAddress } from "ethers";
 import { asAddress } from "./readAddress";
 import type { Address, ExecutionRoute } from "./types";
 import { parseExecutionRoute } from "./executionRoutes";
@@ -21,11 +21,7 @@ interface VaultHistory {
   previousIndexDeployment?: PreviousIndexDeployment;
   previousVaultDeployments?: VaultDeployment[];
 }
-export type StrategyDeployment = LocalVault & VaultHistory & IndexedPolicy & {
-  executionVersion: 6;
-  routeConfigHash: string;
-};
-export type IndexDeployment = PreviousIndexDeployment | (VaultDeployment & VaultHistory) | StrategyDeployment;
+export type IndexDeployment = PreviousIndexDeployment | (VaultDeployment & VaultHistory);
 export type IndexedVaultDeployment = Extract<IndexDeployment, IndexedPolicy>;
 /** The deployment, when it uses the indexed route policy. Its preview, nesting and ordered trades can be proven, so its
  * quotes are bound to that proof, checked again before signing and compared with their receipts. */
@@ -45,7 +41,7 @@ const address = (v: unknown): Address => {
 export function parseIndexDeployment(value: unknown): IndexDeployment {
   const v = record(value), c = record(v.contracts);
   const legacy = v.issuanceModel === "deposit" && v.executionVersion === 2;
-  const vault = v.issuanceModel === "clanker-vault" && (v.executionVersion === 5 || v.executionVersion === 6) && v.chainId === 31337;
+  const vault = v.issuanceModel === "clanker-vault" && v.executionVersion === 5 && v.chainId === 31337;
   if ((!legacy && !vault) || v.schemaVersion !== 1 ||
       (v.chainId !== 31337 && v.chainId !== 8453) || typeof v.deploymentBlock !== "number" ||
       !Number.isSafeInteger(v.deploymentBlock) || v.deploymentBlock < 0) throw new Error("Unsupported index deployment.");
@@ -56,8 +52,8 @@ export function parseIndexDeployment(value: unknown): IndexDeployment {
   })();
   const settlementToken = address(v.settlementToken);
   if (settlementToken.toLowerCase() !== "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913") throw new Error("Index funding requires canonical Base USDC.");
-  if (v.executionVersion !== 6 && v.routeConfigHash !== undefined)
-    throw new Error("Strategy routes require execution version 6.");
+  if (v.routeConfigHash !== undefined)
+    throw new Error("Unsupported vault route configuration.");
   if (v.preview !== undefined && (!vault || v.routePolicyVersion !== 1))
     throw new Error("A basket preview requires the local indexed vault factory.");
   const common = { schemaVersion: 1 as const, settlementToken, deploymentBlock: v.deploymentBlock,
@@ -99,12 +95,6 @@ export function parseIndexDeployment(value: unknown): IndexDeployment {
   const local = { ...common, chainId: 31337 as const, issuanceModel: "clanker-vault" as const,
     ...(previousIndexDeployment && { previousIndexDeployment }),
     ...(previousVaultDeployments.length && { previousVaultDeployments }) };
-  if (v.executionVersion === 6) {
-    if (v.routePolicyVersion !== 1 || !isHexString(v.routeConfigHash, 32) || v.routeConfigHash === ZeroHash)
-      throw new Error("A strategy deployment requires the indexed policy and route configuration hash.");
-    return { ...local, executionVersion: 6, routePolicyVersion: 1, preview: address(v.preview),
-      routeConfigHash: v.routeConfigHash.toLowerCase() };
-  }
   return v.routePolicyVersion === 1
     ? { ...local, executionVersion: 5, routePolicyVersion: 1, preview: address(v.preview) }
     : { ...local, executionVersion: 5 };

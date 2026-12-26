@@ -5,7 +5,7 @@ import { UnregisteredVaultAsset } from "../../../../packages/fusion-read/src/vau
 import { isRetryableConstituentError } from "../live/constituentAvailability";
 import type { Address, BlockRef } from "../live/types";
 import { errorMessage, sameAddress } from "../live/units";
-import { FEE_VAULT_FACTORY_ABI, STRATEGY_FACTORY_ABI } from "./abi";
+import { FEE_VAULT_FACTORY_ABI } from "./abi";
 import { previewBasket } from "./basketPreview";
 import type { IndexClient } from "./client";
 import { DEFAULT_VAULT_FEES, vaultPrincipal } from "./feePolicy";
@@ -21,7 +21,6 @@ export type BasketEligibility =
 type Eligibility = Exclude<BasketEligibility, { status: "checking" }>;
 type Resolved = Awaited<ReturnType<IndexClient["route"]>>;
 const factory = new Interface(FEE_VAULT_FACTORY_ABI);
-const strategyFactory = new Interface(STRATEGY_FACTORY_ABI);
 const { budget, slippageBps } = VAULT_FIRST_PURCHASE_RAW;
 const fees = DEFAULT_VAULT_FEES;
 const retry = (reason: string): Eligibility => ({ status: "error", reason });
@@ -129,14 +128,7 @@ async function probe(
       deadline: BigInt(block.timestamp) + 300n,
       fees,
     };
-    // This disposable liquidity probe never selects treasury routes on the user's behalf.
-    const creation =
-      manifest.executionVersion === 6
-        ? strategyFactory.encodeFunctionData("createPortfolio", [
-            config,
-            [fees.accumulationBps, 10_000n - fees.accumulationBps, 0, 0, 0],
-          ])
-        : factory.encodeFunctionData("createPortfolio", [config]);
+    const creation = factory.encodeFunctionData("createPortfolio", [config]);
     const result = await previewBasket(client.provider, {
       address: manifest.preview,
       factory: manifest.contracts.factory,

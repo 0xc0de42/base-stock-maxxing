@@ -1,26 +1,24 @@
-import { validWeights } from "../live/strategyReview";
 import { err, none, ok, some, type Option, type Result } from "@fusion/catalog-contracts";
 import type { CreateForm } from "../core";
 import { bpsText } from "../create/bps";
 import type { IndexClient } from "./client";
 import { DEFAULT_FEE_MIX, feeMixSplit } from "./feeMechanisms";
-import { strategyFeeQuote, vaultFeeQuote } from "./feePolicy";
-import type { IndexCreateInput, IndexQuote, StrategyWeights } from "./types";
+import { vaultFeeQuote } from "./feePolicy";
+import type { IndexCreateInput, IndexQuote } from "./types";
 
-/** Both vault versions settle entry and exit fees in USDC. */
 export const isFeeVault = (client: Pick<IndexClient, "manifest"> | undefined) =>
-  client?.manifest.executionVersion === 5 || client?.manifest.executionVersion === 6;
+  client?.manifest.executionVersion === 5;
 
 /** A trade can be signed only after its fees have been shown, and only if their parts add up to the total. */
 export function feesComplete(fees: VaultFeeQuote | undefined): fees is VaultFeeQuote {
-  if (!fees || (fees.strategy && !validWeights(fees.strategy.weights))) return false;
-  return fees.protocol + fees.creator + fees.accumulation + (fees.strategy?.avantis ?? 0n) === fees.total;
+  if (!fees) return false;
+  return fees.protocol + fees.creator + fees.accumulation === fees.total;
 }
 
 /** Includes earlier fee vault factories served by this deployment. */
 export const needsFeeReview = (client: Pick<IndexClient, "manifest"> | undefined, factory: string | undefined) => {
   const manifest = client?.manifest;
-  if (!factory || (manifest?.executionVersion !== 5 && manifest?.executionVersion !== 6)) return false;
+  if (!factory || manifest?.executionVersion !== 5) return false;
   return [manifest, ...(manifest.previousVaultDeployments ?? [])].some(
     (entry) => entry?.contracts.factory.toLowerCase() === factory.toLowerCase(),
   );
@@ -68,7 +66,7 @@ export function vaultFeeInput(form: VaultFeeForm, executionVersion = 5): Result<
 }
 
 /** Illustrates the launch settings on a round amount. Reviews always use the fees in the prepared quote. */
-export function vaultFeeExample(rateBps: number, split: number | StrategyWeights, gross: bigint): VaultFeeQuote {
+export function vaultFeeExample(rateBps: number, split: number, gross: bigint): VaultFeeQuote {
   const rate = BigInt(rateBps) * 10_000n;
-  return typeof split === "number" ? vaultFeeQuote(gross, rate, BigInt(split)) : strategyFeeQuote(gross, rate, split);
+  return vaultFeeQuote(gross, rate, BigInt(split));
 }

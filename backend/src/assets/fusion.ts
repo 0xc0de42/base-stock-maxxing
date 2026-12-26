@@ -26,8 +26,6 @@ import {
   FEE_VAULT_FACTORY_ABI,
   INDEX_FACTORY_ABI,
   INDEX_VAULT_ABI,
-  STRATEGY_FACTORY_ABI,
-  STRATEGY_VAULT_ABI,
 } from "../../../packages/fusion-read/src/indexAbi";
 import { VaultWiringError, verifyVaultWiring } from "../../../packages/fusion-read/src/vaultWiring";
 import { decodeExecutionRoute } from "../../../packages/fusion-read/src/executionRoutes";
@@ -190,7 +188,6 @@ export function rpcProvider(config: RpcSettings): JsonRpcProvider {
 const abis = {
   2: { factory: INDEX_FACTORY_ABI, vault: INDEX_VAULT_ABI },
   5: { factory: FEE_VAULT_FACTORY_ABI, vault: FEE_VAULT_ABI },
-  6: { factory: STRATEGY_FACTORY_ABI, vault: STRATEGY_VAULT_ABI },
 } satisfies Record<DepositDeployment["executionVersion"], { factory: string[]; vault: string[] }>;
 
 type MarketSnapshot = VaultSpot & { symbol: string; creator: Address; image: AssetRow["metadata"]["image"] };

@@ -10,8 +10,8 @@ import { IndexReadCache } from "../../frontend/src/fusion/index/readCache";
 import type { IndexMarket, IndexRoute, IndexQuote } from "../../frontend/src/fusion/index/types";
 import { checkIndexLaunchReceipt } from "../../frontend/src/fusion/live/indexReceipt";
 import { receiptError } from "../../frontend/src/fusion/live/receiptFailure";
-import { checkStrategyFill } from "../../frontend/src/fusion/live/strategyReceipt";
-import { strategyReview } from "../../frontend/src/fusion/live/strategyReview";
+import { checkVaultFill } from "../../frontend/src/fusion/live/vaultReceipt";
+import { vaultReview } from "../../frontend/src/fusion/live/vaultReview";
 import { asAddress, sameAddress } from "../../frontend/src/fusion/live/units";
 
 export function seedForkMetadata(blockNumber: number) {
@@ -44,7 +44,7 @@ const units = z.union([z.bigint().nonnegative(), z.string().regex(/^\d+$/).trans
 const evidence = z.object({
   account: addressSchema.transform(asAddress), vault: addressSchema.transform(asAddress),
   data: z.string().regex(/^0x[0-9a-f]+$/i),
-  strategy: z.object({
+  terms: z.object({
     kind: z.enum(["create", "deposit", "redeem"]), target: addressSchema.transform(asAddress),
     maxUsdc: units, gross: units, shares: units, childTotal: units, feesHash: hashSchema, assetsHash: hashSchema,
     quoteBlock: z.object({ number: z.int(), hash: hashSchema, timestamp: z.int() }),
@@ -54,7 +54,7 @@ const evidence = z.object({
 });
 
 export function seedEvidence(q: IndexQuote) {
-  return { account: q.binding.account, vault: q.predictedVault ?? q.to, data: q.data, strategy: strategyReview(q) };
+  return { account: q.binding.account, vault: q.predictedVault ?? q.to, data: q.data, terms: vaultReview(q) };
 }
 
 /** The operator journals the reviewed call before submitting and the hash as
@@ -144,25 +144,25 @@ export class SeedClient extends IndexClient {
 /** Used both immediately and after a crash. The journal serializes bigint as decimal. */
 export async function verifySeedReceipt(client: IndexClient, receipt: TransactionReceipt, saved: unknown, batch?: BatchEvidence) {
   const { provider, manifest } = client;
-  const { strategy, account, vault: address, data } = evidence.parse(saved);
+  const { terms, account, vault: address, data } = evidence.parse(saved);
   const [tx, quoteBlock, mined] = batch ? [batch.tx, batch.parent, batch.mined] : await Promise.all([
-    provider.getTransaction(receipt.hash), provider.getBlock(strategy.quoteBlock.number), provider.getBlock(receipt.blockNumber),
+    provider.getTransaction(receipt.hash), provider.getBlock(terms.quoteBlock.number), provider.getBlock(receipt.blockNumber),
   ]);
   if (manifest.executionVersion !== 5 || manifest.chainId !== 31337 || manifest.routePolicyVersion !== 1 ||
-      quoteBlock?.hash !== strategy.quoteBlock.hash || quoteBlock.number !== strategy.quoteBlock.number ||
+      quoteBlock?.hash !== terms.quoteBlock.hash || quoteBlock.number !== terms.quoteBlock.number ||
       mined?.hash !== receipt.blockHash || mined.number !== receipt.blockNumber ||
-      receipt.blockNumber <= strategy.quoteBlock.number || receipt.status !== 1 ||
+      receipt.blockNumber <= terms.quoteBlock.number || receipt.status !== 1 ||
       !tx?.to || tx.chainId !== 31337n || tx.value !== 0n || tx.blockHash !== receipt.blockHash ||
-      tx.hash !== receipt.hash || tx.data !== data || !sameAddress(tx.from, account) || !sameAddress(tx.to, strategy.target))
+      tx.hash !== receipt.hash || tx.data !== data || !sameAddress(tx.from, account) || !sameAddress(tx.to, terms.target))
     throw new Error("Seed transaction differs from the canonical reviewed call.");
-  if (strategy.kind === "create") {
-    const launch = await checkIndexLaunchReceipt({ provider, manifest, seedBatch: batch?.transfers ?? true }, receipt, account, address, tx, strategy);
+  if (terms.kind === "create") {
+    const launch = await checkIndexLaunchReceipt({ provider, manifest, seedBatch: batch?.transfers ?? true }, receipt, account, address, tx, terms);
     if (launch.kind === "error") throw receiptError(launch.error);
   } else {
-    if (!sameAddress(address, strategy.target)) throw new Error("Seed vault mismatch.");
-    const method = strategy.kind === "deposit" ? "depositQuote" : "redeemQuote";
+    if (!sameAddress(address, terms.target)) throw new Error("Seed vault mismatch.");
+    const method = terms.kind === "deposit" ? "depositQuote" : "redeemQuote";
     const [shares, limit] = vault.decodeFunctionData(method, data);
-    const fill = await checkStrategyFill({ manifest, provider, receipt, seedBatch: batch?.transfers ?? true }, address, account, shares, { kind: strategy.kind, limit }, strategy);
+    const fill = await checkVaultFill({ manifest, provider, receipt, seedBatch: batch?.transfers ?? true }, address, account, shares, { kind: terms.kind, limit }, terms);
     if (fill.kind === "error") throw receiptError(fill.error);
   }
 }

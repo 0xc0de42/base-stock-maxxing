@@ -116,7 +116,8 @@ export class PreviewIndexClient extends IndexClient {
       budget = acceptedInput(parseTokenAmount(input.budgetUsdc, 6)),
       slippage = acceptedInput(parseSlippage(input.slippagePercent));
     const fees = acceptedInput(vaultFeeConfig(input.fees));
-    if (input.fees?.weights !== undefined) throw new Error("The reviewed fee weights do not match this deployment.");
+    if (input.fees && "weights" in input.fees)
+      throw new Error("The reviewed fee weights do not match this deployment.");
     const gross = (budget * BPS) / (BPS + slippage),
       principal = vaultPrincipal(gross, fees.depositRate);
     const rows = await Promise.all(

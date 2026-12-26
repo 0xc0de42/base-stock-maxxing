@@ -2,7 +2,7 @@ import { err, ok, type Result } from "@fusion/catalog-contracts";
 import { hexlify, randomBytes, type AbstractProvider } from "ethers";
 import { logger } from "../../config/logger";
 import type { IndexDeployment } from "../index/types";
-import { validWeights, type StrategyReview } from "./strategyReview";
+import type { VaultReview } from "./vaultReview";
 import type { Address, BlockRef, TransactionStatus } from "./types";
 import { hashValue } from "./units";
 
@@ -22,7 +22,7 @@ export interface ReviewedStep {
   intentId?: string;
   /** The reviewed economics, which the receipt must match. Absent for an older vault, whose quote has no such proof, and
    * in records that were saved before the plain vault had them. */
-  terms?: StrategyReview;
+  terms?: VaultReview;
 }
 export type TrackingState = "unknown" | "pending" | "reorged" | TransactionStatus;
 export interface Entry extends Omit<ReviewedStep, "call"> {
@@ -87,7 +87,7 @@ export function validEntry(x: unknown): x is Entry {
     (x.intentId === undefined || (hash(x.intentId) && x.step === "create" && x.launch !== undefined)) &&
     (x.terms === undefined ||
       (record(x.terms) &&
-        (x.terms.weights === undefined || validWeights(x.terms.weights)) &&
+        x.terms.weights === undefined &&
         address(x.terms.target) &&
         typeof x.terms.maxUsdc === "bigint" &&
         (x.terms.kind === "create"
@@ -126,7 +126,6 @@ export async function journalScope({ manifest, provider }: Reader, account: Addr
     manifest.issuanceModel,
     account.toLowerCase(),
   ];
-  if (manifest.executionVersion === 6) identity.push(manifest.routeConfigHash, manifest.preview);
   return hashValue(identity);
 }
 

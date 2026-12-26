@@ -77,8 +77,6 @@ export const TRANSACTION_RECOVERY_POLL_MS = 15_000;
 export const CLOCK_TICK_MS = 1_000;
 
 // Local forks
-/** The disposable fork that runs the strategy contracts. Browser fixtures may use no other. */
-export const STRATEGY_RPC = "http://127.0.0.1:18546";
 
 // External services
 /** Base's block explorer. Callers add `/address/` or `/tx/` and the hash. */

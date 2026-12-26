@@ -27,7 +27,7 @@ function pools(route: IndexRoute): string[] {
 
 /** A successful creation preview cannot establish that independent follow-up
  * quotes are safe. Apply the same check to the full draft before approval. */
-export function checkStrategyLiquidity(
+export function checkVaultLiquidity(
   parent: readonly Leg[],
   children: readonly Leg[],
   kind: "create" | "deposit" | "redeem",

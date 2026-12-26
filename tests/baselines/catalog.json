@@ -1258,7 +1258,7 @@
     },
     {
       "file": "deployment-selection.test",
-      "name": "incomplete, downgraded and nonlocal V6 manifests never select the V5 fallback",
+      "name": "incomplete, downgraded and nonlocal indexed manifests never select the V5 fallback",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1329,13 +1329,6 @@
     {
       "file": "deployment-selection.test",
       "name": "V5 route admission checks the selected factory, instance and head before serving a cached result",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "deployment-selection.test",
-      "name": "V6 configuration and catalog retain the fork identity and resolve each earlier factory separately",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1783,13 +1776,6 @@
     },
     {
       "file": "nested-simulation.test",
-      "name": "each version proves its own fee event, and only version 6 reports an allocator amount",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "nested-simulation.test",
       "name": "incomplete, reverted and ambiguous evidence cannot authorize a quote",
       "nesting": 0,
       "skip": false,
@@ -1798,6 +1784,13 @@
     {
       "file": "nested-simulation.test",
       "name": "simulation refuses caller-supplied RPC options and oversized creation",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "nested-simulation.test",
+      "name": "the fee event must explain the whole charge",
       "nesting": 0,
       "skip": false,
       "todo": false

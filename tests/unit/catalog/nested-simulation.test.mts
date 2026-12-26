@@ -10,7 +10,6 @@ import { atBlock } from "../../../backend/src/nested/read.ts";
 import type { Rpc } from "../../../backend/src/nested/rpc.ts";
 import { createSimulator } from "../../../backend/src/nested/simulation.ts";
 import { factoryAbi, reconcileTrace, tokenAbi, usdc, vaultAbi } from "../../../backend/src/nested/trace.ts";
-import { STRATEGY_FACTORY_ABI, STRATEGY_VAULT_ABI } from "../../../packages/fusion-read/src/indexAbi.ts";
 import { backendSettings, basePin } from "../../helpers/backend-settings.mts";
 import { silentLogger } from "../../helpers/log.mts";
 
@@ -23,75 +22,59 @@ function event(name: string, args: unknown[], abi = vaultAbi, address = vault) {
   assert.ok(fragment);
   return { address, ...abi.encodeEventLog(fragment, args) };
 }
-const versions = [5, 6] as const;
-type Version = typeof versions[number];
-const strategyFactory = new Interface(STRATEGY_FACTORY_ABI), strategyVault = new Interface(STRATEGY_VAULT_ABI);
-interface Fee { isDeposit: boolean; gross: number; total: number; protocol: number; creator: number; basket: number; avantis: number }
-/** The events of one fee. Version 6 emits the plain vault's event too, with the allocator's part in the total only. */
-function charge(version: Version, { isDeposit, gross, total, protocol, creator, basket, avantis }: Fee) {
-  const plain = event("FeeCharged", [sender, isDeposit, gross, total, protocol, creator, basket]);
-  return version === 5 ? [plain] : [plain,
-    event("FeeAllocated", [sender, isDeposit, gross, total, protocol, basket, creator, avantis, 0, 0], strategyVault)];
+interface Fee { isDeposit: boolean; gross: number; total: number; protocol: number; creator: number; basket: number }
+function charge({ isDeposit, gross, total, protocol, creator, basket }: Fee) {
+  return [event("FeeCharged", [sender, isDeposit, gross, total, protocol, creator, basket])];
 }
-const exitFee: Fee = { isDeposit: false, gross: 100, total: 2, protocol: 0, creator: 1, basket: 1, avantis: 0 };
+const exitFee: Fee = { isDeposit: false, gross: 100, total: 2, protocol: 0, creator: 1, basket: 1 };
 const trade = event("Redeemed", [sender, 100, 98, [90, 0]]);
-function redemption(executionVersion: Version, logs = [...charge(executionVersion, exitFee), trade]) {
+function redemption(logs = [...charge(exitFee), trade]) {
   const body = { type: "DELEGATECALL", from: vault, to: implementation, gasUsed: "0x1", input: data, logs };
   const trace = { type: "CALL", from: sender, to: vault, input: data, gasUsed: "0x2", output: toBeHex(98, 32), calls: [body] };
-  const review = { executionVersion, action, data, target: vault, vault, implementation, executor,
+  const review = { executionVersion: 5 as const, action, data, target: vault, vault, implementation, executor,
     positions: new Map([[vault, { assets: [usdc, child], amounts: [90n, 0n], cash: 10n }]]),
     resolve: async (): Promise<never> => assert.fail("No swaps expected") };
   return { body, trace, review };
 }
 const incomplete = { kind: "error", error: { code: "INCOMPLETE" } };
-const config = { rpcUrl: "http://127.0.0.1:1", executionVersion: 5 as Version, implementation, baseBlock: 1, baseHash: blockHash };
+const config = { rpcUrl: "http://127.0.0.1:1", executionVersion: 5 as const, implementation, baseBlock: 1, baseHash: blockHash };
 
 test("a tiny redemption distinguishes retained cash, direct USDC and a skipped child", async () => {
-  for (const version of versions) {
-    const { trace, review } = redemption(version);
-    const proof = await reconcileTrace(trace, review);
-    assert.equal(proof.kind, "ok");
-    assert.equal(proof.value.parent.cash, "10");
-    assert.deepEqual(proof.value.children, []);
-    assert.deepEqual(proof.value.parent.legs, [
-      { asset: usdc, amount: "90", usdc: "90", pools: [] }, { asset: child, amount: "0", usdc: "0", pools: [] },
-    ]);
-  }
+  const { trace, review } = redemption();
+  const proof = await reconcileTrace(trace, review);
+  assert.equal(proof.kind, "ok");
+  assert.equal(proof.value.parent.cash, "10");
+  assert.deepEqual(proof.value.children, []);
+  assert.deepEqual(proof.value.parent.legs, [
+    { asset: usdc, amount: "90", usdc: "90", pools: [] }, { asset: child, amount: "0", usdc: "0", pools: [] },
+  ]);
 });
 
 test("incomplete, reverted and ambiguous evidence cannot authorize a quote", async () => {
-  for (const version of versions) {
-    const { body, trace, review } = redemption(version);
-    const fees = charge(version, exitFee);
-    for (const call of [{ ...body, logs: [trade] }, { ...body, logs: [...fees, ...fees, trade] }, { ...body, error: "revert" }]) {
-      assert.deepEqual(await reconcileTrace({ ...trace, calls: [call] }, review), incomplete);
-    }
-    assert.deepEqual(await reconcileTrace({ ...trace, error: "execution reverted" }, review),
-      { kind: "error", error: { code: "REVERTED" } });
+  const { body, trace, review } = redemption();
+  const fees = charge(exitFee);
+  for (const call of [{ ...body, logs: [trade] }, { ...body, logs: [...fees, ...fees, trade] }, { ...body, error: "revert" }]) {
+    assert.deepEqual(await reconcileTrace({ ...trace, calls: [call] }, review), incomplete);
   }
+  assert.deepEqual(await reconcileTrace({ ...trace, error: "execution reverted" }, review),
+    { kind: "error", error: { code: "REVERTED" } });
 });
 
-test("each version proves its own fee event, and only version 6 reports an allocator amount", async () => {
-  const split = { isDeposit: false, gross: 100, total: 2, protocol: 0, creator: 1, basket: 0, avantis: 1 };
-  const plain = redemption(5), strategy = redemption(6, [...charge(6, split), trade]);
-  const [plainProof, strategyProof] = [await reconcileTrace(plain.trace, plain.review),
-    await reconcileTrace(strategy.trace, strategy.review)];
+test("the fee event must explain the whole charge", async () => {
+  const plain = redemption();
+  const plainProof = await reconcileTrace(plain.trace, plain.review);
   assert.equal(plainProof.kind, "ok");
-  assert.equal(strategyProof.kind, "ok");
   const { protocol, basket, creatorFee, totalFee } = plainProof.value.parent;
   assert.deepEqual({ protocol, basket, creatorFee, totalFee }, { protocol: "0", basket: "1", creatorFee: "1", totalFee: "2" });
-  assert.ok(!("avantis" in plainProof.value.parent));
-  assert.equal(strategyProof.value.parent.avantis, "1");
-  // A part that the plain vault doesn't have leaves its total unexplained, and version 6 needs its own event.
-  assert.deepEqual(await reconcileTrace(strategy.trace, plain.review), incomplete);
-  assert.deepEqual(await reconcileTrace(plain.trace, strategy.review), incomplete);
+  const mismatch = redemption([...charge({ ...exitFee, basket: 0 }), trade]);
+  assert.deepEqual(await reconcileTrace(mismatch.trace, mismatch.review), incomplete);
 });
 
 test("simulation refuses caller-supplied RPC options and oversized creation", async () => {
   const simulate = createSimulator({ ...config, factory: vault });
   assert.deepEqual(await simulate({ ...action, stateOverrides: {} }), { kind: "error", error: { code: "INVALID_ACTION" } });
   const create = { kind: "create", sender, blockHash, deadline: "1", limit: "5000000", name: "Basket", symbol: "B",
-    metadataURI: "", salt: blockHash, assets: [child], amounts: ["1"], weights: [5000, 5000, 0, 0, 0],
+    metadataURI: "", salt: blockHash, assets: [child], amounts: ["1"],
     fees: { depositRate: 2000000, withdrawalRate: 2000000, accumulationBps: 5000 } };
   assert.ok(nestedActionSchema.safeParse(create).success);
   assert.ok(!nestedActionSchema.safeParse({ ...create, limit: "5000001" }).success);
@@ -143,8 +126,8 @@ function serve(t: TestContext, answers: Record<string, unknown>, traceOf: (call:
     return Response.json({ jsonrpc: "2.0", id: 1, result });
   });
 }
-const wiring = (factory: string, version: Version) => ({
-  [`${factory} executionversion()`]: BigInt(version), [`${factory} implementation()`]: implementation,
+const wiring = (factory: string) => ({
+  [`${factory} executionversion()`]: 5n, [`${factory} implementation()`]: implementation,
   [`${factory} settlementtoken()`]: usdc, [`${factory} executor()`]: executor,
 });
 const holdings = (factory: string) => ({
@@ -156,26 +139,24 @@ const holdings = (factory: string) => ({
 
 test("a redemption reads each contract at the pinned block and reports the proved quote", async t => {
   const factory = toBeHex(6, 20);
-  for (const version of versions) {
-    const answers: Record<string, unknown> = { ...wiring(factory, version), ...holdings(factory) };
-    serve(t, answers, () => redemption(version).trace);
-    const simulate = createSimulator({ ...config, executionVersion: version, factory });
-    const proof = await simulate(action);
-    assert.equal(proof.kind, "ok", JSON.stringify(proof));
-    const { target, funding, usdcBalance, shareBalance, allowance, parent } = proof.value;
-    assert.deepEqual({ target, funding, usdcBalance, shareBalance, allowance, net: parent.net },
-      { target: vault, funding: "shares", usdcBalance: "5", shareBalance: "100", allowance: "7", net: "98" });
+  const answers: Record<string, unknown> = { ...wiring(factory), ...holdings(factory) };
+  serve(t, answers, () => redemption().trace);
+  const simulate = createSimulator({ ...config, factory });
+  const proof = await simulate(action);
+  assert.equal(proof.kind, "ok", JSON.stringify(proof));
+  const { target, funding, usdcBalance, shareBalance, allowance, parent } = proof.value;
+  assert.deepEqual({ target, funding, usdcBalance, shareBalance, allowance, net: parent.net },
+    { target: vault, funding: "shares", usdcBalance: "5", shareBalance: "100", allowance: "7", net: "98" });
 
-    const wrongFactory = { kind: "error", error: { code: "WRONG_FACTORY" } };
-    answers[`${factory} executionversion()`] = version === 5 ? 6n : 5n;
-    assert.deepEqual(await simulate(action), wrongFactory);
-    answers[`${factory} executionversion()`] = BigInt(version);
-    answers[`${factory} isvault(${vault})`] = false;
-    assert.deepEqual(await simulate(action), wrongFactory);
-    answers[`${factory} isvault(${vault})`] = true;
-    answers[`${child} nestingdepth()`] = 1n;
-    assert.deepEqual(await simulate(action), { kind: "error", error: { code: "INVALID_ACTION" } });
-  }
+  const wrongFactory = { kind: "error", error: { code: "WRONG_FACTORY" } };
+  answers[`${factory} executionversion()`] = 4n;
+  assert.deepEqual(await simulate(action), wrongFactory);
+  answers[`${factory} executionversion()`] = 5n;
+  answers[`${factory} isvault(${vault})`] = false;
+  assert.deepEqual(await simulate(action), wrongFactory);
+  answers[`${factory} isvault(${vault})`] = true;
+  answers[`${child} nestingdepth()`] = 1n;
+  assert.deepEqual(await simulate(action), { kind: "error", error: { code: "INVALID_ACTION" } });
 });
 
 test("a launch is encoded and proved with the terms of its version, and refused with those of the other", async t => {
@@ -184,34 +165,28 @@ test("a launch is encoded and proved with the terms of its version, and refused 
     metadataURI: "", salt: blockHash, assets: [usdc], amounts: ["980000"], fees } as const;
   const weights = [5000, 5000, 0, 0, 0] as const;
   const creation = { ...terms, maxQuote: terms.limit };
-  const launches = {
-    5: { action: terms, data: factoryAbi.encodeFunctionData("createPortfolio", [creation]) },
-    6: { action: { ...terms, weights }, data: strategyFactory.encodeFunctionData("createPortfolio", [creation, weights]) },
-  };
+  const expected = factoryAbi.encodeFunctionData("createPortfolio", [creation]);
   const shares = 980000n * 10n ** 12n;
-  const fee = { isDeposit: true, gross: 1000000, total: 20000, protocol: 5000, creator: 7500, basket: 7500, avantis: 0 };
-  for (const version of versions) {
-    const { action: launch, data: expected } = launches[version];
-    const answers = { ...wiring(factory, version), [`${factory} predictvault(${sender},${blockHash})`]: vault,
-      [`${factory} isvault(${usdc})`]: false, [`${usdc} balanceof(${sender})`]: 1100000n,
-      [`${usdc} allowance(${sender},${factory})`]: 1100000n };
-    serve(t, answers, ({ to, data: sent }) => {
-      assert.deepEqual([to, sent], [factory, expected]);
-      const initialize = { from: factory, to: vault, input: "0x01", gasUsed: "0x1" };
-      const run = { ...initialize, type: "DELEGATECALL", from: vault, to: implementation,
-        logs: [...charge(version, fee), event("Deposited", [sender, shares, 1000000, [980000]])] };
-      return { type: "CALL", from: sender, to, input: sent, gasUsed: "0x2", output: toBeHex(vault, 32),
-        logs: [event("PortfolioCreated", [sender, vault, vault, shares, 1000000], factoryAbi, factory)],
-        calls: [{ ...initialize, type: "CALL", output: toBeHex(1000000, 32) + toBeHex(shares, 32).slice(2), calls: [run] }] };
-    });
-    const simulate = createSimulator({ ...config, executionVersion: version, factory });
-    const proof = await simulate(launch);
-    assert.equal(proof.kind, "ok", JSON.stringify(proof));
-    const { calldataHash, funding, parent } = proof.value;
-    assert.deepEqual({ calldataHash, funding, gross: parent.gross, net: parent.net, refund: parent.refund, basket: parent.basket },
-      { calldataHash: keccak256(expected), funding: "approved", gross: "1000000", net: "980000", refund: "100000", basket: "7500" });
-    assert.deepEqual(await simulate(launches[version === 5 ? 6 : 5].action), { kind: "error", error: { code: "INVALID_ACTION" } });
-  }
+  const fee = { isDeposit: true, gross: 1000000, total: 20000, protocol: 5000, creator: 7500, basket: 7500 };
+  const answers = { ...wiring(factory), [`${factory} predictvault(${sender},${blockHash})`]: vault,
+    [`${factory} isvault(${usdc})`]: false, [`${usdc} balanceof(${sender})`]: 1100000n,
+    [`${usdc} allowance(${sender},${factory})`]: 1100000n };
+  serve(t, answers, ({ to, data: sent }) => {
+    assert.deepEqual([to, sent], [factory, expected]);
+    const initialize = { from: factory, to: vault, input: "0x01", gasUsed: "0x1" };
+    const run = { ...initialize, type: "DELEGATECALL", from: vault, to: implementation,
+      logs: [...charge(fee), event("Deposited", [sender, shares, 1000000, [980000]])] };
+    return { type: "CALL", from: sender, to, input: sent, gasUsed: "0x2", output: toBeHex(vault, 32),
+      logs: [event("PortfolioCreated", [sender, vault, vault, shares, 1000000], factoryAbi, factory)],
+      calls: [{ ...initialize, type: "CALL", output: toBeHex(1000000, 32) + toBeHex(shares, 32).slice(2), calls: [run] }] };
+  });
+  const simulate = createSimulator({ ...config, factory });
+  const proof = await simulate(terms);
+  assert.equal(proof.kind, "ok", JSON.stringify(proof));
+  const { calldataHash, funding, parent } = proof.value;
+  assert.deepEqual({ calldataHash, funding, gross: parent.gross, net: parent.net, refund: parent.refund, basket: parent.basket },
+    { calldataHash: keccak256(expected), funding: "approved", gross: "1000000", net: "980000", refund: "100000", basket: "7500" });
+  assert.deepEqual(await simulate({ ...terms, weights }), { kind: "error", error: { code: "INVALID_ACTION" } });
 });
 
 test("the simulation endpoint serves an indexed plain vault on a local RPC and refuses other deployments", async t => {
@@ -223,7 +198,7 @@ test("the simulation endpoint serves an indexed plain vault on a local RPC and r
   t.after(() => rm(directory, { recursive: true, force: true }));
   const file = join(directory, "deployment.json");
   const pinned = { ...action, blockHash: basePin.blockHash };
-  serve(t, { ...wiring(factory, 5), ...holdings(factory) }, () => redemption(5).trace, basePin.blockHash);
+  serve(t, { ...wiring(factory), ...holdings(factory) }, () => redemption().trace, basePin.blockHash);
   async function simulate(deployment: object, endpoint: string) {
     await writeFile(file, JSON.stringify(deployment));
     const handle = createNestedHandler(backendSettings({ RPC_URL: endpoint, FUSION_DEPLOYMENT_FILE: file }), basePin, silentLogger);
@@ -236,9 +211,7 @@ test("the simulation endpoint serves an indexed plain vault on a local RPC and r
   const unavailable = { status: 503, body: { code: "UNAVAILABLE" } };
   assert.deepEqual(await simulate(manifest, "https://mainnet.base.org"), unavailable);
   assert.deepEqual(await simulate({ ...manifest, routePolicyVersion: undefined, preview: undefined }, local), unavailable);
-  // Version 6 also needs its own port or the preset.
-  const strategy = { ...manifest, executionVersion: 6, routeConfigHash: toBeHex(8, 32) };
-  assert.deepEqual(await simulate(strategy, local), unavailable);
+  assert.deepEqual(await simulate({ ...manifest, executionVersion: 4 }, local), unavailable);
 });
 
 test("a simulated approval counts only when reads under its override confirm it", async () => {
