@@ -124,6 +124,14 @@
     {
       "check": "reentrancy-balance",
       "impact": "High",
+      "in": "FusionExecutor._v3(IFusionExecutionV2.Route,address,address,uint256,uint256,address,uint256,bool,bool)",
+      "count": 4,
+      "verdict": "false-positive",
+      "reason": "The old balances are kept on purpose: after the swap the executor must hold exactly beforeIn plus the unspent budget and the recipient exactly the received amount more, or BalanceMismatch reverts the trade. After the refund the executor must be back at beforeIn. A nested call that moves either balance, or uses the approval, can only cause that revert. The input comes from msg.sender only, and the approval is this trade's budget and is reset to 0. _v3 is nonReentrant itself and shares that guard with exactInput and exactOutput."
+    },
+    {
+      "check": "reentrancy-balance",
+      "impact": "High",
       "in": "FusionFactory.createVaultWithQuote(FusionFactory.Basket,IFusionLaunchAdapter.LaunchConfig,FusionVault.RevenueConfig,uint256)",
       "count": 3,
       "verdict": "false-positive",
@@ -176,6 +184,14 @@
       "count": 2,
       "verdict": "false-positive",
       "reason": "received is not a balance: it adds up the holder's part of the recorded cash, computed in _takeRedemption before any swap, and the proceeds that each _sell has checked against the balances. The shares, collateral and cash are already taken off the books before the first sale. redeemQuote is nonReentrant, and so is every other function that writes those records."
+    },
+    {
+      "check": "reentrancy-balance",
+      "impact": "High",
+      "in": "V4Executor.unlockCallback(bytes)",
+      "count": 2,
+      "verdict": "false-positive",
+      "reason": "The old balances are kept on purpose: after manager.take the recipient must hold exactly amountOut more and the pool manager exactly amountOut less, or BalanceMismatch reverts the trade. A nested call that moves either balance can only cause that revert. The callback accepts only the pool manager with the hash that _execute has just stored, and clears the hash first, so it runs once per trade. exactInput and exactOutput, the only functions that reach _execute, are nonReentrant. The payer in the hashed data is always their msg.sender."
     },
     {
       "check": "reentrancy-eth",
