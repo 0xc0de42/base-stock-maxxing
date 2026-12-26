@@ -1528,6 +1528,20 @@
     },
     {
       "file": "live-index.test",
+      "name": "a launch stops when its simulation returns another vault or the chain moves before the signature",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index.test",
+      "name": "a purchase stops at every refusal between its review and the wallet's prompt",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index.test",
       "name": "a quote that no longer belongs to the wallet or the chain never reaches the wallet",
       "nesting": 0,
       "skip": false,
@@ -1550,6 +1564,13 @@
     {
       "file": "live-index.test",
       "name": "a strategy quote is refused when its deployment changed or the chain moved on",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index.test",
+      "name": "a withdrawal of basket assets stops when the vault would now return less",
       "nesting": 0,
       "skip": false,
       "todo": false

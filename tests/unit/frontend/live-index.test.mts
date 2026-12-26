@@ -348,6 +348,157 @@ test("wallet change while approval is mined blocks the portfolio transaction", a
   assert.equal(approvalCalls, 1);
   assert.equal(portfolioCalls, 0);
 });
+test("a purchase stops at every refusal between its review and the wallet's prompt", async () => {
+  const token = new Interface([...INDEX_ERC20_ABI, "event Approval(address indexed owner,address indexed spender,uint256 amount)"]);
+  const vault = new Interface(INDEX_VAULT_ABI);
+  const hash = "0x" + "01".repeat(32), moved = { ...block, number: 13, hash: keccak256("0x13") };
+  interface Situation {
+    /** What the wallet reads as the allowance, one value per read. The last one repeats. */
+    allowance: bigint[];
+    /** What the app reads as the allowance after the approval. */
+    granted?: bigint;
+    approves?: boolean;
+    mined?: number;
+    latest?: number;
+    /** The heads that the quote check answers with, instead of a real check. The last one repeats. */
+    checked?: Array<typeof block>;
+  }
+  async function buy({ allowance, granted = 100n, approves = true, mined = block.number, latest = block.number, checked }: Situation) {
+    const next = <T,>(values: T[]) => (values.length > 1 ? values.shift()! : values[0]);
+    const sent: string[] = [];
+    let simulations = 0;
+    const provider = testDouble<JsonRpcProvider>({
+      getTransactionCount: async () => 3,
+      getNetwork: async () => ({ chainId: 31337n }),
+      getBlock: async (tag: BlockTag) =>
+        checked?.find((head) => head.number === tag) ?? { ...block, number: typeof tag === "number" ? tag : latest },
+      estimateGas: async () => 100n,
+      getTransaction: async () => ({
+        hash, chainId: 31337n, from: A, to: USDC, blockNumber: mined, blockHash: block.hash,
+        data: token.encodeFunctionData("approve", [B, 100n]), value: 0n, nonce: 3,
+      }),
+      call: async (tx: { to: string; data: string }) => {
+        if (tx.to === USDC) return token.encodeFunctionResult("allowance", [granted]);
+        simulations++;
+        return "0x";
+      },
+    });
+    const signer = testDouble<Signer>({
+      provider, getAddress: async () => A,
+      call: async (tx: { data: string }) => {
+        const name = token.parseTransaction(tx)!.name;
+        return token.encodeFunctionResult(name, [name === "approve" ? approves : name === "balanceOf" ? 100n : next(allowance)]);
+      },
+      sendTransaction: async (tx: { to: string; data: string }) => {
+        sent.push((tx.to === USDC ? token : vault).parseTransaction(tx)!.name);
+        if (tx.to !== USDC) throw new Error("offline");
+        const receipt = { hash, status: 1, blockNumber: mined, blockHash: block.hash, from: A, to: USDC,
+          logs: [{ address: USDC, ...token.encodeEventLog("Approval", [A, B, 100n]) }] };
+        return { hash, nonce: 3, wait: async () => receipt };
+      },
+    });
+    const client = new IndexClient(manifest, provider);
+    client.validate = async () => {};
+    if (checked) client.checkQuote = async () => ({ kind: "ok", value: next(checked) });
+    const q = quote();
+    q.data = vault.encodeFunctionData("depositQuote", [q.shares, q.maxUsdc, q.binding.deadline]);
+    q.fingerprint = quoteFingerprint(q);
+    const message = await client.execute(q, signer).then(() => "accepted", loaded.exports.errorMessage);
+    return { message, sent, simulations };
+  }
+  const offline = "Wallet submission outcome unknown. Check wallet activity before retrying. offline";
+  assert.deepEqual(await buy({ allowance: [100n] }), { message: offline, sent: ["depositQuote"], simulations: 1 });
+  assert.deepEqual(await buy({ allowance: [0n, 0n, 100n] }), { message: offline, sent: ["approve", "depositQuote"], simulations: 1 });
+
+  const changed = "Quote changed. Prepare it again.", unapproved = "Approval did not establish the reviewed allowance.";
+  const refused: Array<[string, Situation, { message: string; sent: string[]; simulations: number }]> = [
+    ["the token refuses the approval", { allowance: [0n], approves: false },
+      { message: "USDC approval simulation failed.", sent: [], simulations: 0 }],
+    ["an allowance appeared before the approval", { allowance: [0n, 100n] },
+      { message: changed, sent: [], simulations: 0 }],
+    ["the approval's block is not visible yet", { allowance: [0n], mined: 13 },
+      { message: "Waiting for a canonical approval block. Refresh the review shortly.", sent: ["approve"], simulations: 0 }],
+    ["the approval granted too little", { allowance: [0n], granted: 99n },
+      { message: unapproved, sent: ["approve"], simulations: 0 }],
+    ["the next quote check is behind the approval", { allowance: [0n], mined: 13, latest: 13, checked: [block] },
+      { message: "The RPC is behind the confirmed approval.", sent: ["approve"], simulations: 0 }],
+    ["the allowance is gone at a new head", { allowance: [100n, 99n], checked: [block, moved] },
+      { message: unapproved, sent: [], simulations: 0 }],
+    ["the allowance is gone right before the signature", { allowance: [100n, 99n] },
+      { message: unapproved, sent: [], simulations: 1 }],
+  ];
+  for (const [reason, situation, expected] of refused) assert.deepEqual(await buy(situation), expected, reason);
+});
+test("a withdrawal of basket assets stops when the vault would now return less", async () => {
+  const vault = new Interface(INDEX_VAULT_ABI);
+  let amounts = [100n], sends = 0;
+  const provider = testDouble<JsonRpcProvider>({
+    getTransactionCount: async () => 3,
+    getNetwork: async () => ({ chainId: 31337n }),
+    getBlock: async (tag: BlockTag) => ({ ...block, number: typeof tag === "number" ? tag : block.number }),
+    estimateGas: async () => 100n,
+    call: async (tx: { data: string }) =>
+      vault.parseTransaction(tx)!.name === "previewRedeem" ? vault.encodeFunctionResult("previewRedeem", [amounts]) : "0x",
+  });
+  const signer = testDouble<Signer>({
+    provider, getAddress: async () => A,
+    sendTransaction: async () => { sends++; throw new Error("offline"); },
+  });
+  const client = new IndexClient(manifest, provider);
+  client.validate = async () => {};
+  const { spender: _none, ...reviewed } = quote();
+  const q: IndexQuote = { ...reviewed, kind: "redeemInKind", maxUsdc: 0n,
+    rows: [{ token: { address: USDC, name: "USD Coin", symbol: "USDC", decimals: 6 }, amount: 100n, route: { kind: "v4", pools: [] } }],
+    data: vault.encodeFunctionData("redeemInKind", [reviewed.shares, reviewed.binding.deadline]) };
+  q.fingerprint = quoteFingerprint(q);
+  for (const fewer of [[99n], []]) {
+    amounts = fewer;
+    await assert.rejects(client.execute(q, signer), { message: "Redemption amounts changed. Review the basket again." });
+  }
+  assert.equal(sends, 0);
+  amounts = [100n];
+  await assert.rejects(client.execute(q, signer), /outcome unknown/);
+  assert.equal(sends, 1);
+});
+test("a launch stops when its simulation returns another vault or the chain moves before the signature", async () => {
+  const factory = new Interface(INDEX_FACTORY_ABI), token = new Interface(INDEX_ERC20_ABI);
+  const next = { ...block, number: 13, hash: keccak256("0x13") };
+  let head = block, vault = B, moves = false, sends = 0;
+  const provider = testDouble<JsonRpcProvider>({
+    getNetwork: async () => ({ chainId: 31337n }),
+    getTransactionCount: async () => 0,
+    getBlock: async (tag: BlockTag) => (tag === "latest" || tag === next.number ? head : { ...block, number: Number(tag) }),
+    estimateGas: async () => {
+      if (moves) head = next;
+      return 100n;
+    },
+    call: async (tx: { data: string }) => {
+      const name = factory.parseTransaction(tx)!.name;
+      return factory.encodeFunctionResult(name, [name === "createPortfolio" ? vault : B]);
+    },
+  });
+  const client = new IndexClient(manifest, provider);
+  client.validate = async () => {};
+  client.token = async address => ({ address, name: "USD Coin", symbol: "USDC", decimals: 6 });
+  const quoted = await client.prepareCreate(A, {
+    name: "Basket", symbol: "B", description: "", budgetUsdc: "5", slippagePercent: "1", picks: [{ address: USDC, weight: "100" }],
+  });
+  const signer = testDouble<Signer>({
+    provider, getAddress: async () => A,
+    call: async (tx: { data: string }) => token.encodeFunctionResult(token.parseTransaction(tx)!.name, [quoted.maxUsdc]),
+    sendTransaction: async () => { sends++; throw new Error("offline"); },
+  });
+  vault = A;
+  await assert.rejects(client.execute(quoted, signer), { message: "Index creation simulation returned a different vault." });
+  vault = B;
+  moves = true;
+  await assert.rejects(client.execute(quoted, signer), { message: "Quote changed. Prepare it again." });
+  assert.equal(sends, 0);
+  moves = false;
+  head = block;
+  await assert.rejects(client.execute(quoted, signer), /outcome unknown/);
+  assert.equal(sends, 1);
+});
 test("quote check rejects expired, changed chain, signer and fork bindings", async () => {
   let current = { ...block };
   const provider = { getBlock: async () => current };

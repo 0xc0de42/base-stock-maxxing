@@ -5,7 +5,7 @@ import type { Address, BlockRef } from "../../frontend/src/fusion/live/types";
 import { z } from "zod";
 import { addressSchema, hashSchema, err, ok, type Result } from "@fusion/catalog-contracts";
 import { INDEX_ERC20_ABI, STRATEGY_VAULT_ABI } from "../../packages/fusion-read/src/indexAbi";
-import { IndexClient } from "../../frontend/src/fusion/index/client";
+import { acceptedInput, IndexClient } from "../../frontend/src/fusion/index/client";
 import { IndexReadCache } from "../../frontend/src/fusion/index/readCache";
 import type { IndexMarket, IndexRoute, IndexQuote } from "../../frontend/src/fusion/index/types";
 import { checkIndexLaunchReceipt } from "../../frontend/src/fusion/live/indexReceipt";
@@ -138,7 +138,7 @@ export class SeedClient extends IndexClient {
       throw new Error("Expected the local fork signer.");
     const [nonce, pending] = await Promise.all([signer.getNonce(), signer.getNonce("pending")]);
     if (nonce !== pending) throw new Error("Pending seed transaction requires reconciliation.");
-    return this.prepareFundedForkCall(q, signer);
+    return acceptedInput(await this.prepareFundedForkCall(q, signer));
   }
 }
 

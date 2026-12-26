@@ -139,13 +139,30 @@ interface ReviewFailure extends InputFailure<
   | "AMOUNTS_CHANGED"
   | "QUOTE_CHANGED"
   | "VAULT_CHANGED"
+  | "APPROVAL_REFUSED"
+  | "APPROVAL_UNCONFIRMED"
+  | "BEHIND_APPROVAL"
+  | "ALLOWANCE_TOO_LOW"
+  | "LOCAL_QUOTE_REQUIRED"
+  | "FORK_CHANGED"
 > {
   /** What ethers threw, for `UNREADABLE_CALL`. */
   cause?: unknown;
 }
 type Reviewed<T = void> = Result<T, ReviewFailure>;
+/** The outcome of a step between the review and the wallet's prompt. */
+type Submittable<T = void> = Result<T, QuoteFailure | ReviewFailure>;
+interface ReadyCall {
+  block: BlockRef;
+  gasLimit: bigint;
+  /** The last check before the wallet is asked to sign. Nothing may be signed after a refusal. */
+  beforeSign(): Promise<Submittable>;
+}
 function refuseReview(code: ReviewFailure["code"], message: string): Reviewed<never> {
   return err({ code, message });
+}
+function refuseAllowance(): Reviewed<never> {
+  return refuseReview("ALLOWANCE_TOO_LOW", "Approval did not establish the reviewed allowance.");
 }
 function decodeCall(
   abi: Interface,
@@ -1557,9 +1574,15 @@ export class IndexClient {
       review: q.fingerprint,
     };
     const tx = { from: q.binding.account, to: q.to, data: q.data, value: 0n };
-    const prepare = () => {
-      if (strategy && q.fingerprint !== preparedFingerprint) throw new Error("Quote changed. Prepare it again.");
-      return this.prepareSubmission(q, signer, progress, current, observe);
+    // `trackedOutcome` signs unless these two callbacks reject, so a refusal has to reject here.
+    const prepare = async () => {
+      const edited = strategy && q.fingerprint !== preparedFingerprint;
+      const { block, gasLimit, beforeSign } = acceptedInput(
+        edited
+          ? refuseReview("QUOTE_CHANGED", "Quote changed. Prepare it again.")
+          : await this.prepareSubmission(q, signer, progress, current, observe),
+      );
+      return { block, gasLimit, beforeSign: async () => acceptedInput(await beforeSign()) };
     };
     // Recover launches and V6 trades first, even if the allowance was spent or the review expired.
     const ready = q.kind === "create" || strategy ? undefined : await prepare();
@@ -1590,27 +1613,46 @@ export class IndexClient {
     return outcome;
   }
 
+  /** Repeats the checks right before a prompt. A launch or a strategy trade also needs the same head as before.
+   * The answer is whether the allowance already covers the reviewed maximum. */
+  private async checkAgain(q: IndexQuote, signer: Signer, checked: BlockRef): Promise<Submittable<boolean>> {
+    const head = await this.checkQuote(q, signer);
+    if (head.kind === "error") return head;
+    if ((q.kind === "create" || this.manifest.executionVersion === 6) && head.value.hash !== checked.hash)
+      return refuseReview("QUOTE_CHANGED", "Quote changed. Prepare it again.");
+    return this.checkFunding(q, signer, head.value);
+  }
+
+  /** Every check of the quote, the approval if one is needed, and the simulation. A failed read, a refused or failed
+   * approval transaction and a changed session still reject with their own error. */
   private async prepareSubmission(
     q: IndexQuote,
     signer: Signer,
     progress: (message: string) => void,
     current: (scope?: string) => void,
     observe: (p: QuickBuyProgress) => void,
-  ) {
-    const reviewed = acceptedInput(await this.checkQuote(q, signer));
-    acceptedInput(this.verifyCall(q));
-    acceptedInput(await this.checkEconomics(q, reviewed));
-    const strategy = this.manifest.executionVersion === 6;
+  ): Promise<Submittable<ReadyCall>> {
+    const checked = await this.checkQuote(q, signer);
+    if (checked.kind === "error") return checked;
+    const reviewed = checked.value;
+    const verified = this.verifyCall(q);
+    if (verified.kind === "error") return verified;
+    const economics = await this.checkEconomics(q, reviewed);
+    if (economics.kind === "error") return economics;
+    const strategy = this.manifest.executionVersion === 6 ? strategyReview(q) : undefined;
+    if (strategy?.kind === "error") return strategy;
     const base = {
       account: q.binding.account,
       expiresAt: Number(q.binding.deadline),
       review: q.fingerprint,
-      ...(strategy && { strategy: acceptedInput(strategyReview(q)) }),
+      ...(strategy && { strategy: strategy.value }),
     };
     let minimumBlock = q.binding.block.number;
     if (q.spender) {
       const token = new Contract(this.manifest.settlementToken, INDEX_ERC20_ABI, signer);
-      if (!acceptedInput(await this.checkFunding(q, signer, reviewed))) {
+      const covered = await this.checkFunding(q, signer, reviewed);
+      if (covered.kind === "error") return covered;
+      if (!covered.value) {
         current();
         progress("Approve the USDC limit in your wallet.");
         observe({ kind: "approval", stage: "approving" });
@@ -1620,7 +1662,7 @@ export class IndexClient {
           data: token.interface.encodeFunctionData("approve", [q.spender, q.maxUsdc]),
         };
         if (!(await token.approve.staticCall(q.spender, q.maxUsdc, { from: base.account })))
-          throw new Error("USDC approval simulation failed.");
+          return refuseReview("APPROVAL_REFUSED", "USDC approval simulation failed.");
         const approval = await trackedTransaction(
           this,
           { ...base, block: reviewed, step: "approval", call },
@@ -1632,12 +1674,13 @@ export class IndexClient {
           current,
           undefined,
           async () => {
-            const head = acceptedInput(await this.checkQuote(q, signer));
-            if (
-              ((q.kind === "create" || strategy) && head.hash !== reviewed.hash) ||
-              acceptedInput(await this.checkFunding(q, signer, head))
-            )
-              throw new Error("Quote changed. Prepare it again.");
+            const again = await this.checkAgain(q, signer, reviewed);
+            // An allowance that appeared since the review means this approval is no longer the reviewed step.
+            acceptedInput(
+              again.kind === "ok" && again.value
+                ? refuseReview("QUOTE_CHANGED", "Quote changed. Prepare it again.")
+                : again,
+            );
           },
         );
         const receipt = trackedValue(approval);
@@ -1645,55 +1688,71 @@ export class IndexClient {
         minimumBlock = receipt.blockNumber;
         const block = await this.block();
         if (block.number < minimumBlock || (await this.provider.getBlock(minimumBlock))?.hash !== receipt.blockHash)
-          throw new Error("Waiting for a canonical approval block. Refresh the review shortly.");
+          return refuseReview(
+            "APPROVAL_UNCONFIRMED",
+            "Waiting for a canonical approval block. Refresh the review shortly.",
+          );
         const allowance = await new Contract(call.to, INDEX_ERC20_ABI, this.provider).allowance(
           base.account,
           q.spender,
           { blockTag: block.number },
         );
-        if (allowance < q.maxUsdc) throw new Error("Approval did not establish the reviewed allowance.");
+        if (allowance < q.maxUsdc) return refuseAllowance();
         await this.unchanged(block);
         observe({ kind: "approval", stage: "success", hash: receipt.hash, transactionStatus: "confirmed" });
       }
     }
     current();
-    const funded = acceptedInput(await this.checkQuote(q, signer));
+    const rechecked = await this.checkQuote(q, signer);
+    if (rechecked.kind === "error") return rechecked;
+    const funded = rechecked.value;
     progress("Checking your transaction…");
-    const tx = { from: q.binding.account, to: q.to, data: q.data, value: 0n };
-    if (funded.number < minimumBlock) throw new Error("The RPC is behind the confirmed approval.");
+    if (funded.number < minimumBlock)
+      return refuseReview("BEHIND_APPROVAL", "The RPC is behind the confirmed approval.");
     if (funded.hash !== reviewed.hash) {
-      if (!acceptedInput(await this.checkFunding(q, signer, funded)))
-        throw new Error("Approval did not establish the reviewed allowance.");
-      acceptedInput(await this.checkEconomics(q, funded));
+      const covered = await this.checkFunding(q, signer, funded);
+      if (covered.kind === "error") return covered;
+      if (!covered.value) return refuseAllowance();
+      const repriced = await this.checkEconomics(q, funded);
+      if (repriced.kind === "error") return repriced;
     }
     return this.simulateSubmission(q, signer, funded, progress, current, observe);
   }
 
   /** The caller already approved the cap. Only the exact validated V6 quote at
    * the unchanged fork head may reuse its original economic simulation. */
-  protected async prepareFundedForkCall(original: IndexQuote, signer: Signer) {
+  protected async prepareFundedForkCall(
+    original: IndexQuote,
+    signer: Signer,
+  ): Promise<Submittable<{ from: Address; to: Address; data: string; value: bigint; gasLimit: bigint }>> {
     if (
       this.manifest.chainId !== ANVIL_CHAIN_ID ||
       this.manifest.executionVersion !== 6 ||
       this.strategyFingerprints.get(original) !== original.fingerprint ||
       !original.settlement
     )
-      throw new Error("Expected an unmodified local strategy quote.");
+      return refuseReview("LOCAL_QUOTE_REQUIRED", "Expected an unmodified local strategy quote.");
     const q = structuredClone(original);
-    const funded = acceptedInput(await this.checkQuote(q, signer));
-    acceptedInput(this.verifyCall(q));
-    if (funded.hash !== q.binding.block.hash || !acceptedInput(await this.checkFunding(q, signer, funded)))
-      throw new Error("Fork head or allowance changed before submission.");
+    const funded = await this.checkQuote(q, signer);
+    if (funded.kind === "error") return funded;
+    const verified = this.verifyCall(q);
+    if (verified.kind === "error") return verified;
+    const sameHead = funded.value.hash === q.binding.block.hash;
+    const covered = sameHead ? await this.checkFunding(q, signer, funded.value) : ok(false);
+    if (covered.kind === "error") return covered;
+    if (!covered.value) return refuseReview("FORK_CHANGED", "Fork head or allowance changed before submission.");
     const ready = await this.simulateSubmission(
       q,
       signer,
-      funded,
+      funded.value,
       () => {},
       () => {},
       () => {},
     );
-    await ready.beforeSign();
-    return { from: q.binding.account, to: q.to, data: q.data, value: 0n, gasLimit: ready.gasLimit };
+    if (ready.kind === "error") return ready;
+    const signable = await ready.value.beforeSign();
+    if (signable.kind === "error") return signable;
+    return ok({ from: q.binding.account, to: q.to, data: q.data, value: 0n, gasLimit: ready.value.gasLimit });
   }
 
   private async simulateSubmission(
@@ -1703,7 +1762,7 @@ export class IndexClient {
     progress: (message: string) => void,
     current: () => void,
     observe: (p: QuickBuyProgress) => void,
-  ) {
+  ): Promise<Submittable<ReadyCall>> {
     const strategy = this.manifest.executionVersion === 6;
     const tx = { from: q.binding.account, to: q.to, data: q.data, value: 0n };
     if (q.kind === "redeemInKind") {
@@ -1711,7 +1770,7 @@ export class IndexClient {
         blockTag: funded.number,
       });
       if (q.rows.length !== amounts.length || q.rows.some((row, i) => row.amount > amounts[i]))
-        throw new Error("Redemption amounts changed. Review the basket again.");
+        return refuseReview("AMOUNTS_CHANGED", "Redemption amounts changed. Review the basket again.");
     }
     const simulation = await this.callAt(tx, funded);
     if (
@@ -1719,14 +1778,17 @@ export class IndexClient {
       (!q.predictedVault ||
         !sameAddress(this.creationInterface.decodeFunctionResult("createPortfolio", simulation)[0], q.predictedVault))
     )
-      throw new Error("Index creation simulation returned a different vault.");
+      return refuseReview("VAULT_CHANGED", "Index creation simulation returned a different vault.");
     if (
       strategy &&
       q.kind !== "create" &&
       vaultInterface.decodeFunctionResult(q.kind === "deposit" ? "depositQuote" : "redeemQuote", simulation)[0] !==
         q.estimatedUsdc
     )
-      throw new Error("The simulated trade differs from the reviewed amount. Prepare the quote again.");
+      return refuseReview(
+        "AMOUNTS_CHANGED",
+        "The simulated trade differs from the reviewed amount. Prepare the quote again.",
+      );
     await this.unchanged(funded);
     const gas = await this.provider.estimateGas(tx);
     current();
@@ -1736,13 +1798,11 @@ export class IndexClient {
         : "Confirm the portfolio transaction in your wallet.",
     );
     observe({ kind: "swap", stage: "writing" });
-    const beforeSign = async () => {
-      const head = acceptedInput(await this.checkQuote(q, signer));
-      if ((q.kind === "create" || strategy) && head.hash !== funded.hash)
-        throw new Error("Quote changed. Prepare it again.");
-      if (!acceptedInput(await this.checkFunding(q, signer, head)))
-        throw new Error("Approval did not establish the reviewed allowance.");
+    const beforeSign = async (): Promise<Submittable> => {
+      const covered = await this.checkAgain(q, signer, funded);
+      if (covered.kind === "error") return covered;
+      return covered.value ? ok(undefined) : refuseAllowance();
     };
-    return { block: funded, gasLimit: (gas * 120n) / 100n, beforeSign };
+    return ok({ block: funded, gasLimit: (gas * 120n) / 100n, beforeSign });
   }
 }

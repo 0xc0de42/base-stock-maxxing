@@ -527,6 +527,7 @@ test("V6 buys, partial sales and final exits check previewAllocation at the quot
       case "previewRedeem": return result([4_900_000n]);
       case "previewDeposit": return result([basket]);
       case "previewCash": return result(0n);
+      case "redeemQuote": return result(4_801_999n);
       case "fees": return abi.encodeFunctionResult(call.name, [2_000_000n, 2_000_000n, 4000n]);
       case "previewAllocation": {
         const [gross, deposit, shares] = call.args;
@@ -550,6 +551,9 @@ test("V6 buys, partial sales and final exits check previewAllocation at the quot
   assert.equal(close.fees?.creator, 36_750n);
   assert.equal(close.fees?.accumulation, 0n);
   assert.deepEqual(close.fees?.strategy, sale.fees?.strategy);
+  // One unit less than the review promised is not the trade that was reviewed.
+  await assert.rejects(client.execute(sale, untouchedSigner(client.provider)),
+    { message: "The simulated trade differs from the reviewed amount. Prepare the quote again." });
   // The same price for one more raw unit is not the basket that was reviewed.
   client.cost = async () => 4_802_000n;
   basket = 4_802_001n;
@@ -907,9 +911,14 @@ test("funded review returns the simulated call and gas bound without sending a t
   seed.cost = client.cost;
   seed.token = client.token;
   const q = await seed.prepareCreate(account, draft);
+  const token = new Interface(INDEX_ERC20_ABI);
+  let allowances = [5_000_000n], simulated = q.predictedVault;
   const signer = testDouble<JsonRpcSigner>({
     provider: seed.provider, getNonce: async () => 2, getAddress: async () => account,
-    call: async () => toBeHex(5_000_000, 32),
+    call: async (tx: { data: string }) => {
+      const spends = token.parseTransaction(tx)?.name === "allowance";
+      return toBeHex((spends && allowances.length > 1 ? allowances.shift() : spends ? allowances[0] : 5_000_000n) ?? 0n, 32);
+    },
     sendUncheckedTransaction: () => assert.fail("Review must not send a transaction"),
   });
   seed.provider.call = async () => assert.fail("The final simulation must run as the block that will mine it");
@@ -918,10 +927,18 @@ test("funded review returns the simulated call and gas bound without sending a t
     assert.equal(method, "eth_call");
     assert.deepEqual(params, [{ to: factory, data: q.data }, toQuantity(block.number), {},
       { number: toQuantity(block.number + 1), time: toQuantity(block.timestamp) }]);
-    return v6Factory.encodeFunctionResult("createPortfolio", [q.predictedVault]);
+    return v6Factory.encodeFunctionResult("createPortfolio", [simulated]);
   };
   seed.provider.estimateGas = async () => 500_000n;
   assert.deepEqual(await seed.reviewSeed(q, signer), {
     from: account, to: factory, data: q.data, gasLimit: 600_000n, value: 0n,
   });
+  // A refusal must not hand the operator a call to sign.
+  allowances = [4_999_999n];
+  await assert.rejects(seed.reviewSeed(q, signer), { message: "Fork head or allowance changed before submission." });
+  allowances = [5_000_000n, 4_999_999n];
+  await assert.rejects(seed.reviewSeed(q, signer), { message: "Approval did not establish the reviewed allowance." });
+  allowances = [5_000_000n];
+  simulated = account;
+  await assert.rejects(seed.reviewSeed(q, signer), { message: "Index creation simulation returned a different vault." });
 });
