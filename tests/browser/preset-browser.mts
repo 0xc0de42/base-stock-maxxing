@@ -6,7 +6,7 @@ import { AbiCoder, JsonRpcProvider, ZeroHash, getAddress, keccak256 } from "ethe
 import { routeRequestSchema, routeStatusSchema } from "@fusion/catalog-contracts";
 import { localV4Markets } from "../../packages/catalog-domain/src/local-clanker-markets.js";
 import { ROUTE_TUPLE } from "../../packages/fusion-read/src/indexAbi.js";
-import { save } from "../helpers/preset-evidence.mts";
+import { prunedRegistration, save } from "../helpers/preset-evidence.mts";
 import { addressValue } from "../helpers/assert-values.cts";
 import { capture } from "../helpers/launch-pair.mts";
 import { pendingExit } from "../helpers/preset-exit.mts";
@@ -63,11 +63,21 @@ async function registration(fork: PresetFork) {
   assert.equal(issuer, event.issuer);
   const digest = keccak256(AbiCoder.defaultAbiCoder().encode([ROUTE_TUPLE], [route]));
   assert.equal(event.digest, digest);
-  assert.equal(await executor.routeDigest(token, { blockTag: log.blockNumber }), digest);
+  const emitted = receipt.logs.find(item => item.index === log.index);
+  assert(emitted && emitted.address === manifest.contracts.executor && emitted.data === log.data);
+  assert.deepEqual(emitted.topics, log.topics);
+  let historicalState = "verified";
+  try {
+    assert.equal(await executor.routeDigest(token, { blockTag: log.blockNumber }), digest);
+  } catch (error) {
+    if (before === ZeroHash || !prunedRegistration(error, log.blockNumber, fork.identity.start.number, head.number)) throw error;
+    // Pre-existing immutable routes still need the receipt, calldata, opening digest and current digest.
+    historicalState = "pruned";
+  }
   assert.equal(await executor.routeDigest(token, { blockTag: head.number }), digest);
   if (before === ZeroHash) assert(log.blockNumber > fork.identity.start.number);
   else assert.equal(digest, before);
-  save(directory + "/route.json", { token, issuer, digest, before, route, transaction: tx.hash });
+  save(directory + "/route.json", { token, issuer, digest, before, route, historicalState, transaction: tx.hash });
 }
 
 async function browse(page: Page) {

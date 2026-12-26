@@ -20,3 +20,17 @@ export async function instanceId(provider: JsonRpcProvider): Promise<Option<stri
   const found = z.object({ instanceId: hash, chainId: z.literal(31337) }).safeParse(metadata);
   return found.success ? some(found.data.instanceId) : none();
 }
+
+const missingAnvilState = z.object({
+  code: z.literal("CALL_EXCEPTION"), action: z.literal("call"), data: z.null(), reason: z.null(),
+  info: z.object({ error: z.object({ code: z.literal(-32602), message: z.string() }) }),
+});
+
+/** Anvil retains canonical receipts longer than historical eth_call state. Only the exact
+ * out-of-range response for a registration predating this run qualifies. */
+export function prunedRegistration(error: unknown, registered: number, start: number, head: number): boolean {
+  if (registered >= start || start > head) return false;
+  const parsed = missingAnvilState.safeParse(error);
+  return parsed.success && parsed.data.info.error.message ===
+    `BlockOutOfRangeError: block height is ${head} but requested was ${registered}`;
+}

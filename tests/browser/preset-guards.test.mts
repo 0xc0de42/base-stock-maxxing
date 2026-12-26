@@ -11,6 +11,7 @@ import { origin, checkConfig, endpoint as presetEndpoint } from "../helpers/pres
 import { FEE_VAULT_FACTORY_ABI } from "../../packages/fusion-read/src/indexAbi.js";
 import { feeOracle } from "../helpers/vault-fee-oracle.cts";
 import { testDouble } from "../helpers/test-double.cts";
+import { prunedRegistration } from "../helpers/preset-evidence.mts";
 import { cap, rate, weights, type BrowserFork } from "../helpers/preset-inputs.mts";
 import { broadcast, exclusive, inspectExisting, receiptOf } from "../helpers/preset-journal.mts";
 import { creation } from "../helpers/preset-wallet.mts";
@@ -159,4 +160,15 @@ test("fractional fees leave dust in the basket until the final exit", () => {
     { totalFee: 11n, protocol: 2n, creator: 5n, basket: 4n });
   assert.deepEqual(feeOracle(gross, rate, weights.control, true),
     { totalFee: 11n, protocol: 2n, creator: 9n, basket: 0n });
+});
+
+test("only a matching pruned historical registration permits receipt-based verification", () => {
+  const failure = { code: "CALL_EXCEPTION", action: "call", data: null, reason: null,
+    info: { error: { code: -32602, message: "BlockOutOfRangeError: block height is 260 but requested was 8" } } };
+  assert(prunedRegistration(failure, 8, 250, 260));
+  assert(!prunedRegistration(failure, 8, 7, 260));
+  assert(!prunedRegistration(failure, 7, 250, 260));
+  assert(!prunedRegistration(failure, 8, 250, 259));
+  assert(!prunedRegistration({ ...failure, data: "0xdeadbeef" }, 8, 250, 260));
+  assert(!prunedRegistration(new Error("missing revert data"), 8, 250, 260));
 });
