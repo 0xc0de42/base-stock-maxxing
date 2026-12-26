@@ -90,7 +90,6 @@ const V3_FACTORY = "0x33128a8fC17869897dcE68Ed026d694621f6FDfD";
 const V3_ROUTER = "0x2626664c2603336E57B271c5C0b26F421741e481";
 const WETH = "0x4200000000000000000000000000000000000006";
 const vaultInterface = new Interface(INDEX_VAULT_ABI);
-const strategyFactoryInterface = FACTORY_INTERFACES[6];
 const AERO_QUOTER = "0x1dDfeC5058180C207F55BB77D95AcDd0d8227868";
 const AERO_QUOTES = new Interface([
   "function quoteExactInputSingleV3(address,address,uint256,uint160) returns(uint256,uint160,uint32)",
@@ -144,12 +143,12 @@ export function quoteFingerprint(quote: Omit<IndexQuote, "fingerprint"> | IndexQ
   return hashValue(rest);
 }
 
-/** L4 must check both rates against the signed call. The first fee alone cannot prove the withdrawal rate. */
-export function strategyCreationMatches(quote: IndexQuote, selected: VaultFeeInput): boolean {
+/** Compares both rates and the split with the signed call. The first fee alone cannot prove the withdrawal rate. */
+export function creationMatches(quote: IndexQuote, selected: VaultFeeInput): boolean {
   if (
     quote.kind !== "create" ||
-    !quote.fees?.strategy ||
-    !validWeights(selected?.weights) ||
+    !quote.fees ||
+    (quote.fees.strategy ? !validWeights(selected.weights) : selected.weights !== undefined) ||
     typeof selected.depositPercent !== "string" ||
     typeof selected.withdrawalPercent !== "string" ||
     typeof selected.accumulationPercent !== "string"
@@ -158,9 +157,10 @@ export function strategyCreationMatches(quote: IndexQuote, selected: VaultFeeInp
   const fees = vaultFeeConfig(selected);
   if (fees.kind === "error") return false;
   const policy = fees.value;
+  const { weights } = selected;
+  const factory = FACTORY_INTERFACES[weights ? 6 : 5];
   try {
-    const [config] = strategyFactoryInterface.decodeFunctionData("createPortfolio", quote.data);
-    const { weights } = selected;
+    const [config] = factory.decodeFunctionData("createPortfolio", quote.data);
     return (
       quoteFingerprint(quote) === quote.fingerprint &&
       config.salt === quote.intentId &&
@@ -178,9 +178,9 @@ export function strategyCreationMatches(quote: IndexQuote, selected: VaultFeeInp
       config.fees.depositRate === policy.depositRate &&
       config.fees.withdrawalRate === policy.withdrawalRate &&
       config.fees.accumulationBps === policy.accumulationBps &&
-      BigInt(weights[0]) === policy.accumulationBps &&
-      strategyFactoryInterface.encodeFunctionData("createPortfolio", [config, weights]) === quote.data &&
-      hashValue(quote.fees) === hashValue(strategyFeeQuote(quote.fees.gross, policy.depositRate, weights))
+      (!weights || BigInt(weights[0]) === policy.accumulationBps) &&
+      factory.encodeFunctionData("createPortfolio", weights ? [config, weights] : [config]) === quote.data &&
+      hashValue(quote.fees) === hashValue(launchFees(quote.fees.gross, policy, weights))
     );
   } catch {
     // Malformed calldata cannot authorize confirmation.
@@ -538,13 +538,19 @@ export class IndexClient {
         config,
       );
     const fee = deposit ? await v.previewFee(gross, true, at) : await v.previewExitFee(gross, shares, at);
-    return {
+    const quoted: IndexFeeQuote = {
       gross,
       total: fee.totalFee,
       protocol: fee.protocolFee,
       creator: fee.creatorFee,
       accumulation: fee.accumulationFee,
     };
+    // The last exit leaves no basket to add to, so its part goes to the creator.
+    const accumulationBps = !deposit && shares === supply ? 0n : config.accumulationBps;
+    const expected = vaultFeeQuote(gross, deposit ? config.depositRate : config.withdrawalRate, accumulationBps);
+    if (this.indexed && hashValue(quoted) !== hashValue(expected))
+      throw new Error("The vault's fee preview differs from its fee settings.");
+    return quoted;
   }
 
   private async quoteChildren(

@@ -1254,6 +1254,13 @@
     },
     {
       "file": "live-index-quick-buy.test",
+      "name": "V5 review binds fees, owning deployment, wallet and exact quote before requesting a signer",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index-quick-buy.test",
       "name": "V6 review binds fees, owning deployment, wallet and exact quote before requesting a signer",
       "nesting": 0,
       "skip": false,
@@ -1409,6 +1416,13 @@
     {
       "file": "live-index-sizing.test",
       "name": "V5 buys and sales reach the wallet only with the reviewed amounts, fees and deployment",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index-sizing.test",
+      "name": "V5 buys, partial sales and final exits compare the vault's fee preview with its fee settings",
       "nesting": 0,
       "skip": false,
       "todo": false

@@ -11,10 +11,10 @@ import type { IndexCreateInput, IndexQuote, StrategyWeights } from "./types";
 export const isFeeVault = (client: Pick<IndexClient, "manifest"> | undefined) =>
   client?.manifest.executionVersion === 5 || client?.manifest.executionVersion === 6;
 
-/** Both deposit entry points require every allocator credit before signing. */
-export function strategyFeesComplete(fees: VaultFeeQuote | undefined): boolean {
-  if (!fees?.strategy || !validWeights(fees.strategy.weights)) return false;
-  return fees.protocol + fees.creator + fees.accumulation + fees.strategy.avantis === fees.total;
+/** A trade can be signed only after its fees have been shown, and only if their parts add up to the total. */
+export function feesComplete(fees: VaultFeeQuote | undefined): fees is VaultFeeQuote {
+  if (!fees || (fees.strategy && !validWeights(fees.strategy.weights))) return false;
+  return fees.protocol + fees.creator + fees.accumulation + (fees.strategy?.avantis ?? 0n) === fees.total;
 }
 
 /** Includes earlier fee vault factories served by this deployment. */

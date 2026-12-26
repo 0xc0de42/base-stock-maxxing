@@ -22,7 +22,7 @@ import type { IndexClient } from "./client";
 import type { IndexQuote } from "./types";
 import { INDEX_VAULT_ABI } from "./abi";
 import { NestedVaultFeeNote, StrategyFeeDisclosure, VaultFeeBreakdown } from "./VaultFeeBreakdown";
-import { isFeeVault, strategyFeesComplete } from "./vaultFees";
+import { feesComplete, isFeeVault } from "./vaultFees";
 import messages from "../i18n.json";
 
 const panel = `${R_PANEL} border border-white/[0.08] bg-[#0A0C0B] p-4 sm:p-5`;
@@ -133,7 +133,6 @@ export function OriginalIndexDetail({
   const { vault, token } = market;
   const mark = marketMark(snapshot, market);
   const feeVault = isFeeVault(client);
-  const strategyVault = client.manifest.executionVersion === 6;
   const retainedFees = market.valuation?.strategyCashQuote ?? 0n;
   const walletMatches = wallet?.toLowerCase() === snapshot.account?.toLowerCase();
   const account = walletMatches ? wallet : undefined;
@@ -148,8 +147,7 @@ export function OriginalIndexDetail({
   const busy = phase !== "idle";
   const generation = useRef(0),
     lock = useRef(false);
-  // A fee vault quote can be signed only after its actual fees, including any strategy credits, have been shown.
-  const reviewedFees = strategyVault && !strategyFeesComplete(quote?.fees) ? undefined : quote?.fees;
+  const reviewedFees = feesComplete(quote?.fees) ? quote.fees : undefined;
   const feesMissing = feeVault && !!quote && !reviewedFees;
   // New heads update the display without replacing the user's reviewed transaction.
   useEffect(() => {
@@ -359,14 +357,12 @@ export function OriginalIndexDetail({
                 <div className="mt-5 space-y-3">
                   <VaultFeeBreakdown kind={quote.kind} fees={reviewedFees} />
                   <NestedVaultFeeNote quote={quote} />
-                  {strategyVault && <StrategyFeeDisclosure />}
+                  {reviewedFees.strategy && <StrategyFeeDisclosure />}
                 </div>
               )}
               {feesMissing && (
                 <p role="alert" className="mt-4 text-xs text-[#F0B90B]">
-                  {strategyVault
-                    ? messages.en["vaultFee.v6.tradeMismatch"]
-                    : "This quote has no fee breakdown. Change the amount or slippage to request a new quote."}
+                  {messages.en["vaultFee.tradeMismatch"]}
                 </p>
               )}
               {quote && (

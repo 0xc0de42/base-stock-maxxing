@@ -12,7 +12,8 @@ import { startTransactionAction } from "../live/transactionAction";
 import { errorMessage, hashValue, sameAddress } from "../live/units";
 import { startWalletAction } from "../shell/walletAction";
 import { Amount } from "../ui/Amount";
-import { strategyCreationMatches, WalletForkError, type IndexClient } from "./client";
+import { indexedVault } from "../../../../packages/fusion-read/src/indexDeployment";
+import { creationMatches, WalletForkError, type IndexClient } from "./client";
 import type { IndexQuote } from "./types";
 import { indexInputFromOriginalForm } from "./originalIndexLaunch";
 
@@ -145,8 +146,10 @@ function Review({
       controller.abort();
     };
   }, [client, account, wrongNetwork, input, fees, retry, form.image]);
-  // A fee vault launch is signed only after its actual fees have been shown. Version 6 fees must also match the form.
-  const feesMatch = !strategyVault || (!!quote && fees?.kind === "ok" && strategyCreationMatches(quote, fees.value));
+  // A fee vault launch is signed only after its actual fees have been shown. Under the indexed policy the launch is
+  // simulated exactly, so its fees must also match the form.
+  const feesMatch =
+    !indexedVault(client.manifest) || (!!quote && fees?.kind === "ok" && creationMatches(quote, fees.value));
   const reviewedFees = feesMatch ? quote?.fees : undefined;
   const feesMissing = feeVault && !!quote && !reviewedFees;
   const run = async () => {
@@ -291,13 +294,7 @@ function Review({
       {strategyVault && <StrategyFeeDisclosure />}
       {reviewedFees && <VaultFeeBreakdown kind="create" fees={reviewedFees} />}
       {quote && <NestedVaultFeeNote quote={quote} />}
-      {feesMissing && (
-        <Alert tone="warning">
-          {strategyVault
-            ? messages.en["vaultFee.v6.launchMismatch"]
-            : "This quote has no fee breakdown. Refresh the launch quote before launching."}
-        </Alert>
-      )}
+      {feesMissing && <Alert tone="warning">{messages.en["vaultFee.launchMismatch"]}</Alert>}
       {quote && !feeVault && (
         <ul className="divide-y divide-white/[0.06] text-sm">
           {quote.rows.map((row) => (

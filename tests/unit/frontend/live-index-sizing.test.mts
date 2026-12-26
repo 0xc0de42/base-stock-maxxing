@@ -9,7 +9,7 @@ import { testDouble } from "../../helpers/test-double.cts";
 import { vaultFixture } from "../catalog/fixtures/vault.mts";
 import { FEE_VAULT_ABI, FEE_VAULT_FACTORY_ABI, STRATEGY_VAULT_ABI, STRATEGY_FACTORY_ABI,
   ALLOCATOR_ABI, INDEX_ERC20_ABI } from "../../../frontend/src/fusion/index/abi.ts";
-import { IndexClient, earlierVaultClient, quoteFingerprint, strategyCreationMatches } from "../../../frontend/src/fusion/index/client.ts";
+import { IndexClient, earlierVaultClient, quoteFingerprint, creationMatches } from "../../../frontend/src/fusion/index/client.ts";
 import { checkStrategyLiquidity } from "../../../frontend/src/fusion/index/strategyLiquidity.ts";
 import { asAddress, hashValue } from "../../../frontend/src/fusion/live/units.ts";
 import { strategyFeeQuote, vaultFeeQuote } from "../../../frontend/src/fusion/index/feePolicy.ts";
@@ -57,8 +57,8 @@ function fixture(debit: (attempt: number) => bigint, reorgAfterPreview = false, 
           case "previewCash": return child.encodeFunctionResult(call.name, [0n]);
           case "fees": return child.encodeFunctionResult(call.name, [2_000_000n, 2_000_000n, 7000n]);
           case "previewFee": {
-            const total = (call.args[0] + 49n) / 50n;
-            return child.encodeFunctionResult(call.name, [[total, total / 4n, 0n, total - total / 4n]]);
+            const fee = vaultFeeQuote(call.args[0], 2_000_000n, 7000n);
+            return child.encodeFunctionResult(call.name, [[fee.total, fee.protocol, fee.creator, fee.accumulation]]);
           }
           default: assert.fail(call.name);
         }
@@ -431,18 +431,18 @@ test("V6 binds the entire allocation to the simulated bytes, draft, review and d
   assert.equal(config.maxQuote, 5_000_000n);
   assert.deepEqual(quote.fees, { gross: 4_900_000n, total: 98_000n, protocol: 24_500n, creator: 7_350n,
     accumulation: 29_400n, strategy: { weights, avantis: 36_750n } });
-  assert.equal(strategyCreationMatches(quote, terms), true);
-  assert.equal(strategyCreationMatches(quote, { ...terms, depositPercent: "3" }), false);
-  assert.equal(strategyCreationMatches(quote, { ...terms, withdrawalPercent: "2" }), false);
-  assert.equal(strategyCreationMatches(quote, { ...terms, accumulationPercent: "39" }), false);
-  assert.equal(strategyCreationMatches(quote, { ...terms, weights: [4000, 5000, 1000, 0, 0] }), false);
+  assert.equal(creationMatches(quote, terms), true);
+  assert.equal(creationMatches(quote, { ...terms, depositPercent: "3" }), false);
+  assert.equal(creationMatches(quote, { ...terms, withdrawalPercent: "2" }), false);
+  assert.equal(creationMatches(quote, { ...terms, accumulationPercent: "39" }), false);
+  assert.equal(creationMatches(quote, { ...terms, weights: [4000, 5000, 1000, 0, 0] }), false);
   const signer = testDouble<Signer>({ getAddress: async () => account, provider: client.provider });
   for (const data of ["0x01", quote.data + "00", v6Factory.encodeFunctionData("createPortfolio", [
     { ...config.toObject(), fees: { ...config.fees.toObject(), withdrawalRate: 4_000_000n } }, weights,
   ])]) {
     const changed = { ...quote, data };
     changed.fingerprint = quoteFingerprint(changed);
-    assert.equal(strategyCreationMatches(changed, terms), false);
+    assert.equal(creationMatches(changed, terms), false);
     await assert.rejects(client.execute(changed, signer));
   }
   assert.equal((await client.prepareCreate(account, draft)).intentId, quote.intentId);
@@ -452,7 +452,7 @@ test("V6 binds the entire allocation to the simulated bytes, draft, review and d
   const swapped = { ...quote, data: v6Factory.encodeFunctionData("createPortfolio", [config, other.fees?.strategy?.weights]) };
   await assert.rejects(client.execute(swapped, signer), /Quote changed/);
   swapped.fingerprint = quoteFingerprint(swapped);
-  assert.equal(strategyCreationMatches(swapped, terms), false);
+  assert.equal(creationMatches(swapped, terms), false);
   await assert.rejects(client.execute(swapped, signer), /differs from the reviewed creation/);
   assert.equal(client.manifest.executionVersion, 6);
   const otherFork = { ...client.manifest, routeConfigHash: keccak256("0xabcd") };
@@ -527,6 +527,10 @@ test("V5 binds a launch to the simulated bytes, draft, fees and deployment", asy
   assert.deepEqual(quote.settlement, { cash: 0n, children: [], ordered: undefined });
   assert.deepEqual(quote.fees, { gross: 4_900_000n, total: 98_000n, protocol: 24_500n, creator: 44_100n, accumulation: 29_400n });
   assert.equal((await client.prepareCreate(account, drafts[5])).intentId, quote.intentId);
+  const chosen = drafts[5].fees;
+  assert.equal(creationMatches(quote, chosen), true);
+  for (const other of [{ depositPercent: "3" }, { withdrawalPercent: "2" }, { accumulationPercent: "39" }, { weights }])
+    assert.equal(creationMatches(quote, { ...chosen, ...other }), false, Object.keys(other)[0]);
   const signer = testDouble<Signer>({ getAddress: async () => account, provider: client.provider });
   const { fees } = quote;
   assert(fees);
@@ -540,6 +544,8 @@ test("V5 binds a launch to the simulated bytes, draft, fees and deployment", asy
   ] as const) {
     const changed = { ...quote, ...change };
     changed.fingerprint = quoteFingerprint(changed);
+    // The review compares the terms. Which deployment and wallet scope they belong to is checked at signing.
+    assert.equal(creationMatches(changed, chosen), "binding" in change);
     await assert.rejects(client.execute(changed, signer), message);
   }
   const otherPreview = new IndexClient({ ...manifest, preview: asAddress(account) }, client.provider);
@@ -553,7 +559,7 @@ test("V5 buys and sales reach the wallet only with the reviewed amounts, fees an
     const { client } = fixture(() => assert.fail("Unexpected basket simulation"));
     const { manifest } = client, vault = asAddress(toBeHex(104, 20)), token = new Interface(INDEX_ERC20_ABI);
     assert(manifest.executionVersion === 5 && manifest.routePolicyVersion === 1);
-    const deposit = kind === "deposit", reviewed = { cash: 0n, creatorMore: 0n, settled: deposit ? 4_900_000n : 4_802_000n };
+    const deposit = kind === "deposit", reviewed = { cash: 0n, split: 4000n, creatorMore: 0n, settled: deposit ? 4_900_000n : 4_802_000n };
     const state = { ...reviewed };
     client.proceeds = async (_asset, _route, amount) => amount;
     client.market = async () => ({
@@ -570,10 +576,12 @@ test("V5 buys and sales reach the wallet only with the reviewed amounts, fees an
         case "previewDeposit": return result([4_802_000n]);
         case "previewRedeem": return result([4_900_000n]);
         case "previewCash": return result(state.cash);
-        case "fees": return child.encodeFunctionResult(call.name, [2_000_000n, 2_000_000n, 4000n]);
+        case "fees": return child.encodeFunctionResult(call.name, [2_000_000n, 2_000_000n, state.split]);
         case "previewFee":
-        case "previewExitFee":
-          return result([98_000n, 24_500n, 44_100n + state.creatorMore, 29_400n - state.creatorMore]);
+        case "previewExitFee": {
+          const fee = vaultFeeQuote(call.args[0], 2_000_000n, state.split);
+          return result([fee.total, fee.protocol, fee.creator + state.creatorMore, fee.accumulation - state.creatorMore]);
+        }
         case "depositQuote":
         case "redeemQuote": return result(state.settled);
         default: assert.fail(call.name);
@@ -601,7 +609,8 @@ test("V5 buys and sales reach the wallet only with the reviewed amounts, fees an
     await assert.rejects(client.execute(quote, signer), /rejected/);
     assert.equal(prompts, 1);
     for (const [change, message] of [
-      [{ cash: 1n }, /amounts or fees changed/], [{ creatorMore: 1n }, /amounts or fees changed/],
+      [{ cash: 1n }, /amounts or fees changed/], [{ split: 3999n }, /amounts or fees changed/],
+      [{ creatorMore: 1n }, /fee preview differs/],
       [{ settled: reviewed.settled + 1n }, /simulated trade differs/],
     ] as const) {
       Object.assign(state, change);
@@ -648,6 +657,55 @@ test("V6 picker probes use a complete two-argument simulation without selecting 
   const [config, split] = v6Factory.decodeFunctionData("createPortfolio", calls[0]);
   assert.equal(config.assets[0], first);
   assert.deepEqual(Array.from(split), [7000n, 3000n, 0n, 0n, 0n]);
+});
+
+test("V5 buys, partial sales and final exits compare the vault's fee preview with its fee settings", async () => {
+  const { client } = fixture(() => assert.fail("Unexpected basket simulation"));
+  const vault = toBeHex(104, 20), supply = 10n ** 18n, previews: string[] = [];
+  // 2% to buy and 3% to sell. The last sale leaves no basket, so its part goes to the creator.
+  const buy = [98_000n, 24_500n, 44_100n, 29_400n], sale = [147_000n, 24_500n, 73_500n, 49_000n];
+  const lastSale = [147_000n, 24_500n, 122_500n, 0n];
+  let preview = buy;
+  client.proceeds = async (_asset, _route, amount) => amount;
+  client.market = async () => ({
+    address: vault, name: "Leaf", symbol: "L", creator: account, metadataURI: "", supply, userShares: supply,
+    closed: false, block, backingUsdc: 4_802_000n,
+    holdings: [{ token: await client.token(first, block), amount: 4_802_000n, route: { kind: "aerodrome", pool: first } }],
+  });
+  client.provider.call = async tx => {
+    assert.equal(tx.to, vault);
+    assert.equal(tx.blockTag, block.number);
+    const call = child.parseTransaction({ data: String(tx.data) });
+    assert.ok(call);
+    const result = (value: unknown) => child.encodeFunctionResult(call.name, [value]);
+    switch (call.name) {
+      case "previewRedeem": return result([4_900_000n]);
+      case "previewDeposit": return result([4_802_000n]);
+      case "previewCash": return result(0n);
+      case "fees": return child.encodeFunctionResult(call.name, [2_000_000n, 3_000_000n, 4000n]);
+      case "previewFee":
+      case "previewExitFee":
+        previews.push(call.name);
+        return result(preview);
+      default: assert.fail(call.name);
+    }
+  };
+  const actions = [
+    [() => client.prepareDeposit(account, vault, "5", "1"), buy, sale],
+    [() => client.prepareRedeem(account, vault, "0.4", "1"), sale, lastSale],
+    [() => client.prepareRedeem(account, vault, "1", "1"), lastSale, sale],
+  ] as const;
+  for (const [prepare, fees, other] of actions) {
+    preview = fees;
+    const [total, protocol, creator, accumulation] = fees;
+    assert.deepEqual((await prepare()).fees, { gross: 4_900_000n, total, protocol, creator, accumulation });
+    // One unit moved between two parts, with the same total, or the fee of another action.
+    for (const wrong of [[total, protocol - 1n, creator + 1n, accumulation], other]) {
+      preview = wrong;
+      await assert.rejects(prepare(), /fee preview differs/);
+    }
+  }
+  assert.deepEqual([...new Set(previews)], ["previewFee", "previewExitFee"]);
 });
 
 test("V6 buys, partial sales and final exits check previewAllocation at the quote block", async () => {
@@ -1071,7 +1129,7 @@ test("funded creation uses exact-output pricing without the round-trip preview a
   assert.deepEqual(calls, []);
   assert.equal(quote.maxUsdc, 5_000_000n);
   assert.equal(quote.fees?.gross, 4_950_495n);
-  assert(strategyCreationMatches(quote, terms));
+  assert(creationMatches(quote, terms));
   const signer = testDouble<JsonRpcSigner>({
     provider: client.provider, getAddress: async () => account, getNonce: async () => 1,
     sendUncheckedTransaction: () => assert.fail("Edited quote reached signer"),

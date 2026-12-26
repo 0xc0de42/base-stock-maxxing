@@ -1,5 +1,5 @@
 import { ok, err, type Result } from "@fusion/catalog-contracts";
-import { strategyFeesComplete } from "./vaultFees";
+import { feesComplete } from "./vaultFees";
 import { Interface, type Signer, type TransactionReceipt } from "ethers";
 import type { Address } from "../live/types";
 import type { QuickBuyProgress } from "../live/types";
@@ -79,13 +79,12 @@ export async function runIndexQuickBuy(
   if (version !== 2) {
     if (
       !review ||
-      !q.fees ||
+      !feesComplete(q.fees) ||
       q.fees.gross !== q.estimatedUsdc ||
       q.estimatedUsdc > q.maxUsdc ||
       !sameAddress(q.binding.factory, client.manifest.contracts.factory) ||
       q.binding.chainId !== client.manifest.chainId ||
-      (version === 6 &&
-        (!strategyFeesComplete(q.fees) || (q.rows.some((row) => row.route.kind === "index") && !q.nestedFees)))
+      (q.rows.some((row) => row.route.kind === "index") && !q.nestedFees)
     ) {
       return err("INVALID_TERMS");
     }

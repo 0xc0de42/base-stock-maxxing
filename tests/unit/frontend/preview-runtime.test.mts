@@ -3,9 +3,9 @@ import test from "node:test";
 import { ASSET_DESTINATIONS, assetDestinationQuery, type AssetLoadRequestV2 } from "@fusion/catalog-contracts";
 import { createAssetClient } from "../../../frontend/src/fusion/assets/client.ts";
 import { checkIndexBasketEligibility } from "../../../frontend/src/fusion/index/basketEligibility.ts";
-import { strategyCreationMatches } from "../../../frontend/src/fusion/index/client.ts";
+import { creationMatches } from "../../../frontend/src/fusion/index/client.ts";
 import { runIndexQuickBuy } from "../../../frontend/src/fusion/index/quickBuy.ts";
-import { strategyFeesComplete } from "../../../frontend/src/fusion/index/vaultFees.ts";
+import { feesComplete } from "../../../frontend/src/fusion/index/vaultFees.ts";
 import { createPreviewFetch } from "../../../frontend/src/fusion/preview/network.ts";
 import { createPreview } from "../../../frontend/src/fusion/preview/runtime.ts";
 
@@ -55,7 +55,7 @@ test("a launch spends the reviewed amount, joins every list first and can be bou
   for (const { address } of picks)
     assert.equal((await checkIndexBasketEligibility(client, market.block, address, 2, new AbortController().signal)).status, "available");
   const quote = await client.prepareCreate(account, { ...launch, picks });
-  assert.ok(strategyCreationMatches(quote, fees));
+  assert.ok(creationMatches(quote, fees));
   assert.ok(quote.nestedFees && quote.nestedFees.childTotal > 0n);
   const evidence = await client.executeLaunch(quote, signer, () => {}, () => true);
   assert.equal(before - market.usdc, quote.fees?.gross);
@@ -65,7 +65,7 @@ test("a launch spends the reviewed amount, joins every list first and can be bou
     assert.equal(listed.kind === "query" && listed.snapshot.pages[0]?.rows[0]?.metadata.symbol, "MIX", name);
   }
   const buy = await client.prepareDeposit(account, evidence.share, "1000", "1");
-  assert.ok(strategyFeesComplete(buy.fees) && buy.estimatedUsdc <= buy.maxUsdc);
+  assert.ok(feesComplete(buy.fees) && buy.estimatedUsdc <= buy.maxUsdc);
   await client.execute(buy, signer);
   const held = market.shares(evidence.share);
   assert.equal(held, quote.shares + buy.shares);

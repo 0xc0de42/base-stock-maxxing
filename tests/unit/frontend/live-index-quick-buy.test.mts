@@ -200,13 +200,14 @@ test("fee vaults require an explicit review before a wallet prompt", async () =>
     async () => assert.fail("Quick Buy must not request a signer"), () => {}, () => true), { kind: "error", error: "REVIEW_REQUIRED" });
 });
 
-test("V6 review binds fees, owning deployment, wallet and exact quote before requesting a signer", async () => {
+for (const version of [5, 6] as const)
+test(`V${version} review binds fees, owning deployment, wallet and exact quote before requesting a signer`, async () => {
   const valid: IndexQuote = { ...q, fees: { gross: q.estimatedUsdc, total: 10n, protocol: 2n, creator: 5n, accumulation: 3n,
-    strategy: { weights: [4000, 6000, 0, 0, 0], avantis: 0n } } };
+    ...(version === 6 && { strategy: { weights: [4000, 6000, 0, 0, 0], avantis: 0n } }) } };
   let current = true, prompts = 0, reviews = 0, executions = 0;
   const buy = (quote: IndexQuote, decision: "confirm" | "cancel" | "change") => {
     const client = testDouble<import("../../../frontend/src/fusion/index/client.ts").IndexClient>({
-      manifest: { executionVersion: 6, chainId: 31337, contracts: { factory: v } },
+      manifest: { executionVersion: version, chainId: 31337, contracts: { factory: v } },
       prepareDeposit: async () => quote,
       execute: async (signed: IndexQuote) => {
         assert.equal(signed, valid);
@@ -224,7 +225,9 @@ test("V6 review binds fees, owning deployment, wallet and exact quote before req
       });
   };
   for (const invalid of [q, { ...valid, binding: { ...q.binding, chainId: 1 } },
-    { ...valid, binding: { ...q.binding, factory: a } }, { ...valid, fees: { ...present(valid.fees), total: 11n } }] satisfies IndexQuote[]) {
+    { ...valid, binding: { ...q.binding, factory: a } }, { ...valid, fees: { ...present(valid.fees), total: 11n } },
+    // A nested basket always pays child fees, so a quote without them is incomplete.
+    { ...valid, rows: [{ ...q.rows[0], route: { kind: "index", address: v } }] }] satisfies IndexQuote[]) {
     assert.deepEqual(await buy(invalid, "confirm"), { kind: "error", error: "INVALID_TERMS" });
   }
   assert.equal(reviews, 0);

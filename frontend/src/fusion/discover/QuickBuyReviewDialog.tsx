@@ -2,7 +2,7 @@
 import { useEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
 import { X, Zap } from "lucide-react";
 import { NestedVaultFeeNote, StrategyFeeDisclosure, VaultFeeBreakdown } from "../index/VaultFeeBreakdown";
-import { strategyFeesComplete } from "../index/vaultFees";
+import { feesComplete } from "../index/vaultFees";
 import type { QuickBuyPort } from "../ports";
 import type { Ui } from "../shell/context";
 import { AddressText } from "../ui/AddressText";
@@ -32,9 +32,7 @@ export function QuickBuyReviewDialog({
   const { intent, quote } = review;
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const fees = quote.fees;
-  // A version 6 quote can be signed only after its strategy credits add up to the vault's fee.
-  const strategy = !!fees?.strategy;
-  const feesMissing = strategy && !strategyFeesComplete(fees);
+  const feesMissing = !feesComplete(fees);
   // The dialog is fixed, so focusing it must not scroll the page underneath.
   useEffect(() => {
     dialogRef.current?.focus({ preventScroll: true });
@@ -115,12 +113,12 @@ export function QuickBuyReviewDialog({
             )}
             {row("Slippage protection", `${intent.slippage}%`)}
           </dl>
-          {fees && !feesMissing ? <VaultFeeBreakdown kind="deposit" fees={fees} /> : null}
+          {feesMissing ? null : <VaultFeeBreakdown kind="deposit" fees={fees} />}
           <NestedVaultFeeNote quote={quote} />
-          {strategy ? <StrategyFeeDisclosure t={(key) => ui.t(key)} /> : null}
+          {fees?.strategy ? <StrategyFeeDisclosure t={(key) => ui.t(key)} /> : null}
           {feesMissing ? (
             <p role="alert" className="text-xs text-[#F0B90B]">
-              {ui.t("vaultFee.v6.tradeMismatch")}
+              {ui.t("vaultFee.tradeMismatch")}
             </p>
           ) : null}
           <p className="leading-5 text-[#7C827C]">{ui.t("qb.note")} Gas is additional.</p>
