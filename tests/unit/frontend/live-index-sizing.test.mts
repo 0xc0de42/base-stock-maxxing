@@ -853,11 +853,17 @@ async function minedLaunch(gross = 4_900_000n) {
 
 test("a seed run stops at a refused receipt, and an incomplete one keeps the code that its journal records", async () => {
   const { client, q, mined, tx, logs, own } = await minedLaunch(4_900_000n);
-  const verify = (events = logs) => verifySeedReceipt(client, testDouble<TransactionReceipt>({ ...tx, status: 1, logs: events }), seedEvidence(q), {
+  const saved = seedEvidence(q);
+  const verify = (events = logs, evidence: unknown = saved) => verifySeedReceipt(client, testDouble<TransactionReceipt>({ ...tx, status: 1, logs: events }), evidence, {
     parent: testDouble(block), mined: testDouble(mined), tx: testDouble(tx),
     transfers: async usdc => logs.filter(row => row.address === usdc).map(row => testDouble({ ...row, ...own })),
   });
   await verify();
+  const journal: unknown = JSON.parse(JSON.stringify(saved, (_, value) => typeof value === "bigint" ? String(value) : value));
+  await verify(logs, journal);
+  for (const weights of [undefined, [4000, 6000]]) {
+    await assert.rejects(verify(logs, { ...saved, terms: { ...saved.terms, weights } }), /weights/);
+  }
   await assert.rejects(verify(logs.slice(0, -1)), (error: unknown) => {
     assert(error instanceof Error);
     assert.equal(error.message, "Vault spend, refund or share delivery mismatch.");

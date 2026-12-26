@@ -44,12 +44,12 @@ const units = z.union([z.bigint().nonnegative(), z.string().regex(/^\d+$/).trans
 const evidence = z.object({
   account: addressSchema.transform(asAddress), vault: addressSchema.transform(asAddress),
   data: z.string().regex(/^0x[0-9a-f]+$/i),
-  terms: z.object({
+  // The plain vault never writes an allocation tuple. Reject unknown journal fields.
+  terms: z.strictObject({
     kind: z.enum(["create", "deposit", "redeem"]), target: addressSchema.transform(asAddress),
     maxUsdc: units, gross: units, shares: units, childTotal: units, feesHash: hashSchema, assetsHash: hashSchema,
     quoteBlock: z.object({ number: z.int(), hash: hashSchema, timestamp: z.int() }),
     settlement: z.object({ version: z.literal(1), hash: hashSchema }),
-    weights: z.undefined(),
   }),
 });
 
