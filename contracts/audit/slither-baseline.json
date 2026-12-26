@@ -252,6 +252,22 @@
     {
       "check": "reentrancy-balance",
       "impact": "High",
+      "in": "IndexVault._buy(uint256[],uint256,uint256)",
+      "count": 3,
+      "verdict": "false-positive",
+      "reason": "The old balances are kept on purpose: after the swap exactly input must be gone from the settlement token and exactly amount of the asset must have arrived, or BalanceMismatch reverts the trade. A nested call that moves either balance can only cause that revert. FusionExecutor, the executor in deploy-index-local.cts, pulls tokens only from its own caller, and the approval is at most the rest of the budget and is reset to 0. Both callers (initialize, depositQuote) are nonReentrant."
+    },
+    {
+      "check": "reentrancy-balance",
+      "impact": "High",
+      "in": "IndexVault.redeemQuote(uint256,uint256,uint256)",
+      "count": 6,
+      "verdict": "false-positive",
+      "reason": "The old balances are kept on purpose: after each swap exactly amount of the asset must be gone and exactly output of the settlement token must have arrived, or BalanceMismatch reverts the trade. A nested call that moves either balance can only cause that revert. FusionExecutor, the executor in deploy-index-local.cts, pulls the asset only from its own caller, and the approval is reset to 0. _burnBacking takes the shares and the collateral off the books before the first swap, and redeemQuote is nonReentrant."
+    },
+    {
+      "check": "reentrancy-balance",
+      "impact": "High",
       "in": "V4Executor.unlockCallback(bytes)",
       "count": 2,
       "verdict": "false-positive",
@@ -346,12 +362,36 @@
       "reason": "Until funded is set, every deposit, redemption, claim and strategy call is refused, by the active modifier or by an explicit check. finalize is nonReentrant and onlyFactory, and the factory calls it once per vault, from nonReentrant creation functions. The adapter's launch, which also reads funded, is guarded by tokenOfVault, which is set before finalize runs. FusionClankerAdapter never sets a distributor or a vesting escrow, so the only state-changing calls go to the inventory and the new token."
     },
     {
+      "check": "reentrancy-no-eth",
+      "impact": "Medium",
+      "in": "IndexVault._buy(uint256[],uint256,uint256)",
+      "count": 1,
+      "verdict": "accepted",
+      "reason": "collateral is raised after each purchase. Every external function that writes it is nonReentrant (initialize, depositQuote, depositInKind, redeemInKind, redeemQuote), and depositQuote computes all amounts before the first call, so no second trade can use the old value. Only the views collateralBalance, previewDeposit and previewRedeem can show it during a trade, and no other contract reads them from an IndexVault."
+    },
+    {
+      "check": "reentrancy-no-eth",
+      "impact": "Medium",
+      "in": "IndexVault.initialize(address,string,string,string,address[],uint256[],IFusionExecutionV2.Route[],uint256,uint256)",
+      "count": 1,
+      "verdict": "false-positive",
+      "reason": "Until funded is set, the active modifier refuses every deposit, redemption and preview. A second initialize is stopped by nonReentrant and by the check that the caller is the factory, whose only call to it is in createPortfolio, which is nonReentrant and always initializes a new clone."
+    },
+    {
       "check": "uninitialized-local",
       "impact": "Medium",
       "in": "FusionVault.redeemInKind.paidAsset",
       "count": 1,
       "verdict": "false-positive",
       "reason": "Solidity starts a bool at false, which is the intended value: no asset has been paid yet. The loop sets it to true after a transfer, and the check after the loop reads it."
+    },
+    {
+      "check": "uninitialized-local",
+      "impact": "Medium",
+      "in": "IndexVault._burnBacking.nonzero",
+      "count": 1,
+      "verdict": "false-positive",
+      "reason": "Solidity starts a bool at false, which is the intended value: no asset has a payout yet. The loop sets it to true for the first amount above 0, and the check after the loop refuses a redemption that would pay nothing."
     },
     {
       "check": "unused-return",
