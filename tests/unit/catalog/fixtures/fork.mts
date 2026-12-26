@@ -18,7 +18,7 @@ export async function serveFork(t: TestContext, provider: JsonRpcProvider,
     if (call) return provider.call({ ...call, blockTag: Number(params[1]) });
     if (method === "eth_chainId") return "0x7a69";
     if (method === "eth_getCode") return provider.getCode(String(params[0]), Number(params[1]));
-    if (method === "eth_getLogs") return provider.getLogs(z.object({ address: z.string() }).parse(params[0]));
+    if (method === "eth_getLogs") return provider.getLogs(z.object({ address: z.string().optional() }).parse(params[0]));
     if (method !== "eth_getBlockByNumber") return provider.send(method, params);
     const found = await provider.getBlock(params[0] === "latest" ? "latest" : Number(params[0]));
     assert.ok(found);

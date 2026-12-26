@@ -1,7 +1,7 @@
 import { formatUnits, type JsonRpcProvider } from "ethers";
 import { z } from "zod";
 import { hashSchema, none, some, type AssetRow, type BasketHistory } from "@fusion/catalog-contracts";
-import { type DepositDeployment, depositFactories } from "./deployment";
+import { depositFactories, type ForkedVaultDeployment } from "./deployment";
 import type { FusionCollection } from "./fusion";
 import { accountTrades } from "./basketTrades";
 import { readWindows, type Mark, type HistorySource } from "./basketJournal";
@@ -197,11 +197,10 @@ export async function collectHistory(
 
 export async function projectBasketHistory(
   collection: FusionCollection,
-  manifest: DepositDeployment,
+  manifest: ForkedVaultDeployment,
   provider: JsonRpcProvider,
   { file, logger }: { file: string; logger: Logger },
 ): Promise<FusionCollection> {
-  if (manifest.executionVersion !== 6 || manifest.chainId !== ANVIL_CHAIN_ID) return collection;
   const deployments = depositFactories(manifest);
   const identity = z.object({ chainId: z.literal(ANVIL_CHAIN_ID), instanceId: hashSchema });
   try {

@@ -91,23 +91,23 @@ export function vaultFixture(version: Version = 6) {
     async getNetwork() { return { chainId: state.chainId }; },
     async getBlock(tag: string | number) {
       const number = tag === "latest" ? head : Number(tag);
-      return { number, hash: hash(number), timestamp: 100 };
+      return { number, hash: hash(number), timestamp: 1_800_000_000 };
     },
     async getCode(target: string, block: number) {
       assert.equal(block, head);
       assert.equal(target.toLowerCase(), preview);
       return state.code;
     },
-    async getLogs(filter: { address: string }) {
-      const event = factoryAbi.getEvent("PortfolioCreated");
-      assert.ok(event);
-      const emitter = filter.address.toLowerCase();
-      const shares = emitter === factory ? [child, parent] : [oldShare];
-      return shares.map((share, index) => ({
-        ...factoryAbi.encodeEventLog(event, [funder, share, share, 10n ** 18n, 1_000_000n]),
-        address: emitter, index, blockNumber: head, blockHash: hash(head), removed: false,
-        transactionHash: hash(head + index), transactionIndex: index,
-      }));
+    // Each launch is one transaction: the vault's first deposit, then the factory's record of it.
+    async getLogs({ address }: { address?: string }) {
+      const deposited = shareAbi.getEvent("Deposited"), created = factoryAbi.getEvent("PortfolioCreated");
+      assert(deposited && created);
+      const logs = [[factory, child], [factory, parent], [oldFactory, oldShare]].flatMap(([owner, share], i) => [
+        { ...shareAbi.encodeEventLog(deposited, [funder, 10n ** 18n, 1_000_000n, [1n]]), address: share },
+        { ...factoryAbi.encodeEventLog(created, [funder, share, share, 10n ** 18n, 1_000_000n]), address: owner },
+      ].map((log, j) => ({ ...log, index: 2 * i + j, blockNumber: head, blockHash: hash(head), removed: false,
+        transactionHash: hash(head + i), transactionIndex: i })));
+      return logs.filter(log => address === undefined || log.address === address.toLowerCase());
     },
     async call(tx: TransactionRequest) {
       assert.equal(tx.blockTag, head);

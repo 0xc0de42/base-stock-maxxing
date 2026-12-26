@@ -213,15 +213,10 @@ function configuredReader(
           });
     const sampled: FusionRead = async (signal, phase, priority) => {
       const result = await reader(signal, phase, priority);
-      if (
-        phase !== "metrics" ||
-        result.kind === "error" ||
-        deployment.kind !== "deposit" ||
-        deployment.manifest.executionVersion !== 6
-      )
-        return result;
+      // The active deployment's history covers its earlier factories, so their own readers keep none.
+      if (phase !== "metrics" || result.kind === "error" || !primary || deployment.manifest !== primary) return result;
       const history = { file: config.FUSION_HISTORY_FILE, logger };
-      return ok(await projectBasketHistory(result.value, deployment.manifest, provider, history));
+      return ok(await projectBasketHistory(result.value, primary, provider, history));
     };
     const approvedClanker =
       deployment.kind === "deposit" && deployment.manifest.issuanceModel === "clanker-vault"

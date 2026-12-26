@@ -803,6 +803,13 @@
     },
     {
       "file": "basket-history.test",
+      "name": "a fork that isn't the deployment's own, or that is replaced during the scan, adds no history",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "basket-history.test",
       "name": "a history database or source that fails leaves the collection as it was and logs the cause",
       "nesting": 0,
       "skip": false,
@@ -853,6 +860,20 @@
     {
       "file": "basket-history.test",
       "name": "separate same-transaction fills, direct trading, unrelated emitters and cash reinvestment",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "basket-history.test",
+      "name": "V5 markets page and registry report the active deployment's volume, while an earlier factory keeps no history",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "basket-history.test",
+      "name": "V6 markets page and registry report the active deployment's volume, while an earlier factory keeps no history",
       "nesting": 0,
       "skip": false,
       "todo": false
