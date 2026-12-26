@@ -9,21 +9,20 @@ const account = "0x1111111111111111111111111111111111111111";
 const vault = "0x2222222222222222222222222222222222222222";
 const token = "0x3333333333333333333333333333333333333333";
 const block = { number: 10, timestamp: 100, hash: id("block") };
-const versions = [5, 6] as const;
 
-async function fixture(version: 5 | 6) {
+async function fixture() {
   const provider = testDouble<AbstractProvider>({
     getNetwork: async () => ({ chainId: 31337n }), getBlock: async () => block, getTransactionCount: async () => 0,
   });
   const reader: Reader = { provider, manifest: {
     schemaVersion: 1, chainId: 31337, issuanceModel: "clanker-vault", routePolicyVersion: 1,
-    ...(version === 6 ? { executionVersion: 6, routeConfigHash: id("routes") } : { executionVersion: 5 }),
+    executionVersion: 5,
     deploymentBlock: block.number, settlementToken: token, preview: vault,
     contracts: { factory: vault, implementation: vault, executor: vault },
   } };
   const deposit: ReviewedStep = {
     account, block, expiresAt: 200, review: id("deposit"), step: "deposit", call: { to: vault, data: "0x01", value: 0n },
-    terms: { kind: "deposit", target: vault, maxUsdc: 100n, ...(version === 6 && { weights: [4000, 6000, 0, 0, 0] }), gross: 90n,
+    terms: { kind: "deposit", target: vault, maxUsdc: 100n, gross: 90n,
       shares: 1n, childTotal: 0n, assetsHash: id("assets"), feesHash: id("fees"), quoteBlock: block },
   };
   const approval: ReviewedStep = { ...deposit, step: "approval", call: { to: token, data: "0x02", value: 0n } };
@@ -40,9 +39,8 @@ async function fixture(version: 5 | 6) {
   return { provider, scope, deposit, approval, submit, prompts: () => prompts, history: () => readEntries(provider, scope) };
 }
 
-for (const version of versions)
-test(`V${version} locks the wallet across steps and destinations before reading the pending nonce`, async () => {
-  const { provider, deposit, approval, submit, prompts, history } = await fixture(version);
+test(`V5 locks the wallet across steps and destinations before reading the pending nonce`, async () => {
+  const { provider, deposit, approval, submit, prompts, history } = await fixture();
   provider.getTransactionCount = async () => {
     provider.getTransactionCount = async () => 0;
     await assert.rejects(submit(approval), /another tab/);
@@ -53,9 +51,8 @@ test(`V${version} locks the wallet across steps and destinations before reading 
   assert.deepEqual((await history()).map(row => row.step), ["deposit"]);
 });
 
-for (const version of versions)
-test(`V${version} rechecks the journal when an approval response is lost during deposit preparation`, async () => {
-  const { deposit, approval, submit, prompts, history } = await fixture(version);
+test(`V5 rechecks the journal when an approval response is lost during deposit preparation`, async () => {
+  const { deposit, approval, submit, prompts, history } = await fixture();
   await assert.rejects(submit(deposit, async () => {
     await assert.rejects(submit(approval), /outcome unknown/);
   }), /already submitted or unresolved/);
@@ -63,16 +60,15 @@ test(`V${version} rechecks the journal when an approval response is lost during 
   assert.deepEqual((await history()).map(row => row.step), ["approval"]);
 });
 
-for (const version of versions)
-test(`V${version} signs nothing without reviewed terms`, async () => {
-  const { deposit, submit, prompts, history } = await fixture(version);
-  await assert.rejects(submit({ ...deposit, terms: undefined }), /Missing strategy review/);
+test(`V5 signs nothing without reviewed terms`, async () => {
+  const { deposit, submit, prompts, history } = await fixture();
+  await assert.rejects(submit({ ...deposit, terms: undefined }), /Missing vault review/);
   assert.equal(prompts(), 0);
   assert.deepEqual(await history(), []);
 });
 
 test("a V5 record saved without reviewed terms blocks the next step until its receipt is found, and never after that", async () => {
-  const { provider, scope, deposit, submit, prompts, history } = await fixture(5);
+  const { provider, scope, deposit, submit, prompts, history } = await fixture();
   const erc = new Interface(["function approve(address,uint256)",
     "event Approval(address indexed owner,address indexed spender,uint256 amount)"]);
   const data = erc.encodeFunctionData("approve", [vault, 50n]), hash = id("old approval");

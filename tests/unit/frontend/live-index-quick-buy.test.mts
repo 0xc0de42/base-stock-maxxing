@@ -200,14 +200,12 @@ test("fee vaults require an explicit review before a wallet prompt", async () =>
     async () => assert.fail("Quick Buy must not request a signer"), () => {}, () => true), { kind: "error", error: "REVIEW_REQUIRED" });
 });
 
-for (const version of [5, 6] as const)
-test(`V${version} review binds fees, owning deployment, wallet and exact quote before requesting a signer`, async () => {
-  const valid: IndexQuote = { ...q, fees: { gross: q.estimatedUsdc, total: 10n, protocol: 2n, creator: 5n, accumulation: 3n,
-    ...(version === 6 && { strategy: { weights: [4000, 6000, 0, 0, 0], avantis: 0n } }) } };
+test(`V5 review binds fees, owning deployment, wallet and exact quote before requesting a signer`, async () => {
+  const valid: IndexQuote = { ...q, fees: { gross: q.estimatedUsdc, total: 10n, protocol: 2n, creator: 5n, accumulation: 3n } };
   let current = true, prompts = 0, reviews = 0, executions = 0;
   const buy = (quote: IndexQuote, decision: "confirm" | "cancel" | "change") => {
     const client = testDouble<import("../../../frontend/src/fusion/index/client.ts").IndexClient>({
-      manifest: { executionVersion: version, chainId: 31337, contracts: { factory: v } },
+      manifest: { executionVersion: 5, chainId: 31337, contracts: { factory: v } },
       prepareDeposit: async () => quote,
       execute: async (signed: IndexQuote) => {
         assert.equal(signed, valid);

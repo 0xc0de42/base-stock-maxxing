@@ -63,11 +63,9 @@ test("stored drafts restore a mix still being filled but drop malformed or contr
 
 test("drafts saved with a removed venue are rejected rather than reassigned", () => {
   for (const id of ["lighter", "hyperliquid", "revvy"]) {
-    for (const version of [5, 6]) {
-      assert.equal(parseFeeMix([{ id, bps: 0 }], version), undefined, id);
-      assert.deepEqual(feeMixSplit([{ id: "acc", bps: 5_000 }, { id, bps: 5_000 }] as never, version),
-        { kind: "error", error: "FEE_MIX_INVALID" });
-    }
+    assert.equal(parseFeeMix([{ id, bps: 0 }], 5), undefined, id);
+    assert.deepEqual(feeMixSplit([{ id: "acc", bps: 5_000 }, { id, bps: 5_000 }] as never, 5),
+      { kind: "error", error: "FEE_MIX_INVALID" });
   }
 });
 
