@@ -44,7 +44,7 @@ Set `BASE_RPC_URL` in root `.env` and restart. The server reads `frontend/config
 | Reads, quotes and calls of an index portfolio | `src/fusion/index/client.ts`; `deployments.ts` finds the deployment that owns a portfolio |
 | Checks of what a person typed, each with a `Result` that carries a code and the message to show | `parseTokenAmount` in `src/fusion/live/units.ts`, `live/quickBuyTerms.ts`, `vaultFeeConfig` in `index/feePolicy.ts`, `parseSlippage` and `normalizePicks` in `index/client.ts` |
 | Transaction journal and recovery | `src/fusion/live/journal.ts`, `recovery.ts` |
-| Checks of a mined transaction against its review, each with a `Result` that carries a code from `receiptFailure.ts` and the message to show. A failed read rejects, so that it can be retried | `src/fusion/live/receiptChecks.ts`, `indexReceipt.ts`, `strategyReceipt.ts` |
+| Checks of a mined transaction against its review, each with a `Result` that carries a code from `receiptFailure.ts` and the message to show. A failed read rejects, so that it can be retried | `src/fusion/live/receiptChecks.ts`, `indexReceipt.ts`, `vaultReceipt.ts` |
 | Fixed deployment and read-only RPC | `app/api/config/` with `src/fusion/live/server/publicConfig.ts`, `app/api/rpc/` with `rpcProxy.ts` |
 | Local identity uploads and reads | `app/api/identity/` with `src/fusion/index/server/identityUpload.ts` and `identityRead.ts` |
 | Removed approval check | `app/api/local-approval-repair/` with `src/fusion/live/server/approvalRemoval.ts` |

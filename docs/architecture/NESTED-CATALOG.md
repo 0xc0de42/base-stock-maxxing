@@ -1,6 +1,6 @@
 # Fusion catalog reads
 
-The local POST endpoint `/api/v1/nested/catalog` serves the active vault deployment when it uses the indexed route policy, execution version 5 or 6. It accepts `NestedCatalogRequest` and returns `NestedCatalogResponse` from `@fusion/catalog-contracts`. It serves public data without a wallet. The request carries the active factory, draft identity, selected direct addresses, search text, composition filter, offset and page size. Pass the returned block on every continuation. Discard results whose request or deployment no longer matches, and restart at zero on HTTP 409. HTTP 400 means invalid input. HTTP 503 means the reader is unavailable or busy. Partial coverage limits the meaning of the count, ranking, ownership and platform subtotal to observed data.
+The local POST endpoint `/api/v1/nested/catalog` serves the active vault deployment when it uses the indexed route policy, execution version 5. It accepts `NestedCatalogRequest` and returns `NestedCatalogResponse` from `@fusion/catalog-contracts`. It serves public data without a wallet. The request carries the active factory, draft identity, selected direct addresses, search text, composition filter, offset and page size. Pass the returned block on every continuation. Discard results whose request or deployment no longer matches, and restart at zero on HTTP 409. HTTP 400 means invalid input. HTTP 503 means the reader is unavailable or busy. Partial coverage limits the meaning of the count, ranking, ownership and platform subtotal to observed data.
 
 ## Snapshot and ownership
 
