@@ -4,6 +4,22 @@
     {
       "check": "incorrect-equality",
       "impact": "Medium",
+      "in": "FusionQuickBuyRouter._swapV4(FusionQuickBuyRouter.Route,uint256)",
+      "count": 1,
+      "verdict": "false-positive",
+      "reason": "spend is the buyer's input or what the bridge swap in _swapV3 added to this contract's balance. The check only refuses a swap of nothing, which PoolManager.swap refuses as well. Tokens sent here during the bridge swap can only raise spend, and the buyer then receives more. The amounts paid and settled are compared with spend separately."
+    },
+    {
+      "check": "incorrect-equality",
+      "impact": "Medium",
+      "in": "FusionQuickBuyRouter.unlockCallback(bytes)",
+      "count": 1,
+      "verdict": "false-positive",
+      "reason": "The check only refuses a trade or a quote that delivers nothing. A buy does not depend on it: buy requires a minimum above 0, and received < minimum in the same condition reverts the trade. A quote always reverts and moves no tokens."
+    },
+    {
+      "check": "incorrect-equality",
+      "impact": "Medium",
       "in": "FusionVault._buy(address,uint256,uint256,uint256)",
       "count": 2,
       "verdict": "false-positive",
@@ -156,6 +172,22 @@
     {
       "check": "reentrancy-balance",
       "impact": "High",
+      "in": "FusionQuickBuyRouter._swapV3(address,address,uint24,uint256,address)",
+      "count": 2,
+      "verdict": "false-positive",
+      "reason": "The old balances are kept on purpose: after the swap exactly amount of the input must be gone, or IncompleteSwap reverts the trade, and the output is what the recipient's balance gained. The only caller, unlockCallback, accepts only the pool manager with the hash that buy or quote has just stored, and clears the hash first. buy and quote are nonReentrant, so no second trade can move this contract's tokens in between. Tokens sent here during the swap are only added to this buyer's trade. The approval is this trade's amount and is reset to 0."
+    },
+    {
+      "check": "reentrancy-balance",
+      "impact": "High",
+      "in": "FusionQuickBuyRouter.unlockCallback(bytes)",
+      "count": 5,
+      "verdict": "accepted",
+      "reason": "beforeOutput is kept on purpose: received is what the buyer's balance gained during the trade. No second trade can run in this router: buy and quote are nonReentrant, and the callback accepts only the pool manager with the stored hash, which it clears first. Tokens that reach the buyer from elsewhere during the trade also count towards minimum. Only the pool, hook or tokens of the route could cause that, and the buyer chooses the route. Nobody else's money is involved: the payment comes from the msg.sender of buy and is exactly input."
+    },
+    {
+      "check": "reentrancy-balance",
+      "impact": "High",
       "in": "FusionVault._buy(address,uint256,uint256,uint256)",
       "count": 4,
       "verdict": "false-positive",
@@ -304,6 +336,22 @@
       "count": 1,
       "verdict": "accepted",
       "reason": "The hook's poolConfig getter returns 13 fields. The three that identify the pool (initialized, token, quoteToken) are checked. The token order is already fixed: _clankerRoute sorts the two addresses and the pool id is the hash of that key, which must match the factory's creatorRights. The other fields are creator, fee, tax and launch settings. They only change the price of a trade, which maxUSDC and minUSDC limit in exactOutput and sell. Only the constructor calls this function."
+    },
+    {
+      "check": "unused-return",
+      "impact": "Medium",
+      "in": "FusionQuickBuyRouter._swapV3(address,address,uint24,uint256,address)",
+      "count": 1,
+      "verdict": "false-positive",
+      "reason": "The amount that the swap router reports is not needed, because _swapV3 measures it: received is the recipient's output balance after the swap less the balance before it, and the input spent must be exactly amount. The buyer's minimum is checked against the measured balance in unlockCallback."
+    },
+    {
+      "check": "unused-return",
+      "impact": "Medium",
+      "in": "FusionQuickBuyRouter.quote(FusionQuickBuyRouter.Route,uint256)",
+      "count": 1,
+      "verdict": "false-positive",
+      "reason": "A quote never uses a successful result: if MANAGER.unlock returns, quote reverts with InvalidOrder. The quoted amount comes from the QuoteResult error, which unlockCallback always raises when minimum is 0, so that the swap is rolled back."
     },
     {
       "check": "weak-prng",
