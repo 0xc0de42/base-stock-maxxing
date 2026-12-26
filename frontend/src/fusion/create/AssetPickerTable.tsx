@@ -23,7 +23,7 @@ import { cx } from "../ui/classNames";
 export type PickerTableRow = { kind: "row"; row: AssetRow } | { kind: "retained"; asset: AssetInfo };
 
 /** Server rows load at both edges of the retained window; local rows (Selected) are a short draft list. */
-export type PickerTableList = { kind: "infinite"; data: AssetDataValue; resetKey: string } | { kind: "local" };
+type PickerTableList = { kind: "infinite"; data: AssetDataValue; resetKey: string } | { kind: "local" };
 
 /** L2 columns: the shared data columns only. Vault backing never appears here. */
 const COLUMNS = assetColumns("picker");
@@ -198,16 +198,17 @@ export function AssetPickerTable({
 function LoadedCells({ ui, row }: { ui: Ui; row: AssetRow }) {
   const image = rowImage(row),
     type = typeSourceText(ui, row),
-    blockedReason = blockedText(ui, row);
+    blockedReason = blockedText(ui, row),
+    created = creatorTitle(ui, row);
   return (
     <>
       <td className="px-3 py-3">
-        <div className="flex items-center gap-2" title={creatorTitle(ui, row)}>
+        <div className="flex items-center gap-2" title={created.kind === "some" ? created.value : undefined}>
           {/* The tile holds the image's place, so names line up before and without it. */}
           <span aria-hidden="true" className="h-8 w-8 shrink-0 overflow-hidden rounded-full bg-white/10">
-            {image && (
+            {image.kind === "some" && (
               <img
-                src={image}
+                src={image.value}
                 alt=""
                 loading="lazy"
                 referrerPolicy="no-referrer"
@@ -225,7 +226,7 @@ function LoadedCells({ ui, row }: { ui: Ui; row: AssetRow }) {
             <div className="text-[10px] text-[#7C827C]">
               {type} · <span title={row.identity.address}>{shortAddress(row.identity.address)}</span>
             </div>
-            {blockedReason && <div className="text-[10px] text-[#F0B90B]">{blockedReason}</div>}
+            {blockedReason.kind === "some" && <div className="text-[10px] text-[#F0B90B]">{blockedReason.value}</div>}
           </div>
         </div>
         <dl className="mt-2 flex flex-wrap gap-x-4 gap-y-1 sm:hidden">

@@ -54,7 +54,7 @@ test("the contract receives only the accumulation weight and unsupported selecti
     feeMix: [{ id: "acc", bps: 5_000 }, { id: "creator", bps: 5_000 }] }), {
     kind: "ok", value: { depositPercent: "2", withdrawalPercent: "2", accumulationPercent: "50" },
   });
-  assert.equal(vaultFeeInput({ ...VAULT_FEE_DEFAULTS, feeMix: parseFeeMix([{ id: "buyback", bps: 10_000 }]) }).kind, "error");
+  assert.equal(parseFeeMix([{ id: "buyback", bps: 10_000 }]).kind, "error");
 });
 
 test("vault fee inputs reject a missing, empty, unfilled or malformed mix", () => {
@@ -86,11 +86,11 @@ test("nested vault fees use the full pre-fee USDC amount in either direction", (
   const { nestedVaultFees } = mod.exports;
   const buy = vaultFeeExample(200, 7_000, 100_000_000n);
   const sale = vaultFeeExample(200, 7_000, 98_000_000n);
-  assert.equal(nestedVaultFees(buy, 0n, true), undefined);
+  assert.equal(nestedVaultFees(buy, 0n, true).kind, "none");
   assert.deepEqual(nestedVaultFees(buy, 1_960_000n, true),
-    { childTotal: 1_960_000n, combinedTotal: 3_960_000n, effectiveBps: 396n });
+    { kind: "some", value: { childTotal: 1_960_000n, combinedTotal: 3_960_000n, effectiveBps: 396n } });
   assert.deepEqual(nestedVaultFees(sale, 2_000_000n, false),
-    { childTotal: 2_000_000n, combinedTotal: 3_960_000n, effectiveBps: 396n });
+    { kind: "some", value: { childTotal: 2_000_000n, combinedTotal: 3_960_000n, effectiveBps: 396n } });
 });
 
 const sample = [4_000, 1_000, 5_000, 0, 0] as const;
@@ -120,7 +120,10 @@ test("the vault refuses unsupported allocations, duplicate legs, incomplete tota
     [{ id: "creator", bps: 10_000 }, { id: "creator", bps: 0 }], [{ id: "acc", bps: 9_999 }],
     [{ id: "acc", bps: 5_000 }, { id: "creator", bps: 5_001 }], [{ id: "creator", bps: -1 }, { id: "acc", bps: 10_001 }],
     [{ id: "acc", bps: 9_999.5 }, { id: "creator", bps: 0.5 }], [{ id: "creator", bps: NaN }], [{ id: "acc", bps: Infinity }]] as const)
-    assert.deepEqual(vaultFeeInput({ ...VAULT_FEE_DEFAULTS, feeMix: parseFeeMix(feeMix) }, 5), invalid);
+  {
+    const parsed = parseFeeMix(feeMix);
+    assert.deepEqual(vaultFeeInput({ ...VAULT_FEE_DEFAULTS, feeMix: parsed.kind === "ok" ? parsed.value : undefined }, 5), invalid);
+  }
   for (const rate of ["0.99", "10.01", "4.555", "1e1", ""]) {
     assert.deepEqual(vaultFeeInput({ ...VAULT_FEE_DEFAULTS, buyTax: rate }, 5), invalid);
     assert.deepEqual(vaultFeeInput({ ...VAULT_FEE_DEFAULTS, sellTax: rate }, 5), invalid);

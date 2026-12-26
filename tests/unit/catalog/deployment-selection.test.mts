@@ -60,8 +60,20 @@ async function files(t: TestContext) {
 }
 
 /** Next's reading of the files that a test names in the environment. */
-const loadApplicationConfiguration = () =>
+const readByNext = () =>
   readApplicationConfiguration(process.env.FUSION_DEPLOYMENT_FILE, process.env.FUSION_INDEX_DEPLOYMENT_FILE);
+async function loadApplicationConfiguration() {
+  const loaded = await readByNext();
+  assert(loaded.kind === "ok");
+  return loaded.value;
+}
+/** Next refuses the files with this code, and its text or that of its cause matches. */
+async function nextRefuses(code: string, message: RegExp) {
+  const loaded = await readByNext();
+  assert(loaded.kind === "error");
+  assert.equal(loaded.error.code, code);
+  assert.match("message" in loaded.error ? loaded.error.message : String(loaded.error.cause), message);
+}
 
 /** The catalog's settings for the same files. */
 const catalogFiles = () => backendSettings({
@@ -70,12 +82,12 @@ const catalogFiles = () => backendSettings({
 });
 
 /** Next no longer serves a native deployment, while the catalog still reads one. */
-const refusesNative = () => assert.rejects(loadApplicationConfiguration(), /Native deployments are no longer supported/);
+const refusesNative = () => nextRefuses("DEPLOYMENT_UNSUPPORTED", /Native deployments are no longer supported/);
 
-async function rejected(code: string, message: RegExp) {
+async function rejected(code: string, message: RegExp, nextCode = code) {
   const expected = { kind: "error", error: { code } };
   await Promise.all([
-    assert.rejects(loadApplicationConfiguration(), message),
+    nextRefuses(nextCode, message),
     loadReadDeployments(catalogFiles(), basePin).then(value => assert.deepEqual(value, expected)),
     loadDepositDeployment(catalogFiles(), basePin).then(value => assert.deepEqual(value, expected)),
   ]);
@@ -129,7 +141,7 @@ test("malformed duplicates and duplicate factory scopes cannot be hidden by anot
   await rejected("DEPLOYMENT_INVALID", /Invalid index/);
   await save(main, clanker);
   await save(sibling, { ...index, contracts: clanker.contracts });
-  await rejected("DEPLOYMENT_INVALID", /no longer supported/);
+  await rejected("DEPLOYMENT_INVALID", /no longer supported/, "DEPLOYMENT_UNSUPPORTED");
 });
 
 test("standalone index selection ignores unrelated siblings and missing explicit files never fall back", async t => {

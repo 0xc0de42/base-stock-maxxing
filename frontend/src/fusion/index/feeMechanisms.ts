@@ -5,7 +5,7 @@ export const FEE_MECHANISM_IDS = ["acc", "creator"] as const;
 export type FeeMechanismId = (typeof FEE_MECHANISM_IDS)[number];
 
 /** One selected mechanism and its share of the net fee, in basis points. Order is the creator's selection order. */
-export interface FeeMixEntry {
+interface FeeMixEntry {
   id: FeeMechanismId;
   bps: number;
 }
@@ -16,21 +16,20 @@ export const DEFAULT_FEE_MIX: FeeMix = [
   { id: "creator", bps: 3_000 },
 ];
 
-export const isFeeMechanismId = (value: unknown): value is FeeMechanismId =>
-  FEE_MECHANISM_IDS.some((id) => id === value);
+const isFeeMechanismId = (value: unknown): value is FeeMechanismId => FEE_MECHANISM_IDS.some((id) => id === value);
 
 export type FeeMixSplit = { accumulationBps: number; creatorClaimBps: number };
 
-export type FeeMixError = "FEE_MIX_INVALID" | "FEE_MIX_INCOMPLETE";
+type FeeMixError = "FEE_MIX_INVALID" | "FEE_MIX_INCOMPLETE";
 
 /** A draft can still be incomplete. Reject invalid entries before filling any omitted legs. */
-export function parseFeeMix(value: unknown, executionVersion = 5): FeeMix | undefined {
-  if (!Array.isArray(value) || executionVersion !== 5) return undefined;
+export function parseFeeMix(value: unknown, executionVersion = 5): Result<FeeMix, "FEE_MIX_INVALID"> {
+  if (!Array.isArray(value) || executionVersion !== 5) return err("FEE_MIX_INVALID");
   const mix: FeeMixEntry[] = [];
   const seen = new Set<FeeMechanismId>();
   let total = 0;
   for (const item of value) {
-    if (!item || typeof item !== "object" || Array.isArray(item)) return undefined;
+    if (!item || typeof item !== "object" || Array.isArray(item)) return err("FEE_MIX_INVALID");
     const id: unknown = "id" in item ? item.id : undefined;
     const bps: unknown = "bps" in item ? item.bps : undefined;
     if (
@@ -41,18 +40,19 @@ export function parseFeeMix(value: unknown, executionVersion = 5): FeeMix | unde
       bps < 0 ||
       total + bps > 10_000
     )
-      return undefined;
+      return err("FEE_MIX_INVALID");
     seen.add(id);
     total += bps;
     mix.push({ id, bps });
   }
-  return mix;
+  return ok(mix);
 }
 
 /** Only a fully assigned mix can be reviewed. */
 export function feeMixSplit(mix: FeeMix, executionVersion = 5): Result<FeeMixSplit, FeeMixError> {
-  const entries = parseFeeMix(mix, executionVersion);
-  if (!entries) return err("FEE_MIX_INVALID");
+  const parsed = parseFeeMix(mix, executionVersion);
+  if (parsed.kind === "error") return parsed;
+  const entries = parsed.value;
   if (entries.reduce((sum, entry) => sum + entry.bps, 0) !== 10_000) return err("FEE_MIX_INCOMPLETE");
   const selected = new Map(entries.map(({ id, bps }) => [id, bps]));
   const accumulationBps = selected.get("acc") ?? 0;

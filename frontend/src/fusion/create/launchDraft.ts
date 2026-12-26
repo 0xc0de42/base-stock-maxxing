@@ -111,7 +111,8 @@ export function restoreLaunchDraft(value: unknown, executionVersion?: number): S
   const savedVersion = value.executionVersion === undefined ? 5 : value.executionVersion;
   const targetVersion = executionVersion ?? 5;
   if (executionVersion === 5 || value.form.feeMix !== undefined || savedVersion !== 5) {
-    form.feeMix = savedVersion === targetVersion ? (parseFeeMix(value.form.feeMix, targetVersion) ?? []) : [];
+    const mix = savedVersion === targetVersion ? parseFeeMix(value.form.feeMix, targetVersion) : null;
+    form.feeMix = mix?.kind === "ok" ? mix.value : [];
   }
   if (executionVersion === 5) {
     form.buyTax ??= "";
@@ -136,7 +137,7 @@ export function readLaunchDraft(key: string, executionVersion?: number): StoredD
   if (text.kind === "none") return null;
   let saved: unknown;
   try {
-    saved = JSON.parse(text.value);
+    saved = JSON.parse(text.value); // expected: An unreadable saved launch cannot restore any terms.
   } catch {
     return null;
   }

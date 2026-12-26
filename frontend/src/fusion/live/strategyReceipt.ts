@@ -101,13 +101,19 @@ async function holderChangeAtBlock(context: Context, holder: Address, usdc: Cont
   return ok(own);
 }
 
-async function checkEscrow(
-  { manifest, provider, receipt }: Context,
-  address: Address,
-  vault: Contract,
-  fee: IndexFeeQuote,
-  created: boolean,
-): Promise<Checked<void>> {
+async function checkEscrow({
+  context: { manifest, provider, receipt },
+  address,
+  vault,
+  fee,
+  created,
+}: {
+  context: Context;
+  address: Address;
+  vault: Contract;
+  fee: IndexFeeQuote;
+  created: boolean;
+}): Promise<Checked<void>> {
   const block = receipt.blockNumber,
     at = { blockTag: block },
     token = manifest.settlementToken;
@@ -145,13 +151,19 @@ async function checkEscrow(
   return ok(undefined);
 }
 
-async function checkCredits(
-  { manifest, provider, receipt }: Context,
-  address: Address,
-  binding: StrategyAllocator,
-  fee: IndexFeeQuote,
-  purchase: Purchase,
-): Promise<Checked<void>> {
+async function checkCredits({
+  context: { manifest, provider, receipt },
+  address,
+  binding,
+  fee,
+  purchase,
+}: {
+  context: Context;
+  address: Address;
+  binding: StrategyAllocator;
+  fee: IndexFeeQuote;
+  purchase: Purchase;
+}): Promise<Checked<void>> {
   const { allocator, target, weights } = binding,
     block = receipt.blockNumber,
     at = { blockTag: block };
@@ -193,13 +205,19 @@ async function checkCredits(
   return ok(undefined);
 }
 
-function checkFeeEvents(
-  receipt: TransactionReceipt,
-  address: Address,
-  holder: Address,
-  deposit: boolean,
-  fee: IndexFeeQuote,
-): Checked<void> {
+function checkFeeEvents({
+  receipt,
+  address,
+  holder,
+  deposit,
+  fee,
+}: {
+  receipt: TransactionReceipt;
+  address: Address;
+  holder: Address;
+  deposit: boolean;
+  fee: IndexFeeQuote;
+}): Checked<void> {
   const charge = event(receipt, address, vaultAbi, "FeeCharged");
   if (charge.kind === "error") return charge;
   const charged = charge.value;
@@ -241,15 +259,23 @@ interface Backing {
   vaults: Address[];
 }
 
-async function checkAssets(
-  context: Context,
-  address: Address,
-  vault: Contract,
-  purchase: Purchase,
-  assets: Address[],
-  amounts: bigint[],
-  nested: boolean,
-): Promise<Checked<Backing>> {
+async function checkAssets({
+  context,
+  address,
+  vault,
+  purchase,
+  assets,
+  amounts,
+  nested,
+}: {
+  context: Context;
+  address: Address;
+  vault: Contract;
+  purchase: Purchase;
+  assets: Address[];
+  amounts: bigint[];
+  nested: boolean;
+}): Promise<Checked<Backing>> {
   const { manifest, provider, receipt } = context;
   const block = receipt.blockNumber,
     at = { blockTag: block },
@@ -288,15 +314,15 @@ async function checkAssets(
     if (nested) return err({ code: "REGISTRATION_MISMATCH", message: "Unexpected nested strategy depth." });
     vaults.push(asset);
     const limit = deposit ? transferred(receipt, token, address, asset) : 1n;
-    const fill = await checkStrategyFill(
+    const fill = await checkStrategyFill({
       context,
-      asset,
-      address,
-      amounts[i],
-      { kind: deposit ? "deposit" : "redeem", limit },
-      undefined,
-      true,
-    );
+      address: asset,
+      holder: address,
+      shares: amounts[i],
+      purchase: { kind: deposit ? "deposit" : "redeem", limit },
+      review: undefined,
+      nested: true,
+    });
     if (fill.kind === "error") return fill;
     childTotal += fill.value.total;
     children.push(fill.value.commitment);
@@ -310,15 +336,23 @@ async function checkAssets(
  * quote and the block. A trade may therefore settle anywhere inside the limit: a purchase costs at most
  * that much and a sale pays at least that much. Its fees, and a launch's shares, must follow from the
  * actual price. Seed batches hold the quoted time, so they still have to match the quote exactly. */
-export async function checkStrategyFill(
-  context: Context,
-  address: Address,
-  holder: Address,
-  shares: bigint,
-  purchase: Purchase,
-  review?: StrategyReview,
+export async function checkStrategyFill({
+  context,
+  address,
+  holder,
+  shares,
+  purchase,
+  review,
   nested = false,
-): Promise<Checked<{ total: bigint; commitment: string }>> {
+}: {
+  context: Context;
+  address: Address;
+  holder: Address;
+  shares: bigint;
+  purchase: Purchase;
+  review?: StrategyReview;
+  nested?: boolean;
+}): Promise<Checked<{ total: bigint; commitment: string }>> {
   const { manifest, provider, receipt } = context;
   const block = receipt.blockNumber,
     at = { blockTag: block },
@@ -344,7 +378,7 @@ export async function checkStrategyFill(
       vault.constituents(at),
       vault.fees(at),
       manifest.executionVersion === 6
-        ? readStrategyAllocator(provider, manifest, address, vault, block)
+        ? readStrategyAllocator({ provider, manifest, address, vault, blockNumber: block })
         : ok(undefined),
     ]);
   if (allocator.kind === "error") return allocator;
@@ -375,7 +409,7 @@ export async function checkStrategyFill(
   const fee = binding
     ? strategyFeeQuote(gross, rate, binding.weights, closed)
     : vaultFeeQuote(gross, rate, closed ? 0n : config.accumulationBps);
-  const fees = checkFeeEvents(receipt, address, holder, deposit, fee);
+  const fees = checkFeeEvents({ receipt, address, holder, deposit, fee });
   if (fees.kind === "error") return fees;
   const net = gross - fee.total;
   const repriced = !context.seedBatch && !!review && gross !== review.gross;
@@ -409,9 +443,9 @@ export async function checkStrategyFill(
     delta(block, (tag) => vault.cashBalance(tag), created),
     created ? 0n : vault.previewCash(shares, deposit, { blockTag: block - 1 }),
     delta(block, (tag) => usdc.balanceOf(address, tag)),
-    checkAssets(context, address, vault, purchase, tokens, Array.from(fill.amounts), nested),
-    checkEscrow(context, address, vault, fee, created),
-    binding ? checkCredits(context, address, binding, fee, purchase) : ok(undefined),
+    checkAssets({ context, address, vault, purchase, assets: tokens, amounts: Array.from(fill.amounts), nested }),
+    checkEscrow({ context, address, vault, fee, created }),
+    binding ? checkCredits({ context, address, binding, fee, purchase }) : ok(undefined),
   ]);
   if (basket.kind === "error") return basket;
   if (escrow.kind === "error") return escrow;
@@ -451,6 +485,13 @@ export async function checkStrategyFill(
     });
   return ok({
     total: fee.total,
-    commitment: childCommitment(address, shares, principalCash, fee, tokens, Array.from(fill.amounts)),
+    commitment: childCommitment({
+      vault: address,
+      shares,
+      cash: principalCash,
+      fees: fee,
+      assets: tokens,
+      amounts: Array.from(fill.amounts),
+    }),
   });
 }

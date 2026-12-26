@@ -1,7 +1,7 @@
 import { err, ok, type Result } from "@fusion/catalog-contracts";
 import { parseJson, readBytes } from "../../../packages/http/src/body";
 
-export type RequestBodyError = {
+type RequestBodyError = {
   code: "MISSING_BODY" | "BODY_TOO_LARGE" | "UNREADABLE" | "INVALID_BODY";
   message: string;
 };

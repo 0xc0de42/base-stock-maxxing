@@ -31,8 +31,22 @@ new Function("require", "module", "exports", bundle.outputFiles[0].text)(
 );
 const { readApplicationConfiguration, serverSettings } = module.exports;
 const env = { ...localEnvironment };
-const config = () => serverSettings(settingsFrom(env));
-const loadApplicationConfiguration = async () => module.exports.loadApplicationConfiguration(config());
+async function load() {
+  const settings = serverSettings(settingsFrom(env));
+  assert(settings.kind === "ok");
+  return module.exports.loadApplicationConfiguration(settings.value);
+}
+async function deployed() {
+  const loaded = await load();
+  assert(loaded.kind === "ok");
+  return loaded.value;
+}
+/** The code of a refused deployment, with its text or the text of its cause. */
+function refusal(loaded: Awaited<ReturnType<typeof readApplicationConfiguration>>) {
+  assert(loaded.kind === "error");
+  const { error } = loaded;
+  return [error.code, "message" in error ? error.message : String(error.cause)];
+}
 
 test("the application reads deposit manifests from its explicit files and refuses native ones", async () => {
   const previous = process.cwd(),
@@ -98,7 +112,7 @@ test("the application reads deposit manifests from its explicit files and refuse
         JSON.stringify(data),
       );
     await save(fixture);
-    const deployment = await loadApplicationConfiguration();
+    const deployment = await deployed();
     assert("issuanceModel" in deployment);
     assert.equal(deployment.issuanceModel, "deposit");
     const explicit = path.join(directory, "runtime-deployment.json");
@@ -108,26 +122,20 @@ test("the application reads deposit manifests from its explicit files and refuse
     );
     const originalSetting = env.FUSION_DEPLOYMENT_FILE;
     env.FUSION_DEPLOYMENT_FILE = explicit;
-    assert.equal((await loadApplicationConfiguration()).deploymentBlock, 456);
+    assert.equal((await deployed()).deploymentBlock, 456);
     env.FUSION_DEPLOYMENT_FILE = explicit + ".missing";
-    await assert.rejects(
-      loadApplicationConfiguration(),
-      /Configured deployment file is unavailable/,
-    );
-    await assert.rejects(readApplicationConfiguration("relative.json", undefined), /must be absolute/);
+    assert.deepEqual(refusal(await load()),
+      ["DEPLOYMENT_UNAVAILABLE", "Configured deployment file is unavailable."]);
+    assert.deepEqual(refusal(await readApplicationConfiguration("relative.json", undefined)),
+      ["DEPLOYMENT_INVALID", "Deployment file paths must be absolute."]);
     env.FUSION_DEPLOYMENT_FILE = originalSetting;
     await save({ ...fixture, issuanceModel: "unknown" });
-    await assert.rejects(
-      loadApplicationConfiguration(),
-      /Unsupported issuance model/,
-    );
+    assert.deepEqual(refusal(await load()), ["DEPLOYMENT_UNSUPPORTED", "Unsupported issuance model."]);
     await save({ ...fixture, executionVersion: 999 });
-    await assert.rejects(
-      loadApplicationConfiguration(),
-      /Unsupported index deployment/,
-    );
+    assert.deepEqual(refusal(await load()), ["DEPLOYMENT_INVALID", "Error: Unsupported index deployment."]);
     await save(legacy);
-    await assert.rejects(loadApplicationConfiguration(), /Native deployments are no longer supported/);
+    assert.deepEqual(refusal(await load()),
+      ["DEPLOYMENT_UNSUPPORTED", "Native deployments are no longer supported. Configure an index deployment."]);
   } finally {
     process.chdir(previous);
     await rm(directory, { recursive: true, force: true });

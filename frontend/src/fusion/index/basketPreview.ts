@@ -18,7 +18,8 @@ const errors = {
   SLIPPAGE: "The combined trades leave too little room for the 1% slippage allowance.",
 };
 type SimulationError = Exclude<keyof typeof errors, "SLIPPAGE">;
-type PreviewFailure = { code: SimulationError; message: string } | { code: "SLIPPAGE"; message: string; spent: bigint };
+export type PreviewFailure =
+  { code: SimulationError; message: string } | { code: "SLIPPAGE"; message: string; spent: bigint };
 function failure(code: SimulationError): Result<never, PreviewFailure> {
   return err({ code, message: errors[code] });
 }
@@ -76,7 +77,7 @@ export async function previewBasket(
     const spent: bigint = output.spent;
     if (spent * (10_000n + input.slippageBps) > input.budget * 10_000n)
       return err({ code: "SLIPPAGE", message: errors.SLIPPAGE, spent });
-    return ok({ principal, spent });
+    return ok({ principal, spent }); // expected: Malformed preview bytes never constitute valid simulation evidence.
   } catch {
     return failure("INVALID");
   }

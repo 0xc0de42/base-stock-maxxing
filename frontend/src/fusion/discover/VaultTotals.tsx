@@ -7,7 +7,7 @@ import { marketTone } from "../ui/marketTone";
 import { SecNo } from "../ui/SectionTitle";
 import { ACCENT_TEXT } from "../ui/tokens";
 
-export interface VaultShare {
+interface VaultShare {
   token: Address;
   symbol: string;
   share: number;

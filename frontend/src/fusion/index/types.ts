@@ -51,7 +51,7 @@ export interface NestedIndexFees {
   combinedTotal: bigint;
   effectiveBps: bigint;
 }
-export interface IndexBinding {
+interface IndexBinding {
   chainId: number;
   factory: Address;
   account: Address;

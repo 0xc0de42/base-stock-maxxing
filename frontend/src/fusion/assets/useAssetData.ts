@@ -1,6 +1,13 @@
 "use client";
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
-import type { AssetLoadQuery, AssetRow, AssetSourceHealth, Option } from "@fusion/catalog-contracts";
+import {
+  some,
+  none,
+  type AssetLoadQuery,
+  type AssetRow,
+  type AssetSourceHealth,
+  type Option,
+} from "@fusion/catalog-contracts";
 import { BASE_CHAIN_ID } from "../../config/constants";
 import { logger } from "../../config/logger";
 import type { AssetInfo } from "../core";
@@ -94,12 +101,13 @@ export function useMarketRow(
   deployment: AssetDeploymentScope,
   token: string | undefined,
   listed: readonly AssetRow[] = NO_ROWS,
-): AssetRow | undefined {
+): Option<AssetRow> {
   const address = token?.toLowerCase();
   const known = listed.find((row) => row.identity.address.toLowerCase() === address);
   const query = assetPickerQuery(deployment, "all");
   const { read } = useAssetLookup(query.kind === "ok" ? query.value : undefined, address && !known ? [address] : []);
-  return known ?? read?.rows.find((row) => row.identity.address.toLowerCase() === address);
+  const row = known ?? read?.rows.find((row) => row.identity.address.toLowerCase() === address);
+  return row ? some(row) : none();
 }
 
 /** The backing assets a public row names, so their images can be requested before the verified read finishes. */

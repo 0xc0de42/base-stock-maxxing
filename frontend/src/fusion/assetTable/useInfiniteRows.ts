@@ -5,7 +5,7 @@ import type { AssetDataValue } from "../assets/store";
 /** The element that scrolls the list: the page (H0) or a bounded container (L2's 520px table). */
 export type RowViewport = { kind: "window" } | { kind: "element"; ref: RefObject<HTMLElement | null> };
 
-export interface InfiniteRowsOptions {
+interface InfiniteRowsOptions {
   data: AssetDataValue;
   /** Identity address of every retained row, in render order. Rendered rows carry `data-row-key={key}`. */
   keys: readonly string[];
@@ -25,7 +25,7 @@ export interface InfiniteRowsOptions {
   resetKey: string;
 }
 
-export interface InfiniteRows {
+interface InfiniteRows {
   start: number;
   end: number;
   /** Measured (or estimated) height of the retained rows before `start` and after `end`. */

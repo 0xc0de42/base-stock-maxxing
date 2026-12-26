@@ -1,6 +1,6 @@
 import { displayUnits, formatUnits } from "../core";
 
-export interface AmountProps {
+interface AmountProps {
   raw: bigint | null | undefined;
   token: { symbol: string; decimals: number };
   /** Defaults to 2 for known dollar stablecoins and 4 for everything else. NAV per share passes 6. */

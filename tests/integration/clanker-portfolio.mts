@@ -118,7 +118,7 @@ async function run(wallet: JsonRpcProvider, app: JsonRpcProvider) {
 
   // Selecting a token in the picker registers its route.
   for (const pick of picks) {
-    const result = await checkIndexBasketEligibility(client, await client.block(), pick.address, picks.length, AbortSignal.timeout(60_000));
+    const result = await checkIndexBasketEligibility({ client, block: await client.block(), token: pick.address, count: picks.length, signal: AbortSignal.timeout(60_000) });
     assert.equal(result.status, "available", pick.symbol + ": " + ("reason" in result ? result.reason : result.status));
   }
   assert.notEqual(await executor.routeDigest(token.address), ZeroHash, "The route was not registered");
@@ -135,7 +135,7 @@ async function run(wallet: JsonRpcProvider, app: JsonRpcProvider) {
   });
   const vault = creation.predictedVault;
   assert(vault);
-  const launch = await client.execute(creation, creatorSigner);
+  const launch = await client.execute({ q: creation, signer: creatorSigner });
   const created = launch.logs.filter(log => addressValue(log.address) === manifest.contracts.factory)
     .map(log => factoryAbi.parseLog(log)).filter(event => event?.name === "PortfolioCreated");
   assert.equal(created.length, 1);
@@ -156,7 +156,7 @@ async function run(wallet: JsonRpcProvider, app: JsonRpcProvider) {
     assert.equal(transferred(launch, addressValue(row.token.address), vault), row.amount, row.token.symbol + " delivery");
 
   const purchase = await client.prepareDeposit(buyer, vault, BUY_BUDGET, SLIPPAGE);
-  const buy = await client.execute(purchase, buyerSigner);
+  const buy = await client.execute({ q: purchase, signer: buyerSigner });
   await checkBalances(wallet, buy, tokens, holders);
   assert.equal(transferred(buy, vault, buyer), purchase.shares);
   const paid = -transferred(buy, addressValue(usdc), buyer);
@@ -164,8 +164,8 @@ async function run(wallet: JsonRpcProvider, app: JsonRpcProvider) {
 
   const owned = bigintValue(await contract.balanceOf(buyer));
   assert.equal(owned, purchase.shares);
-  const redemption = await client.prepareRedeem(buyer, vault, formatUnits(owned, 18), SLIPPAGE);
-  const sale = await client.execute(redemption, buyerSigner);
+  const redemption = await client.prepareRedeem({ account: buyer, address: vault, sharesText: formatUnits(owned, 18), slippage: SLIPPAGE });
+  const sale = await client.execute({ q: redemption, signer: buyerSigner });
   await checkBalances(wallet, sale, tokens, holders);
   assert.equal(transferred(sale, vault, buyer), -owned);
   const received = transferred(sale, addressValue(usdc), buyer);

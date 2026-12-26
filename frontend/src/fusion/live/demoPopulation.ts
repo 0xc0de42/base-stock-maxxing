@@ -23,7 +23,7 @@ const profiles = [
 export const defaultHistorySize = 96;
 const span = 3 * 365 * 86400;
 
-export type DemoPhase = { kind: "history"; offsetSeconds: number } | { kind: "live" };
+type DemoPhase = { kind: "history"; offsetSeconds: number } | { kind: "live" };
 export interface DemoPortfolio {
   phase: DemoPhase;
   form: CreateForm;

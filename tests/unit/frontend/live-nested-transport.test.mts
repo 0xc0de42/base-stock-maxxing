@@ -39,7 +39,7 @@ test("a proof matches a fee quote only when both or neither have an allocator am
   const fees = { gross: 10n, total: 1n, protocol: 0n, creator: 1n, accumulation: 0n };
   const strategy = { weights: [0, 10_000, 0, 0, 0] as const, avantis: 0n };
   const check = (value: NestedSimulation["parent"], quote: IndexFeeQuote) =>
-    checkInvocation(value, rows, 0n, quote, 2_000_000n, settlement, false).kind;
+    checkInvocation({ value, rows, cash: 0n, fees: quote, depositRate: 2_000_000n, settlement, buy: false }).kind;
   assert.equal(check(plain, fees), "ok");
   assert.equal(check({ ...plain, avantis: "0" }, { ...fees, strategy }), "ok");
   assert.equal(check({ ...plain, avantis: "0" }, fees), "error");

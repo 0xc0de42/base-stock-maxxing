@@ -9,7 +9,7 @@ import {
 import { RPC_UPSTREAM_MAX_BYTES } from "../../../config/constants";
 import { frontendEnv, type FrontendEnv, type FrontendEnvSource } from "../../../config/env";
 import { serviceClient } from "../../catalog/service";
-import { readApplicationConfiguration } from "./config";
+import { loadApplicationConfiguration } from "./config";
 import { jsonResponse, limitedJson } from "./http";
 
 type UpstreamFailure = "RPC_TIMEOUT" | "RPC_UNAVAILABLE" | "RPC_CAPACITY";
@@ -27,13 +27,8 @@ function failure(code: keyof typeof failures): Response {
 }
 
 async function readRpcRequest(request: Request, publicOrigin: string): Promise<Result<RpcRequest, "INVALID_REQUEST">> {
-  let body: unknown;
-  try {
-    body = await limitedJson(request, 256 * 1024, publicOrigin);
-  } catch {
-    return err("INVALID_REQUEST");
-  }
-  return parseReads(body);
+  const body = await limitedJson(request, 256 * 1024, publicOrigin);
+  return body.kind === "ok" ? parseReads(body.value) : err("INVALID_REQUEST");
 }
 
 /** Whether the connection gave up by itself before the route's own time limit. */
@@ -86,11 +81,8 @@ async function forwardRpc(
   if (config.APP_ENV !== undefined) {
     upstream = { http: serviceClient(fetch, () => ok(config)), url: "/api/v1/rpc" };
   } else {
-    try {
-      await readApplicationConfiguration(config.FUSION_DEPLOYMENT_FILE, config.FUSION_INDEX_DEPLOYMENT_FILE);
-    } catch {
-      return err("RPC_UNAVAILABLE");
-    }
+    const deployment = await loadApplicationConfiguration(config);
+    if (deployment.kind === "error") return err("RPC_UNAVAILABLE");
     upstream = { http: createHttpClient({ fetcher: fetch }), url: config.RPC_URL };
   }
 

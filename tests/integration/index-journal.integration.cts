@@ -22,7 +22,7 @@ async function main() {
   const loaded = { exports: {} as typeof import("../../frontend/src/fusion/index/client") &
     typeof import("../../frontend/src/fusion/live/journal") & typeof import("../../frontend/src/fusion/live/recovery") };
   new Function("require", "module", "exports", bundle.outputFiles[0].text)(contractRequire, loaded, loaded.exports);
-  const { IndexClient, readEntries, journalScope, recoverTransactions } = loaded.exports;
+  const { IndexClient, acceptedInput, readEntries, journalScope, recoverTransactions } = loaded.exports;
   const [owner] = await ethers.getSigners();
   const manager = "0x498581fF718922c3f8e6A244956aF099B2652b2b";
   const v3Factory = "0x33128a8fC17869897dcE68Ed026d694621f6FDfD";
@@ -54,21 +54,21 @@ async function main() {
   const create = await client.prepareCreate(owner.address, { name: "Journal", symbol: "JRN", description: "Local funded recovery",
     budgetUsdc: "100", slippagePercent: "1", picks: [{ address: quote.target, weight: "100" }] });
   assert.ok(create.predictedVault);
-  const receipt = await client.execute(create, owner);
+  const receipt = await client.execute({ q: create, signer: owner });
   assert.equal(receipt.status, 1);
   const vault = await ethers.getContractAt("IndexVault", create.predictedVault);
   const created = await vault.balanceOf(owner.address);
   assert.ok(created > 0n);
   assert.ok(await quote.allowance(owner.address, factory.target) < create.maxUsdc, "bounded creation approval was consumed");
   const deposit = await client.prepareDeposit(owner.address, create.predictedVault, "20", "1");
-  await client.execute(deposit, owner);
+  await client.execute({ q: deposit, signer: owner });
   assert.equal(await vault.balanceOf(owner.address), created + deposit.shares);
-  const redeem = await client.prepareRedeem(owner.address, create.predictedVault, "5", "1");
-  await client.execute(redeem, owner);
-  const inKind = await client.prepareRedeem(owner.address, create.predictedVault, "5", "1", true);
-  await client.execute(inKind, owner);
+  const redeem = await client.prepareRedeem({ account: owner.address, address: create.predictedVault, sharesText: "5", slippage: "1" });
+  await client.execute({ q: redeem, signer: owner });
+  const inKind = await client.prepareRedeem({ account: owner.address, address: create.predictedVault, sharesText: "5", slippage: "1", inKind: true });
+  await client.execute({ q: inKind, signer: owner });
   assert.equal(await vault.balanceOf(owner.address), created + deposit.shares - 10n ** 19n);
-  const scope = await journalScope(client, owner.address);
+  const scope = acceptedInput(await journalScope(client, owner.address));
   const entries = await readEntries(client.provider, scope);
   assert.deepEqual(entries.map(row => row.step).sort(), ["approval", "approval", "create", "deposit", "redeem", "redeemInKind"].sort());
   assert.ok(entries.every(row => row.status === "confirmed" && row.hashes.length === 1 && !row.active));
@@ -78,7 +78,7 @@ async function main() {
   // An old confirmed receipt must stop counting as canonical after snapshot rollback.
   const snapshot = await hre.network.provider.send("evm_snapshot");
   const next = await client.prepareDeposit(owner.address, create.predictedVault, "1", "1");
-  const mined = await client.execute(next, owner);
+  const mined = await client.execute({ q: next, signer: owner });
   await hre.network.provider.send("evm_revert", [snapshot]);
   await hre.network.provider.send("evm_increaseTime", [10]);
   while (await ethers.provider.getBlockNumber() < mined.blockNumber) await hre.network.provider.send("evm_mine");

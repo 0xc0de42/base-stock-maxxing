@@ -7,7 +7,7 @@ const COLUMNS = {
   picker: ["asset", "unitValue", "return24h", "volume24h", "supplyValue"],
 } as const satisfies Record<AssetLoadQuery["view"], readonly string[]>;
 
-export type AssetColumn = (typeof COLUMNS)[AssetLoadQuery["view"]][number];
+type AssetColumn = (typeof COLUMNS)[AssetLoadQuery["view"]][number];
 export type MetricColumn = Exclude<AssetColumn, "asset">;
 export const assetColumns = (view: AssetLoadQuery["view"]): readonly AssetColumn[] => COLUMNS[view];
 export const metricColumns = (view: AssetLoadQuery["view"]): readonly MetricColumn[] =>

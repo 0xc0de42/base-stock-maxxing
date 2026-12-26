@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { Interface, type Signer } from "ethers";
-import type { AssetRow } from "@fusion/catalog-contracts";
+import { none, type AssetRow } from "@fusion/catalog-contracts";
 import { BASE_CHAIN_ID, BLOCK_EXPLORER_URL, CLANKER_TOKEN_PAGE_URL } from "../../config/constants";
 import { rowImage } from "../assetTable/cells";
 import { BackButton } from "../detail/BackButton";
@@ -11,6 +11,7 @@ import { marketMark } from "../live/valuation";
 import type { QuickBuyProgress } from "../live/types";
 import type { Address, LiveMarket, LiveSnapshot } from "../live/types";
 import { errorMessage, formatTokenAmount } from "../live/units";
+import type { WalletAnswer, WalletSession } from "../live/walletFailure";
 import { portfolioPath } from "../shell/navigation";
 import { AddressText } from "../ui/AddressText";
 import { Amount } from "../ui/Amount";
@@ -77,8 +78,8 @@ export interface OriginalIndexDetailProps {
   market: LiveMarket;
   account?: Address;
   wrongNetwork: boolean;
-  signer(): Promise<Signer>;
-  session(): Promise<{ account: Address; isCurrent(): boolean }>;
+  signer(): Promise<WalletAnswer<Signer>>;
+  session(): Promise<WalletAnswer<WalletSession>>;
   onBack(): void;
   onConfirmed(): Promise<void>;
   /** Optional decoration for the portfolio and its backing assets, keyed by lowercase token address. */
@@ -131,7 +132,8 @@ export function OriginalIndexDetail({
   onSwitchNetwork,
 }: OriginalIndexDetailProps) {
   const { vault, token } = market;
-  const mark = marketMark(snapshot, market);
+  const valuation = marketMark(snapshot, market);
+  const mark = valuation.kind === "some" ? valuation.value : undefined;
   const feeVault = isFeeVault(client);
   const retainedFees = market.valuation?.strategyCashQuote ?? 0n;
   const walletMatches = wallet?.toLowerCase() === snapshot.account?.toLowerCase();
@@ -167,7 +169,13 @@ export function OriginalIndexDetail({
       const next =
         mode === "deposit"
           ? await client.prepareDeposit(account, vault, amount, slippage)
-          : await client.prepareRedeem(account, vault, amount, slippage, mode === "redeemInKind");
+          : await client.prepareRedeem({
+              account,
+              address: vault,
+              sharesText: amount,
+              slippage,
+              inKind: mode === "redeemInKind",
+            });
       if (current === generation.current) setQuote(next);
     } catch (e) {
       if (current === generation.current) setError(errorMessage(e));
@@ -181,20 +189,29 @@ export function OriginalIndexDetail({
     lock.current = true;
     setPhase("checking");
     setError("");
+    const stop = (message: string) => {
+      setError(message);
+      setQuote(undefined);
+    };
     try {
       try {
         const active = await session();
-        if (active.account.toLowerCase() !== quote.binding.account.toLowerCase())
-          throw new Error("Wallet changed. Review this action again.");
-        await client.execute(quote, await signer(), setProgress, active.isCurrent, (update) =>
-          setPhase(actionPhase(update.stage)),
-        );
+        if (active.kind === "error") return stop(active.error.message);
+        if (active.value.account.toLowerCase() !== quote.binding.account.toLowerCase())
+          return stop("Wallet changed. Review this action again.");
+        const wallet = await signer();
+        if (wallet.kind === "error") return stop(wallet.error.message);
+        await client.execute({
+          q: quote,
+          signer: wallet.value,
+          progress: setProgress,
+          isCurrent: active.value.isCurrent,
+          observe: (update) => setPhase(actionPhase(update.stage)),
+        });
       } catch (e) {
         // Not confirmed: clear any stale approval or signing prompt along with the reviewed quote.
         setProgress("");
-        setError(errorMessage(e));
-        setQuote(undefined);
-        return;
+        return stop(errorMessage(e));
       }
       // Confirmed: keep the confirmed hash in progress even if the refresh below fails.
       setQuote(undefined);
@@ -242,7 +259,8 @@ export function OriginalIndexDetail({
   );
   const image = (address: string) => {
     const row = assets?.get(address.toLowerCase());
-    return row && rowImage(row);
+    const listed = row ? rowImage(row) : none<string>();
+    return listed.kind === "some" ? listed.value : undefined;
   };
   const fork =
     snapshot.chainId !== BASE_CHAIN_ID || [...(assets?.values() ?? [])].some((row) => row.execution.kind === "fork");

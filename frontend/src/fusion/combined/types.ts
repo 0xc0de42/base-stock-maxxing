@@ -103,7 +103,7 @@ export interface DerivedLaunch {
 
 // ── Transaction flow shared by launch, deposit and redeem. The port owns transitions. ──
 
-export type StaleCause = "expired" | "inputs" | "account" | "chain" | "deployment" | "policy";
+type StaleCause = "expired" | "inputs" | "account" | "chain" | "deployment" | "policy";
 
 export type FlowState<P> =
   | { step: "wallet"; need: "connect" | "switch-network" }
@@ -120,14 +120,14 @@ export type FlowState<P> =
   | { step: "pending"; hash: string; reason: string }
   | { step: "failed"; message: string; recover: "prepare" | "check-status" };
 
-export interface FlowActions {
+interface FlowActions {
   prepare(): void;
   approve(): void;
   submit(): void;
   checkStatus(): void;
 }
 
-export interface PreparedAsset {
+interface PreparedAsset {
   token: TokenIdentity;
   role: "community" | "quote" | "stock";
   estimated: TokenAmount;

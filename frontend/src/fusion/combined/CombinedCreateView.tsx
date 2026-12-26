@@ -155,7 +155,8 @@ function CombinedFlow({
   };
 
   const steps = COMBINED_STEPS.map((step) => ui.t(`combined.step.${step}`));
-  const stepOk = (step: CombinedStep) => !!ready && stepReady(step, ready.issues, draft, ready.eligibility, quote);
+  const stepOk = (step: CombinedStep) =>
+    !!ready && stepReady({ step, issues: ready.issues, draft, eligibility: ready.eligibility, quote });
   const goStage = (n: number) => {
     if (n === stage || (n > stage && !canEnter(n, stepOk))) return;
     setDir(n > stage ? 1 : -1);

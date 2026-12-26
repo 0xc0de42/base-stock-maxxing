@@ -1,3 +1,4 @@
+import { none, ok, some, type Option } from "@fusion/catalog-contracts";
 import {
   BrowserProvider,
   JsonRpcSigner,
@@ -11,12 +12,20 @@ import {
 import { indexedVault } from "../../../../packages/fusion-read/src/indexDeployment";
 import { logger } from "../../config/logger";
 import { activityKey, readActivity, upsertActivity } from "./activity";
-import { journalScope, readEntries, saveEntry, type Entry, type Reader, type ReviewedStep } from "./journal";
+import {
+  entriesBeforeSigning,
+  journalScope,
+  readEntries,
+  saveEntry,
+  type Entry,
+  type Reader,
+  type ReviewedStep,
+} from "./journal";
 import { repairApproval, stageRecoveryEnabled } from "./localApprovalRepair";
 import { locateReceipt, nonceGap, retryRead } from "./receiptLookup";
 import { publishLaunchEvidence, type LaunchEvidence } from "./launchReceipt";
 import { verifyOutcome, type MinedOutcome } from "./receiptChecks";
-import { receiptError } from "./receiptFailure";
+import { refuse, type PendingLaunch, type StepFailure, type Tracked } from "./stepFailure";
 import { errorMessage, hashValue, sameAddress } from "./units";
 import type { Address, Progress } from "./types";
 
@@ -43,11 +52,13 @@ async function withLock<T>(active: string, run: () => Promise<T>): Promise<T | u
   return execute();
 }
 
-function appendHash(entry: Entry, hash: string): void {
-  if (!isHexString(hash, 32)) throw new Error("The wallet returned an invalid transaction hash.");
-  if (lastHash(entry) === hash) return;
-  entry.hashes = entry.hashes.filter((previous) => previous !== hash);
-  entry.hashes.push(hash);
+function appendHash(entry: Entry, hash: string): Tracked<void> {
+  if (!isHexString(hash, 32)) return refuse("INVALID_HASH", "The wallet returned an invalid transaction hash.");
+  if (lastHash(entry) !== hash) {
+    entry.hashes = entry.hashes.filter((previous) => previous !== hash);
+    entry.hashes.push(hash);
+  }
+  return ok(undefined);
 }
 
 function activity(entry: Entry) {
@@ -69,34 +80,35 @@ function activity(entry: Entry) {
   );
 }
 
-/** The steps of this module still report by throwing, so a refused receipt stops them here. */
-async function verifiedOutcome(...args: Parameters<typeof verifyOutcome>): Promise<MinedOutcome> {
-  const outcome = await verifyOutcome(...args);
-  if (outcome.kind === "error") throw receiptError(outcome.error);
-  return outcome.value;
+interface SettledStep extends MinedOutcome {
+  receipt: TransactionReceipt;
 }
 
-async function settle(reader: Reader, entry: Entry, receipt: TransactionReceipt) {
-  const result = await retryRead(() => verifiedOutcome(reader, entry, receipt));
-  if ((await retryRead(() => journalScope(reader, entry.account))) !== entry.scope)
-    throw new Error("The deployment changed during confirmation.");
-  appendHash(entry, receipt.hash);
-  entry.status = result.status;
-  entry.mined = result.block;
-  entry.poolId = result.evidence?.poolId;
+async function settle(reader: Reader, entry: Entry, receipt: TransactionReceipt): Promise<Tracked<SettledStep>> {
+  const outcome = await retryRead(() => verifyOutcome(reader, entry, receipt));
+  if (outcome.kind === "error") return outcome;
+  const scope = await retryRead(() => journalScope(reader, entry.account));
+  if (scope.kind === "error") return scope;
+  if (scope.value !== entry.scope) return refuse("DEPLOYMENT_CHANGED", "The deployment changed during confirmation.");
+  const recorded = appendHash(entry, receipt.hash);
+  if (recorded.kind === "error") return recorded;
+  const { status, block, evidence } = outcome.value;
+  entry.status = status;
+  entry.mined = block;
+  entry.poolId = evidence?.poolId;
   delete entry.active;
   const saved = await saveEntry(reader.provider, entry);
   if (saved.kind === "error" && saved.error.code !== "UNAVAILABLE")
-    throw new Error("Transaction record changed during verification. Check wallet activity again.");
+    return refuse("RECORD_CHANGED", "Transaction record changed during verification. Check wallet activity again.");
   activity(entry);
-  if (result.evidence) publishLaunchEvidence({ state: "verified", evidence: result.evidence });
-  return result;
+  if (evidence) publishLaunchEvidence({ state: "verified", evidence });
+  return ok({ status, block, evidence, receipt });
 }
 
-function confirmedLaunch({ manifest }: Reader, entry: Entry): LaunchEvidence | undefined {
+function confirmedLaunch({ manifest }: Reader, entry: Entry): Option<LaunchEvidence> {
   const hash = lastHash(entry);
-  if (!hash || !entry.launch || !entry.mined || entry.status !== "confirmed") return;
-  return {
+  if (!hash || !entry.launch || !entry.mined || entry.status !== "confirmed") return none();
+  return some({
     ...entry.launch,
     factory: manifest.contracts.factory,
     chainId: manifest.chainId,
@@ -105,22 +117,26 @@ function confirmedLaunch({ manifest }: Reader, entry: Entry): LaunchEvidence | u
     issuanceModel: "deposit",
     block: entry.mined,
     poolId: entry.poolId,
-  };
+  });
 }
 
-async function reconcile(reader: Reader, entry: Entry): Promise<LaunchEvidence | undefined> {
-  if (entry.removedAt) return;
-  return withLock(stepKey(entry.scope, entry.step, entry.target), () => reconcileLocked(reader, entry));
+/** The evidence of a launch, if this step is one and is confirmed. */
+type Reconciled = Tracked<Option<LaunchEvidence>>;
+
+async function reconcile(reader: Reader, entry: Entry): Promise<Reconciled> {
+  if (entry.removedAt) return ok(none());
+  const active = stepKey(entry.scope, entry.step, entry.target);
+  return (await withLock(active, () => reconcileLocked(reader, entry))) ?? ok(none());
 }
 
-async function reconcileLocked(reader: Reader, entry: Entry): Promise<LaunchEvidence | undefined> {
+async function reconcileLocked(reader: Reader, entry: Entry): Promise<Reconciled> {
   const { provider } = reader;
   if (entry.mined) {
     const canonical = await provider.getBlock(entry.mined.number);
-    if (!canonical?.hash || canonical.number !== entry.mined.number) return;
-    const evidence = confirmedLaunch(reader, entry);
-    if (canonical.hash === entry.mined.hash) return evidence;
-    if (evidence) publishLaunchEvidence({ state: "reorged", evidence });
+    if (!canonical?.hash || canonical.number !== entry.mined.number) return ok(none());
+    const launch = confirmedLaunch(reader, entry);
+    if (canonical.hash === entry.mined.hash) return ok(launch);
+    if (launch.kind === "some") publishLaunchEvidence({ state: "reorged", evidence: launch.value });
     delete entry.mined;
     entry.status = "reorged";
     entry.active = stepKey(entry.scope, entry.step, entry.target);
@@ -128,35 +144,33 @@ async function reconcileLocked(reader: Reader, entry: Entry): Promise<LaunchEvid
     activity(entry);
   }
   const receipt = await retryRead(() => locateReceipt(reader, entry));
-  if (receipt) return (await settle(reader, entry, receipt)).evidence;
-  if (stageRecoveryEnabled() && (await repairApproval(reader, entry))) activity(entry);
-}
-
-/** Only the view that initiated this launch gets a read-only retry for its exact operation. */
-export class PendingLaunch extends Error {
-  constructor(
-    message: string,
-    readonly operation: Pick<Entry, "id" | "scope" | "account" | "launch" | "dataHash">,
-  ) {
-    super(message);
+  if (receipt.kind === "some") {
+    const settled = await settle(reader, entry, receipt.value);
+    if (settled.kind === "error") return settled;
+    const { evidence } = settled.value;
+    return ok(evidence ? some(evidence) : none());
   }
+  if (stageRecoveryEnabled() && (await repairApproval(reader, entry))) activity(entry);
+  return ok(none());
 }
 
 export async function retryLaunch(
   reader: Reader,
   account: Address,
   { operation }: PendingLaunch,
-): Promise<LaunchEvidence> {
-  const [scope, network] = await retryRead(() =>
+): Promise<Tracked<LaunchEvidence>> {
+  const [verified, network] = await retryRead(() =>
     Promise.all([journalScope(reader, account), reader.provider.getNetwork()]),
   );
+  if (verified.kind === "error") return verified;
+  const scope = verified.value;
   if (
     !sameAddress(operation.account, account) ||
     scope !== operation.scope ||
     network.chainId !== BigInt(reader.manifest.chainId)
   )
-    throw new Error("Return to the wallet and deployment used for this launch.");
-  if (recovering.has(scope)) throw new Error("Checking wallet activity. Check the launch status again shortly.");
+    return refuse("WALLET_CHANGED", "Return to the wallet and deployment used for this launch.");
+  if (recovering.has(scope)) return refuse("BUSY", "Checking wallet activity. Check the launch status again shortly.");
   recovering.add(scope);
   try {
     const entry = (await readEntries(reader.provider, scope)).find((row) => row.id === operation.id);
@@ -170,33 +184,43 @@ export async function retryLaunch(
       !sameAddress(entry.launch.vault, operation.launch.vault) ||
       !sameAddress(entry.launch.share, operation.launch.share)
     )
-      throw new Error("The original launch record is unavailable. Check wallet activity.");
+      return refuse("RECORD_UNAVAILABLE", "The original launch record is unavailable. Check wallet activity.");
+    const waiting = refuse("RECEIPT_PENDING", "Waiting for the verified launch receipt. Check again shortly.");
     const restored = !!entry.terms && !!entry.mined;
-    const evidence = await reconcile(reader, entry);
-    if (restored && evidence) {
-      // A persisted summary alone is insufficient evidence for a launch whose receipt can be checked against its review.
+    const reconciled = await reconcile(reader, entry);
+    if (reconciled.kind === "error") return reconciled;
+    const launch = reconciled.value;
+    if (launch.kind === "some") {
+      if (!restored) return ok(launch.value);
+      // A persisted summary alone is insufficient evidence for a restored launch with reviewed terms.
       const receipt = await retryRead(() => locateReceipt(reader, entry));
-      const checked = receipt && receipt.hash === evidence.hash && (await verifiedOutcome(reader, entry, receipt));
-      if (!checked || !checked.evidence)
-        throw new Error("Waiting for the verified launch receipt. Check again shortly.");
-      return checked.evidence;
+      if (receipt.kind === "none" || receipt.value.hash !== launch.value.hash) return waiting;
+      const checked = await verifyOutcome(reader, entry, receipt.value);
+      if (checked.kind === "error") return checked;
+      return checked.value.evidence ? ok(checked.value.evidence) : waiting;
     }
-    if (evidence) return evidence;
     if (entry.status === "cancelled" || entry.status === "reverted" || entry.status === "replaced")
-      throw new Error("Launch " + entry.status + ". Return to the previous step to prepare a new review.");
-    throw new Error("Waiting for the verified launch receipt. Check again shortly.");
+      return refuse(
+        "NOT_EXECUTED",
+        "Launch " + entry.status + ". Return to the previous step to prepare a new review.",
+      );
+    return waiting;
   } finally {
     recovering.delete(scope);
   }
 }
 
-export async function recoverTransactions(reader: Reader, account: Address): Promise<void> {
-  const scope = await retryRead(() => journalScope(reader, account));
-  if (recovering.has(scope)) return;
+/** Refused only when the deployment can't be verified. An operation that can't be checked is logged and stays as it was. */
+export async function recoverTransactions(reader: Reader, account: Address): Promise<Tracked<void>> {
+  const verified = await retryRead(() => journalScope(reader, account));
+  if (verified.kind === "error") return verified;
+  const scope = verified.value;
+  if (recovering.has(scope)) return ok(undefined);
   recovering.add(scope);
   try {
     const entries = (await readEntries(reader.provider, scope)).filter((row) => sameAddress(row.account, account));
-    if (!entries.length || (await reader.provider.getNetwork()).chainId !== BigInt(reader.manifest.chainId)) return;
+    if (!entries.length || (await reader.provider.getNetwork()).chainId !== BigInt(reader.manifest.chainId))
+      return ok(undefined);
     // Older journal entries already carry the verified execution even when their v1 summaries do not.
     if (typeof window !== "undefined") {
       const existing = readActivity(activityKey(scope));
@@ -211,11 +235,13 @@ export async function recoverTransactions(reader: Reader, account: Address): Pro
     // One failed RPC never changes the outcome or removes the outstanding operation.
     for (const entry of [...active, ...recent]) {
       try {
-        await reconcile(reader, entry);
+        const reconciled = await reconcile(reader, entry);
+        if (reconciled.kind === "error") logger.warn("receipt.verify.deferred", { reason: reconciled.error.message });
       } catch (error) {
         logger.warn("receipt.verify.deferred", { reason: errorMessage(error) });
       }
     }
+    return ok(undefined);
   } finally {
     recovering.delete(scope);
   }
@@ -223,55 +249,101 @@ export async function recoverTransactions(reader: Reader, account: Address): Pro
 
 export function resumeTransactions(reader: Reader, account: Address): void {
   if (typeof window === "undefined") return;
-  void recoverTransactions(reader, account).catch((error) =>
-    logger.warn("transactions.recover.deferred", { reason: errorMessage(error) }),
-  );
+  const deferred = (reason: string) => logger.warn("transactions.recover.deferred", { reason });
+  void recoverTransactions(reader, account)
+    .then((recovered) => {
+      if (recovered.kind === "error") deferred(recovered.error.message);
+    })
+    .catch((error) => deferred(errorMessage(error)));
 }
 
-export async function trackedTransaction(...args: Parameters<typeof trackedOutcome>): Promise<TransactionReceipt> {
-  return (await trackedOutcome(...args)).receipt;
+export async function trackedTransaction(
+  ...args: Parameters<typeof trackedOutcome>
+): Promise<Tracked<TransactionReceipt>> {
+  const outcome = await trackedOutcome(...args);
+  return outcome.kind === "ok" ? ok(outcome.value.receipt) : outcome;
 }
 
-async function repairBeforeSigning(reader: Reader, entry: Entry): Promise<boolean> {
-  if (!(await repairApproval(reader, entry))) return false;
+/** Whether the approval was released, so that the next step may be signed. */
+async function repairBeforeSigning(reader: Reader, entry: Entry): Promise<Tracked<boolean>> {
+  if (!(await repairApproval(reader, entry))) return ok(false);
   activity(entry);
   if (stageRecoveryEnabled())
-    throw new Error("The previous approval was cancelled. Prepare a fresh review before signing.");
-  return true;
+    return refuse("REVIEW_OUTDATED", "The previous approval was cancelled. Prepare a fresh review before signing.");
+  return ok(true);
 }
 
 const sameTerms = (a: Entry, b: Entry) => hashValue(a.terms ?? null) === hashValue(b.terms ?? null);
 
 /** A lost approval response may have established an allowance. Verify it before even a funded retry. */
-async function resolveOpenSteps(reader: Reader, rows: Entry[], next: Entry, signer: Signer) {
+async function resolveOpenSteps(reader: Reader, rows: Entry[], next: Entry, signer: Signer): Promise<Tracked<void>> {
   for (const row of rows) {
     if (row.mined || row.removedAt || row.active === next.active) continue;
     if (!row.active || !sameAddress(row.account, next.account))
-      throw new Error("The saved transaction does not match this wallet.");
-    const resolved = await withLock(row.active, async () => {
+      return refuse("RECORD_MISMATCH", "The saved transaction does not match this wallet.");
+    const resolved = await withLock(row.active, async (): Promise<Tracked<boolean>> => {
       const receipt = await retryRead(() => locateReceipt(reader, row, signer.provider ?? undefined));
-      if (!receipt) return repairBeforeSigning(reader, row);
-      const { status } = await settle(reader, row, receipt);
-      return row.step === "approval" && row.review === next.review && status === "confirmed" && sameTerms(row, next);
+      if (receipt.kind === "none") return repairBeforeSigning(reader, row);
+      const settled = await settle(reader, row, receipt.value);
+      if (settled.kind === "error") return settled;
+      return ok(
+        row.step === "approval" &&
+          row.review === next.review &&
+          settled.value.status === "confirmed" &&
+          sameTerms(row, next),
+      );
     });
-    if (!resolved) throw new Error("Check the previous wallet operation and prepare a fresh review before signing.");
+    if (resolved?.kind === "error") return resolved;
+    if (!resolved?.value)
+      return refuse("UNRESOLVED", "Check the previous wallet operation and prepare a fresh review before signing.");
+  }
+  return ok(undefined);
+}
+
+/** The receipt that the wallet's own wait returns, if it returns one in time. */
+async function awaitSent(
+  reader: Reader,
+  entry: Entry,
+  sent: TransactionResponse,
+): Promise<Tracked<Option<TransactionReceipt>>> {
+  const found = (receipt: TransactionReceipt | null | undefined) => ok(receipt ? some(receipt) : none());
+  try {
+    return found(await sent.wait(1, 15_000));
+  } catch (error) {
+    if (isError(error, "TRANSACTION_REPLACED") || isError(error, "CALL_EXCEPTION")) return found(error.receipt);
+    if (isError(error, "TIMEOUT")) return ok(none());
+    const receipt = await retryRead(() => locateReceipt(reader, entry));
+    return receipt.kind === "some" ? ok(receipt) : refuse("RECEIPT_UNREADABLE", errorMessage(error));
   }
 }
 
-/** Sign exactly once. Browser wallets return their hash before ethers performs its first receipt lookup. */
-export async function trackedOutcome(
-  reader: Reader,
-  intent: ReviewedStep,
-  signer: Signer,
-  progress: (p: Progress) => void,
-  checkCurrent: (scope: string) => void = () => {},
-  gasLimit?: bigint,
-  beforeSign?: () => Promise<void>,
-  prepare?: () => Promise<{ block: ReviewedStep["block"]; gasLimit: bigint; beforeSign(): Promise<void> }>,
-): Promise<{ receipt: TransactionReceipt; evidence?: LaunchEvidence }> {
+/** Sign exactly once. Browser wallets return their hash before ethers performs its first receipt lookup.
+ * A refused step is an error to handle. A failed read before signing, a refusal in the wallet and a callback that
+ * throws reject with their own error. */
+export async function trackedOutcome({
+  reader,
+  intent,
+  signer,
+  progress,
+  checkCurrent = () => {},
+  gasLimit,
+  beforeSign,
+  prepare,
+}: {
+  reader: Reader;
+  intent: ReviewedStep;
+  signer: Signer;
+  progress: (p: Progress) => void;
+  checkCurrent?: (scope: string) => void;
+  gasLimit?: bigint;
+  beforeSign?: () => Promise<void>;
+  prepare?: () => Promise<{ block: ReviewedStep["block"]; gasLimit: bigint; beforeSign(): Promise<void> }>;
+}): Promise<Tracked<{ receipt: TransactionReceipt; evidence?: LaunchEvidence }>> {
   const { provider, manifest } = reader;
   const { call, ...review } = structuredClone(intent);
-  const scope = await retryRead(() => journalScope(reader, review.account));
+  const verified = await retryRead(() => journalScope(reader, review.account));
+  if (verified.kind === "error") return verified;
+  const scope = verified.value;
 
   const active = stepKey(scope, review.step, call.to);
   const entry: Entry = {
@@ -290,8 +362,18 @@ export async function trackedOutcome(
     const creation = entry.step === "create";
     const indexed = !!indexedVault(manifest);
     if (creation || indexed) checkCurrent(scope);
-    if (indexed && !entry.terms) throw new Error("Missing strategy review.");
-    const rows = await readEntries(provider, scope, indexed ? "all" : creation);
+    if (indexed && (!entry.terms || (manifest.executionVersion === 6) !== !!entry.terms.weights))
+      return refuse("REVIEW_INCOMPLETE", "Missing strategy review.");
+    const saved =
+      creation || indexed
+        ? await entriesBeforeSigning(
+            provider,
+            scope,
+            manifest.executionVersion === 6 ? "strategy" : indexed ? "indexed" : "create",
+          )
+        : ok(await readEntries(provider, scope));
+    if (saved.kind === "error") return refuse(saved.error.code, saved.error.message);
+    const rows = saved.value;
     const existing =
       rows.find((row) => row.active === active) ??
       rows.find((row) => creation && row.step === "create" && !row.mined && sameAddress(row.target, entry.target)) ??
@@ -299,13 +381,13 @@ export async function trackedOutcome(
       rows.find((row) => entry.intentId && row.intentId === entry.intentId && row.status === "confirmed");
     if (existing) {
       if (!sameAddress(existing.account, entry.account) || !sameAddress(existing.target, entry.target))
-        throw new Error("The saved wallet operation does not match this review.");
+        return refuse("RECORD_MISMATCH", "The saved wallet operation does not match this review.");
       if (!existing.removedAt) {
         if (
           !sameAddress(await signer.getAddress(), entry.account) ||
           (await signer.provider?.getNetwork())?.chainId !== BigInt(manifest.chainId)
         )
-          throw new Error("Wallet changed. Prepare a fresh review.");
+          return refuse("WALLET_CHANGED", "Wallet changed. Prepare a fresh review.");
         const sameReview =
           existing.id === entry.id &&
           existing.review === entry.review &&
@@ -325,37 +407,47 @@ export async function trackedOutcome(
               sameAddress(existing.launch.vault, entry.launch.vault) &&
               sameAddress(existing.launch.share, entry.launch.share)));
         if (creation && (existing.id === entry.id || sameIntent) && !sameOperation)
-          throw new Error("The saved launch does not match this review.");
-        const receipt = await retryRead(() => locateReceipt(reader, existing, signer.provider ?? undefined));
-        if (receipt) {
-          const result = await settle(reader, existing, receipt);
+          return refuse("RECORD_MISMATCH", "The saved launch does not match this review.");
+        const located = await retryRead(() => locateReceipt(reader, existing, signer.provider ?? undefined));
+        if (located.kind === "some") {
+          const receipt = located.value;
+          const settled = await settle(reader, existing, receipt);
+          if (settled.kind === "error") return settled;
+          const { status, evidence } = settled.value;
           const sameApproval =
             !indexed &&
             existing.step === "approval" &&
             entry.step === "approval" &&
             existing.dataHash === entry.dataHash &&
             existing.value === entry.value;
-          if (result.status === "confirmed" && (sameOperation || sameApproval)) {
+          if (status === "confirmed" && (sameOperation || sameApproval)) {
             checkCurrent(scope);
-            return { receipt, evidence: result.evidence };
+            return ok({ receipt, evidence });
           }
-          if (creation || existing.id === entry.id || result.status === "confirmed")
-            throw new Error("Previous transaction " + result.status + ". Prepare a fresh review.");
-        } else if (!(await repairBeforeSigning(reader, existing))) {
-          const hash = lastHash(existing);
-          const gap = await nonceGap(reader, existing, signer.provider ?? undefined);
-          const message =
-            `This step was submitted or is still unresolved. Account ${review.account}, step ${review.step}.` +
-            (hash ? ` Saved transaction ${hash}.` : " No transaction hash was recorded.") +
-            gap +
-            " Check wallet activity before preparing another operation.";
-          throw sameOperation && creation ? new PendingLaunch(message, existing) : new Error(message);
+          if (creation || existing.id === entry.id || status === "confirmed")
+            return refuse("REVIEW_OUTDATED", "Previous transaction " + status + ". Prepare a fresh review.");
+        } else {
+          const repaired = await repairBeforeSigning(reader, existing);
+          if (repaired.kind === "error") return repaired;
+          if (!repaired.value) {
+            const hash = lastHash(existing);
+            const gap = await nonceGap(reader, existing, signer.provider ?? undefined);
+            const message =
+              `This step was submitted or is still unresolved. Account ${review.account}, step ${review.step}.` +
+              (hash ? ` Saved transaction ${hash}.` : " No transaction hash was recorded.") +
+              gap +
+              " Check wallet activity before preparing another operation.";
+            return refuse("UNRESOLVED", message, sameOperation ? existing : undefined);
+          }
         }
       }
       // Retain the cancelled operation even when the user retries the exact review.
       if (existing.removedAt && existing.id === entry.id) entry.id = hashValue([entry.id, existing.removedAt]);
     }
-    if (indexed) await resolveOpenSteps(reader, rows, entry, signer);
+    if (indexed) {
+      const resolved = await resolveOpenSteps(reader, rows, entry, signer);
+      if (resolved.kind === "error") return resolved;
+    }
     if (prepare) {
       const ready = await prepare();
       entry.started = Date.now();
@@ -372,9 +464,9 @@ export async function trackedOutcome(
     const claim = await saveEntry(provider, entry, "claim");
     if (claim.kind === "error") {
       if (claim.error.code === "DUPLICATE")
-        throw new Error("This step is already submitted or unresolved in another tab.");
+        return refuse("BUSY", "This step is already submitted or unresolved in another tab.");
       if (typeof indexedDB !== "undefined")
-        throw new Error("Transaction journal unavailable. Try again before signing.");
+        return refuse("RECORD_UNAVAILABLE", "Transaction journal unavailable. Try again before signing.");
       if (typeof window !== "undefined")
         progress({
           stage: "validating",
@@ -384,6 +476,18 @@ export async function trackedOutcome(
     }
     let signing = false;
     let sent: TransactionResponse | undefined;
+    // Nothing was signed yet, so the same step may be claimed again.
+    const release = async (code: StepFailure["code"], message: string) => {
+      await saveEntry(provider, entry, "reject");
+      return refuse(code, message);
+    };
+    // Losing the transport after a prompt is ambiguous. Never retry the send.
+    const unknownOutcome = (reason: string) =>
+      refuse(
+        "OUTCOME_UNKNOWN",
+        "Wallet submission outcome unknown. Check wallet activity before retrying. " + reason,
+        entry,
+      );
     try {
       // Estimation errors happen before the wallet can broadcast. Keep them retryable.
       const tx = { ...call, from: review.account, chainId: manifest.chainId, gasLimit };
@@ -408,18 +512,25 @@ export async function trackedOutcome(
         head.number < entry.block.number ||
         head.timestamp >= review.expiresAt
       )
-        throw new Error("The wallet, deployment or review block changed, or this review expired. Review again.");
-      if ((await retryRead(() => journalScope(reader, entry.account))) !== scope)
-        throw new Error("The deployment changed. Review again.");
+        return await release(
+          "REVIEW_OUTDATED",
+          "The wallet, deployment or review block changed, or this review expired. Review again.",
+        );
+      const current = await retryRead(() => journalScope(reader, entry.account));
+      if (current.kind === "error") return await release(current.error.code, current.error.message);
+      if (current.value !== scope) return await release("DEPLOYMENT_CHANGED", "The deployment changed. Review again.");
       await beforeSign?.();
       checkCurrent(scope);
       signing = true;
-      if (signer instanceof JsonRpcSigner) appendHash(entry, await signer.sendUncheckedTransaction(tx));
+      let submitted: string;
+      if (signer instanceof JsonRpcSigner) submitted = await signer.sendUncheckedTransaction(tx);
       else {
         sent = await signer.sendTransaction(tx);
-        appendHash(entry, sent.hash);
-        entry.nonce = sent.nonce;
+        submitted = sent.hash;
       }
+      const recorded = appendHash(entry, submitted);
+      if (recorded.kind === "error") return unknownOutcome(recorded.error.message);
+      if (sent) entry.nonce = sent.nonce;
     } catch (error) {
       if (
         !signing ||
@@ -429,10 +540,7 @@ export async function trackedOutcome(
         await saveEntry(provider, entry, "reject");
         throw error;
       }
-      // Losing the transport after a prompt is ambiguous. Never retry the send.
-      const message =
-        "Wallet submission outcome unknown. Check wallet activity before retrying. " + errorMessage(error);
-      throw review.step === "create" ? new PendingLaunch(message, entry) : new Error(message);
+      return unknownOutcome(errorMessage(error));
     }
     entry.status = "pending";
     const saved = await saveEntry(provider, entry);
@@ -448,41 +556,46 @@ export async function trackedOutcome(
         }),
     });
 
-    let receipt: TransactionReceipt | undefined;
-    let outcome: MinedOutcome;
-    try {
+    const awaitReceipt = async (): Promise<Tracked<TransactionReceipt>> => {
       if (sent) {
-        try {
-          receipt = (await sent.wait(1, 15_000)) ?? undefined;
-        } catch (error) {
-          if (isError(error, "TRANSACTION_REPLACED") || isError(error, "CALL_EXCEPTION"))
-            receipt = error.receipt ?? undefined;
-          else if (!isError(error, "TIMEOUT")) {
-            receipt = await retryRead(() => locateReceipt(reader, entry));
-            if (!receipt) throw error;
-          }
-        }
+        const waited = await awaitSent(reader, entry, sent);
+        if (waited.kind === "error") return waited;
+        if (waited.value.kind === "some") return ok(waited.value.value);
       }
-      for (let i = 0; !receipt && i < 30; i++) {
+      for (let i = 0; i < 30; i++) {
         if (i) await new Promise((resolve) => setTimeout(resolve, 2000));
-        receipt = await retryRead(() => locateReceipt(reader, entry, signer.provider ?? undefined));
-        if (!receipt && !i) {
+        const receipt = await retryRead(() => locateReceipt(reader, entry, signer.provider ?? undefined));
+        if (receipt.kind === "some") return ok(receipt.value);
+        if (!i) {
           const gap = await nonceGap(reader, entry, signer.provider ?? undefined);
           if (gap) progress({ stage, hash, message: gap.trim() });
         }
       }
-      if (!receipt) throw new Error("Receipt is still pending.");
+      return refuse("RECEIPT_PENDING", "Receipt is still pending.");
+    };
+    const settleMined = async (receipt: TransactionReceipt): Promise<Tracked<SettledStep>> => {
       if (receipt.hash !== hash) {
-        appendHash(entry, receipt.hash);
+        const recorded = appendHash(entry, receipt.hash);
+        if (recorded.kind === "error") return recorded;
         await saveEntry(provider, entry);
       }
-      outcome = await settle(reader, entry, receipt);
+      return settle(reader, entry, receipt);
+    };
+    let mined = false;
+    let settled: Tracked<SettledStep>;
+    try {
+      const found = await awaitReceipt();
+      mined = found.kind === "ok";
+      settled = found.kind === "ok" ? await settleMined(found.value) : found;
     } catch (error) {
-      const message = errorMessage(error) + " Tracking continues. Check " + lastHash(entry) + " before retrying.";
-      progress({ stage: receipt ? "failed" : stage, hash: lastHash(entry), message });
-      throw review.step === "create" ? new PendingLaunch(message, entry) : new Error(message);
+      settled = refuse("RECEIPT_UNREADABLE", errorMessage(error));
     }
-    const { status, evidence } = outcome;
+    if (settled.kind === "error") {
+      const message = settled.error.message + " Tracking continues. Check " + lastHash(entry) + " before retrying.";
+      progress({ stage: mined ? "failed" : stage, hash: lastHash(entry), message });
+      return refuse("UNCONFIRMED", message, entry);
+    }
+    const { status, evidence, receipt } = settled.value;
     const replacement = receipt.hash === hash ? {} : { replacedHash: hash };
     if (status !== "confirmed") {
       const message =
@@ -498,7 +611,7 @@ export async function trackedOutcome(
         ...replacement,
         message,
       });
-      throw new Error(message);
+      return refuse("NOT_EXECUTED", message);
     }
     if (receipt.hash !== hash)
       progress({
@@ -508,9 +621,7 @@ export async function trackedOutcome(
         transactionStatus: "confirmed",
         message: "Wallet fee replacement confirmed the reviewed transaction.",
       });
-    return { receipt, evidence };
+    return ok({ receipt, evidence });
   };
-  const outcome = await withLock(active, prepareAndSubmit);
-  if (!outcome) throw new Error("This step is unresolved in another tab.");
-  return outcome;
+  return (await withLock(active, prepareAndSubmit)) ?? refuse("BUSY", "This step is unresolved in another tab.");
 }

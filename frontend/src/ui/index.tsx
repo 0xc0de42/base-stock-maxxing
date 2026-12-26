@@ -81,18 +81,6 @@ export function Alert({
     </div>
   );
 }
-export function StatusBadge({ children, tone = "neutral" }: { children: ReactNode; tone?: Tone }) {
-  return (
-    <span
-      className={classes(
-        "inline-flex rounded-md border px-2.5 py-1 text-xs font-semibold uppercase",
-        statusTones[tone],
-      )}
-    >
-      {children}
-    </span>
-  );
-}
 export type TxButtonState =
   | "idle"
   | "validating"

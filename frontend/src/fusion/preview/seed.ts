@@ -6,7 +6,7 @@ import type { Address } from "../live/types";
 import { asAddress } from "../live/units";
 import { WAD, type PreviewHolding, type PreviewSeed, type PreviewToken, type PreviewVault } from "./market";
 
-export const PREVIEW_ACCOUNT = asAddress(demoAddr(0xacc7, "f00d"));
+const PREVIEW_ACCOUNT = asAddress(demoAddr(0xacc7, "f00d"));
 const DAY = 86_400;
 /** Stock icons the app already bundles; the table shows its local copy of each address. */
 const STOCK_ICONS: Record<string, string> = {

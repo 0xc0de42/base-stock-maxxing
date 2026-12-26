@@ -125,7 +125,7 @@ async function eligible(client: IndexClient, assets: { symbol: string; address: 
   const block = await client.block();
   const failures: string[] = [];
   for (const { address, symbol } of assets) {
-    const result = await checkIndexBasketEligibility(client, block, addressValue(address), count, AbortSignal.timeout(50_000));
+    const result = await checkIndexBasketEligibility({ client, block, token: addressValue(address), count, signal: AbortSignal.timeout(50_000) });
     report("eligibility", { symbol, address, block: block.number, count, ...result });
     if (result.status !== "available") failures.push(symbol);
   }
@@ -237,7 +237,7 @@ async function launch(client: IndexClient, scenario: Scenario) {
   assert(receipt);
   await verifyPurchase(quote, receipt, before, accumulationBps);
   if (nested) {
-    const result = await checkIndexBasketEligibility(client, await client.block(), predictedVault, 1, AbortSignal.timeout(10_000));
+    const result = await checkIndexBasketEligibility({ client, block: await client.block(), token: predictedVault, count: 1, signal: AbortSignal.timeout(10_000) });
     assert.equal(result.status, "unavailable");
     assert.match(result.reason, /leaf/i);
   }

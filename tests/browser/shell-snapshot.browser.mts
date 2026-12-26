@@ -121,6 +121,7 @@ import messages from "./src/fusion/i18n.json";
 import { activityKey, loadActivityKeys, upsertActivity } from "./src/fusion/live/activity";
 import { journalScope, readEntries, saveEntry } from "./src/fusion/live/journal";
 import { resumeTransactions } from "./src/fusion/live/recovery";
+import { trackedValue } from "./src/fusion/live/stepFailure";
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const check = (ok, message) => { if (!ok) throw new Error(message); };
@@ -143,7 +144,7 @@ const reader = {
   },
 };
 (async () => {
-  const scope = await journalScope(reader, account);
+  const scope = trackedValue(await journalScope(reader, account));
   if (!sessionStorage.seeded) {
     const result = await saveEntry(reader.provider, { id: id("operation"), scope, account, step: "approval",
       review: id("review"), started: Date.now(), block, expiresAt: 1100, active: id("reservation"),
@@ -222,7 +223,7 @@ const reader = {
   // Only the journal can restore the confirmed launch summary after reload.
   const key = activityKey(scope);
   const summary = { kind: "create", tracked: true, status: "confirmed", marketToken: share, block: mined.number, at: Date.now() };
-  upsertActivity(activityKey(await journalScope(reader, other)), { ...summary, hash: id("other wallet") });
+  upsertActivity(activityKey(trackedValue(await journalScope(reader, other))), { ...summary, hash: id("other wallet") });
   const invalid = [{ status: "pending" }, { status: "reorged" }, { status: "mined" }, { tracked: false },
     { kind: "quickBuy" }, { block: undefined }, { block: -1 }, { block: 1.5 }, { marketToken: "0x" + "00".repeat(20) }];
   invalid.forEach((change, i) => upsertActivity(key, { ...summary, hash: id("invalid" + i), ...change }));

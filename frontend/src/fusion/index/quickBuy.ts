@@ -3,19 +3,44 @@ import { feesComplete } from "./vaultFees";
 import { Interface, type Signer, type TransactionReceipt } from "ethers";
 import type { Address } from "../live/types";
 import type { QuickBuyProgress } from "../live/types";
-import { parseTokenAmount, sameAddress } from "../live/units";
+import type { ReceiptFailure } from "../live/receiptFailure";
+import { errorMessage, parseTokenAmount, sameAddress } from "../live/units";
+import { refuseWallet, type WalletAnswer, type WalletFailure } from "../live/walletFailure";
 import { INDEX_VAULT_ABI } from "./abi";
 import type { IndexClient } from "./client";
 import type { IndexQuote } from "./types";
 
 const vault = new Interface(INDEX_VAULT_ABI);
 
-/** Verify the emitting vault, recipient, exact signed issuance and actual capped spend. */
-export function indexDepositFill(q: IndexQuote, receipt: TransactionReceipt) {
+/** The deposit was mined, but nothing shows that the signed shares were delivered. */
+type FillFailure = ReceiptFailure | { code: "UNREADABLE_RECEIPT"; message: string; cause: unknown };
+interface DepositFill {
+  hash: string;
+  blockNumber: number;
+  received: bigint;
+  decimals: number;
+  spent: bigint;
+  refund: bigint;
+  issuance: boolean;
+}
+
+/** The signed call and the vault's own deposit event, if there is exactly one. */
+function readDeposit(q: IndexQuote, receipt: TransactionReceipt) {
   const topic = vault.getEvent("Deposited")?.topicHash;
   const events = receipt.logs.filter((l) => sameAddress(l.address, q.to) && l.topics[0] === topic);
-  const event = events.length === 1 ? vault.parseLog(events[0]) : undefined;
-  const call = vault.decodeFunctionData("depositQuote", q.data);
+  try {
+    const event = events.length === 1 ? vault.parseLog(events[0]) : undefined;
+    return ok({ event, call: vault.decodeFunctionData("depositQuote", q.data) });
+  } catch (cause) {
+    return err<FillFailure>({ code: "UNREADABLE_RECEIPT", message: errorMessage(cause), cause });
+  }
+}
+
+/** Verify the emitting vault, recipient, exact signed issuance and actual capped spend. */
+export function indexDepositFill(q: IndexQuote, receipt: TransactionReceipt): Result<DepositFill, FillFailure> {
+  const deposit = readDeposit(q, receipt);
+  if (deposit.kind === "error") return deposit;
+  const { event, call } = deposit.value;
   if (
     q.kind !== "deposit" ||
     receipt.status !== 1 ||
@@ -32,12 +57,15 @@ export function indexDepositFill(q: IndexQuote, receipt: TransactionReceipt) {
     event.args.amounts.length !== q.rows.length ||
     q.rows.some((r, i) => event.args.amounts[i] < r.amount)
   ) {
-    throw new Error("Deposit mined, but the receipt does not verify the signed shares and backing purchase.");
+    return err({
+      code: "DELIVERY_MISMATCH",
+      message: "Deposit mined, but the receipt does not verify the signed shares and backing purchase.",
+    });
   }
   // Other proportional deposits/redemptions can increase per-share backing through rounding.
   // The immutable vault enforces the live ratio; the signed share count and spend cap stay exact.
   const spent: bigint = event.args.spentQuote;
-  return {
+  return ok({
     hash: receipt.hash,
     blockNumber: receipt.blockNumber,
     received: q.shares,
@@ -45,28 +73,37 @@ export function indexDepositFill(q: IndexQuote, receipt: TransactionReceipt) {
     spent,
     refund: q.maxUsdc - spent,
     issuance: true,
-  };
+  });
 }
 
-type DepositResult = Result<ReturnType<typeof indexDepositFill>, "CANCELLED" | "INVALID_TERMS" | "REVIEW_REQUIRED">;
+/** Why nothing was signed: the terms or the review stopped the buy, or the wallet did. */
+type DepositRefusal = "CANCELLED" | "INVALID_TERMS" | "REVIEW_REQUIRED" | WalletFailure;
+/** Only a `FillFailure` comes after signing. Everything `client.execute` refuses still rejects. */
+type DepositResult = Result<DepositFill, DepositRefusal | FillFailure>;
 
-export async function runIndexQuickBuy(
-  client: IndexClient,
-  input: { account: Address; token: Address; amount: string; slippage: string },
-  signer: () => Promise<Signer>,
-  report: (p: QuickBuyProgress) => void,
-  isCurrent: (scope?: string) => boolean,
-  review?: (quote: IndexQuote) => Promise<"confirm" | "cancel">,
-): Promise<DepositResult> {
+const walletChanged = () => refuseWallet("WALLET_CHANGED", "Wallet account or network changed. Select Buy again.");
+
+export async function runIndexQuickBuy({
+  client,
+  input,
+  signer,
+  report,
+  isCurrent,
+  review,
+}: {
+  client: IndexClient;
+  input: { account: Address; token: Address; amount: string; slippage: string };
+  signer: () => Promise<WalletAnswer<Signer>>;
+  report: (p: QuickBuyProgress) => void;
+  isCurrent: (scope?: string) => boolean;
+  review?: (quote: IndexQuote) => Promise<"confirm" | "cancel">;
+}): Promise<DepositResult> {
   const version = client.manifest.executionVersion;
   if (version !== 2 && (!review || (version !== 5 && version !== 6))) return err("REVIEW_REQUIRED");
-  const current = () => {
-    if (!isCurrent()) throw new Error("Wallet account or network changed. Select Buy again.");
-  };
-  current();
+  if (!isCurrent()) return walletChanged();
   report({ kind: "swap", stage: "validating", message: "Quoting proportional backing and newly issued shares…" });
   const q = await client.prepareDeposit(input.account, input.token, input.amount, input.slippage);
-  current();
+  if (!isCurrent()) return walletChanged();
   const amount = parseTokenAmount(input.amount, 6);
   if (
     q.kind !== "deposit" ||
@@ -89,29 +126,30 @@ export async function runIndexQuickBuy(
       return err("INVALID_TERMS");
     }
     if ((await review(q)) !== "confirm") return err("CANCELLED");
-    current();
+    if (!isCurrent()) return walletChanged();
   }
   const details = { minOut: q.shares, expectedOut: q.shares, decimals: 18, route: "Proportional vault issuance" };
-  const receipt = await client.execute(
+  const wallet = await signer();
+  if (wallet.kind === "error") return wallet;
+  const receipt = await client.execute({
     q,
-    await signer(),
-    (message) => report({ ...details, kind: "swap", stage: "validating", message }),
+    signer: wallet.value,
+    progress: (message) => report({ ...details, kind: "swap", stage: "validating", message }),
     isCurrent,
-    (p) => report({ ...details, ...p }),
-  );
-  try {
-    const result = indexDepositFill(q, receipt);
-    report({
-      ...details,
-      kind: "swap",
-      stage: "success",
-      hash: result.hash,
-      received: result.received,
-      transactionStatus: "confirmed",
-    });
-    return ok(result);
-  } catch (error) {
+    observe: (p) => report({ ...details, ...p }),
+  });
+  const fill = indexDepositFill(q, receipt);
+  if (fill.kind === "error") {
     report({ ...details, kind: "swap", stage: "failed", hash: receipt.hash });
-    throw error;
+    return fill;
   }
+  report({
+    ...details,
+    kind: "swap",
+    stage: "success",
+    hash: fill.value.hash,
+    received: fill.value.received,
+    transactionStatus: "confirmed",
+  });
+  return fill;
 }

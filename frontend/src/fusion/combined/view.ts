@@ -108,7 +108,7 @@ export function resolvedQuote(view: QuoteView): Option<TokenIdentity> {
 /** Who set the stored quote: the wizard (single candidate or policy suggestion), the user, or nobody since
  * the previous quote left. Only a wizard-set quote follows a new suggestion. */
 export type QuoteSource = "auto" | "user" | "invalidated";
-export type QuoteUpdate = { kind: "keep" } | { kind: "set"; quote: Address } | { kind: "invalidate" };
+type QuoteUpdate = { kind: "keep" } | { kind: "set"; quote: Address } | { kind: "invalidate" };
 
 /** How the stored quote follows the selection. A single candidate is unambiguous. With several, the policy
  * suggestion applies until the user chooses or a quote is removed; after a removal the user must choose. */
@@ -136,16 +136,20 @@ export function quoteUpdate(
     : { kind: "keep" };
 }
 
-export type StockStatus = StockEligibility["status"];
-
 /** Next is available only when every earlier step is clear: no issues, all stocks supported, a quote resolved. */
-export function stepReady(
-  step: CombinedStep,
-  issues: readonly DraftIssue[],
-  draft: Pick<CombinedDraft, "stocks" | "quote">,
-  eligibility: Readonly<Record<string, StockEligibility>>,
-  quote: QuoteView,
-): boolean {
+export function stepReady({
+  step,
+  issues,
+  draft,
+  eligibility,
+  quote,
+}: {
+  step: CombinedStep;
+  issues: readonly DraftIssue[];
+  draft: Pick<CombinedDraft, "stocks" | "quote">;
+  eligibility: Readonly<Record<string, StockEligibility>>;
+  quote: QuoteView;
+}): boolean {
   const index = COMBINED_STEPS.indexOf(step);
   if (issues.some((issue) => issueStep(issue) === index)) return false;
   if (step !== "basket") return true;
@@ -159,8 +163,8 @@ export function canEnter(target: number, ready: (step: CombinedStep) => boolean)
 }
 
 export type ReviewFlow = FlowState<PreparedLaunch> | { step: "verified"; launch: VerifiedLaunch };
-export type CtaAction = "connect" | "switch" | "prepare" | "approve" | "submit" | "check-status" | "open" | "none";
-export interface ReviewCta {
+type CtaAction = "connect" | "switch" | "prepare" | "approve" | "submit" | "check-status" | "open" | "none";
+interface ReviewCta {
   label: string;
   action: CtaAction;
   busy: boolean;
@@ -168,7 +172,7 @@ export interface ReviewCta {
 }
 
 /** Labels that differ between the launch review and a portfolio action; the rest of the journal is shared. */
-export interface FlowLabels {
+interface FlowLabels {
   prepare: string;
   preparing: string;
   submit: string;

@@ -16,7 +16,13 @@ globalThis.fetch = createPreviewFetch(market, window.location.origin);
 function PreviewApp() {
   const [notice, setNotice] = useState("");
   const marketScope = useRef<MarketScope>("all");
-  const { quickBuy, alerts, dismiss } = useListQuickBuy(client.manifest, client.provider, wallet, undefined, client);
+  const { quickBuy, alerts, dismiss } = useListQuickBuy({
+    manifest: client.manifest,
+    provider: client.provider,
+    wallet,
+    localWalletRpc: undefined,
+    indexClient: client,
+  });
   const runtime: FusionRuntime = {
     backend,
     quickBuy,

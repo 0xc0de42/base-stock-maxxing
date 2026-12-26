@@ -5,11 +5,12 @@ import type { Address, BlockRef } from "../../frontend/src/fusion/live/types";
 import { z } from "zod";
 import { addressSchema, hashSchema, err, ok, type Result } from "@fusion/catalog-contracts";
 import { INDEX_ERC20_ABI, FEE_VAULT_ABI } from "../../packages/fusion-read/src/indexAbi";
-import { IndexClient } from "../../frontend/src/fusion/index/client";
+import { acceptedInput, IndexClient } from "../../frontend/src/fusion/index/client";
 import { IndexReadCache } from "../../frontend/src/fusion/index/readCache";
 import type { IndexMarket, IndexRoute, IndexQuote } from "../../frontend/src/fusion/index/types";
 import { checkIndexLaunchReceipt } from "../../frontend/src/fusion/live/indexReceipt";
 import { receiptError } from "../../frontend/src/fusion/live/receiptFailure";
+import { trackedValue } from "../../frontend/src/fusion/live/stepFailure";
 import { checkStrategyFill } from "../../frontend/src/fusion/live/strategyReceipt";
 import { strategyReview } from "../../frontend/src/fusion/live/strategyReview";
 import { asAddress, sameAddress } from "../../frontend/src/fusion/live/units";
@@ -54,7 +55,7 @@ const evidence = z.object({
 });
 
 export function seedEvidence(q: IndexQuote) {
-  return { account: q.binding.account, vault: q.predictedVault ?? q.to, data: q.data, strategy: strategyReview(q) };
+  return { account: q.binding.account, vault: q.predictedVault ?? q.to, data: q.data, strategy: trackedValue(strategyReview(q, 5)) };
 }
 
 /** The operator journals the reviewed call before submitting and the hash as
@@ -137,7 +138,7 @@ export class SeedClient extends IndexClient {
       throw new Error("Expected the local fork signer.");
     const [nonce, pending] = await Promise.all([signer.getNonce(), signer.getNonce("pending")]);
     if (nonce !== pending) throw new Error("Pending seed transaction requires reconciliation.");
-    return this.prepareFundedForkCall(q, signer);
+    return acceptedInput(await this.prepareFundedForkCall(q, signer));
   }
 }
 
@@ -156,13 +157,13 @@ export async function verifySeedReceipt(client: IndexClient, receipt: Transactio
       tx.hash !== receipt.hash || tx.data !== data || !sameAddress(tx.from, account) || !sameAddress(tx.to, strategy.target))
     throw new Error("Seed transaction differs from the canonical reviewed call.");
   if (strategy.kind === "create") {
-    const launch = await checkIndexLaunchReceipt({ provider, manifest, seedBatch: batch?.transfers ?? true }, receipt, account, address, tx, strategy);
+    const launch = await checkIndexLaunchReceipt({ reader: { provider, manifest, seedBatch: batch?.transfers ?? true }, receipt, account, predictedVault: address, supplied: tx, review: strategy });
     if (launch.kind === "error") throw receiptError(launch.error);
   } else {
     if (!sameAddress(address, strategy.target)) throw new Error("Seed vault mismatch.");
     const method = strategy.kind === "deposit" ? "depositQuote" : "redeemQuote";
     const [shares, limit] = vault.decodeFunctionData(method, data);
-    const fill = await checkStrategyFill({ manifest, provider, receipt, seedBatch: batch?.transfers ?? true }, address, account, shares, { kind: strategy.kind, limit }, strategy);
+    const fill = await checkStrategyFill({ context: { manifest, provider, receipt, seedBatch: batch?.transfers ?? true }, address, holder: account, shares, purchase: { kind: strategy.kind, limit }, review: strategy });
     if (fill.kind === "error") throw receiptError(fill.error);
   }
 }

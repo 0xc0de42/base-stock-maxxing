@@ -55,16 +55,16 @@ test("example amounts display the vault's exact basket and creator credits", () 
 });
 
 test("stored drafts restore a mix still being filled but drop malformed or contradictory ones", () => {
-  assert.deepEqual(parseFeeMix([{ id: "acc", bps: 5_000 }]), [{ id: "acc", bps: 5_000 }]);
+  assert.deepEqual(parseFeeMix([{ id: "acc", bps: 5_000 }]), { kind: "ok", value: [{ id: "acc", bps: 5_000 }] });
   for (const value of [undefined, "acc", [null], [{ id: "acc" }], [{ id: "hlp", bps: 100 }], [{ id: "acc", bps: "7000" }],
     [{ id: "acc", bps: 9_000 }, { id: "creator", bps: 2_000 }]])
-    assert.equal(parseFeeMix(value), undefined, JSON.stringify(value));
+    assert.deepEqual(parseFeeMix(value), {kind: "error", error: "FEE_MIX_INVALID"}, JSON.stringify(value));
 });
 
 test("drafts saved with a removed venue are rejected rather than reassigned", () => {
   for (const id of ["lighter", "hyperliquid", "revvy"]) {
     for (const version of [5, 6]) {
-      assert.equal(parseFeeMix([{ id, bps: 0 }], version), undefined, id);
+      assert.deepEqual(parseFeeMix([{ id, bps: 0 }], version), {kind: "error", error: "FEE_MIX_INVALID"}, id);
       assert.deepEqual(feeMixSplit([{ id: "acc", bps: 5_000 }, { id, bps: 5_000 }] as never, version),
         { kind: "error", error: "FEE_MIX_INVALID" });
     }

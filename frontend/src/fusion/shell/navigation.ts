@@ -8,7 +8,7 @@ interface PortfolioScope {
   factory: Address;
 }
 type PortfolioRoute = { kind: "portfolio"; token: Address; scope: Option<PortfolioScope> };
-export type FusionRoute =
+type FusionRoute =
   { kind: "discover" } | { kind: "launch" } | { kind: "invalid"; reason: "address" | "scope" } | PortfolioRoute;
 
 /** A link may constrain ownership. Only configured hosts can supply a deployment or read a market. */

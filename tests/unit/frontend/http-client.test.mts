@@ -46,8 +46,18 @@ test("a reply that matches its schema is read, and the request's own options rea
 test("a request times out before the reply starts and in the middle of it", async (t) => {
   const silent = await serve(t, () => {});
   assert.deepEqual(await http.send({ ...silent, timeoutMs: 50 }), err({ code: "TIMEOUT", during: "request" }));
+
+  // The deadline passes once the reply has started. A real one can pass before that when the machine is busy.
+  const deadline = new AbortController();
+  const timeout = t.mock.method(AbortSignal, "timeout", () => deadline.signal);
+  const stalling = createHttpClient({ fetcher: async (url, init) => {
+    const response = await fetch(url, init);
+    setTimeout(() => deadline.abort(new DOMException("The deadline passed", "TimeoutError")), 20);
+    return response;
+  } });
   const stalled = await serve(t, (_request, response) => { response.write('{"name":'); });
-  assert.deepEqual(await http.read({ ...stalled, timeoutMs: 200 }, schema), err({ code: "TIMEOUT", during: "body" }));
+  assert.deepEqual(await stalling.read({ ...stalled, timeoutMs: 200 }, schema), err({ code: "TIMEOUT", during: "body" }));
+  assert.deepEqual(timeout.mock.calls.map((call) => call.arguments), [[200]]);
 });
 
 test("the network fails before the reply starts and in the middle of it, and the cause is kept", async (t) => {

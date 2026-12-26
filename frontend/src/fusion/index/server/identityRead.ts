@@ -14,17 +14,17 @@ export function createIdentityRead(
     const loaded = settings();
     // Refused settings name no folder. The service client answers them with 503 and sends nothing.
     if (loaded.kind === "error" || loaded.value.APP_ENV !== undefined) return gatewayIdentity(request, hash, settings);
-    try {
-      return new Response(await readIdentity(hash, loaded.value.FUSION_IDENTITY_DIRECTORY), {
-        headers: {
-          "content-type": "application/json",
-          "x-content-type-options": "nosniff",
-          "cache-control": "public, max-age=31536000, immutable",
-        },
-      });
-    } catch {
+    const identity = await readIdentity(hash, loaded.value.FUSION_IDENTITY_DIRECTORY);
+    // A wrong hash and a folder that can't be read are answered like an identity that isn't there.
+    if (identity.kind === "error" || identity.value.kind === "none")
       return new Response("Metadata not found", { status: 404 });
-    }
+    return new Response(identity.value.value, {
+      headers: {
+        "content-type": "application/json",
+        "x-content-type-options": "nosniff",
+        "cache-control": "public, max-age=31536000, immutable",
+      },
+    });
   };
 }
 

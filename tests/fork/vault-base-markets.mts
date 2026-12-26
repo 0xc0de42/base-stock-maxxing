@@ -56,7 +56,7 @@ try {
     const vault = quote.predictedVault;
     assert(vault && quote.fees);
     const start: bigint = await usdc.balanceOf(owner);
-    const launch = await client.execute(quote, creator);
+    const launch = await client.execute({ q: quote, signer: creator });
     const event: LogDescription | null | undefined = launch.logs.filter(log => log.address === manifest.contracts.factory)
       .map(log => factory.parseLog(log)).find(entry => entry?.name === "PortfolioCreated");
     assert(event && event.args.vault === vault && event.args.creator === owner);
@@ -73,14 +73,14 @@ try {
   async function trade(vault: Address) {
     const buy = await client.prepareDeposit(holder, vault, "2", "1");
     const start: bigint = await usdc.balanceOf(holder);
-    const purchase = await client.execute(buy, buyer);
+    const purchase = await client.execute({ q: buy, signer: buyer });
     const afterBuy: bigint = await usdc.balanceOf(holder);
     assert(start > afterBuy && start - afterBuy <= buy.maxUsdc);
     const bought = await client.market(vault, holder);
     assert.equal(bought.userShares, buy.shares);
 
-    const sell = await client.prepareRedeem(holder, vault, formatUnits(buy.shares, 18), "1");
-    const sale = await client.execute(sell, buyer);
+    const sell = await client.prepareRedeem({ account: holder, address: vault, sharesText: formatUnits(buy.shares, 18), slippage: "1" });
+    const sale = await client.execute({ q: sell, signer: buyer });
     const afterSale: bigint = await usdc.balanceOf(holder);
     const proceeds = afterSale - afterBuy;
     assert(proceeds > 0n && proceeds >= sell.estimatedUsdc * 99n / 100n);

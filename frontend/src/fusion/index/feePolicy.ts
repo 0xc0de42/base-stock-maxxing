@@ -1,4 +1,4 @@
-import { err, ok, type Result } from "@fusion/catalog-contracts";
+import { err, ok, type Result, none, some, type Option } from "@fusion/catalog-contracts";
 import { parseTokenAmount, type AmountFailure, type InputFailure } from "../live/units";
 import type { IndexCreateInput, IndexFeeQuote, NestedIndexFees, StrategyWeights } from "./types";
 
@@ -92,13 +92,13 @@ export function strategyFeeQuote(
 }
 
 /** A sale reaches the parent after child fees; a purchase starts at the parent's gross debit. */
-export function nestedVaultFees(fee: IndexFeeQuote, childTotal: bigint, deposit: boolean): NestedIndexFees | undefined {
-  if (childTotal === 0n) return undefined;
+export function nestedVaultFees(fee: IndexFeeQuote, childTotal: bigint, deposit: boolean): Option<NestedIndexFees> {
+  if (childTotal === 0n) return none();
   const combinedTotal = fee.total + childTotal;
   const grossBeforeFees = deposit ? fee.gross : fee.gross + childTotal;
-  return {
+  return some({
     childTotal,
     combinedTotal,
     effectiveBps: (combinedTotal * 10_000n + grossBeforeFees / 2n) / grossBeforeFees,
-  };
+  });
 }

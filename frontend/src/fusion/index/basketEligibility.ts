@@ -85,13 +85,19 @@ async function separateCost(
 
 /** The picker only knows addresses. Probe an equal share with default fees. The final
  * review independently simulates the complete basket at the creator's actual weights. */
-async function probe(
-  client: IndexClient,
-  block: BlockRef,
-  token: Address,
-  count: number,
-  { route, ratio }: Resolved,
-): Promise<Eligibility> {
+async function probe({
+  client,
+  block,
+  token,
+  count,
+  resolved: { route, ratio },
+}: {
+  client: IndexClient;
+  block: BlockRef;
+  token: Address;
+  count: number;
+  resolved: Resolved;
+}): Promise<Eligibility> {
   const available: Eligibility = { status: "available", description: description(route) };
   const { manifest } = client;
   if (manifest.executionVersion === 2) return available;
@@ -169,14 +175,28 @@ async function probe(
   return unavailable(unavailableReasons.INSUFFICIENT_LIQUIDITY);
 }
 
-export async function checkIndexBasketEligibility(
-  client: IndexClient,
-  block: BlockRef,
-  token: Address,
-  count: number,
-  signal: AbortSignal,
-): Promise<Eligibility> {
+export async function checkIndexBasketEligibility({
+  client,
+  block,
+  token,
+  count,
+  signal,
+}: {
+  client: IndexClient;
+  block: BlockRef;
+  token: Address;
+  count: number;
+  signal: AbortSignal;
+}): Promise<Eligibility> {
   const { manifest } = client;
+  async function classifyFailure(error: unknown): Promise<Eligibility> {
+    try {
+      await client.unchanged(block); // expected: Any failure to verify the snapshot invalidates the eligibility result.
+    } catch {
+      return snapshotChanged();
+    }
+    return isRetryableConstituentError(error) ? retry(errorMessage(error)) : unavailable(errorMessage(error));
+  }
   try {
     await client.validate(block);
     if (manifest.executionVersion !== 2) {
@@ -196,7 +216,7 @@ export async function checkIndexBasketEligibility(
         manifest.executionVersion === 2 ||
         manifest.routePolicyVersion !== 1
       )
-        throw failure;
+        return classifyFailure(failure);
       await client.unchanged(block);
       if (signal.aborted) return snapshotChanged();
       const status = await requestVaultRoute(
@@ -218,15 +238,10 @@ export async function checkIndexBasketEligibility(
       await client.validate(block);
       resolved = await client.route(token, block);
     }
-    const result = await probe(client, block, token, count, resolved);
+    const result = await probe({ client, block, token, count, resolved });
     await client.unchanged(block);
     return result;
   } catch (error) {
-    try {
-      await client.unchanged(block);
-    } catch {
-      return snapshotChanged();
-    }
-    return isRetryableConstituentError(error) ? retry(errorMessage(error)) : unavailable(errorMessage(error));
+    return classifyFailure(error);
   }
 }

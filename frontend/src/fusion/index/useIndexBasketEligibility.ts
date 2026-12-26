@@ -34,7 +34,7 @@ export function useIndexBasketEligibility(
         setState({ client, scope, results: { ...results } });
         checkNext();
       };
-      checkIndexBasketEligibility(client, block, token, tokens.length, controller.signal).then(
+      checkIndexBasketEligibility({ client, block, token, count: tokens.length, signal: controller.signal }).then(
         finish,
         (error: unknown) => {
           // The check answers an expected failure with a result; a throw here is a defect. Surface it, don't hang.

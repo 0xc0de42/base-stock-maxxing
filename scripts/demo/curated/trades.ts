@@ -7,6 +7,7 @@ import { INDEX_ERC20_ABI, FEE_VAULT_ABI } from "../../../packages/fusion-read/sr
 import { type SeedClient, verifySeedReceipt } from "../seed-client";
 import { approval, type Call, type Prepared } from "../seed/batches";
 import type { IndexQuote } from "../../../frontend/src/fusion/index/types";
+import { trackedValue } from "../../../frontend/src/fusion/live/stepFailure";
 import { strategyReview } from "../../../frontend/src/fusion/live/strategyReview";
 import { demoPortfolio } from "../../../frontend/src/fusion/live/demoPopulation";
 import { asAddress, hashValue } from "../../../frontend/src/fusion/live/units";
@@ -152,7 +153,8 @@ export async function prepareTrade(ctx: Runtime, key: string, q: IndexQuote): Pr
   const beforeUsdc: bigint = await usdc.balanceOf(account);
   const beforeShares: bigint = q.kind === "create" ? 0n : await shares.balanceOf(account);
   const amount = q.kind === "create" ? q.fees.gross : q.estimatedUsdc;
-  const review = { ...await launchReview(client, q), strategy: strategyReview(q), settlement: q.settlement, fingerprint: q.fingerprint };
+  const review = { ...await launchReview(client, q), strategy: trackedValue(strategyReview(q, 5)), settlement: q.settlement,
+    fingerprint: q.fingerprint };
   const terms: Terms = { kind: q.kind, account, to: q.to, data: q.data, vault: target, amount: String(amount),
     shares: String(q.shares), beforeUsdc: String(beforeUsdc), beforeShares: String(beforeShares), ...evidence(review) };
   const call: Call = await client.reviewSeed(q, signer);
@@ -219,7 +221,7 @@ export async function processRecipe(ctx: Runtime, row: Recipe, picks: { address:
     }
   } else if (write && !run.exits[row.key]) {
     // Check a full USDC exit without consuming this holder's position.
-    const exit = await reviewRead(() => client.prepareRedeem(buyer, address, formatUnits(acquired, 18), "1"));
+    const exit = await reviewRead(() => client.prepareRedeem({ account: buyer, address, sharesText: formatUnits(acquired, 18), slippage: "1" }));
     assert(exit.estimatedUsdc > 0n);
     const data = await rpc.call({ to: exit.to, from: buyer, data: exit.data, blockTag: exit.binding.block.number });
     assert.equal(vault.decodeFunctionResult("redeemQuote", data)[0], exit.estimatedUsdc);
