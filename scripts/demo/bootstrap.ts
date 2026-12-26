@@ -12,7 +12,7 @@ import { record } from "./records.cts";
 import path from "node:path";
 import { IndexClient } from "../../frontend/src/fusion/index/client";
 import { parseIndexDeployment } from "../../frontend/src/fusion/index/types";
-import { demoPortfolio } from "../../frontend/src/fusion/live/demoPopulation";
+import { demoPortfolio } from "./portfolio";
 import { asAddress } from "../../frontend/src/fusion/live/units";
 import { baseFork } from "../../packages/fusion-read/src/baseFork";
 const fork = baseFork();

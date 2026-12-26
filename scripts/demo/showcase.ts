@@ -2,7 +2,7 @@ import { Contract, type JsonRpcProvider } from "ethers";
 import { err, ok, type Result } from "@fusion/catalog-contracts";
 import stocks from "../../backend/src/catalog/cstockPools.json";
 import { ROUTE_TUPLE } from "../../packages/fusion-read/src/indexAbi";
-import { demoPortfolio } from "../../frontend/src/fusion/live/demoPopulation";
+import { demoPortfolio } from "./portfolio";
 import { asAddress } from "../../frontend/src/fusion/live/units";
 import type { Address } from "../../frontend/src/fusion/live/types";
 

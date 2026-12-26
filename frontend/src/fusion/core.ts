@@ -288,8 +288,7 @@ export const same = (a?: string, b?: string) => !!a && !!b && low(a) === low(b);
 
 export const ceilDiv = (a: bigint, b: bigint) => (a === 0n ? 0n : (a - 1n) / b + 1n);
 
-const mulDiv = (a: bigint, b: bigint, c: bigint, up = false) =>
-  c === 0n ? 0n : up ? ceilDiv(a * b, c) : (a * b) / c;
+const mulDiv = (a: bigint, b: bigint, c: bigint, up = false) => (c === 0n ? 0n : up ? ceilDiv(a * b, c) : (a * b) / c);
 
 export const toNum = (value: bigint, decimals = 18) => parseFloat(formatUnits(value, decimals));
 
@@ -448,11 +447,7 @@ export const linkBad = (value: string) => !!value.trim() && !/^https?:\/\/[^\s/.
 const trimNum = (n: number, places = 4) => String(Math.round(n * 10 ** places) / 10 ** places);
 
 /** One "how much do I put in" number → the four supply fields, with the pool priced at backing. */
-function sizeFields(
-  total: string,
-  poolPct: number,
-  nav: string,
-): Pick<CreateForm, "seed" | "poolShares" | "poolUsd"> {
+function sizeFields(total: string, poolPct: number, nav: string): Pick<CreateForm, "seed" | "poolShares" | "poolUsd"> {
   const t = Number(total);
   const n = Number(nav) > 0 ? Number(nav) : 1;
   if (!(t > 0)) return { seed: "0", poolShares: "0", poolUsd: "0" };

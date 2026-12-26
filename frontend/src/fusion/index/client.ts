@@ -8,7 +8,7 @@ import { trackedOutcome } from "../live/recovery";
 import { trackedValue } from "../live/stepFailure";
 import { strategyReview } from "../live/strategyReview";
 import type { Address, BlockRef, QuickBuyProgress, TokenMeta } from "../live/types";
-import { hashValue, sameAddress } from "../live/units";
+import { type InputFailure, hashValue, sameAddress } from "../live/units";
 import { BASE_POOL_MANAGER, type SpotRatio } from "../live/valuation";
 import { FEE_VAULT_ABI, INDEX_ERC20_ABI, INDEX_FACTORY_ABI, INDEX_VAULT_ABI, STRATEGY_VAULT_ABI } from "./abi";
 import { IndexReadCache } from "./readCache";
@@ -43,6 +43,9 @@ async function readBasket<T, R>(items: readonly T[], read: (item: T) => Promise<
   }
   return results;
 }
+type WiringFailure = InputFailure<"WIRING_MISMATCH" | "WRONG_SETTLEMENT" | "WRONG_EXECUTOR">;
+type TokenFailure = InputFailure<"NO_TOKEN" | "UNSUPPORTED_DECIMALS">;
+
 export class IndexClient {
   // A recomputed public fingerprint cannot turn an edited quote into a new signing authorization.
   // Reloads recover mined calls via the journal or prepare a fresh review from the draft.
@@ -93,7 +96,7 @@ export class IndexClient {
   }
   async block(): Promise<BlockRef> {
     const b = await this.provider.getBlock("latest");
-    if (!b?.hash) throw new Error("Chain block is unavailable.");
+    if (!b?.hash) return acceptedInput(err({ code: "NO_BLOCK", message: "Chain block is unavailable." }));
     return { number: b.number, hash: b.hash, timestamp: b.timestamp };
   }
   private async quoteDeadline(block: BlockRef): Promise<bigint> {
@@ -107,12 +110,17 @@ export class IndexClient {
   }
   async validate(block: BlockRef): Promise<void> {
     if ((await this.provider.getNetwork()).chainId !== BigInt(this.manifest.chainId))
-      throw new Error("Wrong chain for this deployment.");
-    await this.wiringReads.read(this.readKey(block, "wiring"), () => this.validateWiring(block));
+      return acceptedInput(err({ code: "WRONG_CHAIN", message: "Wrong chain for this deployment." }));
+    await this.wiringReads.read(this.readKey(block, "wiring"), async () =>
+      acceptedInput(await this.validateWiring(block)),
+    );
     await this.unchanged(block);
   }
-  private async validateWiring(block: BlockRef): Promise<void> {
-    if (this.manifest.executionVersion === 6) return verifyStrategyWiring(this.provider, this.manifest, block.number);
+  private async validateWiring(block: BlockRef): Promise<Result<void, WiringFailure>> {
+    if (this.manifest.executionVersion === 6) {
+      await verifyStrategyWiring(this.provider, this.manifest, block.number);
+      return ok(undefined);
+    }
     const f = new Contract(this.manifest.contracts.factory, INDEX_FACTORY_ABI, this.provider),
       at = { blockTag: block.number };
     const [model, version, implementation, quote, executor] = await Promise.all([
@@ -129,11 +137,12 @@ export class IndexClient {
       !sameAddress(quote, this.manifest.settlementToken) ||
       !sameAddress(executor, this.manifest.contracts.executor)
     )
-      throw new Error("Index deployment wiring mismatch.");
+      return err({ code: "WIRING_MISMATCH", message: "Index deployment wiring mismatch." });
     if (this.feeEnabled) {
       const market = new Contract(executor, VAULT_EXECUTION_ABI, this.provider);
-      if (!sameAddress(await market.settlementToken(at), quote)) throw new Error("Unexpected vault execution asset.");
-      return;
+      if (!sameAddress(await market.settlementToken(at), quote))
+        return err({ code: "WRONG_SETTLEMENT", message: "Unexpected vault execution asset." });
+      return ok(undefined);
     }
     const e = new Contract(executor, EXECUTOR_ABI, this.provider);
     const [manager, factory, router, weth] = await Promise.all([
@@ -148,34 +157,39 @@ export class IndexClient {
       !sameAddress(router, V3_ROUTER) ||
       !sameAddress(weth, WETH)
     )
-      throw new Error("Unexpected route executor.");
+      return err({ code: "WRONG_EXECUTOR", message: "Unexpected route executor." });
     await this.unchanged(block);
+    return ok(undefined);
   }
-  async unchanged(block: BlockRef) {
+  async unchanged(block: BlockRef): Promise<void> {
     if ((await this.provider.getBlock(block.number))?.hash !== block.hash) {
       // Number-tagged RPC reads may have observed the replacement block. Do not
       // reuse them if the original hash later becomes canonical again.
       this.tokenReads.clear();
       this.ratioReads.clear();
       this.wiringReads.clear();
-      throw new Error("Chain snapshot changed. Refresh the quote.");
+      return acceptedInput(err({ code: "CHAIN_CHANGED", message: "Chain snapshot changed. Refresh the quote." }));
     }
   }
   async token(address: Address, block: BlockRef): Promise<TokenMeta> {
-    return this.tokenReads.read(this.readKey(block, address.toLowerCase()), () => this.readToken(address, block));
+    return this.tokenReads.read(this.readKey(block, address.toLowerCase()), async () =>
+      acceptedInput(await this.readToken(address, block)),
+    );
   }
-  private async readToken(address: Address, block: BlockRef): Promise<TokenMeta> {
-    if ((await this.provider.getCode(address, block.number)) === "0x") throw new Error(`No token at ${address}.`);
+  private async readToken(address: Address, block: BlockRef): Promise<Result<TokenMeta, TokenFailure>> {
+    if ((await this.provider.getCode(address, block.number)) === "0x")
+      return err({ code: "NO_TOKEN", message: `No token at ${address}.` });
     const t = new Contract(address, INDEX_ERC20_ABI, this.provider),
       at = { blockTag: block.number };
     const [name, symbol, decimals] = await Promise.all([t.name(at), t.symbol(at), t.decimals(at)]);
-    if (decimals < 0n || decimals > 18n) throw new Error("Token decimals are unsupported.");
-    return {
+    if (decimals < 0n || decimals > 18n)
+      return err({ code: "UNSUPPORTED_DECIMALS", message: "Token decimals are unsupported." });
+    return ok({
       address,
       name: String(name).slice(0, 200),
       symbol: String(symbol).slice(0, 80),
       decimals: Number(decimals),
-    };
+    });
   }
   async isPreviousPortfolio(token: Address, block: BlockRef, factories: readonly Address[]) {
     const registered = await Promise.all(
@@ -272,9 +286,11 @@ export class IndexClient {
     return (await this.submit({ q, signer, progress, isCurrent, observe })).receipt;
   }
   async executeLaunch(q: IndexQuote, signer: Signer, progress: (message: string) => void, isCurrent: () => boolean) {
-    if (q.kind !== "create") throw new Error("Expected an index launch quote.");
+    if (q.kind !== "create")
+      return acceptedInput(err({ code: "EXPECTED_LAUNCH", message: "Expected an index launch quote." }));
     const { evidence } = await this.submit({ q, signer, progress, isCurrent, observe: () => {} });
-    if (!evidence) throw new Error("Missing verified launch evidence.");
+    if (!evidence)
+      return acceptedInput(err({ code: "MISSING_EVIDENCE", message: "Missing verified launch evidence." }));
     return evidence;
   }
   private async submit({

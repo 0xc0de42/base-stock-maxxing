@@ -27,7 +27,12 @@ Function(
   "exports",
   built.outputFiles[0].text,
 )(createRequire(import.meta.url), mod, mod.exports);
-const { demoPortfolio, defaultHistorySize } = mod.exports;
+const { defaultHistorySize } = mod.exports;
+function demoPortfolio(index: number, historySize: number) {
+  const result = mod.exports.demoPortfolio(index, historySize);
+  assert.equal(result.kind, "ok");
+  return result.value;
+}
 
 test("population selects standalone and combined index configuration, while keeping native dispatch", async () => {
   const compiled = await build({
@@ -105,5 +110,9 @@ test("the historical cohort spans three years with a recent trading window and u
     next,
     demoPortfolio(defaultHistorySize, defaultHistorySize),
   );
-  assert.throws(() => demoPortfolio(-1, defaultHistorySize));
+  for (const [index, size] of [[-1, defaultHistorySize], [0, 1], [0, 1001]]) {
+    const invalid = mod.exports.demoPortfolio(index, size);
+    assert.equal(invalid.kind, "error");
+    assert.equal(invalid.error.code, "INVALID_SLOT");
+  }
 });

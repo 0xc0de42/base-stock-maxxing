@@ -9,7 +9,7 @@ import { approval, type Call, type Prepared } from "../seed/batches";
 import type { IndexQuote } from "../../../frontend/src/fusion/index/types";
 import { trackedValue } from "../../../frontend/src/fusion/live/stepFailure";
 import { strategyReview } from "../../../frontend/src/fusion/live/strategyReview";
-import { demoPortfolio } from "../../../frontend/src/fusion/live/demoPopulation";
+import { demoPortfolio } from "../portfolio";
 import { asAddress, hashValue } from "../../../frontend/src/fusion/live/units";
 import type { Address } from "../../../frontend/src/fusion/live/types";
 import { launchReview, verifyLaunch } from "../launch-evidence";
