@@ -151,8 +151,6 @@ export function checkLaunchTerms(
   const fees = feeEnabled ? vaultFeeConfig(input.fees) : ok(undefined);
   if (fees.kind === "error") return fees;
   const policy = fees.value;
-  if (input.fees && "weights" in input.fees)
-    return err({ code: "INVALID_VAULT_FEES", message: "The reviewed fee weights do not match this deployment." });
   if (budget.value <= 0n) return err({ code: "BUDGET_NOT_POSITIVE", message: "Enter a positive USDC backing budget." });
   return ok({ metadataURI, picks: picks.value, budget: budget.value, slip: slip.value, policy });
 }
@@ -170,7 +168,6 @@ export function creationMatches(quote: IndexQuote, selected: VaultFeeInput): boo
   if (
     quote.kind !== "create" ||
     !quote.fees ||
-    "weights" in selected ||
     typeof selected.depositPercent !== "string" ||
     typeof selected.withdrawalPercent !== "string" ||
     typeof selected.accumulationPercent !== "string"

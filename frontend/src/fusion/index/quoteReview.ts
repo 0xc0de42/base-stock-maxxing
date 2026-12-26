@@ -8,7 +8,7 @@ import { errorMessage, hashValue, sameAddress, type InputFailure } from "../live
 import { INDEX_ERC20_ABI, INDEX_FACTORY_ABI } from "./abi";
 import { previewBasket } from "./basketPreview";
 import type { IndexQuote } from "./types";
-import { VAULT_FIRST_PURCHASE_RAW } from "./vaultFees";
+import { feesComplete, VAULT_FIRST_PURCHASE_RAW } from "./vaultFees";
 
 import { quoteBacking, quoteChildren, type BackingFailure } from "./basketBacking";
 import type { QuoteContext } from "./quoteContext";
@@ -256,7 +256,7 @@ export async function checkEconomics(ctx: QuoteContext, q: IndexQuote, block: Bl
 }
 export function verifyCall(ctx: QuoteContext, q: IndexQuote): Reviewed {
   const deadline = q.binding.deadline;
-  if ((q.fees && "strategy" in q.fees) || (ctx.indexed && q.kind === "redeemInKind"))
+  if ((q.fees !== undefined && !feesComplete(q.fees)) || (ctx.indexed && q.kind === "redeemInKind"))
     return refuseReview("DEPLOYMENT_MISMATCH", "Fee review does not match the selected deployment.");
   if (q.kind === "create") {
     const decoded = decodeCall(ctx.creationInterface, "createPortfolio", q.data);

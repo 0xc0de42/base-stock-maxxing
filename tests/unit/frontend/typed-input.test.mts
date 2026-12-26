@@ -51,6 +51,9 @@ test("vault fees are refused outside the contract's limits, and the fixed terms 
     assert.deepEqual(vaultFeeConfig({ ...fees, ...change }), refused("FEES_OUT_OF_RANGE", feeRange));
   for (const field of ["depositPercent", "withdrawalPercent", "accumulationPercent"])
     assert.deepEqual(vaultFeeConfig({ ...fees, [field]: "two" }), refused("INVALID_AMOUNT", notDecimal), field);
+  for (const invalid of [{ ...fees, extra: "10" }, { ...fees, depositPercent: undefined }, { ...fees, withdrawalPercent: 0 }])
+    assert.deepEqual(vaultFeeConfig(testDouble<typeof fees>(invalid)),
+      refused("INVALID_VAULT_FEES", "The reviewed fee weights do not match this deployment."));
   assert.deepEqual(vaultFeeConfig(), { kind: "ok", value: DEFAULT_VAULT_FEES });
   assert.deepEqual(parseTokenAmount(VAULT_FIRST_PURCHASE.budgetUsdc, 6), { kind: "ok", value: VAULT_FIRST_PURCHASE_RAW.budget });
   assert.deepEqual(parseSlippage(VAULT_FIRST_PURCHASE.slippagePercent), { kind: "ok", value: VAULT_FIRST_PURCHASE_RAW.slippageBps });

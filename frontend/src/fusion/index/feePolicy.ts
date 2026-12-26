@@ -18,14 +18,28 @@ export const DEFAULT_VAULT_FEES: VaultFeePolicy = {
   accumulationBps: 7_000n,
 };
 
+const rateFields = [
+  "depositPercent",
+  "withdrawalPercent",
+  "accumulationPercent",
+] as const satisfies readonly (keyof NonNullable<IndexCreateInput["fees"]>)[];
+
 export function vaultFeeConfig(
   input?: IndexCreateInput["fees"],
-): Result<VaultFeePolicy, AmountFailure | InputFailure<"FEES_OUT_OF_RANGE">> {
-  const deposit = parseTokenAmount(input?.depositPercent ?? "2", 2);
+): Result<VaultFeePolicy, AmountFailure | InputFailure<"FEES_OUT_OF_RANGE" | "INVALID_VAULT_FEES">> {
+  if (input === undefined) return ok({ ...DEFAULT_VAULT_FEES });
+  if (
+    !input ||
+    typeof input !== "object" ||
+    Reflect.ownKeys(input).length !== rateFields.length ||
+    !rateFields.every((key) => Object.hasOwn(input, key) && typeof input[key] === "string")
+  )
+    return err({ code: "INVALID_VAULT_FEES", message: "The reviewed fee weights do not match this deployment." });
+  const deposit = parseTokenAmount(input.depositPercent, 2);
   if (deposit.kind === "error") return deposit;
-  const withdrawal = parseTokenAmount(input?.withdrawalPercent ?? "2", 2);
+  const withdrawal = parseTokenAmount(input.withdrawalPercent, 2);
   if (withdrawal.kind === "error") return withdrawal;
-  const accumulation = parseTokenAmount(input?.accumulationPercent ?? "70", 2);
+  const accumulation = parseTokenAmount(input.accumulationPercent, 2);
   if (accumulation.kind === "error") return accumulation;
   const config: VaultFeePolicy = {
     depositRate: deposit.value * 10_000n,

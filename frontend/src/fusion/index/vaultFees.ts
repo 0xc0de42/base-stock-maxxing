@@ -9,9 +9,20 @@ import type { IndexCreateInput, IndexQuote } from "./types";
 export const isFeeVault = (client: Pick<IndexClient, "manifest"> | undefined) =>
   client?.manifest.executionVersion === 5;
 
+const feeFields = [
+  "gross",
+  "total",
+  "protocol",
+  "creator",
+  "accumulation",
+] as const satisfies readonly (keyof VaultFeeQuote)[];
+
 /** A trade can be signed only after its fees have been shown, and only if their parts add up to the total. */
 export function feesComplete(fees: VaultFeeQuote | undefined): fees is VaultFeeQuote {
-  if (!fees) return false;
+  if (!fees || typeof fees !== "object" || Reflect.ownKeys(fees).length !== feeFields.length) return false;
+  for (const key of feeFields) {
+    if (!Object.hasOwn(fees, key) || typeof fees[key] !== "bigint" || fees[key] < 0n) return false;
+  }
   return fees.protocol + fees.creator + fees.accumulation === fees.total;
 }
 

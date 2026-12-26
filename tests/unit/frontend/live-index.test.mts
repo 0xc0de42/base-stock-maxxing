@@ -258,14 +258,16 @@ test("a call that differs from its review is refused before the wallet is asked 
   const reviewed = quote(), { shares, maxUsdc, binding: { deadline } } = reviewed;
   const buy = (...args: bigint[]) => vault.encodeFunctionData("depositQuote", args);
   const limits = "Index call differs from the reviewed limits.";
-  const fees = { gross: 99n, total: 0n, protocol: 0n, creator: 0n, accumulation: 0n,
-    strategy: { weights: [4000, 1000, 5000, 0, 0] as const, avantis: 0n } };
+  const fees = { gross: 99n, total: 0n, protocol: 0n, creator: 0n, accumulation: 0n };
+  const stale = { ...fees, weights: [4000, 6000] };
+  const replaced = testDouble<typeof fees>({ gross: 99n, total: 0n, protocol: 0n, creator: 0n, other: 0n });
   const unreadable = (() => {
     try { vault.decodeFunctionData("depositQuote", "0x1234"); } catch (error) { return loaded.exports.errorMessage(error); }
     return assert.fail("The call must be unreadable");
   })();
   const refused: Array<[Partial<IndexQuote>, string]> = [
-    [{ data: buy(shares, maxUsdc, deadline), fees }, "Fee review does not match the selected deployment."],
+    [{ data: buy(shares, maxUsdc, deadline), fees: stale }, "Fee review does not match the selected deployment."],
+    [{ data: buy(shares, maxUsdc, deadline), fees: replaced }, "Fee review does not match the selected deployment."],
     [{ data: "0x1234" }, unreadable],
     [{ data: buy(shares + 1n, maxUsdc, deadline) }, limits],
     [{ data: buy(shares, maxUsdc + 1n, deadline) }, limits],

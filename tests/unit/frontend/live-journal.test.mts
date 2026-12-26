@@ -87,7 +87,7 @@ test("a damaged launch stops the next launch, and any damaged row stops an index
   assert.deepEqual(await readEntries(provider, scope), [approval]);
 
   storage.rows = [{ ...approval, terms: { ...approval.terms, weights: [4000, 6000, 0, 0, 0] } }];
-  assert.deepEqual(await entriesBeforeSigning(provider, scope, "indexed"), invalid, "A V6 allocation cannot belong to a V5 vault");
+  assert.deepEqual(await entriesBeforeSigning(provider, scope, "indexed"), invalid, "A stale allocation cannot authorize a vault transaction");
   storage.rows = [created];
   assert.deepEqual(await entriesBeforeSigning(provider, scope, "indexed"), ready(created), "V5 can recover an older launch");
   assert.deepEqual(await entriesBeforeSigning(provider, scope, "create"), ready(created));
