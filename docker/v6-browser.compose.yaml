@@ -59,8 +59,12 @@ services:
       ROUTE_POLL_INTERVAL_MS: ${ROUTE_POLL_INTERVAL_MS:?required}
       CATALOG_SHUTDOWN_TIMEOUT_MS: ${CATALOG_SHUTDOWN_TIMEOUT_MS:?required}
       CATALOG_HOST: 127.0.0.1
-      CLANKER_INDEX_ENABLED: "0"
-      FUSION_LOCAL_ROUTE_REGISTRATION: "0"
+      # The basket picker reads approved launches (including AX1) from the catalog.
+      # Limit historical scanning to the pin. Approved receipts below it are verified separately.
+      CLANKER_INDEX_ENABLED: "1"
+      CLANKER_INDEX_FILE: /tmp/clanker.sqlite
+      CATALOG_INDEX_FROM_BLOCK: "68001374"
+      FUSION_LOCAL_ROUTE_REGISTRATION: "1"
       FUSION_HISTORY_FILE: /tmp/history.sqlite
       FUSION_VALUATION_INTERVAL_MS: ${FUSION_VALUATION_INTERVAL_MS:?required}
     volumes:
