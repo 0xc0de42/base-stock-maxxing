@@ -1,4 +1,5 @@
 "use client";
+import { none, some, type Option } from "@fusion/catalog-contracts";
 import { Check } from "lucide-react";
 import type { Ui } from "../shell/context";
 import { cx } from "../ui/classNames";
@@ -29,16 +30,16 @@ function offered(status: FeeMechanismStatus): boolean {
 }
 
 /** Only live mechanisms go without a badge. */
-export function feeMechanismBadge(ui: Ui, status: FeeMechanismStatus): string | undefined {
+export function feeMechanismBadge(ui: Ui, status: FeeMechanismStatus): Option<string> {
   switch (status) {
     case "live":
-      return undefined;
+      return none();
     case "preview":
-      return ui.t("vaultFee.mix.preview");
+      return some(ui.t("vaultFee.mix.preview"));
     case "allocation":
-      return ui.t("vaultFee.v6.allocation");
+      return some(ui.t("vaultFee.v6.allocation"));
     case "unsupported":
-      return ui.t("vaultFee.v6.unsupported");
+      return some(ui.t("vaultFee.v6.unsupported"));
   }
 }
 
@@ -87,7 +88,7 @@ export function FeeMechanismPicker({
                 <span className="min-w-0 flex-1">
                   <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
                     <span className="text-sm font-semibold">{feeMechanismName(ui, id)}</span>
-                    {badge ? (
+                    {badge.kind === "some" ? (
                       <span
                         className={cx(
                           "border px-1.5 text-[10px] font-semibold uppercase leading-4 tracking-wide",
@@ -95,7 +96,7 @@ export function FeeMechanismPicker({
                           on ? "border-current" : cx("border-white/15", TEXT_MUTED),
                         )}
                       >
-                        {badge}
+                        {badge.value}
                       </span>
                     ) : null}
                   </span>

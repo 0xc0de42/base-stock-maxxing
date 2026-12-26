@@ -87,11 +87,11 @@ test("nested vault fees use the full pre-fee USDC amount in either direction", (
   const { nestedVaultFees } = mod.exports;
   const buy = vaultFeeExample(200, 7_000, 100_000_000n);
   const sale = vaultFeeExample(200, 7_000, 98_000_000n);
-  assert.equal(nestedVaultFees(buy, 0n, true), undefined);
+  assert.equal(nestedVaultFees(buy, 0n, true).kind, "none");
   assert.deepEqual(nestedVaultFees(buy, 1_960_000n, true),
-    { childTotal: 1_960_000n, combinedTotal: 3_960_000n, effectiveBps: 396n });
+    { kind: "some", value: { childTotal: 1_960_000n, combinedTotal: 3_960_000n, effectiveBps: 396n } });
   assert.deepEqual(nestedVaultFees(sale, 2_000_000n, false),
-    { childTotal: 2_000_000n, combinedTotal: 3_960_000n, effectiveBps: 396n });
+    { kind: "some", value: { childTotal: 2_000_000n, combinedTotal: 3_960_000n, effectiveBps: 396n } });
 });
 
 const sample = [4_000, 1_000, 5_000, 0, 0] as const;
@@ -162,7 +162,7 @@ test("the same selection credits V5 previews to the creator and matches the V6 F
   assert.deepEqual(v6, { ...v5, creator: 7_500n, strategy: { weights: sample, avantis: 37_500n } });
   assert.deepEqual(vaultFeeExample(200, sample, gross), v6);
   assert.deepEqual(mod.exports.nestedVaultFees(v6, 98_000n, true),
-    { childTotal: 98_000n, combinedTotal: 198_000n, effectiveBps: 396n });
+    { kind: "some", value: { childTotal: 98_000n, combinedTotal: 198_000n, effectiveBps: 396n } });
 });
 
 test("strategy allocations agree with the independent oracle for rounding, sparse mixes, rate clamps and final exits", () => {

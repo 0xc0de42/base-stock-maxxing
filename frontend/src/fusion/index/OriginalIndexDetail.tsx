@@ -132,7 +132,8 @@ export function OriginalIndexDetail({
   onSwitchNetwork,
 }: OriginalIndexDetailProps) {
   const { vault, token } = market;
-  const mark = marketMark(snapshot, market);
+  const valuation = marketMark(snapshot, market);
+  const mark = valuation.kind === "some" ? valuation.value : undefined;
   const feeVault = isFeeVault(client);
   const strategyVault = client.manifest.executionVersion === 6;
   const retainedFees = market.valuation?.strategyCashQuote ?? 0n;

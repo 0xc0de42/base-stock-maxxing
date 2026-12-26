@@ -390,9 +390,8 @@ export function strategyCreationMatches(quote: IndexQuote, selected: VaultFeeInp
       BigInt(weights[0]) === policy.accumulationBps &&
       strategyFactoryInterface.encodeFunctionData("createPortfolio", [config, weights]) === quote.data &&
       hashValue(quote.fees) === hashValue(strategyFeeQuote(quote.fees.gross, policy.depositRate, weights))
-    );
+    ); // expected: Malformed calldata cannot authorize confirmation.
   } catch {
-    // Malformed calldata cannot authorize confirmation.
     return false;
   }
 }
@@ -918,7 +917,8 @@ export class IndexClient {
     )
       invalidProof();
     const settlement = this.manifest.executionVersion === 6 ? { cash, children, ordered } : undefined;
-    return { rows, fees, settlement, nestedFees: nestedVaultFees(fees, childTotal, deposit) };
+    const nested = nestedVaultFees(fees, childTotal, deposit);
+    return { rows, fees, settlement, nestedFees: nested.kind === "some" ? nested.value : undefined };
   }
   private quote(value: Omit<IndexQuote, "fingerprint">): IndexQuote {
     const quote = { ...value, fingerprint: quoteFingerprint(value) };
@@ -1118,6 +1118,7 @@ export class IndexClient {
       )
         invalidProof();
       await this.unchanged(block);
+      const nested = fees ? nestedVaultFees(fees, childTotal, true) : undefined;
       const quote = this.quote({
         kind: "create",
         ...(strategy && { settlement: { cash: 0n, children, ordered }, slippageBps: slip }),
@@ -1139,7 +1140,7 @@ export class IndexClient {
         shares: estimated * 10n ** 12n,
         rows,
         predictedVault,
-        ...(fees && { fees, nestedFees: nestedVaultFees(fees, childTotal, true) }),
+        ...(fees && { fees, nestedFees: nested?.kind === "some" ? nested.value : undefined }),
       });
       return ok(quote);
     }

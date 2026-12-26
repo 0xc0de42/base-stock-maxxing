@@ -29,7 +29,7 @@ export async function hostRead<T>(
   if (signal?.aborted) return err({ code: "CANCELLED", message: "Read cancelled." });
   try {
     const result = await read();
-    return signal?.aborted ? err({ code: "CANCELLED", message: "Read cancelled." }) : result;
+    return signal?.aborted ? err({ code: "CANCELLED", message: "Read cancelled." }) : result; // expected: RPC details may contain private data. Return the public read failure or cancellation.
   } catch {
     return err(
       signal?.aborted

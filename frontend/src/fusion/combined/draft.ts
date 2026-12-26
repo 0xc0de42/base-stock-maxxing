@@ -201,7 +201,7 @@ export function restoreCombinedDraft(stored: Option<string>): Restored {
   if (stored.kind === "none") return fresh("none");
   let raw: unknown;
   try {
-    raw = JSON.parse(stored.value);
+    raw = JSON.parse(stored.value); // expected: Invalid saved JSON means a discarded draft. Never log the draft text.
   } catch {
     return fresh("discarded");
   }

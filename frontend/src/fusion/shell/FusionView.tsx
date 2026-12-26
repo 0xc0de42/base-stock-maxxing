@@ -209,7 +209,7 @@ export function FusionView({
     connectionPending.current = true;
     setConnecting(true);
     try {
-      await wallet.connect();
+      await wallet.connect(); // expected: The wallet may reject connection. Show the localized warning without exposing wallet details.
     } catch {
       notify.warning(t("wallet.connectUnavailable"));
     } finally {
@@ -219,7 +219,7 @@ export function FusionView({
   };
   const switchWalletNetwork = async () => {
     try {
-      await wallet.switchChain();
+      await wallet.switchChain(); // expected: The wallet may refuse the network switch. Keep the current network and show the warning.
     } catch {
       notify.warning(t("wallet.switchUnavailable"));
     }
@@ -294,11 +294,12 @@ export function FusionView({
   const openedRead = tokenDetail.detail.status === "ready" ? tokenDetail.detail : undefined;
   const detailLive = openedRead?.live;
   const liveMarket = openedRead?.market;
-  const marketRow = useMarketRow(
+  const publicRow = useMarketRow(
     deployment,
     detail?.token,
     summary.pages.flatMap((page) => page.rows),
   );
+  const marketRow = publicRow.kind === "some" ? publicRow.value : undefined;
   const portfolioAssets = usePortfolioAssets(deployment, liveMarket, marketRow);
   const owner =
     liveMarket && detailLive

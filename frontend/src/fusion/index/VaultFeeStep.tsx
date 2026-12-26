@@ -1,4 +1,5 @@
 "use client";
+import type { Option } from "@fusion/catalog-contracts";
 import { useId, useState } from "react";
 import { bpsText } from "../create/bps";
 import { FillSplit } from "../create/FillSplit";
@@ -127,7 +128,7 @@ export function VaultFeeStep({
   const exampleRows: Array<{
     key: string;
     label: string;
-    note?: string;
+    note?: Option<string>;
     swatch?: string;
     value: (fee: Example) => bigint;
     strong?: boolean;
@@ -271,7 +272,9 @@ export function VaultFeeStep({
                     {swatch ? <span aria-hidden="true" className={cx("h-2 w-2 shrink-0", swatch)} /> : null}
                     <span>
                       {label}
-                      {note ? <span className="ml-1.5 text-[10px] uppercase tracking-wide">· {note}</span> : null}
+                      {note?.kind === "some" ? (
+                        <span className="ml-1.5 text-[10px] uppercase tracking-wide">· {note.value}</span>
+                      ) : null}
                     </span>
                   </span>
                 </th>

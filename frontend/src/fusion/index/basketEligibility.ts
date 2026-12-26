@@ -159,6 +159,14 @@ export async function checkIndexBasketEligibility({
   signal: AbortSignal;
 }): Promise<Eligibility> {
   const { manifest } = client;
+  async function classifyFailure(error: unknown): Promise<Eligibility> {
+    try {
+      await client.unchanged(block); // expected: Any failure to verify the snapshot invalidates the eligibility result.
+    } catch {
+      return snapshotChanged();
+    }
+    return isRetryableConstituentError(error) ? retry(errorMessage(error)) : unavailable(errorMessage(error));
+  }
   try {
     await client.validate(block);
     if (manifest.executionVersion !== 2) {
@@ -178,7 +186,7 @@ export async function checkIndexBasketEligibility({
         manifest.executionVersion === 2 ||
         manifest.routePolicyVersion !== 1
       )
-        throw failure;
+        return classifyFailure(failure);
       await client.unchanged(block);
       if (signal.aborted) return snapshotChanged();
       const status = await requestVaultRoute(
@@ -204,11 +212,6 @@ export async function checkIndexBasketEligibility({
     await client.unchanged(block);
     return result;
   } catch (error) {
-    try {
-      await client.unchanged(block);
-    } catch {
-      return snapshotChanged();
-    }
-    return isRetryableConstituentError(error) ? retry(errorMessage(error)) : unavailable(errorMessage(error));
+    return classifyFailure(error);
   }
 }

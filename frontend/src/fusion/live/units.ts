@@ -98,7 +98,7 @@ function decodeKnownError(value: unknown, depth = 0): string | undefined {
   if (typeof value === "string" && /^0x[0-9a-f]{8,}$/i.test(value)) {
     try {
       const parsed = knownErrors.parseError(value);
-      return parsed ? friendlyErrors[parsed.name] : undefined;
+      return parsed ? friendlyErrors[parsed.name] : undefined; // expected: Unknown revert bytes fall through to the provider message.
     } catch {
       return undefined;
     }

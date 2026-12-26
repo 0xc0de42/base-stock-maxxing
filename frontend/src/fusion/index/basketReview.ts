@@ -23,7 +23,8 @@ export function basketReview(quote: IndexQuote) {
   )
     return incomplete();
   const childTotal = children.reduce((total, child) => total + child.fees.total, 0n);
-  const combined = nestedVaultFees(fees, childTotal, kind !== "redeem");
+  const nested = nestedVaultFees(fees, childTotal, kind !== "redeem");
+  const combined = nested.kind === "some" ? nested.value : undefined;
   if (
     combined?.childTotal !== quote.nestedFees?.childTotal ||
     combined?.combinedTotal !== quote.nestedFees?.combinedTotal ||
@@ -61,7 +62,7 @@ export function basketReview(quote: IndexQuote) {
     try {
       const args = vault.decodeFunctionData("redeemQuote", quote.data);
       if (args[0] !== shares || args[2] !== binding.deadline) return incomplete();
-      minimumUsdc = args[1];
+      minimumUsdc = args[1]; // expected: Undecodable sale terms cannot authorize the reviewed minimum.
     } catch {
       return incomplete();
     }

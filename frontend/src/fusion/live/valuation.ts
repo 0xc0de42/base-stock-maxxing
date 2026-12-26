@@ -1,3 +1,4 @@
+import { none, some, type Option } from "@fusion/catalog-contracts";
 import type { BlockRef, LiveMarket, LiveSnapshot, ReadinessIssue } from "./types";
 
 export {
@@ -31,7 +32,7 @@ export {
 } from "../../../../packages/fusion-read/src/registeredSpot";
 
 /** The market's valuation, unless it was read at another block than the snapshot. */
-export function marketMark(snapshot: LiveSnapshot, market: LiveMarket): SpotValuation | undefined {
+export function marketMark(snapshot: LiveSnapshot, market: LiveMarket): Option<SpotValuation> {
   const mark = market.valuation;
-  return mark?.block.hash === snapshot.block.hash && mark.block.number === snapshot.block.number ? mark : undefined;
+  return mark?.block.hash === snapshot.block.hash && mark.block.number === snapshot.block.number ? some(mark) : none();
 }

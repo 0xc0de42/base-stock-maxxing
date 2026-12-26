@@ -342,7 +342,8 @@ export class PreviewIndexClient extends IndexClient {
         (buying ? this.world.cost(token.address, amount) - value : value - this.world.proceeds(token.address, amount))
       );
     }, 0n);
-    const quote = { ...terms, fees, nestedFees: nestedVaultFees(fees, childFees, buying) };
+    const nested = nestedVaultFees(fees, childFees, buying);
+    const quote = { ...terms, fees, nestedFees: nested.kind === "some" ? nested.value : undefined };
     return { ...quote, fingerprint: quoteFingerprint(quote) };
   }
 
