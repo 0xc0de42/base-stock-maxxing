@@ -2,6 +2,22 @@
   "slither": "0.11.6",
   "findings": [
     {
+      "check": "arbitrary-send-erc20",
+      "impact": "High",
+      "in": "ExactERC20.transfer(IERC20,address,address,uint256)",
+      "count": 1,
+      "verdict": "false-positive",
+      "reason": "The internal helper spends its own funds or those of the caller. VaultFeeEscrow.credit requires the vault as caller. V4Executor binds msg.sender into the callback hash, and AeroStockExecutor stores the sender as payer and authenticates the callback pool."
+    },
+    {
+      "check": "incorrect-equality",
+      "impact": "Medium",
+      "in": "ClankerFeeRecipient.forwardUnattributed()",
+      "count": 1,
+      "verdict": "false-positive",
+      "reason": "The zero balance check only skips an empty transfer. Any positive balance, including a donation, is forwarded to the same immutable beneficiary."
+    },
+    {
       "check": "incorrect-equality",
       "impact": "Medium",
       "in": "FusionQuickBuyRouter._swapV4(FusionQuickBuyRouter.Route,uint256)",
@@ -80,6 +96,14 @@
       "count": 4,
       "verdict": "false-positive",
       "reason": "The old balances are kept on purpose: after the swap the caller must hold exactly paid less of the input and the recipient exactly got more of the output, or InvalidSwap reverts the trade. A nested call that moves either balance can only cause that revert. Both callers, exactOutput and sell, are nonReentrant. uniswapV3SwapCallback has no guard, but accepts only the pool that _swap has just stored, and clears it before it moves any token, so it pays once per trade. The payer is always the msg.sender of exactOutput or sell, and the payment is capped at that trade's limit and must equal paid."
+    },
+    {
+      "check": "reentrancy-balance",
+      "impact": "High",
+      "in": "ClankerFeeRecipient.claimAndForward()",
+      "count": 1,
+      "verdict": "false-positive",
+      "reason": "Both forwarding methods are nonReentrant. The pinned Base escrow must clear the claim and increase the USDC balance by the exact amount owed before the fixed beneficiary receives it."
     },
     {
       "check": "reentrancy-balance",
@@ -168,6 +192,14 @@
       "count": 3,
       "verdict": "false-positive",
       "reason": "The old balances are kept on purpose and read again for each asset: after the swap the vault must hold exactly amount more of the asset and the factory exactly spent less USDC, or Slippage reverts the creation. A nested call that moves either balance can only cause that revert. The executor pulls tokens only from its own caller, the approval is at most what is left of this creator's budget, and it is reset to 0. All three creation functions are nonReentrant."
+    },
+    {
+      "check": "reentrancy-balance",
+      "impact": "High",
+      "in": "FusionInventory.withdraw(address,uint256,address)",
+      "count": 1,
+      "verdict": "false-positive",
+      "reason": "Both deposit and withdraw are nonReentrant. Credit is debited before unlock, only the manager can consume the matching callback hash once, and any mismatch in the claim or recipient delta reverts the withdrawal."
     },
     {
       "check": "reentrancy-balance",
@@ -394,12 +426,36 @@
       "reason": "Solidity starts a bool at false, which is the intended value: no asset has a payout yet. The loop sets it to true for the first amount above 0, and the check after the loop refuses a redemption that would pay nothing."
     },
     {
+      "check": "uninitialized-local",
+      "impact": "Medium",
+      "in": "V3TwapGuard.bounds.liquidityCumulatives",
+      "count": 1,
+      "verdict": "false-positive",
+      "reason": "The success arm of pool.observe assigns l to liquidityCumulatives before checking its length. The catch arm reverts with PriceUnavailable."
+    },
+    {
+      "check": "uninitialized-local",
+      "impact": "Medium",
+      "in": "V3TwapGuard.bounds.ticks",
+      "count": 1,
+      "verdict": "false-positive",
+      "reason": "The success arm of pool.observe assigns t to ticks before checking its length. The catch arm reverts with PriceUnavailable."
+    },
+    {
       "check": "unused-return",
       "impact": "Medium",
       "in": "ClankerVaultExecution._registerMarket(ClankerVaultExecution.ClankerMarket)",
       "count": 1,
       "verdict": "accepted",
       "reason": "The hook's poolConfig getter returns 13 fields. The three that identify the pool (initialized, token, quoteToken) are checked. The token order is already fixed: _clankerRoute sorts the two addresses and the pool id is the hash of that key, which must match the factory's creatorRights. The other fields are creator, fee, tax and launch settings. They only change the price of a trade, which maxUSDC and minUSDC limit in exactOutput and sell. Only the constructor calls this function."
+    },
+    {
+      "check": "unused-return",
+      "impact": "Medium",
+      "in": "FusionInventory._unlock(bytes)",
+      "count": 1,
+      "verdict": "accepted",
+      "reason": "The manager returns callback bytes, which unlockCallback sets to empty. Deposit and withdraw check the claim delta, and _unlock requires the callback to consume its hash."
     },
     {
       "check": "unused-return",
@@ -416,6 +472,30 @@
       "count": 1,
       "verdict": "false-positive",
       "reason": "A quote never uses a successful result: if MANAGER.unlock returns, quote reverts with InvalidOrder. The quoted amount comes from the QuoteResult error, which unlockCallback always raises when minimum is 0, so that the swap is rolled back."
+    },
+    {
+      "check": "unused-return",
+      "impact": "Medium",
+      "in": "LocalClankerVaultExecution._verifyV3(address,address,IFusionExecutionV2.Route,uint256)",
+      "count": 2,
+      "verdict": "accepted",
+      "reason": "Registration checks the token and position ID from the registry and the pair and fee returned by positions. The locker and position accounting fields are outside route identity."
+    },
+    {
+      "check": "unused-return",
+      "impact": "Medium",
+      "in": "LocalClankerVaultExecution._verifyV4(address,address,PoolKey[])",
+      "count": 2,
+      "verdict": "accepted",
+      "reason": "getSlot0 supplies the initialization price and getLiquidity separately checks liquidity. The native branch checks the exact pool ID and reads initialization, ordering and both tokens from poolConfig."
+    },
+    {
+      "check": "unused-return",
+      "impact": "Medium",
+      "in": "V3TwapGuard.bounds(address,address)",
+      "count": 2,
+      "verdict": "accepted",
+      "reason": "slot0 supplies the spot, observation index, cardinality and lock status. observations supplies freshness and initialization. The two cumulative samples used for pricing come from observe instead."
     },
     {
       "check": "weak-prng",
