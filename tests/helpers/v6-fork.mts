@@ -46,6 +46,17 @@ async function canonical(rpc: JsonRpcProvider, app: JsonRpcProvider, tag: number
   return { number: block.number, hash: block.hash, timestamp: block.timestamp };
 }
 
+export function routeThresholds(value: unknown, operator: string, guardian: string): bigint[] {
+  const routes = arrayValue(value);
+  assert.equal(routes[0], operator);
+  assert.equal(routes[1], guardian);
+  // Only Avantis is configurable. Reserved legacy route slots stay zero.
+  assert.deepEqual(arrayValue(routes[3]).map(addressValue), [ZeroAddress, ZeroAddress, ZeroAddress]);
+  const thresholds = arrayValue(routes[4]).map(bigintValue);
+  assert(thresholds[0] > 0n && thresholds[1] === 0n && thresholds[2] === 0n);
+  return thresholds;
+}
+
 export async function preflight(rpc: JsonRpcProvider, app: JsonRpcProvider, pin: BasePin) {
   const raw = recordValue(readJson(root + "/manifest.json"));
   const manifest = parseIndexDeployment(raw);
@@ -108,13 +119,7 @@ export async function preflight(rpc: JsonRpcProvider, app: JsonRpcProvider, pin:
   assert.equal(await child.nestingDepth(at), 0n);
   assert.equal(await child.closed(at), false);
   assert(await child.totalSupply(at) > 0n);
-  const routes = arrayValue(await factory.routeConfig(at));
-  assert.equal(routes[0], operator);
-  assert.equal(routes[1], guardian);
-  // Only Avantis is configurable. Reserved legacy route slots stay zero.
-  assert.deepEqual(arrayValue(routes[3]), [ZeroAddress, ZeroAddress, ZeroAddress]);
-  const thresholds = arrayValue(routes[4]).map(bigintValue);
-  assert(thresholds[0] > 0n && thresholds[1] === 0n && thresholds[2] === 0n);
+  const thresholds = routeThresholds(await factory.routeConfig(at), operator, guardian);
 
   const assets = await Promise.all([stock, clanker, leaf].map(async (token, i) => {
     const erc20 = new Contract(token, INDEX_ERC20_ABI, rpc);
