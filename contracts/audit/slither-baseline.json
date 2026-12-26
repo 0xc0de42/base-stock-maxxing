@@ -60,6 +60,14 @@
     {
       "check": "reentrancy-balance",
       "impact": "High",
+      "in": "AeroStockExecutor._swap(address,address,address,uint256,uint256,address,uint256,bool)",
+      "count": 4,
+      "verdict": "false-positive",
+      "reason": "The old balances are kept on purpose: after the swap the caller must hold exactly paid less of the input and the recipient exactly got more of the output, or InvalidSwap reverts the trade. A nested call that moves either balance can only cause that revert. Both callers, exactOutput and sell, are nonReentrant. uniswapV3SwapCallback has no guard, but accepts only the pool that _swap has just stored, and clears it before it moves any token, so it pays once per trade. The payer is always the msg.sender of exactOutput or sell, and the payment is capped at that trade's limit and must equal paid."
+    },
+    {
+      "check": "reentrancy-balance",
+      "impact": "High",
       "in": "ClankerVault._buy(uint256[],uint256,uint256)",
       "count": 1,
       "verdict": "false-positive",
