@@ -45,10 +45,13 @@ export async function checkedInstance(provider: JsonRpcProvider) {
 }
 
 /** For a new dedicated fork only. Do not top up accounts on resume or mint USDC. */
-export async function fundFreshFork(provider: JsonRpcProvider) {
+export async function fundFreshFork(provider: JsonRpcProvider, mode: "start" | "accept" | "check") {
   const check = await checkedInstance(provider);
   if (check.kind === "error") return check;
   if (await provider.getBlockNumber() !== strategyPin.blockNumber) return err("FRESH_FORK_REQUIRED");
+  // Time-dependent pool prices must stay comparable across the reviewed quote,
+  // approval and execution. Never change the clock on a resumed or interactive fork.
+  if (mode === "accept") await provider.send("anvil_setBlockTimestampInterval", [0]);
   const signer = new JsonRpcSigner(provider, donor);
   const token = new Contract(strategyAddresses.usdc, [
     "function balanceOf(address) view returns(uint256)", "function transfer(address,uint256) returns(bool)",

@@ -3,6 +3,8 @@
 This is a disposable local deployment of the strategy factory. The populated preset on port 3000 deploys its own V6 factory for 96 portfolios. The two presets have separate chains, metadata and browser storage. The [original USDC-only runner](VAULT-STRATEGIES-DEMO.md) remains independent.
 
 ## Local commands
+The browser and backend share the indexed demo RPC queue. Fresh acceptance runs keep block timestamps fixed so time-based pool prices stay constant across approval and execution. Interactive starts and replays leave the clock alone.
+
 The disposable backend verifies approved launch receipts and checks their registered routes for the basket picker. Historical scanning starts at the fork pin. The earlier AX1 launch is on the approved list and its route is registered during fixture deployment.
 
 

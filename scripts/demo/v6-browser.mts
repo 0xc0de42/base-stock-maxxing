@@ -55,14 +55,15 @@ async function main() {
     prepareBaseAnvil();
     mkdirSync(directory, { recursive: true });
     if (!existsSync(pinFile)) save(pinFile, strategyPin);
-    compose(project, "up", "-d", "--wait", "--no-recreate", "anvil");
+    compose(project, "build", "backend");
+    compose(project, "up", "-d", "--wait", "--no-recreate", "rpc");
   }
   await fetch(rpc, { signal: AbortSignal.timeout(3000) });
   const provider = new JsonRpcProvider(rpc, undefined, { batchMaxCount: 1, pollingInterval: 200, cacheTimeout: -1 });
   try {
     const fresh = !existsSync(funding);
     if (fresh && (!start || existsSync(manifest))) throw new Error("Missing V6 funding evidence.");
-    const result = fresh ? await fundFreshFork(provider) : await checkedInstance(provider);
+    const result = fresh ? await fundFreshFork(provider, mode.data) : await checkedInstance(provider);
     if (result.kind === "error") throw new Error(result.error);
     const saved = z.object({ instance: hash }).parse(JSON.parse(readFileSync(funding, "utf8")));
     if (saved.instance !== result.value) throw new Error("Different fork instance. Archive prior evidence before a new run.");
@@ -81,7 +82,6 @@ async function main() {
     await verifyStrategyWiring(provider, expected, block.number);
     if ((await provider.getBlock(block.number))?.hash !== block.hash) throw new Error("Fork changed during validation.");
     if (start) {
-      compose(project, "build", "backend");
       compose(project, "up", "-d", "--no-deps", "--no-build", "--wait", "backend", "frontend");
     }
     const config = await fetch(origin + "/api/config", { redirect: "error", signal: AbortSignal.timeout(15000) });
