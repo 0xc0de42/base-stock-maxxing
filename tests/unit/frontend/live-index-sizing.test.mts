@@ -182,6 +182,116 @@ test("a reduction cannot erase a leg or skew a coarse token beyond one basis poi
   }
 });
 
+test("a launch that can't be priced, sized or simulated is refused with its exact message and code, and never quoted", async () => {
+  const refused = async (launch: Promise<IndexQuote>, message: string, code?: string) =>
+    assert.rejects(launch, (error) => {
+      assert(error instanceof Error);
+      assert.deepEqual([error.message, "code" in error ? error.code : undefined], [message, code]);
+      return true;
+    });
+  const pair = { ...input, picks: [{ address: first, weight: "50" }, { address: second, weight: "50" }] };
+  const noPrice = `No active price for ${second}.`;
+  const overBudget = "Could not fit this basket inside the USDC budget. Reduce the amount or change the basket.";
+
+  const abi = new Interface([
+    "function getPool(address,address,uint24) view returns(address)", "function factory() view returns(address)",
+    "function WETH9() view returns(address)", "function predictVault(address,bytes32) view returns(address)",
+  ]);
+  const legacy = () => {
+    const { client: { manifest } } = fixture(() => 0n);
+    const usdc = manifest.settlementToken;
+    const { schemaVersion, chainId, deploymentBlock, contracts } = manifest;
+    const client = new IndexClient({
+      schemaVersion, chainId, deploymentBlock, contracts, settlementToken: usdc, issuanceModel: "deposit", executionVersion: 2,
+    }, testDouble<JsonRpcProvider>({
+      getBlock: async () => block,
+      getNetwork: async () => ({ chainId: 31337n }),
+      call: async (tx: { data: string }) => {
+        const call = abi.parseTransaction(tx);
+        assert.ok(call);
+        const answers: Record<string, string> = {
+          getPool: ZeroAddress, factory: "0x33128a8fC17869897dcE68Ed026d694621f6FDfD",
+          WETH9: "0x4200000000000000000000000000000000000006", predictVault: toBeHex(104, 20),
+        };
+        return abi.encodeFunctionResult(call.name, [answers[call.name]]);
+      },
+    }));
+    client.validate = async () => {};
+    client.token = async address => ({ address, decimals: 6, symbol: "A", name: "Asset" });
+    client.route = async address => ({
+      route: { kind: "v4", pools: [{ currency0: address, currency1: usdc, hooks: asAddress(ZeroAddress), fee: 500, tickSpacing: 10 }] },
+      ratio: { numerator: 1n, denominator: 1n },
+    });
+    client.cost = async (_address, _route, amount) => amount;
+    return client;
+  };
+  // Without a broken rule the same fixtures do reach a quote.
+  assert.equal((await fixture(() => 4_900_000n).client.prepareCreate(account, pair)).estimatedUsdc, 4_802_000n);
+  assert.equal((await legacy().prepareCreate(account, input)).estimatedUsdc, 4_950_495n);
+
+  // One asset without a price stops the whole basket, before anything is bought in the simulation.
+  for (const ratio of [{ numerator: 0n, denominator: 1n }, { numerator: 1n, denominator: 0n }]) {
+    const { client, calls, costs } = fixture(() => 4_900_000n);
+    const route = client.route;
+    client.route = async (address, at) => address === second ? { ...await route(address, at), ratio } : route(address, at);
+    await refused(client.prepareCreate(account, pair), noPrice);
+    assert.deepEqual([calls.length, costs.length], [0, 0]);
+  }
+
+  // A version 2 launch chooses its V3 path again for the final amount.
+  const unquoted = legacy();
+  unquoted.route = async address => ({
+    route: { kind: "v3", tokens: [unquoted.manifest.settlementToken, address], fees: [500] }, ratio: { numerator: 1n, denominator: 1n },
+  });
+  await refused(unquoted.prepareCreate(account, input), "No executable USDC quote for A at this amount.");
+
+  // Too dear at every size: five attempts, then the budget is named.
+  for (const client of [legacy(), fixture(() => 4_900_000n).client]) {
+    let quotes = 0;
+    client.cost = async () => { quotes++; return 6_000_000n; };
+    // Large enough that five reductions never leave an amount of zero.
+    client.route = async address => ({ ...await legacy().route(address, block), ratio: { numerator: 10n ** 12n, denominator: 1n } });
+    await refused(client.prepareCreate(account, input), overBudget);
+    assert.equal(quotes, 5);
+  }
+
+  const sized: Array<[bigint, string, string]> = [
+    [0n, "ZERO_QUANTITY", "Deposit is too small for one of the basket assets."],
+    [3n, "WEIGHT_DRIFT", "Rounding would change the selected basket weights."],
+  ];
+  for (const [units, code, message] of sized) {
+    const { client, calls } = fixture(() => 4_900_000n);
+    client.route = async address => ({
+      route: { kind: "aerodrome", pool: first },
+      ratio: address === first ? { numerator: units || 1n, denominator: units ? 4_000_000n : 10n ** 12n } : { numerator: 1n, denominator: 1n },
+    });
+    await refused(client.prepareCreate(account, pair), message, code);
+    assert.equal(calls.length, 0);
+  }
+
+  const reverted = (name: string) => () => {
+    throw Object.assign(new Error(name), { code: "CALL_EXCEPTION", data: simulation.encodeErrorResult(name) });
+  };
+  const simulated: Array<[(attempt: number) => bigint, number, string, string]> = [
+    [() => { throw new Error("RPC unavailable"); }, 1, "UNAVAILABLE", "The basket simulation is unavailable. Retry before launching."],
+    [() => 5_000_001n, 1, "INVALID", "The simulation did not match the reviewed basket. Refresh the quote."],
+    [reverted("PurchaseFailed"), 1, "PURCHASE", "The complete basket purchase failed within the 5 USDC limit."],
+    [reverted("DepositFailed"), 1, "DEPOSIT", "A second holder could not buy shares in this basket."],
+    [reverted("SaleFailed"), 1, "SALE", "The second holder could not sell every basket asset back to USDC."],
+    [() => 4_950_498n, 5, "SLIPPAGE", "The combined trades leave too little room for the 1% slippage allowance."],
+  ];
+  for (const [debit, attempts, code, message] of simulated) {
+    const { client, calls } = fixture(debit);
+    await refused(client.prepareCreate(account, input), message, code);
+    assert.equal(calls.length, attempts);
+  }
+
+  // A read that fails is not a refusal: it keeps its own error.
+  const unread = fixture(() => 4_900_000n).client;
+  unread.cost = async () => { throw new Error("RPC unavailable"); };
+  await refused(unread.prepareCreate(account, input), "RPC unavailable");
+});
+
 test("the reviewed net mix settles only accumulation and creator claims after protocol fees", async () => {
   for (const [feeMix, accumulation, creator] of [
     [VAULT_FEE_DEFAULTS.feeMix, 51_450n, 22_050n],

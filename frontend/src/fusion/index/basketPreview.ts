@@ -18,7 +18,8 @@ const errors = {
   SLIPPAGE: "The combined trades leave too little room for the 1% slippage allowance.",
 };
 type SimulationError = Exclude<keyof typeof errors, "SLIPPAGE">;
-type PreviewFailure = { code: SimulationError; message: string } | { code: "SLIPPAGE"; message: string; spent: bigint };
+export type PreviewFailure =
+  { code: SimulationError; message: string } | { code: "SLIPPAGE"; message: string; spent: bigint };
 function failure(code: SimulationError): Result<never, PreviewFailure> {
   return err({ code, message: errors[code] });
 }

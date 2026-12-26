@@ -8,7 +8,7 @@ export interface BasketLeg {
   ratio: SpotRatio;
 }
 
-type SizingFailure = { code: "ZERO_QUANTITY" | "WEIGHT_DRIFT"; message: string };
+export type SizingFailure = { code: "ZERO_QUANTITY" | "WEIGHT_DRIFT"; message: string };
 
 /** Compare backing at the original spot prices. Trading costs and child fees are separate from weights. */
 export function checkBasketWeights(legs: readonly BasketLeg[]): Result<void, SizingFailure> {

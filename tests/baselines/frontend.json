@@ -1346,6 +1346,13 @@
     },
     {
       "file": "live-index-sizing.test",
+      "name": "a launch that can't be priced, sized or simulated is refused with its exact message and code, and never quoted",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index-sizing.test",
       "name": "a launch whose call, simulation or vault no longer matches its review is refused before the approval",
       "nesting": 0,
       "skip": false,

@@ -40,6 +40,7 @@ import type {
   IndexMarket,
   IndexQuote,
   IndexRoute,
+  StrategySettlement,
   StrategyWeights,
 } from "./types";
 import {
@@ -58,8 +59,8 @@ import {
   type VaultFeePolicy,
 } from "./feePolicy";
 import { VAULT_FIRST_PURCHASE_RAW, type VaultFeeInput } from "./vaultFees";
-import { previewBasket } from "./basketPreview";
-import { checkBasketWeights, type BasketLeg } from "./basketSizing";
+import { previewBasket, type PreviewFailure } from "./basketPreview";
+import { checkBasketWeights, type BasketLeg, type SizingFailure } from "./basketSizing";
 import { checkStrategyLiquidity } from "./strategyLiquidity";
 import type { Address, BlockRef, ExecutionRoute, TokenMeta } from "../live/types";
 import {
@@ -119,7 +120,20 @@ export function acceptedInput<T>(input: Result<T, InputFailure<string> & { fork?
   const { code, message, fork } = input.error;
   throw fork ?? (reportedCodes.has(code) ? Object.assign(new Error(message), { code }) : new Error(message));
 }
-const reportedCodes: ReadonlySet<string> = new Set(["CHANGED_TERMS", "INVALID_VAULT_FEES"]);
+const reportedCodes: ReadonlySet<string> = new Set<
+  "CHANGED_TERMS" | "INVALID_VAULT_FEES" | SizingFailure["code"] | PreviewFailure["code"]
+>([
+  "CHANGED_TERMS",
+  "INVALID_VAULT_FEES",
+  "ZERO_QUANTITY",
+  "WEIGHT_DRIFT",
+  "UNAVAILABLE",
+  "INVALID",
+  "PURCHASE",
+  "DEPOSIT",
+  "SALE",
+  "SLIPPAGE",
+]);
 /** Why a quote no longer belongs to this wallet, deployment or chain. The message is the text the visitor sees.
  * A failed read of the app's own chain is not one of these: it still rejects with its own error. */
 type QuoteFailure =
@@ -298,6 +312,18 @@ interface PricedRoute {
  * A failed read is not one of these: it still rejects with its own error. */
 type AssetFailure =
   BasketRouteFailure | InputFailure<"NOT_A_LEAF" | "NO_ROUTE" | "NO_PRICE" | "DEPOSIT_TOO_SMALL" | "NO_QUOTE">;
+/** Why a basket can't be launched as asked. The message is the text the visitor sees.
+ * A failed read is not one of these: it still rejects with its own error. */
+type LaunchQuoteFailure =
+  LaunchFailure | ScopeFailure | AssetFailure | SizingFailure | PreviewFailure | InputFailure<"OVER_BUDGET">;
+/** What the basket of a launch costs before the vault's own fee, and the terms of the vaults it buys. */
+interface BasketCost {
+  principal: bigint;
+  childTotal: bigint;
+  children: ChildSettlement[];
+  /** The settlement a simulation proved, when the basket's trades share liquidity. */
+  ordered: StrategySettlement["ordered"];
+}
 /** What a person typed to buy or sell shares of one portfolio. `amount` is USDC for a deposit and shares for a sale. */
 interface TradeInput {
   account: Address;
@@ -418,6 +444,15 @@ async function readBasket<T, R>(items: readonly T[], read: (item: T) => Promise<
     results.push(...(await Promise.all(items.slice(start, start + batchSize).map(read))));
   }
   return results;
+}
+/** Every value in order, or the first refusal. */
+function allAccepted<T, E>(results: ReadonlyArray<Result<T, E>>): Result<T[], E> {
+  const values: T[] = [];
+  for (const result of results) {
+    if (result.kind === "error") return result;
+    values.push(result.value);
+  }
+  return ok(values);
 }
 
 interface Backing {
@@ -881,14 +916,24 @@ export class IndexClient {
   }
 
   async prepareCreate(account: Address, input: IndexCreateInput): Promise<IndexQuote> {
+    return acceptedInput(await this.quoteLaunch(account, input));
+  }
+  private async quoteLaunch(
+    account: Address,
+    input: IndexCreateInput,
+  ): Promise<Result<IndexQuote, LaunchQuoteFailure>> {
     if (this.manifest.executionVersion === 6) input = structuredClone(input);
-    const { metadataURI, picks, budget, slip, policy, weights } = acceptedInput(checkLaunchTerms(this.manifest, input));
+    const launch = checkLaunchTerms(this.manifest, input);
+    if (launch.kind === "error") return launch;
+    const { metadataURI, picks, budget, slip, policy, weights } = launch.value;
     const strategy = this.manifest.executionVersion === 6;
     const block = await this.block();
     await this.validate(block);
     // A reload may change prices and the deadline. Keep the factory salt stable
     // only for the same draft, creator, deployment and requested launch terms.
-    const scope = input.draftId || strategy ? acceptedInput(await journalScope(this, account)) : undefined;
+    const scoped = input.draftId || strategy ? await journalScope(this, account) : ok(undefined);
+    if (scoped.kind === "error") return scoped;
+    const scope = scoped.value;
     const manifestHash = hashValue(this.manifest);
     const intentId =
       scope &&
@@ -909,14 +954,19 @@ export class IndexClient {
     const available = policy ? vaultPrincipal(budget, policy.depositRate) : budget;
     // Independent quotes omit shared pool movement. Leave one basis point before checking the exact debit.
     const principalCap = indexed && picks.length > 1 ? (available * (BPS - 1n)) / BPS : available;
-    const legs: BasketLeg[] = await this.independent(picks, async (pick) => {
-      const token = await this.token(pick.address, block),
-        { route, ratio } = await this.route(pick.address, block);
-      if (ratio.numerator <= 0n || ratio.denominator <= 0n) throw new Error(`No active price for ${pick.address}.`);
-      const allocated = (((principalCap * pick.weight) / BPS) * BPS) / (BPS + slip);
-      const amount = (allocated * ratio.numerator) / ratio.denominator;
-      return { row: { token, route, amount }, weight: pick.weight, ratio };
-    });
+    const priced = allAccepted(
+      await this.independent(picks, async (pick): Promise<Result<BasketLeg, LaunchQuoteFailure>> => {
+        const token = await this.token(pick.address, block),
+          { route, ratio } = await this.route(pick.address, block);
+        if (ratio.numerator <= 0n || ratio.denominator <= 0n)
+          return err({ code: "NO_PRICE", message: `No active price for ${pick.address}.` });
+        const allocated = (((principalCap * pick.weight) / BPS) * BPS) / (BPS + slip);
+        const amount = (allocated * ratio.numerator) / ratio.denominator;
+        return ok({ row: { token, route, amount }, weight: pick.weight, ratio });
+      }),
+    );
+    if (priced.kind === "error") return priced;
+    const legs = priced.value;
     const rows = legs.map((leg) => leg.row);
     const deadline = await this.quoteDeadline(block),
       salt = intentId ?? hexlify(randomBytes(32));
@@ -930,8 +980,7 @@ export class IndexClient {
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       if (indexed) {
         const weights = checkBasketWeights(legs);
-        if (weights.kind === "error")
-          throw Object.assign(new Error(weights.error.message), { code: weights.error.code });
+        if (weights.kind === "error") return weights;
       }
       const config = {
         name: input.name.trim(),
@@ -977,7 +1026,8 @@ export class IndexClient {
         for (const row of rows) row.amount = (row.amount * 95n) / 100n;
         continue;
       }
-      const { principal, childTotal, ordered, children } = candidate;
+      if (candidate.kind === "error") return candidate;
+      const { principal, childTotal, ordered, children } = candidate.value;
       if (principal > principalLimit) {
         await this.unchanged(block);
         if (attempt === maxAttempts) break;
@@ -1015,8 +1065,7 @@ export class IndexClient {
         });
         if (result.kind === "error") {
           const failure = result.error;
-          if (failure.code !== "SLIPPAGE" || attempt === maxAttempts)
-            throw Object.assign(new Error(failure.message), { code: failure.code });
+          if (failure.code !== "SLIPPAGE" || attempt === maxAttempts) return result;
           await this.unchanged(block);
           for (const row of rows) row.amount = (row.amount * spendLimit) / failure.spent;
           continue;
@@ -1055,7 +1104,7 @@ export class IndexClient {
       )
         invalidProof();
       await this.unchanged(block);
-      return this.quote({
+      const quote = this.quote({
         kind: "create",
         ...(strategy && { settlement: { cash: 0n, children, ordered }, slippageBps: slip }),
         intentId,
@@ -1078,28 +1127,41 @@ export class IndexClient {
         predictedVault,
         ...(fees && { fees, nestedFees: nestedVaultFees(fees, childTotal, true) }),
       });
+      return ok(quote);
     }
-    throw new Error("Could not fit this basket inside the USDC budget. Reduce the amount or change the basket.");
+    return err({
+      code: "OVER_BUDGET",
+      message: "Could not fit this basket inside the USDC budget. Reduce the amount or change the basket.",
+    });
   }
 
-  private async quoteCreationRows(rows: IndexQuote["rows"], block: BlockRef, call?: OrderedCall) {
+  private async quoteCreationRows(
+    rows: IndexQuote["rows"],
+    block: BlockRef,
+    call?: OrderedCall,
+  ): Promise<Result<BasketCost, AssetFailure>> {
     const { childPrincipal, childTotal, ordered, children } = await this.quoteChildren(rows, block, "create", call);
-    if (ordered) return { principal: BigInt(ordered.parent.net), childTotal, ordered, children };
-    const amounts = await this.independent(rows, async (r) => {
-      if (r.route.kind === "index") return 0n;
-      // A fee vault commits its exact path at deployment. Only v2 accepts a new path in calldata.
-      if (r.route.kind === "v3" && !this.feeEnabled) {
-        const discovery = acceptedInput(await discoverV3BasketRoutes(this.provider, r.token.address, block));
-        const result = acceptedInput(await quoteV3BasketCandidates(this.provider, discovery, r.amount, block));
-        if (result.status !== "available")
-          throw new Error(`No executable USDC quote for ${r.token.symbol} at this amount.`);
-        r.route = result.route;
-        return result.amountIn;
-      }
-      return this.cost(r.token.address, r.route, r.amount, block);
-    });
-    const principal = amounts.reduce((sum, amount) => sum + amount, childPrincipal);
-    return { principal, childTotal, ordered, children };
+    if (ordered) return ok({ principal: BigInt(ordered.parent.net), childTotal, ordered, children });
+    const amounts = allAccepted(
+      await this.independent(rows, async (r): Promise<Result<bigint, AssetFailure>> => {
+        if (r.route.kind === "index") return ok(0n);
+        // A fee vault commits its exact path at deployment. Only v2 accepts a new path in calldata.
+        if (r.route.kind === "v3" && !this.feeEnabled) {
+          const discovery = await discoverV3BasketRoutes(this.provider, r.token.address, block);
+          if (discovery.kind === "error") return discovery;
+          const result = await quoteV3BasketCandidates(this.provider, discovery.value, r.amount, block);
+          if (result.kind === "error") return result;
+          if (result.value.status !== "available")
+            return err({ code: "NO_QUOTE", message: `No executable USDC quote for ${r.token.symbol} at this amount.` });
+          r.route = result.value.route;
+          return ok(result.value.amountIn);
+        }
+        return ok(await this.cost(r.token.address, r.route, r.amount, block));
+      }),
+    );
+    if (amounts.kind === "error") return amounts;
+    const principal = amounts.value.reduce((sum, amount) => sum + amount, childPrincipal);
+    return ok({ principal, childTotal, ordered, children });
   }
   async market(address: Address, account?: Address, supplied?: BlockRef, allowChildren = true): Promise<IndexMarket> {
     return acceptedInput(await this.readMarket(address, account, supplied, allowChildren));
@@ -1159,11 +1221,9 @@ export class IndexClient {
       const valueUsdc = ratio ? (amount * ratio.denominator) / ratio.numerator : undefined;
       return ok({ token, amount, route, valueUsdc });
     });
-    const holdings: Holding[] = [];
-    for (const reading of readings) {
-      if (reading.kind === "error") return reading;
-      holdings.push(reading.value);
-    }
+    const accepted = allAccepted(readings);
+    if (accepted.kind === "error") return accepted;
+    const holdings = accepted.value;
     const cashUsdc: bigint | undefined = this.feeEnabled ? await v.cashBalance(at) : undefined;
     const backingUsdc = holdings.every((h) => h.valueUsdc !== undefined)
       ? holdings.reduce((n, h) => n + (h.valueUsdc ?? 0n), cashUsdc ?? 0n)
