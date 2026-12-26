@@ -53,7 +53,7 @@ function swapEvent(log: EventLog) {
     sender: addressValue(event.sender), amount0: sign * bigintValue(event.amount0), amount1: sign * bigintValue(event.amount1) }];
 }
 
-// Each V6 execution begins with a fresh pull from its owning vault. Refunds
+// Each vault execution begins with a fresh pull from its owning vault. Refunds
 // and netted V4 hops belong to that occurrence, even for a reused pool.
 export function executionFlows(receipt: { logs: readonly EventLog[] }, usdc: string, executor: string,
   buy: boolean, order: readonly Execution[]) {

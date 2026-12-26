@@ -1,58 +1,39 @@
+import { origin } from "./preset-fork.mts";
 import assert from "node:assert/strict";
 import { expect as baseExpect, type Locator, type Page } from "@playwright/test";
 import { formatUnits, parseUnits } from "ethers";
 import { formatTokenAmount } from "../../frontend/src/fusion/live/units.js";
-import { feeOracle } from "../../scripts/contracts/strategy-fork-oracle.cts";
+import { feeOracle } from "./vault-fee-oracle.cts";
 import { stringValue } from "./assert-values.cts";
 import { capture, checkDetail, checkImage, checkMetadata, stocks, type Launched } from "./launch-pair.mts";
-import { cap, origin, rate, weights, type Asset, type Fork } from "./v6-fork.mts";
+import { cap, rate, weights, type Asset, type BrowserFork } from "./preset-inputs.mts";
 
 const expect = baseExpect.configure({ timeout: 90_000 });
 type Launch = keyof typeof weights;
-// Labels for weight slots 0 to 2. Slots 3 and 4 are reserved legacy V6 slots and stay zero.
-export const staticWeights = [0n, 10_000n, 0n, 0n, 0n] as const;
+export const staticWeights = [0n, 10_000n] as const;
 export const staticRate = 1_000_000n;
-const labels = ["Basket accumulation", "Creator", "Avantis"];
-const removedVenues = ["Lighter", "Hyperliquid", "Revvy"];
+const labels = ["Basket accumulation", "Creator"];
 export type Stage = (name: string) => void;
 export const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true }).first();
-
-async function disclosure(page: Page) {
-  const note = page.getByRole("note").filter({ hasText: "fee weights are fixed at launch" });
-  await expect(note).toBeVisible();
-  await expect(note).toContainText("no beneficiary");
-  await expect(note).toContainText("excluded from share backing and redemptions");
-  await expect(note).toContainText("separate operator action");
-  for (const venue of removedVenues) await expect(note).not.toContainText(venue);
-}
 
 export async function selectFees(page: Page, kind: Launch, historical = false) {
   await expect(page.locator("#fusion-vault-buyTax")).toHaveValue("2");
   await expect(page.locator("#fusion-vault-sellTax")).toHaveValue("2");
-  await disclosure(page);
+  await expect(page.locator("#launch-fees")).toContainText("The rates and split are fixed at launch");
   const card = (name: string) => page.locator("#launch-fees fieldset button[aria-pressed]")
     .filter({ has: page.getByText(name, { exact: true }) });
   // This deployment cannot settle it, so the launch form does not offer it.
   await expect(card("Buyback & burn")).toHaveCount(0);
-  for (const venue of removedVenues)
-    await expect(page.locator("#launch-fees fieldset button[aria-pressed]").filter({ hasText: venue })).toHaveCount(0);
+  await expect(page.locator("#launch-fees fieldset button[aria-pressed]")).toHaveCount(2);
   if (historical) {
     await page.locator("#fusion-vault-buyTax").fill("1");
     await page.locator("#fusion-vault-sellTax").fill("1");
     await card(labels[0]).click();
   }
   const wanted = historical ? staticWeights : weights[kind];
-  assert(wanted[3] === 0n && wanted[4] === 0n);
   const field = (i: number) => page.getByLabel(labels[i] + " %", { exact: true });
-  // Each added card takes the unassigned remainder.
-  for (const i of [0, 1, 2]) {
+  for (const i of [0, 1]) {
     if (wanted[i] === 0n) continue;
-    if (i >= 2) {
-      const choice = card(labels[i]);
-      await expect(choice).toHaveAttribute("aria-pressed", "false");
-      await expect(choice).toContainText("Allocation only");
-      await choice.click();
-    }
     const value = String(wanted[i] / 100n);
     await field(i).fill(value);
     await field(i).press("Enter");
@@ -80,18 +61,16 @@ export async function breakdown(page: Page, kind: Launch | "buy" | "sell", direc
   const netLabel = selling ? "Estimated USDC to your wallet" : kind === "buy" ? "Net into the vault" : "Seed capital after fee";
   const table = page.getByLabel("Fee breakdown", { exact: true });
   await expect(table).toContainText(netLabel);
-  await disclosure(page);
   const gross = await exact(row(table, selling ? "Estimated sale proceeds (gross)" : "Estimated USDC spend (gross)"));
   const fee = feeOracle(gross, feeRate, tuple);
   assert(gross > fee.totalFee && fee.totalFee > 0n);
   assert.equal(await exact(row(table, selling ? "Sell fee" : "Buy fee")), -fee.totalFee);
   assert.equal(await exact(row(table, "Protocol share")), fee.protocol);
   assert.equal(await exact(row(table, netLabel)), gross - fee.totalFee);
-  const amounts = [fee.basket, fee.creator, fee.avantis];
+  const amounts = [fee.basket, fee.creator];
   for (const [i, label] of labels.entries()) {
     assert.equal(await exact(row(table, label)), amounts[i], label);
   }
-  for (const venue of removedVenues) await expect(table).not.toContainText(venue);
   const nested = page.getByLabel("Fees including child vaults");
   if (directOnly) {
     await expect(nested).toHaveCount(0);
@@ -108,12 +87,12 @@ function canonicalRows(rows: { token: string; amount: bigint }[], permitZero = f
   return rows.sort((a, b) => BigInt(a.token) < BigInt(b.token) ? -1 : 1);
 }
 
-export async function reviewLaunch(page: Page, directory: string, identity: Pick<Fork["identity"], "assets" | "instance">, kind: Launch,
+export async function reviewLaunch(page: Page, directory: string, identity: Pick<BrowserFork["identity"], "assets" | "instance">, kind: Launch,
   stage: Stage, mode: "funded" | "review" | "inline" | "historical", staticSymbol = "AXAPPLE") {
   const historical = mode === "historical";
   if (historical) assert.equal(kind, "control");
   const parent = kind === "parent";
-  const name = historical ? "Apple and AX1" : parent ? "V6 Mixed Basket" : "V6 Control";
+  const name = historical ? "Apple and AX1" : parent ? "vault Mixed Basket" : "vault Control";
   const symbol = historical ? staticSymbol : mode === "inline" ? "RT" + identity.assets[0].token.slice(2, 8).toUpperCase()
     : (parent ? "MX" : "CT") + identity.instance.slice(2, 8).toUpperCase();
   const assets = parent || historical ? identity.assets : identity.assets.slice(0, 1);

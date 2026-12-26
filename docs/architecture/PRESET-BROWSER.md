@@ -1,4 +1,4 @@
-# Populated V6 browser checks
+# Populated vault browser checks
 
 Use the indexed preset on http://127.0.0.1:3000 and Anvil on
 http://127.0.0.1:8545. Run from the release checkout with Chromium installed.
@@ -8,7 +8,7 @@ The test reads the Docker Anvil volume through the running container.
 
 ```sh
 npm run demo:preset -- verify
-node --import ./scripts/register.mjs --test tests/browser/v6-guards.test.mts
+node --import ./scripts/register.mjs --test tests/browser/preset-guards.test.mts
 node --import ./scripts/register.mjs tests/browser/preset-browser.mts inspect ax1
 node --import ./scripts/register.mjs tests/browser/preset-browser.mts register ax1
 node --import ./scripts/register.mjs tests/browser/preset-browser.mts review ax1
@@ -48,9 +48,9 @@ intent, nonce and transaction hash before recovery. Keep claims intact.
 For other browser flows, reuse `presetFork` in
 `tests/helpers/preset-fork.mts` with independent wallet and app RPC providers
 and the checksummed token address. It verifies the archived deployment
-receipts against the running chain, strategy wiring, funding, seeded launches
+receipts against the running chain, vault wiring, funding, seeded launches
 and app configuration. Call `head()` immediately before every submission.
-The V6 wallet helper also checks the journal, calldata, nonce and current
+The vault wallet helper also checks the journal, calldata, nonce and current
 block before broadcasting. Run `inspect` again after resume to verify the
 original route remains registered.
 
