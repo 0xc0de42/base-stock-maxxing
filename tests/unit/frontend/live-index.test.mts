@@ -97,7 +97,7 @@ test("indexed launch review requires a pinned simulation of the exact creation a
     A, keccak256(creation), 4_900_000n, 4_802_000n * 10n ** 12n, 2_500_000n, 2_300_000n,
   ]);
   const provider = testDouble<JsonRpcProvider>({
-    getBlock: async () => block,
+    getBlock: async (tag: BlockTag) => tag === manifest.deploymentBlock ? { ...block, number: tag } : block,
     async call(tx: { to: string; from: string; data: string; blockTag: number }) {
       if (tx.to === A) return abi.encodeFunctionResult("predictVault", [B]);
       assert.equal(tx.to, B);
@@ -112,7 +112,7 @@ test("indexed launch review requires a pinned simulation of the exact creation a
     const client = new IndexClient(parseIndexDeployment(deployment), provider);
     client.validate = async () => {};
     client.token = async address => ({ name: "Asset", symbol: "ABC", decimals: 6, address });
-    client.route = async () => ({ route: { kind: "aerodrome", pool: B }, ratio: { numerator: 1n, denominator: 1n } });
+    client.route = async pool => ({ route: { kind: "aerodrome", pool }, ratio: { numerator: 1n, denominator: 1n } });
     client.cost = async (_asset, _route, amount) => amount;
     return client.prepareCreate(B, {
       name: "Weighted", symbol: "W", description: "", budgetUsdc: "5", slippagePercent: "1",
@@ -123,7 +123,9 @@ test("indexed launch review requires a pinned simulation of the exact creation a
   assert.deepEqual(calls, [created.data]);
   assert.equal(created.fees?.gross, 4_900_000n);
   assert.equal(created.shares, 4_802_000n * 10n ** 12n);
-  await assert.rejects(prepare({ ...indexed, preview: undefined }), /simulation is unavailable/);
+  assert.throws(() => parseIndexDeployment({ ...indexed, preview: undefined }), /Missing deployment address/);
+  response = () => { throw new Error("connection refused"); };
+  await assert.rejects(prepare(indexed), /simulation is unavailable/);
   for (const patch of [{ target: B }, { hash: ZeroHash }, { received: 0n }, { deposit: 0n }]) {
     response = creation => abi.encodeFunctionResult("simulate", [
       patch.target ?? A, patch.hash ?? keccak256(creation), 4_900_000n, 4_802_000n * 10n ** 12n,
@@ -256,14 +258,16 @@ test("a call that differs from its review is refused before the wallet is asked 
   const reviewed = quote(), { shares, maxUsdc, binding: { deadline } } = reviewed;
   const buy = (...args: bigint[]) => vault.encodeFunctionData("depositQuote", args);
   const limits = "Index call differs from the reviewed limits.";
-  const fees = { gross: 99n, total: 0n, protocol: 0n, creator: 0n, accumulation: 0n,
-    strategy: { weights: [4000, 1000, 5000, 0, 0] as const, avantis: 0n } };
+  const fees = { gross: 99n, total: 0n, protocol: 0n, creator: 0n, accumulation: 0n };
+  const stale = { ...fees, weights: [4000, 6000] };
+  const replaced = testDouble<typeof fees>({ gross: 99n, total: 0n, protocol: 0n, creator: 0n, other: 0n });
   const unreadable = (() => {
     try { vault.decodeFunctionData("depositQuote", "0x1234"); } catch (error) { return loaded.exports.errorMessage(error); }
     return assert.fail("The call must be unreadable");
   })();
   const refused: Array<[Partial<IndexQuote>, string]> = [
-    [{ data: buy(shares, maxUsdc, deadline), fees }, "Fee review does not match the selected deployment."],
+    [{ data: buy(shares, maxUsdc, deadline), fees: stale }, "Fee review does not match the selected deployment."],
+    [{ data: buy(shares, maxUsdc, deadline), fees: replaced }, "Fee review does not match the selected deployment."],
     [{ data: "0x1234" }, unreadable],
     [{ data: buy(shares + 1n, maxUsdc, deadline) }, limits],
     [{ data: buy(shares, maxUsdc + 1n, deadline) }, limits],
@@ -568,7 +572,7 @@ test("a quote that no longer belongs to the wallet or the chain never reaches th
   head = { ...block, timestamp: 1301 };
   await assert.rejects(client.execute({ q: quote(), signer: wallet(A) }), { message: "Quote expired. Prepare it again." });
 });
-test("a strategy quote is refused when its deployment changed or the chain moved on", async () => {
+test("an indexed quote is refused when its deployment changed or the chain moved on", async () => {
   let anchored = true, pending: { timestamp: number } | null = { timestamp: 1001 }, anchorReads = 0;
   const provider = testDouble<JsonRpcProvider>({
     getNetwork: async () => ({ chainId: 31337n }),
@@ -579,9 +583,9 @@ test("a strategy quote is refused when its deployment changed or the chain moved
       return anchored ? { ...block, number: tag } : null;
     },
   });
-  const deployment = testDouble<IndexDeployment>({
-    ...manifest, executionVersion: 6, routeConfigHash: ZeroHash, preview: B,
-  });
+  const deployment: IndexDeployment = {
+    ...manifest, issuanceModel: "clanker-vault", chainId: 31337, executionVersion: 5, routePolicyVersion: 1, preview: B,
+  };
   const client = new IndexClient(deployment, provider);
   client.validate = async () => {};
   const signer = testDouble<Signer>({ provider, getAddress: async () => A });
@@ -594,7 +598,7 @@ test("a strategy quote is refused when its deployment changed or the chain moved
   const refused = (code: string, message: string) => ({ kind: "error", error: { code, message } });
   assert.deepEqual(await client.checkQuote(bound(), signer), { kind: "ok", value: block });
 
-  const changed = refused("DEPLOYMENT_CHANGED", "Strategy deployment changed. Prepare the quote again.");
+  const changed = refused("DEPLOYMENT_CHANGED", "The deployment changed. Prepare the quote again.");
   assert.deepEqual(await client.checkQuote(bound({ scope: ZeroHash }), signer), changed);
   assert.deepEqual(await client.checkQuote(bound({ scope: undefined }), signer), changed);
   anchorReads = 0;

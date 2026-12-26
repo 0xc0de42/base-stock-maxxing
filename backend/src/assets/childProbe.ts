@@ -10,14 +10,15 @@ import {
   type JsonRpcProvider,
 } from "ethers";
 import { err, ok, type AssetRow, type Result } from "@fusion/catalog-contracts";
-import { ALLOCATOR_ABI, STRATEGY_FACTORY_ABI, STRATEGY_VAULT_ABI } from "../../../packages/fusion-read/src/indexAbi";
-import type { StrategyDeployment } from "../../../packages/fusion-read/src/indexDeployment";
+import { FEE_VAULT_ABI, FEE_VAULT_FACTORY_ABI } from "../../../packages/fusion-read/src/indexAbi";
+import type { IndexedVaultDeployment } from "../../../packages/fusion-read/src/indexDeployment";
 import { asAddress, sameAddress } from "../../../packages/fusion-read/src/readAddress";
 import { BASE_USDC } from "../../../packages/fusion-read/src/routeQuotes";
 import type { BlockRef } from "../../../packages/fusion-read/src/types";
 import { readVaultRoute, vaultMarketRatio } from "../../../packages/fusion-read/src/vaultRoutes";
 
-const factory = new Interface(STRATEGY_FACTORY_ABI);
+const vaultFactory = new Interface(FEE_VAULT_FACTORY_ABI);
+const encodeLaunch = (creation: object) => vaultFactory.encodeFunctionData("createPortfolio", [creation]);
 const preview = new Interface([
   "function simulate(bytes creation) returns(address target,bytes32 creationHash,uint256 spent,uint256 shares,uint256 deposited,uint256 received)",
   "error PurchaseFailed()",
@@ -34,7 +35,7 @@ interface ProbeFailure {
 
 /** Where to try the child, and how many children share the budget. */
 interface Probe {
-  manifest: StrategyDeployment;
+  manifest: IndexedVaultDeployment;
   provider: JsonRpcProvider;
   block: BlockRef;
   count: number;
@@ -60,22 +61,10 @@ export async function probeChild(
   if (!supply) return ok("unavailable");
   const address = row.identity.address;
   const at = { blockTag: block.number };
-  const vault = new Contract(address, STRATEGY_VAULT_ABI, provider);
+  const vault = new Contract(address, FEE_VAULT_ABI, provider);
   try {
-    const [funded, closed, allocatorAddress] = await Promise.all([
-      vault.funded(at),
-      vault.closed(at),
-      vault.allocator(at),
-    ]);
-    if (funded !== true || closed !== false || !isHexString(allocatorAddress, 20)) return ok("unavailable");
-    const allocator = new Contract(allocatorAddress, ALLOCATOR_ABI, provider);
-    const [owner, settlement, hash] = await Promise.all([
-      allocator.vault(at),
-      allocator.settlement(at),
-      allocator.routeConfigHash(at),
-    ]);
-    if (!sameAddress(owner, address) || !sameAddress(settlement, BASE_USDC) || hash !== manifest.routeConfigHash)
-      return ok("unknown");
+    const [funded, closed] = await Promise.all([vault.funded(at), vault.closed(at)]);
+    if (funded !== true || closed !== false) return ok("unavailable");
     for (const holding of ext.basket.holdings) {
       if (signal.aborted) return ok("unknown");
       if (holding.kind !== "token" || sameAddress(holding.address, BASE_USDC)) continue;
@@ -100,20 +89,17 @@ export async function probeChild(
     let amount = tvl ? (supply * limit * 10n ** 12n * 9n) / (10n * tvl) : 10n ** 17n;
     for (let i = 0; i < 5 && amount > 0n; i++, amount /= 2n) {
       if (signal.aborted) return ok("unknown");
-      const creation = factory.encodeFunctionData("createPortfolio", [
-        {
-          name: "Eligibility",
-          symbol: "CHECK",
-          metadataURI: "",
-          salt: ZeroHash,
-          assets: [address],
-          amounts: [amount],
-          maxQuote: budget,
-          deadline: BigInt(block.timestamp) + 300n,
-          fees: { depositRate: 2000000, withdrawalRate: 2000000, accumulationBps: 7000 },
-        },
-        [7000, 3000, 0, 0, 0],
-      ]);
+      const creation = encodeLaunch({
+        name: "Eligibility",
+        symbol: "CHECK",
+        metadataURI: "",
+        salt: ZeroHash,
+        assets: [address],
+        amounts: [amount],
+        maxQuote: budget,
+        deadline: BigInt(block.timestamp) + 300n,
+        fees: { depositRate: 2000000, withdrawalRate: 2000000, accumulationBps: 7000 },
+      });
       const data = preview.encodeFunctionData("simulate", [creation]);
       try {
         const raw = await provider.call({ ...at, from: ZeroAddress, to: manifest.preview, data });

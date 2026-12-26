@@ -227,21 +227,23 @@ test("a quick buy that the wallet refuses answers with its failure and signs not
 });
 
 test("fee vaults require an explicit review before a wallet prompt", async () => {
-  const client = testDouble<import("../../../frontend/src/fusion/index/client.ts").IndexClient>({
-    manifest: { executionVersion: 5 },
-    prepareDeposit: async () => assert.fail("Quick Buy must stop before quoting"),
-  });
-  assert.deepEqual(await runIndexQuickBuy({ client, input: { account: a, token: v, amount: "100", slippage: "1" },
-    signer: async () => assert.fail("Quick Buy must not request a signer"), report: () => {}, isCurrent: () => true }), { kind: "error", error: "REVIEW_REQUIRED" });
+  for (const executionVersion of [5, 6]) {
+    const client = testDouble<import("../../../frontend/src/fusion/index/client.ts").IndexClient>({
+      manifest: { executionVersion },
+      prepareDeposit: async () => assert.fail("Quick Buy must stop before quoting"),
+    });
+    assert.deepEqual(await runIndexQuickBuy({ client, input: { account: a, token: v, amount: "100", slippage: "1" },
+      review: executionVersion === 5 ? undefined : async () => "confirm",
+      signer: async () => assert.fail("Quick Buy must not request a signer"), report: () => {}, isCurrent: () => true }), { kind: "error", error: "REVIEW_REQUIRED" });
+  }
 });
 
-test("V6 review binds fees, owning deployment, wallet and exact quote before requesting a signer", async () => {
-  const valid: IndexQuote = { ...q, fees: { gross: q.estimatedUsdc, total: 10n, protocol: 2n, creator: 5n, accumulation: 3n,
-    strategy: { weights: [4000, 6000, 0, 0, 0], avantis: 0n } } };
+test(`V5 review binds fees, owning deployment, wallet and exact quote before requesting a signer`, async () => {
+  const valid: IndexQuote = { ...q, fees: { gross: q.estimatedUsdc, total: 10n, protocol: 2n, creator: 5n, accumulation: 3n } };
   let current = true, prompts = 0, reviews = 0, executions = 0;
   const buy = (quote: IndexQuote, decision: "confirm" | "cancel" | "change") => {
     const client = testDouble<import("../../../frontend/src/fusion/index/client.ts").IndexClient>({
-      manifest: { executionVersion: 6, chainId: 31337, contracts: { factory: v } },
+      manifest: { executionVersion: 5, chainId: 31337, contracts: { factory: v } },
       prepareDeposit: async () => quote,
       execute: async ({ q: signed }: { q: IndexQuote }) => {
         assert.equal(signed, valid);
@@ -259,7 +261,9 @@ test("V6 review binds fees, owning deployment, wallet and exact quote before req
       } });
   };
   for (const invalid of [q, { ...valid, binding: { ...q.binding, chainId: 1 } },
-    { ...valid, binding: { ...q.binding, factory: a } }, { ...valid, fees: { ...present(valid.fees), total: 11n } }] satisfies IndexQuote[]) {
+    { ...valid, binding: { ...q.binding, factory: a } }, { ...valid, fees: { ...present(valid.fees), total: 11n } },
+    // A nested basket always pays child fees, so a quote without them is incomplete.
+    { ...valid, rows: [{ ...q.rows[0], route: { kind: "index", address: v } }] }] satisfies IndexQuote[]) {
     assert.deepEqual(await buy(invalid, "confirm"), { kind: "error", error: "INVALID_TERMS" });
   }
   assert.equal(reviews, 0);

@@ -2,18 +2,17 @@ import { err, ok, type Result } from "@fusion/catalog-contracts";
 import { Contract, Interface, formatUnits, type Provider, type Signer } from "ethers";
 import { decodeExecutionRoute } from "../live/executionRoutes";
 import { journalScope, type ScopeFailure } from "../live/journal";
-import { strategyReview } from "../live/strategyReview";
+import { vaultReview } from "../live/vaultReview";
 import type { BlockRef } from "../live/types";
 import { errorMessage, hashValue, sameAddress, type InputFailure } from "../live/units";
-import { INDEX_ERC20_ABI, STRATEGY_FACTORY_ABI } from "./abi";
+import { INDEX_ERC20_ABI, INDEX_FACTORY_ABI } from "./abi";
 import { previewBasket } from "./basketPreview";
-import { strategyFeeQuote } from "./feePolicy";
 import type { IndexQuote } from "./types";
-import { VAULT_FIRST_PURCHASE_RAW } from "./vaultFees";
+import { feesComplete, VAULT_FIRST_PURCHASE_RAW } from "./vaultFees";
 
 import { quoteBacking, quoteChildren, type BackingFailure } from "./basketBacking";
 import type { QuoteContext } from "./quoteContext";
-import { quoteFingerprint, strategyFactoryInterface, vaultInterface } from "./quoteTerms";
+import { quoteFingerprint, launchFees, vaultInterface } from "./quoteTerms";
 /** Why a quote no longer belongs to this wallet, deployment or chain. The message is the text the visitor sees.
  * A failed read of the app's own chain is not one of these: it still rejects with its own error. */
 export type QuoteFailure =
@@ -132,11 +131,11 @@ export async function checkQuote(
     (await signer.provider.getNetwork()).chainId !== BigInt(q.binding.chainId)
   )
     return err({ code: "WALLET_CHANGED", message: "Wallet changed. Prepare the quote again." });
-  if (ctx.client.manifest.executionVersion === 6) {
+  if (ctx.indexed) {
     const scope = q.binding.manifestHash ? await journalScope(ctx.client, q.binding.account) : undefined;
     if (scope?.kind === "error") return scope;
     if (!scope || scope.value !== q.binding.scope)
-      return err({ code: "DEPLOYMENT_CHANGED", message: "Strategy deployment changed. Prepare the quote again." });
+      return err({ code: "DEPLOYMENT_CHANGED", message: "The deployment changed. Prepare the quote again." });
   }
   const expired = (at: BlockRef) =>
     mode === "sign" && (BigInt(at.timestamp) > q.binding.deadline || at.number - q.binding.block.number > 20);
@@ -153,7 +152,7 @@ export async function checkQuote(
   await ctx.client.unchanged(block);
   const latest = await ctx.client.block();
   if (expired(latest)) return refuseExpired();
-  if (ctx.client.manifest.executionVersion === 6 && mode === "sign") {
+  if (ctx.indexed && mode === "sign") {
     const pending = await ctx.client.provider.getBlock("pending");
     if (latest.hash !== block.hash || !pending || BigInt(pending.timestamp) >= q.binding.deadline)
       return err({ code: "CHAIN_ADVANCED", message: "The chain advanced or this review expired. Review again." });
@@ -187,6 +186,7 @@ export async function checkFunding(
 
 /** Approval can advance the fork. Replay the reviewed calldata without resizing it. */
 export async function checkEconomics(ctx: QuoteContext, q: IndexQuote, block: BlockRef): Promise<Reviewed> {
+  if (!ctx.indexed) return ok(undefined);
   const original = q.settlement?.ordered?.action;
   const call = original && { action: { ...original, blockHash: block.hash }, data: q.data };
   const compare = (next: IndexQuote["settlement"]): Reviewed => {
@@ -200,7 +200,6 @@ export async function checkEconomics(ctx: QuoteContext, q: IndexQuote, block: Bl
       : refuseReview("CHANGED_TERMS", "Vault amounts or fees changed. Prepare the quote again.");
   };
   if (q.kind !== "create") {
-    if (ctx.client.manifest.executionVersion !== 6) return ok(undefined);
     const market = await ctx.client.market(q.to, undefined, block);
     const quoted = await quoteBacking({
       ctx,
@@ -221,17 +220,11 @@ export async function checkEconomics(ctx: QuoteContext, q: IndexQuote, block: Bl
     await ctx.client.unchanged(block);
     return ok(undefined);
   }
-  if (
-    ctx.client.manifest.executionVersion === 2 ||
-    ctx.client.manifest.routePolicyVersion !== 1 ||
-    (ctx.client.manifest.executionVersion === 5 && block.hash === q.binding.block.hash)
-  )
-    return ok(undefined);
   const decoded = decodeCall(ctx.creationInterface, "createPortfolio", q.data);
   if (decoded.kind === "error") return decoded;
   const [config] = decoded.value;
   const result = await previewBasket(ctx.client.provider, {
-    address: ctx.client.manifest.preview,
+    address: ctx.indexed.preview,
     factory: q.to,
     creation: q.data,
     blockNumber: block.number,
@@ -243,50 +236,44 @@ export async function checkEconomics(ctx: QuoteContext, q: IndexQuote, block: Bl
   const quoted = await quoteChildren({ ctx, rows: q.rows, block, kind: "create", call });
   if (quoted.kind === "error") return quoted;
   const { childTotal, children, ordered } = quoted.value;
-  if (ctx.client.manifest.executionVersion === 6) {
-    const settled = compare({ cash: 0n, children, ordered });
-    if (settled.kind === "error") return settled;
-  }
+  const settled = compare({ cash: 0n, children, ordered });
+  if (settled.kind === "error") return settled;
   if (
     result.value.principal !== q.estimatedUsdc ||
     result.value.spent !== q.fees?.gross ||
     childTotal !== (q.nestedFees?.childTotal ?? 0n)
   )
     return refuseReview("QUOTE_CHANGED", "Quote changed. Prepare it again.");
-  if (ctx.client.manifest.executionVersion === 6) {
-    const predicted = await new Contract(q.to, STRATEGY_FACTORY_ABI, ctx.client.provider).predictVault(
-      q.binding.account,
-      config.salt,
-      { blockTag: block.number },
-    );
-    if (!q.predictedVault || !sameAddress(predicted, q.predictedVault))
-      return refuseReview("VAULT_CHANGED", "The predicted vault changed. Prepare the quote again.");
-    await ctx.client.unchanged(block);
-  }
+  const predicted = await new Contract(q.to, INDEX_FACTORY_ABI, ctx.client.provider).predictVault(
+    q.binding.account,
+    config.salt,
+    { blockTag: block.number },
+  );
+  if (!q.predictedVault || !sameAddress(predicted, q.predictedVault))
+    return refuseReview("VAULT_CHANGED", "The predicted vault changed. Prepare the quote again.");
+  await ctx.client.unchanged(block);
   return ok(undefined);
 }
 export function verifyCall(ctx: QuoteContext, q: IndexQuote): Reviewed {
   const deadline = q.binding.deadline;
-  const strategy = ctx.client.manifest.executionVersion === 6;
-  if (strategy !== !!q.fees?.strategy || (strategy && q.kind === "redeemInKind"))
+  if ((q.fees !== undefined && !feesComplete(q.fees)) || (ctx.indexed && q.kind === "redeemInKind"))
     return refuseReview("DEPLOYMENT_MISMATCH", "Fee review does not match the selected deployment.");
   if (q.kind === "create") {
     const decoded = decodeCall(ctx.creationInterface, "createPortfolio", q.data);
     if (decoded.kind === "error") return decoded;
     const [config] = decoded.value;
-    if (strategy) {
-      const accepted = strategyReview(q);
+    if (ctx.indexed) {
+      const accepted = vaultReview(q);
       if (accepted.kind === "error") return accepted;
       const review = accepted.value;
       if (
         !q.intentId ||
-        config.fees.accumulationBps !== BigInt(review.weights[0]) ||
-        strategyFactoryInterface.encodeFunctionData("createPortfolio", [config, review.weights]) !== q.data ||
-        review.feesHash !== hashValue(strategyFeeQuote(review.gross, config.fees.depositRate, review.weights)) ||
+        ctx.creationInterface.encodeFunctionData("createPortfolio", [config]) !== q.data ||
+        review.feesHash !== hashValue(launchFees(review.gross, config.fees)) ||
         q.shares !== q.estimatedUsdc * 10n ** 12n ||
         config.amounts.length !== q.rows.length
       )
-        return refuseReview("CALL_MISMATCH", "Strategy configuration differs from the reviewed creation.");
+        return refuseReview("CALL_MISMATCH", "The launch configuration differs from the reviewed creation.");
     }
     if (
       !q.predictedVault ||
@@ -313,7 +300,7 @@ export function verifyCall(ctx: QuoteContext, q: IndexQuote): Reviewed {
   if (decoded.kind === "error") return decoded;
   const args = decoded.value;
   if (
-    (strategy && vaultInterface.encodeFunctionData(method, args) !== q.data) ||
+    (ctx.indexed && vaultInterface.encodeFunctionData(method, args) !== q.data) ||
     q.shares <= 0n ||
     args[0] !== q.shares ||
     args.at(-1) !== deadline ||

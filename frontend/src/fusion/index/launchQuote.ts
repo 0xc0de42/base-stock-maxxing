@@ -9,15 +9,15 @@ import { asAddress, hashValue, sameAddress, type InputFailure } from "../live/un
 import { INDEX_FACTORY_ABI } from "./abi";
 import { previewBasket, type PreviewFailure } from "./basketPreview";
 import { checkBasketWeights, type BasketLeg, type SizingFailure } from "./basketSizing";
-import { nestedVaultFees, strategyFeeQuote, vaultFeeQuote, vaultGross, vaultPrincipal } from "./feePolicy";
+import { nestedVaultFees, vaultGross, vaultPrincipal } from "./feePolicy";
 import { checkInvocation, type OrderedCall } from "./orderedQuote";
-import type { ChildSettlement, IndexCreateInput, IndexQuote, IndexRoute, StrategySettlement } from "./types";
+import type { ChildSettlement, IndexCreateInput, IndexQuote, IndexRoute, VaultSettlement } from "./types";
 
 import type { AssetFailure } from "./assetPricing";
 import { invalidProof, quoteChildren, type BackingFailure } from "./basketBacking";
 import type { QuoteContext } from "./quoteContext";
 import type { LaunchFailure } from "./quoteTerms";
-import { BPS, checkLaunchTerms } from "./quoteTerms";
+import { BPS, checkLaunchTerms, launchFees } from "./quoteTerms";
 function typedRoute(route: IndexRoute): Result<ExecutionRoute, InputFailure<"UNSUPPORTED_ROUTE">> {
   if (route.kind !== "v3" && route.kind !== "v4")
     return err({ code: "UNSUPPORTED_ROUTE", message: "Route is not supported by the legacy index executor." });
@@ -40,7 +40,7 @@ interface BasketCost {
   childTotal: bigint;
   children: ChildSettlement[];
   /** The settlement a simulation proved, when the basket's trades share liquidity. */
-  ordered: StrategySettlement["ordered"];
+  ordered: VaultSettlement["ordered"];
 }
 export function allAccepted<T, E>(results: ReadonlyArray<Result<T, E>>): Result<T[], E> {
   const values: T[] = [];
@@ -56,16 +56,16 @@ export async function quoteLaunch(
   account: Address,
   input: IndexCreateInput,
 ): Promise<Result<IndexQuote, LaunchQuoteFailure>> {
-  if (ctx.client.manifest.executionVersion === 6) input = structuredClone(input);
+  const { indexed } = ctx;
+  if (indexed) input = structuredClone(input);
   const launch = checkLaunchTerms(ctx.client.manifest, input);
   if (launch.kind === "error") return launch;
-  const { metadataURI, picks, budget, slip, policy, weights } = launch.value;
-  const strategy = ctx.client.manifest.executionVersion === 6;
+  const { metadataURI, picks, budget, slip, policy } = launch.value;
   const block = await ctx.client.block();
   await ctx.client.validate(block);
   // A reload may change prices and the deadline. Keep the factory salt stable
   // only for the same draft, creator, deployment and requested launch terms.
-  const scoped = input.draftId || strategy ? await journalScope(ctx.client, account) : ok(undefined);
+  const scoped = input.draftId || indexed ? await journalScope(ctx.client, account) : ok(undefined);
   if (scoped.kind === "error") return scoped;
   const scope = scoped.value;
   const manifestHash = hashValue(ctx.client.manifest);
@@ -82,9 +82,8 @@ export async function quoteLaunch(
       budget,
       slip,
       policy,
-      ...(strategy ? [weights, manifestHash] : []),
+      ...(indexed ? [manifestHash] : []),
     ]);
-  const indexed = ctx.client.manifest.executionVersion !== 2 && ctx.client.manifest.routePolicyVersion === 1;
   const available = policy ? vaultPrincipal(budget, policy.depositRate) : budget;
   // Independent quotes omit shared pool movement. Leave one basis point before checking the exact debit.
   const principalCap = indexed && picks.length > 1 ? (available * (BPS - 1n)) / BPS : available;
@@ -107,8 +106,7 @@ export async function quoteLaunch(
   const principalLimit = (principalCap * BPS) / (BPS + slip);
   // Nested vaults round each child's underlying token amounts up. Resizing
   // exactly to the cap can keep producing the same debit one raw unit over.
-  const funded =
-    ctx.creationPricing === "funded" && strategy && indexed && ctx.client.manifest.chainId === ANVIL_CHAIN_ID;
+  const funded = ctx.creationPricing === "funded" && indexed && ctx.client.manifest.chainId === ANVIL_CHAIN_ID;
   const resizeTarget = funded ? (principalLimit * (BPS - 1n)) / BPS : principalLimit;
   const spendLimit = (budget * BPS) / (BPS + slip);
   const maxAttempts = 5;
@@ -128,9 +126,9 @@ export async function quoteLaunch(
       deadline,
     };
     const call: OrderedCall | undefined =
-      strategy && weights && policy
+      indexed && policy
         ? {
-            data: ctx.creationInterface.encodeFunctionData("createPortfolio", [{ ...config, fees: policy }, weights]),
+            data: ctx.creationInterface.encodeFunctionData("createPortfolio", [{ ...config, fees: policy }]),
             action: {
               kind: "create",
               sender: account,
@@ -143,7 +141,6 @@ export async function quoteLaunch(
               salt,
               assets: config.assets,
               amounts: config.amounts.map(String),
-              weights: [...weights],
               fees: {
                 depositRate: Number(policy.depositRate),
                 withdrawalRate: Number(policy.withdrawalRate),
@@ -193,7 +190,7 @@ export async function quoteLaunch(
     }
     if (policy && indexed && !funded) {
       const result = await previewBasket(ctx.client.provider, {
-        address: ctx.client.manifest.preview,
+        address: indexed.preview,
         factory: ctx.client.manifest.contracts.factory,
         creation: data,
         blockNumber: block.number,
@@ -211,11 +208,7 @@ export async function quoteLaunch(
       estimated = result.value.principal;
       gross = result.value.spent;
     }
-    const fees = !policy
-      ? undefined
-      : weights
-        ? strategyFeeQuote(gross, policy.depositRate, weights)
-        : vaultFeeQuote(gross, policy.depositRate, policy.accumulationBps);
+    const fees = policy && launchFees(gross, policy);
     const predictedVault = asAddress(
       await new Contract(ctx.client.manifest.contracts.factory, INDEX_FACTORY_ABI, ctx.client.provider).predictVault(
         account,
@@ -245,7 +238,7 @@ export async function quoteLaunch(
     const nested = fees ? nestedVaultFees(fees, childTotal, true) : undefined;
     const quote = ctx.quote({
       kind: "create",
-      ...(strategy && { settlement: { cash: 0n, children, ordered }, slippageBps: slip }),
+      ...(indexed && { settlement: { cash: 0n, children, ordered }, slippageBps: slip }),
       intentId,
       binding: {
         account,

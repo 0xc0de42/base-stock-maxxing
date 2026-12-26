@@ -11,6 +11,7 @@ import { IndexClient } from "../../../frontend/src/fusion/index/client.ts";
 import { vaultGross } from "../../../frontend/src/fusion/index/feePolicy.ts";
 import { asAddress } from "../../../frontend/src/fusion/live/units.ts";
 import type { Address } from "../../../frontend/src/fusion/live/types.ts";
+import { previewCode } from "../catalog/fixtures/vault.mts";
 
 const address = (i: number) => asAddress("0x" + i.toString(16).padStart(40, "0"));
 const block = { number: 120, hash: "0x" + "ab".repeat(32), timestamp: 100 };
@@ -24,6 +25,11 @@ const simulation = new Interface([
   "function simulate(bytes) returns(address,bytes32,uint256,uint256,uint256,uint256)",
   "error SaleFailed()", "error PurchaseFailed()", "error DepositFailed()",
 ]);
+const deployed = new Interface([
+  "function MAX_LAUNCH_USDC() view returns(uint256)", "function routePolicyVersion() view returns(uint256)",
+  "function verifier() view returns(address)", "function factory() view returns(address)", "function funder() view returns(address)",
+  "function balanceOf(address) view returns(uint256)", "function allowance(address,address) view returns(uint256)",
+]);
 const legacy = legacyMarkets(BASE_USDC);
 const deployment = { schemaVersion: 1, chainId: 31337, settlementToken: BASE_USDC, deploymentBlock: 10,
   executionVersion: 5, issuanceModel: "clanker-vault", contracts } as const;
@@ -35,12 +41,19 @@ function fixture() {
   const provider = testDouble<JsonRpcProvider>({
     getNetwork: async () => ({ chainId: 31337n }),
     getBlock: async () => ({ ...block, hash: canonical }),
-    getCode: async (_token: string, number: number) => {
+    getCode: async (target: string, number: number) => {
       assert.equal(number, block.number);
-      return settings.code;
+      return target === preview ? previewCode() : settings.code;
     },
     async call({ to, data, blockTag, from }: { to: string; data: string; blockTag: number; from: string }) {
       assert.equal(blockTag, block.number);
+      // What the deployment check reads: the policy, the launch cap and the funded preview.
+      const wiring = deployed.parseTransaction({ data });
+      if (wiring) {
+        const values: Record<string, unknown> = { MAX_LAUNCH_USDC: 5_000_000n, routePolicyVersion: 1n, verifier: address(12),
+          factory: contracts.factory, funder: address(13), balanceOf: 10_000_000n, allowance: 10_000_000n };
+        return deployed.encodeFunctionResult(wiring.name, [values[wiring.name]]);
+      }
       if (to === preview) {
         assert.equal(from, ZeroAddress);
         const [creation] = simulation.decodeFunctionData("simulate", data);
@@ -99,6 +112,25 @@ test("only current leaf shares reach a simulated parent purchase at the two-pick
   for (const leaf of leaves) assert.equal((await check(leaf, 2)).status, "available");
   assert.deepEqual(simulated.map(row => row.token), leaves);
   for (const row of simulated) assert.ok(row.amount > 1_000_000n && row.amount * 2n < 2_500_000n);
+});
+
+test("only a shared-pool leaf can rely on simulation alone and it must fit the spend cap", async () => {
+  const { check, settings, simulated, client } = fixture();
+  client.cost = async () => { throw Object.assign(new Error("Shared pool"), { code: "SHARED_LIQUIDITY" }); };
+  assert.equal((await check(ax1)).status, "unavailable");
+  assert.equal(simulated.length, 0);
+  settings.extra = 3n;
+  assert.equal((await check(leaves[0], 2)).status, "available");
+  assert.equal(simulated.length, 2);
+  assert.ok(vaultGross(simulated[1].amount + settings.extra, 2_000_000n) * 2n * 10_100n <= 5_000_000n * 10_000n);
+  simulated.length = 0;
+  settings.failure = "PurchaseFailed";
+  assert.equal((await check(leaves[0])).status, "unavailable");
+  assert.equal(simulated.length, 5);
+  assert.ok(simulated.every((row, i) => !i || row.amount < simulated[i - 1].amount));
+  client.cost = async () => { throw new Error("Missing price"); };
+  assert.equal((await check(leaves[0])).status, "unavailable");
+  assert.equal(simulated.length, 5);
 });
 
 test("missing code, deployment mismatch, dust, and non-WETH hops fail before simulation", async () => {

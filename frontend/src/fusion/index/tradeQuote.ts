@@ -44,7 +44,7 @@ async function tradeBinding(ctx: QuoteContext, account: Address, block: BlockRef
     block,
     deadline,
   };
-  if (ctx.client.manifest.executionVersion !== 6) return binding;
+  if (!ctx.indexed) return binding;
   const scope = await acceptedInput(await journalScope(ctx.client, account));
   await ctx.client.unchanged(block);
   return { ...binding, scope, manifestHash: hashValue(ctx.client.manifest) };

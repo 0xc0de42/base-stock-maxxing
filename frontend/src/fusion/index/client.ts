@@ -1,16 +1,17 @@
+import { indexedVault } from "../../../../packages/fusion-read/src/indexDeployment";
 import { type Option, err, ok, type Result } from "@fusion/catalog-contracts";
 import { Contract, JsonRpcProvider, type Signer, type TransactionReceipt, type TransactionRequest } from "ethers";
-import { verifyStrategyWiring } from "../../../../packages/fusion-read/src/strategyWiring";
+import { verifyVaultWiring } from "../../../../packages/fusion-read/src/vaultWiring";
 import { readVaultRoute, VAULT_EXECUTION_ABI } from "../../../../packages/fusion-read/src/vaultRoutes";
 import { ANVIL_CHAIN_ID } from "../../config/constants";
 import { EXECUTOR_ABI } from "../live/abi";
 import { trackedOutcome } from "../live/recovery";
 import { trackedValue } from "../live/stepFailure";
-import { strategyReview } from "../live/strategyReview";
+import { vaultReview } from "../live/vaultReview";
 import type { Address, BlockRef, QuickBuyProgress, TokenMeta } from "../live/types";
 import { type InputFailure, hashValue, sameAddress } from "../live/units";
 import { BASE_POOL_MANAGER, type SpotRatio } from "../live/valuation";
-import { FEE_VAULT_ABI, INDEX_ERC20_ABI, INDEX_FACTORY_ABI, INDEX_VAULT_ABI, STRATEGY_VAULT_ABI } from "./abi";
+import { FACTORY_INTERFACES, FEE_VAULT_ABI, INDEX_ERC20_ABI, INDEX_FACTORY_ABI, INDEX_VAULT_ABI } from "./abi";
 import { IndexReadCache } from "./readCache";
 import { requestSimulation } from "./requestSimulation";
 import type { IndexCreateInput, IndexDeployment, IndexMarket, IndexQuote, IndexRoute } from "./types";
@@ -23,13 +24,7 @@ import type { QuoteContext } from "./quoteContext";
 import type { QuoteFailure, Submittable } from "./quoteReview";
 import { checkFunding, checkQuote, refuseReview, verifyCall } from "./quoteReview";
 import { prepareSubmission, simulateSubmission } from "./quoteSubmission";
-import {
-  acceptedInput,
-  factoryInterface,
-  feeFactoryInterface,
-  quoteFingerprint,
-  strategyFactoryInterface,
-} from "./quoteTerms";
+import { acceptedInput, quoteFingerprint } from "./quoteTerms";
 import { quoteDeposit, quoteRedeem } from "./tradeQuote";
 const V3_FACTORY = "0x33128a8fC17869897dcE68Ed026d694621f6FDfD";
 const V3_ROUTER = "0x2626664c2603336E57B271c5C0b26F421741e481";
@@ -43,13 +38,21 @@ async function readBasket<T, R>(items: readonly T[], read: (item: T) => Promise<
   }
   return results;
 }
+/** An earlier factory takes no launches. Its preview may be out of date, and the simulation serves only the active
+ * deployment, so its vaults must stay tradable without either proof. */
+export function earlierVaultClient(
+  deployment: Extract<IndexDeployment, { executionVersion: 5 }>,
+  provider: JsonRpcProvider,
+): IndexClient {
+  return new IndexClient({ ...deployment, routePolicyVersion: undefined, preview: undefined }, provider);
+}
 type WiringFailure = InputFailure<"WIRING_MISMATCH" | "WRONG_SETTLEMENT" | "WRONG_EXECUTOR">;
 type TokenFailure = InputFailure<"NO_TOKEN" | "UNSUPPORTED_DECIMALS">;
 
 export class IndexClient {
   // A recomputed public fingerprint cannot turn an edited quote into a new signing authorization.
   // Reloads recover mined calls via the journal or prepare a fresh review from the draft.
-  private readonly strategyFingerprints = new WeakMap<IndexQuote, string>();
+  private readonly preparedFingerprints = new WeakMap<IndexQuote, string>();
   private readonly tokenReads = new IndexReadCache<TokenMeta>(512);
   private readonly ratioReads = new IndexReadCache<Option<SpotRatio>>(512);
   private readonly wiringReads = new IndexReadCache<void>(4);
@@ -64,6 +67,7 @@ export class IndexClient {
   private get context(): QuoteContext {
     return {
       client: this,
+      indexed: this.indexed,
       feeEnabled: this.feeEnabled,
       creationInterface: this.creationInterface,
       creationPricing: this.creationPricing,
@@ -79,19 +83,14 @@ export class IndexClient {
   private get feeEnabled() {
     return this.manifest.executionVersion !== 2;
   }
+  private get indexed() {
+    return indexedVault(this.manifest);
+  }
   private get creationInterface() {
-    switch (this.manifest.executionVersion) {
-      case 2:
-        return factoryInterface;
-      case 5:
-        return feeFactoryInterface;
-      case 6:
-        return strategyFactoryInterface;
-    }
+    return FACTORY_INTERFACES[this.manifest.executionVersion];
   }
   private vault(address: Address) {
-    const abi =
-      this.manifest.executionVersion === 6 ? STRATEGY_VAULT_ABI : this.feeEnabled ? FEE_VAULT_ABI : INDEX_VAULT_ABI;
+    const abi = this.feeEnabled ? FEE_VAULT_ABI : INDEX_VAULT_ABI;
     return new Contract(address, abi, this.provider);
   }
   async block(): Promise<BlockRef> {
@@ -117,8 +116,8 @@ export class IndexClient {
     await this.unchanged(block);
   }
   private async validateWiring(block: BlockRef): Promise<Result<void, WiringFailure>> {
-    if (this.manifest.executionVersion === 6) {
-      await verifyStrategyWiring(this.provider, this.manifest, block.number);
+    if (this.indexed) {
+      await verifyVaultWiring(this.provider, this.indexed, block.number);
       return ok(undefined);
     }
     const f = new Contract(this.manifest.contracts.factory, INDEX_FACTORY_ABI, this.provider),
@@ -229,7 +228,7 @@ export class IndexClient {
   }
   private quote(value: Omit<IndexQuote, "fingerprint">): IndexQuote {
     const quote = { ...value, fingerprint: quoteFingerprint(value) };
-    if (this.manifest.executionVersion === 6) this.strategyFingerprints.set(quote, quote.fingerprint);
+    if (this.indexed) this.preparedFingerprints.set(quote, quote.fingerprint);
     return quote;
   }
   protected get creationPricing(): "round-trip" | "funded" {
@@ -307,16 +306,16 @@ export class IndexClient {
     isCurrent: (scope?: string) => boolean;
     observe: (p: QuickBuyProgress) => void;
   }) {
-    const strategy = this.manifest.executionVersion === 6;
-    const preparedFingerprint = this.strategyFingerprints.get(q);
-    if (strategy) q = structuredClone(q);
+    const { indexed } = this;
+    const preparedFingerprint = this.preparedFingerprints.get(q);
+    if (indexed) q = structuredClone(q);
     const current = (scope?: string): Result<void, { code: "WALLET_CHANGED"; message: string }> => {
       if ((scope && q.binding.scope && scope !== q.binding.scope) || !isCurrent(scope))
         return err({ code: "WALLET_CHANGED", message: "Wallet account or network changed. Prepare the quote again." });
       return ok(undefined);
     };
     await acceptedInput(current());
-    if (q.kind === "create" || strategy) {
+    if (q.kind === "create" || indexed) {
       await acceptedInput(await this.checkQuote(q, signer, "recover"));
       await acceptedInput(verifyCall(this.context, q));
       await acceptedInput(current());
@@ -330,7 +329,7 @@ export class IndexClient {
     const tx = { from: q.binding.account, to: q.to, data: q.data, value: 0n };
     // `trackedOutcome` signs unless these two callbacks reject, so a refusal has to reject here.
     const prepare = async () => {
-      const edited = strategy && q.fingerprint !== preparedFingerprint;
+      const edited = indexed && q.fingerprint !== preparedFingerprint;
       const { block, gasLimit, beforeSign } = await acceptedInput(
         edited
           ? refuseReview("QUOTE_CHANGED", "Quote changed. Prepare it again.")
@@ -338,8 +337,8 @@ export class IndexClient {
       );
       return { block, gasLimit, beforeSign: async () => acceptedInput(await beforeSign()) };
     };
-    // Recover launches and V6 trades first, even if the allowance was spent or the review expired.
-    const ready = q.kind === "create" || strategy ? undefined : await prepare();
+    // Recover launches and indexed trades first, even if the allowance was spent or the review expired.
+    const ready = q.kind === "create" || indexed ? undefined : await prepare();
     const tracked = await trackedOutcome({
       reader: this,
       intent: {
@@ -348,7 +347,7 @@ export class IndexClient {
         call: tx,
         block: ready?.block ?? base.block,
         intentId: q.intentId,
-        ...(strategy && { strategy: await acceptedInput(strategyReview(q)) }),
+        ...(indexed && { terms: await acceptedInput(vaultReview(q)) }),
         ...(q.predictedVault && { launch: { vault: q.predictedVault, share: q.predictedVault } }),
       },
       signer,
@@ -367,7 +366,7 @@ export class IndexClient {
     return outcome;
   }
 
-  /** The caller already approved the cap. Only the exact validated V6 quote at
+  /** The caller already approved the cap. Only the exact validated indexed quote at
    * the unchanged fork head may reuse its original economic simulation. */
   protected async prepareFundedForkCall(
     original: IndexQuote,
@@ -375,11 +374,11 @@ export class IndexClient {
   ): Promise<Submittable<{ from: Address; to: Address; data: string; value: bigint; gasLimit: bigint }>> {
     if (
       this.manifest.chainId !== ANVIL_CHAIN_ID ||
-      this.manifest.executionVersion !== 6 ||
-      this.strategyFingerprints.get(original) !== original.fingerprint ||
+      !this.indexed ||
+      this.preparedFingerprints.get(original) !== original.fingerprint ||
       !original.settlement
     )
-      return refuseReview("LOCAL_QUOTE_REQUIRED", "Expected an unmodified local strategy quote.");
+      return refuseReview("LOCAL_QUOTE_REQUIRED", "Expected an unmodified local vault quote.");
     const q = structuredClone(original);
     const funded = await this.checkQuote(q, signer);
     if (funded.kind === "error") return funded;
@@ -405,4 +404,4 @@ export class IndexClient {
 }
 
 export { WalletForkError } from "./quoteReview";
-export { acceptedInput, normalizePicks, parseSlippage, quoteFingerprint, strategyCreationMatches } from "./quoteTerms";
+export { acceptedInput, normalizePicks, parseSlippage, quoteFingerprint, creationMatches } from "./quoteTerms";

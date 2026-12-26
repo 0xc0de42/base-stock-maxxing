@@ -14,7 +14,7 @@ const launch: ReviewedStep = { account, block, expiresAt: 200, review: id("launc
   launch: { share: vault, vault }, call: { to: vault, data: "0x01", value: 0n } };
 const deposit: ReviewedStep = { account, block, expiresAt: 200, review: id("deposit"), step: "deposit",
   call: { to: vault, data: "0x02", value: 0n },
-  strategy: { kind: "deposit", target: vault, maxUsdc: 100n, weights: [4000, 6000, 0, 0, 0], gross: 90n,
+  terms: { kind: "deposit", target: vault, maxUsdc: 100n, gross: 90n,
     shares: 1n, childTotal: 0n, assetsHash: id("assets"), feesHash: id("fees"), quoteBlock: block } };
 const saved = ({ call, ...step }: ReviewedStep): Entry => ({ ...step, id: id(step.step), scope, started: 1, target: call.to,
   value: call.value, dataHash: id(call.data), hashes: [], status: "unknown", active: id("active " + step.step) });
@@ -43,13 +43,13 @@ function browserStorage(t: TestContext) {
   return state;
 }
 
-function wallet(executionVersion: 2 | 6) {
+function wallet(executionVersion: 2 | 5) {
   const provider = testDouble<AbstractProvider>({ getNetwork: async () => ({ chainId: 31337n }), getBlock: async () => block,
     getTransactionCount: async () => 0 });
   const common = { schemaVersion: 1 as const, chainId: 31337, deploymentBlock: block.number, settlementToken: token,
     contracts: { factory: vault, implementation: vault, executor: vault } } as const;
-  const reader: Reader = { provider, manifest: executionVersion === 6
-    ? { ...common, issuanceModel: "clanker-vault", executionVersion, routePolicyVersion: 1, preview: vault, routeConfigHash: id("routes") }
+  const reader: Reader = { provider, manifest: executionVersion === 5
+    ? { ...common, issuanceModel: "clanker-vault", executionVersion, routePolicyVersion: 1, preview: vault }
     : { ...common, issuanceModel: "deposit", executionVersion } };
   const signer = testDouble<Signer>({ provider, getAddress: async () => account,
     sendTransaction: () => assert.fail("A step reached the wallet without a readable journal") });
@@ -62,19 +62,19 @@ test("a journal that can't be opened or read is refused before signing, and only
   const opening = new Error("Access denied"), reading = new Error("Disk error");
   storage.opening = opening;
   assert.deepEqual(await saveEntry(provider, saved(launch), "claim"), { kind: "error", error: { code: "UNAVAILABLE", cause: opening } });
-  const approval: ReviewedStep = { ...deposit, step: "approval", strategy: undefined };
+  const approval: ReviewedStep = { ...deposit, step: "approval", terms: undefined };
   assert.deepEqual(await wallet(2).sign(approval), { kind: "error", error: unavailable }, "Its claim is refused");
   for (const cause of [opening, reading]) {
     if (cause === reading) Object.assign(storage, { opening: undefined, reading });
-    for (const next of ["create", "strategy"] as const)
+    for (const next of ["create", "indexed"] as const)
       assert.deepEqual(await entriesBeforeSigning(provider, scope, next), { kind: "error", error: { ...unavailable, cause } });
     assert.deepEqual(await readEntries(provider, scope), []);
     assert.deepEqual(await wallet(2).sign(launch), { kind: "error", error: unavailable });
-    assert.deepEqual(await wallet(6).sign(deposit), { kind: "error", error: unavailable });
+    assert.deepEqual(await wallet(5).sign(deposit), { kind: "error", error: unavailable });
   }
 });
 
-test("a damaged launch stops the next launch, and any damaged or unreviewed row stops a strategy step", async t => {
+test("a damaged launch stops the next launch, and any damaged row stops an indexed step", async t => {
   const storage = browserStorage(t);
   const { provider } = wallet(2);
   const invalid = { kind: "error", error: { ...unavailable, cause: new Error("Invalid transaction record.") } };
@@ -83,23 +83,25 @@ test("a damaged launch stops the next launch, and any damaged or unreviewed row 
 
   storage.rows = [approval, { step: "approval" }, "damaged"];
   assert.deepEqual(await entriesBeforeSigning(provider, scope, "create"), ready(approval));
-  assert.deepEqual(await entriesBeforeSigning(provider, scope, "strategy"), invalid);
+  assert.deepEqual(await entriesBeforeSigning(provider, scope, "indexed"), invalid);
   assert.deepEqual(await readEntries(provider, scope), [approval]);
 
+  storage.rows = [{ ...approval, terms: { ...approval.terms, weights: [4000, 6000, 0, 0, 0] } }];
+  assert.deepEqual(await entriesBeforeSigning(provider, scope, "indexed"), invalid, "A stale allocation cannot authorize a vault transaction");
   storage.rows = [created];
+  assert.deepEqual(await entriesBeforeSigning(provider, scope, "indexed"), ready(created), "V5 can recover an older launch");
   assert.deepEqual(await entriesBeforeSigning(provider, scope, "create"), ready(created));
-  assert.deepEqual(await entriesBeforeSigning(provider, scope, "strategy"), invalid, "The launch has no strategy review");
 
   storage.rows = [{ ...created, hashes: ["damaged"] }];
   assert.deepEqual(await entriesBeforeSigning(provider, scope, "create"), invalid);
   assert.deepEqual(await wallet(2).sign(launch), { kind: "error", error: unavailable });
-  assert.deepEqual(await wallet(6).sign(deposit), { kind: "error", error: unavailable });
+  assert.deepEqual(await wallet(5).sign(deposit), { kind: "error", error: unavailable });
   assert.deepEqual(await readEntries(provider, scope), []);
 });
 
-test("a browser without IndexedDB can't sign a strategy step", async t => {
+test("a browser without IndexedDB can't sign an indexed step", async t => {
   install(t, "window", {});
-  const { provider, sign } = wallet(6);
+  const { provider, sign } = wallet(5);
   assert.deepEqual(await sign(deposit), { kind: "error", error: unavailable });
   assert.deepEqual(await entriesBeforeSigning(provider, scope, "create"), { kind: "ok", value: [] });
 });

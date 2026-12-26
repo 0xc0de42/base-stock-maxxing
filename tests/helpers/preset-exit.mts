@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { Contract } from "ethers";
 import { z } from "zod";
-import { STRATEGY_VAULT_ABI } from "../../packages/fusion-read/src/indexAbi.js";
+import { FEE_VAULT_ABI } from "../../packages/fusion-read/src/indexAbi.js";
 import { addressValue, arrayValue, bigintValue, stringValue } from "./assert-values.cts";
 import type { PresetFork } from "./preset-fork.mts";
-import { readJson } from "./v6-fork.mts";
-import { receiptOf } from "./v6-journal.mts";
+import { readJson } from "./preset-inputs.mts";
+import { receiptOf } from "./preset-journal.mts";
 
 // Only recover a failed review before the first sell submission. Never replay
 // the approval, launch or buy, even when a provider lost its response.
@@ -26,7 +26,7 @@ export async function pendingExit(fork: PresetFork, claim: string, token: string
   assert.equal(bought.from, buyer);
   const address = addressValue(bought.to);
   assert.equal(await factory.isVault(address), true);
-  const vault = new Contract(address, STRATEGY_VAULT_ABI, rpc);
+  const vault = new Contract(address, FEE_VAULT_ABI, rpc);
   assert.deepEqual(arrayValue(await vault.constituents()).map(addressValue), [token]);
   assert.equal(await vault.creator(), creator);
   const seed = bigintValue(await vault.totalSupply({ blockTag: created.blockNumber }));

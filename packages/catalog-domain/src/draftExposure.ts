@@ -11,7 +11,7 @@ function toBaseUnits(amount: string): Fraction {
 }
 
 /** Spot estimate at the pre-issue NAV. A new issue can exceed the outstanding supply.
- * Never use the swap cost as a missing price or add strategy funds to backing. */
+ * Never use the swap cost as a missing price or include escrowed fees in backing. */
 export function projectDraftExposure(positions: DraftPosition[], rows: readonly AssetRow[], block: BlockReference,
   factory: string) {
   const children = new Map<string, VaultSpot>();

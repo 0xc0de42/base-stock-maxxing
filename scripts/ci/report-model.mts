@@ -59,7 +59,7 @@ export const CHECKS: readonly CheckDefinition[] = [
   suite("sc", "contracts", "contracts:check:size", "Contract bytecode size"),
   job("sc", "audit", "Slither and Foundry audit"),
   suite("sc", "integration", "test:index-chain", "Index journal on a local chain"),
-  job("sc", "base-fork", "Base fork acceptance (USDT router and V6)", weeklyOnly),
+  job("sc", "base-fork", "Base fork acceptance (USDT router and vault smoke)", weeklyOnly),
 ];
 
 /** validate.yml jobs that upload validation-<job>-<attempt> evidence (suites.jsonl and steps.json). */
@@ -155,7 +155,7 @@ export function parseSuites(text: string): Result<Record<string, CheckStatus>, R
 }
 
 const evidenceStatus = z.enum(["passed", "failed", "blocked", "pending", "verified", "unavailable"]);
-const FORK_CHECKS = ["archive", "usdt", "v6Funding", "v6Browser", "v6Operator", "v6Closeout", "v6Replay"] as const;
+const FORK_CHECKS = ["archive", "usdt", "smoke"] as const;
 /** test-results/base-fork-evidence/summary.json from scripts/ci/base-fork.mts. */
 export function parseForkSummary(value: unknown): Result<ForkEvidence, ReportError> {
   const parsed = z.object({

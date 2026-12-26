@@ -15,15 +15,16 @@ import { errorMessage, hashValue, sameAddress } from "../live/units";
 import type { WalletAnswer, WalletSession } from "../live/walletFailure";
 import { startWalletAction } from "../shell/walletAction";
 import { Amount } from "../ui/Amount";
-import { strategyCreationMatches, WalletForkError, type IndexClient } from "./client";
+import { indexedVault } from "../../../../packages/fusion-read/src/indexDeployment";
+import { creationMatches, WalletForkError, type IndexClient } from "./client";
 import type { IndexQuote } from "./types";
 import { indexInputFromOriginalForm } from "./originalIndexLaunch";
 
 import { resolveIndexIdentity } from "./identity";
 import { LaunchReviewSummary } from "./LaunchReviewSummary";
-import { NestedVaultFeeNote, StrategyFeeDisclosure, VaultFeeBreakdown } from "./VaultFeeBreakdown";
+import { NestedVaultFeeNote, VaultFeeBreakdown } from "./VaultFeeBreakdown";
 import messages from "../i18n.json";
-import { feeMixSplit } from "./feeMechanisms";
+
 import { isFeeVault, VAULT_FIRST_PURCHASE, vaultFeeInput } from "./vaultFees";
 
 /** The step the wizard's last button runs. */
@@ -92,7 +93,6 @@ function Review({
   }, []);
   const feeVault = isFeeVault(client);
   const { executionVersion } = client.manifest;
-  const strategyVault = executionVersion === 6;
   const input = useMemo(
     () =>
       feeVault
@@ -152,8 +152,10 @@ function Review({
       controller.abort();
     };
   }, [client, account, wrongNetwork, input, fees, retry, form.image]);
-  // A fee vault launch is signed only after its actual fees have been shown. Version 6 fees must also match the form.
-  const feesMatch = !strategyVault || (!!quote && fees?.kind === "ok" && strategyCreationMatches(quote, fees.value));
+  // A fee vault launch is signed only after its actual fees have been shown. Under the indexed policy the launch is
+  // simulated exactly, so its fees must also match the form.
+  const feesMatch =
+    !indexedVault(client.manifest) || (!!quote && fees?.kind === "ok" && creationMatches(quote, fees.value));
   const reviewedFees = feesMatch ? quote?.fees : undefined;
   const feesMissing = feeVault && !!quote && !reviewedFees;
   const run = async () => {
@@ -226,8 +228,6 @@ function Review({
   }, [onAction, disabled, busy, statusOnly]);
   useEffect(() => () => onAction(undefined), [onAction]);
   const money = (v: bigint) => <Amount raw={v} token={{ symbol: "USDC", decimals: 6 }} />;
-  // The chosen mix is shown next to what the vault actually records, so preview mechanisms never read as connected.
-  const mix = feeVault && form.feeMix ? feeMixSplit(form.feeMix, executionVersion) : undefined;
   const mixText = form.feeMix
     ?.filter((entry) => entry.bps > 0)
     .map((entry) => `${bpsText(entry.bps)}% ${messages.en[`vaultFee.mech.${entry.id}.name`]}`)
@@ -239,23 +239,11 @@ function Review({
           ["Buy fee", `${fees.value.depositPercent}%`],
           ["Sell fee", `${fees.value.withdrawalPercent}%`],
           ...(mixText ? [["Net fee mix", mixText] as [string, string]] : []),
-          // Version 6 records every weight in the mix above, so only version 5 combines the rest into the creator claim.
-          ...(strategyVault
-            ? []
-            : [
-                [
-                  "Recorded by the vault",
-                  `${fees.value.accumulationPercent}% basket accumulation · ${bpsText(10_000 - pctToBps(fees.value.accumulationPercent))}% creator claim`,
-                ] as [string, string],
-              ]),
+          [
+            "Recorded by the vault",
+            `${fees.value.accumulationPercent}% basket accumulation · ${bpsText(10_000 - pctToBps(fees.value.accumulationPercent))}% creator claim`,
+          ],
         ];
-  const previewNote =
-    mix?.kind === "ok" && mix.value.previewBps > 0
-      ? messages.en["vaultFee.mix.applied"]
-          .replace("{preview}", `${bpsText(mix.value.previewBps)}%`)
-          .replace("{acc}", `${bpsText(mix.value.accumulationBps)}%`)
-          .replace("{claim}", `${bpsText(mix.value.creatorClaimBps)}%`)
-      : undefined;
   // The version 5 summary shows identity and spend above the composition, and fee terms are grouped below.
   const identityRows: Array<[string, string]> = feeVault
     ? []
@@ -304,17 +292,10 @@ function Review({
           {feeRows.map(detail)}
         </dl>
       )}
-      {feeRows.length > 0 && previewNote && <p className="text-xs leading-5 text-[#9BA19A]">{previewNote}</p>}
-      {strategyVault && <StrategyFeeDisclosure />}
+
       {reviewedFees && <VaultFeeBreakdown kind="create" fees={reviewedFees} />}
       {quote && <NestedVaultFeeNote quote={quote} />}
-      {feesMissing && (
-        <Alert tone="warning">
-          {strategyVault
-            ? messages.en["vaultFee.v6.launchMismatch"]
-            : "This quote has no fee breakdown. Refresh the launch quote before launching."}
-        </Alert>
-      )}
+      {feesMissing && <Alert tone="warning">{messages.en["vaultFee.launchMismatch"]}</Alert>}
       {quote && !feeVault && (
         <ul className="divide-y divide-white/[0.06] text-sm">
           {quote.rows.map((row) => (

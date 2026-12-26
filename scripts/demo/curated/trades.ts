@@ -3,12 +3,12 @@ import assert from "node:assert/strict";
 import { Contract, Interface, formatUnits, type TransactionReceipt } from "ethers";
 import { z } from "zod";
 import { addressSchema } from "@fusion/catalog-contracts";
-import { INDEX_ERC20_ABI, STRATEGY_VAULT_ABI } from "../../../packages/fusion-read/src/indexAbi";
+import { INDEX_ERC20_ABI, FEE_VAULT_ABI } from "../../../packages/fusion-read/src/indexAbi";
 import { type SeedClient, verifySeedReceipt } from "../seed-client";
 import { approval, type Call, type Prepared } from "../seed/batches";
 import type { IndexQuote } from "../../../frontend/src/fusion/index/types";
 import { trackedValue } from "../../../frontend/src/fusion/live/stepFailure";
-import { strategyReview } from "../../../frontend/src/fusion/live/strategyReview";
+import { vaultReview } from "../../../frontend/src/fusion/live/vaultReview";
 import { demoPortfolio } from "../portfolio";
 import { asAddress, hashValue } from "../../../frontend/src/fusion/live/units";
 import type { Address } from "../../../frontend/src/fusion/live/types";
@@ -21,7 +21,7 @@ import type { Naming } from "../batch/naming";
 
 const token = new Interface([...INDEX_ERC20_ABI, "event Transfer(address indexed from,address indexed to,uint256 value)",
   "event Approval(address indexed owner,address indexed spender,uint256 value)"]);
-const vault = new Interface(STRATEGY_VAULT_ABI);
+const vault = new Interface(FEE_VAULT_ABI);
 const approvalReview = z.object({ spender: addressSchema });
 export function evidence(value: unknown) {
   const review: unknown = JSON.parse(JSON.stringify(value, (_, v) => typeof v === "bigint" ? String(v) : v));
@@ -82,8 +82,8 @@ export async function confirm(ctx: Runtime, key: string, write: boolean, batch?:
   if (op.state !== "confirmed") {
     if (!write) throw new Error(key + " has a canonical receipt. Resume with curated-add.");
     if (op.kind !== "approval") {
-      const { strategy } = z.object({ strategy: z.object({ kind: z.literal(op.kind), target: z.literal(op.to) }).passthrough() }).parse(op.review);
-      await verifySeedReceipt(client, receipt, { ...op, strategy }, batch);
+      const { terms } = z.object({ terms: z.object({ kind: z.literal(op.kind), target: z.literal(op.to) }).passthrough() }).parse(op.review);
+      await verifySeedReceipt(client, receipt, { ...op, terms }, batch);
     }
     run.operations[key] = { ...op, state: "confirmed", hash: receipt.hash,
       mined: { number: receipt.blockNumber, hash: receipt.blockHash } };
@@ -153,7 +153,7 @@ export async function prepareTrade(ctx: Runtime, key: string, q: IndexQuote): Pr
   const beforeUsdc: bigint = await usdc.balanceOf(account);
   const beforeShares: bigint = q.kind === "create" ? 0n : await shares.balanceOf(account);
   const amount = q.kind === "create" ? q.fees.gross : q.estimatedUsdc;
-  const review = { ...await launchReview(client, q), strategy: await trackedValue(strategyReview(q)), settlement: q.settlement,
+  const review = { ...await launchReview(client, q), terms: await trackedValue(vaultReview(q)), settlement: q.settlement,
     fingerprint: q.fingerprint };
   const terms: Terms = { kind: q.kind, account, to: q.to, data: q.data, vault: target, amount: String(amount),
     shares: String(q.shares), beforeUsdc: String(beforeUsdc), beforeShares: String(beforeShares), ...evidence(review) };
@@ -180,7 +180,7 @@ export async function processRecipe(ctx: Runtime, row: Recipe, picks: { address:
   const creation = done(run.operations[key]);
   assert(creation.kind === "create" && creation.account === creator && creation.to === factory);
   const address = asAddress(creation.vault);
-  const contract = new Contract(address, STRATEGY_VAULT_ABI, rpc);
+  const contract = new Contract(address, FEE_VAULT_ABI, rpc);
   assert.equal(await contract.creator(), creator);
   assert.equal(await contract.metadataURI(), metadataURI);
   const schedule = activity(row.id);

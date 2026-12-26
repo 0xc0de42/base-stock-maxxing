@@ -25,8 +25,6 @@ export const VERCEL_OIDC_AUDIENCE = "https://vercel.com/gil7788s-projects";
 export const BLOCK_EXPLORER_ORIGIN = "https://explorer.ethui.dev";
 
 // Local forks
-/** The disposable fork that runs the strategy contracts. */
-export const STRATEGY_RPC = "http://127.0.0.1:18546";
 
 // External services
 /** Clanker's public launch list. Callers add the query. */

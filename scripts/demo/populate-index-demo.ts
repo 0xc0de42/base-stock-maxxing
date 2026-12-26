@@ -58,22 +58,24 @@ export async function populateIndexDemo(
     : process.env.APP_ENV === "dev" && origin.origin === "http://frontend:3000" ? "http://127.0.0.1:8546" : rpcUrl.origin;
   if (manifest.chainId !== 31337 || config.localWalletRpc !== expectedWallet)
     throw new Error("Expected the configured local index fork.");
-  const indexed = manifest.executionVersion === 5 || manifest.executionVersion === 6;
-  const fees = manifest.executionVersion === 6 ? vaultFeeInput(VAULT_FEE_DEFAULTS, 6) : undefined;
+  if (manifest.executionVersion !== 2 && manifest.executionVersion !== 5)
+    throw new Error("Expected the plain vault or deposit preset.");
+  const indexed = manifest.executionVersion === 5;
+  const fees = indexed ? vaultFeeInput(VAULT_FEE_DEFAULTS) : undefined;
   if (fees?.kind === "error") throw new Error(fees.error);
   const purchase = indexed ? VAULT_FIRST_PURCHASE : { budgetUsdc: "10", slippagePercent: "3" };
-  const mixed = manifest.executionVersion === 6;
+  const mixed = indexed && manifest.routePolicyVersion === 1;
   const seed = options.workflow === "seed";
   const naming: Naming = options.batch?.naming ?? { kind: "fresh" };
-  if (options.batch && !seed) throw new Error("Release batches use the direct V6 population.");
+  if (options.batch && !seed) throw new Error("Release batches use the direct vault population.");
   const journalSymbol = (i: number) => {
     const named = namedSlot(naming, i, demoPortfolio(i, options.history));
     if (named.kind === "error") throw new Error("Invalid batch slot " + i);
     return named.value.form.symbol;
   };
-  if (seed && (!mixed || manifest.routePolicyVersion !== 1 || options.live !== 0))
-    throw new Error("Direct population requires historical V6 portfolios on the indexed fork.");
-  console.log(seed ? "Direct V6 contract population" : "End-to-end portfolio population");
+  if (seed && (!mixed || options.live !== 0))
+    throw new Error("Direct population requires historical vault portfolios on the indexed fork.");
+  console.log(seed ? "Direct vault contract population" : "End-to-end portfolio population");
   const children = new Map<string, Address>();
   function portfolio(index: number) {
     return indexed ? indexedSlot(index, options.history, mixed ? children : undefined)
@@ -248,10 +250,10 @@ export async function populateIndexDemo(
         count: options.history, width: options.readConcurrency, signal: lock.signal, images: artwork?.images ?? [], naming });
     }
     const usdc = new Contract(manifest.settlementToken, INDEX_ERC20_ABI, rpc);
-    // Stock pools can reprice when an approval mines. Prepare the V6 review at the
+    // Stock pools can reprice when an approval mines. Prepare the vault review at the
     // funded block, with the same spender and exact USDC cap as the demo purchase.
     async function fundReview(wallet: JsonRpcSigner, spender: string, cap: bigint) {
-      if (manifest.executionVersion !== 6) return;
+      if (!mixed) return;
       if (await usdc.allowance(wallet.address, spender) >= cap) return;
       const payment = new Contract(manifest.settlementToken, INDEX_ERC20_ABI, wallet);
       const transaction = await payment.approve(spender, cap);

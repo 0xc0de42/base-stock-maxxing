@@ -231,9 +231,8 @@ async function main() {
       const config = await response.json();
       const manifest = config.manifest;
       const supportedIndex = manifest?.issuanceModel === "deposit" || (
-        manifest?.issuanceModel === "clanker-vault" && (manifest.executionVersion === 5 ||
-          (manifest.executionVersion === 6 && manifest.chainId === 31337 &&
-            manifest.routePolicyVersion === 1 && manifest.preview && manifest.routeConfigHash))
+        manifest?.issuanceModel === "clanker-vault" && manifest.executionVersion === 5 && manifest.chainId === 31337 &&
+          manifest.routePolicyVersion === 1 && manifest.preview
       );
       if (
         !response.ok ||

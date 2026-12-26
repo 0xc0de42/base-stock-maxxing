@@ -3,16 +3,16 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync } from "node:fs";
 import { chromium, expect as baseExpect, type Page } from "@playwright/test";
 import { Contract, JsonRpcProvider, getAddress, id, isError } from "ethers";
-import { ALLOCATOR_ABI, INDEX_ERC20_ABI, STRATEGY_VAULT_ABI } from "../../packages/fusion-read/src/indexAbi.js";
-import { save } from "../../scripts/contracts/strategy-journal.mts";
+import { INDEX_ERC20_ABI, FEE_VAULT_ABI } from "../../packages/fusion-read/src/indexAbi.js";
+import { save } from "../helpers/preset-evidence.mts";
 import { addressValue, arrayValue, bigintValue, recordValue, stringValue } from "../helpers/assert-values.cts";
 import { endpoint, origin, presetFork, type PresetFork } from "../helpers/preset-fork.mts";
 import { reconnect } from "../helpers/static-recovery.mts";
-import { verifyExecution, verifySettlement } from "../helpers/v6-accounting.mts";
-import { cap } from "../helpers/v6-fork.mts";
-import { exclusive } from "../helpers/v6-journal.mts";
-import { breakdown, button, exact, reviewTrade, row } from "../helpers/v6-review.mts";
-import { wallet } from "../helpers/v6-wallet.mts";
+import { verifyExecution, verifySettlement } from "../helpers/preset-accounting.mts";
+import { cap } from "../helpers/preset-inputs.mts";
+import { exclusive } from "../helpers/preset-journal.mts";
+import { breakdown, button, exact, reviewTrade, row } from "../helpers/preset-review.mts";
+import { wallet } from "../helpers/preset-wallet.mts";
 
 const expect = baseExpect.configure({ timeout: 90_000 });
 const [mode = "review", view = "List", roles = "default", target] = process.argv.slice(2);
@@ -35,20 +35,19 @@ async function selectedVault(fork: PresetFork) {
     topics: factory.interface.encodeFilterTopics("PortfolioCreated", [seeder]) });
   const log = launches[mode === "nested" ? 2 : 0];
   const address = target ? addressValue(target) : addressValue(factory.interface.decodeEventLog("PortfolioCreated", log.data, log.topics).vault);
-  const vault = new Contract(address, STRATEGY_VAULT_ABI, rpc);
+  const vault = new Contract(address, FEE_VAULT_ABI, rpc);
   const symbol = stringValue(await vault.symbol());
   assert.equal(await factory.isVault(address), true);
   const creator = addressValue(await vault.creator());
   const nested = bigintValue(await vault.nestingDepth()) === 1n;
-  const allocator = new Contract(addressValue(await vault.allocator()), ALLOCATOR_ABI, rpc);
-  const weights = await Promise.all([0, 1, 2, 3, 4].map(async i => bigintValue(await allocator.weights(i))));
-  const [rate, sellRate] = arrayValue(await vault.fees()).map(bigintValue);
+  const [rate, sellRate, accumulation] = arrayValue(await vault.fees()).map(bigintValue);
+  const weights = [accumulation, 10_000n - accumulation];
   assert.equal(rate, sellRate);
   assert.notEqual(creator, identity.buyer);
   if (!target) {
     assert.equal(creator, seeder);
     assert.equal(nested, mode === "nested");
-    assert.deepEqual(weights, [7000n, 3000n, 0n, 0n, 0n]);
+    assert.deepEqual(weights, [7000n, 3000n]);
     assert.equal(rate, 2_000_000n);
     assert.equal(symbol, nested ? "D0003" : "D0001");
   }
@@ -211,7 +210,7 @@ async function run(roles: "default" | "acceptance") {
     return;
   }
   const { deployment, buyer: holder, creator } = fork.identity;
-  const vault = new Contract(address, STRATEGY_VAULT_ABI, rpc);
+  const vault = new Contract(address, FEE_VAULT_ABI, rpc);
   const creatorShares = bigintValue(await vault.balanceOf(creator));
   const legacy = !target && roles === "default";
   const scope = legacy ? (nested ? "nested" : "quick") : [address, holder, mode].join("-");

@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { existsSync, writeFileSync } from "node:fs";
 import { keccak256, toQuantity, type JsonRpcProvider } from "ethers";
 import { z } from "zod";
-import { address, hash, json, save } from "../../scripts/contracts/strategy-journal.mts";
+import { address, hash, json, save } from "./preset-evidence.mts";
 import { addressValue } from "./assert-values.cts";
-import { readJson, root, type BrowserFork, type Fork } from "./v6-fork.mts";
+import { readJson, type BrowserFork } from "./preset-inputs.mts";
 
 export const operations = ["parent-approval", "parent", "control-approval", "control", "buy-approval", "buy", "sell"] as const;
 export type Operation = typeof operations[number];
@@ -13,7 +13,7 @@ const intentSchema = z.object({
   before: z.object({ number: z.number().int().positive(), hash }),
 });
 type Intent = z.infer<typeof intentSchema>;
-export const launchesFile = root + "/launches.json";
+
 
 export function exclusive(file: string, value: unknown) {
   writeFileSync(file, json(value) + "\n", { flag: "wx", flush: true, mode: 0o600 });
@@ -89,7 +89,8 @@ export async function receiptOf(fork: BrowserFork, directory: string, operation:
   return { receipt, tx };
 }
 
-export async function inspectExisting(fork: Fork, directory: string) {
+export async function inspectExisting(fork: BrowserFork, directory: string) {
+  const launchesFile = directory + "/launches.json";
   const prior = operations.filter(operation => existsSync(directory + "/" + operation + "-intent.json"));
   if (!prior.length) {
     assert(!existsSync(launchesFile), "EXISTING_LAUNCHES");
@@ -106,7 +107,7 @@ export async function inspectExisting(fork: Fork, directory: string) {
       assert.equal(saved.receipt.hash, receipt.hash);
       assert.equal(saved.receipt.blockHash, receipt.blockHash);
     }
-    console.log("V6 read-only inspection", operation, receipt.blockNumber, receipt.hash);
+    console.log("vault read-only inspection", operation, receipt.blockNumber, receipt.hash);
     verified.set(operation, receipt.hash);
     if (operation === "parent" || operation === "control") {
       const { factory, identity } = fork;

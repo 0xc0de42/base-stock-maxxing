@@ -1,22 +1,23 @@
+import { origin } from "./preset-fork.mts";
 import assert from "node:assert/strict";
 import { expect as baseExpect, type Browser, type Page } from "@playwright/test";
 import { Interface, getAddress, keccak256 } from "ethers";
 import { validEntry } from "../../frontend/src/fusion/live/journal.js";
 import { hashValue } from "../../frontend/src/fusion/live/units.js";
-import { INDEX_ERC20_ABI, STRATEGY_FACTORY_ABI, STRATEGY_VAULT_ABI } from "../../packages/fusion-read/src/indexAbi.js";
-import { save } from "../../scripts/contracts/strategy-journal.mts";
+import { INDEX_ERC20_ABI, FEE_VAULT_FACTORY_ABI, FEE_VAULT_ABI } from "../../packages/fusion-read/src/indexAbi.js";
+import { save } from "./preset-evidence.mts";
 import { addressValue, arrayValue, bigintValue, recordValue, stringValue } from "./assert-values.cts";
 import { browserPage } from "./browser-runtime.cts";
 import { checkMetadata } from "./launch-pair.mts";
 import { transactionEnvelope } from "./wallet-request.cts";
-import { cap, origin, type BrowserFork } from "./v6-fork.mts";
-import { broadcast, receiptOf, type Operation } from "./v6-journal.mts";
-import { button, type Review, type Stage } from "./v6-review.mts";
+import { cap, type BrowserFork } from "./preset-inputs.mts";
+import { broadcast, receiptOf, type Operation } from "./preset-journal.mts";
+import { button, type Review, type Stage } from "./preset-review.mts";
 
 const expect = baseExpect.configure({ timeout: 90_000 });
 const erc20 = new Interface(INDEX_ERC20_ABI);
-const factory = new Interface(STRATEGY_FACTORY_ABI);
-const vault = new Interface(STRATEGY_VAULT_ABI);
+const factory = new Interface(FEE_VAULT_FACTORY_ABI);
+const vault = new Interface(FEE_VAULT_ABI);
 const reads = new Set(["eth_chainId", "eth_getBlockByNumber", "eth_getBlockByHash", "eth_getCode", "eth_getBalance",
   "eth_getTransactionCount", "eth_getTransactionReceipt", "eth_getTransactionByHash", "eth_blockNumber", "eth_call",
   "eth_getLogs", "eth_estimateGas", "eth_feeHistory", "eth_gasPrice", "eth_maxPriorityFeePerGas"]);
@@ -43,12 +44,11 @@ export async function entries(page: Page) {
 export function creation(data: string, review: Extract<Review, { name: string }>) {
   const decoded = factory.decodeFunctionData("createPortfolio", data);
   assert.equal(factory.encodeFunctionData("createPortfolio", decoded), data);
-  const [config, tuple] = decoded;
+  const [config] = decoded;
   assert.equal(config.name, review.name);
   assert.equal(config.symbol, review.symbol);
   assert.equal(config.maxQuote, cap);
   assert.deepEqual(Array.from(config.fees), [review.rate, review.rate, review.weights[0]]);
-  assert.deepEqual(Array.from(tuple), review.weights);
   assert.deepEqual(Array.from(config.assets), review.rows.map(item => item.token));
   assert.deepEqual(Array.from(config.amounts), review.rows.map(item => item.amount));
   const uri = stringValue(config.metadataURI);
@@ -56,7 +56,7 @@ export function creation(data: string, review: Extract<Review, { name: string }>
     const expected = JSON.stringify({ name: review.name, symbol: review.symbol, description: "" });
     assert.equal(uri, "data:application/json," + encodeURIComponent(expected));
   } else assert.equal(new URL(uri).origin, origin.origin);
-  return { uri, salt: stringValue(config.salt), deadline: bigintValue(config.deadline), weights: arrayValue(tuple).map(bigintValue) };
+  return { uri, salt: stringValue(config.salt), deadline: bigintValue(config.deadline) };
 }
 
 // Compare the browser's persisted review with the exact L4/detail numbers
@@ -70,20 +70,18 @@ async function checkIntent(page: Page, fork: BrowserFork, review: Review, target
   assert.equal(getAddress(entry.account), getAddress(tx.from));
   assert.equal(getAddress(entry.target), getAddress(tx.to));
   assert.equal(entry.value, 0n);
-  const { strategy } = entry;
-  assert(strategy);
-  assert.equal(getAddress(strategy.target), target);
-  assert.equal(strategy.kind, "name" in review ? "create" : review.kind === "buy" ? "deposit" : "redeem");
-  assert.equal(strategy.maxUsdc, review.kind === "sell" ? 0n : review.bound);
-  assert.equal((await fork.rpc.getBlock(strategy.quoteBlock.number))?.hash, strategy.quoteBlock.hash);
-  assert.equal(strategy.shares, review.shares);
-  assert.equal(strategy.gross, review.gross);
-  assert.equal(strategy.childTotal, review.childFee);
-  assert.deepEqual(strategy.weights, review.weights.map(Number));
-  assert.equal(strategy.assetsHash, hashValue([review.rows.map(r => r.token.toLowerCase()), review.rows.map(r => r.amount)]));
-  const { totalFee, protocol, creator, basket, avantis } = review.fee;
-  assert.equal(strategy.feesHash, hashValue({ gross: review.gross, total: totalFee, protocol, creator, accumulation: basket,
-    strategy: { weights: strategy.weights, avantis } }));
+  const { terms } = entry;
+  assert(terms);
+  assert.equal(getAddress(terms.target), target);
+  assert.equal(terms.kind, "name" in review ? "create" : review.kind === "buy" ? "deposit" : "redeem");
+  assert.equal(terms.maxUsdc, review.kind === "sell" ? 0n : review.bound);
+  assert.equal((await fork.rpc.getBlock(terms.quoteBlock.number))?.hash, terms.quoteBlock.hash);
+  assert.equal(terms.shares, review.shares);
+  assert.equal(terms.gross, review.gross);
+  assert.equal(terms.childTotal, review.childFee);
+  assert.equal(terms.assetsHash, hashValue([review.rows.map(r => r.token.toLowerCase()), review.rows.map(r => r.amount)]));
+  const { totalFee, protocol, creator, basket } = review.fee;
+  assert.equal(terms.feesHash, hashValue({ gross: review.gross, total: totalFee, protocol, creator, accumulation: basket }));
   return entry;
 }
 
@@ -159,7 +157,7 @@ export async function wallet(browser: Browser, fork: BrowserFork, directory: str
     } catch (error) {
       // Some read calls (e.g. gas estimation) can legitimately revert.
       if (recordValue(input).method === "eth_sendTransaction") failure ??= error;
-      throw new Error("V6 wallet request failed");
+      throw new Error("vault wallet request failed");
     }
   });
   await page.addInitScript(() => {
@@ -221,8 +219,8 @@ export async function wallet(browser: Browser, fork: BrowserFork, directory: str
       const intent = await validate(page, fork, review, target, tx, image);
       fingerprint ??= intent.review;
       assert.equal(intent.review, fingerprint);
-      const { block, dataHash, nonceHint, expiresAt, strategy } = intent;
-      save(directory + "/" + operation + "-wallet.json", { block, dataHash, nonceHint, expiresAt, strategy, fingerprint });
+      const { block, dataHash, nonceHint, expiresAt, terms } = intent;
+      save(directory + "/" + operation + "-wallet.json", { block, dataHash, nonceHint, expiresAt, terms, fingerprint });
       const hash = await broadcast(fork, directory, operation, { ...tx, from: account, to: getAddress(tx.to) }, intent);
       if (operation === "buy" && options.reloadDuringBuy) {
         // Lose the wallet response after broadcast. Recovery must find the original call by nonce.

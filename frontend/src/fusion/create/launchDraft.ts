@@ -16,15 +16,14 @@ export interface LaunchDraft {
 
 export function persistLaunchDraft(key: string, draft: LaunchDraft): "saved" | "session" {
   if (saveJson(key, draft)) return "saved";
-  // A local image can be the only source for the identity URI and launch
-  // salt. For V6, only cached labels can be dropped without changing intent.
-  const strategy = key.endsWith(":vault-v6");
-  const compact = strategy
+  // A vault draft must retain the image that contributes to its launch identity.
+  const vault = key.endsWith(":vault-v5");
+  const compact = vault
     ? { ...draft, selectedAssets: undefined }
     : { ...draft, form: { ...draft.form, imagePreview: "" } };
   if (saveJson(key, compact)) return "saved";
   // Avoid restoring a previous revision of this draft as the signed one.
-  if (strategy && draft.form.draftId && readLaunchDraft(key)?.form.draftId === draft.form.draftId) removeSaved(key);
+  if (vault && draft.form.draftId && readLaunchDraft(key)?.form.draftId === draft.form.draftId) removeSaved(key);
   return "session";
 }
 
@@ -111,11 +110,11 @@ export function restoreLaunchDraft(value: unknown, executionVersion?: number): S
   // incompatible or malformed selection unassigned until the user reviews it.
   const savedVersion = value.executionVersion === undefined ? 5 : value.executionVersion;
   const targetVersion = executionVersion ?? 5;
-  if (executionVersion === 5 || executionVersion === 6 || value.form.feeMix !== undefined || savedVersion === 6) {
+  if (executionVersion === 5 || value.form.feeMix !== undefined || savedVersion !== 5) {
     const mix = savedVersion === targetVersion ? parseFeeMix(value.form.feeMix, targetVersion) : null;
     form.feeMix = mix?.kind === "ok" ? mix.value : [];
   }
-  if (targetVersion === 6) {
+  if (executionVersion === 5) {
     form.buyTax ??= "";
     form.sellTax ??= "";
   }

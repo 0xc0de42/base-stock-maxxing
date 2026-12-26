@@ -2,7 +2,7 @@ import { readDeploymentFiles, type DeploymentFileError } from "../../../packages
 import {
   parseIndexDeployment,
   type IndexDeployment,
-  type StrategyDeployment,
+  type IndexedVaultDeployment,
 } from "../../../packages/fusion-read/src/indexDeployment";
 import { parseBasePin, type BasePin } from "../../../packages/fusion-read/src/baseFork";
 import { z } from "zod";
@@ -15,8 +15,8 @@ import { tryDecode } from "../decode";
 const nonzero = addressSchema.refine((value) => value !== ZeroAddress).transform((value) => value as `0x${string}`);
 
 // Preserve the Anvil identity for server-side checks without exposing fixture metadata in /api/config.
-export type DepositDeployment =
-  Exclude<IndexDeployment, StrategyDeployment> | (StrategyDeployment & { instance?: string });
+export type ForkedVaultDeployment = IndexedVaultDeployment & { instance?: string };
+export type DepositDeployment = Exclude<IndexDeployment, IndexedVaultDeployment> | ForkedVaultDeployment;
 // Use the same version discrimination, route bindings and history checks as /api/config.
 export const depositDeploymentSchema = (forkPin: BasePin) =>
   z
@@ -31,30 +31,30 @@ export const depositDeploymentSchema = (forkPin: BasePin) =>
         return z.NEVER;
       }
       const parsed = decoded.value;
-      if (parsed.executionVersion === 6) {
-        if (value.fork !== undefined) {
-          const pin = parseBasePin(value.fork);
-          if (
-            pin.kind === "error" ||
-            pin.value.blockNumber !== forkPin.blockNumber ||
-            pin.value.blockHash !== forkPin.blockHash
-          ) {
-            ctx.addIssue({ code: "custom", message: "Strategy fork pin mismatch." });
-            return z.NEVER;
-          }
-        }
-        if (value.instance === undefined) return parsed;
-        const instance = hashSchema.safeParse(value.instance);
-        if (!instance.success || instance.data === ZeroHash) {
-          ctx.addIssue({ code: "custom", message: "Invalid strategy fork identity." });
+      if (parsed.executionVersion === 2) {
+        // V2 catalog consumers retain the original address spelling and read routes from the vault.
+        const { assets: _assets, ...legacy } = parsed;
+        return { ...legacy, settlementToken: value.settlementToken, contracts: value.contracts };
+      }
+      if (parsed.routePolicyVersion !== 1) return parsed;
+      if (value.fork !== undefined) {
+        const pin = parseBasePin(value.fork);
+        if (
+          pin.kind === "error" ||
+          pin.value.blockNumber !== forkPin.blockNumber ||
+          pin.value.blockHash !== forkPin.blockHash
+        ) {
+          ctx.addIssue({ code: "custom", message: "Deployment fork pin mismatch." });
           return z.NEVER;
         }
-        return { ...parsed, instance: instance.data.toLowerCase() };
       }
-      if (parsed.executionVersion === 5) return parsed;
-      // V2 catalog consumers retain the original address spelling and read routes from the vault.
-      const { assets: _assets, ...legacy } = parsed;
-      return { ...legacy, settlementToken: value.settlementToken, contracts: value.contracts };
+      if (value.instance === undefined) return parsed;
+      const instance = hashSchema.safeParse(value.instance);
+      if (!instance.success || instance.data === ZeroHash) {
+        ctx.addIssue({ code: "custom", message: "Invalid deployment fork identity." });
+        return z.NEVER;
+      }
+      return { ...parsed, instance: instance.data.toLowerCase() };
     });
 export type DeploymentError = { code: DeploymentFileError["code"] | "DEPLOYMENT_UNSUPPORTED" };
 export function decodeDepositDeployment(input: unknown, pin: BasePin): Result<DepositDeployment, DeploymentError> {

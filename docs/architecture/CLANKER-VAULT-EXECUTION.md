@@ -44,8 +44,10 @@ receipt-derived position IDs. This trust model is limited to the local demo.
 A ready route establishes registration. The actual basket still needs a
 funded simulation. `LocalVaultPreview` uses one discarded `eth_call` to
 create the basket, deposit from another address and sell those shares back
-to USDC. The local factory enforces a 5 USDC launch cap. Future liquidity
-can change after review.
+to USDC. It refuses a basket when any asset, also inside a nested basket,
+rounds to zero in that sale. Its account needs a USDC balance and allowance
+of two launch caps. The local factory enforces a 5 USDC launch cap. Future
+liquidity can change after review.
 
 ## Local Base markets
 

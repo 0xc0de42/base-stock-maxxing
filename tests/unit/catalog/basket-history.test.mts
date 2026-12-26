@@ -3,14 +3,20 @@ import test from "node:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Interface, toBeHex } from "ethers";
-import { assetRowSchema, type BasketHistory } from "@fusion/catalog-contracts";
+import { setTimeout } from "node:timers/promises";
+import { Interface, toBeHex, type Filter } from "ethers";
+import { assetRowSchema, nestedCatalogResponseSchema, some, type AssetRow, type BasketHistory } from "@fusion/catalog-contracts";
 import { accountTrades, type TradeLog } from "../../../backend/src/assets/basketTrades.ts";
-import { collectHistory } from "../../../backend/src/assets/basketHistory.ts";
-import { projectFusion, type FusionCollection } from "../../../backend/src/assets/fusion.ts";
+import { collectHistory, projectBasketHistory } from "../../../backend/src/assets/basketHistory.ts";
+import { createConfiguredCollection } from "../../../backend/src/assets/configured.ts";
+import { createFusionReader, projectFusion, type FusionCollection } from "../../../backend/src/assets/fusion.ts";
+import { createNestedCatalogService } from "../../../backend/src/assets/nestedCatalog.ts";
 import { integer, valueVault } from "../../../backend/src/assets/spotBacking.ts";
 import { INDEX_FACTORY_ABI, INDEX_VAULT_ABI } from "../../../packages/fusion-read/src/indexAbi.ts";
+import { backendSettings, basePin } from "../../helpers/backend-settings.mts";
 import { recordedLog, silentLogger } from "../../helpers/log.mts";
+import { serveFork } from "./fixtures/fork.mts";
+import { vaultFixture } from "./fixtures/vault.mts";
 
 const abi = new Interface([...INDEX_FACTORY_ABI,...INDEX_VAULT_ABI,
   "event CashReinvested(address indexed operator,uint256 proportionalShares,uint256 spentQuote,uint256[] amounts)"]);
@@ -159,6 +165,68 @@ test("a history database or source that fails leaves the collection as it was an
     assert.ok(error && typeof error === "object" && "message" in error);
     return [level, event, error.message];
   }), [["warn", "catalog.history.failed", "file is not a database"], ["warn", "catalog.history.failed", "connection lost"]]);
+});
+
+const volumes = (rows: AssetRow[]) => new Map(rows.map(({ identity, extension }) => {
+  assert(extension.kind === "fusion");
+  return [identity.address, extension.history?.volume24h];
+}));
+const launchVolume = some({ directUsdc: "1.0", nestedUsdc: "0.0", internalUsdc: "0.0" });
+
+test(`V5 markets page and registry report the active deployment's volume, while an earlier factory keeps no history`, async t => {
+  const { manifest, provider, child, parent, oldFactory, oldShare } = vaultFixture();
+  const dir = mkdtempSync(join(tmpdir(), "basket-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, "deployment.json");
+  writeFileSync(file, JSON.stringify(manifest));
+  const config = backendSettings({ RPC_URL: await serveFork(t, provider), FUSION_DEPLOYMENT_FILE: file,
+    FUSION_HISTORY_FILE: join(dir, "history.sqlite") });
+  const factory = manifest.contracts.factory;
+  const all = new Map([child, parent, oldShare].map(address => [address, launchVolume]));
+
+  const { logger, lines } = recordedLog();
+  const page = await createNestedCatalogService(config, basePin, logger)({ kind: "markets", factory, draftKey: "fixture",
+    selected: [], search: "", composition: "all", offset: 0, limit: 10 });
+  assert.equal(page.status, 200, JSON.stringify(lines));
+  const markets = nestedCatalogResponseSchema.parse(page.body);
+  assert.equal(markets.platformVolume24hUsdc, "3.0");
+  assert.deepEqual(volumes(markets.rows), all);
+
+  // The registry answers first and values its baskets in the background, so read again once its cache has expired.
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  async function valued(deploymentId: string) {
+    const read = createConfiguredCollection(config, basePin, silentLogger);
+    for (let i = 0; i < 40; i++) {
+      const result = await read({ scope: { chainId: 8453, deploymentId }, sources: ["fusion"] });
+      assert(result.kind === "ok");
+      const { rows } = result.value;
+      if (rows.every(row => row.extension.kind === "fusion" && row.extension.backing.status === "available")) return volumes(rows);
+      await setTimeout(25);
+      t.mock.timers.tick(6000);
+    }
+    assert.fail("The registry never valued its baskets");
+  }
+  assert.deepEqual(await valued(factory.toLowerCase()), all);
+  assert.deepEqual(await valued(oldFactory), new Map([[oldShare, undefined]]));
+});
+
+test("a fork that isn't the deployment's own, or that is replaced during the scan, adds no history", async t => {
+  const { manifest, provider, state } = vaultFixture();
+  const dir = mkdtempSync(join(tmpdir(), "basket-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const read = await createFusionReader(manifest, provider, { pin: basePin, logger: silentLogger })(undefined, "metrics");
+  assert(read.kind === "ok");
+  const project = (instance: string, file: string) => projectBasketHistory(read.value, { ...manifest, instance }, provider,
+    { file: join(dir, file), logger: silentLogger });
+  const own = state.instance, other = toBeHex(601, 32);
+  assert.equal((await project(own, "own.sqlite")).platformVolume24hUsdc, "3.0");
+  assert.equal(await project(other, "other.sqlite"), read.value);
+  const getLogs = provider.getLogs.bind(provider);
+  t.mock.method(provider, "getLogs", (filter: Filter) => {
+    state.instance = other;
+    return getLogs(filter);
+  });
+  assert.equal(await project(own, "replaced.sqlite"), read.value);
 });
 
 test("restoring a fork with a clock behind its canonical event blocks cannot produce a quiet window",()=>{

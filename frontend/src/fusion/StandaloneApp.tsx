@@ -9,7 +9,7 @@ import { QuickBuyAlerts, useListQuickBuy } from "./live/QuickBuyAlerts";
 import { useWallet } from "./live/wallet";
 import type { WalletAnswer } from "./live/walletFailure";
 import { errorMessage } from "./live/units";
-import { IndexClient } from "./index/client";
+import { IndexClient, earlierVaultClient } from "./index/client";
 import { indexDeploymentHost } from "./index/deployments";
 import type { FusionRuntime } from "./ports";
 import { loadAppConfiguration, type AppConfiguration } from "./shell/appConfiguration";
@@ -114,8 +114,8 @@ function ConfiguredApp({ manifest, localWalletRpc }: AppConfiguration) {
   const previousVaultClients = useMemo(
     () =>
       provider
-        ? (manifest.executionVersion !== 2 ? (manifest.previousVaultDeployments ?? []) : []).map(
-            (deployment) => new IndexClient(deployment, provider),
+        ? (manifest.executionVersion !== 2 ? (manifest.previousVaultDeployments ?? []) : []).map((deployment) =>
+            earlierVaultClient(deployment, provider),
           )
         : [],
     [manifest, provider],

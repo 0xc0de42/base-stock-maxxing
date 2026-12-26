@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { formatUnits } from "ethers";
 import { ASSET_DESTINATIONS, assetDestinationQuery, type AssetLoadRequestV2 } from "@fusion/catalog-contracts";
 import { createAssetClient } from "../../../frontend/src/fusion/assets/client.ts";
 import { checkIndexBasketEligibility } from "../../../frontend/src/fusion/index/basketEligibility.ts";
-import { strategyCreationMatches } from "../../../frontend/src/fusion/index/client.ts";
+import { creationMatches } from "../../../frontend/src/fusion/index/client.ts";
 import { runIndexQuickBuy } from "../../../frontend/src/fusion/index/quickBuy.ts";
-import { strategyFeesComplete } from "../../../frontend/src/fusion/index/vaultFees.ts";
+import { feesComplete } from "../../../frontend/src/fusion/index/vaultFees.ts";
 import { createPreviewFetch } from "../../../frontend/src/fusion/preview/network.ts";
 import { createPreview } from "../../../frontend/src/fusion/preview/runtime.ts";
 
@@ -27,7 +28,7 @@ const previewSigner = async (wallet: ReturnType<typeof createPreview>["wallet"])
   const signer = await wallet.signer();
   return signer.kind === "ok" ? signer.value : assert.fail(signer.error.message);
 };
-const fees = { depositPercent: "2", withdrawalPercent: "2", accumulationPercent: "70", weights: [7_000, 3_000, 0, 0, 0] as const };
+const fees = { depositPercent: "2", withdrawalPercent: "2", accumulationPercent: "70" };
 const launch = { name: "My mix", symbol: "MIX", description: "", metadataURI: "data:application/json,%7B%7D", budgetUsdc: "5", slippagePercent: "1", draftId: "draft", fees };
 
 test("every launch tab and Discover start with sample rows, and scrolling reaches the last one", async () => {
@@ -59,7 +60,8 @@ test("a launch spends the reviewed amount, joins every list first and can be bou
   for (const { address } of picks)
     assert.equal((await checkIndexBasketEligibility({ client, block: market.block, token: address, count: 2, signal: new AbortController().signal })).status, "available");
   const quote = await client.prepareCreate(account, { ...launch, picks });
-  assert.ok(strategyCreationMatches(quote, fees));
+  assert.equal(client.manifest.executionVersion, 5);
+  assert.ok(creationMatches(quote, fees));
   assert.ok(quote.nestedFees && quote.nestedFees.childTotal > 0n);
   const evidence = await client.executeLaunch(quote, signer, () => {}, () => true);
   assert.equal(before - market.usdc, quote.fees?.gross);
@@ -69,13 +71,15 @@ test("a launch spends the reviewed amount, joins every list first and can be bou
     assert.equal(listed.kind === "query" && listed.snapshot.pages[0]?.rows[0]?.metadata.symbol, "MIX", name);
   }
   const buy = await client.prepareDeposit(account, evidence.share, "1000", "1");
-  assert.ok(strategyFeesComplete(buy.fees) && buy.estimatedUsdc <= buy.maxUsdc);
+  assert.ok(feesComplete(buy.fees) && buy.estimatedUsdc <= buy.maxUsdc);
   await client.execute({ q: buy, signer });
   const held = market.shares(evidence.share);
   assert.equal(held, quote.shares + buy.shares);
-  const sell = await client.prepareRedeem({ account, address: evidence.share, sharesText: (Number(held / 10n ** 12n) / 1e6).toFixed(6), slippage: "1" });
+  const sell = await client.prepareRedeem({ account, address: evidence.share, sharesText: formatUnits(held, 18), slippage: "1" });
+  assert.equal(sell.fees?.accumulation, 0n);
   const funds = market.usdc;
   await client.execute({ q: sell, signer });
+  assert.equal(market.shares(evidence.share), 0n);
   assert.equal(market.usdc - funds, sell.estimatedUsdc);
   assert.ok(market.usdc < before, "fees make a round trip cost money");
 });

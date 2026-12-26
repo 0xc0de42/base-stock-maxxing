@@ -1,15 +1,14 @@
+import { hashValue } from "../live/units";
 import { err, ok, type Result, type NestedSimulation } from "@fusion/catalog-contracts";
 import { ANVIL_CHAIN_ID } from "../../config/constants";
-import { previewStrategyFees } from "../live/strategyReview";
 import type { Address, BlockRef } from "../live/types";
-import { nestedVaultFees, vaultGross, type VaultFeePolicy } from "./feePolicy";
+import { nestedVaultFees, vaultFeeQuote, vaultGross, type VaultFeePolicy } from "./feePolicy";
 import { checkEnvelope, checkInvocation, type OrderedCall } from "./orderedQuote";
 import { simulationReasons } from "./requestSimulation";
-import { checkStrategyLiquidity } from "./strategyLiquidity";
+import { checkVaultLiquidity } from "./vaultLiquidity";
 import type { ChildSettlement, IndexFeeQuote, IndexMarket, IndexQuote } from "./types";
 
 import type { QuoteContext } from "./quoteContext";
-import { acceptedInput } from "./quoteTerms";
 interface Backing {
   address: Address;
   shares: bigint;
@@ -19,7 +18,7 @@ interface Backing {
   config: VaultFeePolicy;
 }
 export type BackingFailure = {
-  code: "INCOMPLETE" | "SHARED_LIQUIDITY" | "DEPOSIT_TOO_SMALL";
+  code: "INCOMPLETE" | "SHARED_LIQUIDITY" | "DEPOSIT_TOO_SMALL" | "FEE_MISMATCH";
   message: string;
   simulationCode?: keyof typeof simulationReasons;
 };
@@ -61,33 +60,25 @@ async function allocation({
   block: BlockRef;
   deposit: boolean;
   gross: bigint;
-}): Promise<IndexFeeQuote> {
+}): Promise<Result<IndexFeeQuote, BackingFailure>> {
   const { address, shares, config, supply } = position,
     v = ctx.vault(address),
     at = { blockTag: block.number };
-  if (ctx.client.manifest.executionVersion === 6)
-    return acceptedInput(
-      await previewStrategyFees({
-        provider: ctx.client.provider,
-        manifest: ctx.client.manifest,
-        address,
-        vault: v,
-        blockNumber: block.number,
-        gross,
-        deposit,
-        shares,
-        finalExit: !deposit && shares === supply,
-        config,
-      }),
-    );
   const fee = deposit ? await v.previewFee(gross, true, at) : await v.previewExitFee(gross, shares, at);
-  return {
+  const quoted: IndexFeeQuote = {
     gross,
     total: fee.totalFee,
     protocol: fee.protocolFee,
     creator: fee.creatorFee,
     accumulation: fee.accumulationFee,
   };
+  if (!ctx.indexed) return ok(quoted);
+  // The last exit leaves no basket to add to, so its part goes to the creator.
+  const accumulationBps = !deposit && shares === supply ? 0n : config.accumulationBps;
+  const expected = vaultFeeQuote(gross, deposit ? config.depositRate : config.withdrawalRate, accumulationBps);
+  if (hashValue(quoted) !== hashValue(expected))
+    return err({ code: "FEE_MISMATCH", message: "The vault's fee preview differs from its fee settings." });
+  return ok(quoted);
 }
 
 export async function quoteChildren({
@@ -109,8 +100,8 @@ export async function quoteChildren({
   let proof: NestedSimulation | undefined;
   // Discover shared pools before requesting even one independent cost.
   const check = async (): Promise<Result<void, BackingFailure>> => {
-    if (proof || ctx.client.manifest.executionVersion !== 6) return ok(undefined);
-    const checked = checkStrategyLiquidity(
+    if (proof || !ctx.indexed) return ok(undefined);
+    const checked = checkVaultLiquidity(
       rows,
       positions.flatMap((p) => p.rows),
       kind,
@@ -151,7 +142,9 @@ export async function quoteChildren({
     const gross = invocation
       ? BigInt(invocation.gross)
       : await independentGross({ ctx, position, block, deposit, childPrincipal: 0n });
-    const fees = await allocation({ ctx, position, block, deposit, gross });
+    const allocationResult = await allocation({ ctx, position, block, deposit, gross });
+    if (allocationResult.kind === "error") return allocationResult;
+    const fees = allocationResult.value;
     if (!deposit && gross <= fees.total) return invalidProof();
     if (
       invocation &&
@@ -230,7 +223,9 @@ export async function quoteBacking({
   const gross = ordered
     ? BigInt(ordered.parent.gross)
     : await independentGross({ ctx, position, block, deposit, childPrincipal });
-  const fees = await allocation({ ctx, position, block, deposit, gross });
+  const allocationResult = await allocation({ ctx, position, block, deposit, gross });
+  if (allocationResult.kind === "error") return allocationResult;
+  const fees = allocationResult.value;
   if (
     ordered &&
     checkInvocation({
@@ -246,7 +241,7 @@ export async function quoteBacking({
     }).kind === "error"
   )
     return invalidProof();
-  const settlement = ctx.client.manifest.executionVersion === 6 ? { cash, children, ordered } : undefined;
+  const settlement = ctx.indexed ? { cash, children, ordered } : undefined;
   const nested = nestedVaultFees(fees, childTotal, deposit);
   return ok({ rows, fees, settlement, nestedFees: nested.kind === "some" ? nested.value : undefined });
 }

@@ -1,21 +1,20 @@
 import { Interface, TransactionReceipt, ZeroHash } from "ethers";
 import { BASE_USDC } from "../../../../packages/fusion-read/src/routeQuotes";
 import { demoAddr } from "../demo";
-import { INDEX_VAULT_ABI, STRATEGY_FACTORY_ABI } from "../index/abi";
+import { INDEX_VAULT_ABI, FEE_VAULT_FACTORY_ABI } from "../index/abi";
 import { acceptedInput, IndexClient, normalizePicks, parseSlippage, quoteFingerprint } from "../index/client";
-import { nestedVaultFees, strategyFeeQuote, vaultFeeConfig, vaultPrincipal } from "../index/feePolicy";
+import { nestedVaultFees, vaultFeeQuote, vaultFeeConfig, vaultPrincipal } from "../index/feePolicy";
 import { isForkMetadataUri } from "../index/identity";
 import type { IndexCreateInput, IndexDeployment, IndexMarket, IndexQuote, IndexRoute } from "../index/types";
 import { activityKey, activityScope, upsertActivity } from "../live/activity";
 import { publishLaunchEvidence, type LaunchEvidence } from "../live/launchReceipt";
 import type { QuickBuyProgress } from "../live/types";
-import { validWeights } from "../live/strategyReview";
 import type { Address, BlockRef, TokenMeta } from "../live/types";
 import type { SpotRatio } from "../live/valuation";
 import { asAddress, hashValue, parseTokenAmount } from "../live/units";
 import { WAD, type PreviewMarket, type PreviewVault } from "./market";
 import { metadataImage } from "./network";
-import { PreviewProvider, previewRouteHash } from "./provider";
+import { PreviewProvider } from "./provider";
 
 const BPS = 10_000n;
 const QUOTE_SECONDS = 300;
@@ -23,7 +22,7 @@ const QUOTE_SECONDS = 300;
 const STEP_MS = 500;
 const NO_HOOK = "0x0000000000000000000000000000000000000000";
 const vaultInterface = new Interface(INDEX_VAULT_ABI),
-  factoryInterface = new Interface(STRATEGY_FACTORY_ABI);
+  factoryInterface = new Interface(FEE_VAULT_FACTORY_ABI);
 const inlineMetadata = "data:application/json,";
 
 const contract = (n: number) => asAddress(demoAddr(0xf0510 + n));
@@ -31,12 +30,11 @@ const PREVIEW_MANIFEST: IndexDeployment = {
   schemaVersion: 1,
   chainId: 31337,
   issuanceModel: "clanker-vault",
-  executionVersion: 6,
+  executionVersion: 5,
   routePolicyVersion: 1,
   deploymentBlock: 1,
   settlementToken: asAddress(BASE_USDC),
   preview: contract(3),
-  routeConfigHash: previewRouteHash,
   contracts: { factory: contract(0), implementation: contract(1), executor: contract(2) },
 };
 
@@ -117,10 +115,7 @@ export class PreviewIndexClient extends IndexClient {
     const picks = await acceptedInput(normalizePicks(input.picks)),
       budget = await acceptedInput(parseTokenAmount(input.budgetUsdc, 6)),
       slippage = await acceptedInput(parseSlippage(input.slippagePercent));
-    const fees = await acceptedInput(vaultFeeConfig(input.fees)),
-      weights = input.fees?.weights;
-    if (!validWeights(weights) || BigInt(weights[0]) !== fees.accumulationBps)
-      throw new Error("The reviewed fee weights do not match this deployment.");
+    const fees = await acceptedInput(vaultFeeConfig(input.fees));
     const gross = (budget * BPS) / (BPS + slippage),
       principal = vaultPrincipal(gross, fees.depositRate);
     const rows = await Promise.all(
@@ -135,16 +130,7 @@ export class PreviewIndexClient extends IndexClient {
     );
     const deadline = this.deadline();
     const scope = await acceptedInput(await activityScope(this, account));
-    const intentId = hashValue([
-      scope,
-      input.draftId,
-      name,
-      symbol,
-      metadataURI,
-      picks,
-      weights,
-      this.world.block.number,
-    ]);
+    const intentId = hashValue([scope, input.draftId, name, symbol, metadataURI, picks, fees, this.world.block.number]);
     const config = {
       name,
       symbol,
@@ -165,14 +151,14 @@ export class PreviewIndexClient extends IndexClient {
         slippageBps: slippage,
         to: factory,
         spender: factory,
-        data: factoryInterface.encodeFunctionData("createPortfolio", [config, weights]),
+        data: factoryInterface.encodeFunctionData("createPortfolio", [config]),
         maxUsdc: budget,
         estimatedUsdc: principal,
         shares: principal * 10n ** 12n,
         rows,
         predictedVault: this.world.nextVaultAddress(intentId),
       },
-      strategyFeeQuote(gross, fees.depositRate, weights),
+      vaultFeeQuote(gross, fees.depositRate, fees.accumulationBps),
       true,
     );
   }
@@ -207,7 +193,7 @@ export class PreviewIndexClient extends IndexClient {
         shares,
         rows: await this.portion(vault, shares),
       },
-      strategyFeeQuote(gross, vault.depositRate, vault.weights),
+      vaultFeeQuote(gross, vault.depositRate, vault.accumulationBps),
       true,
     );
   }
@@ -225,7 +211,7 @@ export class PreviewIndexClient extends IndexClient {
       (vault.holdings.reduce((sum, { asset, amount }) => sum + this.world.proceeds(asset, amount), vault.cash) *
         shares) /
       vault.supply;
-    const fees = strategyFeeQuote(gross, vault.withdrawalRate, vault.weights, shares === vault.supply),
+    const fees = vaultFeeQuote(gross, vault.withdrawalRate, shares === vault.supply ? 0n : vault.accumulationBps),
       estimatedUsdc = gross - fees.total;
     const minimum = (estimatedUsdc * (BPS - slippage)) / BPS;
     if (minimum <= 0n) throw new Error("Redemption is too small for a USDC quote.");
@@ -368,8 +354,7 @@ export class PreviewIndexClient extends IndexClient {
     observe({ kind: "approval", stage: "success", hash, transactionStatus: "confirmed" });
   }
   private launch(q: IndexQuote): string {
-    if (q.kind !== "create" || !q.predictedVault || !q.fees?.strategy)
-      throw new Error("Expected an index launch quote.");
+    if (q.kind !== "create" || !q.predictedVault || !q.fees) throw new Error("Expected an index launch quote.");
     const [config] = factoryInterface.decodeFunctionData("createPortfolio", q.data);
     const metadataURI: string = config.metadataURI;
     return this.world.create(
@@ -389,7 +374,7 @@ export class PreviewIndexClient extends IndexClient {
         holdings: q.rows.map((row) => ({ asset: row.token.address, amount: row.amount })),
         depositRate: config.fees.depositRate,
         withdrawalRate: config.fees.withdrawalRate,
-        weights: q.fees.strategy.weights,
+        accumulationBps: config.fees.accumulationBps,
       },
       q.fees.gross,
     );

@@ -1,3 +1,4 @@
+import type { IndexedVaultDeployment } from "../../../../packages/fusion-read/src/indexDeployment";
 import type { Contract, Interface, TransactionRequest } from "ethers";
 import type { readVaultRoute } from "../../../../packages/fusion-read/src/vaultRoutes";
 import type { Address, BlockRef } from "../live/types";
@@ -21,6 +22,7 @@ export interface QuoteContext {
     | "ratio"
     | "checkQuote"
   >;
+  readonly indexed: IndexedVaultDeployment | undefined;
   readonly feeEnabled: boolean;
   readonly creationInterface: Interface;
   readonly creationPricing: "round-trip" | "funded";

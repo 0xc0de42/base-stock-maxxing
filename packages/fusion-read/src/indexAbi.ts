@@ -31,6 +31,8 @@ const FEE_BREAKDOWN = "(uint256 totalFee,uint256 protocolFee,uint256 creatorFee,
 const factoryReads = INDEX_FACTORY_ABI.filter(entry => !entry.includes("function createPortfolio("));
 export const FEE_VAULT_FACTORY_ABI = [
   ...factoryReads,
+  "function MAX_LAUNCH_USDC() view returns(uint256)",
+  "function protocolRecipient() view returns(address)",
   `function createPortfolio(${VAULT_CREATION}) returns(address vault)`,
 ];
 export const FEE_VAULT_ABI = [
@@ -39,41 +41,10 @@ export const FEE_VAULT_ABI = [
   "function previewCash(uint256 shares,bool isDeposit) view returns(uint256)",
   "function cashBalance() view returns(uint256)",
   "function feeEscrow() view returns(address)",
+  "function protocolRecipient() view returns(address)",
   `function previewFee(uint256 gross,bool isDeposit) view returns(${FEE_BREAKDOWN})`,
   `function previewExitFee(uint256 gross,uint256 shares) view returns(${FEE_BREAKDOWN})`,
   "function executionLegCount() view returns(uint256)",
   "function nestingDepth() view returns(uint256)",
   "event FeeCharged(address indexed holder,bool indexed isDeposit,uint256 gross,uint256 totalFee,uint256 protocolFee,uint256 creatorFee,uint256 accumulationFee)",
-];
-
-export const STRATEGY_ROUTES = "(address operator,address guardian,address avUSDC,address[3] reservedAddresses,uint256[3] thresholds,uint256[3] maxAmounts,uint256[2] reservedFees)";
-export const STRATEGY_FACTORY_ABI = [
-  ...factoryReads,
-  "function MAX_LAUNCH_USDC() view returns(uint256)",
-  "function protocolRecipient() view returns(address)",
-  `function routeConfig() view returns(${STRATEGY_ROUTES})`,
-  `function createPortfolio(${VAULT_CREATION} c,uint16[5] weights) returns(address vault)`,
-];
-export const STRATEGY_VAULT_ABI = [
-  ...FEE_VAULT_ABI,
-  "function allocator() view returns(address)",
-  "function protocolRecipient() view returns(address)",
-  `function previewAllocation(uint256 gross,bool isDeposit,uint256 shares) view returns(${FEE_BREAKDOWN} fee,uint256[3] strategies)`,
-  "event FeeAllocated(address indexed holder,bool indexed isDeposit,uint256 gross,uint256 totalFee,uint256 protocol,uint256 basket,uint256 creatorFee,uint256 avantis,uint256 reserved1,uint256 reserved2)",
-];
-export const ALLOCATOR_ABI = [
-  "function vault() view returns(address)",
-  "function settlement() view returns(address)",
-  "function routeConfigHash() view returns(bytes32)",
-  "function weights(uint256) view returns(uint16)",
-  "function operator() view returns(address)",
-  "function guardian() view returns(address)",
-  "function avantis() view returns(address)",
-  "function idle(uint256) view returns(uint256)",
-  "function paused(uint256) view returns(bool)",
-  "function threshold(uint256) view returns(uint256)",
-  "function maxAmount(uint256) view returns(uint256)",
-  "function partition(uint256 pool) view returns(uint256 creator,uint256[3] strategies)",
-  "event Configured(address indexed vault,bytes32 indexed routeConfigHash,address settlement,uint16[5] weights,address avantis,address reserved)",
-  "event RoutePaused(uint8 indexed route,bool paused)",
 ];

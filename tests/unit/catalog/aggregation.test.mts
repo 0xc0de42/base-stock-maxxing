@@ -11,10 +11,10 @@ import { projectFusion, sumBacking } from "../../../backend/src/assets/fusion.ts
 import { decodeDepositDeployment } from "../../../backend/src/assets/deployment.ts";
 import { approvedVaultClankerAssets } from "../../../backend/src/assets/approvedVaultAssets.ts";
 import { pinnedBlock } from "../../../backend/src/assets/indexedFork.ts";
-import { StrategyWiringError, verifyStrategyWiring } from "../../../packages/fusion-read/src/strategyWiring.ts";
+import { VaultWiringError, verifyVaultWiring } from "../../../packages/fusion-read/src/vaultWiring.ts";
 import { basePin } from "../../helpers/backend-settings.mts";
 import { recordedLog, silentLogger } from "../../helpers/log.mts";
-import { strategyFixture } from "./fixtures/strategy.mts";
+import { vaultFixture } from "./fixtures/vault.mts";
 const address = "0x1111111111111111111111111111111111111111";
 const block = { number: 25, hash: `0x${"ab".repeat(32)}`, timestamp: 100 };
 const scope = { chainId: 8453 as const, deploymentId: "fixture" };
@@ -165,8 +165,9 @@ test("invalid deployment manifests are typed failures", () => {
   }
 });
 
-import { Block, Interface, JsonRpcProvider, Log, Network, toBeHex, type BlockTag, type TransactionRequest } from "ethers";
+import { Block, Interface, JsonRpcProvider, Log, Network, toBeHex, ZeroAddress, type BlockTag, type TransactionRequest } from "ethers";
 import { INDEX_FACTORY_ABI, INDEX_VAULT_ABI } from "../../../packages/fusion-read/src/indexAbi.ts";
+import { parseIndexDeployment } from "../../../packages/fusion-read/src/indexDeployment.ts";
 import { createFusionReader } from "../../../backend/src/assets/fusion.ts";
 const factoryAddress = "0x2222222222222222222222222222222222222222", executorAddress = "0x3333333333333333333333333333333333333333";
 const settlement = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
@@ -637,26 +638,31 @@ test("unpriced collateral has no backing observation, while observed zero remain
   assert.equal(zero.kind === "fusion" && zero.backing.status, "available");
 });
 
-test("V6 checks the compiled preview, policy, factory routes and both funded caps at one block", async () => {
-  const { provider, state, manifest, head } = strategyFixture();
+test("the vault checks the compiled preview, policy, factory, launch cap and both funded caps at one block", async () => {
+  const { provider, state, manifest, head } = vaultFixture();
   const valid = { ...state };
-  await verifyStrategyWiring(provider, manifest, head);
+  await verifyVaultWiring(provider, manifest, head);
   for (const patch of [
-    { code: "0x" }, { code: state.code + "00" }, { previewVersion: 5n }, { factoryVersion: 5n },
-    { policy: 2n }, { previewFactory: address }, { previewHash: block.hash }, { chainId: 8453n },
+    { code: "0x" }, { code: state.code + "00" }, { factoryVersion: 4n }, { launchCap: 5_000_001n },
+    { implementation: address }, { executor: address }, { policy: 2n }, { verifier: ZeroAddress },
+    { previewFactory: address }, { funder: ZeroAddress }, { chainId: 8453n },
     { allowance: 9_999_999n }, { allowance: 10_000_001n }, { balance: 9_999_999n },
-    { routes: [...state.routes.slice(0, 6), [0, 1]] },
   ]) {
     Object.assign(state, valid, patch);
-    await assert.rejects(verifyStrategyWiring(provider, manifest, head), StrategyWiringError);
+    await assert.rejects(verifyVaultWiring(provider, manifest, head), VaultWiringError);
   }
   Object.assign(state, valid);
-  await assert.rejects(verifyStrategyWiring(provider, manifest, manifest.deploymentBlock - 1), StrategyWiringError);
-  await assert.rejects(verifyStrategyWiring(provider, { ...manifest, routeConfigHash: block.hash }, head), /route configuration/);
+  await assert.rejects(verifyVaultWiring(provider, manifest, manifest.deploymentBlock - 1), VaultWiringError);
 });
 
-test("V6 registry, approved Clanker identities and nested NAV use their owning factories and the indexed fork", async () => {
-  const { provider, manifest, state, oldFactory, oldShare, clanker } = strategyFixture();
+test("a vault deployment names its preview exactly when it uses the indexed route policy", () => {
+  const { manifest } = vaultFixture();
+  assert.throws(() => parseIndexDeployment({ ...manifest, preview: undefined }), /Missing deployment address/);
+  assert.throws(() => parseIndexDeployment({ ...manifest, routePolicyVersion: undefined }), /requires the local indexed vault factory/);
+});
+
+test(`V5 registry, approved Clanker identities and nested NAV use their owning factories and the indexed fork`, async () => {
+  const { provider, manifest, state, oldFactory, oldShare, clanker } = vaultFixture();
   const read = createFusionReader(manifest, provider, { pin: basePin, logger: silentLogger, now: () => 100_000 });
   const registered = await read(undefined, "registry");
   assert.equal(registered.kind, "ok");
@@ -691,8 +697,8 @@ test("V6 registry, approved Clanker identities and nested NAV use their owning f
   assert.equal(parent.extension.backing.value.coverage, "partial");
 });
 
-test("a missing earlier registry remains partial while a mismatched V6 primary cannot publish V5 history", async () => {
-  const { provider, manifest, state } = strategyFixture();
+test(`a missing earlier registry remains partial while a mismatched V5 primary cannot publish V5 history`, async () => {
+  const { provider, manifest, state } = vaultFixture();
   const read = createFusionReader(manifest, provider, { pin: basePin, logger: silentLogger });
   state.priorVersion = 6n;
   const partial = await read(undefined, "registry");
@@ -700,9 +706,12 @@ test("a missing earlier registry remains partial while a mismatched V6 primary c
   assert.equal(partial.value.enumeration, "partial");
   assert.deepEqual(partial.value.rows.map(row => row.metadata.symbol).sort(), ["LEAF", "MIX"]);
   state.priorVersion = 5n;
-  state.factoryVersion = 5n;
+  state.launchCap = 0n;
   assert.deepEqual(await read(undefined, "registry"), err({ code: "RPC_INVALID_DATA" }));
-  state.factoryVersion = 6n;
+  state.launchCap = 5_000_000n;
+  state.factoryVersion = 0n;
+  assert.deepEqual(await read(undefined, "registry"), err({ code: "RPC_INVALID_DATA" }));
+  state.factoryVersion = 5n;
   state.pin = block.hash;
   assert.deepEqual(await read(undefined, "registry"), err({ code: "RPC_INVALID_DATA" }));
 });

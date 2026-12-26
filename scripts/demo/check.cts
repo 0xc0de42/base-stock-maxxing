@@ -27,7 +27,7 @@ async function main() {
   const indexed = process.env.DEMO_INDEXED_PRESET === "1";
   if (indexed) {
     const expected = parseIndexDeployment(JSON.parse(fs.readFileSync(path.join(root, "indexed.json"), "utf8")));
-    assert((active.executionVersion === 5 || active.executionVersion === 6) && active.routePolicyVersion === 1 && active.preview);
+    assert(active.executionVersion === 5 && active.routePolicyVersion === 1 && active.preview);
     assert.deepEqual(active, expected, "App is serving the wrong deployment");
   } else {
     assert.equal(active.issuanceModel, "deposit");
@@ -115,7 +115,7 @@ async function main() {
     }
     assert.equal(new Set(records.map(record => record.creation)).size, records.length,
       "Duplicate creation in population journal");
-    const mixed = indexed && manifest.executionVersion === 6;
+    const mixed = indexed && manifest.executionVersion === 5;
     const children = new Map<string, Address>();
     if (mixed) {
       const run = JSON.parse(fs.readFileSync(path.join(root, "population", "run.json"), "utf8"));
@@ -149,23 +149,10 @@ async function main() {
         [
           "function totalSupply() view returns(uint256)",
           "function metadataURI() view returns(string)",
-          "function allocator() view returns(address)",
         ],
         provider,
       );
       assert((await vault.totalSupply()) > 0n, "Vault must have issued shares");
-      if (indexed && manifest.executionVersion === 6) {
-        const allocator = new Contract(await vault.allocator(), [
-          "function vault() view returns(address)", "function routeConfigHash() view returns(bytes32)",
-          "function weights(uint256) view returns(uint16)",
-        ], provider);
-        const [owner, routeConfigHash, firstReserved, secondReserved] = await Promise.all([
-          allocator.vault(), allocator.routeConfigHash(), allocator.weights(3), allocator.weights(4),
-        ]);
-        assert.equal(owner, record.vault, "V6 allocator belongs to another vault");
-        assert.equal(routeConfigHash, manifest.routeConfigHash, "Mismatched V6 route configuration");
-        assert(firstReserved === 0n && secondReserved === 0n, "Reserved V6 allocations must be zero");
-      }
       if (process.env.DEMO_IMAGES !== "none") {
         assert(
           record.image,

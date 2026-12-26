@@ -3,12 +3,12 @@ import { execFileSync } from "node:child_process";
 import { Contract, type JsonRpcProvider } from "ethers";
 import { z } from "zod";
 import { parseBasePin } from "../../packages/fusion-read/src/baseFork.js";
-import { INDEX_ERC20_ABI, ROUTE_TUPLE, STRATEGY_FACTORY_ABI } from "../../packages/fusion-read/src/indexAbi.js";
-import { parseIndexDeployment, type StrategyDeployment } from "../../packages/fusion-read/src/indexDeployment.js";
-import { verifyStrategyWiring } from "../../packages/fusion-read/src/strategyWiring.js";
-import { address, hash, instanceId } from "../../scripts/contracts/strategy-journal.mts";
+import { INDEX_ERC20_ABI, ROUTE_TUPLE, FEE_VAULT_FACTORY_ABI } from "../../packages/fusion-read/src/indexAbi.js";
+import { parseIndexDeployment, type IndexedVaultDeployment } from "../../packages/fusion-read/src/indexDeployment.js";
+import { verifyVaultWiring } from "../../packages/fusion-read/src/vaultWiring.js";
+import { address, hash, instanceId } from "./preset-evidence.mts";
 import { addressValue, arrayValue, bigintValue, recordValue, stringValue } from "./assert-values.cts";
-import { cap } from "./v6-fork.mts";
+import { cap } from "./preset-inputs.mts";
 
 export const origin = new URL("http://127.0.0.1:3000");
 export const endpoint = "http://127.0.0.1:8545";
@@ -20,7 +20,7 @@ function volume(name: "fork" | "indexed"): unknown {
     { encoding: "utf8", timeout: 10_000 }));
 }
 
-export function checkConfig(input: unknown, expected: StrategyDeployment) {
+export function checkConfig(input: unknown, expected: IndexedVaultDeployment) {
   const config = recordValue(input);
   assert.equal(config.configured, true);
   assert.equal(config.localWalletRpc, endpoint);
@@ -33,7 +33,8 @@ export async function presetFork(rpc: JsonRpcProvider, app: JsonRpcProvider, tok
   assert.equal(pin.kind, "ok");
   assert.deepEqual(raw.fork, pin.value);
   const manifest = parseIndexDeployment(raw);
-  assert.equal(manifest.executionVersion, 6);
+  assert.equal(manifest.executionVersion, 5);
+  assert.equal(manifest.routePolicyVersion, 1);
   assert.equal(manifest.chainId, 31337);
   assert(manifest.deploymentBlock > pin.value.blockNumber);
   const id = await instanceId(rpc);
@@ -73,8 +74,8 @@ export async function presetFork(rpc: JsonRpcProvider, app: JsonRpcProvider, tok
     return canonical("latest");
   };
   const start = await head();
-  await verifyStrategyWiring(rpc, manifest, start.number);
-  const factory = new Contract(contracts.factory, STRATEGY_FACTORY_ABI, rpc);
+  await verifyVaultWiring(rpc, manifest, start.number);
+  const factory = new Contract(contracts.factory, FEE_VAULT_FACTORY_ABI, rpc);
   const cash = new Contract(manifest.settlementToken, INDEX_ERC20_ABI, rpc);
   const executor = new Contract(contracts.executor, [
     "function verifier() view returns(address)", "function routeDigest(address) view returns(bytes32)",
@@ -84,12 +85,9 @@ export async function presetFork(rpc: JsonRpcProvider, app: JsonRpcProvider, tok
   const at = { blockTag: start.number };
   const accounts = z.array(address).min(19).parse(await rpc.send("eth_accounts", [])).map(addressValue);
   const creator = accounts[roles === "default" ? 18 : 13], buyer = accounts[roles === "default" ? 17 : 14];
-  const routes = arrayValue(await factory.routeConfig(at));
-  const fixture = { operator: addressValue(routes[0]), guardian: addressValue(routes[1]) };
-  const thresholds = arrayValue(routes[4]).map(bigintValue);
   const protocol = addressValue(await factory.protocolRecipient(at));
   const verifier = addressValue(await executor.verifier(at));
-  const reserved = [accounts[2], accounts[3], protocol, verifier, fixture.operator, fixture.guardian];
+  const reserved = [accounts[2], accounts[3], protocol, verifier];
   assert(creator !== buyer && !reserved.includes(creator) && !reserved.includes(buyer));
   const launches = await rpc.getLogs({ address: contracts.factory, fromBlock: manifest.deploymentBlock,
     toBlock: start.number, topics: factory.interface.encodeFilterTopics("PortfolioCreated", [accounts[2]]) });
@@ -104,7 +102,7 @@ export async function presetFork(rpc: JsonRpcProvider, app: JsonRpcProvider, tok
   const assets = [{ token: addressValue(token), symbol, decimals, tab: "Clanker" }];
   const digest = hash.parse(await executor.routeDigest(token, at));
   const identity = { instance: id.value, pin: pin.value, manifest, deployment, start, creator, buyer, protocol, verifier,
-    fixture, thresholds, assets, digest, seeded: launches.length };
+    assets, digest, seeded: launches.length };
   return { origin, endpoint, rpc, factory, cash, executor, identity, head };
 }
 export type PresetFork = Awaited<ReturnType<typeof presetFork>>;

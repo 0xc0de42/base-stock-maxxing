@@ -9,12 +9,10 @@ import { z } from "zod";
 import { err, ok, type Result } from "@fusion/catalog-contracts";
 import pin from "../../contracts/config/base-fork.json" with { type: "json" };
 import { prepareBaseAnvil } from "../demo/base-anvil.cts";
-import { publicEvidence, redactedDiagnostic, type PublicEvidence } from "./fork-evidence.mts";
+import { redactedDiagnostic, type PublicEvidence } from "./fork-evidence.mts";
 
 export interface ForkFailure { phase: string; code: string; }
 type Check = Result<true, ForkFailure>;
-const hash = z.string().regex(/^0x[0-9a-f]{64}$/i);
-const address = z.string().regex(/^0x[0-9a-f]{40}$/i);
 const fail = (phase: string, code: string): Check => err({ phase, code });
 
 /** Attempt both project removals after any setup, test, or cleanup failure. */
@@ -23,8 +21,8 @@ export async function withDisposableForks(
   work: () => Promise<Check>,
   remove: (project: string) => Check | Promise<Check>,
 ): Promise<{ work: Check; cleanup: ForkFailure[] }> {
-  if (projects.length !== 2 || new Set(projects).size !== 2 ||
-      !projects.every(project => /^fusion-ci-[1-9]\d*-[1-9]\d*-(usdt|v6)$/.test(project))) {
+  const owner = /^fusion-ci-([1-9]\d*-[1-9]\d*)-usdt$/.exec(projects[0] ?? "");
+  if (projects.length !== 2 || !owner || projects[1] !== `fusion-demo-indexed-ci-${owner[1]}-smoke`) {
     return { work: fail("preflight", "INVALID_DISPOSABLE_PROJECT"), cleanup: [] };
   }
   let outcome: Check;
@@ -137,11 +135,10 @@ async function main() {
   const root = process.cwd();
   const base = "fusion-ci-" + runId + "-" + attempt;
   const usdtProject = base + "-usdt";
-  const v6Project = base + "-v6";
+  const smokeProject = `fusion-demo-indexed-ci-${runId}-${attempt}-smoke`;
   const privateDir = resolve("test-results/base-fork-private", runId + "-" + attempt);
   const safeDir = resolve("test-results/base-fork-evidence");
-  const v6Dir = resolve("test-results/v6-browser");
-  if (existsSync(privateDir) || existsSync(safeDir) || existsSync(v6Dir)) {
+  if (existsSync(privateDir) || existsSync(safeDir)) {
     console.error("FRESH_RUNNER_CHECKOUT_REQUIRED");
     process.exitCode = 1;
     return;
@@ -154,7 +151,7 @@ async function main() {
     COMPOSE_PROJECT_NAME: usdtProject,
     PATH: resolve(".demo-local/base-foundry") + ":" + (process.env.PATH ?? ""),
   };
-  // The V6 fixture exercises the local runtime. Split deployment
+  // The preset smoke test exercises the local runtime. Split deployment
   // selection is tested separately and must not leak in from a staging job.
   delete env.APP_ENV;
   delete env.USDT_TEST_FORK_PORT;
@@ -252,32 +249,17 @@ async function main() {
       ["down", "--volumes", "--remove-orphans"]);
     if (result.kind === "error") return result;
 
-    const v6Env: NodeJS.ProcessEnv = {
-      ...env, RPC_URL: "http://127.0.0.1:18546", FRONTEND_URL: "http://127.0.0.1:3100",
-      FUSION_BASE_FORK_FILE: resolve(v6Dir, "base-pin.json"), DISPOSABLE_VAULT_FORK: "1",
-      FUSION_DEPLOYMENT_FILE: resolve(v6Dir, "manifest.json"), COMPOSE_PROJECT_NAME: v6Project,
+    const smokeEnv: NodeJS.ProcessEnv = {
+      ...env, COMPOSE_PROJECT_NAME: smokeProject, FUSION_PRESET_PROJECT: smokeProject,
+      FORK_MODE: "fresh", DEMO_HISTORY: "3", DEMO_CURATED: "0", DEMO_LIVE_COUNT: "0",
     };
-    result = await command("v6-acceptance", "npm", ["run", "demo:v6", "--", "accept", "--project", v6Project], v6Env, 35 * 60000);
-    if (result.kind === "error") return result;
-    const funding = z.object({
-      instance: hash, receipts: z.array(z.object({ address, hash, block: z.number().int().positive() })).length(3),
-    }).safeParse(load(resolve(v6Dir, "funding.json")));
-    if (!funding.success) return fail("v6-funding", "ONLY_THREE_TEST_WALLETS_REQUIRED");
-    checks.v6Funding = publicEvidence({ status: "passed", receipts: funding.data.receipts });
-    const instance = resolve(v6Dir, funding.data.instance);
-    checks.v6Browser = publicEvidence(load(resolve(instance, "browser/result.json")));
-    checks.v6Operator = publicEvidence(load(resolve(instance, "operator/report.json")));
-    checks.v6Closeout = publicEvidence(load(resolve(instance, "operator/closeout.json")));
-    if (checks.v6Browser.status !== "passed" || checks.v6Operator.status !== "verified" || checks.v6Closeout.status !== "verified")
-      return fail("v6-acceptance", "VERIFIED_V6_EVIDENCE_REQUIRED");
-    result = await command("v6-replay", "npm", ["run", "demo:v6", "--", "accept", "--project", v6Project], v6Env, 5 * 60000);
-    if (result.kind === "error") return result;
-    checks.v6Replay = { status: "passed", receipts: [] };
-    return ok(true);
+    result = await command("vault-smoke", "npm", ["run", "demo:smoke"], smokeEnv, 45 * 60000);
+    checks.smoke = { status: result.kind === "ok" ? "passed" : "failed", receipts: [] };
+    return result;
   }
-  const outcome = await withDisposableForks([usdtProject, v6Project], work, project =>
-    compose("cleanup-" + (project === usdtProject ? "usdt" : "v6"), project,
-      project === usdtProject ? "docker/ci-fork.compose.yaml" : "docker/v6-browser.compose.yaml",
+  const outcome = await withDisposableForks([usdtProject, smokeProject], work, project =>
+    compose("cleanup-" + (project === usdtProject ? "usdt" : "smoke"), project,
+      project === usdtProject ? "docker/ci-fork.compose.yaml" : "compose.yaml",
       ["down", "--volumes", "--remove-orphans"]));
   process.off("SIGINT", cancel);
   process.off("SIGTERM", cancel);
@@ -287,7 +269,7 @@ async function main() {
     pin: { chainId: pin.chainId, upstreamChainId: pin.upstreamChainId, blockNumber: pin.blockNumber, blockHash: pin.blockHash },
     status: passed ? "passed" : "failed", cancelled, phases, checks,
     ...(outcome.work.kind === "error" ? { failure: outcome.work.error } : {}), cleanup: outcome.cleanup,
-    disclosure: "Disposable local forks only; V6 closeout tests snapshot restoration, not serialized staging restart.",
+    disclosure: "Disposable local forks only. The pin identifies the USDT fixture. The preset uses a fresh finalized block.",
   }, null, 2) + "\n", { mode: 0o600 });
   if (diagnostics.length)
     writeFileSync(resolve(safeDir, "diagnostics.json"), JSON.stringify(diagnostics, null, 2) + "\n", { mode: 0o600 });

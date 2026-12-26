@@ -92,21 +92,20 @@ test("vendor access is reported only for master merges", () => {
 
 test("weekly runs report the fork suite with check detail and no preview; master runs omit it", () => {
   const fork = parseForkSummary({
-    status: "failed", failure: { phase: "v6-acceptance", code: "VERIFIED_V6_EVIDENCE_REQUIRED" },
-    checks: { archive: { status: "passed" }, usdt: { status: "passed" }, v6Funding: { status: "passed" }, v6Browser: { status: "failed" },
-      v6Operator: { status: "verified" } },
+    status: "failed", failure: { phase: "vault-smoke", code: "COMMAND_FAILED" },
+    checks: { archive: { status: "passed" }, usdt: { status: "passed" }, smoke: { status: "failed" } },
   });
   assert.equal(fork.kind, "ok");
   if (fork.kind !== "ok") return;
   assert.deepEqual([fork.value.passed, fork.value.failed, fork.value.notRun],
-    [["archive", "usdt", "v6Funding", "v6Operator"], ["v6Browser"], ["v6Closeout", "v6Replay"]]);
+    [["archive", "usdt"], ["smoke"], []]);
   const body = renderReport({ ...pr, run: "weekly", pullRequest: none(), previewUrl: none(),
     jobs: { ...prJobs, preview: "skipped", "base-fork": "failed" }, fork: some(fork.value),
     changes: some({ since: "2026-12-15", until: "2026-12-22", commits: [] }) });
   const master = renderReport({ ...pr, run: "master", pullRequest: none(), previewUrl: none(),
     jobs: { ...prJobs, preview: "skipped" } });
   assert.ok(!master.includes("Base fork acceptance (USDT"));
-  assert.match(body, /❌ Base fork acceptance \(USDT router and V6\) · 4\/7 checks passed · failed: v6Browser · 2 not run · stopped at `v6-acceptance` \(VERIFIED_V6_EVIDENCE_REQUIRED\)/);
+  assert.match(body, /❌ Base fork acceptance \(USDT router and vault smoke\) · 2\/3 checks passed · failed: smoke · stopped at `vault-smoke` \(COMMAND_FAILED\)/);
   assert.ok(!body.includes("Test preview") && !body.includes("Fixture preview"));
 });
 

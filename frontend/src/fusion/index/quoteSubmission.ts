@@ -2,7 +2,7 @@ import { ok, type Result } from "@fusion/catalog-contracts";
 import { Contract, type Signer } from "ethers";
 import { trackedTransaction } from "../live/recovery";
 import { trackedValue } from "../live/stepFailure";
-import { strategyReview } from "../live/strategyReview";
+import { vaultReview } from "../live/vaultReview";
 import type { BlockRef, QuickBuyProgress } from "../live/types";
 import { sameAddress } from "../live/units";
 import { INDEX_ERC20_ABI, INDEX_VAULT_ABI } from "./abi";
@@ -12,7 +12,7 @@ import type { QuoteContext } from "./quoteContext";
 import type { ReadyCall, Submittable } from "./quoteReview";
 import { checkEconomics, checkFunding, refuseAllowance, refuseReview, verifyCall } from "./quoteReview";
 import { acceptedInput, vaultInterface } from "./quoteTerms";
-/** Repeats the checks right before a prompt. A launch or a strategy trade also needs the same head as before.
+/** Repeats the checks right before a prompt. A launch or an indexed trade also needs the same head as before.
  * The answer is whether the allowance already covers the reviewed maximum. */
 async function checkAgain(
   ctx: QuoteContext,
@@ -22,7 +22,7 @@ async function checkAgain(
 ): Promise<Submittable<boolean>> {
   const head = await ctx.client.checkQuote(q, signer);
   if (head.kind === "error") return head;
-  if ((q.kind === "create" || ctx.client.manifest.executionVersion === 6) && head.value.hash !== checked.hash)
+  if ((q.kind === "create" || ctx.indexed) && head.value.hash !== checked.hash)
     return refuseReview("QUOTE_CHANGED", "Quote changed. Prepare it again.");
   return checkFunding(ctx, q, signer, head.value);
 }
@@ -52,13 +52,13 @@ export async function prepareSubmission(
   if (verified.kind === "error") return verified;
   const economics = await checkEconomics(ctx, q, reviewed);
   if (economics.kind === "error") return economics;
-  const strategy = ctx.client.manifest.executionVersion === 6 ? strategyReview(q) : undefined;
-  if (strategy?.kind === "error") return strategy;
+  const review = ctx.indexed ? vaultReview(q) : undefined;
+  if (review?.kind === "error") return review;
   const base = {
     account: q.binding.account,
     expiresAt: Number(q.binding.deadline),
     review: q.fingerprint,
-    ...(strategy && { strategy: strategy.value }),
+    ...(review && { terms: review.value }),
   };
   let minimumBlock = q.binding.block.number;
   if (q.spender) {
@@ -152,7 +152,7 @@ export async function simulateSubmission(
     observe: (p: QuickBuyProgress) => void;
   },
 ): Promise<Submittable<ReadyCall>> {
-  const strategy = ctx.client.manifest.executionVersion === 6;
+  const { indexed } = ctx;
   const tx = { from: q.binding.account, to: q.to, data: q.data, value: 0n };
   if (q.kind === "redeemInKind") {
     const amounts = await new Contract(q.to, INDEX_VAULT_ABI, ctx.client.provider).previewRedeem(q.shares, {
@@ -169,7 +169,7 @@ export async function simulateSubmission(
   )
     return refuseReview("VAULT_CHANGED", "Index creation simulation returned a different vault.");
   if (
-    strategy &&
+    indexed &&
     q.kind !== "create" &&
     vaultInterface.decodeFunctionResult(q.kind === "deposit" ? "depositQuote" : "redeemQuote", simulation)[0] !==
       q.estimatedUsdc

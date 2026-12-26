@@ -1,6 +1,6 @@
 import { err, ok, type Result, none, some, type Option } from "@fusion/catalog-contracts";
 import { parseTokenAmount, type AmountFailure, type InputFailure } from "../live/units";
-import type { IndexCreateInput, IndexFeeQuote, NestedIndexFees, StrategyWeights } from "./types";
+import type { IndexCreateInput, IndexFeeQuote, NestedIndexFees } from "./types";
 
 const SCALE = 100_000_000n;
 const ceilDiv = (amount: bigint, divisor: bigint) => (amount + divisor - 1n) / divisor;
@@ -18,14 +18,28 @@ export const DEFAULT_VAULT_FEES: VaultFeePolicy = {
   accumulationBps: 7_000n,
 };
 
+const rateFields = [
+  "depositPercent",
+  "withdrawalPercent",
+  "accumulationPercent",
+] as const satisfies readonly (keyof NonNullable<IndexCreateInput["fees"]>)[];
+
 export function vaultFeeConfig(
   input?: IndexCreateInput["fees"],
-): Result<VaultFeePolicy, AmountFailure | InputFailure<"FEES_OUT_OF_RANGE">> {
-  const deposit = parseTokenAmount(input?.depositPercent ?? "2", 2);
+): Result<VaultFeePolicy, AmountFailure | InputFailure<"FEES_OUT_OF_RANGE" | "INVALID_VAULT_FEES">> {
+  if (input === undefined) return ok({ ...DEFAULT_VAULT_FEES });
+  if (
+    !input ||
+    typeof input !== "object" ||
+    Reflect.ownKeys(input).length !== rateFields.length ||
+    !rateFields.every((key) => Object.hasOwn(input, key) && typeof input[key] === "string")
+  )
+    return err({ code: "INVALID_VAULT_FEES", message: "The reviewed fee weights do not match this deployment." });
+  const deposit = parseTokenAmount(input.depositPercent, 2);
   if (deposit.kind === "error") return deposit;
-  const withdrawal = parseTokenAmount(input?.withdrawalPercent ?? "2", 2);
+  const withdrawal = parseTokenAmount(input.withdrawalPercent, 2);
   if (withdrawal.kind === "error") return withdrawal;
-  const accumulation = parseTokenAmount(input?.accumulationPercent ?? "70", 2);
+  const accumulation = parseTokenAmount(input.accumulationPercent, 2);
   if (accumulation.kind === "error") return accumulation;
   const config: VaultFeePolicy = {
     depositRate: deposit.value * 10_000n,
@@ -56,39 +70,6 @@ export function vaultFeeQuote(gross: bigint, rate: bigint, accumulationBps: bigi
   const protocol = (total * (proportional < min ? min : proportional > max ? max : proportional)) / (rate * SCALE);
   const creator = ((total - protocol) * (10_000n - accumulationBps)) / 10_000n;
   return { gross, total, protocol, creator, accumulation: total - protocol - creator };
-}
-
-/** V6 uses the same protocol and basket rounding, then partitions the ordinary non-basket pool.
- * Weights come from a validated selection or the verified allocator at the quote block. */
-export function strategyFeeQuote(
-  gross: bigint,
-  rate: bigint,
-  weights: StrategyWeights,
-  finalExit = false,
-): IndexFeeQuote {
-  const fee = vaultFeeQuote(gross, rate, BigInt(weights[0]));
-  const pool = fee.creator;
-  const denominator = 10_000n - BigInt(weights[0]);
-  let remainingWeight = denominator;
-  let remaining = pool;
-  function allocate(bps: number): bigint {
-    if (bps === 0) return 0n;
-    const weight = BigInt(bps);
-    remainingWeight -= weight;
-    const amount = remainingWeight === 0n ? remaining : (pool * weight) / denominator;
-    remaining -= amount;
-    return amount;
-  }
-
-  // FusionFeeAllocator.partition gives dust to the last enabled leg in this order.
-  const creator = allocate(weights[1]);
-  const avantis = allocate(weights[2]);
-  return {
-    ...fee,
-    creator: creator + (finalExit ? fee.accumulation : 0n),
-    accumulation: finalExit ? 0n : fee.accumulation,
-    strategy: { weights: Object.freeze([...weights] as const), avantis },
-  };
 }
 
 /** A sale reaches the parent after child fees; a purchase starts at the parent's gross debit. */

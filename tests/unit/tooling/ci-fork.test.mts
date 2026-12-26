@@ -4,7 +4,7 @@ import { err, ok } from "@fusion/catalog-contracts";
 import { withDisposableForks } from "../../../scripts/ci/base-fork.mts";
 import { publicEvidence, redactedDiagnostic } from "../../../scripts/ci/fork-evidence.mts";
 
-const projects = ["fusion-ci-42-1-usdt", "fusion-ci-42-1-v6"];
+const projects = ["fusion-ci-42-1-usdt", "fusion-demo-indexed-ci-42-1-smoke"];
 
 test("fork setup failure still removes both owned projects and preserves the failing phase", async () => {
   const removed: string[] = [];
@@ -23,7 +23,7 @@ test("unexpected fork failure and one cleanup error do not prevent the other pro
     throw new Error("private provider detail");
   }, project => {
     removed.push(project);
-    if (project.endsWith("-v6")) throw new Error("private Docker detail");
+    if (project.endsWith("-smoke")) throw new Error("private Docker detail");
     return ok(true);
   });
   assert.deepEqual(removed, [...projects].reverse());
@@ -88,4 +88,10 @@ test("fork failure diagnostics redact full encoded URLs credentials and authoriz
     assert(!safe.includes(secret) && !safe.includes(encodeURIComponent(secret)));
   assert(!safe.includes("https://"));
   assert(safe.includes("AssertionError: expected exact fill"));
+});
+
+test("fork cleanup refuses a smoke project from another run", async () => {
+  const result = await withDisposableForks([projects[0], "fusion-demo-indexed-ci-42-2-smoke"],
+    async () => assert.fail("unexpected setup"), () => assert.fail("unexpected cleanup"));
+  assert.deepEqual(result.work, err({ phase: "preflight", code: "INVALID_DISPOSABLE_PROJECT" }));
 });

@@ -144,35 +144,22 @@ describe('Clanker Vault USDC lifecycle', function () {
     expect(await escrow.totalOwed()).to.equal(feesBefore);
   });
 
-  it('routes future creator fees to an optional separate savings recipient', async function () {
+  it('routes future creator fees to an optional separate recipient', async function () {
     const state = await fixture();
     const { creator, investor, quote, asset, creation } = state;
     const vault = await launch(state);
     const escrow = await ethers.getContractAt('VaultFeeEscrow', await vault.feeEscrow());
-    const savings = await deploy('VaultSavingsFixture', quote.target);
-    const recipient = await deploy('VaultSavingsRecipient', quote.target, savings.target, creator.address);
-    await escrow.setCreatorRecipient(recipient.target);
+    const recipient = ethers.Wallet.createRandom().address;
+    await escrow.setCreatorRecipient(recipient);
     await quote.connect(investor).approve(vault.target, 120n * USDC);
     await vault.connect(investor).depositQuote(98n * SHARE, 120n * USDC, creation.deadline);
-    const fee = await escrow.owed(recipient.target, quote.target);
+    const fee = await escrow.owed(recipient, quote.target);
     expect(fee).to.be.greaterThan(0);
     expect(await escrow.owed(creator.address, quote.target)).to.equal(450_000n);
-    await escrow.connect(investor).claimFor(recipient.target, quote.target);
+    await escrow.connect(investor).claimFor(recipient, quote.target);
 
-    await expect(recipient.connect(investor).invest(fee, fee, creation.deadline))
-      .to.be.revertedWithCustomError(recipient, 'Unauthorized');
-    await expect(recipient.invest(fee, fee + 1n, creation.deadline))
-      .to.be.revertedWithCustomError(recipient, 'InvalidInvestment');
-    expect(await quote.balanceOf(recipient.target)).to.equal(fee);
-    const reserve = 100n;
-    await expect(recipient.invest(fee - reserve, fee - reserve, creation.deadline)).to.emit(recipient, 'Invested')
-      .withArgs(fee - reserve, fee - reserve);
-    expect(await savings.balanceOf(creator.address)).to.equal(fee - reserve);
-    expect(await savings.balanceOf(vault.target)).to.equal(0);
+    expect(await quote.balanceOf(recipient)).to.equal(fee);
     expect(await vault.collateralBalance(asset.target)).to.equal(196n * USDC);
-    expect(await quote.allowance(recipient.target, savings.target)).to.equal(0);
-    await expect(recipient.payCash(reserve)).to.emit(recipient, 'PaidCash').withArgs(reserve);
-    expect(await quote.balanceOf(recipient.target)).to.equal(0);
   });
 
   it('settles a parent of two leaves in USDC with each layer charging its fee', async function () {

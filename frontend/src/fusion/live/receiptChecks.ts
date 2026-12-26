@@ -1,13 +1,14 @@
 import { err, ok } from "@fusion/catalog-contracts";
 import { Interface, keccak256, type Result as EventArgs, type TransactionReceipt } from "ethers";
-import { FEE_VAULT_ABI, INDEX_VAULT_ABI, STRATEGY_FACTORY_ABI } from "../index/abi";
+import { indexedVault } from "../../../../packages/fusion-read/src/indexDeployment";
+import { FACTORY_INTERFACES, FEE_VAULT_ABI, INDEX_VAULT_ABI } from "../index/abi";
 import { ERC20_ABI } from "./abi";
 import type { Entry, Reader } from "./journal";
 import { checkIndexLaunchReceipt, type LaunchEvidence } from "./launchReceipt";
 import type { Checked } from "./receiptFailure";
 import { validNonce } from "./receiptLookup";
-import { checkStrategyFill } from "./strategyReceipt";
-import { verifyStrategyWiring } from "../../../../packages/fusion-read/src/strategyWiring";
+import { checkVaultFill } from "./vaultReceipt";
+import { verifyVaultWiring } from "../../../../packages/fusion-read/src/vaultWiring";
 import { sameAddress } from "./units";
 import type { BlockRef, TransactionStatus } from "./types";
 
@@ -17,7 +18,6 @@ const erc20 = new Interface([
 ]);
 const index = new Interface(INDEX_VAULT_ABI);
 const feeVault = new Interface(FEE_VAULT_ABI);
-const strategyFactory = new Interface(STRATEGY_FACTORY_ABI);
 
 function verifyFill(reader: Reader, entry: Entry, receipt: TransactionReceipt, data: string): Checked<void> {
   const { step, target, account } = entry;
@@ -124,26 +124,28 @@ export async function verifyOutcome(
       return err({ code: "CALL_MISMATCH", message: "The mined call differs from the reviewed transaction." });
     status = sameAddress(tx.to, tx.from) && tx.data === "0x" && tx.value === 0n ? "cancelled" : "replaced";
   } else if (status === "confirmed") {
-    if (manifest.executionVersion === 6) {
-      const review = entry.strategy;
+    const review = entry.terms;
+    if (review) {
       if (
-        !review ||
+        manifest.executionVersion === 2 ||
         entry.value !== 0n ||
         review.quoteBlock.number > entry.block.number ||
         (entry.step !== "approval" && (entry.step !== review.kind || !sameAddress(review.target, entry.target))) ||
         (await provider.getBlock(review.quoteBlock.number))?.hash !== review.quoteBlock.hash ||
         (await provider.getBlock(entry.block.number))?.hash !== entry.block.hash
       )
-        return err({ code: "REVIEW_MISMATCH", message: "Missing or replaced strategy review block." });
-      await verifyStrategyWiring(provider, manifest, receipt.blockNumber);
+        return err({ code: "REVIEW_MISMATCH", message: "Missing or replaced vault review block." });
+      // A deployment can be replaced after the transaction. Its vaults then have no preview to verify.
+      const indexed = indexedVault(manifest);
+      if (indexed) await verifyVaultWiring(provider, indexed, receipt.blockNumber);
       if (entry.step === "create") {
-        const [creation] = strategyFactory.decodeFunctionData("createPortfolio", tx.data);
+        const [creation] = FACTORY_INTERFACES[manifest.executionVersion].decodeFunctionData("createPortfolio", tx.data);
         if (
           entry.intentId !== creation.salt ||
           creation.deadline !== BigInt(entry.expiresAt) ||
           creation.maxQuote !== review.maxUsdc
         )
-          return err({ code: "CALL_MISMATCH", message: "Strategy launch intent mismatch." });
+          return err({ code: "CALL_MISMATCH", message: "Vault launch intent mismatch." });
       } else if (entry.step === "deposit" || entry.step === "redeem") {
         const method = entry.step === "deposit" ? "depositQuote" : "redeemQuote";
         const args = feeVault.decodeFunctionData(method, tx.data);
@@ -152,8 +154,8 @@ export async function verifyOutcome(
           args[2] !== BigInt(entry.expiresAt) ||
           (entry.step === "deposit" && args[1] !== review.maxUsdc)
         )
-          return err({ code: "CALL_MISMATCH", message: "The strategy trade does not match the reviewed limits." });
-        const fill = await checkStrategyFill({
+          return err({ code: "CALL_MISMATCH", message: "The vault trade does not match the reviewed limits." });
+        const fill = await checkVaultFill({
           context: { manifest, provider, receipt },
           address: entry.target,
           holder: entry.account,
@@ -168,7 +170,7 @@ export async function verifyOutcome(
         !sameAddress(entry.target, manifest.settlementToken) ||
         erc20.encodeFunctionData("approve", [review.target, review.maxUsdc]) !== tx.data
       ) {
-        return err({ code: "CALL_MISMATCH", message: "Strategy approval does not match the reviewed purchase." });
+        return err({ code: "CALL_MISMATCH", message: "Vault approval does not match the reviewed purchase." });
       }
     }
     if (entry.step === "create") {
@@ -181,7 +183,7 @@ export async function verifyOutcome(
         account: entry.account,
         predictedVault: entry.launch.vault,
         supplied: tx,
-        review: entry.strategy,
+        review,
       });
       if (launch.kind === "error") return launch;
       evidence = launch.value;
@@ -190,7 +192,7 @@ export async function verifyOutcome(
           code: "REVIEW_MISMATCH",
           message: "The registered launch differs from the reviewed prediction.",
         });
-    } else if (manifest.executionVersion !== 6 || entry.step === "approval") {
+    } else if (!review || entry.step === "approval") {
       const fill = verifyFill(reader, entry, receipt, tx.data);
       if (fill.kind === "error") return fill;
     }

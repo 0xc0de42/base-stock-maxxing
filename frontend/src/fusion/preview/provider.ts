@@ -8,14 +8,14 @@ import {
   type JsonRpcPayload,
   type JsonRpcResult,
 } from "ethers";
-import { STRATEGY_FACTORY_ABI, INDEX_ERC20_ABI } from "../index/abi";
+import { FEE_VAULT_FACTORY_ABI, INDEX_ERC20_ABI } from "../index/abi";
 import { vaultGross } from "../index/feePolicy";
-import { hashValue, sameAddress } from "../live/units";
+import { sameAddress } from "../live/units";
 import type { IndexDeployment } from "../index/types";
 import { WAD, type PreviewMarket } from "./market";
 
 const erc20 = new Interface(INDEX_ERC20_ABI);
-const factory = new Interface(STRATEGY_FACTORY_ABI);
+const factory = new Interface(FEE_VAULT_FACTORY_ABI);
 const simulation = new Interface([
   "function simulate(bytes creation) returns(address target,bytes32 creationHash,uint256 spent,uint256 shares,uint256 deposited,uint256 received)",
 ]);
@@ -92,7 +92,8 @@ export class PreviewProvider extends JsonRpcProvider {
       throw new Error("Invalid preview call.");
     const { to, data } = request,
       { market, manifest } = this;
-    if (manifest.executionVersion === 6 && sameAddress(to, manifest.preview)) return this.simulate(data);
+    if (manifest.executionVersion === 5 && manifest.preview && sameAddress(to, manifest.preview))
+      return this.simulate(data);
     const [holder] = erc20.decodeFunctionData("balanceOf", data);
     const own = typeof holder === "string" && sameAddress(holder, market.account);
     return erc20.encodeFunctionResult("balanceOf", [
@@ -118,5 +119,3 @@ export class PreviewProvider extends JsonRpcProvider {
     ]);
   }
 }
-/** Only the shape matters: these addresses belong to no real contract. */
-export const previewRouteHash = hashValue("fusion-preview-routes");

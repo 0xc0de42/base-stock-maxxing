@@ -34,7 +34,19 @@ receipt block. A reorg invalidates the journal outcome and publishes invalidatio
 shell/detail readers. The shell discards its previous verified snapshot immediately;
 reads behind a verified launch receipt cannot supersede that receipt's required view.
 
-Storage failure keeps known hashes in memory and reports a warning before signing
+A transaction on the active indexed deployment also records its reviewed terms: the
+limit, gross amount, shares, basket, fees, child settlements and quote block. After
+mining, the app verifies the deployment again and compares these terms with the
+receipt and the balances at its block. That covers the fee event of the basket and
+of each child, the fee escrow, the basket's cash and the holder's payment. The price
+may move only inside the signed limit; the basket and the fee rates may not. A wallet
+has at most one open submission per deployment, and the journal checks this again
+when it saves the intent. Without browser storage it refuses to sign. Vaults of an
+earlier factory, and records saved before the plain vault had reviewed terms, keep
+the event checks above. An open record blocks the next step until its receipt is
+found.
+
+For an older vault, storage failure keeps known hashes in memory and reports a warning before signing
 and a manual-tracking hash after submission. This fallback cannot provide durable
 reload recovery or cross-tab exclusion. Unresolved entries are retained without an
 age limit. Confirmed draft identifiers remain available for reconciliation.
@@ -69,8 +81,9 @@ docker compose -p "${FUSION_PRESET_PROJECT:-fusion-demo-indexed}" \
 
 The CLI uses the preset's direct loopback RPC and `/demo/indexed.json`. It checks
 Anvil chain 31337, the saved Base pin in `/demo/fork.json` and its hash, the deployment
-anchor, factory code, the receipt and transaction lookups, both pool sections
-and their combined count. It requires a nonce above the next pending nonce,
+anchor, factory code, the factory's version, implementation, executor and
+settlement token, the receipt and transaction lookups, both pool sections and
+their combined count. It requires a nonce above the next pending nonce,
 zero ETH and exactly 5 USDC approved to the active factory. The `--drop` mode
 requires the exact hash back from `anvil_dropTransaction` and successful
 absence checks. On Base Anvil v1.5.1 this call can return null and leave a

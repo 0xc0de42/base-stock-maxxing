@@ -1,13 +1,9 @@
 import assert from "node:assert/strict";
-import { once } from "node:events";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { text } from "node:stream/consumers";
 import test from "node:test";
-import { id, toBeHex, ZeroAddress, ZeroHash } from "ethers";
-import { z } from "zod";
+import { id, toBeHex } from "ethers";
 import { nestedCatalogResponseSchema, ok, some, none, validateBasketDraft, type NestedCatalogRequest } from "@fusion/catalog-contracts";
 import { integer, linkParents, sum, usdc, valueVault, type VaultSpot } from "../../../backend/src/assets/spotBacking.ts";
 import { catalogPage, createNestedCatalogService } from "../../../backend/src/assets/nestedCatalog.ts";
@@ -15,7 +11,8 @@ import { createFusionReader } from "../../../backend/src/assets/fusion.ts";
 import { probeChild } from "../../../backend/src/assets/childProbe.ts";
 import { backendSettings, basePin } from "../../helpers/backend-settings.mts";
 import { recordedLog, silentLogger } from "../../helpers/log.mts";
-import { strategyFixture } from "./fixtures/strategy.mts";
+import { serveFork } from "./fixtures/fork.mts";
+import { vaultFixture } from "./fixtures/vault.mts";
 
 const addr = (n: number) => toBeHex(n, 20);
 const block = { number: "1", hash: toBeHex(10, 32) };
@@ -71,46 +68,21 @@ test("draft counts repeated underlying legs independently and enforces leaf dept
     assert.equal(validateBasketDraft(entries.map((e,i) => i === 1 ? {...e,...patch} : e)).kind,"error");
   }
 });
-const rpcRequest = z.object({ id: z.number(), method: z.string(), params: z.array(z.unknown()) });
-test("a basket page logs why a basket's eligibility or the whole page couldn't be read", async (t) => {
-  const { manifest, provider, child } = strategyFixture();
+test(`V5 basket page logs why a basket's eligibility or the whole page couldn't be read`, async (t) => {
+  const { manifest, provider, child } = vaultFixture();
   const simulate = id("simulate(bytes)").slice(0, 10);
   let failing: "simulate" | "blocks" = "simulate";
-  async function answer({ method, params }: z.infer<typeof rpcRequest>): Promise<unknown> {
-    if (method === "eth_chainId") return "0x7a69";
-    if (method === "eth_getCode") return provider.getCode(String(params[0]), Number(params[1]));
-    if (method === "eth_getLogs") return provider.getLogs(z.object({ address: z.string() }).parse(params[0]));
-    if (method === "eth_call") {
-      const call = z.object({ to: z.string(), data: z.string() }).parse(params[0]);
-      if (call.data.startsWith(simulate) && failing === "simulate") throw new Error("simulation refused");
-      return provider.call({ ...call, blockTag: Number(params[1]) });
-    }
-    if (method !== "eth_getBlockByNumber") return provider.send(method, params);
-    if (failing === "blocks") throw new Error("blocks refused");
-    const found = await provider.getBlock(params[0] === "latest" ? "latest" : Number(params[0]));
-    assert.ok(found);
-    return { ...found, parentHash: ZeroHash, nonce: "0x0000000000000000", difficulty: "0x0", gasLimit: "0x0", gasUsed: "0x0",
-      miner: ZeroAddress, extraData: "0x", baseFeePerGas: null, transactions: [] };
-  }
-  const server = createServer(async (request, response) => {
-    const body: unknown = JSON.parse(await text(request));
-    const calls = z.array(rpcRequest).parse([body].flat());
-    const replies = await Promise.all(calls.map(call => answer(call).then(
-      result => ({ jsonrpc: "2.0", id: call.id, result }),
-      (error: Error) => ({ jsonrpc: "2.0", id: call.id, error: { code: -32603, message: error.message } }))));
-    response.setHeader("content-type", "application/json").end(JSON.stringify(Array.isArray(body) ? replies : replies[0]));
+  const endpoint = await serveFork(t, provider, (method, data) => {
+    if (failing === "simulate" && data.startsWith(simulate)) throw new Error("simulation refused");
+    if (failing === "blocks" && method === "eth_getBlockByNumber") throw new Error("blocks refused");
   });
-  await once(server.listen(0, "127.0.0.1"), "listening");
-  t.after(() => { server.closeAllConnections(); server.close(); });
-  const address = server.address();
-  assert.ok(address && typeof address === "object");
   const directory = await mkdtemp(join(tmpdir(), "nested-catalog-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const file = join(directory, "deployment.json");
   await writeFile(file, JSON.stringify(manifest));
   const { logger, lines } = recordedLog();
-  const service = createNestedCatalogService(backendSettings({ RPC_URL: `http://127.0.0.1:${address.port}`,
-    DEMO_INDEXED_PRESET: "1", FUSION_BASE_FORK_FILE: "/demo/fork.json", FUSION_DEPLOYMENT_FILE: file }), basePin, logger);
+  const service = createNestedCatalogService(backendSettings({ RPC_URL: endpoint,
+    FUSION_DEPLOYMENT_FILE: file }), basePin, logger);
   const request: NestedCatalogRequest = { kind: "picker", factory: manifest.contracts.factory, draftKey: "fixture",
     selected: [child], search: "", composition: "all", offset: 0, limit: 1 };
 
@@ -131,8 +103,30 @@ test("a basket page logs why a basket's eligibility or the whole page couldn't b
     [{ level: "warn", event: "catalog.nested.failed", kind: "picker" }]);
   assert.match(JSON.stringify(lines[0].error), /could not coalesce error/);
 });
-test("fixture V6 preview admission requires funded round trip, owning factory and capacity before pagination", async () => {
-  const { manifest, provider, state, child, parent } = strategyFixture();
+test("the nested catalog refuses a vault without the indexed policy, another factory and an RPC the deployment may not use", async (t) => {
+  const plain = vaultFixture().manifest;
+  const directory = await mkdtemp(join(tmpdir(), "nested-catalog-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const file = join(directory, "deployment.json");
+  t.mock.method(globalThis, "fetch", () => assert.fail("no RPC request"));
+  const { logger, lines } = recordedLog();
+  const local = "http://127.0.0.1:1";
+  for (const [manifest, endpoint, factory] of [
+    [{ ...plain, routePolicyVersion: undefined, preview: undefined }, local, plain.contracts.factory],
+    [plain, local, addr(999)],
+    [plain, "https://mainnet.base.org", plain.contracts.factory],
+  ] as const) {
+    await writeFile(file, JSON.stringify(manifest));
+    const service = createNestedCatalogService(backendSettings({ RPC_URL: endpoint, FUSION_DEPLOYMENT_FILE: file }), basePin, logger);
+    const request: NestedCatalogRequest = { kind: "markets", factory, draftKey: "fixture", selected: [], search: "",
+      composition: "all", offset: 0, limit: 1 };
+    assert.deepEqual(await service(request), { status: 503, body: { code: "UNAVAILABLE" } });
+  }
+  // A refusal before the first read logs nothing; a failed read would.
+  assert.deepEqual(lines, []);
+});
+test(`fixture V5 preview admission requires funded round trip, owning factory and capacity before pagination`, async () => {
+  const { manifest, provider, state, child, parent } = vaultFixture();
   const snapshot = await createFusionReader(manifest,provider,{ pin: basePin, logger: silentLogger })(undefined,"metrics");
   assert.equal(snapshot.kind,"ok");
   const { rows, checkpoint } = snapshot.value;

@@ -1,6 +1,5 @@
 import { err, ok, type Result } from "@fusion/catalog-contracts";
 import { Interface } from "ethers";
-import { validWeights } from "../live/strategyReview";
 import type { Address } from "../live/types";
 import {
   hashValue,
@@ -10,20 +9,17 @@ import {
   type AmountFailure,
   type InputFailure,
 } from "../live/units";
-import { FEE_VAULT_FACTORY_ABI, INDEX_FACTORY_ABI, INDEX_VAULT_ABI, STRATEGY_FACTORY_ABI } from "./abi";
+import { FACTORY_INTERFACES, INDEX_VAULT_ABI } from "./abi";
 import { type PreviewFailure } from "./basketPreview";
 import { type SizingFailure } from "./basketSizing";
-import { strategyFeeQuote, vaultFeeConfig, type VaultFeePolicy } from "./feePolicy";
+import { vaultFeeQuote, vaultFeeConfig, type VaultFeePolicy } from "./feePolicy";
 import { isForkMetadataUri } from "./identity";
-import type { IndexCreateInput, IndexDeployment, IndexQuote, StrategyWeights } from "./types";
+import type { IndexCreateInput, IndexDeployment, IndexFeeQuote, IndexQuote } from "./types";
 import { VAULT_FIRST_PURCHASE_RAW, type VaultFeeInput } from "./vaultFees";
 
 import type { WalletForkError } from "./quoteReview";
 export const BPS = 10000n;
-export const factoryInterface = new Interface(INDEX_FACTORY_ABI);
 export const vaultInterface = new Interface(INDEX_VAULT_ABI);
-export const feeFactoryInterface = new Interface(FEE_VAULT_FACTORY_ABI);
-export const strategyFactoryInterface = new Interface(STRATEGY_FACTORY_ABI);
 /** The client's methods still reject with a message. A refused input or review stops them here, before they go on.
  * Only the `reportedCodes` stay on the error, because the demo's runner reports the code of an error that has one.
  * A wallet on another fork rejects with its `WalletForkError`, which the launch review reads. */
@@ -94,8 +90,6 @@ interface LaunchTerms {
   slip: bigint;
   /** Absent for a version 2 deployment, which has no vault fees. */
   policy?: VaultFeePolicy;
-  /** Present for a version 6 deployment only. */
-  weights?: StrategyWeights;
 }
 export type LaunchFailure =
   | PicksFailure
@@ -157,27 +151,23 @@ export function checkLaunchTerms(
   const fees = feeEnabled ? vaultFeeConfig(input.fees) : ok(undefined);
   if (fees.kind === "error") return fees;
   const policy = fees.value;
-  const weights = input.fees?.weights;
-  if (
-    manifest.executionVersion === 6
-      ? !validWeights(weights) || BigInt(weights[0]) !== policy?.accumulationBps
-      : weights !== undefined
-  )
-    return err({ code: "INVALID_VAULT_FEES", message: "The reviewed fee weights do not match this deployment." });
   if (budget.value <= 0n) return err({ code: "BUDGET_NOT_POSITIVE", message: "Enter a positive USDC backing budget." });
-  return ok({ metadataURI, picks: picks.value, budget: budget.value, slip: slip.value, policy, weights });
+  return ok({ metadataURI, picks: picks.value, budget: budget.value, slip: slip.value, policy });
+}
+/** The fees of a launch, before there is a vault to ask. */
+export function launchFees(gross: bigint, policy: VaultFeePolicy): IndexFeeQuote {
+  return vaultFeeQuote(gross, policy.depositRate, policy.accumulationBps);
 }
 export function quoteFingerprint(quote: Omit<IndexQuote, "fingerprint"> | IndexQuote): string {
   const { fingerprint: _ignored, ...rest } = quote as IndexQuote;
   return hashValue(rest);
 }
 
-/** L4 must check both rates against the signed call. The first fee alone cannot prove the withdrawal rate. */
-export function strategyCreationMatches(quote: IndexQuote, selected: VaultFeeInput): boolean {
+/** Compares both rates and the split with the signed call. The first fee alone cannot prove the withdrawal rate. */
+export function creationMatches(quote: IndexQuote, selected: VaultFeeInput): boolean {
   if (
     quote.kind !== "create" ||
-    !quote.fees?.strategy ||
-    !validWeights(selected?.weights) ||
+    !quote.fees ||
     typeof selected.depositPercent !== "string" ||
     typeof selected.withdrawalPercent !== "string" ||
     typeof selected.accumulationPercent !== "string"
@@ -186,9 +176,9 @@ export function strategyCreationMatches(quote: IndexQuote, selected: VaultFeeInp
   const fees = vaultFeeConfig(selected);
   if (fees.kind === "error") return false;
   const policy = fees.value;
+  const factory = FACTORY_INTERFACES[5];
   try {
-    const [config] = strategyFactoryInterface.decodeFunctionData("createPortfolio", quote.data);
-    const { weights } = selected;
+    const [config] = factory.decodeFunctionData("createPortfolio", quote.data);
     return (
       quoteFingerprint(quote) === quote.fingerprint &&
       config.salt === quote.intentId &&
@@ -206,11 +196,11 @@ export function strategyCreationMatches(quote: IndexQuote, selected: VaultFeeInp
       config.fees.depositRate === policy.depositRate &&
       config.fees.withdrawalRate === policy.withdrawalRate &&
       config.fees.accumulationBps === policy.accumulationBps &&
-      BigInt(weights[0]) === policy.accumulationBps &&
-      strategyFactoryInterface.encodeFunctionData("createPortfolio", [config, weights]) === quote.data &&
-      hashValue(quote.fees) === hashValue(strategyFeeQuote(quote.fees.gross, policy.depositRate, weights))
-    ); // expected: Malformed calldata cannot authorize confirmation.
+      factory.encodeFunctionData("createPortfolio", [config]) === quote.data &&
+      hashValue(quote.fees) === hashValue(launchFees(quote.fees.gross, policy))
+    );
   } catch {
+    // expected: Malformed calldata cannot authorize confirmation.
     return false;
   }
 }

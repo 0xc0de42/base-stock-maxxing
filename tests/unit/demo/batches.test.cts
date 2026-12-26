@@ -159,8 +159,7 @@ const address = (n: number) => asAddress(toBeHex(n, 20));
 const seedClient = (rpc: JsonRpcProvider) => new SeedClient({
   schemaVersion: 1, chainId: 31337, settlementToken: address(1), deploymentBlock: 1,
   contracts: { factory: address(2), implementation: address(3), executor: address(4) },
-  issuanceModel: "clanker-vault", executionVersion: 6, preview: address(5), routePolicyVersion: 1,
-  routeConfigHash: toBeHex(10, 32),
+  issuanceModel: "clanker-vault", executionVersion: 5, preview: address(5), routePolicyVersion: 1,
 }, rpc);
 
 test("exact stock quotes share one amount at one hash and clear on replacement", async () => {

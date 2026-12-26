@@ -121,8 +121,9 @@ Report a real vulnerability privately. Never add it to the baseline or publish
 its reproduction in a PR, log or issue.
 
 The separate `Base fork acceptance` job runs in the weekly run. It executes the USDT
-router test on a pinned Base fork, then V6 browser/operator acceptance
-and replay. It needs the Base archive secret and never uses the AWS staging
+router test on a pinned Base fork, then `npm run demo:smoke` on a separate
+fresh fork at a finalized Base block. The preset launches baskets, trades,
+restarts Anvil and checks the saved deployment. It needs the Base archive secret and never uses the AWS staging
 node. This job has not yet completed successfully; its results must be reported
 separately from unit tests, mocked fork-startup checks and loader hydration.
 
@@ -133,9 +134,7 @@ staging fork. The four personal wallets are funded only with explicit
 `ENV=DEV`; CI funds its test accounts. Both disposable projects are removed
 after failures. A final workflow cleanup selects only their exact Compose
 labels, including on cancellation. The job uploads a bounded evidence
-projection and redacted diagnostics, never the raw archive-bearing logs or
-V6 evidence directories. V6 closeout covers snapshot restoration, not staging
-state preservation across a serialized restart.
+projection and redacted diagnostics, never the raw archive-bearing logs.
 
 The Docker job builds one Linux amd64 image. On master, it uploads that image
 as `release-image-${{ github.run_attempt }}`; the publication job consumes the

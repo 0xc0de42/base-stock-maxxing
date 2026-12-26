@@ -43,7 +43,7 @@ export async function seedOriginals(input: Seed) {
   const { provider: rpc, manifest } = client;
   const usdc = manifest.settlementToken, factory = manifest.contracts.factory;
   const token = new Contract(usdc, INDEX_ERC20_ABI, rpc);
-  const fees = vaultFeeInput(VAULT_FEE_DEFAULTS, 6);
+  const fees = vaultFeeInput(VAULT_FEE_DEFAULTS);
   assert(fees.kind === "ok");
   const feeInput = fees.value;
   const purchase = VAULT_FIRST_PURCHASE;

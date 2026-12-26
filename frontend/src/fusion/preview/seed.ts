@@ -1,7 +1,6 @@
 import demoImages from "../../../config/demo-images.json";
 import { buildDemoChain, DEMO_ASSETS, demoAddr, demoAssetAddress } from "../demo";
 import messages from "../i18n.json";
-import type { StrategyWeights } from "../index/types";
 import { DEFAULT_VAULT_FEES } from "../index/feePolicy";
 import type { Address } from "../live/types";
 import { asAddress } from "../live/units";
@@ -22,9 +21,7 @@ const STOCK_ICONS: Record<string, string> = {
   TSLA: "a3b67028295d0e9fa3182c867b8a9afed5ebcbd8c012de3a46e160ae5e490980.png",
 };
 const CLANKER_SUPPLY = 1_000_000_000;
-const PREVIEW_WEIGHTS: StrategyWeights = [7_000, 3_000, 0, 0, 0];
-const { depositRate, withdrawalRate } = DEFAULT_VAULT_FEES;
-const terms = { depositRate, withdrawalRate, weights: PREVIEW_WEIGHTS };
+const terms = DEFAULT_VAULT_FEES;
 
 /** A repeatable number from 0 to 1, so every visit shows the same figures. */
 function sample(seed: number): number {

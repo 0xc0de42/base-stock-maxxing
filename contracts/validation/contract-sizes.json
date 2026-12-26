@@ -126,56 +126,6 @@
       "sourceSha256": "9f5de11079c0017f2b45c165244c5df146f13a508562feab9fbc91a26b7a586b"
     },
     {
-      "contract": "VaultSavingsRecipient",
-      "source": "contracts/vault/VaultSavingsRecipient.sol",
-      "runtimeBytes": 3017,
-      "initCodeBytes": 3539,
-      "runtimeLimit": 24576,
-      "initCodeLimit": 49152,
-      "runtimeHeadroom": 21559,
-      "sourceSha256": "df8e4bd50beb8f371e6ffabe5367c6500ddba673dd5b07bf7bb3b1adb58d7320"
-    },
-    {
-      "contract": "FusionStrategyFactory",
-      "source": "contracts/vault/FusionStrategyFactory.sol",
-      "runtimeBytes": 15875,
-      "initCodeBytes": 37795,
-      "runtimeLimit": 24576,
-      "initCodeLimit": 49152,
-      "runtimeHeadroom": 8701,
-      "sourceSha256": "4df60eebc3ca4629a86b96f9c9915fe47c37c9a239aa4f6698099f49f403c7aa"
-    },
-    {
-      "contract": "FusionStrategyVault",
-      "source": "contracts/vault/FusionStrategyVault.sol",
-      "runtimeBytes": 19856,
-      "initCodeBytes": 21386,
-      "runtimeLimit": 24576,
-      "initCodeLimit": 49152,
-      "runtimeHeadroom": 4720,
-      "sourceSha256": "7e217dfc8a3e5722d56608316b5ec925a01f0c24544248f5dc7bafaebc92eedf"
-    },
-    {
-      "contract": "FusionFeeAllocator",
-      "source": "contracts/vault/FusionFeeAllocator.sol",
-      "runtimeBytes": 4593,
-      "initCodeBytes": 11690,
-      "runtimeLimit": 24576,
-      "initCodeLimit": 49152,
-      "runtimeHeadroom": 19983,
-      "sourceSha256": "6f96135409de6178dd763215b598cb37114a7970f0cb2257cfd2ee9f55571083"
-    },
-    {
-      "contract": "AvantisStrategy",
-      "source": "contracts/vault/AvantisStrategy.sol",
-      "runtimeBytes": 4415,
-      "initCodeBytes": 5211,
-      "runtimeLimit": 24576,
-      "initCodeLimit": 49152,
-      "runtimeHeadroom": 20161,
-      "sourceSha256": "05cd21a1393dc7ed12b979392c4542ce2d76843f1b5ff4a6ec7b7d92572a549a"
-    },
-    {
       "contract": "ClankerFeeRecipient",
       "source": "contracts/vault/ClankerFeeRecipient.sol",
       "runtimeBytes": 2481,

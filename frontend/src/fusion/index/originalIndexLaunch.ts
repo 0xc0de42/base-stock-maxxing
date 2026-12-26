@@ -10,10 +10,9 @@ export function indexInputFromOriginalForm(
   total: string,
   executionVersion?: number,
 ): IndexCreateInput {
-  const fees = executionVersion === 6 ? vaultFeeInput(form, executionVersion) : undefined;
-  // Preserve the original V5 journal identity, including its preview order.
-  // V6 identifies a selection by the same canonical weights the factory receives.
-  const draftTerms = fees?.kind === "ok" ? [form.draftId, 6, fees.value.weights] : [form.draftId, form.feeMix];
+  const fees = executionVersion === 5 ? vaultFeeInput(form) : undefined;
+  // Preserve the existing journal identity, including selection order.
+  const draftTerms = [form.draftId, form.feeMix];
   return {
     name: form.name,
     symbol: form.symbol,

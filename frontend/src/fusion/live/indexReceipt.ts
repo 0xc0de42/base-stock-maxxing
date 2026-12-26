@@ -1,5 +1,5 @@
 import { err, ok } from "@fusion/catalog-contracts";
-import type { SeedBatch } from "./strategyReceipt";
+import type { SeedBatch } from "./vaultReceipt";
 import {
   Contract,
   Interface,
@@ -11,28 +11,17 @@ import {
 } from "ethers";
 import { vaultFeeQuote } from "../index/feePolicy";
 import type { IndexDeployment } from "../index/types";
-import {
-  FEE_VAULT_FACTORY_ABI,
-  FEE_VAULT_ABI,
-  INDEX_FACTORY_ABI,
-  INDEX_VAULT_ABI,
-  STRATEGY_FACTORY_ABI,
-  STRATEGY_VAULT_ABI,
-} from "../index/abi";
-import { checkStrategyFill } from "./strategyReceipt";
-import type { StrategyReview } from "./strategyReview";
+import { FACTORY_INTERFACES, FEE_VAULT_ABI, INDEX_VAULT_ABI } from "../index/abi";
+import { checkVaultFill } from "./vaultReceipt";
+import type { VaultReview } from "./vaultReview";
 import { decodeExecutionRoute } from "./executionRoutes";
 import { asAddress, hashValue, sameAddress } from "./units";
 import type { LaunchEvidence } from "./launchReceipt";
 import type { Checked } from "./receiptFailure";
 import type { Address } from "./types";
 
-const registry = new Interface(INDEX_FACTORY_ABI);
 const vault = new Interface(INDEX_VAULT_ABI);
-const feeRegistry = new Interface(FEE_VAULT_FACTORY_ABI);
 const feeVault = new Interface(FEE_VAULT_ABI);
-const strategyRegistry = new Interface(STRATEGY_FACTORY_ABI);
-const strategyVault = new Interface(STRATEGY_VAULT_ABI);
 const shareToken = new Interface(["event Transfer(address indexed from,address indexed to,uint256 amount)"]);
 
 /** Match the initial funding event, since a later deposit in this block may already have changed the holdings. */
@@ -49,13 +38,13 @@ export async function checkIndexLaunchReceipt({
   account: Address;
   predictedVault: Address;
   supplied?: TransactionResponse;
-  review?: StrategyReview;
+  review?: VaultReview;
 }): Promise<Checked<LaunchEvidence>> {
   const { provider, manifest } = reader,
     { factory } = manifest.contracts;
   const withFee = manifest.executionVersion !== 2;
-  const registryAbi = manifest.executionVersion === 6 ? strategyRegistry : withFee ? feeRegistry : registry;
-  const vaultAbi = manifest.executionVersion === 6 ? strategyVault : withFee ? feeVault : vault;
+  const registryAbi = FACTORY_INTERFACES[manifest.executionVersion];
+  const vaultAbi = withFee ? feeVault : vault;
   const at = { blockTag: receipt.blockNumber };
   const tx = supplied ?? (await provider.getTransaction(receipt.hash));
   if (
@@ -160,15 +149,19 @@ export async function checkIndexLaunchReceipt({
       stored.accumulationBps !== config.fees.accumulationBps
     )
       return err({ code: "REGISTRATION_MISMATCH", message: "Vault launch fee policy changed." });
-    if (manifest.executionVersion === 6) {
-      if (strategyRegistry.encodeFunctionData("createPortfolio", call.args) !== tx.data)
-        return err({ code: "CALL_MISMATCH", message: "Invalid strategy launch calldata." });
-      const fill = await checkStrategyFill({
+    // Only a launch that was saved before the plain vault had reviewed terms comes without them.
+    if (review) {
+      if (registryAbi.encodeFunctionData("createPortfolio", call.args) !== tx.data)
+        return err({ code: "CALL_MISMATCH", message: "Invalid vault launch calldata." });
+      const fill = await checkVaultFill({
         context: { provider, manifest, receipt, seedBatch: reader.seedBatch },
         address: predictedVault,
         holder: account,
         shares: created.shares,
-        purchase: { kind: "create", weights: call.args[1], limit: config.maxQuote },
+        purchase: {
+          kind: "create",
+          limit: config.maxQuote,
+        },
         review,
       });
       if (fill.kind === "error") return fill;

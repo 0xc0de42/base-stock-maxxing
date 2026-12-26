@@ -61,7 +61,7 @@
     },
     {
       "file": "aggregation.test",
-      "name": "a missing earlier registry remains partial while a mismatched V6 primary cannot publish V5 history",
+      "name": "a missing earlier registry remains partial while a mismatched V5 primary cannot publish V5 history",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -69,6 +69,13 @@
     {
       "file": "aggregation.test",
       "name": "a partial stock response keeps fresh fields, ages missing marks and expires old values in load V2",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "aggregation.test",
+      "name": "a vault deployment names its preview exactly when it uses the indexed route policy",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -236,6 +243,13 @@
     },
     {
       "file": "aggregation.test",
+      "name": "the vault checks the compiled preview, policy, factory, launch cap and both funded caps at one block",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "aggregation.test",
       "name": "unpriced collateral has no backing observation, while observed zero remains available",
       "nesting": 0,
       "skip": false,
@@ -243,14 +257,7 @@
     },
     {
       "file": "aggregation.test",
-      "name": "V6 checks the compiled preview, policy, factory routes and both funded caps at one block",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "aggregation.test",
-      "name": "V6 registry, approved Clanker identities and nested NAV use their owning factories and the indexed fork",
+      "name": "V5 registry, approved Clanker identities and nested NAV use their owning factories and the indexed fork",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -775,6 +782,13 @@
     },
     {
       "file": "basket-history.test",
+      "name": "a fork that isn't the deployment's own, or that is replaced during the scan, adds no history",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "basket-history.test",
       "name": "a history database or source that fails leaves the collection as it was and logs the cause",
       "nesting": 0,
       "skip": false,
@@ -825,6 +839,13 @@
     {
       "file": "basket-history.test",
       "name": "separate same-transaction fills, direct trading, unrelated emitters and cash reinvestment",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "basket-history.test",
+      "name": "V5 markets page and registry report the active deployment's volume, while an earlier factory keeps no history",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1237,7 +1258,7 @@
     },
     {
       "file": "deployment-selection.test",
-      "name": "incomplete, downgraded and nonlocal V6 manifests never select the V5 fallback",
+      "name": "incomplete, downgraded and nonlocal indexed manifests never select the V5 fallback",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1265,6 +1286,13 @@
     },
     {
       "file": "deployment-selection.test",
+      "name": "route registration starts for a plain vault only while its launch cap, preview and funding match",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "deployment-selection.test",
       "name": "standalone index selection ignores unrelated siblings and missing explicit files never fall back",
       "nesting": 0,
       "skip": false,
@@ -1286,14 +1314,21 @@
     },
     {
       "file": "deployment-selection.test",
-      "name": "V6 configuration and catalog retain the strategy identity and resolve each earlier factory separately",
+      "name": "V5 catalog publishes no factory, active or earlier, until the fork and the active deployment match the file",
       "nesting": 0,
       "skip": false,
       "todo": false
     },
     {
       "file": "deployment-selection.test",
-      "name": "V6 route admission checks the selected factory, instance and head before serving a cached result",
+      "name": "V5 configuration and catalog retain the fork identity and resolve each earlier factory separately",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "deployment-selection.test",
+      "name": "V5 route admission checks the selected factory, instance and head before serving a cached result",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1636,13 +1671,6 @@
     },
     {
       "file": "nested-catalog.test",
-      "name": "a basket page logs why a basket's eligibility or the whole page couldn't be read",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "nested-catalog.test",
       "name": "draft counts repeated underlying legs independently and enforces leaf depth and weights",
       "nesting": 0,
       "skip": false,
@@ -1650,7 +1678,7 @@
     },
     {
       "file": "nested-catalog.test",
-      "name": "fixture V6 preview admission requires funded round trip, owning factory and capacity before pagination",
+      "name": "fixture V5 preview admission requires funded round trip, owning factory and capacity before pagination",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1671,7 +1699,21 @@
     },
     {
       "file": "nested-catalog.test",
+      "name": "the nested catalog refuses a vault without the indexed policy, another factory and an RPC the deployment may not use",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "nested-catalog.test",
       "name": "tracked shares determine reverse ownership and disappear at zero",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "nested-catalog.test",
+      "name": "V5 basket page logs why a basket's eligibility or the whole page couldn't be read",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1686,6 +1728,13 @@
     {
       "file": "nested-http.test",
       "name": "nested proxy rejects mismatched pages and sends no browser credentials",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "nested-simulation.test",
+      "name": "a launch is encoded and proved with the terms of its version, and refused with those of the other",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1735,6 +1784,20 @@
     {
       "file": "nested-simulation.test",
       "name": "simulation refuses caller-supplied RPC options and oversized creation",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "nested-simulation.test",
+      "name": "the fee event must explain the whole charge",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "nested-simulation.test",
+      "name": "the simulation endpoint serves an indexed plain vault on a local RPC and refuses other deployments",
       "nesting": 0,
       "skip": false,
       "todo": false

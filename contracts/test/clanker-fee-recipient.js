@@ -54,26 +54,21 @@ describe('Clanker USDC fee recipient', function () {
     expect(await settlement.balanceOf(beneficiary.address)).to.equal(0n);
   });
 
-  it('keeps two project claims distinct and funds one savings strategy', async function () {
+  it('keeps two project claims distinct for the same beneficiary', async function () {
     const { beneficiary, keeper, settlement, escrow, project } = await fixture();
     const secondProject = await deploy('FusionTestToken', 'Second Project', 18);
-    const savings = await deploy('VaultSavingsFixture', settlement.target);
-    const strategy = await deploy('VaultSavingsRecipient', settlement.target, savings.target, beneficiary.address);
-    const first = await deploy('ClankerFeeRecipient', project.target, escrow.target, settlement.target, strategy.target);
-    const second = await deploy('ClankerFeeRecipient', secondProject.target, escrow.target, settlement.target, strategy.target);
+    const first = await deploy('ClankerFeeRecipient', project.target, escrow.target, settlement.target, beneficiary.address);
+    const second = await deploy('ClankerFeeRecipient', secondProject.target, escrow.target, settlement.target, beneficiary.address);
 
     await settlement.mint(escrow.target, 3500n);
     await escrow.credit(first.target, settlement.target, 1000n);
     await escrow.credit(second.target, settlement.target, 2500n);
     await expect(first.connect(keeper).claimAndForward()).to.emit(first, 'EscrowFeesForwarded')
-      .withArgs(strategy.target, 1000n);
+      .withArgs(beneficiary.address, 1000n);
     expect(await escrow.owed(second.target, settlement.target)).to.equal(2500n);
     await expect(second.connect(keeper).claimAndForward()).to.emit(second, 'EscrowFeesForwarded')
-      .withArgs(strategy.target, 2500n);
+      .withArgs(beneficiary.address, 2500n);
 
-    const { timestamp } = await ethers.provider.getBlock('latest');
-    await strategy.connect(beneficiary).invest(3500n, 3500n, timestamp + 60);
-    expect(await savings.balanceOf(beneficiary.address)).to.equal(3500n);
-    expect(await settlement.balanceOf(strategy.target)).to.equal(0n);
+    expect(await settlement.balanceOf(beneficiary.address)).to.equal(3500n);
   });
 });

@@ -51,6 +51,9 @@ test("vault fees are refused outside the contract's limits, and the fixed terms 
     assert.deepEqual(vaultFeeConfig({ ...fees, ...change }), refused("FEES_OUT_OF_RANGE", feeRange));
   for (const field of ["depositPercent", "withdrawalPercent", "accumulationPercent"])
     assert.deepEqual(vaultFeeConfig({ ...fees, [field]: "two" }), refused("INVALID_AMOUNT", notDecimal), field);
+  for (const invalid of [{ ...fees, extra: "10" }, { ...fees, depositPercent: undefined }, { ...fees, withdrawalPercent: 0 }])
+    assert.deepEqual(vaultFeeConfig(testDouble<typeof fees>(invalid)),
+      refused("INVALID_VAULT_FEES", "The reviewed fee weights do not match this deployment."));
   assert.deepEqual(vaultFeeConfig(), { kind: "ok", value: DEFAULT_VAULT_FEES });
   assert.deepEqual(parseTokenAmount(VAULT_FIRST_PURCHASE.budgetUsdc, 6), { kind: "ok", value: VAULT_FIRST_PURCHASE_RAW.budget });
   assert.deepEqual(parseSlippage(VAULT_FIRST_PURCHASE.slippagePercent), { kind: "ok", value: VAULT_FIRST_PURCHASE_RAW.slippageBps });
@@ -116,7 +119,7 @@ test("a launch that breaks a rule is refused with its exact message before the c
     [v5, { description: "d".repeat(2048) }, metadataLimit],
     [v5, { budgetUsdc: "6" }, firstPurchase],
     [v5, { slippagePercent: "2" }, firstPurchase],
-    [v5, { fees: { ...fees, weights: [4_000, 6_000, 0, 0, 0] } },
+    [v5, { fees: testDouble<NonNullable<IndexCreateInput["fees"]>>({ ...fees, weights: [4_000, 6_000, 0, 0, 0] }) },
       "The reviewed fee weights do not match this deployment.", "INVALID_VAULT_FEES"],
     [v2, { budgetUsdc: "0" }, "Enter a positive USDC backing budget."],
     // The first broken rule is the one that is shown.

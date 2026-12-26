@@ -1,3 +1,4 @@
+import { localRpc } from "../../../packages/fusion-read/src/runtimeConfig";
 import { projectBasketHistory } from "./basketHistory";
 import { parseUnits } from "ethers";
 import {
@@ -15,7 +16,7 @@ import type { BasePin } from "../../../packages/fusion-read/src/baseFork";
 import { probeChild, type Admission } from "./childProbe";
 import { loadDepositDeployment } from "./deployment";
 import { createFusionReader, rpcProvider, type FusionCollection, type SpotCache } from "./fusion";
-import { isStrategyEndpoint, matchesStrategyInstance } from "./indexedFork";
+import { matchesForkInstance } from "./indexedFork";
 import { usdc } from "./spotBacking";
 
 const unavailable = { status: 503, body: { code: "UNAVAILABLE" } };
@@ -116,19 +117,21 @@ export function createNestedCatalogService(
     const parsed = nestedCatalogRequestSchema.safeParse(input);
     if (!parsed.success) return { status: 400, body: { code: "INVALID_QUERY" } };
     const q = parsed.data;
-    if (busy || !isStrategyEndpoint(config.RPC_URL, config)) return unavailable;
+    if (busy) return unavailable;
     busy = true;
     const provider = rpcProvider(config);
     try {
       const loaded = await loadDepositDeployment(config, pin);
+      if (loaded.kind === "error") return unavailable;
+      const manifest = loaded.value;
       if (
-        loaded.kind === "error" ||
-        loaded.value.executionVersion !== 6 ||
-        loaded.value.contracts.factory.toLowerCase() !== q.factory.toLowerCase()
+        manifest.issuanceModel !== "clanker-vault" ||
+        manifest.routePolicyVersion !== 1 ||
+        !localRpc(config.RPC_URL) ||
+        manifest.contracts.factory.toLowerCase() !== q.factory.toLowerCase()
       )
         return unavailable;
-      const manifest = loaded.value;
-      if (!(await matchesStrategyInstance(provider, manifest.instance))) return stale;
+      if (!(await matchesForkInstance(provider, manifest.instance))) return stale;
       const head = await provider.getBlock("latest");
       if (!head?.hash || (q.block && head.hash !== q.block.hash)) return stale;
       const identity = JSON.stringify([manifest, head.hash]);
@@ -206,7 +209,7 @@ export function createNestedCatalogService(
       }
       if (
         (await provider.getBlock("latest"))?.hash !== block.hash ||
-        !(await matchesStrategyInstance(provider, manifest.instance))
+        !(await matchesForkInstance(provider, manifest.instance))
       )
         return stale;
       lastPage = { query, collection, admissions, tokens };
