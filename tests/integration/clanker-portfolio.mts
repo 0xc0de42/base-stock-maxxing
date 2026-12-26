@@ -15,8 +15,8 @@ import { checkIndexBasketEligibility } from "../../frontend/src/fusion/index/bas
 import { IndexClient } from "../../frontend/src/fusion/index/client.js";
 import { VAULT_FEE_DEFAULTS, VAULT_FIRST_PURCHASE, vaultFeeInput } from "../../frontend/src/fusion/index/vaultFees.js";
 import type { Address } from "../../frontend/src/fusion/live/types.js";
-import { INDEX_ERC20_ABI, INDEX_FACTORY_ABI, STRATEGY_VAULT_ABI } from "../../packages/fusion-read/src/indexAbi.js";
-import { parseIndexDeployment, type StrategyDeployment } from "../../packages/fusion-read/src/indexDeployment.js";
+import { INDEX_ERC20_ABI, INDEX_FACTORY_ABI, FEE_VAULT_ABI } from "../../packages/fusion-read/src/indexAbi.js";
+import { parseIndexDeployment, type IndexedVaultDeployment } from "../../packages/fusion-read/src/indexDeployment.js";
 import { requiredEnv } from "../../scripts/lib/values.cts";
 import { addressValue, bigintValue, recordValue } from "../helpers/assert-values.cts";
 
@@ -41,7 +41,7 @@ async function readJson(response: Response): Promise<unknown> {
 }
 
 /** Every row of one picker tab, read page by page as the page does. */
-async function listed(manifest: StrategyDeployment, tab: "clanker" | "stocks"): Promise<AssetRow[]> {
+async function listed(manifest: IndexedVaultDeployment, tab: "clanker" | "stocks"): Promise<AssetRow[]> {
   const query = assetDestinationQuery({ chainId: 8453, deploymentId: manifest.contracts.factory.toLowerCase() }, tab);
   const load = async (request: object) => {
     const decoded = decodeAssetLoadResponseV2(await readJson(await fetch("/api/v1/load", {
@@ -93,7 +93,7 @@ async function checkBalances(rpc: JsonRpcProvider, receipt: TransactionReceipt, 
 async function run(wallet: JsonRpcProvider, app: JsonRpcProvider) {
   const config = recordValue(await readJson(await fetch("/api/config", { signal: AbortSignal.timeout(15_000) })));
   const manifest = parseIndexDeployment(config.indexDeployment ?? config.manifest);
-  assert(manifest.executionVersion === 6 && manifest.chainId === 31337, "Expected the local V6 deployment");
+  assert(manifest.executionVersion === 5 && manifest.routePolicyVersion === 1 && manifest.chainId === 31337, "Expected the local indexed vault deployment");
   assert.equal((await wallet.getNetwork()).chainId, 31337n);
   const client = new IndexClient(manifest, app);
   const head = await client.block();
@@ -142,8 +142,8 @@ async function run(wallet: JsonRpcProvider, app: JsonRpcProvider) {
   assert.equal(created[0]?.args.vault, vault);
   assert.equal(created[0]?.args.creator, creator);
 
-  const contract = new Contract(vault, STRATEGY_VAULT_ABI, wallet);
-  const holders = [creator, buyer, vault, addressValue(await contract.feeEscrow()), addressValue(await contract.allocator())];
+  const contract = new Contract(vault, FEE_VAULT_ABI, wallet);
+  const holders = [creator, buyer, vault, addressValue(await contract.feeEscrow())];
   const constituents = picks.map(pick => pick.address);
   const tokens = [addressValue(usdc), vault, ...constituents];
   await checkBalances(wallet, launch, tokens, holders);

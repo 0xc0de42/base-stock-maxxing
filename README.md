@@ -13,7 +13,7 @@ Local Base mainnet fork · Unaudited</sub>
 
 **[Why Fusion](#why-fusion)** · **[Nested indices](#an-index-inside-an-index)** ·
 **[Tokenomics](#tokenomics)** · **[Architecture](#architecture)** ·
-**[Fee strategies](#fee-strategies)** · **[Browser walkthrough](#browser-walkthrough)**
+**[Browser walkthrough](#browser-walkthrough)**
 
 </div>
 
@@ -41,13 +41,13 @@ token while the vault handles the underlying trades.
 - **A basket trade is atomic.** The vault enforces a spending cap on entry
   and minimum net proceeds on exit. If one required trade fails, the whole
   transaction reverts. Redemption depends on liquidity in the underlying markets.
-- **Fees have a purpose.** Creators can retain USDC as share backing, earn a
-  separate claim and reserve funds for an [Avantis strategy](#fee-strategies).
+- **Fees have a purpose.** Creators split the net fee between retained USDC
+  for share backing and a separate creator claim.
   The vault records the split from the first purchase.
 
 ### On the roadmap
 
-Trader-managed strategies and broader stock coverage are planned extensions. The [stock catalog](backend/src/catalog/cstockPools.json)
+Broader stock coverage is planned. The [stock catalog](backend/src/catalog/cstockPools.json)
 currently lists 14 cStock pools. Each deployment checks which routes it can execute.
 
 ---
@@ -125,8 +125,7 @@ these vault fees. The protocol receives 10% of the fee, subject to a floor of 0.
 and a ceiling of 1% of the gross trade. That amount comes out of the quoted fee.
 
 Consider a **100 USDC** purchase in an existing index with a **2% buy tax**.
-The creator chose to retain 40% of the net fee for holders, claim 10%
-and allocate 50% across three strategies.
+The creator chose to retain 70% of the net fee for holders and claim 30%.
 
 ```mermaid
 flowchart TD
@@ -134,14 +133,13 @@ flowchart TD
     gross --> fee["2.00 · Total buy fee"]
     fee --> protocol["0.50 · Protocol (the 0.5% floor applies)"]
     fee --> net["1.50 · Net fee"]
-    net -->|40%| reserve["0.60 · Retained USDC"]
-    net -->|10%| creator["0.15 · Creator claim"]
-    net -->|50%| treasury["0.75 · Strategy treasury"]
+    net -->|70%| reserve["1.05 · Retained USDC"]
+    net -->|30%| creator["0.45 · Creator claim"]
     classDef backingStyle fill:#ddf7ea,color:#124932,stroke:#40946d
     classDef feeStyle fill:#fff4dc,color:#5a3d07,stroke:#c99a2e
     classDef grossStyle fill:#16365b,color:#fff,stroke:#518fde,stroke-width:2px
     class backing,reserve backingStyle
-    class fee,protocol,net,creator,treasury feeStyle
+    class fee,protocol,net,creator feeStyle
     class gross grossStyle
 ```
 
@@ -149,7 +147,6 @@ Retained USDC immediately becomes part of the backing for all outstanding shares
 creator and protocol claims. When the last holder exits, they receive their
 share of previously retained cash as part of gross proceeds. The creator
 receives the portion of the final fee that would otherwise have accumulated.
-The three strategy allocations keep their usual weights on that final trade.
 
 Each nested vault charges its own rate on the amount routed through it. The
 [fee policy](contracts/contracts/vault/VaultFeePolicy.sol) defines rounding,
@@ -176,7 +173,6 @@ flowchart TD
     execution --> tokens["Uniswap V3 / V4 · Clanker"]
     vault -->|USDC| nested["Child Fusion vault"]
     vault --> fees["Fee escrow"]
-    vault -->|Strategy fees| strategies["Strategy allocator"]
     classDef core fill:#16365b,color:#fff,stroke:#518fde,stroke-width:2px
     class vault,nested core
 ```
@@ -188,8 +184,7 @@ flowchart TD
   It settles child vault shares directly in USDC. If a required trade fails or
   exceeds the user's limits, the whole transaction reverts.
 - **Settlement.** The vault records collateral and retained cash separately
-  from fee claims. The allocator tracks each strategy's USDC balance.
-  External investments run in separate transactions.
+  from fee claims.
 
 See the [catalog service](docs/architecture/CATALOG-SERVER.md),
 [market execution](docs/architecture/CLANKER-VAULT-EXECUTION.md) and
@@ -197,67 +192,9 @@ See the [catalog service](docs/architecture/CATALOG-SERVER.md),
 
 ---
 
-## Fee strategies
-
-The [factory](contracts/contracts/vault/FusionStrategyFactory.sol) binds the
-basket, creator and Avantis weights, totaling 100% of the net fee, before the
-first mint. Each index gets its own [allocator](contracts/contracts/vault/FusionFeeAllocator.sol).
-Selecting Avantis reserves USDC for that route. An operator invests it later,
-so the vault can keep trading during a venue outage.
-
-The weight tuple keeps the five-slot V6 encoding. The last two slots are
-reserved and must be zero; the allocator rejects any other value.
-
-The operator chooses timing, amounts, deadlines and execution limits within
-the configured route. The browser demo allows investments of **1 to 5 USDC**
-per operation. The operator cannot redirect funds to a personal wallet. A
-guardian can pause new Avantis investments. The operator can still redeem
-avUSDC back into the treasury during a pause or after closure.
-
-```mermaid
-flowchart TD
-    net["Net fee after protocol share"] -->|40%| basket["Basket · Holder backing"]
-    net -->|10%| creator["Escrow · Creator claim"]
-    net -->|50%| allocator["Strategy treasury · Avantis USDC reserve"]
-    allocator <-->|Deposit and redeem| shares["avUSDC · Base fork"]
-    classDef treasury fill:#16365b,color:#fff,stroke:#518fde,stroke-width:2px
-    classDef backingStyle fill:#ddf7ea,color:#124932,stroke:#40946d
-    classDef feeStyle fill:#fff4dc,color:#5a3d07,stroke:#c99a2e
-    class allocator treasury
-    class basket backingStyle
-    class creator feeStyle
-```
-
-The [100 USDC purchase](#buy-and-sell-tax) generates **1.50 USDC** in net fees.
-
-| Destination | Net fee weight | USDC per example purchase | Effect |
-| --- | ---: | ---: | --- |
-| Basket | 40% | 0.600 | Retained USDC backs the shares |
-| Creator | 10% | 0.150 | Escrow credits the creator separately |
-| Avantis | 50% | 0.750 | Credited to the strategy treasury for the operator to deposit into avUSDC |
-
-The [operator run](docs/architecture/V6-BROWSER.md) batches fees from multiple
-trades in the mixed index, invests and unwinds Avantis, and keeps trading while
-the Avantis route is paused. Its report records the amounts and realized gain
-or loss. The [contract tests](contracts/test/fusion-strategy.js) cover nested
-fee allocation, venue failures, reserved slots and final redemption.
-
-> [!NOTE]
-> **Treasury ownership.** External positions and idle strategy cash are
-> excluded from share backing and redemption proceeds. The treasury has no
-> designated beneficiary or payout function. Unwound avUSDC proceeds stay in
-> the treasury after all shares are redeemed.
-
-The [standalone runner](docs/architecture/VAULT-STRATEGIES-DEMO.md#run-locally)
-uses a separate USDC-only basket to isolate fee settlement. Both experiments
-start at Base block 68,001,374. Their transactions and balances are independent.
-
----
-
 ## Browser walkthrough
 
-The browser handles launch, deposit and redemption. The operator runs strategy
-transactions separately. Start the [local environment](#local-environment)
+The browser handles launch, deposit and redemption. Start the [local environment](#local-environment)
 before following these steps.
 
 1. **Open Markets.** Select an index and inspect its assets and any child
@@ -266,8 +203,7 @@ before following these steps.
    the seeded Fusion index that holds NVDAc. The parent will hold shares of the
    NVDAc index alongside its direct assets.
 3. **Set the tax.** Choose buy and sell rates independently. To follow the
-   example above, set both to 2% and assign 40% to the basket, 10% to the
-   creator and 50% to Avantis.
+   example above, set both to 2% and assign 70% to the basket and 30% to the creator.
 4. **Review the launch.** Check the assets, fee weights, wallet, network and
    maximum USDC spend. The local launch cap is 5 USDC. The 100 USDC example
    illustrates a subsequent purchase.
@@ -279,10 +215,7 @@ before following these steps.
 
 Use Node.js 22, npm, Docker with a Linux amd64 engine and Compose, curl and tar.
 The fork needs access to historical Base state. Run the commands below from
-the repository root in a checkout that includes the browser integration.
-If `npm run` does not list the browser launcher, use the [standalone contract
-walkthrough](docs/architecture/VAULT-STRATEGIES-DEMO.md#run-locally) to test
-the fee strategies without the UI.
+the repository root.
 
 ```sh
 npm run setup
@@ -293,7 +226,7 @@ npm run demo:preset -- curated-plan
 Configure the [explicit fork settings](docs/architecture/FORK-RUNTIME.md) before launching. Use `resume` for an existing saved demo. On a new installation use
 `FORK_MODE=fresh npm run demo:preset` instead. Fresh startup archives
 the previous chain and seeds 96 original portfolios followed by 36
-Fusion Curated slots through direct V6 contract calls. For the three end-to-end
+Fusion Curated slots through direct vault contract calls. For the three end-to-end
 cases, use `npm run demo:smoke` in a separate project with the
 [smoke configuration](docs/architecture/FORK-RUNTIME.md#performance-checks). Set `DEMO_CURATED=0` to omit the curated phase
 on a fresh start.
@@ -330,14 +263,10 @@ blocked, keep the saved journal and follow the
 | --- | --- |
 | Indexed browser | [127.0.0.1:3000](http://127.0.0.1:3000) |
 | Wallet RPC | `http://127.0.0.1:8545` on chain 31337 |
-| Independent strategy runner | `http://127.0.0.1:18545` on chain 31337 |
-
-The [separate operator fixture](docs/architecture/V6-BROWSER.md)
-uses its own chain and ports.
 
 > [!WARNING]
 > Use test funds only. The local accounts have publicly known keys. Check the
-> RPC port before signing because both forks use the same chain ID.
+> RPC port and chain ID before signing.
 
 ---
 
@@ -352,7 +281,6 @@ For a local deployment use the [fork runtime guide](docs/architecture/FORK-RUNTI
 | `npm run test:unit` | Catalog, frontend, demo and tooling suites |
 | `npm --prefix contracts run validate` | Solidity compilation, exports, tests and contract size limits |
 | `npm run validate` | Broader validation including local chain integration and build |
-| `npm run demo:v6 -- accept --project <name>` | V6 browser and operator acceptance on a [disposable fork](docs/architecture/V6-BROWSER.md) |
 
 Install Chromium with `npx playwright install chromium` for browser checks.
 Keep generated receipts, screenshots and logs in the ignored `test-results/`

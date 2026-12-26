@@ -68,13 +68,6 @@
     },
     {
       "file": "aggregation.test",
-      "name": "a missing earlier registry remains partial while a mismatched V6 primary cannot publish V5 history",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "aggregation.test",
       "name": "a partial stock response keeps fresh fields, ages missing marks and expires old values in load V2",
       "nesting": 0,
       "skip": false,
@@ -97,13 +90,6 @@
     {
       "file": "aggregation.test",
       "name": "approved Clanker identities remain selectable when the provider fails without creating a market mark or rank",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "aggregation.test",
-      "name": "both vault versions check the compiled preview, policy, factory, launch cap and both funded caps at one block",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -257,6 +243,13 @@
     },
     {
       "file": "aggregation.test",
+      "name": "the vault checks the compiled preview, policy, factory, launch cap and both funded caps at one block",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "aggregation.test",
       "name": "unpriced collateral has no backing observation, while observed zero remains available",
       "nesting": 0,
       "skip": false,
@@ -265,20 +258,6 @@
     {
       "file": "aggregation.test",
       "name": "V5 registry, approved Clanker identities and nested NAV use their owning factories and the indexed fork",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "aggregation.test",
-      "name": "V6 checks its allocator routes and the preview's copy of them",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "aggregation.test",
-      "name": "V6 registry, approved Clanker identities and nested NAV use their owning factories and the indexed fork",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -872,13 +851,6 @@
       "todo": false
     },
     {
-      "file": "basket-history.test",
-      "name": "V6 markets page and registry report the active deployment's volume, while an earlier factory keeps no history",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
       "file": "bootstrap.test",
       "name": "a defect during a signal's shutdown still exits 1, and the service stops once",
       "nesting": 0,
@@ -1286,7 +1258,7 @@
     },
     {
       "file": "deployment-selection.test",
-      "name": "incomplete, downgraded and nonlocal V6 manifests never select the V5 fallback",
+      "name": "incomplete, downgraded and nonlocal indexed manifests never select the V5 fallback",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1357,27 +1329,6 @@
     {
       "file": "deployment-selection.test",
       "name": "V5 route admission checks the selected factory, instance and head before serving a cached result",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "deployment-selection.test",
-      "name": "V6 catalog publishes no factory, active or earlier, until the fork and the active deployment match the file",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "deployment-selection.test",
-      "name": "V6 configuration and catalog retain the fork identity and resolve each earlier factory separately",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "deployment-selection.test",
-      "name": "V6 route admission checks the selected factory, instance and head before serving a cached result",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1734,13 +1685,6 @@
     },
     {
       "file": "nested-catalog.test",
-      "name": "fixture V6 preview admission requires funded round trip, owning factory and capacity before pagination",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "nested-catalog.test",
       "name": "overlap groups 10 percentage points directly and 6 through the child, rejecting cycles and false leg counts",
       "nesting": 0,
       "skip": false,
@@ -1770,13 +1714,6 @@
     {
       "file": "nested-catalog.test",
       "name": "V5 basket page logs why a basket's eligibility or the whole page couldn't be read",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "nested-catalog.test",
-      "name": "V6 basket page logs why a basket's eligibility or the whole page couldn't be read",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1839,13 +1776,6 @@
     },
     {
       "file": "nested-simulation.test",
-      "name": "each version proves its own fee event, and only version 6 reports an allocator amount",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "nested-simulation.test",
       "name": "incomplete, reverted and ambiguous evidence cannot authorize a quote",
       "nesting": 0,
       "skip": false,
@@ -1854,6 +1784,13 @@
     {
       "file": "nested-simulation.test",
       "name": "simulation refuses caller-supplied RPC options and oversized creation",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "nested-simulation.test",
+      "name": "the fee event must explain the whole charge",
       "nesting": 0,
       "skip": false,
       "todo": false

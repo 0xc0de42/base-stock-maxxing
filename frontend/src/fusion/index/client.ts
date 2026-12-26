@@ -7,18 +7,11 @@ import { ANVIL_CHAIN_ID } from "../../config/constants";
 import { EXECUTOR_ABI } from "../live/abi";
 import { trackedOutcome } from "../live/recovery";
 import { trackedValue } from "../live/stepFailure";
-import { strategyReview } from "../live/strategyReview";
+import { vaultReview } from "../live/vaultReview";
 import type { Address, BlockRef, QuickBuyProgress, TokenMeta } from "../live/types";
 import { type InputFailure, hashValue, sameAddress } from "../live/units";
 import { BASE_POOL_MANAGER, type SpotRatio } from "../live/valuation";
-import {
-  FACTORY_INTERFACES,
-  FEE_VAULT_ABI,
-  INDEX_ERC20_ABI,
-  INDEX_FACTORY_ABI,
-  INDEX_VAULT_ABI,
-  STRATEGY_VAULT_ABI,
-} from "./abi";
+import { FACTORY_INTERFACES, FEE_VAULT_ABI, INDEX_ERC20_ABI, INDEX_FACTORY_ABI, INDEX_VAULT_ABI } from "./abi";
 import { IndexReadCache } from "./readCache";
 import { requestSimulation } from "./requestSimulation";
 import type { IndexCreateInput, IndexDeployment, IndexMarket, IndexQuote, IndexRoute } from "./types";
@@ -97,8 +90,7 @@ export class IndexClient {
     return FACTORY_INTERFACES[this.manifest.executionVersion];
   }
   private vault(address: Address) {
-    const abi =
-      this.manifest.executionVersion === 6 ? STRATEGY_VAULT_ABI : this.feeEnabled ? FEE_VAULT_ABI : INDEX_VAULT_ABI;
+    const abi = this.feeEnabled ? FEE_VAULT_ABI : INDEX_VAULT_ABI;
     return new Contract(address, abi, this.provider);
   }
   async block(): Promise<BlockRef> {
@@ -355,7 +347,7 @@ export class IndexClient {
         call: tx,
         block: ready?.block ?? base.block,
         intentId: q.intentId,
-        ...(indexed && { terms: await acceptedInput(strategyReview(q, indexed.executionVersion)) }),
+        ...(indexed && { terms: await acceptedInput(vaultReview(q)) }),
         ...(q.predictedVault && { launch: { vault: q.predictedVault, share: q.predictedVault } }),
       },
       signer,
@@ -386,7 +378,7 @@ export class IndexClient {
       this.preparedFingerprints.get(original) !== original.fingerprint ||
       !original.settlement
     )
-      return refuseReview("LOCAL_QUOTE_REQUIRED", "Expected an unmodified local strategy quote.");
+      return refuseReview("LOCAL_QUOTE_REQUIRED", "Expected an unmodified local vault quote.");
     const q = structuredClone(original);
     const funded = await this.checkQuote(q, signer);
     if (funded.kind === "error") return funded;

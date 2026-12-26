@@ -11,7 +11,7 @@ import { previewBasket, type PreviewFailure } from "./basketPreview";
 import { checkBasketWeights, type BasketLeg, type SizingFailure } from "./basketSizing";
 import { nestedVaultFees, vaultGross, vaultPrincipal } from "./feePolicy";
 import { checkInvocation, type OrderedCall } from "./orderedQuote";
-import type { ChildSettlement, IndexCreateInput, IndexQuote, IndexRoute, StrategySettlement } from "./types";
+import type { ChildSettlement, IndexCreateInput, IndexQuote, IndexRoute, VaultSettlement } from "./types";
 
 import type { AssetFailure } from "./assetPricing";
 import { invalidProof, quoteChildren, type BackingFailure } from "./basketBacking";
@@ -40,7 +40,7 @@ interface BasketCost {
   childTotal: bigint;
   children: ChildSettlement[];
   /** The settlement a simulation proved, when the basket's trades share liquidity. */
-  ordered: StrategySettlement["ordered"];
+  ordered: VaultSettlement["ordered"];
 }
 export function allAccepted<T, E>(results: ReadonlyArray<Result<T, E>>): Result<T[], E> {
   const values: T[] = [];
@@ -60,7 +60,7 @@ export async function quoteLaunch(
   if (indexed) input = structuredClone(input);
   const launch = checkLaunchTerms(ctx.client.manifest, input);
   if (launch.kind === "error") return launch;
-  const { metadataURI, picks, budget, slip, policy, weights } = launch.value;
+  const { metadataURI, picks, budget, slip, policy } = launch.value;
   const block = await ctx.client.block();
   await ctx.client.validate(block);
   // A reload may change prices and the deadline. Keep the factory salt stable
@@ -82,7 +82,6 @@ export async function quoteLaunch(
       budget,
       slip,
       policy,
-      ...(weights ? [weights] : []),
       ...(indexed ? [manifestHash] : []),
     ]);
   const available = policy ? vaultPrincipal(budget, policy.depositRate) : budget;
@@ -129,10 +128,7 @@ export async function quoteLaunch(
     const call: OrderedCall | undefined =
       indexed && policy
         ? {
-            data: ctx.creationInterface.encodeFunctionData("createPortfolio", [
-              { ...config, fees: policy },
-              ...(weights ? [weights] : []),
-            ]),
+            data: ctx.creationInterface.encodeFunctionData("createPortfolio", [{ ...config, fees: policy }]),
             action: {
               kind: "create",
               sender: account,
@@ -145,7 +141,6 @@ export async function quoteLaunch(
               salt,
               assets: config.assets,
               amounts: config.amounts.map(String),
-              ...(weights && { weights: [...weights] }),
               fees: {
                 depositRate: Number(policy.depositRate),
                 withdrawalRate: Number(policy.withdrawalRate),
@@ -213,7 +208,7 @@ export async function quoteLaunch(
       estimated = result.value.principal;
       gross = result.value.spent;
     }
-    const fees = policy && launchFees(gross, policy, weights);
+    const fees = policy && launchFees(gross, policy);
     const predictedVault = asAddress(
       await new Contract(ctx.client.manifest.contracts.factory, INDEX_FACTORY_ABI, ctx.client.provider).predictVault(
         account,

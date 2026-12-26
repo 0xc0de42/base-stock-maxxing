@@ -2,7 +2,7 @@ import { ok, type Result } from "@fusion/catalog-contracts";
 import { Contract, type Signer } from "ethers";
 import { trackedTransaction } from "../live/recovery";
 import { trackedValue } from "../live/stepFailure";
-import { strategyReview } from "../live/strategyReview";
+import { vaultReview } from "../live/vaultReview";
 import type { BlockRef, QuickBuyProgress } from "../live/types";
 import { sameAddress } from "../live/units";
 import { INDEX_ERC20_ABI, INDEX_VAULT_ABI } from "./abi";
@@ -52,13 +52,13 @@ export async function prepareSubmission(
   if (verified.kind === "error") return verified;
   const economics = await checkEconomics(ctx, q, reviewed);
   if (economics.kind === "error") return economics;
-  const strategy = ctx.indexed ? strategyReview(q, ctx.indexed.executionVersion) : undefined;
-  if (strategy?.kind === "error") return strategy;
+  const review = ctx.indexed ? vaultReview(q) : undefined;
+  if (review?.kind === "error") return review;
   const base = {
     account: q.binding.account,
     expiresAt: Number(q.binding.deadline),
     review: q.fingerprint,
-    ...(strategy && { terms: strategy.value }),
+    ...(review && { terms: review.value }),
   };
   let minimumBlock = q.binding.block.number;
   if (q.spender) {

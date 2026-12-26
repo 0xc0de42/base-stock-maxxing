@@ -99,7 +99,7 @@ export async function runIndexQuickBuy({
   review?: (quote: IndexQuote) => Promise<"confirm" | "cancel">;
 }): Promise<DepositResult> {
   const version = client.manifest.executionVersion;
-  if (version !== 2 && (!review || (version !== 5 && version !== 6))) return err("REVIEW_REQUIRED");
+  if (version !== 2 && (!review || version !== 5)) return err("REVIEW_REQUIRED");
   if (!isCurrent()) return walletChanged();
   report({ kind: "swap", stage: "validating", message: "Quoting proportional backing and newly issued shares…" });
   const q = await client.prepareDeposit(input.account, input.token, input.amount, input.slippage);

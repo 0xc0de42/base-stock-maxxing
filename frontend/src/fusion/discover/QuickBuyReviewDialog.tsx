@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
 import { X, Zap } from "lucide-react";
-import { NestedVaultFeeNote, StrategyFeeDisclosure, VaultFeeBreakdown } from "../index/VaultFeeBreakdown";
+import { NestedVaultFeeNote, VaultFeeBreakdown } from "../index/VaultFeeBreakdown";
 import { feesComplete } from "../index/vaultFees";
 import type { QuickBuyPort } from "../ports";
 import type { Ui } from "../shell/context";
@@ -115,7 +115,6 @@ export function QuickBuyReviewDialog({
           </dl>
           {feesMissing ? null : <VaultFeeBreakdown kind="deposit" fees={fees} />}
           <NestedVaultFeeNote quote={quote} />
-          {fees?.strategy ? <StrategyFeeDisclosure t={(key) => ui.t(key)} /> : null}
           {feesMissing ? (
             <p role="alert" className="text-xs text-[#F0B90B]">
               {ui.t("vaultFee.tradeMismatch")}

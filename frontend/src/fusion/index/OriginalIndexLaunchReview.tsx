@@ -22,7 +22,7 @@ import { indexInputFromOriginalForm } from "./originalIndexLaunch";
 
 import { resolveIndexIdentity } from "./identity";
 import { LaunchReviewSummary } from "./LaunchReviewSummary";
-import { NestedVaultFeeNote, StrategyFeeDisclosure, VaultFeeBreakdown } from "./VaultFeeBreakdown";
+import { NestedVaultFeeNote, VaultFeeBreakdown } from "./VaultFeeBreakdown";
 import messages from "../i18n.json";
 
 import { isFeeVault, VAULT_FIRST_PURCHASE, vaultFeeInput } from "./vaultFees";
@@ -93,7 +93,6 @@ function Review({
   }, []);
   const feeVault = isFeeVault(client);
   const { executionVersion } = client.manifest;
-  const strategyVault = executionVersion === 6;
   const input = useMemo(
     () =>
       feeVault
@@ -240,15 +239,10 @@ function Review({
           ["Buy fee", `${fees.value.depositPercent}%`],
           ["Sell fee", `${fees.value.withdrawalPercent}%`],
           ...(mixText ? [["Net fee mix", mixText] as [string, string]] : []),
-          // Version 6 records every weight in the mix above, so only version 5 combines the rest into the creator claim.
-          ...(strategyVault
-            ? []
-            : [
-                [
-                  "Recorded by the vault",
-                  `${fees.value.accumulationPercent}% basket accumulation · ${bpsText(10_000 - pctToBps(fees.value.accumulationPercent))}% creator claim`,
-                ] as [string, string],
-              ]),
+          [
+            "Recorded by the vault",
+            `${fees.value.accumulationPercent}% basket accumulation · ${bpsText(10_000 - pctToBps(fees.value.accumulationPercent))}% creator claim`,
+          ],
         ];
   // The version 5 summary shows identity and spend above the composition, and fee terms are grouped below.
   const identityRows: Array<[string, string]> = feeVault
@@ -299,7 +293,6 @@ function Review({
         </dl>
       )}
 
-      {strategyVault && <StrategyFeeDisclosure />}
       {reviewedFees && <VaultFeeBreakdown kind="create" fees={reviewedFees} />}
       {quote && <NestedVaultFeeNote quote={quote} />}
       {feesMissing && <Alert tone="warning">{messages.en["vaultFee.launchMismatch"]}</Alert>}

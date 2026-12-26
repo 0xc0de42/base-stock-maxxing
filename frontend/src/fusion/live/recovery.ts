@@ -365,15 +365,10 @@ export async function trackedOutcome({
       const session = checkCurrent(scope);
       if (session.kind === "error") return session;
     }
-    if (indexed && (!entry.terms || (manifest.executionVersion === 6) !== !!entry.terms.weights))
-      return refuse("REVIEW_INCOMPLETE", "Missing strategy review.");
+    if (indexed && !entry.terms) return refuse("REVIEW_INCOMPLETE", "Missing vault review.");
     const saved =
       creation || indexed
-        ? await entriesBeforeSigning(
-            provider,
-            scope,
-            manifest.executionVersion === 6 ? "strategy" : indexed ? "indexed" : "create",
-          )
+        ? await entriesBeforeSigning(provider, scope, indexed ? "indexed" : "create")
         : ok(await readEntries(provider, scope));
     if (saved.kind === "error") return refuse(saved.error.code, saved.error.message);
     const rows = saved.value;

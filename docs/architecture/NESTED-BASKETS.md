@@ -1,10 +1,9 @@
 # Nested basket reads
 
 Both endpoints serve the active vault deployment when it uses the indexed
-route policy, execution version 5 or 6. Version 5 may use any local RPC.
-Version 6 needs its own port or the preset.
+route policy on a local RPC. The reader verifies the Base fork pin and the factory wiring.
 
-The populated preset uses the [V6 wallet and fork checks](PRESET-BROWSER.md).
+The populated preset uses the [vault wallet and fork checks](PRESET-BROWSER.md).
 The Next.js bridge accepts JSON POST requests on two fixed paths. It checks
 the shared schemas on both sides, rejects cross-site requests and sends
 no browser credentials to the catalog backend. Both routes disable caching.
@@ -27,10 +26,8 @@ a partial total can be distinguished from a complete zero.
 
 The server selects the configured factory, implementation and local RPC
 from the indexed deployment, and refuses a factory of another execution
-version. The fee parts come from the vault's own fee event: `FeeCharged` for
-version 5, `FeeAllocated` for version 6. Only version 6 launches carry
-weights, and only its results have an allocator amount. For version 5 both
-are absent, not zero. The browser cannot choose an RPC method, target
+version. The vault emits `FeeCharged` for every trade. Its protocol, creator
+and accumulation amounts must add up to the total fee. The browser cannot choose an RPC method, target
 RPC server, raw transaction, trace options or state overrides. Simulation
 never broadcasts a transaction. A simulated allowance is useful only for
 review. The wallet must still authorize the cap and reproduce the reviewed

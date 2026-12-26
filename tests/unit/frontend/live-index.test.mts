@@ -570,7 +570,7 @@ test("a quote that no longer belongs to the wallet or the chain never reaches th
   head = { ...block, timestamp: 1301 };
   await assert.rejects(client.execute({ q: quote(), signer: wallet(A) }), { message: "Quote expired. Prepare it again." });
 });
-test("a strategy quote is refused when its deployment changed or the chain moved on", async () => {
+test("an indexed quote is refused when its deployment changed or the chain moved on", async () => {
   let anchored = true, pending: { timestamp: number } | null = { timestamp: 1001 }, anchorReads = 0;
   const provider = testDouble<JsonRpcProvider>({
     getNetwork: async () => ({ chainId: 31337n }),
@@ -582,7 +582,7 @@ test("a strategy quote is refused when its deployment changed or the chain moved
     },
   });
   const deployment: IndexDeployment = {
-    ...manifest, issuanceModel: "clanker-vault", chainId: 31337, executionVersion: 6, routePolicyVersion: 1, routeConfigHash: block.hash, preview: B,
+    ...manifest, issuanceModel: "clanker-vault", chainId: 31337, executionVersion: 5, routePolicyVersion: 1, preview: B,
   };
   const client = new IndexClient(deployment, provider);
   client.validate = async () => {};

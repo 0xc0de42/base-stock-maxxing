@@ -1,7 +1,7 @@
 import type { IndexHolding } from "../../../frontend/src/fusion/index/types.ts";
 
 // Indexed preset block 71222161. Amounts and rates come from createPortfolio,
-// settlement from FeeAllocated and routes from the executor at block 71222163.
+// settlement from the fee event and routes from the executor at block 71222163.
 export const muiLaunch = {
   hash: "0xc7caa0644dbfcf289f65ceb3d02210381291d44ec31da21979046042a7d7111b",
   mui: "0x7d2A044cB6c90110aE2389fDaF6A53A4587f899d",
@@ -10,13 +10,6 @@ export const muiLaunch = {
     withdrawalRate: 2000000n,
     accumulationBps: 5000n
   },
-  weights: [
-    5000n,
-    5000n,
-    0n,
-    0n,
-    0n
-  ],
   fee: {
     holder: "0x0cdf9fa9934aC2F8615d2ccD2b65A9968a275C1b",
     isDeposit: true,
@@ -24,10 +17,7 @@ export const muiLaunch = {
     totalFee: 99001n,
     protocol: 24750n,
     basket: 37126n,
-    creatorFee: 37125n,
-    avantis: 0n,
-    reserved1: 0n,
-    reserved2: 0n
+    creatorFee: 37125n
   }
 };
 

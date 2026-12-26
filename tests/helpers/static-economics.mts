@@ -3,14 +3,14 @@ import { IndexClient } from "../../frontend/src/fusion/index/client.js";
 import { addressValue, bigintValue } from "./assert-values.cts";
 import type { PresetFork } from "./preset-fork.mts";
 import { swapFlows } from "./preset-swaps.mts";
-import { verifySettlement } from "./v6-accounting.mts";
-import { receiptOf } from "./v6-journal.mts";
-import type { Review } from "./v6-review.mts";
+import { verifySettlement } from "./preset-accounting.mts";
+import { receiptOf } from "./preset-journal.mts";
+import type { Review } from "./preset-review.mts";
 import { z } from "zod";
-import { address } from "../../scripts/contracts/strategy-journal.mts";
-import { feeOracle } from "../../scripts/contracts/strategy-fork-oracle.cts";
-import { cap, readJson } from "./v6-fork.mts";
-import { staticRate, staticWeights } from "./v6-review.mts";
+import { address } from "./preset-evidence.mts";
+import { feeOracle } from "./vault-fee-oracle.cts";
+import { cap, readJson } from "./preset-inputs.mts";
+import { staticRate, staticWeights } from "./preset-review.mts";
 
 export async function prices(fork: PresetFork, review: Review) {
   const client = new IndexClient(fork.identity.manifest, fork.rpc);

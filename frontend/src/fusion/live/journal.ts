@@ -2,7 +2,7 @@ import { err, ok, type Result } from "@fusion/catalog-contracts";
 import { hexlify, randomBytes, type AbstractProvider } from "ethers";
 import { logger } from "../../config/logger";
 import type { IndexDeployment } from "../index/types";
-import { validWeights, type StrategyReview } from "./strategyReview";
+import type { VaultReview } from "./vaultReview";
 import type { Address, BlockRef, TransactionStatus } from "./types";
 import { hashValue } from "./units";
 
@@ -22,7 +22,7 @@ export interface ReviewedStep {
   intentId?: string;
   /** The reviewed economics, which the receipt must match. Absent for an older vault, whose quote has no such proof, and
    * in records that were saved before the plain vault had them. */
-  terms?: StrategyReview;
+  terms?: VaultReview;
 }
 type TrackingState = "unknown" | "pending" | "reorged" | TransactionStatus;
 export interface Entry extends Omit<ReviewedStep, "call"> {
@@ -87,7 +87,7 @@ export function validEntry(x: unknown): x is Entry {
     (x.intentId === undefined || (hash(x.intentId) && x.step === "create" && x.launch !== undefined)) &&
     (x.terms === undefined ||
       (record(x.terms) &&
-        (x.terms.weights === undefined || validWeights(x.terms.weights)) &&
+        x.terms.weights === undefined &&
         address(x.terms.target) &&
         typeof x.terms.maxUsdc === "bigint" &&
         (x.terms.kind === "create"
@@ -136,7 +136,6 @@ export async function journalScope(
     manifest.issuanceModel,
     account.toLowerCase(),
   ];
-  if (manifest.executionVersion === 6) identity.push(manifest.routeConfigHash, manifest.preview);
   return ok(hashValue(identity));
 }
 
@@ -196,11 +195,6 @@ function expired(entries: Iterable<Entry>, scope: string): Entry[] {
 type JournalIssue = { code: "DUPLICATE" | "STALE" } | { code: "UNAVAILABLE"; cause?: unknown };
 type WriteMode = "claim" | "update" | "reject";
 
-/** Only plain vaults can have legacy rows without terms. Recheck this in the atomic claim as well as before signing. */
-function matchesReview(row: Entry, strategy: boolean): boolean {
-  return !!row.terms?.weights === strategy;
-}
-
 /** Each successful write rotates the revision, including a new claim for a rejected review.
  * Legacy rows have no revision until their first update. */
 function mayWrite(previous: unknown, entry: Entry, mode: WriteMode): boolean {
@@ -232,8 +226,7 @@ export async function saveEntry(
   const cache = memory(provider);
   const next = structuredClone({ ...entry, revision: hexlify(randomBytes(32)) });
   if (!validEntry(next)) return err({ code: "UNAVAILABLE" });
-  const blocksClaim = (row: unknown) =>
-    !validEntry(row) || !matchesReview(row, !!next.terms?.weights) || (!row.mined && !row.removedAt);
+  const blocksClaim = (row: unknown) => !validEntry(row) || (!row.mined && !row.removedAt);
   if (typeof indexedDB === "undefined") {
     if (
       mode === "claim" &&
@@ -327,7 +320,7 @@ function withUnsaved(provider: AbstractProvider, scope: string, saved: Entry[]):
   return [...rows.values()].sort((a, b) => b.started - a.started);
 }
 
-/** The operations to show or to check again. What can't be read is left out. A launch and a strategy step need
+/** The operations to show or to check again. What can't be read is left out. A launch and an indexed step need
  * `entriesBeforeSigning`. For any other step the claim in `saveEntry` still refuses when the journal can't be opened. */
 export async function readEntries(provider: AbstractProvider, scope: string): Promise<Entry[]> {
   const stored = await storedRows(scope);
@@ -346,12 +339,12 @@ interface EntriesFailure {
   cause?: unknown;
 }
 
-/** The operations to check before a launch or a strategy step is signed. Refused when one that matters can't be read:
- * for a launch every saved launch, for indexed steps every row. Only V6 requires weights on every saved row. */
+/** The operations to check before a launch or an indexed step is signed. Refused when one that matters can't be read:
+ * for a launch every saved launch, for indexed steps every row. */
 export async function entriesBeforeSigning(
   provider: AbstractProvider,
   scope: string,
-  next: "create" | "indexed" | "strategy",
+  next: "create" | "indexed",
 ): Promise<Result<Entry[], EntriesFailure>> {
   const unavailable = (cause?: unknown) =>
     err({
@@ -364,8 +357,7 @@ export async function entriesBeforeSigning(
   if (stored.kind === "error") return unavailable(stored.error.cause);
   const saved: Entry[] = [];
   for (const row of stored.value) {
-    if (validEntry(row) && row.scope === scope && (next === "create" || matchesReview(row, next === "strategy")))
-      saved.push(row);
+    if (validEntry(row) && row.scope === scope) saved.push(row);
     else if (next !== "create" || (record(row) && row.step === "create"))
       return unavailable(new Error("Invalid transaction record."));
   }

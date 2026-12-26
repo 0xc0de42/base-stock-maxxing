@@ -12,7 +12,6 @@ import {
 import { readRpc, failure, type Proof, type Rpc } from "./rpc";
 import { atBlock } from "./read";
 import { factoryAbi, tokenAbi, vaultAbi, usdc, reconcileTrace, type VaultVersion } from "./trace";
-import { STRATEGY_FACTORY_ABI } from "../../../packages/fusion-read/src/indexAbi";
 
 type Config = {
   rpcUrl: string;
@@ -22,24 +21,13 @@ type Config = {
   baseHash: string;
   baseBlock: number;
 };
-const strategyFactoryAbi = new Interface(STRATEGY_FACTORY_ABI);
 const block = z.object({ number: z.string().regex(/^0x[0-9a-f]+$/), hash: hashSchema });
 const address = addressSchema.transform((a) => a.toLowerCase());
 const gas = toQuantity(16_777_216);
 
-type Creation = Extract<NestedAction, { kind: "create" }>;
-/** The launch call of each version, or nothing when the action doesn't state the terms of that version. */
-const encodeLaunch = {
-  5: ({ weights, ...creation }: Creation) =>
-    weights ? undefined : factoryAbi.encodeFunctionData("createPortfolio", [{ ...creation, maxQuote: creation.limit }]),
-  6: ({ weights, ...creation }: Creation) =>
-    weights
-      ? strategyFactoryAbi.encodeFunctionData("createPortfolio", [{ ...creation, maxQuote: creation.limit }, weights])
-      : undefined,
-} satisfies Record<VaultVersion, (action: Creation) => string | undefined>;
-
-function encode(executionVersion: VaultVersion, action: NestedAction): string | undefined {
-  if (action.kind === "create") return encodeLaunch[executionVersion](action);
+function encode(action: NestedAction): string {
+  if (action.kind === "create")
+    return factoryAbi.encodeFunctionData("createPortfolio", [{ ...action, maxQuote: action.limit }]);
   return vaultAbi.encodeFunctionData(action.kind === "deposit" ? "depositQuote" : "redeemQuote", [
     action.shares,
     action.limit,
@@ -49,7 +37,7 @@ function encode(executionVersion: VaultVersion, action: NestedAction): string | 
 
 async function simulate(config: Config, action: NestedAction, rpc: Rpc): Promise<Proof<NestedSimulation>> {
   const { executionVersion } = config;
-  const data = encode(executionVersion, action);
+  const data = encode(action);
   if (!data) return failure("INVALID_ACTION");
   const factory = config.factory.toLowerCase(),
     implementation = config.implementation.toLowerCase();

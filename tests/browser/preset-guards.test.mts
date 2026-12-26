@@ -7,47 +7,34 @@ import test, { type TestContext } from "node:test";
 import { Interface, getAddress, id, keccak256 } from "ethers";
 import { parseIndexDeployment } from "../../packages/fusion-read/src/indexDeployment.js";
 import { executionFlows, swapFlows } from "../helpers/preset-swaps.mts";
-import { checkConfig, endpoint as presetEndpoint } from "../helpers/preset-fork.mts";
-import { STRATEGY_FACTORY_ABI } from "../../packages/fusion-read/src/indexAbi.js";
-import { feeOracle } from "../../scripts/contracts/strategy-fork-oracle.cts";
-import { strategyPin } from "../../scripts/contracts/strategy-fork.cts";
+import { origin, checkConfig, endpoint as presetEndpoint } from "../helpers/preset-fork.mts";
+import { FEE_VAULT_FACTORY_ABI } from "../../packages/fusion-read/src/indexAbi.js";
+import { feeOracle } from "../helpers/vault-fee-oracle.cts";
 import { testDouble } from "../helpers/test-double.cts";
-import { cap, endpoint, environment, origin, rate, weights, type Fork } from "../helpers/v6-fork.mts";
-import { broadcast, exclusive, inspectExisting, receiptOf } from "../helpers/v6-journal.mts";
-import { creation } from "../helpers/v6-wallet.mts";
+import { cap, rate, weights, type BrowserFork } from "../helpers/preset-inputs.mts";
+import { broadcast, exclusive, inspectExisting, receiptOf } from "../helpers/preset-journal.mts";
+import { creation } from "../helpers/preset-wallet.mts";
 
 const temp = (t: TestContext) => {
-  const directory = mkdtempSync(join(tmpdir(), "fusion-v6-browser-"));
+  const directory = mkdtempSync(join(tmpdir(), "fusion-preset-browser-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   return directory;
 };
-
-test("browser writes require disposable mode and the dedicated loopback pair", t => {
-  const file = temp(t) + "/pin.json";
-  exclusive(file, strategyPin);
-  const env = { DISPOSABLE_VAULT_FORK: "1", RPC_URL: endpoint, FUSION_BASE_FORK_FILE: file };
-  assert.deepEqual(environment(env), { kind: "ok", value: strategyPin });
-  for (const change of [
-    { DISPOSABLE_VAULT_FORK: "0" }, { FUSION_BASE_FORK_FILE: "" }, { FRONTEND_URL: "http://127.0.0.1:3000" },
-    { RPC_URL: "http://127.0.0.1:8545" }, { RPC_URL: "http://127.0.0.1:18545" },
-    { RPC_URL: "https://example.org" }, { RPC_URL: endpoint + "/rpc" },
-  ]) assert.equal(environment({ ...env, ...change }).kind, "error");
-});
 
 const [from, to, asset] = [1, 2, 3].map(i => getAddress("0x" + String(i).repeat(40)));
 
 test("a changed block or wallet nonce stops before the first transaction", async t => {
   const directory = temp(t);
   const head = { number: 12, hash: id("current") };
-  const fork = testDouble<Fork>({ head: async () => head, rpc: { getTransactionCount: async () => 3 } });
+  const fork = testDouble<BrowserFork>({ head: async () => head, rpc: { getTransactionCount: async () => 3 } });
   const send = (hash: string, nonceHint: number) => broadcast(fork, directory, "parent-approval",
     { from, to, data: "0x" }, { block: { hash }, nonceHint });
   await assert.rejects(send(id("old"), 3), /STALE_WALLET_REQUEST/);
   await assert.rejects(send(head.hash, 2), /WALLET_NONCE_CHANGED/);
 });
 
-test("L4 binds all five weights, all three quantities, the launch cap and local identity", () => {
-  const abi = new Interface(STRATEGY_FACTORY_ABI);
+test("L4 binds both fee rates and the basket split, all three quantities, the launch cap and local identity", () => {
+  const abi = new Interface(FEE_VAULT_FACTORY_ABI);
   const config = {
     name: "Mixed", symbol: "MIX", metadataURI: origin.origin + "/api/identity/" + "a".repeat(64), salt: id("salt"),
     assets: [from, to, asset], amounts: [15n, 3n, 50n], maxQuote: cap, deadline: 5000n,
@@ -59,8 +46,8 @@ test("L4 binds all five weights, all three quantities, the launch cap and local 
     childFee: 50n, bound: cap, shares: (gross - fee.totalFee) * 10n ** 12n,
     rows: config.assets.map((token, i) => ({ token, amount: config.amounts[i] })),
   };
-  const encode = (patch: Partial<typeof config>, tuple: readonly bigint[] = weights.parent) =>
-    abi.encodeFunctionData("createPortfolio", [{ ...config, ...patch }, tuple]);
+  const encode = (patch: Partial<typeof config>) =>
+    abi.encodeFunctionData("createPortfolio", [{ ...config, ...patch }]);
   assert.equal(creation(encode({}), review).salt, config.salt);
   const metadataURI = "data:application/json," + encodeURIComponent(JSON.stringify({
     name: config.name, symbol: config.symbol, description: "",
@@ -70,9 +57,10 @@ test("L4 binds all five weights, all three quantities, the launch cap and local 
   assert.throws(() => creation(encode({ metadataURI: metadataURI + "extra" }), inline));
   assert.throws(() => creation(encode({}), inline));
   assert.throws(() => creation(encode({ metadataURI }), review));
-  for (const invalid of [encode({}, [4000n, 2000n, 1000n, 1500n, 1500n]),
+  for (const invalid of [encode({ fees: { ...config.fees, accumulationBps: 3999 } }),
+    encode({ fees: { ...config.fees, withdrawalRate: rate + 1n } }),
     encode({ amounts: [15n, 4n, 50n] }), encode({ assets: [from, to, from] }),
-    encode({ maxQuote: cap + 1n }), encode({ metadataURI: "http://127.0.0.1:3000/api/identity/" + "a".repeat(64) }),
+    encode({ maxQuote: cap + 1n }), encode({ metadataURI: "http://127.0.0.1:3100/api/identity/" + "a".repeat(64) }),
     encode({}) + "00"]) assert.throws(() => creation(invalid, review));
 });
 
@@ -86,7 +74,7 @@ test("an ambiguous send is claimed once and can only be inspected against its or
   exclusive(claim, intent);
   assert.throws(() => exclusive(claim, { ...intent, nonce: 8 }), { code: "EEXIST" });
   const block = { number: 11, hash: tx.blockHash, prefetchedTransactions: [tx], transactions: [tx.hash] };
-  const fork = testDouble<Fork>({ identity: { instance }, head: async () => block, rpc: {
+  const fork = testDouble<BrowserFork>({ identity: { instance }, head: async () => block, rpc: {
     getBlockNumber: async () => block.number, getBlock: async (n: number) => n === 10 ? before : block,
     getTransaction: async () => tx, getTransactionReceipt: async () => receipt,
   } });
@@ -102,20 +90,21 @@ test("an ambiguous send is claimed once and can only be inspected against its or
 
 test("the populated wallet guard rejects another deployment or RPC before approval", () => {
   const manifest = parseIndexDeployment({
-    schemaVersion: 1, chainId: 31337, issuanceModel: "clanker-vault", executionVersion: 6,
+    schemaVersion: 1, chainId: 31337, issuanceModel: "clanker-vault", executionVersion: 5,
     routePolicyVersion: 1, settlementToken: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", preview: getAddress("0x" + "4".repeat(40)),
-    routeConfigHash: id("config"), deploymentBlock: 10, contracts: {
+    deploymentBlock: 10, contracts: {
       factory: from, executor: to, implementation: getAddress("0x" + "5".repeat(40)),
     },
   });
-  assert.equal(manifest.executionVersion, 6);
+  assert.equal(manifest.executionVersion, 5);
+  assert.equal(manifest.routePolicyVersion, 1);
   const config = { configured: true, localWalletRpc: presetEndpoint, manifest };
   checkConfig(config, manifest);
   for (const field of ["factory", "executor"]) {
     const contracts = { ...manifest.contracts, [field]: getAddress("0x" + "6".repeat(40)) };
     assert.throws(() => checkConfig({ ...config, manifest: { ...manifest, contracts } }, manifest), /DEPLOYMENT_MISMATCH/);
   }
-  assert.throws(() => checkConfig({ ...config, localWalletRpc: endpoint }, manifest));
+  assert.throws(() => checkConfig({ ...config, localWalletRpc: "http://127.0.0.1:18546" }, manifest));
 });
 
 test("AX1 economics use actual token transfers and reject missing or duplicate swaps", () => {
@@ -162,4 +151,12 @@ test("a reused V4 manager nets WETH within each execution and preserves the owni
   for (const missing of [1, 2, 3, 4, 5]) {
     assert.throws(() => executionFlows({ logs: logs.filter(l => l.index !== missing) }, usdc, executor, true, order));
   }
+});
+
+test("fractional fees leave dust in the basket until the final exit", () => {
+  const gross = 501n;
+  assert.deepEqual(feeOracle(gross, rate, weights.control),
+    { totalFee: 11n, protocol: 2n, creator: 5n, basket: 4n });
+  assert.deepEqual(feeOracle(gross, rate, weights.control, true),
+    { totalFee: 11n, protocol: 2n, creator: 9n, basket: 0n });
 });

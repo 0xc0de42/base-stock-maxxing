@@ -1,4 +1,4 @@
-import { acceptsEndpoint, pinnedBlock, matchesForkInstance } from "./indexedFork";
+import { pinnedBlock, matchesForkInstance } from "./indexedFork";
 import { err, hashSchema, none, ok, some, type ExecutionContext, type Option } from "@fusion/catalog-contracts";
 import { createProviderReader } from "../catalog/providers";
 import { ANVIL_CHAIN_ID, BASE_CHAIN_ID } from "../config/constants";
@@ -140,11 +140,7 @@ function configuredReader(
     deploymentId = manifest.contracts.factory.toLowerCase();
   // The local node serializes requests with wallet submissions and valuation batches.
   const { RPC_URL: endpoint, RPC_REQUEST_TIMEOUT_MS: timeoutMs, FUSION_VALUATION_INTERVAL_MS: intervalMs } = config;
-  if (
-    !localRpc(endpoint) ||
-    manifest.chainId !== ANVIL_CHAIN_ID ||
-    (primary && !acceptsEndpoint(primary, endpoint, config))
-  )
+  if (!localRpc(endpoint) || manifest.chainId !== ANVIL_CHAIN_ID)
     return async () => err({ code: "UNSUPPORTED_DEPLOYMENT" });
   const images = createImageReader(
     {

@@ -116,7 +116,7 @@ test("a launch that breaks a rule is refused with its exact message before the c
     [v5, { description: "d".repeat(2048) }, metadataLimit],
     [v5, { budgetUsdc: "6" }, firstPurchase],
     [v5, { slippagePercent: "2" }, firstPurchase],
-    [v5, { fees: { ...fees, weights: [4_000, 6_000, 0, 0, 0] } },
+    [v5, { fees: testDouble<NonNullable<IndexCreateInput["fees"]>>({ ...fees, weights: [4_000, 6_000, 0, 0, 0] }) },
       "The reviewed fee weights do not match this deployment.", "INVALID_VAULT_FEES"],
     [v2, { budgetUsdc: "0" }, "Enter a positive USDC backing budget."],
     // The first broken rule is the one that is shown.

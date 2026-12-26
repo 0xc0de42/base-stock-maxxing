@@ -75,7 +75,6 @@ The launch index and route registration check their own setup after `verifyRunti
 | --- | --- |
 | `INDEX_OPEN_FAILED` | The launch index's database can't be opened. `catalog.index.open.failed`, on the line before, has the `error` |
 | `ROUTE_RPC_NOT_LOCAL` | Route registration is on, but `RPC_URL` isn't `http://127.0.0.1` with a port |
-| `ROUTE_RPC_NOT_STRATEGY` | The deployment is a strategy vault, but `RPC_URL` isn't the isolated strategy fork |
 | `ROUTE_DEPLOYMENT_UNSUPPORTED` | The deployment isn't a Clanker vault with route policy version 1 |
 | `ROUTE_FORK_MISMATCH` | The RPC isn't an Anvil fork of Base at the verified pin |
 | `ROUTE_DEPLOYMENT_BLOCK_MISSING` | The fork doesn't have the deployment's block |

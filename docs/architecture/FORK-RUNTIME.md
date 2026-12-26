@@ -74,7 +74,7 @@ Some policies remain fixed in code. These include collection cache and retention
 | Command | Scope | Submission and verification |
 |---|---|---|
 | `npm run demo:smoke` | Three end-to-end scenarios in an isolated fresh project | Runs the normal transaction client through approval, creation, purchase and receipt tracking. Checks the saved fork after restart. |
-| `FORK_MODE=fresh npm run demo:preset` | Full demo with `DEMO_HISTORY=96`, `DEMO_LIVE_COUNT=0` and `DEMO_CURATED=1` | Seeds all 96 originals and 36 curated portfolios through local V6 contract calls. Checks the original cohort before adding curated portfolios, then verifies both cohorts after restart. |
+| `FORK_MODE=fresh npm run demo:preset` | Full demo with `DEMO_HISTORY=96`, `DEMO_LIVE_COUNT=0` and `DEMO_CURATED=1` | Seeds all 96 originals and 36 curated portfolios through local vault contract calls. Checks the original cohort before adding curated portfolios, then verifies both cohorts after restart. |
 | `npm run demo:preset -- batch` | One release-tagged batch appended to the running preset, tagged with the checked-out commit (clean tree required) | No reset and no Anvil restart. Verifies the existing deployment, tops up the demo wallets, checks the collection's Clanker tokens, then seeds 96 originals and 36 curated portfolios as `D<sha4><serial>` named `… · r<sha7>`. Journal in `/demo/batches/<sha>/`; a rerun resumes. Staging runs the same job after each master release. Writes `/demo/batches/<sha>/manifest.json` (partial if the batch stops early). |
 | `npm run demo:preset -- batches [<sha> <sha>]` | Read-only list of the batch manifests on the preset's chain volume, or two batches side by side | Counts by check status, gas, fee and spend totals (unknown values are counted, never zero-filled), and per-serial check differences. SHAs may be unique prefixes of at least seven hex digits. |
 
@@ -84,7 +84,7 @@ The bot decides everything it can from its arguments and environment in `scripts
 
 The direct runner requires the local Anvil fork on chain 31337. Bootstrap funds the demo accounts before deployment. Before each cohort starts, the runner checks that each participating wallet has enough USDC for its remaining spending caps, a positive ETH balance for gas and no pending nonce. A failed check stops that cohort.
 
-Fast V6 creation uses exact-output prices and skips the separate basket purchase, deposit and exit preview. Wallet launches and smoke tests retain the preview. Nested and shared-liquidity trades retain child settlement and ordered execution checks. The runner checks the account, allowance and spending cap, estimates gas and simulates the actual transaction calldata. It submits only at the reviewed head and records the transaction hash before checking its receipt. Curated launches keep their existing creators, artwork, purchases and sales.
+Fast vault creation uses exact-output prices and skips the separate basket purchase, deposit and exit preview. Wallet launches and smoke tests retain the preview. Nested and shared-liquidity trades retain child settlement and ordered execution checks. The runner checks the account, allowance and spending cap, estimates gas and simulates the actual transaction calldata. It submits only at the reviewed head and records the transaction hash before checking its receipt. Curated launches keep their existing creators, artwork, purchases and sales.
 
 ### Release batch steps
 

@@ -2,12 +2,12 @@ import assert from "node:assert/strict";
 import { expect as baseExpect } from "@playwright/test";
 import { activityKey, validTransactions } from "../../frontend/src/fusion/live/activity.js";
 import { formatTokenAmount } from "../../frontend/src/fusion/live/units.js";
-import { save } from "../../scripts/contracts/strategy-journal.mts";
+import { save } from "./preset-evidence.mts";
 import { recordValue } from "./assert-values.cts";
 import { capture } from "./launch-pair.mts";
 import { origin, type PresetFork } from "./preset-fork.mts";
-import { button, reviewTrade, row, staticRate, staticWeights } from "./v6-review.mts";
-import { entries, type wallet } from "./v6-wallet.mts";
+import { button, reviewTrade, row, staticRate, staticWeights } from "./preset-review.mts";
+import { entries, type wallet } from "./preset-wallet.mts";
 
 const expect = baseExpect.configure({ timeout: 60_000 });
 type Buyer = Awaited<ReturnType<typeof wallet>>;

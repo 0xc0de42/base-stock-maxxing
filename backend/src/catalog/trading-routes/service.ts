@@ -16,7 +16,7 @@ import { encodeExecutionRoute } from "../../../../packages/fusion-read/src/execu
 import { VaultWiringError, verifyVaultWiring } from "../../../../packages/fusion-read/src/vaultWiring";
 import type { BasePin } from "../../../../packages/fusion-read/src/baseFork";
 import type { BlockRef } from "../../../../packages/fusion-read/src/types";
-import { acceptsEndpoint, matchesForkInstance } from "../../assets/indexedFork";
+import { matchesForkInstance } from "../../assets/indexedFork";
 import { loadDepositDeployment, type DeploymentError } from "../../assets/deployment";
 import { ANVIL_CHAIN_ID, BASE_CHAIN_ID } from "../../config/constants";
 import type { BackendEnv } from "../../config/env";
@@ -45,7 +45,6 @@ const connect = (url: string, pollingInterval: number) =>
 export type RouteStartError =
   | DeploymentError["code"]
   | "ROUTE_RPC_NOT_LOCAL"
-  | "ROUTE_RPC_NOT_STRATEGY"
   | "ROUTE_DEPLOYMENT_UNSUPPORTED"
   | "ROUTE_FORK_MISMATCH"
   | "ROUTE_DEPLOYMENT_BLOCK_MISSING"
@@ -82,7 +81,6 @@ export async function localRouteService(
   const manifest = loaded.value;
   if (manifest.issuanceModel !== "clanker-vault" || manifest.routePolicyVersion !== 1)
     return err("ROUTE_DEPLOYMENT_UNSUPPORTED");
-  if (!acceptsEndpoint(manifest, endpoint.value, config)) return err("ROUTE_RPC_NOT_STRATEGY");
   const { factory, executor } = manifest.contracts;
   const provider = openProvider(endpoint.value, config.ROUTE_POLL_INTERVAL_MS);
   function refuse(code: RouteStartError) {

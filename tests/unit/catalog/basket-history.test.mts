@@ -173,17 +173,14 @@ const volumes = (rows: AssetRow[]) => new Map(rows.map(({ identity, extension })
 }));
 const launchVolume = some({ directUsdc: "1.0", nestedUsdc: "0.0", internalUsdc: "0.0" });
 
-for (const version of [5, 6] as const)
-test(`V${version} markets page and registry report the active deployment's volume, while an earlier factory keeps no history`, async t => {
-  const { manifest, provider, child, parent, oldFactory, oldShare } = vaultFixture(version);
+test(`V5 markets page and registry report the active deployment's volume, while an earlier factory keeps no history`, async t => {
+  const { manifest, provider, child, parent, oldFactory, oldShare } = vaultFixture();
   const dir = mkdtempSync(join(tmpdir(), "basket-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const file = join(dir, "deployment.json");
   writeFileSync(file, JSON.stringify(manifest));
-  // Only version 6 needs the preset to use another port than its own.
-  const preset = version === 6 && { DEMO_INDEXED_PRESET: "1" as const, FUSION_BASE_FORK_FILE: "/demo/fork.json" };
   const config = backendSettings({ RPC_URL: await serveFork(t, provider), FUSION_DEPLOYMENT_FILE: file,
-    FUSION_HISTORY_FILE: join(dir, "history.sqlite"), ...preset });
+    FUSION_HISTORY_FILE: join(dir, "history.sqlite") });
   const factory = manifest.contracts.factory;
   const all = new Map([child, parent, oldShare].map(address => [address, launchVolume]));
 
@@ -214,7 +211,7 @@ test(`V${version} markets page and registry report the active deployment's volum
 });
 
 test("a fork that isn't the deployment's own, or that is replaced during the scan, adds no history", async t => {
-  const { manifest, provider, state } = vaultFixture(5);
+  const { manifest, provider, state } = vaultFixture();
   const dir = mkdtempSync(join(tmpdir(), "basket-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const read = await createFusionReader(manifest, provider, { pin: basePin, logger: silentLogger })(undefined, "metrics");

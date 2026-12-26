@@ -1,4 +1,3 @@
-import { isStrategyEndpoint } from "../../../backend/src/assets/indexedFork.js";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -32,8 +31,8 @@ const index = {
 };
 const vault = { ...index, issuanceModel: "clanker-vault", executionVersion: 5,
   contracts: { ...index.contracts, factory: address("5") } };
-const strategy = { ...vault, executionVersion: 6, routePolicyVersion: 1, preview: address("7"),
-  contracts: { ...vault.contracts, factory: address("6") }, routeConfigHash: "0x" + "ab".repeat(32),
+const primary = { ...vault, routePolicyVersion: 1, preview: address("7"),
+  contracts: { ...vault.contracts, factory: address("6") },
   deploymentBlock: basePin.blockNumber + 1 };
 function save(file:string,data:unknown) {
   if(path.basename(file)==="index-deployment.json") process.env.FUSION_INDEX_DEPLOYMENT_FILE=file;
@@ -183,10 +182,7 @@ test("both servers require explicit paths to load deployments.json, and the cata
     [clanker.contracts.factory, index.contracts.factory]);
 });
 
-const { routeConfigHash: _hash, ...policy } = strategy;
-const indexed = { ...policy, executionVersion: 5 };
-for (const primary of [indexed, strategy])
-test(`V${primary.executionVersion} configuration and catalog retain the fork identity and resolve each earlier factory separately`, async t => {
+test(`V5 configuration and catalog retain the fork identity and resolve each earlier factory separately`, async t => {
   const { main, sibling } = await files(t);
   const version = primary.executionVersion;
   const combined = { ...primary, previousVaultDeployment: vault, previousIndexDeployment: index };
@@ -198,7 +194,6 @@ test(`V${primary.executionVersion} configuration and catalog retain the fork ide
   assert("issuanceModel" in app);
   assert(app.executionVersion !== 2 && app.executionVersion === version);
   assert.equal(app.preview, primary.preview);
-  if (app.executionVersion === 6) assert.equal(app.routeConfigHash, strategy.routeConfigHash);
   assert.equal("instance" in app || "receipts" in app, false);
   assert.deepEqual(app.previousVaultDeployments?.map(entry => entry.executionVersion), [5]);
   const active = await loadDepositDeployment(catalogFiles(), basePin);
@@ -219,13 +214,11 @@ test(`V${primary.executionVersion} configuration and catalog retain the fork ide
     assert.equal(decodeDepositDeployment({ ...primary, ...patch }, basePin).kind, "error");
 });
 
-for (const version of [5, 6] as const)
-test(`V${version} catalog publishes no factory, active or earlier, until the fork and the active deployment match the file`, async t => {
+test(`V5 catalog publishes no factory, active or earlier, until the fork and the active deployment match the file`, async t => {
   const { main } = await files(t);
-  const { provider, manifest, state, oldFactory } = vaultFixture(version);
+  const { provider, manifest, state, oldFactory } = vaultFixture();
   // Version 5 needs no preset setting: any loopback fork at the pin may carry it.
-  const preset = version === 6 ? { DEMO_INDEXED_PRESET: "1", FUSION_BASE_FORK_FILE: "/demo/fork.json" } as const : {};
-  const config = backendSettings({ FUSION_DEPLOYMENT_FILE: main, RPC_URL: await serveFork(t, provider), ...preset });
+  const config = backendSettings({ FUSION_DEPLOYMENT_FILE: main, RPC_URL: await serveFork(t, provider) });
   await save(main, { ...manifest, instance: state.instance, fork: basePin });
   const valid = { ...state };
   for (const factory of [manifest.contracts.factory.toLowerCase(), oldFactory]) {
@@ -249,7 +242,7 @@ test("a pin file that changes after start fails the health check, because the re
   const { root, main } = await files(t);
   const file = path.join(root, "pin.json");
   const moved = { ...basePin, blockHash: "0x" + "34".repeat(32) };
-  const manifest = { ...strategy, fork: moved };
+  const manifest = { ...primary, fork: moved };
   await Promise.all([save(file, moved), save(main, manifest)]);
   assert.equal(decodeDepositDeployment(manifest, moved).kind, "ok");
   assert.deepEqual(decodeDepositDeployment(manifest, basePin), err({ code: "DEPLOYMENT_INVALID" }));
@@ -271,33 +264,28 @@ test("a missing pin file has its own code, and a pin path that is a directory re
   assert.deepEqual([code, cause.code], ["UNEXPECTED", "EISDIR"]);
 });
 
-test("incomplete, downgraded and nonlocal V6 manifests never select the V5 fallback", async t => {
+test("incomplete, downgraded and nonlocal indexed manifests never select the V5 fallback", async t => {
   const { main, sibling, fallback } = await files(t);
-  const indexed = backendSettings({ DEMO_INDEXED_PRESET: "1", FUSION_BASE_FORK_FILE: "/demo/fork.json" });
-  assert.equal(isStrategyEndpoint("http://127.0.0.1:8545", indexed), true);
-  assert.equal(isStrategyEndpoint("https://mainnet.base.org", indexed), false);
-  assert.equal(isStrategyEndpoint("http://127.0.0.1:8545", backendSettings()), false);
   await Promise.all([save(fallback, vault), save(sibling, vault)]);
   for (const patch of [
-    { executionVersion: 5 }, { executionVersion: 7 }, { issuanceModel: "deposit" }, { chainId: 8453 },
+    { executionVersion: 4 }, { executionVersion: 7 }, { issuanceModel: "deposit" }, { chainId: 8453 },
     { preview: undefined }, { preview: ZeroAddress }, { routePolicyVersion: undefined }, { routePolicyVersion: 2 },
-    { routeConfigHash: undefined }, { routeConfigHash: "0x1234" }, { routeConfigHash: ZeroHash },
-    { previousVaultDeployments: [vault, vault] }, { previousVaultDeployment: { ...vault, contracts: strategy.contracts } },
+    { routeConfigHash: "0x1234" }, { routeConfigHash: ZeroHash },
+    { previousVaultDeployments: [vault, vault] }, { previousVaultDeployment: { ...vault, contracts: primary.contracts } },
     { previousIndexDeployment: { ...index, chainId: 8453 } }, { previousVaultDeployment: { ...vault, previousIndexDeployment: index } },
   ]) {
-    const bad = { ...strategy, ...patch };
+    const bad = { ...primary, ...patch };
     assert.throws(() => parseIndexDeployment(bad));
     await save(main, bad);
     await rejected("DEPLOYMENT_INVALID", /./);
   }
-  await save(main, { ...strategy, previousVaultDeployment: vault });
+  await save(main, { ...primary, previousVaultDeployment: vault });
   for (const [endpoint, code] of [
-    ["", "ROUTE_RPC_NOT_LOCAL"], ["http://127.0.0.1:8545", "ROUTE_RPC_NOT_STRATEGY"],
-    ["http://127.0.0.1:18545", "ROUTE_RPC_NOT_STRATEGY"], ["https://example.invalid", "ROUTE_RPC_NOT_LOCAL"],
+    ["", "ROUTE_RPC_NOT_LOCAL"], ["https://example.invalid", "ROUTE_RPC_NOT_LOCAL"],
   ]) {
     const config = backendSettings({ FUSION_DEPLOYMENT_FILE: main, RPC_URL: endpoint, FUSION_LOCAL_ROUTE_REGISTRATION: "1" });
     const read = createConfiguredCollection(config, basePin, silentLogger);
-    for (const { contracts } of [strategy, vault]) {
+    for (const { contracts } of [primary, vault]) {
       assert.deepEqual(await read({ scope: { chainId: 8453, deploymentId: contracts.factory }, sources: ["fusion"] }), {
         kind: "error", error: { code: "UNSUPPORTED_DEPLOYMENT" },
       });
@@ -333,14 +321,14 @@ test("route registration refuses a deployment or fork it can't verify with a cod
   const missing = t.mock.method(provider, "getBlock", async (tag: string | number) => tag === manifest.deploymentBlock ? null : getBlock(tag));
   assert.deepEqual(await start(), err("ROUTE_DEPLOYMENT_BLOCK_MISSING"));
   missing.mock.restore();
-  state.factoryVersion = 5n;
+  state.factoryVersion = 4n;
   assert.deepEqual(await start(), err("ROUTE_DEPLOYMENT_UNVERIFIED"));
   assert.equal(destroy.mock.callCount(), 4);
 });
 
 test("route registration starts for a plain vault only while its launch cap, preview and funding match", async t => {
   const { main } = await files(t);
-  const { provider, manifest, state } = vaultFixture(5);
+  const { provider, manifest, state } = vaultFixture();
   await save(main, manifest);
   const config = backendSettings({ FUSION_DEPLOYMENT_FILE: main, RPC_URL: "http://127.0.0.1:18546", FUSION_LOCAL_ROUTE_REGISTRATION: "1" });
   const start = () => localRouteService(config, basePin, silentLogger, {
@@ -406,10 +394,9 @@ test("a route check that can't read the chain is a retry without the cause, whic
   assert.deepEqual(lines, [{ level: "warn", event: "catalog.route.read.failed", read: "probe", error }]);
 });
 
-for (const version of [5, 6] as const)
-test(`V${version} route admission checks the selected factory, instance and head before serving a cached result`, async t => {
+test(`V5 route admission checks the selected factory, instance and head before serving a cached result`, async t => {
   const { main } = await files(t);
-  const { provider, manifest, state, clanker, oldFactory } = vaultFixture(version);
+  const { provider, manifest, state, clanker, oldFactory } = vaultFixture();
   await save(main, { ...manifest, instance: state.instance });
   const config = backendSettings({ FUSION_DEPLOYMENT_FILE: main, RPC_URL: "http://127.0.0.1:18546", FUSION_LOCAL_ROUTE_REGISTRATION: "1" });
   let lookups = 0;
@@ -433,7 +420,7 @@ test(`V${version} route admission checks the selected factory, instance and head
   assert.deepEqual(await service.check(request), { status: "unavailable", reason: "NO_LAUNCH" });
   state.factoryVersion = 0n;
   assert.deepEqual(await service.check(request), wrong);
-  state.factoryVersion = BigInt(version);
+  state.factoryVersion = 5n;
   state.instance = state.headHash;
   assert.deepEqual(await service.check(request), wrong);
 });

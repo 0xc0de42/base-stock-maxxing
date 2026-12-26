@@ -18,7 +18,7 @@ function reply(body: unknown, status: number) {
   return Response.json(body, { status, headers: { "cache-control": "no-store" } });
 }
 
-/** Allow only wallet-independent reads and typed V6 previews. Never forward browser credentials. */
+/** Allow only wallet-independent reads and typed vault previews. Never forward browser credentials. */
 export async function proxyNested(
   request: Request,
   operation: string,

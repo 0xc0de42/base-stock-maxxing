@@ -638,46 +638,31 @@ test("unpriced collateral has no backing observation, while observed zero remain
   assert.equal(zero.kind === "fusion" && zero.backing.status, "available");
 });
 
-test("both vault versions check the compiled preview, policy, factory, launch cap and both funded caps at one block", async () => {
-  for (const version of [5, 6] as const) {
-    const { provider, state, manifest, head } = vaultFixture(version);
-    const valid = { ...state };
-    await verifyVaultWiring(provider, manifest, head);
-    for (const patch of [
-      { code: "0x" }, { code: state.code + "00" }, { factoryVersion: BigInt(11 - version) }, { launchCap: 5_000_001n },
-      { implementation: address }, { executor: address }, { policy: 2n }, { verifier: ZeroAddress },
-      { previewFactory: address }, { funder: ZeroAddress }, { chainId: 8453n },
-      { allowance: 9_999_999n }, { allowance: 10_000_001n }, { balance: 9_999_999n },
-    ]) {
-      Object.assign(state, valid, patch);
-      await assert.rejects(verifyVaultWiring(provider, manifest, head), VaultWiringError);
-    }
-    Object.assign(state, valid);
-    await assert.rejects(verifyVaultWiring(provider, manifest, manifest.deploymentBlock - 1), VaultWiringError);
-  }
-});
-
-test("V6 checks its allocator routes and the preview's copy of them", async () => {
+test("the vault checks the compiled preview, policy, factory, launch cap and both funded caps at one block", async () => {
   const { provider, state, manifest, head } = vaultFixture();
-  assert(manifest.executionVersion === 6);
   const valid = { ...state };
-  for (const patch of [{ previewVersion: 5n }, { previewHash: block.hash }, { routes: [...state.routes.slice(0, 6), [0, 1]] }]) {
+  await verifyVaultWiring(provider, manifest, head);
+  for (const patch of [
+    { code: "0x" }, { code: state.code + "00" }, { factoryVersion: 4n }, { launchCap: 5_000_001n },
+    { implementation: address }, { executor: address }, { policy: 2n }, { verifier: ZeroAddress },
+    { previewFactory: address }, { funder: ZeroAddress }, { chainId: 8453n },
+    { allowance: 9_999_999n }, { allowance: 10_000_001n }, { balance: 9_999_999n },
+  ]) {
     Object.assign(state, valid, patch);
     await assert.rejects(verifyVaultWiring(provider, manifest, head), VaultWiringError);
   }
   Object.assign(state, valid);
-  await assert.rejects(verifyVaultWiring(provider, { ...manifest, routeConfigHash: block.hash }, head), /route configuration/);
+  await assert.rejects(verifyVaultWiring(provider, manifest, manifest.deploymentBlock - 1), VaultWiringError);
 });
 
 test("a vault deployment names its preview exactly when it uses the indexed route policy", () => {
-  const { manifest } = vaultFixture(5);
+  const { manifest } = vaultFixture();
   assert.throws(() => parseIndexDeployment({ ...manifest, preview: undefined }), /Missing deployment address/);
   assert.throws(() => parseIndexDeployment({ ...manifest, routePolicyVersion: undefined }), /requires the local indexed vault factory/);
 });
 
-for (const version of [5, 6] as const)
-test(`V${version} registry, approved Clanker identities and nested NAV use their owning factories and the indexed fork`, async () => {
-  const { provider, manifest, state, oldFactory, oldShare, clanker } = vaultFixture(version);
+test(`V5 registry, approved Clanker identities and nested NAV use their owning factories and the indexed fork`, async () => {
+  const { provider, manifest, state, oldFactory, oldShare, clanker } = vaultFixture();
   const read = createFusionReader(manifest, provider, { pin: basePin, logger: silentLogger, now: () => 100_000 });
   const registered = await read(undefined, "registry");
   assert.equal(registered.kind, "ok");
@@ -712,9 +697,8 @@ test(`V${version} registry, approved Clanker identities and nested NAV use their
   assert.equal(parent.extension.backing.value.coverage, "partial");
 });
 
-for (const version of [5, 6] as const)
-test(`a missing earlier registry remains partial while a mismatched V${version} primary cannot publish V5 history`, async () => {
-  const { provider, manifest, state } = vaultFixture(version);
+test(`a missing earlier registry remains partial while a mismatched V5 primary cannot publish V5 history`, async () => {
+  const { provider, manifest, state } = vaultFixture();
   const read = createFusionReader(manifest, provider, { pin: basePin, logger: silentLogger });
   state.priorVersion = 6n;
   const partial = await read(undefined, "registry");
@@ -727,7 +711,7 @@ test(`a missing earlier registry remains partial while a mismatched V${version} 
   state.launchCap = 5_000_000n;
   state.factoryVersion = 0n;
   assert.deepEqual(await read(undefined, "registry"), err({ code: "RPC_INVALID_DATA" }));
-  state.factoryVersion = BigInt(version);
+  state.factoryVersion = 5n;
   state.pin = block.hash;
   assert.deepEqual(await read(undefined, "registry"), err({ code: "RPC_INVALID_DATA" }));
 });

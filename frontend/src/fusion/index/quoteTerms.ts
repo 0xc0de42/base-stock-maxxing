@@ -1,6 +1,5 @@
 import { err, ok, type Result } from "@fusion/catalog-contracts";
 import { Interface } from "ethers";
-import { validWeights } from "../live/strategyReview";
 import type { Address } from "../live/types";
 import {
   hashValue,
@@ -13,9 +12,9 @@ import {
 import { FACTORY_INTERFACES, INDEX_VAULT_ABI } from "./abi";
 import { type PreviewFailure } from "./basketPreview";
 import { type SizingFailure } from "./basketSizing";
-import { strategyFeeQuote, vaultFeeQuote, vaultFeeConfig, type VaultFeePolicy } from "./feePolicy";
+import { vaultFeeQuote, vaultFeeConfig, type VaultFeePolicy } from "./feePolicy";
 import { isForkMetadataUri } from "./identity";
-import type { IndexCreateInput, IndexDeployment, IndexFeeQuote, IndexQuote, StrategyWeights } from "./types";
+import type { IndexCreateInput, IndexDeployment, IndexFeeQuote, IndexQuote } from "./types";
 import { VAULT_FIRST_PURCHASE_RAW, type VaultFeeInput } from "./vaultFees";
 
 import type { WalletForkError } from "./quoteReview";
@@ -91,8 +90,6 @@ interface LaunchTerms {
   slip: bigint;
   /** Absent for a version 2 deployment, which has no vault fees. */
   policy?: VaultFeePolicy;
-  /** Present for a version 6 deployment only. */
-  weights?: StrategyWeights;
 }
 export type LaunchFailure =
   | PicksFailure
@@ -154,21 +151,14 @@ export function checkLaunchTerms(
   const fees = feeEnabled ? vaultFeeConfig(input.fees) : ok(undefined);
   if (fees.kind === "error") return fees;
   const policy = fees.value;
-  const weights = input.fees?.weights;
-  if (
-    manifest.executionVersion === 6
-      ? !validWeights(weights) || BigInt(weights[0]) !== policy?.accumulationBps
-      : weights !== undefined
-  )
+  if (input.fees && "weights" in input.fees)
     return err({ code: "INVALID_VAULT_FEES", message: "The reviewed fee weights do not match this deployment." });
   if (budget.value <= 0n) return err({ code: "BUDGET_NOT_POSITIVE", message: "Enter a positive USDC backing budget." });
-  return ok({ metadataURI, picks: picks.value, budget: budget.value, slip: slip.value, policy, weights });
+  return ok({ metadataURI, picks: picks.value, budget: budget.value, slip: slip.value, policy });
 }
 /** The fees of a launch, before there is a vault to ask. */
-export function launchFees(gross: bigint, policy: VaultFeePolicy, weights?: StrategyWeights): IndexFeeQuote {
-  return weights
-    ? strategyFeeQuote(gross, policy.depositRate, weights)
-    : vaultFeeQuote(gross, policy.depositRate, policy.accumulationBps);
+export function launchFees(gross: bigint, policy: VaultFeePolicy): IndexFeeQuote {
+  return vaultFeeQuote(gross, policy.depositRate, policy.accumulationBps);
 }
 export function quoteFingerprint(quote: Omit<IndexQuote, "fingerprint"> | IndexQuote): string {
   const { fingerprint: _ignored, ...rest } = quote as IndexQuote;
@@ -180,7 +170,7 @@ export function creationMatches(quote: IndexQuote, selected: VaultFeeInput): boo
   if (
     quote.kind !== "create" ||
     !quote.fees ||
-    (quote.fees.strategy ? !validWeights(selected.weights) : selected.weights !== undefined) ||
+    "weights" in selected ||
     typeof selected.depositPercent !== "string" ||
     typeof selected.withdrawalPercent !== "string" ||
     typeof selected.accumulationPercent !== "string"
@@ -189,8 +179,7 @@ export function creationMatches(quote: IndexQuote, selected: VaultFeeInput): boo
   const fees = vaultFeeConfig(selected);
   if (fees.kind === "error") return false;
   const policy = fees.value;
-  const { weights } = selected;
-  const factory = FACTORY_INTERFACES[weights ? 6 : 5];
+  const factory = FACTORY_INTERFACES[5];
   try {
     const [config] = factory.decodeFunctionData("createPortfolio", quote.data);
     return (
@@ -210,9 +199,8 @@ export function creationMatches(quote: IndexQuote, selected: VaultFeeInput): boo
       config.fees.depositRate === policy.depositRate &&
       config.fees.withdrawalRate === policy.withdrawalRate &&
       config.fees.accumulationBps === policy.accumulationBps &&
-      (!weights || BigInt(weights[0]) === policy.accumulationBps) &&
-      factory.encodeFunctionData("createPortfolio", weights ? [config, weights] : [config]) === quote.data &&
-      hashValue(quote.fees) === hashValue(launchFees(quote.fees.gross, policy, weights))
+      factory.encodeFunctionData("createPortfolio", [config]) === quote.data &&
+      hashValue(quote.fees) === hashValue(launchFees(quote.fees.gross, policy))
     );
   } catch {
     // expected: Malformed calldata cannot authorize confirmation.

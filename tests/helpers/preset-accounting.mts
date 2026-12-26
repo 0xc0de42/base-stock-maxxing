@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import { Contract, Interface, ZeroAddress, type TransactionReceipt } from "ethers";
-import { ALLOCATOR_ABI, INDEX_ERC20_ABI, STRATEGY_VAULT_ABI } from "../../packages/fusion-read/src/indexAbi.js";
-import { feeOracle } from "../../scripts/contracts/strategy-fork-oracle.cts";
+import { INDEX_ERC20_ABI, FEE_VAULT_ABI } from "../../packages/fusion-read/src/indexAbi.js";
+import { feeOracle } from "./vault-fee-oracle.cts";
 import { addressValue, arrayValue, bigintValue } from "./assert-values.cts";
 import { transferArgs } from "./event-args.cts";
-import { type BrowserFork } from "./v6-fork.mts";
-import type { receiptOf } from "./v6-journal.mts";
-import type { Review } from "./v6-review.mts";
+import { type BrowserFork } from "./preset-inputs.mts";
+import type { receiptOf } from "./preset-journal.mts";
+import type { Review } from "./preset-review.mts";
 import { executionFlows } from "./preset-swaps.mts";
-import { creation } from "./v6-wallet.mts";
+import { creation } from "./preset-wallet.mts";
 
 const transfers = new Interface(["event Transfer(address indexed from,address indexed to,uint256 value)"]);
 const escrowAbi = ["function owed(address,address) view returns(uint256)", "function totalOwed() view returns(uint256)",
@@ -32,29 +32,25 @@ function transferred(receipt: TransactionReceipt, token: string, from: string, t
 
 async function portfolio(fork: BrowserFork, address: string, blockTag: number) {
   const { rpc, factory, identity } = fork;
-  const { manifest, protocol, fixture } = identity;
+  const { manifest, protocol } = identity;
   const at = { blockTag };
-  const vault = new Contract(address, STRATEGY_VAULT_ABI, rpc);
+  const vault = new Contract(address, FEE_VAULT_ABI, rpc);
   const creator = addressValue(await vault.creator(at));
   const escrow = new Contract(addressValue(await vault.feeEscrow(at)), escrowAbi, rpc);
-  const allocator = new Contract(addressValue(await vault.allocator(at)), ALLOCATOR_ABI, rpc);
   const bindings = await Promise.all([
     factory.isVault(address, at), factory.vaultOf(address, at), vault.factory(at), vault.executor(at),
     vault.settlementToken(at), vault.protocolRecipient(at), vault.funded(at), vault.closed(at),
     escrow.vault(at), escrow.settlement(at), escrow.creatorRecipient(at), escrow.protocolRecipient(at),
-    allocator.vault(at), allocator.settlement(at), allocator.operator(at), allocator.guardian(at), allocator.routeConfigHash(at),
   ]);
   assert.deepEqual(bindings, [
     true, address, manifest.contracts.factory, manifest.contracts.executor, manifest.settlementToken, protocol, true, false,
     address, manifest.settlementToken, creator, protocol,
-    address, manifest.settlementToken, fixture.operator, fixture.guardian, manifest.routeConfigHash,
   ]);
   const assets = arrayValue(await vault.constituents(at)).map(addressValue);
   assert(assets.length > 0 && new Set(assets).size === assets.length, "Expected real underlying markets");
-  const weights = await Promise.all([0, 1, 2, 3, 4].map(async i => bigintValue(await allocator.weights(i, at))));
   const [buyRate, sellRate, basket] = arrayValue(await vault.fees(at)).map(bigintValue);
-  assert.equal(basket, weights[0]);
-  return { address, creator, vault, escrow, allocator, weights, assets, buyRate, sellRate };
+  const weights = [basket, 10_000n - basket];
+  return { address, creator, vault, escrow, weights, assets, buyRate, sellRate };
 }
 type Portfolio = Awaited<ReturnType<typeof portfolio>>;
 
@@ -63,23 +59,21 @@ type Portfolio = Awaited<ReturnType<typeof portfolio>>;
 async function ledger(fork: BrowserFork, p: Portfolio, holder: string, blockTag: number, fresh = false) {
   const { rpc, cash, identity } = fork;
   const { protocol, manifest } = identity;
-  const { address, vault, escrow, allocator, creator } = p;
+  const { address, vault, escrow, creator } = p;
   const at = { blockTag };
   if (fresh) {
-    for (const target of [vault, escrow, allocator]) assert.equal(await rpc.getCode(await target.getAddress(), blockTag), "0x");
+    for (const target of [vault, escrow]) assert.equal(await rpc.getCode(await target.getAddress(), blockTag), "0x");
   }
-  const [supply, shares, basket, protocolClaim, creatorClaim, totalOwed, idle, vaultUSDC, escrowUSDC, allocatorUSDC] =
+  const [supply, shares, basket, protocolClaim, creatorClaim, totalOwed, vaultUSDC, escrowUSDC] =
     await Promise.all([
       fresh ? 0n : vault.totalSupply(at), fresh ? 0n : vault.balanceOf(holder, at), fresh ? 0n : vault.cashBalance(at),
       fresh ? 0n : escrow.owed(protocol, manifest.settlementToken, at),
       fresh ? 0n : escrow.owed(creator, manifest.settlementToken, at), fresh ? 0n : escrow.totalOwed(at),
-      Promise.all([0, 1, 2].map(async i => fresh ? 0n : bigintValue(await allocator.idle(i, at)))),
-      cash.balanceOf(address, at), cash.balanceOf(escrow.target, at), cash.balanceOf(allocator.target, at),
+      cash.balanceOf(address, at), cash.balanceOf(escrow.target, at),
     ]);
 
   assert.equal(escrowUSDC, totalOwed);
   assert.equal(totalOwed, protocolClaim + creatorClaim);
-  assert.equal(allocatorUSDC, idle[0] + idle[1] + idle[2]);
   const holdings = await Promise.all(p.assets.map(async token => {
     const erc20 = new Contract(token, INDEX_ERC20_ABI, rpc);
     const balance = bigintValue(await erc20.balanceOf(address, at)) - (token === manifest.settlementToken ? bigintValue(basket) : 0n);
@@ -89,12 +83,12 @@ async function ledger(fork: BrowserFork, p: Portfolio, holder: string, blockTag:
   }));
   assert.equal(vaultUSDC, bigintValue(basket) + (holdings.find(h => h.token === manifest.settlementToken)?.collateral ?? 0n));
   return { supply: bigintValue(supply), shares: bigintValue(shares), cash: bigintValue(basket),
-    protocol: bigintValue(protocolClaim), creator: bigintValue(creatorClaim), idle, holdings };
+    protocol: bigintValue(protocolClaim), creator: bigintValue(creatorClaim), holdings };
 }
 
 async function movement(fork: BrowserFork, receipt: TransactionReceipt, p: Portfolio, holder: string,
   shares: bigint, buy: boolean, fresh: boolean) {
-  const { address, vault, allocator, escrow, weights } = p;
+  const { address, vault, escrow, weights } = p;
   const usdc = fork.identity.manifest.settlementToken;
   const block = receipt.blockNumber;
   const [before, after] = await Promise.all([
@@ -117,42 +111,37 @@ async function movement(fork: BrowserFork, receipt: TransactionReceipt, p: Portf
     return change;
   });
   const gross = bigintValue(event(receipt, vault, "FeeCharged")[2]);
-  const fee = feeOracle(gross, buy ? p.buyRate : p.sellRate, weights);
-  const { totalFee, protocol, creator, basket, avantis } = fee;
+  const fee = feeOracle(gross, buy ? p.buyRate : p.sellRate, weights, !buy && shares === before.supply);
+  const { totalFee, protocol, creator, basket } = fee;
   assert.deepEqual(event(receipt, vault, "FeeCharged"), [holder, buy, gross, totalFee, protocol, creator, basket]);
-  // The last two FeeAllocated fields are reserved legacy V6 slots and stay zero.
-  assert.deepEqual(event(receipt, vault, "FeeAllocated"),
-    [holder, buy, gross, totalFee, protocol, basket, creator, avantis, 0n, 0n]);
   assert.equal(paid, buy ? gross : gross - totalFee);
   const debit = transferred(receipt, usdc, holder, address);
   const credit = transferred(receipt, usdc, address, holder);
   assert.equal(debit - credit, sign * bigintValue(paid));
   assert.equal(transferred(receipt, usdc, address, await escrow.getAddress()), protocol + creator);
-  assert.equal(transferred(receipt, usdc, address, await allocator.getAddress()), avantis);
   const cashShare = fresh ? 0n : (before.cash * shares + (buy ? before.supply - 1n : 0n)) / before.supply;
   assert.equal(after.cash - before.cash, basket + sign * cashShare);
   assert.equal(after.protocol - before.protocol, protocol);
   assert.equal(after.creator - before.creator, creator);
-  assert.deepEqual(after.idle.map((value, i) => value - before.idle[i]), [avantis, 0n, 0n]);
   if (!fresh) {
     const at = { blockTag: block - 1 };
-    const preview = await vault.previewAllocation(gross, buy, shares, at);
-    assert.deepEqual(preview.toArray(true), [[totalFee, protocol, creator, basket], [avantis, 0n, 0n]]);
+    const preview = buy ? await vault.previewFee(gross, true, at) : await vault.previewExitFee(gross, shares, at);
+    assert.deepEqual(preview.toArray(true), [totalFee, protocol, creator, basket]);
     const expected = buy ? await vault.previewDeposit(shares, at) : await vault.previewRedeem(shares, at);
     assert.deepEqual(amounts, Array.from(expected));
   }
-  return { address, holder, weights, allocator: allocator.target, escrow: escrow.target, before, after,
+  return { address, holder, weights, escrow: escrow.target, before, after,
     holdings, amounts, gross, fee, cashShare, debit, credit, shares };
 }
 
 export async function verifySettlement(fork: BrowserFork, { receipt, tx }: Awaited<ReturnType<typeof receiptOf>>,
   review: Review, address: string) {
   const { rpc, factory, cash, identity } = fork;
-  const { creator, buyer, fixture, manifest, thresholds } = identity;
+  const { creator, buyer, manifest } = identity;
   const block = receipt.blockNumber, at = { blockTag: block };
   const creating = "name" in review, buy = review.kind !== "sell";
   const p = await portfolio(fork, address, block);
-  const { vault, allocator, weights } = p;
+  const { vault, weights } = p;
   const holder = creating ? creator : buyer;
   assert.equal(receipt.from, holder);
   assert.equal(receipt.to, creating ? manifest.contracts.factory : address);
@@ -169,11 +158,6 @@ export async function verifySettlement(fork: BrowserFork, { receipt, tx }: Await
     assert.equal(await vault.name(at), review.name);
     assert.equal(await vault.symbol(at), review.symbol);
     assert.deepEqual(event(receipt, factory, "PortfolioCreated"), [creator, address, address, review.shares, review.gross]);
-    const avantis = await allocator.avantis(at);
-    assert.equal(avantis === ZeroAddress, review.kind === "control");
-    // The final Configured field is a reserved legacy V6 slot and stays zero.
-    assert.deepEqual(event(receipt, allocator, "Configured"),
-      [address, manifest.routeConfigHash, manifest.settlementToken, weights, avantis, ZeroAddress]);
   }
 
   const direct = await movement(fork, receipt, p, holder, review.shares, buy, creating);
@@ -191,21 +175,12 @@ export async function verifySettlement(fork: BrowserFork, { receipt, tx }: Await
   } else {
     assert.equal(direct.debit, 0n);
     assert(direct.credit >= review.bound);
-    if (fixture.leaf && !directOnly) assert(direct.after.shares > 0n);
   }
-  if (review.kind === "parent") {
-    const limits = await Promise.all([0, 1, 2].map(i => allocator.threshold(i, at)));
-    assert.deepEqual(limits, thresholds);
-    const [avantisIdle, ...reserved] = direct.after.idle;
-    assert(avantisIdle > 0n && avantisIdle < thresholds[0]);
-    assert.deepEqual(reserved, [0n, 0n]);
-  }
+
   const positions = await Promise.all(p.assets.map(async (asset, i) => ({
     asset, i, nested: await factory.isVault(asset, at) === true,
   })));
   const nested = positions.filter(position => position.nested);
-  assert.equal(nested.length === 0, directOnly);
-  if (fixture.leaf && !directOnly) assert.deepEqual(nested.map(item => item.asset), [fixture.leaf]);
   const children = await Promise.all(nested.filter(({ i }) => direct.amounts[i] > 0n).map(async ({ asset, i }) => {
     const leaf = await portfolio(fork, asset, block);
     assert.equal(await leaf.vault.nestingDepth(at), 0n);
@@ -219,7 +194,7 @@ export async function verifySettlement(fork: BrowserFork, { receipt, tx }: Await
   assert.deepEqual(traded.map(log => log.address), vaults.map(item => item.address));
   assert.equal(children.reduce((sum, child) => sum + child.fee.totalFee, 0n), review.childFee);
   const evidence = { hash: receipt.hash, block, blockHash: receipt.blockHash, wallet: { holder, before, after }, direct,
-    children, ...(fixture.leaf && children.length === 1 && { child: children[0] }) };
+    children };
   return evidence;
 }
 

@@ -1,7 +1,7 @@
 import { err, ok, type Result } from "@fusion/catalog-contracts";
-import { AbiCoder, Interface, isHexString, keccak256, toQuantity } from "ethers";
+import { Interface, isHexString, keccak256, toQuantity } from "ethers";
 import fork from "../../../contracts/config/base-fork.json";
-import { STRATEGY_FACTORY_ABI, STRATEGY_ROUTES } from "./indexAbi";
+import { FEE_VAULT_FACTORY_ABI } from "./indexAbi";
 import type { IndexDeployment } from "./indexDeployment";
 
 export interface ApprovalIdentity {
@@ -126,7 +126,7 @@ type ReadMethod = "eth_chainId" | "anvil_nodeInfo" | "eth_getBlockByNumber" | "e
 export async function inspectApproval(url: string, manifest: IndexDeployment, identity: ApprovalIdentity,
   phase: Inspection, pin: { blockNumber: number; blockHash: string } = fork): Promise<Result<Snapshot, InspectionFailure>> {
   if (!localRpc(url) || !validIdentity(identity) || manifest.chainId !== 31337
-    || (manifest.executionVersion !== 5 && manifest.executionVersion !== 6) || manifest.deploymentBlock <= pin.blockNumber
+    || manifest.executionVersion !== 5 || manifest.deploymentBlock <= pin.blockNumber
     || manifest.settlementToken.toLowerCase() !== fork.settlementToken.toLowerCase()) return err("NOT_LOCAL");
   const data = new Interface(["function approve(address,uint256)"])
     .encodeFunctionData("approve", [manifest.contracts.factory, 5_000_000n]);
@@ -165,7 +165,7 @@ export async function inspectApproval(url: string, manifest: IndexDeployment, id
     const blockNumber = quantity(block.number);
     if (blockNumber === undefined || blockNumber < manifest.deploymentBlock) return err("WRONG_FORK");
     // The approval names this factory, so it must be the one of the deployment file.
-    const factory = new Interface(STRATEGY_FACTORY_ABI);
+    const factory = new Interface(FEE_VAULT_FACTORY_ABI);
     const call = (name: string) => read("eth_call",
       { to: manifest.contracts.factory, data: factory.encodeFunctionData(name) }, toQuantity(blockNumber));
     const expected = { executionVersion: manifest.executionVersion, implementation: manifest.contracts.implementation,
@@ -173,13 +173,6 @@ export async function inspectApproval(url: string, manifest: IndexDeployment, id
     const bindings = await Promise.all(Object.entries(expected).map(async ([name, value]) =>
       await call(name) === factory.encodeFunctionResult(name, [value])));
     if (bindings.includes(false)) return err("WRONG_FORK");
-    if (manifest.executionVersion === 6) {
-      const config = await call("routeConfig");
-      if (!isHexString(config, true)) return err("WRONG_FORK");
-      const [routes] = factory.decodeFunctionResult("routeConfig", config);
-      const encoded = AbiCoder.defaultAbiCoder().encode(["address", STRATEGY_ROUTES], [manifest.settlementToken, routes]);
-      if (keccak256(encoded) !== manifest.routeConfigHash) return err("WRONG_FORK");
-    }
     const minedNonce = quantity(latest), nextNonce = quantity(pending);
     if (minedNonce === undefined || nextNonce === undefined || minedNonce > nextNonce || nextNonce >= nonce)
       return err("NONCE_CONFLICT");

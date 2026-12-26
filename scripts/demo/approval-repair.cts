@@ -1,9 +1,8 @@
 import { baseFork } from "../../packages/fusion-read/src/baseFork";
 import { open, readFile, unlink } from "node:fs/promises";
-import { basename, join, resolve } from "node:path";
+import { basename, join } from "node:path";
 import { err, ok, type Result } from "@fusion/catalog-contracts";
 import { parseIndexDeployment } from "../../packages/fusion-read/src/indexDeployment";
-import { strategyPin } from "../contracts/strategy-fork.cts";
 import { evidenceName, inspectApproval, validIdentity, validRpcReply,
   type ApprovalRemoval, type InspectionFailure } from "../../frontend/src/fusion/live/approvalProof";
 
@@ -11,41 +10,25 @@ type Failure = "INVALID_ARGUMENTS" | "DEPLOYMENT_UNAVAILABLE" | "EVIDENCE_UNWRIT
   | "DROP_UNVERIFIED" | "POSTCHECK_FAILED" | "EVIDENCE_WRITE_FAILED"
   | "WRONG_BROWSER_FIXTURE" | "WRONG_PIN" | InspectionFailure;
 
-const browserRpc = "http://127.0.0.1:18546";
-
-// Only the host can write the fixture. The browser service mounts it read-only.
-export async function repairCli(args: string[], env: NodeJS.ProcessEnv, root = process.cwd()): Promise<Result<ApprovalRemoval, Failure>> {
-  if (args[0] !== "--v6") {
-    if (env.DISPOSABLE_VAULT_FORK === "1" || env.DEMO_STATE_DIR === "/fixture"
-      || basename(env.FUSION_DEPLOYMENT_FILE ?? "") === "manifest.json")
-      return err("WRONG_BROWSER_FIXTURE");
-    const preset = env.DEMO_INDEXED_PRESET === "1" && env.FUSION_BASE_FORK_FILE === "/demo/fork.json";
-    if (!env.DEMO_STATE_DIR || !env.RPC_URL) return err("INVALID_ARGUMENTS");
-    return repair(args, env.DEMO_STATE_DIR, env.RPC_URL, preset ? "preset" : "demo");
-  }
-  const directory = resolve(root, "test-results/v6-browser");
-  if (env.DISPOSABLE_VAULT_FORK !== "1" ||
-      env.RPC_URL !== browserRpc ||
-      (env.DEMO_STATE_DIR !== undefined && resolve(env.DEMO_STATE_DIR) !== directory) ||
-      (env.FUSION_DEPLOYMENT_FILE !== undefined && resolve(env.FUSION_DEPLOYMENT_FILE) !== join(directory, "manifest.json")) ||
-      (env.FUSION_BASE_FORK_FILE !== undefined && resolve(env.FUSION_BASE_FORK_FILE) !== join(directory, "base-pin.json")))
+export async function repairCli(args: string[], env: NodeJS.ProcessEnv): Promise<Result<ApprovalRemoval, Failure>> {
+  if (env.DISPOSABLE_VAULT_FORK === "1" || env.DEMO_STATE_DIR === "/fixture"
+    || basename(env.FUSION_DEPLOYMENT_FILE ?? "") === "manifest.json")
     return err("WRONG_BROWSER_FIXTURE");
-  return repair(args.slice(1), directory, browserRpc, "browser");
+  const preset = env.DEMO_INDEXED_PRESET === "1" && env.FUSION_BASE_FORK_FILE === "/demo/fork.json";
+  if (!env.DEMO_STATE_DIR || !env.RPC_URL) return err("INVALID_ARGUMENTS");
+  return repair(args, env.DEMO_STATE_DIR, env.RPC_URL, preset ? "preset" : "demo");
 }
 
-/** `demo` serves only the plain vault. `preset` and `browser` serve each vault with the indexed route policy. */
 export async function repair(args: string[], directory: string, rpc: string,
-  source: "demo" | "preset" | "browser" = "demo"): Promise<Result<ApprovalRemoval, Failure>> {
+  source: "demo" | "preset" = "demo"): Promise<Result<ApprovalRemoval, Failure>> {
   const [action, hash, sender, nonce] = args;
   const identity = { hash, sender, nonce: Number(nonce) };
   if (args.length !== 4 || (action !== "--drop" && action !== "--drop-sole-queued")
     || !/^[1-9]\d*$/.test(nonce) || !validIdentity(identity))
     return err("INVALID_ARGUMENTS");
-  const browser = source === "browser";
-  if (browser && rpc !== browserRpc) return err("WRONG_BROWSER_FIXTURE");
   let deployment;
   try {
-    const manifest = join(directory, browser ? "manifest.json" : "indexed.json");
+    const manifest = join(directory, "indexed.json");
     deployment = parseIndexDeployment(JSON.parse(await readFile(manifest, "utf8")));
   } catch {
     return err("DEPLOYMENT_UNAVAILABLE");
@@ -54,12 +37,10 @@ export async function repair(args: string[], directory: string, rpc: string,
   if (source === "demo" ? deployment.executionVersion !== 5 : !indexed) return err("WRONG_BROWSER_FIXTURE");
   let pin;
   try {
-    pin = baseFork(browser ? join(directory, "base-pin.json") : undefined);
+    pin = baseFork();
   } catch {
     return err("WRONG_PIN");
   }
-  if (browser && (pin.blockNumber !== strategyPin.blockNumber || pin.blockHash !== strategyPin.blockHash))
-    return err("WRONG_PIN");
   const mode = action === "--drop" ? "hash" : "sole-queued";
   const before = await inspectApproval(rpc, deployment, identity, { kind: "queued", mode }, pin);
   if (before.kind === "error") return before;

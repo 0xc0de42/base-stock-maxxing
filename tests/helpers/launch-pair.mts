@@ -46,16 +46,23 @@ export async function checkMetadata(uri: string, origin: URL, symbol: string, im
   assert.equal(stored.image, image);
 }
 
+// The weight locks also use aria-pressed, but have their own accessible labels.
+export function feeCards(page: Page) {
+  return page.locator("#launch-fees fieldset button[aria-pressed]:not([aria-label])");
+}
+
 export async function configureFees(page: Page, customMix: boolean) {
   await expect(page.locator("#fusion-vault-buyTax")).toHaveValue("2");
   await expect(page.locator("#fusion-vault-sellTax")).toHaveValue("2");
   const weight = (name: string) => page.getByLabel(`${name} %`, { exact: true });
-  const cards = page.locator("#launch-fees fieldset button[aria-pressed]:not([aria-label])");
+  const cards = feeCards(page);
   // Mechanisms this deployment cannot settle are not offered at all.
   await expect(cards).toHaveCount(2);
   await expect(weight("Basket accumulation")).toHaveValue("70");
   await expect(weight("Creator")).toHaveValue("30");
-  for (const name of ["Lighter LLP", "Hyperliquid HLP", "Revvy", "Buyback & burn", "Avantis"]) await expect(cards.filter({ hasText: name })).toHaveCount(0);
+  for (const name of ["Basket accumulation", "Creator"]) {
+    await expect(cards.filter({ has: page.getByText(name, { exact: true }) })).toHaveCount(1);
+  }
   if (customMix) {
     for (const [name, percent] of [["Basket accumulation", "60"], ["Creator", "40"]]) {
       await weight(name).fill(percent);

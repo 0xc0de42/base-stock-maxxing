@@ -11,11 +11,8 @@ const creation = z.strictObject({
   ...common, kind: z.literal("create"), name: z.string().min(1).max(100), symbol: z.string().min(1).max(25),
   metadataURI: z.string().max(2048), salt: hashSchema, assets: z.array(address).min(1).max(10),
   amounts: z.array(positive).min(1).max(10),
-  /** Version 6 requires the weights of its allocator. The plain vault refuses them. */
-  weights: z.tuple([bps, bps, bps, z.literal(0), z.literal(0)]).optional(),
   fees: z.strictObject({ depositRate: rate, withdrawalRate: rate, accumulationBps: bps }),
 }).refine(c => c.assets.length === c.amounts.length && new Set(c.assets.map(a => a.toLowerCase())).size === c.assets.length
-  && (!c.weights || (c.weights[0] === c.fees.accumulationBps && c.weights.reduce((a, b) => a + b, 0) === 10000))
   && Number(c.limit) <= 5_000_000);
 
 export const nestedActionSchema = z.discriminatedUnion("kind", [
@@ -27,8 +24,6 @@ const leg = z.strictObject({
 const invocation = z.strictObject({
   vault: address, holder: address, shares: positive, cash: units, gross: positive, net: positive,
   totalFee: units, protocol: units, basket: units, creatorFee: units,
-  /** Only version 6 credits an allocator. Absent for the plain vault, never zero. */
-  avantis: units.optional(),
   refund: units, legs: z.array(leg).min(1).max(10),
 });
 export const nestedSimulationSchema = z.strictObject({

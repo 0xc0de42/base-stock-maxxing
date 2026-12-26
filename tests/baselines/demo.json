@@ -16,8 +16,7 @@
     "release-batch.test",
     "run-lock.test",
     "settings.test",
-    "showcase.test",
-    "v6-fixture.test"
+    "showcase.test"
   ],
   "cases": [
     {
@@ -660,20 +659,6 @@
     {
       "file": "showcase.test",
       "name": "verified direct AX1 route matches the recorded executor digest",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "v6-fixture.test",
-      "name": "replaying V6 acceptance requires a verified restoration bound to the same operator and fork",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "v6-fixture.test",
-      "name": "V6 browser uses only the dedicated local RPC, origin and pin",
       "nesting": 0,
       "skip": false,
       "todo": false

@@ -2,7 +2,7 @@ import { err, ok, type Result } from "@fusion/catalog-contracts";
 import { Contract, Interface, formatUnits, type Provider, type Signer } from "ethers";
 import { decodeExecutionRoute } from "../live/executionRoutes";
 import { journalScope, type ScopeFailure } from "../live/journal";
-import { strategyReview } from "../live/strategyReview";
+import { vaultReview } from "../live/vaultReview";
 import type { BlockRef } from "../live/types";
 import { errorMessage, hashValue, sameAddress, type InputFailure } from "../live/units";
 import { INDEX_ERC20_ABI, INDEX_FACTORY_ABI } from "./abi";
@@ -256,25 +256,20 @@ export async function checkEconomics(ctx: QuoteContext, q: IndexQuote, block: Bl
 }
 export function verifyCall(ctx: QuoteContext, q: IndexQuote): Reviewed {
   const deadline = q.binding.deadline;
-  const strategy = ctx.client.manifest.executionVersion === 6;
-  if (strategy !== !!q.fees?.strategy || (ctx.indexed && q.kind === "redeemInKind"))
+  if ((q.fees && "strategy" in q.fees) || (ctx.indexed && q.kind === "redeemInKind"))
     return refuseReview("DEPLOYMENT_MISMATCH", "Fee review does not match the selected deployment.");
   if (q.kind === "create") {
     const decoded = decodeCall(ctx.creationInterface, "createPortfolio", q.data);
     if (decoded.kind === "error") return decoded;
     const [config] = decoded.value;
     if (ctx.indexed) {
-      const accepted = strategyReview(q, ctx.indexed.executionVersion);
+      const accepted = vaultReview(q);
       if (accepted.kind === "error") return accepted;
       const review = accepted.value;
       if (
         !q.intentId ||
-        (review.weights && config.fees.accumulationBps !== BigInt(review.weights[0])) ||
-        ctx.creationInterface.encodeFunctionData(
-          "createPortfolio",
-          review.weights ? [config, review.weights] : [config],
-        ) !== q.data ||
-        review.feesHash !== hashValue(launchFees(review.gross, config.fees, review.weights)) ||
+        ctx.creationInterface.encodeFunctionData("createPortfolio", [config]) !== q.data ||
+        review.feesHash !== hashValue(launchFees(review.gross, config.fees)) ||
         q.shares !== q.estimatedUsdc * 10n ** 12n ||
         config.amounts.length !== q.rows.length
       )

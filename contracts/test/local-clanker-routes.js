@@ -1,9 +1,6 @@
 const { expect } = require('chai');
 const { ethers, network } = require('hardhat');
 const { BASE_CLANKER_DEPLOYMENTS } = require('../../packages/catalog-domain/src/clanker-deployments.ts');
-const { deploymentMode } = require('../../scripts/contracts/deploy-v6-browser.cts');
-const { checkPreview, clanker, marketDigest, marketRoute, routeHash, simulateCreation } =
-  require('../../scripts/contracts/v6-browser-fixture.cts');
 const [stock, leafStock] = require('../../backend/src/catalog/cstockPools.json').pools;
 
 const issuers = Object.fromEntries(BASE_CLANKER_DEPLOYMENTS.map(x => [x.version, x.factory]));
@@ -202,14 +199,16 @@ describe('Local append-only Clanker routes', function () {
     expect(await routes.clankerTickSpacing(asset.target)).to.equal(200);
   });
 
-  it('registers the V6 browser AX1 market only with active liquidity at the original pool', async function () {
+  it('registers the AX1 market only with active liquidity at the original pool', async function () {
     const ax1 = '0x0947FB7076BFa307796F8fd533055f6016C6cccC';
-    expect(clanker).to.equal(ax1);
     await install(ax1, 'ClankerTokenMock', issuers.v5, 'AX1', 'AX1', 1, false);
     const native = key(ax1, usdc, 0, 200, hook);
     await v5.set(ax1, usdc, native);
     await poolState.setLiquidity(native, 0);
-    const register = () => routes.registerRoute(clanker, issuers.v5, marketRoute, 0, deadline);
+    const routeType = routes.interface.getFunction('registerRoute').inputs[2];
+    const marketRoute = pathV4(native);
+    const marketDigest = ethers.keccak256(ethers.AbiCoder.defaultAbiCoder().encode([routeType], [marketRoute]));
+    const register = () => routes.registerRoute(ax1, issuers.v5, marketRoute, 0, deadline);
     await expect(register()).to.be.revertedWithCustomError(routes, 'InvalidPool');
     await poolState.setLiquidity(native, 1);
     await expect(register()).to.emit(routes, 'RouteRegistered').withArgs(ax1, issuers.v5, marketDigest, 0);
@@ -341,134 +340,6 @@ describe('Local append-only Clanker routes', function () {
 
     it('rejects a plain basket with missing liquidity, too high a cost or a zero direct or child exit leg', async function () {
       const holder = await ethers.getContractFactory('LocalPreviewHolder');
-      for (const amounts of [[1n, 980_000n, draft.amounts[2]], [980_000n, 980_000n, 10n ** 12n]]) {
-        await expect(run(encode({ amounts }))).to.be.revertedWithCustomError(holder, 'SaleFailed');
-      }
-      await expect(run(encode({ amounts: [cap, 980_000n, draft.amounts[2]] })))
-        .to.be.revertedWithCustomError(preview, 'PurchaseFailed');
-      await pool.setLiquidity(0);
-      await expect(run(encode())).to.be.revertedWithCustomError(preview, 'PurchaseFailed');
-    });
-  });
-
-  describe('Local strategy V6 preview', function () {
-    const weights = [4000, 1000, 5000, 0, 0];
-    const cap = 5_000_000n;
-    let saved, strategy, preview, leaf, draft, pool;
-    const encode = (changes = {}, allocation = weights) =>
-      strategy.interface.encodeFunctionData('createPortfolio', [{ ...draft, ...changes }, allocation]);
-    const run = data => preview.connect(ethers.provider).simulate.staticCall(data, { from: zero });
-
-    beforeEach(async function () {
-      saved = await network.provider.send('evm_snapshot');
-      pool = await registerPosition('v3');
-      await routes.registerRoute(token.target, issuers.v3, path, 0, deadline);
-      const [, , , operator, guardian] = await ethers.getSigners();
-      const savings = await deploy('AvantisStrategyFixture', usdc);
-      strategy = await deploy('FusionStrategyFactory', usdc, routes.target, treasury.address, operator.address,
-        guardian.address, savings.target, 1_000_000, cap);
-      preview = await deploy('LocalStrategyVaultPreview', strategy.target);
-      await quote.approve(preview.target, cap * 2n);
-      const seed = { name: 'Leaf', symbol: 'LEAF', metadataURI: '', salt: ethers.id('v6-leaf'),
-        assets: [leafStock.address], amounts: [1_960_000], maxQuote: cap, deadline,
-        fees: { ...fees, accumulationBps: weights[0] } };
-      await quote.approve(strategy.target, cap);
-      await strategy.createPortfolio(seed, weights);
-      leaf = await ethers.getContractAt('FusionStrategyVault', await strategy.predictVault(verifier.address, seed.salt));
-      draft = { ...seed, name: 'Parent', symbol: 'MIX', salt: ethers.id('v6-parent'),
-        assets: [stock.address, token.target, leaf.target], amounts: [980_000n, 980_000n, 98n * 10n ** 16n] };
-    });
-    afterEach(async function () { await network.provider.send('evm_revert', [saved]); });
-
-    it('executes the exact three-leg call and second holder round trip without writing to the chain', async function () {
-      const allocator = await ethers.getContractAt('FusionFeeAllocator', await leaf.allocator());
-      expect(await preview.executionVersion()).to.equal(6n);
-      expect(await preview.factory()).to.equal(strategy.target);
-      expect(await preview.funder()).to.equal(verifier.address);
-      expect(await preview.routeConfigHash()).to.equal(await allocator.routeConfigHash());
-      expect(await preview.routeConfigHash()).to.equal(routeHash(await strategy.routeConfig()));
-      const predicted = await strategy.predictVault(preview.target, draft.salt);
-      const snapshot = async () => [
-        await ethers.provider.getBlockNumber(), await quote.balanceOf(verifier.address),
-        await quote.allowance(verifier.address, preview.target), await quote.balanceOf(preview.target),
-        await leaf.totalSupply(), await leaf.cashBalance(), await leaf.collateralBalance(leafStock.address),
-        await allocator.idle(0), await stockToken.balanceOf(stock.pool), await token.balanceOf(router),
-      ];
-      const before = await snapshot();
-      const data = encode();
-      const result = await run(data);
-      expect(result.target).to.equal(strategy.target);
-      expect(result.creationHash).to.equal(ethers.keccak256(data));
-      // Half the leaf supply costs half its backing plus half its cash, grossed up for its deposit fee.
-      const principal = 1_960_000n + (986_000n * 100n + 97n) / 98n;
-      expect(result.shares).to.equal(principal * 10n ** 12n);
-      expect(result.spent).to.equal((principal * 100n + 97n) / 98n);
-      expect(result.deposited).to.be.greaterThan(result.spent / 2n).and.at.most(cap);
-      expect(result.received).to.be.greaterThan(0n).and.lessThan(result.deposited);
-      const gas = await simulateCreation(ethers.provider, preview.connect(ethers.provider), strategy, data);
-      expect(gas.previewGas).to.be.greaterThan(gas.creationGas + gas.buyGas + gas.sellGas);
-      // Changing a valid split without changing the basket must invalidate the reviewed hash.
-      const swapped = encode({}, [4000, 2000, 4000, 0, 0]);
-      expect((await run(swapped)).creationHash).to.equal(ethers.keccak256(swapped)).and.not.equal(result.creationHash);
-      expect(await strategy.isVault(predicted)).to.equal(false);
-      expect(await ethers.provider.getCode(predicted)).to.equal('0x');
-      expect(await snapshot()).to.deep.equal(before);
-    });
-
-    it('checks the compiled preview code, factory, funder, route hash and allowance on restart', async function () {
-      const compiled = await require('hardhat').artifacts.readArtifact('LocalStrategyVaultPreview');
-      const deployment = { preview: preview.target, contracts: { factory: strategy.target },
-        routeConfigHash: await preview.routeConfigHash() };
-      const verify = changes => checkPreview(ethers.provider, { ...deployment, ...changes },
-        verifier.address, compiled.deployedBytecode);
-      await verify({});
-      const legacy = await deploy('LocalVaultPreview', factory.target);
-      for (const change of [{ preview: zero }, { preview: legacy.target }, { contracts: { factory: factory.target } },
-        { routeConfigHash: ethers.ZeroHash }]) await expect(verify(change)).to.be.rejected;
-      await quote.approve(preview.target, 0);
-      await expect(verify({})).to.be.rejected;
-    });
-
-    it('restricts deployment and read-only verification to the disposable browser endpoint', function () {
-      const env = { DISPOSABLE_VAULT_FORK: '1', RPC_URL: 'http://127.0.0.1:18546', FUSION_BASE_FORK_FILE: 'pin.json' };
-      expect(deploymentMode(env, [])).to.deep.equal({ kind: 'ok', value: 'deploy' });
-      expect(deploymentMode(env, ['--verify'])).to.deep.equal({ kind: 'ok', value: 'verify' });
-      expect(deploymentMode(env, ['--force']).kind).to.equal('error');
-      for (const change of [{ DISPOSABLE_VAULT_FORK: '0' }, { FUSION_BASE_FORK_FILE: '' },
-        { RPC_URL: 'http://127.0.0.1:8545' }, { RPC_URL: 'http://127.0.0.1:18545' },
-        { RPC_URL: 'https://example.org' }]) {
-        expect(deploymentMode({ ...env, ...change }, []).kind).to.equal('error');
-      }
-    });
-
-    it('rejects a V5 binding, a foreign leaf, noncanonical calls, invalid weights and an unfunded preview', async function () {
-      await expect(deploy('LocalStrategyVaultPreview', factory.target)).to.be.revertedWithCustomError(preview, 'InvalidPreview');
-      const data = encode();
-      await expect(preview.simulate(data)).to.be.revertedWithCustomError(preview, 'InvalidPreview');
-      await expect(preview.measure(data)).to.be.revertedWithCustomError(preview, 'InvalidPreview');
-      for (const invalid of ['0x', '0x00000000' + data.slice(10), data + '00',
-        factory.interface.encodeFunctionData('createPortfolio', [draft]), encode({ maxQuote: cap - 1n }),
-        encode({}, [4001, 999, 5000, 0, 0]), encode({}, [4000, 999, 5000, 0, 0])]) {
-        await expect(run(invalid)).to.be.revertedWithCustomError(preview, 'InvalidPreview');
-      }
-      // Reserved legacy weight slots fail at creation, even with a valid total.
-      for (const reserved of [[4000, 1000, 3500, 1500, 0], [4000, 1000, 3500, 0, 1500]]) {
-        await expect(run(encode({}, reserved))).to.be.revertedWithCustomError(preview, 'PurchaseFailed');
-      }
-      await quote.approve(factory.target, cap);
-      await factory.createPortfolio({ ...draft, assets: [stock.address], amounts: [980_000] });
-      const foreign = await factory.predictVault(verifier.address, draft.salt);
-      await expect(run(encode({ assets: [foreign], amounts: [10n ** 17n] })))
-        .to.be.revertedWithCustomError(preview, 'PurchaseFailed');
-      await quote.approve(preview.target, cap * 2n - 1n);
-      await expect(run(data)).to.be.revertedWithCustomError(preview, 'InvalidPreview');
-      await quote.approve(preview.target, cap * 2n);
-      await quote.transfer(investor.address, await quote.balanceOf(verifier.address) - cap);
-      await expect(run(data)).to.be.revertedWithCustomError(preview, 'InvalidPreview');
-    });
-
-    it('rejects missing liquidity, over-budget purchases and a zero direct or child exit leg', async function () {
-      const holder = await ethers.getContractFactory('LocalStrategyPreviewHolder');
       for (const amounts of [[1n, 980_000n, draft.amounts[2]], [980_000n, 980_000n, 10n ** 12n]]) {
         await expect(run(encode({ amounts }))).to.be.revertedWithCustomError(holder, 'SaleFailed');
       }

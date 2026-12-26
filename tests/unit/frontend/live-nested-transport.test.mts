@@ -14,7 +14,7 @@ const action = nestedActionSchema.parse({
 const proof = { action, factory: address("33"), target: address("22"), calldataHash: action.blockHash,
   funding: "shares", allowance: "0", usdcBalance: "100", shareBalance: "12", gasUsed: "300000",
   parent: { vault: address("22"), holder: action.sender, shares: "12", cash: "0", gross: "10", net: "9",
-    totalFee: "1", protocol: "0", basket: "0", creatorFee: "1", avantis: "0", refund: "0",
+    totalFee: "1", protocol: "0", basket: "0", creatorFee: "1", refund: "0",
     legs: [{ asset: address("44"), amount: "25", usdc: "10", pools: ["pool"] }] }, children: [] };
 const request = (body: unknown) => requestSimulation(action, undefined, async () => Response.json(body));
 
@@ -27,24 +27,22 @@ test("simulation transport scopes successful responses to the exact action", asy
   }
 });
 
-test("a proof matches a fee quote only when both or neither have an allocator amount", async () => {
+test("a proof must match the vault fee and both parts of the net split", async () => {
   const settlement = asAddress(address("44"));
-  const { avantis: _, ...plain } = { ...proof.parent, legs: [{ asset: settlement, amount: "10", usdc: "10", pools: [] }] };
-  // A reply without the amount passes the transport, and the amount stays absent.
+  const plain = { ...proof.parent, legs: [{ asset: settlement, amount: "10", usdc: "10", pools: [] }] };
   const reply = await request({ kind: "ok", value: { ...proof, parent: plain } });
   assert.equal(reply.kind, "ok");
-  assert.ok(!("avantis" in reply.value.parent));
+  assert.deepEqual(reply.value.parent, plain);
   const rows = [{ token: { address: settlement, name: "USD Coin", symbol: "USDC", decimals: 6 }, amount: 10n,
     route: { kind: "index" as const, address: settlement } }];
   const fees = { gross: 10n, total: 1n, protocol: 0n, creator: 1n, accumulation: 0n };
-  const strategy = { weights: [0, 10_000, 0, 0, 0] as const, avantis: 0n };
   const check = (value: NestedSimulation["parent"], quote: IndexFeeQuote) =>
     checkInvocation({ value, rows, cash: 0n, fees: quote, depositRate: 2_000_000n, settlement, buy: false }).kind;
   assert.equal(check(plain, fees), "ok");
-  assert.equal(check({ ...plain, avantis: "0" }, { ...fees, strategy }), "ok");
-  assert.equal(check({ ...plain, avantis: "0" }, fees), "error");
-  assert.equal(check(plain, { ...fees, strategy }), "error");
-  assert.equal(check({ ...plain, avantis: "1" }, { ...fees, strategy }), "error");
+  assert.equal(check({ ...plain, basket: "1", creatorFee: "0" }, fees), "error");
+  assert.equal(check({ ...plain, protocol: "1", creatorFee: "0" }, fees), "error");
+  assert.equal(check(plain, { ...fees, total: 2n }), "error");
+  assert.equal(check({ ...plain, net: "10" }, fees), "error");
 });
 
 test("simulation errors remain distinguishable from unusable evidence", async () => {

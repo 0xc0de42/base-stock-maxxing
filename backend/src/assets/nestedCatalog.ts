@@ -1,3 +1,4 @@
+import { localRpc } from "../../../packages/fusion-read/src/runtimeConfig";
 import { projectBasketHistory } from "./basketHistory";
 import { parseUnits } from "ethers";
 import {
@@ -15,7 +16,7 @@ import type { BasePin } from "../../../packages/fusion-read/src/baseFork";
 import { probeChild, type Admission } from "./childProbe";
 import { loadDepositDeployment } from "./deployment";
 import { createFusionReader, rpcProvider, type FusionCollection, type SpotCache } from "./fusion";
-import { acceptsEndpoint, matchesForkInstance } from "./indexedFork";
+import { matchesForkInstance } from "./indexedFork";
 import { usdc } from "./spotBacking";
 
 const unavailable = { status: 503, body: { code: "UNAVAILABLE" } };
@@ -126,7 +127,7 @@ export function createNestedCatalogService(
       if (
         manifest.issuanceModel !== "clanker-vault" ||
         manifest.routePolicyVersion !== 1 ||
-        !acceptsEndpoint(manifest, config.RPC_URL, config) ||
+        !localRpc(config.RPC_URL) ||
         manifest.contracts.factory.toLowerCase() !== q.factory.toLowerCase()
       )
         return unavailable;

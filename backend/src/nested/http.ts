@@ -1,7 +1,7 @@
+import { localRpc } from "../../../packages/fusion-read/src/runtimeConfig";
 import { nestedActionSchema } from "@fusion/catalog-contracts";
 import { createNestedCatalogService } from "../assets/nestedCatalog";
 import { loadDepositDeployment } from "../assets/deployment";
-import { acceptsEndpoint } from "../assets/indexedFork";
 import type { BackendEnv } from "../config/env";
 import type { Logger } from "../config/logger";
 import type { BasePin } from "../../../packages/fusion-read/src/baseFork";
@@ -33,11 +33,7 @@ export function createNestedHandler(config: BackendEnv, pin: BasePin, logger: Lo
     const loaded = await loadDepositDeployment(config, pin);
     if (loaded.kind === "error") return unavailable;
     const manifest = loaded.value;
-    if (
-      manifest.issuanceModel !== "clanker-vault" ||
-      manifest.routePolicyVersion !== 1 ||
-      !acceptsEndpoint(manifest, rpcUrl, config)
-    )
+    if (manifest.issuanceModel !== "clanker-vault" || manifest.routePolicyVersion !== 1 || !localRpc(rpcUrl))
       return unavailable;
     const { executionVersion, deploymentBlock } = manifest;
     const { factory, implementation } = manifest.contracts;

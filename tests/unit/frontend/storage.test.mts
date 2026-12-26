@@ -62,7 +62,7 @@ for (const [how, storage] of Object.entries(BLOCKED)) {
       labels: {},
       restored: "none",
     });
-    for (const key of [LAUNCH_DRAFT, `${LAUNCH_DRAFT}:test:vault-v6`]) {
+    for (const key of [LAUNCH_DRAFT, `${LAUNCH_DRAFT}:test:vault-v5`]) {
       assert.equal(readLaunchDraft(key), null);
       assert.equal(persistLaunchDraft(key, launchDraft()), "session");
     }

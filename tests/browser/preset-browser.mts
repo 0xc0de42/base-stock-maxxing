@@ -6,16 +6,16 @@ import { AbiCoder, JsonRpcProvider, ZeroHash, getAddress, keccak256 } from "ethe
 import { routeRequestSchema, routeStatusSchema } from "@fusion/catalog-contracts";
 import { localV4Markets } from "../../packages/catalog-domain/src/local-clanker-markets.js";
 import { ROUTE_TUPLE } from "../../packages/fusion-read/src/indexAbi.js";
-import { save } from "../../scripts/contracts/strategy-journal.mts";
+import { save } from "../helpers/preset-evidence.mts";
 import { addressValue } from "../helpers/assert-values.cts";
 import { capture } from "../helpers/launch-pair.mts";
 import { pendingExit } from "../helpers/preset-exit.mts";
 import { endpoint, origin, presetFork, type PresetFork } from "../helpers/preset-fork.mts";
-import { verifySettlement } from "../helpers/v6-accounting.mts";
-import { cap } from "../helpers/v6-fork.mts";
-import { exclusive } from "../helpers/v6-journal.mts";
-import { button, reviewLaunch, reviewTrade } from "../helpers/v6-review.mts";
-import { creation, wallet } from "../helpers/v6-wallet.mts";
+import { verifySettlement } from "../helpers/preset-accounting.mts";
+import { cap } from "../helpers/preset-inputs.mts";
+import { exclusive } from "../helpers/preset-journal.mts";
+import { button, reviewLaunch, reviewTrade } from "../helpers/preset-review.mts";
+import { creation, wallet } from "../helpers/preset-wallet.mts";
 
 function v4Market(symbol: string) {
   const market = localV4Markets.find(([name]) => name === symbol);

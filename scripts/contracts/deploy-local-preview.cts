@@ -16,7 +16,7 @@ const usdcAbi = [
 export async function deployLocalPreview(provider: JsonRpcProvider, deployment: {
   contracts: { factory: string; implementation: string; executor: string };
   settlementToken: string;
-  executionVersion: 5 | 6;
+  executionVersion: 5;
 }): Promise<DeploymentReceipt> {
   assert.equal((await provider.getNetwork()).chainId, 31337n);
   assert.equal((await provider.getBlock(fork.blockNumber))?.hash, fork.blockHash);
@@ -32,7 +32,7 @@ export async function deployLocalPreview(provider: JsonRpcProvider, deployment: 
   const signer = await provider.getSigner(15);
   const quote = new Contract(deployment.settlementToken, usdcAbi, signer);
   assert(await quote.balanceOf(signer.address) >= budget, "Fund demo account 15 with 10 USDC before deploying.");
-  const contract = deployment.executionVersion === 6 ? "LocalStrategyVaultPreview" : "LocalVaultPreview";
+  const contract = "LocalVaultPreview";
   const artifact = await hre.artifacts.readArtifact(contract);
   const result = await new ContractFactory(artifact.abi, artifact.bytecode, signer).deploy(factory);
   const receipt = present(await present(result.deploymentTransaction()).wait());

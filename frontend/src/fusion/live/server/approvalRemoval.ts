@@ -3,11 +3,7 @@ import { basename, join } from "node:path";
 import { isHexString } from "ethers";
 import { z } from "zod";
 import { baseFork } from "../../../../../packages/fusion-read/src/baseFork";
-import {
-  APPROVAL_PROOF_UPSTREAM_MAX_BYTES,
-  APPROVAL_PROOF_UPSTREAM_TIMEOUT_MS,
-  STRATEGY_RPC,
-} from "../../../config/constants";
+import { APPROVAL_PROOF_UPSTREAM_MAX_BYTES, APPROVAL_PROOF_UPSTREAM_TIMEOUT_MS } from "../../../config/constants";
 import { frontendEnv, type FrontendEnv, type FrontendEnvSource, type LocalFrontendEnv } from "../../../config/env";
 import { serviceClient } from "../../catalog/service";
 import { evidenceName, inspectApproval, validRemoval, validStageRemoval } from "../approvalProof";
@@ -69,13 +65,7 @@ async function stageRemoval(
 async function localRemoval(hash: string, config: LocalFrontendEnv): Promise<Response> {
   try {
     const directory = config.DEMO_STATE_DIR;
-    const browserFixture = directory === "/fixture" || basename(config.FUSION_DEPLOYMENT_FILE) === "manifest.json";
-    if (
-      browserFixture &&
-      (config.FUSION_DEPLOYMENT_FILE !== join(directory, "manifest.json") ||
-        config.FUSION_BASE_FORK_FILE !== join(directory, "base-pin.json") ||
-        config.RPC_URL !== STRATEGY_RPC)
-    )
+    if (directory === "/fixture" || basename(config.FUSION_DEPLOYMENT_FILE) === "manifest.json")
       return jsonResponse({ code: "WRONG_BROWSER_FIXTURE" }, 409);
     const file = join(directory, evidenceName(hash));
     const proof: unknown = JSON.parse(await readFile(file, "utf8"));
@@ -84,12 +74,10 @@ async function localRemoval(hash: string, config: LocalFrontendEnv): Promise<Res
     if (loaded.kind === "error") return jsonResponse({ code: "EVIDENCE_UNAVAILABLE" }, 503);
     const deployment = loaded.value;
     if (!("issuanceModel" in deployment)) return jsonResponse({ code: "NOT_LOCAL" }, 403);
-    const indexedPreset =
-      config.DEMO_INDEXED_PRESET === "1" &&
-      config.FUSION_BASE_FORK_FILE === "/demo/fork.json" &&
-      config.FUSION_DEPLOYMENT_FILE === "/demo/indexed.json";
-    const indexed = deployment.executionVersion !== 2 && deployment.routePolicyVersion === 1;
-    if (browserFixture ? !indexed : deployment.executionVersion === 6 && !indexedPreset)
+    if (
+      deployment.executionVersion !== 5 ||
+      (config.DEMO_INDEXED_PRESET === "1" && deployment.routePolicyVersion !== 1)
+    )
       return jsonResponse({ code: "WRONG_BROWSER_FIXTURE" }, 409);
     const pin = baseFork(config.FUSION_BASE_FORK_FILE);
     const checked = await inspectApproval(config.RPC_URL, deployment, proof, { kind: "removed", proof }, pin);

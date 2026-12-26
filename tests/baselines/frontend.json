@@ -58,9 +58,9 @@
     "storage.test",
     "typed-input.test",
     "uncaught.test",
-    "v6-concurrency.test",
-    "v6-receipt-nonce.test",
-    "vault-fees.test"
+    "vault-concurrency.test",
+    "vault-fees.test",
+    "vault-receipt-nonce.test"
   ],
   "cases": [
     {
@@ -1331,13 +1331,6 @@
       "todo": false
     },
     {
-      "file": "live-index-quick-buy.test",
-      "name": "V6 review binds fees, owning deployment, wallet and exact quote before requesting a signer",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
       "file": "live-index-sizing.test",
       "name": "a buy or sale may settle anywhere inside the signed limit, while its shares, basket, fees and delivery stay exact",
       "nesting": 0,
@@ -1374,7 +1367,7 @@
     },
     {
       "file": "live-index-sizing.test",
-      "name": "a page launch may cost anything up to the signed limit, while its basket, weights, fees and refund stay exact",
+      "name": "a page launch may cost anything up to the signed limit, while its basket, fees and refund stay exact",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1395,13 +1388,6 @@
     },
     {
       "file": "live-index-sizing.test",
-      "name": "a rejected V6 prompt releases the review and a lost approval response blocks every subsequent write",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-index-sizing.test",
       "name": "a seed run stops at a refused receipt, and an incomplete one keeps the code that its journal records",
       "nesting": 0,
       "skip": false,
@@ -1416,7 +1402,7 @@
     },
     {
       "file": "live-index-sizing.test",
-      "name": "an incomplete V6 fee review is refused with a code, and neither a launch nor a buy with one is saved or signed",
+      "name": "an incomplete V5 fee review is refused with a code, and neither a launch nor a buy with one is saved or signed",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1521,6 +1507,13 @@
     },
     {
       "file": "live-index-sizing.test",
+      "name": "V5 checks every active pool across siblings and within a leaf, including bridge hops",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index-sizing.test",
       "name": "V5 creation receipts verify the exact emitters, fees, refund, backing and escrow at the mined block",
       "nesting": 0,
       "skip": false,
@@ -1529,6 +1522,20 @@
     {
       "file": "live-index-sizing.test",
       "name": "V5 MUI fails during child sizing with a direct stock or a second leaf",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index-sizing.test",
+      "name": "V5 never signs a resized purchase",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index-sizing.test",
+      "name": "V5 picker probes simulate the complete launch with the default fee split",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1550,76 +1557,6 @@
     {
       "file": "live-index-sizing.test",
       "name": "V5 reviews start only from a deployment whose policy, preview and funding are verified",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-index-sizing.test",
-      "name": "V6 binds the entire allocation to the simulated bytes, draft, review and deployment journal",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-index-sizing.test",
-      "name": "V6 buys, partial sales and final exits check previewAllocation at the quote block",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-index-sizing.test",
-      "name": "V6 checks every active pool across siblings and within a leaf, including bridge hops",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-index-sizing.test",
-      "name": "V6 creation receipts verify the exact emitters, fees, refund, backing and escrow at the mined block",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-index-sizing.test",
-      "name": "V6 MUI fails during child sizing with a direct stock or a second leaf",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-index-sizing.test",
-      "name": "V6 never signs a resized purchase or substitutes a default split, and V5 rejects strategy weights",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-index-sizing.test",
-      "name": "V6 picker probes use a complete two-argument simulation without selecting any strategy route",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-index-sizing.test",
-      "name": "V6 rejects MUI's repeated bridge before approval, separately from duplicate picks",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-index-sizing.test",
-      "name": "V6 requires ordered evidence for shared parent and leaf liquidity on launch, buy, sale and pre-approval recheck",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-index-sizing.test",
-      "name": "V6 reviews start only from a deployment whose policy, preview and funding are verified",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1668,14 +1605,14 @@
     },
     {
       "file": "live-index.test",
-      "name": "a strategy quote is refused when its deployment changed or the chain moved on",
+      "name": "a withdrawal of basket assets stops when the vault would now return less",
       "nesting": 0,
       "skip": false,
       "todo": false
     },
     {
       "file": "live-index.test",
-      "name": "a withdrawal of basket assets stops when the vault would now return less",
+      "name": "an indexed quote is refused when its deployment changed or the chain moved on",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1794,14 +1731,14 @@
     },
     {
       "file": "live-journal.test",
-      "name": "a browser without IndexedDB can't sign a strategy step",
+      "name": "a browser without IndexedDB can't sign an indexed step",
       "nesting": 0,
       "skip": false,
       "todo": false
     },
     {
       "file": "live-journal.test",
-      "name": "a damaged launch stops the next launch, and any damaged or unreviewed row stops a strategy step",
+      "name": "a damaged launch stops the next launch, and any damaged row stops an indexed step",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1815,7 +1752,7 @@
     },
     {
       "file": "live-nested-transport.test",
-      "name": "a proof matches a fee quote only when both or neither have an allocator amount",
+      "name": "a proof must match the vault fee and both parts of the net split",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -2172,13 +2109,6 @@
     },
     {
       "file": "local-approval-repair.test",
-      "name": "stage confirms a removed approval of a V6 vault only while its factory matches the deployment",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "local-approval-repair.test",
       "name": "the approval check answers by deployment, and refused settings release nothing",
       "nesting": 0,
       "skip": false,
@@ -2187,13 +2117,6 @@
     {
       "file": "local-approval-repair.test",
       "name": "V5 local approval repair checks the factory version and its bindings before releasing the operation",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "local-approval-repair.test",
-      "name": "V6 local approval repair checks the factory version and its bindings before releasing the operation",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -2871,85 +2794,43 @@
       "todo": false
     },
     {
-      "file": "v6-concurrency.test",
+      "file": "vault-concurrency.test",
       "name": "a V5 record saved without reviewed terms blocks the next step until its receipt is found, and never after that",
       "nesting": 0,
       "skip": false,
       "todo": false
     },
     {
-      "file": "v6-concurrency.test",
+      "file": "vault-concurrency.test",
       "name": "V5 locks the wallet across steps and destinations before reading the pending nonce",
       "nesting": 0,
       "skip": false,
       "todo": false
     },
     {
-      "file": "v6-concurrency.test",
+      "file": "vault-concurrency.test",
       "name": "V5 rechecks the journal when an approval response is lost during deposit preparation",
       "nesting": 0,
       "skip": false,
       "todo": false
     },
     {
-      "file": "v6-concurrency.test",
+      "file": "vault-concurrency.test",
+      "name": "V5 signs no deposit while the receipt of the saved approval is refused",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "vault-concurrency.test",
       "name": "V5 signs nothing without reviewed terms",
       "nesting": 0,
       "skip": false,
       "todo": false
     },
     {
-      "file": "v6-concurrency.test",
-      "name": "V6 locks the wallet across steps and destinations before reading the pending nonce",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "v6-concurrency.test",
-      "name": "V6 rechecks the journal when an approval response is lost during deposit preparation",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "v6-concurrency.test",
-      "name": "V6 signs no deposit while the receipt of the saved approval is refused",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "v6-concurrency.test",
-      "name": "V6 signs nothing without reviewed terms",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "v6-receipt-nonce.test",
-      "name": "an immediately mined V5 approval keeps its actual nonce to recover an identical replacement after a reorg",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "v6-receipt-nonce.test",
-      "name": "an immediately mined V6 approval keeps its actual nonce to recover an identical replacement after a reorg",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
       "file": "vault-fees.test",
-      "name": "a single non-basket unit goes to the last enabled leg and only basket cash moves on full exit",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "vault-fees.test",
-      "name": "fee review covers both vault factories and rejects incompatible creation weights before RPC",
+      "name": "fee review covers current and earlier vault factories and rejects invalid fees before RPC",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -2963,7 +2844,7 @@
     },
     {
       "file": "vault-fees.test",
-      "name": "strategy allocations agree with the independent oracle for rounding, sparse mixes, rate clamps and final exits",
+      "name": "rounding favors basket cash and a full exit pays the remainder to the creator",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -3027,6 +2908,20 @@
     {
       "file": "vault-fees.test",
       "name": "vault fee inputs reject out-of-range, over-precise and malformed percentages",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "vault-fees.test",
+      "name": "vault fees conserve gross value across protocol clamps, rounding and accumulation boundaries",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "vault-receipt-nonce.test",
+      "name": "an immediately mined V5 approval keeps its actual nonce to recover an identical replacement after a reorg",
       "nesting": 0,
       "skip": false,
       "todo": false

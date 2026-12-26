@@ -1,24 +1,21 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { AbiCoder, Interface, keccak256, toBeHex, type JsonRpcProvider, type TransactionRequest } from "ethers";
+import { Interface, keccak256, toBeHex, type JsonRpcProvider, type TransactionRequest } from "ethers";
 import { z } from "zod";
-import artifact from "../../../../contracts/dist/FusionStrategyFactory.json" with { type: "json" };
+import artifact from "../../../../contracts/dist/LocalClankerVaultFactory.json" with { type: "json" };
 import { basePin } from "../../../helpers/backend-settings.mts";
 import { BASE_CLANKER_DEPLOYMENTS } from "../../../../packages/catalog-domain/src/clanker-deployments.ts";
-import { ALLOCATOR_ABI, FEE_VAULT_ABI, FEE_VAULT_FACTORY_ABI, INDEX_ERC20_ABI, STRATEGY_VAULT_ABI } from "../../../../packages/fusion-read/src/indexAbi.ts";
+import { FEE_VAULT_ABI, FEE_VAULT_FACTORY_ABI, INDEX_ERC20_ABI } from "../../../../packages/fusion-read/src/indexAbi.ts";
 import { parseIndexDeployment } from "../../../../packages/fusion-read/src/indexDeployment.ts";
 import { testDouble } from "../../../helpers/test-double.cts";
 
-type Version = 5 | 6;
-const previews = { 5: "LocalVaultPreview", 6: "LocalStrategyVaultPreview" };
-const runtimes = new Map<Version, string>();
+let compiled: string | undefined;
 // The test-only previews are not in contracts/dist. Compile in memory on clean checkouts.
-export function previewCode(version: Version): string {
-  const compiled = runtimes.get(version);
+export function previewCode(): string {
   if (compiled) return compiled;
   const root = new URL("../../../../contracts/", import.meta.url);
-  const name = previews[version], file = `contracts/test/${name}.sol`;
+  const name = "LocalVaultPreview", file = `contracts/test/${name}.sol`;
   const read = (path: string) => readFileSync(new URL(path, root), "utf8");
   const solc = createRequire(new URL("package.json", root))("solc");
   const input = { language: "Solidity", sources: { [file]: { content: read(file) } },
@@ -30,53 +27,44 @@ export function previewCode(version: Version): string {
   const contract = z.object({ evm: z.object({ deployedBytecode: z.object({ object: z.string().regex(/^[a-f0-9]+$/) }) }) });
   const runtime = "0x" + z.object({ contracts: z.object({ [file]: z.object({ [name]: contract }) }) })
     .parse(output).contracts[file][name].evm.deployedBytecode.object;
-  runtimes.set(version, runtime);
+  compiled = runtime;
   return runtime;
 }
 
 const factoryAbi = new Interface(artifact.abi);
-// What each version offers, so a read or a launch that only the other version has fails the test.
-const versionAbis = {
-  5: { shareAbi: new Interface(FEE_VAULT_ABI), launchAbi: new Interface(FEE_VAULT_FACTORY_ABI) },
-  6: { shareAbi: new Interface(STRATEGY_VAULT_ABI), launchAbi: factoryAbi },
-};
+const shareAbi = new Interface(FEE_VAULT_ABI);
+const launchAbi = new Interface(FEE_VAULT_FACTORY_ABI);
 const executionAbi = new Interface([
   "function settlementToken() view returns(address)", "function verifier() view returns(address)",
   "function routePolicyVersion() view returns(uint256)", "function assetKind(address) view returns(uint8)",
   "function stockPool(address) view returns(address)", "function nativeFactory() view returns(address)",
 ]);
-const allocatorAbi = new Interface(ALLOCATOR_ABI);
 const previewAbi = new Interface([
   "function simulate(bytes creation) returns(address,bytes32,uint256,uint256,uint256,uint256)",
   "function executionVersion() view returns(uint256)", "function factory() view returns(address)",
-  "function routeConfigHash() view returns(bytes32)", "function funder() view returns(address)",
+  "function funder() view returns(address)",
 ]);
 const tokenAbi = new Interface([...INDEX_ERC20_ABI, "function isLaunchToken(address) view returns(bool)"]);
 const poolAbi = new Interface(["function slot0() view returns(uint160)", "function liquidity() view returns(uint128)"]);
 
 /** An indexed deployment with an earlier version 5 factory, a leaf basket and a nested one, all read at one head. */
-export function vaultFixture(version: Version = 6) {
-  const { shareAbi, launchAbi } = versionAbis[version];
+export function vaultFixture() {
   const account = (i: number) => toBeHex(i, 20);
   const [factory, implementation, executor, preview, funder, verifier, child, parent, stock, pool, clanker, oldFactory, oldShare] =
     Array.from({ length: 13 }, (_, i) => account(100 + i));
   const settlementToken = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
-  const routes = [account(1), account(2), account(3), [account(0), account(0), account(0)], [5, 0, 0], [11, 0, 0], [0, 0]];
-  const output = factoryAbi.getFunction("routeConfig");
-  assert.ok(output);
-  const routeConfigHash = keccak256(AbiCoder.defaultAbiCoder().encode(["address", ...output.outputs], [settlementToken, routes]));
   const deploymentBlock = basePin.blockNumber + 1, head = deploymentBlock + 3;
   const base = { schemaVersion: 1, issuanceModel: "clanker-vault", chainId: 31337, deploymentBlock, settlementToken };
-  const manifest = parseIndexDeployment({ ...base, executionVersion: version, routePolicyVersion: 1, preview,
-    contracts: { factory, implementation, executor }, assets: [{ address: clanker }], ...(version === 6 && { routeConfigHash }),
+  const manifest = parseIndexDeployment({ ...base, executionVersion: 5, routePolicyVersion: 1, preview,
+    contracts: { factory, implementation, executor }, assets: [{ address: clanker }],
     previousVaultDeployment: { ...base, executionVersion: 5, contracts: { factory: oldFactory, implementation, executor } },
   });
   assert(manifest.executionVersion !== 2 && manifest.routePolicyVersion === 1);
   const nativeFactory = BASE_CLANKER_DEPLOYMENTS.find(entry => entry.version === "v5")?.factory;
   const state = {
-    code: previewCode(version), factoryVersion: BigInt(version), priorVersion: 5n, previewVersion: 6n, policy: 1n,
-    implementation, executor, launchCap: 5_000_000n, verifier, funder, previewFactory: factory, previewHash: routeConfigHash, balance: 10_000_000n, allowance: 10_000_000n,
-    funded: true, received: 1n, probes: 0, liquidity: 10n, routes, pin: basePin.blockHash, instance: toBeHex(600, 32), chainId: 31337n,
+    code: previewCode(), factoryVersion: 5n, priorVersion: 5n, policy: 1n,
+    implementation, executor, launchCap: 5_000_000n, verifier, funder, previewFactory: factory, balance: 10_000_000n, allowance: 10_000_000n,
+    funded: true, received: 1n, probes: 0, liquidity: 10n, pin: basePin.blockHash, instance: toBeHex(600, 32), chainId: 31337n,
     headHash: toBeHex(head, 32), clankerKind: 2n,
   };
   const hash = (n: number) => n === basePin.blockNumber ? state.pin : n === head ? state.headHash : toBeHex(n, 32);
@@ -113,7 +101,7 @@ export function vaultFixture(version: Version = 6) {
       assert.equal(tx.blockTag, head);
       const target = String(tx.to).toLowerCase();
       const abi = target === factory || target === oldFactory ? factoryAbi : target === preview ? previewAbi :
-        target === account(200) ? allocatorAbi : target === executor ? executionAbi : target === pool ? poolAbi :
+        target === executor ? executionAbi : target === pool ? poolAbi :
         target === child || target === parent || target === oldShare ? shareAbi : tokenAbi;
       const parsed = abi.parseTransaction({ data: String(tx.data) });
       assert.ok(parsed);
@@ -126,10 +114,10 @@ export function vaultFixture(version: Version = 6) {
         return previewAbi.encodeFunctionResult("simulate", [factory, keccak256(parsed.args[0]), 100000n, 98000n * 10n ** 12n, 50000n, state.received]);
       }
       const values: Record<string, unknown> = {
-        allocator: account(200), funded: state.funded, closed: false, vault: child, settlement: settlementToken,
+        funded: state.funded, closed: false, vault: child, settlement: settlementToken,
         issuanceModel: "clanker-vault", settlementToken, implementation: state.implementation, executor: state.executor, MAX_LAUNCH_USDC: state.launchCap,
-        executionVersion: target === preview ? state.previewVersion : target === factory ? state.factoryVersion : state.priorVersion,
-        routePolicyVersion: state.policy, verifier: state.verifier, routeConfig: state.routes, routeConfigHash: state.previewHash,
+        executionVersion: target === factory ? state.factoryVersion : state.priorVersion,
+        routePolicyVersion: state.policy, verifier: state.verifier,
         factory: target === preview ? state.previewFactory : target === oldShare ? oldFactory : factory,
         funder: state.funder, balanceOf: state.balance, allowance: state.allowance, nativeFactory, isLaunchToken: arg === clanker,
         assetKind: arg === clanker ? state.clankerKind : arg === stock ? 1n : 0n, stockPool: pool, liquidity: state.liquidity, slot0: 1n << 96n,
