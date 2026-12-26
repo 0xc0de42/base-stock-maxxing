@@ -5,7 +5,7 @@ import { formatUnits, parseUnits } from "ethers";
 import { formatTokenAmount } from "../../frontend/src/fusion/live/units.js";
 import { feeOracle } from "./vault-fee-oracle.cts";
 import { stringValue } from "./assert-values.cts";
-import { capture, checkDetail, checkImage, checkMetadata, stocks, type Launched } from "./launch-pair.mts";
+import { capture, checkDetail, checkImage, checkMetadata, feeCards, stocks, type Launched } from "./launch-pair.mts";
 import { cap, rate, weights, type Asset, type BrowserFork } from "./preset-inputs.mts";
 
 const expect = baseExpect.configure({ timeout: 90_000 });
@@ -20,11 +20,11 @@ export async function selectFees(page: Page, kind: Launch, historical = false) {
   await expect(page.locator("#fusion-vault-buyTax")).toHaveValue("2");
   await expect(page.locator("#fusion-vault-sellTax")).toHaveValue("2");
   await expect(page.locator("#launch-fees")).toContainText("The rates and split are fixed at launch");
-  const card = (name: string) => page.locator("#launch-fees fieldset button[aria-pressed]")
+  const card = (name: string) => feeCards(page)
     .filter({ has: page.getByText(name, { exact: true }) });
   // This deployment cannot settle it, so the launch form does not offer it.
   await expect(card("Buyback & burn")).toHaveCount(0);
-  await expect(page.locator("#launch-fees fieldset button[aria-pressed]")).toHaveCount(2);
+  await expect(feeCards(page)).toHaveCount(2);
   if (historical) {
     await page.locator("#fusion-vault-buyTax").fill("1");
     await page.locator("#fusion-vault-sellTax").fill("1");
