@@ -7,7 +7,7 @@ import { INDEX_VAULT_ABI } from "./abi";
 import { type OrderedCall } from "./orderedQuote";
 import type { IndexQuote } from "./types";
 
-import { invalidProof, quoteBacking, resizeReverted } from "./basketBacking";
+import { invalidProof, quoteBacking, type BackingFailure } from "./basketBacking";
 import type { QuoteContext } from "./quoteContext";
 import { acceptedInput, BPS, parseSlippage, vaultInterface } from "./quoteTerms";
 /** What a person typed to buy or sell shares of one portfolio. `amount` is USDC for a deposit and shares for a sale. */
@@ -18,6 +18,7 @@ interface TradeInput {
   slippage: string;
 }
 type TradeFailure =
+  | BackingFailure
   | AmountFailure
   | InputFailure<
       | "PORTFOLIO_UNAVAILABLE"
@@ -111,13 +112,18 @@ export async function quoteDeposit(
         deadline,
         block,
       });
-      const candidate = await quoteBacking({ ctx, market, shares, deposit: true, call }).catch(resizeReverted);
-      if (!candidate) {
+      const candidate = await quoteBacking({ ctx, market, shares, deposit: true, call });
+      if (
+        candidate.kind === "error" &&
+        "simulationCode" in candidate.error &&
+        candidate.error.simulationCode === "REVERTED"
+      ) {
         await ctx.client.unchanged(block);
         shares = (shares * 95n) / 100n;
         continue;
       }
-      const { rows, fees, nestedFees, settlement } = candidate;
+      if (candidate.kind === "error") return candidate;
+      const { rows, fees, nestedFees, settlement } = candidate.value;
       if (fees.gross * (BPS + slip) <= budget * BPS) {
         await ctx.client.unchanged(block);
         const quote = ctx.quote({
@@ -197,14 +203,17 @@ export async function quoteRedeem(
     const sale = (minimum: bigint) =>
       tradeCall({ kind: "redeem", account, vault: address, shares, limit: minimum, deadline, block });
     const probe = await quoteBacking({ ctx, market, shares, deposit: false, call: sale(1n) });
-    const estimatedUsdc = probe.fees.gross - probe.fees.total;
+    if (probe.kind === "error") return probe;
+    const estimatedUsdc = probe.value.fees.gross - probe.value.fees.total;
     const minimum = (estimatedUsdc * (BPS - slip)) / BPS;
     if (minimum <= 0n) return refuseTrade("REDEMPTION_TOO_SMALL", "Redemption is too small for a USDC quote.");
     const call = sale(minimum);
-    const { rows, fees, nestedFees, settlement } = probe.settlement?.ordered
+    const quoted = probe.value.settlement?.ordered
       ? await quoteBacking({ ctx, market, shares, deposit: false, call })
       : probe;
-    if (fees.gross - fees.total !== estimatedUsdc) invalidProof();
+    if (quoted.kind === "error") return quoted;
+    const { rows, fees, nestedFees, settlement } = quoted.value;
+    if (fees.gross - fees.total !== estimatedUsdc) return invalidProof();
     await ctx.client.unchanged(block);
     const quote = ctx.quote({
       kind: "redeem",

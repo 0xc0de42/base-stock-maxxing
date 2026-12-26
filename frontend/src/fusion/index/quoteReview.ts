@@ -11,7 +11,7 @@ import { strategyFeeQuote } from "./feePolicy";
 import type { IndexQuote } from "./types";
 import { VAULT_FIRST_PURCHASE_RAW } from "./vaultFees";
 
-import { quoteBacking, quoteChildren } from "./basketBacking";
+import { quoteBacking, quoteChildren, type BackingFailure } from "./basketBacking";
 import type { QuoteContext } from "./quoteContext";
 import { quoteFingerprint, strategyFactoryInterface, vaultInterface } from "./quoteTerms";
 /** Why a quote no longer belongs to this wallet, deployment or chain. The message is the text the visitor sees.
@@ -48,9 +48,9 @@ interface ReviewFailure extends InputFailure<
   /** What ethers threw, for `UNREADABLE_CALL`. */
   cause?: unknown;
 }
-type Reviewed<T = void> = Result<T, ReviewFailure>;
+type Reviewed<T = void> = Result<T, ReviewFailure | BackingFailure>;
 /** The outcome of a step between the review and the wallet's prompt. */
-export type Submittable<T = void> = Result<T, QuoteFailure | ReviewFailure>;
+export type Submittable<T = void> = Result<T, QuoteFailure | ReviewFailure | BackingFailure>;
 export interface ReadyCall {
   block: BlockRef;
   gasLimit: bigint;
@@ -202,13 +202,15 @@ export async function checkEconomics(ctx: QuoteContext, q: IndexQuote, block: Bl
   if (q.kind !== "create") {
     if (ctx.client.manifest.executionVersion !== 6) return ok(undefined);
     const market = await ctx.client.market(q.to, undefined, block);
-    const { rows, fees, nestedFees, settlement } = await quoteBacking({
+    const quoted = await quoteBacking({
       ctx,
       market,
       shares: q.shares,
       deposit: q.kind === "deposit",
       call,
     });
+    if (quoted.kind === "error") return quoted;
+    const { rows, fees, nestedFees, settlement } = quoted.value;
     const settled = compare(settlement);
     if (settled.kind === "error") return settled;
     if (
@@ -238,7 +240,9 @@ export async function checkEconomics(ctx: QuoteContext, q: IndexQuote, block: Bl
     slippageBps: VAULT_FIRST_PURCHASE_RAW.slippageBps,
   });
   if (result.kind === "error") return refuseReview("SIMULATION_FAILED", result.error.message);
-  const { childTotal, children, ordered } = await quoteChildren({ ctx, rows: q.rows, block, kind: "create", call });
+  const quoted = await quoteChildren({ ctx, rows: q.rows, block, kind: "create", call });
+  if (quoted.kind === "error") return quoted;
+  const { childTotal, children, ordered } = quoted.value;
   if (ctx.client.manifest.executionVersion === 6) {
     const settled = compare({ cash: 0n, children, ordered });
     if (settled.kind === "error") return settled;

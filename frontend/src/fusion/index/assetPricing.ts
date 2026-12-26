@@ -1,4 +1,4 @@
-import { err, ok, type Result } from "@fusion/catalog-contracts";
+import { some, none, type Option, err, ok, type Result } from "@fusion/catalog-contracts";
 import { Contract, Interface, solidityPacked } from "ethers";
 import { vaultMarketRatio } from "../../../../packages/fusion-read/src/vaultRoutes";
 import { EXECUTOR_ABI } from "../live/abi";
@@ -23,7 +23,8 @@ import {
 import nativeAbi from "../live/venues/clanker-route-abis.json";
 import type { IndexRoute } from "./types";
 
-import { quoteBacking } from "./basketBacking";
+import { acceptedInput } from "./quoteTerms";
+import { quoteBacking, type BackingFailure } from "./basketBacking";
 import type { QuoteContext } from "./quoteContext";
 const NATIVE_FACTORY = "0x572e88D3cD7f23E4241EB6ceDD96667271bF09A0";
 const NATIVE_HOOK = "0x5E320eA6278107968C119942E57d876c5F922AcC";
@@ -40,7 +41,9 @@ export interface PricedRoute {
 /** Why an asset can't be bought with USDC for a basket. The message is the text the visitor sees.
  * A failed read is not one of these: it still rejects with its own error. */
 export type AssetFailure =
-  BasketRouteFailure | InputFailure<"NOT_A_LEAF" | "NO_ROUTE" | "NO_PRICE" | "DEPOSIT_TOO_SMALL" | "NO_QUOTE">;
+  | BackingFailure
+  | BasketRouteFailure
+  | InputFailure<"NOT_A_LEAF" | "NO_ROUTE" | "NO_PRICE" | "DEPOSIT_TOO_SMALL" | "NO_QUOTE">;
 export async function findRoute(
   ctx: QuoteContext,
   address: Address,
@@ -111,24 +114,26 @@ export async function readRatio(
   address: Address,
   route: IndexRoute,
   block: BlockRef,
-): Promise<SpotRatio | undefined> {
-  if (sameAddress(address, ctx.client.manifest.settlementToken)) return { numerator: 1n, denominator: 1n };
+): Promise<Option<SpotRatio>> {
+  if (sameAddress(address, ctx.client.manifest.settlementToken)) return some({ numerator: 1n, denominator: 1n });
   if (route.kind === "index") {
     const market = await ctx.client.market(route.address, undefined, block, false);
     return market.backingUsdc && market.supply > 0n
-      ? { numerator: market.supply, denominator: market.backingUsdc }
-      : undefined;
+      ? some({ numerator: market.supply, denominator: market.backingUsdc })
+      : none();
   }
-  if (route.kind === "aerodrome")
-    return vaultMarketRatio(ctx.client.provider, ctx.client.manifest.settlementToken, address, route, block);
-  return route.kind === "v3"
-    ? storedV3Spot(ctx.client.provider, route, block)
-    : spotRatioForRoute(
-        ctx.client.manifest.settlementToken,
-        address,
-        route.pools,
-        await readV4SpotStates(ctx.client.provider, BASE_POOL_MANAGER, route.pools, block),
-      );
+  const ratio =
+    route.kind === "aerodrome"
+      ? await vaultMarketRatio(ctx.client.provider, ctx.client.manifest.settlementToken, address, route, block)
+      : route.kind === "v3"
+        ? await storedV3Spot(ctx.client.provider, route, block)
+        : spotRatioForRoute(
+            ctx.client.manifest.settlementToken,
+            address,
+            route.pools,
+            await readV4SpotStates(ctx.client.provider, BASE_POOL_MANAGER, route.pools, block),
+          );
+  return ratio === undefined ? none() : some(ratio);
 }
 async function stockQuote(
   ctx: QuoteContext,
@@ -173,7 +178,8 @@ export async function quoteCost({
       );
     case "index": {
       const market = await ctx.client.market(route.address, undefined, block, false);
-      return ok((await quoteBacking({ ctx, market, shares: amount, deposit: true })).fees.gross);
+      const quote = await quoteBacking({ ctx, market, shares: amount, deposit: true });
+      return quote.kind === "error" ? quote : ok(quote.value.fees.gross);
     }
     case "v4":
       return ok(await quoteV4BasketExactOutput(ctx.client.provider, usdc, address, route.pools, amount, block));
@@ -209,12 +215,14 @@ export async function quoteProceeds({
   if (route.kind === "aerodrome")
     return stockQuote(ctx, { method: "quoteExactInputSingleV3", pool: route.pool, token: address, amount, block });
   if (route.kind === "index") {
-    const { fees } = await quoteBacking({
+    const quote = await quoteBacking({
       ctx,
       market: await ctx.client.market(route.address, undefined, block, false),
       shares: amount,
       deposit: false,
     });
+    if (quote.kind === "error") return acceptedInput(quote);
+    const { fees } = quote.value;
     return fees.gross - fees.total;
   }
   if (route.kind === "v3") {

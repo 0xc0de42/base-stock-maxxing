@@ -39,8 +39,15 @@ export async function acceptedInput<T>(
   return Promise.reject(failure);
 }
 const reportedCodes: ReadonlySet<string> = new Set<
-  "CHANGED_TERMS" | "INVALID_VAULT_FEES" | SizingFailure["code"] | PreviewFailure["code"]
+  | "INCOMPLETE"
+  | "SHARED_LIQUIDITY"
+  | "CHANGED_TERMS"
+  | "INVALID_VAULT_FEES"
+  | SizingFailure["code"]
+  | PreviewFailure["code"]
 >([
+  "INCOMPLETE",
+  "SHARED_LIQUIDITY",
   "CHANGED_TERMS",
   "INVALID_VAULT_FEES",
   "ZERO_QUANTITY",

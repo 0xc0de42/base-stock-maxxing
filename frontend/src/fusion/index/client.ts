@@ -1,4 +1,4 @@
-import { err, ok, type Result } from "@fusion/catalog-contracts";
+import { type Option, err, ok, type Result } from "@fusion/catalog-contracts";
 import { Contract, JsonRpcProvider, type Signer, type TransactionReceipt, type TransactionRequest } from "ethers";
 import { verifyStrategyWiring } from "../../../../packages/fusion-read/src/strategyWiring";
 import { readVaultRoute, VAULT_EXECUTION_ABI } from "../../../../packages/fusion-read/src/vaultRoutes";
@@ -51,7 +51,7 @@ export class IndexClient {
   // Reloads recover mined calls via the journal or prepare a fresh review from the draft.
   private readonly strategyFingerprints = new WeakMap<IndexQuote, string>();
   private readonly tokenReads = new IndexReadCache<TokenMeta>(512);
-  private readonly ratioReads = new IndexReadCache<SpotRatio | undefined>(512);
+  private readonly ratioReads = new IndexReadCache<Option<SpotRatio>>(512);
   private readonly wiringReads = new IndexReadCache<void>(4);
   private readKey(block: BlockRef, identity: unknown): string {
     return hashValue([this.manifest, block.number, block.hash, identity]);
@@ -213,11 +213,12 @@ export class IndexClient {
     return acceptedInput(await findRoute(this.context, address, block));
   }
   async ratio(address: Address, route: IndexRoute, block: BlockRef): Promise<SpotRatio | undefined> {
-    return this.ratioReads.read(
+    const ratio = await this.ratioReads.read(
       this.readKey(block, [address.toLowerCase(), route]),
       () => readRatio(this.context, address, route, block),
-      (value) => value !== undefined,
+      (value) => value.kind === "some",
     );
+    return ratio.kind === "some" ? ratio.value : undefined;
   }
   /** Runs stock quotes and the final simulation on the state of `block`. A subclass may choose the block they run in. */
   protected callAt(tx: TransactionRequest, block: BlockRef): Promise<string> {
