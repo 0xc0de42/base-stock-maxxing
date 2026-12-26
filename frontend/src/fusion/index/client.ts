@@ -1,4 +1,4 @@
-import { ok, type Result } from "@fusion/catalog-contracts";
+import { err, ok, type Result } from "@fusion/catalog-contracts";
 import { Contract, JsonRpcProvider, type Signer, type TransactionReceipt, type TransactionRequest } from "ethers";
 import { verifyStrategyWiring } from "../../../../packages/fusion-read/src/strategyWiring";
 import { readVaultRoute, VAULT_EXECUTION_ABI } from "../../../../packages/fusion-read/src/vaultRoutes";
@@ -293,15 +293,16 @@ export class IndexClient {
     const strategy = this.manifest.executionVersion === 6;
     const preparedFingerprint = this.strategyFingerprints.get(q);
     if (strategy) q = structuredClone(q);
-    const current = (scope?: string) => {
+    const current = (scope?: string): Result<void, { code: "WALLET_CHANGED"; message: string }> => {
       if ((scope && q.binding.scope && scope !== q.binding.scope) || !isCurrent(scope))
-        throw new Error("Wallet account or network changed. Prepare the quote again.");
+        return err({ code: "WALLET_CHANGED", message: "Wallet account or network changed. Prepare the quote again." });
+      return ok(undefined);
     };
-    current();
+    await acceptedInput(current());
     if (q.kind === "create" || strategy) {
-      acceptedInput(await this.checkQuote(q, signer, "recover"));
-      acceptedInput(verifyCall(this.context, q));
-      current();
+      await acceptedInput(await this.checkQuote(q, signer, "recover"));
+      await acceptedInput(verifyCall(this.context, q));
+      await acceptedInput(current());
     }
     const base = {
       account: q.binding.account,
@@ -313,7 +314,7 @@ export class IndexClient {
     // `trackedOutcome` signs unless these two callbacks reject, so a refusal has to reject here.
     const prepare = async () => {
       const edited = strategy && q.fingerprint !== preparedFingerprint;
-      const { block, gasLimit, beforeSign } = acceptedInput(
+      const { block, gasLimit, beforeSign } = await acceptedInput(
         edited
           ? refuseReview("QUOTE_CHANGED", "Quote changed. Prepare it again.")
           : await prepareSubmission(this.context, { q, signer, progress, current, observe }),
@@ -330,7 +331,7 @@ export class IndexClient {
         call: tx,
         block: ready?.block ?? base.block,
         intentId: q.intentId,
-        ...(strategy && { strategy: acceptedInput(strategyReview(q)) }),
+        ...(strategy && { strategy: await acceptedInput(strategyReview(q)) }),
         ...(q.predictedVault && { launch: { vault: q.predictedVault, share: q.predictedVault } }),
       },
       signer,
@@ -343,8 +344,8 @@ export class IndexClient {
       beforeSign: ready?.beforeSign,
       prepare: ready ? undefined : prepare,
     });
-    const outcome = trackedValue(tracked);
-    current();
+    const outcome = await trackedValue(tracked);
+    await acceptedInput(current());
     progress(`Confirmed ${outcome.receipt.hash}`);
     return outcome;
   }
@@ -376,7 +377,7 @@ export class IndexClient {
       signer,
       funded: funded.value,
       progress: () => {},
-      current: () => {},
+      current: () => ok(undefined),
       observe: () => {},
     });
     if (ready.kind === "error") return ready;

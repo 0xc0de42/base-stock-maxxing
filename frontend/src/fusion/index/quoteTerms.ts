@@ -27,10 +27,16 @@ export const strategyFactoryInterface = new Interface(STRATEGY_FACTORY_ABI);
 /** The client's methods still reject with a message. A refused input or review stops them here, before they go on.
  * Only the `reportedCodes` stay on the error, because the demo's runner reports the code of an error that has one.
  * A wallet on another fork rejects with its `WalletForkError`, which the launch review reads. */
-export function acceptedInput<T>(input: Result<T, InputFailure<string> & { fork?: WalletForkError }>): T {
+export async function acceptedInput<T>(
+  input: Result<T, InputFailure<string> & { fork?: WalletForkError; simulationCode?: string }>,
+): Promise<T> {
   if (input.kind === "ok") return input.value;
   const { code, message, fork } = input.error;
-  throw fork ?? (reportedCodes.has(code) ? Object.assign(new Error(message), { code }) : new Error(message));
+  if (fork) return Promise.reject(fork);
+  const failure = new Error(message, { cause: input.error });
+  if (reportedCodes.has(code)) Object.assign(failure, { code });
+  if (input.error.simulationCode) Object.assign(failure, { simulationCode: input.error.simulationCode });
+  return Promise.reject(failure);
 }
 const reportedCodes: ReadonlySet<string> = new Set<
   "CHANGED_TERMS" | "INVALID_VAULT_FEES" | SizingFailure["code"] | PreviewFailure["code"]

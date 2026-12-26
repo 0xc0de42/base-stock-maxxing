@@ -585,7 +585,7 @@ test("a strategy quote is refused when its deployment changed or the chain moved
   const client = new IndexClient(deployment, provider);
   client.validate = async () => {};
   const signer = testDouble<Signer>({ provider, getAddress: async () => A });
-  const scope = loaded.exports.acceptedInput(await loaded.exports.journalScope(client, A));
+  const scope = await loaded.exports.acceptedInput(await loaded.exports.journalScope(client, A));
   const bound = (change: Partial<IndexQuote["binding"]> = {}) => {
     const q = quote();
     q.binding = { ...q.binding, manifestHash: loaded.exports.hashValue(deployment), scope, ...change };

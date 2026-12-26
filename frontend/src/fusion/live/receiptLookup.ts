@@ -20,7 +20,7 @@ export async function retryRead<T>(read: () => Promise<T>): Promise<T> {
     try {
       return await read();
     } catch (error) {
-      if (attempt >= 2 || !transient(error)) throw error;
+      if (attempt >= 2 || !transient(error)) return Promise.reject(error);
       await new Promise((resolve) => setTimeout(resolve, 300 * (attempt + 1)));
     }
   }

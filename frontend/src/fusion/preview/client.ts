@@ -114,10 +114,10 @@ export class PreviewIndexClient extends IndexClient {
       !metadataURI.startsWith("https://")
     )
       throw new Error("Unsupported metadata URI.");
-    const picks = acceptedInput(normalizePicks(input.picks)),
-      budget = acceptedInput(parseTokenAmount(input.budgetUsdc, 6)),
-      slippage = acceptedInput(parseSlippage(input.slippagePercent));
-    const fees = acceptedInput(vaultFeeConfig(input.fees)),
+    const picks = await acceptedInput(normalizePicks(input.picks)),
+      budget = await acceptedInput(parseTokenAmount(input.budgetUsdc, 6)),
+      slippage = await acceptedInput(parseSlippage(input.slippagePercent));
+    const fees = await acceptedInput(vaultFeeConfig(input.fees)),
       weights = input.fees?.weights;
     if (!validWeights(weights) || BigInt(weights[0]) !== fees.accumulationBps)
       throw new Error("The reviewed fee weights do not match this deployment.");
@@ -134,7 +134,7 @@ export class PreviewIndexClient extends IndexClient {
       }),
     );
     const deadline = this.deadline();
-    const scope = acceptedInput(await activityScope(this, account));
+    const scope = await acceptedInput(await activityScope(this, account));
     const intentId = hashValue([
       scope,
       input.draftId,
@@ -183,8 +183,8 @@ export class PreviewIndexClient extends IndexClient {
     slippageText: string,
   ): Promise<IndexQuote> {
     const vault = this.vaultAt(address),
-      budget = acceptedInput(parseTokenAmount(budgetText, 6)),
-      slippage = acceptedInput(parseSlippage(slippageText));
+      budget = await acceptedInput(parseTokenAmount(budgetText, 6)),
+      slippage = await acceptedInput(parseSlippage(slippageText));
     if (vault.supply === 0n) throw new Error("Portfolio is closed or cannot be valued.");
     if (budget <= 0n) throw new Error("Enter a positive deposit.");
     if (budget > this.world.usdc) throw new Error("Your USDC balance is too low for this transaction.");
@@ -218,8 +218,8 @@ export class PreviewIndexClient extends IndexClient {
     slippage: slippageText,
   }: Parameters<IndexClient["prepareRedeem"]>[0]): Promise<IndexQuote> {
     const vault = this.vaultAt(address),
-      shares = acceptedInput(parseTokenAmount(sharesText, 18)),
-      slippage = acceptedInput(parseSlippage(slippageText));
+      shares = await acceptedInput(parseTokenAmount(sharesText, 18)),
+      slippage = await acceptedInput(parseSlippage(slippageText));
     if (!shares || shares > this.world.shares(address)) throw new Error("Enter shares within your wallet balance.");
     const gross =
       (vault.holdings.reduce((sum, { asset, amount }) => sum + this.world.proceeds(asset, amount), vault.cash) *
@@ -395,7 +395,7 @@ export class PreviewIndexClient extends IndexClient {
     );
   }
   private async record(q: IndexQuote, hash: string): Promise<void> {
-    const scope = acceptedInput(await activityScope(this, q.binding.account));
+    const scope = await acceptedInput(await activityScope(this, q.binding.account));
     upsertActivity(activityKey(scope), {
       hash,
       kind: q.kind,

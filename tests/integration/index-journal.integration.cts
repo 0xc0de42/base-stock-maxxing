@@ -68,7 +68,7 @@ async function main() {
   const inKind = await client.prepareRedeem({ account: owner.address, address: create.predictedVault, sharesText: "5", slippage: "1", inKind: true });
   await client.execute({ q: inKind, signer: owner });
   assert.equal(await vault.balanceOf(owner.address), created + deposit.shares - 10n ** 19n);
-  const scope = acceptedInput(await journalScope(client, owner.address));
+  const scope = await acceptedInput(await journalScope(client, owner.address));
   const entries = await readEntries(client.provider, scope);
   assert.deepEqual(entries.map(row => row.step).sort(), ["approval", "approval", "create", "deposit", "redeem", "redeemInKind"].sort());
   assert.ok(entries.every(row => row.status === "confirmed" && row.hashes.length === 1 && !row.active));

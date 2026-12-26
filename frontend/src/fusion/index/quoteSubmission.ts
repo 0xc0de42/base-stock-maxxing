@@ -1,4 +1,4 @@
-import { ok } from "@fusion/catalog-contracts";
+import { ok, type Result } from "@fusion/catalog-contracts";
 import { Contract, type Signer } from "ethers";
 import { trackedTransaction } from "../live/recovery";
 import { trackedValue } from "../live/stepFailure";
@@ -41,7 +41,7 @@ export async function prepareSubmission(
     q: IndexQuote;
     signer: Signer;
     progress: (message: string) => void;
-    current: (scope?: string) => void;
+    current: (scope?: string) => Result<void, { code: "WALLET_CHANGED"; message: string }>;
     observe: (p: QuickBuyProgress) => void;
   },
 ): Promise<Submittable<ReadyCall>> {
@@ -66,7 +66,8 @@ export async function prepareSubmission(
     const covered = await checkFunding(ctx, q, signer, reviewed);
     if (covered.kind === "error") return covered;
     if (!covered.value) {
-      current();
+      const prompting = current();
+      if (prompting.kind === "error") return prompting;
       progress("Approve the USDC limit in your wallet.");
       observe({ kind: "approval", stage: "approving" });
       const call = {
@@ -89,15 +90,16 @@ export async function prepareSubmission(
         beforeSign: async () => {
           const again = await checkAgain(ctx, q, signer, reviewed);
           // An allowance that appeared since the review means this approval is no longer the reviewed step.
-          acceptedInput(
+          await acceptedInput(
             again.kind === "ok" && again.value
               ? refuseReview("QUOTE_CHANGED", "Quote changed. Prepare it again.")
               : again,
           );
         },
       });
-      const receipt = trackedValue(approval);
-      current();
+      const receipt = await trackedValue(approval);
+      const approved = current();
+      if (approved.kind === "error") return approved;
       minimumBlock = receipt.blockNumber;
       const block = await ctx.client.block();
       if (block.number < minimumBlock || (await ctx.client.provider.getBlock(minimumBlock))?.hash !== receipt.blockHash)
@@ -115,7 +117,8 @@ export async function prepareSubmission(
       observe({ kind: "approval", stage: "success", hash: receipt.hash, transactionStatus: "confirmed" });
     }
   }
-  current();
+  const session = current();
+  if (session.kind === "error") return session;
   const rechecked = await ctx.client.checkQuote(q, signer);
   if (rechecked.kind === "error") return rechecked;
   const funded = rechecked.value;
@@ -145,7 +148,7 @@ export async function simulateSubmission(
     signer: Signer;
     funded: BlockRef;
     progress: (message: string) => void;
-    current: () => void;
+    current: () => Result<void, { code: "WALLET_CHANGED"; message: string }>;
     observe: (p: QuickBuyProgress) => void;
   },
 ): Promise<Submittable<ReadyCall>> {
@@ -177,7 +180,8 @@ export async function simulateSubmission(
     );
   await ctx.client.unchanged(funded);
   const gas = await ctx.client.provider.estimateGas(tx);
-  current();
+  const session = current();
+  if (session.kind === "error") return session;
   progress(
     q.kind === "create"
       ? "Confirm portfolio creation in your wallet."

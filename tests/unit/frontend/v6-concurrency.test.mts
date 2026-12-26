@@ -26,7 +26,7 @@ async function fixture() {
     deploymentBlock: block.number, settlementToken: token, preview: vault, routeConfigHash: id("routes"),
     contracts: { factory: vault, implementation: vault, executor: vault },
   } };
-  const scope = trackedValue(await journalScope(reader, account));
+  const scope = await trackedValue(await journalScope(reader, account));
   let prompts = 0;
   const signer = testDouble<Signer>({
     provider, getAddress: async () => account, sendTransaction: async () => { prompts++; throw new Error("lost response"); },

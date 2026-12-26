@@ -48,6 +48,7 @@ export function parseTokenAmount(text: string, decimals: number): Result<bigint,
   );
 }
 export function formatTokenAmount(raw: bigint, decimals: number): string {
+  // defect: formatting requires validated token metadata or a fixed display precision.
   if (!Number.isInteger(decimals) || decimals < 0 || decimals > 36) throw new Error("Unsupported token decimals");
   const negative = raw < 0n;
   const digits = (negative ? -raw : raw).toString().padStart(decimals + 1, "0");
@@ -66,6 +67,7 @@ function stableStringify(value: unknown): string {
           .sort(([a], [b]) => a.localeCompare(b))
           .map(([k, x]) => [k, canonical(x)]),
       );
+    // defect: a plan fingerprint can only contain serializable data and bigint values.
     if (typeof v === "function" || typeof v === "symbol") throw new Error("Plan contains unsupported data");
     return v;
   };

@@ -153,7 +153,7 @@ export async function prepareTrade(ctx: Runtime, key: string, q: IndexQuote): Pr
   const beforeUsdc: bigint = await usdc.balanceOf(account);
   const beforeShares: bigint = q.kind === "create" ? 0n : await shares.balanceOf(account);
   const amount = q.kind === "create" ? q.fees.gross : q.estimatedUsdc;
-  const review = { ...await launchReview(client, q), strategy: trackedValue(strategyReview(q)), settlement: q.settlement,
+  const review = { ...await launchReview(client, q), strategy: await trackedValue(strategyReview(q)), settlement: q.settlement,
     fingerprint: q.fingerprint };
   const terms: Terms = { kind: q.kind, account, to: q.to, data: q.data, vault: target, amount: String(amount),
     shares: String(q.shares), beforeUsdc: String(beforeUsdc), beforeShares: String(beforeShares), ...evidence(review) };

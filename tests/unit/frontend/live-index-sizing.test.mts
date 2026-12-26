@@ -346,7 +346,7 @@ test("a launch whose call, simulation or vault no longer matches its review is r
   client.provider.call = async tx => tx.to === factory ? creation.encodeFunctionResult("predictVault", [toBeHex(109, 20)]) : call(tx);
   await assert.rejects(client.execute({ q: quote, signer: untouchedSigner(client.provider) }),
     { message: "The predicted vault changed. Prepare the quote again." });
-  assert.equal((await readEntries(client.provider, trackedValue(await journalScope(client, account)))).length, 0);
+  assert.equal((await readEntries(client.provider, await trackedValue(await journalScope(client, account)))).length, 0);
 });
 
 test("V6 rejects MUI's repeated bridge before approval, separately from duplicate picks", async () => {
@@ -577,9 +577,9 @@ test("V6 binds the entire allocation to the simulated bytes, draft, review and d
   await assert.rejects(client.execute({ q: swapped, signer }), /differs from the reviewed creation/);
   assert.equal(client.manifest.executionVersion, 6);
   const otherFork = { ...client.manifest, routeConfigHash: keccak256("0xabcd") };
-  assert.notEqual(quote.binding.scope, trackedValue(await journalScope({ manifest: otherFork, provider: client.provider }, account)));
+  assert.notEqual(quote.binding.scope, await trackedValue(await journalScope({ manifest: otherFork, provider: client.provider }, account)));
   await assert.rejects(new IndexClient(otherFork, client.provider).execute({ q: quote, signer }), /Quote changed/);
-  assert.equal((await readEntries(client.provider, trackedValue(await journalScope(client, account)))).length, 0);
+  assert.equal((await readEntries(client.provider, await trackedValue(await journalScope(client, account)))).length, 0);
 });
 
 test("V6 never signs a resized purchase or substitutes a default split, and V5 rejects strategy weights", async () => {
@@ -700,13 +700,13 @@ test("an incomplete V6 fee review is refused with a code, and neither a launch n
     const changed = { ...incomplete, fingerprint: quoteFingerprint(incomplete) };
     await assert.rejects(client.execute({ q: changed, signer }), { message: refused.error.message });
   }
-  assert.equal((await readEntries(client.provider, trackedValue(await journalScope(client, account)))).length, 0);
+  assert.equal((await readEntries(client.provider, await trackedValue(await journalScope(client, account)))).length, 0);
 });
 
 test("a rejected V6 prompt releases the review and a lost approval response blocks every subsequent write", async () => {
   const { client } = strategyInput();
   const q = await client.prepareCreate(account, draft);
-  const scope = trackedValue(await journalScope(client, account));
+  const scope = await trackedValue(await journalScope(client, account));
   const token = new Interface(INDEX_ERC20_ABI);
   let sends = 0;
   client.provider.getTransactionCount = async () => 3;

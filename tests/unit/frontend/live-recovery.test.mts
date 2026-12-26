@@ -58,7 +58,7 @@ function harness(review = approve, logs = approvalLogs) {
     schemaVersion: 1, issuanceModel: "deposit", executionVersion: 2, chainId: 31337, deploymentBlock: 5,
     settlementToken: token, contracts: { factory, executor: factory, implementation: share },
   } };
-  const history = async () => readEntries(provider, trackedValue(await journalScope(reader, account)));
+  const history = async () => readEntries(provider, await trackedValue(await journalScope(reader, account)));
   const signer = testDouble<Signer>({
     getAddress: async () => state.account, provider, sendTransaction: async () => {
       state.sends++;
@@ -245,7 +245,7 @@ test("a delayed launch is retried read-only against the original wallet and fork
       await recoverTransactions(reader, account);
       reads.unavailable = true;
     }
-    const evidence = trackedValue(await retryLaunch(reader, account, pending));
+    const evidence = await trackedValue(await retryLaunch(reader, account, pending));
     assert.equal(evidence.share, share);
     assert.equal((await history())[0].status, "confirmed");
     assert.equal(reads.registrations, 2);
