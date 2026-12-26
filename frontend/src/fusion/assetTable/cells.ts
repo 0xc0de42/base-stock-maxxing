@@ -470,7 +470,11 @@ function capabilityText(ui: CellUi, row: AssetRow): string {
     case "unverified":
       return ui.t("table.cap.unverified");
     case "unavailable":
-      return ui.t(`table.cap.${capability.reason}`);
+      return ui.t(
+        row.classification === "stock-token" && capability.reason === "route-unavailable"
+          ? "table.cap.stock-route-unavailable"
+          : `table.cap.${capability.reason}`,
+      );
     default:
       return assertNever(capability);
   }
