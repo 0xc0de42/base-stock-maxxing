@@ -44,7 +44,7 @@ it checks repository layout and type checks every script and test.
 | --- | --- |
 | `backend/` | Backend, integration, image |
 | `frontend/` | Frontend, integration, image, preview |
-| `contracts/`, `scripts/contracts/` | Contracts, frontend (committed ABIs), integration, image |
+| `contracts/`, `scripts/contracts/` | Contracts, audit, frontend (committed ABIs), integration, image |
 | `packages/` | Backend, frontend, integration, image, preview |
 | `scripts/demo/`, `scripts/deploy/`, `deploy/`, `docker/`, `tests/integration/` | Integration, image |
 | `infra/` | Terraform |
@@ -62,17 +62,23 @@ frontend tests import contract tooling such as `solc`):
 | Job | Checks |
 | --- | --- |
 | BE · Backend | Backend and catalog type checks, backend format check and lint, catalog unit tests, backend and gateway builds |
-| SC · Smart contracts | Contract compile and ABI export, Hardhat tests, bytecode size |
+| SC · Smart contracts | Verify committed artifacts, compile and export ABIs, Hardhat tests, bytecode size |
+| SC · Audit | Slither baseline check and Foundry fuzz and invariant tests |
 | FE · Frontend | Frontend type check, format check and lint, unit tests, production build, Chromium/Firefox loader hydration, [UI faults](SPLIT-RUNTIME.md#when-part-of-the-page-fails) in Chromium |
 | Tooling | Tooling type check, demo/tooling unit tests, repository layout, deployment transport and Vercel safety regressions from `tests/ci` |
 | Integration | Index journal on a local chain, split runtime, fork startup, release failure and recovery |
+
+The audit runs beside the contracts job every time contracts are selected.
+The release gate requires both jobs. The audit installs only the root and
+contract packages, Foundry v1.5.1 and the hash-locked Python dependencies.
+Its status comes from the job result and its logs are in the validation artifact.
 
 Integration waits for the backend, contracts, frontend and tooling jobs and is
 skipped when any of them fails or is cancelled. A job that change selection
 skipped does not block it; integration compiles its own contracts and bundles.
 Base fork acceptance requires all five jobs to succeed.
 `npm run validate -- <job>` runs one job's suites; `npm run validate` still runs
-them all locally.
+the Node suites locally. The audit commands below require additional tools.
 
 The catalog suite includes owned-deadline regressions for stalled metadata and
 late promise rejection. Test inventory baselines preserve the original cases
@@ -84,6 +90,35 @@ appends one JSON line per suite; each validation job also records its step
 outcomes in `steps.json`. The report marks checks of unselected jobs as skipped. The revision,
 event and run identifier accompany the evidence. These jobs have no deployment
 credentials.
+
+### Contract audit and artifact review
+
+Use Node 22, Foundry v1.5.1 and an activated Python 3.12 virtual environment.
+After the usual repository setup, run these commands from the root.
+
+```sh
+python -m pip install --require-hashes -r contracts/audit/requirements.txt
+npm --prefix contracts run check:abi
+npm --prefix contracts run audit:slither
+npm --prefix contracts run test:forge
+```
+
+`check:abi` compiles with Hardhat and compares each production artifact and
+the manifest before any export. For an intentional change, regenerate with
+`npm --prefix contracts run export`, review the diff and commit it alongside the
+source. Remove obsolete exports. Foundry uses the same compiler configuration.
+On Monday and on manual weekly reports, `FOUNDRY_PROFILE=weekly` increases
+the fuzz iterations and the number and depth of invariant sequences.
+
+Slither checks High and Medium findings for the supported production scope in
+`contracts/slither.config.json`. A new location, increased count or tool version
+mismatch fails the job. A decrease produces a notice because Slither 0.11.6
+can omit a known result between runs. Reproduce locally and inspect the named
+check, function, callers and relevant guarantees. For a false positive or an
+intentional behavior, document the exact protection or rationale, verdict and
+count in `contracts/audit/slither-baseline.json`. Review changes individually.
+Report a real vulnerability privately. Never add it to the baseline or publish
+its reproduction in a PR, log or issue.
 
 The separate `Base fork acceptance` job runs in the weekly run. It executes the USDT
 router test on a pinned Base fork, then V6 browser/operator acceptance
