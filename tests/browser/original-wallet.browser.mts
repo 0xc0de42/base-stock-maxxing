@@ -108,7 +108,7 @@ try {
   }, accounts);
   const firstHash = "0x" + "ab".repeat(32);
   const provider = new JsonRpcProvider(localWalletRpc);
-  const key = activityKey(trackedValue(await journalScope({ manifest, provider }, asAddress(accounts[0]))));
+  const key = activityKey(await trackedValue(await journalScope({ manifest, provider }, asAddress(accounts[0]))));
   provider.destroy();
   await page.addInitScript(
     ({ key, hash }) => {

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { addressSchema, err, none, ok, some, type Option, type Result } from "@fusion/catalog-contracts";
 import { normalizePicks } from "../../../frontend/src/fusion/index/client";
-import { demoPortfolio } from "../../../frontend/src/fusion/live/demoPopulation";
+import { demoPortfolio } from "../portfolio";
 import { asAddress } from "../../../frontend/src/fusion/live/units";
 import type { Address } from "../../../frontend/src/fusion/live/types";
 import { indexedSlot, showcase } from "../showcase";

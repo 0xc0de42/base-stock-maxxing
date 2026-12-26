@@ -123,7 +123,7 @@ export function useCreateFlow(ctx: Ctx, picker: PickerData, setPickScope: Picker
   // Drafts autosave silently on every change.
   useEffect(() => {
     if (!created) setDraftState(saveDraft());
-  }, [created, form, total, symbolEdited, snap.assets]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [created, form, total, symbolEdited, snap.assets]);
   const imageFailed = () => setImage({ status: "error", error: "launch.image.failed" });
   // The launch review stores the image with the portfolio's identity.
   const pickImage = async (file: File) => {

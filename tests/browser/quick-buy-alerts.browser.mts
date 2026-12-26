@@ -53,7 +53,7 @@ const bundle = await build({
       getTransactionReceipt: async () => null,
     };
     const client = {manifest, provider}, earlier = {manifest: other, provider};
-    journalScope({manifest: other, provider}, "${second}").then(scope => sessionStorage.setItem("secondKey", activityKey(trackedValue(scope))));
+    journalScope({manifest: other, provider}, "${second}").then(async scope => sessionStorage.setItem("secondKey", activityKey(await trackedValue(scope))));
     function App() {
       const wallet = useWallet(31337);
       const {quickBuy, alerts, dismiss} = useListQuickBuy({ manifest, provider, wallet, indexClient: client, previous: [earlier] });

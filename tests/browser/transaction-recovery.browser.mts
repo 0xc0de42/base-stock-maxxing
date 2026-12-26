@@ -72,8 +72,8 @@ try {
             signer, progress: p => { if (p.message) messages.push(p.message); } });
           if (tracked.kind === "error") failure = tracked.error.message;
         } catch (error) { failure = error instanceof Error ? error.message : "unexpected error"; }
-      } else trackedValue(await recoverTransactions(reader, account));
-      const history = await readEntries(provider, trackedValue(await journalScope(reader, account)));
+      } else await trackedValue(await recoverTransactions(reader, account));
+      const history = await readEntries(provider, await trackedValue(await journalScope(reader, account)));
       return { writes: localStorage.getItem("writes"), failure, status: history[0]?.status, hashes: history[0]?.hashes, count: history.length,
         ...(mode === "storage" && { messages }) };
     }, { mode, review, factory, token, hash, encoded, mined } as const);

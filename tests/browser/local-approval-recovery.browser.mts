@@ -68,7 +68,7 @@ try {
       } as unknown as AbstractProvider;
       const reader: Reader = { provider, manifest: { schemaVersion: 1, executionVersion: 2, issuanceModel: "deposit",
         chainId, deploymentBlock: block.number, contracts: { factory, executor: factory, implementation: token }, settlementToken: token } };
-      const scope = trackedValue(await journalScope(reader, account));
+      const scope = await trackedValue(await journalScope(reader, account));
       const active = hashValue([scope, "approval", token]);
       const row: Entry = { id: hashValue("old"), scope, account, review: hashValue("previous"), step: "approval",
         block, expiresAt: 100, started: 1, target: token, dataHash: proof.dataHash, value: 0n, nonceHint: 1,

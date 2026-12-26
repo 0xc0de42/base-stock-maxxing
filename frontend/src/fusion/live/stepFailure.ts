@@ -47,9 +47,9 @@ export class PendingLaunch extends Error {
   }
 }
 
-/** For a caller that still reports by throwing. The refusal stops it here, before its next step. */
-export function trackedValue<T>(tracked: Tracked<T>): T {
+/** Translate a tracked outcome to the wallet client’s promise contract. The refusal stops it here, before its next step. */
+export async function trackedValue<T>(tracked: Tracked<T>): Promise<T> {
   if (tracked.kind === "ok") return tracked.value;
   const { code, message, launch } = tracked.error;
-  throw launch ? new PendingLaunch(message, launch) : receiptError({ code, message });
+  return Promise.reject(launch ? new PendingLaunch(message, launch) : receiptError({ code, message }));
 }

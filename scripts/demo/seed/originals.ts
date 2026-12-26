@@ -6,7 +6,7 @@ import { addressSchema, hashSchema } from "@fusion/catalog-contracts";
 import { INDEX_ERC20_ABI } from "../../../packages/fusion-read/src/indexAbi";
 import { VAULT_FIRST_PURCHASE, VAULT_FEE_DEFAULTS, vaultFeeInput } from "../../../frontend/src/fusion/index/vaultFees";
 import { asAddress } from "../../../frontend/src/fusion/live/units";
-import { demoPortfolio } from "../../../frontend/src/fusion/live/demoPopulation";
+import { demoPortfolio } from "../portfolio";
 import type { Address } from "../../../frontend/src/fusion/live/types";
 import { demoImageMetadata, type DemoImage } from "../demo-images";
 import { launchReview, verifyLaunch } from "../launch-evidence";

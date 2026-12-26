@@ -1,4 +1,4 @@
-import { none, ok, some, type Option } from "@fusion/catalog-contracts";
+import { none, ok, some, type Option, type Result } from "@fusion/catalog-contracts";
 import {
   BrowserProvider,
   JsonRpcSigner,
@@ -325,7 +325,7 @@ export async function trackedOutcome({
   intent,
   signer,
   progress,
-  checkCurrent = () => {},
+  checkCurrent = () => ok(undefined),
   gasLimit,
   beforeSign,
   prepare,
@@ -334,7 +334,7 @@ export async function trackedOutcome({
   intent: ReviewedStep;
   signer: Signer;
   progress: (p: Progress) => void;
-  checkCurrent?: (scope: string) => void;
+  checkCurrent?: (scope: string) => Result<void, { code: "WALLET_CHANGED"; message: string }>;
   gasLimit?: bigint;
   beforeSign?: () => Promise<void>;
   prepare?: () => Promise<{ block: ReviewedStep["block"]; gasLimit: bigint; beforeSign(): Promise<void> }>;
@@ -361,7 +361,10 @@ export async function trackedOutcome({
   const prepareAndSubmit = async () => {
     const creation = entry.step === "create";
     const indexed = !!indexedVault(manifest);
-    if (creation || indexed) checkCurrent(scope);
+    if (creation || indexed) {
+      const session = checkCurrent(scope);
+      if (session.kind === "error") return session;
+    }
     if (indexed && (!entry.terms || (manifest.executionVersion === 6) !== !!entry.terms.weights))
       return refuse("REVIEW_INCOMPLETE", "Missing strategy review.");
     const saved =
@@ -421,7 +424,8 @@ export async function trackedOutcome({
             existing.dataHash === entry.dataHash &&
             existing.value === entry.value;
           if (status === "confirmed" && (sameOperation || sameApproval)) {
-            checkCurrent(scope);
+            const session = checkCurrent(scope);
+            if (session.kind === "error") return session;
             return ok({ receipt, evidence });
           }
           if (creation || existing.id === entry.id || status === "confirmed")
@@ -520,7 +524,8 @@ export async function trackedOutcome({
       if (current.kind === "error") return await release(current.error.code, current.error.message);
       if (current.value !== scope) return await release("DEPLOYMENT_CHANGED", "The deployment changed. Review again.");
       await beforeSign?.();
-      checkCurrent(scope);
+      const session = checkCurrent(scope);
+      if (session.kind === "error") return await release(session.error.code, session.error.message);
       signing = true;
       let submitted: string;
       if (signer instanceof JsonRpcSigner) submitted = await signer.sendUncheckedTransaction(tx);
@@ -538,7 +543,7 @@ export async function trackedOutcome({
         (error instanceof Object && "code" in error && error.code === 4001)
       ) {
         await saveEntry(provider, entry, "reject");
-        throw error;
+        return Promise.reject(error);
       }
       return unknownOutcome(errorMessage(error));
     }

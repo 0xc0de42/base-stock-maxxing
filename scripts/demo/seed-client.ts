@@ -10,7 +10,6 @@ import { IndexReadCache } from "../../frontend/src/fusion/index/readCache";
 import type { IndexMarket, IndexRoute, IndexQuote } from "../../frontend/src/fusion/index/types";
 import { checkIndexLaunchReceipt } from "../../frontend/src/fusion/live/indexReceipt";
 import { receiptError } from "../../frontend/src/fusion/live/receiptFailure";
-import { trackedValue } from "../../frontend/src/fusion/live/stepFailure";
 import { checkStrategyFill } from "../../frontend/src/fusion/live/strategyReceipt";
 import { strategyReview } from "../../frontend/src/fusion/live/strategyReview";
 import { asAddress, sameAddress } from "../../frontend/src/fusion/live/units";
@@ -55,7 +54,9 @@ const evidence = z.object({
 });
 
 export function seedEvidence(q: IndexQuote) {
-  return { account: q.binding.account, vault: q.predictedVault ?? q.to, data: q.data, strategy: trackedValue(strategyReview(q, 5)) };
+  const strategy = strategyReview(q, 5);
+  if (strategy.kind === "error") throw new Error(strategy.error.message);
+  return { account: q.binding.account, vault: q.predictedVault ?? q.to, data: q.data, strategy: strategy.value };
 }
 
 /** The operator journals the reviewed call before submitting and the hash as

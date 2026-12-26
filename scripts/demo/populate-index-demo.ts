@@ -19,7 +19,7 @@ import {
   INDEX_FACTORY_ABI,
   INDEX_VAULT_ABI,
 } from "../../frontend/src/fusion/index/abi";
-import { demoPortfolio } from "../../frontend/src/fusion/live/demoPopulation";
+import { demoPortfolio } from "./portfolio";
 import { demoIndexDeployment } from "../../frontend/src/fusion/live/demoConfiguration";
 import { asAddress, hashValue } from "../../frontend/src/fusion/live/units";
 import { createHash } from "node:crypto";

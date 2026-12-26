@@ -355,7 +355,7 @@ test("a launch whose call, simulation or vault no longer matches its review is r
   client.provider.call = async tx => tx.to === factory ? creation.encodeFunctionResult("predictVault", [toBeHex(109, 20)]) : call(tx);
   await assert.rejects(client.execute({ q: quote, signer: untouchedSigner(client.provider) }),
     { message: "The predicted vault changed. Prepare the quote again." });
-  assert.equal((await readEntries(client.provider, trackedValue(await journalScope(client, account)))).length, 0);
+  assert.equal((await readEntries(client.provider, await trackedValue(await journalScope(client, account)))).length, 0);
 });
 
 for (const version of versions)
@@ -602,9 +602,9 @@ test("V6 binds the entire allocation to the simulated bytes, draft, review and d
   await assert.rejects(client.execute({ q: swapped, signer }), /differs from the reviewed creation/);
   assert.equal(client.manifest.executionVersion, 6);
   const otherFork = { ...client.manifest, routeConfigHash: keccak256("0xabcd") };
-  assert.notEqual(quote.binding.scope, trackedValue(await journalScope({ manifest: otherFork, provider: client.provider }, account)));
+  assert.notEqual(quote.binding.scope, await trackedValue(await journalScope({ manifest: otherFork, provider: client.provider }, account)));
   await assert.rejects(new IndexClient(otherFork, client.provider).execute({ q: quote, signer }), /Quote changed/);
-  assert.equal((await readEntries(client.provider, trackedValue(await journalScope(client, account)))).length, 0);
+  assert.equal((await readEntries(client.provider, await trackedValue(await journalScope(client, account)))).length, 0);
 });
 
 for (const version of versions)
@@ -669,7 +669,7 @@ test("V5 binds a launch to the simulated bytes, draft, fees and deployment", asy
   assert.equal(quote.data, calls[0]);
   assert.equal(config.salt, quote.intentId);
   assert.equal(quote.binding.manifestHash, hashValue(manifest));
-  assert.equal(quote.binding.scope, trackedValue(await journalScope(client, account)));
+  assert.equal(quote.binding.scope, await trackedValue(await journalScope(client, account)));
   assert.deepEqual(quote.settlement, { cash: 0n, children: [], ordered: undefined });
   assert.deepEqual(quote.fees, { gross: 4_900_000n, total: 98_000n, protocol: 24_500n, creator: 44_100n, accumulation: 29_400n });
   assert.equal((await client.prepareCreate(account, drafts[5])).intentId, quote.intentId);
@@ -697,7 +697,7 @@ test("V5 binds a launch to the simulated bytes, draft, fees and deployment", asy
   const otherPreview = new IndexClient({ ...manifest, preview: asAddress(account) }, client.provider);
   await assert.rejects(otherPreview.execute({ q: quote, signer }), /Quote changed/);
   assert.equal(calls.length, 2, "a changed quote is refused before its basket is simulated again");
-  assert.equal((await readEntries(client.provider, trackedValue(await journalScope(client, account)))).length, 0);
+  assert.equal((await readEntries(client.provider, await trackedValue(await journalScope(client, account)))).length, 0);
 });
 
 test("V5 buys and sales reach the wallet only with the reviewed amounts, fees and deployment", async () => {
@@ -944,14 +944,14 @@ test("an incomplete V6 fee review is refused with a code, and neither a launch n
     const changed = { ...incomplete, fingerprint: quoteFingerprint(incomplete) };
     await assert.rejects(client.execute({ q: changed, signer }), { message: refused.error.message });
   }
-  assert.equal((await readEntries(client.provider, trackedValue(await journalScope(client, account)))).length, 0);
+  assert.equal((await readEntries(client.provider, await trackedValue(await journalScope(client, account)))).length, 0);
 });
 
 for (const version of versions)
 test(`a rejected V${version} prompt releases the review and a lost approval response blocks every subsequent write`, async () => {
   const { client } = fixture(() => 4_900_000n, false, version);
   const q = await client.prepareCreate(account, drafts[version]);
-  const scope = trackedValue(await journalScope(client, account));
+  const scope = await trackedValue(await journalScope(client, account));
   const token = new Interface(INDEX_ERC20_ABI);
   let sends = 0;
   client.provider.getTransactionCount = async () => 3;

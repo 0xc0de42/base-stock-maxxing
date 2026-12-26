@@ -39,7 +39,7 @@ export function useTokenDetail(
       active: true,
       controller: undefined as AbortController | undefined,
     }),
-    [backend, account, key], // eslint-disable-line react-hooks/exhaustive-deps
+    [backend, account, key],
   );
   const scopeRef = useRef(scope);
   scopeRef.current = scope;

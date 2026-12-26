@@ -14,19 +14,26 @@ import { checkInvocation, type OrderedCall } from "./orderedQuote";
 import type { ChildSettlement, IndexCreateInput, IndexQuote, IndexRoute, StrategySettlement } from "./types";
 
 import type { AssetFailure } from "./assetPricing";
-import { invalidProof, quoteChildren, resizeReverted } from "./basketBacking";
+import { invalidProof, quoteChildren, type BackingFailure } from "./basketBacking";
 import type { QuoteContext } from "./quoteContext";
 import type { LaunchFailure } from "./quoteTerms";
 import { BPS, checkLaunchTerms, launchFees } from "./quoteTerms";
-function typedRoute(route: IndexRoute): ExecutionRoute {
+function typedRoute(route: IndexRoute): Result<ExecutionRoute, InputFailure<"UNSUPPORTED_ROUTE">> {
   if (route.kind !== "v3" && route.kind !== "v4")
-    throw new Error("Route is not supported by the legacy index executor.");
-  return route;
+    return err({ code: "UNSUPPORTED_ROUTE", message: "Route is not supported by the legacy index executor." });
+  return ok(route);
 }
 /** Why a basket can't be launched as asked. The message is the text the visitor sees.
  * A failed read is not one of these: it still rejects with its own error. */
 type LaunchQuoteFailure =
-  LaunchFailure | ScopeFailure | AssetFailure | SizingFailure | PreviewFailure | InputFailure<"OVER_BUDGET">;
+  | BackingFailure
+  | InputFailure<"UNSUPPORTED_ROUTE">
+  | LaunchFailure
+  | ScopeFailure
+  | AssetFailure
+  | SizingFailure
+  | PreviewFailure
+  | InputFailure<"OVER_BUDGET">;
 /** What the basket of a launch costs before the vault's own fee, and the terms of the vaults it buys. */
 interface BasketCost {
   principal: bigint;
@@ -147,8 +154,12 @@ export async function quoteLaunch(
             },
           }
         : undefined;
-    const candidate = await quoteCreationRows(ctx, rows, block, call).catch(resizeReverted);
-    if (!candidate) {
+    const candidate = await quoteCreationRows(ctx, rows, block, call);
+    if (
+      candidate.kind === "error" &&
+      "simulationCode" in candidate.error &&
+      candidate.error.simulationCode === "REVERTED"
+    ) {
       await ctx.client.unchanged(block);
       for (const row of rows) row.amount = (row.amount * 95n) / 100n;
       continue;
@@ -163,12 +174,14 @@ export async function quoteLaunch(
     }
 
     // Legacy route discovery may update the selected V3 path during sizing.
+    const routes = allAccepted(!policy && !call ? rows.map((r) => typedRoute(r.route)) : []);
+    if (routes.kind === "error") return routes;
     const data =
       call?.data ??
       ctx.creationInterface.encodeFunctionData("createPortfolio", [
         {
           ...config,
-          ...(policy ? { fees: policy } : { routes: rows.map((r) => encodeExecutionRoute(typedRoute(r.route))) }),
+          ...(policy ? { fees: policy } : { routes: routes.value.map((r) => encodeExecutionRoute(r)) }),
         },
       ]);
     let estimated = principal;
@@ -225,7 +238,7 @@ export async function quoteLaunch(
           cap: budget,
         }).kind === "error")
     )
-      invalidProof();
+      return invalidProof();
     await ctx.client.unchanged(block);
     const nested = fees ? nestedVaultFees(fees, childTotal, true) : undefined;
     const quote = ctx.quote({
@@ -264,14 +277,16 @@ async function quoteCreationRows(
   rows: IndexQuote["rows"],
   block: BlockRef,
   call?: OrderedCall,
-): Promise<Result<BasketCost, AssetFailure>> {
-  const { childPrincipal, childTotal, ordered, children } = await quoteChildren({
+): Promise<Result<BasketCost, AssetFailure | BackingFailure>> {
+  const quoted = await quoteChildren({
     ctx,
     rows,
     block,
     kind: "create",
     call,
   });
+  if (quoted.kind === "error") return quoted;
+  const { childPrincipal, childTotal, ordered, children } = quoted.value;
   if (ordered) return ok({ principal: BigInt(ordered.parent.net), childTotal, ordered, children });
   const amounts = allAccepted(
     await ctx.independent(rows, async (r): Promise<Result<bigint, AssetFailure>> => {

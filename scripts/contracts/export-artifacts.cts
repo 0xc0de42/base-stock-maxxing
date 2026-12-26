@@ -35,11 +35,24 @@ const NAMES = Object.freeze([
   "FusionQuickBuyRouter",
 ]);
 
-async function exportArtifacts() {
+async function exportArtifacts(checkOnly = false) {
   const hre = loadHardhat();
   const root = path.resolve(__dirname, "../../contracts");
   const directory = path.join(root, "dist");
-  fs.mkdirSync(directory, { recursive: true });
+  if (!checkOnly) fs.mkdirSync(directory, { recursive: true });
+  const stale = new Set<string>();
+  function emit(name: string, value: unknown) {
+    const target = path.join(directory, name + ".json");
+    const contents = JSON.stringify(value, null, 2) + "\n";
+    if (checkOnly) {
+      if (!fs.existsSync(target) || fs.readFileSync(target, "utf8") !== contents)
+        stale.add(name);
+      return;
+    }
+    const temporary = target + "." + process.pid + ".tmp";
+    fs.writeFileSync(temporary, contents);
+    fs.renameSync(temporary, target);
+  }
   const contracts: Record<
     string,
     {
@@ -82,10 +95,7 @@ async function exportArtifacts() {
         .update(content)
         .digest("hex");
     }
-    const target = path.join(directory, `${name}.json`);
-    const temporary = `${target}.${process.pid}.tmp`;
-    fs.writeFileSync(temporary, JSON.stringify(artifact, null, 2) + "\n");
-    fs.renameSync(temporary, target);
+    emit(name, artifact);
     contracts[name] = {
       source: artifact.sourceName,
       creationCodeHash: keccak256(artifact.bytecode),
@@ -102,16 +112,29 @@ async function exportArtifacts() {
     viaIR: true,
     contracts,
   };
-  const temporary = path.join(directory, `manifest.${process.pid}.tmp`);
-  fs.writeFileSync(temporary, JSON.stringify(metadata, null, 2) + "\n");
-  fs.renameSync(temporary, path.join(directory, "manifest.json"));
+  emit("manifest", metadata);
+  if (checkOnly) {
+    const expected = new Set(["manifest", ...NAMES]);
+    for (const file of fs.existsSync(directory) ? fs.readdirSync(directory) : []) {
+      if (file.endsWith(".json") && !expected.has(file.slice(0, -5)))
+        stale.add(file);
+    }
+    if (stale.size) {
+      console.error("Stale contracts/dist exports:", [...stale].join(", "));
+      console.error("Run npm --prefix contracts run export and remove obsolete artifacts.");
+      process.exitCode = 1;
+    } else {
+      console.log(`Verified ${NAMES.length} production artifacts and manifest.`);
+    }
+    return metadata;
+  }
   console.log(
     `Exported ${NAMES.length} production artifacts from the current pinned compiler inputs.`,
   );
   return metadata;
 }
 if (require.main === module)
-  exportArtifacts().catch((error) => {
+  exportArtifacts(process.argv.includes("--check")).catch((error) => {
     console.error(error.message);
     process.exitCode = 1;
   });

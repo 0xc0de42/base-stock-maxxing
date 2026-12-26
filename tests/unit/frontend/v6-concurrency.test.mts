@@ -28,7 +28,7 @@ async function fixture(version: 5 | 6) {
       shares: 1n, childTotal: 0n, assetsHash: id("assets"), feesHash: id("fees"), quoteBlock: block },
   };
   const approval: ReviewedStep = { ...deposit, step: "approval", call: { to: token, data: "0x02", value: 0n } };
-  const scope = trackedValue(await journalScope(reader, account));
+  const scope = await trackedValue(await journalScope(reader, account));
   let prompts = 0;
   const signer = testDouble<Signer>({
     provider, getAddress: async () => account, sendTransaction: async () => { prompts++; throw new Error("lost response"); },

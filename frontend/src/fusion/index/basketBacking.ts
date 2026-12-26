@@ -1,5 +1,5 @@
 import { hashValue } from "../live/units";
-import { type NestedSimulation } from "@fusion/catalog-contracts";
+import { err, ok, type Result, type NestedSimulation } from "@fusion/catalog-contracts";
 import { ANVIL_CHAIN_ID } from "../../config/constants";
 import { previewStrategyFees } from "../live/strategyReview";
 import type { Address, BlockRef } from "../live/types";
@@ -19,16 +19,23 @@ interface Backing {
   supply: bigint;
   config: VaultFeePolicy;
 }
-export function resizeReverted(error: unknown): undefined {
-  if (error instanceof Error && "simulationCode" in error && error.simulationCode === "REVERTED") return undefined;
-  throw error;
-}
-export function invalidProof(): never {
-  throw Object.assign(new Error("The ordered trade differs from the reviewed basket. Prepare the quote again."), {
+export type BackingFailure = {
+  code: "INCOMPLETE" | "SHARED_LIQUIDITY" | "DEPOSIT_TOO_SMALL";
+  message: string;
+  simulationCode?: keyof typeof simulationReasons;
+};
+export function invalidProof(): Result<never, BackingFailure> {
+  return err({
     code: "INCOMPLETE",
+    message: "The ordered trade differs from the reviewed basket. Prepare the quote again.",
   });
 }
-export async function backing(ctx: QuoteContext, market: IndexMarket, shares: bigint, deposit: boolean) {
+async function backing(
+  ctx: QuoteContext,
+  market: IndexMarket,
+  shares: bigint,
+  deposit: boolean,
+): Promise<Result<Backing, BackingFailure>> {
   const { address, block } = market;
   const v = ctx.vault(address),
     at = { blockTag: block.number };
@@ -39,8 +46,8 @@ export async function backing(ctx: QuoteContext, market: IndexMarket, shares: bi
   ]);
   const rows = market.holdings.map((h, i) => ({ token: h.token, route: h.route, amount: BigInt(amounts[i]) }));
   if (rows.length !== amounts.length || (deposit && rows.some((row) => !row.amount)))
-    throw new Error("Deposit is too small for one of the basket assets.");
-  return { address, shares, rows, cash: BigInt(cash), config, supply: market.supply };
+    return err({ code: "DEPOSIT_TOO_SMALL", message: "Deposit is too small for one of the basket assets." });
+  return ok({ address, shares, rows, cash: BigInt(cash), config, supply: market.supply });
 }
 
 async function allocation({
@@ -109,37 +116,43 @@ export async function quoteChildren({
     children: ChildSettlement[] = [];
   let proof: NestedSimulation | undefined;
   // Discover shared pools before requesting even one independent cost.
-  const check = async () => {
-    if (proof || !ctx.indexed) return;
+  const check = async (): Promise<Result<void, BackingFailure>> => {
+    if (proof || !ctx.indexed) return ok(undefined);
     const checked = checkStrategyLiquidity(
       rows,
       positions.flatMap((p) => p.rows),
       kind,
     );
-    if (checked.kind === "ok") return;
+    if (checked.kind === "ok") return ok(undefined);
     const response =
       call && ctx.client.manifest.chainId === ANVIL_CHAIN_ID ? await ctx.simulate(call.action) : undefined;
     if (!response || response.kind === "error") {
       const cause = response?.error.code;
-      throw Object.assign(new Error(cause ? simulationReasons[cause] : checked.error.message), {
+      return err({
+        message: cause ? simulationReasons[cause] : checked.error.message,
         code: checked.error.code,
         simulationCode: cause,
       });
     }
     if (!call || checkEnvelope(response.value, call, ctx.client.manifest.contracts.factory).kind === "error")
-      invalidProof();
+      return invalidProof();
     proof = response.value;
+    return ok(undefined);
   };
-  await check();
+  const initial = await check();
+  if (initial.kind === "error") return initial;
   for (const row of rows) {
     if (row.route.kind !== "index" || (!deposit && row.amount === 0n)) continue;
     const child = await ctx.client.market(row.route.address, undefined, block, false);
-    positions.push(await backing(ctx, child, row.amount, deposit));
-    await check();
+    const position = await backing(ctx, child, row.amount, deposit);
+    if (position.kind === "error") return position;
+    positions.push(position.value);
+    const checked = await check();
+    if (checked.kind === "error") return checked;
   }
   let childPrincipal = 0n,
     childTotal = 0n;
-  if (proof && proof.children.length !== positions.length) invalidProof();
+  if (proof && proof.children.length !== positions.length) return invalidProof();
   for (const [i, position] of positions.entries()) {
     const { address, shares, rows, cash, config } = position;
     const invocation = proof?.children[i];
@@ -147,7 +160,7 @@ export async function quoteChildren({
       ? BigInt(invocation.gross)
       : await independentGross({ ctx, position, block, deposit, childPrincipal: 0n });
     const fees = await allocation({ ctx, position, block, deposit, gross });
-    if (!deposit && gross <= fees.total) invalidProof();
+    if (!deposit && gross <= fees.total) return invalidProof();
     if (
       invocation &&
       checkInvocation({
@@ -160,13 +173,13 @@ export async function quoteChildren({
         buy: deposit,
       }).kind === "error"
     )
-      invalidProof();
+      return invalidProof();
     children.push({ vault: address, shares, rows, cash, fees });
     childTotal += fees.total;
     childPrincipal += deposit ? gross : gross - fees.total;
   }
   const ordered = proof && { action: proof.action, parent: proof.parent, children: proof.children };
-  return { childPrincipal, childTotal, children, ordered };
+  return ok({ childPrincipal, childTotal, children, ordered });
 }
 
 async function independentGross({
@@ -209,15 +222,19 @@ export async function quoteBacking({
   // Sizing retries change the shares, but use the same verified market snapshot.
   const { block } = market;
   await ctx.client.unchanged(block);
-  const position = await backing(ctx, market, shares, deposit);
+  const snapshot = await backing(ctx, market, shares, deposit);
+  if (snapshot.kind === "error") return snapshot;
+  const position = snapshot.value;
   const { rows, cash, config } = position;
-  const { childPrincipal, childTotal, children, ordered } = await quoteChildren({
+  const quoted = await quoteChildren({
     ctx,
     rows,
     block,
     kind: deposit ? "deposit" : "redeem",
     call,
   });
+  if (quoted.kind === "error") return quoted;
+  const { childPrincipal, childTotal, children, ordered } = quoted.value;
   const gross = ordered
     ? BigInt(ordered.parent.gross)
     : await independentGross({ ctx, position, block, deposit, childPrincipal });
@@ -236,8 +253,8 @@ export async function quoteBacking({
       cap: BigInt(ordered.action.limit),
     }).kind === "error"
   )
-    invalidProof();
-  const settlement = ctx.indexed && { cash, children, ordered };
+    return invalidProof();
+  const settlement = ctx.indexed ? { cash, children, ordered } : undefined;
   const nested = nestedVaultFees(fees, childTotal, deposit);
-  return { rows, fees, settlement, nestedFees: nested.kind === "some" ? nested.value : undefined };
+  return ok({ rows, fees, settlement, nestedFees: nested.kind === "some" ? nested.value : undefined });
 }

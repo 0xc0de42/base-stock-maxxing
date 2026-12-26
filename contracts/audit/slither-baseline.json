@@ -1,0 +1,509 @@
+{
+  "slither": "0.11.6",
+  "findings": [
+    {
+      "check": "arbitrary-send-erc20",
+      "impact": "High",
+      "in": "ExactERC20.transfer(IERC20,address,address,uint256)",
+      "count": 1,
+      "verdict": "false-positive",
+      "reason": "The internal helper spends its own funds or those of the caller. VaultFeeEscrow.credit requires the vault as caller. V4Executor binds msg.sender into the callback hash, and AeroStockExecutor stores the sender as payer and authenticates the callback pool."
+    },
+    {
+      "check": "incorrect-equality",
+      "impact": "Medium",
+      "in": "ClankerFeeRecipient.forwardUnattributed()",
+      "count": 1,
+      "verdict": "false-positive",
+      "reason": "The zero balance check only skips an empty transfer. Any positive balance, including a donation, is forwarded to the same immutable beneficiary."
+    },
+    {
+      "check": "incorrect-equality",
+      "impact": "Medium",
+      "in": "FusionQuickBuyRouter._swapV4(FusionQuickBuyRouter.Route,uint256)",
+      "count": 1,
+      "verdict": "false-positive",
+      "reason": "spend is the buyer's input or what the bridge swap in _swapV3 added to this contract's balance. The check only refuses a swap of nothing, which PoolManager.swap refuses as well. Tokens sent here during the bridge swap can only raise spend, and the buyer then receives more. The amounts paid and settled are compared with spend separately."
+    },
+    {
+      "check": "incorrect-equality",
+      "impact": "Medium",
+      "in": "FusionQuickBuyRouter.unlockCallback(bytes)",
+      "count": 1,
+      "verdict": "false-positive",
+      "reason": "The check only refuses a trade or a quote that delivers nothing. A buy does not depend on it: buy requires a minimum above 0, and received < minimum in the same condition reverts the trade. A quote always reverts and moves no tokens."
+    },
+    {
+      "check": "incorrect-equality",
+      "impact": "Medium",
+      "in": "FusionVault._buy(address,uint256,uint256,uint256)",
+      "count": 2,
+      "verdict": "false-positive",
+      "reason": "amount and cap come from recorded collateral and the buyer's limit or recorded budget, and spent is the executor's return value. None of them is a balance that a donation can change. The zero checks only refuse a trade without an amount, a limit or a cost; the balances are compared separately after the swap."
+    },
+    {
+      "check": "incorrect-equality",
+      "impact": "Medium",
+      "in": "FusionVault._finishRedemption()",
+      "count": 1,
+      "verdict": "false-positive",
+      "reason": "_outstandingSupply is a recorded number, not a balance. Only finalize, _release, _takeRedemption and executeRetirement write it, always inside a nonReentrant function, so a token transfer cannot change it. It is exactly 0 once every outstanding share is redeemed, and here it only decides whether VaultClosed is emitted."
+    },
+    {
+      "check": "incorrect-equality",
+      "impact": "Medium",
+      "in": "FusionVault._splitRevenue()",
+      "count": 1,
+      "verdict": "false-positive",
+      "reason": "_outstandingSupply is a recorded number that a token transfer cannot change, and strategy is the sum of two weights that only _initialize sets. The branch is meant for exactly these cases: with no shares left, or no strategy configured, all new revenue goes to the creator."
+    },
+    {
+      "check": "incorrect-equality",
+      "impact": "Medium",
+      "in": "FusionVault.active()",
+      "count": 1,
+      "verdict": "false-positive",
+      "reason": "_outstandingSupply is a recorded number, not a balance, so a token transfer cannot open or close the vault. It reaches 0 only when _takeRedemption takes back the last outstanding share; executeRetirement reverts if it would buy back all of them."
+    },
+    {
+      "check": "incorrect-equality",
+      "impact": "Medium",
+      "in": "FusionVault.closed()",
+      "count": 1,
+      "verdict": "false-positive",
+      "reason": "_outstandingSupply is a recorded number, not a balance, so a token transfer cannot make a vault look open or closed. It reaches 0 only when _takeRedemption takes back the last outstanding share; executeRetirement reverts if it would buy back all of them."
+    },
+    {
+      "check": "incorrect-equality",
+      "impact": "Medium",
+      "in": "FusionVault.executeAccumulation(uint256)",
+      "count": 1,
+      "verdict": "false-positive",
+      "reason": "amount is recorded collateral times the caller's scale, not a balance, so a donation cannot change it. The check refuses a scale so small that an asset would round down to nothing; the caller can choose a larger one."
+    },
+    {
+      "check": "incorrect-equality",
+      "impact": "Medium",
+      "in": "FusionVault.redeemInKind(uint256,uint256[],uint256,uint256)",
+      "count": 1,
+      "verdict": "false-positive",
+      "reason": "quote adds up the holder's part of the recorded strategy cash and of the recorded settlement collateral, as returned by _takeRedemption. The check refuses a redemption that would take shares and pay nothing. A donation cannot lower either part."
+    },
+    {
+      "check": "reentrancy-balance",
+      "impact": "High",
+      "in": "AeroStockExecutor._swap(address,address,address,uint256,uint256,address,uint256,bool)",
+      "count": 4,
+      "verdict": "false-positive",
+      "reason": "The old balances are kept on purpose: after the swap the caller must hold exactly paid less of the input and the recipient exactly got more of the output, or InvalidSwap reverts the trade. A nested call that moves either balance can only cause that revert. Both callers, exactOutput and sell, are nonReentrant. uniswapV3SwapCallback has no guard, but accepts only the pool that _swap has just stored, and clears it before it moves any token, so it pays once per trade. The payer is always the msg.sender of exactOutput or sell, and the payment is capped at that trade's limit and must equal paid."
+    },
+    {
+      "check": "reentrancy-balance",
+      "impact": "High",
+      "in": "ClankerFeeRecipient.claimAndForward()",
+      "count": 1,
+      "verdict": "false-positive",
+      "reason": "Both forwarding methods are nonReentrant. The pinned Base escrow must clear the claim and increase the USDC balance by the exact amount owed before the fixed beneficiary receives it."
+    },
+    {
+      "check": "reentrancy-balance",
+      "impact": "High",
+      "in": "ClankerVault._buy(uint256[],uint256,uint256)",
+      "count": 1,
+      "verdict": "false-positive",
+      "reason": "The values called stale are not balances: amount comes from a memory array that is filled before the first call, and cost is this purchase's own result, which _buyAsset has just checked against the vault's USDC balance before and after. All three callers (initialize, depositQuote, reinvestCash) are nonReentrant."
+    },
+    {
+      "check": "reentrancy-balance",
+      "impact": "High",
+      "in": "ClankerVault._buyAsset(address,uint256,uint256,uint256)",
+      "count": 4,
+      "verdict": "false-positive",
+      "reason": "The old balances are kept on purpose: after the call, the USDC spent and the asset received must match them exactly, or BalanceMismatch reverts the trade. A nested call that moves either balance can only cause that revert. The approved target, a nested vault or the immutable executor, pulls USDC only from its own caller, and the approval is reset to 0. The vault's only callers of _buy (initialize, depositQuote, reinvestCash) are nonReentrant."
+    },
+    {
+      "check": "reentrancy-balance",
+      "impact": "High",
+      "in": "ClankerVault._sell(address,uint256,uint256)",
+      "count": 4,
+      "verdict": "false-positive",
+      "reason": "The old balances are kept on purpose: after the call, the asset sold and the USDC received must match them exactly, or BalanceMismatch reverts the trade. A nested call that moves either balance can only cause that revert. The immutable executor pulls the asset only from its own caller, and the approval is reset to 0; a nested vault burns its caller's shares without an approval. The only caller, redeemQuote, is nonReentrant."
+    },
+    {
+      "check": "reentrancy-balance",
+      "impact": "High",
+      "in": "ClankerVault.redeemQuote(uint256,uint256,uint256)",
+      "count": 1,
+      "verdict": "false-positive",
+      "reason": "The value called stale is gross, which is not a balance: it adds up the holder's part of cashBalance, computed before any call, and the USDC that each _sell has checked against the balances before and after. redeemQuote is nonReentrant, and so is every other function that writes cashBalance."
+    },
+    {
+      "check": "reentrancy-balance",
+      "impact": "High",
+      "in": "ClankerVaultExecution.exactOutput(address,uint256,uint256,address,uint256)",
+      "count": 6,
+      "verdict": "false-positive",
+      "reason": "The old balances are kept on purpose: after the swap, this contract's USDC must equal the old balance plus the refund and the recipient's asset balance must have grown by exactly amount, or BalanceMismatch reverts the trade. A nested call that moves either balance can only cause that revert. exactOutput and sell are both nonReentrant, so no second trade can run in between. The approval cannot be used by anyone else: AeroStockExecutor and V4Executor/FusionExecutor pull tokens only from their own caller, their swap functions are nonReentrant too, and the approval is reset to 0."
+    },
+    {
+      "check": "reentrancy-balance",
+      "impact": "High",
+      "in": "ClankerVaultExecution.sell(address,uint256,uint256,address,uint256)",
+      "count": 6,
+      "verdict": "false-positive",
+      "reason": "The old balances are kept on purpose: after the swap, this contract's asset balance must be back at its old value and the recipient's USDC must have grown by exactly the reported amount, or BalanceMismatch reverts the trade. A nested call that moves either balance can only cause that revert. exactOutput and sell are both nonReentrant, so no second trade can run in between. The approval cannot be used by anyone else: AeroStockExecutor and V4Executor/FusionExecutor pull tokens only from their own caller, their swap functions are nonReentrant too, and the approval is reset to 0."
+    },
+    {
+      "check": "reentrancy-balance",
+      "impact": "High",
+      "in": "FusionClankerAdapter.claimRevenue(address,address,address)",
+      "count": 1,
+      "verdict": "false-positive",
+      "reason": "The old balance is kept on purpose: after the claim, the vault's balance must have grown by exactly the amount that the escrow owed it, or BalanceMismatch reverts the claim. A nested call that changes the balance by any other amount can only cause that revert. claimRevenue is nonReentrant, and the adapter neither holds the money nor approves anyone here: claimFor names the vault as recipient, and _binding accepts only the vault and quote token recorded at launch."
+    },
+    {
+      "check": "reentrancy-balance",
+      "impact": "High",
+      "in": "FusionClankerAdapter.launch(address,address,IFusionLaunchAdapter.LaunchConfig)",
+      "count": 1,
+      "verdict": "false-positive",
+      "reason": "quoteBefore is kept on purpose: it is what the adapter held before this launch. Afterwards everything above it goes back to the caller, and the balance must be exactly quoteBefore again, or BalanceMismatch reverts the launch. Extra quote tokens that arrive in between are only added to the refund. The refund is read after Clanker's call and checked against the caller's balance before and after. The approval is this launch's quoteBudget and is reset to 0. launch and claimRevenue, the only functions that change anything, are both nonReentrant."
+    },
+    {
+      "check": "reentrancy-balance",
+      "impact": "High",
+      "in": "FusionExecutor._v3(IFusionExecutionV2.Route,address,address,uint256,uint256,address,uint256,bool,bool)",
+      "count": 4,
+      "verdict": "false-positive",
+      "reason": "The old balances are kept on purpose: after the swap the executor must hold exactly beforeIn plus the unspent budget and the recipient exactly the received amount more, or BalanceMismatch reverts the trade. After the refund the executor must be back at beforeIn. A nested call that moves either balance, or uses the approval, can only cause that revert. The input comes from msg.sender only, and the approval is this trade's budget and is reset to 0. _v3 is nonReentrant itself and shares that guard with exactInput and exactOutput."
+    },
+    {
+      "check": "reentrancy-balance",
+      "impact": "High",
+      "in": "FusionFactory.createVaultWithQuote(FusionFactory.Basket,IFusionLaunchAdapter.LaunchConfig,FusionVault.RevenueConfig,uint256)",
+      "count": 3,
+      "verdict": "false-positive",
+      "reason": "The old balances are kept on purpose and read again for each asset: after the swap the vault must hold exactly amount more of the asset, and no more than spent may be gone from the factory, or Slippage reverts the creation. Extra USDC that arrives during the swap is allowed and _refund pays it to the creator. It cannot hide a higher cost, because V4Executor and FusionExecutor check the exact amount they take. They pull tokens only from their own caller, the approval is at most what is left of this creator's budget, and it is reset to 0. All three creation functions are nonReentrant."
+    },
+    {
+      "check": "reentrancy-balance",
+      "impact": "High",
+      "in": "FusionFactory.createVaultWithRoutes(FusionFactory.BasketV2,IFusionLaunchAdapter.LaunchConfig,FusionVault.RevenueConfig,uint256)",
+      "count": 3,
+      "verdict": "false-positive",
+      "reason": "The old balances are kept on purpose and read again for each asset: after the swap the vault must hold exactly amount more of the asset and the factory exactly spent less USDC, or Slippage reverts the creation. A nested call that moves either balance can only cause that revert. The executor pulls tokens only from its own caller, the approval is at most what is left of this creator's budget, and it is reset to 0. All three creation functions are nonReentrant."
+    },
+    {
+      "check": "reentrancy-balance",
+      "impact": "High",
+      "in": "FusionInventory.withdraw(address,uint256,address)",
+      "count": 1,
+      "verdict": "false-positive",
+      "reason": "Both deposit and withdraw are nonReentrant. Credit is debited before unlock, only the manager can consume the matching callback hash once, and any mismatch in the claim or recipient delta reverts the withdrawal."
+    },
+    {
+      "check": "reentrancy-balance",
+      "impact": "High",
+      "in": "FusionQuickBuyRouter._swapV3(address,address,uint24,uint256,address)",
+      "count": 2,
+      "verdict": "false-positive",
+      "reason": "The old balances are kept on purpose: after the swap exactly amount of the input must be gone, or IncompleteSwap reverts the trade, and the output is what the recipient's balance gained. The only caller, unlockCallback, accepts only the pool manager with the hash that buy or quote has just stored, and clears the hash first. buy and quote are nonReentrant, so no second trade can move this contract's tokens in between. Tokens sent here during the swap are only added to this buyer's trade. The approval is this trade's amount and is reset to 0."
+    },
+    {
+      "check": "reentrancy-balance",
+      "impact": "High",
+      "in": "FusionQuickBuyRouter.unlockCallback(bytes)",
+      "count": 5,
+      "verdict": "accepted",
+      "reason": "beforeOutput is kept on purpose: received is what the buyer's balance gained during the trade. No second trade can run in this router: buy and quote are nonReentrant, and the callback accepts only the pool manager with the stored hash, which it clears first. Tokens that reach the buyer from elsewhere during the trade also count towards minimum. Only the pool, hook or tokens of the route could cause that, and the buyer chooses the route. Nobody else's money is involved: the payment comes from the msg.sender of buy and is exactly input."
+    },
+    {
+      "check": "reentrancy-balance",
+      "impact": "High",
+      "in": "FusionUsdtRouter._sellUsdc(uint256,uint256)",
+      "count": 2,
+      "verdict": "false-positive",
+      "reason": "The old balances are kept on purpose: after the swap the router must hold exactly amount less USDC and exactly received more USDT, or UnexpectedBalance reverts the trade. A nested call that moves either balance can only cause that revert. Both callers, depositUsdt and redeemUsdt, are nonReentrant. The approval to the fixed swap router is this sale's amount and is reset to 0."
+    },
+    {
+      "check": "reentrancy-balance",
+      "impact": "High",
+      "in": "FusionUsdtRouter.depositUsdt(FusionVault,uint256,uint256,uint256,uint256)",
+      "count": 5,
+      "verdict": "false-positive",
+      "reason": "The old balances are kept on purpose: after the first swap the router's USDT and USDC, and after the vault's deposit its USDC and shares, must match them exactly, or UnexpectedBalance reverts the deposit. A nested call that moves one of them, for example from a hook in the vault's route, can only cause that revert. depositUsdt and redeemUsdt are both nonReentrant, so no second trade can run in this router. The vault must be registered in the factory, and depositQuote takes USDC only from its own caller. Both approvals are reset to 0, the swap router's before the vault is called."
+    },
+    {
+      "check": "reentrancy-balance",
+      "impact": "High",
+      "in": "FusionUsdtRouter.redeemUsdt(FusionVault,uint256,uint256,uint256)",
+      "count": 2,
+      "verdict": "false-positive",
+      "reason": "The old balances are kept on purpose: after the vault's redemption the router must hold exactly quote more USDC and as many shares as before, or UnexpectedBalance reverts the redemption. A nested call that moves either balance can only cause that revert. depositUsdt and redeemUsdt are both nonReentrant, so no second trade can run in this router. The vault must be registered in the factory, redeemQuote takes shares only from its own caller, and the approval is reset to 0."
+    },
+    {
+      "check": "reentrancy-balance",
+      "impact": "High",
+      "in": "FusionVault._buy(address,uint256,uint256,uint256)",
+      "count": 4,
+      "verdict": "false-positive",
+      "reason": "The old balances are kept on purpose: after the swap the asset must have grown by exactly amount and no more than spent may be gone, or BackingMismatch reverts the trade. Cash that arrives during the swap, such as a claim through the launch adapter, is allowed; it stays in the vault and _splitRevenue books it later. It cannot hide a higher cost, because V4Executor and FusionExecutor check the exact amount they take. They pull tokens only from their own caller, and the approval is reset to 0. Both callers (depositQuote, executeAccumulation) are nonReentrant."
+    },
+    {
+      "check": "reentrancy-balance",
+      "impact": "High",
+      "in": "FusionVault._sell(address,uint256,uint256)",
+      "count": 4,
+      "verdict": "false-positive",
+      "reason": "The old balances are kept on purpose: after the swap exactly amount of the asset must be gone and at least received must have arrived, or BackingMismatch reverts the trade. Cash from elsewhere cannot stand in for the proceeds: V4Executor and FusionExecutor compare the vault's settlement balance before and after with the exact output they report. They pull the asset only from their own caller, and the approval is reset to 0. The only caller, redeemQuote, is nonReentrant."
+    },
+    {
+      "check": "reentrancy-balance",
+      "impact": "High",
+      "in": "FusionVault.executeAccumulation(uint256)",
+      "count": 1,
+      "verdict": "false-positive",
+      "reason": "budget and used are not balances: budget is the recorded _accumulationCash and used adds up the cost of each purchase, which _buy has checked against the balances and the cap. The cap never exceeds budget - used. executeAccumulation is nonReentrant, and so is every other function that writes _accumulationCash, so budget cannot go stale."
+    },
+    {
+      "check": "reentrancy-balance",
+      "impact": "High",
+      "in": "FusionVault.executeRetirement(uint256)",
+      "count": 2,
+      "verdict": "false-positive",
+      "reason": "The old balances are kept on purpose: after the swap the vault's shares must have grown by exactly the reported amount, and no more than budget may be gone, or BackingMismatch reverts the buyback. Cash that arrives during the swap stays in the vault and is booked later as revenue. The executor pulls tokens only from its own caller and checks the exact amounts, and the approval is reset to 0. executeRetirement is nonReentrant."
+    },
+    {
+      "check": "reentrancy-balance",
+      "impact": "High",
+      "in": "FusionVault.redeemQuote(uint256,uint256,uint256)",
+      "count": 2,
+      "verdict": "false-positive",
+      "reason": "received is not a balance: it adds up the holder's part of the recorded cash, computed in _takeRedemption before any swap, and the proceeds that each _sell has checked against the balances. The shares, collateral and cash are already taken off the books before the first sale. redeemQuote is nonReentrant, and so is every other function that writes those records."
+    },
+    {
+      "check": "reentrancy-balance",
+      "impact": "High",
+      "in": "IndexVault._buy(uint256[],uint256,uint256)",
+      "count": 3,
+      "verdict": "false-positive",
+      "reason": "The old balances are kept on purpose: after the swap exactly input must be gone from the settlement token and exactly amount of the asset must have arrived, or BalanceMismatch reverts the trade. A nested call that moves either balance can only cause that revert. FusionExecutor, the executor in deploy-index-local.cts, pulls tokens only from its own caller, and the approval is at most the rest of the budget and is reset to 0. Both callers (initialize, depositQuote) are nonReentrant."
+    },
+    {
+      "check": "reentrancy-balance",
+      "impact": "High",
+      "in": "IndexVault.redeemQuote(uint256,uint256,uint256)",
+      "count": 6,
+      "verdict": "false-positive",
+      "reason": "The old balances are kept on purpose: after each swap exactly amount of the asset must be gone and exactly output of the settlement token must have arrived, or BalanceMismatch reverts the trade. A nested call that moves either balance can only cause that revert. FusionExecutor, the executor in deploy-index-local.cts, pulls the asset only from its own caller, and the approval is reset to 0. _burnBacking takes the shares and the collateral off the books before the first swap, and redeemQuote is nonReentrant."
+    },
+    {
+      "check": "reentrancy-balance",
+      "impact": "High",
+      "in": "V4Executor.unlockCallback(bytes)",
+      "count": 2,
+      "verdict": "false-positive",
+      "reason": "The old balances are kept on purpose: after manager.take the recipient must hold exactly amountOut more and the pool manager exactly amountOut less, or BalanceMismatch reverts the trade. A nested call that moves either balance can only cause that revert. The callback accepts only the pool manager with the hash that _execute has just stored, and clears the hash first, so it runs once per trade. exactInput and exactOutput, the only functions that reach _execute, are nonReentrant. The payer in the hashed data is always their msg.sender."
+    },
+    {
+      "check": "reentrancy-eth",
+      "impact": "High",
+      "in": "FusionClankerAdapter.launch(address,address,IFusionLaunchAdapter.LaunchConfig)",
+      "count": 1,
+      "verdict": "false-positive",
+      "reason": "Only launch writes tokenOfVault and bindings, and it is nonReentrant, so no second launch for the same vault can run before the write. Only launch reads tokenOfVault; no other contract calls its getter. Until bindings is written, claimRevenue and pendingRevenue revert with InvalidBinding for the new token, and the vault itself refuses claims and trades until the factory has called finalize. The ETH sent is msg.value, which must equal the native launch fee, so no other ETH can leave."
+    },
+    {
+      "check": "reentrancy-eth",
+      "impact": "High",
+      "in": "FusionFactory._launch(FusionVault,IFusionLaunchAdapter.LaunchConfig)",
+      "count": 1,
+      "verdict": "false-positive",
+      "reason": "Only _launch writes vaultOf, and its three callers (createVaultInKind, createVaultWithQuote, createVaultWithRoutes) are nonReentrant, so no second creation can run before the write. A direct call to FusionClankerAdapter.launch cannot take the entry: the adapter accepts a vault only from that vault's own factory and only once, and the token address depends on the vault. Until the write, vaultOf is 0 and FusionUsdtRouter, the only contract that reads it, refuses the vault. The ETH sent is msg.value, which the adapter requires to equal the native launch fee."
+    },
+    {
+      "check": "reentrancy-no-eth",
+      "impact": "Medium",
+      "in": "ClankerVault._buy(uint256[],uint256,uint256)",
+      "count": 1,
+      "verdict": "accepted",
+      "reason": "collateral is raised after each purchase. Every function that writes it is nonReentrant (initialize, depositQuote, redeemQuote, reinvestCash), so no second trade can use the old value, not even through another vault that holds this one. Only a view such as previewRedeem can show it during a trade, and no contract that moves money reads those views of another vault."
+    },
+    {
+      "check": "reentrancy-no-eth",
+      "impact": "Medium",
+      "in": "ClankerVault.depositQuote(uint256,uint256,uint256)",
+      "count": 1,
+      "verdict": "accepted",
+      "reason": "cashBalance rises after the purchases and after VaultFeeEscrow.credit. The buyer's part of the cash and the assets is computed before the first call, and every function that writes cashBalance or the share supply is nonReentrant. The escrow only moves USDC and never calls the vault. Only a view such as previewCash can show the old value during a trade, and no contract reads it."
+    },
+    {
+      "check": "reentrancy-no-eth",
+      "impact": "Medium",
+      "in": "ClankerVault.initialize(address,ClankerVault.Creation)",
+      "count": 1,
+      "verdict": "false-positive",
+      "reason": "Until funded is set, the active modifier refuses every trade and preview. A second initialize is stopped by nonReentrant and by the check that the caller is the factory, whose createPortfolio is nonReentrant too. The factory sets isVault only after initialize returns, so no other vault can take this one as a nested vault before that."
+    },
+    {
+      "check": "reentrancy-no-eth",
+      "impact": "Medium",
+      "in": "ClankerVault.redeemQuote(uint256,uint256,uint256)",
+      "count": 2,
+      "verdict": "accepted",
+      "reason": "The shares are burned and all amounts are computed before the first call; collateral, cashBalance and closed follow during the sales. Every function that writes them is nonReentrant. A new vault that sees closed too early in _admit still has to buy this vault's shares, and that depositQuote reverts on the guard. Views can show values from the middle of a sale, but no contract that moves money reads the previews of another vault."
+    },
+    {
+      "check": "reentrancy-no-eth",
+      "impact": "Medium",
+      "in": "ClankerVault.reinvestCash(uint256,uint256,uint256)",
+      "count": 1,
+      "verdict": "accepted",
+      "reason": "cashBalance falls after the purchases. maxCash is checked against it before the first call, _buy cannot spend more than maxCash, and every function that writes cashBalance is nonReentrant, so the same cash cannot be spent or paid out twice. Only the creator can call this. Only a view such as previewCash can show the old value during a trade, and no contract reads it."
+    },
+    {
+      "check": "reentrancy-no-eth",
+      "impact": "Medium",
+      "in": "FusionVault.depositQuote(uint256,uint256,uint256)",
+      "count": 2,
+      "verdict": "false-positive",
+      "reason": "The buyer's part of the assets and the cash is computed before the first purchase. Every function that writes _collateral, _accumulationCash, _retirementCash or _outstandingSupply is nonReentrant, and every view that returns or uses their amounts is nonReentrantView, so nothing can act on the old values. closed() has no guard, but it only asks whether the supply is 0, which it is neither before nor after a deposit."
+    },
+    {
+      "check": "reentrancy-no-eth",
+      "impact": "Medium",
+      "in": "FusionVault.executeAccumulation(uint256)",
+      "count": 1,
+      "verdict": "accepted",
+      "reason": "_collateral, _accumulationCash and lastAccumulation change after the purchases. Every function that writes them is nonReentrant, so the same cash cannot be spent twice and the 30-minute wait cannot be skipped by a nested call. The views of the amounts are nonReentrantView. Only the lastAccumulation getter can show the old time during the purchases, and no contract reads it."
+    },
+    {
+      "check": "reentrancy-no-eth",
+      "impact": "Medium",
+      "in": "FusionVault.executeRetirement(uint256)",
+      "count": 2,
+      "verdict": "accepted",
+      "reason": "_retirementCash, _outstandingSupply and lastRetirement change after the buyback. Every function that writes them is nonReentrant, so the same cash cannot be spent twice and the 30-minute wait cannot be skipped by a nested call. The views of the amounts are nonReentrantView. closed() stays correct, because a buyback of all outstanding shares reverts. Only the lastRetirement getter can show the old time during the call, and no contract reads it."
+    },
+    {
+      "check": "reentrancy-no-eth",
+      "impact": "Medium",
+      "in": "FusionVault.finalize(IFusionLaunchAdapter.LaunchResult,uint256,uint256,uint256)",
+      "count": 1,
+      "verdict": "false-positive",
+      "reason": "Until funded is set, every deposit, redemption, claim and strategy call is refused, by the active modifier or by an explicit check. finalize is nonReentrant and onlyFactory, and the factory calls it once per vault, from nonReentrant creation functions. The adapter's launch, which also reads funded, is guarded by tokenOfVault, which is set before finalize runs. FusionClankerAdapter never sets a distributor or a vesting escrow, so the only state-changing calls go to the inventory and the new token."
+    },
+    {
+      "check": "reentrancy-no-eth",
+      "impact": "Medium",
+      "in": "IndexVault._buy(uint256[],uint256,uint256)",
+      "count": 1,
+      "verdict": "accepted",
+      "reason": "collateral is raised after each purchase. Every external function that writes it is nonReentrant (initialize, depositQuote, depositInKind, redeemInKind, redeemQuote), and depositQuote computes all amounts before the first call, so no second trade can use the old value. Only the views collateralBalance, previewDeposit and previewRedeem can show it during a trade, and no other contract reads them from an IndexVault."
+    },
+    {
+      "check": "reentrancy-no-eth",
+      "impact": "Medium",
+      "in": "IndexVault.initialize(address,string,string,string,address[],uint256[],IFusionExecutionV2.Route[],uint256,uint256)",
+      "count": 1,
+      "verdict": "false-positive",
+      "reason": "Until funded is set, the active modifier refuses every deposit, redemption and preview. A second initialize is stopped by nonReentrant and by the check that the caller is the factory, whose only call to it is in createPortfolio, which is nonReentrant and always initializes a new clone."
+    },
+    {
+      "check": "uninitialized-local",
+      "impact": "Medium",
+      "in": "FusionVault.redeemInKind.paidAsset",
+      "count": 1,
+      "verdict": "false-positive",
+      "reason": "Solidity starts a bool at false, which is the intended value: no asset has been paid yet. The loop sets it to true after a transfer, and the check after the loop reads it."
+    },
+    {
+      "check": "uninitialized-local",
+      "impact": "Medium",
+      "in": "IndexVault._burnBacking.nonzero",
+      "count": 1,
+      "verdict": "false-positive",
+      "reason": "Solidity starts a bool at false, which is the intended value: no asset has a payout yet. The loop sets it to true for the first amount above 0, and the check after the loop refuses a redemption that would pay nothing."
+    },
+    {
+      "check": "uninitialized-local",
+      "impact": "Medium",
+      "in": "V3TwapGuard.bounds.liquidityCumulatives",
+      "count": 1,
+      "verdict": "false-positive",
+      "reason": "The success arm of pool.observe assigns l to liquidityCumulatives before checking its length. The catch arm reverts with PriceUnavailable."
+    },
+    {
+      "check": "uninitialized-local",
+      "impact": "Medium",
+      "in": "V3TwapGuard.bounds.ticks",
+      "count": 1,
+      "verdict": "false-positive",
+      "reason": "The success arm of pool.observe assigns t to ticks before checking its length. The catch arm reverts with PriceUnavailable."
+    },
+    {
+      "check": "unused-return",
+      "impact": "Medium",
+      "in": "ClankerVaultExecution._registerMarket(ClankerVaultExecution.ClankerMarket)",
+      "count": 1,
+      "verdict": "accepted",
+      "reason": "The hook's poolConfig getter returns 13 fields. The three that identify the pool (initialized, token, quoteToken) are checked. The token order is already fixed: _clankerRoute sorts the two addresses and the pool id is the hash of that key, which must match the factory's creatorRights. The other fields are creator, fee, tax and launch settings. They only change the price of a trade, which maxUSDC and minUSDC limit in exactOutput and sell. Only the constructor calls this function."
+    },
+    {
+      "check": "unused-return",
+      "impact": "Medium",
+      "in": "FusionInventory._unlock(bytes)",
+      "count": 1,
+      "verdict": "accepted",
+      "reason": "The manager returns callback bytes, which unlockCallback sets to empty. Deposit and withdraw check the claim delta, and _unlock requires the callback to consume its hash."
+    },
+    {
+      "check": "unused-return",
+      "impact": "Medium",
+      "in": "FusionQuickBuyRouter._swapV3(address,address,uint24,uint256,address)",
+      "count": 1,
+      "verdict": "false-positive",
+      "reason": "The amount that the swap router reports is not needed, because _swapV3 measures it: received is the recipient's output balance after the swap less the balance before it, and the input spent must be exactly amount. The buyer's minimum is checked against the measured balance in unlockCallback."
+    },
+    {
+      "check": "unused-return",
+      "impact": "Medium",
+      "in": "FusionQuickBuyRouter.quote(FusionQuickBuyRouter.Route,uint256)",
+      "count": 1,
+      "verdict": "false-positive",
+      "reason": "A quote never uses a successful result: if MANAGER.unlock returns, quote reverts with InvalidOrder. The quoted amount comes from the QuoteResult error, which unlockCallback always raises when minimum is 0, so that the swap is rolled back."
+    },
+    {
+      "check": "unused-return",
+      "impact": "Medium",
+      "in": "LocalClankerVaultExecution._verifyV3(address,address,IFusionExecutionV2.Route,uint256)",
+      "count": 2,
+      "verdict": "accepted",
+      "reason": "Registration checks the token and position ID from the registry and the pair and fee returned by positions. The locker and position accounting fields are outside route identity."
+    },
+    {
+      "check": "unused-return",
+      "impact": "Medium",
+      "in": "LocalClankerVaultExecution._verifyV4(address,address,PoolKey[])",
+      "count": 2,
+      "verdict": "accepted",
+      "reason": "getSlot0 supplies the initialization price and getLiquidity separately checks liquidity. The native branch checks the exact pool ID and reads initialization, ordering and both tokens from poolConfig."
+    },
+    {
+      "check": "unused-return",
+      "impact": "Medium",
+      "in": "V3TwapGuard.bounds(address,address)",
+      "count": 2,
+      "verdict": "accepted",
+      "reason": "slot0 supplies the spot, observation index, cardinality and lock status. observations supplies freshness and initialization. The two cumulative samples used for pricing come from observe instead."
+    },
+    {
+      "check": "weak-prng",
+      "impact": "High",
+      "in": "FusionVault._splitRevenue()",
+      "count": 2,
+      "verdict": "false-positive",
+      "reason": "Nothing here is random. The two modulo results are the remainders of the revenue split; _syncRevenue stores them, and the next split adds them, so rounding does not take cash from the strategies over time."
+    }
+  ]
+}
