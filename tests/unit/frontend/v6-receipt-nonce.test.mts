@@ -6,8 +6,9 @@ import { recoverTransactions } from "../../../frontend/src/fusion/live/recovery.
 import { testDouble } from "../../helpers/test-double.cts";
 import { vaultFixture } from "../catalog/fixtures/vault.mts";
 
-test("an immediately mined V6 approval keeps its actual nonce to recover an identical replacement after a reorg", async () => {
-  const reader = vaultFixture();
+for (const version of [5, 6] as const)
+test(`an immediately mined V${version} approval keeps its actual nonce to recover an identical replacement after a reorg`, async () => {
+  const reader = vaultFixture(version);
   const { provider, manifest, head, state } = reader;
   const account = toBeHex(200, 20), target = manifest.settlementToken, spender = manifest.contracts.factory;
   const token = new Interface(["function approve(address,uint256)",
@@ -20,7 +21,7 @@ test("an immediately mined V6 approval keeps its actual nonce to recover an iden
     id: id("approval"), scope, account, review: id("review"), step: "approval", block, expiresAt: 200,
     started: 100, active: id("active"), status: "pending", hashes: [id("original")], nonceHint: 5,
     target, value: 0n, dataHash: keccak256(data),
-    strategy: { kind: "create", target: spender, maxUsdc, weights: [4000, 1000, 5000, 0, 0],
+    terms: { kind: "create", target: spender, maxUsdc, ...(version === 6 && { weights: [4000, 1000, 5000, 0, 0] }),
       gross: 4_900_000n, shares: 1n, childTotal: 0n, assetsHash: id("assets"), feesHash: id("fees"), quoteBlock: block },
   };
   await saveEntry(provider, entry, "claim");
@@ -30,6 +31,11 @@ test("an immediately mined V6 approval keeps its actual nonce to recover an iden
   provider.getTransactionReceipt = async hash => hash === tx.hash ? testDouble({
     hash, from: account, to: target, blockHash: tx.blockHash, blockNumber: head, status: 1, logs,
   }) : null;
+  const preview = state.code;
+  state.code = "0x00";
+  await recoverTransactions(reader, account);
+  assert.equal((await readEntries(provider, scope))[0].status, "pending", "nothing is confirmed on an unverified deployment");
+  state.code = preview;
   await recoverTransactions(reader, account);
   const [confirmed] = await readEntries(provider, scope);
   assert.equal(confirmed.status, "confirmed");

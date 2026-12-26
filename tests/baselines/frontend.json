@@ -1268,6 +1268,20 @@
     },
     {
       "file": "live-index-sizing.test",
+      "name": "a mined V5 trade must match its reviewed terms, and one that was saved without them keeps the checks it had",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index-sizing.test",
+      "name": "a nested trade counts the fee event of the parent and of its child, each at its own vault",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index-sizing.test",
       "name": "a page launch may cost anything up to the signed limit, while its basket, weights, fees and refund stay exact",
       "nesting": 0,
       "skip": false,
@@ -1276,6 +1290,13 @@
     {
       "file": "live-index-sizing.test",
       "name": "a reduction cannot erase a leg or skew a coarse token beyond one basis point",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index-sizing.test",
+      "name": "a rejected V5 prompt releases the review and a lost approval response blocks every subsequent write",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1352,6 +1373,13 @@
     },
     {
       "file": "live-index-sizing.test",
+      "name": "the last sale pays the basket's part of the fee to the creator",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index-sizing.test",
       "name": "the reviewed net mix settles only accumulation and creator claims after protocol fees",
       "nesting": 0,
       "skip": false,
@@ -1381,6 +1409,13 @@
     {
       "file": "live-index-sizing.test",
       "name": "V5 buys and sales reach the wallet only with the reviewed amounts, fees and deployment",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index-sizing.test",
+      "name": "V5 creation receipts verify the exact emitters, fees, refund, backing and escrow at the mined block",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1436,7 +1471,7 @@
     },
     {
       "file": "live-index-sizing.test",
-      "name": "V6 creation receipts verify the exact emitters, refund, backing, escrow and allocator credits at the mined block",
+      "name": "V6 creation receipts verify the exact emitters, fees, refund, backing and escrow at the mined block",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -2577,6 +2612,34 @@
     },
     {
       "file": "v6-concurrency.test",
+      "name": "a V5 record saved without reviewed terms blocks the next step until its receipt is found, and never after that",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "v6-concurrency.test",
+      "name": "V5 locks the wallet across steps and destinations before reading the pending nonce",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "v6-concurrency.test",
+      "name": "V5 rechecks the journal when an approval response is lost during deposit preparation",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "v6-concurrency.test",
+      "name": "V5 signs nothing without reviewed terms",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "v6-concurrency.test",
       "name": "V6 locks the wallet across steps and destinations before reading the pending nonce",
       "nesting": 0,
       "skip": false,
@@ -2585,6 +2648,20 @@
     {
       "file": "v6-concurrency.test",
       "name": "V6 rechecks the journal when an approval response is lost during deposit preparation",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "v6-concurrency.test",
+      "name": "V6 signs nothing without reviewed terms",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "v6-receipt-nonce.test",
+      "name": "an immediately mined V5 approval keeps its actual nonce to recover an identical replacement after a reorg",
       "nesting": 0,
       "skip": false,
       "todo": false

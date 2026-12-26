@@ -39,6 +39,7 @@ export const FEE_VAULT_ABI = [
   "function previewCash(uint256 shares,bool isDeposit) view returns(uint256)",
   "function cashBalance() view returns(uint256)",
   "function feeEscrow() view returns(address)",
+  "function protocolRecipient() view returns(address)",
   `function previewFee(uint256 gross,bool isDeposit) view returns(${FEE_BREAKDOWN})`,
   `function previewExitFee(uint256 gross,uint256 shares) view returns(${FEE_BREAKDOWN})`,
   "function executionLegCount() view returns(uint256)",
@@ -57,7 +58,6 @@ export const STRATEGY_FACTORY_ABI = [
 export const STRATEGY_VAULT_ABI = [
   ...FEE_VAULT_ABI,
   "function allocator() view returns(address)",
-  "function protocolRecipient() view returns(address)",
   `function previewAllocation(uint256 gross,bool isDeposit,uint256 shares) view returns(${FEE_BREAKDOWN} fee,uint256[3] strategies)`,
   "event FeeAllocated(address indexed holder,bool indexed isDeposit,uint256 gross,uint256 totalFee,uint256 protocol,uint256 basket,uint256 creatorFee,uint256 avantis,uint256 reserved1,uint256 reserved2)",
 ];

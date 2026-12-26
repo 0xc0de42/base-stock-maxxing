@@ -20,7 +20,9 @@ export interface ReviewedStep {
   call: { to: Address; data: string; value: bigint };
   launch?: { share: Address; vault: Address };
   intentId?: string;
-  strategy?: StrategyReview;
+  /** The reviewed economics, which the receipt must match. Absent for an older vault, whose quote has no such proof, and
+   * in records that were saved before the plain vault had them. */
+  terms?: StrategyReview;
 }
 export type TrackingState = "unknown" | "pending" | "reorged" | TransactionStatus;
 export interface Entry extends Omit<ReviewedStep, "call"> {
@@ -83,30 +85,28 @@ export function validEntry(x: unknown): x is Entry {
     (x.poolId === undefined || hash(x.poolId)) &&
     (x.launch === undefined || (record(x.launch) && address(x.launch.share) && address(x.launch.vault))) &&
     (x.intentId === undefined || (hash(x.intentId) && x.step === "create" && x.launch !== undefined)) &&
-    (x.strategy === undefined ||
-      (record(x.strategy) &&
-        validWeights(x.strategy.weights) &&
-        address(x.strategy.target) &&
-        typeof x.strategy.maxUsdc === "bigint" &&
-        (x.strategy.kind === "create"
-          ? x.strategy.maxUsdc === 5_000_000n
-          : x.strategy.kind === "deposit"
-            ? x.strategy.maxUsdc > 0n
-            : x.strategy.kind === "redeem" && x.strategy.maxUsdc === 0n) &&
-        (x.step === "approval"
-          ? x.strategy.kind !== "redeem"
-          : x.step === x.strategy.kind && x.target === x.strategy.target) &&
-        typeof x.strategy.gross === "bigint" &&
-        x.strategy.gross > 0n &&
-        typeof x.strategy.shares === "bigint" &&
-        x.strategy.shares > 0n &&
-        typeof x.strategy.childTotal === "bigint" &&
-        x.strategy.childTotal >= 0n &&
-        (x.strategy.settlement === undefined ||
-          (record(x.strategy.settlement) && x.strategy.settlement.version === 1 && hash(x.strategy.settlement.hash))) &&
-        hash(x.strategy.assetsHash) &&
-        hash(x.strategy.feesHash) &&
-        block(x.strategy.quoteBlock)))
+    (x.terms === undefined ||
+      (record(x.terms) &&
+        (x.terms.weights === undefined || validWeights(x.terms.weights)) &&
+        address(x.terms.target) &&
+        typeof x.terms.maxUsdc === "bigint" &&
+        (x.terms.kind === "create"
+          ? x.terms.maxUsdc === 5_000_000n
+          : x.terms.kind === "deposit"
+            ? x.terms.maxUsdc > 0n
+            : x.terms.kind === "redeem" && x.terms.maxUsdc === 0n) &&
+        (x.step === "approval" ? x.terms.kind !== "redeem" : x.step === x.terms.kind && x.target === x.terms.target) &&
+        typeof x.terms.gross === "bigint" &&
+        x.terms.gross > 0n &&
+        typeof x.terms.shares === "bigint" &&
+        x.terms.shares > 0n &&
+        typeof x.terms.childTotal === "bigint" &&
+        x.terms.childTotal >= 0n &&
+        (x.terms.settlement === undefined ||
+          (record(x.terms.settlement) && x.terms.settlement.version === 1 && hash(x.terms.settlement.hash))) &&
+        hash(x.terms.assetsHash) &&
+        hash(x.terms.feesHash) &&
+        block(x.terms.quoteBlock)))
   );
 }
 
@@ -184,8 +184,9 @@ function expired(entries: Iterable<Entry>, scope: string): Entry[] {
 export type JournalIssue = { code: "DUPLICATE" | "STALE" | "UNAVAILABLE" };
 type WriteMode = "claim" | "update" | "reject";
 
-function blocksStrategyClaim(row: unknown): boolean {
-  return !validEntry(row) || !row.strategy || (!row.mined && !row.removedAt);
+/** A step with reviewed terms is the only open one of its wallet and deployment. A settled row never blocks it. */
+function blocksClaim(row: unknown): boolean {
+  return !validEntry(row) || (!row.mined && !row.removedAt);
 }
 
 /** Each successful write rotates the revision, including a new claim for a rejected review.
@@ -224,9 +225,7 @@ export async function saveEntry(
       mode === "claim" &&
       [...cache.values()].some(
         (v) =>
-          v.id === entry.id ||
-          v.active === entry.active ||
-          (next.strategy && v.scope === next.scope && blocksStrategyClaim(v)),
+          v.id === entry.id || v.active === entry.active || (next.terms && v.scope === next.scope && blocksClaim(v)),
       )
     )
       return err({ code: "DUPLICATE" });
@@ -254,12 +253,12 @@ export async function saveEntry(
           };
         }
       };
-      if (mode === "claim" && next.strategy) {
+      if (mode === "claim" && next.terms) {
         // Without Web Locks another tab can claim a different step during preparation.
         // Check the whole scope and insert in the same IndexedDB write transaction.
         const rows = store.index("byScope").getAll(next.scope);
         rows.onsuccess = () => {
-          if (rows.result.some(blocksStrategyClaim)) issue = { code: "DUPLICATE" };
+          if (rows.result.some(blocksClaim)) issue = { code: "DUPLICATE" };
           else store.add(next);
         };
       } else if (mode === "claim") store.add(next);
@@ -284,13 +283,15 @@ export async function saveEntry(
   }
 }
 
+/** `required` refuses to continue without stored records: `true` when a launch can't be read, "all" when any row can't
+ * or when the browser has no storage. */
 export async function readEntries(
   provider: AbstractProvider,
   scope: string,
-  required: boolean | "strategy" = false,
+  required: boolean | "all" = false,
 ): Promise<Entry[]> {
   const rows = new Map<string, Entry>();
-  if (required === "strategy" && typeof window !== "undefined" && typeof indexedDB === "undefined")
+  if (required === "all" && typeof window !== "undefined" && typeof indexedDB === "undefined")
     throw new Error("Transaction journal unavailable. Try again before signing.");
   if (typeof indexedDB !== "undefined") {
     try {
@@ -301,8 +302,8 @@ export async function readEntries(
         request.onerror = () => reject(request.error);
       });
       for (const row of stored) {
-        if (validEntry(row) && row.scope === scope && (required !== "strategy" || row.strategy)) rows.set(row.id, row);
-        else if (required === "strategy" || (required && record(row) && row.step === "create"))
+        if (validEntry(row) && row.scope === scope) rows.set(row.id, row);
+        else if (required === "all" || (required && record(row) && row.step === "create"))
           throw new Error("Invalid transaction record.");
       }
     } catch (error) {

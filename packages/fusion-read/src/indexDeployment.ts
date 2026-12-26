@@ -27,6 +27,11 @@ export type StrategyDeployment = LocalVault & VaultHistory & IndexedPolicy & {
 };
 export type IndexDeployment = PreviousIndexDeployment | (VaultDeployment & VaultHistory) | StrategyDeployment;
 export type IndexedVaultDeployment = Extract<IndexDeployment, IndexedPolicy>;
+/** The deployment, when it uses the indexed route policy. Its preview, nesting and ordered trades can be proven, so its
+ * quotes are bound to that proof, checked again before signing and compared with their receipts. */
+export function indexedVault(manifest: IndexDeployment): IndexedVaultDeployment | undefined {
+  return manifest.executionVersion !== 2 && manifest.routePolicyVersion === 1 ? manifest : undefined;
+}
 const record = (v: unknown): Record<string, unknown> => {
   if (!v || typeof v !== "object" || Array.isArray(v)) throw new Error("Invalid index deployment.");
   return v as Record<string, unknown>;

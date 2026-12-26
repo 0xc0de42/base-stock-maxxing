@@ -8,6 +8,7 @@ import {
   type TransactionReceipt,
   type TransactionResponse,
 } from "ethers";
+import { indexedVault } from "../../../../packages/fusion-read/src/indexDeployment";
 import { logger } from "../../config/logger";
 import { activityKey, readActivity, upsertActivity } from "./activity";
 import { journalScope, readEntries, saveEntry, type Entry, type Reader, type ReviewedStep } from "./journal";
@@ -170,10 +171,10 @@ export async function retryLaunch(
       !sameAddress(entry.launch.share, operation.launch.share)
     )
       throw new Error("The original launch record is unavailable. Check wallet activity.");
-    const restored = reader.manifest.executionVersion === 6 && !!entry.mined;
+    const restored = !!entry.terms && !!entry.mined;
     const evidence = await reconcile(reader, entry);
     if (restored && evidence) {
-      // A persisted summary alone is insufficient evidence for a restored V6 launch.
+      // A persisted summary alone is insufficient evidence for a launch whose receipt can be checked against its review.
       const receipt = await retryRead(() => locateReceipt(reader, entry));
       const checked = receipt && receipt.hash === evidence.hash && (await verifiedOutcome(reader, entry, receipt));
       if (!checked || !checked.evidence)
@@ -239,8 +240,10 @@ async function repairBeforeSigning(reader: Reader, entry: Entry): Promise<boolea
   return true;
 }
 
+const sameTerms = (a: Entry, b: Entry) => hashValue(a.terms ?? null) === hashValue(b.terms ?? null);
+
 /** A lost approval response may have established an allowance. Verify it before even a funded retry. */
-async function resolveStrategySteps(reader: Reader, rows: Entry[], next: Entry, signer: Signer) {
+async function resolveOpenSteps(reader: Reader, rows: Entry[], next: Entry, signer: Signer) {
   for (const row of rows) {
     if (row.mined || row.removedAt || row.active === next.active) continue;
     if (!row.active || !sameAddress(row.account, next.account))
@@ -249,12 +252,7 @@ async function resolveStrategySteps(reader: Reader, rows: Entry[], next: Entry, 
       const receipt = await retryRead(() => locateReceipt(reader, row, signer.provider ?? undefined));
       if (!receipt) return repairBeforeSigning(reader, row);
       const { status } = await settle(reader, row, receipt);
-      return (
-        row.step === "approval" &&
-        row.review === next.review &&
-        status === "confirmed" &&
-        hashValue(row.strategy) === hashValue(next.strategy)
-      );
+      return row.step === "approval" && row.review === next.review && status === "confirmed" && sameTerms(row, next);
     });
     if (!resolved) throw new Error("Check the previous wallet operation and prepare a fresh review before signing.");
   }
@@ -290,10 +288,10 @@ export async function trackedOutcome(
   };
   const prepareAndSubmit = async () => {
     const creation = entry.step === "create";
-    const strategy = manifest.executionVersion === 6;
-    if (creation || strategy) checkCurrent(scope);
-    if (strategy && !entry.strategy) throw new Error("Missing strategy review.");
-    const rows = await readEntries(provider, scope, strategy ? "strategy" : creation);
+    const indexed = !!indexedVault(manifest);
+    if (creation || indexed) checkCurrent(scope);
+    if (indexed && !entry.terms) throw new Error("Missing strategy review.");
+    const rows = await readEntries(provider, scope, indexed ? "all" : creation);
     const existing =
       rows.find((row) => row.active === active) ??
       rows.find((row) => creation && row.step === "create" && !row.mined && sameAddress(row.target, entry.target)) ??
@@ -313,7 +311,7 @@ export async function trackedOutcome(
           existing.review === entry.review &&
           existing.dataHash === entry.dataHash &&
           existing.intentId === entry.intentId &&
-          (!strategy || hashValue(existing.strategy) === hashValue(entry.strategy));
+          sameTerms(existing, entry);
         // The draft commitment is also the factory salt. A refreshed review can
         // recover only the original predicted vault, never a sibling launch.
         const sameIntent = entry.intentId !== undefined && entry.intentId === existing.intentId;
@@ -332,7 +330,7 @@ export async function trackedOutcome(
         if (receipt) {
           const result = await settle(reader, existing, receipt);
           const sameApproval =
-            !strategy &&
+            !indexed &&
             existing.step === "approval" &&
             entry.step === "approval" &&
             existing.dataHash === entry.dataHash &&
@@ -357,7 +355,7 @@ export async function trackedOutcome(
       // Retain the cancelled operation even when the user retries the exact review.
       if (existing.removedAt && existing.id === entry.id) entry.id = hashValue([entry.id, existing.removedAt]);
     }
-    if (strategy) await resolveStrategySteps(reader, rows, entry, signer);
+    if (indexed) await resolveOpenSteps(reader, rows, entry, signer);
     if (prepare) {
       const ready = await prepare();
       entry.started = Date.now();
@@ -365,9 +363,9 @@ export async function trackedOutcome(
       gasLimit = ready.gasLimit;
       beforeSign = ready.beforeSign;
     }
-    // Preparation can submit its own approval. Serialize V6 writes after that
-    // step and recheck the whole wallet/deployment scope in the journal claim.
-    return strategy ? withLock(scope, submit) : submit();
+    // Preparation can submit its own approval. Serialize the writes to an indexed deployment after
+    // that step and recheck the whole wallet/deployment scope in the journal claim.
+    return indexed ? withLock(scope, submit) : submit();
   };
   const submit = async () => {
     entry.nonceHint = await retryRead(() => provider.getTransactionCount(review.account, "pending"));

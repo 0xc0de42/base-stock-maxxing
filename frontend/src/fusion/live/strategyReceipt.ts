@@ -8,11 +8,10 @@ import {
   type Result as EventArgs,
   type TransactionReceipt,
 } from "ethers";
-import type { StrategyDeployment } from "../../../../packages/fusion-read/src/indexDeployment";
 import { ANVIL_CHAIN_ID } from "../../config/constants";
-import { ALLOCATOR_ABI, INDEX_ERC20_ABI, STRATEGY_FACTORY_ABI, STRATEGY_VAULT_ABI } from "../index/abi";
-import { strategyFeeQuote } from "../index/feePolicy";
-import type { IndexFeeQuote } from "../index/types";
+import { ALLOCATOR_ABI, INDEX_ERC20_ABI, INDEX_FACTORY_ABI, STRATEGY_VAULT_ABI } from "../index/abi";
+import { strategyFeeQuote, vaultFeeQuote } from "../index/feePolicy";
+import type { IndexDeployment, IndexFeeQuote } from "../index/types";
 import type { Checked } from "./receiptFailure";
 import { childCommitment, readStrategyAllocator, type StrategyAllocator, type StrategyReview } from "./strategyReview";
 import type { Address } from "./types";
@@ -34,12 +33,13 @@ export type SeedBatch = true | ((token: string, topic: string) => Promise<Log[]>
 
 interface Context {
   provider: AbstractProvider;
-  manifest: StrategyDeployment;
+  manifest: Exclude<IndexDeployment, { executionVersion: 2 }>;
   receipt: TransactionReceipt;
   seedBatch?: SeedBatch;
 }
+/** A version 6 launch also signs the weights of its allocator. */
 type Purchase =
-  { kind: "create"; weights: readonly bigint[]; limit: bigint } | { kind: "deposit" | "redeem"; limit: bigint };
+  { kind: "create"; weights?: readonly bigint[]; limit: bigint } | { kind: "deposit" | "redeem"; limit: bigint };
 
 function event(receipt: TransactionReceipt, emitter: Address, abi: Interface, name: string): Checked<EventArgs> {
   const topic = abi.getEvent(name)?.topicHash;
@@ -165,12 +165,12 @@ async function checkCredits(
     if (
       !sameAddress(configured.vault, address) ||
       !sameAddress(configured.settlement, token) ||
-      configured.routeConfigHash !== manifest.routeConfigHash ||
+      configured.routeConfigHash !== binding.routeConfigHash ||
       !sameAddress(configured.avantis, avantis) ||
       !sameAddress(configured.reserved, ZeroAddress) ||
       (avantis !== ZeroAddress) !== weights[2] > 0 ||
       weights[3] + weights[4] !== 0 ||
-      weights.some((weight, i) => BigInt(weight) !== purchase.weights[i] || BigInt(weight) !== configured.weights[i])
+      weights.some((weight, i) => BigInt(weight) !== purchase.weights?.[i] || BigInt(weight) !== configured.weights[i])
     )
       return err({
         code: "ALLOCATOR_MISMATCH",
@@ -202,31 +202,35 @@ function checkFeeEvents(
 ): Checked<void> {
   const charge = event(receipt, address, vaultAbi, "FeeCharged");
   if (charge.kind === "error") return charge;
+  const charged = charge.value;
+  const mismatch: Checked<never> = err({ code: "DELIVERY_MISMATCH", message: "Strategy fee allocation mismatch." });
+  if (
+    !sameAddress(charged.holder, holder) ||
+    charged.isDeposit !== deposit ||
+    charged.gross !== fee.gross ||
+    charged.totalFee !== fee.total ||
+    charged.protocolFee !== fee.protocol ||
+    charged.creatorFee !== fee.creator ||
+    charged.accumulationFee !== fee.accumulation
+  )
+    return mismatch;
+  if (!fee.strategy) return ok(undefined);
   const allocation = event(receipt, address, vaultAbi, "FeeAllocated");
   if (allocation.kind === "error") return allocation;
-  const charged = charge.value,
-    allocated = allocation.value;
+  const allocated = allocation.value;
   if (
-    !fee.strategy ||
-    !sameAddress(charged.holder, holder) ||
     !sameAddress(allocated.holder, holder) ||
-    charged.isDeposit !== deposit ||
     allocated.isDeposit !== deposit ||
-    charged.gross !== fee.gross ||
     allocated.gross !== fee.gross ||
-    charged.totalFee !== fee.total ||
     allocated.totalFee !== fee.total ||
-    charged.protocolFee !== fee.protocol ||
     allocated.protocol !== fee.protocol ||
-    charged.creatorFee !== fee.creator ||
     allocated.creatorFee !== fee.creator ||
-    charged.accumulationFee !== fee.accumulation ||
     allocated.basket !== fee.accumulation ||
     allocated.avantis !== fee.strategy.avantis ||
     allocated.reserved1 !== 0n ||
     allocated.reserved2 !== 0n
   )
-    return err({ code: "DELIVERY_MISMATCH", message: "Strategy fee allocation mismatch." });
+    return mismatch;
   return ok(undefined);
 }
 
@@ -250,7 +254,7 @@ async function checkAssets(
   const block = receipt.blockNumber,
     at = { blockTag: block },
     token = manifest.settlementToken;
-  const registry = new Contract(manifest.contracts.factory, STRATEGY_FACTORY_ABI, provider);
+  const registry = new Contract(manifest.contracts.factory, INDEX_FACTORY_ABI, provider);
   const deposit = purchase.kind !== "redeem";
   let childTotal = 0n,
     settlementDelta = 0n;
@@ -275,7 +279,7 @@ async function checkAssets(
     if (change === 0n) {
       if (
         receipt.logs.some(
-          (log) => sameAddress(log.address, asset) && log.topics[0] === vaultAbi.getEvent("FeeAllocated")?.topicHash,
+          (log) => sameAddress(log.address, asset) && log.topics[0] === vaultAbi.getEvent("FeeCharged")?.topicHash,
         )
       )
         return err({ code: "DELIVERY_MISMATCH", message: "Skipped child charged a fee." });
@@ -325,7 +329,7 @@ export async function checkStrategyFill(
   if (delivery.kind === "error") return delivery;
   const fill = delivery.value;
   const vault = new Contract(address, STRATEGY_VAULT_ABI, provider);
-  const registry = new Contract(manifest.contracts.factory, STRATEGY_FACTORY_ABI, provider);
+  const registry = new Contract(manifest.contracts.factory, INDEX_FACTORY_ABI, provider);
   const usdc = new Contract(token, INDEX_ERC20_ABI, provider);
   const [registered, owner, factory, executor, settlement, funded, closed, supply, assets, config, allocator] =
     await Promise.all([
@@ -339,7 +343,9 @@ export async function checkStrategyFill(
       vault.totalSupply(at),
       vault.constituents(at),
       vault.fees(at),
-      readStrategyAllocator(provider, manifest, address, vault, block),
+      manifest.executionVersion === 6
+        ? readStrategyAllocator(provider, manifest, address, vault, block)
+        : ok(undefined),
     ]);
   if (allocator.kind === "error") return allocator;
   const binding = allocator.value;
@@ -352,7 +358,7 @@ export async function checkStrategyFill(
     !funded ||
     closed !== (supply === 0n) ||
     (deposit && closed) ||
-    config.accumulationBps !== BigInt(binding.weights[0]) ||
+    (binding && config.accumulationBps !== BigInt(binding.weights[0])) ||
     !sameAddress(fill.holder, holder) ||
     shares <= 0n ||
     shares !== fill.shares ||
@@ -364,7 +370,11 @@ export async function checkStrategyFill(
   const charge = event(receipt, address, vaultAbi, "FeeCharged");
   if (charge.kind === "error") return charge;
   const gross: bigint = charge.value.gross;
-  const fee = strategyFeeQuote(gross, deposit ? config.depositRate : config.withdrawalRate, binding.weights, closed);
+  const rate: bigint = deposit ? config.depositRate : config.withdrawalRate;
+  // The last exit leaves no basket to add to, so its part goes to the creator.
+  const fee = binding
+    ? strategyFeeQuote(gross, rate, binding.weights, closed)
+    : vaultFeeQuote(gross, rate, closed ? 0n : config.accumulationBps);
   const fees = checkFeeEvents(receipt, address, holder, deposit, fee);
   if (fees.kind === "error") return fees;
   const net = gross - fee.total;
@@ -389,7 +399,7 @@ export async function checkStrategyFill(
     review &&
     ((!repriced && (review.shares !== shares || review.gross !== gross || review.feesHash !== hashValue(fee))) ||
       review.assetsHash !== hashValue([tokens.map((asset) => asset.toLowerCase()), fill.amounts]) ||
-      binding.weights.some((weight, i) => weight !== review.weights[i]))
+      hashValue(binding?.weights ?? null) !== hashValue(review.weights ?? null))
   )
     return err({ code: "REVIEW_MISMATCH", message: "The strategy receipt differs from the reviewed quote." });
   const shareChange = deposit ? shares : -shares;
@@ -401,7 +411,7 @@ export async function checkStrategyFill(
     delta(block, (tag) => usdc.balanceOf(address, tag)),
     checkAssets(context, address, vault, purchase, tokens, Array.from(fill.amounts), nested),
     checkEscrow(context, address, vault, fee, created),
-    checkCredits(context, address, binding, fee, purchase),
+    binding ? checkCredits(context, address, binding, fee, purchase) : ok(undefined),
   ]);
   if (basket.kind === "error") return basket;
   if (escrow.kind === "error") return escrow;

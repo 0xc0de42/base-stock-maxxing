@@ -1,6 +1,7 @@
 import { err, ok } from "@fusion/catalog-contracts";
 import { Interface, keccak256, type Result as EventArgs, type TransactionReceipt } from "ethers";
-import { FEE_VAULT_ABI, INDEX_VAULT_ABI, STRATEGY_FACTORY_ABI } from "../index/abi";
+import { indexedVault } from "../../../../packages/fusion-read/src/indexDeployment";
+import { FACTORY_INTERFACES, FEE_VAULT_ABI, INDEX_VAULT_ABI } from "../index/abi";
 import { ERC20_ABI } from "./abi";
 import type { Entry, Reader } from "./journal";
 import { checkIndexLaunchReceipt, type LaunchEvidence } from "./launchReceipt";
@@ -17,7 +18,6 @@ const erc20 = new Interface([
 ]);
 const index = new Interface(INDEX_VAULT_ABI);
 const feeVault = new Interface(FEE_VAULT_ABI);
-const strategyFactory = new Interface(STRATEGY_FACTORY_ABI);
 
 function verifyFill(reader: Reader, entry: Entry, receipt: TransactionReceipt, data: string): Checked<void> {
   const { step, target, account } = entry;
@@ -124,10 +124,11 @@ export async function verifyOutcome(
       return err({ code: "CALL_MISMATCH", message: "The mined call differs from the reviewed transaction." });
     status = sameAddress(tx.to, tx.from) && tx.data === "0x" && tx.value === 0n ? "cancelled" : "replaced";
   } else if (status === "confirmed") {
-    if (manifest.executionVersion === 6) {
-      const review = entry.strategy;
+    const review = entry.terms;
+    if (review || manifest.executionVersion === 6) {
       if (
         !review ||
+        manifest.executionVersion === 2 ||
         entry.value !== 0n ||
         review.quoteBlock.number > entry.block.number ||
         (entry.step !== "approval" && (entry.step !== review.kind || !sameAddress(review.target, entry.target))) ||
@@ -135,9 +136,11 @@ export async function verifyOutcome(
         (await provider.getBlock(entry.block.number))?.hash !== entry.block.hash
       )
         return err({ code: "REVIEW_MISMATCH", message: "Missing or replaced strategy review block." });
-      await verifyVaultWiring(provider, manifest, receipt.blockNumber);
+      // A deployment can be replaced after the transaction. Its vaults then have no preview to verify.
+      const indexed = indexedVault(manifest);
+      if (indexed) await verifyVaultWiring(provider, indexed, receipt.blockNumber);
       if (entry.step === "create") {
-        const [creation] = strategyFactory.decodeFunctionData("createPortfolio", tx.data);
+        const [creation] = FACTORY_INTERFACES[manifest.executionVersion].decodeFunctionData("createPortfolio", tx.data);
         if (
           entry.intentId !== creation.salt ||
           creation.deadline !== BigInt(entry.expiresAt) ||
@@ -181,7 +184,7 @@ export async function verifyOutcome(
         entry.account,
         entry.launch.vault,
         tx,
-        entry.strategy,
+        review,
       );
       if (launch.kind === "error") return launch;
       evidence = launch.value;
@@ -190,7 +193,7 @@ export async function verifyOutcome(
           code: "REVIEW_MISMATCH",
           message: "The registered launch differs from the reviewed prediction.",
         });
-    } else if (manifest.executionVersion !== 6 || entry.step === "approval") {
+    } else if (!review || entry.step === "approval") {
       const fill = verifyFill(reader, entry, receipt, tx.data);
       if (fill.kind === "error") return fill;
     }

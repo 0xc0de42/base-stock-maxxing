@@ -23,12 +23,11 @@ import {
   type TransactionRequest,
 } from "ethers";
 import {
+  FACTORY_INTERFACES,
   FEE_VAULT_ABI,
-  FEE_VAULT_FACTORY_ABI,
   INDEX_ERC20_ABI,
   INDEX_FACTORY_ABI,
   INDEX_VAULT_ABI,
-  STRATEGY_FACTORY_ABI,
   STRATEGY_VAULT_ABI,
 } from "./abi";
 import type {
@@ -40,7 +39,7 @@ import type {
   IndexRoute,
   StrategyWeights,
 } from "./types";
-import type { IndexedVaultDeployment } from "../../../../packages/fusion-read/src/indexDeployment";
+import { indexedVault } from "../../../../packages/fusion-read/src/indexDeployment";
 import {
   readVaultRoute,
   VAULT_EXECUTION_ABI,
@@ -90,10 +89,8 @@ const NATIVE_HOOK = "0x5E320eA6278107968C119942E57d876c5F922AcC";
 const V3_FACTORY = "0x33128a8fC17869897dcE68Ed026d694621f6FDfD";
 const V3_ROUTER = "0x2626664c2603336E57B271c5C0b26F421741e481";
 const WETH = "0x4200000000000000000000000000000000000006";
-const factoryInterface = new Interface(INDEX_FACTORY_ABI),
-  vaultInterface = new Interface(INDEX_VAULT_ABI);
-const feeFactoryInterface = new Interface(FEE_VAULT_FACTORY_ABI);
-const strategyFactoryInterface = new Interface(STRATEGY_FACTORY_ABI);
+const vaultInterface = new Interface(INDEX_VAULT_ABI);
+const strategyFactoryInterface = FACTORY_INTERFACES[6];
 const AERO_QUOTER = "0x1dDfeC5058180C207F55BB77D95AcDd0d8227868";
 const AERO_QUOTES = new Interface([
   "function quoteExactInputSingleV3(address,address,uint256,uint160) returns(uint256,uint160,uint32)",
@@ -262,21 +259,11 @@ export class IndexClient {
   private get feeEnabled() {
     return this.manifest.executionVersion !== 2;
   }
-  /** The deployment, when it uses the indexed route policy. Its preview, nesting and ordered trades can be proven, so
-   * its quotes are bound to that proof and checked again before signing. */
-  private get indexed(): IndexedVaultDeployment | undefined {
-    const { manifest } = this;
-    return manifest.executionVersion !== 2 && manifest.routePolicyVersion === 1 ? manifest : undefined;
+  private get indexed() {
+    return indexedVault(this.manifest);
   }
   private get creationInterface() {
-    switch (this.manifest.executionVersion) {
-      case 2:
-        return factoryInterface;
-      case 5:
-        return feeFactoryInterface;
-      case 6:
-        return strategyFactoryInterface;
-    }
+    return FACTORY_INTERFACES[this.manifest.executionVersion];
   }
   private vault(address: Address) {
     const abi =
@@ -1426,7 +1413,6 @@ export class IndexClient {
     isCurrent: (scope?: string) => boolean,
     observe: (p: QuickBuyProgress) => void,
   ) {
-    const strategy = this.manifest.executionVersion === 6;
     const { indexed } = this;
     const preparedFingerprint = this.preparedFingerprints.get(q);
     if (indexed) q = structuredClone(q);
@@ -1461,7 +1447,7 @@ export class IndexClient {
         call: tx,
         block: ready?.block ?? base.block,
         intentId: q.intentId,
-        ...(strategy && { strategy: strategyReview(q) }),
+        ...(indexed && { terms: strategyReview(q) }),
         ...(q.predictedVault && { launch: { vault: q.predictedVault, share: q.predictedVault } }),
       },
       signer,
@@ -1489,12 +1475,11 @@ export class IndexClient {
     const reviewed = await this.checkQuote(q, signer);
     this.verifyCall(q);
     await this.checkEconomics(q, reviewed);
-    const strategy = this.manifest.executionVersion === 6;
     const base = {
       account: q.binding.account,
       expiresAt: Number(q.binding.deadline),
       review: q.fingerprint,
-      ...(strategy && { strategy: strategyReview(q) }),
+      ...(this.indexed && { terms: strategyReview(q) }),
     };
     let minimumBlock = q.binding.block.number;
     if (q.spender) {

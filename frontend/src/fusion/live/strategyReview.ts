@@ -24,7 +24,8 @@ export interface StrategyReview {
   kind: "create" | "deposit" | "redeem";
   target: Address;
   maxUsdc: bigint;
-  weights: StrategyWeights;
+  /** The split of the version 6 allocator. Absent for the plain vault, which has none. */
+  weights?: StrategyWeights;
   gross: bigint;
   shares: bigint;
   childTotal: bigint;
@@ -49,8 +50,8 @@ export function childCommitment(
 export function strategyReview(q: IndexQuote): StrategyReview {
   if (
     q.kind === "redeemInKind" ||
-    !q.fees?.strategy ||
-    !validWeights(q.fees.strategy.weights) ||
+    !q.fees ||
+    (q.fees.strategy && !validWeights(q.fees.strategy.weights)) ||
     !q.binding.scope ||
     !q.binding.manifestHash
   )
@@ -59,7 +60,7 @@ export function strategyReview(q: IndexQuote): StrategyReview {
     kind: q.kind,
     target: q.to,
     maxUsdc: q.maxUsdc,
-    weights: q.fees.strategy.weights,
+    ...(q.fees.strategy && { weights: q.fees.strategy.weights }),
     gross: q.fees.gross,
     shares: q.shares,
     childTotal: q.nestedFees?.childTotal ?? 0n,
@@ -91,6 +92,7 @@ export interface StrategyAllocator {
   allocator: Contract;
   target: Address;
   weights: StrategyWeights;
+  routeConfigHash: string;
 }
 
 export async function readStrategyAllocator(
@@ -117,7 +119,7 @@ export async function readStrategyAllocator(
     !validWeights(weights)
   )
     return err({ code: "ALLOCATOR_MISMATCH", message: "Vault allocator configuration mismatch." });
-  return ok({ allocator, target, weights });
+  return ok({ allocator, target, weights, routeConfigHash: manifest.routeConfigHash });
 }
 
 export async function previewStrategyFees(

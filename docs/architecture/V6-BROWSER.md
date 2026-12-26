@@ -62,7 +62,7 @@ The [treasury settlement policy](V6-TREASURY-SETTLEMENT.md) describes the propos
 
 ## Local approval recovery
 
-The browser serializes V6 submissions for the same wallet and deployment and checks unresolved steps again when saving the intent. After an ambiguous response, inspect the original transaction before retrying. The browser records the nonce from a verified transaction even when the receipt arrives immediately. An approval nonce hint alone cannot establish which transaction mined.
+The browser [allows one open submission per wallet and deployment](TRANSACTION-RECOVERY.md). After an ambiguous response, inspect the original transaction before retrying. The browser records the nonce from a verified transaction even when the receipt arrives immediately. An approval nonce hint alone cannot establish which transaction mined.
 
 The [queued approval repair procedure](TRANSACTION-RECOVERY.md) has a dedicated V6 mode. Use it only after confirming the exact queued approval and pausing submissions. Run it on the host from the repository root with the hash, sender and nonce from the affected transaction.
 

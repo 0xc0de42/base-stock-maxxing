@@ -70,20 +70,20 @@ async function checkIntent(page: Page, fork: BrowserFork, review: Review, target
   assert.equal(getAddress(entry.account), getAddress(tx.from));
   assert.equal(getAddress(entry.target), getAddress(tx.to));
   assert.equal(entry.value, 0n);
-  const { strategy } = entry;
-  assert(strategy);
-  assert.equal(getAddress(strategy.target), target);
-  assert.equal(strategy.kind, "name" in review ? "create" : review.kind === "buy" ? "deposit" : "redeem");
-  assert.equal(strategy.maxUsdc, review.kind === "sell" ? 0n : review.bound);
-  assert.equal((await fork.rpc.getBlock(strategy.quoteBlock.number))?.hash, strategy.quoteBlock.hash);
-  assert.equal(strategy.shares, review.shares);
-  assert.equal(strategy.gross, review.gross);
-  assert.equal(strategy.childTotal, review.childFee);
-  assert.deepEqual(strategy.weights, review.weights.map(Number));
-  assert.equal(strategy.assetsHash, hashValue([review.rows.map(r => r.token.toLowerCase()), review.rows.map(r => r.amount)]));
+  const { terms } = entry;
+  assert(terms);
+  assert.equal(getAddress(terms.target), target);
+  assert.equal(terms.kind, "name" in review ? "create" : review.kind === "buy" ? "deposit" : "redeem");
+  assert.equal(terms.maxUsdc, review.kind === "sell" ? 0n : review.bound);
+  assert.equal((await fork.rpc.getBlock(terms.quoteBlock.number))?.hash, terms.quoteBlock.hash);
+  assert.equal(terms.shares, review.shares);
+  assert.equal(terms.gross, review.gross);
+  assert.equal(terms.childTotal, review.childFee);
+  assert.deepEqual(terms.weights, review.weights.map(Number));
+  assert.equal(terms.assetsHash, hashValue([review.rows.map(r => r.token.toLowerCase()), review.rows.map(r => r.amount)]));
   const { totalFee, protocol, creator, basket, avantis } = review.fee;
-  assert.equal(strategy.feesHash, hashValue({ gross: review.gross, total: totalFee, protocol, creator, accumulation: basket,
-    strategy: { weights: strategy.weights, avantis } }));
+  assert.equal(terms.feesHash, hashValue({ gross: review.gross, total: totalFee, protocol, creator, accumulation: basket,
+    strategy: { weights: terms.weights, avantis } }));
   return entry;
 }
 
@@ -221,8 +221,8 @@ export async function wallet(browser: Browser, fork: BrowserFork, directory: str
       const intent = await validate(page, fork, review, target, tx, image);
       fingerprint ??= intent.review;
       assert.equal(intent.review, fingerprint);
-      const { block, dataHash, nonceHint, expiresAt, strategy } = intent;
-      save(directory + "/" + operation + "-wallet.json", { block, dataHash, nonceHint, expiresAt, strategy, fingerprint });
+      const { block, dataHash, nonceHint, expiresAt, terms } = intent;
+      save(directory + "/" + operation + "-wallet.json", { block, dataHash, nonceHint, expiresAt, terms, fingerprint });
       const hash = await broadcast(fork, directory, operation, { ...tx, from: account, to: getAddress(tx.to) }, intent);
       if (operation === "buy" && options.reloadDuringBuy) {
         // Lose the wallet response after broadcast. Recovery must find the original call by nonce.
