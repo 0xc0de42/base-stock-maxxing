@@ -188,6 +188,30 @@
     {
       "check": "reentrancy-balance",
       "impact": "High",
+      "in": "FusionUsdtRouter._sellUsdc(uint256,uint256)",
+      "count": 2,
+      "verdict": "false-positive",
+      "reason": "The old balances are kept on purpose: after the swap the router must hold exactly amount less USDC and exactly received more USDT, or UnexpectedBalance reverts the trade. A nested call that moves either balance can only cause that revert. Both callers, depositUsdt and redeemUsdt, are nonReentrant. The approval to the fixed swap router is this sale's amount and is reset to 0."
+    },
+    {
+      "check": "reentrancy-balance",
+      "impact": "High",
+      "in": "FusionUsdtRouter.depositUsdt(FusionVault,uint256,uint256,uint256,uint256)",
+      "count": 5,
+      "verdict": "false-positive",
+      "reason": "The old balances are kept on purpose: after the first swap the router's USDT and USDC, and after the vault's deposit its USDC and shares, must match them exactly, or UnexpectedBalance reverts the deposit. A nested call that moves one of them, for example from a hook in the vault's route, can only cause that revert. depositUsdt and redeemUsdt are both nonReentrant, so no second trade can run in this router. The vault must be registered in the factory, and depositQuote takes USDC only from its own caller. Both approvals are reset to 0, the swap router's before the vault is called."
+    },
+    {
+      "check": "reentrancy-balance",
+      "impact": "High",
+      "in": "FusionUsdtRouter.redeemUsdt(FusionVault,uint256,uint256,uint256)",
+      "count": 2,
+      "verdict": "false-positive",
+      "reason": "The old balances are kept on purpose: after the vault's redemption the router must hold exactly quote more USDC and as many shares as before, or UnexpectedBalance reverts the redemption. A nested call that moves either balance can only cause that revert. depositUsdt and redeemUsdt are both nonReentrant, so no second trade can run in this router. The vault must be registered in the factory, redeemQuote takes shares only from its own caller, and the approval is reset to 0."
+    },
+    {
+      "check": "reentrancy-balance",
+      "impact": "High",
       "in": "FusionVault._buy(address,uint256,uint256,uint256)",
       "count": 4,
       "verdict": "false-positive",
