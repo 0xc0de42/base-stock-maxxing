@@ -73,7 +73,12 @@ import {
   type InputFailure,
 } from "../live/units";
 import { decodeExecutionRoute, encodeExecutionRoute } from "../live/executionRoutes";
-import { discoverV3BasketRoutes, quoteV3BasketCandidates, BASKET_V3_QUOTER } from "../live/basketRoutes";
+import {
+  discoverV3BasketRoutes,
+  quoteV3BasketCandidates,
+  BASKET_V3_QUOTER,
+  type BasketRouteFailure,
+} from "../live/basketRoutes";
 import {
   BASE_POOL_MANAGER,
   readV4SpotStates,
@@ -284,6 +289,15 @@ type Holding = IndexMarket["holdings"][number];
 /** Why an address is not a portfolio this deployment can show or trade. The message is the text the visitor sees.
  * A failed read is not one of these: it still rejects with its own error. */
 type MarketFailure = InputFailure<"UNREGISTERED_PORTFOLIO" | "PORTFOLIO_MISMATCH" | "NESTED_TOO_DEEP">;
+/** How USDC reaches an asset, and its pool price: asset units for each USDC unit. */
+interface PricedRoute {
+  route: IndexRoute;
+  ratio: SpotRatio;
+}
+/** Why an asset can't be bought with USDC for a basket. The message is the text the visitor sees.
+ * A failed read is not one of these: it still rejects with its own error. */
+type AssetFailure =
+  BasketRouteFailure | InputFailure<"NOT_A_LEAF" | "NO_ROUTE" | "NO_PRICE" | "DEPOSIT_TOO_SMALL" | "NO_QUOTE">;
 /** What a person typed to buy or sell shares of one portfolio. `amount` is USDC for a deposit and shares for a sale. */
 interface TradeInput {
   account: Address;
@@ -561,17 +575,20 @@ export class IndexClient {
     const { contracts, settlementToken } = this.manifest;
     return readVaultRoute(this.provider, contracts.factory, contracts.executor, settlementToken, address, block);
   }
-  async route(address: Address, block: BlockRef): Promise<{ route: IndexRoute; ratio: SpotRatio }> {
+  async route(address: Address, block: BlockRef): Promise<PricedRoute> {
+    return acceptedInput(await this.findRoute(address, block));
+  }
+  private async findRoute(address: Address, block: BlockRef): Promise<Result<PricedRoute, AssetFailure>> {
     if (sameAddress(address, this.manifest.settlementToken))
-      return { route: { kind: "v4", pools: [] }, ratio: { numerator: 1n, denominator: 1n } };
+      return ok({ route: { kind: "v4", pools: [] }, ratio: { numerator: 1n, denominator: 1n } });
     await requireConstituentAtSnapshot(this.provider, this.manifest.chainId, address, block);
     if (this.feeEnabled) {
       const route = await this.feeRoute(address, block);
       if (route.kind === "index" && (await this.vault(address).nestingDepth({ blockTag: block.number })) !== 0n)
-        throw new Error("Only leaf vaults can be selected as constituents.");
+        return err({ code: "NOT_A_LEAF", message: "Only leaf vaults can be selected as constituents." });
       const ratio = await this.ratio(address, route, block);
-      if (!ratio) throw new Error(`No approved USDC value for ${address}.`);
-      return { route, ratio };
+      if (!ratio) return err({ code: "NO_PRICE", message: `No approved USDC value for ${address}.` });
+      return ok({ route, ratio });
     }
     let route = this.manifest.assets?.find((a) => sameAddress(a.address, address))?.route;
     if (!route) {
@@ -606,9 +623,10 @@ export class IndexClient {
       }
     }
     if (!route) {
-      const discovery = acceptedInput(await discoverV3BasketRoutes(this.provider, address, block));
-      const candidate = discovery.candidates[0];
-      if (!candidate) throw new Error(`No liquid USDC route for ${address}.`);
+      const discovery = await discoverV3BasketRoutes(this.provider, address, block);
+      if (discovery.kind === "error") return discovery;
+      const candidate = discovery.value.candidates[0];
+      if (!candidate) return err({ code: "NO_ROUTE", message: `No liquid USDC route for ${address}.` });
       route = candidate.route;
     }
     await new Contract(this.manifest.contracts.executor, EXECUTOR_ABI, this.provider).validateTypedRoute(
@@ -618,8 +636,8 @@ export class IndexClient {
       { blockTag: block.number },
     );
     const ratio = await this.ratio(address, route, block);
-    if (!ratio) throw new Error(`No active price for ${address}.`);
-    return { route, ratio };
+    if (!ratio) return err({ code: "NO_PRICE", message: `No active price for ${address}.` });
+    return ok({ route, ratio });
   }
   async ratio(address: Address, route: IndexRoute, block: BlockRef): Promise<SpotRatio | undefined> {
     return this.ratioReads.read(
@@ -662,32 +680,40 @@ export class IndexClient {
     return AERO_QUOTES.decodeFunctionResult(method, await this.callAt({ to: AERO_QUOTER, data }, block))[0];
   }
   async cost(address: Address, route: IndexRoute, amount: bigint, block: BlockRef): Promise<bigint> {
-    if (amount <= 0n) throw new Error("Deposit is too small for one of the basket assets.");
-    if (sameAddress(address, this.manifest.settlementToken)) return amount;
-    if (route.kind === "aerodrome")
-      return this.stockQuote("quoteExactOutputSingleV3", route.pool, this.manifest.settlementToken, amount, block);
-    if (route.kind === "index")
-      return (await this.quoteBacking(await this.market(route.address, undefined, block, false), amount, true)).fees
-        .gross;
-    if (route.kind === "v4")
-      return quoteV4BasketExactOutput(
-        this.provider,
-        this.manifest.settlementToken,
-        address,
-        route.pools,
-        amount,
-        block,
-      );
-    const result = acceptedInput(
-      await quoteV3BasketCandidates(
-        this.provider,
-        { candidates: [{ route, pools: [], spotRatio: { numerator: 1n, denominator: 1n } }], issues: [] },
-        amount,
-        block,
-      ),
-    );
-    if (result.status !== "available") throw new Error(`This deposit amount cannot be quoted for ${address}.`);
-    return result.amountIn;
+    return acceptedInput(await this.quoteCost(address, route, amount, block));
+  }
+  private async quoteCost(
+    address: Address,
+    route: IndexRoute,
+    amount: bigint,
+    block: BlockRef,
+  ): Promise<Result<bigint, AssetFailure>> {
+    const usdc = this.manifest.settlementToken;
+    if (amount <= 0n)
+      return err({ code: "DEPOSIT_TOO_SMALL", message: "Deposit is too small for one of the basket assets." });
+    if (sameAddress(address, usdc)) return ok(amount);
+    switch (route.kind) {
+      case "aerodrome":
+        return ok(await this.stockQuote("quoteExactOutputSingleV3", route.pool, usdc, amount, block));
+      case "index": {
+        const market = await this.market(route.address, undefined, block, false);
+        return ok((await this.quoteBacking(market, amount, true)).fees.gross);
+      }
+      case "v4":
+        return ok(await quoteV4BasketExactOutput(this.provider, usdc, address, route.pools, amount, block));
+      case "v3": {
+        const quote = await quoteV3BasketCandidates(
+          this.provider,
+          { candidates: [{ route, pools: [], spotRatio: { numerator: 1n, denominator: 1n } }], issues: [] },
+          amount,
+          block,
+        );
+        if (quote.kind === "error") return quote;
+        if (quote.value.status !== "available")
+          return err({ code: "NO_QUOTE", message: `This deposit amount cannot be quoted for ${address}.` });
+        return ok(quote.value.amountIn);
+      }
+    }
   }
   private async backing(market: IndexMarket, shares: bigint, deposit: boolean) {
     const { address, block } = market;

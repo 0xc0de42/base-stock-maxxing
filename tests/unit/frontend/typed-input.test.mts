@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { Interface, toBeHex, type JsonRpcProvider } from "ethers";
+import { Interface, toBeHex, ZeroAddress, type JsonRpcProvider } from "ethers";
+import { BASKET_WETH, V3_BASKET_QUOTER_ABI } from "../../../packages/fusion-read/src/routeQuotes.ts";
 import { VAULT_EXECUTION_ABI } from "../../../packages/fusion-read/src/vaultRoutes.ts";
 import { FEE_VAULT_ABI, INDEX_ERC20_ABI, INDEX_FACTORY_ABI } from "../../../frontend/src/fusion/index/abi.ts";
+import { checkIndexBasketEligibility } from "../../../frontend/src/fusion/index/basketEligibility.ts";
 import { IndexClient, parseSlippage } from "../../../frontend/src/fusion/index/client.ts";
 import { DEFAULT_VAULT_FEES, vaultFeeConfig } from "../../../frontend/src/fusion/index/feePolicy.ts";
 import { runIndexQuickBuy } from "../../../frontend/src/fusion/index/quickBuy.ts";
@@ -283,6 +285,91 @@ test("a portfolio that is unknown, wired elsewhere or nested too deep is refused
   assert.deepEqual(partial.holdings.map(({ amount, valueUsdc }) => [amount, valueUsdc]), [[500_000n, 500_000n], [500_000n, undefined]]);
   assert.equal(partial.backingUsdc, undefined);
   await stopped(unpriced.prepareDeposit(account, vault, "1", "1"), "Portfolio is closed or cannot be valued.");
+});
+
+test("an asset without a usable route, price or quote is refused with its message, and nothing is quoted or signed", async () => {
+  const usdc = asAddress("0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913");
+  const factory = asAddress(toBeHex(5, 20)), implementation = asAddress(toBeHex(6, 20)), executor = asAddress(toBeHex(7, 20));
+  const child = asAddress(toBeHex(8, 20)), pool = asAddress(toBeHex(10, 20));
+  const abi = new Interface([
+    ...INDEX_FACTORY_ABI, ...FEE_VAULT_ABI, ...INDEX_ERC20_ABI, ...VAULT_EXECUTION_ABI, ...V3_BASKET_QUOTER_ABI,
+    "function isLaunchToken(address) view returns(bool)", "function getPool(address,address,uint24) view returns(address)",
+    "function validateTypedRoute((uint8,(address,address,uint24,int24,address)[],address[],uint24[]),address,address) view",
+    "function slot0() view returns(uint160)", "function liquidity() view returns(uint128)",
+  ]);
+  const block = { number: 1, hash: toBeHex(1, 32), timestamp: 1 };
+  const base = {
+    schemaVersion: 1, chainId: 31337, deploymentBlock: 1, settlementToken: usdc, contracts: { factory, implementation, executor },
+  } as const;
+  const v3 = { kind: "v3" as const, tokens: [usdc, asset], fees: [500] };
+  const v2: IndexDeployment = { ...base, issuanceModel: "deposit", executionVersion: 2 };
+  const routed: IndexDeployment = { ...v2, assets: [{ address: asset, route: v3 }] };
+  const v5: IndexDeployment = { ...base, issuanceModel: "clanker-vault", executionVersion: 5 };
+  const clientFor = (manifest: IndexDeployment, unreadable = "", change: Record<string, unknown> = {}) => {
+    const provider = testDouble<JsonRpcProvider>({
+      getBlock: async () => block,
+      getNetwork: async () => ({ chainId: 31337n }),
+      getCode: async () => "0x01",
+      call: async (tx: { to: string; data: string }) => {
+        const call = abi.parseTransaction(tx);
+        assert.ok(call);
+        if (call.name === unreadable) throw new Error("RPC unavailable");
+        if (call.name === "validateTypedRoute") return "0x";
+        if (call.name === "quoteExactOutput") return abi.encodeFunctionResult(call.name, [42n, [], [], 1n]);
+        const answers: Record<string, unknown> = {
+          name: "Fixture", symbol: "FIX", decimals: 6n, isVault: call.name === "isVault" && call.args[0] === child, nestingDepth: 1n, assetKind: 1n,
+          stockPool: pool, slot0: 1n << 96n, liquidity: 1n, isLaunchToken: false, getPool: ZeroAddress, previewDeposit: [500_000n],
+          factory: "0x33128a8fC17869897dcE68Ed026d694621f6FDfD", WETH9: BASKET_WETH, ...change,
+        };
+        assert.ok(call.name in answers, call.name);
+        return abi.encodeFunctionResult(call.name, [answers[call.name]]);
+      },
+    });
+    const client = new IndexClient(manifest, provider);
+    client.validate = async () => {};
+    return client;
+  };
+  const stopped = async (refusal: Promise<unknown>, message: string) =>
+    assert.rejects(refusal, (error) => {
+      assert(error instanceof Error);
+      assert.deepEqual([error.message, "code" in error], [message, false]);
+      return true;
+    });
+
+  // Without a broken rule the same fixture does reach a price and a cost.
+  const even = { numerator: 1n << 192n, denominator: 1n << 192n };
+  assert.deepEqual(await clientFor(v5).route(asset, block), { route: { kind: "aerodrome", pool }, ratio: even });
+  assert.equal(await clientFor(v2).cost(asset, v3, 100n, block), 42n);
+
+  const input: IndexCreateInput = { name: "Test", symbol: "TST", description: "", ...VAULT_FIRST_PURCHASE, picks: [] };
+  const refusals: Array<[IndexClient, typeof asset, string]> = [
+    [clientFor(v5), child, "Only leaf vaults can be selected as constituents."],
+    [clientFor(v5, "", { liquidity: 0n }), asset, `No approved USDC value for ${asset}.`],
+    [clientFor(v2), asset, `No liquid USDC route for ${asset}.`],
+    [clientFor(routed), asset, `No active price for ${asset}.`],
+  ];
+  for (const [client, address, message] of refusals) {
+    await stopped(client.route(address, block), message);
+    await stopped(client.prepareCreate(account, { ...input, picks: [{ address, weight: "100" }] }), message);
+    assert.deepEqual(await checkIndexBasketEligibility(client, block, address, 1, new AbortController().signal),
+      { status: "unavailable", reason: message });
+  }
+  // A read that fails is not a refusal: it keeps its own error.
+  await assert.rejects(clientFor(v5, "liquidity").route(asset, block), { message: "RPC unavailable" });
+
+  const tooSmall = "Deposit is too small for one of the basket assets.", noQuote = `This deposit amount cannot be quoted for ${asset}.`;
+  const costs: Array<[string, bigint, string]> = [["", 0n, tooSmall], ["quoteExactOutput", 500_000n, noQuote]];
+  for (const [unreadable, amount, message] of costs) {
+    const client = clientFor(v2, unreadable, { previewDeposit: [amount] });
+    await stopped(client.cost(asset, v3, amount, block), message);
+    client.market = async () => testDouble<IndexMarket>({
+      address: vault, closed: false, supply: 10n ** 18n, backingUsdc: 1_000_000n, userShares: 0n, block,
+      holdings: [{ token: { address: asset, name: "Fixture", symbol: "FIX", decimals: 6 }, amount: 1_000_000n, route: v3 }],
+    });
+    await stopped(runIndexQuickBuy(client, { account, token: vault, amount: "1", slippage: "1" },
+      async () => assert.fail("Quick Buy must not request a signer"), () => {}, () => true,
+      async () => assert.fail("There is no quote to review")), message);
+  }
 });
 
 test("a quick buy whose amount can't be read never asks for a signer", async () => {

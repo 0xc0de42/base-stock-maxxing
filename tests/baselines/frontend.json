@@ -2711,6 +2711,13 @@
     },
     {
       "file": "typed-input.test",
+      "name": "an asset without a usable route, price or quote is refused with its message, and nothing is quoted or signed",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "typed-input.test",
       "name": "vault fees are refused outside the contract's limits, and the fixed terms match their text",
       "nesting": 0,
       "skip": false,

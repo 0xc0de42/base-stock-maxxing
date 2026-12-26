@@ -31,7 +31,8 @@ type LegFailure = InputFailure<"POOL_INVALID" | "QUOTE_INVALID"> | { code: "CALL
 type BlockFailure = InputFailure<"INVALID_BLOCK" | "WRONG_NETWORK" | "BLOCK_CHANGED">;
 /** Why no route was looked for or quoted. The message is the text the visitor sees.
  * A failed read of the block or of the quoter's wiring is not among these: it still rejects with its own error. */
-type BasketRouteFailure = BlockFailure | InputFailure<"UNSUPPORTED_TOKEN" | "AMOUNT_OUT_OF_RANGE" | "QUOTER_MISMATCH">;
+export type BasketRouteFailure =
+  BlockFailure | InputFailure<"UNSUPPORTED_TOKEN" | "AMOUNT_OUT_OF_RANGE" | "QUOTER_MISMATCH">;
 export interface V3BasketCandidate {
   route: V3Route;
   pools: Address[];
