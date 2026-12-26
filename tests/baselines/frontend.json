@@ -1961,13 +1961,6 @@
     },
     {
       "file": "local-approval-repair.test",
-      "name": "stage confirms a removed approval of a V6 vault only while its factory matches the deployment",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "local-approval-repair.test",
       "name": "the approval check answers by deployment, and refused settings release nothing",
       "nesting": 0,
       "skip": false,
@@ -1976,13 +1969,6 @@
     {
       "file": "local-approval-repair.test",
       "name": "V5 local approval repair checks the factory version and its bindings before releasing the operation",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "local-approval-repair.test",
-      "name": "V6 local approval repair checks the factory version and its bindings before releasing the operation",
       "nesting": 0,
       "skip": false,
       "todo": false

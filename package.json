@@ -25,7 +25,6 @@
     "demo:local": "node --import ./scripts/register.mjs scripts/demo/demo-local.cts",
     "demo:smoke": "node --import ./scripts/register.mjs scripts/demo/preset.cts smoke",
     "demo:preset": "node --import ./scripts/register.mjs scripts/demo/preset.cts",
-    "demo:v6": "node --import ./scripts/register.mjs scripts/demo/v6-browser.mts",
     "demo:docs": "node --import ./scripts/register.mjs scripts/demo/demo-docs.cts",
     "test:tooling": "node --import ./scripts/register.mjs scripts/testing/run-unit.cts demo && node --import ./scripts/register.mjs scripts/testing/run-unit.cts tooling",
     "test:frontend": "npm --prefix frontend test",

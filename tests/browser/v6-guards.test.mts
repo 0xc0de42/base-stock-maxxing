@@ -10,29 +10,16 @@ import { executionFlows, swapFlows } from "../helpers/preset-swaps.mts";
 import { checkConfig, endpoint as presetEndpoint } from "../helpers/preset-fork.mts";
 import { STRATEGY_FACTORY_ABI } from "../../packages/fusion-read/src/indexAbi.js";
 import { feeOracle } from "../../scripts/contracts/strategy-fork-oracle.cts";
-import { strategyPin } from "../../scripts/contracts/strategy-fork.cts";
 import { testDouble } from "../helpers/test-double.cts";
-import { cap, endpoint, environment, origin, rate, weights, type Fork } from "../helpers/v6-fork.mts";
+import { cap, endpoint, origin, rate, weights, type Fork } from "../helpers/v6-fork.mts";
 import { broadcast, exclusive, inspectExisting, receiptOf } from "../helpers/v6-journal.mts";
 import { creation } from "../helpers/v6-wallet.mts";
 
 const temp = (t: TestContext) => {
-  const directory = mkdtempSync(join(tmpdir(), "fusion-v6-browser-"));
+  const directory = mkdtempSync(join(tmpdir(), "fusion-preset-browser-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   return directory;
 };
-
-test("browser writes require disposable mode and the dedicated loopback pair", t => {
-  const file = temp(t) + "/pin.json";
-  exclusive(file, strategyPin);
-  const env = { DISPOSABLE_VAULT_FORK: "1", RPC_URL: endpoint, FUSION_BASE_FORK_FILE: file };
-  assert.deepEqual(environment(env), { kind: "ok", value: strategyPin });
-  for (const change of [
-    { DISPOSABLE_VAULT_FORK: "0" }, { FUSION_BASE_FORK_FILE: "" }, { FRONTEND_URL: "http://127.0.0.1:3000" },
-    { RPC_URL: "http://127.0.0.1:8545" }, { RPC_URL: "http://127.0.0.1:18545" },
-    { RPC_URL: "https://example.org" }, { RPC_URL: endpoint + "/rpc" },
-  ]) assert.equal(environment({ ...env, ...change }).kind, "error");
-});
 
 const [from, to, asset] = [1, 2, 3].map(i => getAddress("0x" + String(i).repeat(40)));
 

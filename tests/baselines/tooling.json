@@ -11,8 +11,7 @@
     "local-rpc.test",
     "modules.test",
     "population.test",
-    "runtime.test",
-    "strategy-fork.test"
+    "runtime.test"
   ],
   "cases": [
     {
@@ -424,76 +423,6 @@
     {
       "file": "runtime.test",
       "name": "smoke command refuses to rotate the normal demo project",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "strategy-fork.test",
-      "name": "a strategy journal rejects another fork, changed settings and corrupted receipt state",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "strategy-fork.test",
-      "name": "closeout always restores a funded snapshot and exposes a failed revert even after a passing check",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "strategy-fork.test",
-      "name": "lost responses resolve past intervening blocks and reject altered calldata and replaced blocks",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "strategy-fork.test",
-      "name": "operator inputs keep the signed V6 parent, independent control, leaf and wallet roles distinct",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "strategy-fork.test",
-      "name": "operator polls a cold receipt for three seconds without ever repeating the send",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "strategy-fork.test",
-      "name": "reviewed deployment rejects wrong chain, pin, shared preset and nonlocal endpoints before RPC",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "strategy-fork.test",
-      "name": "the fee oracle preserves raw amounts and assigns dust to the last active leg",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "strategy-fork.test",
-      "name": "the fee oracle rejects weight in the reserved legacy strategy slots",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "strategy-fork.test",
-      "name": "the fixture manifest pins the settlement token, routes and launch bounds",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "strategy-fork.test",
-      "name": "V6 browser operator accepts only its dedicated local endpoint and reviewed Base pin",
       "nesting": 0,
       "skip": false,
       "todo": false
