@@ -280,6 +280,31 @@ function checkLaunchTerms(manifest: IndexDeployment, input: IndexCreateInput): R
   if (budget.value <= 0n) return err({ code: "BUDGET_NOT_POSITIVE", message: "Enter a positive USDC backing budget." });
   return ok({ metadataURI, picks: picks.value, budget: budget.value, slip: slip.value, policy, weights });
 }
+/** What a person typed to buy or sell shares of one portfolio. `amount` is USDC for a deposit and shares for a sale. */
+interface TradeInput {
+  account: Address;
+  address: Address;
+  amount: string;
+  slippage: string;
+}
+type TradeFailure =
+  | AmountFailure
+  | InputFailure<
+      | "PORTFOLIO_UNAVAILABLE"
+      | "SLIPPAGE_OUT_OF_RANGE"
+      | "DEPOSIT_NOT_POSITIVE"
+      | "DEPOSIT_TOO_SMALL"
+      | "OVER_LIMIT"
+      | "SHARES_OUT_OF_RANGE"
+      | "USDC_ONLY"
+      | "REDEMPTION_TOO_SMALL"
+    >;
+/** A quote to review, or why there is none. The message is the text the visitor sees.
+ * A failed read is not one of these: it still rejects with its own error. */
+type Quoted = Result<IndexQuote, TradeFailure>;
+function refuseTrade(code: TradeFailure["code"], message: string): Quoted {
+  return err({ code, message });
+}
 export function quoteFingerprint(quote: Omit<IndexQuote, "fingerprint"> | IndexQuote): string {
   const { fingerprint: _ignored, ...rest } = quote as IndexQuote;
   return hashValue(rest);
@@ -1150,13 +1175,20 @@ export class IndexClient {
     };
   }
   async prepareDeposit(account: Address, address: Address, budgetText: string, slippage: string): Promise<IndexQuote> {
+    return acceptedInput(await this.quoteDeposit({ account, address, amount: budgetText, slippage }));
+  }
+  private async quoteDeposit({ account, address, amount, slippage }: TradeInput): Promise<Quoted> {
     const market = await this.market(address, account),
       block = market.block;
     if (market.closed || !market.backingUsdc || market.supply === 0n)
-      throw new Error("Portfolio is closed or cannot be valued.");
-    const budget = acceptedInput(parseTokenAmount(budgetText, 6)),
-      slip = acceptedInput(parseSlippage(slippage));
-    if (budget <= 0n) throw new Error("Enter a positive deposit.");
+      return refuseTrade("PORTFOLIO_UNAVAILABLE", "Portfolio is closed or cannot be valued.");
+    const parsedBudget = parseTokenAmount(amount, 6);
+    if (parsedBudget.kind === "error") return parsedBudget;
+    const parsedSlippage = parseSlippage(slippage);
+    if (parsedSlippage.kind === "error") return parsedSlippage;
+    const budget = parsedBudget.value,
+      slip = parsedSlippage.value;
+    if (budget <= 0n) return refuseTrade("DEPOSIT_NOT_POSITIVE", "Enter a positive deposit.");
     if (this.feeEnabled) {
       let shares = (((budget * market.supply) / market.backingUsdc) * BPS) / (BPS + slip);
       const deadline = await this.quoteDeadline(block);
@@ -1171,7 +1203,7 @@ export class IndexClient {
         const { rows, fees, nestedFees, settlement } = candidate;
         if (fees.gross * (BPS + slip) <= budget * BPS) {
           await this.unchanged(block);
-          return this.quote({
+          const quote = this.quote({
             kind: "deposit",
             binding: await this.tradeBinding(account, block, deadline),
             to: address,
@@ -1185,17 +1217,18 @@ export class IndexClient {
             shares,
             rows,
           });
+          return ok(quote);
         }
         shares = (shares * budget * (BPS - 1n)) / ((BPS + slip) * fees.gross);
       }
-      throw new Error("Deposit cannot fit its USDC limit including fees.");
+      return refuseTrade("OVER_LIMIT", "Deposit cannot fit its USDC limit including fees.");
     }
     let shares = (((budget * market.supply) / market.backingUsdc) * BPS) / (BPS + slip),
       estimated = 0n;
     const v = new Contract(address, INDEX_VAULT_ABI, this.provider);
     let rows: IndexQuote["rows"] = [];
     for (let attempt = 0; attempt < 5; attempt++) {
-      if (!shares) throw new Error("Deposit is too small.");
+      if (!shares) return refuseTrade("DEPOSIT_TOO_SMALL", "Deposit is too small.");
       const amounts: bigint[] = Array.from(await v.previewDeposit(shares, { blockTag: block.number }));
       rows = market.holdings.map((h, i) => ({ token: h.token, route: h.route, amount: amounts[i] }));
       estimated = 0n;
@@ -1203,11 +1236,11 @@ export class IndexClient {
       if (estimated * (BPS + slip) <= budget * BPS) break;
       // Leave one basis point for integer rounding in per-asset exact-output quotes.
       shares = (shares * budget * (BPS - 1n)) / ((BPS + slip) * estimated);
-      if (attempt === 4) throw new Error("Deposit cannot fit its USDC limit.");
+      if (attempt === 4) return refuseTrade("OVER_LIMIT", "Deposit cannot fit its USDC limit.");
     }
     const deadline = BigInt(block.timestamp + 300);
     await this.unchanged(block);
-    return this.quote({
+    const quote = this.quote({
       kind: "deposit",
       binding: { account, chainId: this.manifest.chainId, factory: this.manifest.contracts.factory, block, deadline },
       to: address,
@@ -1218,6 +1251,7 @@ export class IndexClient {
       shares,
       rows,
     });
+    return ok(quote);
   }
   async proceeds(address: Address, route: IndexRoute, amount: bigint, block: BlockRef): Promise<bigint> {
     if (!amount) return 0n;
@@ -1276,26 +1310,34 @@ export class IndexClient {
     slippage: string,
     inKind = false,
   ): Promise<IndexQuote> {
+    return acceptedInput(await this.quoteRedeem({ account, address, amount: sharesText, slippage }, inKind));
+  }
+  private async quoteRedeem({ account, address, amount, slippage }: TradeInput, inKind: boolean): Promise<Quoted> {
     const market = await this.market(address, account),
-      shares = acceptedInput(parseTokenAmount(sharesText, 18)),
+      parsedShares = parseTokenAmount(amount, 18),
       block = market.block;
-    if (!shares || shares > market.userShares) throw new Error("Enter shares within your wallet balance.");
+    if (parsedShares.kind === "error") return parsedShares;
+    const shares = parsedShares.value;
+    if (!shares || shares > market.userShares)
+      return refuseTrade("SHARES_OUT_OF_RANGE", "Enter shares within your wallet balance.");
     if (this.feeEnabled) {
-      if (inKind) throw new Error("This vault settles withdrawals in USDC.");
+      if (inKind) return refuseTrade("USDC_ONLY", "This vault settles withdrawals in USDC.");
       const deadline = await this.quoteDeadline(block),
-        slip = acceptedInput(parseSlippage(slippage));
+        parsedSlippage = parseSlippage(slippage);
+      if (parsedSlippage.kind === "error") return parsedSlippage;
+      const slip = parsedSlippage.value;
       const sale = (minimum: bigint) => this.tradeCall("redeem", account, address, shares, minimum, deadline, block);
       const probe = await this.quoteBacking(market, shares, false, sale(1n));
       const estimatedUsdc = probe.fees.gross - probe.fees.total;
       const minimum = (estimatedUsdc * (BPS - slip)) / BPS;
-      if (minimum <= 0n) throw new Error("Redemption is too small for a USDC quote.");
+      if (minimum <= 0n) return refuseTrade("REDEMPTION_TOO_SMALL", "Redemption is too small for a USDC quote.");
       const call = sale(minimum);
       const { rows, fees, nestedFees, settlement } = probe.settlement?.ordered
         ? await this.quoteBacking(market, shares, false, call)
         : probe;
       if (fees.gross - fees.total !== estimatedUsdc) invalidProof();
       await this.unchanged(block);
-      return this.quote({
+      const quote = this.quote({
         kind: "redeem",
         binding: await this.tradeBinding(account, block, deadline),
         to: address,
@@ -1308,6 +1350,7 @@ export class IndexClient {
         rows,
         ...(settlement && { settlement, slippageBps: slip }),
       });
+      return ok(quote);
     }
     const amounts: bigint[] = Array.from(
       await new Contract(address, INDEX_VAULT_ABI, this.provider).previewRedeem(shares, { blockTag: block.number }),
@@ -1315,11 +1358,14 @@ export class IndexClient {
     const rows = market.holdings.map((h, i) => ({ token: h.token, route: h.route, amount: amounts[i] }));
     let estimated = 0n;
     if (!inKind) for (const r of rows) estimated += await this.proceeds(r.token.address, r.route, r.amount, block);
-    const min = (estimated * (BPS - acceptedInput(parseSlippage(slippage)))) / BPS,
+    const parsedSlippage = parseSlippage(slippage);
+    if (parsedSlippage.kind === "error") return parsedSlippage;
+    const min = (estimated * (BPS - parsedSlippage.value)) / BPS,
       deadline = BigInt(block.timestamp + 300);
-    if (!inKind && min === 0n) throw new Error("Redemption is too small for a USDC quote. Use return basket assets.");
+    if (!inKind && min === 0n)
+      return refuseTrade("REDEMPTION_TOO_SMALL", "Redemption is too small for a USDC quote. Use return basket assets.");
     await this.unchanged(block);
-    return this.quote({
+    const quote = this.quote({
       kind: inKind ? "redeemInKind" : "redeem",
       binding: { account, chainId: this.manifest.chainId, factory: this.manifest.contracts.factory, block, deadline },
       to: address,
@@ -1331,6 +1377,7 @@ export class IndexClient {
       shares,
       rows,
     });
+    return ok(quote);
   }
   /** The current block, once the quote is still unedited, in time and on the wallet's own chain. */
   async checkQuote(

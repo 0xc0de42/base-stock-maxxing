@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { toBeHex, type JsonRpcProvider } from "ethers";
+import { Interface, toBeHex, type JsonRpcProvider } from "ethers";
+import { FEE_VAULT_ABI } from "../../../frontend/src/fusion/index/abi.ts";
 import { IndexClient, parseSlippage } from "../../../frontend/src/fusion/index/client.ts";
 import { DEFAULT_VAULT_FEES, vaultFeeConfig } from "../../../frontend/src/fusion/index/feePolicy.ts";
 import { runIndexQuickBuy } from "../../../frontend/src/fusion/index/quickBuy.ts";
@@ -125,6 +126,88 @@ test("a launch that breaks a rule is refused with its exact message before the c
       assert.deepEqual([error.message, "code" in error ? error.code : undefined], [message, code]);
       return true;
     });
+});
+
+test("a deposit or withdrawal that breaks a rule gets its exact message and no quote", async () => {
+  const usdc = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
+  const block = { number: 1, hash: toBeHex(1, 32), timestamp: 1 };
+  const vaultAbi = new Interface(FEE_VAULT_ABI);
+  // What the vault holds for the asked shares. USDC is its only asset, so this is also what the trade costs or pays.
+  let backing = 500_000n;
+  const provider = testDouble<JsonRpcProvider>({
+    getBlock: async () => block,
+    call: async (tx: { data: string }) => {
+      const call = vaultAbi.parseTransaction(tx);
+      assert.ok(call);
+      const answers: Record<string, unknown> = {
+        previewDeposit: [backing], previewRedeem: [backing], previewCash: 0n, previewFee: [0n, 0n, 0n, 0n], previewExitFee: [0n, 0n, 0n, 0n],
+      };
+      return vaultAbi.encodeFunctionResult(call.name, call.name === "fees" ? [0n, 0n, 0n] : [answers[call.name]]);
+    },
+  });
+  const base = {
+    schemaVersion: 1, chainId: 31337, deploymentBlock: 1, settlementToken: usdc,
+    contracts: {
+      factory: asAddress(toBeHex(5, 20)), implementation: asAddress(toBeHex(6, 20)), executor: asAddress(toBeHex(7, 20)),
+    },
+  } as const;
+  const v2: IndexDeployment = { ...base, issuanceModel: "deposit", executionVersion: 2 };
+  const v5: IndexDeployment = { ...base, issuanceModel: "clanker-vault", executionVersion: 5 };
+  const clientFor = (manifest: IndexDeployment, change: Partial<IndexMarket> = {}) => {
+    const client = new IndexClient(manifest, provider);
+    client.market = async () => testDouble<IndexMarket>({
+      address: vault, closed: false, supply: 10n ** 18n, backingUsdc: 1_000_000n, userShares: 10n ** 18n, block,
+      holdings: [{
+        token: { address: usdc, name: "USD Coin", symbol: "USDC", decimals: 6 }, amount: 1_000_000n, route: { kind: "v4", pools: [] },
+      }],
+      ...change,
+    });
+    return client;
+  };
+  // Without a broken rule the same fixture does reach a quote.
+  for (const manifest of [v2, v5]) {
+    assert.equal((await clientFor(manifest).prepareDeposit(account, vault, "1", "1")).estimatedUsdc, 500_000n);
+    assert.equal((await clientFor(manifest).prepareRedeem(account, vault, "1", "1")).estimatedUsdc, 500_000n);
+  }
+  assert.equal((await clientFor(v2).prepareRedeem(account, vault, "1", "1", true)).kind, "redeemInKind");
+
+  const unavailable = "Portfolio is closed or cannot be valued.", balance = "Enter shares within your wallet balance.";
+  const stopped = async (refusal: Promise<unknown>, message: string) =>
+    assert.rejects(refusal, (error) => {
+      assert(error instanceof Error);
+      assert.deepEqual([error.message, "code" in error], [message, false]);
+      return true;
+    });
+  for (const manifest of [v2, v5]) {
+    for (const change of [{ closed: true }, { backingUsdc: undefined }, { backingUsdc: 0n }, { supply: 0n }])
+      // The portfolio's own state is reported before what was typed.
+      await stopped(clientFor(manifest, change).prepareDeposit(account, vault, "x", "x"), unavailable);
+    await stopped(clientFor(manifest).prepareDeposit(account, vault, "x", "0"), notDecimal);
+    await stopped(clientFor(manifest).prepareDeposit(account, vault, "0", "0"), slippageRange);
+    await stopped(clientFor(manifest).prepareDeposit(account, vault, "0", "1"), "Enter a positive deposit.");
+    await stopped(clientFor(manifest).prepareRedeem(account, vault, "0", "0"), balance);
+    await stopped(clientFor(manifest).prepareRedeem(account, vault, "1.1", "1"), balance);
+    await stopped(clientFor(manifest).prepareRedeem(account, vault, "1", "0"), slippageRange);
+  }
+  await stopped(clientFor(v5).prepareRedeem(account, vault, "1", "1", true), "This vault settles withdrawals in USDC.");
+  await stopped(clientFor(v2, { supply: 1n }).prepareDeposit(account, vault, "0.5", "1"), "Deposit is too small.");
+
+  backing = 0n;
+  await stopped(clientFor(v5).prepareRedeem(account, vault, "1", "1"), "Redemption is too small for a USDC quote.");
+  await stopped(clientFor(v2).prepareRedeem(account, vault, "1", "1"),
+    "Redemption is too small for a USDC quote. Use return basket assets.");
+
+  backing = 2_000_000n;
+  const overLimit: Array<[IndexDeployment, string]> = [
+    [v2, "Deposit cannot fit its USDC limit."], [v5, "Deposit cannot fit its USDC limit including fees."],
+  ];
+  for (const [manifest, message] of overLimit) {
+    await stopped(clientFor(manifest).prepareDeposit(account, vault, "1", "1"), message);
+    // Quick Buy stops there too: nothing to review, and no signer.
+    await stopped(runIndexQuickBuy(clientFor(manifest), { account, token: vault, amount: "1", slippage: "1" },
+      async () => assert.fail("Quick Buy must not request a signer"), () => {}, () => true,
+      async () => assert.fail("There is no quote to review")), message);
+  }
 });
 
 test("a quick buy whose amount can't be read never asks for a signer", async () => {

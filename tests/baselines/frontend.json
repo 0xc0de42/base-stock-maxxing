@@ -2662,6 +2662,13 @@
     },
     {
       "file": "typed-input.test",
+      "name": "a deposit or withdrawal that breaks a rule gets its exact message and no quote",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "typed-input.test",
       "name": "a launch that breaks a rule is refused with its exact message before the chain is read",
       "nesting": 0,
       "skip": false,
