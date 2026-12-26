@@ -1,4 +1,5 @@
 import { Interface, ZeroHash } from "ethers";
+import { none, some, type Option } from "@fusion/catalog-contracts";
 import { BASE_USDC, BASKET_WETH } from "../../../../packages/fusion-read/src/routeQuotes";
 import { UnregisteredVaultAsset } from "../../../../packages/fusion-read/src/vaultRoutes";
 import { isRetryableConstituentError } from "../live/constituentAvailability";
@@ -58,6 +59,30 @@ function supportedPath(route: IndexRoute, token: Address): boolean {
   );
 }
 
+/** Only the simulated launch can price a nested basket whose assets share a pool. */
+async function separateCost(
+  client: IndexClient,
+  token: Address,
+  route: IndexRoute,
+  amount: bigint,
+  block: BlockRef,
+): Promise<Option<bigint>> {
+  try {
+    return some(await client.cost(token, route, amount, block));
+  } catch (error) {
+    if (
+      route.kind === "index" &&
+      client.manifest.executionVersion !== 2 &&
+      client.manifest.routePolicyVersion === 1 &&
+      error instanceof Error &&
+      "code" in error &&
+      error.code === "SHARED_LIQUIDITY"
+    )
+      return none();
+    throw error;
+  }
+}
+
 /** The picker only knows addresses. Probe an equal share with default fees. The final
  * review independently simulates the complete basket at the creator's actual weights. */
 async function probe(
@@ -77,10 +102,9 @@ async function probe(
   const cap = vaultPrincipal(spendLimit, fees.depositRate);
   let amount = (cap * ratio.numerator) / ratio.denominator;
   for (let attempt = 0; attempt < 5 && amount > 0n; attempt++) {
-    // A V6 leaf may reuse a bridge. Let the disposable full round trip size it
-    // without asking for an independent swap estimate first.
-    if (!(manifest.executionVersion === 6 && manifest.routePolicyVersion === 1 && route.kind === "index")) {
-      const cost = await client.cost(token, route, amount, block);
+    const estimate = await separateCost(client, token, route, amount, block);
+    if (estimate.kind === "some") {
+      const cost = estimate.value;
       if (cost <= 0n) break;
       if (cost > cap) {
         amount = (amount * cap) / cost;
@@ -125,6 +149,12 @@ async function probe(
     let spent: bigint;
     if (result.kind === "error") {
       const failure = result.error;
+      if (failure.code === "PURCHASE" && estimate.kind === "none") {
+        // Without an estimate the first size leaves out the nested basket's own fee. Resize as a launch does.
+        await client.unchanged(block);
+        amount = (amount * 95n) / 100n;
+        continue;
+      }
       if (failure.code !== "SLIPPAGE") {
         return failure.code === "UNAVAILABLE" || failure.code === "INVALID"
           ? retry(failure.message)

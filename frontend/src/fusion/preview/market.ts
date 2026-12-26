@@ -1,5 +1,5 @@
 import { keccak256, toUtf8Bytes } from "ethers";
-import type { IndexFeeQuote, StrategyWeights } from "../index/types";
+import type { IndexFeeQuote } from "../index/types";
 import { vaultGross, vaultPrincipal } from "../index/feePolicy";
 import type { Address, BlockRef } from "../live/types";
 import { asAddress } from "../live/units";
@@ -40,7 +40,7 @@ export interface PreviewVault {
   holdings: PreviewHolding[];
   depositRate: bigint;
   withdrawalRate: bigint;
-  weights: StrategyWeights;
+  accumulationBps: bigint;
 }
 export interface PreviewSeed {
   now: number;

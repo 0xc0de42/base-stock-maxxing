@@ -114,6 +114,25 @@ test("only current leaf shares reach a simulated parent purchase at the two-pick
   for (const row of simulated) assert.ok(row.amount > 1_000_000n && row.amount * 2n < 2_500_000n);
 });
 
+test("only a shared-pool leaf can rely on simulation alone and it must fit the spend cap", async () => {
+  const { check, settings, simulated, client } = fixture();
+  client.cost = async () => { throw Object.assign(new Error("Shared pool"), { code: "SHARED_LIQUIDITY" }); };
+  assert.equal((await check(ax1)).status, "unavailable");
+  assert.equal(simulated.length, 0);
+  settings.extra = 3n;
+  assert.equal((await check(leaves[0], 2)).status, "available");
+  assert.equal(simulated.length, 2);
+  assert.ok(vaultGross(simulated[1].amount + settings.extra, 2_000_000n) * 2n * 10_100n <= 5_000_000n * 10_000n);
+  simulated.length = 0;
+  settings.failure = "PurchaseFailed";
+  assert.equal((await check(leaves[0])).status, "unavailable");
+  assert.equal(simulated.length, 5);
+  assert.ok(simulated.every((row, i) => !i || row.amount < simulated[i - 1].amount));
+  client.cost = async () => { throw new Error("Missing price"); };
+  assert.equal((await check(leaves[0])).status, "unavailable");
+  assert.equal(simulated.length, 5);
+});
+
 test("missing code, deployment mismatch, dust, and non-WETH hops fail before simulation", async () => {
   const { check, settings, simulated, client } = fixture();
   settings.wrongFactory = true;

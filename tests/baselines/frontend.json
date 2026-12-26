@@ -911,6 +911,13 @@
     },
     {
       "file": "index-basket-eligibility.test",
+      "name": "only a shared-pool leaf can rely on simulation alone and it must fit the spend cap",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "index-basket-eligibility.test",
       "name": "only current leaf shares reach a simulated parent purchase at the two-pick size",
       "nesting": 0,
       "skip": false,
