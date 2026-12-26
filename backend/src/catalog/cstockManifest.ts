@@ -1,7 +1,7 @@
 import { getAddress, isAddress, ZeroAddress } from "ethers";
 import { z } from "zod";
 import { addressSchema, nonnegativeDecimalSchema } from "@fusion/catalog-contracts";
-import { BASE_CHAIN_ID, COINBASE_METADATA_URL, COINBASE_STOCKS_URL } from "../config/constants";
+import { BASE_CHAIN_ID, COINBASE_STOCK_ICONS_URL, COINBASE_STOCKS_URL } from "../config/constants";
 
 const identifier = z.string().regex(/^[A-Z0-9]{12}$/);
 const amount = nonnegativeDecimalSchema.max(96);
@@ -16,9 +16,9 @@ export const cStockSchema = z.strictObject({
   name: z.string().trim().min(1).max(200),
   decimals: z.number().int().min(0).max(255),
   iconUrl: z
-    .url({ protocol: /^https$/, hostname: /^metadata\.coinbase\.com$/ })
+    .url({ protocol: /^https$/, hostname: /^api\.coinbase\.com$/ })
     .max(2048)
-    .refine((value) => value.startsWith(COINBASE_METADATA_URL))
+    .refine((value) => value.startsWith(COINBASE_STOCK_ICONS_URL))
     .optional(),
   isin: identifier.optional(),
   adgmIsin: identifier.optional(),

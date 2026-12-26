@@ -1,7 +1,7 @@
 import { selectCStocks } from "../../backend/src/catalog/cstockPools";
 import { cacheCStockIcons } from "./cstock-icons.cts";
-import { randomUUID } from "node:crypto";
-import { rename, rm, writeFile } from "node:fs/promises";
+import { fetchStockListing } from "./stock-listing.cts";
+import { replaceJson } from "./replace-json.cts";
 import { resolve } from "node:path";
 import { z } from "zod";
 import { err, ok, type Result } from "@fusion/catalog-contracts";
@@ -93,8 +93,13 @@ export async function fetchCStocks(fetcher: typeof fetch = fetch): Promise<Resul
 }
 
 async function main() {
-  const directory = await fetchCStocks();
-  const result = directory.kind === "ok" ? selectCStocks(directory.value) : directory;
+  const [directory, listing] = await Promise.all([fetchCStocks(), fetchStockListing()]);
+  if (listing.kind === "error") {
+    console.error("Kept existing cStocks snapshot", listing.error.code);
+    process.exitCode = 1;
+    return;
+  }
+  const result = directory.kind === "ok" ? selectCStocks(directory.value, listing.value) : directory;
   if (result.kind === "error") {
     console.error("Kept existing cStocks snapshot", result.error.code);
     process.exitCode = 1;
@@ -102,16 +107,9 @@ async function main() {
   }
   const icons = await cacheCStockIcons(result.value.tokens);
   await replaceJson(resolve(__dirname, "../../frontend/config/cstock-icons.json"), icons);
+  await replaceJson(resolve(__dirname, "../../backend/src/catalog/cstockListing.json"), listing.value);
   await replaceJson(resolve(__dirname, "../../backend/src/catalog/cstocks.json"), result.value);
   console.log("Coinbase cStocks", result.value.count, "total,", result.value.issuedCount, "issued. Review the diff before building.");
-}
-
-async function replaceJson(target: string, data: unknown) {
-  const temp = target + "." + randomUUID() + ".tmp";
-  try {
-    await writeFile(temp, JSON.stringify(data, null, 2) + "\n", { flag: "wx" });
-    await rename(temp, target);
-  } finally { await rm(temp, { force: true }); }
 }
 
 if (require.main === module) void main().catch(error => { console.error(error); process.exitCode = 1; });

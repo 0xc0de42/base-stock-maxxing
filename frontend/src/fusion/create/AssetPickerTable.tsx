@@ -1,6 +1,6 @@
 "use client";
 import { useMemo, useRef } from "react";
-import type { AssetRow } from "@fusion/catalog-contracts";
+import { none, type AssetRow } from "@fusion/catalog-contracts";
 import { emptyAssetView, type AssetDataValue } from "../assets/store";
 import { AssetListEdge } from "../assetTable/AssetListEdge";
 import {
@@ -10,6 +10,7 @@ import {
   rowAddress,
   rowImage,
   shortAddress,
+  stockBlockedText,
   typeSourceText,
 } from "../assetTable/cells";
 import { assetColumns, columnLabelKey, metricColumns } from "../assetTable/columns";
@@ -123,8 +124,9 @@ export function AssetPickerTable({
           {rows.slice(geometry.start, geometry.end).map((item, offset) => {
             const address = rowAddressOf(item),
               key = address.toLowerCase();
+            const stockBlocked = item.kind === "row" ? stockBlockedText(ui, item.row) : none();
             const picked = selected.has(key),
-              reason = blocked(address),
+              reason = blocked(address) ?? (stockBlocked.kind === "some" ? stockBlocked.value : undefined),
               disabled = !picked && (full || !!reason);
             const activate = () => {
               if (!disabled) toggle(address);

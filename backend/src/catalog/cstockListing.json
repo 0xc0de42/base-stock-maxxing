@@ -1,0 +1,552 @@
+{
+  "schemaVersion": 1,
+  "chainId": 8453,
+  "source": "https://www.base.org/markets/stocks",
+  "fetchedAt": "2026-12-24T18:56:49.965Z",
+  "stocks": [
+    {
+      "symbol": "AAOIc",
+      "address": "0xb200000000000000000000cf36D05963A3E2205c"
+    },
+    {
+      "symbol": "AAPLc",
+      "address": "0xb200000000000000000000C2e324d24d7eEcd1fb"
+    },
+    {
+      "symbol": "ACHRc",
+      "address": "0xb2000000000000000000008a494D531D88cF55d6"
+    },
+    {
+      "symbol": "ADBEc",
+      "address": "0xB20000000000000000000034533Ed3961f222Cd4"
+    },
+    {
+      "symbol": "AIc",
+      "address": "0xb20000000000000000000072B5C2B2D18Ee8A2a5"
+    },
+    {
+      "symbol": "ALABc",
+      "address": "0xb200000000000000000000476C5a355AbE1a2794"
+    },
+    {
+      "symbol": "AMATc",
+      "address": "0xb2000000000000000000009C1A6794874DdAb197"
+    },
+    {
+      "symbol": "AMDc",
+      "address": "0xB2000000000000000000000d8Ce462E99ee7A47B"
+    },
+    {
+      "symbol": "AMGNc",
+      "address": "0xB20000000000000000000049d38a179C97E33381"
+    },
+    {
+      "symbol": "AMKRc",
+      "address": "0xb2000000000000000000002C8b0e3d7Ff26f81a0"
+    },
+    {
+      "symbol": "AMZNc",
+      "address": "0xb200000000000000000000d9192b6B456483C2E8"
+    },
+    {
+      "symbol": "ANFc",
+      "address": "0xb20000000000000000000019641B253b3e2c8A24"
+    },
+    {
+      "symbol": "ANTc",
+      "address": "0xb20000000000000000000016e38FD364d271Ba28"
+    },
+    {
+      "symbol": "APLDc",
+      "address": "0xb2000000000000000000007Cbdf8fa3861E51721"
+    },
+    {
+      "symbol": "AURc",
+      "address": "0xb200000000000000000000cF62D7125cC77D2F96"
+    },
+    {
+      "symbol": "AVGOc",
+      "address": "0xB200000000000000000000Fc737aeA6196aB5a4c"
+    },
+    {
+      "symbol": "AXONc",
+      "address": "0xb2000000000000000000004cc3E96cEb78541d33"
+    },
+    {
+      "symbol": "BEc",
+      "address": "0xb20000000000000000000016f9dfe862feBA122b"
+    },
+    {
+      "symbol": "BOOTc",
+      "address": "0xB2000000000000000000003E5e2892158e25DD7b"
+    },
+    {
+      "symbol": "BRK.Bc",
+      "address": "0xb20000000000000000000024170488e788CBbCb4"
+    },
+    {
+      "symbol": "CAVAc",
+      "address": "0xb2000000000000000000001b6e407239EB31EDCf"
+    },
+    {
+      "symbol": "CEGc",
+      "address": "0xb200000000000000000000Da9874B62B55e791b5"
+    },
+    {
+      "symbol": "CELHc",
+      "address": "0xB2000000000000000000004161B4168d03841511"
+    },
+    {
+      "symbol": "CIENc",
+      "address": "0xB2000000000000000000008258e8647CEa5F4A19"
+    },
+    {
+      "symbol": "CLFc",
+      "address": "0xb200000000000000000000bf75A42183508f2614"
+    },
+    {
+      "symbol": "CLOVc",
+      "address": "0xb20000000000000000000055e63C4c1cDC6b7A36"
+    },
+    {
+      "symbol": "COHRc",
+      "address": "0xB200000000000000000000A8C925F62e6D194715"
+    },
+    {
+      "symbol": "COMPc",
+      "address": "0xB200000000000000000000A1d16a625A68F38811"
+    },
+    {
+      "symbol": "COPc",
+      "address": "0xB200000000000000000000eC622942B76a2d3b21"
+    },
+    {
+      "symbol": "CORZc",
+      "address": "0xB2000000000000000000001aaa9010Cd65f82c5E"
+    },
+    {
+      "symbol": "CRCLc",
+      "address": "0xB20000000000000000000019f6E7C675b73C2e4D"
+    },
+    {
+      "symbol": "CRWVc",
+      "address": "0xB200000000000000000000F111184A74720787E6"
+    },
+    {
+      "symbol": "DDOGc",
+      "address": "0xb2000000000000000000002C99976e240eD773E6"
+    },
+    {
+      "symbol": "DELLc",
+      "address": "0xb20000000000000000000050fE6d1Ef35B02E8fD"
+    },
+    {
+      "symbol": "DNUTc",
+      "address": "0xB2000000000000000000005c41b0018612629072"
+    },
+    {
+      "symbol": "EATc",
+      "address": "0xB200000000000000000000808E9CCA9ED8e4Da61"
+    },
+    {
+      "symbol": "EMRc",
+      "address": "0xB200000000000000000000FCD9C2A4Ee4A2B5481"
+    },
+    {
+      "symbol": "ENPHc",
+      "address": "0xB2000000000000000000007a90b2D9Ed101035A8"
+    },
+    {
+      "symbol": "Fc",
+      "address": "0xB200000000000000000000CE4f8fC7ba5cA0359b"
+    },
+    {
+      "symbol": "FIGc",
+      "address": "0xb2000000000000000000003Fa80315bFd87eFed8"
+    },
+    {
+      "symbol": "FIGRc",
+      "address": "0xb2000000000000000000005A41bef59807119850"
+    },
+    {
+      "symbol": "FIZZc",
+      "address": "0xB200000000000000000000ee6fD7De967ea1A0DC"
+    },
+    {
+      "symbol": "FLNCc",
+      "address": "0xB200000000000000000000695b10DD3E1B0EA070"
+    },
+    {
+      "symbol": "FLYc",
+      "address": "0xB2000000000000000000004fc7a0C25178A0D633"
+    },
+    {
+      "symbol": "FUNc",
+      "address": "0xb2000000000000000000000199aE48796c61909e"
+    },
+    {
+      "symbol": "GLWc",
+      "address": "0xB2000000000000000000008C06c1B3E7590ac982"
+    },
+    {
+      "symbol": "GLXYc",
+      "address": "0xB2000000000000000000006de7888c3FffD803ac"
+    },
+    {
+      "symbol": "GMEc",
+      "address": "0xb2000000000000000000007790ed6E48e06eD935"
+    },
+    {
+      "symbol": "GOOGLc",
+      "address": "0xb2000000000000000000002D0BA3164cc74f58B7"
+    },
+    {
+      "symbol": "HIMSc",
+      "address": "0xB20000000000000000000043a599976181Bcf336"
+    },
+    {
+      "symbol": "HOGc",
+      "address": "0xB2000000000000000000001FaA7Fa5eF4184eDE5"
+    },
+    {
+      "symbol": "HOODc",
+      "address": "0xb2000000000000000000006F944897540579D3f2"
+    },
+    {
+      "symbol": "HPEc",
+      "address": "0xB200000000000000000000d8aEccF70906AB125d"
+    },
+    {
+      "symbol": "HYMCc",
+      "address": "0xb200000000000000000000fbC17101E786511A5E"
+    },
+    {
+      "symbol": "IBRXc",
+      "address": "0xB20000000000000000000077D13D6c79B6C11c5A"
+    },
+    {
+      "symbol": "INFQc",
+      "address": "0xb200000000000000000000b387255897C96fA9B1"
+    },
+    {
+      "symbol": "INTCc",
+      "address": "0xB2000000000000000000004AFF16039bA04bdFBc"
+    },
+    {
+      "symbol": "IQQc",
+      "address": "0xB20000000000000000000054E32549296d805CB2"
+    },
+    {
+      "symbol": "ITc",
+      "address": "0xB20000000000000000000042CBbae483635C3774"
+    },
+    {
+      "symbol": "IVVc",
+      "address": "0xb200000000000000000000EdD89A22DAA6Fc7810"
+    },
+    {
+      "symbol": "KLACc",
+      "address": "0xB200000000000000000000DBa9e310296C1066C0"
+    },
+    {
+      "symbol": "KOc",
+      "address": "0xb200000000000000000000ffef181DB6dC5ed6A3"
+    },
+    {
+      "symbol": "KODKc",
+      "address": "0xb200000000000000000000a63E35E673e3776B88"
+    },
+    {
+      "symbol": "KRMNc",
+      "address": "0xB200000000000000000000A70e43DfF7aCC203B0"
+    },
+    {
+      "symbol": "LITEc",
+      "address": "0xB200000000000000000000eDA6C2c6F11E0F838f"
+    },
+    {
+      "symbol": "LLYc",
+      "address": "0xB200000000000000000000f1a0F91e34892E4718"
+    },
+    {
+      "symbol": "LUNRc",
+      "address": "0xB200000000000000000000674E1325DBdF06B309"
+    },
+    {
+      "symbol": "MCDc",
+      "address": "0xb200000000000000000000d2f4cf2f7DEBB244BB"
+    },
+    {
+      "symbol": "MDBc",
+      "address": "0xB20000000000000000000086ffFb23cBfbb1F1D8"
+    },
+    {
+      "symbol": "METAc",
+      "address": "0xb2000000000000000000008bC8786B856E61707C"
+    },
+    {
+      "symbol": "MRNAc",
+      "address": "0xB200000000000000000000e215e9B76ecBA02468"
+    },
+    {
+      "symbol": "MRVLc",
+      "address": "0xB200000000000000000000eC3c4c7395Cc609813"
+    },
+    {
+      "symbol": "MSFTc",
+      "address": "0xB200000000000000000000Ab99cFa739E253872B"
+    },
+    {
+      "symbol": "MSTRc",
+      "address": "0xb2000000000000000000004884b426556b92883d"
+    },
+    {
+      "symbol": "MUc",
+      "address": "0xb200000000000000000000Fd2f87532B90095211"
+    },
+    {
+      "symbol": "NFLXc",
+      "address": "0xb20000000000000000000058B8c947e44011dFE6"
+    },
+    {
+      "symbol": "NOWc",
+      "address": "0xB20000000000000000000082Cd2C7801305808Df"
+    },
+    {
+      "symbol": "NTLAc",
+      "address": "0xB20000000000000000000054a4a3659B55272125"
+    },
+    {
+      "symbol": "NVDAc",
+      "address": "0xb20000000000000000000078ee7ce2fE4908108C"
+    },
+    {
+      "symbol": "NVTSc",
+      "address": "0xb2000000000000000000002a0EC8F8861cE98983"
+    },
+    {
+      "symbol": "OKLOc",
+      "address": "0xB2000000000000000000009188EDFd2FCc8cc81e"
+    },
+    {
+      "symbol": "OKTAc",
+      "address": "0xb2000000000000000000002570652530A5E0F771"
+    },
+    {
+      "symbol": "ORCLc",
+      "address": "0xb200000000000000000000347AFbA223D7B6b63C"
+    },
+    {
+      "symbol": "OUSTc",
+      "address": "0xB200000000000000000000314B9f5F580168766a"
+    },
+    {
+      "symbol": "PATHc",
+      "address": "0xB2000000000000000000006D02167C4864e72bD2"
+    },
+    {
+      "symbol": "PLc",
+      "address": "0xB200000000000000000000cB6B2f4e33f0471556"
+    },
+    {
+      "symbol": "PLNTc",
+      "address": "0xb20000000000000000000011b20aebe0Bd567F1c"
+    },
+    {
+      "symbol": "PLTRc",
+      "address": "0xb2000000000000000000007d16372840dF4dAbbe"
+    },
+    {
+      "symbol": "PLUGc",
+      "address": "0xB200000000000000000000C6dbAe193C95C4E056"
+    },
+    {
+      "symbol": "PUMPc",
+      "address": "0xB200000000000000000000E1b0b17fD671771813"
+    },
+    {
+      "symbol": "PURRc",
+      "address": "0xB20000000000000000000065ca0F772a5502E976"
+    },
+    {
+      "symbol": "PZZAc",
+      "address": "0xb20000000000000000000068987dacde1dB79Cd4"
+    },
+    {
+      "symbol": "QBTSc",
+      "address": "0xb2000000000000000000000d46361d597f543d06"
+    },
+    {
+      "symbol": "QNTc",
+      "address": "0xb2000000000000000000003963C3bEAA3eba9bfc"
+    },
+    {
+      "symbol": "QSc",
+      "address": "0xb200000000000000000000bD938fa95e3E20c5A1"
+    },
+    {
+      "symbol": "QXOc",
+      "address": "0xB2000000000000000000000Cd31253817b36f88a"
+    },
+    {
+      "symbol": "RDWc",
+      "address": "0xB200000000000000000000cd7dFaef0423F1f103"
+    },
+    {
+      "symbol": "REGNc",
+      "address": "0xb2000000000000000000006377b3C06A3e3e9ae5"
+    },
+    {
+      "symbol": "RGTIc",
+      "address": "0xb200000000000000000000C22fFF2785Bb27b39A"
+    },
+    {
+      "symbol": "ROKc",
+      "address": "0xb200000000000000000000252C42b75F49DacF59"
+    },
+    {
+      "symbol": "RTXc",
+      "address": "0xB200000000000000000000e6Eb8A05D09d73DAD5"
+    },
+    {
+      "symbol": "RUMc",
+      "address": "0xb2000000000000000000000F28146Eb28ea2835B"
+    },
+    {
+      "symbol": "RUNc",
+      "address": "0xb200000000000000000000b1b9200405Fb52A8cF"
+    },
+    {
+      "symbol": "RXRXc",
+      "address": "0xb200000000000000000000501Ef81F911eB57656"
+    },
+    {
+      "symbol": "SBETc",
+      "address": "0xb200000000000000000000559eC0BEdaacf436eA"
+    },
+    {
+      "symbol": "SBUXc",
+      "address": "0xb200000000000000000000C3dE197eAC6faA1e64"
+    },
+    {
+      "symbol": "SGc",
+      "address": "0xB200000000000000000000b57f99Acec3A7490D0"
+    },
+    {
+      "symbol": "SMCIc",
+      "address": "0xB20000000000000000000065F11d53A1e442bB84"
+    },
+    {
+      "symbol": "SMPLc",
+      "address": "0xB2000000000000000000001409f816682b7772b7"
+    },
+    {
+      "symbol": "SMRc",
+      "address": "0xb200000000000000000000978546Fe604b8dcbC6"
+    },
+    {
+      "symbol": "SNAPc",
+      "address": "0xb2000000000000000000003F265aB1f74Dd89AC0"
+    },
+    {
+      "symbol": "SNDKc",
+      "address": "0xb200000000000000000000397293Cb8cda9a10c5"
+    },
+    {
+      "symbol": "SNOWc",
+      "address": "0xB2000000000000000000004AcDC9A922FCfBCc7f"
+    },
+    {
+      "symbol": "SOXXc",
+      "address": "0xb200000000000000000000eFd976D1442314Ec82"
+    },
+    {
+      "symbol": "SPCXc",
+      "address": "0xb2000000000000000000007b9fcbd005511aCBd5"
+    },
+    {
+      "symbol": "SRPTc",
+      "address": "0xB200000000000000000000964b7F3f335d7e70B5"
+    },
+    {
+      "symbol": "STZc",
+      "address": "0xB2000000000000000000001AC12227a8aE0Ef3Ac"
+    },
+    {
+      "symbol": "SWBIc",
+      "address": "0xb2000000000000000000003FE90a64263B7F9E74"
+    },
+    {
+      "symbol": "TEAMc",
+      "address": "0xB2000000000000000000004217B9b4f6f6aCb7B8"
+    },
+    {
+      "symbol": "TEMc",
+      "address": "0xb200000000000000000000d033253ABB1104107b"
+    },
+    {
+      "symbol": "TERc",
+      "address": "0xB2000000000000000000006BC65AF32d24870A2d"
+    },
+    {
+      "symbol": "TGTc",
+      "address": "0xb200000000000000000000c715439d0CC5A8c67d"
+    },
+    {
+      "symbol": "TSLAc",
+      "address": "0xb2000000000000000000001e800a7f5189430cD0"
+    },
+    {
+      "symbol": "TTDc",
+      "address": "0xB2000000000000000000008baF7bb82e4C37743f"
+    },
+    {
+      "symbol": "TTWOc",
+      "address": "0xB200000000000000000000f720C26062Bc3067Da"
+    },
+    {
+      "symbol": "UAAc",
+      "address": "0xb200000000000000000000879A74C76C73a27d71"
+    },
+    {
+      "symbol": "UBERc",
+      "address": "0xb200000000000000000000cAE20cb1446462e24c"
+    },
+    {
+      "symbol": "UPSTc",
+      "address": "0xB2000000000000000000007A8a3Ab2d3b319036D"
+    },
+    {
+      "symbol": "VKTXc",
+      "address": "0xb200000000000000000000979eF4Dd6A001b58b1"
+    },
+    {
+      "symbol": "VOYGc",
+      "address": "0xb2000000000000000000004F13a2441D3C82eE54"
+    },
+    {
+      "symbol": "Wc",
+      "address": "0xb20000000000000000000089BC72C3E637a02AdB"
+    },
+    {
+      "symbol": "WDCc",
+      "address": "0xb2000000000000000000008fde21a1F5c69FeC0b"
+    },
+    {
+      "symbol": "WOLFc",
+      "address": "0xB2000000000000000000008Df9Bc22Db1d7dA2a5"
+    },
+    {
+      "symbol": "WOOFc",
+      "address": "0xB200000000000000000000b5e07d13B2D68D60Dd"
+    },
+    {
+      "symbol": "YETIc",
+      "address": "0xb200000000000000000000613C15F118DF2b189B"
+    },
+    {
+      "symbol": "ZSc",
+      "address": "0xB20000000000000000000076A288B15B61Ec78F6"
+    }
+  ]
+}

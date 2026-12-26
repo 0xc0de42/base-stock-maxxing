@@ -119,9 +119,17 @@ try {
     const picker = page.locator("#launch-assets");
     await expect(picker.getByRole("group", { name: "Basket" }).getByRole("button")).toHaveText([/Stocks/, /Selected/]);
     const rows = picker.locator("tbody [data-row-key]");
-    await expect(rows).toHaveCount(14, { timeout: 60000 });
+    await expect(rows.first()).toBeVisible({ timeout: 60000 });
     await expect(picker.getByText("1 / 10")).toBeVisible();
-    for (const symbol of ["NVDAc", "AAPLc"]) await rows.getByText(symbol, { exact: true }).first().click();
+    // The list only renders the rows in view, so find each stock by search.
+    const toggleStock = async (symbol: string) => {
+      const search = picker.getByRole("searchbox").or(picker.getByRole("textbox")).first();
+      await search.fill(symbol);
+      await rows.getByText(symbol, { exact: true }).first().click();
+      await search.fill("");
+    };
+    await toggleStock("NVDAc");
+    await toggleStock("AAPLc");
     await expect(picker.getByText("3 / 10")).toBeVisible();
     await expect(page.locator("[data-fusion-pinned]")).toContainText("ROBOT");
     await expect(page.locator("[data-fusion-pinned]")).toContainText("10%");
@@ -138,7 +146,7 @@ try {
     await expect(page.locator("#launch-quote select")).toHaveValue(stocks.find(s => s.symbol === "NVDAc")!.address.toLowerCase());
     results.push(`${viewport.tag}: basket offers Stocks/Selected, pins ROBOT at 10%, suggests NVDAc, single candidate is read-only`);
     // Removing the chosen quote with several candidates left requires a new choice.
-    await rows.getByText("TSLAc", { exact: true }).first().click();
+    await toggleStock("TSLAc");
     await page.getByRole("slider", { name: "NVDAc", exact: true }).press("Home");
     await page.getByRole("slider", { name: "TSLAc", exact: true }).press("End");
     await page.locator("#launch-weights").getByRole("button", { name: "Remove asset: NVDAc" }).click();
@@ -152,7 +160,7 @@ try {
     await expect(page.getByText("TSLAc cannot be transferred to the portfolio vault from this region.")).toBeVisible();
     await expect(next).toBeDisabled();
     await shot("22-basket-unavailable");
-    await rows.getByText("TSLAc", { exact: true }).first().click();
+    await toggleStock("TSLAc");
     await setScenario(page, { unavailable: [] });
     await page.getByRole("button", { name: /^Spread/ }).click();
     await expect(next).toBeEnabled();
@@ -278,7 +286,9 @@ try {
       await p.locator("#combined-launch-image").setInputFiles({ name: "robot.png", mimeType: "image/png", buffer: png });
       await forward.click();
       const list = p.locator("#launch-assets tbody [data-row-key]");
-      await expect(list).toHaveCount(14, { timeout: 60000 });
+      await expect(list.first()).toBeVisible({ timeout: 60000 });
+      const search = p.locator("#launch-assets");
+      await search.getByRole("searchbox").or(search.getByRole("textbox")).first().fill("NVDAc");
       await list.getByText("NVDAc", { exact: true }).first().click();
       await p.getByRole("button", { name: /^Spread/ }).click();
       await expect(p.locator("#launch-quote")).toContainText("NVDAc quotes the ROBOT market");

@@ -24,6 +24,7 @@ import { unavailableSource } from "./sourceHealth";
 import { withinDeadline } from "../deadline";
 import { BASE_CHAIN_ID } from "../config/constants";
 import type { Logger } from "../config/logger";
+import type { StockRoutes } from "./stockRoutes";
 export interface AssetCollection {
   requiresRouteProbe?: boolean;
   approvedClankerAddresses?: string[];
@@ -46,6 +47,7 @@ interface CollectionDeployment {
   validateFusion?: (collection: FusionCollection, requireHead?: boolean) => Promise<boolean>;
   requiresRouteProbe?: boolean;
   approvedClanker?: (address?: string) => Promise<AssetRow[]>;
+  stockRoutes?: StockRoutes;
 }
 export interface RegistryRequest {
   requireHead?: boolean;
@@ -103,6 +105,20 @@ const unavailable = (source: AssetSource, invalid = false): Slice => ({
   rows: [],
   health: unavailableSource(source, invalid ? "invalid-data" : "upstream-failure"),
 });
+
+/** Only the deployed executor rules a stock out. If it can't be read, the check before launch still decides. */
+function withStockRoute(row: AssetRow, routes: Awaited<ReturnType<StockRoutes>>): AssetRow {
+  if (
+    row.classification !== "stock-token" ||
+    routes.kind === "none" ||
+    routes.value.has(row.identity.address.toLowerCase())
+  )
+    return row;
+  return {
+    ...row,
+    capabilities: { status: "unavailable", deploymentId: row.capabilities.deploymentId, reason: "route-unavailable" },
+  };
+}
 
 /** Cache and coalesce each independent source. A blocked external feed never owns
  * the registry's refresh deadline or prevents a Fusion-only response. */
@@ -330,6 +346,17 @@ export function createAssetCollection(
     )
       return err({ code: "INVALID_QUERY" });
     const keys = addresses?.map((a) => a.toLowerCase());
+    const stockRoutes: ReturnType<StockRoutes> =
+      selected.includes("stocks") && deployment.stockRoutes
+        ? withinDeadline(
+            deployment.stockRoutes().catch((error: unknown) => {
+              logger.error("catalog.stocks.failed", { error });
+              return none();
+            }),
+            AbortSignal.timeout(budgets.deadlineMs),
+            none(),
+          )
+        : Promise.resolve(none());
     const parts: Slice[] = await Promise.all(
       selected.map(async (source) => {
         if (!keys || source === "fusion" || source === "stocks") return sourceRead(deployment, source, registry);
@@ -362,6 +389,7 @@ export function createAssetCollection(
     const rows = parts
       .flatMap((part) => part.rows)
       .filter((row) => !keys || keys.includes(row.identity.address.toLowerCase()));
+    const routes = await stockRoutes;
     const normalized = mergeAssets(
       rows.map((row) =>
         qualifyFreshness(
@@ -370,7 +398,7 @@ export function createAssetCollection(
           deployment.fusionFreshnessMs,
         ),
       ),
-    );
+    ).map((row) => withStockRoute(row, routes));
     const execution = deployment.execution;
     if (
       normalized.some((row) => !assetRowSchema.safeParse(row).success || !isDeepStrictEqual(row.execution, execution))

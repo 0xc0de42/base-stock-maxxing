@@ -416,13 +416,13 @@ export function staleNotice(ui: CellUi, rows: readonly AssetRow[], nowMs: number
 
 /** Display source for a schema-validated image: https, relative demo images or inline raster data.
  * Plain http is not loaded on the secure page. */
-const cStockIcons = new Set(bundledIcons);
+const cStockIcons = new Map(Object.entries(bundledIcons));
 export function rowImage(row: AssetRow): Option<string> {
   if (row.metadata.image.kind === "none") return none();
   const src = row.metadata.image.value;
   if (row.classification === "stock-token" && row.provenance.includes("stocks")) {
-    const hash = /^https:\/\/metadata\.coinbase\.com\/equity_icons\/([a-f0-9]{64})\.png$/.exec(src)?.[1];
-    if (hash && cStockIcons.has(hash)) return some(`/cstocks/${hash}.png`);
+    const hash = cStockIcons.get(row.identity.address.toLowerCase());
+    if (hash) return some(`/cstocks/${hash}.png`);
   }
   return src.startsWith("https://") || src.startsWith("/demo-images/") || src.startsWith("data:image/")
     ? some(src)
@@ -445,6 +445,13 @@ export function blockedText(ui: CellUi, row: AssetRow): Option<string> {
   }
 }
 
+/** Why a listed stock can't be picked: the deployed executor doesn't trade it. Other rows are left to review. */
+export function stockBlockedText(ui: CellUi, row: AssetRow): Option<string> {
+  return row.classification === "stock-token" && row.capabilities.status === "unavailable"
+    ? some(capabilityText(ui, row))
+    : none();
+}
+
 /** Deployment-scoped capability. Even a verified capability is rechecked during transaction review. */
 function capabilityText(ui: CellUi, row: AssetRow): string {
   const capability = row.capabilities;
@@ -463,7 +470,11 @@ function capabilityText(ui: CellUi, row: AssetRow): string {
     case "unverified":
       return ui.t("table.cap.unverified");
     case "unavailable":
-      return ui.t(`table.cap.${capability.reason}`);
+      return ui.t(
+        row.classification === "stock-token" && capability.reason === "route-unavailable"
+          ? "table.cap.stock-route-unavailable"
+          : `table.cap.${capability.reason}`,
+      );
     default:
       return assertNever(capability);
   }

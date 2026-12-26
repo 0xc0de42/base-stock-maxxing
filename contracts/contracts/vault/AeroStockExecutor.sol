@@ -38,6 +38,7 @@ contract AeroStockExecutor is IStockExecutor, ReentrancyGuardTransient {
 
     address public constant BASE_FACTORY = 0x9CB220581b91b0C83223012FE69688b92aD07a76;
     address public constant BASE_USDC = 0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913;
+    uint256 private constant MAX_STOCKS = 64;
     uint160 private constant MIN_PRICE = 4295128740;
     uint160 private constant MAX_PRICE = 1461446703485210103287273052203988822378723970341;
     IAeroCLFactory public immutable aeroFactory;
@@ -52,7 +53,7 @@ contract AeroStockExecutor is IStockExecutor, ReentrancyGuardTransient {
 
     constructor(address factory_, address usdc, address[] memory stocks, address[] memory pools) {
         if (factory_.code.length == 0 || usdc.code.length == 0 || stocks.length == 0
-            || stocks.length > 14 || stocks.length != pools.length) revert InvalidPool();
+            || stocks.length > MAX_STOCKS|| stocks.length != pools.length) revert InvalidPool();
         if (block.chainid != 31337 && (block.chainid != 8453 || factory_ != BASE_FACTORY || usdc != BASE_USDC))
             revert InvalidPool();
         if (IERC20Metadata(usdc).decimals() != 6) revert InvalidPool();

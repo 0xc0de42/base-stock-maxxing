@@ -19,6 +19,8 @@ not imply affiliation with or endorsement by those projects.
 The [Coinbase Tokenized Stocks API](https://docs.base.org/sdks/tokenized-stocks/api-reference/list-tokenized-stocks)
 supplies the stock directory. Each PNG in `frontend/public/cstocks/` is an
 unchanged copy of an issuer-provided icon for identification in the picker.
-The filename is its SHA-256 digest. The original URL appears in the matching
-entry of `backend/src/catalog/cstocks.json`. Company names, logos and
+The filename is its SHA-256 digest. `frontend/config/cstock-icons.json` maps each
+contract to its file, and the original URL appears in the matching entry of
+`backend/src/catalog/cstocks.json`. The list of stocks comes from
+[Base](https://www.base.org/markets/stocks). Company names, logos and
 trademarks belong to their respective owners.

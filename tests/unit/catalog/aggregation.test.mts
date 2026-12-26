@@ -655,6 +655,22 @@ test("the vault checks the compiled preview, policy, factory, launch cap and bot
   await assert.rejects(verifyVaultWiring(provider, manifest, manifest.deploymentBlock - 1), VaultWiringError);
 });
 
+test("V5 still accepts the preview deployed with 14 stocks, which differs only in its embedded source hashes", async () => {
+  const { provider, state, manifest, head } = vaultFixture();
+  const hashes = /(?<=a2646970667358221220)[0-9a-f]{64}/g;
+  const earlier = [
+    "c4eb364614e1e0a88e79b74b7b70f720c540a3edba14cc63028c281e26934118",
+    "38d491c5c55e7faa912ce4f57706a41ad38e0cf0521e9d65bc337c69c56d1917",
+  ];
+  const current = state.code;
+  assert.equal(current.match(hashes)?.length, earlier.length);
+  state.code = current.replace(hashes, () => earlier.shift() ?? "");
+  assert.notEqual(state.code, current);
+  await verifyVaultWiring(provider, manifest, head);
+  state.code = current.replace(hashes, "0".repeat(64));
+  await assert.rejects(verifyVaultWiring(provider, manifest, head), VaultWiringError);
+});
+
 test("a vault deployment names its preview exactly when it uses the indexed route policy", () => {
   const { manifest } = vaultFixture();
   assert.throws(() => parseIndexDeployment({ ...manifest, preview: undefined }), /Missing deployment address/);

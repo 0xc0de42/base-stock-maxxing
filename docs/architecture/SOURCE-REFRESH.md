@@ -21,7 +21,7 @@ resolver reports `DEPLOYMENT_CONFLICT`. A malformed copy also blocks loading.
 | Valuation | First nonempty registry starts a background pass. Regular passes start at most once per sixty seconds by default. New registrations can trigger an earlier pass. |
 | Valuation override | `FUSION_VALUATION_INTERVAL_MS`, integer milliseconds from 15,000 through 120,000; invalid configuration is rejected |
 | Clanker feed | Thirty-second cache with a five-second retry on failure |
-| Stocks | Thirty-second cache of 14 Aero pool observations and Base supplies. The [issuer snapshot](CATALOG-SERVER.md#coinbase-cstocks) changes only on manual import and backend rebuild. |
+| Stocks | Thirty-second cache of 41 Aero pool observations and 136 Base supplies. The [issuer snapshot](CATALOG-SERVER.md#coinbase-cstocks) changes only on manual import and backend rebuild. |
 | Fusion observation freshness | Original observation time plus configured interval and twenty-second refresh allowance (eighty seconds by default); older canonical marks are explicitly stale |
 | Retained valuation/provider fallback | At most five minutes; failure and reuse never renew an observation timestamp |
 
@@ -103,7 +103,7 @@ journals when [changing the local runtime](CLANKER-VAULT-DEMO.md#repeatable-inde
 The [indexed load path](CLANKER-INDEX.md#indexed-load-requests) pages verified
 launches independently of the provider feed. External feed enumeration is
 bounded to sixteen pages, with twenty rows per paged
-provider response and 14 curated Stocks rows. Cooperative scanning stops after
+provider response and 136 listed Stocks rows. Cooperative scanning stops after
 twenty seconds and waiting after thirty-five seconds. Exact Clanker address
 lookups use at most ten address searches and one page per address, bounded to twelve
 seconds. Native metrics use four workers and an eight-second scheduling budget;

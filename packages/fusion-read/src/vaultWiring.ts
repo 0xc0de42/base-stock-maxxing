@@ -6,7 +6,12 @@ import { sameAddress } from "./readAddress";
 const launchCap = 5_000_000n;
 // keccak256(deployedBytecode) of the local preview contracts, solc 0.8.39, Cancun, via IR, 200 runs.
 // A preview keeps its bindings in storage, so its runtime is identical across factories.
-const previewRuntimeHash = "0x67aa5e94061f37077d5390a8a0d45c8ff9f67e554b9a6a03ca58baa625eae1e3";
+// The expanded pool library changes the embedded Solidity source metadata.
+// Existing deployments retain the preview built with the original 14-stock library.
+const previewRuntimeHashes = new Set([
+  "0x67aa5e94061f37077d5390a8a0d45c8ff9f67e554b9a6a03ca58baa625eae1e3",
+  "0x67e687985f76cfa1af14513e2cc72a3d9d3c1dbc0737c5cfe79cd816e2a9e0dd",
+]);
 const factoryAbi = [...INDEX_FACTORY_ABI, "function MAX_LAUNCH_USDC() view returns(uint256)"];
 const policyAbi = [
   "function settlementToken() view returns(address)",
@@ -51,7 +56,7 @@ export async function verifyVaultWiring(provider: AbstractProvider, manifest: In
       !sameAddress(quote, settlementToken) || !sameAddress(marketQuote, settlementToken) ||
       policy !== BigInt(manifest.routePolicyVersion) || !nonzeroAddress(verifier))
     throw new VaultWiringError("Vault factory or route policy mismatch.");
-  if (!isHexString(code, true) || keccak256(code) !== previewRuntimeHash ||
+  if (!isHexString(code, true) || !previewRuntimeHashes.has(keccak256(code)) ||
       !sameAddress(target, contracts.factory) || !nonzeroAddress(funder))
     throw new VaultWiringError("Vault preview binding mismatch.");
 
