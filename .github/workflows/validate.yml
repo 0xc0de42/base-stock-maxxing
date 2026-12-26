@@ -492,9 +492,7 @@ jobs:
             contracts/package-lock.json
       - name: Install locked test dependencies
         run: npm run setup
-      - name: Install the acceptance browser
-        run: npx --no-install playwright install --with-deps chromium
-      - name: Run the USDT router test and V6 acceptance on disposable Base forks
+      - name: Run the USDT router test and vault smoke test on disposable Base forks
         env:
           BASE_FORK_UPSTREAM_RPC_URL: ${{ secrets.BASE_FORK_UPSTREAM_RPC_URL }}
         run: node --import ./scripts/register.mjs scripts/ci/base-fork.mts
@@ -504,8 +502,8 @@ jobs:
           [[ "$GITHUB_RUN_ID" =~ ^[1-9][0-9]*$ && "$GITHUB_RUN_ATTEMPT" =~ ^[1-9][0-9]*$ ]]
           # Last-resort cleanup also runs after cancellation or failed setup.
           # Only exact per-run Compose labels are selected; no archive key is needed.
-          for suffix in usdt v6; do
-            project="fusion-ci-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$suffix"
+          owner="$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          for project in "fusion-ci-$owner-usdt" "fusion-demo-indexed-ci-$owner-smoke"; do
             containers=$(docker container ls --all --quiet --filter "label=com.docker.compose.project=$project")
             if test -n "$containers"; then
               mapfile -t ids <<< "$containers"
