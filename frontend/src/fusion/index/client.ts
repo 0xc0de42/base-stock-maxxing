@@ -31,7 +31,16 @@ import {
   STRATEGY_FACTORY_ABI,
   STRATEGY_VAULT_ABI,
 } from "./abi";
-import type { IndexCreateInput, IndexDeployment, IndexFeeQuote, IndexMarket, IndexQuote, IndexRoute } from "./types";
+import type {
+  IndexCreateInput,
+  IndexDeployment,
+  IndexFeeQuote,
+  IndexMarket,
+  IndexQuote,
+  IndexRoute,
+  StrategyWeights,
+} from "./types";
+import type { IndexedVaultDeployment } from "../../../../packages/fusion-read/src/indexDeployment";
 import {
   readVaultRoute,
   VAULT_EXECUTION_ABI,
@@ -127,6 +136,12 @@ export function normalizePicks(
     return err({ code: "DUPLICATE_ASSET", message: "Choose each basket asset once." });
   return ok(rows.sort((a, b) => (BigInt(a.address) < BigInt(b.address) ? -1 : 1)));
 }
+/** The fees of a launch, before there is a vault to ask. */
+function launchFees(gross: bigint, policy: VaultFeePolicy, weights?: StrategyWeights): IndexFeeQuote {
+  return weights
+    ? strategyFeeQuote(gross, policy.depositRate, weights)
+    : vaultFeeQuote(gross, policy.depositRate, policy.accumulationBps);
+}
 export function quoteFingerprint(quote: Omit<IndexQuote, "fingerprint"> | IndexQuote): string {
   const { fingerprint: _ignored, ...rest } = quote as IndexQuote;
   return hashValue(rest);
@@ -211,6 +226,14 @@ interface Backing {
   supply: bigint;
   config: VaultFeePolicy;
 }
+/** An earlier factory takes no launches. Its preview may be out of date, and the simulation serves only the active
+ * deployment, so its vaults must stay tradable without either proof. */
+export function earlierVaultClient(
+  deployment: Extract<IndexDeployment, { executionVersion: 5 }>,
+  provider: JsonRpcProvider,
+): IndexClient {
+  return new IndexClient({ ...deployment, routePolicyVersion: undefined, preview: undefined }, provider);
+}
 function resizeReverted(error: unknown): undefined {
   if (error instanceof Error && "simulationCode" in error && error.simulationCode === "REVERTED") return undefined;
   throw error;
@@ -224,7 +247,7 @@ function invalidProof(): never {
 export class IndexClient {
   // A recomputed public fingerprint cannot turn an edited quote into a new signing authorization.
   // Reloads recover mined calls via the journal or prepare a fresh review from the draft.
-  private readonly strategyFingerprints = new WeakMap<IndexQuote, string>();
+  private readonly preparedFingerprints = new WeakMap<IndexQuote, string>();
   private readonly tokenReads = new IndexReadCache<TokenMeta>(512);
   private readonly ratioReads = new IndexReadCache<SpotRatio | undefined>(512);
   private readonly wiringReads = new IndexReadCache<void>(4);
@@ -238,6 +261,12 @@ export class IndexClient {
   ) {}
   private get feeEnabled() {
     return this.manifest.executionVersion !== 2;
+  }
+  /** The deployment, when it uses the indexed route policy. Its preview, nesting and ordered trades can be proven, so
+   * its quotes are bound to that proof and checked again before signing. */
+  private get indexed(): IndexedVaultDeployment | undefined {
+    const { manifest } = this;
+    return manifest.executionVersion !== 2 && manifest.routePolicyVersion === 1 ? manifest : undefined;
   }
   private get creationInterface() {
     switch (this.manifest.executionVersion) {
@@ -275,7 +304,7 @@ export class IndexClient {
     await this.unchanged(block);
   }
   private async validateWiring(block: BlockRef): Promise<void> {
-    if (this.manifest.executionVersion === 6) return verifyVaultWiring(this.provider, this.manifest, block.number);
+    if (this.indexed) return verifyVaultWiring(this.provider, this.indexed, block.number);
     const f = new Contract(this.manifest.contracts.factory, INDEX_FACTORY_ABI, this.provider),
       at = { blockTag: block.number };
     const [model, version, implementation, quote, executor] = await Promise.all([
@@ -543,7 +572,7 @@ export class IndexClient {
     let proof: NestedSimulation | undefined;
     // Discover shared pools before requesting even one independent cost.
     const check = async () => {
-      if (proof || this.manifest.executionVersion !== 6) return;
+      if (proof || !this.indexed) return;
       const checked = checkStrategyLiquidity(
         rows,
         positions.flatMap((p) => p.rows),
@@ -635,12 +664,12 @@ export class IndexClient {
       ).kind === "error"
     )
       invalidProof();
-    const settlement = this.manifest.executionVersion === 6 ? { cash, children, ordered } : undefined;
+    const settlement = this.indexed && { cash, children, ordered };
     return { rows, fees, settlement, nestedFees: nestedVaultFees(fees, childTotal, deposit) };
   }
   private quote(value: Omit<IndexQuote, "fingerprint">): IndexQuote {
     const quote = { ...value, fingerprint: quoteFingerprint(value) };
-    if (this.manifest.executionVersion === 6) this.strategyFingerprints.set(quote, quote.fingerprint);
+    if (this.indexed) this.preparedFingerprints.set(quote, quote.fingerprint);
     return quote;
   }
   protected get creationPricing(): "round-trip" | "funded" {
@@ -648,7 +677,8 @@ export class IndexClient {
   }
 
   async prepareCreate(account: Address, input: IndexCreateInput): Promise<IndexQuote> {
-    if (this.manifest.executionVersion === 6) input = structuredClone(input);
+    const { indexed } = this;
+    if (indexed) input = structuredClone(input);
     if (!input.name.trim() || input.name.length > 50 || !input.symbol.trim() || input.symbol.length > 25)
       throw new Error("Enter a name up to 50 characters and symbol up to 25 characters.");
     const metadataURI =
@@ -690,7 +720,7 @@ export class IndexClient {
     await this.validate(block);
     // A reload may change prices and the deadline. Keep the factory salt stable
     // only for the same draft, creator, deployment and requested launch terms.
-    const scope = input.draftId || strategy ? await journalScope(this, account) : undefined;
+    const scope = input.draftId || indexed ? await journalScope(this, account) : undefined;
     const manifestHash = hashValue(this.manifest);
     const intentId =
       scope &&
@@ -705,9 +735,9 @@ export class IndexClient {
         budget,
         slip,
         policy,
-        ...(strategy ? [weights, manifestHash] : []),
+        ...(weights ? [weights] : []),
+        ...(indexed ? [manifestHash] : []),
       ]);
-    const indexed = this.manifest.executionVersion !== 2 && this.manifest.routePolicyVersion === 1;
     const available = policy ? vaultPrincipal(budget, policy.depositRate) : budget;
     // Independent quotes omit shared pool movement. Leave one basis point before checking the exact debit.
     const principalCap = indexed && picks.length > 1 ? (available * (BPS - 1n)) / BPS : available;
@@ -746,11 +776,11 @@ export class IndexClient {
         deadline,
       };
       const call: OrderedCall | undefined =
-        strategy && weights && policy
+        indexed && policy
           ? {
               data: this.creationInterface.encodeFunctionData("createPortfolio", [
                 { ...config, fees: policy },
-                weights,
+                ...(weights ? [weights] : []),
               ]),
               action: {
                 kind: "create",
@@ -764,7 +794,7 @@ export class IndexClient {
                 salt,
                 assets: config.assets,
                 amounts: config.amounts.map(String),
-                weights: [...weights],
+                ...(weights && { weights: [...weights] }),
                 fees: {
                   depositRate: Number(policy.depositRate),
                   withdrawalRate: Number(policy.withdrawalRate),
@@ -807,7 +837,7 @@ export class IndexClient {
       }
       if (policy && indexed && !funded) {
         const result = await previewBasket(this.provider, {
-          address: this.manifest.preview,
+          address: indexed.preview,
           factory: this.manifest.contracts.factory,
           creation: data,
           blockNumber: block.number,
@@ -826,11 +856,7 @@ export class IndexClient {
         estimated = result.value.principal;
         gross = result.value.spent;
       }
-      const fees = !policy
-        ? undefined
-        : weights
-          ? strategyFeeQuote(gross, policy.depositRate, weights)
-          : vaultFeeQuote(gross, policy.depositRate, policy.accumulationBps);
+      const fees = policy && launchFees(gross, policy, weights);
       const predictedVault = asAddress(
         await new Contract(this.manifest.contracts.factory, INDEX_FACTORY_ABI, this.provider).predictVault(
           account,
@@ -859,7 +885,7 @@ export class IndexClient {
       await this.unchanged(block);
       return this.quote({
         kind: "create",
-        ...(strategy && { settlement: { cash: 0n, children, ordered }, slippageBps: slip }),
+        ...(indexed && { settlement: { cash: 0n, children, ordered }, slippageBps: slip }),
         intentId,
         binding: {
           account,
@@ -974,7 +1000,7 @@ export class IndexClient {
       block,
       deadline,
     };
-    if (this.manifest.executionVersion !== 6) return binding;
+    if (!this.indexed) return binding;
     const scope = await journalScope(this, account);
     await this.unchanged(block);
     return { ...binding, scope, manifestHash: hashValue(this.manifest) };
@@ -1203,11 +1229,8 @@ export class IndexClient {
       (await signer.provider.getNetwork()).chainId !== BigInt(q.binding.chainId)
     )
       throw new Error("Wallet changed. Prepare the quote again.");
-    if (
-      this.manifest.executionVersion === 6 &&
-      (!q.binding.manifestHash || q.binding.scope !== (await journalScope(this, q.binding.account)))
-    )
-      throw new Error("Strategy deployment changed. Prepare the quote again.");
+    if (this.indexed && (!q.binding.manifestHash || q.binding.scope !== (await journalScope(this, q.binding.account))))
+      throw new Error("The deployment changed. Prepare the quote again.");
     const block = await this.block();
     if (mode === "sign" && (BigInt(block.timestamp) > q.binding.deadline || block.number - q.binding.block.number > 20))
       throw new Error("Quote expired. Prepare it again.");
@@ -1240,7 +1263,7 @@ export class IndexClient {
       (BigInt(latest.timestamp) > q.binding.deadline || latest.number - q.binding.block.number > 20)
     )
       throw new Error("Quote expired. Prepare it again.");
-    if (this.manifest.executionVersion === 6 && mode === "sign") {
+    if (this.indexed && mode === "sign") {
       const pending = await this.provider.getBlock("pending");
       if (latest.hash !== block.hash || !pending || BigInt(pending.timestamp) >= q.binding.deadline)
         throw new Error("The chain advanced or this review expired. Review again.");
@@ -1267,6 +1290,8 @@ export class IndexClient {
 
   /** Approval can advance the fork. Replay the reviewed calldata without resizing it. */
   private async checkEconomics(q: IndexQuote, block: BlockRef): Promise<void> {
+    const { indexed } = this;
+    if (!indexed) return;
     const original = q.settlement?.ordered?.action;
     const call = original && { action: { ...original, blockHash: block.hash }, data: q.data };
     const compare = (next: IndexQuote["settlement"]) => {
@@ -1281,7 +1306,6 @@ export class IndexClient {
         });
     };
     if (q.kind !== "create") {
-      if (this.manifest.executionVersion !== 6) return;
       const market = await this.market(q.to, undefined, block);
       const { rows, fees, nestedFees, settlement } = await this.quoteBacking(
         market,
@@ -1298,15 +1322,9 @@ export class IndexClient {
       await this.unchanged(block);
       return;
     }
-    if (
-      this.manifest.executionVersion === 2 ||
-      this.manifest.routePolicyVersion !== 1 ||
-      (this.manifest.executionVersion === 5 && block.hash === q.binding.block.hash)
-    )
-      return;
     const [config] = this.creationInterface.decodeFunctionData("createPortfolio", q.data);
     const result = await previewBasket(this.provider, {
-      address: this.manifest.preview,
+      address: indexed.preview,
       factory: q.to,
       creation: q.data,
       blockNumber: block.number,
@@ -1316,43 +1334,43 @@ export class IndexClient {
     });
     if (result.kind === "error") throw new Error(result.error.message);
     const { childTotal, children, ordered } = await this.quoteChildren(q.rows, block, "create", call);
-    if (this.manifest.executionVersion === 6) compare({ cash: 0n, children, ordered });
+    compare({ cash: 0n, children, ordered });
     if (
       result.value.principal !== q.estimatedUsdc ||
       result.value.spent !== q.fees?.gross ||
       childTotal !== (q.nestedFees?.childTotal ?? 0n)
     )
       throw new Error("Quote changed. Prepare it again.");
-    if (this.manifest.executionVersion === 6) {
-      const predicted = await new Contract(q.to, STRATEGY_FACTORY_ABI, this.provider).predictVault(
-        q.binding.account,
-        config.salt,
-        { blockTag: block.number },
-      );
-      if (!q.predictedVault || !sameAddress(predicted, q.predictedVault))
-        throw new Error("The predicted vault changed. Prepare the quote again.");
-      await this.unchanged(block);
-    }
+    const predicted = await new Contract(q.to, INDEX_FACTORY_ABI, this.provider).predictVault(
+      q.binding.account,
+      config.salt,
+      { blockTag: block.number },
+    );
+    if (!q.predictedVault || !sameAddress(predicted, q.predictedVault))
+      throw new Error("The predicted vault changed. Prepare the quote again.");
+    await this.unchanged(block);
   }
   private verifyCall(q: IndexQuote): void {
     const deadline = q.binding.deadline;
     const strategy = this.manifest.executionVersion === 6;
-    if (strategy !== !!q.fees?.strategy || (strategy && q.kind === "redeemInKind"))
+    if (strategy !== !!q.fees?.strategy || (this.indexed && q.kind === "redeemInKind"))
       throw new Error("Fee review does not match the selected deployment.");
     if (q.kind === "create") {
       const args = this.creationInterface.decodeFunctionData("createPortfolio", q.data);
       const [config] = args;
-      if (strategy) {
-        const review = strategyReview(q);
+      if (this.indexed) {
+        const weights = strategy ? strategyReview(q).weights : undefined;
         if (
           !q.intentId ||
-          config.fees.accumulationBps !== BigInt(review.weights[0]) ||
-          strategyFactoryInterface.encodeFunctionData("createPortfolio", [config, review.weights]) !== q.data ||
-          review.feesHash !== hashValue(strategyFeeQuote(review.gross, config.fees.depositRate, review.weights)) ||
+          !q.fees ||
+          (weights && config.fees.accumulationBps !== BigInt(weights[0])) ||
+          this.creationInterface.encodeFunctionData("createPortfolio", weights ? [config, weights] : [config]) !==
+            q.data ||
+          hashValue(q.fees) !== hashValue(launchFees(q.fees.gross, config.fees, weights)) ||
           q.shares !== q.estimatedUsdc * 10n ** 12n ||
           config.amounts.length !== q.rows.length
         )
-          throw new Error("Strategy configuration differs from the reviewed creation.");
+          throw new Error("The launch configuration differs from the reviewed creation.");
       }
       if (
         !q.predictedVault ||
@@ -1377,7 +1395,7 @@ export class IndexClient {
     const method = q.kind === "deposit" ? "depositQuote" : q.kind === "redeem" ? "redeemQuote" : "redeemInKind";
     const args = vaultInterface.decodeFunctionData(method, q.data);
     if (
-      (strategy && vaultInterface.encodeFunctionData(method, args) !== q.data) ||
+      (this.indexed && vaultInterface.encodeFunctionData(method, args) !== q.data) ||
       q.shares <= 0n ||
       args[0] !== q.shares ||
       args.at(-1) !== deadline ||
@@ -1409,14 +1427,15 @@ export class IndexClient {
     observe: (p: QuickBuyProgress) => void,
   ) {
     const strategy = this.manifest.executionVersion === 6;
-    const preparedFingerprint = this.strategyFingerprints.get(q);
-    if (strategy) q = structuredClone(q);
+    const { indexed } = this;
+    const preparedFingerprint = this.preparedFingerprints.get(q);
+    if (indexed) q = structuredClone(q);
     const current = (scope?: string) => {
       if ((scope && q.binding.scope && scope !== q.binding.scope) || !isCurrent(scope))
         throw new Error("Wallet account or network changed. Prepare the quote again.");
     };
     current();
-    if (q.kind === "create" || strategy) {
+    if (q.kind === "create" || indexed) {
       await this.checkQuote(q, signer, "recover");
       this.verifyCall(q);
       current();
@@ -1429,11 +1448,11 @@ export class IndexClient {
     };
     const tx = { from: q.binding.account, to: q.to, data: q.data, value: 0n };
     const prepare = () => {
-      if (strategy && q.fingerprint !== preparedFingerprint) throw new Error("Quote changed. Prepare it again.");
+      if (indexed && q.fingerprint !== preparedFingerprint) throw new Error("Quote changed. Prepare it again.");
       return this.prepareSubmission(q, signer, progress, current, observe);
     };
-    // Recover launches and V6 trades first, even if the allowance was spent or the review expired.
-    const ready = q.kind === "create" || strategy ? undefined : await prepare();
+    // Recover launches and indexed trades first, even if the allowance was spent or the review expired.
+    const ready = q.kind === "create" || indexed ? undefined : await prepare();
     const outcome = await trackedOutcome(
       this,
       {
@@ -1504,7 +1523,7 @@ export class IndexClient {
           async () => {
             const head = await this.checkQuote(q, signer);
             if (
-              ((q.kind === "create" || strategy) && head.hash !== reviewed.hash) ||
+              ((q.kind === "create" || this.indexed) && head.hash !== reviewed.hash) ||
               (await this.checkFunding(q, signer, head))
             )
               throw new Error("Quote changed. Prepare it again.");
@@ -1544,7 +1563,7 @@ export class IndexClient {
     if (
       this.manifest.chainId !== ANVIL_CHAIN_ID ||
       this.manifest.executionVersion !== 6 ||
-      this.strategyFingerprints.get(original) !== original.fingerprint ||
+      this.preparedFingerprints.get(original) !== original.fingerprint ||
       !original.settlement
     )
       throw new Error("Expected an unmodified local strategy quote.");
@@ -1573,7 +1592,7 @@ export class IndexClient {
     current: () => void,
     observe: (p: QuickBuyProgress) => void,
   ) {
-    const strategy = this.manifest.executionVersion === 6;
+    const { indexed } = this;
     const tx = { from: q.binding.account, to: q.to, data: q.data, value: 0n };
     if (q.kind === "redeemInKind") {
       const amounts = await new Contract(q.to, INDEX_VAULT_ABI, this.provider).previewRedeem(q.shares, {
@@ -1590,7 +1609,7 @@ export class IndexClient {
     )
       throw new Error("Index creation simulation returned a different vault.");
     if (
-      strategy &&
+      indexed &&
       q.kind !== "create" &&
       vaultInterface.decodeFunctionResult(q.kind === "deposit" ? "depositQuote" : "redeemQuote", simulation)[0] !==
         q.estimatedUsdc
@@ -1607,7 +1626,7 @@ export class IndexClient {
     observe({ kind: "swap", stage: "writing" });
     const beforeSign = async () => {
       const head = await this.checkQuote(q, signer);
-      if ((q.kind === "create" || strategy) && head.hash !== funded.hash)
+      if ((q.kind === "create" || indexed) && head.hash !== funded.hash)
         throw new Error("Quote changed. Prepare it again.");
       if (!(await this.checkFunding(q, signer, head)))
         throw new Error("Approval did not establish the reviewed allowance.");

@@ -14,7 +14,7 @@ type Version = 5 | 6;
 const previews = { 5: "LocalVaultPreview", 6: "LocalStrategyVaultPreview" };
 const runtimes = new Map<Version, string>();
 // The test-only previews are not in contracts/dist. Compile in memory on clean checkouts.
-function previewCode(version: Version): string {
+export function previewCode(version: Version): string {
   const compiled = runtimes.get(version);
   if (compiled) return compiled;
   const root = new URL("../../../../contracts/", import.meta.url);

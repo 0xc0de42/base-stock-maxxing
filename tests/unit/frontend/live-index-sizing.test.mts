@@ -6,9 +6,10 @@ import { muiHoldings, muiLaunch } from "../../fixtures/frontend/mui.mts";
 import { Interface, ZeroAddress, keccak256, toBeHex, toQuantity, type JsonRpcProvider, type JsonRpcSigner, type Signer, type TransactionReceipt } from "ethers";
 import { SeedClient, seedEvidence, verifySeedReceipt } from "../../../scripts/demo/seed-client.ts";
 import { testDouble } from "../../helpers/test-double.cts";
+import { vaultFixture } from "../catalog/fixtures/vault.mts";
 import { FEE_VAULT_ABI, FEE_VAULT_FACTORY_ABI, STRATEGY_VAULT_ABI, STRATEGY_FACTORY_ABI,
   ALLOCATOR_ABI, INDEX_ERC20_ABI } from "../../../frontend/src/fusion/index/abi.ts";
-import { IndexClient, quoteFingerprint, strategyCreationMatches } from "../../../frontend/src/fusion/index/client.ts";
+import { IndexClient, earlierVaultClient, quoteFingerprint, strategyCreationMatches } from "../../../frontend/src/fusion/index/client.ts";
 import { checkStrategyLiquidity } from "../../../frontend/src/fusion/index/strategyLiquidity.ts";
 import { asAddress, hashValue } from "../../../frontend/src/fusion/live/units.ts";
 import { strategyFeeQuote } from "../../../frontend/src/fusion/index/feePolicy.ts";
@@ -136,7 +137,8 @@ test("two equal leaves are requoted after sizing and only final child fees enter
   client.route = async address => ({ route: { kind: "index", address }, ratio: { numerator: 1n, denominator: 1n } });
   client.market = async address => ({
     address, name: "Leaf", symbol: "L", creator: account, metadataURI: "", supply: 1n, userShares: 0n, closed: false, block,
-    holdings: [{ token: await client.token(first, block), amount: 1n, route: { kind: "aerodrome", pool: first } }],
+    // Each leaf holds a stock with its own pool. Leaves that share a pool need ordered evidence instead.
+    holdings: [{ token: await client.token(first, block), amount: 1n, route: { kind: "aerodrome", pool: address } }],
   });
   const quote = await client.prepareCreate(account, { ...input, picks: [
     { address: first, weight: "50" }, { address: second, weight: "50" },
@@ -171,7 +173,7 @@ test("a reduction cannot erase a leg or skew a coarse token beyond one basis poi
   for (const [units, code] of [[1n, "ZERO_QUANTITY"], [2n, "WEIGHT_DRIFT"]] as const) {
     const { client, calls } = fixture(() => 4_950_498n);
     client.route = async address => ({
-      route: { kind: "aerodrome", pool: first },
+      route: { kind: "aerodrome", pool: address },
       ratio: address === first ? { numerator: units, denominator: 2_425_500n } : { numerator: 1n, denominator: 1n },
     });
     await assert.rejects(client.prepareCreate(account, { ...input, picks: [
@@ -204,9 +206,15 @@ const weights = [4000, 1000, 5000, 0, 0] as const;
 const terms = { depositPercent: "2", withdrawalPercent: "3", accumulationPercent: "40", weights };
 const draft = { ...input, draftId: "review", fees: terms };
 const strategyInput = () => fixture(() => 4_900_000n, false, 6);
+const versions = [5, 6] as const;
+/** The same draft in each version. Only version 6 carries the weights of its allocator. */
+const drafts = { 5: { ...draft, fees: { depositPercent: "2", withdrawalPercent: "3", accumulationPercent: "40" } }, 6: draft };
+const factoryAbis = { 5: creation, 6: v6Factory }, vaultAbis = { 5: child, 6: v6Vault };
 
-test("V6 rejects MUI's repeated bridge before approval, separately from duplicate picks", async () => {
-  const { client, calls } = strategyInput();
+for (const version of versions)
+test(`V${version} rejects MUI's repeated bridge before approval, separately from duplicate picks`, async () => {
+  const { client, calls } = fixture(() => 4_900_000n, false, version);
+  const draft = drafts[version];
   const picks = muiHoldings.map(({ token }) => ({ address: token.address, weight: "10" }));
   client.route = async address => {
     const holding = muiHoldings.find(h => h.token.address === address);
@@ -224,8 +232,10 @@ test("V6 rejects MUI's repeated bridge before approval, separately from duplicat
   assert.equal(calls.length, 0);
 });
 
-test("MUI fails during child sizing with a direct stock or a second leaf", async () => {
-  const { client, calls } = strategyInput();
+for (const version of versions)
+test(`V${version} MUI fails during child sizing with a direct stock or a second leaf`, async () => {
+  const { client, calls } = fixture(() => 4_900_000n, false, version);
+  const draft = drafts[version];
   const mui = asAddress(muiLaunch.mui);
   const stock = muiHoldings[5].token.address;
   const sibling = asAddress(toBeHex(1n << 159n, 20)); // Sorted after MUI.
@@ -260,8 +270,10 @@ test("MUI fails during child sizing with a direct stock or a second leaf", async
   assert.equal(calls.length, 0);
 });
 
-test("V6 requires ordered evidence for shared parent and leaf liquidity on launch, buy, sale and pre-approval recheck", async t => {
-  const { client, calls } = strategyInput();
+for (const version of versions)
+test(`V${version} requires ordered evidence for shared parent and leaf liquidity on launch, buy, sale and pre-approval recheck`, async t => {
+  const { client, calls } = fixture(() => 4_900_000n, false, version);
+  const draft = drafts[version], factoryAbi = factoryAbis[version], vaultAbi = vaultAbis[version];
   const stock = asAddress(first), native = asAddress(second), leaf = asAddress(toBeHex(3, 20));
   const underlying = asAddress(toBeHex(4, 20)), parent = asAddress(toBeHex(104, 20)), target = asAddress(toBeHex(107, 20));
   const parentTarget = asAddress(toBeHex(108, 20));
@@ -288,11 +300,15 @@ test("V6 requires ordered evidence for shared parent and leaf liquidity on launc
   client.provider.call = async tx => {
     if (tx.to === preview || tx.to === factory) return call(tx);
     assert.equal(tx.blockTag, block.number);
-    const abi = tx.to === target || tx.to === parentTarget ? allocator : v6Vault;
+    const abi = tx.to === target || tx.to === parentTarget ? allocator : vaultAbi;
     const request = abi.parseTransaction({ data: String(tx.data) });
     assert.ok(request);
     const result = (value: unknown) => abi.encodeFunctionResult(request.name, [value]);
     switch (request.name) {
+      case "previewFee":
+      case "previewExitFee":
+        assert.equal(request.args[0], tx.to === parent ? 4_900_000n : 2_449_950n);
+        return result(tx.to === parent ? [98_000n, 24_500n, 44_100n, 29_400n] : [48_999n, 12_249n, 22_050n, 14_700n]);
       case "allocator": return result(tx.to === leaf ? target : parentTarget);
       case "vault": return result(tx.to === target ? leaf : parent);
       case "settlement": return result(client.manifest.settlementToken);
@@ -337,16 +353,21 @@ test("V6 requires ordered evidence for shared parent and leaf liquidity on launc
     requests.push(action.limit);
     const buy = action.kind !== "redeem";
     const amounts = action.kind === "create" ? action.amounts : buy ? ["1", "1", "1"] : ["1249524", "1249525", "1"];
-    const data = action.kind === "create" ? v6Factory.encodeFunctionData("createPortfolio",
-      [{ ...action, maxQuote: action.limit }, action.weights])
-      : v6Vault.encodeFunctionData(buy ? "depositQuote" : "redeemQuote", [action.shares, action.limit, action.deadline]);
+    const strategy = version === 6;
+    if (action.kind === "create") assert.deepEqual(action.weights, strategy ? [...weights] : undefined);
+    const data = action.kind === "create" ? factoryAbi.encodeFunctionData("createPortfolio",
+      [{ ...action, maxQuote: action.limit }, ...(strategy ? [action.weights] : [])])
+      : vaultAbi.encodeFunctionData(buy ? "depositQuote" : "redeemQuote", [action.shares, action.limit, action.deadline]);
+    // "split" moves one unit from another part of the fee to the creator, so the total still adds up.
+    const moved = corrupt === "split" ? 1 : 0;
     const child = { vault: leaf, holder: parent, shares: amounts[2], gross: "2449950", cash: "0", net: "2400951",
-      totalFee: "48999", protocol: "12249", creatorFee: corrupt === "split" ? "3676" : "3675", basket: "14700",
-      avantis: corrupt === "split" ? "18374" : "18375", refund: buy ? "98000" : "0",
+      totalFee: "48999", protocol: "12249", creatorFee: String((strategy ? 3675 : 22_050) + moved),
+      basket: String(strategy ? 14_700 : 14_700 - moved), ...(strategy && { avantis: String(18_375 - moved) }), refund: buy ? "98000" : "0",
       legs: [{ asset: stock, amount: buy ? "2400951" : "2449950", usdc: buy ? "2400951" : "2449950", pools: ["aero:" + stock] }] };
     const parentProof = { vault: parent, holder: account, shares: action.kind === "create" ? "4802000000000000000" : action.shares,
       gross: "4900000", cash: "0", net: "4802000", totalFee: corrupt === "fee" ? "98001" : "98000",
-      protocol: "24500", creatorFee: "7350", basket: "29400", avantis: "36750", refund: buy ? "100000" : "0",
+      protocol: "24500", creatorFee: strategy ? "7350" : "44100", basket: "29400", ...(strategy && { avantis: "36750" }),
+      refund: buy ? "100000" : "0",
       legs: [
         { asset: stock, amount: amounts[0], usdc: buy ? "1176025" : "1249524", pools: ["aero:" + stock] },
         { asset: native, amount: amounts[1], usdc: buy ? "1176025" : "1249525",
@@ -369,7 +390,8 @@ test("V6 requires ordered evidence for shared parent and leaf liquidity on launc
   for (const candidate of [launch, orderedBuy, orderedSale]) {
     assert.equal(candidate.settlement?.children[0].fees.total, 48_999n);
     assert.equal(candidate.nestedFees?.combinedTotal, 146_999n);
-    assert.equal(strategyReview(candidate).settlement?.version, 1);
+    assert.equal(candidate.settlement?.ordered?.children.length, 1);
+    if (version === 6) assert.equal(strategyReview(candidate).settlement?.version, 1);
   }
   assert.equal(orderedSale.estimatedUsdc, 4_802_000n);
   assert.equal(orderedSale.nestedFees?.effectiveBps, 297n);
@@ -436,6 +458,167 @@ test("V6 binds the entire allocation to the simulated bytes, draft, review and d
   assert.notEqual(quote.binding.scope, await journalScope({ manifest: otherFork, provider: client.provider }, account));
   await assert.rejects(new IndexClient(otherFork, client.provider).execute(quote, signer), /Quote changed/);
   assert.equal((await readEntries(client.provider, await journalScope(client, account))).length, 0);
+});
+
+for (const version of versions)
+test(`V${version} reviews start only from a deployment whose policy, preview and funding are verified`, async () => {
+  const { manifest, provider, state } = vaultFixture(version);
+  const validate = async () => {
+    const client = new IndexClient(manifest, provider);
+    await client.validate(await client.block());
+  };
+  await validate();
+  for (const change of [{ factoryVersion: 4n }, { policy: 2n }, { launchCap: 5_000_001n }, { code: "0x00" },
+    { previewFactory: account }, { balance: 9_999_999n }, { allowance: 0n }]) {
+    const before = { ...state };
+    Object.assign(state, change);
+    await assert.rejects(validate(), { code: "VAULT_WIRING_MISMATCH" }, Object.keys(change)[0]);
+    Object.assign(state, before);
+  }
+});
+
+test("a vault of an earlier factory stays tradable when its preview is out of date and no simulation serves it", async () => {
+  const { manifest, provider, state } = vaultFixture(5);
+  assert(manifest.executionVersion === 5);
+  state.code = "0x00";
+  const outdated = new IndexClient(manifest, provider), earlier = earlierVaultClient(manifest, provider);
+  const head = await earlier.block();
+  await assert.rejects(outdated.validate(head), { code: "VAULT_WIRING_MISMATCH" });
+  await earlier.validate(head);
+  state.executor = account;
+  await assert.rejects(earlierVaultClient(manifest, provider).validate(head), /wiring mismatch/, "its factory is still checked");
+
+  const { client } = fixture(() => assert.fail("Unexpected basket simulation"));
+  assert(client.manifest.executionVersion === 5);
+  const vault = asAddress(toBeHex(104, 20)), old = earlierVaultClient(client.manifest, client.provider);
+  client.provider.call = async tx => {
+    assert.equal(tx.to, vault);
+    const call = child.parseTransaction({ data: String(tx.data) });
+    assert.ok(call);
+    const values: Record<string, unknown> = { previewRedeem: [2_450_000n, 2_450_000n], previewCash: 0n,
+      previewExitFee: [98_000n, 24_500n, 44_100n, 29_400n] };
+    return child.encodeFunctionResult(call.name, call.name === "fees" ? [2_000_000n, 2_000_000n, 4000n] : [values[call.name]]);
+  };
+  for (const reader of [client, old]) {
+    reader.validate = client.validate;
+    reader.proceeds = async (_asset, _route, amount) => amount;
+    // Both assets sell through one pool.
+    reader.market = async () => ({
+      address: vault, name: "Old", symbol: "O", creator: account, metadataURI: "", supply: 10n ** 18n, userShares: 10n ** 18n,
+      closed: false, block, holdings: await Promise.all([first, second].map(async asset =>
+        ({ token: await client.token(asset, block), amount: 1n, route: { kind: "aerodrome" as const, pool: first } }))),
+    });
+  }
+  await assert.rejects(client.prepareRedeem(account, vault, "0.5", "1"), { code: "SHARED_LIQUIDITY" });
+  assert.equal((await old.prepareRedeem(account, vault, "0.5", "1")).estimatedUsdc, 4_802_000n);
+});
+
+test("V5 binds a launch to the simulated bytes, draft, fees and deployment", async () => {
+  const { client, calls } = fixture(() => 4_900_000n);
+  const { manifest } = client;
+  assert(manifest.executionVersion === 5 && manifest.routePolicyVersion === 1);
+  const quote = await client.prepareCreate(account, drafts[5]);
+  const [config] = creation.decodeFunctionData("createPortfolio", quote.data);
+  assert.equal(quote.data, calls[0]);
+  assert.equal(config.salt, quote.intentId);
+  assert.equal(quote.binding.manifestHash, hashValue(manifest));
+  assert.equal(quote.binding.scope, await journalScope(client, account));
+  assert.deepEqual(quote.settlement, { cash: 0n, children: [], ordered: undefined });
+  assert.deepEqual(quote.fees, { gross: 4_900_000n, total: 98_000n, protocol: 24_500n, creator: 44_100n, accumulation: 29_400n });
+  assert.equal((await client.prepareCreate(account, drafts[5])).intentId, quote.intentId);
+  const signer = testDouble<Signer>({ getAddress: async () => account, provider: client.provider });
+  const { fees } = quote;
+  assert(fees);
+  for (const [change, message] of [
+    [{ data: quote.data + "00" }, /differs from the reviewed creation/],
+    [{ fees: { ...fees, creator: fees.creator + 1n, accumulation: fees.accumulation - 1n } }, /differs from the reviewed creation/],
+    [{ intentId: undefined }, /differs from the reviewed creation/],
+    [{ binding: { ...quote.binding, scope: hashValue("other") } }, /deployment changed/],
+    [{ data: creation.encodeFunctionData("createPortfolio", [
+      { ...config.toObject(), fees: { ...config.fees.toObject(), withdrawalRate: 4_000_000n } }]) }, /Quote changed/],
+  ] as const) {
+    const changed = { ...quote, ...change };
+    changed.fingerprint = quoteFingerprint(changed);
+    await assert.rejects(client.execute(changed, signer), message);
+  }
+  const otherPreview = new IndexClient({ ...manifest, preview: asAddress(account) }, client.provider);
+  await assert.rejects(otherPreview.execute(quote, signer), /Quote changed/);
+  assert.equal(calls.length, 2, "a changed quote is refused before its basket is simulated again");
+  assert.equal((await readEntries(client.provider, await journalScope(client, account))).length, 0);
+});
+
+test("V5 buys and sales reach the wallet only with the reviewed amounts, fees and deployment", async () => {
+  for (const kind of ["deposit", "redeem"] as const) {
+    const { client } = fixture(() => assert.fail("Unexpected basket simulation"));
+    const { manifest } = client, vault = asAddress(toBeHex(104, 20)), token = new Interface(INDEX_ERC20_ABI);
+    assert(manifest.executionVersion === 5 && manifest.routePolicyVersion === 1);
+    const deposit = kind === "deposit", reviewed = { cash: 0n, creatorMore: 0n, settled: deposit ? 4_900_000n : 4_802_000n };
+    const state = { ...reviewed };
+    client.proceeds = async (_asset, _route, amount) => amount;
+    client.market = async () => ({
+      address: vault, name: "Leaf", symbol: "L", creator: account, metadataURI: "", supply: 10n ** 18n, userShares: 10n ** 18n,
+      closed: false, block, backingUsdc: 4_802_000n,
+      holdings: [{ token: await client.token(first, block), amount: 4_802_000n, route: { kind: "aerodrome", pool: first } }],
+    });
+    client.provider.call = async tx => {
+      assert.equal(tx.to, vault);
+      const call = child.parseTransaction({ data: String(tx.data) });
+      assert.ok(call);
+      const result = (value: unknown) => child.encodeFunctionResult(call.name, [value]);
+      switch (call.name) {
+        case "previewDeposit": return result([4_802_000n]);
+        case "previewRedeem": return result([4_900_000n]);
+        case "previewCash": return result(state.cash);
+        case "fees": return child.encodeFunctionResult(call.name, [2_000_000n, 2_000_000n, 4000n]);
+        case "previewFee":
+        case "previewExitFee":
+          return result([98_000n, 24_500n, 44_100n + state.creatorMore, 29_400n - state.creatorMore]);
+        case "depositQuote":
+        case "redeemQuote": return result(state.settled);
+        default: assert.fail(call.name);
+      }
+    };
+    client.provider.estimateGas = async () => 100_000n;
+    client.provider.getTransactionCount = async () => 3;
+    const quote = deposit ? await client.prepareDeposit(account, vault, "5", "1") : await client.prepareRedeem(account, vault, "0.4", "1");
+    assert.deepEqual(quote.settlement, { cash: 0n, children: [], ordered: undefined });
+    assert.equal(quote.binding.manifestHash, hashValue(manifest));
+    let prompts = 0;
+    const signer = testDouble<Signer>({
+      provider: client.provider, getAddress: async () => account,
+      call: async (tx: { data: string }) => {
+        const call = token.parseTransaction(tx);
+        assert.ok(call);
+        return token.encodeFunctionResult(call.name, [5_000_000n]);
+      },
+      sendTransaction: async (tx: { data: string }) => {
+        assert.equal(tx.data, quote.data);
+        prompts++;
+        throw Object.assign(new Error("rejected"), { code: 4001 });
+      },
+    });
+    await assert.rejects(client.execute(quote, signer), /rejected/);
+    assert.equal(prompts, 1);
+    for (const [change, message] of [
+      [{ cash: 1n }, /amounts or fees changed/], [{ creatorMore: 1n }, /amounts or fees changed/],
+      [{ settled: reviewed.settled + 1n }, /simulated trade differs/],
+    ] as const) {
+      Object.assign(state, change);
+      await assert.rejects(client.execute(quote, signer), message);
+      Object.assign(state, reviewed);
+    }
+    for (const [change, message] of [
+      [{ data: quote.data + "00" }, /differs from the reviewed limits/], [{ estimatedUsdc: 1n }, /Quote changed/],
+      [{ binding: { ...quote.binding, manifestHash: undefined } }, /deployment changed/],
+    ] as const) {
+      const changed = { ...quote, ...change };
+      changed.fingerprint = quoteFingerprint(changed);
+      await assert.rejects(client.execute(changed, signer), message);
+    }
+    const otherPreview = new IndexClient({ ...manifest, preview: asAddress(account) }, client.provider);
+    await assert.rejects(otherPreview.execute(quote, signer), /Quote changed/);
+    assert.equal(prompts, 1, "no changed trade may reach the wallet");
+  }
 });
 
 test("V6 never signs a resized purchase or substitutes a default split, and V5 rejects strategy weights", async () => {

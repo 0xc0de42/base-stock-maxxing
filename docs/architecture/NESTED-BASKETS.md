@@ -42,6 +42,16 @@ factory prediction and actual transaction require separate validation.
 For an existing redemption, skip floor-rounded zero quantities just as the
 vault does. The launch helper has a stricter nonzero round-trip requirement.
 
+The app applies the same review to both execution versions. It verifies the
+deployment, its preview and the preview's funding at the quote's block. When
+two legs of a basket or of its children share a pool, it needs this
+simulation, or it refuses the quote. The quote is bound to the deployment and
+the block. Before the wallet opens, the app quotes the same quantities again
+and refuses any change of amounts, fees, child records or predicted address.
+Vaults of an earlier factory are outside this review: their preview may be
+out of date and the simulation doesn't serve them. The app checks their
+factory, executor and call limits.
+
 Child fees are already included in the parent's purchase cost or deducted
 from the child's sale proceeds. Sum each vault's fee once for reporting.
 Compare ordered child records individually before signing. Where execution

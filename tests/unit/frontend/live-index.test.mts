@@ -95,7 +95,7 @@ test("indexed launch review requires a pinned simulation of the exact creation a
     A, keccak256(creation), 4_900_000n, 4_802_000n * 10n ** 12n, 2_500_000n, 2_300_000n,
   ]);
   const provider = testDouble<JsonRpcProvider>({
-    getBlock: async () => block,
+    getBlock: async (tag: BlockTag) => tag === manifest.deploymentBlock ? { ...block, number: tag } : block,
     async call(tx: { to: string; from: string; data: string; blockTag: number }) {
       if (tx.to === A) return abi.encodeFunctionResult("predictVault", [B]);
       assert.equal(tx.to, B);
@@ -110,7 +110,7 @@ test("indexed launch review requires a pinned simulation of the exact creation a
     const client = new IndexClient(parseIndexDeployment(deployment), provider);
     client.validate = async () => {};
     client.token = async address => ({ name: "Asset", symbol: "ABC", decimals: 6, address });
-    client.route = async () => ({ route: { kind: "aerodrome", pool: B }, ratio: { numerator: 1n, denominator: 1n } });
+    client.route = async pool => ({ route: { kind: "aerodrome", pool }, ratio: { numerator: 1n, denominator: 1n } });
     client.cost = async (_asset, _route, amount) => amount;
     return client.prepareCreate(B, {
       name: "Weighted", symbol: "W", description: "", budgetUsdc: "5", slippagePercent: "1",

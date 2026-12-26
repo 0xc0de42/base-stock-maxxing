@@ -1296,6 +1296,13 @@
     },
     {
       "file": "live-index-sizing.test",
+      "name": "a vault of an earlier factory stays tradable when its preview is out of date and no simulation serves it",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index-sizing.test",
       "name": "creation cannot loosen the cap or reduce the allowance to fit the basket",
       "nesting": 0,
       "skip": false,
@@ -1325,13 +1332,6 @@
     {
       "file": "live-index-sizing.test",
       "name": "funded review returns the simulated call and gas bound without sending a transaction",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "live-index-sizing.test",
-      "name": "MUI fails during child sizing with a direct stock or a second leaf",
       "nesting": 0,
       "skip": false,
       "todo": false
@@ -1373,6 +1373,48 @@
     },
     {
       "file": "live-index-sizing.test",
+      "name": "V5 binds a launch to the simulated bytes, draft, fees and deployment",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index-sizing.test",
+      "name": "V5 buys and sales reach the wallet only with the reviewed amounts, fees and deployment",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index-sizing.test",
+      "name": "V5 MUI fails during child sizing with a direct stock or a second leaf",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index-sizing.test",
+      "name": "V5 rejects MUI's repeated bridge before approval, separately from duplicate picks",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index-sizing.test",
+      "name": "V5 requires ordered evidence for shared parent and leaf liquidity on launch, buy, sale and pre-approval recheck",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index-sizing.test",
+      "name": "V5 reviews start only from a deployment whose policy, preview and funding are verified",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index-sizing.test",
       "name": "V6 binds the entire allocation to the simulated bytes, draft, review and deployment journal",
       "nesting": 0,
       "skip": false,
@@ -1401,6 +1443,13 @@
     },
     {
       "file": "live-index-sizing.test",
+      "name": "V6 MUI fails during child sizing with a direct stock or a second leaf",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index-sizing.test",
       "name": "V6 never signs a resized purchase or substitutes a default split, and V5 rejects strategy weights",
       "nesting": 0,
       "skip": false,
@@ -1423,6 +1472,13 @@
     {
       "file": "live-index-sizing.test",
       "name": "V6 requires ordered evidence for shared parent and leaf liquidity on launch, buy, sale and pre-approval recheck",
+      "nesting": 0,
+      "skip": false,
+      "todo": false
+    },
+    {
+      "file": "live-index-sizing.test",
+      "name": "V6 reviews start only from a deployment whose policy, preview and funding are verified",
       "nesting": 0,
       "skip": false,
       "todo": false
