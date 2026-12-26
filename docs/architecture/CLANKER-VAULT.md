@@ -62,22 +62,7 @@ constituent amounts with `previewRedeem`, and simulate `reinvestCash` from the
 creator address using a live USDC cap and deadline. Verify `CashReinvested` and
 read `cashBalance`, `collateralBalance`, and `totalSupply` at the receipt block.
 
-`VaultSavingsRecipient` is an optional USDC fee recipient. A creator can set its
-address for future escrow credits. Its beneficiary can invest funds held in the
-recipient through a specific ERC-4626 contract with a minimum savings share
-output and deadline, or collect uninvested fees as USDC. Savings receipts go
-directly to that beneficiary. These funds and receipts are separate from Fusion
-basket backing and play no role in Fusion deposits or redemptions.
-
-The savings recipient was tested with a local ERC-4626 fixture and with the
-Avantis avUSDC vault on an isolated Base fork at block 68,001,374. The funded
-fork check collected 0.454821 USDC of creator fees, delivered 0.318272 avUSDC to
-the beneficiary and left the Fusion vault's avUSDC balance at zero. This proves
-the contract path under that fork's conditions. The application does not offer
-this delegation and investment flow. Holder programs such as Revvy are not supported.
-Existing Clanker markets would need operator-assigned fee slots that pay a
-designated treasury or separate strategy recipient. The [partner integration](./CLANKER-VAULT-PARTNERS.md)
-documents how a dedicated `ClankerFeeRecipient` forwards assigned USDC. Migrating that revenue
-into Fusion share backing would also need a versioned accounting entry point,
-since unsolicited transfers are excluded from backing. See the
-[Avantis vault description](https://docs.avantisfi.com/liquidity-providers/avantis-lp-vault-avusdc).
+Creators can designate a separate recipient for future escrow credits. Accrued
+fees remain with the original recipient. See the [partner integration](./CLANKER-VAULT-PARTNERS.md)
+for how a dedicated `ClankerFeeRecipient` forwards assigned USDC. Unsolicited
+transfers to a vault remain outside its accounted backing.

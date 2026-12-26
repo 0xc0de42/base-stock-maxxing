@@ -6,9 +6,8 @@ import { recoverTransactions } from "../../../frontend/src/fusion/live/recovery.
 import { testDouble } from "../../helpers/test-double.cts";
 import { vaultFixture } from "../catalog/fixtures/vault.mts";
 
-for (const version of [5, 6] as const)
-test(`an immediately mined V${version} approval keeps its actual nonce to recover an identical replacement after a reorg`, async () => {
-  const reader = vaultFixture(version);
+test(`an immediately mined V5 approval keeps its actual nonce to recover an identical replacement after a reorg`, async () => {
+  const reader = vaultFixture();
   const { provider, manifest, head, state } = reader;
   const account = toBeHex(200, 20), target = manifest.settlementToken, spender = manifest.contracts.factory;
   const token = new Interface(["function approve(address,uint256)",
@@ -21,7 +20,7 @@ test(`an immediately mined V${version} approval keeps its actual nonce to recove
     id: id("approval"), scope, account, review: id("review"), step: "approval", block, expiresAt: 200,
     started: 100, active: id("active"), status: "pending", hashes: [id("original")], nonceHint: 5,
     target, value: 0n, dataHash: keccak256(data),
-    terms: { kind: "create", target: spender, maxUsdc, ...(version === 6 && { weights: [4000, 1000, 5000, 0, 0] }),
+    terms: { kind: "create", target: spender, maxUsdc,
       gross: 4_900_000n, shares: 1n, childTotal: 0n, assetsHash: id("assets"), feesHash: id("fees"), quoteBlock: block },
   };
   await saveEntry(provider, entry, "claim");

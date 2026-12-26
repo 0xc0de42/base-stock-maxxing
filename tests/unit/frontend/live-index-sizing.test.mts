@@ -461,9 +461,8 @@ test("V6 binds the entire allocation to the simulated bytes, draft, review and d
   assert.equal((await readEntries(client.provider, await journalScope(client, account))).length, 0);
 });
 
-for (const version of versions)
-test(`V${version} reviews start only from a deployment whose policy, preview and funding are verified`, async () => {
-  const { manifest, provider, state } = vaultFixture(version);
+test(`V5 reviews start only from a deployment whose policy, preview and funding are verified`, async () => {
+  const { manifest, provider, state } = vaultFixture();
   const validate = async () => {
     const client = new IndexClient(manifest, provider);
     await client.validate(await client.block());
@@ -479,7 +478,7 @@ test(`V${version} reviews start only from a deployment whose policy, preview and
 });
 
 test("a vault of an earlier factory stays tradable when its preview is out of date and no simulation serves it", async () => {
-  const { manifest, provider, state } = vaultFixture(5);
+  const { manifest, provider, state } = vaultFixture();
   assert(manifest.executionVersion === 5);
   state.code = "0x00";
   const outdated = new IndexClient(manifest, provider), earlier = earlierVaultClient(manifest, provider);

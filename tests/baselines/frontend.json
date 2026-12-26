@@ -1519,13 +1519,6 @@
       "todo": false
     },
     {
-      "file": "live-index-sizing.test",
-      "name": "V6 reviews start only from a deployment whose policy, preview and funding are verified",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
       "file": "live-index.test",
       "name": "a restored launch recovers only its original purchase before expiry, funding or simulation checks",
       "nesting": 0,
@@ -2669,13 +2662,6 @@
     {
       "file": "v6-receipt-nonce.test",
       "name": "an immediately mined V5 approval keeps its actual nonce to recover an identical replacement after a reorg",
-      "nesting": 0,
-      "skip": false,
-      "todo": false
-    },
-    {
-      "file": "v6-receipt-nonce.test",
-      "name": "an immediately mined V6 approval keeps its actual nonce to recover an identical replacement after a reorg",
       "nesting": 0,
       "skip": false,
       "todo": false

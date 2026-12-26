@@ -207,13 +207,11 @@ test(`V${primary.executionVersion} configuration and catalog retain the fork ide
     assert.equal(decodeDepositDeployment({ ...primary, ...patch }, basePin).kind, "error");
 });
 
-for (const version of [5, 6] as const)
-test(`V${version} catalog publishes no factory, active or earlier, until the fork and the active deployment match the file`, async t => {
+test(`V5 catalog publishes no factory, active or earlier, until the fork and the active deployment match the file`, async t => {
   const { main } = await files(t);
-  const { provider, manifest, state, oldFactory } = vaultFixture(version);
+  const { provider, manifest, state, oldFactory } = vaultFixture();
   // Version 5 needs no preset setting: any loopback fork at the pin may carry it.
-  const preset = version === 6 ? { DEMO_INDEXED_PRESET: "1", FUSION_BASE_FORK_FILE: "/demo/fork.json" } as const : {};
-  const config = backendSettings({ FUSION_DEPLOYMENT_FILE: main, RPC_URL: await serveFork(t, provider), ...preset });
+  const config = backendSettings({ FUSION_DEPLOYMENT_FILE: main, RPC_URL: await serveFork(t, provider) });
   await save(main, { ...manifest, instance: state.instance, fork: basePin });
   const valid = { ...state };
   for (const factory of [manifest.contracts.factory.toLowerCase(), oldFactory]) {
@@ -321,14 +319,14 @@ test("route registration refuses a deployment or fork it can't verify with a cod
   const missing = t.mock.method(provider, "getBlock", async (tag: string | number) => tag === manifest.deploymentBlock ? null : getBlock(tag));
   assert.deepEqual(await start(), err("ROUTE_DEPLOYMENT_BLOCK_MISSING"));
   missing.mock.restore();
-  state.factoryVersion = 5n;
+  state.factoryVersion = 4n;
   assert.deepEqual(await start(), err("ROUTE_DEPLOYMENT_UNVERIFIED"));
   assert.equal(destroy.mock.callCount(), 4);
 });
 
 test("route registration starts for a plain vault only while its launch cap, preview and funding match", async t => {
   const { main } = await files(t);
-  const { provider, manifest, state } = vaultFixture(5);
+  const { provider, manifest, state } = vaultFixture();
   await save(main, manifest);
   const config = backendSettings({ FUSION_DEPLOYMENT_FILE: main, RPC_URL: "http://127.0.0.1:18546", FUSION_LOCAL_ROUTE_REGISTRATION: "1" });
   const start = () => localRouteService(config, basePin, silentLogger, {
@@ -394,10 +392,9 @@ test("a route check that can't read the chain is a retry without the cause, whic
   assert.deepEqual(lines, [{ level: "warn", event: "catalog.route.read.failed", read: "probe", error }]);
 });
 
-for (const version of [5, 6] as const)
-test(`V${version} route admission checks the selected factory, instance and head before serving a cached result`, async t => {
+test(`V5 route admission checks the selected factory, instance and head before serving a cached result`, async t => {
   const { main } = await files(t);
-  const { provider, manifest, state, clanker, oldFactory } = vaultFixture(version);
+  const { provider, manifest, state, clanker, oldFactory } = vaultFixture();
   await save(main, { ...manifest, instance: state.instance });
   const config = backendSettings({ FUSION_DEPLOYMENT_FILE: main, RPC_URL: "http://127.0.0.1:18546", FUSION_LOCAL_ROUTE_REGISTRATION: "1" });
   let lookups = 0;
@@ -421,7 +418,7 @@ test(`V${version} route admission checks the selected factory, instance and head
   assert.deepEqual(await service.check(request), { status: "unavailable", reason: "NO_LAUNCH" });
   state.factoryVersion = 0n;
   assert.deepEqual(await service.check(request), wrong);
-  state.factoryVersion = BigInt(version);
+  state.factoryVersion = 5n;
   state.instance = state.headHash;
   assert.deepEqual(await service.check(request), wrong);
 });

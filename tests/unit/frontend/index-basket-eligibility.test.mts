@@ -43,7 +43,7 @@ function fixture() {
     getBlock: async () => ({ ...block, hash: canonical }),
     getCode: async (target: string, number: number) => {
       assert.equal(number, block.number);
-      return target === preview ? previewCode(5) : settings.code;
+      return target === preview ? previewCode() : settings.code;
     },
     async call({ to, data, blockTag, from }: { to: string; data: string; blockTag: number; from: string }) {
       assert.equal(blockTag, block.number);
