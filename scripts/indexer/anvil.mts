@@ -18,23 +18,24 @@ import {
 import { foundry } from "viem/chains";
 
 export const scopeId = "fixture:v5";
-const usdc = 10n ** 6n;
+export const usdc = 10n ** 6n;
 export const shares = 98n * 10n ** 18n;
 export const spent = 100n * usdc;
 export const amounts = [98n * usdc];
 
-const token = parseAbi([
+export const token = parseAbi([
   "constructor(string name, uint8 decimals)",
   "function mint(address account, uint256 amount)",
   "function approve(address spender, uint256 amount) returns (bool)",
 ]);
-const factory = parseAbi([
+export const factory = parseAbi([
   "constructor(address quote, address executor, address treasury)",
   "struct Fees { uint32 depositRate; uint32 withdrawalRate; uint16 accumulationBps; }",
   "struct Creation { string name; string symbol; string metadataURI; bytes32 salt; address[] assets; uint256[] amounts; uint256 maxQuote; uint256 deadline; Fees fees; }",
   "function createPortfolio(Creation creation) returns (address)",
   "function predictVault(address creator, bytes32 salt) view returns (address)",
   "function executionVersion() pure returns (uint256)",
+  "function implementation() view returns (address)",
   "event PortfolioCreated(address indexed creator, address indexed vault, address indexed token, uint256 shares, uint256 spent)",
 ]);
 const deposit = parseAbi([
@@ -48,7 +49,7 @@ async function bytecode(path: string) {
 }
 
 // Independent of the handler's viem encoding and the consumer's page decoder.
-function eventId(log: Log) {
+export function eventId(log: Log) {
   return keccak256(
     AbiCoder.defaultAbiCoder().encode(
       ["string", "bytes32", "bytes32", "address", "uint256"],
@@ -64,7 +65,7 @@ export async function deployV5(rpcUrl: string) {
     .extend(walletActions);
   assert.equal(await client.getChainId(), 31337);
   const [account, investor, treasury] = await client.getAddresses();
-  async function receipt(tx: Promise<Hash>) {
+  async function receipt(tx: Promise<Hash> | Hash) {
     const mined = await client.waitForTransactionReceipt({ hash: await tx, pollingInterval: 25, timeout: 10_000 });
     assert.equal(mined.status, "success");
     return mined;
@@ -88,14 +89,10 @@ export async function deployV5(rpcUrl: string) {
       args: [quote, asset],
     }),
   );
-  const anchor = await receipt(
-    client.deployContract({
-      account,
-      abi: factory,
-      bytecode: await bytecode("vault/ClankerVaultFactory.sol/ClankerVaultFactory"),
-      args: [quote, executor, treasury],
-    }),
-  );
+  const factoryCode = await bytecode("vault/ClankerVaultFactory.sol/ClankerVaultFactory");
+  const deployFactory = () =>
+    receipt(client.deployContract({ account, abi: factory, bytecode: factoryCode, args: [quote, executor, treasury] }));
+  const anchor = await deployFactory();
   assert.ok(anchor.contractAddress);
   const address = anchor.contractAddress;
   assert.equal(await client.readContract({ address, abi: factory, functionName: "executionVersion" }), 5n);
@@ -123,10 +120,10 @@ export async function deployV5(rpcUrl: string) {
     client.writeContract({ account, address: quote, abi: token, functionName: "approve", args: [address, maxUint256] }),
   );
 
-  async function create(saltName: string) {
+  async function prepare(saltName: string, destination = address) {
     const salt = saltHash(stringToHex(saltName));
     const vault = await client.readContract({
-      address,
+      address: destination,
       abi: factory,
       functionName: "predictVault",
       args: [account, salt],
@@ -142,8 +139,18 @@ export async function deployV5(rpcUrl: string) {
       deadline: (await client.getBlock()).timestamp + 1_000n,
       fees: { depositRate: 2_000_000, withdrawalRate: 2_000_000, accumulationBps: 7_000 },
     };
+    return { vault, creation };
+  }
+  async function create(saltName: string, destination = address) {
+    const { vault, creation } = await prepare(saltName, destination);
     const tx = await receipt(
-      client.writeContract({ account, address, abi: factory, functionName: "createPortfolio", args: [creation] }),
+      client.writeContract({
+        account,
+        address: destination,
+        abi: factory,
+        functionName: "createPortfolio",
+        args: [creation],
+      }),
     );
     const seeds = parseEventLogs({ abi: deposit, logs: tx.logs });
     const launches = parseEventLogs({ abi: factory, logs: tx.logs });
@@ -152,7 +159,7 @@ export async function deployV5(rpcUrl: string) {
     const [seed] = seeds;
     const [launch] = launches;
     assert.equal(seed.address.toLowerCase(), vault.toLowerCase());
-    assert.equal(launch.address.toLowerCase(), address.toLowerCase());
+    assert.equal(launch.address.toLowerCase(), destination.toLowerCase());
     assert.deepEqual(seed.args, { holder: account, shares, spentQuote: spent, amounts });
     assert.deepEqual(launch.args, { creator: account, vault, token: vault, shares, spent });
     assert.ok(seed.logIndex < launch.logIndex);
@@ -166,7 +173,20 @@ export async function deployV5(rpcUrl: string) {
       block,
     };
   }
-  return { client, address, anchor, create };
+  return {
+    client,
+    address,
+    anchor,
+    create,
+    prepare,
+    deployFactory,
+    receipt,
+    quote,
+    executor,
+    account,
+    investor,
+    treasury,
+  };
 }
 export type Deployment = Awaited<ReturnType<typeof deployV5>>;
 export type Creation = Awaited<ReturnType<Deployment["create"]>>;

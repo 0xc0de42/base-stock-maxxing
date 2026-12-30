@@ -9,6 +9,7 @@ import { setTimeout as wait } from "node:timers/promises";
 import type { Result } from "@fusion/catalog-contracts";
 import { createClient } from "@ponder/client";
 import * as schema from "../../packages/indexer/ponder.schema.js";
+import type { LocalSource } from "../../packages/indexer/src/sources.js";
 import { scopeId, type Deployment } from "./anvil.mjs";
 
 export const host = "127.0.0.1";
@@ -39,7 +40,7 @@ function supervise(child: ChildProcess, name: "Ponder" | "Fusion" | "Anvil") {
     failure = error.message;
   });
   function capture(data: Buffer) {
-    failure = (failure + data.toString()).slice(-2000);
+    failure = (failure + data.toString()).slice(-32_768);
   }
   if (name !== "Anvil") {
     child.stderr?.on("data", capture);
@@ -47,7 +48,12 @@ function supervise(child: ChildProcess, name: "Ponder" | "Fusion" | "Anvil") {
   }
   const running = () => child.pid !== undefined && child.exitCode === null && child.signalCode === null;
   function alive() {
-    if (!running()) assert.fail(`${name} stopped: ${failure.replace(/postgres(?:ql)?:\/\/\S+/g, "[redacted]")}`);
+    if (!running())
+      assert.fail(`${name} stopped: ${failure.replace(/postgres(?:ql)?:\/\/\S+/g, "[redacted]").slice(-2000)}`);
+  }
+  async function failedWith(code: string) {
+    await until(name + " rejection", () => !running());
+    assert.ok(child.exitCode && failure.includes(code), `Expected ${name} to reject with ${code}`);
   }
   async function stop() {
     if (!running()) return;
@@ -59,13 +65,14 @@ function supervise(child: ChildProcess, name: "Ponder" | "Fusion" | "Anvil") {
       clearTimeout(timer);
     }
   }
-  return { child, alive, stop };
+  return { child, alive, stop, failedWith };
 }
 
-export async function startAnvil() {
+export async function startAnvil(stateFile?: string) {
   // Ask Anvil to bind port zero. Only use the address reported by this
   // process, never a preexisting listener. Never log the startup banner.
-  const child = spawn("anvil", ["--host", host, "--port", "0", "--chain-id", "31337"], {
+  const state = stateFile ? ["--state", stateFile, "--prune-history", "32"] : [];
+  const child = spawn("anvil", ["--host", host, "--port", "0", "--chain-id", "31337", ...state], {
     env: { PATH: process.env.PATH },
     stdio: ["ignore", "pipe", "ignore"],
   });
@@ -90,7 +97,7 @@ export async function startAnvil() {
 }
 
 export async function startPonder(
-  deployment: Deployment,
+  deployment: Deployment | LocalSource[],
   rpcUrl: string,
   databaseUrl: string,
   generationId: string,
@@ -127,9 +134,13 @@ export async function startPonder(
     CHAIN_SCOPE_ID: scopeId,
     INDEX_GENERATION_ID: generationId,
     PONDER_LOCAL_RPC_URL: rpcUrl,
-    PONDER_FACTORY_ADDRESS: deployment.address,
-    PONDER_FACTORY_BLOCK: String(deployment.anchor.blockNumber),
-    PONDER_FACTORY_BLOCK_HASH: deployment.anchor.blockHash,
+    ...(Array.isArray(deployment)
+      ? { PONDER_LOCAL_SOURCES: JSON.stringify(deployment) }
+      : {
+          PONDER_FACTORY_ADDRESS: deployment.address,
+          PONDER_FACTORY_BLOCK: String(deployment.anchor.blockNumber),
+          PONDER_FACTORY_BLOCK_HASH: deployment.anchor.blockHash,
+        }),
     PONDER_END_BLOCK: endBlock?.toString(),
   };
   const service = supervise(

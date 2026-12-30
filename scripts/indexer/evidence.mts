@@ -63,7 +63,7 @@ export async function checkChain(indexer: Ponder, deployment: Deployment, creati
   const settlements = await db.select().from(schema.settlement);
   assert.equal(portfolios.length, creations.length);
   assert.equal(settlements.length, creations.length);
-  for (const { vault, creator, eventId, seedId } of creations) {
+  for (const { vault, creator, eventId, seedId, block } of creations) {
     assert.deepEqual(
       portfolios.find((p) => p.vault === vault),
       {
@@ -77,6 +77,8 @@ export async function checkChain(indexer: Ponder, deployment: Deployment, creati
         seedEventId: seedId,
         initialShares: shares,
         initialSpend: spent,
+        launchBlock: block.number,
+        isolated: true,
         name: "Stock Basket",
         symbol: "STOK",
       },
