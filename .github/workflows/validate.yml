@@ -388,6 +388,9 @@ jobs:
       - name: Verify executor registrations across fork restarts
         id: indexer-registration
         run: npm run test:indexer:registration 2>&1 | tee "$RUNNER_TEMP/fusion-ci/indexer-registration.log"
+      - name: Bounded Base launches and cached restart
+        id: indexer-launches
+        run: npm run test:indexer:launches 2>&1 | tee "$RUNNER_TEMP/fusion-ci/indexer-launches.log"
       - name: Direct Fusion API and frontend contracts
         id: split-runtime
         run: npm run test:split 2>&1 | tee "$RUNNER_TEMP/fusion-ci/split-runtime.log"

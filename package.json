@@ -48,6 +48,7 @@
     "build:migrator": "esbuild packages/indexer/db/command.ts --bundle --platform=node --target=node22 --format=esm --banner:js='import {createRequire} from \"node:module\"; const require = createRequire(import.meta.url);' --outfile=backend/dist/migrator.mjs && cp packages/indexer/db/*.sql backend/dist/",
     "test:indexer:reader": "node --import ./scripts/register.mjs --test tests/integration/indexer-reader.test.mts tests/integration/indexer-quotes.test.mts",
     "test:indexer:wallet": "node --import ./scripts/register.mjs --test tests/integration/indexer-wallet.test.mts tests/integration/indexer-operations.test.mts",
+    "test:indexer:launches": "node --import ./scripts/register.mjs --test tests/integration/indexer-launches.test.mts",
     "test:indexer:registration": "node --import ./scripts/register.mjs --test tests/integration/indexer-registration.test.mts",
     "start:indexer": "npm run start --workspace @fusion/indexer --",
     "test:indexer": "npm test --workspace @fusion/indexer && node --import ./scripts/register.mjs --test tests/unit/indexing/*.test.mts",
