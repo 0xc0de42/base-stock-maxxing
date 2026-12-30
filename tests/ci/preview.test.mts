@@ -26,6 +26,8 @@ test("failed preview uploads report only the last CLI phase and an allowlisted r
     ["Error: Git author user@example.test must have access to the team private-team on Vercel to create deployments.", "git-author"],
     ["✗ Can't build deployment dpl_private. The commit author doesn't have access to this team.", "git-author"],
     ["✗ You do not have access to the specified team.", "access-denied"],
+    ["\x1b[31mError:\x1b[0m Could not access the linked GitHub repository private/name.", "repository"],
+    ["✗ Cannot find the Git commit at " + sha, "git-reference"],
     ["Error: No prebuilt output found in \".vercel/output\".", "prebuilt-output"],
     ["✗ You have been creating deployments at a very fast pace. Please slow down.", "deployment-limit"],
     ["Error: Unrecognized provider response", "unclassified"],

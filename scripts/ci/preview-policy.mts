@@ -1,3 +1,4 @@
+import { stripVTControlCharacters } from "node:util";
 import { err, ok, type Result } from "../../packages/catalog-contracts/src/result.js";
 import { GITHUB_REPO_ID, isRecord } from "./vercel-api.mjs";
 
@@ -18,15 +19,20 @@ export type PreviewManifest = PreviewContext & {
 type PreviewUploadDiagnostic = {
   stage: "cli" | "project-read" | "deploy";
   reason: "git-author" | "team-mismatch" | "project-settings" | "access-denied" | "prebuilt-output"
-    | "deployment-limit" | "unclassified";
+    | "deployment-limit" | "repository" | "git-reference" | "unclassified";
 };
 
 /** Never return provider text, which can include credentials, team names, emails and private URLs. */
 export function previewUploadDiagnostic(stderr: string): PreviewUploadDiagnostic {
+  stderr = stripVTControlCharacters(stderr);
   const stage = /^Deploying /m.test(stderr) ? "deploy" : /^Retrieving project/m.test(stderr) ? "project-read" : "cli";
-  const message = /^(?:Error:|✗) (.{1,1024})/m.exec(stderr)?.[1] ?? "";
-  if (/^Git author .+ must have access |^Can't build deployment \S+\. .*commit author/i.test(message))
+  const message = /^[ \t]*(?:Error:|✗|⨯) +(.{1,1024})/im.exec(stderr)?.[1] ?? "";
+  if (/\b(?:git|commit) author\b/i.test(message))
     return { stage, reason: "git-author" };
+  if (/\b(?:repository|github (?:integration|app)|git provider)\b/i.test(message))
+    return { stage, reason: "repository" };
+  if (/\b(?:git (?:ref|branch|commit)|commit sha|githubCommitSha)\b/i.test(message))
+    return { stage, reason: "git-reference" };
   if (message.startsWith("This directory links to a project in a different team."))
     return { stage, reason: "team-mismatch" };
   if (message.startsWith("Could not retrieve Project Settings."))
