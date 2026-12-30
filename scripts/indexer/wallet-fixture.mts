@@ -67,6 +67,8 @@ export async function deployWalletForkFixture(provider: JsonRpcProvider) {
   const preview = await deploy("test/LocalVaultPreview.sol/LocalVaultPreview", "address", factory.target);
   const receipt = await factory.deploymentTransaction()?.wait();
   assert.ok(receipt && receipt.status === 1);
+  const executor = await routes.deploymentTransaction()?.wait();
+  assert.ok(executor && executor.status === 1);
   return {
     schemaVersion: 1,
     issuanceModel: "clanker-vault",
@@ -83,6 +85,12 @@ export async function deployWalletForkFixture(provider: JsonRpcProvider) {
         hash: receipt.hash,
         blockHash: receipt.blockHash,
         blockNumber: receipt.blockNumber,
+      },
+      {
+        address: await routes.getAddress(),
+        hash: executor.hash,
+        blockHash: executor.blockHash,
+        blockNumber: executor.blockNumber,
       },
     ],
   };
