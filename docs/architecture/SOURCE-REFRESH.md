@@ -14,7 +14,8 @@ status codes.
 | Local events | Ponder checkpoints each execution block, including empty blocks. The [consumer](../../backend/src/indexing/consumer.ts) subscribes to progress over SSE and catches up on startup and renewal. Its default renewal interval is 60 seconds. |
 | Base launches | One [bounded interval](CLANKER-INDEX.md#index-start-block) ending at the verified pin. New local blocks and catalog refreshes leave that interval fixed. |
 | Execution head | The [reader](../../packages/indexer/reader/main.ts) schedules verification every five seconds. Its head lease expires 30 seconds after verification, even on a quiet chain. |
-| Valuation | Sample listed stocks and up to 128 known vaults per page. Continue a paged scan after five seconds. After the last page wait `FUSION_VALUATION_INTERVAL_MS`, 60,000 in the templates and valid from 15,000 through 120,000. |
+| Stock eligibility | At a newly verified head, sample `assetKind` and `totalSupply` for listed stocks. At the same head, retry missing observations and reuse successful reads. |
+| Vault valuation | Sample up to 128 known vaults per page. Continue a paged scan after five seconds. After the last page wait `FUSION_VALUATION_INTERVAL_MS`, 60,000 in the templates and valid from 15,000 through 120,000. |
 | Fusion work | On consumer synchronization and after 15 seconds idle, the [worker](../../backend/src/indexing/workers.ts) checks the head, reconciles changed launch or execution coverage, refreshes verifier evidence where supported and drains pending valuation samples. |
 | Saved routes | The reader services durable pending work on notifications and timed wake-ups. A passing check lasts at most 120 seconds from the attempt start and only at the verified execution hash. A fresh check can be scheduled 30 seconds before expiry. |
 
