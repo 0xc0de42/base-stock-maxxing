@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { appendFile, readdir, readFile } from "node:fs/promises";
 import { basename, join } from "node:path";
+import { integrationEvidence } from "./integration-evidence.mjs";
 import { z } from "zod";
 import { err, none, ok, some, type Option, type Result } from "@fusion/catalog-contracts";
 import {
@@ -85,12 +86,19 @@ async function readJobEvidence(root: string, job: ValidationJob, ran: boolean) {
 }
 
 /** Step and suite ids are unique across validation jobs, so their evidence merges without collisions. */
-async function readValidation(root: string, jobs: Readonly<Record<string, CheckStatus>>):
+async function readValidation(root: string, jobs: Readonly<Record<string, CheckStatus>>, groups: string):
   Promise<Result<{ steps: Record<string, CheckStatus>; suites: Record<string, CheckStatus> }, ReportError>> {
   const steps: Record<string, CheckStatus> = {}, suites: Record<string, CheckStatus> = {};
   for (const job of VALIDATION_JOBS) {
     const evidence = await readJobEvidence(root, job, jobs[job] === "passed" || jobs[job] === "failed");
     if (evidence.kind === "error") return evidence;
+    if (job === "integration" && (jobs[job] === "passed" || jobs[job] === "failed")) {
+      const checked = integrationEvidence(groups, evidence.value.steps, evidence.value.suites);
+      if (checked.kind === "error") return checked;
+      Object.assign(steps, checked.value.steps);
+      Object.assign(suites, checked.value.suites);
+      continue;
+    }
     Object.assign(steps, evidence.value.steps);
     Object.assign(suites, evidence.value.suites);
   }
@@ -162,7 +170,7 @@ async function main(): Promise<Result<void, ReportError>> {
   if (needsValue.kind === "error") return needsValue;
   const needs = parseNeeds(needsValue.value);
   if (needs.kind === "error") return needs;
-  const validation = await readValidation(env.REPORT_ARTIFACTS, needs.value.jobs);
+  const validation = await readValidation(env.REPORT_ARTIFACTS, needs.value.jobs, needs.value.groups);
   if (validation.kind === "error") return validation;
   const fork = await readFork(env.REPORT_ARTIFACTS);
   if (fork.kind === "error") return fork;

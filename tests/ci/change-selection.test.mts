@@ -43,7 +43,7 @@ test("selection is the union over every changed file", () => {
     ["backend", "tooling", "integration", "image", "infrastructure"]);
 });
 
-test("preview maintenance and validation workflow changes only need tooling", () => {
+test("selector changes in PR 42 require full integration while preview-only edits need tooling", () => {
   const files = [
     ".github/workflows/build-preview.yml", ".github/workflows/validate.yml",
     ".github/workflows/close-preview.yml", ".github/workflows/expire-previews.yml",
@@ -51,9 +51,10 @@ test("preview maintenance and validation workflow changes only need tooling", ()
     "scripts/ci/expire-previews.mts", "scripts/ci/preview-publish.mts", "scripts/ci/report-model.mts",
     "tests/ci/change-selection.test.mts", "tests/ci/expire-previews.test.mts",
   ];
-  assert.deepEqual(selected(files), ["tooling"]);
+  assert.deepEqual(selected(files), ["tooling", "integration"]);
+  assert.deepEqual(selected(["scripts/ci/preview-publish.mts", ".github/workflows/build-preview.yml"]), ["tooling"]);
   assert.deepEqual(selected([...files, "frontend/src/app.tsx"]), ["frontend", "tooling", "integration", "image"]);
-  assert.deepEqual(selected([...files, ".github/workflows/terraform.yml"]), ["tooling", "infrastructure"]);
+  assert.deepEqual(selected([...files, ".github/workflows/terraform.yml"]), ["tooling", "integration", "infrastructure"]);
   assert.deepEqual(selectJobs([...files, ".github/workflows/deploy-lightsail.yml"]), fullSelection());
 });
 

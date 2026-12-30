@@ -50,7 +50,8 @@ it checks repository layout and type checks every script and test.
 | `tests/integration/` | Integration |
 | Frontend unit tests, browser tests, frontend fixtures and frontend baseline | Frontend |
 | `infra/`, Terraform workflow | Terraform |
-| `scripts/ci/`, `tests/ci/`, validation and preview workflows | None |
+| Integration group definitions, evidence verification and selection scripts | All integration groups |
+| Other `scripts/ci/`, `tests/ci/`, validation and preview workflows | None |
 | `docs/`, root Markdown | None |
 
 Workflow changes also run checksum-pinned actionlint in the selection job.
@@ -61,6 +62,30 @@ image check because the indexer image copies the Clanker logs fixture.
 PRs read the Docker build cache. Only pushes to `master` export layers to
 GitHub Actions, using `mode=min` and separate scopes for the indexer and
 release image. This keeps PR builds from writing competing cache entries.
+
+## Integration selection
+
+The selection summary lists affected groups and groups actually scheduled.
+By default every previously selected integration job runs all groups. After
+reviewing comparisons, add one group at a time to the GitHub Actions repository
+variable `CI_FILTER_GROUPS`, a JSON array such as `["database","reader"]`.
+Only listed groups may skip unrelated PRs. Clear the variable to restore
+full integration. Unknown or duplicate group names fail selection.
+
+| Group | Checks |
+| --- | --- |
+| `chain` | Index journal on the local chain |
+| `database` | PostgreSQL, recovery and replay |
+| `reader` | Independent reader, launch history and restart |
+| `wallet` | Restricted wallet and executor registration |
+| `runtime` | Split services, fork startup and staging recovery |
+
+The selector unions dependencies across the entire PR. Shared inputs,
+unknown paths, integration selection code and non-PR runs keep all groups.
+One runner installs dependencies for the selected groups. The integration
+job verifies step outcomes and the journal suite record. The release gate
+requires that verification to succeed. The report distinguishes missing
+evidence from a deliberate skip.
 
 ## Validation evidence
 

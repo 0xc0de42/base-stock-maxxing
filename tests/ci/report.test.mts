@@ -109,7 +109,7 @@ test("weekly runs report the fork suite with check detail and no preview; master
 });
 
 test("workflow inputs are validated at runtime", () => {
-  assert.deepEqual(parseNeeds({ image: { result: "failure" } }), { kind: "ok", value: { jobs: { image: "failed" } } });
+  assert.deepEqual(parseNeeds({ image: { result: "failure" } }), { kind: "ok", value: { jobs: { image: "failed" }, groups: "" } });
   assert.equal(parseNeeds({ image: { result: "maybe" } }).kind, "error");
   assert.deepEqual(parseSteps({ hydration: { outcome: "cancelled", conclusion: "cancelled", outputs: {} } }),
     { kind: "ok", value: { hydration: "cancelled" } });

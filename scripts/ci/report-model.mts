@@ -123,7 +123,7 @@ function fromActions(value: z.infer<typeof actionsResult>): CheckStatus {
  * The workflow's toJSON(needs). Use the changes job's selection to distinguish legitimate skips:
  * a job that was selected but skipped (after a failed prerequisite) did not run, so it reads as not run.
  */
-export function parseNeeds(value: unknown): Result<{ jobs: Record<string, CheckStatus> }, ReportError> {
+export function parseNeeds(value: unknown): Result<{ jobs: Record<string, CheckStatus>; groups: string }, ReportError> {
   const parsed = z.record(z.string(), z.object({ result: actionsResult, outputs: z.record(z.string(), z.string()).optional() }))
     .safeParse(value);
   if (!parsed.success) return err({ code: "REPORT_NEEDS_INVALID" });
@@ -132,7 +132,7 @@ export function parseNeeds(value: unknown): Result<{ jobs: Record<string, CheckS
     const status = fromActions(need.result);
     return [id, status === "skipped" && selection[id === "audit" ? "contracts" : id] === "true" ? "not-run" : status];
   }));
-  return ok({ jobs });
+  return ok({ jobs, groups: selection.groups ?? "" });
 }
 
 /** A validation job's toJSON(steps), recorded by its last step. Steps without an id are absent. */
