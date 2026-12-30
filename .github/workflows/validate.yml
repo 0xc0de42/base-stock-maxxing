@@ -379,6 +379,9 @@ jobs:
         run: |
           npm run build:reader
           npm run test:indexer:reader 2>&1 | tee "$RUNNER_TEMP/fusion-ci/indexer-reader.log"
+      - name: Restricted wallet on an isolated fork
+        id: indexer-wallet
+        run: npm run test:indexer:wallet 2>&1 | tee "$RUNNER_TEMP/fusion-ci/indexer-wallet.log"
       - name: Split runtime, gateway and frontend contracts
         id: split-runtime
         run: npm run test:split 2>&1 | tee "$RUNNER_TEMP/fusion-ci/split-runtime.log"

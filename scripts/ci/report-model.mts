@@ -43,6 +43,7 @@ export const CHECKS: readonly CheckDefinition[] = [
   step("be", "integration", "indexer-recovery", "V5 creation, consumer recovery and canonical replacement"),
   step("be", "integration", "indexer-replay", "Rebuild local history after pruning and restart"),
   step("be", "integration", "indexer-reader", "Independent chain verification and pinned reads"),
+  step("be", "integration", "indexer-wallet", "Restricted wallet on an isolated fork"),
   suite("be", "tooling", "typecheck:tools", "Tooling type check"),
   suite("be", "tooling", "test:tooling", "Demo and tooling unit tests"),
   suite("be", "backend", "build:backend", "Backend build"),
