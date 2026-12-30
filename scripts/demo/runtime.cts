@@ -3,7 +3,9 @@ import fs = require("node:fs");
 import path = require("node:path");
 import { spawn } from "node:child_process";
 import { mnemonic as publicMnemonic } from "./accounts.cts";
-import { createLocalRpcServer } from "./local-rpc.cts";
+import { createLocalRpcQueue } from "./local-rpc.cts";
+import { startWalletListener } from "./wallet-listener.cts";
+import { checkBackendHealth, statusSocket } from "./wallet-transport.cts";
 import { baseFork, parseBasePin } from "../../packages/fusion-read/src/baseFork";
 import { finalizedPin, prepareFork, replayPin } from "./fork-lifecycle.cts";
 import { integer, scenario } from "./settings.cts";
@@ -56,6 +58,16 @@ function child(command: string, args: readonly string[], env = process.env) {
 async function main() {
   if (!["anvil","select-fork","prepare-fork","health-anvil","health-backend","health-frontend","populate","seed"].includes(process.argv[2]))
     throw new Error("Use anvil, select-fork, prepare-fork, health-anvil, health-backend, health-frontend, populate or seed.");
+  const indexed = process.argv[3] === "--indexed-fork";
+  if (["anvil", "health-backend"].includes(process.argv[2]) && process.argv.length !== (indexed ? 4 : 3))
+    throw new Error("INVALID_RUNTIME_ARGUMENT");
+  const profile = process.env.APP_ENV;
+  if (indexed && process.argv[2] === "health-backend") {
+    if (profile !== "demo" && profile !== "dev" && profile !== "stage") throw new Error("INVALID_SETTING APP_ENV");
+    const health = await checkBackendHealth(statusSocket(profile, "health"));
+    if (health.kind === "error") throw new Error(health.error);
+    return;
+  }
   const root = process.env.DEMO_STATE_DIR;
   if (!root || !path.isAbsolute(root)) throw new Error("INVALID_SETTING DEMO_STATE_DIR");
   switch (process.argv[2]) {
@@ -82,7 +94,7 @@ async function main() {
       return;
     }
     case "anvil": {
-      const parsed = anvilSettings(process.env);
+      const parsed = anvilSettings(process.env, indexed ? "indexed-fork" : "legacy");
       if (parsed.kind === "error") throw new Error(parsed.error);
       const settings = parsed.value;
       const fork = baseFork();
@@ -186,15 +198,28 @@ async function main() {
         "--prune-history", String(settings.ANVIL_PRUNE_HISTORY),
       ], {...process.env, HOME:home.value});
       if (serialized) {
-        const server = createLocalRpcServer(internalPort, {
+        const queue = createLocalRpcQueue(internalPort, {
           postWriteDelayMs: settings.DEMO_RPC_POST_WRITE_DELAY_MS,
           readConcurrency: settings.DEMO_RPC_READ_CONCURRENCY,
         });
+        const { server } = queue;
         server.once("error", () => {
           console.error("Cannot start the indexed demo RPC listener.");
           node.kill("SIGTERM");
         });
         node.once("close", () => server.close());
+        if (indexed && (profile === "demo" || profile === "dev" || profile === "stage")) {
+          server.once("listening", () => {
+            const wallet = startWalletListener({
+              pin: { chainId: 8453, blockNumber: fork.blockNumber, blockHash: fork.blockHash },
+              pinFile: settings.FUSION_BASE_FORK_FILE,
+              deploymentFile: path.join(root, "indexed.json"),
+              runtimeSocket: statusSocket(profile, "runtime"),
+            }, queue, { host: profile === "dev" ? "0.0.0.0" : "127.0.0.1", port: 8546 });
+            wallet.once("error", () => console.error("Cannot start the restricted wallet listener."));
+            node.once("close", () => wallet.close());
+          });
+        }
         server.listen(port, settings.DEMO_ANVIL_HOST);
       }
       break;

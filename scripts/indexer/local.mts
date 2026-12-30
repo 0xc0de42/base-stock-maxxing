@@ -8,6 +8,7 @@ import { createInterface } from "node:readline";
 import { setTimeout as wait } from "node:timers/promises";
 import type { Result } from "@fusion/catalog-contracts";
 import { createClient } from "@ponder/client";
+import { createTestClient, http, publicActions } from "viem";
 import * as schema from "../../packages/indexer/ponder.schema.js";
 import type { LocalSource } from "../../packages/indexer/src/sources.js";
 import { scopeId, type Deployment } from "./anvil.mjs";
@@ -68,11 +69,47 @@ function supervise(child: ChildProcess, name: "Ponder" | "Fusion" | "Anvil") {
   return { child, alive, stop, failedWith };
 }
 
-export async function startAnvil(stateFile?: string) {
+export function startAnvil(stateFile?: string) {
+  const state = stateFile ? ["--state", stateFile, "--prune-history", "32"] : [];
+  return launchAnvil(["--chain-id", "31337", ...state]);
+}
+
+// Only this helper selects a fork source. It always starts its own empty
+// upstream on loopback and pins block 1 before starting the execution node.
+export async function startLoopbackFork() {
+  const upstream = await launchAnvil(["--chain-id", "8453"]);
+  try {
+    const source = createTestClient({ mode: "anvil", transport: http(upstream.rpc, { retryCount: 0 }) }).extend(
+      publicActions,
+    );
+    assert.equal(await source.getChainId(), 8453);
+    await source.mine({ blocks: 1 });
+    const block = await source.getBlock({ blockNumber: 1n });
+    const pin = { chainId: 8453, blockNumber: 1, blockHash: block.hash } as const;
+    const local = await launchAnvil([
+      "--chain-id",
+      "31337",
+      "--accounts",
+      "20",
+      "--fork-url",
+      upstream.rpc,
+      "--fork-block-number",
+      "1",
+      "--no-storage-caching",
+      "--prune-history",
+      "32",
+    ]);
+    return { rpc: local.rpc, pin, stop: () => local.stop().finally(upstream.stop) };
+  } catch (error) {
+    await upstream.stop();
+    throw error;
+  }
+}
+
+async function launchAnvil(args: string[]) {
   // Ask Anvil to bind port zero. Only use the address reported by this
   // process, never a preexisting listener. Never log the startup banner.
-  const state = stateFile ? ["--state", stateFile, "--prune-history", "32"] : [];
-  const child = spawn("anvil", ["--host", host, "--port", "0", "--chain-id", "31337", ...state], {
+  const child = spawn("anvil", ["--host", host, "--port", "0", ...args], {
     env: { PATH: process.env.PATH },
     stdio: ["ignore", "pipe", "ignore"],
   });
