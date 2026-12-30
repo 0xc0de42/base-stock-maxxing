@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createPublicClient, http, isAddressEqual, parseAbi, zeroAddress, type Address, type Hash } from "viem";
 import * as schema from "../../packages/indexer/ponder.schema.js";
 import { eventId } from "./anvil.mjs";
+import { atHead } from "./at-head.mjs";
 import type { Ponder } from "./local.mjs";
 
 const vaultAbi = parseAbi([
@@ -41,19 +42,19 @@ type Head = { hash: Hash; number: bigint };
 export async function verifyBalances(ponder: Ponder, rpc: string, head: Head, vaults: Vault[], feePolicy?: Address) {
   const client = createPublicClient({ transport: http(rpc), cacheTime: 0 });
   const at = { blockHash: head.hash, requireCanonical: true } as const;
-  const { db } = ponder.client;
+  const read = atHead(ponder, head);
   const initial = await ponder.ready(head.hash);
   assert.equal(initial.throughBlock, head.number);
   const [states, assets, positions, transfers, charges, escrows, debts, credits, claims] = await Promise.all([
-    db.select().from(schema.vaultState),
-    db.select().from(schema.vaultAsset),
-    db.select().from(schema.position),
-    db.select().from(schema.shareTransfer),
-    db.select().from(schema.feeCharge),
-    db.select().from(schema.feeEscrow),
-    db.select().from(schema.feeBalance),
-    db.select().from(schema.feeCredit),
-    db.select().from(schema.feeClaim),
+    read(schema.vaultState),
+    read(schema.vaultAsset),
+    read(schema.position),
+    read(schema.shareTransfer),
+    read(schema.feeCharge),
+    read(schema.feeEscrow),
+    read(schema.feeBalance),
+    read(schema.feeCredit),
+    read(schema.feeClaim),
   ]);
   assert.equal(states.length, vaults.length);
   assert.equal(escrows.length, vaults.filter((item) => item.escrow !== null).length);

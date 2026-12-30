@@ -138,7 +138,7 @@ export class PonderReader {
     return sameScope(row, this.settings) && row.throughBlock === block ? ok(row) : err({ code: "INVALID_CHECKPOINT" });
   }
 
-  async logs(block: bigint, after: Option<Position>, limit: number): Promise<Outcome<EventLog[]>> {
+  async logs(target: Checkpoint, after: Option<Position>, limit: number): Promise<Outcome<EventLog[]>> {
     const e = schema.eventLog;
     const keyset =
       after.kind === "some"
@@ -147,11 +147,20 @@ export class PonderReader {
             and(eq(e.transactionIndex, after.value.transactionIndex), gt(e.logIndex, after.value.logIndex)),
           )
         : undefined;
+    // Ponder's HTTP cache keys include query parameters. Never reuse the
+    // same key for competing branches at a single height.
     const result = await this.read(
       this.client.db
         .select()
         .from(e)
-        .where(and(scoped(e, this.settings), eq(e.blockNumber, block.toString()), keyset))
+        .where(
+          and(
+            scoped(e, this.settings),
+            eq(e.blockNumber, target.throughBlock.toString()),
+            eq(e.blockHash, target.throughHash),
+            keyset,
+          ),
+        )
         .orderBy(asc(e.blockNumber), asc(e.transactionIndex), asc(e.logIndex))
         .limit(limit),
     );

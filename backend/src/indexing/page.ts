@@ -81,7 +81,7 @@ async function readGroups(
   maxGroupSize: number,
 ): Promise<Outcome<{ logs: EventLog[]; more: boolean }>> {
   if (target.logCount === 0) return ok({ logs: [], more: false });
-  const first = await reader.logs(target.throughBlock, after, pageSize + 1);
+  const first = await reader.logs(target, after, pageSize + 1);
   if (first.kind === "error") return first;
   const logs = first.value.slice(0, pageSize);
   const lookahead = first.value[pageSize];
@@ -93,7 +93,7 @@ async function readGroups(
   // transaction becomes durable, even when a page contains a single row.
   const size = logs.filter((log) => log.transactionIndex === last.transactionIndex).length;
   if (size >= maxGroupSize) return err({ code: "GROUP_TOO_LARGE" });
-  const tail = await reader.logs(target.throughBlock, some(last), maxGroupSize - size + 1);
+  const tail = await reader.logs(target, some(last), maxGroupSize - size + 1);
   if (tail.kind === "error") return tail;
   if (tail.value[0]?.eventId !== lookahead.eventId) return err({ code: "STALE_BATCH" });
   for (const row of tail.value) {

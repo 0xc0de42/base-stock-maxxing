@@ -104,9 +104,39 @@ test("actual @ponder/client GET decoding preserves decimal precision, nullable a
   const target = await reader.checkpoint(block);
   assert.equal(target.kind, "ok");
   assert.equal(target.value.previousHash, null);
-  const page = await reader.logs(block, none(), 2);
+  const page = await reader.logs(target.value, none(), 2);
   assert.equal(page.kind, "ok");
   assert.deepEqual(page.value[0].topics, [hash, `0x${"01".repeat(32)}`]);
+});
+
+test("competing checkpoints at one height cannot share a cached log page", async (t) => {
+  const requests = new Set<string>();
+  const settings = await transport(t, (req, res) => {
+    assert.ok(req.url);
+    requests.add(req.url);
+    res.end('{"rows":[]}');
+  });
+  const reader = new PonderReader(settings, 2_000, new AbortController().signal);
+  for (const digit of ["a", "b"]) {
+    const page = await reader.logs(
+      {
+        scopeId: settings.scopeId,
+        generationId: settings.generationId,
+        streamId: "local",
+        fromBlock: block,
+        throughBlock: block,
+        throughHash: `0x${digit.repeat(64)}`,
+        throughTimestamp: 100n,
+        previousHash: null,
+        logCount: 1,
+        sourceCounts: { [factory]: 1 },
+      },
+      none(),
+      2,
+    );
+    assert.deepEqual(page, ok([]));
+  }
+  assert.equal(requests.size, 2);
 });
 
 test("a failed subscription is torn down and a silent connection renewed with immediate catch-up", async (t) => {

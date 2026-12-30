@@ -7,6 +7,7 @@ import {
   checkpoint,
   eventLog,
   parseHead,
+  type Checkpoint,
   type Cursor,
   type EventLog,
   type Head,
@@ -64,8 +65,11 @@ function history(logs: EventLog[], claimedCount = logs.length) {
   };
   return {
     checkpoint: async () => ok(checkpoint),
-    logs: async (_block: bigint, after: Option<Position>, limit: number) =>
-      ok(logs.filter((log) => after.kind === "none" || log.logIndex > after.value.logIndex).slice(0, limit)),
+    logs: async (target: Checkpoint, after: Option<Position>, limit: number) => {
+      assert.equal(target.throughBlock, checkpoint.throughBlock);
+      assert.equal(target.throughHash, checkpoint.throughHash);
+      return ok(logs.filter((log) => after.kind === "none" || log.logIndex > after.value.logIndex).slice(0, limit));
+    },
   };
 }
 
