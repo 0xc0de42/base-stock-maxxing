@@ -307,8 +307,9 @@ alias. It establishes neither the source commit nor the indexed deployment.
 as staging over an in-memory sample market. To request a preview, create the
 `preview` repository label if absent and apply it to a reviewed same-repository
 PR targeting `master`. Only adding that label starts the build. Later pushes
-do not refresh the preview. Remove and reapply the label to request the new
-revision without rerunning validation. The verified URL and tested commit
+do not refresh the preview. The publisher checks that the label is still
+present and the PR revision is current. Workflow retries cannot republish.
+Remove and reapply the label to request a new run without rerunning validation. The verified URL and tested commit
 appear in the `PR frontend preview` run summary. Fork PRs cannot publish.
 The workflow receives no staging backend or RPC credentials.
 

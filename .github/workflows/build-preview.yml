@@ -8,13 +8,17 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: fixture-preview-${{ github.event.number }}-${{ github.event.label.name }}
+  cancel-in-progress: true
+
 env:
   ENV: PREVIEW
 
 jobs:
   build:
     name: Build and verify fixture frontend
-    if: github.event.label.name == 'preview' && github.event.pull_request.head.repo.full_name == github.repository
+    if: github.run_attempt == '1' && github.event.label.name == 'preview' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -56,7 +60,7 @@ jobs:
   publish:
     name: Publish verified fixture frontend
     needs: build
-    if: github.event.label.name == 'preview' && github.event.pull_request.head.repo.full_name == github.repository
+    if: github.run_attempt == '1' && github.event.label.name == 'preview' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
