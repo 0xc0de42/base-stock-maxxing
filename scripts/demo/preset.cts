@@ -12,7 +12,7 @@ import { check, startPreset, steps, type Compose, type Outcome } from "./preset-
 import { job, stopServices } from "./split-services.cts";
 
 const actions = ["start", "local", "smoke", "restart", "resume", "import", "snapshot", "restore", "verify", "stop",
-  "batch", "batches", "curated-plan", "curated-add", "curated-verify"];
+  "status", "logs", "recover-lock", "reset", "batch", "batches", "curated-plan", "curated-add", "curated-verify"];
 const host = { HOME: process.env.HOME, PATH: process.env.PATH };
 export function presetInput() {
   const file = existsSync(".env") ? parseEnv(readFileSync(".env", "utf8")) : {};
@@ -52,6 +52,11 @@ function runPreset(project: string, lock: string, input: NodeJS.ProcessEnv, acti
   const env: NodeJS.ProcessEnv = { ...settings, COMPOSE_PROJECT_NAME: project, SPLIT_IMAGE: project + ":local" };
   const compose: Compose = (args, capture = false, overrides) =>
     docker(["compose", "--env-file", "/dev/null", "-p", project, "-f", "compose.yaml", ...args], { ...env, ...overrides }, capture);
+
+  if (action === "recover-lock")
+    return steps(compose, [[...job, "populate", "flock", "-n", "/demo/population", "rm", "-f", "/demo/population/runner.lock"]]);
+  if (action === "reset")
+    return steps(compose, [...stopServices, ["--profile", "jobs", "down", "--volumes"]]);
 
   // Run the checked-out collection tooling even when the saved app predates
   // the collection. The app capability check must pass before any writes.
@@ -122,6 +127,11 @@ export function launchPreset(input: NodeJS.ProcessEnv, action: string, compared:
         : compared.length > 0))
     return err("Use demo:preset [" + actions.join("|") + "] and a separate fusion-demo-indexed project.");
 
+  if (action === "logs" || action === "status") {
+    const args = action === "logs" ? ["logs", "-f", "--tail=80"] : ["ps", "-a"];
+    const result = docker(["compose", "--env-file", ".env.example", "-p", project, "-f", "compose.yaml", ...args], {});
+    return result.kind === "error" ? result : ok(undefined);
+  }
   // Concurrent commands must never rotate a volume underneath bootstrap.
   mkdirSync(".demo-local", { recursive: true });
   const lock = ".demo-local/" + project + ".lock";

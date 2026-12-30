@@ -64,63 +64,17 @@ activity without obscuring other balances.
 
 ## Local queued launch approval
 
-Only the operator of the indexed demo can remove one verified queued launch
-approval. Confirm the Compose project, ports, wallet address, transaction hash
-and actual submitted nonce first. Pause wallet submissions during the check.
-From the repository root, with the same Compose environment and image as the
-running preset, set `HASH`, `SENDER` and `NONCE` to the exact values. This command
-changes the local pool and writes evidence to the selected demo volume.
+The Compose demo and split development stacks with `APP_ENV=dev` keep the
+frontend separate from the chain volume and decline approval-removal
+requests with 404. A missing receipt leaves the journal reservation in
+place. Keep the wallet, submitted hash, original origin and matching
+deployment evidence for reconciliation. Do not clear the journal or
+resubmit an unresolved approval.
 
-```sh
-docker compose -p "${FUSION_PRESET_PROJECT:-fusion-demo-indexed}" \
-  -f compose.yaml -f docker/demo-vault.compose.yaml -f docker/demo-base.compose.yaml \
-  -f docker/demo-indexed.compose.yaml -f docker/demo-preset.compose.yaml \
-  run --rm --no-deps -T populate node /app/scripts/demo/approval-repair.cts \
-  --drop "$HASH" "$SENDER" "$NONCE"
-```
-
-The CLI uses the preset's direct loopback RPC and `/demo/indexed.json`. It checks
-Anvil chain 31337, the saved Base pin in `/demo/fork.json` and its hash, the deployment
-anchor, factory code, the factory's version, implementation, executor and
-settlement token, the receipt and transaction lookups, both pool sections and
-their combined count. It requires a nonce above the next pending nonce,
-zero ETH and exactly 5 USDC approved to the active factory. The `--drop` mode
-requires the exact hash back from `anvil_dropTransaction` and successful
-absence checks. On Base Anvil v1.5.1 this call can return null and leave a
-nonce-gap approval in the pool. The command stops without trying another method.
-
-**Pause every wallet, relayer and script submitting for this sender before
-using `--drop-sole-queued`. Keep submissions paused until the command finishes.**
-The operator may explicitly replace the last line of the command above with
-`--drop-sole-queued "$HASH" "$SENDER" "$NONCE"` only if the approval is still
-queued. This invokes `anvil_removePoolTransactions` for the sender. Anvil can
-remove every transaction for that sender, including one submitted between the
-final check and removal. The checks and removal are separate RPC calls.
-
-This mode verifies the entire pool twice, including immediately before removal.
-The exact approval must be the only transaction across all senders. The latest,
-pending and block-pinned sender counts must agree below the submitted nonce.
-The deployment, canonical head and next nonce must remain unchanged through
-the post-check. A successful JSON-RPC null result also requires an empty pool
-with zero reported counts and null transaction and receipt lookups. Evidence
-records mode `sole-queued`, the null result and the pool change from one to
-zero. Only hash mode records a returned `droppedHash`.
-
-The CLI exclusively creates `/demo/approval-removal-<hash>.json` and removes
-its own incomplete file on failure. A forced interruption can bypass cleanup.
-Investigate an interrupted operation or failed post-check before proceeding.
-A previously missing transaction cannot be certified retroactively from null
-lookups. Never fabricate or edit evidence.
-
-Keep the web service bound to loopback and its demo volume read-only. The trust
-boundary is the local server and the operator-controlled volume. No signing key
-is used. On the next normal retry from the original browser origin, a same-origin
-GET to `/api/local-approval-repair?hash=<hash>` on localhost or 127.0.0.1 checks
-the evidence against the current fork, pool, nonce and receipt again. The response
-is uncached. The browser independently checks the journal identity and canonical
-blocks before a revision-checked update retains the cancelled record and releases
-only its reservation. The public RPC stays read-only. This cannot repair creations,
-reset nonces, authorize an automatic resend or clear history by URL.
+Only the staging fork exposes operator evidence through the restricted
+launcher operation. Follow the [staging recovery checks](SPLIT-RUNTIME.md).
+The local approval-repair tests below exercise the separate file-based
+frontend fixture. They do not enable approval removal in the Compose demo.
 
 ## Review and output guarantees
 

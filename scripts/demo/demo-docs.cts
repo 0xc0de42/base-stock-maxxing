@@ -24,50 +24,36 @@ This preset seeds **20 public Hardhat test accounts** on a disposable Base fork.
 Every private key below is publicly known. Use a separate development wallet;
 never send real funds to these addresses on any network.
 
-## Start with Docker Compose
+## Start the local demo
 
-Follow the root README's Docker operations section to configure the archive RPC in
-an ignored root .env, then run:
+Use Node 22–24, npm and a Linux amd64 Docker engine with current Compose.
+Run \`npm run setup\` from the repository root. Copy [.env.example](../.env.example)
+to an ignored \`.env\` if one does not exist. Set \`BASE_FORK_UPSTREAM_RPC_URL\`
+for Anvil and a separate read-only \`PONDER_BASE_RPC_URL\` for the one-hour
+Base launch window. Set \`CLANKER_INDEX_ENABLED=0\` to run with stocks only.
+The launcher verifies the finalized Base pin before deploying.
 
-\`\`\`sh
-sh docker/demo.sh start
-# Once population finishes:
-sh docker/demo.sh verify
-\`\`\`
-
-For an existing random-account demo, stop it without deleting its volumes and
-choose a new project: \`COMPOSE_PROJECT_NAME=fusion-demo-funded sh docker/demo.sh start\`.
-Use that project name for subsequent commands, or set it in .env. Existing data
-is not migrated or silently refunded.
-
-## Start directly on macOS or Linux (no Docker)
-
-Install Node 22–24 and Foundry Anvil (tested with v1.5.1), available on PATH.
-Set BASE_FORK_UPSTREAM_RPC_URL in the ignored root .env. From the repo root:
+Choose a unique \`FUSION_PRESET_PROJECT\` beginning with \`fusion-demo-indexed-\`.
+Keep the matching \`.demo-local/<project>.env\` private. It holds the local
+PostgreSQL passwords and service token created at installation.
 
 \`\`\`sh
-npm run setup
 npm run demo:local
-# In a second terminal, after population completes:
+# After population, in a second terminal
 npm run demo:local -- verify
 \`\`\`
 
-The launcher compiles contracts, builds the frontend, starts Anvil, deploys and
-seeds, then populates and verifies using the same code as Compose. Ctrl+C stops
-services gracefully; rerunning resumes the saved state without refilling.
-Local state and reports live in .demo-local/ (override with DEMO_STATE_DIR).
-Stop the process before deleting that directory to reset the disposable demo.
-Frontend uploaded metadata remains in frontend/.fusion-metadata/.
+Ctrl+C stops the foreground stack. Repeating the command verifies the saved
+state before resuming. For detached operation use \`sh docker/demo.sh start\`,
+then \`sh docker/demo.sh verify\` and \`sh docker/demo.sh stop\`.
+Both commands use the same isolated Compose project. Only one demo can
+own the wallet port at a time. The app opens at http://127.0.0.1:3000 and
+the restricted wallet endpoint is http://127.0.0.1:8546 on chain
+**${fork.chainId}**, currency ETH. Add the token contracts below to see balances.
 
-Both modes default to http://127.0.0.1:3000, RPC http://127.0.0.1:8545,
-chain ID **${fork.chainId}**, currency ETH. Uploaded identity metadata is shared
-with the backend. Both services use FUSION_IDENTITY_ORIGIN as the canonical
-metadata origin (default http://127.0.0.1:<DEMO_APP_PORT>), including uploads
-made while browsing via localhost. Set it before starting both services to override.
-To run both at once, give the host run
-separate ports: \`DEMO_APP_PORT=13001 DEMO_RPC_PORT=18546 npm run demo:local\`.
-Use the same environment overrides for verification. Wallets must use the
-matching RPC port. Add token contracts below to see their balances.
+See [fork runtime](architecture/FORK-RUNTIME.md) for fresh deployment,
+resume, legacy import and backups. A fresh preset archives the previous
+chain. Use a separate project for tests.
 
 ## Allocation per account
 
@@ -102,47 +88,37 @@ ${table}
 
 ## What population creates
 
-The default DEMO_HISTORY=96 creates 96 portfolio share tokens/vaults with
-bundled meme artwork and three years of simulated history. They hold selections
-from five existing basket assets (TEST, MIGRANT AID, SKINNY, ReBoot, Tt), using
-six deterministic templates. These are not 96 new underlying assets. Basket
-tokens are acquired with USDC, not preloaded into every wallet.
+The default \`DEMO_HISTORY=96\` creates 96 portfolio vaults with bundled
+artwork. Chipmakers holds NVDAc and AMDc. Big Tech holds AAPLc and MSFTc.
+Tech Basket of Baskets holds equal target weights of their confirmed shares.
+The remaining 93 portfolios rotate through the stock catalog. With
+\`DEMO_CURATED=1\`, a fresh preset adds 17 curated portfolios.
 
-Account #2 creates each portfolio with a 10 USDC budget; account #3 deposits a
-repeating 1, 2, 3, 4, 5 USDC budget. For 96 portfolios the maximum allocations
-are 960 USDC and 286 USDC respectively. Actual spending and gas reduce their
-balances; portfolio shares appear in those accounts. Historical creation is
-sequential without an intentional delay. DEMO_LIVE_COUNT defaults to 0;
-live creation has a minimum one-minute interval. See the Docker guide for the
-image snapshot attribution and scenario settings, which apply to both modes.
+Account #2 creates each original portfolio with a 5 USDC budget. Account #3
+deposits a repeating 1, 2, 3, 4, 5 USDC budget. For 96 originals these caps
+total 480 USDC and 286 USDC respectively. Actual spending and gas reduce
+balances. The fork source is Base chain ${fork.upstreamChainId}. The chain
+volume records the selected block and hash in \`/demo/fork.json\`.
 
-The fork source is Base chain ${fork.upstreamChainId}, block ${fork.blockNumber},
-hash \`${fork.blockHash}\`. Startup needs archive state at this block.
+## Reports and restarts
 
-## Reports, restarts and reset
+The chain volume contains the following files under \`/demo\`.
 
-Both modes write these JSON reports into their state directory (/demo inside
-Compose; .demo-local on the host):
+- \`funding.json\` records all 20 public accounts, their initial balances and receipts.
+- \`balances-current.json\` records the last verification. Run verify again after trading.
+- \`bootstrap.json\` and \`indexed.json\` identify the scenario, checkpoint and contracts.
+- \`population/\` contains transaction journals, minted vaults and artwork assignments.
 
-- funding.json: all 20 addresses, public test keys, roles, verified initial
-  balances, token contracts, and funding transaction receipts.
-- balances-current.json: current balances when verification last ran, with a
-  timestamp. Run verify again to refresh it after using the demo.
-- bootstrap.json and deployment.json: scenario, chain checkpoint and contracts.
-- population/: transaction journals, minted vaults and image assignments.
-
-To read the Compose reports:
+With the same project name exported in the shell, read the reports with
 
 \`\`\`sh
-docker compose exec anvil cat /demo/funding.json
-docker compose exec anvil cat /demo/balances-current.json
+docker compose -p "$FUSION_PRESET_PROJECT" exec anvil cat /demo/funding.json
+docker compose -p "$FUSION_PRESET_PROJECT" exec anvil cat /demo/balances-current.json
 \`\`\`
 
-Restart verifies funding receipts and chain identity but preserves spent
-balances. There is no automatic refill. To restore initial balances, use a
-fresh project/state directory or explicitly reset the disposable demo. Interrupted
-bootstrap leaves a pending marker and fails closed; restore a matching backup
-or reset rather than rerunning partially completed funding.
+Restart verifies receipts and chain identity while preserving spent balances.
+If bootstrap was interrupted, keep the pending marker, backup and journals
+together. Reconcile the checkpoint before attempting another operation.
 
 This document is generated from scripts/demo/accounts.cts by \`npm run demo:docs\`.
 `;
