@@ -4,6 +4,7 @@ import { once } from "node:events";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { tmpdir } from "node:os";
 import { JsonRpcProvider, makeError } from "ethers";
 import { failureExit, INTERRUPTED_EXIT, isInterruption } from "../../../scripts/demo/batch/interruption";
@@ -20,10 +21,10 @@ test("connection failures are interruptions, including those behind another erro
   await once(server, "close");
   const closed = "http://127.0.0.1:" + address.port;
   const refused = await fetch(closed).then(() => assert.fail("expected a refused connection"), (error: unknown) => error);
-  const timedOut = await new Promise(done => {
-    const timeout = AbortSignal.timeout(1);
-    timeout.addEventListener("abort", () => done(timeout.reason));
-  });
+  // AbortSignal.timeout alone does not keep the Node 22 event loop alive.
+  const timeout = AbortSignal.timeout(1);
+  await assert.rejects(delay(1000, undefined, { signal: timeout }), { name: "AbortError" });
+  const timedOut: unknown = timeout.reason;
   const rpc = new JsonRpcProvider(closed,31337, { staticNetwork: true });
   const unreachable = await rpc.getBlockNumber().then(() => assert.fail("expected a refused connection"), (error: unknown) => error);
   rpc.destroy();
