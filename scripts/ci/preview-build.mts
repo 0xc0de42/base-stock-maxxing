@@ -18,14 +18,12 @@ async function compileStyles(frontend: string, output: string): Promise<Result<v
 }
 
 async function main(): Promise<Result<void, PreviewError>> {
-  if (process.env.ENV !== "PREVIEW" || process.argv.length !== 4 || !process.env.GITHUB_EVENT_PATH)
+  const checkOnly = process.argv[4] === "--check-only";
+  if (process.env.ENV !== "PREVIEW" || process.argv.length !== (checkOnly ? 5 : 4))
     return err({ code: "PREVIEW_BUILD_ARGUMENTS_INVALID" });
   // This job deliberately has no backend, archive, AWS or Vercel credential.
   for (const name of ["VERCEL_TOKEN", "BASE_FORK_UPSTREAM_RPC_URL", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "BACKEND_SERVICE_TOKEN"])
     if (process.env[name]) return err({ code: "PREVIEW_BUILD_DEPLOYMENT_CREDENTIAL_PRESENT" });
-  const event: unknown = JSON.parse(await readFile(process.env.GITHUB_EVENT_PATH, "utf8"));
-  const context = previewContext(process.env, event);
-  if (context.kind === "error") return context;
   const artifactArg = process.argv[2], evidenceArg = process.argv[3];
   if (!artifactArg || !evidenceArg || !process.env.RUNNER_TEMP) return err({ code: "PREVIEW_BUILD_ARGUMENTS_INVALID" });
   const artifact = resolve(artifactArg), evidence = resolve(evidenceArg), temporary = resolve(process.env.RUNNER_TEMP);
@@ -59,6 +57,13 @@ async function main(): Promise<Result<void, PreviewError>> {
   if (files.kind === "error") return files;
   const browser = await smokePreviewStatic(staticDirectory, evidence);
   if (browser.kind === "error") return browser;
+  // A validation run can test the exact same bundle on forks and master. Only
+  // the trusted PR publication path can produce a deployable manifest.
+  if (checkOnly) return ok(undefined);
+  if (!process.env.GITHUB_EVENT_PATH) return err({ code: "PREVIEW_BUILD_ARGUMENTS_INVALID" });
+  const event: unknown = JSON.parse(await readFile(process.env.GITHUB_EVENT_PATH, "utf8"));
+  const context = previewContext(process.env, event);
+  if (context.kind === "error") return context;
   const manifest = validatePreviewManifest({ ...context.value, version: 1, environment: "PREVIEW", fixtureVersion: "fusion-preview-1",
     files: files.value, browser: { desktop: "passed", mobile: "passed", applicationRequests: 0, walletRequests: 0 } }, context.value);
   if (manifest.kind === "error") return manifest;

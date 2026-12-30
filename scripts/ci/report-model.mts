@@ -62,6 +62,7 @@ export const CHECKS: readonly CheckDefinition[] = [
   suite("fe", "frontend", "lint:frontend", "Frontend lint"),
   suite("fe", "frontend", "frontend:test", "Frontend unit tests"),
   suite("fe", "frontend", "frontend:build", "Frontend production build"),
+  step("fe", "frontend", "fixture-browser", "Fixture frontend (desktop and mobile)"),
   step("fe", "frontend", "hydration", "Browser hydration (Chromium, Firefox)"),
   step("fe", "frontend", "ui-faults", "UI faults stay in their section"),
   suite("sc", "contracts", "contracts:check:abi", "Committed contract artifacts match the build"),

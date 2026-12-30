@@ -245,6 +245,13 @@ jobs:
         run: npm run validate -- frontend 2>&1 | tee "$RUNNER_TEMP/fusion-ci/suites.log"
       - name: Install browser dependencies
         run: npx --no-install playwright install --with-deps chromium firefox
+      - name: Check the fixture frontend on desktop and mobile
+        id: fixture-browser
+        env:
+          ENV: PREVIEW
+        run: |
+          node --import ./scripts/register.mjs scripts/ci/preview-build.mts \
+            "$RUNNER_TEMP/fixture" "$RUNNER_TEMP/fusion-ci/fixture" --check-only
       - name: Browser hydration
         id: hydration
         run: npm --prefix frontend run test:hydration 2>&1 | tee "$RUNNER_TEMP/fusion-ci/hydration.log"

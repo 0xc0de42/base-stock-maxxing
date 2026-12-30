@@ -267,7 +267,9 @@ the trading client's quotes and transactions, and `provider.ts` answers the few
 remaining chain reads. The sample wallet has no key and cannot sign. These
 stand-ins are not evidence of contract, RPC or real wallet behavior.
 
-The static preview tooling builds on GitHub and checks desktop/mobile behavior
+The frontend validation job runs the desktop and mobile fixture checks without
+credentials on every selected frontend build. It produces no publishable
+manifest. A label request independently builds and verifies its own revision
 before publication. It accepts only static assets and verifies the deployed
 bytes against the build manifest. The published preview keeps the public Google
 Fonts dependency. The browser check answers the Google Fonts stylesheet with an
