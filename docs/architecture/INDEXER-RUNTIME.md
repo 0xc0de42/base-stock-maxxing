@@ -28,6 +28,24 @@ The unit tests include loopback HTTP fixtures. The database tests use synthetic 
 
 The fixture deploys the V5 factory directly with test tokens and a mock executor. Ponder checks the deployment block and receipt, then indexes each vault creation and its initial deposit from the same receipt. The test independently compares both logs, the vault address, `98 × 10^18` raw shares and `100 × 10^6` raw USDC. Each block, including an empty one, gets a checkpoint. After `/ready` succeeds, the fixture waits for the SQL `stream_head` hash to match the expected Anvil block. Publication checks that boundary against the candidate checkpoint in the same transaction that switches the views.
 
+## Rehearse an isolated release
+
+The [Compose fixture](../../tests/integration/indexer-stack.mts) runs against the local Linux amd64 Docker daemon. It uses OpenSSL for the staging certificate and downloads a checksum-verified Base Anvil binary if the demo cache is empty. Prepare the local images and run each profile from the repository root.
+
+```sh
+export DOCKER_HOST=unix:///var/run/docker.sock
+docker pull postgres:16-bookworm
+docker pull "$(awk '/image: caddy@/ {print $2}' deploy/compose.ingress.yaml)"
+docker build -f docker/Dockerfile -t fusion-disposable-release:local .
+node --import ./scripts/register.mjs tests/integration/indexer-stack.mts demo
+node --import ./scripts/register.mjs tests/integration/indexer-stack.mts dev
+node --import ./scripts/register.mjs tests/integration/indexer-stack.mts stage
+```
+
+If the daemon has exhausted its default network pools, append the prefix of an unused private /24, such as `10.249.205.`, to one invocation. The fixture reserves four /28 networks within it.
+
+Each invocation creates a unique project with generated credentials, no published ports and fresh volumes. A [synthetic upstream and V5 deployment](../../tests/helpers/indexer-stack-fork.mts) replace the archive and funded demo bootstrap. The test checks the wallet chain, API authentication, Base coverage and verifier readiness. The dev and demo profiles also check the Next.js configuration. Staging exercises Caddy over local TLS and restarts the pruned fork in a new index generation. The deployment and verified head must match. Teardown removes only that project's volumes. The [populated recovery drill](INDEXER-CUTOVER.md) still requires the matched operator checkpoint and history.
+
 ## Check recovery evidence
 
 Inspect `test-results/indexer-migration/recovery.json` after a successful integration run. The test writes snapshots incrementally and reuses the path. A failed run can leave partial or older evidence. The report records commands, the actual Node, Anvil, PostgreSQL and viem versions, the pinned Ponder and `@ponder/client` versions (both 0.18.10), deployment and checkpoint hashes, event IDs, cursors, jobs and visible effects.
@@ -79,8 +97,8 @@ Health exposes local execution, scheduling and Base coverage separately. The `ro
 
 | Profile | API and wallet boundary | Verification |
 | --- | --- | --- |
-| Local demo | A service token authenticates loopback API requests. Wallet ingress is loopback only. | Verify the pin, local instance and deployment before exposing the wallet. Demo registration is disabled. |
-| Split dev | The frontend server uses a service token at `http://backend:3001` and reads the restricted wallet at `http://anvil:8546`. The browser sees `127.0.0.1:8546`. | The fork launcher owns the verifier. Only explicit token selection can request registration. |
+| Standalone `demo` profile | A service token authenticates loopback API requests. Wallet ingress is loopback only. | Verify the pin, local instance and deployment before exposing the wallet. This profile disables registration. |
+| Root demo preset and split dev | Both use the `dev` profile. The frontend server uses a service token at `http://backend:3001` and reads the restricted wallet at `http://anvil:8546`. The browser sees `127.0.0.1:8546`. | The fork launcher owns the verifier. Only explicit token selection can request registration. |
 | Staging | The API host requires a Preview OIDC identity and a separate wallet host serves the restricted listener. | Reload the deployment allowlist on SIGHUP after atomically replacing its file. Only staging accepts operator approval-removal evidence. Keep the fork lifecycle manual. |
 | Live Base | Disabled for these profiles. | Reject live execution, including a Base manifest mixed with local fork evidence. |
 
