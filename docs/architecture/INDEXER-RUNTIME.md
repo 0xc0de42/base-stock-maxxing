@@ -1,6 +1,40 @@
 # Private Fusion indexing runtime
 
-The candidate has isolated [consumer settings](../../backend/src/indexing/settings.ts), [reader settings](../../packages/indexer/reader/settings.ts), [Ponder settings](../../packages/indexer/settings.ts) and [fork policy](../../backend/src/indexing/fork-policy.ts). Run `npm run test:indexer` for the contract tests. The socket and network topology below describes the integration boundary. These tests create no listeners or mounts. Current launchers, ingress, operator files and product settings still follow [Fork runtime](FORK-RUNTIME.md) and [Split runtime](SPLIT-RUNTIME.md).
+The [V5 recovery fixture](../../tests/integration/indexer.test.mts) runs independently of the application. Current launchers, ingress, operator files and product settings still follow [Fork runtime](FORK-RUNTIME.md) and [Split runtime](SPLIT-RUNTIME.md).
+
+## Run the isolated V5 fixture
+
+Use Node 22 (at least 22.12) or Node 24, Anvil on `PATH` (CI uses Foundry v1.5.1) and a local Docker daemon at `/var/run/docker.sock`. On a fresh checkout, install dependencies with `npm run setup`. Run the following from the repository root.
+
+```sh
+docker --host=unix:///var/run/docker.sock pull postgres:16-bookworm
+npm run compile
+npm run build:indexer
+npm run test:indexer
+npm run test:indexer:db
+npm run test:indexer:integration
+```
+
+The unit tests include loopback HTTP fixtures. The database tests use synthetic chain rows to check PostgreSQL permissions, publication and recovery. The integration test starts a fresh Anvil chain (31337), Ponder and separate Fusion workers. PostgreSQL 16 uses a disposable container, generated credentials and a temporary in-memory data directory. Listeners bind to loopback on assigned ports. Test teardown stops the children and removes the database. No operator configuration or fork credentials are required.
+
+The fixture deploys the V5 factory directly with test tokens and a mock executor. Ponder checks the deployment block and receipt, then indexes each vault creation and its initial deposit from the same receipt. The test independently compares both logs, the vault address, `98 × 10^18` raw shares and `100 × 10^6` raw USDC. Each block, including an empty one, gets a checkpoint. After `/ready` succeeds, the fixture waits for the SQL `stream_head` hash to match the expected Anvil block. Publication checks that boundary against the candidate checkpoint in the same transaction that switches the views.
+
+## Check recovery evidence
+
+Inspect `test-results/indexer-migration/recovery.json` after a successful integration run. The test writes snapshots incrementally and reuses the path. A failed run can leave partial or older evidence. The report records commands, the actual Node, Anvil, PostgreSQL and viem versions, the pinned Ponder and `@ponder/client` versions (both 0.18.10), deployment and checkpoint hashes, event IDs, cursors, jobs and visible effects.
+
+- In `g1`, the first vault yields one completed metadata job for `Stock Basket` (`STOK`). After downtime and lease expiry, two completed jobs and two effects survive two idle restarts. Check the cursor hash against the expected block.
+- A same-height replacement changes the hash and advances the rewind epoch. The orphan must disappear from `fusion_app.canonical_token_enrichment` even before reconciliation. Cancelled jobs remain in the total count. Compare completed event IDs with visible effects.
+- A crash before commit leaves the replacement unscheduled. A crash after commit leaves a pending job and the advanced cursor. Two consumers resume that job with one stored effect. Late completions cannot restore an orphan.
+- Check the lost notification, reconnect, cancelled drain and live-query HTTP 503 during backfill. Bounded replay restarts `g2`, then rebuilds in `g3`. Both stop at the configured block and reproduce the same canonical effects.
+
+## Consumer and database boundary
+
+Each [consumer](../../backend/src/indexing/consumer.ts) handles one scope and physical generation for stream `local`, consumer `fusion`. It subscribes to progress over SSE and immediately reads SQL over HTTP. Notifications trigger reconciliation. Pages default to 64 rows and finish the last transaction up to a 256-row transaction limit. Defaults are 60 seconds between subscription renewals, 5 seconds each for reads and shutdown, 15 seconds per job lease and five attempts. The fixture uses one-row pages and shortens selected timers to exercise failures.
+
+The [publisher](../../packages/indexer/db/migrate.ts) gives `migrator` access to named columns on Ponder-owned tables. The `fusion` and `chain_reader` logins can select from `chain_v1` views restricted to the published scope, generation and stream. Fusion has no direct grants on physical chain or private sync tables. It commits job intents, rewind anchors and cursor progress together in `fusion_app`. The cursor acknowledges scheduled work. Use the canonical view for completed metadata.
+
+The test worker restricts Node TCP connections to its PostgreSQL and Ponder endpoints. It reads indexed names and symbols without fetching IPFS, signing or submitting transactions. The fixture exercises one local factory. It does not test staging history, live Base, route registration, production network isolation or the socket mounts below. The [consumer settings](../../backend/src/indexing/settings.ts), [reader settings](../../packages/indexer/reader/settings.ts), [Ponder settings](../../packages/indexer/settings.ts) and [fork policy](../../backend/src/indexing/fork-policy.ts) define the candidate boundaries.
 
 ## Current profiles
 
