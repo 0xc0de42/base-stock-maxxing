@@ -51,7 +51,7 @@
     "test:indexer:registration": "node --import ./scripts/register.mjs --test tests/integration/indexer-registration.test.mts",
     "start:indexer": "npm run start --workspace @fusion/indexer --",
     "test:indexer": "npm test --workspace @fusion/indexer && node --import ./scripts/register.mjs --test tests/unit/indexing/*.test.mts",
-    "test:indexer:db": "node --import ./scripts/register.mjs --test scripts/indexer/postgres.test.mts tests/integration/indexer-consumer.test.mts tests/integration/indexer-history.test.mts tests/integration/indexer-routes.test.mts",
+    "test:indexer:db": "node --import ./scripts/register.mjs --test scripts/indexer/postgres.test.mts tests/integration/indexer-consumer.test.mts tests/integration/indexer-history.test.mts tests/integration/indexer-routes.test.mts tests/integration/indexer-application.test.mts",
     "test:indexer:integration": "node --import ./scripts/register.mjs --test tests/integration/indexer.test.mts",
     "test:indexer:replay": "node --import ./scripts/register.mjs --test tests/integration/indexer-replay.test.mts tests/integration/indexer-balances.test.mts",
     "format:check:indexer": "prettier --config backend/.prettierrc.json --check 'packages/indexer/{*.ts,src/**/*.ts,db/**/*.ts,reader/**/*.ts,test/**/*.ts}' '!packages/indexer/ponder-env.d.ts'",

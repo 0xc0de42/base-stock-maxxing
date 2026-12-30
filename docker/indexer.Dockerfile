@@ -7,6 +7,8 @@ COPY packages/catalog-contracts/package.json ./packages/catalog-contracts/
 COPY packages/indexer/package.json ./packages/indexer/
 RUN npm ci --no-audit --no-fund
 COPY packages/catalog-contracts ./packages/catalog-contracts
+COPY packages/catalog-domain/src ./packages/catalog-domain/src
+COPY packages/fusion-read/src ./packages/fusion-read/src
 COPY packages/indexer ./packages/indexer
 COPY backend/src/catalog/cstockListing.json ./backend/src/catalog/cstockListing.json
 RUN npm run build:indexer && npm run build:reader && npm run build:migrator && npm prune --omit=dev --no-audit --no-fund
