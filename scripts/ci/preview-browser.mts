@@ -1,7 +1,7 @@
 import { createServer } from "node:http";
 import { readFile, mkdir, writeFile } from "node:fs/promises";
 import { extname, join } from "node:path";
-import { chromium, type BrowserContext, type Page } from "@playwright/test";
+import { chromium, expect, type BrowserContext, type Page } from "@playwright/test";
 import { err, ok, type Result } from "../../packages/catalog-contracts/src/result.js";
 import { PREVIEW_CSP, previewFontStylesheet, previewRequestAllowed, staticFilePath, type PreviewError } from "./preview-policy.mjs";
 
@@ -80,7 +80,11 @@ async function walkPreview(page: Page, viewport: PreviewError["viewport"], evide
     // One token from the Clanker tab and one stock.
     if (tab === "Clanker" || tab === "Stocks") await picker.locator("tbody tr[data-row-key]").first().click();
   }
-  await button("Spread 100%").click();
+  // Untouched baskets split the full allocation evenly as assets are added.
+  const weights = page.getByRole("slider");
+  await expect(weights).toHaveCount(2);
+  for (const weight of await weights.all()) await expect(weight).toHaveValue("5000");
+  await expect(button("Split evenly")).toBeDisabled();
   await capture("launch-basket");
 
   begin("launch-review");
