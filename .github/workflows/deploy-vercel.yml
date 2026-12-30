@@ -8,7 +8,7 @@ on:
         required: true
         type: string
       backend_origin:
-        description: Authenticated HTTPS gateway origin from the AWS handoff
+        description: Authenticated Fusion API HTTPS origin from the AWS handoff
         required: true
         type: string
       wallet_rpc_origin:
