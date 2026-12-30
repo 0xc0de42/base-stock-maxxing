@@ -9,7 +9,7 @@ import { PREVIEW_CSP, PREVIEW_REPOSITORY, previewContext, previewFontStylesheet,
 
 const sha = "a".repeat(40), head = "b".repeat(40);
 const context: PreviewContext = { sourceSha: sha, headSha: head, pullRequest: 2, runId: "12345", runAttempt: "1" };
-const environment = { GITHUB_ACTIONS: "true", GITHUB_REPOSITORY: PREVIEW_REPOSITORY, GITHUB_EVENT_NAME: "pull_request",
+const environment = { GITHUB_ACTIONS: "true", GITHUB_REPOSITORY: PREVIEW_REPOSITORY, GITHUB_REPOSITORY_ID: "1488484666", GITHUB_EVENT_NAME: "pull_request",
   GITHUB_REF: "refs/pull/2/merge", GITHUB_SHA: sha, GITHUB_RUN_ID: context.runId, GITHUB_RUN_ATTEMPT: "1" };
 const pullRequest = { number: 2, state: "open", merge_commit_sha: sha,
   head: { sha: head, repo: { full_name: PREVIEW_REPOSITORY } }, base: { ref: "master", repo: { full_name: PREVIEW_REPOSITORY } } };
@@ -24,7 +24,7 @@ test("PR preview identity binds the tested merge, feature head, same repository 
     assert.equal(validateCurrentPullRequest({ ...pullRequest, ...changed }, context).kind, "error");
   }
   for (const changed of [{ GITHUB_EVENT_NAME: "push" }, { GITHUB_REF: "refs/heads/master" }, { GITHUB_ACTIONS: undefined },
-    { GITHUB_SHA: "abc" }, { GITHUB_REPOSITORY: "fork/base-stock-maxxing" }])
+    { GITHUB_SHA: "abc" }, { GITHUB_REPOSITORY_ID: "2" }, { GITHUB_REPOSITORY: "0xc0de42/base-stock-maxxing" }, { GITHUB_REPOSITORY: "fork/base-stock-maxxing" }])
     assert.equal(previewContext({ ...environment, ...changed }, { number: 2, pull_request: pullRequest }).kind, "error");
   assert.equal(previewContext(environment, { number: 2, pull_request: { ...pullRequest,
     head: { ...pullRequest.head, repo: { full_name: "fork/base-stock-maxxing" } } } }).kind, "error");

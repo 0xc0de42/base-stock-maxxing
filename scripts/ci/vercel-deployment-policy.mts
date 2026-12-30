@@ -1,6 +1,6 @@
 import { err, ok, type Result } from "../../packages/catalog-contracts/src/result.js";
 import { splitFrontend } from "../../packages/fusion-read/src/splitConfig.js";
-import { FUSION_PROJECT_ID, isRecord, STAGING_ALIAS, vercelOrigin, type CheckError } from "./vercel-api.mjs";
+import { FUSION_PROJECT_ID, GITHUB_REPO_ID, isRecord, STAGING_ALIAS, vercelOrigin, type CheckError } from "./vercel-api.mjs";
 
 export const VERCEL_CLI_VERSION = "69.6.0";
 export const STAGING_ORIGIN = `https://${STAGING_ALIAS}`;
@@ -90,6 +90,7 @@ export function githubReleaseContext(env: NodeJS.ProcessEnv, sha: string): Resul
   return /^[a-f0-9]{40}$/.test(sha) && env.GITHUB_ACTIONS === "true" && env.GITHUB_EVENT_NAME === "push"
     && env.GITHUB_REF === "refs/heads/master" && env.GITHUB_SHA === sha
     && env.GITHUB_REPOSITORY === "investifi/base-stock-maxxing"
+    && env.GITHUB_REPOSITORY_ID === String(GITHUB_REPO_ID)
     ? ok(undefined) : err({ code: "TRUSTED_MASTER_RELEASE_REQUIRED" });
 }
 

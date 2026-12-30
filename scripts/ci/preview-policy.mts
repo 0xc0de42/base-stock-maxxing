@@ -1,5 +1,5 @@
 import { err, ok, type Result } from "../../packages/catalog-contracts/src/result.js";
-import { isRecord } from "./vercel-api.mjs";
+import { GITHUB_REPO_ID, isRecord } from "./vercel-api.mjs";
 
 export const PREVIEW_REPOSITORY = "investifi/base-stock-maxxing";
 export const PREVIEW_FILE_LIMIT = 8 * 1024 * 1024;
@@ -18,6 +18,7 @@ export type PreviewManifest = PreviewContext & {
 export function previewContext(env: NodeJS.ProcessEnv, event: unknown): Result<PreviewContext, PreviewError> {
   const pr = isRecord(event) ? event.pull_request : undefined;
   if (env.GITHUB_ACTIONS !== "true" || env.GITHUB_REPOSITORY !== PREVIEW_REPOSITORY
+    || env.GITHUB_REPOSITORY_ID !== String(GITHUB_REPO_ID)
     || env.GITHUB_EVENT_NAME !== "pull_request" || !isRecord(pr)
     || !isRecord(pr.head) || !isRecord(pr.head.repo) || pr.head.repo.full_name !== PREVIEW_REPOSITORY
     || !isRecord(pr.base) || !isRecord(pr.base.repo) || pr.base.repo.full_name !== PREVIEW_REPOSITORY
