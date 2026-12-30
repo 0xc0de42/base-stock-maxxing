@@ -10,7 +10,7 @@ import type { Result } from "@fusion/catalog-contracts";
 import { createClient } from "@ponder/client";
 import { createTestClient, http, publicActions } from "viem";
 import * as schema from "../../packages/indexer/ponder.schema.js";
-import type { LocalSource } from "../../packages/indexer/src/sources.js";
+import type { ForkPin, LocalSource } from "../../packages/indexer/src/sources.js";
 import { scopeId, type Deployment } from "./anvil.mjs";
 
 export const host = "127.0.0.1";
@@ -139,6 +139,7 @@ export async function startPonder(
   databaseUrl: string,
   generationId: string,
   endBlock?: bigint,
+  pin?: ForkPin,
 ) {
   const port = await freePort();
   const sqlUrl = `http://${host}:${port}/sql`;
@@ -171,6 +172,7 @@ export async function startPonder(
     CHAIN_SCOPE_ID: scopeId,
     INDEX_GENERATION_ID: generationId,
     PONDER_LOCAL_RPC_URL: rpcUrl,
+    PONDER_LOCAL_PIN: pin && JSON.stringify(pin),
     ...(Array.isArray(deployment)
       ? { PONDER_LOCAL_SOURCES: JSON.stringify(deployment) }
       : {
