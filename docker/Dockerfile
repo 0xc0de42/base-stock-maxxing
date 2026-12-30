@@ -13,7 +13,8 @@ RUN npm --prefix contracts ci --no-audit --no-fund && npm --prefix frontend ci -
 COPY --from=foundry /usr/local/bin/anvil /usr/local/bin/anvil
 COPY contracts ./contracts
 COPY frontend/config ./frontend/config
-RUN npm --prefix contracts run compile
+# Hardhat updates its file cache even when the deployment artifacts are current.
+RUN npm --prefix contracts run compile && chown -R 10002:10002 contracts/cache
 COPY frontend ./frontend
 COPY packages/catalog-domain ./packages/catalog-domain
 COPY packages/indexer ./packages/indexer

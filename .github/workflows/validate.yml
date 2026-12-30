@@ -480,6 +480,7 @@ jobs:
             docker run --rm --network none --entrypoint test "fusion-release:$GITHUB_SHA" -s "/app/backend/dist/$artifact"
           done
           docker run --rm --network none --entrypoint test "fusion-release:$GITHUB_SHA" -x /app/node_modules/.bin/ponder
+          docker run --rm --network none --user 10002:10002 -e HOME=/tmp -w /app/contracts "fusion-release:$GITHUB_SHA" npm run compile
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: github.event_name == 'push' && github.ref == 'refs/heads/master'
         with:
