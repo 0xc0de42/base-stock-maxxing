@@ -15,13 +15,13 @@ import { releaseTag } from "../../scripts/demo/batch/naming.js";
 
 test("contracts, demo code and the data a batch mints from call for a batch", () => {
   const files = ["contracts/contracts/FusionVault.sol", "scripts/contracts/base-fork.cts", "scripts/demo/curated/recipes.ts",
-    "frontend/src/fusion/live/demoPopulation.ts", "backend/src/catalog/approvedLaunches.json", "backend/src/catalog/cstockPools.json",
+    "frontend/src/fusion/live/demoPopulation.ts", "backend/src/catalog/cstockPools.json",
     "frontend/config/base-usdt-route.json", "frontend/config/demo-images.json"];
   for (const file of files) assert.deepEqual(batchChanges(["docs/DEMO.md", file]), [file]);
 });
 
 test("backend, UI, shared, deployment, test and documentation changes alone do not", () => {
-  assert.deepEqual(batchChanges(["backend/src/main.ts", "backend/src/catalog/approvedLaunches.ts", "frontend/src/fusion/index/client.ts",
+  assert.deepEqual(batchChanges(["backend/src/indexing/main.ts", "backend/src/indexing/stocks.ts", "frontend/src/fusion/index/client.ts",
     "frontend/src/fusion/live/valuation.ts", "frontend/src/config/publicEnv.ts", "frontend/src/config/env.ts", "packages/fusion-read/src/spot.ts", "scripts/deploy/staging-release.mts",
     "frontend/src/config/constants.ts", "frontend/src/config/logger.ts", "tests/unit/demo/release-batch.test.cts", "docs/contracts/notes.md", "docker/Dockerfile", ".github/workflows/validate.yml",
     "package-lock.json"]), []);
