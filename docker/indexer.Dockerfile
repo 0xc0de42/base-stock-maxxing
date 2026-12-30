@@ -11,6 +11,7 @@ COPY packages/catalog-domain/src ./packages/catalog-domain/src
 COPY packages/fusion-read/src ./packages/fusion-read/src
 COPY packages/indexer ./packages/indexer
 COPY backend/src/catalog/cstockListing.json ./backend/src/catalog/cstockListing.json
+COPY tests/unit/catalog/fixtures/clanker-logs.json ./tests/unit/catalog/fixtures/clanker-logs.json
 RUN npm run build:indexer && npm run build:reader && npm run build:migrator && npm prune --omit=dev --no-audit --no-fund
 
 FROM base AS migrator

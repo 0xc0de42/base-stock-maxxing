@@ -301,8 +301,8 @@ jobs:
       - name: Install locked dependencies
         run: npm run setup 2>&1 | tee "$RUNNER_TEMP/fusion-ci/setup.log"
       # The repository layout check verifies the start command's bundles; the backend job reports these builds.
-      - name: Build the backend and gateway bundles
-        run: npm run build:backend && npm run build:gateway
+      - name: Build the API, migration and reader bundles
+        run: npm run build:backend && npm run build:migrator && npm run build:reader
       - name: Run the tooling suites
         id: suites
         env:
@@ -388,7 +388,7 @@ jobs:
       - name: Verify executor registrations across fork restarts
         id: indexer-registration
         run: npm run test:indexer:registration 2>&1 | tee "$RUNNER_TEMP/fusion-ci/indexer-registration.log"
-      - name: Split runtime, gateway and frontend contracts
+      - name: Direct Fusion API and frontend contracts
         id: split-runtime
         run: npm run test:split 2>&1 | tee "$RUNNER_TEMP/fusion-ci/split-runtime.log"
       - name: Fork startup contracts
@@ -473,8 +473,10 @@ jobs:
         run: |
           docker load --input "$RUNNER_TEMP/release-image.tar"
           test "$(docker image inspect "fusion-release:$GITHUB_SHA" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')" = "$GITHUB_SHA"
-          docker run --rm --network none --entrypoint test "fusion-release:$GITHUB_SHA" -s /app/backend/dist/gateway.cjs
-          docker run --rm --network none --entrypoint test "fusion-release:$GITHUB_SHA" -s /app/backend/dist/server.cjs
+          for artifact in server.cjs migrator.mjs reader.mjs bootstrap.sql; do
+            docker run --rm --network none --entrypoint test "fusion-release:$GITHUB_SHA" -s "/app/backend/dist/$artifact"
+          done
+          docker run --rm --network none --entrypoint test "fusion-release:$GITHUB_SHA" -x /app/node_modules/.bin/ponder
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: github.event_name == 'push' && github.ref == 'refs/heads/master'
         with:
