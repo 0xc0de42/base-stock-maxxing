@@ -627,7 +627,8 @@
     "keys.marketsHint": "Go to the market list",
     "discover.inside": "Inside this market",
     "discover.insideUnknown": "Open the market to see what it holds.",
-    "discover.contract": "Contract"
+    "discover.contract": "Contract",
+    "discover.insideMore": "+{n} more"
   },
   "zh": {
     "load.startFailed": "Fusion 无法启动。请检查网络后重试。",
@@ -1257,6 +1258,7 @@
     "keys.marketsHint": "前往市场列表",
     "discover.inside": "此市场持有",
     "discover.insideUnknown": "打开市场查看其持仓。",
-    "discover.contract": "合约"
+    "discover.contract": "合约",
+    "discover.insideMore": "另有 {n} 项"
   }
 }

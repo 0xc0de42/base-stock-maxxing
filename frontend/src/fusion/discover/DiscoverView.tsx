@@ -9,6 +9,7 @@ import { readSaved, saveText } from "../shell/storage";
 import { startWalletAction } from "../shell/walletAction";
 import { Button } from "../ui/Button";
 import { cx } from "../ui/classNames";
+import { slide } from "../shell/slide";
 import { ACCENT_TEXT, R_PANEL, SURFACE, TOOL_BTN } from "../ui/tokens";
 import type { ViewMode } from "../ui/viewMode";
 import { MarketList, scrollToStart } from "./MarketList";
@@ -64,20 +65,27 @@ export function DiscoverView({
 
   const favoriteCount = favs.size;
 
+  /** The tab asked for last. A slide shows it a frame later. */
+  const asked = useRef(scope);
+  const showScope = (next: Scope, place: () => void) => {
+    if (next === asked.current) return place();
+    const direction = SCOPES.indexOf(next) > SCOPES.indexOf(asked.current) ? "forward" : "back";
+    asked.current = next;
+    slide("list", direction, () => {
+      place();
+      setScope(next);
+    });
+  };
   useEffect(() => {
     const onScope = (event: Event) => {
-      const next = (event as CustomEvent<Scope>).detail;
-      setScope(next);
-      listRef.current?.scrollIntoView({ block: "start" });
+      showScope((event as CustomEvent<Scope>).detail, () => listRef.current?.scrollIntoView({ block: "start" }));
     };
     window.addEventListener("fusion:scope", onScope);
     return () => window.removeEventListener("fusion:scope", onScope);
   }, []);
-  const chooseScope = (next: Scope) => {
+  const chooseScope = (next: Scope) =>
     // Another tab is a shorter list, so it is shown from its start. All returns to where it was left.
-    if (next !== "all") scrollToStart(listRef.current);
-    setScope(next);
-  };
+    showScope(next, () => next !== "all" && scrollToStart(listRef.current));
   const toolBtn = TOOL_BTN;
   const panel = cx(R_PANEL, "border border-white/[0.08] bg-panel");
   const listProps = { favs, toggleFav, view, setView, qb, setQb, onLaunch };
@@ -95,6 +103,7 @@ export function DiscoverView({
         {/* On desktop the title and tabs stay in view with the toolbar below them (MarketList), which starts at this
             row's height. Phones keep only the toolbar, so the list has room. */}
         <div
+          data-fusion-slides="title"
           className={cx(
             "flex flex-wrap items-center justify-between gap-3 px-3 py-3 sm:px-4 lg:sticky lg:top-0 lg:z-20 lg:h-[60px] lg:flex-nowrap lg:py-0",
             SURFACE,
@@ -137,54 +146,56 @@ export function DiscoverView({
           </div>
         </div>
 
-        {scope !== "all" && wallet.isConnected && wallet.address && wallet.requestAccounts && (
-          <div className="flex flex-wrap items-center gap-3 px-4 pt-3">
-            {(wallet.accounts?.length ?? 0) > 1 && wallet.selectAccount ? (
-              <select
-                aria-label={ui.t("wallet.activeAccount")}
-                value={wallet.address}
+        <div data-fusion-slides="list">
+          {scope !== "all" && wallet.isConnected && wallet.address && wallet.requestAccounts && (
+            <div className="flex flex-wrap items-center gap-3 px-4 pt-3">
+              {(wallet.accounts?.length ?? 0) > 1 && wallet.selectAccount ? (
+                <select
+                  aria-label={ui.t("wallet.activeAccount")}
+                  value={wallet.address}
+                  disabled={switchingAccount}
+                  className="max-w-full bg-neutral-900 p-2 font-mono text-sm text-white"
+                  onChange={(event) => selectAccount(event.target.value as Address)}
+                >
+                  {wallet.accounts?.map((address) => (
+                    <option key={address} value={address}>
+                      {shortAddress(address)}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <span title={wallet.address} className="font-mono text-sm">
+                  {shortAddress(wallet.address)}
+                </span>
+              )}
+              <button
+                type="button"
+                className={toolBtn}
                 disabled={switchingAccount}
-                className="max-w-full bg-neutral-900 p-2 font-mono text-sm text-white"
-                onChange={(event) => selectAccount(event.target.value as Address)}
+                onClick={() => startWalletAction("request-accounts", requestAccounts)}
               >
-                {wallet.accounts?.map((address) => (
-                  <option key={address} value={address}>
-                    {shortAddress(address)}
-                  </option>
-                ))}
-              </select>
-            ) : (
-              <span title={wallet.address} className="font-mono text-sm">
-                {shortAddress(wallet.address)}
-              </span>
-            )}
-            <button
-              type="button"
-              className={toolBtn}
-              disabled={switchingAccount}
-              onClick={() => startWalletAction("request-accounts", requestAccounts)}
-            >
-              {ui.t("wallet.switchAccount")}
-            </button>
-          </div>
-        )}
-        <SectionBoundary t={ui.t} section={scope === "holdings" ? "holdings" : "market-list"} resetKey={scope} inset>
-          {scope === "favorites" && !wallet.isConnected ? (
-            <div className="mt-3 flex flex-col items-start gap-3 border-t border-white/[0.06] p-4">
-              <Star aria-hidden="true" className={cx("h-6 w-6", ACCENT_TEXT)} />
-              <h3 className="text-lg font-black">{ui.t("favs.guestTitle")}</h3>
-              <p className="text-sm leading-6 text-muted">{ui.t("favs.guestBody")}</p>
-              <Button data-fusion-btn="primary" onClick={ctx.connect}>
-                <Wallet aria-hidden="true" className="h-4 w-4" />
-                {ui.t("favorites.connect")}
-              </Button>
+                {ui.t("wallet.switchAccount")}
+              </button>
             </div>
-          ) : scope === "holdings" ? (
-            <div className="mt-3">{ctx.snap !== null && <PortfolioView ctx={ctx} embedded />}</div>
-          ) : (
-            <MarketList ctx={ctx} {...listProps} deployment={deployment} scope={scope} />
           )}
-        </SectionBoundary>
+          <SectionBoundary t={ui.t} section={scope === "holdings" ? "holdings" : "market-list"} resetKey={scope} inset>
+            {scope === "favorites" && !wallet.isConnected ? (
+              <div className="mt-3 flex flex-col items-start gap-3 border-t border-white/[0.06] p-4">
+                <Star aria-hidden="true" className={cx("h-6 w-6", ACCENT_TEXT)} />
+                <h3 className="text-lg font-black">{ui.t("favs.guestTitle")}</h3>
+                <p className="text-sm leading-6 text-muted">{ui.t("favs.guestBody")}</p>
+                <Button data-fusion-btn="primary" onClick={ctx.connect}>
+                  <Wallet aria-hidden="true" className="h-4 w-4" />
+                  {ui.t("favorites.connect")}
+                </Button>
+              </div>
+            ) : scope === "holdings" ? (
+              <div className="mt-3">{ctx.snap !== null && <PortfolioView ctx={ctx} embedded />}</div>
+            ) : (
+              <MarketList ctx={ctx} {...listProps} deployment={deployment} scope={scope} />
+            )}
+          </SectionBoundary>
+        </div>
       </section>
     </div>
   );

@@ -209,6 +209,7 @@ export function ShellNavigation({
       <nav
         aria-label={t("nav.label")}
         data-fusion-bottom=""
+        data-fusion-slides="bar"
         className="fixed inset-x-0 bottom-0 z-50 border-t-2 border-white/80 bg-panel pb-[env(safe-area-inset-bottom)] lg:hidden"
       >
         {moreOpen ? (

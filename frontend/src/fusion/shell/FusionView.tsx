@@ -430,7 +430,10 @@ export function FusionView({
         shortcutsOn={shortcuts.enabled}
         onShortcutHelp={() => shortcuts.setHelpOpen(true)}
       />
-      <div className="mx-auto w-full max-w-[1200px] space-y-4 px-3 pb-28 pt-4 sm:px-5 lg:pb-10 lg:pl-20 min-[1360px]:pl-5">
+      <div
+        data-fusion-slides="page"
+        className="mx-auto w-full max-w-[1200px] space-y-4 px-3 pb-28 pt-4 sm:px-5 lg:pb-10 lg:pl-20 min-[1360px]:pl-5"
+      >
         {snap?.live?.warnings.length ? (
           <div className="text-xs text-neutral-400">
             {snap.live.warnings.map((warning) => (
