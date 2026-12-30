@@ -11,7 +11,8 @@ import {
   sharedSettings,
   type ConfigError,
 } from "../../../packages/fusion-read/src/runtimeConfig";
-import { devSettings, parseSplitSettings, stageSettings } from "../../../packages/fusion-read/src/splitConfig";
+import { devSettings, parseSplitSettings } from "../../../packages/fusion-read/src/splitConfig";
+import { previewSettings } from "./fusion";
 import { LOG_LEVELS } from "./logger";
 
 export type { ConfigError };
@@ -73,14 +74,8 @@ export function loadBackendEnv(env: unknown): Result<BackendEnv, ConfigError> {
 
 const gateway = z.discriminatedUnion("APP_ENV", [
   devSettings.extend({ LOG_LEVEL: logLevel }),
-  stageSettings.extend({
+  previewSettings.extend({
     LOG_LEVEL: logLevel,
-    VERCEL_OWNER_ID: z.string().regex(/^team_[a-zA-Z0-9]+$/),
-    VERCEL_PROJECT_ID: z.string().regex(/^prj_[a-zA-Z0-9]+$/),
-    STAGE_DEPLOYMENT_IDS: z
-      .string()
-      .transform((value) => value.split(","))
-      .pipe(z.array(z.string().regex(/^dpl_[a-zA-Z0-9]+$/)).min(1)),
     // The operator's evidence record. The approval route validates it, so a bad record never stops the gateway.
     STAGE_APPROVAL_REMOVAL: z.string().optional(),
   }),

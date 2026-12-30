@@ -73,6 +73,12 @@ Give each child its own explicit environment. Both the consumer and reader accep
 
 The integrated frontend calls Fusion directly on the private network or via staging HTTPS on the API host. Fusion on 3001 authenticates the dev token or staging Preview identity. Route only the wallet host to the launcher's 8546 listener. Accept allowlisted reads and single signed 31337 submissions. Check origin, pin, instance, generation and deployment before queueing and again before sending. Keep wallet access closed on failed runtime checks while the private queue, reader and indexer start independently.
 
+## Direct HTTP boundary
+
+The isolated [Fusion entry](../../backend/src/http/fusion.ts) accepts validated [HTTP settings](../../backend/src/config/fusion.ts) and injected indexed handlers. Existing launchers still use their current servers. The direct listener authenticates before accepting uploads, uses the local token in demo and dev and requires an allowlisted Preview in staging. It has no service RPC route. Identity publication and explicit registration require the configured public app origin. Registration requires a fresh capability for the current policy 1 deployment in dev or staging. Only staging can request approval evidence. Neither operation is available without its handler.
+
+Run `npm run test:split` to exercise the [direct HTTP fixture](../../tests/integration/split-api.test.mts) with loopback TCP, temporary Unix mounts and local test keys. The fixture checks the bundled imports and exercises status reads with the launcher clients. It uses injected data and operations, without a live fork, external identity provider or Compose mounts.
+
 ## Private Unix sockets
 
 Use separate per-environment directories under `/run/fusion/<profile>/`. Each listener runs as a dedicated non-root owner. Use directory mode 0750, socket mode 0660 and a distinct group per caller. Reapply ownership and modes on restart. Only the listener mounts its directory writable. Client mounts are read-only. Exclude Caddy, frontend, reader and Ponder from all four mounts. Never mount the Docker socket, node files or keys with them.

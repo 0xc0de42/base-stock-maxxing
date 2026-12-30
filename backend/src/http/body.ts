@@ -1,5 +1,7 @@
 import { err, ok, type Result } from "@fusion/catalog-contracts";
 
+export const LOAD_BODY_LIMIT = 16_384;
+
 export interface BodyTooLarge {
   code: "BODY_TOO_LARGE";
 }

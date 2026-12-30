@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import { generateKeyPair, SignJWT } from "jose";
 import { Wallet } from "ethers";
-import { serviceAuth } from "../../backend/src/gateway/auth.js";
+import { serviceAuth } from "../../backend/src/http/auth.js";
 import { gatewayListener } from "../../backend/src/gateway/listener.js";
 import { parseReads } from "../../packages/fusion-read/src/readRpc.js";
 import type { GatewayEnv } from "../../backend/src/config/env.js";
@@ -44,8 +44,8 @@ test("stage denies expired, forged and sibling preview tokens", async () => {
   assert(!(await check("Bearer " + (await token("dpl_other", expiry)))));
   // The log names the reason and never holds a token or its claims.
   assert.deepEqual(lines, [
-    { level: "warn", event: "gateway.oidc.reject", name: "JWSInvalid" },
-    { level: "warn", event: "gateway.oidc.reject", name: "JWTExpired" },
+    { level: "warn", event: "fusion.oidc.reject", name: "JWSInvalid" },
+    { level: "warn", event: "fusion.oidc.reject", name: "JWTExpired" },
   ]);
 });
 

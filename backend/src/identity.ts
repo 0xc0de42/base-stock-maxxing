@@ -52,7 +52,7 @@ export function identityHandler(directory: string, origin: string, logger: Logge
       if (req.method !== "POST") return failure(405, "METHOD_NOT_ALLOWED");
       if (req.headers.origin !== origin) return failure(403, "INVALID_ORIGIN");
       if (req.headers["content-type"]?.split(";")[0] !== "application/json") return failure(415, "INVALID_TYPE");
-      const bytes = await readBounded(req, MAX_IDENTITY_BYTES);
+      const bytes = await readBounded(req.iterator({ destroyOnReturn: false }), MAX_IDENTITY_BYTES);
       if (bytes.kind === "error") return failure(413, "IDENTITY_TOO_LARGE");
       const value = parseJson(bytes.value.toString("utf8"));
       if (value.kind === "none") return failure(400, "INVALID_IDENTITY");

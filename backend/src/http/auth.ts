@@ -1,15 +1,15 @@
 import { timingSafeEqual } from "node:crypto";
 import { createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey } from "jose";
 import { VERCEL_OIDC_AUDIENCE, VERCEL_OIDC_ISSUER } from "../config/constants";
-import type { GatewayEnv } from "../config/env";
+import type { ServiceIdentity } from "../config/fusion";
 import type { Logger } from "../config/logger";
 
-export function serviceAuth(config: GatewayEnv, logger: Logger, keys?: JWTVerifyGetKey) {
+export function serviceAuth(config: ServiceIdentity, logger: Logger, keys?: JWTVerifyGetKey) {
   const jwks = keys ?? createRemoteJWKSet(new URL(VERCEL_OIDC_ISSUER + "/.well-known/jwks"));
   return async (header: string | undefined): Promise<boolean> => {
     if (!header?.startsWith("Bearer ")) return false;
     const token = header.slice(7);
-    if (config.APP_ENV === "dev") {
+    if (config.APP_ENV !== "stage") {
       const expected = Buffer.from(config.BACKEND_SERVICE_TOKEN);
       const received = Buffer.from(token);
       return expected.length === received.length && timingSafeEqual(expected, received);
@@ -22,6 +22,10 @@ export function serviceAuth(config: GatewayEnv, logger: Logger, keys?: JWTVerify
         requiredClaims: ["exp", "iat", "sub"],
       });
       return (
+        typeof payload.iat === "number" &&
+        payload.iat <= Math.floor(Date.now() / 1000) &&
+        typeof payload.sub === "string" &&
+        payload.sub.length > 0 &&
         payload.owner_id === config.VERCEL_OWNER_ID &&
         payload.project_id === config.VERCEL_PROJECT_ID &&
         payload.environment === "preview" &&
@@ -31,7 +35,7 @@ export function serviceAuth(config: GatewayEnv, logger: Logger, keys?: JWTVerify
     } catch (error) {
       // defect: a refused token and a failed key request both reject with an Error
       if (!(error instanceof Error)) throw error;
-      logger.warn("gateway.oidc.reject", { name: error.name });
+      logger.warn("fusion.oidc.reject", { name: error.name });
       return false;
     }
   };

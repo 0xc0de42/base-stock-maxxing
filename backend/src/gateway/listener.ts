@@ -4,7 +4,7 @@ import { matchesResponse, type RpcRequest } from "../../../packages/fusion-read/
 import { BLOCK_EXPLORER_ORIGIN, CATALOG_UPSTREAM, RPC_UPSTREAM } from "../config/constants";
 import type { GatewayEnv } from "../config/env";
 import type { Logger } from "../config/logger";
-import { serviceAuth } from "./auth";
+import { serviceAuth } from "../http/auth";
 import { gatewayCall } from "./rpc";
 import { parseJson } from "../decode";
 import { readBounded } from "../http/body";

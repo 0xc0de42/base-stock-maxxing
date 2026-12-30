@@ -1,32 +1,9 @@
 import { z } from "zod";
 import { err, ok, type Result } from "@fusion/catalog-contracts";
+import { devSettings, stageOrigin, stageSettings } from "./serviceSettings";
 
-const stageOrigin = z.string().refine((value) => {
-  const url = URL.parse(value);
-  return (
-    url?.protocol === "https:" &&
-    url.origin === value &&
-    url.hostname.includes(".") &&
-    !url.hostname.endsWith(".localhost") &&
-    !/^[0-9.]+$/.test(url.hostname)
-  );
-});
-/** Settings the frontend and the gateway must agree on, by deployment. */
-export const devSettings = z.object({
-  APP_ENV: z.literal("dev"),
-  PUBLIC_APP_ORIGIN: z
-    .string()
-    .regex(/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/)
-    .refine((value) => !!URL.parse(value)),
-  BACKEND_AUTH_MODE: z.literal("token"),
-  BACKEND_SERVICE_TOKEN: z.string().regex(/^\S{32,}$/),
-});
-export const stageSettings = z.object({
-  APP_ENV: z.literal("stage"),
-  PUBLIC_APP_ORIGIN: stageOrigin,
-  BACKEND_AUTH_MODE: z.literal("oidc"),
-  BACKEND_SERVICE_TOKEN: z.never().optional(),
-});
+export { devSettings, stageSettings };
+
 const frontend = z
   .discriminatedUnion("APP_ENV", [
     devSettings.extend({

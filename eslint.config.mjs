@@ -24,7 +24,7 @@ export default [
     files: ["frontend/src/**/*.{ts,tsx}", "frontend/app/**/*.{ts,tsx}", "frontend/instrumentation*.ts", "packages/http/src/**/*.ts"],
     languageOptions: {
       parser: tseslint.parser,
-      parserOptions: { project: "./frontend/tsconfig.json", tsconfigRootDir: import.meta.dirname, ecmaFeatures: { jsx: true } },
+      parserOptions: { project: ["./frontend/tsconfig.json", "./backend/tsconfig.json"], tsconfigRootDir: import.meta.dirname, ecmaFeatures: { jsx: true } },
     },
     plugins: { "@typescript-eslint": tseslint.plugin, "react-hooks": reactHooks },
     rules: {

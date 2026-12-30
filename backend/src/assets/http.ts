@@ -1,9 +1,9 @@
 import { decodeAssetLoadRequest, err, ok, type Result } from "@fusion/catalog-contracts";
-import { readBounded } from "../http/body";
+import { LOAD_BODY_LIMIT, readBounded } from "../http/body";
 import { isTrendingPickerQuery, type AssetLoadService } from "./load";
 import type { AssetLoadServiceV2 } from "./loadV2";
 
-export const LOAD_BODY_LIMIT = 16_384;
+export { LOAD_BODY_LIMIT };
 
 const invalidQuery = () => Response.json({ code: "INVALID_QUERY" }, { status: 400 });
 

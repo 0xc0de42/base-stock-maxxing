@@ -102,8 +102,9 @@ the RPC URL. Warnings and errors go to stderr, the rest to stdout. `LOG_LEVEL` i
 
 Search by `event`. The catalog uses `config.invalid`, `identity.io`, `Fusion history RPC unavailable`,
 `Fusion valuation failed` and the `catalog.*` names, for example `catalog.start.failed` and
-`catalog.index.retry`. The gateway uses `config.invalid` and the `gateway.*` names, for example
-`gateway.upstream` and `gateway.oidc.reject`. Both log a defect as `process.fatal`.
+`catalog.index.retry`. The gateway uses `config.invalid` and `gateway.*` names such as
+`gateway.upstream`. Shared service authentication logs rejected OIDC tokens as `fusion.oidc.reject`.
+Both log a defect as `process.fatal`.
 `catalog.provider.http` appears only at `debug`.
 
 A failed read inside the asset collection doesn't fail the request. The answer leaves out what couldn't be read, and
