@@ -8,11 +8,10 @@ import {
   feeEscrow,
   nativeRegistration,
   recipientChange,
-  settlement,
-  vaultBinding,
 } from "ponder:schema";
 import { isAddressEqual, type Address } from "viem";
 import { eventId, type RawLog } from "./creation.js";
+import { applyVault } from "./balances.js";
 import { type LocalEvent } from "./events.js";
 
 export type Db = Context["db"];
@@ -117,26 +116,17 @@ export async function applyEvent(db: Db, stream: Stream, raw: RawEvent, event: L
       return;
     case "Transfer":
     case "Closed":
-      return;
     case "Deposited":
     case "Redeemed":
     case "CashReinvested":
-    case "FeeCharged":
-      break;
+    case "FeeCharged": {
+      const applied = await applyVault(db, { ...stream, vault: emitter }, eventId, event);
+      if (applied.kind === "error") throw new Error(applied.error.code);
+      return;
+    }
     default: {
       const unexpected: never = kind;
       throw new Error(String(unexpected));
     }
   }
-  const binding = await db.find(vaultBinding, { ...stream, vault: emitter });
-  if (!binding || (binding.version === 2 && (kind === "CashReinvested" || kind === "FeeCharged")))
-    throw new Error("INVALID_VAULT_EVENT");
-  if (kind === "FeeCharged") return;
-  const actor = event.eventName === "CashReinvested" ? event.args.operator : event.args.holder;
-  const shares = event.eventName === "CashReinvested" ? event.args.proportionalShares : event.args.shares;
-  const quote = event.eventName === "Redeemed" ? event.args.receivedQuote : event.args.spentQuote;
-  const amounts = [...event.args.amounts];
-  if ((binding.version === 5 && !quote) || amounts.length !== binding.assets.length)
-    throw new Error("INVALID_SETTLEMENT");
-  await db.insert(settlement).values({ ...stream, eventId, vault: emitter, kind, actor, shares, quote, amounts });
 }

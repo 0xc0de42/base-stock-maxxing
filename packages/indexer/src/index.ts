@@ -19,6 +19,7 @@ import { decodeLocalLog } from "./events.js";
 import { applyEvent, insertRaw, rawEvent, type Db, type Position } from "./project.js";
 import { seedFacts } from "./replay.js";
 import { verifyBlock } from "./coverage.js";
+import { initializeBalances } from "./balances.js";
 
 const stream = {
   scopeId: settings.scopeId,
@@ -92,7 +93,7 @@ ponder.on("FusionFactory:PortfolioCreated", async ({ event, context }) => {
     bindingBlock: head.number,
     bindingHash: head.hash,
   };
-  await db.insert(vaultBinding).values({
+  const verified = await db.insert(vaultBinding).values({
     ...binding,
     assets,
     implementation: deployment.contracts.implementation,
@@ -110,6 +111,7 @@ ponder.on("FusionFactory:PortfolioCreated", async ({ event, context }) => {
       creatorRecipient: creator,
     });
   }
+  await initializeBalances(db, stream, verified);
   const facts = seedFacts(proof.value);
   if (facts.kind === "error") throw new Error(facts.error.code);
   for (const fact of facts.value) {

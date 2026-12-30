@@ -1,11 +1,13 @@
 import { isDeepStrictEqual } from "node:util";
 import { err, ok, type Result } from "@fusion/catalog-contracts";
 import type { Event } from "ponder:registry";
-import { feeEscrow, portfolio } from "ponder:schema";
+import { feeEscrow, portfolio, vaultState } from "ponder:schema";
+import { getAddress, type Address } from "viem";
 import { z } from "zod";
 import { log, position } from "./creation.js";
 import type { BindingClient } from "./deployment.js";
 import { creationTopic, decodeLocalLog, escrowTopics, launchTopic, vaultTopics } from "./events.js";
+import { verifyFills, type FillError, type VaultActivity } from "./fills.js";
 import { rawEvent, type Db, type RawEvent, type Stream } from "./project.js";
 import type { LocalSource } from "./sources.js";
 
@@ -67,17 +69,20 @@ export async function verifyBlock(
   sources: LocalSource[],
   block: Block,
   rows: RawEvent[],
-): Promise<Result<void, Failure>> {
+): Promise<Result<void, Failure | FillError>> {
   const result = await evidence(client, block);
   if (result.kind === "error") return result;
   let next = 0;
   const launches = new Map<string, (typeof portfolio.$inferSelect)["vault"]>();
   const fills = new Map<string, number>();
+  const activity = new Map<Address, VaultActivity>();
   for (const receipt of result.value) {
     const transaction = { hash: receipt.transactionHash, transactionIndex: receipt.transactionIndex };
     for (const entry of receipt.logs) {
       const [topic] = entry.topics;
       let sourceId: string | undefined;
+      let vault: Address | undefined;
+      let escrow: typeof feeEscrow.$inferSelect | null = null;
       if (topic === creationTopic || topic === launchTopic) {
         const factory = sources.find((item) => item.contracts.factory === entry.address);
         if (
@@ -89,8 +94,11 @@ export async function verifyBlock(
         sourceId = factory?.contracts.factory;
       } else if (vaultTopics.has(topic)) {
         sourceId = (await db.find(portfolio, { ...stream, vault: entry.address }))?.sourceId;
+        vault = entry.address;
       } else if (escrowTopics.has(topic)) {
-        sourceId = (await db.find(feeEscrow, { ...stream, escrow: entry.address }))?.sourceId;
+        escrow = await db.find(feeEscrow, { ...stream, escrow: entry.address });
+        sourceId = escrow?.sourceId;
+        vault = escrow?.vault;
       }
       if (!sourceId) continue;
       const parsed = decodeLocalLog(entry);
@@ -98,6 +106,13 @@ export async function verifyBlock(
       const decoded = parsed.value;
       const raw = rawEvent(stream, sourceId, { block, transaction }, entry, decoded.eventName);
       if (!isDeepStrictEqual(rows[next++], raw)) return err({ code: "INCOMPLETE_BLOCK" });
+      if (vault) {
+        const key = getAddress(vault);
+        const group: VaultActivity = activity.get(key) ?? { escrow: null, records: [] };
+        group.escrow ??= escrow;
+        group.records.push({ transactionIndex: transaction.transactionIndex, event: decoded });
+        activity.set(key, group);
+      }
       if (decoded.eventName === "PortfolioCreated") {
         launches.set(decoded.args.vault.toLowerCase(), decoded.args.vault);
       } else if (
@@ -110,6 +125,12 @@ export async function verifyBlock(
     }
   }
   if (next !== rows.length) return err({ code: "INCOMPLETE_BLOCK" });
+  for (const [vault, group] of activity) {
+    const state = await db.find(vaultState, { ...stream, vault });
+    if (!state) return err({ code: "INCOMPLETE_BLOCK" });
+    const proof = verifyFills(state, group);
+    if (proof.kind === "error") return proof;
+  }
   for (const [address, vault] of launches) {
     if (!fills.has(address)) return err({ code: "INCOMPLETE_BLOCK" });
     await db.update(portfolio, { ...stream, vault }).set({ isolated: fills.get(address) === 1 });

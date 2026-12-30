@@ -80,7 +80,8 @@ export function decodeLocalLog(entry: { topics: Hex[]; data: Hex }): Result<Loca
         if (
           !event.args.amounts.length ||
           event.args.amounts.length > 10 ||
-          !event.args.amounts.some((amount) => amount !== 0n) ||
+          // V5 redemption can realize only retained cash after collateral rounds down.
+          (event.eventName !== "Redeemed" && !event.args.amounts.every((amount) => amount > 0n)) ||
           !(event.eventName === "CashReinvested" ? event.args.proportionalShares : event.args.shares)
         )
           return invalid;
