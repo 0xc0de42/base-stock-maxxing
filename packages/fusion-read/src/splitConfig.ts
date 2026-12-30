@@ -14,7 +14,7 @@ const frontend = z
       WALLET_RPC_URL: z.literal("http://127.0.0.1:8546"),
     }),
     devSettings.extend({
-      APP_HOST: z.literal("0.0.0.0"),
+      APP_HOST: z.literal("web"),
       PORT: z.literal("3000"),
       BACKEND_URL: z.literal("http://backend:3001"),
       WALLET_RPC_URL: z.literal("http://127.0.0.1:8546"),
@@ -32,7 +32,6 @@ const client = frontend.and(
     EXPECTED_CHAIN_ID: z.literal("31337"),
     METADATA_PUBLISHING: z.literal("0"),
     RPC_MAX_IN_FLIGHT: limit(1000),
-    RPC_READS_PER_MINUTE: limit(1_000_000, 1000),
     RPC_REQUEST_TIMEOUT_MS: limit(120000),
     CLANKER_BATCH_MAX_COUNT: limit(1000),
     CLANKER_PREPARE_TIMEOUT_MS: limit(60000),

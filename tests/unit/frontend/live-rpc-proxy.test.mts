@@ -166,7 +166,7 @@ test("each split deployment reads from the restricted wallet listener without se
     assert.deepEqual(JSON.parse(String(options?.body)), call);
     return Response.json(success);
   });
-  const demo: typeof splitEnvironment = { ...splitEnvironment, APP_ENV: "demo", BACKEND_URL: "http://127.0.0.1:3001" };
+  const demo: typeof splitEnvironment = { ...splitEnvironment, APP_ENV: "demo", APP_HOST: "127.0.0.1", BACKEND_URL: "http://127.0.0.1:3001" };
   for (const config of [splitEnvironment, stageEnvironment, demo]) {
     const split = createRpcProxy(settingsFrom(config));
     const response = await split(new Request(origin + "/api/rpc", {
@@ -198,14 +198,16 @@ test("stage validates allowed batches, mismatched IDs and wallet throttling with
   assert.equal(sent.mock.callCount(), 3);
 });
 
-test("the configured read budget counts every call of a batch", async t => {
-  await upstream(t, (_, response) => response.end(JSON.stringify(success)));
-  const limited = createRpcProxy(settingsFrom({ ...env, RPC_READS_PER_MINUTE: "1000" }));
+test("the wallet listener owns the shared batch budget across frontend requests", async t => {
   const batch = Array.from({ length: 80 }, (_, id) => ({ ...call, id }));
-  for (let sent = 0; sent < 960; sent += 80)
-    await expectFailure(await post(batch, origin, limited), 502, "RPC_UNAVAILABLE");
-  await expectFailure(await post(batch, origin, limited), 429, "RPC_CAPACITY");
-  assert.equal((await post(call, origin, limited)).status, 200);
+  const replies = batch.map(({id}) => ({ ...success, id }));
+  const sent = t.mock.method(globalThis, "fetch", async () => Response.json(replies));
+  const handler = createRpcProxy(settingsFrom(stageEnvironment));
+  const send = () => post(batch, stageEnvironment.PUBLIC_APP_ORIGIN, handler);
+  for (let i = 0; i < 13; i++) assert.equal((await send()).status, 200);
+  sent.mock.mockImplementation(async () => new Response(null, { status: 429 }));
+  await expectFailure(await send(), 429, "RPC_CAPACITY");
+  assert.equal(sent.mock.callCount(), 14);
 });
 
 test("a transport timeout before the proxy deadline also returns 504", async t => {

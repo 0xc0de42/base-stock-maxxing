@@ -95,11 +95,9 @@ async function forwardRpc(
   return reply.kind === "error" ? err(upstreamFailure(reply.error)) : reply;
 }
 
-/** Answers the browser's read-only RPC requests. Each handler counts its own requests against the configured limits. */
+/** Answers the browser's read-only RPC requests. The fork listener applies the shared operation budget. */
 export function createRpcProxy(settings: FrontendEnvSource = frontendEnv): (request: Request) => Promise<Response> {
   let inFlight = 0;
-  let windowStart = 0;
-  let reads = 0;
 
   return async (request) => {
     const loaded = settings();
@@ -108,16 +106,7 @@ export function createRpcProxy(settings: FrontendEnvSource = frontendEnv): (requ
     const parsed = await readRpcRequest(request, config.PUBLIC_APP_ORIGIN);
     if (parsed.kind === "error") return failure(parsed.error);
 
-    const now = Date.now();
-    if (now - windowStart >= 60_000) {
-      windowStart = now;
-      reads = 0;
-    }
-    const count = parsed.value.ids.size;
-    if (inFlight >= config.RPC_MAX_IN_FLIGHT || reads + count > config.RPC_READS_PER_MINUTE)
-      return failure("RPC_CAPACITY");
-
-    reads += count;
+    if (inFlight >= config.RPC_MAX_IN_FLIGHT) return failure("RPC_CAPACITY");
     inFlight++;
     try {
       const result = await forwardRpc(parsed.value, request.signal, config);

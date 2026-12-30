@@ -285,7 +285,7 @@ test("automatic checks reject the legacy shape and send a marker a legacy write 
 test("only same-origin registrations with strict identities are forwarded to authenticated Fusion", async t => {
   const service = fusion(t);
   const stageToken = vercelToken(t);
-  const demo: typeof splitEnvironment = { ...splitEnvironment, APP_ENV: "demo", BACKEND_URL: "http://127.0.0.1:3001" };
+  const demo: typeof splitEnvironment = { ...splitEnvironment, APP_ENV: "demo", APP_HOST: "127.0.0.1", BACKEND_URL: "http://127.0.0.1:3001" };
   service.reply = () => Response.json({ status: "retry", reason: "INDEXING" });
   for (const env of [splitEnvironment, demo, stageEnvironment]) {
     const origin = String(env.PUBLIC_APP_ORIGIN);

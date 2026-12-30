@@ -2091,14 +2091,14 @@
     },
     {
       "file": "live-rpc-proxy.test",
-      "name": "the configured read budget counts every call of a batch",
+      "name": "the read request sent to the node and to the wallet listener keeps its options",
       "nesting": 0,
       "skip": false,
       "todo": false
     },
     {
       "file": "live-rpc-proxy.test",
-      "name": "the read request sent to the node and to the wallet listener keeps its options",
+      "name": "the wallet listener owns the shared batch budget across frontend requests",
       "nesting": 0,
       "skip": false,
       "todo": false

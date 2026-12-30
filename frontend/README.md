@@ -96,7 +96,7 @@ Plans are short-lived, retained in memory and checked against the current signer
 
 The frontend server authenticates requests to Fusion. It sends validated chain reads separately to the restricted wallet listener without credentials. The browser can see the public wallet origin to add the fork network.
 
-The RPC route allows reads and simulations only. Wallet writes go through the user's injected EIP-1193 provider. `RPC_READS_PER_MINUTE` defaults to 24,000 individual JSON-RPC calls per server process; it must match the upstream provider plan. Public discovery checks for revisions every ten seconds while visible. The backend refreshes active registrations every five seconds and prices at a separate interval, normally sixty seconds. Native preparation and search have their own bounded concurrency.
+The RPC route allows reads and simulations only. Wallet writes go through the user's injected EIP-1193 provider. Each frontend bounds concurrent reads with `RPC_MAX_IN_FLIGHT`. The fork listener charges every operation in a batch to one shared budget. A denied request returns HTTP 429 without a retry. Asset listing and lookup use the authenticated Fusion API. The private chain reader collects observations independently of page traffic.
 
 Set `PUBLIC_APP_ORIGIN` to the exact public origin, such as `https://fusion.example.com`. A new Clanker selection on a capable fork can request one registration after a read-only check. The frontend requires the configured origin for registration. Restoring a draft, changing blocks and checking again only read the route.
 

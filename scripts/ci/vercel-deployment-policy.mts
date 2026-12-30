@@ -23,7 +23,7 @@ export function stagingEnvironment(backend: unknown, wallet: unknown): Result<Re
     BACKEND_AUTH_MODE: "oidc", PUBLIC_APP_ORIGIN: STAGING_ORIGIN,
     NEXT_PUBLIC_STAGE_RECOVERY_ORIGIN: STAGING_ORIGIN, EXPECTED_CHAIN_ID: "31337", METADATA_PUBLISHING: "0",
     RPC_MAX_IN_FLIGHT: "12", CLANKER_BATCH_MAX_COUNT: "25", CLANKER_PREPARE_TIMEOUT_MS: "45000",
-    RPC_READS_PER_MINUTE: "24000", RPC_REQUEST_TIMEOUT_MS: "25000",
+    RPC_REQUEST_TIMEOUT_MS: "25000",
   };
   return splitFrontend(environment).kind === "ok" ? ok(environment) : err({ code: "STAGING_ORIGINS_INVALID" });
 }

@@ -42,7 +42,6 @@ const frontend = sharedSettings
     RPC_MAX_IN_FLIGHT: integerSetting(1, 1000),
     CLANKER_BATCH_MAX_COUNT: integerSetting(1, 1000),
     CLANKER_PREPARE_TIMEOUT_MS: integerSetting(1, 60000),
-    RPC_READS_PER_MINUTE: integerSetting(1000, 1000000),
     METADATA_PUBLISHING: flagSetting,
     PINATA_JWT: z.string().optional(),
   })
