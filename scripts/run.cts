@@ -54,6 +54,11 @@ const testSuites: readonly Suite[] = [
   { id: "lint:backend", group: "backend", directory: ".", args: ["run", "lint:backend"] },
   { id: "typecheck:catalog", group: "backend", directory: ".", args: ["run", "typecheck:catalog"] },
   { id: "test:catalog", group: "backend", directory: ".", args: ["run", "test:catalog"] },
+  { id: "build:indexer", group: "backend", directory: ".", args: ["run", "build:indexer"] },
+  { id: "format:check:indexer", group: "backend", directory: ".", args: ["run", "format:check:indexer"] },
+  { id: "lint:indexer", group: "backend", directory: ".", args: ["run", "lint:indexer"] },
+  { id: "test:indexer", group: "backend", directory: ".", args: ["run", "test:indexer"] },
+  { id: "test:baseline", group: "backend", directory: ".", args: ["run", "test:baseline"] },
   { id: "typecheck:tools", group: "tooling", directory: ".", args: ["run", "typecheck:tools"] },
   // The contracts package's validate script, one reported step at a time.
   { id: "contracts:check:abi", group: "contracts", directory: "contracts", args: ["run", "check:abi"] },
@@ -106,6 +111,7 @@ switch (process.argv[2]) {
   case "build":
     run(".", ["run", "build:backend"]);
     run(".", ["run", "build:gateway"]);
+    run(".", ["run", "build:indexer"]);
     run("frontend", ["run", "build"]);
     break;
   case "start":

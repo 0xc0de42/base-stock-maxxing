@@ -3,6 +3,8 @@
 **/.next
 **/.env*
 **/.fusion-metadata
+**/.ponder
+packages/indexer/generated
 **/artifacts
 **/cache
 **/*.tsbuildinfo

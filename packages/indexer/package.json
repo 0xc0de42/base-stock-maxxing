@@ -1,0 +1,29 @@
+{
+  "name": "@fusion/indexer",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.12 <25"
+  },
+  "scripts": {
+    "codegen": "ponder codegen",
+    "typecheck": "tsc --noEmit",
+    "build": "npm run codegen && npm run typecheck",
+    "test": "node --import tsx --test test/*.test.ts",
+    "start": "ponder start --hostname 127.0.0.1"
+  },
+  "dependencies": {
+    "@fusion/catalog-contracts": "1.0.0",
+    "@ponder/client": "0.18.10",
+    "drizzle-orm": "0.41.0",
+    "hono": "4.13.28",
+    "pg": "8.23.0",
+    "ponder": "0.18.10",
+    "viem": "2.58.15",
+    "zod": "4.3.6"
+  },
+  "devDependencies": {
+    "@types/pg": "8.23.1"
+  }
+}
