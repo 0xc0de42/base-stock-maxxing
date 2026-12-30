@@ -1,12 +1,12 @@
 import { err, ok, type Result } from "@fusion/catalog-contracts";
 import { isAddressEqual, zeroAddress, type Address } from "viem";
 import type { LocalEvent } from "./events.js";
+import type { State } from "./vault-accounting.js";
 
 type Recipients = { protocolRecipient: Address; creatorRecipient: Address };
 type EventRecord = { transactionIndex: number; event: LocalEvent };
 export type VaultActivity = { escrow: Recipients | null; records: EventRecord[] };
 export type FillError = { code: "INCOMPLETE_FILL" };
-type State = { closed: boolean; supply: bigint; cashBalance: bigint | null };
 
 // Check one vault independently of interleaved calls to its children. A fill
 // never crosses a transaction, even when there are several in the same block.
@@ -25,19 +25,23 @@ export function verifyFills(state: State, { records, escrow }: VaultActivity): R
   let creator =
     first?.eventName === "CreatorRecipientUpdated" ? first.args.previousRecipient : escrow?.creatorRecipient;
   let i = 0;
+  let lastFill: "none" | "open" | "closed" = "none";
   while (i < events.length) {
     const { transactionIndex, event } = events[i++];
     if (event.eventName === "CreatorRecipientUpdated") {
       creator = event.args.nextRecipient;
       continue;
     }
-    if (event.eventName !== "Transfer") return invalid;
+    if (event.eventName !== "Transfer" || lastFill === "closed") return invalid;
+    lastFill = "open";
     const mint = event.args.from === zeroAddress;
     const holder = mint ? event.args.to : event.args.from;
     const credits = [];
-    while (events[i]?.event.eventName === "Credited") {
-      const credit = events[i++].event;
-      if (credit.eventName === "Credited") credits.push(credit.args);
+    while (i < events.length) {
+      const credit = events[i].event;
+      if (credit.eventName !== "Credited") break;
+      credits.push(credit.args);
+      i++;
     }
     const charge = events[i]?.event;
     if (v5) {
@@ -55,7 +59,10 @@ export function verifyFills(state: State, { records, escrow }: VaultActivity): R
       i++;
     } else if (credits.length) return invalid;
     // IndexVault emits Closed before Redeemed. ClankerVault emits it after.
-    if (!v5 && !mint && events[i]?.event.eventName === "Closed") i++;
+    if (!v5 && !mint && events[i]?.event.eventName === "Closed") {
+      lastFill = "closed";
+      i++;
+    }
     const fill = events[i++]?.event;
     if (
       (fill?.eventName !== "Deposited" && fill?.eventName !== "Redeemed") ||
@@ -69,8 +76,11 @@ export function verifyFills(state: State, { records, escrow }: VaultActivity): R
         fill.eventName === "Deposited" ? fill.args.spentQuote : fill.args.receivedQuote + charge.args.totalFee;
       if (gross !== charge.args.gross) return invalid;
     }
-    if (v5 && !mint && events[i]?.event.eventName === "Closed") i++;
+    if (v5 && !mint && events[i]?.event.eventName === "Closed") {
+      lastFill = "closed";
+      i++;
+    }
     if (events[i - 1].transactionIndex !== transactionIndex) return invalid;
   }
-  return ok(undefined);
+  return lastFill !== "none" && (lastFill === "closed") !== state.closed ? invalid : ok(undefined);
 }

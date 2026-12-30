@@ -6,7 +6,7 @@ export type VaultEvent = Extract<
   LocalEvent,
   { eventName: "Transfer" | "Closed" | "FeeCharged" | "CashReinvested" | "Deposited" | "Redeemed" }
 >;
-type State = { supply: bigint; cashBalance: bigint | null; closed: boolean };
+export type State = { supply: bigint; cashBalance: bigint | null; closed: boolean };
 export type BalanceError = {
   code: "INVALID_VAULT_EVENT" | "INVALID_BALANCE" | "INVALID_SETTLEMENT" | "INCOMPLETE_VAULT";
 };

@@ -42,7 +42,7 @@ const deposit = parseAbi([
   "event Deposited(address indexed holder, uint256 shares, uint256 spentQuote, uint256[] amounts)",
 ]);
 
-async function bytecode(path: string) {
+export async function bytecode(path: string) {
   const artifact: unknown = JSON.parse(await readFile(`contracts/artifacts/contracts/${path}.json`, "utf8"));
   assert.ok(artifact && typeof artifact === "object" && "bytecode" in artifact && isHex(artifact.bytecode));
   return artifact.bytecode;

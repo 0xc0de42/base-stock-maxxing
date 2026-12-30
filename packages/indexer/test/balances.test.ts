@@ -57,6 +57,9 @@ await test("every V5 fill requires its own transfer, ordered credits and matchin
   assert.equal(check([mint, credit(2n), credit(1n), fee, deposit]).kind, "error");
   assert.equal(check([mint, deposit]).kind, "error");
   assert.equal(check([burn, ...valid.slice(1)]).kind, "error");
+  const zero = { ...fee, args: { ...fee.args, totalFee: 0n, protocolFee: 0n, creatorFee: 0n, accumulationFee: 0n } };
+  assert.equal(check([mint, zero, deposit]).kind, "ok");
+  assert.equal(check([mint, credit(1n), zero, deposit]).kind, "error");
   const withdrawal = { ...fee, args: { ...fee.args, isDeposit: false } };
   const net = { ...exit, args: { ...exit.args, receivedQuote: 95n } };
   assert.equal(check([burn, credit(1n), credit(2n), withdrawal, net]).kind, "ok");
@@ -70,6 +73,7 @@ await test("V2 burns can close before an in-kind settlement and never receive V5
   assert.equal(transition(ended, exit).kind, "ok");
   assert.equal(transition({ ...open, cashBalance: null }, fee).kind, "error");
   assert.equal(check([burn, close, exit]).kind, "ok");
+  assert.equal(check([burn, exit]).kind, "error");
   assert.equal(check([burn, exit, close]).kind, "error");
   assert.equal(check([burn, close]).kind, "error");
   assert.equal(verifyFills(empty, { escrow, records: [] }).kind, "error");

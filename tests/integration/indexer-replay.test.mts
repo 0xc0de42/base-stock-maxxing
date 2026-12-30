@@ -9,6 +9,7 @@ import { projectFusion, sumBacking } from "../../backend/src/assets/fusion.js";
 import { indexedBasketHistory, readHistory } from "../../backend/src/indexing/history.js";
 import { trimTraces } from "../../scripts/demo/chain-state.cts";
 import { scopeId } from "../../scripts/indexer/anvil.mjs";
+import { verifyBalances } from "../../scripts/indexer/balance-evidence.mjs";
 import { requireOk, startAnvil, startFusion, startPonder } from "../../scripts/indexer/local.mjs";
 import { startPostgres, type PostgresFixture } from "../../scripts/indexer/postgres.mjs";
 import { capture, verifyReplay, type Reference } from "../../scripts/indexer/replay-evidence.mjs";
@@ -85,6 +86,7 @@ async function index(pg: PostgresFixture, rpc: string, fixture: Fixture, generat
       const proof = await ponder.ready(expected.head.hash);
       const indexedMs = Date.now() - started;
       await verifyReplay(ponder, fixture, expected);
+      const balances = await verifyBalances(ponder, rpc, expected.head, fixture.vaults);
       requireOk(await pg.publish(proof));
       const fusion = startFusion(pg.urls.fusion, ponder.sqlUrl, generationId);
       try {
@@ -95,7 +97,7 @@ async function index(pg: PostgresFixture, rpc: string, fixture: Fixture, generat
       }
       const history = await verifyHistory(pg, generationId, expected);
       assert.ok(relay.methods.eth_call && relay.methods.eth_getCode);
-      return { indexedMs, proof, methods: relay.methods, history };
+      return { indexedMs, proof, methods: relay.methods, history, balances };
     } finally {
       await ponder.stop();
     }
@@ -196,6 +198,7 @@ test("V5 retained receipts reproduce history after pruning, trace trimming and P
     "A restored generation should resume after the finalized launch blocks",
   );
   assert.deepEqual(rebuilt.history, resumed.history);
+  assert.deepEqual(rebuilt.balances, resumed.balances);
   assert.deepEqual(await verifyHistory(fresh, "gclean", first), unpruned.history);
   assert.equal((await client.getBlock()).hash, latest.head.hash);
 

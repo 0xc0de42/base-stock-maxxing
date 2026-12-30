@@ -232,6 +232,9 @@ export async function populate(rpc: string) {
   ];
   return {
     client,
+    prepare,
+    receipt,
+    quote,
     sources,
     vaults,
     account,
