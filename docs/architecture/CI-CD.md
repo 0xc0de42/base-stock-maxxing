@@ -11,7 +11,7 @@ builds run on GitHub-hosted Ubuntu 24.04 with Node 22.
 | PR targeting `master`: opened, synchronized, or reopened | One `Validate` run for the PR merge revision. Only the jobs its changed files require run ([job selection](#job-selection)), including the frontend fixture preview when frontend inputs change. Base fork acceptance and vendor access do not run. A report comment is posted on the PR. |
 | Push to `master` | Run every validation job and vendor access for the merged revision; call staging deployment only after all release gates pass. Base fork acceptance does not run until staging is stable. |
 | Weekly schedule (Monday 00:00 UTC, `master`) | Every validation job and Base fork acceptance, without vendor access; opens a weekly report issue. It cannot deploy staging. |
-| Manual `Restart staging Anvil` dispatch on `master` | Backs up, reconfigures and restarts the staging fork and its ingress for an `upstream`, `config` or `version` reason ([Lightsail deployment](LIGHTSAIL-DEPLOYMENT.md#manual-anvil-restart)). Refused from any other ref. Shares the release concurrency group. |
+| Manual `Restart staging Anvil` dispatch on `master` | Handles the [first cutover](INDEXER-CUTOVER.md), `upstream`, `config`, `version` and `recover` ([Lightsail deployment](LIGHTSAIL-DEPLOYMENT.md#manual-anvil-restart)). Refused from any other ref. Shares the release concurrency group. |
 | Manual `Validate` dispatch on `master` | Every validation job without Base fork acceptance or vendor access; it cannot deploy staging. With `weekly_report`, it runs Base fork acceptance and opens a weekly report issue (for a missed or repeated weekly run). |
 
 Terraform validation is a reusable job in the same workflow. There is no
@@ -42,10 +42,10 @@ it checks repository layout and type checks every script and test.
 
 | Changed path | Jobs, besides tooling |
 | --- | --- |
-| `backend/` | Backend, integration, image |
+| `backend/`, `packages/indexer/`, `scripts/indexer/`, `tests/unit/indexing/` | Backend, integration, image |
 | `frontend/` | Frontend, integration, image, preview |
 | `contracts/`, `scripts/contracts/` | Contracts, audit, frontend (committed ABIs), integration, image |
-| `packages/` | Backend, frontend, integration, image, preview |
+| Other `packages/` | Backend, frontend, integration, image, preview |
 | `scripts/demo/`, `scripts/deploy/`, `deploy/`, `docker/`, `tests/integration/` | Integration, image |
 | `infra/` | Terraform |
 | `docs/`, root Markdown | None |
@@ -61,12 +61,12 @@ frontend tests import contract tooling such as `solc`):
 
 | Job | Checks |
 | --- | --- |
-| BE · Backend | Backend and catalog type checks, backend format check and lint, catalog unit tests, backend and gateway builds |
+| BE · Backend | Backend and catalog types, backend and indexer format checks and lint, catalog, baseline and indexer tests, Fusion, Ponder, reader and migrator builds |
 | SC · Smart contracts | Verify committed artifacts, compile and export ABIs, Hardhat tests, bytecode size |
 | SC · Audit | Slither baseline check and Foundry fuzz and invariant tests |
-| FE · Frontend | Frontend type check, format check and lint, unit tests, production build, Chromium/Firefox loader hydration, [UI faults](SPLIT-RUNTIME.md#when-part-of-the-page-fails) in Chromium |
+| FE · Frontend | Frontend type check, format check and lint, unit tests, production build, Chromium/Firefox loader hydration, [UI faults](SPLIT-RUNTIME.md#when-part-of-the-page-fails), Discover RPC and explicit route selection |
 | Tooling | Tooling type check, demo/tooling unit tests, repository layout, deployment transport and Vercel safety regressions from `tests/ci` |
-| Integration | Index journal on a local chain, split runtime, fork startup, release failure and recovery |
+| Integration | Local chain journal, PostgreSQL isolation, Ponder recovery and replay, balances, reader, wallet, registration, launch and catalog fixtures, direct API, fork startup and deployment recovery |
 
 The audit runs beside the contracts job every time contracts are selected.
 The release gate requires both jobs. The audit installs only the root and
@@ -80,9 +80,10 @@ Base fork acceptance requires all five jobs to succeed.
 `npm run validate -- <job>` runs one job's suites; `npm run validate` still runs
 the Node suites locally. The audit commands below require additional tools.
 
-The catalog suite includes owned-deadline regressions for stalled metadata and
-late promise rejection. Test inventory baselines preserve the original cases
-and record additional coverage.
+The [indexer fixture commands](INDEXER-RUNTIME.md#run-the-isolated-v5-fixture)
+cover the separate integration steps beyond `npm run validate -- integration`.
+They use disposable databases and local test chains. Check the recorded
+evidence separately from populated recovery and vendor verification.
 
 Validation logs and reports are uploaded even when a job fails, as
 `validation-<job>-<attempt>`. With `FUSION_SUITE_REPORT` set, `npm run validate`
@@ -122,21 +123,23 @@ its reproduction in a PR, log or issue.
 
 The separate `Base fork acceptance` job runs in the weekly run. It executes the USDT
 router test on a pinned Base fork, then `npm run demo:smoke` on a separate
-fresh fork at a finalized Base block. The preset launches baskets, trades,
-restarts Anvil and checks the saved deployment. It needs the Base archive secret and never uses the AWS staging
-node. This job has not yet completed successfully; its results must be reported
-separately from unit tests, mocked fork-startup checks and loader hydration.
+fresh fork at a finalized Base block. The three-basket smoke preset
+uses a disposable DEV project with the Clanker source disabled. It needs
+the Base archive secret for Anvil and never uses the AWS staging node.
+Report this evidence separately from the synthetic launch tests and
+staging restore rehearsal.
 
 The fork coordinator creates per-run Compose projects on the runner. It checks
 Base block 68001374 against the existing fixture hash, then writes only to
 loopback Anvil nodes. That disposable test pin is distinct from the persistent
-staging fork. The four personal wallets are funded only with explicit
-`ENV=DEV`; CI funds its test accounts. Both disposable projects are removed
+staging fork. Both disposable projects are removed
 after failures. A final workflow cleanup selects only their exact Compose
 labels, including on cancellation. The job uploads a bounded evidence
 projection and redacted diagnostics, never the raw archive-bearing logs.
 
-The Docker job builds one Linux amd64 image. On master, it uploads that image
+The Docker job checks the private indexer, reader and migrator build
+targets and builds the combined Linux amd64 deployment image. On master,
+it uploads the deployment image
 as `release-image-${{ github.run_attempt }}`; the publication job consumes the
 artifact from that same attempt rather than rebuilding source after validation.
 
@@ -181,7 +184,7 @@ is not a permission boundary for arbitrary untrusted workflow edits.
 | `VERCEL_ORG_ID` | Repository variable | Owning Vercel team. |
 | `VERCEL_PROJECT_ID` | Repository variable | `prj_6tdL8I7iKYXqXnfEOxu42k1k0SWp`. |
 | `BASE_FORK_UPSTREAM_RPC_URL` | Repository secret | Full HTTPS Base archive RPC URL. |
-| `STAGING_BASE_FORK_UPSTREAM_RPC_URL` | Repository secret | Staging Alchemy archive URL. Only the manual Anvil restart workflow reads it, to render the host's `anvil.env` ([fork runtime](FORK-RUNTIME.md#staging-archive-provider-exception)). |
+| `STAGING_BASE_FORK_UPSTREAM_RPC_URL` | Repository secret | Staging Alchemy archive URL. Only the manual Anvil restart workflow reads it, to render the host's `anvil.env` ([manual restart](LIGHTSAIL-DEPLOYMENT.md#manual-anvil-restart)). |
 
 Only setting names and safe project metadata are logged. The Vercel API payload
 can contain protection credentials and must never be dumped or uploaded.
@@ -192,83 +195,46 @@ The AWS deployment identity is described in
 an exact master-branch subject. The prepared transport obtains temporary
 Lightsail SSH credentials and API-pinned host keys, opens only the current
 runner's TCP 22 /32, and removes that rule afterwards. It does not need a
-persistent AWS access key or SSH private-key secret. Actual transport execution
-remains unverified until a trusted master deployment runs.
+persistent AWS access key or SSH private-key secret. Verify transport for each
+release using its own run evidence.
 
-## Current staging integration boundary
+## Staging integration boundary
 
-The live application is still the
-[manual staging deployment](MANUAL-STAGING.md). Its source,
-`feat/split-dev-stage@d1adc1a`, is integrated with the CI changes, preserving
-the refactor's renamed modules and both branches' regression tests. The staging
-workflow publishes the validated image artifact, captures the current host
-contract, builds a matching Vercel candidate, and coordinates container and
-frontend handover. The first actual master-triggered release is still pending;
-the presence of deployment code is not evidence that it has run successfully.
+The Preview and master workflows check the current GitHub repository
+`investifi/base-stock-maxxing` and immutable repository ID `1488484666`.
+For a linked GitHub project, the [Vercel project check](../../scripts/ci/vercel-api.mts)
+requires the same repository ID and name. It accepts the previous owner label
+`0xc0de42` in Vercel's `link.org` only with that exact binding. The repository
+transfer checks leave Vercel settings unchanged. Images come from
+`ghcr.io/investifi/base-stock-maxxing` by digest.
 
-Do not merge an incomplete release workflow merely because unrelated unit
-tests pass. Do not substitute the older combined demo image for the running
-split backend. The existing deployment failure checks deliberately refuse
-missing split-runtime files and gateway output.
+**The indexed deployment requires a manual first cutover.** A validated
+master push can publish an image, but the ordinary release refuses a legacy
+or partially switched host at preflight. Complete the [offline handoff and
+operator checks](INDEXER-CUTOVER.md) before resuming coordinated releases.
+The populated, pruned restore and rollback rehearsal remains outstanding.
+Neither validation nor a workflow definition establishes that staging has
+switched.
 
-The gateway's OIDC policy requires Vercel's Preview identity. Both application
-profiles (`ENV=PREVIEW` and `ENV=STAGING`) therefore use Vercel's Preview target;
-they remain distinct through exact Fusion environment and commit metadata.
-Staging handover assigns the verified deployment to the stable custom alias;
-it does not promote to Vercel Production. Real desktop/mobile checks run at the
-stable origin because the frontend intentionally accepts that origin only.
+Both `ENV=PREVIEW` and `ENV=STAGING` target Vercel Preview with distinct
+Fusion metadata. For staging, verify the commit, project, target and previous
+alias before moving `fusion-stg.vercel.app`. Test the authenticated candidate
+and check the stable origin on desktop and mobile. Fusion temporarily allows
+both deployment IDs, then reloads the candidate-only file on SIGHUP.
+An invalid reload retains the last valid list.
 
-The required runtime boundary is:
+[Ordinary releases](LIGHTSAIL-DEPLOYMENT.md#coordinated-release-sequence)
+replace only the reader, Ponder and Fusion with one matched image. Compatible
+migrations and publication run as dedicated jobs. The existing fork, index
+generation, PostgreSQL, Caddy and all external volumes remain in place.
+Failed handover restores the previous alias, authorization and application
+containers. A [post-commit batch](LIGHTSAIL-DEPLOYMENT.md#demo-batch-per-release)
+failure makes the job fail while the release stays committed. Keep Anvil and
+ingress changes in the manual workflow.
 
-- Vercel hosts the frontend at `fusion-stg.vercel.app`.
-- Lightsail hosts Anvil, backend, authenticated gateway and the Caddy TLS
-  ingress together.
-- `ENV=STAGING` selects the remote environment. Deployment tooling derives the
-  internal `APP_ENV=stage` compatibility binding; the operator does not choose a
-  second environment. Preflight also recognizes the existing manual containers
-  that predate `ENV` forwarding. New application containers must receive it.
-- Existing chain, catalog and cache volumes persist through releases. A release
-  never performs initial funding, fresh bootstrap, state reset or migration.
-- Normal application releases retain the running Anvil and Caddy containers,
-  including their process identity and network namespace. Preflight requires the
-  host bindings to match the fixed origins `https://api-stg.jitterlabs.xyz` and
-  `https://rpc-stg.jitterlabs.xyz`, and verifies them against the local chain
-  before any application mutation. Ingress changes are never part of a release.
-- The gateway authorizes exact Vercel deployment IDs. Keep the current ID
-  authorized while verifying a candidate, then promote only that verified
-  candidate to the stable alias.
-- A failed rollout restores the prior frontend alias and actual application
-  containers from their recorded immutable images and rendered configuration.
-  Host phase records support recovery after an interrupted runner. Anvil and
-  its volumes are never restored, reset, or upgraded by an application release.
-  Anvil and Caddy restart only through the manual `staging-anvil.yml` workflow.
-- After commit, a release appends one tagged demo batch to the same fork and
-  records its manifest, but only if contracts or demo code changed since the
-  last completed batch
-  ([rule](LIGHTSAIL-DEPLOYMENT.md#demo-batch-per-release)). The batch is a separate step after the release: a
-  failed batch turns the workflow red and never rolls back the release
-  ([which step failed](LIGHTSAIL-DEPLOYMENT.md#demo-batch-per-release)).
-
-The coordinator checks that the fork generation and pin are unchanged, the
-previous canonical block is still present, and the head has not gone backwards.
-It records Anvil's binary and image identity and verifies that Anvil and Caddy
-retained their container IDs, start times and restart counters. Backend
-and gateway are the only services recreated. The old Vercel deployment remains
-authorized during handover; finalization authorizes only the verified candidate.
-The release pointer advances only after final stable-alias verification.
-
-The Vercel helper modules validate candidate project, commit, target and metadata;
-preserve and verify the current alias; and perform HTTP plus desktop/mobile
-smoke checks with origin-scoped automation access. Their existence does not
-establish that a candidate has been published or assigned to the stable alias.
-Regression checks and actual deployment remain separate verification steps.
-The temporary read-only `Current staging baseline` diagnostic completed in
-[run 50819509287](https://github.com/investifi/base-stock-maxxing/actions/runs/50819509287/job/156838198293)
-and has been removed from the workflow. It verified HTTP, chain 31337 and
-desktop/mobile behavior with zero recorded errors and an unchanged alias;
-the inherited Preview variable and domain observations were empty. This
-observation did not publish or modify a deployment and does not attest its
-source commit. Exact candidate identity and release smoke checks remain required.
+The [historical baseline run](https://github.com/investifi/base-stock-maxxing/actions/runs/50819509287/job/156838198293)
+checked HTTP, chain 31337 and desktop/mobile behavior without moving the
+alias. It establishes neither the source commit nor the indexed deployment.
 
 ## Frontend fixture preview
 
@@ -312,6 +278,6 @@ the instance, changes DNS, or deletes persistent volumes. AWS role policy source
 records the bootstrapped identity; importing that role into Terraform is a
 separate ownership step. Production remains deferred.
 
-[Lightsail infrastructure](AWS-LIGHTSAIL.md) and the manual staging record
-describe the current host and runtime. The deployment access runbook describes
+[Lightsail infrastructure](AWS-LIGHTSAIL.md) and the [operator checks](MANUAL-STAGING.md)
+describe the host and expected runtime. The deployment access runbook describes
 the prepared transport and recovery from an interrupted runner.
