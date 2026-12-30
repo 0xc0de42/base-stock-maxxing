@@ -36,7 +36,6 @@ jobs:
       integration: ${{ steps.select.outputs.integration }}
       image: ${{ steps.select.outputs.image }}
       infrastructure: ${{ steps.select.outputs.infrastructure }}
-      preview: ${{ steps.select.outputs.preview }}
     steps:
       # A PR checkout is its merge commit; depth 2 includes the base parent the diff is taken against.
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -54,21 +53,19 @@ jobs:
       - name: Select jobs from the changed files
         id: select
         run: node --import ./scripts/register.mjs scripts/ci/changes.mts
+      - name: Check workflow syntax and expressions
+        if: steps.select.outputs.lint_workflows == 'true'
+        run: |
+          archive="$RUNNER_TEMP/actionlint.tar.gz"
+          curl --fail --silent --show-error --location --retry 3 -o "$archive" \
+            https://github.com/rhysd/actionlint/releases/download/v1.7.9/actionlint_1.7.9_linux_amd64.tar.gz
+          echo "233b280d05e100837f4af1433c7b40a5dcb306e3aa68fb4f17f8a7f45a7df7b4  $archive" | sha256sum --check
+          tar -xzf "$archive" -C "$RUNNER_TEMP" actionlint
+          "$RUNNER_TEMP/actionlint" -shellcheck="" -pyflakes=""
   infrastructure:
     needs: changes
     if: needs.changes.outputs.infrastructure == 'true'
     uses: ./.github/workflows/terraform.yml
-  preview:
-    name: PR frontend preview
-    needs: changes
-    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && needs.changes.outputs.preview == 'true'
-    uses: ./.github/workflows/build-preview.yml
-    secrets:
-      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-    permissions:
-      contents: read
-      pull-requests: read
-      actions: read
   backend:
     name: BE · Backend
     needs: changes
@@ -440,7 +437,7 @@ jobs:
           platforms: linux/amd64
           push: false
           cache-from: type=gha,scope=indexer
-          cache-to: type=gha,scope=indexer,mode=max
+          cache-to: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' && 'type=gha,scope=indexer,mode=min' || '' }}
       - name: Build the one-shot database installer
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
@@ -471,7 +468,7 @@ jobs:
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
           outputs: type=docker,dest=${{ runner.temp }}/release-image.tar
           cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-to: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' && 'type=gha,mode=min' || '' }}
       - name: Verify the built image is the split backend release
         run: |
           docker load --input "$RUNNER_TEMP/release-image.tar"
@@ -644,7 +641,7 @@ jobs:
   gate:
     name: Release checks
     if: always()
-    needs: [changes, backend, frontend, contracts, audit, tooling, integration, image, infrastructure, deployment-access, base-fork, preview]
+    needs: [changes, backend, frontend, contracts, audit, tooling, integration, image, infrastructure, deployment-access, base-fork]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
@@ -661,15 +658,13 @@ jobs:
           INTEGRATION: ${{ needs.integration.result }}:${{ needs.changes.outputs.integration }}
           IMAGE: ${{ needs.image.result }}:${{ needs.changes.outputs.image }}
           INFRASTRUCTURE: ${{ needs.infrastructure.result }}:${{ needs.changes.outputs.infrastructure }}
-          # Only same-repository PRs with preview inputs publish a temporary fixture preview.
-          PREVIEW: ${{ needs.preview.result }}:${{ github.event_name == 'pull_request' && needs.changes.outputs.preview == 'true' }}
           DEPLOYMENT_ACCESS: ${{ needs.deployment-access.result }}:${{ github.event_name == 'push' && github.ref == 'refs/heads/master' }}
           # Base fork acceptance runs only in the weekly run.
           BASE_FORK: ${{ needs.base-fork.result }}:${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.weekly_report) }}
         run: |
           test "$CHANGES" = success || { echo "::error::Validation job selection did not succeed: $CHANGES"; exit 1; }
           failed=0
-          for name in BACKEND FRONTEND CONTRACTS AUDIT TOOLING INTEGRATION IMAGE INFRASTRUCTURE PREVIEW DEPLOYMENT_ACCESS BASE_FORK; do
+          for name in BACKEND FRONTEND CONTRACTS AUDIT TOOLING INTEGRATION IMAGE INFRASTRUCTURE DEPLOYMENT_ACCESS BASE_FORK; do
             result="${!name%%:*}" selected="${!name#*:}"
             case "$selected" in
               true) expected=success ;;
@@ -684,7 +679,7 @@ jobs:
           exit "$failed"
   report:
     name: CI report
-    needs: [changes, backend, frontend, contracts, audit, tooling, integration, image, infrastructure, deployment-access, base-fork, preview, gate]
+    needs: [changes, backend, frontend, contracts, audit, tooling, integration, image, infrastructure, deployment-access, base-fork, gate]
     # Reports every outcome. Fork PRs receive no write token, so they get no comment.
     if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-24.04

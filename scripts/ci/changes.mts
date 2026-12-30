@@ -32,7 +32,8 @@ async function main(): Promise<Result<Selection, ChangesError>> {
     files = changed.value;
     selection = selectJobs(files);
   }
-  const outputs = JOBS.map(job => `${job}=${selection[job]}`).join("\n") + "\n";
+  const lintWorkflows = env.GITHUB_EVENT_NAME !== "pull_request" || files.some(path => path.startsWith(".github/workflows/"));
+  const outputs = JOBS.map(job => `${job}=${selection[job]}\n`).join("") + `lint_workflows=${lintWorkflows}\n`;
   const rows = JOBS.map(job => `| ${job} | ${selection[job] ? "run" : "skip"} |`).join("\n");
   const summary = `### Selected validation jobs\n\n${env.GITHUB_EVENT_NAME === "pull_request"
     ? `${files.length} changed file${files.length === 1 ? "" : "s"} against the base branch.` : "Every job runs outside pull requests."}\n\n`

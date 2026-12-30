@@ -9,7 +9,7 @@ const selected = (files: readonly string[]) => {
 
 test("each area selects its own jobs plus the always-on tooling job", () => {
   assert.deepEqual(selected(["backend/src/indexing/main.ts"]), ["backend", "tooling", "integration", "image"]);
-  assert.deepEqual(selected(["frontend/src/app.tsx"]), ["frontend", "tooling", "integration", "image", "preview"]);
+  assert.deepEqual(selected(["frontend/src/app.tsx"]), ["frontend", "tooling", "integration", "image"]);
   assert.deepEqual(selected(["contracts/src/FusionVault.sol"]), ["frontend", "contracts", "tooling", "integration", "image"]);
   assert.deepEqual(selected(["scripts/demo/local-rpc.cts", "tests/unit/tooling/local-rpc.test.cts"]),
     ["tooling", "integration", "image"]);
@@ -18,7 +18,7 @@ test("each area selects its own jobs plus the always-on tooling job", () => {
 
 test("shared catalog packages reach both backend and frontend consumers", () => {
   assert.deepEqual(selected(["packages/catalog-contracts/src/index.ts"]),
-    ["backend", "frontend", "tooling", "integration", "image", "preview"]);
+    ["backend", "frontend", "tooling", "integration", "image"]);
 });
 
 test("indexer and migration fixtures run the backend checks without a frontend preview", () => {
@@ -32,10 +32,10 @@ test("documentation-only changes run only the repository layout and tooling chec
   assert.deepEqual(selected(["docs/architecture/CI-CD.md", "README.md"]), ["tooling"]);
 });
 
-test("workflow, root configuration, shared helpers, unknown paths and an empty diff run validation without forcing publication", () => {
-  for (const files of [[".github/workflows/validate.yml"], ["package-lock.json"], ["tsconfig.tools.json"],
+test("unknown workflow, root configuration, shared helpers, unknown paths and an empty diff select every job", () => {
+  for (const files of [[".github/workflows/new.yml"], ["package-lock.json"], ["tsconfig.tools.json"],
     ["tests/helpers/paths.cts"], ["scripts/run.cts"], ["somewhere/new.txt"], ["docs/a.md", "compose.yaml"], []])
-    assert.deepEqual(selectJobs(files), { ...fullSelection(), preview: files.includes("package-lock.json") }, files.join(", "));
+    assert.deepEqual(selectJobs(files), fullSelection(), files.join(", "));
 });
 
 test("selection is the union over every changed file", () => {
@@ -43,10 +43,23 @@ test("selection is the union over every changed file", () => {
     ["backend", "tooling", "integration", "image", "infrastructure"]);
 });
 
-test("frontend tests, API routes and docs alone do not publish, mixed UI changes do", () => {
-  for (const path of ["frontend/docs/demo.png", "frontend/app/api/stocks/route.ts", "frontend/src/live/server/query.ts",
-    "frontend/src/ui.test.tsx", "frontend/test/a.ts", "packages/http/tests/client.ts", "tests/fixtures/frontend/a.json"]) {
-    assert.equal(selectJobs([path]).preview, false, path);
-    assert.equal(selectJobs([path, "frontend/app/globals.css"]).preview, true, path);
-  }
+test("preview maintenance and validation workflow changes only need tooling", () => {
+  const files = [
+    ".github/workflows/build-preview.yml", ".github/workflows/validate.yml",
+    ".github/workflows/close-preview.yml", ".github/workflows/expire-previews.yml",
+    "docs/architecture/CI-CD.md", "scripts/ci/change-selection.mts", "scripts/ci/changes.mts",
+    "scripts/ci/expire-previews.mts", "scripts/ci/preview-publish.mts", "scripts/ci/report-model.mts",
+    "tests/ci/change-selection.test.mts", "tests/ci/expire-previews.test.mts",
+  ];
+  assert.deepEqual(selected(files), ["tooling"]);
+  assert.deepEqual(selected([...files, "frontend/src/app.tsx"]), ["frontend", "tooling", "integration", "image"]);
+  assert.deepEqual(selected([...files, ".github/workflows/terraform.yml"]), ["tooling", "infrastructure"]);
+  assert.deepEqual(selectJobs([...files, ".github/workflows/deploy-lightsail.yml"]), fullSelection());
+});
+
+test("test-only changes keep their suites and protect fixtures copied into the indexer", () => {
+  assert.deepEqual(selected(["tests/browser/wallet.mts", "tests/unit/frontend/app.test.mts"]), ["frontend", "tooling"]);
+  assert.deepEqual(selected(["tests/integration/reader.test.mts"]), ["tooling", "integration"]);
+  assert.deepEqual(selected(["tests/unit/tooling/example.test.cts"]), ["tooling"]);
+  assert.deepEqual(selected(["tests/unit/catalog/fixtures/clanker-logs.json"]), ["backend", "tooling", "image"]);
 });

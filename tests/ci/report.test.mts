@@ -11,10 +11,10 @@ const passedSuites = Object.fromEntries(CHECKS.filter(c => c.source.kind === "su
 const passedSteps = Object.fromEntries(CHECKS.filter(c => c.source.kind === "step").map(c => [c.source.id, "passed" as const]));
 const prJobs = { changes: "passed", backend: "passed", frontend: "passed", contracts: "passed", audit: "passed", tooling: "passed",
   integration: "passed", image: "passed", infrastructure: "passed", "deployment-access": "skipped",
-  preview: "passed", "base-fork": "skipped", gate: "passed" } as const;
+  "base-fork": "skipped", gate: "passed" } as const;
 const pr: ReportInputs = {
   run: "pull_request", repository: "owner/repo", serverUrl: "https://github.com", runId: "42", sha,
-  pullRequest: some(7), previewUrl: some("https://fusion-abc.vercel.app"),
+  pullRequest: some(7),
   jobs: prJobs, steps: passedSteps, suites: passedSuites, fork: none(), changes: none(),
 };
 
@@ -24,10 +24,10 @@ test("every check belongs to exactly one of BE, FE and SC and has a unique sourc
   assert.ok(CHECKS.every(check => ["be", "fe", "sc"].includes(check.category)));
 });
 
-test("a passing PR lists every applicable check, links the preview and staging, and omits the fork suite", () => {
+test("a passing PR lists every applicable check, links staging, and omits the fork suite", () => {
   const body = renderReport(pr);
   assert.ok(body.startsWith(REPORT_MARKER + "\n## ✅ Fusion CI"));
-  assert.match(body, /\[Test preview\]\(https:\/\/fusion-abc\.vercel\.app\)/);
+  assert.ok(!body.includes("Test preview"));
   assert.ok(body.includes(`[fusion-stg](${STAGING_URL})`));
   assert.match(body, /PR #7 · Tested commit \[`aaaaaaa`\]/);
   assert.ok(!body.includes("Base fork acceptance (USDT"));
@@ -47,19 +47,19 @@ test("a failed or missing check fails the report instead of reading as passed", 
 test("checks of jobs skipped by change selection read as skipped and do not fail the report", () => {
   const { "frontend:typecheck": _, "format:check:frontend": _f, "lint:frontend": _l, "frontend:test": __, "frontend:build": ___, ...withoutFrontend } = passedSuites;
   const { hydration: _h, "ui-faults": _u, ...withoutBrowser } = passedSteps;
-  const inputs: ReportInputs = { ...pr, previewUrl: none(), suites: withoutFrontend, steps: withoutBrowser,
-    jobs: { ...prJobs, frontend: "skipped", preview: "skipped" } };
+  const inputs: ReportInputs = { ...pr, suites: withoutFrontend, steps: withoutBrowser,
+    jobs: { ...prJobs, frontend: "skipped" } };
   const results = checkResults(inputs);
   assert.deepEqual(results.filter(result => result.status === "skipped").map(result => result.label), [
     "Frontend type check", "Frontend format check", "Frontend lint", "Frontend unit tests", "Frontend production build", "Browser hydration (Chromium, Firefox)",
-    "UI faults stay in their section", "Fixture preview (desktop and mobile)",
+    "UI faults stay in their section",
   ]);
   const body = renderReport(inputs);
-  assert.match(body, /^## ✅ Fusion CI: 35 of 35 checks passed, 8 skipped$/m);
+  assert.match(body, /^## ✅ Fusion CI: 35 of 35 checks passed, 7 skipped$/m);
   assert.match(body, /⏭️ Frontend type check/);
   // A job that ran but left a suite unrecorded is still a failure, not a skip.
   const { "test:catalog": _c, ...withoutCatalog } = withoutFrontend;
-  assert.match(renderReport({ ...inputs, suites: withoutCatalog }), /^## ❌ Fusion CI: 34 of 35 checks passed, 8 skipped$/m);
+  assert.match(renderReport({ ...inputs, suites: withoutCatalog }), /^## ❌ Fusion CI: 34 of 35 checks passed, 7 skipped$/m);
 });
 
 test("a selected job skipped after a failed dependency reads as not run, not as an intended skip", () => {
@@ -99,23 +99,17 @@ test("weekly runs report the fork suite with check detail and no preview; master
   if (fork.kind !== "ok") return;
   assert.deepEqual([fork.value.passed, fork.value.failed, fork.value.notRun],
     [["archive", "usdt"], ["smoke"], []]);
-  const body = renderReport({ ...pr, run: "weekly", pullRequest: none(), previewUrl: none(),
-    jobs: { ...prJobs, preview: "skipped", "base-fork": "failed" }, fork: some(fork.value),
+  const body = renderReport({ ...pr, run: "weekly", pullRequest: none(),
+    jobs: { ...prJobs, "base-fork": "failed" }, fork: some(fork.value),
     changes: some({ since: "2026-12-15", until: "2026-12-22", commits: [] }) });
-  const master = renderReport({ ...pr, run: "master", pullRequest: none(), previewUrl: none(),
-    jobs: { ...prJobs, preview: "skipped" } });
+  const master = renderReport({ ...pr, run: "master", pullRequest: none() });
   assert.ok(!master.includes("Base fork acceptance (USDT"));
   assert.match(body, /❌ Base fork acceptance \(USDT router and vault smoke\) · 2\/3 checks passed · failed: smoke · stopped at `vault-smoke` \(COMMAND_FAILED\)/);
   assert.ok(!body.includes("Test preview") && !body.includes("Fixture preview"));
 });
 
 test("workflow inputs are validated at runtime", () => {
-  const needs = parseNeeds({ preview: { result: "success", outputs: { preview_url: "https://x.vercel.app" } }, image: { result: "failure" } });
-  assert.deepEqual(needs, { kind: "ok", value: { jobs: { preview: "passed", image: "failed" }, previewUrl: some("https://x.vercel.app") } });
-  for (const url of ["http://x.vercel.app", "https://evil.example", "https://user:pw@x.vercel.app", "not a url"]) {
-    const parsed = parseNeeds({ preview: { result: "success", outputs: { preview_url: url } } });
-    assert.deepEqual(parsed.kind === "ok" ? parsed.value.previewUrl : "error", none());
-  }
+  assert.deepEqual(parseNeeds({ image: { result: "failure" } }), { kind: "ok", value: { jobs: { image: "failed" } } });
   assert.equal(parseNeeds({ image: { result: "maybe" } }).kind, "error");
   assert.deepEqual(parseSteps({ hydration: { outcome: "cancelled", conclusion: "cancelled", outputs: {} } }),
     { kind: "ok", value: { hydration: "cancelled" } });
@@ -134,8 +128,8 @@ test("weekly reports summarize master commits by area without HTML or mentions f
   assert.equal(commits.kind, "ok");
   if (commits.kind !== "ok") return;
   assert.deepEqual(commits.value.map(commit => commit.files), [["backend/src/a.ts", "frontend/x.tsx"], ["docs/a.md"]]);
-  const body = renderReport({ ...pr, run: "weekly", pullRequest: none(), previewUrl: none(),
-    jobs: { ...prJobs, preview: "skipped", "base-fork": "passed" },
+  const body = renderReport({ ...pr, run: "weekly", pullRequest: none(),
+    jobs: { ...prJobs, "base-fork": "passed" },
     changes: some({ since: "2026-12-15", until: "2026-12-22", commits: commits.value }) });
   assert.match(body, /^## ✅ Fusion weekly report/m);
   assert.match(body, /2 commits by 2 authors\./);

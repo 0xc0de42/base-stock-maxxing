@@ -1,20 +1,9 @@
 name: PR frontend preview
 
 on:
-  workflow_call:
-    secrets:
-      VERCEL_TOKEN:
-        required: true
-    outputs:
-      preview_url:
-        description: Immutable URL of the verified frontend-only PR preview
-        value: ${{ jobs.publish.outputs.preview_url }}
-      preview_id:
-        description: Verified Vercel deployment identifier
-        value: ${{ jobs.publish.outputs.preview_id }}
-      source_sha:
-        description: Tested PR merge commit
-        value: ${{ jobs.publish.outputs.source_sha }}
+  pull_request:
+    branches: [master]
+    types: [labeled]
 
 permissions:
   contents: read
@@ -25,7 +14,7 @@ env:
 jobs:
   build:
     name: Build and verify fixture frontend
-    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event.label.name == 'preview' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -67,17 +56,13 @@ jobs:
   publish:
     name: Publish verified fixture frontend
     needs: build
-    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event.label.name == 'preview' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
       contents: read
       pull-requests: read
       actions: read
-    outputs:
-      preview_url: ${{ steps.publish.outputs.preview_url }}
-      preview_id: ${{ steps.publish.outputs.preview_id }}
-      source_sha: ${{ steps.publish.outputs.source_sha }}
     steps:
       # This direct path is limited to reviewed same-repository PRs. External forks
       # never receive vendor credentials. Artifact JavaScript is not executed here.
@@ -99,7 +84,6 @@ jobs:
           name: preview-static-${{ github.sha }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/fusion-preview-artifact
       - name: Validate, publish and compare the exact tested static files
-        id: publish
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}

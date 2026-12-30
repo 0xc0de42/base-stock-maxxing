@@ -175,7 +175,7 @@ async function main(): Promise<Result<void, ReportError>> {
   const body = renderReport({
     run, repository: env.GITHUB_REPOSITORY, serverUrl: env.GITHUB_SERVER_URL, runId: env.GITHUB_RUN_ID, sha: env.GITHUB_SHA,
     pullRequest: pr.success ? some(pr.data.pull_request.number) : none(),
-    previewUrl: needs.value.previewUrl, jobs: needs.value.jobs, ...validation.value, fork: fork.value,
+    jobs: needs.value.jobs, ...validation.value, fork: fork.value,
     changes: weekly.value ? some(weekly.value) : none(),
   });
   const summary = await attempt("REPORT_SUMMARY_UNWRITABLE", () => appendFile(env.GITHUB_STEP_SUMMARY, body));

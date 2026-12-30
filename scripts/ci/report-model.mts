@@ -16,7 +16,6 @@ type Source = { kind: "suite" | "step" | "job"; id: string };
 interface CheckDefinition { category: Category; label: string; source: Source; job: string; runs: readonly RunKind[] }
 
 const always: readonly RunKind[] = ["pull_request", "master", "weekly", "manual"];
-const prOnly: readonly RunKind[] = ["pull_request"];
 const masterOnly: readonly RunKind[] = ["master"];
 const weeklyOnly: readonly RunKind[] = ["weekly"];
 const suite = (category: Category, job: string, id: string, label: string): CheckDefinition =>
@@ -65,7 +64,6 @@ export const CHECKS: readonly CheckDefinition[] = [
   suite("fe", "frontend", "frontend:build", "Frontend production build"),
   step("fe", "frontend", "hydration", "Browser hydration (Chromium, Firefox)"),
   step("fe", "frontend", "ui-faults", "UI faults stay in their section"),
-  job("fe", "preview", "Fixture preview (desktop and mobile)", prOnly),
   suite("sc", "contracts", "contracts:check:abi", "Committed contract artifacts match the build"),
   suite("sc", "contracts", "contracts:export", "Contract compile and ABI export"),
   suite("sc", "contracts", "contracts:test", "Contract unit tests (Hardhat)"),
@@ -100,7 +98,6 @@ export interface ReportInputs {
   runId: string;
   sha: string;
   pullRequest: Option<number>;
-  previewUrl: Option<string>;
   jobs: Readonly<Record<string, CheckStatus>>;
   steps: Readonly<Record<string, CheckStatus>>;
   suites: Readonly<Record<string, CheckStatus>>;
@@ -122,10 +119,10 @@ function fromActions(value: z.infer<typeof actionsResult>): CheckStatus {
 }
 
 /**
- * The workflow's toJSON(needs). Outputs are kept for the preview URL and the changes job's selection:
+ * The workflow's toJSON(needs). Use the changes job's selection to distinguish legitimate skips:
  * a job that was selected but skipped (after a failed prerequisite) did not run, so it reads as not run.
  */
-export function parseNeeds(value: unknown): Result<{ jobs: Record<string, CheckStatus>; previewUrl: Option<string> }, ReportError> {
+export function parseNeeds(value: unknown): Result<{ jobs: Record<string, CheckStatus> }, ReportError> {
   const parsed = z.record(z.string(), z.object({ result: actionsResult, outputs: z.record(z.string(), z.string()).optional() }))
     .safeParse(value);
   if (!parsed.success) return err({ code: "REPORT_NEEDS_INVALID" });
@@ -134,16 +131,7 @@ export function parseNeeds(value: unknown): Result<{ jobs: Record<string, CheckS
     const status = fromActions(need.result);
     return [id, status === "skipped" && selection[id === "audit" ? "contracts" : id] === "true" ? "not-run" : status];
   }));
-  const url = parsed.data.preview?.outputs?.preview_url;
-  return ok({ jobs, previewUrl: url && previewUrlAllowed(url) ? some(url) : none() });
-}
-
-/** Only an HTTPS Vercel deployment URL is linked. */
-export function previewUrlAllowed(value: string): boolean {
-  try {
-    const url = new URL(value);
-    return url.protocol === "https:" && url.hostname.endsWith(".vercel.app") && !url.username && !url.password;
-  } catch { return false; }
+  return ok({ jobs });
 }
 
 /** A validation job's toJSON(steps), recorded by its last step. Steps without an id are absent. */
@@ -254,17 +242,13 @@ export function renderReport(inputs: ReportInputs): string {
   const run = `${inputs.serverUrl}/${inputs.repository}/actions/runs/${inputs.runId}`;
   const commit = `${inputs.serverUrl}/${inputs.repository}/commit/${inputs.sha}`;
   const context = inputs.pullRequest.kind === "some" ? `PR #${inputs.pullRequest.value} · ` : "";
-  const links = [
-    ...(inputs.previewUrl.kind === "some" ? [`[Test preview](${inputs.previewUrl.value}) (fixture data, wallet disabled, expires after 3 hours or when replaced)`] : []),
-    `[fusion-stg](${STAGING_URL}) (staging, runs the latest master release)`,
-  ];
   const lines = [
     REPORT_MARKER,
     runTitle(inputs, results),
     "",
     `${context}Tested commit [\`${inputs.sha.slice(0, 7)}\`](${commit}) · [Workflow run](${run})`,
     "",
-    `**Links:** ${links.join(" · ")}`,
+    `[fusion-stg](${STAGING_URL}) (staging, runs the latest master release)`,
     "",
     "| Area | Passed | Failed | Not run |",
     "| --- | --- | --- | --- |",
