@@ -1,22 +1,27 @@
 /**
- * node --import ./scripts/register.mjs tests/integration/clanker-portfolio.mts
- * Takes an indexed Clanker token with no registered route through the page's own API and client:
- * register the route, launch a portfolio from the token and two stocks, buy it from a second wallet
- * and sell all of that wallet's shares. Every balance is compared with the receipts.
+ * On a fresh disposable indexed demo with the verifier enabled, set FRONTEND_URL to the
+ * exact loopback PUBLIC_APP_ORIGIN and RPC_URL to the loopback wallet listener. Run once.
+ * CLANKER_PORTFOLIO_FIXTURE=/path/to/portfolio.json node --import ./scripts/register.mjs tests/integration/clanker-portfolio.mts
  *
- * Local demo fork only. Each run registers one more token, so a fork has as many runs as it has
- * tradable tokens without a route.
+ * Fixture JSON uses the Base pin from fork.json, the active vault factory and its deployment
+ * block hash, one unregistered, tradable launch from the pin's final hour (V2 launch hint),
+ * and two supported stock token addresses in portfolio order. An example follows.
+ * {"pin":{"chainId":8453,"blockNumber":123,"blockHash":"0x…"},"factory":"0x…","deploymentHash":"0x…",
+ *  "launch":{"token":"0x…","factory":"0x…","txHash":"0x…"},"stocks":["0x…","0x…"]}
+ * This registers the route and signs launch, purchase and full redemption with demo accounts.
  */
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { Contract, Interface, JsonRpcProvider, Wallet, ZeroHash, formatUnits, type TransactionReceipt } from "ethers";
-import { assetDestinationQuery, decodeAssetLoadResponseV2, type AssetRow } from "@fusion/catalog-contracts";
+import { checkIndexBasketEligibility } from "../../frontend/src/fusion/index/basketEligibility.js";
+import { pageFetch, portfolioFixture, portfolioLookup, portfolioPicks, selectPortfolio } from "../helpers/clanker-portfolio.mjs";
 import { accounts } from "../../scripts/demo/accounts.cts";
 import { selectBasketAsset } from "../../frontend/src/fusion/index/routeSelection.js";
 import { IndexClient } from "../../frontend/src/fusion/index/client.js";
 import { VAULT_FEE_DEFAULTS, VAULT_FIRST_PURCHASE, vaultFeeInput } from "../../frontend/src/fusion/index/vaultFees.js";
 import type { Address } from "../../frontend/src/fusion/live/types.js";
 import { INDEX_ERC20_ABI, INDEX_FACTORY_ABI, FEE_VAULT_ABI } from "../../packages/fusion-read/src/indexAbi.js";
-import { parseIndexDeployment, type IndexedVaultDeployment } from "../../packages/fusion-read/src/indexDeployment.js";
+import { parseIndexDeployment } from "../../packages/fusion-read/src/indexDeployment.js";
 import { requiredEnv } from "../../scripts/lib/values.cts";
 import { addressValue, bigintValue, recordValue } from "../helpers/assert-values.cts";
 
@@ -30,35 +35,15 @@ function loopback(name: string): URL {
 }
 const origin = loopback("FRONTEND_URL"), endpoint = loopback("RPC_URL");
 
-// The page requests its API by path. Resolve those paths the way a browser on this origin does.
+const parsed = portfolioFixture.safeParse(JSON.parse(await readFile(requiredEnv("CLANKER_PORTFOLIO_FIXTURE"), "utf8")));
+assert(parsed.success, parsed.error?.message);
+const fixture = parsed.data;
 const nodeFetch = globalThis.fetch;
-globalThis.fetch = (input, init) =>
-  nodeFetch(typeof input === "string" && input.startsWith("/") ? new URL(input, origin) : input, init);
+globalThis.fetch = pageFetch(origin, nodeFetch);
 
 async function readJson(response: Response): Promise<unknown> {
   assert(response.ok, response.url + " answered " + response.status);
   return response.json();
-}
-
-/** Every row of one picker tab, read page by page as the page does. */
-async function listed(manifest: IndexedVaultDeployment, tab: "clanker" | "stocks"): Promise<AssetRow[]> {
-  const query = assetDestinationQuery({ chainId: 8453, deploymentId: manifest.contracts.factory.toLowerCase() }, tab);
-  const load = async (request: object) => {
-    const decoded = decodeAssetLoadResponseV2(await readJson(await fetch("/api/v1/load", {
-      method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ version: 2, query, ...request }), signal: AbortSignal.timeout(50_000),
-    })));
-    assert(decoded.kind === "ok" && "snapshot" in decoded.value, "Invalid " + tab + " page");
-    return decoded.value.snapshot;
-  };
-  const rows: AssetRow[] = [];
-  let snapshot = await load({ kind: "query" });
-  for (;;) {
-    rows.push(...snapshot.pages.flatMap(page => page.rows));
-    if (snapshot.exhausted) return rows;
-    assert(snapshot.nextCursor.kind === "some", "Missing next page of " + tab);
-    snapshot = await load({ kind: "continue", snapshotId: snapshot.snapshotId, cursor: snapshot.nextCursor.value, count: 3 });
-  }
 }
 
 const erc20 = new Interface([...INDEX_ERC20_ABI, "event Transfer(address indexed from,address indexed to,uint256 amount)"]);
@@ -99,26 +84,26 @@ async function run(wallet: JsonRpcProvider, app: JsonRpcProvider) {
   const head = await client.block();
   assert.equal((await wallet.getBlock(head.number))?.hash, head.hash, "The page and the wallet are on different forks");
 
-  // Pick the token from what the page lists, and the stocks beside it.
+  assert.equal(manifest.contracts.factory.toLowerCase(), fixture.factory, "Wrong vault factory");
+  const pin = await wallet.getBlock(fixture.pin.blockNumber);
+  assert(pin && pin.hash === fixture.pin.blockHash, "Wrong Base fork pin");
+  assert.equal((await wallet.getBlock(manifest.deploymentBlock))?.hash, fixture.deploymentHash, "Wrong vault deployment");
+  const lookup = await readJson(await fetch("/api/v1/load", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify(portfolioLookup(fixture)), signal: AbortSignal.timeout(50_000),
+  }));
+  const picks = portfolioPicks(fixture, pin.timestamp, lookup);
+  const [token] = picks;
   const executor = new Contract(manifest.contracts.executor, ["function routeDigest(address) view returns(bytes32)"], wallet);
-  const selection = (row: AssetRow) => ({ row, symbol: row.metadata.symbol, address: addressValue(row.identity.address) });
-  let token: ReturnType<typeof selection> | undefined;
-  for (const row of await listed(manifest, "clanker")) {
-    if (await executor.routeDigest(row.identity.address) !== ZeroHash) continue;
-    token = selection(row);
-    break;
-  }
-  assert(token, "This scenario requires a tradable indexed launch without a registered route.");
-  const stocks = (await listed(manifest, "stocks")).filter(row => row.capabilities.status !== "unavailable").slice(0, 2).map(selection);
-  assert.equal(stocks.length, 2, "Expected two listed stocks");
-  const picks = [token, ...stocks];
+  assert.equal(await executor.routeDigest(token.address), ZeroHash, "Fixture route already registered");
   console.log("Portfolio of", picks.map(pick => pick.symbol).join(", "));
 
-  // Selecting a token in the picker registers its route.
-  for (const pick of picks) {
-    const result = await selectBasketAsset({ client, block: await client.block(), token: pick.address, count: picks.length, signal: AbortSignal.timeout(60_000) }, pick.row);
-    assert.equal(result.status, "available", pick.symbol + ": " + ("reason" in result ? result.reason : result.status));
-  }
+  const request = (address: Address) => ({
+    client, block: head, token: address, count: picks.length, signal: AbortSignal.timeout(60_000),
+  });
+  await selectPortfolio(picks,
+    pick => checkIndexBasketEligibility(request(pick.address)),
+    pick => selectBasketAsset(request(pick.address), pick.row));
   assert.notEqual(await executor.routeDigest(token.address), ZeroHash, "The route was not registered");
 
   // The restricted listener accepts signed submissions only. Use disposable demo credentials.
@@ -193,6 +178,7 @@ const app = new JsonRpcProvider(new URL("/api/rpc", origin).href, undefined, { b
 try {
   await run(wallet, app);
 } finally {
+  globalThis.fetch = nodeFetch;
   wallet.destroy();
   app.destroy();
 }
