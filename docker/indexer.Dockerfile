@@ -8,7 +8,14 @@ COPY packages/indexer/package.json ./packages/indexer/
 RUN npm ci --no-audit --no-fund
 COPY packages/catalog-contracts ./packages/catalog-contracts
 COPY packages/indexer ./packages/indexer
-RUN npm run build:indexer && npm prune --omit=dev --no-audit --no-fund
+COPY backend/src/catalog/cstockListing.json ./backend/src/catalog/cstockListing.json
+RUN npm run build:indexer && npm run build:reader && npm prune --omit=dev --no-audit --no-fund
+
+FROM base AS reader
+COPY --from=build /app/backend/dist/reader.mjs ./reader.mjs
+USER node
+# Run Node directly. The base shell entrypoint injects PWD into the worker's strict environment.
+ENTRYPOINT ["node", "reader.mjs"]
 
 # Ponder compiles the project from TypeScript at startup. Keep the private
 # indexer independent of the demo image, Anvil and the operator tools.

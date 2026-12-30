@@ -374,6 +374,11 @@ jobs:
       - name: Rebuild local history after pruning and restart
         id: indexer-replay
         run: npm run test:indexer:replay 2>&1 | tee "$RUNNER_TEMP/fusion-ci/indexer-replay.log"
+      - name: Independent chain verification and pinned reads
+        id: indexer-reader
+        run: |
+          npm run build:reader
+          npm run test:indexer:reader 2>&1 | tee "$RUNNER_TEMP/fusion-ci/indexer-reader.log"
       - name: Split runtime, gateway and frontend contracts
         id: split-runtime
         run: npm run test:split 2>&1 | tee "$RUNNER_TEMP/fusion-ci/split-runtime.log"
@@ -424,6 +429,15 @@ jobs:
           push: false
           cache-from: type=gha,scope=indexer
           cache-to: type=gha,scope=indexer,mode=max
+      - name: Build the private chain reader
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          file: docker/indexer.Dockerfile
+          target: reader
+          platforms: linux/amd64
+          push: false
+          cache-from: type=gha,scope=indexer
       - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: .

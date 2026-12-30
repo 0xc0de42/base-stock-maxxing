@@ -55,6 +55,7 @@ const testSuites: readonly Suite[] = [
   { id: "typecheck:catalog", group: "backend", directory: ".", args: ["run", "typecheck:catalog"] },
   { id: "test:catalog", group: "backend", directory: ".", args: ["run", "test:catalog"] },
   { id: "build:indexer", group: "backend", directory: ".", args: ["run", "build:indexer"] },
+  { id: "build:reader", group: "backend", directory: ".", args: ["run", "build:reader"] },
   { id: "format:check:indexer", group: "backend", directory: ".", args: ["run", "format:check:indexer"] },
   { id: "lint:indexer", group: "backend", directory: ".", args: ["run", "lint:indexer"] },
   { id: "test:indexer", group: "backend", directory: ".", args: ["run", "test:indexer"] },
@@ -112,6 +113,7 @@ switch (process.argv[2]) {
     run(".", ["run", "build:backend"]);
     run(".", ["run", "build:gateway"]);
     run(".", ["run", "build:indexer"]);
+    run(".", ["run", "build:reader"]);
     run("frontend", ["run", "build"]);
     break;
   case "start":
