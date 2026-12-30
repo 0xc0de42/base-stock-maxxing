@@ -2,11 +2,12 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync } from "node:fs";
 import { chromium } from "@playwright/test";
-import { Contract, JsonRpcProvider, ZeroHash, getAddress } from "ethers";
+import { Contract, JsonRpcProvider, getAddress } from "ethers";
 import { INDEX_ERC20_ABI, FEE_VAULT_ABI } from "../../packages/fusion-read/src/indexAbi.js";
 import { save } from "../helpers/preset-evidence.mts";
 import { addressValue, bigintValue } from "../helpers/assert-values.cts";
 import { stocks } from "../helpers/launch-pair.mts";
+import { originalStocks } from "../../scripts/demo/original-stocks.js";
 import { endpoint, origin, presetFork } from "../helpers/preset-fork.mts";
 import { economics, prices, previousReview, summary } from "../helpers/static-economics.mts";
 import { holderBudget, reconnect, recoverReview } from "../helpers/static-recovery.mts";
@@ -16,7 +17,7 @@ import { creation, wallet } from "../helpers/preset-wallet.mts";
 
 const [mode = "review", roles = "default"] = process.argv.slice(2);
 assert(["review", "trade", "resume"].includes(mode) && (roles === "default" || roles === "acceptance"));
-const symbol = roles === "default" ? "AXAPPLE" : "AXCHECK";
+const symbol = roles === "default" ? "BIGTECH" : "BIGCHECK";
 const root = "test-results/preset-browser";
 mkdirSync(root, { recursive: true });
 const attempt = mkdtempSync(root + "/static-" + mode + "-");
@@ -31,9 +32,11 @@ const app = new JsonRpcProvider(new URL("/api/rpc", origin).href, undefined, { c
 const browser = await chromium.launch();
 
 async function run(roles: "default" | "acceptance") {
-  const fork = await presetFork(rpc, app, getAddress("0x0947fb7076bfa307796f8fd533055f6016c6cccc"), roles);
+  const microsoft = originalStocks.find(row => row.symbol === "MSFTc");
+  assert(microsoft);
+  const fork = await presetFork(rpc, app, { token: microsoft.address, tab: "Stocks" }, roles);
   const { identity } = fork;
-  assert.notEqual(identity.digest, ZeroHash);
+  assert.equal(identity.assets[0].symbol, microsoft.symbol);
   const { token, symbol: stockSymbol, tab } = stocks[0];
   const stock = new Contract(token, INDEX_ERC20_ABI, rpc);
   assert.equal(await stock.symbol(), stockSymbol);
@@ -41,7 +44,7 @@ async function run(roles: "default" | "acceptance") {
   save(attempt + "/environment.json", { ...identity, mode, roles, symbol,
     revision: execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim() });
   if (mode !== "review") {
-    directory = root + "/static-" + roles + "-" + identity.deployment.hash;
+    directory = root + "/static-" + symbol + "-" + identity.deployment.hash;
     if (mode === "trade") mkdirSync(directory);
     else assert(existsSync(directory), "NO_PRIOR_RUN");
   }

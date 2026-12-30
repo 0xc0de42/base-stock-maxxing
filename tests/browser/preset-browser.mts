@@ -4,11 +4,10 @@ import { mkdirSync, mkdtempSync } from "node:fs";
 import { chromium, expect, type Browser, type Page } from "@playwright/test";
 import { AbiCoder, JsonRpcProvider, ZeroHash, getAddress, keccak256 } from "ethers";
 import { routeCheckSchema, routeRequestSchema, routeStatusSchema } from "@fusion/catalog-contracts";
-import { localV4Markets } from "../../packages/catalog-domain/src/local-clanker-markets.js";
 import { ROUTE_TUPLE } from "../../packages/fusion-read/src/indexAbi.js";
 import { prunedRegistration, save } from "../helpers/preset-evidence.mts";
 import { addressValue } from "../helpers/assert-values.cts";
-import { capture } from "../helpers/launch-pair.mts";
+import { capture, stocks } from "../helpers/launch-pair.mts";
 import { pendingExit } from "../helpers/preset-exit.mts";
 import { endpoint, origin, presetFork, type PresetFork } from "../helpers/preset-fork.mts";
 import { verifySettlement } from "../helpers/preset-accounting.mts";
@@ -17,20 +16,13 @@ import { exclusive } from "../helpers/preset-journal.mts";
 import { button, reviewLaunch, reviewTrade } from "../helpers/preset-review.mts";
 import { creation, wallet } from "../helpers/preset-wallet.mts";
 
-function v4Market(symbol: string) {
-  const market = localV4Markets.find(([name]) => name === symbol);
-  assert(market);
-  return getAddress(market[1]);
-}
-const tokens = {
-  ax1: getAddress("0x0947fb7076bfa307796f8fd533055f6016c6cccc"),
-  boar: v4Market("boar"),
-  emmet: v4Market("Emmet"),
-};
-const [mode = "inspect", asset = "ax1"] = process.argv.slice(2);
+// Without a specific in-window launch fixture this exercises the stock picker.
+const [mode = "inspect", fixture] = process.argv.slice(2);
 assert(process.argv.length <= 4 && ["inspect", "register", "review", "trade", "exit"].includes(mode));
-assert(asset === "ax1" || asset === "boar" || asset === "emmet");
-const token = tokens[asset];
+assert(mode !== "register" || fixture !== undefined, "Select an in-window Clanker fixture for registration");
+const tab = fixture === undefined ? "Stocks" : "Clanker";
+const token = getAddress(fixture ?? stocks[0].token);
+const asset = fixture === undefined ? "stock" : token.toLowerCase();
 const root = "test-results/preset-browser";
 mkdirSync(root, { recursive: true });
 const directory = mkdtempSync(root + "/" + asset + "-" + mode + "-");
@@ -44,6 +36,7 @@ function stage(name: string) {
 
 async function registration(fork: PresetFork) {
   const { rpc, executor, identity: { manifest, verifier, digest: before } } = fork;
+  assert(before, "Missing initial route digest");
   const head = await fork.head();
   const logs = await rpc.getLogs({ address: manifest.contracts.executor, fromBlock: manifest.deploymentBlock,
     toBlock: head.number, topics: executor.interface.encodeFilterTopics("RouteRegistered", [token]) });
@@ -86,7 +79,7 @@ async function browse(page: Page) {
   await page.locator("#fusion-create-symbol").fill("CHECK");
   await button(page, "02 Basket").click();
   const picker = page.locator("#launch-assets");
-  await picker.getByRole("button", { name: "Clanker", exact: true }).click();
+  await picker.getByRole("button", { name: tab, exact: true }).click();
   await picker.locator("input").first().fill(token);
   const pick = picker.locator(`[data-row-key="${token}" i]`);
   await pick.waitFor();
@@ -118,7 +111,7 @@ async function run(browser: Browser, fork: PresetFork) {
   const { manifest, digest } = identity;
   const { factory: registry, executor } = manifest.contracts;
   if (mode === "register") assert.equal(digest, ZeroHash, "ALREADY_REGISTERED");
-  if (mode === "trade" || mode === "review" || mode === "exit") assert.notEqual(digest, ZeroHash, "REGISTER_FIRST");
+  if (tab === "Clanker" && ["trade", "review", "exit"].includes(mode)) assert(digest && digest !== ZeroHash, "REGISTER_FIRST");
   const creator = await wallet(browser, fork, directory, "creator", stage);
   const { page } = creator;
   monitor(page);
@@ -145,10 +138,10 @@ async function run(browser: Browser, fork: PresetFork) {
     await browse(page);
     creator.healthy();
     if (mode === "register") assert.equal(requests, 1);
-    if (mode === "register" || digest !== ZeroHash) await registration(fork);
+    if (tab === "Clanker" && (mode === "register" || digest !== ZeroHash)) await registration(fork);
     return;
   }
-  await registration(fork);
+  if (tab === "Clanker") await registration(fork);
   const claim = root + "/" + identity.deployment.hash + "-" + asset + ".json";
   async function launchPortfolio() {
     if (mode === "exit") {
@@ -193,7 +186,7 @@ async function run(browser: Browser, fork: PresetFork) {
     buyer.healthy();
   }
   assert.equal(amount, 0n);
-  await registration(fork);
+  if (tab === "Clanker") await registration(fork);
 }
 
 const rpc = new JsonRpcProvider(endpoint, undefined, { cacheTimeout: -1, pollingInterval: 250 });
@@ -201,7 +194,7 @@ const app = new JsonRpcProvider(new URL("/api/rpc", origin).href, undefined, { c
 let browser: Browser | undefined;
 try {
   stage("preflight");
-  const fork = await presetFork(rpc, app, token);
+  const fork = await presetFork(rpc, app, { token, tab });
   save(directory + "/environment.json", { ...fork.identity, mode,
     revision: execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim() });
   browser = await chromium.launch();

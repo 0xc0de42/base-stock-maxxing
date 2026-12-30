@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { existsSync, writeFileSync } from "node:fs";
-import { keccak256, toQuantity, type JsonRpcProvider } from "ethers";
+import { Wallet, keccak256, type JsonRpcProvider } from "ethers";
 import { z } from "zod";
+import { accounts } from "../../scripts/demo/accounts.cts";
+import { endpoint } from "./preset-fork.mts";
 import { address, hash, json, save } from "./preset-evidence.mts";
 import { addressValue } from "./assert-values.cts";
 import { readJson, type BrowserFork } from "./preset-inputs.mts";
@@ -30,6 +32,18 @@ export async function broadcast(fork: BrowserFork, directory: string, operation:
   assert.equal(checked.nonceHint, nonce, "WALLET_NONCE_CHANGED");
   assert.equal(await fork.rpc.getTransactionCount(tx.from, "pending"), nonce);
   if (tx.nonce !== undefined) assert.equal(BigInt(tx.nonce), BigInt(nonce));
+  assert.equal(fork.endpoint, endpoint);
+  const account = accounts().find(account => account.address === tx.from);
+  assert(account && (tx.from === fork.identity.creator || tx.from === fork.identity.buyer));
+  const signer = new Wallet(account.privateKey, fork.rpc);
+  const request = await signer.populateTransaction({
+    from: tx.from, to: tx.to, data: tx.data, gasLimit: tx.gas, chainId: 31337, value: 0n, nonce,
+  });
+  assert.equal(request.chainId, 31337n);
+  if (!tx.gas && request.gasLimit) request.gasLimit = BigInt(request.gasLimit) * 120n / 100n;
+  assert.equal((await fork.head()).hash, before.hash, "STALE_WALLET_REQUEST");
+  assert.equal(await fork.rpc.getTransactionCount(tx.from, "pending"), nonce, "WALLET_NONCE_CHANGED");
+  const raw = await signer.signTransaction(request);
   const intent: Intent = { instance: fork.identity.instance, from: tx.from, to: tx.to,
     dataHash: keccak256(tx.data), nonce, before };
   const prefix = directory + "/" + operation;
@@ -37,12 +51,11 @@ export async function broadcast(fork: BrowserFork, directory: string, operation:
   // No redirect or automatic retry for a write. Forward only reviewed fields.
   const response = await fetch(fork.endpoint, { method: "POST", redirect: "error", signal: AbortSignal.timeout(60_000),
     headers: { "content-type": "application/json" }, body: JSON.stringify({
-      jsonrpc: "2.0", id: 1, method: "eth_sendTransaction", params: [{
-        from: tx.from, to: tx.to, data: tx.data, gas: tx.gas, chainId: "0x7a69", value: "0x0", nonce: toQuantity(nonce),
-      }],
+      jsonrpc: "2.0", id: 1, method: "eth_sendRawTransaction", params: [raw],
     }) });
   assert(response.ok);
   const result = z.object({ id: z.literal(1), jsonrpc: z.literal("2.0"), result: hash }).parse(await response.json());
+  assert.equal(result.result, keccak256(raw), "WALLET_HASH_MISMATCH");
   exclusive(prefix + "-submitted.json", result.result);
   return result.result;
 }

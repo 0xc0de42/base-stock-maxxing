@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync } from "node:fs";
 import { chromium, expect as baseExpect, type Page } from "@playwright/test";
-import { Contract, JsonRpcProvider, getAddress, id, isError } from "ethers";
+import { Contract, JsonRpcProvider, id, isError } from "ethers";
 import { INDEX_ERC20_ABI, FEE_VAULT_ABI } from "../../packages/fusion-read/src/indexAbi.js";
 import { save } from "../helpers/preset-evidence.mts";
 import { addressValue, arrayValue, bigintValue, recordValue, stringValue } from "../helpers/assert-values.cts";
-import { endpoint, origin, presetFork, type PresetFork } from "../helpers/preset-fork.mts";
+import { endpoint, origin, presetFork, seededVault, type PresetFork } from "../helpers/preset-fork.mts";
 import { reconnect } from "../helpers/static-recovery.mts";
 import { verifyExecution, verifySettlement } from "../helpers/preset-accounting.mts";
 import { cap } from "../helpers/preset-inputs.mts";
@@ -30,11 +30,18 @@ const browser = await chromium.launch();
 
 async function selectedVault(fork: PresetFork) {
   const { identity, factory } = fork;
-  const seeder = addressValue(arrayValue(await rpc.send("eth_accounts", []))[2]);
+  const { seeder } = identity;
   const launches = await rpc.getLogs({ address: identity.manifest.contracts.factory, fromBlock: identity.manifest.deploymentBlock,
-    topics: factory.interface.encodeFilterTopics("PortfolioCreated", [seeder]) });
-  const log = launches[mode === "nested" ? 2 : 0];
-  const address = target ? addressValue(target) : addressValue(factory.interface.decodeEventLog("PortfolioCreated", log.data, log.topics).vault);
+    toBlock: identity.start.number, topics: factory.interface.encodeFilterTopics("PortfolioCreated", [seeder]) });
+  function lookup(symbol: "D0001" | "D0002" | "D0003") {
+    const record = seededVault(symbol);
+    const log = launches.find(log => log.transactionHash === record.creation);
+    assert(log);
+    const address = addressValue(factory.interface.decodeEventLog("PortfolioCreated", log.data, log.topics).vault);
+    assert.equal(address, record.vault);
+    return address;
+  }
+  const address = target ? addressValue(target) : lookup(mode === "nested" ? "D0003" : "D0001");
   const vault = new Contract(address, FEE_VAULT_ABI, rpc);
   const symbol = stringValue(await vault.symbol());
   assert.equal(await factory.isVault(address), true);
@@ -52,14 +59,12 @@ async function selectedVault(fork: PresetFork) {
     assert.equal(symbol, nested ? "D0003" : "D0001");
   }
   if (target && mode === "roundtrip") {
-    const seeded = [launches[0], launches[2]].map(item =>
-      addressValue(factory.interface.decodeEventLog("PortfolioCreated", item.data, item.topics).vault));
+    const seeded = [lookup("D0001"), lookup("D0003")];
     assert(!seeded.includes(address), "Use the dedicated seeded modes");
   }
   if (mode === "nested") {
     assert.equal(await vault.name(), "Tech Basket of Baskets");
-    const children = launches.slice(0, 2).map(item =>
-      addressValue(factory.interface.decodeEventLog("PortfolioCreated", item.data, item.topics).vault));
+    const children = [lookup("D0001"), lookup("D0002")];
     assert.deepEqual(arrayValue(await vault.constituents()).map(addressValue).sort(), children.sort());
   }
   const assets = await Promise.all(arrayValue(await vault.constituents()).map(async item => {
@@ -80,7 +85,7 @@ async function settings(page: Page) {
 }
 
 async function run(roles: "default" | "acceptance") {
-  const preset = await presetFork(rpc, app, getAddress("0x0947fb7076bfa307796f8fd533055f6016c6cccc"), roles);
+  const preset = await presetFork(rpc, app, undefined, roles);
   const { address, symbol, nested, weights, rate, fork } = await selectedVault(preset);
   stage(symbol);
   save(directory + "/environment.json", { ...fork.identity, mode, view, roles, address, symbol,

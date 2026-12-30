@@ -88,11 +88,11 @@ function canonicalRows(rows: { token: string; amount: bigint }[], permitZero = f
 }
 
 export async function reviewLaunch(page: Page, directory: string, identity: Pick<BrowserFork["identity"], "assets" | "instance">, kind: Launch,
-  stage: Stage, mode: "funded" | "review" | "inline" | "historical", staticSymbol = "AXAPPLE") {
+  stage: Stage, mode: "funded" | "review" | "inline" | "historical", staticSymbol = "BIGTECH") {
   const historical = mode === "historical";
   if (historical) assert.equal(kind, "control");
   const parent = kind === "parent";
-  const name = historical ? "Apple and AX1" : parent ? "vault Mixed Basket" : "vault Control";
+  const name = historical ? "Apple and Microsoft" : parent ? "vault Mixed Basket" : "vault Control";
   const symbol = historical ? staticSymbol : mode === "inline" ? "RT" + identity.assets[0].token.slice(2, 8).toUpperCase()
     : (parent ? "MX" : "CT") + identity.instance.slice(2, 8).toUpperCase();
   const assets = parent || historical ? identity.assets : identity.assets.slice(0, 1);
