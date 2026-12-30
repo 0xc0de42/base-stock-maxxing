@@ -59,8 +59,8 @@ async function candidate(ponder: Client, target: ChainPublication) {
   );
   await ponder.query(
     `INSERT INTO ${schema}.portfolio
-    VALUES ($1, $2, 'local', $3, 'factory', $4, $4, $3, $5, $6, 98000000000000000000, 100000000, 'Stock Basket', 'STOK')`,
-    [target.scopeId, target.generationId, vault, factory, hash, `0x${"de".repeat(32)}`],
+    VALUES ($1, $2, 'local', $3, 'factory', $4, $4, $3, $5, $6, 98000000000000000000, 100000000, 'Stock Basket', 'STOK', $7, true)`,
+    [target.scopeId, target.generationId, vault, factory, hash, `0x${"de".repeat(32)}`, target.throughBlock],
   );
   await ponder.query(`ALTER TABLE ${schema}.stream_head ADD COLUMN private_note text`);
 }

@@ -57,15 +57,21 @@ async function transaction(
   }
 }
 
+const migrations = [
+  [1, "001-consumer.sql"],
+  [2, "002-history.sql"],
+] as const;
+
 export async function migrateConsumer(migratorUrl: string): Promise<MigrationResult> {
   if (!migrationLogin(migratorUrl, "migrator")) return err({ code: "INVALID_MIGRATION_LOGIN" });
   return transaction("consumer", migratorUrl, async (db) => {
     await db.query("LOCK TABLE fusion_app.schema_migration IN EXCLUSIVE MODE");
-    const applied = await db.query("SELECT 1 FROM fusion_app.schema_migration WHERE version = 1");
-    if (applied.rowCount === 0) {
-      const sql = await readFile(new URL("./001-consumer.sql", import.meta.url), "utf8");
-      await db.query(sql);
-      await db.query("INSERT INTO fusion_app.schema_migration (version) VALUES (1)");
+    for (const [version, file] of migrations) {
+      const applied = await db.query("SELECT 1 FROM fusion_app.schema_migration WHERE version = $1", [version]);
+      if (applied.rowCount === 0) {
+        await db.query(await readFile(new URL(file, import.meta.url), "utf8"));
+        await db.query("INSERT INTO fusion_app.schema_migration (version) VALUES ($1)", [version]);
+      }
     }
     return ok(undefined);
   });
@@ -83,12 +89,14 @@ export type ChainPublication = z.infer<typeof publication>;
 // Deliberately name the approved columns. A new onchain field or a private
 // Ponder table must not silently expand the direct-SQL contract.
 const columns = {
+  source: "source_id, family, version, emitter, deployment_block, start_block, end_block, anchor_hash, abi_revision",
+  native_registration: "event_id, factory, creator, vault, token, pool_id, outstanding_supply, creator_shares, venue",
   stream_head: "from_block, through_block, through_hash, revision",
   checkpoint: "from_block, through_block, through_hash, through_timestamp, previous_hash, log_count, source_counts",
   event_log:
     "event_id, source_id, block_number, block_hash, block_timestamp, transaction_hash, transaction_index, log_index, emitter, kind, topics, data",
   portfolio:
-    "vault, source_id, factory, creator, token, creation_event_id, seed_event_id, initial_shares, initial_spend, name, symbol",
+    "vault, source_id, factory, creator, token, creation_event_id, seed_event_id, initial_shares, initial_spend, name, symbol, launch_block, isolated",
   settlement: "event_id, vault, kind, actor, shares, quote, amounts",
 };
 
