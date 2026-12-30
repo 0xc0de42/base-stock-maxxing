@@ -12,26 +12,26 @@ import {
   type RouteStatus,
 } from "@fusion/catalog-contracts";
 import type { JWTVerifyGetKey } from "jose";
-import type { StageRemoval } from "../../../../packages/fusion-read/src/approvalProof";
+import type { StageRemoval } from "../../../../packages/catalog-contracts/src/fork-operations";
 import { MAX_IDENTITY_BYTES } from "../../../../packages/fusion-read/src/identityDocument";
 import type { PublicRuntime } from "../../../../packages/fusion-read/src/publicRuntime";
 import type { FusionHttpSettings } from "../../config/fusion";
 import type { Logger } from "../../config/logger";
 import { parseJson } from "../../decode";
 import { identityHandler } from "../../identity";
-import type { UnexpectedError } from "../../startup";
+import type { IndexedStatus, Unavailable } from "../../indexing/health";
+import type { UnexpectedError } from "../../unexpected";
 import { serviceAuth } from "../auth";
 import { LOAD_BODY_LIMIT, readBounded } from "../body";
-import type { WebHandler } from "./assetLoad";
-import { healthResponse, runtimeResponse } from "./status";
+
+type WebHandler = (request: Request) => Promise<Response>;
 
 type Reply = Result<Response, UnexpectedError>;
 type ApprovalError = "NO_EVIDENCE" | "UNVERIFIED" | "UNAVAILABLE";
 
 export interface StatusHandlers {
-  ready(): Promise<Result<boolean, UnexpectedError>>;
-  /** Current verified deployment only. This must never depend on the wallet or operations listener. */
-  runtime(): Promise<Result<Option<PublicRuntime>, UnexpectedError>>;
+  /** Independent of wallet ingress and launcher availability. */
+  status(signal: AbortSignal, detail: "runtime" | "health"): Promise<Result<IndexedStatus, Unavailable>>;
 }
 
 export interface FusionHandlers extends StatusHandlers {
@@ -67,25 +67,35 @@ export function rejected(status: number, code = "SERVICE_REJECTED"): Reply {
   return ok(Response.json({ code }, { status }));
 }
 
-export function statusRead(target: string, handlers: StatusHandlers): Promise<Reply> {
-  switch (target) {
-    case "/api/v1/runtime":
-      return runtimeResponse(handlers.runtime);
-    case "/api/v1/health":
-      return healthResponse(handlers.ready, undefined);
-    default:
-      return Promise.resolve(rejected(404));
-  }
+export async function statusRead(target: string, handlers: StatusHandlers, signal: AbortSignal): Promise<Reply> {
+  if (target !== "/api/v1/runtime" && target !== "/api/v1/health") return rejected(404);
+  const health = target === "/api/v1/health";
+  const current = await handlers.status(signal, health ? "health" : "runtime");
+  if (current.kind === "error")
+    return ok(Response.json({ status: "unavailable", network: "fork", ...current.error }, { status: 503 }));
+  // Explicit projection keeps the private deployment evidence out of both status listeners.
+  const { runtime, indexGeneration, coverage, capabilities, jobs } = current.value;
+  const common = {
+    version: runtime.version,
+    generation: runtime.generation,
+    network: "fork",
+    indexGeneration,
+    coverage,
+    capabilities,
+  };
+  return ok(
+    Response.json(health ? { ...common, status: "ok", catalogProtocolVersion: 1, jobs } : { ...runtime, ...common }),
+  );
 }
 
 async function withRuntime(
   handlers: StatusHandlers,
+  signal: AbortSignal,
   handle: (runtime: PublicRuntime) => Promise<Reply>,
 ): Promise<Reply> {
-  const result = await handlers.runtime();
-  if (result.kind === "error") return result;
-  if (result.value.kind === "none") return rejected(503, "FORK_UNAVAILABLE");
-  return handle(result.value.value);
+  const result = await handlers.status(signal, "runtime");
+  if (result.kind === "error") return rejected(503, result.error.code);
+  return handle(result.value.runtime);
 }
 
 async function route(target: string, input: unknown, handlers: FusionHandlers, signal: AbortSignal): Promise<Reply> {
@@ -100,7 +110,7 @@ async function route(target: string, input: unknown, handlers: FusionHandlers, s
   const request = parsed.data;
   const { registration } = handlers;
   if (target !== registerPath || !registration) return rejected(404);
-  return withRuntime(handlers, async (runtime) => {
+  return withRuntime(handlers, signal, async (runtime) => {
     const { manifest } = runtime;
     if (manifest.chainId !== 31337 || manifest.executionVersion !== 5 || manifest.routePolicyVersion !== 1)
       return rejected(404);
@@ -196,12 +206,12 @@ export function productRoutes(
       if (/^\/api\/v1\/assets(?:\?[^#]*)?$/.test(target))
         return ok(await handlers.catalog(new Request("http://catalog.local" + target, { signal })));
       if (/^\/api\/v1\/identity\/[0-9a-f]{64}$/.test(target))
-        return withRuntime(handlers, async () => ok(await identity(request, target)));
+        return withRuntime(handlers, signal, async () => ok(await identity(request, target)));
       const removal = /^\/api\/v1\/approval-removal\/(0x[0-9a-f]{64})$/.exec(target);
       const { approval } = handlers;
       if (config.APP_ENV === "stage" && removal && approval)
-        return withRuntime(handlers, (runtime) => approvalRead(removal[1], approval, runtime, signal));
-      return statusRead(target, handlers);
+        return withRuntime(handlers, signal, (runtime) => approvalRead(removal[1], approval, runtime, signal));
+      return statusRead(target, handlers, signal);
     }
 
     const registration = target === registerPath && handlers.registration;
@@ -212,7 +222,7 @@ export function productRoutes(
     const limit = target === identityPath ? MAX_IDENTITY_BYTES : LOAD_BODY_LIMIT;
     if (Number(headers["content-length"]) > limit) return rejected(413);
     if (headers.expect) response.writeContinue();
-    if (target === identityPath) return withRuntime(handlers, async () => ok(await identity(request, target)));
+    if (target === identityPath) return withRuntime(handlers, signal, async () => ok(await identity(request, target)));
     return productPost(request, target, handlers, signal);
   };
 }

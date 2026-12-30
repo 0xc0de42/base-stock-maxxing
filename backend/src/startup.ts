@@ -10,14 +10,10 @@ import { readDeploymentFiles } from "../../packages/fusion-read/src/deploymentFi
 import { parseBasePin, type BasePin } from "../../packages/fusion-read/src/baseFork";
 import { decodeReadDeployments } from "./assets/deployment";
 import { loadBackendEnv, type BackendEnv } from "./config/env";
+import type { UnexpectedError } from "./unexpected";
+export type { UnexpectedError } from "./unexpected";
 
 type RoleConfig = BackendEnv | FrontendConfig;
-
-/** An error that no check has a code for, such as a configured path that is a directory. */
-export interface UnexpectedError {
-  code: "UNEXPECTED";
-  cause: unknown;
-}
 
 /** Why a process can't start or its runtime can't be verified: the code of the check that failed, or an error
  * without one. */

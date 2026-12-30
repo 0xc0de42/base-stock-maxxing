@@ -53,6 +53,17 @@ const pin = { chainId: 8453, blockNumber: 1, blockHash: hash } as const;
 const runtime = publicRuntime(pin, manifest);
 assert.equal(runtime.kind, "ok");
 const verified = runtime.value;
+const active = {
+  runtime: verified,
+  indexGeneration: "g1",
+  coverage: {
+    execution: { number: manifest.deploymentBlock, hash, verifiedAtMs: 1 },
+    local: some({ fromBlock: 2, throughBlock: 2, throughHash: hash }),
+    scheduled: some({ throughBlock: 2, reconciledAtMs: 1 }),
+    base: none(),
+  },
+  capabilities: { routeCheck: true, routeRegistration: false },
+} as const;
 const assets = "/api/v1/assets";
 const register = assets + "/route-register";
 const check = assets + "/route-check";
@@ -79,8 +90,7 @@ async function fixture(
   const config = { ...loaded.value, CATALOG_PORT: 0 };
   const { logger, lines } = recordedLog();
   const handlers: FusionHandlers = {
-    ready: async () => ok(true),
-    runtime: async () => ok(some(verified)),
+    status: async () => ok(active),
     catalog: async (req) => Response.json({ url: req.url, headers: [...req.headers] }),
     load: async (req) => Response.json({ load: await req.text() }),
     trending: async (req) => Response.json({ trending: await req.text() }),
@@ -225,7 +235,7 @@ test("read-only checks never ask for registration, and only an explicit bound se
         assert.deepEqual(request, selection);
         return { status: "registration_required" };
       },
-      runtime: async () => ok(ready ? some(verified) : none()),
+      status: async () => (ready ? ok(active) : err({ code: "FORK_UNAVAILABLE" })),
       registration: async (current) => {
         probes++;
         assert.deepEqual(current, verified);
@@ -416,8 +426,7 @@ test(
       const f = await fixture(t, {
         root,
         handlers: {
-          ready: async () => ok(ready),
-          runtime: async () => ok(ready ? some(verified) : none()),
+          status: async () => (ready ? ok(active) : err({ code: "FORK_UNAVAILABLE" })),
         },
       });
       assert.deepEqual([...f.sockets.keys()], mounted);

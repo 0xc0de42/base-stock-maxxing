@@ -1,7 +1,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { Result } from "@fusion/catalog-contracts";
 import type { Logger } from "../config/logger";
-import type { UnexpectedError } from "../startup";
+import type { UnexpectedError } from "../unexpected";
 import { JSON_NO_STORE, send, sendFailure } from "./reply";
 
 type Route = (

@@ -1,4 +1,4 @@
-import { getAddress } from "ethers";
+import { getAddress } from "ethers/address";
 import type { Address } from "./types";
 export const asAddress = (value: string): Address => getAddress(value) as Address;
 export const sameAddress = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();

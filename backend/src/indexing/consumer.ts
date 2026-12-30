@@ -18,6 +18,8 @@ export interface ConsumerOptions {
   readTimeoutMs?: number;
   onError?: (error: ConsumerError) => void;
   onPhase?: PhaseListener;
+  /** Raised after catching the current head, including a quiet restart. */
+  onSynchronized?: () => void;
 }
 
 export interface Consumer {
@@ -125,6 +127,7 @@ export function startConsumer(settings: ConsumerSettings, options: ConsumerOptio
           retryTimer = setTimeout(wake, backoff(failures++));
         } else {
           failures = 0;
+          options.onSynchronized?.();
           if (pending) wake();
         }
       }

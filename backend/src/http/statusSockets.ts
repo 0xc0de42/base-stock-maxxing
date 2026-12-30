@@ -26,7 +26,7 @@ export async function openStatusSocket(
   const directory = join(root, role);
   const path = join(directory, "api.sock");
   let ready = false;
-  const server = fusionListener(logger, async (request) => {
+  const server = fusionListener(logger, async (request, _response, signal) => {
     const target = request.url ?? "";
     if (
       !ready ||
@@ -36,7 +36,7 @@ export async function openStatusSocket(
       Number(request.headers["content-length"] ?? 0) !== 0
     )
       return rejected(404);
-    return statusRead(target, handlers);
+    return statusRead(target, handlers, signal);
   });
 
   const opened = await listenUnix(server, path, groups);
