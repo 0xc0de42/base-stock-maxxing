@@ -1,5 +1,6 @@
 import { createConfig } from "ponder";
-import { parseAbi } from "viem";
+import { factoryEvents } from "./src/creation.js";
+import { factoryTransport } from "./src/transport.js";
 import { parseIndexerSettings } from "./settings.js";
 import { verifyAnchor } from "./anchor.js";
 
@@ -32,7 +33,7 @@ export default createConfig({
   chains: {
     local: {
       id: 31337,
-      rpc: settings.rpcUrl,
+      rpc: factoryTransport(settings.rpcUrl, settings.factory),
       cacheRpcRequests: false,
       reorgWindow: 180,
     },
@@ -40,9 +41,7 @@ export default createConfig({
   contracts: {
     FusionFactory: {
       chain: "local",
-      abi: parseAbi([
-        "event PortfolioCreated(address indexed creator, address indexed vault, address indexed token, uint256 shares, uint256 spent)",
-      ]),
+      abi: factoryEvents,
       address: settings.factory,
       includeTransactionReceipts: true,
       ...bounds,
