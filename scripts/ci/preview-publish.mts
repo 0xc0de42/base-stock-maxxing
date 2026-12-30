@@ -3,7 +3,7 @@ import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/pro
 import { join, resolve } from "node:path";
 import { err, ok, type Option, type Result } from "../../packages/catalog-contracts/src/result.js";
 import { fileDigest, preparePreviewOutput, readPreviewArtifact } from "./preview-artifact.mjs";
-import { PREVIEW_CSP, PREVIEW_REPOSITORY, previewContext, validateCurrentPullRequest,
+import { PREVIEW_CSP, PREVIEW_REPOSITORY, previewContext, previewUploadDiagnostic, validateCurrentPullRequest,
   type PreviewContext, type PreviewError, type PreviewFile, type PreviewManifest } from "./preview-policy.mjs";
 import { deploymentReference, validatePreviewDomains } from "./vercel-deployment-policy.mjs";
 import { existingAutomationBypass, FUSION_TEAM_ID, isRecord, readBindings, validateCandidate, validateProject,
@@ -45,7 +45,8 @@ async function upload(directory: string, bindings: VercelBindings, context: Prev
     "--env", "VERCEL_PREVIEW_FEEDBACK_ENABLED=0", "--build-env", "VERCEL_PREVIEW_FEEDBACK_ENABLED=0"];
   return new Promise(resolveResult => {
     const child = spawn("vercel", args, { cwd: directory, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
-    const chunks: Buffer[] = [];
+    const stdout: Buffer[] = [];
+    const stderr: Buffer[] = [];
     let bytes = 0;
     let failure: string | undefined;
     let forced: ReturnType<typeof setTimeout> | undefined;
@@ -71,18 +72,21 @@ async function upload(directory: string, bindings: VercelBindings, context: Prev
       process.removeListener("SIGTERM", cancel); process.removeListener("SIGINT", cancel);
       resolveResult(result);
     };
-    const capture = (chunk: Buffer, stdout: boolean) => {
+    const capture = (destination: Buffer[], chunk: Buffer) => {
       bytes += chunk.length;
       if (bytes > 8 * 1024 * 1024) stop("PREVIEW_CLI_OUTPUT_LIMIT");
-      else if (stdout) chunks.push(chunk);
+      else destination.push(chunk);
     };
-    child.stdout.on("data", (chunk: Buffer) => capture(chunk, true));
-    child.stderr.on("data", (chunk: Buffer) => capture(chunk, false));
+    child.stdout.on("data", (chunk: Buffer) => capture(stdout, chunk));
+    child.stderr.on("data", (chunk: Buffer) => capture(stderr, chunk));
     child.once("error", () => finish(err({ code: "PREVIEW_CLI_START_FAILED" })));
     child.once("close", code => {
       terminate("SIGKILL");
-      finish(code === 0 && failure === undefined ? deploymentReference(Buffer.concat(chunks).toString("utf8"))
-        : err({ code: failure ?? "PREVIEW_CLI_UPLOAD_FAILED", ...(code !== null ? { status: code } : {}) }));
+      const status = code !== null ? { status: code } : {};
+      if (failure !== undefined) return finish(err({ code: failure, ...status }));
+      if (code !== 0) return finish(err({ code: "PREVIEW_CLI_UPLOAD_FAILED", ...status,
+        ...previewUploadDiagnostic(Buffer.concat(stderr).toString("utf8")) }));
+      finish(deploymentReference(Buffer.concat(stdout).toString("utf8")));
     });
   });
 }

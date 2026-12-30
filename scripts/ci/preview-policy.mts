@@ -15,6 +15,31 @@ export type PreviewManifest = PreviewContext & {
   files: PreviewFile[]; browser: { desktop: "passed"; mobile: "passed"; applicationRequests: 0; walletRequests: 0 };
 };
 
+type PreviewUploadDiagnostic = {
+  stage: "cli" | "project-read" | "deploy";
+  reason: "git-author" | "team-mismatch" | "project-settings" | "access-denied" | "prebuilt-output"
+    | "deployment-limit" | "unclassified";
+};
+
+/** Never return provider text, which can include credentials, team names, emails and private URLs. */
+export function previewUploadDiagnostic(stderr: string): PreviewUploadDiagnostic {
+  const stage = /^Deploying /m.test(stderr) ? "deploy" : /^Retrieving project/m.test(stderr) ? "project-read" : "cli";
+  const message = /^(?:Error:|✗) (.{1,1024})/m.exec(stderr)?.[1] ?? "";
+  if (/^Git author .+ must have access |^Can't build deployment \S+\. .*commit author/i.test(message))
+    return { stage, reason: "git-author" };
+  if (message.startsWith("This directory links to a project in a different team."))
+    return { stage, reason: "team-mismatch" };
+  if (message.startsWith("Could not retrieve Project Settings."))
+    return { stage, reason: "project-settings" };
+  if (/^(?:You (?:do not|don't) have (?:access|permission)|Forbidden\b|This token can't read your account)/i.test(message))
+    return { stage, reason: "access-denied" };
+  if (/no prebuilt output found|prebuilt output .+ was built with target environment/i.test(message))
+    return { stage, reason: "prebuilt-output" };
+  if (message.startsWith("You have been creating deployments at a very fast pace."))
+    return { stage, reason: "deployment-limit" };
+  return { stage, reason: "unclassified" };
+}
+
 export function previewContext(env: NodeJS.ProcessEnv, event: unknown): Result<PreviewContext, PreviewError> {
   const pr = isRecord(event) ? event.pull_request : undefined;
   if (env.GITHUB_ACTIONS !== "true" || env.GITHUB_REPOSITORY !== PREVIEW_REPOSITORY

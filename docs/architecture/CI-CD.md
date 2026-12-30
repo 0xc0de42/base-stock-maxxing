@@ -267,9 +267,12 @@ staging alias alone. The browser check walks the whole path on desktop and
 mobile: scroll to the last market, quick buy, buy, sell, open every launch tab,
 launch a vault and find it listed first. It fails on any application or wallet
 request. A notice above the page says that the tokens and wallet are samples.
-The first successful
-preview publication still requires actual runner evidence; source integration
-alone does not establish a deployed URL.
+
+If the Vercel CLI exits unsuccessfully, `PREVIEW_CLI_UPLOAD_FAILED` reports
+the exit status when available, the last recognized phase and a fixed reason
+such as `git-author` or `project-settings`. An unfamiliar message produces
+`unclassified`. Raw CLI output stays private. Only a successful run that
+verifies the published files establishes a preview URL.
 
 ## Infrastructure ownership
 
