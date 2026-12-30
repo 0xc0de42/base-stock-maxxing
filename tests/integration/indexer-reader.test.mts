@@ -2,9 +2,20 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
+import { none } from "@fusion/catalog-contracts";
 import { Pool } from "pg";
-import { isHex, keccak256, parseAbi, toHex, type Hex } from "viem";
+import {
+  decodeFunctionData,
+  encodeFunctionResult,
+  isHex,
+  keccak256,
+  multicall3Abi,
+  parseAbi,
+  toHex,
+  type Hex,
+} from "viem";
 import { z } from "zod";
+import listing from "../../backend/src/catalog/cstockListing.json" with { type: "json" };
 import { parseReaderConfig } from "../../packages/indexer/reader/manifest.js";
 import type { ObservationQuery } from "../../packages/indexer/reader/observations.js";
 import { createChainReader } from "../../packages/indexer/reader/runtime.js";
@@ -252,7 +263,7 @@ test("the private reader samples a verified local V5 head before Ponder and with
     assert.deepEqual(grants.rows, [{ visible: true, writable: false, raw: false, removable: false }]);
     await assert.rejects(fusion.query("DELETE FROM chain_ops.canonical_observation"), { code: "55000" });
     await assert.rejects(pool.query("UPDATE chain_v1.portfolio SET name='x'"), { code: "42501" });
-    const polled = requireOk(await reader.poll());
+    const polled = requireOk(await reader.poll({ kind: "valuation", after: none() }));
     assert.ok(polled.observations.some((row) => row.query.method === "cashBalance" && row.value.kind === "ok"));
     assert.ok(polled.observations.filter((row) => row.query.method === "assetKind").length > 100);
     await pool.query(
@@ -280,6 +291,88 @@ test("the private reader samples a verified local V5 head before Ponder and with
         (await fusion.query("SELECT * FROM chain_ops.canonical_observation WHERE block_hash=$1", [head.hash])).rowCount,
         0,
       );
+    },
+  );
+  await t.test(
+    "head checks refresh stock evidence between valuations and retry only gaps at a quiet head",
+    async () => {
+      // This fixture has no deployed stock contracts. Supply only their aggregate
+      // responses while verifying the actual local blocks and persisting to Postgres.
+      const counts: number[] = [];
+      let failure: "batch" | "entry" | "none" | "chain" = "batch";
+      const refresh = createChainReader(config(), pool, async (input, init) => {
+        const { method, id, params } = z
+          .object({ method: z.string(), id: z.number(), params: z.array(z.unknown()).default([]) })
+          .parse(JSON.parse(String(init?.body)));
+        const tx = z.object({ to: z.literal(multicall3), data: z.custom<Hex>(isHex) }).safeParse(params[0]);
+        if (method !== "eth_call" || !tx.success) return forward(input, init);
+        assert.deepEqual(params[1], { blockHash: head.hash, requireCanonical: true });
+        const call = decodeFunctionData({ abi: multicall3Abi, data: tx.data.data });
+        assert.equal(call.functionName, "aggregate3");
+        const [chain, ...reads] = call.args[0];
+        assert.equal(chain.callData, "0x3408e470");
+        if (failure === "batch" && counts.length) return forward(input, init);
+        counts.push(reads.length);
+        if (failure === "batch") return Response.json({ jsonrpc: "2.0", id, result: "0x" });
+        const success = (value: bigint) => ({ success: true, returnData: toHex(value, { size: 32 }) });
+        const rows = reads.map(() => success(1n));
+        if (failure === "entry") {
+          rows[0] = { success: false, returnData: "0x" };
+          failure = "none";
+        }
+        return Response.json({
+          jsonrpc: "2.0",
+          id,
+          result: encodeFunctionResult({
+            abi: multicall3Abi,
+            functionName: "aggregate3",
+            result: [success(failure === "chain" ? 8453n : 31337n), ...rows],
+          }),
+        });
+      });
+      const tick = () => refresh.poll({ kind: "stocks" });
+      const stored = async () =>
+        (
+          await pool.query(
+            `SELECT method, count(*)::int AS count FROM chain_ops.asset_observation
+             WHERE block_number=$1 AND block_hash=$2 AND failure IS NULL AND asset = ANY($3::text[])
+             GROUP BY method ORDER BY method`,
+            [head.number, head.hash, listing.stocks.map(({ address }) => address.toLowerCase())],
+          )
+        ).rows;
+      const expected = ["assetKind", "totalSupply"].map((method) => ({ method, count: listing.stocks.length }));
+      await client.mine({ blocks: 1 });
+      head = await client.getBlock();
+      const valuation = requireOk(await refresh.poll({ kind: "valuation", after: none() }));
+      assert.deepEqual(valuation.stockFailure, { kind: "some", value: { code: "INVALID_MULTICALL" } });
+      assert.ok(valuation.observations.some((row) => row.query.method === "cashBalance" && row.value.kind === "ok"));
+      assert.deepEqual(await stored(), []);
+      failure = "entry";
+      const partial = requireOk(await tick());
+      assert.equal(partial.observations.length, 2 * listing.stocks.length);
+      assert.equal(partial.observations.filter((row) => row.value.kind === "error").length, 1);
+      assert.equal(requireOk(await tick()).observations.length, 1);
+      assert.equal(counts.at(-1), 1);
+      assert.deepEqual(await stored(), expected);
+      const settled = counts.length;
+      requireOk(await tick());
+      assert.equal(counts.length, settled);
+
+      await client.mine({ blocks: 1 });
+      head = await client.getBlock();
+      assert.equal(requireOk(await tick()).head.hash, head.hash);
+      assert.deepEqual(await stored(), expected);
+      assert.equal(
+        counts.slice(settled).reduce((sum, size) => sum + size, 0),
+        2 * listing.stocks.length,
+      );
+
+      await client.mine({ blocks: 1 });
+      head = await client.getBlock();
+      failure = "chain";
+      assert.deepEqual(await tick(), { kind: "error", error: { code: "CHAIN_MISMATCH" } });
+      assert.deepEqual(await stored(), []);
+      assert.equal((await pool.query("SELECT 1 FROM chain_ops.verified_head WHERE NOT invalidated")).rowCount, 0);
     },
   );
   assert.equal(violation, false);

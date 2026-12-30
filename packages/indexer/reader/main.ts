@@ -24,24 +24,24 @@ async function main(): Promise<void> {
   });
   try {
     const reader = createChainReader(config.value, pool);
-    let nextSample = 0;
+    let nextValuation = 0;
     let nextHead = 0;
     let verified = false;
     let after: Option<Address> = none();
     while (!stop.signal.aborted) {
       await wake.subscribe();
-      if (Date.now() >= nextSample) {
-        const result = await reader.poll(after);
+      const valuationDue = Date.now() >= nextValuation;
+      if (valuationDue || Date.now() >= nextHead) {
+        const result = await reader.poll(valuationDue ? { kind: "valuation", after } : { kind: "stocks" });
         if (result.kind === "error") console.error(result.error.code);
-        else after = result.value.nextVault;
+        else {
+          if (result.value.stockFailure.kind === "some") console.error(result.value.stockFailure.value.code);
+          if (valuationDue) after = result.value.nextVault;
+        }
         verified = result.kind === "ok";
         nextHead = Date.now() + 5_000;
-        nextSample = Date.now() + (after.kind === "some" ? 5_000 : config.value.valuationIntervalMs);
-      } else if (Date.now() >= nextHead) {
-        const result = await reader.verify();
-        verified = result.kind === "ok";
-        nextHead = Date.now() + 5_000;
-        if (result.kind === "error") console.error(result.error.code);
+        if (valuationDue)
+          nextValuation = after.kind === "some" ? nextHead : Date.now() + config.value.valuationIntervalMs;
       }
       if (verified) {
         const result = await reader.routes(stop.signal);
@@ -54,7 +54,7 @@ async function main(): Promise<void> {
           if (result.value.more) continue;
         }
       }
-      await wake.wait(Math.min(nextHead, nextSample) - Date.now());
+      await wake.wait(Math.min(nextHead, nextValuation) - Date.now());
     }
   } finally {
     stop.abort();
