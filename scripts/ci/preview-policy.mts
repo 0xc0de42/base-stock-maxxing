@@ -19,7 +19,7 @@ export type PreviewManifest = PreviewContext & {
 type PreviewUploadDiagnostic = {
   stage: "cli" | "project-read" | "deploy";
   reason: "git-author" | "team-mismatch" | "project-settings" | "access-denied" | "prebuilt-output"
-    | "deployment-limit" | "repository" | "git-reference" | "unclassified";
+    | "team-blocked" | "deployment-limit" | "repository" | "git-reference" | "unclassified";
 };
 
 /** Never return provider text, which can include credentials, team names, emails and private URLs. */
@@ -41,6 +41,8 @@ export function previewUploadDiagnostic(stderr: string): PreviewUploadDiagnostic
     return { stage, reason: "access-denied" };
   if (/no prebuilt output found|prebuilt output .+ was built with target environment/i.test(message))
     return { stage, reason: "prebuilt-output" };
+  if (/^Your Team exceeded our fair use limits and has been blocked\./i.test(message))
+    return { stage, reason: "team-blocked" };
   if (message.startsWith("You have been creating deployments at a very fast pace."))
     return { stage, reason: "deployment-limit" };
   return { stage, reason: "unclassified" };

@@ -29,6 +29,7 @@ test("failed preview uploads report only the last CLI phase and an allowlisted r
     ["\x1b[31mError:\x1b[0m Could not access the linked GitHub repository private/name.", "repository"],
     ["✗ Cannot find the Git commit at " + sha, "git-reference"],
     ["Error: No prebuilt output found in \".vercel/output\".", "prebuilt-output"],
+    ["✗ Your Team exceeded our fair use limits and has been blocked.", "team-blocked"],
     ["✗ You have been creating deployments at a very fast pace. Please slow down.", "deployment-limit"],
     ["Error: Unrecognized provider response", "unclassified"],
   ]) {
